@@ -3723,7 +3723,8 @@ void ZoneRenderer::collect_point_reach(const Draw& solid, std::span<const Draw> 
 }
 
 void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
-                                      std::span<const PointShadowChunk> chunks, std::uint32_t face) {
+                                      std::span<const PointShadowChunk> chunks, std::uint32_t face,
+                                      PointShadowTouched* touched) {
     if (chunks.empty() || !point_shadow_pipeline_) return;
     // A cube can be the first shadow drawn, including indoors with the sun off. The pose is uploaded
     // once per frame, shared with the other faces, sun and color passes.
@@ -3762,6 +3763,7 @@ void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& li
     for (const auto& entry : chunks) {
         if ((entry.faces & (1u << face)) == 0) continue;
         const Chunk& c = chunks_[entry.chunk];
+        if (touched) touched->add(face, c.box_min - light, c.box_max - light);
         if (run_count > 0 && c.draw == run_draw && extends_run(c, run_first, run_count, run_instance, run_instances))
             continue;
         flush();

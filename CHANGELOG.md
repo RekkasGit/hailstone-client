@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Crowds of characters take less GPU time on AMD: their solid parts are drawn grouped by one-sided and two-sided surfaces instead of switching between them part by part. Exactly overlapping surfaces can break depth ties differently.
+- Lamp shadows take less GPU time with characters near lamps: each frame only the part of a lamp's shadow that characters changed is restored. The shadows are the same.
 - Target rings stay on the ground under players, NPCs and pets, even when viewed from above.
 - Modern water no longer draws white shoreline foam along the outlines of characters and objects in front of shallow water.
 - Modern merchants ignore clicks on goods that changed during a refresh. Filtering out a selected item also hides its Buy and Inspect buttons.

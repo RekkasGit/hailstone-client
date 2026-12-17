@@ -272,7 +272,7 @@ public:
     bool any_in_reach(const glm::vec3& light, float radius, std::span<const float> occluder = {}) const;
     void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius, std::uint32_t face,
                            std::uint32_t skip_spawn = 0, bool skip_around = false,
-                           std::span<const float> occluder = {});
+                           std::span<const float> occluder = {}, PointShadowTouched* touched = nullptr);
     // The shadow clip plane (CDisplay_SetShadowClipPlane: ShadowClipPlane x 5 + 10 units): only actors within `reach`
     // of `from` (the camera) cast shadows, into the cascades and the light cubes; 0 or less, all of them.
     void set_shadow_reach(const glm::vec3& from, float reach) {

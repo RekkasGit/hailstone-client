@@ -2569,6 +2569,7 @@ std::optional<FrameInfo> VkContext::begin_frame_commands_impl() {
 
     ++frames_begun_;
     remember_marker("frame start");
+    if (recording_) ++abandoned_frames_; // the last frame's commands were never submitted
     recording_ = true;
     // The passes' GPU time: the slot's last frame is done (its fence above), so its timestamps are read, then the
     // slot starts again.
@@ -3643,6 +3644,7 @@ FrameOutcome VkContext::end_frame(const FrameInfo& frame) {
 void VkContext::consume_acquires(std::uint32_t slot, bool generated) {
     // The frame is abandoned, but a successful acquire still signals a semaphore. Drain the signals before
     // destroying their owner. This empty submission never touches imported resources or presents the image.
+    ++abandoned_frames_;
     Frame& f = frames_[slot];
     VkSemaphoreSubmitInfo waits[2]{};
     for (auto& wait : waits) {
@@ -4382,21 +4384,40 @@ void VkContext::end_point_shadow(const FrameInfo& frame) {
                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
-void VkContext::copy_point_shadow(const FrameInfo& frame, std::uint32_t from, std::uint32_t to) {
+void VkContext::copy_point_shadow(const FrameInfo& frame, std::uint32_t from, std::uint32_t to,
+                                  const PointShadowTouched& only) {
     VkCommandBuffer cmd = frame.cmd;
     const std::uint32_t src = from * kPointShadowFaces, dst = to * kPointShadowFaces;
+    // A rectangle a face, or the six faces whole in one region.
+    std::array<VkImageCopy, kPointShadowFaces> regions{};
+    std::uint32_t count = 0;
+    if (only.whole) {
+        regions[0].srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, src, kPointShadowFaces};
+        regions[0].dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, dst, kPointShadowFaces};
+        regions[0].extent = {point_size_, point_size_, 1};
+        count = 1;
+    } else {
+        for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
+            PointShadowRect r = only.faces[face];
+            r.x1 = std::min(r.x1, point_size_);
+            r.y1 = std::min(r.y1, point_size_);
+            if (r.empty()) continue;
+            VkImageCopy& region = regions[count++];
+            region.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, src + face, 1};
+            region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, dst + face, 1};
+            region.srcOffset = region.dstOffset = {static_cast<std::int32_t>(r.x0), static_cast<std::int32_t>(r.y0), 0};
+            region.extent = {r.x1 - r.x0, r.y1 - r.y0, 1};
+        }
+        if (count == 0) return; // the live cube holds the cache already
+    }
     shadow_barrier(cmd, point_image_, src, kPointShadowFaces, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                    VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
     shadow_barrier(cmd, point_image_, dst, kPointShadowFaces, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                    VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    VkImageCopy region{};
-    region.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, src, kPointShadowFaces};
-    region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, dst, kPointShadowFaces};
-    region.extent = {point_size_, point_size_, 1};
     vkCmdCopyImage(cmd, point_image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, point_image_,
-                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, count, regions.data());
     shadow_barrier(cmd, point_image_, src, kPointShadowFaces, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT, 0,
                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);

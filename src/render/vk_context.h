@@ -430,8 +430,13 @@ public:
     // shaders write the distance); cleared to 1 or, with `clear` false, drawn over what it holds.
     void begin_point_shadow(const FrameInfo& frame, std::uint32_t cube, std::uint32_t face, bool clear);
     void end_point_shadow(const FrameInfo& frame);
-    // Copies cube `from`'s six faces into cube `to` (a slot's cache into its live cube), outside rendering.
-    void copy_point_shadow(const FrameInfo& frame, std::uint32_t from, std::uint32_t to);
+    // Copies cube `from`'s six faces into cube `to` (a slot's cache into its live cube), outside rendering: only the
+    // rectangles `only` names, unless it is whole; nothing when they are all empty.
+    void copy_point_shadow(const FrameInfo& frame, std::uint32_t from, std::uint32_t to,
+                           const PointShadowTouched& only = {});
+    // Counts the frames whose recorded commands were dropped unsubmitted (consume_acquires): what they drew into the
+    // point map never happened.
+    std::uint64_t abandoned_frames() const { return abandoned_frames_; }
     // Copies cube `cube`'s six faces to the host, outside rendering (a cache's occluder, render/point_shadows.h);
     // `tag` comes back with them. One at a time: false while one is in flight, or when no buffer could be had (then
     // until the map is made again).
@@ -985,6 +990,7 @@ private:
     std::uint32_t point_size_ = 0;
     std::uint32_t point_slots_ = 0;
     std::uint32_t point_open_ = 0; // the layer begin_point_shadow began
+    std::uint64_t abandoned_frames_ = 0;
     std::uint32_t point_generation_ = 0;
     // read_point_shadow's host copy of one cube, made when first needed and freed with the map.
     VkBuffer point_read_buffer_ = VK_NULL_HANDLE;

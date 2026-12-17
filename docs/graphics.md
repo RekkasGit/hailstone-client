@@ -2122,8 +2122,13 @@ The zone's lights, the player's carried light and the spells cast shadows in the
     checked once against the six projected faces, including the overlap for filtering along an edge or corner.
   - The brightest score among lights sharing a shadow key competes for one slot. Each retains its own colour
     contribution. Keeping the slot preserves its original cube and fade when another member scores higher.
-  - With characters, placed objects or animated scenery in a light's reach, the cache is copied into the slot's
-    live cube each frame. Otherwise the shaders read the cache.
+  - With characters, placed objects or animated scenery in a light's reach, they are drawn over the cache in the
+    slot's live cube each frame. Otherwise the shaders read the cache.
+  - **Copying back only what changed.** Each caster drawn into the live cube marks the texels its bounds can
+    reach on that face, one texel more each way (`render::point_shadow_face_rect`, a rectangle a face). Outside
+    those the live cube still holds the cache, so the next frame copies back only those rectangles before drawing
+    (`PointShadowTouched`), and nothing when they are empty. The whole cube is copied when the cache was just drawn,
+    when the slot is new, and after a frame was recorded but never run (`VkContext::abandoned_frames`).
   - **The cache as an occluder.** Once a cache is drawn it is read back to the host, one cube a frame, and cut
     into 32 x 32 cells a face, each keeping its farthest depth (`render::point_shadow_occluder`). A character
     whose padded bounding sphere lies behind that depth in every cell its box can reach, one cell more each way,

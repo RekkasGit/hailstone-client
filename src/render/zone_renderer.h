@@ -276,8 +276,10 @@ public:
     };
     void point_reach(const glm::vec3& light, float radius, PointReach& out, bool cached = false) const;
     static PointReach prepared_point_reach(const Prepared& p, const glm::vec3& light, float radius, bool cached);
+    // With `touched`, each chunk drawn adds its box there.
     void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
-                           std::span<const PointShadowChunk> chunks, std::uint32_t face);
+                           std::span<const PointShadowChunk> chunks, std::uint32_t face,
+                           PointShadowTouched* touched = nullptr);
     // After sky and actor preparation, before recording the zone's drawing commands.
     void prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye,
                             VkDescriptorImageInfo clouds, class ActorRenderer* actors = nullptr,

@@ -2061,7 +2061,7 @@ bool ActorRenderer::any_in_reach(const glm::vec3& light, float radius, std::span
 
 void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
                                       std::uint32_t face, std::uint32_t skip_spawn, bool skip_around,
-                                      std::span<const float> occluder) {
+                                      std::span<const float> occluder, PointShadowTouched* touched) {
     if (!point_shadow_pipeline_ || prepared_.empty()) return;
     if (face == 0) {
         point_casters_.clear();
@@ -2090,6 +2090,9 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
     pc.tint = face;
     for (const std::size_t i : point_casters_[face]) {
         const Prepared& p = prepared_[i];
+        // Its bounds, grown as point_shadow_hidden grows them for the shaders' rounding.
+        if (touched) touched->add(face, p.center - light - (p.radius + kPointShadowOccluderPad),
+                                  p.center - light + (p.radius + kPointShadowOccluderPad));
         bool bound = false;
         // A part's index range [first, first + count), pushed with its texture and alpha test.
         const auto draw_range = [&](std::size_t part_index, std::uint32_t first, std::uint32_t count) {
