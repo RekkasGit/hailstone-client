@@ -443,6 +443,7 @@ a weaker GPU would run. Its words, separated by commas or spaces:
 | `no-mip-blit` | `DeviceCaps::srgb_mip_blit` off: colour mip chains are built on the CPU. | |
 | `no-update-after-bind` | `DeviceCaps::update_after_bind` off: the texture arrays' plain sets and their lower limits. | |
 | `no-independent-blend` | `DeviceCaps::independent_blend` off: no scene motion or reactive mask beside the colour. | |
+| `no-shading-rate` | `DeviceCaps::shading_rate` off: `VK_KHR_fragment_shading_rate` is not enabled, so the zone's light stays in its colour pass. | |
 | `all` | Every word above but `depth-d24`. | |
 
 The log names what is forced (`GPU fallbacks forced: ...`) and the depth format taken. Draw them under the validation

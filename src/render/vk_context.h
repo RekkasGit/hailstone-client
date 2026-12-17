@@ -76,6 +76,9 @@ struct DeviceCaps {
     // AMD FSR 3.1's upscaler can run (render/fsr3_upscaler.h supported): FSR's storage formats and quad subgroup
     // operations in compute. Without it display.upscaler fsr3 falls back to taa.
     bool fsr3 = false;
+    // A pipeline may set its own fragment shading rate (VK_KHR_fragment_shading_rate's pipelineFragmentShadingRate,
+    // enabled with the device): the zone's light can be worked out in blocks of pixels.
+    bool shading_rate = false;
 };
 
 // How the scene is drawn and shown. The scene renders in linear colour into a floating-point target (multisampled

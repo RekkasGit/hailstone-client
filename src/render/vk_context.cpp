@@ -958,6 +958,27 @@ void VkContext::create_device(bool ray_light) {
             extensions.push_back(maintenance);
         }
     }
+    // The pipeline's own fragment shading rate (DeviceCaps::shading_rate), where offered and not forced off; a
+    // provider that asks for the extension itself owns its settings.
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR shading_rate{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
+    caps_.shading_rate = false;
+    if (!fallbacks_.no_shading_rate && offers(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME) &&
+        std::none_of(provider_extensions.begin(), provider_extensions.end(),
+                     [](const auto& name) { return name == VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME; })) {
+        VkPhysicalDeviceFeatures2 have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        have.pNext = &shading_rate;
+        vkGetPhysicalDeviceFeatures2(physical_, &have);
+        if (shading_rate.pipelineFragmentShadingRate) {
+            // The pipeline's rate alone: no rate image, no rate per primitive.
+            shading_rate.primitiveFragmentShadingRate = VK_FALSE;
+            shading_rate.attachmentFragmentShadingRate = VK_FALSE;
+            shading_rate.pNext = feature_chain;
+            feature_chain = &shading_rate;
+            extensions.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
+            caps_.shading_rate = true;
+        }
+    }
     info.pNext = feature_chain;
     // Keep the provider's feature chain intact. A provider already requesting the extension owns its settings.
     VkPhysicalDeviceFaultFeaturesEXT fault{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
@@ -992,12 +1013,15 @@ void VkContext::create_device(bool ray_light) {
         info.enabledExtensionCount = required_extensions;
         fault.deviceFault = VK_FALSE;
         present_feature.swapchainMaintenance1 = VK_FALSE;
+        caps_.shading_rate = false;
         created = vkCreateDevice(physical_, &info, nullptr, &made);
     }
     vk_check(created, "vkCreateDevice");
     device_ = made;
     present_fences_enabled_ = present_feature.swapchainMaintenance1 == VK_TRUE;
     if (present_fences_enabled_) log::info("Presentation fences enabled via {}", maintenance);
+    if (caps_.shading_rate) log::info("Pipeline fragment shading rate enabled ({})",
+                                      VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
     volkLoadDevice(device_);
     if (fault.deviceFault) fault_query_ = vkGetDeviceFaultInfoEXT;
     if (fault_query_) log::info("GPU fault reporting: VK_EXT_device_fault enabled");
