@@ -306,13 +306,15 @@ void usage() {
         "                     sky, 0 without)\n"
         "  --lighting MODE    classic (the original's vertex lighting, default), smooth (the classic, per pixel),\n"
         "                     modern (docs/graphics.md) or none (full-bright; the viewer only)\n"
-        "                     The client takes --lighting, --msaa, --tonemap, --exposure, --shadows, --light-shadows,\n"
-        "                     --no-ao, --ao-half, --no-ao-half, --depth-prepass, --no-shadow-keep, --no-relief, --bloom,\n"
-        "                     --render-scale,\n"
+        "                     The client takes --lighting, --msaa, --smaa, --tonemap, --exposure, --shadows,\n"
+        "                     --light-shadows, --no-ao, --ao-half, --no-ao-half, --depth-prepass, --no-shadow-keep,\n"
+        "                     --zone-light, --no-relief, --bloom, --render-scale,\n"
         "                     --sharpness, --upscaler,\n"
         "                     --frame-gen and --view-distance over its saved settings for that run, unsaved (display.*; a change\n"
         "                     in the Options window takes over and is saved); their defaults are the viewer's\n"
         "  --msaa N           samples per pixel (1, 2, 4, 8; default 4)\n"
+        "  --smaa [PRESET]    SMAA 1x on the final picture: low, medium, high (the default) or ultra, or off;\n"
+        "                     only with --msaa 1 and no temporal upscaler (render/smaa.h)\n"
         "  --tonemap NAME     none, agx, aces or soft (default: agx with --lighting modern, soft with smooth,\n"
         "                     else none)\n"
         "  --exposure EV      scene exposure in stops (default 0)\n"
@@ -330,6 +332,8 @@ void usage() {
         "                     (an 8-bit screenshot holds 255 x the term); not with a temporal upscaler\n"
         "  --depth-prepass    draw the opaque geometry depth-only first, then colour it (--lighting modern)\n"
         "  --no-shadow-keep   draw every sun cascade every frame (default: the far ones every few frames)\n"
+        "  --zone-light RATE  the zone's light in a pass of its own: off (default), 1x1, 2x1 or 2x2 pixels a shade\n"
+        "                     (--lighting modern, --depth-prepass, --msaa 1; render/zone_light_pass.h)\n"
         "  --no-relief        a texture pack's height maps not drawn in relief (--lighting modern)\n"
         "  --gpu-timing       viewer, with --frames: log each pass's mean GPU time over the timed frames\n"
         "  --bloom N          bloom strength 0..1 (--lighting modern; default 0.5)\n"
@@ -550,6 +554,14 @@ Options parse_args(int argc, char** argv) {
         } else if (arg("--msaa")) {
             need(1);
             o.scene.msaa = static_cast<std::uint32_t>(std::clamp(std::atoi(argv[++i]), 1, static_cast<int>(hailstone::render::kMaxMsaa)));
+        } else if (arg("--smaa")) {
+            // A preset may follow (render/smaa.h parse_smaa_preset); without one the default.
+            o.scene.smaa = hailstone::render::kDefaultSmaaPreset;
+            if (i + 1 < argc)
+                if (const auto preset = hailstone::render::parse_smaa_preset(argv[i + 1])) {
+                    o.scene.smaa = *preset;
+                    ++i;
+                }
         } else if (arg("--tonemap")) {
             need(1);
             o.scene.tonemap = hailstone::render::parse_tonemap(argv[++i]);
@@ -675,7 +687,12 @@ Options parse_args(int argc, char** argv) {
         // (C1061, "blocks nested too deeply"). Add new flags to the shorter one.
         if (!matched) {
             matched = true;
-            if (arg("--ui-demo")) {
+            if (arg("--zone-light")) {
+                need(1);
+                const auto rate = hailstone::render::parse_zone_light_rate(argv[++i]);
+                if (!rate) throw std::runtime_error(std::string("unknown --zone-light rate: ") + argv[i]);
+                o.scene.zone_light = *rate;
+            } else if (arg("--ui-demo")) {
                 need(1);
                 hailstone::app::DemoScreen screen{};
                 if (!hailstone::app::parse_demo_screen(argv[++i], screen))
@@ -2095,6 +2112,8 @@ int main(int argc, char** argv) {
                     // (ZoneRenderer::colour_after_opaque).
                     const bool zone_late = zone_renderer->colour_after_opaque();
                     const auto draw_zone = [&] {
+                        // The zone's light first where it has a pass of its own (--zone-light).
+                        zone_renderer->draw_light(*f, vp, camera.position, draw_view, t);
                         vk.gpu_pass(*f, "zone");
                         zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
                         vk.gpu_mark(*f, "zone");

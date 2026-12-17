@@ -8,6 +8,9 @@ Lua interfaces (Modern and Gamepad) use the versioned, modular `hs.UI` contract 
 `AlwaysVerticalScrollbar` and `AlwaysHorizontalScrollbar`, with Dear ImGui's values in ordinary and child windows.
 Internal and obsolete flags are not exported; use the window, popup or child functions for those scopes.
 
+When a Lua table uses `ui.TableFlags.SizingStretchProp`, new columns start at ImGui's minimum width
+until it measures their contents. Columns with existing width measurements keep them.
+
 The client uses [Dear ImGui](https://github.com/ocornut/imgui) (v1.93.0, fetched by `cmake/Dependencies.cmake`) for a minimal developer UI: log in, pick a server and a character, see basic in-game information. The Lua windows below replace it for play.
 
 ## Pieces
@@ -575,6 +578,8 @@ shown or hidden while it inherits the shared style. **Arrange** previews offsets
 sample world anchors. Name rules are evaluated in order and match literal names.
 Under **Shared defaults → Visibility**, enable **Show plates through walls** and apply the draft to show custom
 plates through walls and closed doors.
+Under **Shared defaults → Indicators**, use **Indicator scale** to size badges from 0.5 to 2.5 times their normal
+size. **Apply draft** saves the scale, including fractional values such as 1.25.
 
 **Standard Names** contains the regular nameplate visibility, highlighting, font and sizing controls. These settings
 apply immediately and use the character's existing preferences. Gamepad presents its nameplate controls in Options → Interface.
