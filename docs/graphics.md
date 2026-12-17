@@ -504,6 +504,27 @@ Set `HAILSTONE_PIPELINE_TIMING=1` to log creation time by pipeline family. Drive
 cache hits are reported only with valid Vulkan creation feedback. These are pipeline creation costs, separate
 from the GPU pass timestamps recorded by `--gpu-timing`.
 
+### GPU captures
+
+A frame captured with RenderDoc, or traced for the Radeon GPU Profiler, carries `VK_EXT_debug_utils` labels and names
+(`render/debug_labels.h`). The client enables the instance extension wherever the Vulkan loader offers it; without it,
+every label and name call does nothing.
+
+- Each pass the GPU timer measures (`--gpu-timing`, the performance window's "GPU passes") is a label of the same
+  name, so a capture's groups match the `bench-gpu` rows: `VkContext::gpu_pass` opens it where the pass begins, its
+  `gpu_mark` closes it.
+- Inside them: one label per sun cascade and for the cover and water maps, one per light cube (cached, moving or
+  live) round its six faces, and `scene copies` for the opaque scene's copies.
+- With `display.parallel_record`, the scene's draws are in secondary command buffers. A label cannot span them, so
+  each job's buffer carries the label of its pass (`SceneRecorder::label`), and the primary buffer has none inside the
+  scene's rendering.
+- Names: each pipeline by its family (as `HAILSTONE_PIPELINE_TIMING` logs it), each shader module by its file, the
+  scene's render targets, the shadow maps and the zone's vertex, index, instance and light grid buffers.
+
+The labels are on whenever the extension is. They are constant strings, so recording them formats and allocates
+nothing; a frame records a few dozen, or one per job when recorded on the workers. They change neither the picture
+nor what the validation layer reports.
+
 ### Zone viewer: a crowd
 
 `--crowd N` (with `--lighting modern`; at most 1000) stands N NPCs in front of the zone viewer's camera, to measure

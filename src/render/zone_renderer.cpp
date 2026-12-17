@@ -398,6 +398,13 @@ bool has_mpl_triple(const assets::Mesh& mesh, const assets::Material& m) {
     return true;                                      // classic WLD opaque region
 }
 
+// The capture tools' names for the light grid's buffers (render/debug_labels.h).
+void name_light_grid(VkDevice device, const ZoneLightBuffers& buffers) {
+    name_buffer(device, buffers.grid[0].buffer, "zone lights");
+    name_buffer(device, buffers.grid[1].buffer, "zone light grid cells");
+    name_buffer(device, buffers.grid[2].buffer, "zone light grid indices");
+}
+
 } // namespace
 
 struct ZoneRenderer::Prepared {
@@ -558,6 +565,7 @@ void ZoneRenderer::upload(Prepared& p) {
     const auto& grid = particle_lamps_.grid;
     light_buffers_.grid[1] = upload.buffer(std::as_bytes(std::span(grid.cells)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     light_buffers_.grid[2] = upload.buffer(std::as_bytes(std::span(grid.indices)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    name_light_grid(vk_.device(), light_buffers_);
     lamp_shadows_ = LampShadowEntries(p.lamp_keys);
     lamp_count_ = static_cast<std::uint32_t>(p.lamp_keys.size());
     create_lamp_shadows(light_buffers_, lamp_count_);
@@ -568,6 +576,8 @@ void ZoneRenderer::upload(Prepared& p) {
     index_buffer_ = upload.buffer_pieces(std::as_bytes(std::span(p.indices)), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                                          kStagingBudget);
     vk_.check_device("ZoneRenderer index upload");
+    name_buffer(vk_.device(), vertex_buffer_.buffer, "zone vertices");
+    name_buffer(vk_.device(), index_buffer_.buffer, "zone indices");
     if (p.instances.empty()) p.instances.emplace_back();
     motions_ = std::move(p.motions);
     animations_ = std::move(p.animations);
@@ -576,6 +586,7 @@ void ZoneRenderer::upload(Prepared& p) {
     motion_rows_.clear();
     animated_frame_ = 0;
     instance_buffer_ = upload.buffer(std::as_bytes(std::span(p.instances)), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    name_buffer(vk_.device(), instance_buffer_.buffer, "zone instances");
     {
         // The motions' rows now and a frame ago (6 per motion; motion 0 the identity), one buffer per frame in flight:
         // the identity until animate_instances writes them.
@@ -2456,6 +2467,7 @@ void ZoneRenderer::refresh_light_grid(const assets::Zone& zone) {
             next.grid[0] = upload.buffer(data.lights, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             next.grid[1] = upload.buffer(std::as_bytes(std::span(grid.cells)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             next.grid[2] = upload.buffer(std::as_bytes(std::span(grid.indices)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            name_light_grid(vk_.device(), next);
             upload.submit();
             vk_.check_device("refresh fire lights");
         },

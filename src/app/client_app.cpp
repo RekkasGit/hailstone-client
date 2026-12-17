@@ -14,6 +14,7 @@
 #include "ui/lua/window_replay.h"
 #include "core/wipe.h"
 #include "render/culling.h"
+#include "render/debug_labels.h"
 #include "render/vk_util.h"
 #include "game/visual_surface_patch.h"
 #include "game/zone_exits.h"
@@ -1109,20 +1110,31 @@ int ClientApp::run() {
                             });
                     }
                     shadow_rec.record(*f);
+                    // The capture tools' label of each timed pass (VkContext::gpu_pass), closed by its mark.
+                    const bool cascades = shadows && cascade_layers > 0;
+                    vk_.gpu_pass(*f, cascades ? "sun shadows" : "cover and water maps");
                     for (std::size_t i = 0; i < shadow_layers_.size(); ++i) {
-                        vk_.begin_shadow_cascade(*f, shadow_layers_[i], true);
-                        shadow_rec.execute(*f, i);
-                        vk_.end_shadow_cascade(*f);
+                        {
+                            const render::DebugLabel label(f->cmd, render::shadow_layer_label(shadow_layers_[i]));
+                            vk_.begin_shadow_cascade(*f, shadow_layers_[i], true);
+                            shadow_rec.execute(*f, i);
+                            vk_.end_shadow_cascade(*f);
+                        }
                         // Timed between the renderings (the cascades come first in shadow_layers_).
-                        if (shadows && i + 1 == cascade_layers) vk_.gpu_mark(*f, "sun shadows");
+                        if (cascades && i + 1 == cascade_layers) {
+                            vk_.gpu_mark(*f, "sun shadows");
+                            vk_.gpu_pass(*f, "cover and water maps");
+                        }
                     }
                     shadow_rec.reset();
                     lap.mark("shadow layers recorded");
                     vk_.gpu_mark(*f, "cover and water maps");
                 } else {
+                    vk_.gpu_pass(*f, "sun shadows");
                     if (shadows)
                         for (std::uint32_t c = 0; c < render::kShadowCascades; ++c) {
                             if (!(shadow_cascades_drawn_ & (1u << c))) continue;
+                            const render::DebugLabel label(f->cmd, render::shadow_layer_label(c));
                             vk_.begin_shadow_cascade(*f, c);
                             zone_renderer_->draw_shadow(*f, c);
                             if (actor_renderer_) actor_renderer_->draw_shadow(*f, c);
@@ -1131,8 +1143,10 @@ int ClientApp::run() {
                         }
                     lap.mark("sun shadows");
                     vk_.gpu_mark(*f, "sun shadows");
+                    vk_.gpu_pass(*f, "cover and water maps");
                     for (std::uint32_t layer : {render::kCoverLayer, render::kWaterLayer}) {
                         if (!(layer == render::kCoverLayer ? draw_cover : draw_water)) continue;
+                        const render::DebugLabel label(f->cmd, render::shadow_layer_label(layer));
                         vk_.begin_shadow_cascade(*f, layer);
                         zone_renderer_->draw_shadow(*f, layer);
                         if (world_objects_) world_objects_->draw_shadow(*f, layer);
@@ -1142,6 +1156,7 @@ int ClientApp::run() {
                     vk_.gpu_mark(*f, "cover and water maps");
                 }
                 cover_drawn_ = covering;
+                vk_.gpu_pass(*f, "light shadows");
                 if (light_shadows)
                     render::draw_point_shadows(vk_, *f, point_shadows_, zone_->lights, point_builds, *zone_renderer_,
                                                actor_renderer_.get(), objects);
@@ -1149,6 +1164,7 @@ int ClientApp::run() {
                 vk_.gpu_mark(*f, "light shadows");
             }
         }
+        vk_.gpu_pass(*f, "item previews, browser");
         for (auto& slot : previews_)
             if (slot.view) slot.view->record(*f); // the item previews' own passes (their images)
         if (web_textures_) { // the browser tabs' changes; without a browser, only the retired textures reaped
@@ -1160,6 +1176,7 @@ int ClientApp::run() {
         // The sky this frame. The sky is drawn while SetFog leaves CDisplay +0x2d38 set (cleared under water, in lava
         // and with fog ending before 101).
         render::SkyFrame sky_frame{sky_hour, t, horizon_haze};
+        vk_.gpu_pass(*f, "sky prepare (clouds)");
         const bool sky_drawn = scene && sky_renderer_ && (!fog_frame || fog_frame->sky);
         if (sky_drawn && modern) {
             // The open sky's daylight under this weather, for the sky and its clouds.
@@ -1253,10 +1270,18 @@ int ClientApp::run() {
                     return;
                 }
                 // Recorded on the workers: the mark is a job of its own, run between the jobs queued before and after
-                // it (each job is a secondary buffer, executed in order).
+                // it (each job is a secondary buffer, executed in order). The jobs queued since the last mark carry
+                // its name as their label, inside their own buffers.
+                rec.label(name);
                 const int query = vk_.reserve_gpu_mark(fr, name);
                 if (query >= 0)
                     rec.add(fr, &kGpuMarkLane, [this, query](const render::FrameInfo& r) { vk_.write_gpu_mark(r.cmd, query); });
+                rec.label(nullptr);
+            };
+            // The label of the pass a scene_mark ends, opened where it begins; recorded on the workers, the jobs are
+            // labelled at the mark instead.
+            const auto scene_pass = [&](const render::FrameInfo& fr, const char* name) {
+                if (!rec.active()) vk_.gpu_pass(fr, name);
             };
             // The land round an outdoor zone (render/horizon.h), under an open sky or none (not the planes' and
             // Luclin's painted skies). Set before the first draw is queued: a queued draw runs at rec.flush and reads
@@ -1266,6 +1291,7 @@ int ClientApp::run() {
             if (zone_renderer_) zone_renderer_->set_distant(distant);
             if (flora_renderer_) flora_renderer_->set_distant(distant);
             const auto draw_background = [&] {
+                scene_pass(*f, "sky");
                 if (sky_drawn)
                     rec.add(*f, sky_renderer_.get(), [&](const render::FrameInfo& fr) {
                         sky_renderer_->draw(fr, proj, camera_.view(), sky_frame);
@@ -1290,6 +1316,7 @@ int ClientApp::run() {
             const bool zone_late = prepass && zone_renderer_ && zone_renderer_->colour_after_opaque() &&
                                    !world_decals && !silhouette;
             const auto draw_zone_colour = [&] {
+                scene_pass(*f, "zone");
                 if (zone_renderer_)
                     rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
                         zone_renderer_->draw(fr, vp, camera_.position, lit, t, first);
@@ -1299,6 +1326,7 @@ int ClientApp::run() {
             };
             if (zone_renderer_)
             {
+                scene_pass(*f, "zone depth prepass");
                 if (prepass)
                     rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
                         zone_renderer_->draw_depth(fr, vp, camera_.position, lit, t);
@@ -1313,6 +1341,7 @@ int ClientApp::run() {
             // Keep the sky in the opaque water copy. The objects' glass and glows
             // wait for the opaque actors and grass, like translucent actor parts.
             if (!background_first) draw_background();
+            scene_pass(*f, "objects");
             if (world_objects_ && world_objects_->has_instances()) {
                 world_objects_->set_brightness(brightness);
                 rec.add(*f, world_objects_.get(), [&](const render::FrameInfo& fr) {
@@ -1359,6 +1388,7 @@ int ClientApp::run() {
                 for (std::size_t i = 0; i < take; ++i) flora_pushers_.push_back(near[i].second);
                 flora_renderer_->set_pushers(flora_pushers_);
             }
+            scene_pass(*f, "actors");
             const std::unordered_set<std::uint32_t>* modelled = nullptr;
             // The isometric camera's silhouette of the player (and its mount), where the zone or an object still
             // hides them: before the characters, which cover it where the player is in sight.
@@ -1380,6 +1410,7 @@ int ClientApp::run() {
                 });
             lap.mark(rec.active() ? "actors queued" : "actors draw");
             scene_mark(*f, "actors");
+            scene_pass(*f, "spawns");
             if (in_game) {
                 const auto hidden = hidden_spawn();
                 rec.add(*f, actors_lane, [&, hidden](const render::FrameInfo& fr) {
@@ -1404,12 +1435,14 @@ int ClientApp::run() {
                 lap.mark("scene record (opaque)");
                 vk_.begin_translucent(*f, zone_renderer_ && zone_renderer_->water_in_view(vp));
             }
+            scene_pass(*f, "depth copy, flora");
             if (flora_renderer_ && grass_)
                 rec.add(*f, flora_renderer_.get(), [&](const render::FrameInfo& fr) {
                     flora_renderer_->draw(fr, vp, camera_.position, t, frame_lighting_, modern);
                 });
             lap.mark(rec.active() ? "flora queued" : "flora draw");
             scene_mark(*f, "depth copy, flora");
+            scene_pass(*f, "translucent, weather, particles");
             if (world_objects_)
                 rec.add(*f, world_objects_.get(), [&](const render::FrameInfo& fr) {
                     world_objects_->draw(fr, vp, camera_.position, lit, render::ObjectPhase::Translucent);

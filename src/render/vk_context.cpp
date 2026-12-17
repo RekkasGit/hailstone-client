@@ -22,6 +22,7 @@
 #include "core/path_utf8.h"
 #include "platform/paths.h"
 #include "platform/window.h"
+#include "render/debug_labels.h"
 #include "render/descriptor_limits.h"
 #include "render/device_build.h"
 #include "render/device_fault.h"
@@ -77,6 +78,7 @@ static VkResult timed_pipeline(VkDevice device, VkPipelineCache cache, Info info
     VkPipeline pipeline{};
     const auto r = create(device, cache, 1, &info, nullptr, &pipeline);
     *out = r == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
+    name_pipeline(device, *out, family); // the capture tools' name (render/debug_labels.h)
     if (timing) {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         const bool valid = r == VK_SUCCESS && (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT);
@@ -561,6 +563,7 @@ void VkContext::destroy() {
     }
     if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
     if (messenger_) vkDestroyDebugUtilsMessengerEXT(instance_, messenger_, nullptr);
+    set_debug_utils({}); // its functions go with the instance
     if (instance_) vkDestroyInstance(instance_, nullptr);
 }
 
@@ -616,13 +619,15 @@ void VkContext::create_instance(bool validation) {
         surface_maintenance_khr_ = optional_instance_extension(VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
         surface_maintenance_ext_ = optional_instance_extension(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
     }
+    // The capture tools' labels and names (render/debug_labels.h), wherever the loader has them.
+    bool debug_utils = optional_instance_extension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     std::vector<const char*> layers;
     VkInstanceCreateFlags flags = chosen.portability ? VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR : 0;
 
     if (validation) {
         if (has_layer("VK_LAYER_KHRONOS_validation")) {
             layers.push_back("VK_LAYER_KHRONOS_validation");
-            extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            if (!std::exchange(debug_utils, true)) extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         } else {
             log::warn("validation requested but VK_LAYER_KHRONOS_validation is not installed");
             validation = false;
@@ -651,6 +656,7 @@ void VkContext::create_instance(bool validation) {
     vk_check(vkCreateInstance(&info, nullptr, &instance), "vkCreateInstance");
     instance_ = instance;
     volkLoadInstance(instance_);
+    set_debug_utils(debug_utils ? load_debug_utils(vkGetInstanceProcAddr, instance_) : DebugUtilsApi{});
 
     if (validation) {
         VkDebugUtilsMessengerCreateInfoEXT m{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
@@ -1263,6 +1269,25 @@ VkContext::Image VkContext::create_target(VkFormat format, VkImageUsageFlags usa
     return out;
 }
 
+void VkContext::name_target(const Image& image, const char* name) const {
+    name_image(device_, image.image, image.view, name);
+}
+
+void VkContext::name_scene_targets() const {
+    const std::pair<const Image*, const char*> targets[] = {
+        {&scene_msaa_, "scene colour (multisampled)"}, {&scene_resolved_, "scene colour"}, {&depth_, "scene depth"},
+        {&depth_resolved_, "scene depth (resolved)"}, {&water_color_, "opaque colour copy"},
+        {&water_depth_, "opaque depth copy"}, {&ao_, "ambient occlusion"}, {&ao_depth_, "ambient occlusion depth"},
+        {&fog_half_, "zone fog (half size)"}, {&upscale_source_, "upscale source"}, {&upscaled_, "upscaled"},
+        {&object_motion_, "object motion"}, {&reactive_, "reactive mask"}, {&lit_, "temporal colour"},
+        {&motion_, "motion"}, {&fsr3_output_, "FSR 3 output"}, {&generated_, "generated frame"},
+        {&overlay_, "UI (frame generation)"},
+    };
+    for (const auto& [image, name] : targets) name_target(*image, name);
+    for (const Image& h : history_) name_target(h, "temporal history");
+    for (const Image& p : pictures_) name_target(p, "frame generation picture");
+}
+
 void VkContext::destroy_target(Image& image) {
     if (image.view) vkDestroyImageView(device_, image.view, nullptr);
     if (image.image) vmaDestroyImage(allocator_, image.image, image.alloc);
@@ -1305,6 +1330,7 @@ void VkContext::create_bloom_targets(bool full) {
         bloom_extent_[i] = {std::max(1u, extent.width >> (i + 1)), std::max(1u, extent.height >> (i + 1))};
         bloom_[i] = create_target(kSceneFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                                   VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, bloom_extent_[i]);
+        name_target(bloom_[i], "bloom level");
     }
 }
 
@@ -1408,6 +1434,7 @@ void VkContext::create_scene_targets() {
         overlay_ = create_target(swapchain_format_, kUsage, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, extent_);
         frame_gen_->resize(scene_extent_);
     }
+    name_scene_targets();
     history_valid_ = false; // new targets hold nothing
     picture_ready_ = false;
     write_post_descriptors();
@@ -1853,6 +1880,7 @@ void VkContext::set_zone_fog_field(const ZoneFogField& field) {
 void VkContext::draw_zone_fog(const FrameInfo& frame, const AoView& view, float depth_x, float depth_y) {
     const ZoneFogView& fog = *zone_fog_view_;
     VkCommandBuffer cmd = frame.cmd;
+    gpu_pass(frame, "zone fog (half size)");
     // The march, at half the scene's size: every texel written (the last frame's upsample read it).
     image_barrier(cmd, fog_half_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
@@ -1891,6 +1919,7 @@ void VkContext::draw_zone_fog(const FrameInfo& frame, const AoView& view, float 
     vkCmdDraw(cmd, 3, 1, 0, 0);
     vkCmdEndRendering(cmd);
     gpu_mark(frame, "zone fog (half size)");
+    gpu_pass(frame, "zone fog (over the scene)"); // to the caller's mark
 
     // Over the scene: the resolve (or the scene's own drawing) wrote its colour; the upsample blends over it.
     image_barrier(cmd, fog_half_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -2569,6 +2598,7 @@ std::optional<FrameInfo> VkContext::begin_frame_commands_impl() {
     ++frames_begun_;
     remember_marker("frame start");
     recording_ = true;
+    pass_label_.reset(); // one left open went with an abandoned frame's commands (its buffer is reset)
     // The passes' GPU time: the slot's last frame is done (its fence above), so its timestamps are read, then the
     // slot starts again.
     read_gpu_marks(frame_index_);
@@ -2788,9 +2818,13 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
         return false;
     }
     VkCommandBuffer cmd = frame.cmd;
+    // A scene drawn from secondary buffers has nothing but their execution in its rendering: no label there.
+    if (!scene_secondary_) gpu_pass(frame, timing_section);
     vkCmdEndRendering(cmd);
     // The split's resolve and copies, timed on their own.
     gpu_mark(frame, timing_section);
+    // The copies (or the compute pass's own labels) under a label of their own, outside the timer's rows.
+    if (!pass) begin_debug_label(cmd, "scene copies");
     // Resolved depth uses sample zero. Decals need just the depth snapshot;
     // water uses both copies after the opaque actors have been drawn.
     const Image& depth = depth_resolved_.image ? depth_resolved_ : depth_;
@@ -2855,6 +2889,7 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
         image_barrier(cmd, depth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                       VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, depth_sync.attachment.stages,
                       depth_sync.attachment.access, depth_sync.attachment.stages, depth_sync.attachment.access);
+    if (!pass) end_debug_label(cmd);
     begin_scene_rendering(cmd, true, glm::vec4(0.0f), last);
     if (!pass) opaque_depth_snapshot_ready_ = true;
     return true;
@@ -2869,7 +2904,8 @@ void VkContext::set_zone_post_effects(const std::array<float, 6>& levels, std::u
 void VkContext::begin_overlay(const FrameInfo& frame) {
     if (!scene_open_) return;
     scene_open_ = false;
-    scene_secondary_ = false; // the next frame's scene says again (set_scene_secondary)
+    // The next frame's scene says again (set_scene_secondary).
+    const bool scene_secondary = std::exchange(scene_secondary_, false);
     // This frame's AO view (set_ao_view), used up here.
     const std::optional<AoView> taken = scene_options_.modern_lighting ? ao_view_ : std::nullopt;
     ao_view_.reset();
@@ -2886,6 +2922,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     const bool taa = view && temporal() && prep_pipeline_;
     if (!taa) history_valid_ = false;
     VkCommandBuffer cmd = frame.cmd;
+    if (!scene_secondary) gpu_pass(frame, "scene end (resolve)");
     vkCmdEndRendering(cmd);
     // The scene's last resolve (a worker-recorded scene's passes are marked inside its buffers: reserve_gpu_mark).
     gpu_mark(frame, "scene end (resolve)");
@@ -2932,6 +2969,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     const AoTestOptions& ao_test = scene_options_.ao_test;
     const bool mips = ao && ao_mips_pipeline_ && !scene_options_.quality.horizons && !ao_test.reference;
     if (mips) {
+        gpu_pass(frame, "ambient occlusion depth");
         const glm::vec4 terms(depth_x, depth_y, 0.0f, 0.0f);
         draw_into(cmd, ao_depth_, ao_depth_extent_, ao_mips_pipeline_, ao_mips_layout_, ao_set_, &terms, sizeof(terms));
         gpu_mark(frame, "ambient occlusion depth");
@@ -2944,6 +2982,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     if (ao) {
+        gpu_pass(frame, "ambient occlusion");
         VkRenderingAttachmentInfo target{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         target.imageView = ao_.view;
         target.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -2999,6 +3038,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     const float scene_bloom = taken ? scene_options_.bloom : 0.0f;
     const bool bloom = bloom_full_ && (weather_bloom > 0.0f || scene_bloom > 0.0f) && bloom_down_pipeline_;
     if (bloom) {
+        gpu_pass(frame, "bloom");
         draw_bloom(cmd);
         gpu_mark(frame, "bloom");
     } else {
@@ -3006,6 +3046,8 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     }
+    // The upscalers' passes and the post pass, to the first "upscale and post" mark below.
+    gpu_pass(frame, "upscale and post");
     // The 3D view fills its rectangle (/viewport, set_scene_rect); the rest of the image is black under the UI.
     const VkRect2D area = scene_area_;
     PostPush push;
@@ -3182,6 +3224,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
             draw_into(cmd, picture, view_extent_, post_upscale_pipeline_, post_layout_, post_set, &into, sizeof(into));
         }
         gpu_mark(frame, "upscale and post");
+        gpu_pass(frame, "UI"); // to end_frame's mark
         fg_temporal_ = temporal_output;
         fg_history_kept_ = kept_history;
         // The UI's image: cleared to nothing; the UI's blending leaves its colour premultiplied and its alpha the
@@ -3221,6 +3264,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         vkCmdDraw(cmd, 3, 1, 0, 0);
     }
     gpu_mark(frame, "upscale and post");
+    gpu_pass(frame, "UI"); // the UI draws into this rendering, to end_frame's mark
 }
 
 void VkContext::begin_overlay_rendering(VkCommandBuffer cmd, VkImageView view, VkAttachmentLoadOp load,
@@ -3447,7 +3491,20 @@ void VkContext::read_frame_gen_time(std::uint32_t frame_slot) {
     (fg_query_state_[frame_slot] == 2 ? fg_stats_.gpu_ms : fg_stats_.gpu_real_ms) = ms;
 }
 
+void VkContext::gpu_pass(const FrameInfo& frame, const char* name) {
+    if (recording_ && name) pass_label_.open(frame.cmd, name);
+}
+
+void VkContext::end_gpu_pass(const FrameInfo& frame, const char* name) {
+    const char* open = pass_label_.name();
+    if (pass_label_.close(frame.cmd, name) || !name) return;
+    static bool warned = false;
+    if (!std::exchange(warned, true))
+        log::warn("VkContext: the pass label \"{}\" was closed by the mark \"{}\"", open, name);
+}
+
 void VkContext::gpu_mark(const FrameInfo& frame, const char* name) {
+    if (recording_) end_gpu_pass(frame, name);
     if (recording_ && name) remember_marker(name);
     if (!recording_ || !gpu_timing_ || !gpu_started_[frame.frame_slot]) return;
     auto& marks = gpu_marks_[frame.frame_slot];
@@ -3674,6 +3731,7 @@ void VkContext::end_frame_impl(const FrameInfo& frame, FrameOutcome& outcome) {
     bool synthesized = false;
     if (frame_gen) {
         overlay_open_ = false;
+        gpu_pass(frame, "frame generation");
         // A --screenshot-generated readback may follow (shot_generated below, which needs this too).
         generated = finish_frame_gen(frame, !screenshot_path_.empty() && screenshot_generated_ && !screenshot_sink_, synthesized);
         gpu_mark(frame, "frame generation");
@@ -3803,6 +3861,7 @@ void VkContext::end_frame_impl(const FrameInfo& frame, FrameOutcome& outcome) {
         gpu_shared_cache_->record_release(f.shared_release, shared);
         vk_check(vkEndCommandBuffer(f.shared_release), "end shared-image release commands");
     }
+    end_gpu_pass(frame, nullptr);
     vk_check(vkEndCommandBuffer(frame.cmd), "vkEndCommandBuffer");
 
     // The frame's image, and under frame generation the in-between frame's too.
@@ -4211,6 +4270,7 @@ bool VkContext::replace_shadow_map(std::uint32_t requested, bool point, std::uin
             point_alloc_ = allocation;
             point_array_view_ = array;
             point_layer_views_ = std::move(faces);
+            name_image(device_, point_image_, point_array_view_, "light shadow cubes");
             point_size_ = size;
             point_slots_ = slots;
             ++point_generation_;
@@ -4220,6 +4280,7 @@ bool VkContext::replace_shadow_map(std::uint32_t requested, bool point, std::uin
             shadow_alloc_ = allocation;
             shadow_array_view_ = array;
             std::copy(faces.begin(), faces.end(), shadow_layer_views_.begin());
+            name_image(device_, shadow_image_, shadow_array_view_, "sun shadow map");
             shadow_size_ = size;
             ++shadow_generation_;
         }

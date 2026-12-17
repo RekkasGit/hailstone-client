@@ -58,6 +58,7 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
             log::debug("light shadow {}: light {} at ({:.0f}, {:.0f}, {:.0f}), reach {:.0f}", slot,
                        s.light, l.position.x, l.position.y, l.position.z, l.radius);
         zone.point_reach(l.position, l.radius, reach, true);
+        const DebugLabel label(frame.cmd, "light cube (cached)");
         for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
             vk.begin_point_shadow(frame, slot, face, true);
             zone.draw_point_shadow(frame, l.position, l.radius, reach.chunks, face);
@@ -77,6 +78,7 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
         if (!d.used) continue;
         const std::uint32_t cube = shadows.dynamic_cube(k);
         zone.point_reach(d.position, d.radius, reach);
+        const DebugLabel label(frame.cmd, "light cube (moving light)");
         for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
             vk.begin_point_shadow(frame, cube, face, true);
             zone.draw_point_shadow(frame, d.position, d.radius, reach.chunks, face);
@@ -93,6 +95,7 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
         const std::uint32_t live = shadows.cube_of(slot);
         // The cache as it is now: a slot redrawn above has none yet.
         const auto occluder = shadows.occluder(slot, zone.shadow_texture_ms());
+        const DebugLabel label(frame.cmd, "light cube (live)");
         vk.copy_point_shadow(frame, slot, live);
         for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
             vk.begin_point_shadow(frame, live, face, false);

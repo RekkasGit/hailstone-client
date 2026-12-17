@@ -19,6 +19,7 @@
 #include <vk_mem_alloc.h>
 
 #include "render/render_quality.h"
+#include "render/debug_labels.h"
 #include "render/frame_gen.h"
 #include "render/frame_gen_logic.h"
 #include "render/gpu_timer.h"
@@ -391,6 +392,11 @@ public:
     void set_gpu_timing(bool on) { gpu_timing_ = on && timestamp_capable(); }
     bool timestamp_capable() const { return timestamp_period_ns_ > 0.0f && !gpu_queries_failed_; }
     void gpu_mark(const FrameInfo& frame, const char* name);
+    // Opens the capture tools' label of the pass whose gpu_mark has the same `name` (render/debug_labels.h), on the
+    // frame's command buffer; that mark, the next gpu_pass or the frame's end closes it. Done whether or not the
+    // passes are timed. Not inside a rendering whose contents are secondary buffers: their jobs carry the label
+    // (SceneRecorder::label).
+    void gpu_pass(const FrameInfo& frame, const char* name);
     // A mark inside worker-recorded secondary buffers (render/scene_recorder.h): reserve_gpu_mark takes the frame's
     // next timestamp for `name` on the frame's thread, in the order the commands will run, and returns its query (-1
     // when gpu_mark would write nothing); write_gpu_mark writes it into a secondary buffer, from any thread.
@@ -767,6 +773,9 @@ private:
     Image create_target(VkFormat format, VkImageUsageFlags usage, VkSampleCountFlagBits samples,
                         VkImageAspectFlags aspect, VkExtent2D extent = {});
     void destroy_target(Image& image);
+    // The capture tools' names (render/debug_labels.h) for a target, and for every scene target made.
+    void name_target(const Image& image, const char* name) const;
+    void name_scene_targets() const;
     void begin_overlay_rendering(VkCommandBuffer cmd, VkImageView view, VkAttachmentLoadOp load, float clear_alpha);
     void create_hud_cache();
     void destroy_hud_cache();
@@ -880,6 +889,10 @@ private:
     std::vector<GpuSection> gpu_sections_;
     std::uint64_t gpu_sections_serial_ = 0;
     void read_gpu_marks(std::uint32_t frame_slot);
+    PassLabel pass_label_; // gpu_pass's open label
+    // Ends gpu_pass's label at the mark `name` (nullptr: the frame's end); a label that does not match its mark is
+    // logged once, to keep the capture's groups the timer's rows.
+    void end_gpu_pass(const FrameInfo& frame, const char* name);
     VkPipeline fg_synth_pipeline_ = VK_NULL_HANDLE;
     VkPipeline fg_composite_pipeline_ = VK_NULL_HANDLE;
     VkPipeline rcas_picture_pipeline_ = VK_NULL_HANDLE; // RCAS into a picture (kUpscaleFormat), not the swapchain

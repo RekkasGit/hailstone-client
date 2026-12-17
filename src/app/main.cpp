@@ -74,6 +74,7 @@
 #include "platform/window.h"
 #include "game/sky_clock.h"
 #include "render/camera.h"
+#include "render/debug_labels.h"
 #include "render/vk_context.h"
 #include "render/sky_renderer.h"
 #include "render/zone_renderer.h"
@@ -1840,6 +1841,8 @@ int main(int argc, char** argv) {
                 zone_renderer->set_animation_time(static_cast<std::uint64_t>(std::max(t, 0.0) * 1000.0));
                 if (zone_renderer->set_shadow_time(t)) shadow_cache.invalidate();
                 if (opts.modern) {
+                    // The capture tools' label of each timed pass (VkContext::gpu_pass), closed by its mark.
+                    vk.gpu_pass(*f, "frame start, uploads");
                     // --crowd, in the client's order: animated before the lighting, posed once the point shadows'
                     // reach is known, then lit.
                     if (crowd) crowd->animate(vk, camera, view, dt);
@@ -1953,20 +1956,24 @@ int main(int argc, char** argv) {
                         crowd->end_frame(!opts.frames || frame >= timed_from);
                     }
                     vk.gpu_mark(*f, "frame start, uploads");
+                    vk.gpu_pass(*f, "light shadows");
                     if (vk.point_shadow_slots() > 0)
                         render::draw_point_shadows(vk, *f, point_shadows, zone->lights, point_builds, *zone_renderer,
                                                    crowd ? crowd->actors.get() : nullptr);
                     vk.gpu_mark(*f, "light shadows");
+                    vk.gpu_pass(*f, "sun shadows");
                     if (!shadows) shadow_cache.invalidate();
                     if (shadows)
                         for (std::uint32_t c = 0; c < render::kShadowCascades; ++c) {
                             if (!(shadow_cascades_drawn & (1u << c))) continue;
+                            const render::DebugLabel label(f->cmd, render::shadow_layer_label(c));
                             vk.begin_shadow_cascade(*f, c);
                             zone_renderer->draw_shadow(*f, c);
                             if (crowd) crowd->actors->draw_shadow(*f, c);
                             vk.end_shadow_cascade(*f);
                         }
                     vk.gpu_mark(*f, "sun shadows");
+                    vk.gpu_pass(*f, "cover and water maps");
                     // Each map only when what it shows has changed (render/cover_map.h).
                     const std::uint64_t contents =
                         render::cover_contents(zone_renderer->id(), vk.shadow_generation(), 0);
@@ -1978,6 +1985,7 @@ int main(int argc, char** argv) {
                         watering && zone_renderer->map_moves(render::kWaterLayer));
                     for (std::uint32_t layer : {render::kCoverLayer, render::kWaterLayer}) {
                         if (!(layer == render::kCoverLayer ? draw_cover : draw_water)) continue;
+                        const render::DebugLabel label(f->cmd, render::shadow_layer_label(layer));
                         vk.begin_shadow_cascade(*f, layer);
                         zone_renderer->draw_shadow(*f, layer);
                         vk.end_shadow_cascade(*f);
@@ -1987,6 +1995,7 @@ int main(int argc, char** argv) {
             }
             // The sky this frame; its volumetric clouds are marched before the scene begins (as the client).
             render::SkyFrame sky_frame{sky_hour, t, horizon_haze};
+            vk.gpu_pass(*f, "sky prepare (clouds)");
             if (zone_renderer && opts.modern) {
                 render::Daylight day = render::daylight(sky_hour, true, moon_phase, blood_moon);
                 render::apply_storm(day, weather_look.storm);
@@ -2068,6 +2077,7 @@ int main(int argc, char** argv) {
                 };
                 // Classic draws all zone parts together; WLD details can blend over uncovered samples.
                 const bool background_first = !opts.modern || zone_renderer->opaque_blends_background();
+                if (opts.modern) vk.gpu_pass(*f, "sky");
                 if (background_first) draw_background();
                 // The land round an outdoor zone, under an open sky or none (not the planes' painted skies).
                 const bool distant = opts.modern && outdoor && !opts.no_horizon &&
@@ -2077,6 +2087,7 @@ int main(int argc, char** argv) {
                 if (opts.modern) {
                     // The water reads the opaque world (VkContext::begin_translucent).
                     vk.gpu_mark(*f, "sky");
+                    vk.gpu_pass(*f, "zone depth prepass");
                     zone_renderer->draw_depth(*f, vp, camera.position, draw_view, t);
                     vk.gpu_mark(*f, "zone depth prepass");
                     if (zone_renderer->gpu_visibility()) zone_renderer->cull_opaque(*f);
@@ -2084,32 +2095,39 @@ int main(int argc, char** argv) {
                     // (ZoneRenderer::colour_after_opaque).
                     const bool zone_late = zone_renderer->colour_after_opaque();
                     const auto draw_zone = [&] {
+                        vk.gpu_pass(*f, "zone");
                         zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
                         vk.gpu_mark(*f, "zone");
                     };
                     if (!zone_late) draw_zone();
                     if (crowd) {
                         // Their blended and additive parts wait for the flora (ActorPhase), as in the client.
+                        vk.gpu_pass(*f, "actors");
                         crowd->actors->draw_prepared(*f, vp, camera.position, draw_view, render::ActorPhase::Opaque);
                         vk.gpu_mark(*f, "actors");
                     }
                     if (zone_late) draw_zone();
+                    vk.gpu_pass(*f, "flora");
                     if (flora_renderer) flora_drawn = flora_renderer->draw(*f, vp, camera.position, t, frame_lighting, true);
                     vk.gpu_mark(*f, "flora");
                     // Before the colour copy (water reflects the sky) and every translucent draw.
+                    vk.gpu_pass(*f, "sky");
                     if (!background_first) draw_background();
                     vk.gpu_mark(*f, "sky");
                     vk.begin_translucent(*f, zone_renderer->water_in_view(vp));
                     if (crowd) {
+                        vk.gpu_pass(*f, "depth copy, actors translucent");
                         crowd->actors->draw_prepared(*f, vp, camera.position, draw_view,
                                                      render::ActorPhase::Translucent);
                         vk.gpu_mark(*f, "depth copy, actors translucent");
                     }
+                    vk.gpu_pass(*f, "depth copy, translucent");
                     zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Translucent);
                     vk.gpu_mark(*f, "depth copy, translucent");
                 } else {
                     zone_renderer->draw(*f, vp, camera.position, draw_view, t);
                 }
+                vk.gpu_pass(*f, "particles, fire, weather");
                 if (zone_particles)
                     zone_particles->draw(*f, vp, camera.view(), opts.modern ? render::kParticleGlow : 1.0f, !opts.modern,
                                          opts.modern ? &frame_lighting : nullptr);
