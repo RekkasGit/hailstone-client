@@ -132,7 +132,7 @@ In modern lighting this switch also changes grass, ground and character shading.
 
 - Grass blades vary in height, width, lean and colour. Their roots stay inside the same ground patch.
   The current and previous animation frames use the same placement. Light through the tips is warmer
-  in the sun and fades in shadow. The number of blades still follows Grass Density.
+  in the sun and fades in shadow. The number of tufts follows Grass Density.
 - World-space noise changes the proportions of adjacent terrain layers only where both are present.
   Single-texture natural ground gets a subtle colour variation on upward-facing surfaces.
 - Named cloth, leather, metal, skin and fur materials scatter sunlight differently. Classic bear and
@@ -506,6 +506,27 @@ Set `HAILSTONE_PIPELINE_TIMING=1` to log creation time by pipeline family. Drive
 cache hits are reported only with valid Vulkan creation feedback. These are pipeline creation costs, separate
 from the GPU pass timestamps recorded by `--gpu-timing`.
 
+### GPU captures
+
+A frame captured with RenderDoc, or traced for the Radeon GPU Profiler, carries `VK_EXT_debug_utils` labels and names
+(`render/debug_labels.h`). The client enables the instance extension wherever the Vulkan loader offers it; without it,
+every label and name call does nothing.
+
+- Each pass the GPU timer measures (`--gpu-timing`, the performance window's "GPU passes") is a label of the same
+  name, so a capture's groups match the `bench-gpu` rows: `VkContext::gpu_pass` opens it where the pass begins, its
+  `gpu_mark` closes it.
+- Inside them: one label per sun cascade and for the cover and water maps, one per light cube (cached, moving or
+  live) round its six faces, and `scene copies` for the opaque scene's copies.
+- With `display.parallel_record`, the scene's draws are in secondary command buffers. A label cannot span them, so
+  each job's buffer carries the label of its pass (`SceneRecorder::label`), and the primary buffer has none inside the
+  scene's rendering.
+- Names: each pipeline by its family (as `HAILSTONE_PIPELINE_TIMING` logs it), each shader module by its file, the
+  scene's render targets, the shadow maps and the zone's vertex, index, instance and light grid buffers.
+
+The labels are on whenever the extension is. They are constant strings, so recording them formats and allocates
+nothing; a frame records a few dozen, or one per job when recorded on the workers. They change neither the picture
+nor what the validation layer reports.
+
 ### Zone viewer: a crowd
 
 `--crowd N` (with `--lighting modern`; at most 1000) stands N NPCs in front of the zone viewer's camera, to measure
@@ -525,6 +546,11 @@ build/hailstone/hailstone --zone bazaar --pos X Y Z --stand --look YAW 0 --light
   draws it with the client's calls in its order: `animate_spawns`, the pose once the point shadows' reach is known,
   the lighting with the ambient probe, the sun cascades and the light cubes, the opaque parts after the zone, the
   blended ones after the flora.
+- **Carried lights:** `--crowd-lights N` gives the first N NPCs (the nearest rows) a light, the carried light types
+  1 to 15 (`game::carried_light`) in turn, so the dynamic-light loops have work as in a busy zone (about 40 in a live
+  Bazaar frame). They are made and ordered as the client makes another carrier's light
+  (`game::spawn_carried_light`, then `game::select_carried_lights` ahead of the effects and the zone's lights, the
+  default Carried Light Stacking), without a player's light. The log adds `crowd: K carry a light`.
 - **Waiting:** `--frames` and `--bench` count from when the crowd is dressed (every model and look in), at most 60
   seconds.
 - **Exact comparisons:** give `--no-dither` too. The dither pattern moves with a frame counter the dressing wait also
@@ -953,7 +979,7 @@ In the modern lighting the scene is split for the water:
    alpha-tested parts (`render::ActorPhase::Opaque`).
 2. `begin_translucent` copies the resolved colour and depth (sample 0) into images `shadow_set()` binds as 1 and 2.
 3. Drawing continues into the same targets:
-   - grass: opaque, but left out of the copies so the target ring lies on the ground under it;
+   - grass, which can cover the ring drawn on the ground beneath it,
    - characters' blended and additive parts (`ActorPhase::Translucent`, in every lighting): they write no depth, so
      grass drawn after them would cover a glass shield or a glow;
    - `ZonePhase::Translucent`: water, then blended and additive draws.
@@ -966,6 +992,14 @@ every lighting and in the viewers, so a character behind another is not shaded w
 parts, the blended and additive passes, the poses and the shadows keep their order. The picture is the same: the
 opaque pass writes depth without blending, and only two characters' surfaces at exactly the same depth in one sample
 could tell the orders apart.
+
+That pass is swept once per rasteriser state, each sweep nearest character first (`ActorRenderer::opaque_state_group`):
+the one-sided parts of EQ-wound meshes, the one-sided parts of EQG (mirrored) meshes, then all two-sided parts. So
+the cull mode and front face change at most a few times a pass instead of part by part; on AMD each change rolls the
+GPU context, and in a Bazaar crowd 390 rolls a frame stalled half the pass. A two-sided part keeps whatever front face
+is set, in every pass: without culling nothing reads it (the actor shaders read no `gl_FrontFacing`, the pipelines
+have no stencil or depth bias). Here too only surfaces at exactly the same depth in one sample, one part of each
+group, could tell the orders apart.
 
 A character draw pushes 32 bytes (`render::ActorPush`: texture slots, bone offset, tint, alpha reference, opacity,
 surface token, whether the part takes the fog), which AMD keeps in registers. What a whole view shares (its
@@ -984,6 +1018,12 @@ pixel is shaded once.
 - The pre-pass uses the colour pass's alpha test and discards every pixel `zone.frag` does (the isometric cut-away
   included); `zone.vert`'s position is `invariant`. Otherwise depths and edges would disagree between passes.
 - Zone geometry only: water stays out; objects, flora and characters keep their single pass.
+- The colour pass comes after the opaque objects, characters and spawn boxes (`ZoneRenderer::colour_after_opaque`):
+  where they cover the zone, its equal test fails and the zone is not shaded there. Not where WLD details blend over
+  the background, nor with the world decals or the isometric silhouette, which draw on the zone's colour before the
+  characters; then the zone is coloured first, as without the pre-pass. One difference remains: a sample where an
+  object's or character's depth equals the zone's exactly (coplanar surfaces) went to the object, drawn later with
+  greater-or-equal; it now goes to the zone, whose equal test passes there too, and to a blended overlay on it.
 - A zone builds both pipelines either way, so the switch needs no reload. Without the optional shader the zone draws
   the single pass, with a log warning.
 
@@ -1133,7 +1173,9 @@ Takish's red crystal torches (`TAKTORCH01`), `YKFLAME01` (black; its fireplace's
 - Named environment fixtures keep their sprites on a server update. Their generated light moves with the fixture
   and ends when it stops emitting. Setting environment particle density to zero leaves mesh fires and authored
   lights. The client rebuilds the generated lamps together to preserve shared sources, updates the grid once
-  per changed frame and rebinds each frame slot after its fence. Device recovery restores the changes.
+  per changed frame and rebinds each frame slot after its fence. A refresh builds the grid, shadow entries
+  and lamp constants together before retiring the old buffers. A failed upload frees only the partial replacement.
+  Device recovery restores the changes.
 - A flame with no zone light within 30 units gets one of its own, in its hue (EQG zones such as argath have flames and
   no lights).
 - A flame with a non-finite place or size, or over 1000 units wide or tall (a broken zone file), is dropped before the
@@ -1269,7 +1311,7 @@ Both are Hailstone's, on the Options window's sliders and the gamepad pack's Gra
 - **Flora Distance** (`display.flora_distance`), the reach: 400 to 1,200 units, 400 by default. Past 400 units a
   share of plants is kept by the square of the distance (`render::flora_keep`: a quarter at 800, a ninth at 1,200),
   the same ones each frame, so the far ring costs about what the near circle does.
-- **Grass Density** (`display.grass_density`): 25 to 300 %, 100 by default. It scales the blades each of the lawn's
+- **Grass Density** (`display.grass_density`): 25 to 300 %, 100 by default. It scales the tufts each of the lawn's
   three draws gives a patch (`render::lawn_lod_blades`: 49, 16 and 9 at 100 %, 147, 48 and 27 at 300 %; at least
   one). Blades keep their width: less is sparser and cheaper, more thicker and dearer. Other plants are not thinned.
 
@@ -1350,22 +1392,26 @@ there.
 
 #### Zone flora: the lawn's blades
 
-Blades are built in `shaders/lawn.vert`, untextured (`render::FloraRenderer`'s second pipeline). A patch's square holds
-a grid of blades, one jittered in each cell, so cover is even.
+The vertex shader (`shaders/lawn.vert`) builds each nearby tuft from five triangles. Three form a curved,
+slightly twisted central blade. The other two form shorter shoots that fan out at different angles from roots
+just beside it. This keeps the tufts visible even at 25% density. They sway with the scene's wind
+(`SceneLighting::wind`) and bend away from spawns. Their roots follow the patch's slope.
 
-A blade is a tapered, curving strip, combed along a slowly turning field over the zone (leaning 0.4 to 0.65 of its
-height), swaying with the scene's wind (`SceneLighting::wind`) and bending away from spawns. `shaders/lawn.frag` gives
-it the ground's hue within a brightness band; in the modern lighting it is lit like the ground under it, with some
-light through it against the sun. It casts no shadow.
+`shaders/lawn.frag` gives the blades the ground's hue within a brightness band. Modern lighting picks out a central
+rib and lights the two sides of the fold differently. The rib and fold fade as the blade narrows on screen.
+Light comes through the blade against the sun. Blades cast no shadow.
 
 #### Zone flora: the lawn's distance levels
 
 No lawn change happens at a line as the camera moves (`render::kLawnLods`, `lawn_blades`).
 
-- A patch's blades come in a fixed low-discrepancy order, so any first few cover its square evenly. All 49 stand within
-  40 units; past that the last ones shrink away to 16 at 90 units and 9 at 250, the rest widening to keep the cover.
-- The three draws (49 blades of three pieces within 90 units, 16 of three to 250, 9 single triangles past that) each
-  take the first blades of the one before, so a switch removes only blades already gone.
+- A patch's tufts come in a fixed low-discrepancy order, so any first few cover its square evenly. At 100% density
+  all 49 stand within 40 units, thinning to 16 at 90 units and 9 at 250. The survivors widen to keep the cover.
+- The draw and the shader use the same distance to the patch centre. Only the last tuft shrinks as the count
+  falls between whole numbers. At each switch the surviving tufts stand at full height, subject to the usual
+  thinning at a path or the edge of the view.
+- From 90 to 250 units the shorter shoots shrink away. The central blade straightens, untwists and widens at the
+  base until it matches the single triangle used beyond 250 units. Colour and light contrast soften with distance.
 - Past 400 units every second patch each way fades out over 120 units, the kept patches widening to take their
   squares; past 800, every fourth (`lawn_patch_fade`, `lawn_patch_side`).
 - It shrinks into the ground over the reach's last fifth, with the other plants.
@@ -1496,14 +1542,14 @@ Hailstone's own (the original turns four UV-animated circles).
 
 #### Target ring: drawing on the ground
 
-It is a decal on the scene's depth copy, drawn after `VkContext::begin_translucent`. The copy is taken before the
-grass is drawn, so the ring lies on the ground, drawn over the blades.
+The ring shares the world decals' depth snapshot (`VkContext::begin_depth_projectors`), taken after the zone
+depth and opaque objects, before characters and spawn boxes. A surface less than 60 degrees from level within
+1 + 0.6 radii above or below the feet takes the ring, so it follows slopes and steps.
 
-A surface less than 60 degrees from level within 1 + 0.6 radii above or below the feet takes the ring, so it follows
-slopes and steps, and anything in front of it hides it. A surface with open air under it does not: the shader looks
-at a point 0.12 radii (0.3 to 1 unit) below it, and where that point is in sight rather than hidden inside the
-ground, the surface is a belly, a back or another character standing on the ring, and the ring passes under it as
-the level ring below.
+After opaque characters and spawn boxes, the ring tests its projected depth against the live depth buffer.
+A character hides the ground beneath it even from directly overhead. Only **Target Ring Through Models** adds
+a second draw with the opposite depth test for the hidden part. Modern lighting then refreshes the copies for
+water and particles (`begin_translucent`). Grass and translucent surfaces draw over the ring.
 
 Elsewhere the ring is level at the feet, shown where it lies in front of the scene (a target swimming or in the air,
 the part reaching over a ledge). Behind the scene it shows only with **Target Ring Through Models**
@@ -2035,6 +2081,17 @@ cell keeps the nearest lights. Each light gives two terms:
 Characters and objects take the zone's lights with the same falloff, and the nearest from the scene's light list. Warm
 lights (torches, fires) flicker by up to 12 %.
 
+What depends only on the light and the frame is worked out once a frame per light on the GPU, with the same shader
+expressions so the picture stays the same to the bit: `shaders/zone_lamps.comp` writes each light's linear colour
+(`baked_to_linear`) and flicker (`lamp_flicker`), its linear colour at the pools' strength and its radius squared for
+characters and objects (`light_grid.glsl` `local_lamps`), and each of the scene's lights its linear colour for the
+dynamic light loops (`modern_light_linear`; characters and objects take it where the zone's grid is bound), before the
+zone passes (`ZoneRenderer::share_light_grid`).
+The scene's light list (the dynamic lights, and for characters and objects without a grid the nearest lamps) is
+tested first against each light's radius squared, filled in on the CPU (`SceneLighting::light_reach`; a float product
+rounds the same there), so a light out of reach costs a distance and one compare; its shadow is looked up only where
+the surface faces it (`shaders/lighting.glsl` `add_modern_scene_light`).
+
 ## Light shadows
 
 **Point Light Shadows** in both Options interfaces controls `display.light_shadows` independently of the sun
@@ -2092,8 +2149,20 @@ The zone's lights, the player's carried light and the spells cast shadows in the
     checked once against the six projected faces, including the overlap for filtering along an edge or corner.
   - The brightest score among lights sharing a shadow key competes for one slot. Each retains its own colour
     contribution. Keeping the slot preserves its original cube and fade when another member scores higher.
-  - With characters, placed objects or animated scenery in a light's reach, the cache is copied into the slot's
-    live cube each frame. Otherwise the shaders read the cache.
+  - With characters, placed objects or animated scenery in a light's reach, they are drawn over the cache in the
+    slot's live cube each frame. Otherwise the shaders read the cache.
+  - **Copying back only what changed.** Each caster drawn into the live cube marks the texels its bounds can
+    reach on that face, one texel more each way (`render::point_shadow_face_rect`, a rectangle a face). Outside
+    those the live cube still holds the cache, so the next frame copies back only those rectangles before drawing
+    (`PointShadowTouched`), and nothing when they are empty. The whole cube is copied when the cache was just drawn,
+    when the slot is new, and after a frame was recorded but never run (`VkContext::abandoned_frames`).
+  - **The cache as an occluder.** Once a cache is drawn it is read back to the host, one cube a frame, and cut
+    into 32 x 32 cells a face, each keeping its farthest depth (`render::point_shadow_occluder`). A character
+    whose padded bounding sphere lies behind that depth in every cell its box can reach, one cell more each way,
+    would fail the depth test on every texel: it is left out of the live cube, and a slot left with no character
+    (nor object or animated scenery) reads its cache, which is what the live cube would hold. The picture is the
+    same to the bit. Until its read arrives, and while a cutout in its reach waits to be redrawn, a cache hides
+    nothing. Placed objects are not tested.
   - For animated scenery such as Ssraeshza Temple's turning rings, the cache contains only still geometry. The
     lamp keeps a list of moving chunks and their cube faces from the full motion bounds. They draw once over the
     live copy at the current pose. Carried and spell lights draw both kinds together. All three paths use the same
@@ -2114,6 +2183,8 @@ The shaders find a light's shadow without searching (`point_shadow_at` in `shade
   position and reach).
 - Each zone light carries a shadow key (`render::point_shadow_keys`: 1 + the first light in the same place, so stacked
   lights share a cube). Only the current zone's renderer stores keys.
+- Each frame the CPU writes every zone light's entry, the first whose key is the light's (`render::LampShadowEntries`,
+  a buffer per frame in flight beside the light grid), so no pixel searches the entries.
 - The shadow is looked up only where the light reaches and faces the pixel.
 - The lookup uses a slope-scaled normal offset and 3 x 3 filtered comparisons (see Shadows under Modern lighting).
 - In the zone a blocked light loses its pool and MPL share. The baked vertex colour counts every light as unblocked,
@@ -2169,8 +2240,9 @@ environment takes precedence over the screen sky on both sheets and falls.
   light breeze without one; the wind's strength raises them), a few across it, each with its own phase.
   Slow noise bends the crests; ripples gather in drifting gust patches; each wave fades once under four pixels long,
   so the sun's glint breaks into glitter rather than a grid.
-- **Foam:** within 4 units of depth where the floor rises towards the surface (a level-floored shallow pool stays
-  clear), broken by drifting noise, gone by 160 units away.
+- **Foam:** drifting patches appear where the floor rises towards the surface. The depth band widens from 4 to 10
+  units with the pixel footprint and fades out between 1500 and 3000 units from the eye. The slope calculation
+  ignores depth changes across foreground silhouettes so a character in front of a flat pool stays clear of foam.
 - **Falls:** an EQG water surface steeper than about 53 degrees is a thin sheet running down (`falling_water`):
   rippled by the effect's two scrolling normal samples, streaked by its diffuse map, Fresnel-reflecting.
 - **Edges and below:** a soft edge over the last half unit of depth. From below, the sky and sun show through Snell's

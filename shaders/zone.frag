@@ -108,14 +108,6 @@ vec3 lit(vec3 albedo) { return g_modern ? to_linear(albedo) * g_light : albedo *
 // A colour the surface gives off itself (lava): in the modern mode brighter than lit white, so it blooms.
 vec3 emit(vec3 c) { return g_modern ? to_linear(c) * 2.5 : c; }
 
-// A torch's flicker: warm lights waver by up to 12 %, each on its own (by its number); others hold steady.
-float flicker(uint index, vec3 color) {
-    if (color.r < color.b * 1.3 || color.r < 0.2) return 1.0;
-    float t = scene.time.x * 7.0 + float(index) * 17.31;
-    float f = sin(t) * 0.5 + sin(t * 2.37 + 1.3) * 0.3 + sin(t * 5.11 + 2.1) * 0.2;
-    return 1.0 - 0.06 * (f + 1.0);
-}
-
 // The zone's lights at a pixel, in two parts: `display`, half the MPL passes' sum (game::point_light_term, colour x
 // 0.5, each saturating on its own) as the base the zone's builders balanced their interiors with, and `pools`, the
 // modern lights' bright centres (light_pool, linear), so a torch lights a round pool around it. Both stop
@@ -141,14 +133,16 @@ void zone_point_lights(vec3 p, vec3 n, float wrap, out vec3 display, out vec3 po
         if (falloff <= 0.0) continue;
         float facing = clamp((dot(n, d * inversesqrt(max(d2, 1e-6))) + wrap) / (1.0 + wrap), 0.0, 1.0);
         if (facing <= 0.0) continue; // every term below is x facing: its shadow need not be looked up
-        int entry = point_shadow_keyed(scene.point_shadow_slot, scene.point_shadow_params, l.color.w);
+        int entry = lamp_shadows.entries[index];
         float shadow = point_shadow_at(point_map, scene.point_shadow_light, scene.point_shadow_slot,
                                        scene.point_shadow_params, entry, l.position_radius, v_rest, n);
-        float f = flicker(index, l.color.rgb) * shadow;
+        // This frame's linear colour and flicker (zone_lamps.comp).
+        vec4 lamp = lamp_constants.lamps[index].zone;
+        float f = lamp.a * shadow;
         counted += l.color.rgb * facing * falloff;
         blocked += l.color.rgb * facing * falloff * (1.0 - shadow);
         display += min(l.color.rgb * 0.25 * facing * falloff * f, vec3(0.5));
-        pools += baked_to_linear(l.color.rgb) * 3.0 * facing * light_pool(d2, r) * f;
+        pools += lamp.rgb * 3.0 * facing * light_pool(d2, r) * f;
     }
 }
 
@@ -248,16 +242,14 @@ vec3 modern_light(vec3 n, vec3 sn, bool foliage) {
     }
     // The dynamic lights, stopped where something stands in their way (the carried light and the brightest spells
     // have shadow cubes of their own; render/point_shadows.h set_dynamic).
+    // Each with this frame's linear colour (zone_lamps.comp).
     int count = int(scene.params.z + 0.5);
     vec3 carried_sum = vec3(0.0), carried_top = vec3(0.0);
-    for (int i = 0; i < count; ++i) {
-        vec3 c = point_light_modern(scene.lights[i], v_world, sn, foliage ? 0.5 : 0.0);
-        // Out of reach or facing away: nothing to shadow (the product is 0 either way).
-        if (c != vec3(0.0))
-            add_scene_light(light, carried_sum, carried_top, scene.carried, i,
-                            c * scene_light_shadow(point_map, scene.point_shadow_light, scene.point_shadow_slot,
-                                                   scene.point_shadow_params, scene.lights[i], v_rest, n));
-    }
+    for (int i = 0; i < count; ++i)
+        add_prepared_scene_light(light, carried_sum, carried_top, scene.carried, i, scene.lights[i],
+                                 scene_light_reach(scene, i), v_world, sn, foliage ? 0.5 : 0.0, point_map,
+                                 scene.point_shadow_light, scene.point_shadow_slot, scene.point_shadow_params, v_rest,
+                                 n);
     return light + ray_bounce(v_world, sn) + carried_light_total(carried_sum, carried_top, scene.carried);
 }
 
@@ -453,8 +445,14 @@ vec3 modern_water(vec3 albedo, inout float alpha, uint flags, vec3 tint) {
         float d0 = texture(scene_depth, uv).r;
         float floor0 = d0 > 0.0 ? view_depth(d0) : 1e5;
         float thick = max(floor0 - surface, 0.0);
-        float vertical0 = thick * abs(view.z);
-        rise = length(vec2(dFdx(vertical0), dFdy(vertical0))) / max(footprint, 1e-3);
+        // A foreground silhouette also clamps to zero thickness. Ignore slopes across it,
+        // keeping the other axis for a real bank. Fine derivatives pair the same two pixels
+        // for both the floor depth and the foreground flag.
+        vec2 floor_sample = vec2(thick * abs(view.z), float(floor0 < surface));
+        vec2 dx = dFdxFine(floor_sample);
+        vec2 dy = dFdyFine(floor_sample);
+        vec2 slope = vec2(dx.y == 0.0 ? dx.x : 0.0, dy.y == 0.0 ? dy.x : 0.0);
+        rise = length(slope) / max(footprint, 1e-3);
         vec2 ruv = uv + n.xy * 0.05 * clamp(thick / 12.0, 0.0, 1.0) * clamp(30.0 / dist, 0.2, 1.0);
         float d1 = texture(scene_depth, ruv).r;
         float floor1 = d1 > 0.0 ? view_depth(d1) : 1e5;

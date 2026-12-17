@@ -540,6 +540,19 @@ TEST_CASE("EQG surface flags: a packed map that did not load gives no packed nor
     CHECK((zs::eqg_surface_flags(plain, true) & zs::kReflective) != 0u);
 }
 
+TEST_CASE("water foam: a foreground silhouette cannot supply the slope of a bank") {
+    std::ifstream in(HAILSTONE_SOURCE_DIR "/shaders/zone.frag", std::ios::binary);
+    REQUIRE(in);
+    const std::string code{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    // The clamped depth alone cannot distinguish the shoreline from an actor above it.
+    // Each axis must compare the same pair of pixels for depth and foreground coverage.
+    CHECK(code.find("floor_sample = vec2(thick * abs(view.z), float(floor0 < surface))") != std::string::npos);
+    CHECK(code.find("dx = dFdxFine(floor_sample)") != std::string::npos);
+    CHECK(code.find("dy = dFdyFine(floor_sample)") != std::string::npos);
+    CHECK(code.find("slope = vec2(dx.y == 0.0 ? dx.x : 0.0, dy.y == 0.0 ? dy.x : 0.0)") != std::string::npos);
+    CHECK(code.find("rise = length(slope) /") != std::string::npos);
+}
+
 // Weather covers what is lit, not what glows (shaders/zone.frag): the packed glow and the AddAlpha gain come after
 // weathered().
 TEST_CASE("EQG glow: zone.frag adds the glow after the weather") {
@@ -1016,7 +1029,8 @@ TEST_CASE("particle lights: a merged centre can cross cells and still compete ne
 TEST_CASE("make_scene_lighting: the shader block; classic carries no lights") {
     static_assert(sizeof(render::GpuPointLight) == 32);
     static_assert(sizeof(render::SceneLighting) ==
-                  (31 + 2 + 147 + 16 + 226) * 16 + 4 * 64 + (2 * render::kMaxPointShadows + 1) * 16 + render::kMaxSceneLights * 32);
+                  (31 + 2 + 147 + 16 + 226) * 16 + 4 * 64 + (2 * render::kMaxPointShadows + 1) * 16 +
+                      render::kMaxSceneLights * 32 + render::kMaxSceneLights / render::kLightReachPerVec4 * 16);
     game::SceneLight scene;
     scene.ambient = {0.1f, 0.2f, 0.3f};
     scene.directional = {0.5f, 0.5f, 0.5f};
@@ -1045,8 +1059,13 @@ TEST_CASE("make_scene_lighting: the shader block; classic carries no lights") {
     CHECK(modern.params.z == 1.0f);
     CHECK(modern.lights[31].position_radius == glm::vec4(1, 2, 3, 30));
     CHECK(modern.lights[31].color == glm::vec4(0.5f, 0.25f, 1, 0));
+    // Each light's radius squared for the shaders' in-reach test, four a vec4.
+    CHECK(modern.light_reach[0] == glm::vec4(900.0f));
+    CHECK(modern.light_reach[31].w == 900.0f);
+    CHECK(classic.light_reach[0] == glm::vec4(0.0f));
     auto few = render::make_scene_lighting(scene, std::span(lights).first(2), 5, render::LightingMode::Modern);
     CHECK(few.params.y == 2.0f);
+    CHECK(few.light_reach[0] == glm::vec4(900.0f, 900.0f, 0.0f, 0.0f)); // none past the last light
     CHECK(few.params.z == 2.0f); // no more dynamic lights than lights
     // The zone's lamps as strong as display.baked_lamp_light makes them; the dynamic lights (here the first) as they
     // are; the zone shader's pools by vision.w.
@@ -1055,6 +1074,12 @@ TEST_CASE("make_scene_lighting: the shader block; classic carries no lights") {
     CHECK(bright.lights[0].color == glm::vec4(0.5f, 0.25f, 1, 0));
     CHECK(bright.lights[1].color == glm::vec4(1.25f, 0.625f, 2.5f, 0));
     CHECK(bright.vision.w == 2.5f);
+    // No radius, or a negative one, is no light: out of reach everywhere.
+    std::vector<game::LightSource> unlit{game::LightSource{{0, 0, 0}, {1, 1, 1}, 0},
+                                         game::LightSource{{0, 0, 0}, {1, 1, 1}, -5},
+                                         game::LightSource{{0, 0, 0}, {1, 1, 1}, 2.5f}};
+    CHECK(render::make_scene_lighting(scene, unlit, 3, render::LightingMode::Modern).light_reach[0] ==
+          glm::vec4(0.0f, 0.0f, 6.25f, 0.0f));
     // The carried lights: none by default, and they add as every light does.
     CHECK(modern.carried == glm::vec4(0, 1, render::kLampLightDistance, 0));
     // The first `carried` of the dynamic lights, never more than the dynamic ones or the lights; the stacking 0..1.

@@ -5,6 +5,20 @@
 - `/debug_poseshare off` makes every character compute its own pose, `/debug_posethreads 1` poses them all on one thread, and `/debug_animtrace` logs a character's animation every frame for a few seconds, for finding where a character's movement jerks.
 - Animation packs: a nuke animation that a pack picks at random no longer starts over on every proc (a weapon proc, or a defensive proc such as Pestilent Pustules' on every hit taken), including after a step or two. A spell animation asked again while it still plays goes on, as the game's own does.
 - Animation packs: a manifest's `[clip game:<code>]` section sets the speed and looping of the game's own animation where a rule plays it (`-> game:L02`), and a pack's animation named by a clip code (`L01`) now takes its own `[clip L01]` settings, which were ignored.
+- Grass in classic zones grows in small tufts even at low density. Nearby blades twist and catch the light, then blend smoothly into fuller cover at a distance.
+- Crowds of characters take less GPU time on AMD: their solid parts are drawn grouped by one-sided and two-sided surfaces instead of switching between them part by part. Exactly overlapping surfaces can break depth ties differently.
+- Lamp shadows take less GPU time with characters near lamps: each frame only the part of a lamp's shadow that characters changed is restored. The shadows are the same.
+- Target rings stay on the ground under players, NPCs and pets, even when viewed from above.
+- Modern water no longer draws white shoreline foam along the outlines of characters and objects in front of shallow water.
+- Modern merchants ignore clicks on goods that changed during a refresh. Filtering out a selected item also hides its Buy and Inspect buttons.
+- Add-on installs now back up player files before replacing them. Startup keeps leftover backups even if an older install finished or lost its journal.
+- Server file sync reports failed deletions and retries them at the next login.
+- Saving chat history at logout no longer duplicates lines when earlier writes are still queued.
+- A box window reading a focus or quit request no longer deletes a newer request that arrives during the read.
+- Lamp shadows take less GPU time: a character that a lamp's already-drawn shadow cube hides is left out of that lamp's shadow. The shadows are the same.
+- With the depth pre-pass on, the zone is coloured after the opaque objects and characters, so parts of the zone they hide are not shaded. The picture is the same, except that a surface at exactly the zone's depth now shows the zone.
+- Carried and spell lights take less GPU time in modern lighting, most of all on crowds: a light out of reach of a pixel, or on a surface turned away from it, is skipped before its colour and shadow are worked out, and each light's colour is prepared once a frame for the zone, and with the zone's lamps for characters and objects too. The picture is the same.
+- Zone lamps take less GPU time in modern lighting: each lamp's shadow entry, colour and flicker are prepared once a frame instead of being worked out again at every pixel. The picture is the same.
 - Animation packs can be installed from Add-ons (`kind animation`) and then picked as the **Animation pack** in Options. A creator may seal a pack's clips (`hailstone_sign seal-pack`) so they cannot simply be copied out of its folder; the manifests stay editable.
 - Lua scripts can call `ImGui.TableSetColumnIndex` (`ui.TableSetColumnIndex`); lazbis's BIS Check window stopped with "attempt to call a nil value (field 'TableSetColumnIndex')".
 - Crowds of characters take less GPU time: the nearest are drawn first, so those behind them are not shaded where they are hidden. Exactly overlapping surfaces can break depth ties differently.

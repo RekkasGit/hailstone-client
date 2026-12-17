@@ -525,6 +525,7 @@ add_library(hailstone_engine STATIC
   src/render/pipeline_cache.cpp
   src/render/gpu.cpp
   src/render/gpu_timer.cpp
+  src/render/debug_labels.cpp
   src/render/zone_geometry.cpp
   src/render/zone_renderer.cpp
   src/render/zone_visibility.cpp
@@ -1040,6 +1041,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/fg_scatter.comp
   shaders/fg_fill.comp
   shaders/zone_visibility.comp
+  shaders/zone_lamps.comp
   shaders/ray_lighting.comp
   shaders/cloud_noise.comp
   shaders/clouds.comp
@@ -1370,6 +1372,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/login_launch_test.cpp
     tests/login_token_session_test.cpp
     tests/gpu_fallbacks_test.cpp
+    tests/debug_labels_test.cpp
     tests/gpu_requirements_test.cpp
     tests/graphics_tier_test.cpp
     tests/gpu_ipc_test.cpp
