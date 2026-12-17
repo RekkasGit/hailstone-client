@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Grass in classic zones grows in small tufts even at low density. Nearby blades twist and catch the light, then blend smoothly into fuller cover at a distance.
 - Crowds of characters take less GPU time on AMD: their solid parts are drawn grouped by one-sided and two-sided surfaces instead of switching between them part by part. Exactly overlapping surfaces can break depth ties differently.
 - Lamp shadows take less GPU time with characters near lamps: each frame only the part of a lamp's shadow that characters changed is restored. The shadows are the same.
 - Target rings stay on the ground under players, NPCs and pets, even when viewed from above.

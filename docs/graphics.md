@@ -130,7 +130,7 @@ In modern lighting this switch also changes grass, ground and character shading.
 
 - Grass blades vary in height, width, lean and colour. Their roots stay inside the same ground patch.
   The current and previous animation frames use the same placement. Light through the tips is warmer
-  in the sun and fades in shadow. The number of blades still follows Grass Density.
+  in the sun and fades in shadow. The number of tufts follows Grass Density.
 - World-space noise changes the proportions of adjacent terrain layers only where both are present.
   Single-texture natural ground gets a subtle colour variation on upward-facing surfaces.
 - Named cloth, leather, metal, skin and fur materials scatter sunlight differently. Classic bear and
@@ -1309,7 +1309,7 @@ Both are Hailstone's, on the Options window's sliders and the gamepad pack's Gra
 - **Flora Distance** (`display.flora_distance`), the reach: 400 to 1,200 units, 400 by default. Past 400 units a
   share of plants is kept by the square of the distance (`render::flora_keep`: a quarter at 800, a ninth at 1,200),
   the same ones each frame, so the far ring costs about what the near circle does.
-- **Grass Density** (`display.grass_density`): 25 to 300 %, 100 by default. It scales the blades each of the lawn's
+- **Grass Density** (`display.grass_density`): 25 to 300 %, 100 by default. It scales the tufts each of the lawn's
   three draws gives a patch (`render::lawn_lod_blades`: 49, 16 and 9 at 100 %, 147, 48 and 27 at 300 %; at least
   one). Blades keep their width: less is sparser and cheaper, more thicker and dearer. Other plants are not thinned.
 
@@ -1390,22 +1390,26 @@ there.
 
 #### Zone flora: the lawn's blades
 
-Blades are built in `shaders/lawn.vert`, untextured (`render::FloraRenderer`'s second pipeline). A patch's square holds
-a grid of blades, one jittered in each cell, so cover is even.
+The vertex shader (`shaders/lawn.vert`) builds each nearby tuft from five triangles. Three form a curved,
+slightly twisted central blade. The other two form shorter shoots that fan out at different angles from roots
+just beside it. This keeps the tufts visible even at 25% density. They sway with the scene's wind
+(`SceneLighting::wind`) and bend away from spawns. Their roots follow the patch's slope.
 
-A blade is a tapered, curving strip, combed along a slowly turning field over the zone (leaning 0.4 to 0.65 of its
-height), swaying with the scene's wind (`SceneLighting::wind`) and bending away from spawns. `shaders/lawn.frag` gives
-it the ground's hue within a brightness band; in the modern lighting it is lit like the ground under it, with some
-light through it against the sun. It casts no shadow.
+`shaders/lawn.frag` gives the blades the ground's hue within a brightness band. Modern lighting picks out a central
+rib and lights the two sides of the fold differently. The rib and fold fade as the blade narrows on screen.
+Light comes through the blade against the sun. Blades cast no shadow.
 
 #### Zone flora: the lawn's distance levels
 
 No lawn change happens at a line as the camera moves (`render::kLawnLods`, `lawn_blades`).
 
-- A patch's blades come in a fixed low-discrepancy order, so any first few cover its square evenly. All 49 stand within
-  40 units; past that the last ones shrink away to 16 at 90 units and 9 at 250, the rest widening to keep the cover.
-- The three draws (49 blades of three pieces within 90 units, 16 of three to 250, 9 single triangles past that) each
-  take the first blades of the one before, so a switch removes only blades already gone.
+- A patch's tufts come in a fixed low-discrepancy order, so any first few cover its square evenly. At 100% density
+  all 49 stand within 40 units, thinning to 16 at 90 units and 9 at 250. The survivors widen to keep the cover.
+- The draw and the shader use the same distance to the patch centre. Only the last tuft shrinks as the count
+  falls between whole numbers. At each switch the surviving tufts stand at full height, subject to the usual
+  thinning at a path or the edge of the view.
+- From 90 to 250 units the shorter shoots shrink away. The central blade straightens, untwists and widens at the
+  base until it matches the single triangle used beyond 250 units. Colour and light contrast soften with distance.
 - Past 400 units every second patch each way fades out over 120 units, the kept patches widening to take their
   squares; past 800, every fourth (`lawn_patch_fade`, `lawn_patch_side`).
 - It shrinks into the ground over the reach's last fifth, with the other plants.
