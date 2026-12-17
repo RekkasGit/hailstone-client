@@ -788,6 +788,39 @@ TEST_CASE("server files: download, keep, replace, delete") {
     CHECK(fs::exists(assets / "mine.txt"));
 }
 
+TEST_CASE("server files: a failed deletion keeps the record for the next login") {
+    test::ScratchDir dir("server_delete_retry");
+    FakeServer server;
+    server.files["old.txt"] = "old";
+    REQUIRE(run(dir.path(), server) == ServerFileSync::State::Done);
+    const auto file = dir.path() / "assets" / "old.txt";
+    const auto record = dir.path() / "server_files.txt";
+    const auto before = read(record);
+    REQUIRE(before.find("old.txt") != std::string::npos);
+    server.files.clear();
+#ifdef _WIN32
+    const auto blocked = file; // Windows denies deletion of a read-only file.
+#else
+    const auto blocked = file.parent_path();
+#endif
+    const auto original = fs::status(blocked).permissions();
+    fs::permissions(blocked, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write,
+                    fs::perm_options::remove);
+    std::string error;
+    const auto result = run(dir.path(), server, nullptr, {}, &error);
+    if (fs::exists(blocked)) fs::permissions(blocked, original);
+    if (!fs::exists(file)) {
+        MESSAGE("filesystem permits deletion despite read-only permissions");
+        return;
+    }
+    CHECK(result == ServerFileSync::State::Failed);
+    CHECK(error.find("old.txt") != std::string::npos);
+    CHECK(read(record) == before);
+    REQUIRE(run(dir.path(), server) == ServerFileSync::State::Done);
+    CHECK_FALSE(fs::exists(file));
+    CHECK(read(record).find("old.txt") == std::string::npos);
+}
+
 TEST_CASE("server files: a file over the size limit is refused; a list over the total limit writes nothing") {
     TempDir dir("limits");
     fs::path assets = dir.path / "assets";

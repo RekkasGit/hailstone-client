@@ -685,6 +685,7 @@ A file of `assets/` that the asset folder already has, the same size and SHA-256
 
 1. The files come into `.download/` in pieces (32 KB, 32 asked ahead), each checked against its hash.
 2. Only when all have come are they moved into place, and files the server no longer lists are deleted.
+   If deleting a file fails, the sync reports the path and keeps the download record so the next login retries it.
 3. When something in `assets/` changed, the client rereads its files before the zone loads (`GameDir::rescan`).
 
 A broken-off download keeps the complete files for the next try and leaves the folder as it was.
