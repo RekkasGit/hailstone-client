@@ -1627,17 +1627,22 @@ int ClientApp::run() {
 void ClientApp::poll_debug_animtrace() {
     if (!debug_animtrace_) return;
     DebugAnimTrace& t = *debug_animtrace_;
-    const auto now = std::chrono::steady_clock::now();
-    if (actor_renderer_) {
-        const std::string line = actor_renderer_->trace_animation(t.id);
-        const double ms = std::chrono::duration<double, std::milli>(now - t.last).count();
-        log::info("[debug_animtrace] {} +{:.1f} ms: {}", t.who, ms, line.empty() ? "not drawn" : line);
-        ++t.lines;
+    // Out of the zone (zoning, camped, disconnected) there is nothing to trace: stopped, not left logging until it
+    // times out.
+    if (!conn_ || !actor_renderer_ || screen_ != Screen::InGame) {
+        log::info("[debug_animtrace] {}: stopped on leaving the zone after {} lines", t.who, t.lines);
+        if (conn_) conn_->ui_message("[debug_animtrace] Stopped: left the zone.");
+        debug_animtrace_.reset();
+        return;
     }
+    const auto now = std::chrono::steady_clock::now();
+    const std::string line = actor_renderer_->trace_animation(t.id);
+    const double ms = std::chrono::duration<double, std::milli>(now - t.last).count();
+    log::info("[debug_animtrace] {} +{:.1f} ms: {}", t.who, ms, line.empty() ? "not drawn" : line);
+    ++t.lines;
     t.last = now;
     if (now < t.until) return;
-    if (conn_)
-        conn_->ui_message(std::format("[debug_animtrace] Done: {} lines in the log (logs/hailstone*.log, "
+    conn_->ui_message(std::format("[debug_animtrace] Done: {} lines in the log (logs/hailstone*.log, "
                                       "\"[debug_animtrace]\").", t.lines));
     debug_animtrace_.reset();
 }

@@ -808,12 +808,17 @@ public:
             for (const auto& line : lines) conn_->ui_message("  " + line);
         });
         // /debug_animtrace [seconds]: the target's (or your own) animation logged every frame, for a jerk a snapshot
-        // (/debug_animinfo) cannot catch; 5 seconds unless given (1 to 30), `off` stops it.
+        // (/debug_animinfo) cannot catch; 5 seconds unless given (1 to 30), `off` stops it, and so does leaving the
+        // zone (poll_debug_animtrace).
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_animtrace", [this](std::string_view args) {
             if (!conn_ || !actor_renderer_) return;
-            std::string word;
-            for (char ch : args)
-                if (!std::isspace(static_cast<unsigned char>(ch))) word.push_back(ch);
+            if (screen_ != Screen::InGame) return conn_->ui_message("[debug_animtrace] Only in a zone.");
+            // One word: "1 0" is not 10.
+            const auto first = args.find_first_not_of(" \t");
+            if (first != std::string_view::npos) args.remove_prefix(first);
+            const std::string_view word = args.substr(0, args.find_first_of(" \t"));
+            if (args.substr(word.size()).find_first_not_of(" \t") != std::string_view::npos)
+                return conn_->ui_message("Usage: /debug_animtrace [seconds | off]");
             if (word == "off" || word == "stop") {
                 debug_animtrace_.reset();
                 return conn_->ui_message("[debug_animtrace] Stopped.");
