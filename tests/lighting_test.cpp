@@ -180,9 +180,14 @@ TEST_CASE("The zone light pass's target counts as a change of targets only where
     render::SceneOptions classic = options;
     classic.modern_lighting = false;
     CHECK_FALSE(render::scene_target_use(classic).zone_light);
-    render::SceneOptions temporal = options;
-    temporal.upscaler = render::Upscaler::Taa;
-    CHECK_FALSE(render::scene_target_use(temporal).zone_light);
+    // Every upscaler keeps the target: the pass runs at the render size under the temporal ones too.
+    for (render::Upscaler upscaler : {render::Upscaler::Taa, render::Upscaler::Fsr3, render::Upscaler::External}) {
+        render::SceneOptions temporal = options;
+        temporal.upscaler = upscaler;
+        INFO(std::string(render::upscaler_name(upscaler)));
+        CHECK(render::scene_target_use(temporal).zone_light);
+        CHECK(render::scene_target_use(temporal) == render::scene_target_use(options));
+    }
 }
 
 TEST_CASE("Half-size AO: both UI packs' Options windows offer the switch") {

@@ -3060,8 +3060,9 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
 }
 
 bool ZoneRenderer::light_pass_built() const {
-    return depth_prepass_built_ && vk_.caps().shading_rate && vk_.scene_samples() == VK_SAMPLE_COUNT_1_BIT &&
-           !vk_.scene_motion();
+    // With or without the scene's motion (scene_motion): the light read colour pipeline is the equal one's, motion
+    // targets and all, and the light pass's own fragment shader leaves the motion vertex outputs unread.
+    return depth_prepass_built_ && vk_.caps().shading_rate && vk_.scene_samples() == VK_SAMPLE_COUNT_1_BIT;
 }
 
 void ZoneRenderer::create_light_pipelines(const std::filesystem::path& shader_dir, VkGraphicsPipelineCreateInfo info,
@@ -3463,7 +3464,6 @@ bool ZoneRenderer::light_pass_ready(const glm::mat4& view_proj) const {
     frame.samples = static_cast<std::uint32_t>(vk_.scene_samples());
     frame.depth_prepass = prepass_draws(depth_prepass_on_, depth_prepass_built_, modern_lighting());
     frame.modern_lighting = modern_lighting();
-    frame.temporal_upscaler = options.upscaler != Upscaler::Fsr1;
     // The lights last: the frustum test is the one that costs.
     frame.light_in_view = true;
     if (!zone_light_pass_runs(frame)) return false;

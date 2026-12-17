@@ -60,7 +60,6 @@ ZoneLightConditions runnable() {
     c.samples = 1;
     c.depth_prepass = true;
     c.modern_lighting = true;
-    c.temporal_upscaler = false;
     c.light_in_view = true;
     return c;
 }
@@ -84,7 +83,6 @@ TEST_CASE("zone light pass: runs only where every condition holds") {
     CHECK_FALSE(without([](ZoneLightConditions& c) { c.samples = 2; }));
     CHECK_FALSE(without([](ZoneLightConditions& c) { c.depth_prepass = false; }));
     CHECK_FALSE(without([](ZoneLightConditions& c) { c.modern_lighting = false; }));
-    CHECK_FALSE(without([](ZoneLightConditions& c) { c.temporal_upscaler = true; }));
     CHECK_FALSE(without([](ZoneLightConditions& c) { c.light_in_view = false; }));
 }
 

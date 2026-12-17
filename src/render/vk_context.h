@@ -159,8 +159,8 @@ struct SceneOptions {
     // Classic and Smooth Classic still use depth, including rings and particles.
     bool modern_lighting = true;
     // The zone's light in a pass of its own at this rate (render/zone_light_pass.h, display.zone_light), where it can
-    // run: the device's shading rate (DeviceCaps::shading_rate), one sample, the depth pre-pass, the modern lighting
-    // and no temporal upscaler; else, and Off, the zone's colour pass works it out as before.
+    // run: the device's shading rate (DeviceCaps::shading_rate), one sample, the depth pre-pass and the modern
+    // lighting, with any upscaler; else, and Off, the zone's colour pass works it out as before.
     ZoneLightRate zone_light = ZoneLightRate::Off;
     RenderQuality quality{};
     AoTestOptions ao_test;
@@ -188,8 +188,7 @@ struct SceneTargetUse {
 inline SceneTargetUse scene_target_use(const SceneOptions& options) {
     const bool modern = options.modern_lighting;
     const bool ao = modern && options.ambient_occlusion;
-    const bool zone_light = modern && options.depth_prepass && options.zone_light != ZoneLightRate::Off &&
-                            options.upscaler == Upscaler::Fsr1;
+    const bool zone_light = modern && options.depth_prepass && options.zone_light != ZoneLightRate::Off;
     return {modern, ao, modern && options.bloom > 0.0f, ao && options.ao_half, zone_light};
 }
 
@@ -959,6 +958,9 @@ private:
     Image zone_light_;  // zone_light_pass's target, where it can run (zone_light_image)
     std::uint64_t scene_targets_made_ = 0;
     bool zone_light_wanted() const;
+    // Between two of the scene's renderings: the object motion and the reactive mask (under scene_motion()), stored
+    // by the one that ended, loaded and written again by the next.
+    void keep_scene_motion(VkCommandBuffer cmd) const;
     bool opaque_copies_initialized_ = false; // and float_stand_in_'s layout
     bool bloom_full_ = false;
     std::array<Image, kBloomLevels> bloom_{};

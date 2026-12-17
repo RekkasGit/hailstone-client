@@ -72,21 +72,21 @@ inline ZoneLightRate zone_light_from_choice(int choice) {
 // (the old single pass): the rate Off; no pipeline shading rate (DeviceCaps::shading_rate); more than one sample (the
 // light would be shaded once for all of a pixel's samples, and the pass reads one); no depth pre-pass this frame (the
 // pass tests equal against it); the classic or the smooth classic lighting (their light is per vertex or the region's,
-// cheap); a temporal upscaler (its motion and reactive targets are the colour pass's alone); and no zone lamp or
-// dynamic light that can reach the view (the light left is cheap, and the split would cost more than it saves).
+// cheap); and no zone lamp or dynamic light that can reach the view (the light left is cheap, and the split would cost
+// more than it saves). The upscaler does not count: under a temporal one (TAA, FSR 3.1, an add-on's) the pass runs at
+// the render size with the frame's jitter, and the motion and reactive targets stay the colour pass's alone.
 struct ZoneLightConditions {
     ZoneLightRate rate = ZoneLightRate::Off;
     bool shading_rate = false;
     std::uint32_t samples = 1;
     bool depth_prepass = false;
     bool modern_lighting = false;
-    bool temporal_upscaler = false;
     bool light_in_view = false;
 };
 
 inline bool zone_light_pass_runs(const ZoneLightConditions& c) {
     return c.rate != ZoneLightRate::Off && c.shading_rate && c.samples == 1 && c.depth_prepass && c.modern_lighting &&
-           !c.temporal_upscaler && c.light_in_view;
+           c.light_in_view;
 }
 
 } // namespace hailstone::render

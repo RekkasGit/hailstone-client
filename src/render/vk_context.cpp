@@ -2913,12 +2913,7 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
                       VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     // The object motion and the reactive mask go on as they are, as do the multisampled targets (stored by the first
     // rendering, loaded by the next).
-    for (const Image* extra : {&object_motion_, &reactive_})
-        if (extra->image)
-            image_barrier(cmd, extra->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                          VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                          VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    keep_scene_motion(cmd);
     if (scene_msaa_.image)
         image_barrier(cmd, scene_msaa_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -2942,7 +2937,6 @@ bool VkContext::zone_light_wanted() const {
     can.samples = static_cast<std::uint32_t>(scene_samples_);
     can.depth_prepass = scene_options_.depth_prepass;
     can.modern_lighting = scene_options_.modern_lighting;
-    can.temporal_upscaler = scene_options_.upscaler != Upscaler::Fsr1;
     can.light_in_view = true;
     return zone_light_pass_runs(can);
 }
@@ -2998,9 +2992,20 @@ bool VkContext::zone_light_pass(const FrameInfo& frame, const std::function<void
     image_barrier(cmd, depth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                   VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, depth_sync.stages, depth_sync.access, depth_sync.stages,
                   depth_sync.access);
+    // Under a temporal upscaler the scene's rendering has the motion and reactive targets too: kept the same way.
+    keep_scene_motion(cmd);
     gpu_mark(frame, kZoneLightSection);
     begin_scene_rendering(cmd, true, glm::vec4(0.0f), false);
     return true;
+}
+
+void VkContext::keep_scene_motion(VkCommandBuffer cmd) const {
+    for (const Image* extra : {&object_motion_, &reactive_})
+        if (extra->image)
+            image_barrier(cmd, extra->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
 }
 
 void VkContext::set_zone_post_effects(const std::array<float, 6>& levels, std::uint32_t tint_rgb) {

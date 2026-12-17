@@ -1048,10 +1048,17 @@ Lamp Light (either UI pack) switches it at once (the scene targets are made agai
   device can run the pass; an install without `zone_light.frag.spv` draws one pass, with a log warning.
 - It runs only where it can (`render/zone_light_pass.h`): the device has `VK_KHR_fragment_shading_rate` with
   `pipelineFragmentShadingRate` (`DeviceCaps::shading_rate`; as a rule AMD RX 6000 and later, NVIDIA GTX 16 and RTX,
-  Intel Xe), one sample (MSAA off), the depth pre-pass on, the modern lighting, no temporal upscaler (FSR 1 at a
-  render scale is fine), and a zone lamp or dynamic light can reach the view. Otherwise the colour pass works the
-  light out as before, in one pass. `HAILSTONE_GPU_FALLBACKS=no-shading-rate` forces it off. The target is made with
-  the scene targets only when the pass can run.
+  Intel Xe), one sample (MSAA off), the depth pre-pass on, the modern lighting, and a zone lamp or dynamic light can
+  reach the view. Otherwise the colour pass works the light out as before, in one pass.
+  `HAILSTONE_GPU_FALLBACKS=no-shading-rate` forces it off. The target is made with the scene targets only when the
+  pass can run.
+- The upscaler does not matter. Under FSR 1, TAA, FSR 3.1 or an add-on upscaler the pass runs at the render size
+  (the target is made again with the scene targets when the render scale or the window changes), with the frame's
+  jittered projection, so the colour pass reads light shaded under its own jitter. The motion vectors and the reactive
+  mask stay the colour pass's: its light-reading pipeline is the equal one's, with the same attachments, and the
+  light pass's `zone_light.frag` (built without `HAILSTONE_SCENE_MOTION`) writes only the light target and leaves the
+  motion vertex shader's outputs unread. Upscaler add-ons and frame generation read only the scene's colour, depth,
+  motion and masks, never the light target.
 - The GPU timer and captures have a "zone light" row and label, before "zone".
 - At `1x1` the picture differs from the single pass only by the target's half floats: 1.5 % of the pixels by 1/255 in
   the Bazaar crowd scene, none by more. A 32-bit target gives the single pass's picture exactly, but costs 0.165 ms
@@ -1061,6 +1068,12 @@ Lamp Light (either UI pack) switches it at once (the scene targets are made agai
   48 W less at a 144 fps cap. 0.01 to 0.29 % of the pixels differ by more than 2/255, at most 0.01 % by more than
   8/255 (thin poles and beams, the soft edges of lamp shadows); a turning camera the same. Where a lamp is in view but
   far off, as in West Commonlands, the pass costs about 0.05 ms more than it saves.
+- Under the temporal upscalers, same viewer and scenes at `2x2`: TAA 100 % 0.20 to 0.78 ms less, TAA 67 % and
+  FSR 3.1 67 % 0.08 to 0.38 ms, FSR 3.1 50 % 0.05 to 0.20 ms; 37 to 47 W less at the 144 fps cap with TAA 100 %, 10
+  to 27 W with FSR 3.1 67 % (at the smaller sizes the card already sits at its lowest clock). A still camera is as
+  steady as without the pass; turning, 0.01 to 0.1 % of the pixels flicker by more than 2/255 against the 1 x 1
+  picture, at most 0.002 % by more than 8/255. FSR 3.1's own pass takes 0.02 to 0.06 ms longer with `2x2`, for a
+  reason not known.
 
 The scene target holds linear colour. The classic lighting computes in display (sRGB) values as the classic renderer
 does, converting at the end of each shader; the modern lighting computes in linear HDR.
@@ -3701,7 +3714,7 @@ labels.
 | `display.ao` | 0, 1 | 1 | screen-space ambient occlusion; modern only; viewer `--no-ao` |
 | `display.ao_half` | 0, 1 | 1 | that AO worked out for one pixel of every 2 x 2 block and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; 0 the sharper full-size AO; with `display.ao` on; modern only; viewer `--no-ao-half` (`--ao-half` sets it on) |
 | `display.depth_prepass` | 0, 1 | 0 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
-| `display.zone_light` | off, 1x1, 2x1, 2x2 | off | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off, no temporal upscaler and a GPU with fragment shading rate; modern only; viewer `--zone-light` |
+| `display.zone_light` | off, 1x1, 2x1, 2x2 | off | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off and a GPU with fragment shading rate; any upscaler; modern only; viewer `--zone-light` |
 | `display.shadow_keep` | 0, 1 | 1 | the far sun cascades kept between frames, drawn every second and fourth frame ("Culling: kept sun cascades"; Keep Far Shadows); from the next frame; viewer `--no-shadow-keep` |
 | `display.distance_blur` | 0, 1 | 1 | far distance's slight blur; modern only |
 | `display.horizon_hills` | 0, 1 | 1 | land round an outdoor zone past its edges (Horizon hills); modern only; viewer `--no-horizon` |
