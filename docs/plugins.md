@@ -220,7 +220,8 @@ Each distinct channel uses one regular UCS slot. The first automatic listener re
 waits for UCS to confirm membership before sending. Several add-ons can share that membership. When the last
 automatic listener unsubscribes, the client leaves any channel it joined if leaving is allowed. It preserves
 player-owned memberships and the player's autojoin list. A full list keeps all existing channels. Reconnecting
-restarts automatic joins. An unanswered join times out after ten seconds. Unsubscribe and subscribe again to retry.
+restarts automatic joins. An unanswered join times out after ten seconds. A late confirmation or a manual join while
+the request is pending leaves ownership with the player. Unsubscribe and subscribe again to retry.
 
 With `joined_only`, the add-on waits for existing membership and never requests a join or leave. The player
 uses the usual UCS controls for an invite- or password-controlled channel. Keep passwords out of shared settings
@@ -228,7 +229,10 @@ and add-on messages.
 
 Choosing a channel and subscribing require `events`. Sending requires `chat`. Blocking `/chat` or `/join`
 disables delivery and sending, and blocking `/leave` prevents automatic departure. A chat block prevents
-sending. All add-ons on one client share a burst of three messages, replenished at one per second.
+sending. All add-ons share a limit of three sends in any rolling 60 seconds. Named and numbered channel
+messages from the player count toward this limit, but the client never delays player messages. This leaves
+room for player chat under EQEmu’s default minimum allowance of four attempts per minute. A rejected
+add-on send returns `rate limited` and is never queued.
 The client accepts up to 64 incoming messages per second. Server moderation, limits or connection loss can
 prevent delivery.
 
