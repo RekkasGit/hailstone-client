@@ -2102,6 +2102,8 @@ int main(int argc, char** argv) {
                     // (ZoneRenderer::colour_after_opaque).
                     const bool zone_late = zone_renderer->colour_after_opaque();
                     const auto draw_zone = [&] {
+                        // The zone's light first where it has a pass of its own (--zone-light).
+                        zone_renderer->draw_light(*f, vp, camera.position, draw_view, t);
                         vk.gpu_pass(*f, "zone");
                         zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
                         vk.gpu_mark(*f, "zone");
