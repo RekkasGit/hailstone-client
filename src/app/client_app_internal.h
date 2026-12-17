@@ -771,6 +771,29 @@ public:
         perf_ui_.set_log_hitches(config_.get_bool("ui.perf_log_hitches", false));
         automation_->hooks().add_command(plugin::Hooks::kClient, "/perf", [this](std::string_view) { perf_ui_.toggle(); });
         automation_->hooks().add_command(plugin::Hooks::kClient, "/screenshot", [this](std::string_view) { take_screenshot(); });
+        // /debug_weather_show <kind> [1-10] | off: a weather forced on this client alone, through the same path as
+        // OP_Weather (game::Weather::force); `off` or `clear` plays the server's last weather again. A zone change
+        // ends it.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_weather_show", [this](std::string_view args) {
+            if (!conn_) return;
+            const auto w = game::parse_debug_weather(args);
+            if (!w)
+                return conn_->ui_message(
+                    "Usage: /debug_weather_show rain | storm | snow | blizzard [1-10] | none | off");
+            if (w->server) {
+                if (!weather_.forced())
+                    return conn_->ui_message("[debug_weather_show] The server's weather is already shown.");
+                weather_.release();
+                return conn_->ui_message("[debug_weather_show] Back to the server's weather.");
+            }
+            weather_.force(w->kind, w->intensity);
+            const bool outdoor = time_type_ == 1 || time_type_ == 2 || time_type_ == 5;
+            const std::string where = outdoor ? "" : " (an indoor zone: no fades, sounds or lightning)";
+            if (w->kind == 0xff)
+                return conn_->ui_message("[debug_weather_show] No weather until /debug_weather_show off" + where + ".");
+            conn_->ui_message(std::format("[debug_weather_show] {} at intensity {} until /debug_weather_show off{}.",
+                                          w->kind == 1 ? "Snow" : "Rain", w->intensity, where));
+        });
         // /debug_animinfo: the target's (or your own) model, the clips its bone groups play and the bones left at rest
         // (render::describe_pose; a debugging aid of Hailstone's).
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_animinfo", [this](std::string_view) {
