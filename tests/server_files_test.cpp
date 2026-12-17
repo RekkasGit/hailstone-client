@@ -798,21 +798,26 @@ TEST_CASE("server files: a failed deletion keeps the record for the next login")
     const auto before = read(record);
     REQUIRE(before.find("old.txt") != std::string::npos);
     server.files.clear();
+    std::string error;
 #ifdef _WIN32
-    const auto blocked = file; // Windows denies deletion of a read-only file.
+    // Wine allows removing a read-only file. An open stream denies delete sharing on Windows and Wine.
+    std::ifstream held(file, std::ios::binary);
+    REQUIRE(held.is_open());
+    const auto result = run(dir.path(), server, nullptr, {}, &error);
+    held.close();
 #else
     const auto blocked = file.parent_path();
-#endif
     const auto original = fs::status(blocked).permissions();
     fs::permissions(blocked, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write,
                     fs::perm_options::remove);
-    std::string error;
     const auto result = run(dir.path(), server, nullptr, {}, &error);
-    if (fs::exists(blocked)) fs::permissions(blocked, original);
+    fs::permissions(blocked, original);
     if (!fs::exists(file)) {
         MESSAGE("filesystem permits deletion despite read-only permissions");
         return;
     }
+#endif
+    CHECK(fs::exists(file));
     CHECK(result == ServerFileSync::State::Failed);
     CHECK(error.find("old.txt") != std::string::npos);
     CHECK(read(record) == before);
