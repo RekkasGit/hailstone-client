@@ -797,7 +797,9 @@ While a set plays, the window that started it and each window it started talk th
 - `<account>.status`: `[Box] state, character, note, beat`, written by the started window when its state changes, and
   only then (`core/box_status.h`). The starting window writes its own too while it plays a character of the set, so
   another window's Box Set counts that character as online.
-- `<account>.cmd`: `focus` or `quit` from the starting window, read and removed once.
+- `<account>.cmd` holds the latest `focus` or `quit` from the starting window. The child renames it to
+  `<account>.cmd.reading` before reading it, so a new command can arrive while it handles the first.
+  A failed read is retried. A fresh launch clears both files.
 
 The windows write these files on the file thread and read them on its reader thread (`core/file_writer.h`), not on the frame.
 
