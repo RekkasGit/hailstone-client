@@ -795,8 +795,10 @@ std::size_t apply_animation_packs(CharacterModel& model) {
                 for (const PackRule& r : rules)
                     if (!r.clip.starts_with(kPackGamePrefix) && !r.clip.starts_with(kPackSetPrefix)) named.insert(r.clip);
             for (const auto& [set_name, set] : manifest.sets) {
-                for (const auto& n : set.single) named.insert(n);
-                for (const auto& n : set.combo) named.insert(n);
+                for (const auto& n : set.single)
+                    if (!n.starts_with(kPackGamePrefix)) named.insert(n);
+                for (const auto& n : set.combo)
+                    if (!n.starts_with(kPackGamePrefix)) named.insert(n);
             }
             std::string why;
             const auto bytes = read_pack_model_file(pack, glb, file, &why);
@@ -830,6 +832,9 @@ std::size_t apply_animation_packs(CharacterModel& model) {
                 if (!named.contains(name)) continue;
                 const auto [it, added] = model.clips.try_emplace(name, clip);
                 if (!added) continue;
+                // A rule or set can name a direct replacement too. Remember the missing original
+                // before give() sees the newly inserted clip as part of the model.
+                model.pack_originals.try_emplace(name, std::nullopt);
                 it->second.from_pack = true;
                 if (const auto set = manifest.clip_settings.find(name); set != manifest.clip_settings.end()) {
                     it->second.pack_loop = set->second.loop;
