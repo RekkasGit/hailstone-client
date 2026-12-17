@@ -330,6 +330,8 @@ void usage() {
         "                     (an 8-bit screenshot holds 255 x the term); not with a temporal upscaler\n"
         "  --depth-prepass    draw the opaque geometry depth-only first, then colour it (--lighting modern)\n"
         "  --no-shadow-keep   draw every sun cascade every frame (default: the far ones every few frames)\n"
+        "  --zone-light RATE  the zone's light in a pass of its own: off (default), 1x1, 2x1 or 2x2 pixels a shade\n"
+        "                     (--lighting modern, --depth-prepass, --msaa 1; render/zone_light_pass.h)\n"
         "  --no-relief        a texture pack's height maps not drawn in relief (--lighting modern)\n"
         "  --gpu-timing       viewer, with --frames: log each pass's mean GPU time over the timed frames\n"
         "  --bloom N          bloom strength 0..1 (--lighting modern; default 0.5)\n"
@@ -675,7 +677,12 @@ Options parse_args(int argc, char** argv) {
         // (C1061, "blocks nested too deeply"). Add new flags to the shorter one.
         if (!matched) {
             matched = true;
-            if (arg("--ui-demo")) {
+            if (arg("--zone-light")) {
+                need(1);
+                const auto rate = hailstone::render::parse_zone_light_rate(argv[++i]);
+                if (!rate) throw std::runtime_error(std::string("unknown --zone-light rate: ") + argv[i]);
+                o.scene.zone_light = *rate;
+            } else if (arg("--ui-demo")) {
                 need(1);
                 hailstone::app::DemoScreen screen{};
                 if (!hailstone::app::parse_demo_screen(argv[++i], screen))

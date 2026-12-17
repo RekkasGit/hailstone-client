@@ -609,9 +609,23 @@ private:
     float mirror_z_ = 0.0f;
     std::uint64_t mirror_frame_ = 0;
     bool cloud_shadows_ = false;
+    // Set 3: binding 0 the clouds' shade (update_shade), binding 1 the zone's light as its own pass left it
+    // (VkContext::zone_light_image, zone.frag kLightFetched). shade_sets_ hold a stand-in there (the first texture), so
+    // no draw binds the light target while it is being drawn; light_shade_sets_ hold the target itself, for the colour
+    // pass over the light pass alone, written again whenever the scene targets were made again (update_light_shade).
+    static constexpr std::uint32_t kShadeCloudBinding = 0;
+    static constexpr std::uint32_t kShadeLightBinding = 1;
+    static constexpr std::uint32_t kShadeBindings = 2;
     VkDescriptorSetLayout shade_layout_{};
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> shade_sets_{};
+    std::array<VkDescriptorSet, VkContext::kFramesInFlight> light_shade_sets_{};
+    // The VkContext::scene_targets_made count light_shade_sets_ were written at (0: not yet, the stand-in).
+    std::array<std::uint64_t, VkContext::kFramesInFlight> light_shade_made_{};
     void update_shade(std::uint32_t slot, VkDescriptorImageInfo clouds);
+    void write_shade_image(VkDescriptorSet set, std::uint32_t binding, VkDescriptorImageInfo image);
+    // Points light_shade_sets_[slot] at this frame's zone light target; false where there is none. On the frame's
+    // thread, before the slot's sets are bound.
+    bool update_light_shade(std::uint32_t slot);
     VkPipeline pipelines_[3]{};
     // SceneOptions::depth_prepass: the depth-only pipeline, and the opaque colour pipeline that tests equal and writes
     // no depth (the pre-pass wrote it). Built with the zone whether the pre-pass is on or not, so

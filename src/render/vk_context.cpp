@@ -306,6 +306,14 @@ VkExtent2D scaled_extent(VkExtent2D view, float scale) {
     return {side(view.width), side(view.height)};
 }
 
+VkPipelineRenderingCreateInfo VkContext::zone_light_rendering() const {
+    VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachmentFormats = &kZoneLightFormat;
+    ri.depthAttachmentFormat = depth_format_;
+    return ri;
+}
+
 VkPipelineRenderingCreateInfo VkContext::scene_rendering(bool scene) const {
     VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     ri.colorAttachmentCount = scene && scene_motion() ? 3u : 1u;
@@ -1306,7 +1314,7 @@ void VkContext::name_scene_targets() const {
         {&fog_half_, "zone fog (half size)"}, {&upscale_source_, "upscale source"}, {&upscaled_, "upscaled"},
         {&object_motion_, "object motion"}, {&reactive_, "reactive mask"}, {&lit_, "temporal colour"},
         {&motion_, "motion"}, {&fsr3_output_, "FSR 3 output"}, {&generated_, "generated frame"},
-        {&overlay_, "UI (frame generation)"},
+        {&overlay_, "UI (frame generation)"}, {&zone_light_, "zone light"},
     };
     for (const auto& [image, name] : targets) name_target(*image, name);
     for (const Image& h : history_) name_target(h, "temporal history");
@@ -1388,6 +1396,9 @@ void VkContext::create_scene_targets() {
     water_depth_ = create_target(depth_format_, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                  VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
     write_water_descriptors();
+    if (zone_light_wanted())
+        zone_light_ = create_target(kZoneLightFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                                    VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
     ao_half_ = use.ao_half;
     const glm::ivec2 half_texels = ao_half_maths::ao_half_size(
         glm::ivec2(static_cast<int>(scene_extent_.width), static_cast<int>(scene_extent_.height)));
@@ -1460,6 +1471,7 @@ void VkContext::create_scene_targets() {
         frame_gen_->resize(scene_extent_);
     }
     name_scene_targets();
+    ++scene_targets_made_;
     history_valid_ = false; // new targets hold nothing
     picture_ready_ = false;
     write_post_descriptors();
@@ -1481,6 +1493,7 @@ void VkContext::destroy_scene_targets() {
     for (Image& level : bloom_) destroy_target(level);
     destroy_target(water_color_);
     destroy_target(water_depth_);
+    destroy_target(zone_light_);
     opaque_copies_initialized_ = false;
     destroy_target(upscale_source_);
     destroy_target(upscaled_);
@@ -2918,6 +2931,66 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
     if (!pass) end_debug_label(cmd);
     begin_scene_rendering(cmd, true, glm::vec4(0.0f), last);
     if (!pass) opaque_depth_snapshot_ready_ = true;
+    return true;
+}
+
+bool VkContext::zone_light_wanted() const {
+    return scene_target_use(scene_options_).zone_light && caps_.shading_rate && scene_samples_ == VK_SAMPLE_COUNT_1_BIT;
+}
+
+VkDescriptorImageInfo VkContext::zone_light_image() const {
+    return {water_depth_sampler_, zone_light_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+}
+
+bool VkContext::zone_light_pass(const FrameInfo& frame, const std::function<void(VkCommandBuffer)>& draws) {
+    if (!zone_light_.image || !scene_open_ || !frame.cmd || scene_last_) return false;
+    VkCommandBuffer cmd = frame.cmd;
+    vkCmdEndRendering(cmd);
+    gpu_pass(frame, kZoneLightSection);
+    // The depth the pre-pass (and what followed it) wrote, read by this pass's tests; the target, read by the last
+    // frame's zone colour pass, written again (nothing kept).
+    const AttachmentSync depth_sync = depth_frame_sync(scene_samples_).attachment;
+    image_barrier(cmd, depth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, depth_sync.stages, depth_sync.access, depth_sync.stages,
+                  depth_sync.access);
+    image_barrier(cmd, zone_light_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = zone_light_.view;
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    depth.imageView = depth_.view;
+    depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    depth.storeOp = VK_ATTACHMENT_STORE_OP_NONE; // only read: what the scene's rendering stored stays
+    VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea = {{0, 0}, scene_extent_};
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &color;
+    rendering.pDepthAttachment = &depth;
+    vkCmdBeginRendering(cmd, &rendering);
+    set_scene_state(cmd);
+    draws(cmd);
+    vkCmdEndRendering(cmd);
+    image_barrier(cmd, zone_light_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                  VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    // The scene's colour and depth, loaded again by the resumed rendering after the last one stored them; the depth
+    // tests above before the scene's next writes.
+    image_barrier(cmd, scene_resolved_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    image_barrier(cmd, depth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, depth_sync.stages, depth_sync.access, depth_sync.stages,
+                  depth_sync.access);
+    gpu_mark(frame, kZoneLightSection);
+    begin_scene_rendering(cmd, true, glm::vec4(0.0f), false);
     return true;
 }
 

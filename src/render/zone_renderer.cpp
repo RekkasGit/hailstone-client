@@ -2655,14 +2655,30 @@ void ZoneRenderer::create_mirror() {
     }
 }
 
-void ZoneRenderer::update_shade(std::uint32_t slot, VkDescriptorImageInfo clouds) {
-    if (!clouds.imageView) clouds = {sampler_, textures_.front().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+void ZoneRenderer::write_shade_image(VkDescriptorSet set, std::uint32_t binding, VkDescriptorImageInfo image) {
     VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    w.dstSet = shade_sets_[slot];
+    w.dstSet = set;
+    w.dstBinding = binding;
     w.descriptorCount = 1;
     w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    w.pImageInfo = &clouds;
+    w.pImageInfo = &image;
     vkUpdateDescriptorSets(vk_.device(), 1, &w, 0, nullptr);
+}
+
+void ZoneRenderer::update_shade(std::uint32_t slot, VkDescriptorImageInfo clouds) {
+    if (!clouds.imageView) clouds = {sampler_, textures_.front().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    write_shade_image(shade_sets_[slot], kShadeCloudBinding, clouds);
+    write_shade_image(light_shade_sets_[slot], kShadeCloudBinding, clouds);
+}
+
+bool ZoneRenderer::update_light_shade(std::uint32_t slot) {
+    const VkDescriptorImageInfo light = vk_.zone_light_image();
+    if (!light.imageView) return false;
+    if (light_shade_made_[slot] != vk_.scene_targets_made()) {
+        write_shade_image(light_shade_sets_[slot], kShadeLightBinding, light);
+        light_shade_made_[slot] = vk_.scene_targets_made();
+    }
+    return true;
 }
 
 void ZoneRenderer::create_descriptors() {
@@ -2706,11 +2722,12 @@ void ZoneRenderer::create_descriptors() {
     li.pBindings = &binding;
     check_created(vkCreateDescriptorSetLayout(d, &li, nullptr, &set_layout_), set_layout_, "vkCreateDescriptorSetLayout");
 
-    VkDescriptorSetLayoutBinding shade_binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
-                                               VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    const VkDescriptorSetLayoutBinding shade_bindings[kShadeBindings]{
+        {kShadeCloudBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {kShadeLightBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
     VkDescriptorSetLayoutCreateInfo shade{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    shade.bindingCount = 1;
-    shade.pBindings = &shade_binding;
+    shade.bindingCount = kShadeBindings;
+    shade.pBindings = shade_bindings;
     check_created(vkCreateDescriptorSetLayout(d, &shade, nullptr, &shade_layout_), shade_layout_, "cloud shade layout");
     const auto scene_layout = vk_.zone_scene_layout();
     for (std::size_t i = 0; i < scene_buffers_.size(); ++i) {
@@ -2730,13 +2747,16 @@ void ZoneRenderer::create_descriptors() {
 
     const std::uint32_t copies = streaming_ ? VkContext::kFramesInFlight : 1;
     const auto sets = copies + (mirror_slot_ ? 1u : 0u);
-    VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * sets + VkContext::kFramesInFlight},
-                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VkContext::kFramesInFlight},
-                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6 * VkContext::kFramesInFlight}};
+    // The shade sets, two a frame in flight (shade_sets_, light_shade_sets_).
+    constexpr std::uint32_t kShadeSets = 2 * VkContext::kFramesInFlight;
+    VkDescriptorPoolSize sizes[3] = {
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * sets + kShadeSets * kShadeBindings},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VkContext::kFramesInFlight},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6 * VkContext::kFramesInFlight}};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     // The texture set's flags; the scene sets (set 1) come from it too, as a plain layout may.
     pi.flags = vk_.texture_array_pool_flags();
-    pi.maxSets = sets + 2 * VkContext::kFramesInFlight;
+    pi.maxSets = sets + VkContext::kFramesInFlight + kShadeSets;
     pi.poolSizeCount = 3;
     pi.pPoolSizes = sizes;
     check_created(vkCreateDescriptorPool(d, &pi, nullptr, &pool_), pool_, "vkCreateDescriptorPool");
@@ -2759,8 +2779,13 @@ void ZoneRenderer::create_descriptors() {
     sai_shade.descriptorPool = pool_;
     sai_shade.descriptorSetCount = 1;
     sai_shade.pSetLayouts = &shade_layout_;
+    // Until a light pass runs, both hold the stand-in at kShadeLightBinding (sampled by no pipeline that runs).
+    const VkDescriptorImageInfo stand_in{sampler_, textures_.front().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     for (unsigned i = 0; i < shade_sets_.size(); ++i) {
         vk_check(vkAllocateDescriptorSets(d, &sai_shade, &shade_sets_[i]), "cloud shade descriptors");
+        vk_check(vkAllocateDescriptorSets(d, &sai_shade, &light_shade_sets_[i]), "zone light descriptors");
+        for (VkDescriptorSet set : {shade_sets_[i], light_shade_sets_[i]})
+            write_shade_image(set, kShadeLightBinding, stand_in);
         update_shade(i, {});
     }
     if (mirror_slot_) {
