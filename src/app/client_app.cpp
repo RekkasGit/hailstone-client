@@ -1322,10 +1322,12 @@ int ClientApp::run() {
             lap.mark(rec.active() ? "objects queued" : "objects draw");
             scene_mark(*f, "objects");
             const bool world_triangles = in_game && record_world_geometry(vp);
+            const bool rings = in_game && ui_.visible() && target_ring_renderer_ &&
+                               (target_rings_shown() || iso_marker_shown() || (iso() && iso_hover_.shown));
             // Copy opaque world depth before characters or particles can become decal receivers.
-            if (world_decals) {
+            if (world_decals || rings) {
                 rec.flush(*f);
-                if (vk_.begin_depth_projectors(*f))
+                if (vk_.begin_depth_projectors(*f) && world_decals)
                     rec.add(*f, world_decal_renderer_.get(), [&](const render::FrameInfo& fr) {
                         const auto& decals = automation_->world_decals();
                         for (std::size_t i = 0; i < decals.size(); ++i)
@@ -1387,15 +1389,20 @@ int ClientApp::run() {
             lap.mark(rec.active() ? "spawns queued" : "spawns draw");
             scene_mark(*f, "spawns");
             if (zone_late) draw_zone_colour();
-            // The depth copy is taken before the grass: the target ring lies on the ground under it, not on the
-            // blades (a ring traced over them twists into a coil). The water, drawn after the grass, still meets it
-            // in the depth buffer.
-            const bool rings = in_game && ui_.visible() && target_ring_renderer_ &&
-                               (target_rings_shown() || iso_marker_shown() || (iso() && iso_hover_.shown));
-            if (modern || rings) {
+            // Project onto the world snapshot, testing against the live depth including actors and spawn boxes.
+            // Water and particles need their own, later snapshot. Blended character parts then cover the ring.
+            if (rings) {
+                rec.add(*f, actors_lane, [&](const render::FrameInfo& fr) {
+                    draw_target_ring(fr, vp, lit.far_plane, modern, t);
+                });
+            } else if (in_game && ui_.visible()) {
+                ring_target_ = 0;
+                ring_last_seconds_ = t;
+            }
+            if (modern) {
                 rec.flush(*f); // the opaque world, before its copies are taken
                 lap.mark("scene record (opaque)");
-                vk_.begin_translucent(*f, modern && zone_renderer_ && zone_renderer_->water_in_view(vp));
+                vk_.begin_translucent(*f, zone_renderer_ && zone_renderer_->water_in_view(vp));
             }
             if (flora_renderer_ && grass_)
                 rec.add(*f, flora_renderer_.get(), [&](const render::FrameInfo& fr) {
@@ -1415,17 +1422,6 @@ int ClientApp::run() {
                 rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
                     zone_renderer_->draw(fr, vp, camera_.position, lit, t, render::ZonePhase::Translucent);
                 });
-            // The target ring lies on the depth copy (taken above, or by it in the classic lighting), under the
-            // weather and particles. Character select draws no target, nor does F10's hidden interface. The markers
-            // ask the character renderer (model_for): the characters' lane.
-            if (rings) {
-                rec.add(*f, actors_lane, [&](const render::FrameInfo& fr) {
-                    draw_target_ring(fr, vp, lit.far_plane, modern, t);
-                });
-            } else if (in_game && ui_.visible()) {
-                ring_target_ = 0;
-                ring_last_seconds_ = t;
-            }
             // A plugin's world geometry: its hooks here, on the client's thread; its batches in a lane of their own,
             // their outcome reported after rec.flush (record_world_geometry, report_world_geometry).
             const bool spline_lines = in_game && world_geometry_renderer_ && conn_ && !conn_->spline_lines().empty();
