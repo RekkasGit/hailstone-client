@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed a UI error when opening **Shared defaults → Indicators** in Modern’s Nameplate Manager. Indicator scale now accepts fractional values from 0.5 to 2.5.
 - Three floating willows in West Karana now reach the ground with both the original and generated trees.
 - Grass in classic zones grows in small tufts even at low density. Nearby blades twist and catch the light, then blend smoothly into fuller cover at a distance.
 - Crowds of characters take less GPU time on AMD: their solid parts are drawn grouped by one-sided and two-sided surfaces instead of switching between them part by part. Exactly overlapping surfaces can break depth ties differently.
