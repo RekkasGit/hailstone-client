@@ -555,8 +555,9 @@ private:
     // Each zone light's shadowed entry this frame (LampShadowEntries; zone.frag's set 1 binding 5), one buffer per
     // frame in flight, with the lights each last gave an entry.
     static constexpr std::uint32_t kLampShadowBinding = 5;
-    // Each zone light's linear colour and flicker this frame (shaders/zone_lamps.comp; set 1 binding 6), one
-    // device buffer per frame in flight, filled by lamp_pipeline_ in share_light_grid.
+    // Each scene light's linear colour (kMaxSceneLights of them first), then each zone light's linear colour and
+    // flicker, this frame (shaders/zone_lamps.comp; set 1 binding 6), one device buffer per frame in flight, filled
+    // by lamp_pipeline_ in share_light_grid.
     static constexpr std::uint32_t kLampConstantsBinding = 6;
     static constexpr std::uint32_t kLampConstantsGroup = 64; // zone_lamps.comp's local_size_x
     // The scene set's bindings (VkContext::zone_scene_layout).

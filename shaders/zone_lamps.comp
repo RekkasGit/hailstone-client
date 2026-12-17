@@ -2,8 +2,8 @@
 #extension GL_GOOGLE_include_directive : require
 
 // Each zone light's constants for zone.frag's lamp loop, once a frame (ZoneRenderer::share_light_grid): its colour
-// in linear (baked_to_linear) and its flicker (lamp_flicker), with the very expressions the pixel used, so the
-// picture is the same to the bit.
+// in linear (baked_to_linear) and its flicker (lamp_flicker); and each scene light's linear colour for its dynamic
+// light loop (modern_light_linear). With the very expressions the pixel used, so the picture is the same to the bit.
 
 #include "lighting.glsl"
 
@@ -23,10 +23,15 @@ layout(std430, set = 0, binding = 1) readonly buffer ZoneLights {
     uvec4 dims; // z: the light count
     PointLightGpu lights[];
 } zone_lights;
-layout(std430, set = 0, binding = 6) writeonly buffer LampConstants { vec4 values[]; } lamp_constants;
+layout(std430, set = 0, binding = 6) writeonly buffer LampConstants {
+    vec4 scene_lights[kMaxSceneLights];
+    vec4 values[];
+} lamp_constants;
 
 void main() {
     uint index = gl_GlobalInvocationID.x;
+    if (index < uint(kMaxSceneLights))
+        lamp_constants.scene_lights[index] = vec4(modern_light_linear(scene.lights[index].color.rgb), 0.0);
     if (index >= zone_lights.dims.z) return;
     vec3 color = zone_lights.lights[index].color.rgb;
     lamp_constants.values[index] = vec4(baked_to_linear(color), lamp_flicker(index, color, scene.time.x));

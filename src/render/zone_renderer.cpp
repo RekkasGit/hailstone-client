@@ -3431,10 +3431,11 @@ void ZoneRenderer::create_lamp_shadows(ZoneLightBuffers& buffers, std::size_t li
 }
 
 void ZoneRenderer::create_lamp_constants(ZoneLightBuffers& buffers, std::size_t count) {
-    // One vec4 per light (at least one, for a zone without lights), each frame in flight its own; the GPU fills it.
+    // One vec4 per scene light, then one per zone light (at least one, for a zone without lights), each frame in
+    // flight its own; the GPU fills it.
     for (auto& buffer : buffers.constants) {
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bi.size = std::max<std::size_t>(count, 1) * sizeof(glm::vec4);
+        bi.size = (kMaxSceneLights + std::max<std::size_t>(count, 1)) * sizeof(glm::vec4);
         bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         VmaAllocationCreateInfo ai{};
         ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
@@ -3461,13 +3462,14 @@ void ZoneRenderer::create_lamp_pipeline(const std::filesystem::path& shader_dir)
 }
 
 void ZoneRenderer::compute_lamp_constants(const FrameInfo& frame) {
-    if (!lamp_pipeline_ || lamp_count_ == 0) return;
+    if (!lamp_pipeline_) return;
     // Outside any pass, before this frame's zone passes (share_light_grid); the scene block is read as it stands
-    // when the frame runs, as the zone's pixels read it.
+    // when the frame runs, as the zone's pixels read it. Every scene light, even in a zone without lights of its own.
     vkCmdBindPipeline(frame.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lamp_pipeline_);
     vkCmdBindDescriptorSets(frame.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lamp_layout_, 0, 1,
                             &scene_sets_[frame.frame_slot], 0, nullptr);
-    vkCmdDispatch(frame.cmd, (lamp_count_ + kLampConstantsGroup - 1) / kLampConstantsGroup, 1, 1);
+    const auto lights = std::max(lamp_count_, static_cast<std::uint32_t>(kMaxSceneLights));
+    vkCmdDispatch(frame.cmd, (lights + kLampConstantsGroup - 1) / kLampConstantsGroup, 1, 1);
     VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
     barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
