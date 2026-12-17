@@ -3390,6 +3390,9 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
 void ZoneRenderer::share_light_grid(FrameInfo& frame) {
     update_light_grid(frame.frame_slot);
     write_lamp_shadows(frame.frame_slot);
+    // The lamp constants read this frame's scene block (its lights and vision.w, as the characters' and objects'
+    // lighting has them) even when the zone has nothing to draw, so no begin_draw writes it.
+    write_scene_block(frame.frame_slot);
     compute_lamp_constants(frame);
     frame.lamp_grid = scene_sets_[frame.frame_slot];
     particle_lamps_.set_strength(scene_.lighting.vision.w);
@@ -3443,10 +3446,11 @@ void ZoneRenderer::create_lamp_shadows(ZoneLightBuffers& buffers, std::size_t li
 }
 
 void ZoneRenderer::create_lamp_constants(ZoneLightBuffers& buffers, std::size_t count) {
-    // One vec4 per light (at least one, for a zone without lights), each frame in flight its own; the GPU fills it.
+    // One vec4 per scene light, then kLampConstantsPerLamp per zone light (at least one light, for a zone without
+    // lights), each frame in flight its own; the GPU fills it.
     for (auto& buffer : buffers.constants) {
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bi.size = std::max<std::size_t>(count, 1) * sizeof(glm::vec4);
+        bi.size = (kMaxSceneLights + std::max<std::size_t>(count, 1) * kLampConstantsPerLamp) * sizeof(glm::vec4);
         bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         VmaAllocationCreateInfo ai{};
         ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
@@ -3473,13 +3477,14 @@ void ZoneRenderer::create_lamp_pipeline(const std::filesystem::path& shader_dir)
 }
 
 void ZoneRenderer::compute_lamp_constants(const FrameInfo& frame) {
-    if (!lamp_pipeline_ || lamp_count_ == 0) return;
+    if (!lamp_pipeline_) return;
     // Outside any pass, before this frame's zone passes (share_light_grid); the scene block is read as it stands
-    // when the frame runs, as the zone's pixels read it.
+    // when the frame runs, as the zone's pixels read it. Every scene light, even in a zone without lights of its own.
     vkCmdBindPipeline(frame.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lamp_pipeline_);
     vkCmdBindDescriptorSets(frame.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lamp_layout_, 0, 1,
                             &scene_sets_[frame.frame_slot], 0, nullptr);
-    vkCmdDispatch(frame.cmd, (lamp_count_ + kLampConstantsGroup - 1) / kLampConstantsGroup, 1, 1);
+    const auto lights = std::max(lamp_count_, static_cast<std::uint32_t>(kMaxSceneLights));
+    vkCmdDispatch(frame.cmd, (lights + kLampConstantsGroup - 1) / kLampConstantsGroup, 1, 1);
     VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
     barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
@@ -3503,10 +3508,14 @@ void ZoneRenderer::write_lamp_shadows(std::uint32_t frame_slot) {
 void ZoneRenderer::upload_scene(std::uint32_t frame_slot) {
     update_light_grid(frame_slot);
     write_lamp_shadows(frame_slot);
+    write_scene_block(frame_slot);
+    animate_instances(frame_slot);
+}
+
+void ZoneRenderer::write_scene_block(std::uint32_t frame_slot) {
     std::memcpy(scene_mapped_[frame_slot], &scene_, sizeof(scene_));
     vk_check(vmaFlushAllocation(vk_.allocator(), scene_buffers_[frame_slot].allocation, 0, sizeof(scene_)),
              "flush zone uniforms");
-    animate_instances(frame_slot);
 }
 
 void ZoneRenderer::animate_instances(std::uint32_t frame_slot) {
@@ -3726,7 +3735,8 @@ void ZoneRenderer::collect_point_reach(const Draw& solid, std::span<const Draw> 
 }
 
 void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
-                                      std::span<const PointShadowChunk> chunks, std::uint32_t face) {
+                                      std::span<const PointShadowChunk> chunks, std::uint32_t face,
+                                      PointShadowTouched* touched) {
     if (chunks.empty() || !point_shadow_pipeline_) return;
     // A cube can be the first shadow drawn, including indoors with the sun off. The pose is uploaded
     // once per frame, shared with the other faces, sun and color passes.
@@ -3765,6 +3775,7 @@ void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& li
     for (const auto& entry : chunks) {
         if ((entry.faces & (1u << face)) == 0) continue;
         const Chunk& c = chunks_[entry.chunk];
+        if (touched) touched->add(face, c.box_min - light, c.box_max - light);
         if (run_count > 0 && c.draw == run_draw && extends_run(c, run_first, run_count, run_instance, run_instances))
             continue;
         flush();

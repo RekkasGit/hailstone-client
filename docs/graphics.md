@@ -991,6 +991,14 @@ parts, the blended and additive passes, the poses and the shadows keep their ord
 opaque pass writes depth without blending, and only two characters' surfaces at exactly the same depth in one sample
 could tell the orders apart.
 
+That pass is swept once per rasteriser state, each sweep nearest character first (`ActorRenderer::opaque_state_group`):
+the one-sided parts of EQ-wound meshes, the one-sided parts of EQG (mirrored) meshes, then all two-sided parts. So
+the cull mode and front face change at most a few times a pass instead of part by part; on AMD each change rolls the
+GPU context, and in a Bazaar crowd 390 rolls a frame stalled half the pass. A two-sided part keeps whatever front face
+is set, in every pass: without culling nothing reads it (the actor shaders read no `gl_FrontFacing`, the pipelines
+have no stencil or depth bias). Here too only surfaces at exactly the same depth in one sample, one part of each
+group, could tell the orders apart.
+
 A character draw pushes 32 bytes (`render::ActorPush`: texture slots, bone offset, tint, alpha reference, opacity,
 surface token, whether the part takes the fog), which AMD keeps in registers. What a whole view shares (its
 view-projection, fog colour and range, camera; a light's place and radius; the mirror's daylight) is a record
@@ -2069,7 +2077,14 @@ lights (torches, fires) flicker by up to 12 %.
 
 What depends only on the light and the frame is worked out once a frame per light on the GPU, with the same shader
 expressions so the picture stays the same to the bit: `shaders/zone_lamps.comp` writes each light's linear colour
-(`baked_to_linear`) and flicker (`lamp_flicker`) before the zone passes (`ZoneRenderer::share_light_grid`).
+(`baked_to_linear`) and flicker (`lamp_flicker`), its linear colour at the pools' strength and its radius squared for
+characters and objects (`light_grid.glsl` `local_lamps`), and each of the scene's lights its linear colour for the
+dynamic light loops (`modern_light_linear`; characters and objects take it where the zone's grid is bound), before the
+zone passes (`ZoneRenderer::share_light_grid`).
+The scene's light list (the dynamic lights, and for characters and objects without a grid the nearest lamps) is
+tested first against each light's radius squared, filled in on the CPU (`SceneLighting::light_reach`; a float product
+rounds the same there), so a light out of reach costs a distance and one compare; its shadow is looked up only where
+the surface faces it (`shaders/lighting.glsl` `add_modern_scene_light`).
 
 ## Light shadows
 
@@ -2128,8 +2143,13 @@ The zone's lights, the player's carried light and the spells cast shadows in the
     checked once against the six projected faces, including the overlap for filtering along an edge or corner.
   - The brightest score among lights sharing a shadow key competes for one slot. Each retains its own colour
     contribution. Keeping the slot preserves its original cube and fade when another member scores higher.
-  - With characters, placed objects or animated scenery in a light's reach, the cache is copied into the slot's
-    live cube each frame. Otherwise the shaders read the cache.
+  - With characters, placed objects or animated scenery in a light's reach, they are drawn over the cache in the
+    slot's live cube each frame. Otherwise the shaders read the cache.
+  - **Copying back only what changed.** Each caster drawn into the live cube marks the texels its bounds can
+    reach on that face, one texel more each way (`render::point_shadow_face_rect`, a rectangle a face). Outside
+    those the live cube still holds the cache, so the next frame copies back only those rectangles before drawing
+    (`PointShadowTouched`), and nothing when they are empty. The whole cube is copied when the cache was just drawn,
+    when the slot is new, and after a frame was recorded but never run (`VkContext::abandoned_frames`).
   - **The cache as an occluder.** Once a cache is drawn it is read back to the host, one cube a frame, and cut
     into 32 x 32 cells a face, each keeping its farthest depth (`render::point_shadow_occluder`). A character
     whose padded bounding sphere lies behind that depth in every cell its box can reach, one cell more each way,

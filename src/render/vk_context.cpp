@@ -30,6 +30,7 @@
 #include "render/frame_sync.h"
 #include "render/gpu_requirements.h"
 #include "render/gpu_shared_cache.h"
+#include "render/scene_lighting.h"
 #include "render/swapchain_size.h"
 #include "render/pipeline_objects.h"
 #include "render/vk_util.h"
@@ -2597,6 +2598,7 @@ std::optional<FrameInfo> VkContext::begin_frame_commands_impl() {
 
     ++frames_begun_;
     remember_marker("frame start");
+    if (recording_) ++abandoned_frames_; // the last frame's commands were never submitted
     recording_ = true;
     pass_label_.reset(); // one left open went with an abandoned frame's commands (its buffer is reset)
     // The passes' GPU time: the slot's last frame is done (its fence above), so its timestamps are read, then the
@@ -3699,6 +3701,7 @@ FrameOutcome VkContext::end_frame(const FrameInfo& frame) {
 void VkContext::consume_acquires(std::uint32_t slot, bool generated) {
     // The frame is abandoned, but a successful acquire still signals a semaphore. Drain the signals before
     // destroying their owner. This empty submission never touches imported resources or presents the image.
+    ++abandoned_frames_;
     Frame& f = frames_[slot];
     VkSemaphoreSubmitInfo waits[2]{};
     for (auto& wait : waits) {
@@ -4068,7 +4071,7 @@ void VkContext::create_shadow_resources() {
     li.bindingCount = 6;
     li.pBindings = b;
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &shadow_set_layout_), shadow_set_layout_, "vkCreateDescriptorSetLayout (shadow)");
-    // Terrain's set 1 doubles as set 2 for actors and objects. They read only bindings 1..3 and 5. The zone's lamp
+    // Terrain's set 1 doubles as set 2 for actors and objects. They read only bindings 1..3, 5 and 6. The zone's lamp
     // constants (shaders/zone_lamps.comp) read the scene block and the lights, and write binding 6.
     constexpr VkShaderStageFlags kLampConstants = VK_SHADER_STAGE_COMPUTE_BIT;
     VkDescriptorSetLayoutBinding zone[7]{};
@@ -4117,7 +4120,12 @@ void VkContext::create_shadow_resources() {
     // Without a zone, a zero-width header selects the existing list path.
     ai.pSetLayouts = &zone_scene_layout_;
     vk_check(vkAllocateDescriptorSets(device_, &ai, &empty_grid_), "vkAllocateDescriptorSets (empty lamp grid)");
-    tbi.size = 32; // grid and dimensions in light_grid.glsl
+    // The grid and dimensions in light_grid.glsl (32 bytes), and as much as its lamp constants' fixed head (the scene
+    // lights') and one lamp take, so binding 6 covers the block's fixed part too.
+    constexpr VkDeviceSize kGridHeader = 32;
+    constexpr VkDeviceSize kOneLampConstants = 2; // vec4s of LampConstantsGpu
+    constexpr VkDeviceSize kLampConstantsHead = (kMaxSceneLights + kOneLampConstants) * sizeof(glm::vec4);
+    tbi.size = std::max(kGridHeader, kLampConstantsHead);
     tbi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     check_created(vmaCreateBuffer(allocator_, &tbi, &tai, &empty_grid_buffer_, &empty_grid_alloc_, nullptr),
                   empty_grid_buffer_, "vmaCreateBuffer (empty lamp grid)");
@@ -4125,8 +4133,9 @@ void VkContext::create_shadow_resources() {
     tw.dstSet = empty_grid_;
     tw.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     tw.pBufferInfo = &grid_info;
-    // Bindings 1 to 3 the grid, 5 the lamps' shadow entries: never read with no lamps in the grid.
-    for (std::uint32_t i : {1u, 2u, 3u, 5u}) {
+    // Bindings 1 to 3 the grid, 5 the lamps' shadow entries, 6 the lamp constants: never read with no lamps in the
+    // grid.
+    for (std::uint32_t i : {1u, 2u, 3u, 5u, 6u}) {
         tw.dstBinding = i;
         vkUpdateDescriptorSets(device_, 1, &tw, 0, nullptr);
     }
@@ -4436,21 +4445,40 @@ void VkContext::end_point_shadow(const FrameInfo& frame) {
                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
-void VkContext::copy_point_shadow(const FrameInfo& frame, std::uint32_t from, std::uint32_t to) {
+void VkContext::copy_point_shadow(const FrameInfo& frame, std::uint32_t from, std::uint32_t to,
+                                  const PointShadowTouched& only) {
     VkCommandBuffer cmd = frame.cmd;
     const std::uint32_t src = from * kPointShadowFaces, dst = to * kPointShadowFaces;
+    // A rectangle a face, or the six faces whole in one region.
+    std::array<VkImageCopy, kPointShadowFaces> regions{};
+    std::uint32_t count = 0;
+    if (only.whole) {
+        regions[0].srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, src, kPointShadowFaces};
+        regions[0].dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, dst, kPointShadowFaces};
+        regions[0].extent = {point_size_, point_size_, 1};
+        count = 1;
+    } else {
+        for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
+            PointShadowRect r = only.faces[face];
+            r.x1 = std::min(r.x1, point_size_);
+            r.y1 = std::min(r.y1, point_size_);
+            if (r.empty()) continue;
+            VkImageCopy& region = regions[count++];
+            region.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, src + face, 1};
+            region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, dst + face, 1};
+            region.srcOffset = region.dstOffset = {static_cast<std::int32_t>(r.x0), static_cast<std::int32_t>(r.y0), 0};
+            region.extent = {r.x1 - r.x0, r.y1 - r.y0, 1};
+        }
+        if (count == 0) return; // the live cube holds the cache already
+    }
     shadow_barrier(cmd, point_image_, src, kPointShadowFaces, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                    VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
     shadow_barrier(cmd, point_image_, dst, kPointShadowFaces, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                    VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    VkImageCopy region{};
-    region.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, src, kPointShadowFaces};
-    region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, dst, kPointShadowFaces};
-    region.extent = {point_size_, point_size_, 1};
     vkCmdCopyImage(cmd, point_image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, point_image_,
-                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, count, regions.data());
     shadow_barrier(cmd, point_image_, src, kPointShadowFaces, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT, 0,
                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
