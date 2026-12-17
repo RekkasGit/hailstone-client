@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1416,6 +1417,34 @@ bool run_pack_frames(const std::string& name, const std::string& script, int fra
     return done;
 }
 } // namespace
+
+TEST_CASE("Lua UI: proportional table columns have finite widths on the first frame") {
+    CHECK(run_pack_frames("lua_ui_proportional_columns", R"lua(
+ui.window('Widths', function()
+    ui.SetNextWindowSize(420, 300)
+    ui.Begin('Widths')
+    if ui.BeginTable('columns', 2, ui.TableFlags.SizingStretchProp | ui.TableFlags.Borders) then
+        ui.TableSetupColumn('A')
+        ui.TableSetupColumn('B')
+        ui.TableHeadersRow()
+        ui.TableNextRow()
+        ui.TableNextColumn()
+        ui.Text('first')
+        ui.TableNextColumn()
+        ui.Text('second')
+        ui.EndTable()
+        done = true
+    end
+    ui.End()
+end)
+)lua", 2, [](int frame) {
+        if (frame == 0) return;
+        const auto* window = ImGui::FindWindowByName("Widths");
+        REQUIRE(window);
+        CHECK(std::isfinite(window->DC.CursorMaxPos.x));
+        CHECK(std::isfinite(window->DC.IdealMaxPos.x));
+    }));
+}
 
 TEST_CASE("Lua UI: ImGui's internal window flags are not a script's, and unbalanced ends are refused") {
     CHECK(run_pack_frames("lua_ui_api_flags_test", "ui.window('F', function()\n"
