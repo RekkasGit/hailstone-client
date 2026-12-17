@@ -145,7 +145,7 @@ struct SceneOptions {
     // How the view is brought up to its size (render/temporal.h, display.upscaler). Taa draws with one sample
     // whatever msaa says, jitters the scene's projection each frame (projection_jitter) and resolves it into a
     // history at the view's size; `sharpness` then sharpens that with RCAS (0 none). Fsr3 does the same with AMD
-    // FSR 3.1's upscaler in place of the resolve, its own RCAS at `sharpness`; Taa where DeviceCaps::fsr3 is false.
+    // FSR 3.1's upscaler in place of the resolve, sharpened by the same RCAS; Taa where DeviceCaps::fsr3 is false.
     // External runs the upscaler provider VkContext was made with in FSR 3.1's place (Fsr3, then Taa, without one).
     Upscaler upscaler = Upscaler::Fsr1;
     // Frame generation (render/frame_gen.h, display.frame_gen): a frame made between each two real ones from the

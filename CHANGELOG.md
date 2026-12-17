@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- AMD FSR 3.1 takes slightly less GPU time: the client's own sharpening replaces FSR's. Sharpening now follows tone mapping, so the picture differs a little.
 - Three floating willows in West Karana now reach the ground with both the original and generated trees.
 - Grass in classic zones grows in small tufts even at low density. Nearby blades twist and catch the light, then blend smoothly into fuller cover at a distance.
 - Crowds of characters take less GPU time on AMD: their solid parts are drawn grouped by one-sided and two-sided surfaces instead of switching between them part by part. Exactly overlapping surfaces can break depth ties differently.
