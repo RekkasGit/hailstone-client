@@ -14,14 +14,14 @@ make_animation_addon.py, which seals them as well.
 on Windows %USERPROFILE%\hailstone-release\autoloot): its release/ folder (emptied first) gets the zips and
 hailstone-addon.txt. The script prints where they went, and where the signing key is.
 
-The signing key is <keys>/author.key (by default ~/hailstone-keys), made the first time and reused after. It is a
-secret: whoever has it can publish updates players' clients accept as yours, and clients keep accepting only the key
-an add-on was first signed with. If the add-on was already released signed with another key, give that key's folder
-with --keys, or the release is refused by players who have it. --unsigned leaves the manifest unsigned (players'
-clients then need addons.allow_unsigned).
+The signing key is <keys>/author.key (by default ~/hailstone-keys). It is a secret: whoever has it can publish
+updates players' clients accept as yours, and clients keep accepting only the key an add-on was first signed with. So
+it is never made by surprise: a missing author.key stops the script, and --new-key makes one (only for an add-on never
+released signed). Copy it between machines rather than make another. --unsigned leaves the manifest unsigned
+(players' clients then need addons.allow_unsigned).
 
 The steps, each a tool of its own:
-  1. hailstone_sign keygen <keys>/author.key             once
+  1. hailstone_sign keygen <keys>/author.key             once, with --new-key
   2. tools/make_addon.py ... --out <out>/release          the zips and hailstone-addon.txt
   3. hailstone_sign sign, then verify                    with author.key's public key
   4. hailstone_addon_install_local --root <root> ...     with --install: as the Add-ons screen installs it
@@ -36,8 +36,8 @@ import platform
 import shutil
 import sys
 
+from addon_release_util import ROOT, UNSIGNED_NOTE, check_signing_key, find_tool, run, summary, within
 from make_addon import MANIFEST, NAME
-from make_animation_addon import ROOT, find_tool, run, summary, within
 
 # The kinds installed from their "any" package; the others from this machine's (core/update_manifest.cpp
 # update_platform, tools/addon_install_local.cpp).
@@ -71,7 +71,9 @@ def main():
     ap.add_argument("--out", help="made here: release/ (emptied first), the zips and the manifest "
                     "(default: hailstone-release/<name> in the home folder)")
     ap.add_argument("--keys", default=os.path.join(os.path.expanduser("~"), "hailstone-keys"),
-                    help="where author.key is kept (made when missing)")
+                    help="where author.key is kept")
+    ap.add_argument("--new-key", action="store_true", help="make author.key when it is missing (only for an add-on "
+                    "never released signed: players' clients refuse a release under another key)")
     ap.add_argument("--unsigned", action="store_true", help="do not sign the manifest")
     ap.add_argument("--install", metavar="ROOT", help="then install it into this Hailstone folder (the one holding "
                     "addons/), with the game closed")
@@ -101,6 +103,8 @@ def main():
         sys.exit("--keys must be separate from --out")
     if os.path.islink(author_key):
         sys.exit("--keys must not hold the signing key as a symbolic link")
+    if not a.unsigned:
+        check_signing_key(author_key, a.new_key)
     sign = None if a.unsigned else find_tool("hailstone_sign", a.bin)
     install = find_tool("hailstone_addon_install_local", a.bin) if a.install else None
 
@@ -120,7 +124,7 @@ def main():
         cmd += ["--dir", a.dir]
     for p in a.platform:
         cmd += ["--platform", p]
-    run(cmd + rest)
+    run(cmd + rest, hide=None if a.unsigned else UNSIGNED_NOTE)
     manifest = os.path.join(release, MANIFEST)
     packages = packages_of(manifest)
 

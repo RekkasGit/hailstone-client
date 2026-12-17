@@ -64,10 +64,22 @@ class SimpleAddonTests(unittest.TestCase):
         self.assertFalse((keys / "author.key").exists())
 
     def test_signing_needs_the_tool(self):
+        keys = self.home / "hailstone-keys"
+        keys.mkdir(parents=True)
+        (keys / "author.key").write_text("key")
         result = self.run_simple("--dir", self.src, "--caps", "read")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("hailstone_sign", result.stderr)
-        self.assertFalse((self.home / "hailstone-keys" / "author.key").exists())
+
+    def test_signing_key_never_made_unasked(self):
+        # No author.key: stopped before anything is made, unless --new-key asks for one (which needs the tool).
+        result = self.run_simple("--dir", self.src, "--caps", "read")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--new-key", result.stderr)
+        self.assertFalse((self.home / "hailstone-keys").exists())
+        self.assertFalse((self.home / "hailstone-release").exists())
+        result = self.run_simple("--dir", self.src, "--caps", "read", "--new-key")
+        self.assertIn("hailstone_sign", result.stderr)
 
 
 if __name__ == "__main__":

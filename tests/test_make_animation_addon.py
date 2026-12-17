@@ -56,6 +56,11 @@ class AnimationPackageTests(unittest.TestCase):
         self.rejected(keys, "--keys must be separate", out=False, env=env)
         self.assertFalse((keys / "moves.key").exists())
 
+    def test_signing_key_never_made_unasked(self):
+        keys = self.root / "keys"
+        self.rejected(keys, "--new-key")
+        self.assertFalse(keys.exists())
+
     def test_invalid_key_names(self):
         for name in ("../moves", "author", "Author"):
             self.rejected(self.root / "keys", "invalid --name", name)
