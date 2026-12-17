@@ -3,6 +3,7 @@
 ## Unreleased
 - Add-on installs now back up player files before replacing them. Startup keeps leftover backups even if an older install finished or lost its journal.
 - Server file sync reports failed deletions and retries them at the next login.
+- Saving chat history at logout no longer duplicates lines when earlier writes are still queued.
 - Lamp shadows take less GPU time: a character that a lamp's already-drawn shadow cube hides is left out of that lamp's shadow. The shadows are the same.
 - With the depth pre-pass on, the zone is coloured after the opaque objects and characters, so parts of the zone they hide are not shaded. The picture is the same, except that a surface at exactly the zone's depth now shows the zone.
 - Zone lamps take less GPU time in modern lighting: each lamp's shadow entry, colour and flicker are prepared once a frame instead of being worked out again at every pixel. The picture is the same.
