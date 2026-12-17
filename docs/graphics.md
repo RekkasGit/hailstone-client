@@ -970,6 +970,14 @@ parts, the blended and additive passes, the poses and the shadows keep their ord
 opaque pass writes depth without blending, and only two characters' surfaces at exactly the same depth in one sample
 could tell the orders apart.
 
+That pass is swept once per rasteriser state, each sweep nearest character first (`ActorRenderer::opaque_state_group`):
+the one-sided parts of EQ-wound meshes, the one-sided parts of EQG (mirrored) meshes, then all two-sided parts. So
+the cull mode and front face change at most a few times a pass instead of part by part; on AMD each change rolls the
+GPU context, and in a Bazaar crowd 390 rolls a frame stalled half the pass. A two-sided part keeps whatever front face
+is set, in every pass: without culling nothing reads it (the actor shaders read no `gl_FrontFacing`, the pipelines
+have no stencil or depth bias). Here too only surfaces at exactly the same depth in one sample, one part of each
+group, could tell the orders apart.
+
 A character draw pushes 32 bytes (`render::ActorPush`: texture slots, bone offset, tint, alpha reference, opacity,
 surface token, whether the part takes the fog), which AMD keeps in registers. What a whole view shares (its
 view-projection, fog colour and range, camera; a light's place and radius; the mirror's daylight) is a record
