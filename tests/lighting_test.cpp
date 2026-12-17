@@ -167,6 +167,11 @@ TEST_CASE("The zone light pass's target counts as a change of targets only where
     CHECK_FALSE(render::scene_target_use(options).zone_light); // off by default
     options.zone_light = render::ZoneLightRate::Quad;
     CHECK(render::scene_target_use(options).zone_light);
+    render::SceneOptions combined = options;
+    combined.msaa = 1;
+    combined.smaa = render::kDefaultSmaaPreset;
+    CHECK(render::smaa_running(combined.smaa, combined.msaa, combined.upscaler) == combined.smaa);
+    CHECK(render::scene_target_use(combined).zone_light);
     render::SceneOptions off = options;
     off.zone_light = render::ZoneLightRate::Off;
     CHECK(render::scene_target_use(off) != render::scene_target_use(options));
