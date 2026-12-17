@@ -2777,8 +2777,10 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             // (0x58afa0 has no such call).
             // An animation pack's clip setting (AnimationClip::pack_speed) scales the action's rate too, as it does
             // a movement's (game::choose_spawn_animation), and a pack's clip skips the styled female's doubled
-            // attacks (game::pack_action_rate); a Hailstone extension, look-only.
-            const auto classic_rate = (c && c->from_pack) ? game::pack_action_rate : game::classic_action_rate;
+            // attacks (game::pack_action_rate) unless it is the game's own at a pack's settings (pack_game); a
+            // Hailstone extension, look-only.
+            const auto classic_rate =
+                (c && c->from_pack && !c->pack_game) ? game::pack_action_rate : game::classic_action_rate;
             const float rate =
                 (new_style ? s.action_speed / kActionSpeedTenths
                            : classic_rate(playing, s.action_speed / kActionSpeedTenths, s.race, s.gender,

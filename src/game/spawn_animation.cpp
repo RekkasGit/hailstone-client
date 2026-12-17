@@ -196,7 +196,7 @@ SpawnAnimChoice choose_spawn_animation(SpawnAnimState& st, const SpawnAnimInput&
         // loop standing in for a fidget it lacks), or the stand after it, goes on with that clip instead of starting
         // it again from its first frame, which showed as a twitch. A game clip never resolves so (look-only).
         if (!same && st.started && reverse == st.reverse && (idle_fidget(clip) || idle_fidget(st.clip)))
-            if (const assets::AnimationClip* a = find_clip(clip); a && a->from_pack && a == find_clip(st.clip))
+            if (const assets::AnimationClip* a = find_clip(clip); a && a->from_pack && !a->pack_game && a == find_clip(st.clip))
                 same = true;
         // An animation pack's clip settings (assets::AnimationClip::pack_loop, pack_speed): a turn the manifest
         // loops keeps stepping while the spawn turns; a Hailstone extension, look-only.

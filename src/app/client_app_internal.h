@@ -840,10 +840,12 @@ public:
                 debug_anipack_read_.reset();
                 actor_renderer_->set_debug_clip(w.player_id, std::make_shared<const assets::AnimationClip>(clip),
                                                 model.get());
+                const char* whose = clip.pack_game   ? "its own, at a pack's settings"
+                                    : clip.from_pack ? "a pack's"
+                                                     : "its own";
                 return conn_->ui_message(std::format("[debug_anipack_play] {} plays {} ({}, {:.2f} s), looping; "
                                                      "/debug_anipack_play off ends it.",
-                                                     model->code, n, clip.from_pack ? "a pack's" : "its own",
-                                                     clip.duration_seconds()));
+                                                     model->code, n, whose, clip.duration_seconds()));
             }
             debug_anipack_read_ = DebugAnipackRead{
                 w.player_id, model.get(),
