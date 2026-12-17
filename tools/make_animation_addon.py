@@ -5,11 +5,11 @@ Run from this folder (tools/):
 
   python make_animation_addon.py --pack <pack folder> --name mypack --version 1.0.0 \
       --author "Your Name" --description "Combat and travel animations for the Luclin models." \
-      --out ~/hailstone-release/mypack [--install <Hailstone folder>]
+      [--out <folder>] [--install <Hailstone folder>]
 
---author and --description are optional; the Add-ons screen shows them, and the install records them.
-
-On Windows (PowerShell): --out $env:USERPROFILE\hailstone-release\mypack.
+--author and --description are optional; the Add-ons screen shows them, and the install records them. --out is
+where the release is made, by default hailstone-release/<name> in the home folder (~/hailstone-release/mypack,
+on Windows %USERPROFILE%\hailstone-release\mypack); the script prints it at the end.
 
 The steps, each a tool of its own (run them by hand for anything this does not cover):
   1. hailstone_sign pack-key <keys>/<name>.key          once a pack: the key its sealed files open with
@@ -70,12 +70,27 @@ def within(path, folder):
     return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
 
 
+def summary(release, packages, author_key=None, pack_key=None):
+    """Where everything went: the release to upload and the keys to keep."""
+    print("\nDone.")
+    print(f"  Release:     {release}")
+    print(f"               upload {', '.join(os.path.basename(p) for p in packages)} and hailstone-addon.txt to the "
+          "add-on's GitHub release")
+    if author_key:
+        print(f"  Signing key: {author_key}")
+        print("               secret: back it up and keep it off GitHub; players' clients accept only this key's updates")
+    if pack_key:
+        print(f"  Pack key:    {pack_key}")
+        print("               opens the sealed files (the manifest carries it); reused for the pack's next release")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pack", required=True, help="the pack's folder: <CODE>.glb and <CODE>.ini files")
     ap.add_argument("--name", required=True, help="the add-on's name: its folder under animations/")
     ap.add_argument("--version", required=True)
-    ap.add_argument("--out", required=True, help="made here: release/ (emptied first), the zip and the manifest")
+    ap.add_argument("--out", help="made here: release/ (emptied first), the zip and the manifest "
+                    "(default: hailstone-release/<name> in the home folder)")
     ap.add_argument("--keys", default=os.path.join(os.path.expanduser("~"), "hailstone-keys"),
                     help="where author.key and <name>.key are kept (made when missing)")
     ap.add_argument("--install", metavar="ROOT", help="then install it into this Hailstone folder (the one holding "
@@ -95,7 +110,7 @@ def main():
     pack = os.path.abspath(a.pack)
     if not os.path.isdir(pack):
         sys.exit(f"--pack {pack}: not a folder")
-    out = os.path.abspath(a.out)
+    out = os.path.abspath(a.out or os.path.join(os.path.expanduser("~"), "hailstone-release", a.name))
     if within(out, pack) or within(pack, out):
         sys.exit("--out and --pack must be apart (neither inside the other)")
     author_key = os.path.join(a.keys, "author.key")
@@ -163,12 +178,7 @@ def main():
              "--source", a.source or f"local/{a.name}"])
         print(f"Installed: pick {a.name} as the animation pack in Options.")
 
-    print(f"\nRelease files: {release}")
-    print(f"  {os.path.basename(package)} and hailstone-addon.txt: upload both to the add-on's GitHub release.")
-    if not a.plain:
-        print(f"Pack key: {pack_key}")
-    if not a.unsigned:
-        print(f"Signing key: {author_key} (secret)")
+    summary(release, [package], None if a.unsigned else author_key, None if a.plain else pack_key)
 
 
 if __name__ == "__main__":
