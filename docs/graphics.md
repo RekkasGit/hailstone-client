@@ -3382,6 +3382,10 @@ the game's mesh, so where a player can walk does not change.
     the camera's position of the frame before. A banded draw is not merged into the untextured shadow casters.
   - `display.tree_detail` (Options, Tree Detail Distance, 50 to 200 %) scales every band's distances.
 
+In classic West Karana, three TREE72 willows stop above the terrain. The renderer extends their bottom rings
+below the ground on the original mesh and on generated trees at every detail level. These three share a separate
+generated model so the other willows keep their shape. Collision and picking still use the original placements.
+
 ### Generated trees
 
 Hailstone Texture Studio's "Generated trees" regrows a classic zone's trees (`texpack/trees.h`) as model overrides

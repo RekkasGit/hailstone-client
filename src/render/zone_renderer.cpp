@@ -1231,12 +1231,14 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         }
     }
     std::size_t missing_objects = 0, replaced_objects = 0;
+    std::uint32_t willow_model = 0; // the three extended trunks share a separate instance batch
     for (std::size_t pi = 0; pi < zone.placements.size(); ++pi) {
         if (pi % 256 == 0 && cancelled()) return nullptr;
         const auto& p = zone.placements[pi];
         if (duplicates.contains(&p) || shared_props.contains(p.actor)) continue;
         auto it = zone.objects.find(p.actor);
         if (it == zone.objects.end()) { ++missing_objects; continue; }
+        const bool willow = !zone.from_eqg && floating_willow(zone.name, p.actor, glm::vec3(p.transform[3]));
         // A replacement model (assets/model_overrides.h): the placement's baked light is one colour per vertex of the
         // game's mesh, so the replacement takes their average (its shade, not its gradient), times its own vertex
         // colours (a generated tree's shade inside its crown).
@@ -1249,15 +1251,18 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 for (int k = 0; k < 4; ++k)
                     tint[k] = static_cast<float>(sum[k]) / static_cast<float>(p.vertex_colors.size()) / 255.0f;
             }
-            auto [number, fresh] = model_numbers.try_emplace(&r->second, 0u);
-            if (fresh) {
+            const bool extend = willow && r->second.sway_heights;
+            auto& number = extend ? willow_model : model_numbers[&r->second];
+            if (number == 0) {
                 models.emplace_back();
-                number->second = static_cast<std::uint32_t>(models.size());
+                number = static_cast<std::uint32_t>(models.size());
                 const bool plant = is_plant(p.actor, r->second);
                 models.back().replacement_cover = !plant && !r->second.sway_heights;
-                append(r->second, glm::mat4(1.0f), kNoColors, false, plant, nullptr, number->second);
+                const auto base = model_vertices.size();
+                append(r->second, glm::mat4(1.0f), kNoColors, false, plant, nullptr, number);
+                if (extend) extend_willow_base(std::span(model_vertices).subspan(base), 0.0f);
             }
-            InstancedModel& model = models[number->second - 1];
+            InstancedModel& model = models[number - 1];
             model.instances.push_back(make_instance(p.transform, tint));
             model.transforms.push_back(p.transform);
             ++replaced_objects;
@@ -1379,7 +1384,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             ++animated_placements;
             continue;
         }
+        const auto base = vertices.size();
         append(it->second, p.transform, p.vertex_colors, false, is_plant(p.actor, it->second));
+        if (willow) extend_willow_base(std::span(vertices).subspan(base), p.transform[3].z);
     }
     if (plants) log::info("zone renderer: {} plants sway in the wind", plants);
     if (missing_objects) log::warn("{} placements name objects the zone does not define", missing_objects);

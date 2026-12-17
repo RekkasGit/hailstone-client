@@ -7,6 +7,7 @@
 - `/debug_animtrace` logs a character's animation every frame for a few seconds, for finding where a character's movement jerks.
 - Animation packs: a nuke animation that a pack picks at random no longer starts over on every proc (a weapon proc, or a defensive proc such as Pestilent Pustules' on every hit taken), including after a step or two. A spell animation asked again while it still plays goes on, as the game's own does.
 - Animation packs: a manifest's `[clip game:<code>]` section sets the speed and looping of the game's own animation where a rule plays it (`-> game:L02`), and a pack's animation named by a clip code (`L01`) now takes its own `[clip L01]` settings, which were ignored.
+- Three floating willows in West Karana now reach the ground with both the original and generated trees.
 - Grass in classic zones grows in small tufts even at low density. Nearby blades twist and catch the light, then blend smoothly into fuller cover at a distance.
 - Crowds of characters take less GPU time on AMD: their solid parts are drawn grouped by one-sided and two-sided surfaces instead of switching between them part by part. Exactly overlapping surfaces can break depth ties differently.
 - Lamp shadows take less GPU time with characters near lamps: each frame only the part of a lamp's shadow that characters changed is restored. The shadows are the same.
