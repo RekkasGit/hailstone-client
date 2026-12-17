@@ -276,8 +276,10 @@ public:
     };
     void point_reach(const glm::vec3& light, float radius, PointReach& out, bool cached = false) const;
     static PointReach prepared_point_reach(const Prepared& p, const glm::vec3& light, float radius, bool cached);
+    // With `touched`, each chunk drawn adds its box there.
     void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
-                           std::span<const PointShadowChunk> chunks, std::uint32_t face);
+                           std::span<const PointShadowChunk> chunks, std::uint32_t face,
+                           PointShadowTouched* touched = nullptr);
     // After sky and actor preparation, before recording the zone's drawing commands.
     void prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye,
                             VkDescriptorImageInfo clouds, class ActorRenderer* actors = nullptr,
@@ -451,6 +453,8 @@ private:
     void create_lamp_pipeline(const std::filesystem::path& shader_dir);
     void compute_lamp_constants(const FrameInfo& frame);
     void upload_scene(std::uint32_t frame_slot);
+    // This frame slot's scene block from scene_ (upload_scene's last step but the instances' poses).
+    void write_scene_block(std::uint32_t frame_slot);
     void update_light_grid(std::uint32_t frame_slot);
     // What draw and draw_depth share: the geometry and the sets bound, the frame's scene uploaded. Returns the time
     // in milliseconds.
@@ -555,9 +559,12 @@ private:
     // Each zone light's shadowed entry this frame (LampShadowEntries; zone.frag's set 1 binding 5), one buffer per
     // frame in flight, with the lights each last gave an entry.
     static constexpr std::uint32_t kLampShadowBinding = 5;
-    // Each zone light's linear colour and flicker this frame (shaders/zone_lamps.comp; set 1 binding 6), one
-    // device buffer per frame in flight, filled by lamp_pipeline_ in share_light_grid.
+    // Each scene light's linear colour (kMaxSceneLights of them first), then each zone light's linear colour and
+    // flicker, and its linear colour and squared radius for characters and objects, this frame (shaders/zone_lamps.comp
+    // LampConstantsGpu; set 1 binding 6), one device buffer per frame in flight, filled by lamp_pipeline_ in
+    // share_light_grid.
     static constexpr std::uint32_t kLampConstantsBinding = 6;
+    static constexpr std::size_t kLampConstantsPerLamp = 2; // vec4s of LampConstantsGpu
     static constexpr std::uint32_t kLampConstantsGroup = 64; // zone_lamps.comp's local_size_x
     // The scene set's bindings (VkContext::zone_scene_layout).
     static constexpr std::uint32_t kSceneBindings = kLampConstantsBinding + 1;

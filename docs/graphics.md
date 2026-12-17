@@ -504,6 +504,27 @@ Set `HAILSTONE_PIPELINE_TIMING=1` to log creation time by pipeline family. Drive
 cache hits are reported only with valid Vulkan creation feedback. These are pipeline creation costs, separate
 from the GPU pass timestamps recorded by `--gpu-timing`.
 
+### GPU captures
+
+A frame captured with RenderDoc, or traced for the Radeon GPU Profiler, carries `VK_EXT_debug_utils` labels and names
+(`render/debug_labels.h`). The client enables the instance extension wherever the Vulkan loader offers it; without it,
+every label and name call does nothing.
+
+- Each pass the GPU timer measures (`--gpu-timing`, the performance window's "GPU passes") is a label of the same
+  name, so a capture's groups match the `bench-gpu` rows: `VkContext::gpu_pass` opens it where the pass begins, its
+  `gpu_mark` closes it.
+- Inside them: one label per sun cascade and for the cover and water maps, one per light cube (cached, moving or
+  live) round its six faces, and `scene copies` for the opaque scene's copies.
+- With `display.parallel_record`, the scene's draws are in secondary command buffers. A label cannot span them, so
+  each job's buffer carries the label of its pass (`SceneRecorder::label`), and the primary buffer has none inside the
+  scene's rendering.
+- Names: each pipeline by its family (as `HAILSTONE_PIPELINE_TIMING` logs it), each shader module by its file, the
+  scene's render targets, the shadow maps and the zone's vertex, index, instance and light grid buffers.
+
+The labels are on whenever the extension is. They are constant strings, so recording them formats and allocates
+nothing; a frame records a few dozen, or one per job when recorded on the workers. They change neither the picture
+nor what the validation layer reports.
+
 ### Zone viewer: a crowd
 
 `--crowd N` (with `--lighting modern`; at most 1000) stands N NPCs in front of the zone viewer's camera, to measure
@@ -969,6 +990,14 @@ every lighting and in the viewers, so a character behind another is not shaded w
 parts, the blended and additive passes, the poses and the shadows keep their order. The picture is the same: the
 opaque pass writes depth without blending, and only two characters' surfaces at exactly the same depth in one sample
 could tell the orders apart.
+
+That pass is swept once per rasteriser state, each sweep nearest character first (`ActorRenderer::opaque_state_group`):
+the one-sided parts of EQ-wound meshes, the one-sided parts of EQG (mirrored) meshes, then all two-sided parts. So
+the cull mode and front face change at most a few times a pass instead of part by part; on AMD each change rolls the
+GPU context, and in a Bazaar crowd 390 rolls a frame stalled half the pass. A two-sided part keeps whatever front face
+is set, in every pass: without culling nothing reads it (the actor shaders read no `gl_FrontFacing`, the pipelines
+have no stencil or depth bias). Here too only surfaces at exactly the same depth in one sample, one part of each
+group, could tell the orders apart.
 
 A character draw pushes 32 bytes (`render::ActorPush`: texture slots, bone offset, tint, alpha reference, opacity,
 surface token, whether the part takes the fog), which AMD keeps in registers. What a whole view shares (its
@@ -2048,7 +2077,14 @@ lights (torches, fires) flicker by up to 12 %.
 
 What depends only on the light and the frame is worked out once a frame per light on the GPU, with the same shader
 expressions so the picture stays the same to the bit: `shaders/zone_lamps.comp` writes each light's linear colour
-(`baked_to_linear`) and flicker (`lamp_flicker`) before the zone passes (`ZoneRenderer::share_light_grid`).
+(`baked_to_linear`) and flicker (`lamp_flicker`), its linear colour at the pools' strength and its radius squared for
+characters and objects (`light_grid.glsl` `local_lamps`), and each of the scene's lights its linear colour for the
+dynamic light loops (`modern_light_linear`; characters and objects take it where the zone's grid is bound), before the
+zone passes (`ZoneRenderer::share_light_grid`).
+The scene's light list (the dynamic lights, and for characters and objects without a grid the nearest lamps) is
+tested first against each light's radius squared, filled in on the CPU (`SceneLighting::light_reach`; a float product
+rounds the same there), so a light out of reach costs a distance and one compare; its shadow is looked up only where
+the surface faces it (`shaders/lighting.glsl` `add_modern_scene_light`).
 
 ## Light shadows
 
@@ -2107,8 +2143,13 @@ The zone's lights, the player's carried light and the spells cast shadows in the
     checked once against the six projected faces, including the overlap for filtering along an edge or corner.
   - The brightest score among lights sharing a shadow key competes for one slot. Each retains its own colour
     contribution. Keeping the slot preserves its original cube and fade when another member scores higher.
-  - With characters, placed objects or animated scenery in a light's reach, the cache is copied into the slot's
-    live cube each frame. Otherwise the shaders read the cache.
+  - With characters, placed objects or animated scenery in a light's reach, they are drawn over the cache in the
+    slot's live cube each frame. Otherwise the shaders read the cache.
+  - **Copying back only what changed.** Each caster drawn into the live cube marks the texels its bounds can
+    reach on that face, one texel more each way (`render::point_shadow_face_rect`, a rectangle a face). Outside
+    those the live cube still holds the cache, so the next frame copies back only those rectangles before drawing
+    (`PointShadowTouched`), and nothing when they are empty. The whole cube is copied when the cache was just drawn,
+    when the slot is new, and after a frame was recorded but never run (`VkContext::abandoned_frames`).
   - **The cache as an occluder.** Once a cache is drawn it is read back to the host, one cube a frame, and cut
     into 32 x 32 cells a face, each keeping its farthest depth (`render::point_shadow_occluder`). A character
     whose padded bounding sphere lies behind that depth in every cell its box can reach, one cell more each way,

@@ -272,7 +272,7 @@ public:
     bool any_in_reach(const glm::vec3& light, float radius, std::span<const float> occluder = {}) const;
     void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius, std::uint32_t face,
                            std::uint32_t skip_spawn = 0, bool skip_around = false,
-                           std::span<const float> occluder = {});
+                           std::span<const float> occluder = {}, PointShadowTouched* touched = nullptr);
     // The shadow clip plane (CDisplay_SetShadowClipPlane: ShadowClipPlane x 5 + 10 units): only actors within `reach`
     // of `from` (the camera) cast shadows, into the cascades and the light cubes; 0 or less, all of them.
     void set_shadow_reach(const glm::vec3& from, float reach) {
@@ -436,6 +436,14 @@ public:
     // keep prepared_'s order, which the picture depends on.
     static void opaque_order(std::span<const glm::vec3> centers, std::span<const std::uint32_t> ids,
                              const glm::vec3& camera, std::vector<std::size_t>& order);
+    // record sweeps the opaque pass once per rasteriser state, each sweep in opaque_order, instead of setting the
+    // cull mode and front face part by part: on AMD each change rolls the GPU context, and hundreds of rolls a frame
+    // stalled the pass. The groups, in drawing order: one-sided parts of EQ-wound meshes, one-sided parts of EQG
+    // (mirrored) meshes, then all two-sided parts, whose front face nothing reads (no culling; the actor shaders read
+    // no gl_FrontFacing, the pipelines have no stencil or depth bias). Only depth ties between a part of one group
+    // and a part of another can tell this order from the per-character one.
+    static constexpr int kOpaqueStateGroups = 3;
+    static int opaque_state_group(bool two_sided, bool eqg) { return two_sided ? 2 : eqg ? 1 : 0; }
     // Whether a part in pass_part_range's range for `pass` is drawn there: an opaque part fading on its own
     // (`part_faded`: an M2 batch's alpha under kActorSurfaceFadedAlpha) in the blended pass alone, ahead of the
     // blended parts as a faded actor's opaque parts are; any other in its range.

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Crowds of characters take less GPU time on AMD: their solid parts are drawn grouped by one-sided and two-sided surfaces instead of switching between them part by part. Exactly overlapping surfaces can break depth ties differently.
+- Lamp shadows take less GPU time with characters near lamps: each frame only the part of a lamp's shadow that characters changed is restored. The shadows are the same.
 - Target rings stay on the ground under players, NPCs and pets, even when viewed from above.
 - Modern water no longer draws white shoreline foam along the outlines of characters and objects in front of shallow water.
 - Modern merchants ignore clicks on goods that changed during a refresh. Filtering out a selected item also hides its Buy and Inspect buttons.
@@ -10,6 +12,7 @@
 - A box window reading a focus or quit request no longer deletes a newer request that arrives during the read.
 - Lamp shadows take less GPU time: a character that a lamp's already-drawn shadow cube hides is left out of that lamp's shadow. The shadows are the same.
 - With the depth pre-pass on, the zone is coloured after the opaque objects and characters, so parts of the zone they hide are not shaded. The picture is the same, except that a surface at exactly the zone's depth now shows the zone.
+- Carried and spell lights take less GPU time in modern lighting, most of all on crowds: a light out of reach of a pixel, or on a surface turned away from it, is skipped before its colour and shadow are worked out, and each light's colour is prepared once a frame for the zone, and with the zone's lamps for characters and objects too. The picture is the same.
 - Zone lamps take less GPU time in modern lighting: each lamp's shadow entry, colour and flicker are prepared once a frame instead of being worked out again at every pixel. The picture is the same.
 - Animation packs can be installed from Add-ons (`kind animation`) and then picked as the **Animation pack** in Options. A creator may seal a pack's clips (`hailstone_sign seal-pack`) so they cannot simply be copied out of its folder; the manifests stay editable.
 - Lua scripts can call `ImGui.TableSetColumnIndex` (`ui.TableSetColumnIndex`); lazbis's BIS Check window stopped with "attempt to call a nil value (field 'TableSetColumnIndex')".
