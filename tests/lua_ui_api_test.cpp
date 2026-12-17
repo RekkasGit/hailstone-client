@@ -1315,7 +1315,8 @@ TEST_CASE("Lua UI: images draw only live textures the client handed out") {
             for (const ImDrawList* list : data->CmdLists)
                 for (const ImDrawCmd& cmd : list->CmdBuffer) {
                     if (cmd.ElemCount == 0) continue;
-                    const ImTextureID id = cmd.GetTexID();
+                    // This headless test has no renderer to upload the font atlas.
+                    const ImTextureID id = cmd.TexRef.GetTexID();
                     if (id == reinterpret_cast<ImTextureID>(&live)) ++live_draws;
                     else if (id != font) ++other_draws;
                 }
@@ -1364,9 +1365,10 @@ TEST_CASE("Lua UI: ui.Image takes a tint") {
             plain_cols.clear();
             for (const ImDrawList* list : ImGui::GetDrawData()->CmdLists)
                 for (const ImDrawCmd& cmd : list->CmdBuffer) {
-                    auto* out = cmd.GetTexID() == reinterpret_cast<ImTextureID>(&tinted) ? &tinted_cols
-                                : cmd.GetTexID() == reinterpret_cast<ImTextureID>(&plain) ? &plain_cols
-                                                                                          : nullptr;
+                    // Read the reference before upload, as in the texture lifetime test above.
+                    const ImTextureID id = cmd.TexRef.GetTexID();
+                    auto* out = id == reinterpret_cast<ImTextureID>(&tinted) ? &tinted_cols
+                                : id == reinterpret_cast<ImTextureID>(&plain) ? &plain_cols : nullptr;
                     for (unsigned e = 0; out && e < cmd.ElemCount; ++e)
                         out->push_back(list->VtxBuffer[static_cast<int>(cmd.VtxOffset + list->IdxBuffer[static_cast<int>(cmd.IdxOffset + e)])].col);
                 }
