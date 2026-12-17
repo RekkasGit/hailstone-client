@@ -792,6 +792,11 @@ TEST_CASE("describe_pose names the clips and the bones a clip leaves at rest") {
     REQUIRE(lines.size() == 4);
     CHECK(lines[1].starts_with("lower body: P01 (lent)"));
     CHECK(lines[2].starts_with("upper body: ? at"));
+    // /debug_animtrace's lines: the clips alone, as describe_pose gives them.
+    const auto clips = render::describe_clips(model, in);
+    REQUIRE(clips.size() == 2);
+    CHECK(clips[0] == lines[1]);
+    CHECK(clips[1] == lines[2]);
 }
 
 TEST_CASE("bone_world blends a played-out one-shot's last frame") {
@@ -1155,13 +1160,21 @@ TEST_CASE("Actor posing on the workers writes each instance's bones into its own
         return world;
     };
     const glm::mat4 untouched(-7.0f);
-    for (unsigned workers : {0u, 3u}) {
-        CAPTURE(workers);
-        core::WorkerPool pool(workers);
+    // Every way /debug_poseshare and /debug_posethreads set it: the actors are synchronised copies (one clip, one
+    // time), so with sharing on most take the pose before theirs, and must still hold their own.
+    struct Way {
+        unsigned workers;
+        render::ActorRenderer::PoseOptions options;
+    };
+    for (const Way way : {Way{0, {}}, Way{3, {}}, Way{3, {false, true}}, Way{3, {true, false}}, Way{3, {false, false}}}) {
+        CAPTURE(way.workers);
+        CAPTURE(way.options.share);
+        CAPTURE(way.options.parallel);
+        core::WorkerPool pool(way.workers);
         core::set_workers(&pool);
         std::vector<render::ActorRenderer::PoseJob> jobs;
         std::vector<glm::mat4> bones(plan(jobs), untouched);
-        render::ActorRenderer::pose_instances(actors, jobs, bones);
+        render::ActorRenderer::pose_instances(actors, jobs, bones, way.options);
         core::set_workers(nullptr);
         for (const auto& job : jobs) {
             CAPTURE(job.actor);

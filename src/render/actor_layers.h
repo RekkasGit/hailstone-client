@@ -119,6 +119,8 @@ void pose_actor(const assets::CharacterModel& model, const PoseInput& in, std::v
 // points left out, which most clips do not animate). A bone at rest in a clip that moves the body is where a clip
 // lent nothing for it.
 std::vector<std::string> describe_pose(const assets::CharacterModel& model, const PoseInput& in);
+// Its lines for the clips alone (what each bone group plays, its time and cross-fade): /debug_animtrace's.
+std::vector<std::string> describe_clips(const assets::CharacterModel& model, const PoseInput& in);
 
 struct ActorLayers {
     GroupTrack group[2]; // game::kUpperBones, game::kLowerBones

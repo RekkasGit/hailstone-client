@@ -356,11 +356,8 @@ void pose_actor(const assets::CharacterModel& model, const PoseInput& in, std::v
         model.compose(local, world);
 }
 
-std::vector<std::string> describe_pose(const assets::CharacterModel& model, const PoseInput& in) {
+std::vector<std::string> describe_clips(const assets::CharacterModel& model, const PoseInput& in) {
     std::vector<std::string> lines;
-    lines.push_back(std::format("model {} from {}{}, clips lent by {}", model.code, model.source,
-                                model.eqg ? " (EQG)" : "",
-                                model.animation_donor.empty() ? "none" : model.animation_donor));
     // A clip by its pointer: the draw holds pointers into the model's clips, so one the model does not hold is
     // itself a finding.
     auto name = [&](const assets::AnimationClip* clip) -> std::string {
@@ -382,6 +379,15 @@ std::vector<std::string> describe_pose(const assets::CharacterModel& model, cons
     if (split)
         group("upper body", in.upper_clip, in.upper_time, in.upper_loop, in.upper_previous, in.upper_previous_time,
               in.upper_blend);
+    return lines;
+}
+
+std::vector<std::string> describe_pose(const assets::CharacterModel& model, const PoseInput& in) {
+    std::vector<std::string> lines;
+    lines.push_back(std::format("model {} from {}{}, clips lent by {}", model.code, model.source,
+                                model.eqg ? " (EQG)" : "",
+                                model.animation_donor.empty() ? "none" : model.animation_donor));
+    for (auto& line : describe_clips(model, in)) lines.push_back(std::move(line));
     if (!in.clip) return lines;
 
     std::vector<assets::BonePose> local, previous;

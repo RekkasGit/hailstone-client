@@ -73,6 +73,8 @@ transitions and newly visible models get a fresh pose.
 The animation workers reuse the preceding model-space pose for synchronized copies of the same mesh and clip.
 Layered actions, live bones and posed attachments retain independent poses. Each instance keeps its transform
 and motion history. Previous matrices go directly into the current frame slot's mapped motion buffer.
+`/debug_poseshare off` turns the sharing off and `/debug_posethreads 1` poses every character on the calling thread,
+for telling a fault in either apart from one in the clips.
 
 ### Enhanced modern lighting
 

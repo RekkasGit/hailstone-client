@@ -443,6 +443,7 @@ int ClientApp::run() {
             // Human fallback, and whether it has a tunic point (InitAnimationTracks' +0x34) for the height fix-up.
             game::WorldState::ActorModelFn actor_model;
             poll_debug_anipack();
+            poll_debug_animtrace();
             if (actor_renderer_ && screen_ == Screen::InGame) {
                 actor_renderer_->poll_models(conn_->world().height_tables);
                 const float clip = game::actor_clip_distance(actor_clip_plane_, view_.far_plane);
@@ -1578,6 +1579,24 @@ int ClientApp::run() {
     audio_.reset();
     core::file_writer().flush(); // the last saves are on the disk before the window goes
     return 0;
+}
+
+void ClientApp::poll_debug_animtrace() {
+    if (!debug_animtrace_) return;
+    DebugAnimTrace& t = *debug_animtrace_;
+    const auto now = std::chrono::steady_clock::now();
+    if (actor_renderer_) {
+        const std::string line = actor_renderer_->trace_animation(t.id);
+        const double ms = std::chrono::duration<double, std::milli>(now - t.last).count();
+        log::info("[debug_animtrace] {} +{:.1f} ms: {}", t.who, ms, line.empty() ? "not drawn" : line);
+        ++t.lines;
+    }
+    t.last = now;
+    if (now < t.until) return;
+    if (conn_)
+        conn_->ui_message(std::format("[debug_animtrace] Done: {} lines in the log (logs/hailstone*.log, "
+                                      "\"[debug_animtrace]\").", t.lines));
+    debug_animtrace_.reset();
 }
 
 void ClientApp::poll_debug_anipack() {

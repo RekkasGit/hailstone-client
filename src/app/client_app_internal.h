@@ -784,6 +784,63 @@ public:
             conn_->ui_message("[debug_animinfo] " + who + ":");
             for (const auto& line : lines) conn_->ui_message("  " + line);
         });
+        // /debug_animtrace [seconds]: the target's (or your own) animation logged every frame, for a jerk a snapshot
+        // (/debug_animinfo) cannot catch; 5 seconds unless given (1 to 30), `off` stops it.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_animtrace", [this](std::string_view args) {
+            if (!conn_ || !actor_renderer_) return;
+            std::string word;
+            for (char ch : args)
+                if (!std::isspace(static_cast<unsigned char>(ch))) word.push_back(ch);
+            if (word == "off" || word == "stop") {
+                debug_animtrace_.reset();
+                return conn_->ui_message("[debug_animtrace] Stopped.");
+            }
+            int seconds = 5;
+            if (!word.empty()) {
+                seconds = 0;
+                for (char ch : word) {
+                    if (ch < '0' || ch > '9' || seconds > 30) return conn_->ui_message("Usage: /debug_animtrace [seconds | off]");
+                    seconds = seconds * 10 + (ch - '0');
+                }
+                if (seconds < 1 || seconds > 30) return conn_->ui_message("Usage: /debug_animtrace [seconds | off] (1 to 30)");
+            }
+            const auto& w = conn_->world();
+            const std::uint32_t id = w.target_id ? w.target_id : w.player_id;
+            auto it = w.spawns.find(id);
+            const auto now = std::chrono::steady_clock::now();
+            debug_animtrace_ = DebugAnimTrace{id, it != w.spawns.end() ? it->second.name : std::to_string(id),
+                                              now + std::chrono::seconds(seconds), now, 0};
+            conn_->ui_message(std::format("[debug_animtrace] Logging {}'s animation every frame for {} s.",
+                                          debug_animtrace_->who, seconds));
+        });
+        // /debug_poseshare [on|off] and /debug_posethreads [1|all]: how the characters' poses are made, switched at run
+        // time for finding faults (render::ActorRenderer::PoseOptions): synchronised copies sharing one pose, and the
+        // posing spread over the workers. No word flips the switch; nothing is saved.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_poseshare", [this](std::string_view args) {
+            if (!conn_ || !actor_renderer_) return;
+            auto pose = actor_renderer_->pose_options();
+            const auto share = assets::debug_anipack_switch(args, pose.share);
+            if (!share) return conn_->ui_message("Usage: /debug_poseshare [on | off]");
+            pose.share = *share;
+            actor_renderer_->set_pose_options(pose);
+            conn_->ui_message(pose.share ? "[debug_poseshare] On: synchronised characters share one pose."
+                                            : "[debug_poseshare] Off: every character computes its own pose.");
+        });
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_posethreads", [this](std::string_view args) {
+            if (!conn_ || !actor_renderer_) return;
+            std::string word;
+            for (char ch : args)
+                if (!std::isspace(static_cast<unsigned char>(ch)))
+                    word.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+            auto pose = actor_renderer_->pose_options();
+            if (word.empty()) pose.parallel = !pose.parallel;
+            else if (word == "1" || word == "one") pose.parallel = false;
+            else if (word == "all") pose.parallel = true;
+            else return conn_->ui_message("Usage: /debug_posethreads [1 | all]");
+            actor_renderer_->set_pose_options(pose);
+            conn_->ui_message(pose.parallel ? "[debug_posethreads] All: characters are posed on the worker threads."
+                                               : "[debug_posethreads] 1: every character is posed on one thread.");
+        });
         // /debug_anipack [enable|disable]: the animation packs' clips switched off and on again at run time
         // (assets::set_animation_packs_enabled), to compare a pack's clip with the game's own; no word flips them.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_anipack", [this](std::string_view args) {
@@ -2448,6 +2505,16 @@ private:
     // The installed animation add-ons as last seen (name and version a line): a change reads the packs again.
     std::string anipack_addons_;
     void poll_debug_anipack();
+    // /debug_animtrace: the spawn whose animation goes to the log every frame until `until`
+    // (render::ActorRenderer::trace_animation), with the time since the line before.
+    struct DebugAnimTrace {
+        std::uint32_t id = 0;
+        std::string who;
+        std::chrono::steady_clock::time_point until, last;
+        std::size_t lines = 0;
+    };
+    std::optional<DebugAnimTrace> debug_animtrace_;
+    void poll_debug_animtrace();
     std::unique_ptr<render::WorldGeometryRenderer> world_geometry_renderer_;
     std::unique_ptr<render::WorldDecalRenderer> world_decal_renderer_;
     std::vector<std::size_t> world_decals_recorded_;
