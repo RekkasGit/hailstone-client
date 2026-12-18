@@ -26,6 +26,7 @@ struct RestartGraphics {
     std::uint32_t msaa = 4; // display.msaa: samples per pixel
     render::RenderQuality quality;
     render::Upscaler upscaler = render::Upscaler::Fsr1;
+    std::string provider; // External is a mode shared by every upscaler add-on.
     bool ray_light = false; // display.ray_light: asked for when the device is made (render::DeviceOptions)
     bool operator==(const RestartGraphics&) const = default;
 };
@@ -39,7 +40,9 @@ inline RestartGraphics restart_graphics(const Config& c, std::uint32_t max_msaa)
         values[i] = std::clamp(c.get_int("display." + std::string(key), 0), 0, render::quality_limit(key));
     }
     g.quality = render::quality_from_environment(render::render_quality(values));
-    g.upscaler = render::upscaler_from_setting(c.get_string("display.upscaler", "off"));
+    const auto setting = c.get_string("display.upscaler", "off");
+    g.upscaler = render::upscaler_from_setting(setting);
+    if (g.upscaler == render::Upscaler::External) g.provider = setting;
     g.ray_light = c.get_bool("display.ray_light", false);
     return g;
 }
@@ -94,20 +97,22 @@ public:
     // From the end of the Apply's rebuild (the zone loaded again). A loss during that rebuild is within it too.
     static constexpr std::chrono::seconds kWindow{20};
 
-    void applied(GraphicsSnapshot previous, Clock::time_point at) {
+    void begin(GraphicsSnapshot previous) {
         previous_ = std::move(previous);
-        at_ = at;
+        at_.reset();
     }
+    bool rebuilding() const { return previous_ && !at_; }
+    void completed(Clock::time_point at) { at_ = at; }
     // A lost device at `now`: the settings to go back to, once, when it is soon enough after the Apply.
     std::optional<GraphicsSnapshot> take_revert(Clock::time_point now) {
         std::optional<GraphicsSnapshot> previous = std::exchange(previous_, std::nullopt);
-        if (previous && now - at_ > kWindow) previous.reset();
+        if (previous && at_ && now - *at_ > kWindow) previous.reset();
         return previous;
     }
 
 private:
     std::optional<GraphicsSnapshot> previous_;
-    Clock::time_point at_{};
+    std::optional<Clock::time_point> at_;
 };
 
 } // namespace hailstone::app

@@ -653,7 +653,9 @@ Apply (`app/graphics_apply.h`). An Apply on a healthy device is not a loss: it c
 A loss during its rebuild, or within 20 seconds after, puts the settings back as they were before it (in
 `hailstone.ini` too, so the next start does not lose the device the same way) and is then counted as usual.
 An upscaler add-on is unloaded with the old device and loaded again for the new one, from its first call, so Apply
-can switch to, from or between add-ons, and picks up an add-on updated since it was loaded. The safe settings after
+can switch to, from or between add-ons. Apply checks the proposed upscaler against the current server rules first.
+If creating the device exhausts its retries, the client retries with the previous settings. A driver reset on its
+own uses the last applied provider, even if the player has selected another one for later. The safe settings after
 a second lost device still wait for a restart. The texture pack, UI scale and shared memory are not the renderer's and
 always need a restart. On devices supporting `VK_EXT_device_fault`,
 look for `GPU fault at frame` in the client log after a real device loss.
