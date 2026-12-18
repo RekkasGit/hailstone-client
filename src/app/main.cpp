@@ -2113,8 +2113,11 @@ int main(int argc, char** argv) {
                     // As the client: the modern haze where no sky is drawn; under water, the water.
                     if (backdrop_drawn) zone_renderer->draw_backdrop(*f, vp);
                 };
-                // Classic draws all zone parts together; WLD details can blend over uncovered samples.
-                const bool background_first = !opts.modern || zone_renderer->opaque_blends_background();
+                // Classic draws all zone parts together; WLD details can blend over uncovered samples. Under such
+                // details the background follows the pre-pass where it ran, else comes first (as the client).
+                const bool background_after_prepass = opts.modern && zone_renderer->background_after_prepass();
+                const bool background_first =
+                    !opts.modern || (zone_renderer->opaque_blends_background() && !background_after_prepass);
                 if (opts.modern) vk.gpu_pass(*f, "sky");
                 if (background_first) draw_background();
                 // The land round an outdoor zone, under an open sky or none (not the planes' painted skies).
@@ -2129,6 +2132,11 @@ int main(int argc, char** argv) {
                     zone_renderer->draw_depth(*f, vp, camera.position, draw_view, t);
                     vk.gpu_mark(*f, "zone depth prepass");
                     if (zone_renderer->gpu_visibility()) zone_renderer->cull_opaque(*f);
+                    if (background_after_prepass) {
+                        vk.gpu_pass(*f, "sky");
+                        draw_background();
+                        vk.gpu_mark(*f, "sky");
+                    }
                     // As the client: over the pre-pass the zone is coloured after the characters
                     // (ZoneRenderer::colour_after_opaque).
                     const bool zone_late = zone_renderer->colour_after_opaque();
@@ -2152,7 +2160,7 @@ int main(int argc, char** argv) {
                     vk.gpu_mark(*f, "flora");
                     // Before the colour copy (water reflects the sky) and every translucent draw.
                     vk.gpu_pass(*f, "sky");
-                    if (!background_first) draw_background();
+                    if (!background_first && !background_after_prepass) draw_background();
                     vk.gpu_mark(*f, "sky");
                     vk.begin_translucent(*f, zone_renderer->water_in_view(vp));
                     if (crowd) {

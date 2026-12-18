@@ -360,6 +360,16 @@ public:
                colour_after_opaque(prepass_draws(depth_prepass_on_, depth_prepass_built_, modern_lighting()),
                                    opaque_blends_background_);
     }
+    // Whether the background (sky, haze, water backdrop) goes right after the pre-pass, before the zone's colour.
+    // Where WLD details blend over the background it must lie under them, so it cannot wait for the opaque zone;
+    // the pre-pass's depth already holds the opaque zone (the details write none), so the background's equal test at
+    // the clear depth shades only the samples the zone leaves open. Without the pre-pass it is drawn first.
+    static bool background_after_prepass(bool prepass, bool blends_background) { return prepass && blends_background; }
+    bool background_after_prepass() const {
+        return !draws_.empty() &&
+               background_after_prepass(prepass_draws(depth_prepass_on_, depth_prepass_built_, modern_lighting()),
+                                        opaque_blends_background_);
+    }
     // How far the replacement models' levels of detail reach (render/lod_bands.h), times their own distances: the
     // tree detail setting (display.tree_detail). 0.25 to 4.
     void set_lod_scale(float scale) { lod_scale_ = std::clamp(scale, 0.25f, 4.0f); }
