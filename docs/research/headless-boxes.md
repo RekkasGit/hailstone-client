@@ -93,9 +93,9 @@ Once the display can attach to any box and drive it, it needs no character of it
 What it needs:
 
 - Before the world: the display stays the launcher (accounts, box sets, add-ons, the updater) and starts a box that
-  logs itself in to a named character, as box sets do today (`--account`, the character). Character creation, and
-  character select for a player who wants to browse, stay in the full client until the stream carries world
-  packets too.
+  logs itself in to a named character, as box sets do today (`--account`, the character). Character select is
+  drawn by the display from the box's stream ("Character select and switching characters"); character creation
+  stays in the full client.
 - The full client stays: a player without boxes does not pay for two processes. Display and boxes are an opt-in mode
   for box sets, built from the same code.
 - Movement as described in "The box's loop".
@@ -235,6 +235,35 @@ to its attach state.
 - The display shows an action as pending (a dimmed target ring) until the stream confirms it.
 - The UI's actions call `conn_` directly today; routing them to the box is the largest refactor in this design.
   Forwarding the server-decided requests as packets leaves only the client-decided ones to turn into typed actions.
+- Two kinds of command. Gameplay commands go to the attached box only. Management commands (switch character, camp,
+  quit) go to any box over the mesh, attached or not, as box windows take commands from their command files today.
+
+### Character select and switching characters
+
+When a box camps to character select its zone session ends. The display marks that box's copy invalid, as after a
+crash, and shows the character select state the box reports in its status (`characterSelect`, as box sets do). When
+the box enters a character, its zone-in burst builds a fresh copy by the same path as any zone change or resync.
+
+Choosing the character is a management command, so no box has to be attached:
+
+- One box: "camp and enter character X". The box camps, waits at character select and enters the world itself. A box
+  set entry already names its character (`hs.LoginDo("boxEntrySet", i, "character", name)`; `""` stops at character
+  select).
+- Many boxes: in the box set's launch view (BoxLaunchWnd), set each entry's character and switch them all at once.
+  Each box switches in parallel and reports through its status.
+- Another box set: boxes whose accounts are in the new set switch character; the others are camped or started.
+
+To browse a box's characters with the 3D preview, the display attaches to it at character select:
+
+- While a box sits at character select, it forwards that screen's world packets (the character list,
+  `OP_SendCharInfo`, and those that come with it). Once in the world it stops; they carry nothing a copy needs there.
+- The display draws character select from them with its own assets (models, equipment, the preview).
+- Picking a character sends "enter character X" to the box.
+
+Character creation (name approval, its packets, the preview of choices) stays in the full client.
+
+A box at the login screen has nothing to mirror. A box asked to quit ends its process; the launcher starts one when a
+set needs it.
 
 ### The box's loop
 
@@ -279,6 +308,27 @@ window. For the character being played, losing them (E3's above all) is not acce
 - The display draws them over its own UI and sends mouse and keyboard input for them back to the box.
 - netImgui (MIT) does this and is a reference; anything ported from it is credited in THIRD_PARTY.md.
 - Unattached boxes send nothing: their windows are only built when someone looks.
+
+The cached HUD's rules (docs/dev-ui.md "UI Refresh Rate", "Kept windows") carry over:
+
+- **The display's UI rate, not the box's step.** While attached the box steps movement on every display frame
+  (lockstep), but builds its ImGui frame only when the display refreshes its UI (`ui.refresh_fps`, 30 by default).
+  The display asks for a frame on each refresh, so the box needs no timer of its own and one setting covers local
+  and remote windows.
+- **No change, no frame.** When the box's draw callbacks have opted in to skipped refreshes (`request_ui_refresh`)
+  and nothing changed, the box neither builds nor sends a frame, and the display keeps compositing the last remote
+  draw data as it keeps a local window. HSMono opts in for E3: its registered windows are kept with their draw
+  lists while nothing about them changes, and it asks for a repaint when the earliest kept drawing is due
+  (`RequestKeptRefresh`, `plugins/hsmono/src/hsmono_imgui.cpp`).
+- **Unchanged frames are not sent.** A callback that has not opted in (a script's `mq.imgui` window, an older
+  plugin) still runs on each refresh; the box compares its draw data with the last frame sent and sends nothing when
+  they match.
+- **Input at once.** A click or key on a remote window goes to the box at once and repaints, as local input does;
+  only routine refreshes wait for the rate.
+
+The previous work builds a remote frame up to about 30 times a second while a viewer is attached and only coalesces
+queued frames. How often E3's windows are kept in play (skipping is off by default, `ui.skip_unchanged_refreshes`)
+decides how much this saves; to be measured.
 
 ### Doors in a box
 
@@ -333,7 +383,7 @@ attached one, the display either stays in the zone on the frozen copy or shows a
   zoning, a long soak.
 - Remote windows: the draw data's size per frame with E3's windows open, textures (fonts, icons) sent once and kept,
   and how input focus is shared between the display's UI and a box's windows.
-- Character creation through a box: the stream would have to carry world packets.
+- Character creation through a box: name approval and the creation packets would have to cross too.
 - The string tables' storage (assumed like the spell table's).
 - Measurements: what a headless box process holds today (`smaps`), the memory of one copy, the decode cost of 20
   streams, the share of position updates in a busy zone's traffic.
@@ -347,9 +397,10 @@ Each step's state: not started, in progress or done.
    filter table; the catch-up log; epochs, sequence numbers and resync. Not started.
 3. The display: observer copies on worker threads, view only. Not started.
 4. Attach: the zone load, the chat snapshot, the UI's switch, `/foreground`. Not started.
-5. Commands: slash commands and keys first, then lockstep movement, input and UI actions. Not started.
+5. Commands: management commands (switch character, camp, quit) to any box; slash commands and keys; then lockstep
+   movement, input and UI actions. Not started.
 6. Remote script and plugin windows. Not started.
-7. The display as launcher, the played character a box. Not started.
+7. The display as launcher, the played character a box, character select drawn from a box. Not started.
 8. Data shared between boxes: flat collision and spell table in the shared cache. After step 1's measurements. Not
    started.
 
