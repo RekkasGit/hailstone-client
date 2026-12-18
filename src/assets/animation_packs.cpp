@@ -828,13 +828,16 @@ std::size_t apply_animation_packs(CharacterModel& model) {
                 done.insert(slot);
                 ++given;
             }
+            auto direct_code = [](std::string_view name) {
+                return pack_clip_code_name(name) && name.find('_') == std::string_view::npos;
+            };
             for (const auto& [name, clip] : read.clips) {
                 if (!named.contains(name)) continue;
                 const auto [it, added] = model.clips.try_emplace(name, clip);
                 if (!added) continue;
                 // A rule or set can name a direct replacement too. Remember the missing original
                 // before give() sees the newly inserted clip as part of the model.
-                model.pack_originals.try_emplace(name, std::nullopt);
+                if (direct_code(name)) model.pack_originals.try_emplace(name, std::nullopt);
                 it->second.from_pack = true;
                 if (const auto set = manifest.clip_settings.find(name); set != manifest.clip_settings.end()) {
                     it->second.pack_loop = set->second.loop;
@@ -867,7 +870,7 @@ std::size_t apply_animation_packs(CharacterModel& model) {
                     takes.emplace_back(held->second, &clip, settings_name);
             };
             for (const auto& [name, clip] : read.clips)
-                if (pack_clip_code_name(name) && name.find('_') == std::string::npos) give(name, clip, name);
+                if (direct_code(name)) give(name, clip, name);
             for (const auto& [take, clip, settings_name] : takes)
                 if (!read.clips.contains(take) && !manifest.slots.contains(take)) give(take, *clip, settings_name);
             log::info("animation pack {}: {} clips for {}", path_utf8(glb), given, model.code);
