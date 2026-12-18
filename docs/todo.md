@@ -288,6 +288,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 
 ### Movement
 - [x] **Server flymodes.** The local player takes the spawn record's flymode and `SpawnAppearance` 19 (all six modes) and keeps them until the effect cache is rebuilt, when `UpdateLevitationState`'s rules apply again (docs/mechanics.md "fly mode"). Seen live 2026-11-18.
+- [x] **Levitation refresh.** Keep levitating when a recast replaces the same buff between movement steps. Covered by the mock connection in `tests/fly_mode_test.cpp`.
 - [x] **The game rules on a 60 Hz game clock** (`game.fixed_step`, docs/mechanics.md "Frame rate"): movement, other spawns, missiles, weather and fog steps, the frame-gated timers; the camera drawn between steps.
 - [ ] **Collision radius too wide for doorways.**
   - The static reading gives the model's bounding radius (6.2 for a human); the stand-in stays until settled.
