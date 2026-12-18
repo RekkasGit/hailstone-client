@@ -176,6 +176,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         debug_spell_landings_.clear();
         if (spell_bolts_) spell_bolts_->clear();
         if (actor_emitters_) actor_emitters_->clear();
+        for (auto& picker : actor_light_pickers_) picker.clear();
         if (actor_glows_) actor_glows_->clear();
         collision_task.wait();
         collision_ = tested_collision ? std::move(*tested_collision) : std::move(*built_collision);
@@ -906,12 +907,15 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
                 if (moving) moving->spells.push_back(l);
             }
         if (actor_emitters_ && dynamic_lights_) {
-            // The same modern glow as spell particles, following the model's posed effect nodes.
+            // The same modern glow as spell particles, following the model's posed effect nodes. A crowd's weapons
+            // give more than kActorLights: the picker keeps the set steady (game::EffectLightPicker).
+            const double now = std::chrono::duration<double>(Clock::now() - start_time_).count();
             auto add_actor_lights = [&](const game::ParticleSystem& particles, bool cloud) {
-                for (const auto& l : game::particle_lights(
-                         particles, [this, cloud](const std::string& texture) {
-                             return actor_emitters_->texture_color(texture, cloud);
-                         }, kActorLights, camera_.position)) {
+                const auto glows = game::particle_lights(
+                    particles, [this, cloud](const std::string& texture) {
+                        return actor_emitters_->texture_color(texture, cloud);
+                    }, render::kMaxSceneLights, camera_.position);
+                for (const auto& l : actor_light_pickers_[cloud ? 1 : 0].pick(glows, kActorLights, camera_.position, now)) {
                     dynamic.push_back(l);
                     if (moving) moving->spells.push_back(l);
                 }

@@ -2771,7 +2771,11 @@ and baked strengths are zero. This leaves the zone's baked colour calculation an
   A black or fully transparent bitmap gives off no light.
 - **Strength and reach:** follows how much of the effect is alive; 40 to 100 units as the particles spread.
 - **Actor effects** use the same calculation, with up to four EDD lights and four WLD cloud lights before the shared
-  scene budget is selected. They follow the posed model or item and obey `/dynamiclights`.
+  scene budget is selected. They follow the posed model or item and obey `/dynamiclights`. A crowd's weapons give
+  more than four, so `game::EffectLightPicker` keeps the four steady from frame to frame: a light picked last frame
+  keeps its place over a newcomer up to 1.5 times as strong, and a light that joins or leaves fades over a quarter
+  second (one that leaves is drawn while it fades, beside the four). Without that a weapon's glow at the edge of the
+  four flickered in and out as the scores jittered.
 
 #### Modern lighting: shadows
 

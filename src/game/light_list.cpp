@@ -315,4 +315,59 @@ std::vector<LightSource> particle_lights(const ParticleSystem& particles,
     return out;
 }
 
+std::vector<LightSource> EffectLightPicker::pick(std::span<const LightSource> lights, std::size_t max,
+                                                 const glm::vec3& camera, double now) {
+    const float step =
+        last_ ? static_cast<float>(std::clamp(now - *last_, 0.0, 1.0)) / kEffectLightFadeSeconds : 0.0f;
+    last_ = now;
+    for (Track& t : tracks_) t.seen = false;
+    // Each candidate to the nearest unclaimed track of last frame, strongest first (particle_lights' order).
+    std::vector<std::size_t> track(lights.size());
+    for (std::size_t i = 0; i < lights.size(); ++i) {
+        std::size_t best = tracks_.size();
+        float nearest = kEffectLightMatch * kEffectLightMatch;
+        for (std::size_t j = 0; j < tracks_.size(); ++j) {
+            if (tracks_[j].seen) continue;
+            const glm::vec3 d = tracks_[j].light.position - lights[i].position;
+            if (const float d2 = glm::dot(d, d); d2 <= nearest) {
+                nearest = d2;
+                best = j;
+            }
+        }
+        if (best == tracks_.size()) tracks_.push_back({});
+        tracks_[best].light = lights[i];
+        tracks_[best].seen = true;
+        track[i] = best;
+    }
+    // The `max` strongest, those picked last frame counted kEffectLightKeep times.
+    std::vector<std::pair<float, std::size_t>> scores;
+    scores.reserve(lights.size());
+    for (std::size_t i = 0; i < lights.size(); ++i) {
+        const float score = effect_light_score(lights[i], camera) * (tracks_[track[i]].picked ? kEffectLightKeep : 1.0f);
+        if (std::isfinite(score)) scores.emplace_back(score, track[i]);
+    }
+    const std::size_t n = std::min(max, scores.size());
+    std::partial_sort(scores.begin(), scores.begin() + static_cast<std::ptrdiff_t>(n), scores.end(),
+                      [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (Track& t : tracks_) t.picked = false;
+    for (std::size_t i = 0; i < n; ++i) tracks_[scores[i].second].picked = true;
+    for (Track& t : tracks_) t.fade = std::clamp(t.fade + (t.picked ? step : -step), 0.0f, 1.0f);
+    // A light gone or left out fades where it was last; one faded out is forgotten.
+    std::erase_if(tracks_, [](const Track& t) { return !t.picked && t.fade <= 0.0f; });
+
+    std::vector<LightSource> out;
+    std::vector<const Track*> leaving;
+    for (const Track& t : tracks_) {
+        if (t.fade <= 0.0f) continue;
+        if (t.picked) out.push_back({t.light.position, t.light.color * t.fade, t.light.radius});
+        else leaving.push_back(&t);
+    }
+    const std::size_t kept = std::min(max, leaving.size());
+    std::partial_sort(leaving.begin(), leaving.begin() + static_cast<std::ptrdiff_t>(kept), leaving.end(),
+                      [](const Track* a, const Track* b) { return a->fade > b->fade; });
+    for (std::size_t i = 0; i < kept; ++i)
+        out.push_back({leaving[i]->light.position, leaving[i]->light.color * leaving[i]->fade, leaving[i]->light.radius});
+    return out;
+}
+
 } // namespace hailstone::game

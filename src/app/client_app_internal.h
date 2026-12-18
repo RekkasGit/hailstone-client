@@ -2649,6 +2649,8 @@ private:
     std::unique_ptr<SpellBolts> spell_bolts_;               // the modern lighting's bolts and comets (app/spell_bolts.h)
     std::unique_ptr<render::TargetRingRenderer> target_ring_renderer_; // target, raid and isometric markers
     std::unique_ptr<ActorEmitters> actor_emitters_;         // the models' and held items' own (app/actor_emitters.h)
+    // The lights actor_emitters_' glows give, kept steady from frame to frame (scene_lighting): the EDD's and the clouds'.
+    mutable std::array<game::EffectLightPicker, 2> actor_light_pickers_;
     std::vector<ActorEmitters::Actor> actor_emitter_list_;  // this frame's actors that have some
     std::unique_ptr<ActorGlows> actor_glows_;               // held items' glows, an extension's (app/actor_glows.h)
     std::vector<ActorEmitters::Actor> actor_glow_list_;     // this frame's actors that have some

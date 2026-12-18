@@ -946,6 +946,46 @@ TEST_CASE("particle lights: the glowing emitters, merged when close, by their ti
     CHECK(game::particle_lights(ps, tint, 0).empty());
 }
 
+TEST_CASE("effect light picker: a picked light keeps its place and lights fade in and out") {
+    const glm::vec3 camera(0.0f);
+    const game::LightSource a{{100, 0, 0}, {1, 0, 0}, 40.0f};
+    auto stronger = [&](float times, glm::vec3 at) { return game::LightSource{at, glm::vec3(0, 0, times), 40.0f}; };
+    auto red = [](const std::vector<game::LightSource>& ls) {
+        float r = 0.0f;
+        for (const auto& l : ls) r += l.color.r;
+        return r;
+    };
+    game::EffectLightPicker picker;
+    const std::vector<game::LightSource> alone{a};
+    // Fades in over kEffectLightFadeSeconds from its first frame; the same time again fades nothing further.
+    CHECK(picker.pick(alone, 1, camera, 0.0).empty());
+    CHECK(red(picker.pick(alone, 1, camera, 0.125)) == doctest::Approx(0.5f));
+    CHECK(red(picker.pick(alone, 1, camera, 0.125)) == doctest::Approx(0.5f));
+    CHECK(red(picker.pick(alone, 1, camera, 0.25)) == doctest::Approx(1.0f));
+    // A newcomer 1.4 times as strong (blue, by luma) does not take the one slot; moved 5 units, `a` is still itself.
+    const float luma_ratio = 0.2126f / 0.0722f;
+    const game::LightSource moved{a.position + glm::vec3(0, 5, 0), a.color, a.radius};
+    auto both = std::vector<game::LightSource>{stronger(1.4f * luma_ratio, {0, 100, 0}), moved};
+    auto out = picker.pick(both, 1, camera, 0.3);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].position == moved.position);
+    CHECK(out[0].color.r == doctest::Approx(1.0f));
+    // Twice as strong it does: it fades in while `a` fades out where it was, both drawn meanwhile.
+    both[0] = stronger(2.0f * luma_ratio, {0, 100, 0});
+    out = picker.pick(both, 1, camera, 0.4);
+    REQUIRE(out.size() == 2);
+    CHECK(out[0].color.b == doctest::Approx(0.4f * 2.0f * luma_ratio));
+    CHECK(out[1].color.r == doctest::Approx(0.6f));
+    out = picker.pick(both, 1, camera, 0.65);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].color.r == 0.0f);
+    // A light that is gone fades out where it was last.
+    out = picker.pick({}, 1, camera, 0.75);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].position == glm::vec3(0, 100, 0));
+    CHECK(picker.pick({}, 1, camera, 2.0).empty());
+}
+
 TEST_CASE("particle lights: hidden and collapsed sprites contribute no tint, centre, spread or light slot") {
     assets::EmitterDefinition d;
     d.additive = 1;

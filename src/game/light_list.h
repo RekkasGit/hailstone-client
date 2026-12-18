@@ -98,4 +98,36 @@ std::vector<LightSource> particle_lights(const ParticleSystem& particles,
                                          const ParticleTextureColor& texture_color,
                                          std::size_t max, std::optional<glm::vec3> camera = std::nullopt);
 
+// Hailstone: the effect lights drawn from frame to frame. Picking the `max` strongest afresh each frame made a light at
+// the edge of that set (a weapon's glow among a crowd's) drop in and out as the scores jittered. A light keeps its
+// place over a newcomer up to kEffectLightKeep times as strong, and a light that joins or leaves fades over
+// kEffectLightFadeSeconds. Lights have no identity of their own: one is the same as last frame's within
+// kEffectLightMatch units (particle_lights' merge distance).
+inline constexpr float kEffectLightKeep = 1.5f;
+inline constexpr float kEffectLightFadeSeconds = 0.25f;
+inline constexpr float kEffectLightMatch = 12.0f;
+
+class EffectLightPicker {
+public:
+    // `lights`: this frame's candidates (particle_lights without a cap that matters). Returns the `max` picked, each at
+    // its fade, then up to `max` more fading out. `now`: seconds on any steady clock; a second call at the same time
+    // fades nothing further.
+    std::vector<LightSource> pick(std::span<const LightSource> lights, std::size_t max, const glm::vec3& camera,
+                                  double now);
+    void clear() {
+        tracks_.clear();
+        last_.reset();
+    }
+
+private:
+    struct Track {
+        LightSource light;
+        float fade = 0.0f;
+        bool picked = false;
+        bool seen = false;
+    };
+    std::vector<Track> tracks_;
+    std::optional<double> last_;
+};
+
 } // namespace hailstone::game
