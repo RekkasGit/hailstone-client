@@ -77,7 +77,7 @@ joining it is their form: each is heap objects built per process, so each needs 
 - Spell and string tables: the blob is derived from the player's game folder, so it lives in the cache under
   Hailstone's own folder like the rest. Nothing is written to the game folder or committed.
 
-Order: measure a box first (step 1) to see which of these is large per process; then collision and the spell table,
+Order: measure a box first (step 1a) to see which of these is large per process; then collision and the spell table,
 which share fully once flat.
 
 ### The played character is a box too
@@ -129,7 +129,7 @@ Classified per opcode by what the packet does, not by its kind (a chat or combat
   default.
 - The box filters, so dropped packets cost neither the transfer nor the decode.
 - Unattached, positions are coalesced: the latest per spawn, at a lower rate. Position updates are probably the
-  largest part of a busy zone's traffic (to be measured from a capture).
+  largest part of a busy zone's traffic; coalescing is cheap, so it is built without measuring that first.
 
 #### Catch-up log
 
@@ -166,7 +166,49 @@ So the state stream carries:
 - a resync request, answered with the catch-up log.
 
 A dedicated socket pair (DEALER/ROUTER) for the state stream, keeping the mesh for presence and commands, is the
-alternative if sequence numbers over PUB/SUB prove awkward.
+alternative if sequence numbers over PUB/SUB prove awkward. The first version is PUB/SUB with sequence numbers.
+
+### Messages
+
+Every message, in both directions, is written with `ByteWriter` and read with `ByteReader` (`core/byte_io.h`), never
+a struct cast; each decoder joins the fuzz lists. A decoder rejects a message that is truncated or past its limits,
+and the display treats a rejected stream message as a gap.
+
+The header, in every message:
+
+| Field | Size | Note |
+|---|---|---|
+| format version | u16 | the attach handshake refuses a box of another version or build |
+| kind | u16 | below |
+| epoch | 16 bytes | the box run's presence uuid |
+| sequence | u64 | per box and epoch; stream messages only, commands have their own |
+| zone generation | u32 | as `xtargets_.zone`; anything of an older one is dropped (Prior work) |
+
+Box to display:
+
+- **Packets**: a batch of one box tick's forwarded packets: per packet the session (world or zone), the opcode as
+  received, the body's length and the body. One message per tick, not per packet, keeps a busy zone well under the
+  mesh's high water mark.
+- **Own state**: the box's own state ("Prior work"), the whole record each time it changes. It is small, so a lost
+  one is mended by the next.
+- **Catch-up begin, part, end**: the catch-up log in parts of at most 1 MiB. The end carries the sequence the live
+  stream goes on from.
+- **Chat snapshot**: sent on attach, in step with the stream ("Attaching").
+- **Frame reply**: the result of a lockstep frame while attached.
+- **Remote window frame**: ImGui draw data, and textures in bands (Prior work's limits).
+
+Display to box: resync (epoch and the last good sequence), attach, detach, lockstep frame (input and `dt`),
+gameplay command, management command, remote window input. Each carries the zone generation it was made in.
+
+Limits, from the previous work until measured: a message at most 8 MiB, a command 2,048 bytes, a chat line 4,096.
+
+### Starting a box
+
+The box executable takes the arguments a box window takes today: `--server`, `--account` (the password from the
+system keyring), `--character`, `--no-enter` and `--box-child`. It writes the same status files and reads the same
+command files, so `BoxLauncher` starts boxes unchanged except for which executable it runs. Management commands move
+to the mesh in step 4. A box set's entry says whether it starts as a box or a window, so the two can be mixed while
+this is built. As in the previous work, every password is checked in the keyring before any box starts.
 
 ### The display's copies
 
@@ -385,24 +427,45 @@ attached one, the display either stays in the zone on the frozen copy or shows a
   and how input focus is shared between the display's UI and a box's windows.
 - Character creation through a box: name approval and the creation packets would have to cross too.
 - The string tables' storage (assumed like the spell table's).
-- Measurements: what a headless box process holds today (`smaps`), the memory of one copy, the decode cost of 20
-  streams, the share of position updates in a busy zone's traffic.
+- Measurements, each made in its step: a box's memory (1a), one copy's memory and the decode cost of 20 streams
+  (2). The share of position updates in a busy zone is not needed: coalescing is built either way.
 
 ## Steps
 
-Each step's state: not started, in progress or done.
+Each step's state: not started, in progress or done. Each piece lands with its tests and docs; a later step starts
+once the one before it is done, except where noted.
 
-1. Measure a box process as it runs today. Not started.
-2. The box: no window, GPU or render assets; the event-driven loop; the stream from the tap and its own state; the
-   filter table; the catch-up log; epochs, sequence numbers and resync. Not started.
-3. The display: observer copies on worker threads, view only. Not started.
-4. Attach: the zone load, the chat snapshot, the UI's switch, `/foreground`. Not started.
-5. Commands: management commands (switch character, camp, quit) to any box; slash commands and keys; then lockstep
-   movement, input and UI actions. Not started.
-6. Remote script and plugin windows. Not started.
-7. The display as launcher, the played character a box, character select drawn from a box. Not started.
-8. Data shared between boxes: flat collision and spell table in the shared cache. After step 1's measurements. Not
-   started.
+Measurements are made in the step whose decision they inform, not before any code.
+
+1. **The box.** Not started.
+   - **1a. The box executable.** Its own target linking `hailstone_engine`; no window, GPU or render assets; only the
+     zone's collision and regions; `Automation` behind an `AutomationEnv` and a CPU-only ImGui context (Prior work);
+     the UiHost without the Lua UI (docs/todo.md "A headless client's UiHost"); the arguments, status and command
+     files of "Starting a box"; a box set's entry may start as a box. Tested: a box logs in to the mock server, zones
+     in, runs a script and zones again. Measured: a box's `smaps` in a zone, the base for step 7.
+   - **1b. The event-driven loop.** A wait in `src/platform/` on the UDP socket, the mesh's sockets and a deadline;
+     the box's loop built on it. Tested: wakes on each source, and on the deadline with `tests/manual_clock.h`.
+   - **1c. The forwarding table.** Generated beside the opcode list (`tools/gen_opcodes.py`): per opcode the class
+     (state, presentation, unknown), the catch-up log's scope (login, zone) and its compaction (`KeepAll`, `Latest`
+     with its key, `Drop`), starting from the previous work's lists. Tested: every opcode has a decision.
+   - **1d. The stream.** The "Messages" codec; the tap through the filter to the mesh, one batch a tick; the own
+     state message; positions coalesced while unattached. Tested: codec round trips and bounds, fuzzing, the filter
+     per class.
+   - **1e. The catch-up log and resync.** The log's scopes and compaction; timers made from live state; epochs, gaps
+     and the resync request. Tested: a dropped message is followed by a resync and a copy equal to a fresh one.
+     Checked against a live login: a copy built from the catch-up log after a zone change matches one kept live,
+     which settles the once-per-login list ("Open").
+2. **The display's copy.** A mirror `Session` and `start_observe` (Prior work); copies decoded on worker threads;
+   view only. Tested: a box and a display against the mock server, the copy's `WorldState` equal to the box's,
+   through a zone change and a resync. Measured: one copy's memory and the decode cost of 20 streams in a busy
+   zone, which decide whether every copy stays live ("The display's copies"). Not started.
+3. **Attach:** the zone load, the chat snapshot, the UI's switch, `/foreground`. Not started.
+4. **Commands:** management commands (switch character, camp, quit) to any box over the mesh; slash commands and
+   keys; then lockstep movement, input and UI actions. Not started.
+5. **Remote script and plugin windows.** Not started.
+6. **The display as launcher,** the played character a box, character select drawn from a box. Not started.
+7. **Data shared between boxes:** flat collision and spell table in the shared cache. Needs 1a's measurement, not
+   step 6. Not started.
 
 ## Prior work
 
