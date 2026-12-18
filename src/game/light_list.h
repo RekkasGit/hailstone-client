@@ -56,13 +56,21 @@ std::optional<LightSource> carried_light(std::uint8_t light_value, const glm::ve
 // bots and mercenaries, so the record would not follow the player's equipment. Every other spawn uses its record's
 // light, changed by SpawnAppearance 5.
 std::uint8_t carrier_light_value(const Spawn& spawn, std::uint32_t player_id, const Inventory& inventory);
+// Where a carried light sits over its carrier's place (its z, AvatarHeight above the feet): just over the head
+// (ViewHeight, the eye above the feet, plus 3 units), and never lower than kCarriedLightInside. Inside the body, where
+// it sat before, every sway of the head over it flipped which side faced it, and the hair flickered as the character
+// ran. /debug_light_carriedlight even and old put it back inside, to compare.
+inline constexpr float kCarriedLightInside = 4.0f;
+float carried_light_lift(const Spawn& spawn);
 // The controlled position includes the standing or mounted offset. While driving an Eye the
-// player's own motion continues to update its spawn separately.
+// player's own motion continues to update its spawn separately. `lift`: how far over the place (none:
+// carried_light_lift).
 std::optional<LightSource> player_carried_light(const Spawn& player, const Inventory& inventory,
-                                                const glm::vec3& controlled_position, bool driving_eye);
+                                                const glm::vec3& controlled_position, bool driving_eye,
+                                                std::optional<float> lift = std::nullopt);
 // Server-selected active light at the carrier's displayed position, using
-// the same modern palette and chest offset as the local player's light.
-std::optional<LightSource> spawn_carried_light(const Spawn& spawn);
+// the same modern palette and lift as the local player's light.
+std::optional<LightSource> spawn_carried_light(const Spawn& spawn, std::optional<float> lift = std::nullopt);
 
 // Hailstone's Carried Light controls (display.carried_light, display.carried_light_reach; 1 as above): a carried
 // light's colour x `strength` (0..kMaxCarriedLight) and its radius x `reach` (kMinCarriedReach..kMaxCarriedReach), for

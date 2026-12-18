@@ -868,11 +868,15 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
             for (const auto& [id, spawn] : conn_->world().spawns) {
                 if (market_hidden_.contains(id)) continue;
                 std::optional<game::LightSource> l;
+                // Just over the head (game::carried_light_lift); /debug_light_carriedlight even and old: inside.
+                const std::optional<float> lift = debug_carried_light_ == DebugCarriedLight::Above
+                                                      ? std::nullopt
+                                                      : std::optional<float>(game::kCarriedLightInside);
                 if (id == player_id)
                     l = game::player_carried_light(spawn, conn_->inventory(),
-                                                   feet_ + glm::vec3(0.0f, 0.0f, floor_offset_), driven_eye_ != 0);
+                                                   feet_ + glm::vec3(0.0f, 0.0f, floor_offset_), driven_eye_ != 0, lift);
                 else
-                    l = game::spawn_carried_light(spawn);
+                    l = game::spawn_carried_light(spawn, lift);
                 // As strong and as far as Options > Carried Light and Carried Light Reach make it.
                 if (l) l = game::scaled_carried_light(*l, static_cast<float>(carried_light_) / 100.0f,
                                                       static_cast<float>(carried_light_reach_) / 100.0f);
@@ -934,6 +938,10 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
                                                             sky, carried_count,
                                                             static_cast<float>(carried_light_stacking_) / 100.0f);
     out.carried.z = static_cast<float>(lamp_light_distance_);
+    // /debug_light_carriedlight: how far the carrier is lit evenly by its light (render::kCarriedLightEven as made).
+    if (debug_carried_light_ == DebugCarriedLight::Even) out.carried.w = 1.0f;
+    else if (debug_carried_light_ == DebugCarriedLight::Old) out.carried.w = 0.0f;
+    else out.carried.w = static_cast<float>(debug_carried_light_even_) / 100.0f;
     out.params.w = 0.04f; // the light characters and objects never fall below (readable in the dark), linear
     // Less of the fill light (display.ambient_light; Hailstone's own, the modern lighting only): the floor goes with the
     // special ambient (scaled where the frame computes the scene light), so at 0 what no light reaches is dark.
