@@ -733,20 +733,72 @@ local function displayTab()
   end)
   -- The original's Particles tabs (Spell, Environment, Actor): each kind's density (COptionsWnd's density combos;
   -- /particledensity sets the environment's).
+  -- Hailstone: particle sets (docs/graphics.md "Particle sets"): each row has a Solo, a Group and a Raid choice; the
+  -- client uses the set that matches the player's grouping (a raid over a group), and a Group or Raid choice left at
+  -- "Same as solo" follows the Solo one.
   section("Particles", function()
     local DENSITIES = { "Off", "Low", "Medium", "High" }
-    combo("spell_particle_density", "Spell Particle Density", DENSITIES, "How many particles spells give off.")
+    local SET_CHOICES = { "Same as solo", "Off", "Low", "Medium", "High" }
+    local SETS = { { key = nil, label = "Solo" }, { key = "group", label = "Group" }, { key = "raid", label = "Raid" } }
+    local inForce = API.settings.Option("particle_set") -- 0 solo, 1 group, 2 raid; nil: no sets
+    local gap = 6 * U
+    local function columnWidth() return (ui.GetContentRegionAvail() - 2 * gap) / 3 end
+    local function pick(id, choices, v, w)
+      ui.SetNextItemWidth(w)
+      if ui.BeginCombo("##" .. id, choices[v + 1] or tostring(v)) then
+        for i, c in ipairs(choices) do
+          if ui.Selectable(c .. "##" .. i, i - 1 == v) then setOption(id, i - 1) end
+        end
+        ui.EndCombo()
+      end
+    end
+    local function sets(name, label, tooltip)
+      if inForce == nil then return combo(name, label, DENSITIES, tooltip) end
+      local solo = API.settings.Option(name)
+      if solo == nil then
+        lastRowShown = false
+        return
+      end
+      row(label, tooltip, function()
+        local w = columnWidth()
+        pick(name, DENSITIES, solo, w)
+        for s = 2, 3 do
+          local id = SETS[s].key .. "." .. name
+          ui.SameLine(0, gap)
+          pick(id, SET_CHOICES, API.settings.Option(id) or 0, w)
+        end
+      end, name)
+    end
+    if inForce ~= nil and search == "" then
+      row("Particle Set", "Solo, in a group, in a raid: the client switches as you join or leave a group or raid, a "
+        .. "raid first. A Group or Raid choice left at \"Same as solo\" follows the Solo one.", function()
+        local w = columnWidth()
+        for s, set in ipairs(SETS) do
+          if s > 1 then ui.SameLine(0, gap) end
+          local text = s == inForce + 1 and (set.label .. " (now)") or set.label
+          if s == inForce + 1 then
+            local a = C.accent
+            ui.TextColored(a[1], a[2], a[3], a[4], text)
+          else
+            ui.TextDisabled(text)
+          end
+          ui.SameLine(0, 0)
+          ui.Dummy(math.max(0, w - ui.CalcTextSize(text)), 0)
+        end
+      end)
+    end
+    sets("spell_particle_density", "Spell Particle Density", "How many particles spells give off.")
     -- Hailstone: whose spells, each on top of the spell density (the original's "On For" filter is not offered).
-    combo("spell_particles_self", "Your Spell Particles", DENSITIES,
+    sets("spell_particles_self", "Your Spell Particles",
       "Spells you cast and spells that land on you, on top of the spell particle density.")
-    combo("spell_particles_players", "Other Players' Spell Particles", DENSITIES,
+    sets("spell_particles_players", "Other Players' Spell Particles",
       "Spells other players cast, on top of the spell particle density.")
-    combo("spell_particles_npcs", "NPC Spell Particles", DENSITIES,
+    sets("spell_particles_npcs", "NPC Spell Particles",
       "Spells NPCs cast, pets and mercenaries included, on top of the spell particle density.")
-    combo("environment_particle_density", "Environment Particle Density", DENSITIES,
-      "How many particles the zone's clouds give off: torches, braziers, smoke and mist (/particledensity).")
-    combo("actor_particle_density", "Actor Particle Density", DENSITIES,
-      "How many particles creatures and glowing weapons give off.")
+    sets("environment_particle_density", "Environment Particle Density",
+      "How many particles the zone's clouds give off: torches, braziers, smoke and mist (/particledensity, which "
+        .. "changes the set in use).")
+    sets("actor_particle_density", "Actor Particle Density", "How many particles creatures and glowing weapons give off.")
   end)
   section("Picture", function()
     ticks("brightness", "Brightness", function(t) return string.format("%+d %%", (t - 10) * 10) end,

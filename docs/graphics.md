@@ -1381,6 +1381,30 @@ unset).
 Yours are those you cast or that land on you; others go by the caster's kind (pets and mercenaries included), or the
 struck spawn's when the caster is unknown.
 
+#### Particles: particle sets
+
+Hailstone's own (the original has one value for each setting): the six particle settings (spell, environment and actor
+density, and the three spell densities by caster) can differ by the player's grouping, so a raid can run with fewer
+particles than a group (`game/particle_sets.h`).
+
+- **The sets.** Solo is the normal settings (`display.spell_particle_density` and the rest). The Group and Raid sets
+  hold an entry per setting, `display.group.<setting>` and `display.raid.<setting>`, a choice 0..3 (Off, Low, Medium,
+  High). A setting with no entry ("Same as solo") follows the solo value, so a player who sets no entries sees no
+  change.
+- **Which set is in use.** In a raid, the Raid set; else in a group (a mercenary counts), the Group set; else Solo. The
+  client checks each frame in the world and applies a set only when it changes (logged as `particles: the raid set`);
+  out of the world it is Solo. Densities scale what is emitted from then on, so a group that disbands just before
+  joining a raid passes through Solo harmlessly.
+- **Editing.** Modern's Options window (Graphics, Advanced rendering, Particles) shows a Solo, Group and Raid choice
+  per setting, with the set in use marked. The Gamepad pack's Display page has a "Particle set to edit" row, opening on
+  the set in use, above the six rows it governs. A change to the set in use applies at once.
+- **`/particledensity`** changes the environment density of the set in use, so in a raid it leaves the solo value.
+- **For UI packs** (`hs.Option` / `hs.SetOption`): the plain names (`spell_particle_density`, ...) are the solo
+  choices 0..3; `group.<setting>` and `raid.<setting>` are 0 for "Same as solo" (the key removed) and 1..4 for Off ..
+  High; `particle_set` (read only) is the set in use, 0 Solo, 1 Group, 2 Raid.
+- Like the other `display.*` keys, the sets are the character's own once it enters the world
+  ([layout.md](layout.md#a-characters-settings)).
+
 ## Radial flora
 
 The EQG heightmap zones' grass, flowers and ferns (`assets/flora.h`, placed at load as docs/formats/eqg.md says) are

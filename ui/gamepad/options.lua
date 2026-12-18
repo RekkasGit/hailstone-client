@@ -235,6 +235,30 @@ local FPS_NAMES = { "Unlimited", "Auto (under the refresh rate)", "30", "60", "7
 local BG_FPS = { 0, -1, 1, 5, 10, 15, 30, 60 }
 local BG_FPS_NAMES = { "Same as above", "0 (draw nothing)", "1", "5", "10", "15", "30", "60" }
 local DENSITIES = { "Off", "Low", "Medium", "High" }
+-- Hailstone: particle sets (docs/graphics.md "Particle sets"). The client uses the Solo, Group or Raid set by the
+-- player's grouping (a raid over a group); the "Particle set to edit" row picks the set the particle rows below it
+-- change, opening on the one in use. A Group or Raid row left at "Same as solo" follows the Solo one.
+local PARTICLE_SETS = { "Solo", "Group", "Raid" }
+local PARTICLE_SET_PREFIX = { "", "group.", "raid." }
+local PARTICLE_SET_CHOICES = { "Same as solo", "Off", "Low", "Medium", "High" }
+local particleSetEdited = nil -- 1..3 once a press picked one; nil: the set in use
+local function particleSetShown()
+  local now = API.settings.Option("particle_set")
+  if now == nil then return nil, nil end
+  return particleSetEdited or (now + 1), now + 1
+end
+local function particleSetRow()
+  local s, now = particleSetShown()
+  if s == nil then return nil end
+  return { "Particle set to edit", PARTICLE_SETS[s] .. (s == now and " (in use)" or ""), function(dir)
+    particleSetEdited = (s - 1 + dir) % #PARTICLE_SETS + 1
+  end, option = "particle_set" }
+end
+local function particleRow(label, name)
+  local s = particleSetShown() or 1
+  if s == 1 then return optionRow(label, name, DENSITIES) end
+  return optionRow(label .. " (" .. PARTICLE_SETS[s] .. ")", PARTICLE_SET_PREFIX[s] .. name, PARTICLE_SET_CHOICES)
+end
 
 -- The window's size or the fullscreen mode (option_choices "resolution"): left / right steps through them, A opens
 -- Video Modes (system.lua) for the refresh rates too. Borderless always uses the desktop's, so nothing to step.
@@ -962,12 +986,13 @@ local PAGES = {
       optionRow("Ground floating NPCs", "ground_npcs", "bool"),
       -- the original's Particles tabs (Spell, Environment, Actor); Hailstone's own: whose spells, on top of the spell
       -- density
-      optionRow("Spell particle density", "spell_particle_density", DENSITIES),
-      optionRow("Your spell particles", "spell_particles_self", DENSITIES),
-      optionRow("Other players' spell particles", "spell_particles_players", DENSITIES),
-      optionRow("NPC spell particles", "spell_particles_npcs", DENSITIES),
-      optionRow("Environment particle density", "environment_particle_density", DENSITIES),
-      optionRow("Actor particle density", "actor_particle_density", DENSITIES),
+      particleSetRow(),
+      particleRow("Spell particle density", "spell_particle_density"),
+      particleRow("Your spell particles", "spell_particles_self"),
+      particleRow("Other players' spell particles", "spell_particles_players"),
+      particleRow("NPC spell particles", "spell_particles_npcs"),
+      particleRow("Environment particle density", "environment_particle_density"),
+      particleRow("Actor particle density", "actor_particle_density"),
       -- the picture (not the UI): 21 ticks each, 10 the middle
       tickRow("Brightness", "brightness", function(t) return string.format("%+d %%", (t - 10) * 10) end),
       tickRow("Contrast", "contrast", function(t) return pctText(50 + t * 5) end),

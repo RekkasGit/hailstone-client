@@ -1046,7 +1046,8 @@ The main button's cascade menu keeps the game's rows and commands, laid out by `
 
 Modern's `options.lua` offers a category sidebar and searches across all categories. **Graphics & Display** puts quality
 presets, window settings and frame rates up front. Open **Advanced rendering** for individual rendering options and
-texture tools. **Addons** lists settings from active add-ons by add-on and section. Options registered without a
+texture tools; its Particles section has a Solo, Group and Raid choice per setting (graphics.md "Particles: particle
+sets"). **Addons** lists settings from active add-ons by add-on and section. Options registered without a
 section appear under **General**. The category remains available when there are no registered add-on settings.
 
 - Search matches every query word against setting labels, tooltips and section titles. It also matches the names of key

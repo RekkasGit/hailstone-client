@@ -970,9 +970,6 @@ const SliderRange* slider_range(std::string_view name) {
 
 constexpr std::uint32_t kShadowSizes[] = {0, 1024, 2048, 4096}; // Off, Low, Medium, High
 constexpr const char* kTonemaps[] = {"auto", "none", "agx", "aces"};
-// The per-source spell particle options, in game::SpellFxSource's order (config display.<name>).
-constexpr std::array<std::string_view, game::kSpellFxSourceCount> kSpellFxSourceOptions = {
-    "spell_particles_self", "spell_particles_players", "spell_particles_npcs"};
 
 } // namespace
 
@@ -997,25 +994,87 @@ void ClientApp::update_view_area() {
     vk_.set_scene_rect(px);
 }
 
-float ClientApp::particle_density(std::string_view kind) const {
-    if (kind == "spell") return spell_particles_ ? spell_particles_->density() : 1.0f;
-    if (kind == "actor") return actor_emitters_ ? actor_emitters_->density() : 1.0f;
-    return environment_particle_density_;
+namespace {
+
+// The density kinds' places in game::kParticleSetOptions (spell, the three sources, environment, actor).
+constexpr std::size_t kSpellDensityOption = 0, kFirstSourceOption = 1, kEnvironmentDensityOption = 4,
+                      kActorDensityOption = 5;
+
+std::size_t density_option(std::string_view kind) {
+    if (kind == "spell") return kSpellDensityOption;
+    if (kind == "actor") return kActorDensityOption;
+    return kEnvironmentDensityOption;
 }
+
+bool is_source_option(std::size_t option) {
+    return option >= kFirstSourceOption && option < kFirstSourceOption + game::kSpellFxSourceCount;
+}
+
+} // namespace
 
 void ClientApp::set_particle_density(std::string_view kind, float density) {
     density = std::clamp(density, 0.0f, 1.0f);
-    if (kind == "spell") {
-        if (spell_particles_) spell_particles_->set_density(density);
-    } else if (kind == "actor") {
-        if (actor_emitters_) actor_emitters_->set_density(density);
+    const std::size_t option = density_option(kind);
+    // Hailstone: the set in force takes the change (a raid's /particledensity leaves the solo value).
+    if (particle_set_ == game::ParticleSet::Solo)
+        set_solo_particle_value(option, density);
+    else
+        config_.set_int(game::particle_set_key(particle_set_, option), game::particle_density_choice(density));
+    apply_particle_set();
+}
+
+void ClientApp::set_solo_particle_value(std::size_t option, float value) {
+    value = std::clamp(value, 0.0f, 1.0f);
+    particle_solo_[option] = value;
+    // The densities keep their value (an eqclient.ini one such as 0.7 too); the per-source ones a choice 0..3.
+    const std::string key = std::format("display.{}", game::kParticleSetOptions[option]);
+    if (is_source_option(option))
+        config_.set_int(key, game::particle_density_choice(value));
+    else
+        config_.set(key, std::format("{:.2f}", value));
+}
+
+void ClientApp::apply_particle_value(std::size_t option, float value) {
+    value = std::clamp(value, 0.0f, 1.0f);
+    if (option == kSpellDensityOption) {
+        if (spell_particles_) spell_particles_->set_density(value);
+    } else if (is_source_option(option)) {
+        if (spell_particles_)
+            spell_particles_->set_source_density(static_cast<game::SpellFxSource>(option - kFirstSourceOption), value);
+    } else if (option == kActorDensityOption) {
+        if (actor_emitters_) actor_emitters_->set_density(value);
     } else {
-        fire_lights_dirty_ |= (environment_particle_density_ == 0.0f) != (density == 0.0f);
-        environment_particle_density_ = density;
-        if (zone_particles_) zone_particles_->set_density(density);
-        if (switch_particles_) switch_particles_->set_density(density);
+        fire_lights_dirty_ |= (environment_particle_density_ == 0.0f) != (value == 0.0f);
+        environment_particle_density_ = value;
+        if (zone_particles_) zone_particles_->set_density(value);
+        if (switch_particles_) switch_particles_->set_density(value);
     }
-    config_.set(std::format("display.{}_particle_density", kind), std::format("{:.2f}", density));
+}
+
+game::ParticleSetChoices ClientApp::particle_set_choices(game::ParticleSet set) const {
+    game::ParticleSetChoices out;
+    out.fill(game::kParticleSetSameAsSolo);
+    if (set == game::ParticleSet::Solo) return out;
+    for (std::size_t i = 0; i < game::kParticleSetOptionCount; ++i) {
+        const std::string key = game::particle_set_key(set, i);
+        out[i] = game::particle_set_choice(config_.get(key) ? std::optional<int>(config_.get_int(key, -1)) : std::nullopt);
+    }
+    return out;
+}
+
+void ClientApp::apply_particle_set() {
+    const auto values = game::resolve_particle_set(particle_solo_, particle_set_choices(particle_set_));
+    for (std::size_t i = 0; i < values.size(); ++i) apply_particle_value(i, values[i]);
+}
+
+void ClientApp::update_particle_set(bool in_world) {
+    // A raid over a group over solo; out of the world, solo. Only a change applies anything.
+    const auto set = in_world && conn_ ? game::particle_set_for(conn_->group().active, conn_->raid().active)
+                                       : game::ParticleSet::Solo;
+    if (set == particle_set_) return;
+    particle_set_ = set;
+    apply_particle_set();
+    log::info("particles: the {} set", game::particle_set_name(set));
 }
 
 void ClientApp::apply_particle_densities() {
@@ -1026,18 +1085,21 @@ void ClientApp::apply_particle_densities() {
     std::optional<float> environment;
     if (auto v = eqclient.get("Defaults", "EnvironmentParticleDensity"); v && !v->empty())
         environment = std::strtof(v->c_str(), nullptr);
-    environment_particle_density_ = game::spell_particle_settings(environment, std::nullopt).density;
-    for (std::string_view kind : {"spell", "environment", "actor"}) {
-        std::string key = std::format("display.{}_particle_density", kind);
-        if (config_.get(key)) set_particle_density(kind, std::clamp(config_float(key, 1.0f), 0.0f, 1.0f));
+    particle_solo_[kSpellDensityOption] = spell_particles_ ? spell_particles_->eqclient_density() : 1.0f;
+    particle_solo_[kEnvironmentDensityOption] = game::spell_particle_settings(environment, std::nullopt).density;
+    particle_solo_[kActorDensityOption] = actor_emitters_ ? actor_emitters_->eqclient_density() : 1.0f;
+    for (std::size_t option : {kSpellDensityOption, kEnvironmentDensityOption, kActorDensityOption}) {
+        std::string key = std::format("display.{}", game::kParticleSetOptions[option]);
+        if (config_.get(key)) particle_solo_[option] = std::clamp(config_float(key, 1.0f), 0.0f, 1.0f);
     }
     // Hailstone: the per-source spell particle densities (display.spell_particles_self / _players / _npcs, the
     // choice 0..3; High when unset).
-    if (spell_particles_)
-        for (std::size_t i = 0; i < kSpellFxSourceOptions.size(); ++i) {
-            int choice = std::clamp(config_.get_int(std::format("display.{}", kSpellFxSourceOptions[i]), 3), 0, 3);
-            spell_particles_->set_source_density(static_cast<game::SpellFxSource>(i), game::particle_density_value(choice));
-        }
+    for (std::size_t i = 0; i < game::kSpellFxSourceCount; ++i) {
+        const std::size_t option = kFirstSourceOption + i;
+        int choice = std::clamp(config_.get_int(std::format("display.{}", game::kParticleSetOptions[option]), 3), 0, 3);
+        particle_solo_[option] = game::particle_density_value(choice);
+    }
+    apply_particle_set();
 }
 
 std::optional<int> ClientApp::display_option(std::string_view name) const {
@@ -1052,13 +1114,12 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     // Hailstone: the tier this computer is (render/graphics_tier.h): 0 Low, 1 Medium, 2 High; Options > Graphics'
     // Detect applies it (set_display_option "detect_graphics").
     if (name == "gpu_tier") return static_cast<int>(render::detect_graphics_tier(graphics_profile()));
-    // The Options window's particle density combos (SyncDisplayPage's DensityChoice).
-    for (std::string_view kind : {"spell", "environment", "actor"})
-        if (name.starts_with(kind) && name.substr(kind.size()) == "_particle_density")
-            return game::particle_density_choice(particle_density(kind));
-    for (std::size_t i = 0; i < kSpellFxSourceOptions.size(); ++i)
-        if (name == kSpellFxSourceOptions[i])
-            return std::clamp(config_.get_int(std::format("display.{}", name), 3), 0, 3);
+    // The Options window's particle density combos (SyncDisplayPage's DensityChoice) and Hailstone's per-source ones:
+    // the solo values. Hailstone: the group and raid sets' entries (game/particle_sets.h) are 0 for "Same as solo",
+    // else the choice + 1; particle_set is the set in force (0 solo, 1 group, 2 raid).
+    if (auto i = game::particle_set_option_index(name)) return game::particle_density_choice(particle_solo_[*i]);
+    if (auto e = game::parse_particle_set_option(name)) return particle_set_choices(e->first)[e->second] + 1;
+    if (name == "particle_set") return static_cast<int>(particle_set_);
     if (const auto* r = slider_range(name))
         return std::clamp(static_cast<int>(std::lround((config_float(r->key, r->fallback) - r->at_zero) / r->per_tick)), 0, 20);
     // 0 Classic, 1 Smooth Classic, 2 Modern (render::LightingMode, low to high).
@@ -1283,23 +1344,29 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         save_config_soon();
         return true;
     }
-    for (std::string_view kind : {"spell", "environment", "actor"})
-        if (name.starts_with(kind) && name.substr(kind.size()) == "_particle_density") {
-            // SetDensity: choices 0..3 are 0, 0.25, 0.5, 1; others leave it.
-            if (value >= 0 && value <= 3) set_particle_density(kind, game::particle_density_value(value));
-            save_config_soon();
-            return true;
+    if (auto i = game::particle_set_option_index(name)) {
+        // The solo values. SetDensity: choices 0..3 are 0, 0.25, 0.5, 1; others leave it. Hailstone's per-source
+        // ones (Off / Low / Medium / High, on top of the spell particle density) clamp. In force unless the group or
+        // raid set in force has an entry of its own.
+        if (is_source_option(*i)) value = std::clamp(value, 0, 3);
+        if (value >= 0 && value <= 3) {
+            set_solo_particle_value(*i, game::particle_density_value(value));
+            apply_particle_set();
         }
-    for (std::size_t i = 0; i < kSpellFxSourceOptions.size(); ++i)
-        if (name == kSpellFxSourceOptions[i]) {
-            // Hailstone: Off / Low / Medium / High, on top of the spell particle density.
-            int choice = std::clamp(value, 0, 3);
-            config_.set_int(std::format("display.{}", name), choice);
-            if (spell_particles_)
-                spell_particles_->set_source_density(static_cast<game::SpellFxSource>(i), game::particle_density_value(choice));
-            save_config_soon();
-            return true;
-        }
+        save_config_soon();
+        return true;
+    }
+    if (auto e = game::parse_particle_set_option(name)) {
+        // Hailstone: a group or raid set's entry: 0 "Same as solo" (no key), 1..4 the choices Off..High.
+        const std::string key = game::particle_set_key(e->first, e->second);
+        if (value <= 0)
+            config_.erase(key);
+        else
+            config_.set_int(key, std::min(value, 4) - 1);
+        if (e->first == particle_set_) apply_particle_set();
+        save_config_soon();
+        return true;
+    }
     if (const auto* r = slider_range(name)) {
         float v = r->at_zero + static_cast<float>(std::clamp(value, 0, 20)) * r->per_tick;
         config_.set(std::string(r->key), std::format("{:.2f}", v));

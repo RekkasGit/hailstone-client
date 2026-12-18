@@ -99,6 +99,7 @@
 #include "game/nameplate_overlap.h"
 #include "game/sky_colours.h"
 #include "game/option_commands.h"
+#include "game/particle_sets.h"
 #include "ui/font_faces.h"
 #include "game/boats.h"
 #include "game/npc_collision.h"
@@ -2745,12 +2746,22 @@ private:
     // The name plates' font (plate_style_) to the UI's atlas (ui::ImGuiLayer::set_plate_font): its face looked up in
     // font_faces() like the UI's; empty or not found, the UI's font.
     void apply_plate_font();
-    // The particle densities by kind ("spell", "environment", "actor"): the setting, applied to its emitters (and saved
-    // as display.<kind>_particle_density, 0..1).
-    float particle_density(std::string_view kind) const;
+    // A particle density by kind ("spell", "environment", "actor"; /particledensity) into the particle set in force:
+    // solo's display.<kind>_particle_density (0..1), or the group or raid set's entry (game/particle_sets.h).
     void set_particle_density(std::string_view kind, float density);
-    // At the start: the hailstone.ini densities over the ones eqclient.ini gave.
+    // At the start and when the settings change hands (a character's): the solo values (hailstone.ini's over
+    // eqclient.ini's), then the set in force applied.
     void apply_particle_densities();
+    // Hailstone: particle sets (game/particle_sets.h, docs/graphics.md "Particle sets"). The set in force follows the
+    // player's grouping (update_particle_set, each frame); particle_solo_ holds the normal settings' values, in
+    // game::kParticleSetOptions' order. A group or raid set's entries are read from config_ when applied.
+    game::ParticleSet particle_set_ = game::ParticleSet::Solo;
+    game::ParticleSetValues particle_solo_{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    game::ParticleSetChoices particle_set_choices(game::ParticleSet set) const;
+    void apply_particle_set();                            // the values in force to the emitters
+    void apply_particle_value(std::size_t option, float value); // one setting's value to its emitters, not saved
+    void set_solo_particle_value(std::size_t option, float value); // particle_solo_ and its hailstone.ini key
+    void update_particle_set(bool in_world);
     // ActorClipPlane (display.actor_clip_plane, default 50): how far spawns are drawn (game::actor_clip_distance).
     int actor_clip_plane_ = game::kDefaultActorClipPlane;
     std::optional<std::string> pending_ui_pack_; // /loadskin: the UI pack loaded before the next frame
