@@ -2968,14 +2968,14 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
 }
 
 bool VkContext::zone_light_wanted() const {
-    // The target where some frame can run the pass: a light in view is the frame's to decide.
+    // The target where some frame can run the pass: whether the light in view pays is the frame's to decide.
     ZoneLightConditions can;
     can.rate = scene_options_.zone_light;
     can.shading_rate = caps_.shading_rate;
     can.samples = static_cast<std::uint32_t>(scene_samples_);
     can.depth_prepass = scene_options_.depth_prepass;
     can.modern_lighting = scene_options_.modern_lighting;
-    can.light_in_view = true;
+    can.light_pays = true;
     return zone_light_pass_runs(can);
 }
 
