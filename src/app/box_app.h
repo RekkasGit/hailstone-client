@@ -93,6 +93,11 @@ private:
     // archives; the terrain, placements, lights and the rest are let go once the collision is built.
     std::optional<assets::Zone> objects_zone_;
     std::unique_ptr<WorldObjects> objects_;
+    // The boats' models (assets::CharacterLibrary), opened when a boat first comes within reach: a box keeps no
+    // character models otherwise. Each boat's hull is taken once, from its model at rest (rest_pose_hull).
+    std::shared_ptr<const assets::CharacterLibrary> boat_models_;
+    bool boat_models_tried_ = false;
+    std::chrono::steady_clock::time_point zone_entered_{};
     std::string zone_;
     bool ready_ = false;
     const net::GameConnection* hooked_ = nullptr; // the connection given the teleport and floor hooks

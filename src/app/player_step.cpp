@@ -16,7 +16,9 @@
 #include "game/follow.h"
 #include "game/mechanics/character.h"
 #include "game/mechanics/collision_movement.h"
+#include "game/boats.h"
 #include "game/clicks.h"
+#include "game/race_models.h"
 #include "game/mechanics/touching_switch.h"
 #include "game/zone_names.h"
 #include "game/spawn_heights.h"
@@ -408,6 +410,79 @@ void PlayerStep::set_door_riders(net::GameConnection& conn, const WorldObjects* 
         return objects ? static_cast<double>(objects->door_radius(d.id)) : 0.0;
     };
     conn.set_door_riders(&door_riders);
+}
+
+bool PlayerStep::steer_at_helm(net::GameConnection& conn, const MovementKeys& keys, float dt_step,
+                               const assets::ZoneRegions* regions, const ZoneMoveWorld& world) {
+    const bool at_helm = !conn.eye_id() && conn.controlled_boat() && conn.controlled_boat() == conn.standing_on();
+    movement.set_at_helm(at_helm);
+    if (at_helm && !conn.server_frozen()) {
+        const auto& held = movement.controller().held_keys();
+        const std::uint8_t autorun = movement.controller().autorun();
+        const std::uint32_t boat = conn.controlled_boat();
+        const auto model = vehicles.hulls.find(boat);
+        conn.steer_boat(keys.forward || held.forward || (autorun & 1) || keys.both_buttons, keys.back || held.backward,
+                        keys.turn_left || held.turn_left, keys.turn_right || held.turn_right, dt_step,
+                        [&](const game::BoatPose& from, const game::BoatPose& to) {
+                            // In the water: the region a little under the boat's waterline.
+                            if (regions && !regions->empty() &&
+                                !regions->lookup(to.position - glm::vec3(0, 0, 1.0f)).is_water())
+                                return false;
+                            // Clear of docks, the zone's walls and other boats: the hull's probes swept along the
+                            // step (game/boats.h hull_probes; without a model yet, only the water counts).
+                            if (model == vehicles.hulls.end()) return true;
+                            return game::hull_clear(from, to, model->second.probes,
+                                                    [&](const glm::vec3& a, const glm::vec3& b, float r) {
+                                                        return world.hull_blocked(a, b, r, boat);
+                                                    });
+                        });
+    }
+    return at_helm;
+}
+
+void PlayerStep::hold_on_boat(const net::GameConnection& conn, float since_zone_in, const glm::vec3& feet_before) {
+    // Zoning onto a boat (game/boats.h): while a vehicle near where the player was put has no collision model yet
+    // (the window's model is drawn a frame or two after it spawns), the player is held there for up to
+    // kBoatHoldSeconds after the zone-in instead of dropping through its deck into the sea.
+    constexpr float kBoatHoldSeconds = 5.0f;
+    const bool hold = since_zone_in < kBoatHoldSeconds && !conn.standing_on() &&
+                      std::any_of(conn.world().spawns.begin(), conn.world().spawns.end(), [&](const auto& kv) {
+                          const game::Spawn& s = kv.second;
+                          if (kv.first == conn.world().player_id || !game::is_vehicle_race(s.race, s.gender))
+                              return false;
+                          if (glm::length(glm::vec2(game::drawn_pose(s).position - feet)) > 80.0f) return false;
+                          auto m = vehicles.hulls.find(kv.first);
+                          return m == vehicles.hulls.end() || m->second.triangles.empty();
+                      });
+    if (hold && !boat_hold) {
+        boat_hold = feet_before; // where the zone-in put it, before this step's fall
+        log::debug("vehicle: holding the player at ({:.1f} {:.1f} {:.1f}) until the boat near it is ready",
+                   boat_hold->x, boat_hold->y, boat_hold->z);
+    }
+    if (!hold) boat_hold.reset();
+    if (boat_hold) {
+        feet = *boat_hold;
+        movement.place(feet);
+    }
+}
+
+void PlayerStep::climb_aboard(const net::GameConnection& conn, const PlayerMovement::Frame& frame,
+                              const MovementKeys& keys, const ZoneMoveWorld& world) {
+    // Climbing aboard from the water (game/boats.h): swimming forward against a boat whose deck is at most
+    // kClimbAboardHeight above the feet, just past the hull, puts the player on that deck.
+    if (frame.wet && !boat_hold && !conn.server_frozen() && !vehicles.placed.empty() &&
+        (keys.forward || movement.moving_keys())) {
+        constexpr float kClimbAboardHeight = 30.0f;
+        const glm::vec3 ahead = feet + glm::vec3(std::cos(yaw), std::sin(yaw), 0.0f) * (movement.collision_radius() + 3.0f);
+        std::uint32_t boat = 0;
+        const float top =
+            world.floor_sweep(ahead + glm::vec3(0, 0, kClimbAboardHeight + 1.0f), ahead, 0.5f, &boat) - 0.5f;
+        if (boat && top > feet.z && top - feet.z <= kClimbAboardHeight) {
+            feet = glm::vec3(ahead.x, ahead.y, top + 0.1f);
+            movement.place(feet);
+            log::debug("vehicle: climbed aboard {} at ({:.1f} {:.1f} {:.1f})", boat, feet.x, feet.y, feet.z);
+        }
+    }
 }
 
 void PlayerStep::fit_body(const game::Spawn& me) {

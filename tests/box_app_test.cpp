@@ -11,6 +11,9 @@
 #include "app/login_launch.h"
 #include "game/coords.h"
 #include "net/door_packets.h"
+#include "app/vehicle_hulls.h"
+#include "assets/character.h"
+#include "game/race_models.h"
 #include "game_files.h"
 #include "mock_server/harness.h"
 
@@ -280,6 +283,66 @@ TEST_CASE("box: with the game's files a door gets its model's collision") {
     // Its model read as geometry alone (no renderer), so the door collides and has its reach.
     CHECK(rig.until([&] { return rig.box.body().objects()->modelled_doors() == 1; }));
     CHECK(rig.box.body().objects()->door_radius(38) > 0.0f);
+}
+
+TEST_CASE("box: a boat near the body becomes collision at its pose") {
+    BoxRig rig("Gennro");
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.body().ready(); }));
+    auto& conn = *rig.box.connection();
+    // A rowboat (race 502, a vehicle) 50 units from the player, turned a quarter (heading 128).
+    const glm::vec3 me = conn.world().player()->position;
+    game::Spawn boat;
+    boat.id = 900;
+    boat.name = "a_rowboat";
+    boat.race = 502;
+    boat.position = me + glm::vec3(50.0f, 0.0f, 0.0f);
+    boat.heading = 128.0f;
+    REQUIRE(game::is_vehicle_race(boat.race, boat.gender));
+    conn.world_for_test().spawns[boat.id] = boat;
+    // The shared placement (app/vehicle_hulls.h) with a hull given by hand: one triangle along its x.
+    app::VehicleHulls hulls;
+    hulls.update(conn, me - glm::vec3(0, 0, 3.0f), [](std::uint32_t, const game::Spawn&, app::VehicleHull& h) {
+        if (h.model) return;
+        h.set_triangles({{0, 0, 0}, {10, 0, 0}, {0, 1, 0}}, std::chrono::steady_clock::now());
+        h.model = &h;
+    });
+    REQUIRE(hulls.placed.size() == 1);
+    CHECK(hulls.placed[0].id == 900);
+    REQUIRE(hulls.placed[0].triangles.size() == 1);
+    // Its x points along the boat's heading: a quarter turn puts the far corner 10 along world y.
+    const auto& tri = hulls.placed[0].triangles[0];
+    CHECK(std::abs(std::abs(tri.v1.y - tri.v0.y) - 10.0f) < 0.01f);
+    CHECK(std::abs(tri.v1.x - tri.v0.x) < 0.01f);
+    // The box takes its own boats' hulls (none here: the mock's files have no models), and leaves the rest alone.
+    CHECK(rig.until([&] { return rig.box.body().step().vehicles.hulls.count(900) == 1; }));
+}
+
+TEST_CASE("box: with the game's files a boat's hull is its model at rest") {
+    const GameDir* files = test::game_dir();
+    if (!files) return; // EQ_GAME_DIR unset
+    if (!files->exists("butcher_chr.s3d")) return; // (the SHI ship's zone)
+    const auto library = assets::CharacterLibrary::load(*files, "butcher");
+    game::Spawn ship;
+    ship.race = 533; // SHI
+    for (std::uint8_t g : {std::uint8_t{2}, std::uint8_t{0}, std::uint8_t{1}})
+        if (game::is_vehicle_race(ship.race, g)) {
+            ship.gender = g;
+            break;
+        }
+    REQUIRE(game::is_vehicle_race(ship.race, ship.gender));
+    ship.heights.model_scale = 1.0f;
+    const auto hull = app::rest_pose_hull(library, nullptr, ship);
+    REQUIRE(hull);
+    CHECK(hull->size() % 3 == 0);
+    CHECK(hull->size() > 300); // (a ship, not a stand-in)
+    glm::vec3 lo(1e9f), hi(-1e9f);
+    for (const auto& p : *hull) {
+        lo = glm::min(lo, p);
+        hi = glm::max(hi, p);
+    }
+    MESSAGE("SHI at rest: ", hull->size() / 3, " triangles, ", lo.x, ",", lo.y, ",", lo.z, " .. ", hi.x, ",", hi.y, ",", hi.z);
+    CHECK(hi.x - lo.x > 20.0f); // a ship's length
 }
 
 TEST_CASE("box: a refused login ends the box") {

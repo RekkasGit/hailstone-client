@@ -7,7 +7,9 @@
 #include <vector>
 
 #include "app/close_camp.h"
+#include "app/vehicle_hulls.h"
 #include "app/zone_move_world.h"
+#include "assets/character.h"
 #include "assets/zone.h"
 #include "app/login_launch.h"
 #include "core/ascii_case.h"
@@ -115,6 +117,9 @@ void BoxBody::reset() {
 void BoxBody::load(const std::string& short_name) {
     if (objects_) objects_->set_zone(nullptr, nullptr); // (its models read the zone's archives)
     objects_.reset();
+    boat_models_.reset(); // (the zone's own character archives are the next zone's no more)
+    boat_models_tried_ = false;
+    step_.vehicles.clear();
     objects_zone_.reset();
     collision_.reset();
     regions_ = {};
@@ -182,6 +187,7 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
                 return collision_ ? collision_->floor_below(p, step_up) : std::nullopt;
             });
         }
+        zone_entered_ = std::chrono::steady_clock::now();
         log::info("box: in {} at ({:.1f}, {:.1f}, {:.1f})", zone_, step_.feet.x, step_.feet.y, step_.feet.z);
     }
     // Once a pass, as the window once a frame (ClientApp::update_in_game_ui): the character sheet, then the skill
@@ -225,7 +231,25 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
         const auto& rules = conn.server_rules();
         collision_->set_solid_ladders(!(rules && rules->configured && !rules->solid_ladders));
     }
+    // The boats within reach, each hull taken once from its model at rest (the window takes them from what it drew).
+    step_.vehicles.update(conn, step_.feet, [&](std::uint32_t, const game::Spawn& s, VehicleHull& hull) {
+        if (hull.model) return; // (taken, or tried and none)
+        if (!boat_models_ && !boat_models_tried_) {
+            boat_models_tried_ = true;
+            try {
+                boat_models_ = std::make_shared<const assets::CharacterLibrary>(
+                    assets::CharacterLibrary::load(game_, zone_));
+            } catch (const std::exception& e) {
+                log::warn("box: no character models for the boats in {} ({})", zone_, e.what());
+            }
+        }
+        hull.model = &hull; // (tried: not again)
+        if (!boat_models_) return;
+        if (auto t = rest_pose_hull(*boat_models_, conn.world().height_tables.get(), s))
+            hull.set_triangles(std::move(*t), std::chrono::steady_clock::now());
+    });
     ZoneMoveWorld world(collision_ ? &*collision_ : nullptr, objects_.get(), regions);
+    world.set_vehicles(&step_.vehicles.placed, conn.standing_on());
     // NPCs are walls when the player sees them: the window asks whether its renderer drew one; a box asks the
     // game's own rule (GameConnection::spawn_invisible), its see-invisible rank only when some spawn needs it.
     std::optional<std::int32_t> see_invisible;
@@ -241,13 +265,20 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
         if (landing.velocity_change != glm::vec3(0.0f)) step_.movement.push(landing.velocity_change);
         if (landing.heading) step_.yaw = game::heading_to_yaw(*landing.heading);
     }
+    // At a small boat's helm the movement keys sail it (a box has none yet: its scripts' and the display's, later).
+    step_.steer_at_helm(conn, keys, dt_step, regions, world);
     const auto now_ms = static_cast<std::uint32_t>(st.ms + 1); // the step's time, as the window's
     PlayerMovement::Frame frame =
         step_.movement.update(keys, step_.yaw, step_.pitch, static_cast<float>(st.elapsed_ms), now_ms, conn, regions,
                               step_.floor_offset, &world, ch, st.elapsed_ms);
     step_.melee_after(conn, *actions_, ch, melee, frame);
     step_.pitch = std::clamp(frame.pitch, -1.5f, 1.5f);
+    const glm::vec3 feet_before = step_.feet;
     step_.feet = frame.feet;
+    // Boats: the deck hold after a zone-in, and climbing aboard from the water.
+    step_.hold_on_boat(conn, std::chrono::duration<float>(std::chrono::steady_clock::now() - zone_entered_).count(),
+                       feet_before);
+    step_.climb_aboard(conn, frame, keys, world);
     // EQPlayer::TurnOffAutoFollow (no player keys in a box: only the follow's own strafe could end it, and does not).
     const auto& enhanced = followed.enhanced_profile;
     if (frame.follow_off && conn.follow_target() && !step_.follow_assist_strafed &&

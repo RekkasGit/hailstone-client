@@ -219,68 +219,24 @@ bool ClientApp::touching_switch(std::uint8_t id) {
 // already moved this frame. They are taken again a few times a second, so a model's own animation (whatever its
 // clip moves) is in its collision; between two takes the pose stands still.
 void ClientApp::update_vehicles() {
-    // Each fixed step asks again; a hull whose take and pose have not changed is the last step's, and the others
-    // reuse its triangle storage, so a boat at the dock costs no allocation and no transform per step.
-    vehicles_spare_.swap(vehicles_);
-    vehicles_.clear();
-    auto reuse = [&](std::uint32_t id) -> std::optional<ZoneMoveWorld::Vehicle> {
-        for (auto& v : vehicles_spare_)
-            if (v.id == id) {
-                v.id = 0;
-                return std::move(v);
-            }
-        return std::nullopt;
-    };
-    if (!actor_renderer_ || !conn_) return;
-    constexpr float kVehicleReach = 400.0f;
+    if (!conn_) return;
+    if (!actor_renderer_) {
+        vehicles_.clear();
+        return;
+    }
+    // The window takes a hull from the model it drew, and again every kVehicleRefresh (app/vehicle_hulls.h).
     constexpr auto kVehicleRefresh = std::chrono::milliseconds(200);
     const auto now = Clock::now();
-    const auto& spawns = conn_->world().spawns;
-    std::erase_if(vehicle_models_, [&](const auto& kv) { return !spawns.contains(kv.first); });
-    for (const auto& [id, s] : spawns) {
-        if (id == conn_->world().player_id || !game::is_vehicle_race(s.race, s.gender)) continue;
-        const game::BoatPose pose = game::drawn_pose(s);
-        if (glm::distance(pose.position, feet_) > kVehicleReach) continue;
-        VehicleModel& m = vehicle_models_[id];
+    player_step_.vehicles.update(*conn_, feet_, [&](std::uint32_t id, const game::Spawn&, VehicleHull& m) {
         const void* drawn = actor_renderer_->drawn_model(id);
-        if (drawn && (drawn != m.model || now - m.taken >= kVehicleRefresh)) {
-            VehicleModel fresh;
-            if (actor_renderer_->spawn_local_triangles(id, fresh.triangles) && !fresh.triangles.empty()) {
-                fresh.model = drawn;
-                fresh.taken = now;
-                glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
-                for (const auto& p : fresh.triangles) {
-                    lo = glm::min(lo, p);
-                    hi = glm::max(hi, p);
-                }
-                fresh.center = (lo + hi) * 0.5f;
-                for (const auto& p : fresh.triangles) fresh.radius = std::max(fresh.radius, glm::length(p - fresh.center));
-                fresh.probes = game::hull_probes(fresh.triangles);
-                if (drawn != m.model)
-                    log::info("vehicle: {} ({}) has {} triangles, {:.1f} across", game::display_name(s.name), id,
-                              fresh.triangles.size() / 3, fresh.radius * 2.0f);
-                m = std::move(fresh);
-            }
-        }
-        if (m.triangles.empty()) continue;
-        auto last = reuse(id);
-        ZoneMoveWorld::Vehicle v = last ? std::move(*last) : ZoneMoveWorld::Vehicle{};
-        v.id = id;
-        if (!last || m.placed_taken != m.taken || m.placed_pose.position != pose.position ||
-            m.placed_pose.heading != pose.heading) {
-            v.center = game::boat_to_world(pose, m.center);
-            v.radius = m.radius;
-            v.triangles.clear();
-            v.triangles.reserve(m.triangles.size() / 3);
-            for (std::size_t i = 0; i + 2 < m.triangles.size(); i += 3)
-                v.triangles.push_back(game::CollisionTriangle::make(game::boat_to_world(pose, m.triangles[i]),
-                                                                    game::boat_to_world(pose, m.triangles[i + 1]),
-                                                                    game::boat_to_world(pose, m.triangles[i + 2]), 0));
-            m.placed_taken = m.taken;
-            m.placed_pose = pose;
-        }
-        vehicles_.push_back(std::move(v));
-    }
+        if (!drawn || (drawn == m.model && now - m.taken < kVehicleRefresh)) return;
+        std::vector<glm::vec3> triangles;
+        if (!actor_renderer_->spawn_local_triangles(id, triangles) || triangles.empty()) return;
+        VehicleHull fresh;
+        fresh.set_triangles(std::move(triangles), now);
+        fresh.model = drawn;
+        m = std::move(fresh);
+    });
 }
 
 void ClientApp::update_npc_bodies() {
@@ -849,29 +805,8 @@ void ClientApp::update_player(float dt) {
                                                      [this] { return ability_view(); });
         // At the helm of a small boat (OP_ControlBoat, game/boats.h steer_boat): the movement keys sail it; the player
         // stands still on its deck and is carried.
-        const bool at_helm = !conn_->eye_id() && conn_->controlled_boat() && conn_->controlled_boat() == conn_->standing_on();
-        movement_.set_at_helm(at_helm);
-        if (at_helm && !conn_->server_frozen()) {
-            const auto& held = movement_.controller().held_keys();
-            const std::uint8_t autorun = movement_.controller().autorun();
-            const std::uint32_t boat = conn_->controlled_boat();
-            const auto model = vehicle_models_.find(boat);
-            conn_->steer_boat(mk.forward || held.forward || (autorun & 1) || mk.both_buttons, mk.back || held.backward,
-                              mk.turn_left || held.turn_left, mk.turn_right || held.turn_right, dt_step,
-                              [&](const game::BoatPose& from, const game::BoatPose& to) {
-                                  // In the water: the region a little under the boat's waterline.
-                                  if (zone_ && !zone_->regions.empty() &&
-                                      !zone_->regions.lookup(to.position - glm::vec3(0, 0, 1.0f)).is_water())
-                                      return false;
-                                  // Clear of docks, the zone's walls and other boats: the hull's probes swept along the
-                                  // step (game/boats.h hull_probes; without a model yet, only the water counts).
-                                  if (model == vehicle_models_.end()) return true;
-                                  return game::hull_clear(from, to, model->second.probes,
-                                                          [&](const glm::vec3& a, const glm::vec3& b, float r) {
-                                                              return world.hull_blocked(a, b, r, boat);
-                                                          });
-                              });
-        }
+        const bool at_helm =
+            player_step_.steer_at_helm(*conn_, mk, dt_step, zone_ ? &zone_->regions : nullptr, world);
         // The isometric camera: the movement keys point relative to the camera (game::iso_move).
         movement_.set_key_override(at_helm ? std::nullopt : iso_key_override());
         PlayerMovement::Frame frame = movement_.update(mk, yaw_, pitch_, dt_step * 1000.0f, now_ms, *conn_,
@@ -914,45 +849,9 @@ void ClientApp::update_player(float dt) {
         move_test_.observe(since_zone_in, frame, movement_, *conn_);
         const glm::vec3 feet_before = feet_;
         feet_ = frame.feet;
-        // Zoning onto a boat (game/boats.h): while a vehicle near where the player was put has no collision model yet
-        // (its model is drawn a frame or two after it spawns), the player is held there for up to kBoatHoldSeconds after
-        // the zone-in instead of dropping through its deck into the sea.
-        constexpr float kBoatHoldSeconds = 5.0f;
-        const bool hold = since_zone_in < kBoatHoldSeconds && !conn_->standing_on() &&
-                          std::any_of(conn_->world().spawns.begin(), conn_->world().spawns.end(), [&](const auto& kv) {
-                              const game::Spawn& s = kv.second;
-                              if (kv.first == conn_->world().player_id || !game::is_vehicle_race(s.race, s.gender))
-                                  return false;
-                              if (glm::length(glm::vec2(game::drawn_pose(s).position - feet_)) > 80.0f) return false;
-                              auto m = vehicle_models_.find(kv.first);
-                              return m == vehicle_models_.end() || m->second.triangles.empty();
-                          });
-        if (hold && !boat_hold_) {
-            boat_hold_ = feet_before; // where the zone-in put it, before this frame's fall
-            log::debug("vehicle: holding the player at ({:.1f} {:.1f} {:.1f}) until the boat near it is ready",
-                       boat_hold_->x, boat_hold_->y, boat_hold_->z);
-        }
-        if (!hold) boat_hold_.reset();
-        if (boat_hold_) {
-            feet_ = *boat_hold_;
-            movement_.place(feet_);
-        }
-        // Climbing aboard from the water (game/boats.h): swimming forward against a boat whose deck is at most
-        // kClimbAboardHeight above the feet, just past the hull, puts the player on that deck.
-        if (frame.wet && !boat_hold_ && !conn_->server_frozen() && !vehicles_.empty() &&
-            (mk.forward || movement_.moving_keys())) {
-            constexpr float kClimbAboardHeight = 30.0f;
-            const glm::vec3 ahead = feet_ + glm::vec3(std::cos(yaw_), std::sin(yaw_), 0.0f) *
-                                                (movement_.collision_radius() + 3.0f);
-            std::uint32_t boat = 0;
-            const float top = world.floor_sweep(ahead + glm::vec3(0, 0, kClimbAboardHeight + 1.0f), ahead, 0.5f, &boat) -
-                              0.5f;
-            if (boat && top > feet_.z && top - feet_.z <= kClimbAboardHeight) {
-                feet_ = glm::vec3(ahead.x, ahead.y, top + 0.1f);
-                movement_.place(feet_);
-                log::debug("vehicle: climbed aboard {} at ({:.1f} {:.1f} {:.1f})", boat, feet_.x, feet_.y, feet_.z);
-            }
-        }
+        // Boats (app/player_step.h): the deck hold after a zone-in, and climbing aboard from the water.
+        player_step_.hold_on_boat(*conn_, since_zone_in, feet_before);
+        player_step_.climb_aboard(*conn_, frame, mk, world);
         // EQPlayer::TurnOffAutoFollow; not for the strafe /follow's mesh help pressed itself (the player's own keys still).
         if (frame.follow_off && conn_->follow_target() && (!follow_assist_strafed_ || player_moved) &&
             (!enhanced_profile || (enhanced_profile->flags & game::FollowCancelOnMove))) conn_->stop_follow(true);

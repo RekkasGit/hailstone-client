@@ -484,9 +484,18 @@ Measurements are made in the step whose decision they inform, not before any cod
            objects as the window does. The switch touches (a trap, a touch-activated door or portal) and the door
            riders (a lift carries the body) moved into `PlayerStep`. Tested with `EQ_GAME_DIR`: a door wearing one
            of the zone's object models gets its collision shape and reach in a box.
-         - Boats: their hulls come from the renderer's posed model triangles; a box needs them from the models
-           without a renderer.
+         - Done: boats. The hulls' keeping and placing moved out of `ClientApp` into `app/vehicle_hulls.h`
+           (`VehicleHulls`), and the boat rules (the helm, the deck hold after a zone-in, climbing aboard) into
+           `PlayerStep`. Only where a hull comes from differs. The window takes it from the model it drew, every
+           200 ms, so the model's own animation moves its collision. A box has no renderer: it opens the character
+           library when a boat first comes within reach and takes each boat's hull once from its model at rest
+           (`rest_pose_hull`: the race's model, its undressed mesh skinned in the rest pose, at the spawn's scale and
+           the model's height offset). A boat whose idle animation moves its deck is where the window and a box can
+           differ; the renderer's posing moved out (sharing it) would close that. Tested: a hull placed at a boat's
+           pose; with `EQ_GAME_DIR`, the SHI ship's hull at rest (2,530 triangles, 248 long).
        - `/nav` in the box comes with the plugins and scripts (1a-3), which are what ask for it.
+       - Not moved: the Eye of Zomm's own body (the window's `local_body_movement_`), the camera, sounds and the
+         renderer's animation hooks (the jump's crouch window, the duck clip).
      - 1a-3, automation: `AutomationEnv`, the CPU-only ImGui context, `${EverQuest.Server}`, `Navigator`.
      - 1a-4, the UiHost without the Lua UI.
      - 1a-5, a box set's entry started as a box; the `smaps` measurement.

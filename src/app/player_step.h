@@ -20,6 +20,7 @@
 #include "app/actions_ui.h"
 #include "app/navigator.h"
 #include "app/player_movement.h"
+#include "app/vehicle_hulls.h"
 #include "game/doors.h"
 #include "game/follow.h"
 #include "game/mechanics/switches.h"
@@ -83,6 +84,10 @@ public:
     std::minstd_rand touch_rng{std::random_device{}()};
     std::array<game::mechanics::SwitchSpawn, 1> rider_spawns{};
     game::DoorRiders door_riders;
+    // The boats near the player (app/vehicle_hulls.h), and where a zone-in onto a boat holds the body until the
+    // boat's hull is there.
+    VehicleHulls vehicles;
+    std::optional<glm::vec3> boat_hold;
 
     // The zone-in (CreatePlayerActor): the body placed at the player's spawn, moved into the world's regions as the
     // original's in-world test does, else to the zone's safe point. False when the player has no spawn yet.
@@ -135,6 +140,17 @@ public:
     // The body as the doors' next ProcessSwitches frame's rider (net/game_connection: update_doors): a lift carries
     // it, a door swinging into it pushes it.
     void set_door_riders(net::GameConnection& conn, const WorldObjects* objects);
+
+    // Boats (game/boats.h). At the helm of a small boat (OP_ControlBoat, steer_boat) the movement keys sail it and
+    // the body stands still on its deck: true when at the helm. Before the movement update.
+    bool steer_at_helm(net::GameConnection& conn, const MovementKeys& keys, float dt_step,
+                       const assets::ZoneRegions* regions, const ZoneMoveWorld& world);
+    // After it, with `feet` holding the step's place: a zone-in onto a boat holds the body where it was put
+    // (`feet_before`) for up to 5 s while the boat near it has no hull yet, instead of dropping it through the deck
+    // into the sea; and swimming forward against a boat whose deck is at most 30 above the feet puts it on the deck.
+    void hold_on_boat(const net::GameConnection& conn, float since_zone_in, const glm::vec3& feet_before);
+    void climb_aboard(const net::GameConnection& conn, const PlayerMovement::Frame& frame, const MovementKeys& keys,
+                      const ZoneMoveWorld& world);
 
     // AvatarHeight, the sweep radius and the race follow the controlled spawn (a size change, an illusion, a mount).
     void fit_body(const game::Spawn& controlled);

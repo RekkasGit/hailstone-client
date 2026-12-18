@@ -2897,24 +2897,13 @@ private:
     std::uint32_t& riding_id_ = player_step_.riding_id;
     Clock::time_point& riding_logged_ = player_step_.riding_logged;
     void update_riding();
-    // The vehicle spawns' models for the floor test and the walls (ZoneMoveWorld::Vehicle), placed each frame at the
-    // pose they are drawn at from their triangles in the vehicle's frame, taken from the drawn model and taken again
-    // every kVehicleRefreshSeconds, so a model's own animation moves its collision too (game/boats.h).
-    std::vector<ZoneMoveWorld::Vehicle> vehicles_;
-    struct VehicleModel {
-        const void* model = nullptr; // the drawn model they came from (an illusion takes them again)
-        std::vector<glm::vec3> triangles;
-        glm::vec3 center{0.0f};
-        float radius = 0.0f;
-        std::vector<glm::vec3> probes; // the helm's (game::hull_probes)
-        Clock::time_point taken{};
-        // The take and pose its vehicles_ entry was last placed with: the same again reuses it as it is.
-        Clock::time_point placed_taken{};
-        game::BoatPose placed_pose{};
-    };
-    std::vector<ZoneMoveWorld::Vehicle> vehicles_spare_; // the last step's vehicles_, their storage reused
-    std::unordered_map<std::uint32_t, VehicleModel> vehicle_models_;
-    std::optional<glm::vec3> boat_hold_; // where a zone-in onto a boat holds the player until the boat is ready
+    // The vehicle spawns' hulls for the floor test and the walls, shared with a box (app/vehicle_hulls.h): the
+    // window takes them from the drawn model, and again every 200 ms, so a model's own animation moves its collision
+    // too (game/boats.h).
+    std::vector<ZoneMoveWorld::Vehicle>& vehicles_ = player_step_.vehicles.placed;
+    std::vector<ZoneMoveWorld::Vehicle>& vehicles_spare_ = player_step_.vehicles.spare;
+    std::unordered_map<std::uint32_t, VehicleHull>& vehicle_models_ = player_step_.vehicles.hulls;
+    std::optional<glm::vec3>& boat_hold_ = player_step_.boat_hold; // a zone-in onto a boat holds the player here
     void update_vehicles();
     // Hailstone: the live NPCs near the player as the movement sweep's walls (game/npc_collision.h), unless the
     // server's hailstone.cfg turns them off ([movement] npc_collision).
