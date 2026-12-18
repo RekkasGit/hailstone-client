@@ -1303,12 +1303,16 @@ int ClientApp::run() {
                 lap.mark(rec.active() ? "sky queued" : "sky");
                 scene_mark(*f, "sky");
             };
-            // Classic draws all zone parts together; WLD details can blend over uncovered samples.
-            const bool background_first = !modern || (zone_renderer_ && zone_renderer_->opaque_blends_background());
-            if (background_first) draw_background();
             // The modern water reads the opaque world: the zone's other draws wait for VkContext::begin_translucent.
             const render::ZonePhase first = modern ? render::ZonePhase::Opaque : render::ZonePhase::All;
             const bool prepass = modern && vk_.scene_options().depth_prepass;
+            // Classic draws all zone parts together; WLD details can blend over uncovered samples. Under such details
+            // the background follows the pre-pass where it ran (ZoneRenderer::background_after_prepass), else first.
+            const bool blends_background = zone_renderer_ && zone_renderer_->opaque_blends_background();
+            const bool background_after_prepass =
+                prepass && zone_renderer_ && zone_renderer_->background_after_prepass();
+            const bool background_first = !modern || (blends_background && !background_after_prepass);
+            if (background_first) draw_background();
             const bool world_decals = world_decal_renderer_ && automation_ && !automation_->world_decals().empty();
             const bool silhouette = actor_renderer_ && in_game && iso() && iso_silhouette_;
             // Over the depth pre-pass the zone is coloured after the opaque objects, characters and spawn boxes:
@@ -1344,10 +1348,11 @@ int ClientApp::run() {
                     zone_renderer_->cull_opaque(*f);
                 }
             }
+            if (background_after_prepass) draw_background();
             if (!zone_late) draw_zone_colour();
             // Keep the sky in the opaque water copy. The objects' glass and glows
             // wait for the opaque actors and grass, like translucent actor parts.
-            if (!background_first) draw_background();
+            if (!background_first && !background_after_prepass) draw_background();
             scene_pass(*f, "objects");
             if (world_objects_ && world_objects_->has_instances()) {
                 world_objects_->set_brightness(brightness);

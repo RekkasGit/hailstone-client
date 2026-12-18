@@ -1934,6 +1934,9 @@ Where the stack is drawn:
   blended parts), so later opaque draws do not yet save sky shading.
 - **Classic lighting** and **zones with WLD detail layers:** background first (the zone draws opaque and blended parts
   together; detail layers blend in the opaque group).
+- **Zones with WLD detail layers over the depth pre-pass** (`ZoneRenderer::background_after_prepass`), client and
+  viewer: right after the pre-pass, before the zone's colour. The pre-pass depth holds the opaque zone but not the
+  detail layers, so the sky is shaded only where the zone leaves samples open and still lies under the details.
 - Painted skies keep their internal layer order. The model viewer has no sky.
 
 #### Sky: atmosphere
