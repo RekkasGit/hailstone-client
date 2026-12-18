@@ -1079,11 +1079,11 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "zone_light")
         return render::zone_light_choice(render::parse_zone_light_rate(config_.get_string("display.zone_light", "off"))
                                              .value_or(render::ZoneLightRate::Off));
-    // Hailstone: Character Lamp Light (render/actor_lamps.h), Exact by default; applied at once.
+    // Hailstone: Character Lamp Light (render/actor_lamps.h), Fast by default; applied at once.
     if (name == "actor_lamps")
         return render::actor_lamp_choice(
-            render::parse_actor_lamp_light(config_.get_string("display.actor_lamps", "exact"))
-                .value_or(render::ActorLampLight::Exact));
+            render::parse_actor_lamp_light(config_.get_string("display.actor_lamps", "fast"))
+                .value_or(render::ActorLampLight::Fast));
     // Hailstone: the far sun cascades kept between frames (render/shadows.h ShadowCascadeCache), on by default.
     if (name == "shadow_keep") return config_.get_bool("display.shadow_keep", true) ? 1 : 0;
     if (name == "color_grade") return config_.get_bool("display.color_grade", true) ? 1 : 0;

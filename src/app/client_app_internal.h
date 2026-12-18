@@ -2023,8 +2023,8 @@ private:
         scene.depth_prepass = config_.get_bool("display.depth_prepass", false);
         scene.zone_light = render::parse_zone_light_rate(config_.get_string("display.zone_light", "off"))
                                .value_or(render::ZoneLightRate::Off);
-        scene.actor_lamps = render::parse_actor_lamp_light(config_.get_string("display.actor_lamps", "exact"))
-                                .value_or(render::ActorLampLight::Exact);
+        scene.actor_lamps = render::parse_actor_lamp_light(config_.get_string("display.actor_lamps", "fast"))
+                                .value_or(render::ActorLampLight::Fast);
         scene.shadow_keep = config_.get_bool("display.shadow_keep", true);
         scene.color_grade = config_.get_bool("display.color_grade", true);
         scene.bloom = std::clamp(config_float("display.bloom", 0.5f), 0.0f, 1.0f);

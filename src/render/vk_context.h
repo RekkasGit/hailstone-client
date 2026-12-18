@@ -169,7 +169,8 @@ struct SceneOptions {
     // lighting, with any upscaler; else, and Off, the zone's colour pass works it out as before.
     ZoneLightRate zone_light = ZoneLightRate::Off;
     // Character Lamp Light (render/actor_lamps.h, display.actor_lamps): Fast works the far zone lamps without a shadow
-    // out once per character (the modern lighting only); Exact, the default, every lamp at every pixel.
+    // out once per character (the modern lighting only); Exact every lamp at every pixel. The game's setting defaults
+    // to Fast; a scene with no setting (the viewer without --actor-lamps) draws Exact.
     ActorLampLight actor_lamps = ActorLampLight::Exact;
     RenderQuality quality{};
     AoTestOptions ao_test;

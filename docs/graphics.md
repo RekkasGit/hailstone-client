@@ -1123,9 +1123,10 @@ Lamp Light (either UI pack) switches it at once (the scene targets are made agai
 
 #### Character lamp light
 
-`display.actor_lamps` is `exact` by default: every zone lamp a character's pixel can reach is worked out at that
-pixel (`light_grid.glsl` `local_lamps`), as before. With `fast` a lamp far from a character, which lights it almost
-evenly, is worked out once per character and frame on the CPU instead (`render/actor_lamps.h`). The Options window's
+`display.actor_lamps` is `fast` by default: a lamp far from a character, which lights it almost evenly, is worked
+out once per character and frame on the CPU (`render/actor_lamps.h`). With `exact` every zone lamp a character's
+pixel can reach is worked out at that pixel (`light_grid.glsl` `local_lamps`), as before. The viewer keeps `exact`
+unless `--actor-lamps fast` is given. The Options window's
 Character Lamp Light (either UI pack) switches it at once; the viewer and client have `--actor-lamps exact|fast`.
 Modern lighting only.
 
@@ -3812,7 +3813,7 @@ labels.
 | `display.ao_half` | 0, 1 | 1 | that AO worked out for one pixel of every 2 x 2 block and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; 0 the sharper full-size AO; with `display.ao` on; modern only; viewer `--no-ao-half` (`--ao-half` sets it on) |
 | `display.depth_prepass` | 0, 1 | 0 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
 | `display.zone_light` | off, 1x1, 2x1, 2x2 | off | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off and a GPU with fragment shading rate; any upscaler; modern only; viewer `--zone-light` |
-| `display.actor_lamps` | exact, fast | exact | zone lamps on characters: every lamp at every pixel, or the far lamps without a shadow summed once per character and frame, the near and shadowed ones per pixel (Character Lamp Light); applied at once; modern only; viewer `--actor-lamps` |
+| `display.actor_lamps` | exact, fast | fast | zone lamps on characters: every lamp at every pixel, or the far lamps without a shadow summed once per character and frame, the near and shadowed ones per pixel (Character Lamp Light); applied at once; modern only; viewer `--actor-lamps` |
 | `display.shadow_keep` | 0, 1 | 1 | the far sun cascades kept between frames, drawn every second and fourth frame ("Culling: kept sun cascades"; Keep Far Shadows); from the next frame; viewer `--no-shadow-keep` |
 | `display.distance_blur` | 0, 1 | 1 | far distance's slight blur; modern only |
 | `display.horizon_hills` | 0, 1 | 1 | land round an outdoor zone past its edges (Horizon hills); modern only; viewer `--no-horizon` |

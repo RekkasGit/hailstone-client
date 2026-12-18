@@ -8,8 +8,8 @@
 // lamp's light; a six-direction ambient cube was three times further off). A lamp near the character stays on a
 // short list the pixels still work out, faded between the two over kActorLampFadeRadii so nothing pops; a lamp with a
 // shadow cube this frame always stays on the list, and the carried and other dynamic lights (the scene's lights)
-// never enter the sum. The shader (shaders/actor.frag, kLampSum) reads the sum and loops over the list. Exact, the
-// default, works every lamp out at every pixel as before.
+// never enter the sum. The shader (shaders/actor.frag, kLampSum) reads the sum and loops over the list. Fast is the
+// game's default (display.actor_lamps); Exact works every lamp out at every pixel as before.
 
 #include <array>
 #include <cstddef>
