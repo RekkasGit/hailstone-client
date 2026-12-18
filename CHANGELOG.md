@@ -5,6 +5,7 @@
 - With the depth pre-pass on, the sky takes far less GPU time in outdoor zones with blended ground details, such as Umbral Plains: it is now shaded only where it shows. The picture is the same.
 - Sun and moon shadows take less GPU time in the modern lighting: each shadow cascade is drawn only where the view can read it, about half of its map. The shadows are the same.
 - Coarse Lamp Light now works only where the view has enough lamp light to gain from it, as in a lit town, and steps aside in woods and open land where it cost GPU time and saved nothing. There the light is exactly as with the option off.
+- Ambient occlusion in modern lighting takes less GPU time: its far samples read the smaller copies of the depth sooner. At 4K this saves 0.1 to 0.2 ms with half-size AO and 0.07 to 0.22 ms at full size. Under one pixel in ten thousand changes visibly.
 - Server add-ons can supply names and descriptions for alternate advancement abilities missing from the local game files.
 - Local add-on installs keep host slots and dependencies and accept portable hosted packages when no platform-specific package is available.
 - Add-on release helpers protect source and local installation folders from output cleanup, including abbreviated input options.

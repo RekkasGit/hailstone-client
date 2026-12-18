@@ -1920,15 +1920,15 @@ TEST_CASE("ao close fade: none within reach of a face, full from 12 units, risin
 
 TEST_CASE("ao depth mips: a sample's level rises by one each time its distance doubles") {
     using namespace ao_depth_mips_test;
-    CHECK(kAoMipBias == 7);
+    CHECK(kAoMipBias == 5);
     CHECK(kAoDepthMipLevels == 2);
     const int all = kAoDepthMipLevels;
     CHECK(ao_mip_level(0.0f, kAoMipBias, all) == 0);
-    CHECK(ao_mip_level(127.9f, kAoMipBias, all) == 0);
-    CHECK(ao_mip_level(128.0f, kAoMipBias, all) == 1);
-    CHECK(ao_mip_level(205.0f, kAoMipBias, all) == 1); // the kernel's reach at 2053 lines
-    CHECK(ao_mip_level(255.9f, kAoMipBias, all) == 1);
-    CHECK(ao_mip_level(256.0f, kAoMipBias, all) == 2);
+    CHECK(ao_mip_level(31.9f, kAoMipBias, all) == 0);
+    CHECK(ao_mip_level(32.0f, kAoMipBias, all) == 1);
+    CHECK(ao_mip_level(63.9f, kAoMipBias, all) == 1);
+    CHECK(ao_mip_level(64.0f, kAoMipBias, all) == 2);
+    CHECK(ao_mip_level(205.0f, kAoMipBias, all) == kAoDepthMipLevels); // the kernel's reach at 2053 lines
     CHECK(ao_mip_level(432.0f, kAoMipBias, all) == kAoDepthMipLevels); // and at 4320
     CHECK(ao_mip_level(1.0e6f, kAoMipBias, all) == kAoDepthMipLevels);
     for (int bias = 0; bias < kAoMipBiasOff; ++bias)

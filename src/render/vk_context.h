@@ -666,9 +666,9 @@ private:
     // samples read the mips; the pixel and the four neighbours its normal is rebuilt from read the full-size depth, as
     // a normal from differences of half floats one pixel apart would be mostly rounding. The mip pass clamps to
     // kAoMipMaxDepth (shaders/ao_depth_mips.glsl), a half float's largest finite value, so it never stores infinity.
-    // Measured at 3840 x 2053 (RX 7900 GRE), the AO pass took 0.76 to 0.80 ms at the default bias with these against
-    // 0.87 to 0.91 with 32-bit mips; at bias 6 their rounding shows (block means up to 1.6 times the old error, 1.3
-    // with 32-bit), so whoever lowers the bias should measure both formats.
+    // Measured at 3840 x 2053 (RX 7900 GRE), the AO pass took 0.76 to 0.80 ms at bias 7 with these against 0.87 to
+    // 0.91 with 32-bit mips; at bias 6 their rounding showed (block means up to 1.6 times the old error, 1.3 with
+    // 32-bit). The default bias 5 was judged on the finished picture with these 16-bit mips only.
     static constexpr VkFormat kAoDepthFormat = VK_FORMAT_R16_SFLOAT;
     // FSR 1's pictures: tonemapped and sRGB-encoded, in 10 bits so the steps do not band before the dither.
     static constexpr VkFormat kUpscaleFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;

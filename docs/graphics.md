@@ -2784,27 +2784,37 @@ Horizon AO uses the same packed output and half-size filter as spiral AO. Its ho
 2012): at high resolutions the samples of neighbouring pixels land far apart in the full-size depth and nearly every
 fetch misses the texture cache, so a far sample reads a smaller copy of the depth instead.
 
-- Two levels below the full size (1/2 and 1/4; at the default bias the kernel's reach, a tenth of the height, needs
-  level 2 from 2560 lines and no more up to 4320), side by side in one R16F image as wide as the levels together and
-  as tall as level 1. One pass (`shaders/ao_depth_mips.frag`, `VkContext::begin_overlay`) writes every level straight
-  from the resolved depth, one fetch per texel, in frames that draw the AO, right before it.
+- Two levels below the full size (1/2 and 1/4; at the default bias every sample from 64 pixels out reads level 2, and
+  the kernel's reach, a tenth of the height, passes that from 640 lines), side by side in one R16F image as wide as
+  the levels together and as tall as level 1. One pass (`shaders/ao_depth_mips.frag`, `VkContext::begin_overlay`)
+  writes every level straight from the resolved depth, one fetch per texel, in frames that draw the AO, right before
+  it.
 - A texel holds the view depth (the distance along the view axis, as `ao.frag`'s `view_pos` works it out) of one
   full-size pixel, never an average: McGuire's rotated grid, texel (x, y) of level L taking texel (2x + ((y & 1) ^ 1),
   2y + ((x & 1) ^ 1)) of level L - 1, down to the full size, kept inside the image. No surface (the sky) is stored as
   0.
 - The mips hold half floats: off by at most 2^-11 of the depth, a quarter of what the kernel's bias (0.002 x the
   depth) allows. Only samples read them; a normal from half floats one pixel apart would be mostly rounding, so the
-  pixel and its neighbours stay on the full-size depth. At bias 7 the AO pass takes 0.76 to 0.80 ms with them and 0.87
-  to 0.91 with 32-bit mips, looking the same; at bias 6 their rounding shows (block means up to 1.6 times the old
-  error, 1.3 with 32-bit), so a lower bias needs both formats measured. A depth past 65504 (a half float's largest) is
-  stored as 65504, never as infinity; the modern view reaches no further than 12000 units (`render::kMaxViewDistance`)
-  unless the zone's own far plane is further.
+  pixel and its neighbours stay on the full-size depth. At bias 7 the AO pass took 0.76 to 0.80 ms with them and 0.87
+  to 0.91 with 32-bit mips, looking the same; at bias 6 their rounding showed (block means up to 1.6 times the old
+  error, 1.3 with 32-bit). The default bias 5 was judged on the finished picture with the 16-bit mips only. A depth
+  past 65504 (a half float's largest) is stored as 65504, never as infinity; the modern view reaches no further than
+  12000 units (`render::kMaxViewDistance`) unless the zone's own far plane is further.
 - The pixel and its four neighbours for the normal read the full-size depth. A sample `r` pixels out (`r_px x a` on
-  the spiral) reads level 0 below 2^bias pixels and one level up each time `r` doubles, up to the last level (bias 7:
-  level 1 from 128 pixels, level 2 from 256). From a mip it takes the texel over the pixel the spiral asked for and is
+  the spiral) reads level 0 below 2^bias pixels and one level up each time `r` doubles, up to the last level (bias 5:
+  level 1 from 32 pixels, level 2 from 64). From a mip it takes the texel over the pixel the spiral asked for and is
   placed at the pixel that texel holds, at its stored depth: a real point of the surface a few pixels aside, never a
   made-up one. A sample off the screen (the pixel asked for) or on the sky is skipped, as before.
-- **Why bias 7** (3840 x 2053, Radeon RX 7900 GRE, zone viewer, indoors with walls near, 16-bit mips): the AO pass
+- **Why bias 5** (3840 x 2053, Radeon RX 7900 GRE, zone viewer, 16-bit mips, Dec 2026). The AO pass in ms at bias 7 /
+  6 / 5, half size: open forest (Umbral Plains) 0.32 / 0.29 / 0.20, the Bazaar 0.31 / - / 0.12, indoors (Befallen)
+  0.38 / 0.22 / 0.16; full size: forest 0.65 / 0.63 / 0.58, Bazaar 0.65 / - / 0.43, indoors 0.77 / 0.61 / 0.63. The
+  finished picture (`--no-dither`) changed in at most 0.01 % of the pixels by more than 2/255 and in at most 0.004 %
+  by more than 8/255 in still views (single pixels and short streaks on leaf and stone edges, probably where SMAA's
+  edge test tips), and in 0.005 % per frame while turning (`--pan 30`), where the AO term's change from frame to frame
+  grew by 0.5 %: no added shimmer. Against the converged kernel the AO term's RMSE grew by 1 to 9 % at half size and
+  by up to 22 % at full size, its 8 to 32 pixel block means up to 5 times at full size, all under half an 8-bit step.
+  Bias 4 saved another 0.03 to 0.04 ms for four times the changed pixels.
+- **The earlier choice, bias 7** (same card, indoors with walls near, full-size AO): the AO pass
   took 1.13 to 1.18 ms without mips, 0.76 to 0.80 at bias 7, 0.57 at 6, 0.62 at 5, 0.68 at 4 and 0.75 at 3; the mip
   pass adds 0.03 to 0.04. Below 6 the mip path's own work per sample outweighs what the cache gains. Against the
   converged kernel (`--ao-reference`) bias 7 keeps the error as it was (RMSE within 0.2 %, 8 to 32 pixel block means
@@ -2845,7 +2855,7 @@ sharper full-size one. A `display.ao_half = 0` already in hailstone.ini keeps it
 
 **The zone viewer's AO test switches** (`render::AoTestOptions`; not display settings, the client never sets them):
 
-- `--ao-mip-bias N`: the bias above (default 7). 16 or more: no mips, every sample at full size, the AO as it was
+- `--ao-mip-bias N`: the bias above (default 5). 16 or more: no mips, every sample at full size, the AO as it was
   before them.
 - `--ao-mip-levels N`: the highest level a sample may read (default all, 2; 0 none, as no mips), so a lower bias
   can be measured with the first level alone.
