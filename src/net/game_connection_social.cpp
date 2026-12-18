@@ -2834,8 +2834,7 @@ void GameConnection::update_chat_server() {
         // The dev stack may name a host this machine cannot reach (a
         // container name); the world server's host is the fallback.
         if (info.host == "localhost" || info.host.find('.') == std::string::npos) info.host = ticket_.world_host;
-        if (iequals(info.character, character_) &&
-            (!chat_server_ || chat_server_->needs_connection_info() || !chat_server_->matches(info))) {
+        if (iequals(info.character, character_) && (!chat_server_ || !chat_server_->keep_connection(info))) {
             if (!chat_server_) {
                 IniFile ini;
                 if (auto path = game_.find("eqclient.ini")) ini.load(*path);
