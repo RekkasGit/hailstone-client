@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "core/addon_ucs.h"
 #include "core/process_serial.h"
 #include "game/spells.h"
 
@@ -88,6 +89,16 @@ template <typename F> bool ExtensionChain::each(const net::GameConnection& c, F&
 std::uint32_t ExtensionChain::spell_id_limit(const net::GameConnection& c) const {
     std::uint32_t requested = 0;
     each(c, [&](const ServerExtension& e) { return (requested = e.spell_id_limit(c)) != 0; });
+    return requested;
+}
+
+std::uint32_t ExtensionChain::addon_ucs_per_minute(const net::GameConnection& c) const {
+    std::uint32_t requested = 0;
+    each(c, [&](const ServerExtension& e) {
+        const auto candidate = e.addon_ucs_per_minute(c);
+        if (candidate > 0 && candidate <= kMaxAddonUcsPerMinute) requested = candidate;
+        return requested != 0;
+    });
     return requested;
 }
 

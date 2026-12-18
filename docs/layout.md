@@ -662,8 +662,10 @@ Server settings). Find servers adds one from Hailstone's list of servers (docs/s
   saved server keeps an account, the login screen opens on its first-start setup.
 - The folder id is made once from the name, so renaming keeps the folder.
 - **Add-on UCS** sets one [shared add-on send limit](plugins.md#add-on-channels) for this server profile.
-  `server.ini` stores `addon_ucs_per_minute` under `[Server]`. Use 0 for Off or 1–120 for the number of sends
-  per rolling minute. Missing and invalid values use 3. All accounts and worlds on the profile use that setting.
+  In `server.ini` under `[Server]`, omit `addon_ucs_per_minute` to use the default of 3 sends per rolling
+  minute. A server extension can replace that default while active unless `addon_ucs_locked=1`.
+  Set `addon_ucs_per_minute` to 0 for Off or 1–1000 for a fixed limit. Any saved number, including 3,
+  takes priority. Invalid entries fix the limit at 3. This choice applies to all accounts on the profile.
 - The Assets row opens the server's `assets/` folder, where the player may add files beside the downloaded ones.
 
 ### Server files

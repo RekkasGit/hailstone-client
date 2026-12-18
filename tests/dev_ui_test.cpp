@@ -512,30 +512,35 @@ TEST_CASE("Login profiles: add-on UCS limits follow the selected server, includi
     Config cfg;
     ui::LoginView view;
     ui::load_login_settings(view, cfg, servers.path());
-    CHECK(view.addon_ucs_per_minute == 3);
+    CHECK(view.addon_ucs.accepts_override());
     view.host = "raid.example.org";
-    view.addon_ucs_per_minute = 120;
+    view.addon_ucs = {1000, true};
     const auto raid = ui::store_login_settings(view, cfg);
     REQUIRE(raid);
     ui::new_profile(view);
-    CHECK(view.addon_ucs_per_minute == 3);
+    CHECK(view.addon_ucs.accepts_override());
     view.host = "quiet.example.org";
-    view.addon_ucs_per_minute = 0;
+    view.addon_ucs.per_minute = 0;
     const auto quiet = ui::store_login_settings(view, cfg);
     REQUIRE(quiet);
 
     ui::LoginView again;
     ui::load_login_settings(again, cfg, servers.path());
-    CHECK(again.addon_ucs_per_minute == 0);
+    CHECK(again.addon_ucs.per_minute == 0);
+    CHECK_FALSE(again.addon_ucs.locked);
     REQUIRE(ui::select_profile_named(again, raid->id));
-    CHECK(ui::profile_from_view(again).addon_ucs_per_minute == 120);
-    again.addon_ucs_per_minute = 30; // unsaved draft
+    CHECK(ui::profile_from_view(again).addon_ucs.per_minute == 1000);
+    CHECK(again.addon_ucs.locked);
+    again.addon_ucs.per_minute = 30; // unsaved draft
     ui::begin_launcher_login_view(again, *quiet);
-    CHECK(again.addon_ucs_per_minute == 0);
+    CHECK(again.addon_ucs.per_minute == 0);
+    CHECK_FALSE(again.addon_ucs.locked);
     ui::end_launcher_login_view(again, raid->id, nullptr);
-    CHECK(again.addon_ucs_per_minute == 120);
+    CHECK(again.addon_ucs.per_minute == 1000);
+    CHECK(again.addon_ucs.locked);
     REQUIRE(ui::select_profile_named(again, quiet->id));
-    CHECK(ui::profile_from_view(again).addon_ucs_per_minute == 0);
+    CHECK(ui::profile_from_view(again).addon_ucs.per_minute == 0);
+    CHECK_FALSE(again.addon_ucs.locked);
 }
 
 TEST_CASE("Login profiles: each server keeps its own user interface") {

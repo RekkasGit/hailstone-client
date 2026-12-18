@@ -570,24 +570,34 @@ local function serverDetails(view, s)
   local picked = view.selected > 0
   local sv = view.servers[view.selected]
   local changed = not picked or sv.name ~= view.name or sv.host ~= view.host or sv.port ~= view.port
-    or sv.addonUcsPerMinute ~= view.addonUcsPerMinute
+    or sv.addonUcsPerMinute ~= view.addonUcsPerMinute or sv.addonUcsDefault ~= view.addonUcsDefault
+    or sv.addonUcsLocked ~= view.addonUcsLocked
   P.Heading(picked and view.name ~= "" and view.name or picked and view.host or "New server")
   if beginDetails("##server", s, 92) then
     detail("Name", s, function() field(view, "##name", "name", view.host ~= "" and view.host or "Server name") end)
     detail("Address", s, function() addressFields(view, s) end)
     detail("Interface", s, function() interfaceCombo(view) end)
     detail("Add-on UCS", s, function()
-      local rate = view.addonUcsPerMinute
-      ui.SetNextItemWidth(-ui.CalcTextSize("Default") - 26 * s)
-      local n, edited = ui.SliderInt("##addonUcsPerMinute", rate, 0, 120, rate == 0 and "Off" or rate .. " / min")
+      local rate, auto = view.addonUcsPerMinute, view.addonUcsDefault
+      ui.SetNextItemWidth(-ui.CalcTextSize("Use default") - 46 * s)
+      local n, edited = ui.SliderInt("##addonUcsPerMinute", rate, 0, 1000,
+        auto and "Auto" or rate == 0 and "Off" or rate .. " / min")
       if edited then API.pregame.LoginSet("addonUcsPerMinute", n) end
-      P.Tip("All add-ons share this send limit. Your channel messages count toward it and are never blocked by it.")
+      P.Tip("Ctrl-click to type a fixed limit. Use 0 for Off.\nAll add-ons share up to 1000 sends/min.\nThis limit counts your channel messages without blocking them.")
       ui.SameLine()
-      if ui.Button("Default") then API.pregame.LoginSet("addonUcsPerMinute", 3) end
-      if rate > 3 then
-        wrapped("Only raise this above 3/min with server approval. Excess messages can disconnect you.", C.gold)
+      local useDefault, toggled = ui.Checkbox("Use default", auto)
+      if toggled then API.pregame.LoginSet("addonUcsDefault", useDefault) end
+      local locked, changedLock = ui.Checkbox("Do not allow add-ons to override", view.addonUcsLocked)
+      if changedLock then API.pregame.LoginSet("addonUcsLocked", locked) end
+      if auto then
+        wrapped(view.addonUcsLocked and "The default stays at 3/min."
+          or "The default is 3/min. A server add-on can request up to 1000/min.", C.muted)
+      elseif rate == 0 then
+        wrapped("Add-on messages and automatic channel joins are off.", C.muted)
+      elseif rate > 3 then
+        wrapped("Your limit is fixed. Exceeding the server limit can disconnect you.", C.gold)
       else
-        wrapped("0 turns off add-on messages and automatic joins. The default is 3 per minute.", C.muted)
+        wrapped("Your limit is fixed. Set 0 to turn off add-on messages.", C.muted)
       end
     end)
     detail("Files", s, function()

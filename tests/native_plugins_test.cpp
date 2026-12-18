@@ -1920,6 +1920,44 @@ TEST_CASE("native plugins: lend_thread lets the plugin's own thread call the hos
     CHECK_FALSE(other);
 }
 
+TEST_CASE("native plugins: UCS default requires an active extension and its caller's permission") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapAll);
+    REQUIRE(h.plugins->load("HostProbe"));
+    const auto& c = *h.world.conn;
+    const auto request = [&](int value, int expected) {
+        h.printed.clear();
+        h.run("/probeucs limit=" + std::to_string(value));
+        CHECK(h.printed_line("[Probe] ucs limit " + std::to_string(expected)));
+    };
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 0);
+    request(1000, 1);
+    request(1001, 0);
+    {
+        plugin::CallerScope caller(plugin::kCapAll & ~plugin::kCapExtend, "script");
+        request(10, 0);
+    }
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 1000);
+    h.run("/probeucs active=0");
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 0);
+    h.run("/probeucs active=1");
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 1000);
+    request(0, 1);
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 0);
+    request(1, 1);
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 1);
+    SUBCASE("unload removes the request") {
+        REQUIRE(h.plugins->unload("HostProbe"));
+    }
+    SUBCASE("the server takes extend away") {
+        h.approve(plugin::kCapAll & ~plugin::kCapExtend);
+        h.plugins->policy_changed({});
+        REQUIRE(h.plugins->loaded("HostProbe"));
+        request(50, 0);
+    }
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 0);
+}
+
 TEST_CASE("native plugins: UCS subscription routes only its topics, releases on callback, policy change and unload") {
     Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
     h.approve(plugin::kCapAll);

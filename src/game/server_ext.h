@@ -105,6 +105,8 @@ public:
     virtual const char* name() const { return "stock"; }
     // Requests an inclusive spell ID limit for zone entry; 0 abstains. The host validates the loaded file.
     virtual std::uint32_t spell_id_limit(const net::GameConnection&) const { return 0; }
+    // A suggested default for this server's shared add-on UCS budget. Zero abstains.
+    virtual std::uint32_t addon_ucs_per_minute(const net::GameConnection&) const { return 0; }
 
     // ---- the connection (net/game_connection*.cpp) ----
     // Each frame in the zone: true runs the zone-in's last step again.

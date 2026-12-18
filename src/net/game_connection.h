@@ -3125,9 +3125,7 @@ public:
     bool chat_blocked() const { return chat_blocked_; }
     bool chat_server_connected() const;
     // A trusted login setting. Changing the cap never grants a fresh minute of sends.
-    void set_addon_ucs_per_minute(int value) {
-        addon_ucs_per_minute_ = normalized_addon_ucs_per_minute(value);
-    }
+    void set_addon_ucs_settings(AddonUcsSettings settings) { addon_ucs_settings_ = settings; }
     std::string_view ucs_status(std::string_view channel = {}, bool joined_only = false) const;
     std::string_view ucs_send(std::string_view topic, std::string_view payload,
                               std::string_view channel = {}, bool joined_only = false); // empty on success
@@ -4603,7 +4601,7 @@ private:
         std::int64_t receive_window = 0;
         int received = 0;
     } addon_ucs_;
-    int addon_ucs_per_minute_ = kDefaultAddonUcsPerMinute;
+    AddonUcsSettings addon_ucs_settings_;
     // Keep named and numbered sends together across UCS reconnects. Only add-ons
     // are throttled. At limit N, the Nth newest send must be at least a minute old.
     struct AddonUcsSends {

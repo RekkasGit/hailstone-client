@@ -2682,7 +2682,7 @@ bool GameConnection::addon_ucs_selected(std::string_view channel, bool automatic
 }
 
 std::string_view GameConnection::ucs_status(std::string_view channel, bool joined_only) const {
-    if (addon_ucs_per_minute_ == 0 || !server_command_allowed("/join") || !server_command_allowed("/chat"))
+    if (addon_ucs_settings_.limit() == 0 || !server_command_allowed("/join") || !server_command_allowed("/chat"))
         return "disabled";
     channel = plugin::Hooks::ucs_channel_name(channel);
     if (!ucs_channel_ok(channel)) return "invalid channel";
@@ -2738,7 +2738,7 @@ void GameConnection::addon_ucs_list(std::string_view list) {
 void GameConnection::update_addon_ucs() {
     if (!chat_server_connected() || !in_zone_before_exit()) return;
     auto& u = addon_ucs_;
-    const bool enabled = addon_ucs_per_minute_ != 0 && options_.hooks && options_.hooks->has_ucs_hooks();
+    const bool enabled = addon_ucs_settings_.limit() != 0 && options_.hooks && options_.hooks->has_ucs_hooks();
     if (u.rooms.empty() && !enabled) return;
     const auto now = session_now_ms();
     using State = AddonUcs::Room::State;
@@ -2779,7 +2779,12 @@ std::string_view GameConnection::ucs_send(std::string_view topic, std::string_vi
     if (chat_blocked_) return "chat blocked";
     // Shared across scripts and plugins. No delayed sending after a zone change, policy change or unload.
     const auto now = session_now_ms();
-    if (addon_ucs_sends_.limited(now, addon_ucs_per_minute_)) return "rate limited";
+    int limit = addon_ucs_settings_.limit();
+    if (addon_ucs_settings_.accepts_override()) {
+        const auto requested = server_ext().addon_ucs_per_minute(*this);
+        if (requested > 0 && requested <= kMaxAddonUcsPerMinute) limit = static_cast<int>(requested);
+    }
+    if (addon_ucs_sends_.limited(now, limit)) return "rate limited";
     channel = plugin::Hooks::ucs_channel_name(channel);
     const auto command = std::format("#{} [HS1:{}] {}", channel, topic, payload);
     if (!chat_server_->send_command(command)) return "unavailable";

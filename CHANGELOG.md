@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Choose **Add-on UCS** in each saved server's login settings. Set it to Off or allow 1–120 messages per minute across add-ons. The default stays at 3 to leave room for player chat on stock servers. Check the server's chat rules before raising it.
+- Choose **Add-on UCS** in each saved server's login settings. The default is 3 messages per minute unless a server add-on requests another allowance. Check **Do not allow add-ons to override** to keep 3, choose a fixed limit of 1–1,000, or turn add-on UCS Off. All add-ons share the limit. The server still enforces its own chat rules.
 - Graphics settings that used to need a restart (anti-aliasing's MSAA, the upscaler, the Advanced rendering choices such as the rendering preset, water reflections and ray-traced lighting) can now be applied in the game: change as many as you like, then press **Apply** in Options. The zone loads again with all of them. Apply checks the server’s add-on rules before switching upscalers. Driver recovery keeps the last applied provider. If the new device cannot be created or fails soon after Apply, the previous settings are restored.
 - Animation packs: the animations a pack's file holds but its manifest does not use no longer fill the log. `--verbose` lists them, one line per file.
 - Particle sets: Options can give spell, environment and actor particles different settings for solo play, a group and a raid, and the client switches as you join or leave a group or raid. Settings left at "Same as solo" keep your normal choice, so you can turn particles down in raids and keep them up in groups.

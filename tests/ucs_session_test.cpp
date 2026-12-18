@@ -636,12 +636,12 @@ TEST_CASE("UCS add-ons: two stock UCS sessions exchange a request and reply acro
         second.send_to(first, "ready");
     }
     SUBCASE("a four-part share fits a player limit of four") {
-        first.rig->conn.set_addon_ucs_per_minute(4);
+        first.rig->conn.set_addon_ucs_settings({4});
         for (int i = 1; i <= 4; ++i) first.send_to(second, "part " + std::to_string(i));
         CHECK(first.rig->conn.ucs_send("other", "over", "Raid42") == "rate limited");
     }
     SUBCASE("a coordinator checks in every five seconds for 75 seconds on a higher allowance") {
-        first.rig->conn.set_addon_ucs_per_minute(120);
+        first.rig->conn.set_addon_ucs_settings({120});
         first.send_to(second, "plan");
         first.send_to(second, "permissions");
         for (int i = 1; i <= 15; ++i) {
@@ -663,6 +663,12 @@ TEST_CASE("UCS add-ons: the player's setting controls automatic membership, deli
     options.hooks = &hooks;
     auto config = MockConfig::standard();
     config.send_chat_server = true;
+    struct Provider final : game::ServerExtension {
+        std::uint32_t requested = 1000;
+        std::uint32_t addon_ucs_per_minute(const GameConnection&) const override { return requested; }
+    };
+    const auto provider = std::make_shared<Provider>();
+    options.plugins = provider;
     Rig rig(std::move(config), options);
     auto& conn = rig.conn;
     auto& peer = rig.server.ucs;
@@ -673,7 +679,7 @@ TEST_CASE("UCS add-ons: the player's setting controls automatic membership, deli
     const auto listen = [&](auto, auto, auto) { ++received; };
     hooks.on_ucs(hooks.new_owner("auto"), listen, "Raid42");
     hooks.on_ucs(hooks.new_owner("manual"), listen, "General", true);
-    conn.set_addon_ucs_per_minute(0);
+    conn.set_addon_ucs_settings({0});
     REQUIRE(rig.to_zone());
     REQUIRE(rig.until([&] { return !sent.empty(); }));
     const auto login = [&] {
@@ -697,7 +703,7 @@ TEST_CASE("UCS add-ons: the player's setting controls automatic membership, deli
     }));
     CHECK(lines.size() == 1);
     CHECK(received == 0);
-    conn.set_addon_ucs_per_minute(1);
+    conn.set_addon_ucs_settings({1});
     REQUIRE(rig.until([&] { return sent.size() >= 4; }));
     CHECK(sent[3].data == strings(0x02, {"", "join Raid42"}).data);
     peer.send_reliable(strings(0x02, {"General,Raid42"}));
@@ -706,7 +712,7 @@ TEST_CASE("UCS add-ons: the player's setting controls automatic membership, deli
     REQUIRE(rig.until([&] { return sent.size() == 5; }));
     CHECK(conn.ucs_send("other", "second", "General", true) == "rate limited");
     SUBCASE("disabling releases only client-owned rooms, and player chat always gets through") {
-        conn.set_addon_ucs_per_minute(0);
+        conn.set_addon_ucs_settings({0});
         REQUIRE(rig.until([&] { return sent.size() >= 6; }));
         CHECK(sent[5].data == strings(0x02, {"", "leave Raid42"}).data);
         peer.send_reliable(strings(0x02, {"General"}));
@@ -720,7 +726,7 @@ TEST_CASE("UCS add-ons: the player's setting controls automatic membership, deli
             });
         }));
         CHECK(sent.size() == 6);
-        conn.set_addon_ucs_per_minute(2);
+        conn.set_addon_ucs_settings({2});
         CHECK(conn.ucs_send("demo", "again", "General", true) == "rate limited");
     }
     SUBCASE("a UCS reconnect cannot refill an exhausted limit") {
@@ -731,14 +737,33 @@ TEST_CASE("UCS add-ons: the player's setting controls automatic membership, deli
         login();
         CHECK(conn.ucs_send("demo", "retry", "General", true) == "rate limited");
     }
-    SUBCASE("invalid values use the stock allowance and the full history wraps at 120") {
-        conn.set_addon_ucs_per_minute(-1);
+    SUBCASE("only an unlocked default can follow the active server's request") {
+        conn.set_addon_ucs_settings({std::nullopt, true});
+        REQUIRE(conn.ucs_send("demo", "second", "Raid42").empty());
+        REQUIRE(conn.ucs_send("demo", "third", "Raid42").empty());
+        CHECK(conn.ucs_send("demo", "locked", "Raid42") == "rate limited");
+        conn.set_addon_ucs_settings({3});
+        CHECK(conn.ucs_send("demo", "explicit", "Raid42") == "rate limited");
+        conn.set_addon_ucs_settings({});
+        REQUIRE(conn.ucs_send("demo", "fourth", "Raid42").empty());
+        provider->requested = 0;
+        CHECK(conn.ucs_send("demo", "withdrawn", "Raid42") == "rate limited");
+        provider->requested = 1001;
+        CHECK(conn.ucs_send("demo", "invalid", "Raid42") == "rate limited");
+        provider->requested = 1;
+        conn.set_addon_ucs_settings({5});
+        REQUIRE(conn.ucs_send("demo", "fifth", "Raid42").empty());
+        provider->requested = 1000;
+        CHECK(conn.ucs_send("demo", "fixed", "Raid42") == "rate limited");
+    }
+    SUBCASE("malformed values pin the stock allowance and an automatic limit wraps at 1000") {
+        conn.set_addon_ucs_settings({-1});
         CHECK(conn.ucs_send("demo", "second", "Raid42").empty());
         CHECK(conn.ucs_send("demo", "third", "Raid42").empty());
         CHECK(conn.ucs_send("demo", "fourth", "Raid42") == "rate limited");
-        conn.set_addon_ucs_per_minute(121);
+        conn.set_addon_ucs_settings({1001});
         CHECK(conn.ucs_send("demo", "fourth", "Raid42") == "rate limited");
-        conn.set_addon_ucs_per_minute(120);
+        conn.set_addon_ucs_settings({});
         rig.server.zone.send_reliable(strings(net::kOpChatBlockOn, {"Gennro"}));
         REQUIRE(rig.until([&] { return conn.chat_blocked(); }));
         CHECK(conn.ucs_send("demo", "muted", "Raid42") == "chat blocked");
@@ -748,14 +773,18 @@ TEST_CASE("UCS add-ons: the player's setting controls automatic membership, deli
         // Keep the transport alive while crossing the first three messages' expiry.
         peer.send_reliable(strings(0x02, {"General,Raid42,Trade"}));
         REQUIRE(rig.until([&] { return conn.chat_channels().size() == 3; }));
-        for (int i = 3; i < 120; ++i) REQUIRE(conn.ucs_send("demo", "more", "Raid42").empty());
+        for (int i = 3; i < 1000; ++i) {
+            REQUIRE(conn.ucs_send("demo", "more", "Raid42").empty());
+            if ((i + 1) % 50 == 0)
+                REQUIRE(rig.until([&] { return sent.size() >= static_cast<std::size_t>(i + 5); }));
+        }
         CHECK(conn.ucs_send("other", "over", "Raid42") == "rate limited");
         clock.advance(58999ms);
         CHECK(conn.ucs_send("other", "early", "Raid42") == "rate limited");
         clock.advance(1ms);
         for (int i = 0; i < 3; ++i) REQUIRE(conn.ucs_send("demo", "expired", "Raid42").empty());
         CHECK(conn.ucs_send("demo", "fourth", "Raid42") == "rate limited");
-        conn.set_addon_ucs_per_minute(1);
+        conn.set_addon_ucs_settings({1});
         CHECK(conn.ucs_send("demo", "lower", "Raid42") == "rate limited");
     }
 }

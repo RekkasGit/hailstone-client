@@ -1,7 +1,7 @@
 #pragma once
 
 // The saved servers. Each is a folder servers/<id>/ under the data folder (platform::servers_dir()):
-//   server.ini              [Server] name, host, port, username, remember, ui, addon_ucs_per_minute
+//   server.ini              [Server] name, host, port, username, remember, ui, addon_ucs_per_minute, addon_ucs_locked
 //                           [Account:<username>] character,
 //                           world, box, save_password, char:<name>@<world>: the saved accounts and the characters
 //                           each was seen to have. Other sections are kept (an older build's [NMS] the NMS plugin
@@ -63,7 +63,7 @@ struct ServerProfile {
     // The server index's id for this server (core/server_index.h; "" added by hand): Find servers says it is added,
     // and offers its new address when the index's changes.
     std::string index_id;
-    int addon_ucs_per_minute = kDefaultAddonUcsPerMinute;
+    AddonUcsSettings addon_ucs;
 };
 
 // A name made safe as one folder name on every file system: characters other than letters, digits, space, '-',
