@@ -17,8 +17,8 @@ A mostly working version by another contributor may exist; see "Prior work".
 - Clients on one machine already talk through the actors' mesh (`net/actor_mesh.h`, ZeroMQ PUB/SUB over loopback,
   presence by `.peer` files and a held `.lock`), and share immutable asset bytes through the shared cache
   (docs/research/shared-asset-memory.md).
-- The UI state E3 needs works without drawing (docs/todo.md "A headless client's UiHost": UiApi without the Lua UI
-  and renderer is still open).
+- The UI state E3 needs works without drawing: a box makes UiApi over its own UiHost with no Lua UI or renderer
+  (step 1a-4).
 
 ## Design taken
 
@@ -509,12 +509,27 @@ Measurements are made in the step whose decision they inform, not before any cod
          goes to it with its cached mesh; `/nav`, `/moveto`, `/stick`, `/afollow` and `/follow`'s mesh help steer
          the box's body through `PlayerStep::apply_nav`.
        - Left unset, so their commands and TLOs answer "unavailable": the stock windows' state, the cursor, the
-         Ability Book (all the UiHost's, 1a-4), the camera, the UI's icons, fonts and textures (the remote windows,
+         Ability Book (all the UiHost's, done in 1a-4), the camera, the UI's icons, fonts and textures (the remote windows,
          step 5), `/keypress` (a box has no key map yet), the browser.
        - A box is never in the foreground (`${EverQuest.Foreground}` false); `/foreground` comes with attaching.
        - Tested: a box's script runs, sees `${EverQuest.Server}` and acts in the world (against the mock); with
          `EQ_GAME_DIR`, `/moveto` walks the body 15 units through the navigator.
-     - 1a-4, the UiHost without the Lua UI.
+     - 1a-4, the UiHost without the Lua UI. Done:
+       - The box keeps a `UiHost` and makes `UiApi` over it with the automation, without a Lua UI or renderer (the
+         stock windows are state alone). Each pass, in the box's ImGui context, it fills the parts of the window's
+         `update_ui_host` it has (the connection, in game or at character select, the character, the hot buttons
+         and `ActionsUi`, the zone, the body's feet and heading), then runs `UiApi::begin_frame` with no UI frame, so
+         the cursor's mouse handling never runs.
+       - The automation gets the window's `window_open`, `window_child`, `window_act`, `cursor_attachment`,
+         `ability`, `use_ability`, `ability_bulk`, `autoskill_list` and `spell_description`. The cursor read moved
+         to `app::cursor_hold(const UiHost&)` for both. UiHost's hot button, autoskill and melee hooks run on the
+         body's `ActionsUi`.
+       - The box's ImGui context is made current around its automation and windows each pass and put back after,
+         so boxes in one process (the tests) keep apart.
+       - Still not in a box: `/notify` typed as a command (it is the window's command handler; a script's window
+         methods do work), `/keypress`.
+       - Tested: against the mock, a box's UiHost is in game with a character, the profile's cursor coins read as money, DoOpen
+         opens the inventory, and a script's `Window['InventoryWindow'].Open` sees it.
      - 1a-5, a box set's entry started as a box; the `smaps` measurement.
 
      The whole of it: its own target linking `hailstone_engine`; no window, GPU or render assets; only the

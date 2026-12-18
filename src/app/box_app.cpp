@@ -9,8 +9,10 @@
 
 #include <imgui.h>
 
+#include "app/ability_bulk.h"
 #include "app/close_camp.h"
 #include "app/navigator_env.h"
+#include "app/spell_ui.h"
 #include "app/vehicle_hulls.h"
 #include "app/zone_move_world.h"
 #include "assets/character.h"
@@ -316,6 +318,22 @@ std::optional<bool> BoxBody::can_see(const net::GameConnection& conn, std::uint3
     return collision_->line_of_sight(from, to);
 }
 
+namespace {
+
+// The box's ImGui context current while its automation and stock windows run, the caller's back after: a process with
+// several boxes (the tests) or a context of its own keeps each apart.
+struct BoxImGui {
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    explicit BoxImGui(void* box) {
+        if (box) ImGui::SetCurrentContext(static_cast<ImGuiContext*>(box));
+    }
+    ~BoxImGui() { ImGui::SetCurrentContext(previous); }
+    BoxImGui(const BoxImGui&) = delete;
+    BoxImGui& operator=(const BoxImGui&) = delete;
+};
+
+} // namespace
+
 BoxLogin::BoxLogin(const GameDir& game, Setup setup)
     : game_(game), setup_(std::move(setup)), body_(game, setup_.config_path) {
     character_ = setup_.character;
@@ -327,6 +345,11 @@ BoxLogin::~BoxLogin() {
     // As the window: the plugins unload and the scripts stop before the connection goes, then the navigator.
     if (automation_) automation_->shutdown();
     body_.set_navigator(nullptr, {});
+    {
+        const BoxImGui scope(imgui_);
+        ui_api_.reset();
+    }
+    ui_host_.conn = nullptr;
     conn_.reset();
     automation_.reset();
     nav_.reset();
@@ -355,9 +378,27 @@ void BoxLogin::start_automation() {
     body_.set_navigator(nav_.get(), platform::cache_dir() / "navmesh" /
                                         (setup_.profile_id.empty() ? std::string("default") : setup_.profile_id));
 
-    // The plugins and scripts, with what the window gives them that a box has (app/automation.h). The rest (the stock
-    // windows' state, the cursor, the camera, the UI's icons and fonts, the Ability Book) is left unset: the commands
-    // and TLOs that read it answer "unavailable" (the UiHost without a UI comes in step 1a-4).
+    // The stock windows' state without a Lua UI or renderer: UiApi over the box's UiHost (update_ui_host each pass).
+    // What a window's hooks do with the hot buttons and abilities, the box's do with its body's ActionsUi.
+    ui_host_.run_button = [this](const game::HotButton& b) {
+        if (conn_) body_.actions().run_button(*conn_, body_.character(), body_.ability_view(*conn_), b);
+    };
+    ui_host_.press_hot_button = [this](int bar, int button, bool mouse) {
+        if (conn_) body_.actions().hot_button(*conn_, body_.character(), body_.ability_view(*conn_), bar, button, mouse);
+    };
+    ui_host_.autoskill_held = [this] { return automation_ && automation_->autoskill_held(); };
+    ui_host_.target_in_melee_range = [this] {
+        const game::mechanics::Character* ch = body_.character();
+        return conn_ && ch && body_.actions().target_in_melee_range(*conn_, *ch, body_.ability_view(*conn_));
+    };
+    ui_host_.tlo_context = [this]() -> const mq::Context& { return automation_->context(); };
+    {
+        const BoxImGui scope(imgui_);
+        ui_api_ = std::make_unique<UiApi>(ui_host_);
+    }
+
+    // The plugins and scripts, with what the window gives them that a box has (app/automation.h). Left unset, so their
+    // commands and TLOs answer "unavailable": the camera, the UI's icons and fonts (the display's, step 5).
     AutomationEnv aenv;
     aenv.nav = [this]() -> nav::NavControl* { return nav_.get(); };
     aenv.install_dir = setup_.install_dir.empty() ? platform::install_dir() : setup_.install_dir;
@@ -401,6 +442,24 @@ void BoxLogin::start_automation() {
     aenv.foreground = [] { return false; };
     aenv.can_see = [this](std::uint32_t id) -> std::optional<bool> {
         return conn_ ? body_.can_see(*conn_, id) : std::nullopt;
+    };
+    // The stock windows, the cursor and the Ability Book, as the window's (UiApi and UiHost, nothing drawn).
+    aenv.window_open = [this](std::string_view w) { return ui_api_ && ui_api_->window_shown(w); };
+    aenv.window_child = [this](std::string_view w, std::string_view c, bool rows) -> std::optional<mq::WindowChild> {
+        if (!ui_api_) return std::nullopt;
+        return ui_api_->window_child(w, c, rows);
+    };
+    aenv.window_act = [this](std::string_view w, std::string_view c, std::string_view action) {
+        return run_window_act(ui_host_, ui_api_.get(), w, c, action);
+    };
+    aenv.cursor_attachment = [this] { return cursor_hold(ui_host_); };
+    aenv.ability = [this](mq::AbilityKind kind, std::string_view name) { return ability_state(ui_host_, kind, name); };
+    aenv.autoskill_list = [this] { return autoskill_list(ui_host_); };
+    aenv.use_ability = [this](mq::AbilityKind kind, std::string_view name) { return use_ability(ui_host_, kind, name); };
+    aenv.ability_bulk = [this] { return ability_bulk_rows(ui_host_); };
+    aenv.spell_description = [this](const game::SpellData& s) {
+        return conn_ ? spell_description(s, conn_->strings(), description_player(*conn_, body_.character()))
+                     : std::string();
     };
     aenv.line_of_sight = [this](const std::array<float, 3>& a, const std::array<float, 3>& b) -> std::optional<bool> {
         const game::CollisionMesh* c = body_.collision();
@@ -455,8 +514,38 @@ void BoxLogin::update() {
                 character_files(setup_.profile_id, world_name_, conn_->character_name()).scripts_ini());
     }
     if (!body_.ready()) zone_announced_ = false;
-    // Once a pass after the connection's update: the server's rules, OnPulse, the scripts (as the window's frame).
+    // Once a pass after the connection's update, in the box's ImGui context: UiHost's state and the stock windows'
+    // frame (UiApi::begin_frame with no UI frame: nothing reads the mouse), then the server's rules, OnPulse and the
+    // scripts, as the window's frame.
+    const BoxImGui scope(imgui_);
+    if (ui_api_) {
+        update_ui_host();
+        ui_api_->begin_frame(false);
+    }
     if (automation_) automation_->frame();
+}
+
+void BoxLogin::update_ui_host() {
+    // The parts of ClientApp::update_ui_host a box has: the connection, the session's state, the character and the
+    // hot buttons, the zone and where the body stands. The rest (the screens before the world, the previews, the
+    // browser, the camera's) stays at UiHost's "none".
+    UiHost& h = ui_host_;
+    h.conn = conn_.get();
+    const bool connected = conn_ && conn_->state() != net::ConnectionState::Disconnected;
+    h.in_game = connected && conn_->state() == net::ConnectionState::InZone && body_.ready();
+    const bool at_select = connected && conn_->state() == net::ConnectionState::CharacterSelect;
+    h.ui_ready = h.in_game || at_select;
+    h.game_state = h.in_game ? 5 : at_select ? 1 : 0;
+    h.scripts = automation_ ? &automation_->scripts() : nullptr;
+    h.registry = automation_ ? &automation_->registry() : nullptr;
+    h.character = body_.character();
+    h.hot_buttons = &body_.actions().hot_buttons();
+    h.actions = &body_.actions();
+    h.zone_short_name = conn_ ? conn_->world().zone_short_name : std::string();
+    h.zone_long_name = conn_ ? conn_->zone_display_name() : std::string();
+    h.heading = game::yaw_to_heading(body_.step().yaw);
+    h.feet_valid = h.in_game;
+    for (int i = 0; i < 3; ++i) h.feet[i] = body_.step().feet[i];
 }
 
 void BoxLogin::update_login() {

@@ -17,6 +17,7 @@
 
 #include "app/actions_ui.h"
 #include "app/automation.h"
+#include "app/lua_ui.h"
 #include "app/navigator.h"
 #include "app/player_step.h"
 #include "app/stats_ui.h"
@@ -87,6 +88,8 @@ public:
     // abilities: the window's own classes, run here with nothing drawn.
     const game::mechanics::Character* character() const { return stats_.character(); }
     ActionsUi& actions() { return *actions_; }
+    // What the abilities see from where the body stands (PlayerStep::ability_view over the zone's collision).
+    AbilityView ability_view(const net::GameConnection& conn) const { return step_.ability_view(conn, collision()); }
 
 private:
     void load(const std::string& short_name);
@@ -166,6 +169,9 @@ public:
     const BoxBody& body() const { return body_; }
     Automation* automation() { return automation_.get(); }
     Navigator* navigator() { return nav_.get(); }
+    // The stock windows' state (UiApi over UiHost, nothing drawn), made with the automation; null without it.
+    UiApi* ui_api() { return ui_api_.get(); }
+    UiHost& ui_host() { return ui_host_; }
     BoxBody& body() { return body_; }
 
 private:
@@ -173,6 +179,7 @@ private:
     void update_connection();
     void finish(int code, std::string note);
     void start_automation();
+    void update_ui_host();
 
     const GameDir& game_;
     Setup setup_;
@@ -186,6 +193,10 @@ private:
     void* imgui_ = nullptr;
     std::unique_ptr<Navigator> nav_;
     std::unique_ptr<Automation> automation_;
+    // The window's UiHost and stock windows without a Lua UI or renderer (docs/todo.md "A headless client's UiHost"):
+    // /notify's and the scripts' Window reads, the cursor and the Ability Book, from the connection and the body.
+    UiHost ui_host_;
+    std::unique_ptr<UiApi> ui_api_;
     std::string world_name_;   // the world played, as the login server's list names it (${EverQuest.Server})
     bool zone_announced_ = false; // the zone-in's autorun file set for this zone
     std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();

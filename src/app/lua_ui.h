@@ -670,6 +670,10 @@ bool run_notify_command(UiHost& host, UiApi* api, std::string_view args);
 // MQ's window methods read in a line (mq::Context::window_act): LeftMouseUp / RightMouseUp go as /notify sends
 // them, DoOpen / DoClose show or hide the stock window. Held to the caller's 'actions' capability.
 bool run_window_act(UiHost& host, UiApi* api, std::string_view window, std::string_view child, std::string_view action);
+// What the mouse carries (MQ's Cursor reads), in hs.CursorAttachment's order (app/lua_ui.cpp): a held item, a hot
+// button, a spell from the book, then money. nullopt out of the world or with nothing held. UiHost's state alone: the
+// window and a box answer it the same way.
+std::optional<mq::CursorHold> cursor_hold(const UiHost& host);
 
 // The chat keys (game/chat_input.h; app/lua_ui_chat.cpp): the active chat window's input takes the keyboard with
 // `text` added (hs.ChatTakeFocus), and the chat buffer is cleared (slots 479 / 480).

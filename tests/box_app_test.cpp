@@ -377,6 +377,35 @@ TEST_CASE("box: its scripts run, and see the world it plays") {
     CHECK(rig.until([&] { return rig.box.connection()->world().target_id == 102; }));
 }
 
+TEST_CASE("box: the stock windows' state answers without a UI") {
+    test::ScratchDir scratch("hailstone_box_windows");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data" / "scripts" / "lua" / "watcher");
+    std::filesystem::create_directories(data / "install");
+    // The script waits for the inventory to open (MQ's Window[...].Open over UiApi), then targets the guard.
+    std::ofstream(data / "data" / "scripts" / "lua" / "watcher" / "init.lua")
+        << "local mq = require('mq')\n"
+        << "while not (mq.TLO.Me.ID() and mq.TLO.Window('InventoryWindow').Open()) do mq.delay(10) end\n"
+        << "mq.cmd('/target Guard_Bob')\n";
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, "watcher");
+    rig.box.start();
+    REQUIRE(rig.box.ui_api());
+    REQUIRE(rig.until_status(BoxWindowState::InWorld));
+    REQUIRE(rig.until([&] { return rig.box.ui_host().in_game; }));
+    CHECK(rig.box.ui_host().game_state == 5);
+    CHECK(rig.box.ui_host().character != nullptr);
+    CHECK_FALSE(rig.box.ui_api()->window_shown("InventoryWindow"));
+    // The mock's profile has coins on the cursor (MQ's Cursor reads them); DoOpen as a script's window method does
+    // (run_window_act).
+    const auto held = app::cursor_hold(rig.box.ui_host());
+    REQUIRE(held.has_value());
+    CHECK(held->kind == mq::CursorHold::Kind::Money);
+    CHECK(held->coins != 0);
+    REQUIRE(app::run_window_act(rig.box.ui_host(), rig.box.ui_api(), "InventoryWindow", "", "doopen"));
+    CHECK(rig.box.ui_api()->window_shown("InventoryWindow"));
+    CHECK(rig.until([&] { return rig.box.connection()->world().target_id == 102; }));
+}
+
 TEST_CASE("box: with the game's files the body walks where /moveto sends it") {
     const GameDir* files = test::game_dir();
     if (!files) return; // EQ_GAME_DIR unset
