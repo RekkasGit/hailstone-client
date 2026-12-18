@@ -362,7 +362,7 @@ std::vector<LightSource> EffectLightPicker::pick(std::span<const LightSource> li
         if (t.picked) out.push_back({t.light.position, t.light.color * t.fade, t.light.radius});
         else leaving.push_back(&t);
     }
-    const std::size_t kept = std::min(max, leaving.size());
+    const std::size_t kept = std::min({max, kEffectLightLeavingMax, leaving.size()});
     std::partial_sort(leaving.begin(), leaving.begin() + static_cast<std::ptrdiff_t>(kept), leaving.end(),
                       [](const Track* a, const Track* b) { return a->fade > b->fade; });
     for (std::size_t i = 0; i < kept; ++i)

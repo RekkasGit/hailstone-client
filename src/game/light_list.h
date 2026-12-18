@@ -106,12 +106,20 @@ std::vector<LightSource> particle_lights(const ParticleSystem& particles,
 inline constexpr float kEffectLightKeep = 1.5f;
 inline constexpr float kEffectLightFadeSeconds = 0.25f;
 inline constexpr float kEffectLightMatch = 12.0f;
+// At most this many lights fading out are drawn beside the picked ones.
+inline constexpr std::size_t kEffectLightLeavingMax = 8;
+// How many lights the characters' own effects (their models' and held items' emitters) give, each of the EDD's and
+// the WLD clouds' (display.character_effect_lights, Character Effect Lights). Hailstone's own: the original lights
+// nothing with them. Kept so both sets with their fading lights, the spells', bolts' and moving fires' stay well
+// inside render::kMaxSceneLights.
+inline constexpr int kDefaultCharacterEffectLights = 32;
+inline constexpr int kMaxCharacterEffectLights = 32;
 
 class EffectLightPicker {
 public:
     // `lights`: this frame's candidates (particle_lights without a cap that matters). Returns the `max` picked, each at
-    // its fade, then up to `max` more fading out. `now`: seconds on any steady clock; a second call at the same time
-    // fades nothing further.
+    // its fade, then up to min(`max`, kEffectLightLeavingMax) more fading out. `now`: seconds on any steady clock; a
+    // second call at the same time fades nothing further.
     std::vector<LightSource> pick(std::span<const LightSource> lights, std::size_t max, const glm::vec3& camera,
                                   double now);
     void clear() {

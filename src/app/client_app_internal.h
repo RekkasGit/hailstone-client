@@ -2587,6 +2587,9 @@ private:
     // game::SkyWeatherInput's): 100 the original's, 0 none.
     int infravision_strength_ = 100;
     int ultravision_strength_ = 100;
+    // How many lights the characters' own effects give, each of the EDD's and the clouds' (display.character_effect_lights,
+    // 0..game::kMaxCharacterEffectLights; scene_lighting).
+    int character_effect_lights_ = game::kDefaultCharacterEffectLights;
     // The fog bank past an outdoor zone's edge (render/zone_fog.h); display.zone_fog. The land's build its field was
     // last made from (the zone renderer's; a new one, or none, uploads it again).
     bool edge_fog_ = true;

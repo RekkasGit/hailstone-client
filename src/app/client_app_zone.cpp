@@ -839,7 +839,6 @@ void ClientApp::enter_zone() {
 namespace {
 constexpr std::size_t kSpellLights = 8; // of render::kMaxSceneLights
 constexpr std::size_t kBoltLights = 6;
-constexpr std::size_t kActorLights = 4; // each of the EDD and WLD actor effects
 constexpr std::size_t kMovingFireLights = 8; // door and ground fires draw on the dynamic scene budget
 } // namespace
 
@@ -908,14 +907,16 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
             }
         if (actor_emitters_ && dynamic_lights_) {
             // The same modern glow as spell particles, following the model's posed effect nodes. A crowd's weapons
-            // give more than kActorLights: the picker keeps the set steady (game::EffectLightPicker).
+            // can give more than Character Effect Lights allows: the picker keeps the set steady
+            // (game::EffectLightPicker).
             const double now = std::chrono::duration<double>(Clock::now() - start_time_).count();
             auto add_actor_lights = [&](const game::ParticleSystem& particles, bool cloud) {
                 const auto glows = game::particle_lights(
                     particles, [this, cloud](const std::string& texture) {
                         return actor_emitters_->texture_color(texture, cloud);
                     }, render::kMaxSceneLights, camera_.position);
-                for (const auto& l : actor_light_pickers_[cloud ? 1 : 0].pick(glows, kActorLights, camera_.position, now)) {
+                const auto max = static_cast<std::size_t>(character_effect_lights_);
+                for (const auto& l : actor_light_pickers_[cloud ? 1 : 0].pick(glows, max, camera_.position, now)) {
                     dynamic.push_back(l);
                     if (moving) moving->spells.push_back(l);
                 }
@@ -1186,6 +1187,8 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "carried_light") return carried_light_;
     if (name == "carried_light_reach") return carried_light_reach_;
     if (name == "carried_light_stacking") return carried_light_stacking_;
+    // How many lights the characters' own effects give (game::kMaxCharacterEffectLights).
+    if (name == "character_effect_lights") return character_effect_lights_;
     // Hailstone: the Light Tweaks preset the sliders match (option_choices "light_tweaks"), its size Custom.
     if (name == "light_tweaks") return static_cast<int>(light_tweak_preset(light_tweaks()));
     // Hailstone: how strong infravision and ultravision are, percent (game::SkyWeatherInput's strengths).
@@ -1314,6 +1317,12 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         // A preset sets every slider it covers; Custom (or anything past the presets) leaves them.
         if (value >= 0 && static_cast<std::size_t>(value) < kLightTweakPresets.size())
             apply_light_tweaks(kLightTweakPresets[static_cast<std::size_t>(value)].values);
+        return true;
+    }
+    if (name == "character_effect_lights") {
+        character_effect_lights_ = std::clamp(value, 0, game::kMaxCharacterEffectLights);
+        config_.set_int("display.character_effect_lights", character_effect_lights_);
+        save_config_soon();
         return true;
     }
     if (name == "carried_light" || name == "carried_light_reach") {

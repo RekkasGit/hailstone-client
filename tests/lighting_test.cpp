@@ -986,6 +986,28 @@ TEST_CASE("effect light picker: a picked light keeps its place and lights fade i
     CHECK(picker.pick({}, 1, camera, 2.0).empty());
 }
 
+TEST_CASE("effect light picker: at most kEffectLightLeavingMax fading lights beside the picked ones") {
+    const glm::vec3 camera(0.0f);
+    constexpr std::size_t kMax = game::kEffectLightLeavingMax + 4;
+    auto row = [&](float y, float strength) {
+        std::vector<game::LightSource> out;
+        for (std::size_t i = 0; i < kMax; ++i)
+            out.push_back({{100.0f + 30.0f * static_cast<float>(i), y, 0.0f}, glm::vec3(strength), 40.0f});
+        return out;
+    };
+    game::EffectLightPicker picker;
+    const auto first = row(0.0f, 1.0f);
+    picker.pick(first, kMax, camera, 0.0);
+    CHECK(picker.pick(first, kMax, camera, 1.0).size() == kMax);
+    // A brighter row elsewhere takes every place; the first row fades out, only kEffectLightLeavingMax of it drawn.
+    const auto second = row(500.0f, 50.0f);
+    std::vector<game::LightSource> both = first;
+    both.insert(both.end(), second.begin(), second.end());
+    CHECK(picker.pick(both, kMax, camera, 1.1).size() == kMax + game::kEffectLightLeavingMax);
+    // With no places at all, nothing is drawn, fading or not.
+    CHECK(picker.pick(both, 0, camera, 1.2).empty());
+}
+
 TEST_CASE("particle lights: hidden and collapsed sprites contribute no tint, centre, spread or light slot") {
     assets::EmitterDefinition d;
     d.additive = 1;

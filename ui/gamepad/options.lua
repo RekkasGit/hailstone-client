@@ -995,6 +995,7 @@ local PAGES = {
       optionRow("Carried light", "carried_light", { 0, 300, 10, " %" }),
       optionRow("Carried light reach", "carried_light_reach", { 25, 200, 25, " %" }),
       optionRow("Carried light stacking", "carried_light_stacking", { 0, 100, 10, " %" }),
+      optionRow("Character effect lights", "character_effect_lights", { 0, 32, 4, "" }),
       optionRow("Infravision strength", "infravision_strength", { 0, 100, 10, " %" }),
       optionRow("Ultravision strength", "ultravision_strength", { 0, 100, 10, " %" }),
       optionRow("Max camera zoom", "max_camera_distance", { 10, 150, 10, " units" }),
