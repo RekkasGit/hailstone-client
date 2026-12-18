@@ -606,6 +606,7 @@ void VkContext::create_instance(bool validation) {
     // the loader has it, a missing one named).
     std::vector<std::string> wanted;
     for (const char* name : window_.required_instance_extensions()) wanted.emplace_back(name);
+    headless_surface_ = render::headless_surface(wanted); // the free function, not the accessor of that name
     const auto offered_props = enumerate_vk<VkExtensionProperties>(
         [](auto* count, VkExtensionProperties* entries) {
             return vkEnumerateInstanceExtensionProperties(nullptr, count, entries);
@@ -1212,9 +1213,10 @@ void VkContext::create_swapchain(VkSwapchainKHR old, const VkSurfaceCapabilities
         create_scene_targets();
         return;
     }
-    // One more image under frame generation, which holds two per real frame (render/frame_gen_logic.h).
-    const std::uint32_t image_count =
-        swapchain_image_count(caps.minImageCount, caps.maxImageCount, scene_options_.frame_gen);
+    // One more image under frame generation, which holds two per real frame, and kHeadlessSwapchainImages on a
+    // headless surface (render/frame_gen_logic.h).
+    const std::uint32_t image_count = swapchain_image_count(caps.minImageCount, caps.maxImageCount,
+                                                            scene_options_.frame_gen, headless_surface_);
 
     VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     info.surface = surface_;
@@ -1273,6 +1275,7 @@ void VkContext::create_swapchain(VkSwapchainKHR old, const VkSurfaceCapabilities
             return vkGetSwapchainImagesKHR(device_, swapchain_, count, entries);
         }, "swapchain images");
     const auto count = static_cast<std::uint32_t>(images_.size());
+    if (headless_surface_) log::info("swapchain: headless surface, {} images", count);
     presentation_.begin_chain(count);
     views_.resize(count);
     render_finished_.resize(count);
@@ -4352,6 +4355,7 @@ void VkContext::end_frame_impl(const FrameInfo& frame, FrameOutcome& outcome) {
     suboptimal_.frame_finished();
 
     outcome.presented = r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
+    if (outcome.presented) last_present_ = {last_present_.count + 1, std::chrono::steady_clock::now()};
     if (frame_gen && outcome.presented) ++fg_stats_.real;
     if (gpu_benchmark_ && outcome.presented) {
         const auto at = std::chrono::steady_clock::now();

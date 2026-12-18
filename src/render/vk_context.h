@@ -448,6 +448,16 @@ public:
     void write_gpu_mark(VkCommandBuffer cmd, int query) const;
     std::span<const GpuSection> gpu_sections() const { return gpu_sections_; }
     std::uint64_t gpu_sections_serial() const { return gpu_sections_serial_; }
+    // The real frames presented so far and when the last one's vkQueuePresentKHR returned (frame generation's
+    // in-between frames not counted): --bench times frames from one present to the next (app/frame_bench.h).
+    struct PresentStamp {
+        std::uint64_t count = 0;
+        std::chrono::steady_clock::time_point at{};
+    };
+    PresentStamp last_present() const { return last_present_; }
+    // The window's surface is a headless one (render/gpu_requirements.h headless_surface): its swapchain gets
+    // kHeadlessSwapchainImages (render/frame_gen_logic.h).
+    bool headless_surface() const { return headless_surface_; }
     // Scene pipelines are made for the scene's colour attachments: the colour alone, or under a temporal upscaler
     // (scene_motion()) the colour, the object motion (kMotionFormat) and the reactive mask (kReactiveFormat), as
     // begin_scene renders into. A renderer drawing into targets of its own (the item previews) passes `scene` false
@@ -805,6 +815,8 @@ private:
     bool upscaling() const { return scene_extent_.width != view_extent_.width || scene_extent_.height != view_extent_.height; }
     VkRect2D scene_area() const;
     std::uint32_t min_image_count_ = 2;
+    bool headless_surface_ = false; // create_instance: the window asked for VK_EXT_headless_surface
+    PresentStamp last_present_;
     std::vector<VkImage> images_;
     std::vector<VkImageView> views_;
     // One per swapchain image: presentation may still use a semaphore after

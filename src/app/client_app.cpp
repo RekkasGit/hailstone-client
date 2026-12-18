@@ -112,6 +112,7 @@ int ClientApp::run() {
     // --bench (app/frame_bench.h): frames timed in the settled zone, one log line, then the client leaves as a
     // closed window does (/camp desktop), so the server holds no link-dead character for the next run's login.
     FrameBench bench(opts_.bench_frames, opts_.bench_settle);
+    PresentInterval bench_present;
     SoakMeter soak;
     std::optional<double> bench_left_at; // when the bench asked to leave
     UiBenchSample bench_ui_frame;
@@ -176,7 +177,7 @@ int ClientApp::run() {
         }
         if (quit_) break;
         auto now = Clock::now();
-        const float frame_ms = std::chrono::duration<float, std::milli>(now - last).count(); // --bench: uncapped
+        const float frame_ms = std::chrono::duration<float, std::milli>(now - last).count(); // --soak: loop to loop
         float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;
         if (config_save_.take_due(now)) config_.save(config_path_); // the Options window's changes, once they stop
@@ -194,8 +195,10 @@ int ClientApp::run() {
             }
         }
         const auto before_bench = bench.times().size();
+        const auto presented = vk_.last_present();
+        const auto present_ms = bench_present.update(presented.count, presented.at); // the last frame, to the display
         const bool finished_bench = !bench_left_at &&
-            bench.add(screen_ == Screen::InGame && player_ready_ && !zone_settling(), t, frame_ms);
+            bench.add(screen_ == Screen::InGame && player_ready_ && !zone_settling(), t, present_ms);
         const auto bench_count = bench.times().size();
         if (bench_count < before_bench) {
             bench_ui = {};

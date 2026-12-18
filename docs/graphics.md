@@ -3878,7 +3878,7 @@ labels.
 3. `display.max_fps`:
    - On the login, server select, character select/creation and loading screens (the end of a zone-in too), an
      unlimited cap, or Auto with no refresh rate, counts as 240. A set cap is followed exactly.
-   - `--max-fps` takes precedence (`--max-fps auto` for -1).
+   - `--max-fps` takes precedence (`--max-fps auto` for -1, `--max-fps 0` for no cap).
    - -1 (Hailstone's own, the Options window's Auto) caps just under the refresh rate of the window's current display
      (read each frame): refresh - refresh² / 3600, rounded down (`app::auto_frame_cap`: 59 at 60 Hz, 116 at 120, 138
      at 144, 224 at 240). This keeps a variable-refresh display's frames inside its range, so vsync's queue never
