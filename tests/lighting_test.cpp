@@ -405,6 +405,23 @@ TEST_CASE("shadow filter: four lookups give the 3 x 3 grid's average") {
     CHECK(checked == 41 * 41 * 3);
 }
 
+// render/shadows.h kShadowReadMargin: the four lookups lie within one filter step (`inv` times the soft edge's
+// scale) of the point, whatever its place between texel centres.
+TEST_CASE("shadow filter: the four lookups lie within one filter step of the point") {
+    using namespace shadow_filter_test;
+    constexpr int kSize = 64;
+    constexpr int kSteps = 50;
+    for (float scale : {0.72f, 1.0f, 2.3f}) {
+        const float step = scale / static_cast<float>(kSize);
+        for (int i = 0; i <= kSteps; ++i) {
+            const float u = 0.3f + step * static_cast<float>(i) / static_cast<float>(kSteps);
+            const ShadowTaps t = shadow_taps(glm::vec2(u, 0.5f), step);
+            CHECK(std::abs(t.near_uv.x - u) <= step * 1.0001f);
+            CHECK(std::abs(t.far_uv.x - u) <= step * 1.0001f);
+        }
+    }
+}
+
 // The classic lighting's maths, the shaders' own (shaders/classic_light.glsl), compiled as C++.
 namespace classic_light_test {
 using glm::vec3;

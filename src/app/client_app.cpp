@@ -925,6 +925,7 @@ int ClientApp::run() {
                 if (shadows) {
                     // The isometric camera's cascades start a little short of the player, not at the lens.
                     render::ShadowCamera shadow_view = camera_.shadow_camera(width, height);
+                    shadow_view.jitter_ndc = vk_.projection_jitter();
                     float shadow_distance = render::kShadowDistance;
                     if (iso()) {
                         shadow_view.near_plane = game::iso_shadow_near(iso_focus_distance_, shadow_view.near_plane);
@@ -939,6 +940,7 @@ int ClientApp::run() {
                         cascades, glm::vec3(lighting.to_light), vk_.shadow_size(),
                         render::cover_contents(zone_renderer_->id(), vk_.shadow_generation(), 0));
                     render::set_shadows(lighting, cascades, vk_.shadow_size(), camera_.position, camera_.forward());
+                    vk_.set_shadow_scissors(cascades.scissor);
                 } else {
                     shadow_cache_.invalidate();
                     shadow_cascades_drawn_ = 0;

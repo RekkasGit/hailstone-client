@@ -1870,11 +1870,12 @@ not drawn every frame (`render::ShadowCascadeCache`, render/shadows.h):
 - Cascades 0 and 1 are drawn every frame, cascade 2 every second frame and cascade 3 every fourth, never both in one
   frame. In between, a far cascade keeps its map and the view it was drawn with, and the shaders read it with that
   view.
-- A kept cascade is drawn early when a corner of the slice the camera now sees falls outside its map (less a margin of
-  4 texels for the filter), the light has turned more than about a quarter of a degree, or the zone, the shadow map or
-  its size changed. A frame without shadows draws them all next time.
-- The far cascades' views are 8 % wider than their slices (`kShadowCascadePadding`), so walking or turning slowly does
-  not draw them early. Their texels are that much larger.
+- A kept cascade is drawn early when what the camera now reads of it falls outside the scissor its map was drawn in
+  (less the read margin, "Modern lighting: shadows"), the light has turned more than about a quarter of a degree, or
+  the zone, the shadow map or its size changed. A frame without shadows draws them all next time.
+- The far cascades' views are 8 % wider than their slices (`kShadowCascadePadding`), and their scissors as much wider
+  than what the view reads, so walking or turning slowly does not draw them early (a full turn a second draws them
+  sooner than the whole map would need). Their texels are that much larger.
 - Moving casters (characters, swinging doors) in the far cascades move in steps: at 144 frames a second, the farthest
   cascade's shadows change 36 times a second.
 
@@ -2725,6 +2726,17 @@ the zone with slope-scaled bias).
 Sampled with a 1.5-texel normal offset and a 3 x 3 filtered comparison (taken as four bilinear lookups,
 `shaders/shadow_filter.glsl`, after Castaño 2013), fading over the last 15 %, it multiplies the sun term. The light
 cubes use the same filter.
+
+Each cascade's casters are drawn only inside a scissor (`ShadowCascades::scissor`, `VkContext::set_shadow_scissors`):
+the rectangle of the cascade's map that the view can read. It is the rectangle round the slice's eight corners (the
+view's edges widened by the temporal upscaler's jitter; the first cascade also from the camera on, for the air's
+light in `zone.frag` and the isometric camera's view short of the player), grown by the read margin
+`kShadowReadMargin`: the 1.5-texel normal offset, the filter's lookups up to one soft-edge step (at most 2.3 texels)
+away, and the 1.5 texels a bilinear lookup reaches. The map round the slice's bounding sphere is square and the slice
+is not, so the scissor holds about half of the texels (in a forest the casters' shader runs fall to 48 %); the rest
+keep the clear value, and no shader reads them: only the zone, characters, objects, plants and lawn look the sun's
+shadow up, each at a point of the view (the water's mirror reads no shadow). The fit, the texel snapping and the
+views are unchanged, so the texels read hold the same depths. The cover and water maps take their whole layers.
 
 #### Modern lighting: ambient occlusion
 

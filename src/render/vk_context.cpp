@@ -4734,7 +4734,14 @@ VkCommandBufferInheritanceRenderingInfo VkContext::shadow_inheritance() const {
 
 void VkContext::set_shadow_state(VkCommandBuffer cmd, std::uint32_t cascade) const {
     VkViewport vp{0.0f, 0.0f, static_cast<float>(shadow_size_), static_cast<float>(shadow_size_), 0.0f, 1.0f};
+    // A cascade's casters only where the view can read it (set_shadow_scissors), inside the layer.
     VkRect2D scissor{{0, 0}, {shadow_size_, shadow_size_}};
+    if (cascade < kShadowCascades) {
+        const ShadowRect& r = shadow_scissor_[cascade];
+        const std::uint32_t x = std::min(r.x, shadow_size_), y = std::min(r.y, shadow_size_);
+        scissor = {{static_cast<std::int32_t>(x), static_cast<std::int32_t>(y)},
+                   {std::min(r.width, shadow_size_ - x), std::min(r.height, shadow_size_ - y)}};
+    }
     vkCmdSetViewport(cmd, 0, 1, &vp);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
     // Seen from straight above, steep surfaces (tree cones, leaf cards) would be pushed under the ground by a
