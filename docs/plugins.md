@@ -3430,7 +3430,7 @@ provider leaves the current renderer running. After a rebuild the client recheck
 server rules did not change. A failure after admission warns the player without disconnecting them.
 
 An active upscaler the policy refuses, or whose loaded files no longer match its installed add-on, refuses entry with
-instructions to pick another and restart. Under `default = deny`, list permitted ones in `allow` (built-ins need no
+instructions to pick another and use Apply or restart. Under `default = deny`, list permitted ones in `allow` (built-ins need no
 entry). Requiring one excludes players whose hardware cannot run it.
 
 #### What a policy does not reach
