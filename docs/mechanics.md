@@ -209,13 +209,16 @@ a frame:
 4. The effect cache rebuild gives 2 or 5 from the levitate buffs, else 0. It keeps mode 1, a rider takes its mount's
    mode, and a no-levitation zone forces 0. Checked: `ReCacheSpellEffects` @0x438910, `UpdateLevitationState` @0x433480.
 
-The rebuild runs only when the cache is cleared, so a server-set mode lasts until the buffs next change: after GM
-`#set flymode 3` or `#set flymode 0`, the next buff landing or fading resets it; `#set flymode 1` survives buff
-changes except a levitate buff landing or fading, and a no-levitation zone grounds it at the next rebuild.
+The next rebuild resets a server-set mode such as GM `#set flymode 3` or `#set flymode 0`. Mode 1 survives a
+rebuild unless the zone forbids levitation. A levitate spell landing or fading can still replace it as above.
 
-Hailstone sees the buff slots, not the packets that clear the cache: a slot whose spell changes is a rebuild, one that
-loses a levitate spell a fade, one that gains one a landing (docs/unknowns.md). Zoning applies the spawn record, then
-rebuilds.
+When a player refreshes levitation, EQEmu can fade the old buff, send the player mode 0 and put the same spell
+back in the same slot before the next movement step. The new levitation mode goes only to other players
+(`Mob::BuffFadeBySlot` and `Mob::SpellEffect`). Hailstone tracks the player's OP_Buff updates, spells added
+or replaced by OP_BuffCreate and buffs placed by `HitBySpell`. The next step rebuilds from the final buffs
+even when the slot looks unchanged. An unchanged icon list alone leaves the server's mode in place.
+Slot changes still identify levitation gains and losses (docs/unknowns.md). Zoning applies the spawn record,
+then rebuilds.
 
 Tests: `tests/movement_test.cpp`, `tests/fly_mode_test.cpp`, `tests/movement_inputs_test.cpp`.
 
