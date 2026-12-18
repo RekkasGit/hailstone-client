@@ -8,10 +8,13 @@
 #include <utility>
 
 #include "assets/pfs.h"
+#include "assets/spell_effects.h"
 #include "assets/texture.h"
 #include "core/byte_io.h"
 #include "game_files.h"
 #include "render/gpu.h"
+#include "render/particle_textures.h"
+#include "scratch_dir.h"
 #include "ui/ui_textures.h"
 
 using namespace hailstone::assets;
@@ -491,6 +494,42 @@ TEST_CASE("WLD BMP rows: flipped to the meshes' bottom-origin UVs; DDS untouched
     REQUIRE(img);
     CHECK(pixel(*img, 0, 0, 0) == Px{255, 0, 0, 255}); // the file's bottom row first
     CHECK(pixel(*img, 0, 0, 1) == Px{0, 0, 255, 255});
+}
+
+TEST_CASE("Particle rows: WLD notes and DDS flames face up, EDD sprites keep the first row on top") {
+    using namespace hailstone;
+    test::ScratchDir dir("particle_rows");
+    GameDir game(dir.path());
+    // The same four corners stored bottom first. WLD uses either format under a .bmp name.
+    const auto bitmap = bmp(2, 2, 8, {0xff0000, 0x00ff00, 0x0000ff, 0xffffff}, {0, 1, 0, 0, 2, 3, 0, 0});
+    auto dds = dds_header({.width = 2, .height = 2, .r = 0xff0000, .g = 0xff00, .b = 0xff});
+    for (auto color : {0xff0000u, 0x00ff00u, 0x0000ffu, 0xffffffu}) dds.le(color);
+    const auto note = render::load_particle_texture("note.bmp", bitmap, game);
+    const auto flame = render::load_particle_texture("flame.bmp", dds.take(), game);
+    REQUIRE(note.image);
+    REQUIRE(flame.image);
+
+    EmitterDefinition cloud;
+    cloud.texture_frames = {"note.bmp"};
+    auto check_corners = [&](const render::LoadedParticleTexture& texture) {
+        const auto top = render::particle_rows_bottom_up(cloud, texture.bmp) ? 1u : 0u;
+        CHECK(pixel(*texture.image, 0, 0, top) == Px{0, 0, 255, 255});
+        CHECK(pixel(*texture.image, 0, 1, top) == Px{255, 255, 255, 255});
+        CHECK(pixel(*texture.image, 0, 0, 1 - top) == Px{255, 0, 0, 255});
+        CHECK(pixel(*texture.image, 0, 1, 1 - top) == Px{0, 255, 0, 255});
+    };
+    check_corners(note); // a single bitmap, as on the bard epic
+    cloud.texture_frames.push_back("flame.bmp");
+    check_corners(flame);
+    check_corners(note);
+
+    EmitterDefinition environment;
+    environment.texture = "flame.bmp";
+    environment.frames = 1;
+    CHECK_FALSE(render::particle_rows_bottom_up(environment, flame.bmp));
+    environment.frames = 16;
+    CHECK_FALSE(render::particle_rows_bottom_up(environment, flame.bmp));
+    CHECK_FALSE(render::particle_rows_bottom_up(environment, note.bmp));
 }
 
 TEST_CASE("RLE8 BMP") {
