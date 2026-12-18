@@ -3563,6 +3563,7 @@ void ZoneRenderer::share_light_grid(FrameInfo& frame) {
     frame.lamp_grid = scene_sets_[frame.frame_slot];
     particle_lamps_.set_strength(scene_.lighting.vision.w);
     frame.particle_lamps = particle_lamps_.grid.width ? &particle_lamps_ : nullptr;
+    frame.shadowed_lamps = lamp_shadow_written_[frame.frame_slot];
 }
 
 void ZoneRenderer::update_light_grid(std::uint32_t frame_slot) {

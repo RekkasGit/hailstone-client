@@ -1079,6 +1079,11 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "zone_light")
         return render::zone_light_choice(render::parse_zone_light_rate(config_.get_string("display.zone_light", "off"))
                                              .value_or(render::ZoneLightRate::Off));
+    // Hailstone: Character Lamp Light (render/actor_lamps.h), Exact by default; applied at once.
+    if (name == "actor_lamps")
+        return render::actor_lamp_choice(
+            render::parse_actor_lamp_light(config_.get_string("display.actor_lamps", "exact"))
+                .value_or(render::ActorLampLight::Exact));
     // Hailstone: the far sun cascades kept between frames (render/shadows.h ShadowCascadeCache), on by default.
     if (name == "shadow_keep") return config_.get_bool("display.shadow_keep", true) ? 1 : 0;
     if (name == "color_grade") return config_.get_bool("display.color_grade", true) ? 1 : 0;
@@ -1317,6 +1322,9 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
     } else if (name == "zone_light") {
         const render::ZoneLightRate rate = render::zone_light_from_choice(value);
         config_.set("display.zone_light", std::string(render::zone_light_rate_name(rate)));
+    } else if (name == "actor_lamps") {
+        const render::ActorLampLight mode = render::actor_lamp_from_choice(value);
+        config_.set("display.actor_lamps", std::string(render::actor_lamp_light_name(mode)));
     } else if (name == "light_shadows") {
         config_.set_int("display.light_shadows", std::clamp(value, 0, static_cast<int>(render::kMaxPointShadows)));
     } else if (name == "shadows") {
