@@ -574,6 +574,90 @@ TEST_CASE("UCS late replies from an abandoned endpoint cannot authenticate its r
     CHECK(events.front().fields == std::vector<std::string>{"SOE.EQ.test.Hero"});
 }
 
+TEST_CASE("UCS can refresh a key only after login and for the same endpoint and identity") {
+    UcsRig rig;
+    REQUIRE(rig.start());
+    auto info = identity(rig.peer.port());
+    CHECK(rig.chat.keep_connection(info)); // duplicate while waiting for the login reply
+    info.mail_key = "87654321";
+    CHECK_FALSE(rig.chat.keep_connection(info));
+    REQUIRE(rig.authenticate());
+    SUBCASE("different host") { info.host = "localhost"; }
+    SUBCASE("different port") { info.port = info.port == 1 ? 2 : 1; }
+    SUBCASE("different world") { info.server_short_name = "other"; }
+    SUBCASE("different character") { info.character = "Alt"; }
+    SUBCASE("different connection type") { info.connection_type = 'C'; }
+    CHECK_FALSE(rig.chat.keep_connection(info));
+}
+
+TEST_CASE("UCS zoning keeps manual and saved channels when world rotates the chat key") {
+    ManualClock clock;
+    clock.hold();
+    plugin::Hooks hooks;
+    auto options = quick_options();
+    options.session.clock = clock.source();
+    options.hooks = &hooks;
+    auto config = MockConfig::standard();
+    config.send_chat_server = true;
+    Rig rig(std::move(config), options);
+    rig.conn.set_ui_ini([](std::string_view section, std::string_view key) -> std::optional<std::string> {
+        if (section == "ChatManager" && key == "ChannelAutoJoin") return "General";
+        return std::nullopt;
+    }, {});
+    auto& peer = rig.server.ucs;
+    auto& sent = rig.server.ucs_log;
+    const auto login = [&](std::string_view key) {
+        REQUIRE(rig.until([&] { return !sent.empty(); }));
+        REQUIRE(sent.front().opcode == 0x01);
+        CHECK(sent.front().data == strings(0x01, {"", "SOE.EQ.mock.Gennro", key}).data);
+        peer.send_reliable(mailbox_reply("SOE.EQ.mock.Gennro", 1));
+        REQUIRE(rig.until([&] { return sent.size() >= 3; })); // login, mail forwarding, autojoin
+        CHECK(sent[2].data == strings(0x02, {"", "join General"}).data);
+        peer.send_reliable(strings(0x02, {"General"}));
+        REQUIRE(rig.until([&] { return rig.conn.chat_channels() == std::vector<std::string>{"General"}; }));
+    };
+    const auto check_no_more_joins = [&] {
+        rig.conn.send_command("/list"); // reliable marker after any extra join
+        REQUIRE(rig.until([&] { return sent.size() >= 4; }));
+        CHECK(sent[3].data == strings(0x02, {";list", ""}).data);
+    };
+    REQUIRE(rig.to_zone());
+    login("U12345678");
+    rig.conn.send_command("/join Trade");
+    REQUIRE(rig.until([&] {
+        return std::any_of(rig.server.zone_log.begin(), rig.server.zone_log.end(), [](const AppPacket& p) {
+            if (p.opcode != to_wire(Op::ChannelMessage)) return false;
+            const auto message = decode_channel_message(p);
+            return message && message->channel == 20 && message->message == "[join Trade";
+        });
+    }));
+    peer.send_reliable(strings(0x02, {"General,Trade"}));
+    const std::vector<std::string> joined{"General", "Trade"};
+    REQUIRE(rig.until([&] { return rig.conn.chat_channels() == joined; }));
+
+    // The mock normally repeats the original key on every world entry.
+    hooks.on_packet(plugin::Hooks::kClient, plugin::Stream::World, plugin::Direction::In, to_wire(Op::SetChatServer2),
+                    [&](AppPacket& p) {
+                        p = strings(p.opcode, {"127.0.0.1," + std::to_string(peer.port()) + ",mock.Gennro,U87654321"});
+                        return plugin::Flow::Continue;
+                    });
+    rig.server.request_zone_change(1, 20.0f, 10.0f, 3.0f);
+    REQUIRE(rig.until([&] { return rig.server.zone_entries == 2 && rig.conn.state() == ConnectionState::InZone; }));
+    REQUIRE(rig.conn.chat_server_connected());
+    CHECK(rig.conn.chat_channels() == joined);
+    check_no_more_joins();
+    CHECK(peer.sessions() == 1);
+
+    // A real link loss still needs the latest key and only the saved autojoin.
+    peer.send_disconnect();
+    REQUIRE(rig.until([&] { return !rig.conn.chat_server_connected() && rig.conn.chat_channels().empty(); }));
+    sent.clear();
+    clock.advance(5s);
+    login("U87654321");
+    check_no_more_joins();
+    CHECK(peer.sessions() == 2);
+}
+
 TEST_CASE("UCS add-ons: two stock UCS sessions exchange a request and reply across zones without hailstone.cfg") {
     // Each rig has its own UDP session. The mock UCS forwards the actual message bytes from one
     // session to the other and supplies the sending character, just as it does for ordinary chat.
