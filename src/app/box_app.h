@@ -15,7 +15,10 @@
 #include <string>
 #include <string_view>
 
+#include "app/actions_ui.h"
 #include "app/player_step.h"
+#include "app/stats_ui.h"
+#include "core/config.h"
 #include "assets/regions.h"
 #include "core/box_status.h"
 #include "core/step_clock.h"
@@ -48,10 +51,13 @@ const char* box_usage();
 // they are built), and the window's per-step rules on it (app/player_step.h) at the game clock's 60 steps a second.
 class BoxBody {
 public:
-    explicit BoxBody(const GameDir& game);
+    // `config_path`: the settings the abilities read (the key map's UseWASDDefault and the like); empty: defaults.
+    BoxBody(const GameDir& game, std::filesystem::path config_path);
+    ~BoxBody();
     // Once a loop pass, after the connection's update: the zone the connection asks for is loaded, the body is
-    // placed at the zone-in, and each of `steps` moves it.
-    void update(net::GameConnection& conn, std::span<const core::StepClock::Step> steps);
+    // placed at the zone-in, the character sheet and the skill timers run, and each of `steps` moves it.
+    // `origin_s`: the steady clock's seconds at the steps' 0 ms (/follow's and /nav's clock).
+    void update(net::GameConnection& conn, std::span<const core::StepClock::Step> steps, double origin_s);
     // A new connection (after a camp to character select, say): its hooks are set again at the next zone-in.
     void reset();
 
@@ -60,12 +66,19 @@ public:
     bool collision_loaded() const { return collision_.has_value(); }
     const game::CollisionMesh* collision() const { return collision_ ? &*collision_ : nullptr; }
     const PlayerStep& step() const { return step_; }
+    // The character as the window's stats window builds it (null before the first in-zone pass), and the
+    // abilities: the window's own classes, run here with nothing drawn.
+    const game::mechanics::Character* character() const { return stats_.character(); }
+    ActionsUi& actions() { return *actions_; }
 
 private:
     void load(const std::string& short_name);
-    void run_step(net::GameConnection& conn, const core::StepClock::Step& st);
+    void run_step(net::GameConnection& conn, const core::StepClock::Step& st, double origin_s);
 
     const GameDir& game_;
+    Config config_;
+    std::unique_ptr<ActionsUi> actions_;
+    StatsUi stats_;
     PlayerStep step_;
     std::optional<game::CollisionMesh> collision_;
     assets::ZoneRegions regions_;
@@ -88,6 +101,7 @@ public:
         std::string saved_world;    // the account's
         std::string last_world;     // the server's last played (hailstone.ini), used when the account has none
         std::string character;      // box_login_character's answer: empty stays at character select
+        std::filesystem::path config_path; // hailstone.ini (the abilities' settings); empty: defaults (tests)
         net::ConnectionOptions options;
         // Tests: the mock world listens on a port of its own, not the ticket's 9000.
         std::function<void(net::WorldTicket&)> adjust_ticket;
@@ -113,6 +127,7 @@ public:
     net::GameConnection* connection() { return conn_.get(); }
     const net::LoginClient* login() const { return login_.get(); }
     const BoxBody& body() const { return body_; }
+    BoxBody& body() { return body_; }
 
 private:
     void update_login();

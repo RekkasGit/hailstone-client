@@ -459,7 +459,12 @@ Measurements are made in the step whose decision they inform, not before any cod
          DoTeleportB. The box (`BoxBody`) loads only the zone's collision and regions, places the body at zone-in
          and steps it at the game clock's 60 a second. Tested against the mock server (placement, position reports,
          a server move to another zone), and with `EQ_GAME_DIR` a body standing on a real zone's floor.
-       - Stage 2: melee (the swing timers now in `ActionsUi`) and `/follow`, so a box swings and follows.
+       - Stage 2, done: melee and `/follow`. The step's melee (`melee_before`, `melee_after`) and `/follow`
+         (`follow`, with its state) moved into `PlayerStep`. The window's `ActionsUi` (the skill and swing timers)
+         and `StatsUi` (the character sheet) need nothing drawn, so the box runs its own of each: once a pass the
+         sheet and the skill timers, each step the swing timers and the attacks. `/follow` in a box follows by the
+         original's straight line until it has a navigator (1a-3). Tested with `EQ_GAME_DIR`: a box swings at an NPC
+         in front of it, and a quit camps and stays camping.
        - Stage 3: mounts and boats, the doors' collision (see "Doors in a box").
        - `/nav` in the box comes with the plugins and scripts (1a-3), which are what ask for it.
      - 1a-3, automation: `AutomationEnv`, the CPU-only ImGui context, `${EverQuest.Server}`, `Navigator`.
@@ -502,12 +507,12 @@ source: each piece is reviewed against this design and built here, from scratch 
 taken, changed or avoided on its merits. Record each piece reviewed here.
 
 Reviewed: their design pages (the design reference, the operator guide, the drive plan and the crew review) and
-their code: the `headless` branch of andude2/hailstone-client at 96aec9da. It shares this repository's first commit
-(3fdabc8a) and last merged this repository's `main` at 8a335307 (2026-12-14); the headless work is about 24,000
-added lines over that. The pieces worth taking are below; the rest (parking the played character, the frozen
-control lease, the separate crew supervisor, drive files for discovery, their plugin ABI table) does not fit this
-design. Nothing is merged or cherry-picked from their branch: a piece is ported by applying its diff to a new branch
-(AGENTS.md).
+their code: the `headless` branch of andude2/hailstone-client at 96aec9da, and again at 9d80b664 after it merged
+this repository's `main` (its box does no melee and stops `/follow` instead of running it). It shares this
+repository's first commit (3fdabc8a); the headless work is about 24,000 added lines over `main`. The pieces worth
+taking are below; the rest (parking the played character, the frozen control lease, the separate crew supervisor,
+drive files for discovery, their plugin ABI table) does not fit this design. Nothing is merged or cherry-picked
+from their branch: a piece is ported by applying its diff to a new branch (AGENTS.md).
 
 | Piece | Their approach | Here |
 |---|---|---|

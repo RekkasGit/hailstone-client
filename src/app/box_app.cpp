@@ -88,11 +88,17 @@ BoxOptions parse_box_args(std::span<const std::string_view> args) {
     return o;
 }
 
-BoxBody::BoxBody(const GameDir& game) : game_(game) {}
+BoxBody::BoxBody(const GameDir& game, std::filesystem::path config_path) : game_(game), stats_(game) {
+    if (!config_path.empty()) config_.load(config_path);
+    actions_ = std::make_unique<ActionsUi>(config_, std::move(config_path));
+}
+
+BoxBody::~BoxBody() = default;
 
 void BoxBody::reset() {
     ready_ = false;
     hooked_ = nullptr;
+    stats_.forget(); // its player reads the last connection's spell table
 }
 
 void BoxBody::load(const std::string& short_name) {
@@ -120,7 +126,7 @@ void BoxBody::load(const std::string& short_name) {
     log::info("box: zone {} collision loaded in {} ms ({} triangles)", short_name, ms, collision_->triangles().size());
 }
 
-void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock::Step> steps) {
+void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock::Step> steps, double origin_s) {
     using S = net::ConnectionState;
     if (auto z = conn.take_zone_to_load()) {
         ready_ = false;
@@ -147,13 +153,28 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
         }
         log::info("box: in {} at ({:.1f}, {:.1f}, {:.1f})", zone_, step_.feet.x, step_.feet.y, step_.feet.z);
     }
-    for (const auto& st : steps) run_step(conn, st);
+    // Once a pass, as the window once a frame (ClientApp::update_in_game_ui): the character sheet, then the skill
+    // timers, the hide-while-moving check and the server's answers. Their messages go to the log.
+    stats_.update(conn);
+    actions_->update(conn, stats_.character(), step_.ability_view(conn, collision_ ? &*collision_ : nullptr));
+    for (auto& [text, color] : actions_->take_messages()) log::info("box: {}", text);
+    for (const auto& st : steps) run_step(conn, st, origin_s);
 }
 
-void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& st) {
+void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& st, double origin_s) {
     // The window's step (ClientApp::update_player's run_step) without what only a window has: no keys, camera or
-    // sounds. Not yet: /nav and /follow (with the plugins and scripts, step 1a-3), melee, mounts and boats.
+    // sounds. Not yet: /nav (with the plugins and scripts, step 1a-3), mounts and boats.
     MovementKeys keys;
+    const game::CollisionMesh* collision = collision_ ? &*collision_ : nullptr;
+    const float dt_step = static_cast<float>(st.elapsed_ms) / 1000.0f;
+    const double now_s = origin_s + static_cast<double>(st.ms) / 1000.0;
+    // /follow (no mesh help until the box has a navigator, 1a-3: the original's straight-line follow).
+    const Navigator::Frame nf = step_.nav_frame(conn, now_s, false);
+    const auto followed = step_.follow(conn, nullptr, collision, regions_.empty() ? nullptr : &regions_, nf, keys,
+                                       false, false, dt_step, now_s);
+    const game::mechanics::Character* ch = stats_.character();
+    const auto melee = step_.melee_before(conn, actions_.get(), ch, ready_,
+                                          [&] { return step_.ability_view(conn, collision); });
     if (conn.player_status().dead) keys = MovementKeys{}; // dead: no moving until the server moves us to the bind point
     if (const game::Spawn* me = game::controlled_spawn(conn.world())) step_.fit_body(*me);
     const assets::ZoneRegions* regions = regions_.empty() ? nullptr : &regions_;
@@ -172,13 +193,20 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
     const auto now_ms = static_cast<std::uint32_t>(st.ms + 1); // the step's time, as the window's
     PlayerMovement::Frame frame =
         step_.movement.update(keys, step_.yaw, step_.pitch, static_cast<float>(st.elapsed_ms), now_ms, conn, regions,
-                              step_.floor_offset, &world, nullptr, st.elapsed_ms);
+                              step_.floor_offset, &world, ch, st.elapsed_ms);
+    step_.melee_after(conn, *actions_, ch, melee, frame);
     step_.pitch = std::clamp(frame.pitch, -1.5f, 1.5f);
     step_.feet = frame.feet;
+    // EQPlayer::TurnOffAutoFollow (no player keys in a box: only the follow's own strafe could end it, and does not).
+    const auto& enhanced = followed.enhanced_profile;
+    if (frame.follow_off && conn.follow_target() && !step_.follow_assist_strafed &&
+        (!enhanced || (enhanced->flags & game::FollowCancelOnMove)))
+        conn.stop_follow(true);
     step_.report(conn, frame, regions, collision_ ? &*collision_ : nullptr, conn.eye_id() != 0);
 }
 
-BoxLogin::BoxLogin(const GameDir& game, Setup setup) : game_(game), setup_(std::move(setup)), body_(game) {
+BoxLogin::BoxLogin(const GameDir& game, Setup setup)
+    : game_(game), setup_(std::move(setup)), body_(game, setup_.config_path) {
     character_ = setup_.character;
     clock_.set_fixed(true); // the game clock's 60 steps a second (the window's game.fixed_step default)
 }
@@ -286,7 +314,8 @@ void BoxLogin::update_connection() {
     conn_->update();
     // Nobody reads the chat yet (the plugins will, step 1a-3): it is let go so it does not pile up.
     while (conn_->poll_chat()) {}
-    body_.update(*conn_, steps);
+    body_.update(*conn_, steps,
+                 std::chrono::duration<double>(started_.time_since_epoch()).count());
     using S = net::ConnectionState;
     switch (conn_->state()) {
     case S::CharacterSelect:
@@ -445,6 +474,7 @@ int run_box(const BoxOptions& options) {
     setup.last_world = config.get_string("login.last_world." + profile->id);
     setup.character = box_login_character(account->character, options.character, options.no_enter);
     setup.options = box_connection_options(*profile, game, config);
+    setup.config_path = default_config_path();
 
     // The account's box files (core/box_status.h): its lock for as long as the box runs, its status when it
     // changes, its commands taken every half second, all off the loop's thread but the lock.

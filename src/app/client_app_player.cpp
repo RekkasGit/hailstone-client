@@ -822,135 +822,12 @@ void ClientApp::update_player(float dt) {
                                static_cast<double>(st.ms) / 1000.0;
         // What the navigation steers by (app/navigator.h): last frame's place, water and breath.
         const Navigator::Frame nf = player_step_.nav_frame(*conn_, nav_now, player_moved);
-        follow_assist_strafed_ = false;
-        const bool was_enhanced = conn_->enhanced_follow_active();
-        auto enhanced_profile = conn_->active_follow_profile();
-        if (enhanced_profile && (enhanced_profile->flags & game::FollowCancelOnMove) &&
-            (player_moved || player_autorun_pressed)) {
-            conn_->stop_follow(true);
-            enhanced_profile.reset();
-        }
-        if ((was_enhanced || enhanced_follow_motion_) && !enhanced_profile) {
-            movement_.set_autorun(0);
-            follow_logged_ = 0;
-            follow_move_ = false;
-        }
-        enhanced_follow_motion_ = enhanced_profile.has_value();
-        // /follow: ProcessControls runs PlayerClient::FollowPlayerAI (game/follow.h) while the player can move
-        // (standing or ducking, not frozen); it turns the heading, sets autorun (0xddf720) and the run mode
-        // (0xddf670). Turn, strafe and back keys end it (TurnOffAutoFollow, after the movement update).
-        // ProcessControls does nothing while the interface is locked (/safelock).
-        // A Hailstone change, switchable (nav.follow, /nav option follow): the navigation mesh helps where the straight
-        // line fails (app/navigator.h assist_follow): round walls and corners, unstuck, and on up to the navigator's
-        // leash instead of the original's 200.
-        if (std::uint32_t follow = conn_->interface_locked() || conn_->eye_id() ? 0 : conn_->follow_target()) {
-            auto it = conn_->world().spawns.find(follow);
-            std::uint8_t stand = conn_->player_status().stand_state;
-            if (nav_ && nav_->status().active) nav_->stop(""); // a /follow replaces a /nav walk
-            if (it == conn_->world().spawns.end()) {
-                conn_->stop_follow(false);
-            } else if (stand == net::kStandStanding || stand == net::kStandCrouching) {
-                const game::Spawn& t = it->second;
-                const glm::vec3 body = feet_ + glm::vec3(0, 0, floor_offset_);
-                glm::vec3 me = game::world_to_server(body);
-                glm::vec3 to = game::world_to_server(t.position);
-                game::FollowInput fi;
-                fi.y = me.y;
-                fi.x = me.x;
-                fi.z = me.z;
-                fi.heading = game::yaw_to_heading(yaw_);
-                fi.height = floor_offset_;
-                fi.speed = last_speed_run_;
-                fi.target_y = to.y;
-                fi.target_x = to.x;
-                fi.target_z = to.z;
-                fi.target_height = t.heights.avatar_height;
-                fi.target_speed = t.speed_run;
-                fi.target_animation = t.is_corpse ? game::kFollowDeadAnimation : t.stand_state;
-                fi.distance = game::true_distance(me, to, 0.0f); // CDisplay::TrueDistance(..., 0): flat
-                // __CastRay(target, player): the line between them is clear.
-                fi.clear_line = !collision_ || collision_->line_of_sight(t.position, body);
-                const bool assist = !enhanced_profile && nav_ && nav_->follow_assist_on();
-                // At entry into the water the previous movement step can still report dry.
-                const bool swimming = !player_moved && zone_ && (zone_->regions.lookup(body).flags & 0xff) >= 5;
-                const bool target_wet = t.body_wet >= 5 || t.feet_wet >= 5;
-                const glm::vec3 target_feet = t.position - glm::vec3(0, 0, t.heights.avatar_height);
-                const float distance = fi.distance;
-                // With the mesh's help the follow keeps on past the original's 200, to the navigator's leash.
-                if (assist && fi.distance > game::kFollowTooFar && fi.distance <= Navigator::kFollowLeash)
-                    fi.distance = game::kFollowTooFar;
-                game::FollowStep step;
-                if (enhanced_profile) {
-                    const auto direct = game::profiled_follow_step(fi, *enhanced_profile,
-                        follow_logged_ == follow && follow_move_, pitch_ * 256.0f / glm::pi<float>(), dt_step);
-                    step.heading = direct.heading;
-                    step.move = direct.move;
-                    step.run = (enhanced_profile->flags & game::FollowPreserveRun) ? conn_->running() : game::follow_step(fi).run;
-                    if (enhanced_profile->flags & game::FollowLookPitch) {
-                        pitch_ = direct.pitch * glm::pi<float>() / 256.0f;
-                        wheel_follow_pitch_offset_ = 0.0f;
-                    }
-                } else {
-                    step = game::follow_step(fi);
-                }
-                if (step.stop_message) {
-                    conn_->stop_follow_with(*step.stop_message);
-                    if (nav_) nav_->end_follow();
-                } else {
-                    Navigator::FollowAssist help;
-                    if (assist) {
-                        // A clear route between swimmers can be taken directly at the leader's depth.
-                        if (swimming && target_wet && fi.clear_line) nav_->end_follow();
-                        else help = nav_->assist_follow(feet_, target_feet, fi.clear_line, nav_now);
-                    }
-                    if (help.detour) {
-                        // The original's bands (stop inside 15 + both heights, walk inside 30 + both when the target is
-                        // slower), measured along the path.
-                        yaw_ = help.steer.yaw;
-                        float heights = fi.target_height + fi.height;
-                        step.move = help.remaining >= 15.0f + heights;
-                        step.run = !(help.remaining < heights + 30.0f && (fi.target_speed < fi.speed || fi.speed == 0.0f));
-                        if (help.steer.jump) mk.jump = true;
-                        mk.strafe_left = help.steer.strafe < 0;
-                        mk.strafe_right = help.steer.strafe > 0;
-                        follow_assist_strafed_ = help.steer.strafe != 0;
-                    } else {
-                        yaw_ = game::heading_to_yaw(step.heading);
-                    }
-                    if (swimming) {
-                        auto swim_frame = nf;
-                        swim_frame.swimming = true;
-                        if (assist && (help.detour || !target_wet || Navigator::swim_needs_air(swim_frame))) {
-                            // The mesh still steers detours and keeps its shore and breathing rules.
-                            const glm::vec3 aim = help.detour ? help.aim : target_feet;
-                            const auto along = help.detour ? std::optional<glm::vec3>(help.along) : std::nullopt;
-                            if (step.move) {
-                                if (auto p = nav_->swim_pitch(swim_frame, aim, along, help.detour && help.shore)) {
-                                    pitch_ = *p;
-                                    wheel_follow_pitch_offset_ = 0.0f;
-                                    mk.follow_swim = game::mechanics::SwimSteering{*p * 256.0f / glm::pi<float>(), false};
-                                }
-                            }
-                        } else {
-                            const auto swim = game::follow_swim_step(fi, step.move);
-                            mk.follow_swim = game::mechanics::SwimSteering{swim.pitch, swim.vertical_only};
-                        }
-                    }
-                    if (follow_logged_ != follow || step.move != follow_move_ || (step.move && step.run != follow_run_) ||
-                        help.detour != follow_detour_)
-                        log::debug("follow: {} at distance {:.1f} (heading {:.1f}){}", step.move ? (step.run ? "run" : "walk") : "stop",
-                                   distance, step.heading, help.detour ? std::format(", round by the mesh ({:.0f} to go)", help.remaining) : "");
-                    follow_logged_ = follow;
-                    follow_move_ = step.move;
-                    follow_run_ = step.run;
-                    follow_detour_ = help.detour;
-                    movement_.set_autorun(step.move ? 1 : 0);
-                    if (step.move && conn_->running() != step.run) conn_->set_running(step.run);
-                }
-            }
-        } else if (nav_) {
-            nav_->end_follow();
-        }
+        // /follow (app/player_step.h): the heading, autorun and run mode, with the mesh's help where it is on.
+        const auto followed = player_step_.follow(*conn_, nav_.get(), collision_ ? &*collision_ : nullptr,
+                                                  zone_ ? &zone_->regions : nullptr, nf, mk, player_moved,
+                                                  player_autorun_pressed, dt_step, nav_now);
+        if (followed.pitch_set) wheel_follow_pitch_offset_ = 0.0f;
+        const auto& enhanced_profile = followed.enhanced_profile;
         // Navigation (app/navigator.h): /nav and /moveto steer as /follow does, by the heading and the movement keys,
         // so the walk keeps the movement rules. The player's own turn, move or strafe keys end it, as they end /follow.
         if (nav_ && !conn_->eye_id())
@@ -1053,22 +930,10 @@ void ClientApp::update_player(float dt) {
                 }
             }
         }
-        // Melee (game/mechanics/melee.h): DoPassageOfTime's swing timers set the ready flags, ProcessControls (in the
-        // movement update) turns a set flag into DoAttack(13 / 14) while auto attack is on.
+        // Melee's swing timers before the movement update (app/player_step.h).
         const game::mechanics::Character* melee_ch = stats_ui_ ? stats_ui_->character() : nullptr;
-        const bool melee_on = actions_ui_ && player_ready_ && melee_ch;
-        AbilityView melee_view;
-        {
-            auto& cs = movement_.controls_state();
-            if (melee_on) {
-                melee_view = ability_view();
-                actions_ui_->melee_timers(*conn_, melee_ch, melee_view);
-                cs.primary_ready = actions_ui_->attack_state().primary_ready;
-                cs.secondary_ready = actions_ui_->attack_state().secondary_ready;
-            }
-            cs.attack_on = melee_on && conn_->auto_attack(); // __Attack
-            cs.local_null = conn_->world().player() == nullptr;
-        }
+        const auto melee = player_step_.melee_before(*conn_, actions_ui_.get(), melee_ch, player_ready_,
+                                                     [this] { return ability_view(); });
         // At the helm of a small boat (OP_ControlBoat, game/boats.h steer_boat): the movement keys sail it; the player
         // stands still on its deck and is carried.
         const bool at_helm = !conn_->eye_id() && conn_->controlled_boat() && conn_->controlled_boat() == conn_->standing_on();
@@ -1115,12 +980,7 @@ void ClientApp::update_player(float dt) {
                 actor_renderer_->set_player_motion({true, body.velocity, body.speed_run, body.feet_wet, body.body_wet,
                     body.speed_heading, conn_->auto_attack(), false, body.colliding_type});
         }
-        if (melee_on) {
-            const auto& cs = movement_.controls_state();
-            actions_ui_->attack_state().primary_ready = cs.primary_ready;
-            actions_ui_->attack_state().secondary_ready = cs.secondary_ready;
-            for (std::int32_t slot : frame.attacks) actions_ui_->melee_attack(*conn_, melee_ch, melee_view, slot);
-        }
+        if (actions_ui_) player_step_.melee_after(*conn_, *actions_ui_, melee_ch, melee, frame);
         for (const auto& line : frame.messages) game_view_.chat.add(ui::ChatChannel::System, line);
         conn_->set_speed_run(frame.speed_run); // the spell book refuses to open while it is above 0
         if (frame.stand_state && !local_body_movement_) conn_->set_stand_state(*frame.stand_state, room_to_stand());

@@ -9,6 +9,7 @@
 
 #include "app/box_app.h"
 #include "app/login_launch.h"
+#include "game/coords.h"
 #include "game_files.h"
 #include "mock_server/harness.h"
 
@@ -120,9 +121,11 @@ TEST_CASE("box: logs in, plays the world and enters its character") {
     CHECK(rig.server.login_user == "tester");
     CHECK_FALSE(rig.box.done());
 
-    // Asked to quit in the world, it camps to the desktop and is not done until camped out.
+    // Asked to quit in the world, it camps to the desktop and is not done until camped out. (Only the camp's
+    // request is checked here: without the game's tables the character sheet is empty, and the HP it gives the
+    // connection stands the camper up again, in a window too. The game-files test below sees the camp go on.)
     rig.box.quit();
-    CHECK(rig.until([&] { return rig.box.connection()->state() == net::ConnectionState::Camping; }));
+    CHECK(rig.until([&] { return rig.server.camp_requests == 1; }));
     CHECK_FALSE(rig.box.done());
 }
 
@@ -195,6 +198,36 @@ TEST_CASE("box: with the game's files the body stands on the zone's floor") {
     const auto floor = rig.box.body().collision()->floor_below(feet + glm::vec3(0, 0, 2.0f), 0.0f);
     REQUIRE(floor);
     CHECK(std::abs(feet.z - *floor) < 0.5f);
+}
+
+TEST_CASE("box: with the game's files the character swings at its target") {
+    const GameDir* files = test::game_dir();
+    if (!files) return; // EQ_GAME_DIR unset (the character sheet needs the game's tables)
+    BoxRig rig("Gennro", MockConfig::standard(), files);
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.body().ready() && rig.box.body().character(); }, 60s));
+    (void)rig.until([] { return false; }, 1s); // (standing on the floor)
+    // A rat three units in front of the player.
+    const auto& step = rig.box.body().step();
+    const glm::vec3 at = step.feet + glm::vec3(0, 0, step.floor_offset) +
+                         3.0f * glm::vec3(std::cos(step.yaw), std::sin(step.yaw), 0.0f);
+    const glm::vec3 s = game::world_to_server(at);
+    rig.server.add_spawn(make_spawn("a_rat002", 150, 1, 54, s.x, s.y, s.z));
+    auto& conn = *rig.box.connection();
+    REQUIRE(rig.until([&] { return conn.world().spawns.count(150) != 0; }));
+    conn.set_target(150);
+    conn.set_auto_attack(true);
+    // The swing timers run in the box's step (ActionsUi's, as the window's): the first swing waits a whole delay.
+    REQUIRE(conn.auto_attack());
+    CHECK(rig.until([&] { return rig.box.body().actions().attack_state().last_primary != 0; }, 10s));
+
+    // Asked to quit, it camps to the desktop and stays camping (sitting), not done until camped out.
+    conn.set_auto_attack(false);
+    rig.box.quit();
+    REQUIRE(rig.until([&] { return conn.state() == net::ConnectionState::Camping; }));
+    (void)rig.until([] { return false; }, 2s);
+    CHECK(conn.state() == net::ConnectionState::Camping);
+    CHECK_FALSE(rig.box.done());
 }
 
 TEST_CASE("box: a refused login ends the box") {

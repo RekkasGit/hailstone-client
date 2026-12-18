@@ -2500,12 +2500,13 @@ private:
     // its parts (movement_, feet_, yaw_ ...) are references into it, so it must come first.
     PlayerStep player_step_;
     glm::vec3& last_velocity_ = player_step_.last_velocity; // the last frame's SpeedX/Y/Z (hide checks)
-    bool follow_detour_ = false;          // /follow's last step went round by the mesh (for the log)
-    bool follow_assist_strafed_ = false;  // this frame's strafe was /follow's mesh help, not the player's
+    bool& follow_detour_ = player_step_.follow_detour; // /follow's last step went round by the mesh (for the log)
+    bool& follow_assist_strafed_ = player_step_.follow_assist_strafed; // this frame's strafe was /follow's mesh help
     float& last_speed_run_ = player_step_.last_speed_run; // the last frame's SpeedRun (+0x7c, /follow's bands)
-    bool follow_move_ = false, follow_run_ = false; // the last follow step (for the log)
-    bool enhanced_follow_motion_ = false; // only this controller owns the generated autorun bit
-    std::uint32_t follow_logged_ = 0;
+    bool& follow_move_ = player_step_.follow_move; // the last follow step (for the log)
+    bool& follow_run_ = player_step_.follow_run;
+    bool& enhanced_follow_motion_ = player_step_.enhanced_follow_motion; // it owns the generated autorun bit
+    std::uint32_t& follow_logged_ = player_step_.follow_logged;
     std::size_t abilities_test_step_ = 0;         // --abilities-test
     Clock::time_point abilities_test_at_{};
     int melee_test_phase_ = 0;                   // --melee-test
