@@ -51,6 +51,13 @@ def this_platform():
     return f"{system}-{arch}" if system and arch else ""
 
 
+def install_platform(kind, packages, platform):
+    """Match addon_package_to_install in core/addon_manifest.cpp."""
+    if kind in PORTABLE or (kind == "hosted" and platform not in packages and "any" in packages):
+        return "any"
+    return platform
+
+
 def packages_of(manifest):
     """{platform: zip name} from the manifest's package lines."""
     found = {}
@@ -134,7 +141,7 @@ def main():
 
     # 4. Tried out: this machine's package, as the Add-ons screen picks it.
     if install:
-        plat = "any" if a.kind in PORTABLE else this_platform()
+        plat = install_platform(package.kind, packages, this_platform())
         if plat not in packages:
             sys.exit(f"--install: the release has no package for {plat or 'this platform'} "
                      f"(it has {', '.join(packages) or 'none'})")
