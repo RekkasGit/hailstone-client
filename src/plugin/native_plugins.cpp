@@ -752,6 +752,12 @@ public:
     std::optional<std::string> merchant_level(const net::GameConnection&, const net::Item& item) const override;
     std::optional<std::string> item_flags(const net::GameConnection&, const net::Item&,
                                          std::string_view) const override;
+    std::optional<std::string> aa_string(const net::GameConnection&, std::uint32_t id,
+                                         std::uint32_t type) const override {
+        if (!l_ || !h().aa_string) return std::nullopt;
+        const char* result = run(h().aa_string, id, type);
+        return result ? std::optional<std::string>(result) : std::nullopt;
+    }
     std::optional<std::string> item_description_append(const net::GameConnection&, const net::Item&) const override;
     std::uint64_t item_presentation_revision(const net::GameConnection&) const override {
         return l_ && h().item_presentation_revision ? run(h().item_presentation_revision) : 0;

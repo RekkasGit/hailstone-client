@@ -1073,7 +1073,7 @@ a related service elsewhere.
 
 - `command_line`, `follow_profile`, `mount_profile` and `merchant_right_click`
 - `item_flags`, `item_description_append`, `item_presentation_revision` and `loot_confirmation`
-- `world_frame`, `world_frame_result`, `zone_display_name` and `spell_id_limit`
+- `world_frame`, `world_frame_result`, `zone_display_name`, `spell_id_limit` and `aa_string`
 
 The baseline in `tools/data/public_api.json` covers the current ABI 4 declarations. An intentional break
 before 1.0 needs explicit review, a migration and a baseline update together. Keep existing `mq` names and
@@ -3638,6 +3638,11 @@ The roster is read with `get_raid_data_bulk` ("Buff, spawn, extended target, abi
 - `item_flags`, `item_description_append`, `item_presentation_revision` and `loot_confirmation` let an active
   extension supply plain text metadata and an extra loot question. They do not suppress the stock no-drop
   confirmation.
+- `aa_string(id, type)` lets a compiled server extension supply AA titles (dbstr type 1) and descriptions
+  (type 4). The host passes the rank's title or description string ID. Return a NUL-terminated string
+  that stays valid until the host copies it on return. An empty string answers the lookup. NULL lets the
+  next active provider answer, with the game folder's database as the fallback. This hook was appended
+  to ABI 4. Older hosts ignore it.
 - `zone_display_name(zone_id, instance_id)` changes only a display label (the HUD's and map's zone name), never
   protocol identity: the `Zone` TLO and `Zone.Name` keep the zone's long name.
 

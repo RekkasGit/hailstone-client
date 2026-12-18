@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Server add-ons can supply names and descriptions for alternate advancement abilities missing from the local game files.
 - Local add-on installs keep host slots and dependencies and accept portable hosted packages when no platform-specific package is available.
 - Add-on release helpers protect source and local installation folders from output cleanup, including abbreviated input options.
 - Animation packs can no longer supply a missing game animation when packs are switched off or a rule requests the game's own clip.
