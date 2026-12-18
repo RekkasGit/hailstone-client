@@ -2888,17 +2888,14 @@ private:
     float local_body_wheel_pitch_offset_ = 0.0f;
     // Riding (game/mounts.h): the link's questions answered from the models and the movement's room test
     // (client_app_player.cpp), and the mount the controls moved last frame (0: the player itself).
-    struct MountAnswers final : game::MountQueries {
+    // The mount answers are the body's (app/player_step.h), but for the mount point: a bone of the drawn models.
+    struct MountAnswers final : BodyMountAnswers {
         ClientApp* app = nullptr;
         bool mount_point(const game::Spawn& rider, const game::Spawn& mount) override;
-        bool can_i_fit_here() override;
-        double room_above() override;
-        bool ceiling_and_floor(float& ceiling, float& floor) override;
-        double room = 1e30; // the room do_stand's CanIFitHere left (+0x11b4 - +0x1070)
     };
     MountAnswers mount_answers_;
-    std::uint32_t riding_id_ = 0;
-    Clock::time_point riding_logged_{};
+    std::uint32_t& riding_id_ = player_step_.riding_id;
+    Clock::time_point& riding_logged_ = player_step_.riding_logged;
     void update_riding();
     // The vehicle spawns' models for the floor test and the walls (ZoneMoveWorld::Vehicle), placed each frame at the
     // pose they are drawn at from their triangles in the vehicle's frame, taken from the drawn model and taken again
@@ -2921,7 +2918,7 @@ private:
     void update_vehicles();
     // Hailstone: the live NPCs near the player as the movement sweep's walls (game/npc_collision.h), unless the
     // server's hailstone.cfg turns them off ([movement] npc_collision).
-    std::vector<game::NpcBody> npc_bodies_;
+    std::vector<game::NpcBody>& npc_bodies_ = player_step_.npc_bodies;
     void update_npc_bodies();
     // PlayerClient::TouchingSwitch for the local player on door `id` (game/mechanics/touching_switch.h); returns
     // whether pTouchingSwitch is cleared afterwards.

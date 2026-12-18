@@ -283,6 +283,67 @@ AbilityView PlayerStep::ability_view(const net::GameConnection& conn, const game
     return v;
 }
 
+// do_stand's own CanIFitHere(+0x64, 0) at the player's position, then the room between +0x11b4 and +0x1070.
+bool BodyMountAnswers::can_i_fit_here() {
+    if (!step || !conn) return true;
+    const game::Spawn* me = conn->world().player();
+    PlayerMovement::RoomCheck r{};
+    const std::uint32_t now = now_ms ? now_ms() : 0;
+    auto test = [&](const MoveWorld* world) {
+        r = step->movement.can_i_fit_here_now(world, step->floor_offset, me ? me->heights.length : 0.0f, now);
+    };
+    if (with_world) with_world(test);
+    else test(nullptr);
+    room = r.room;
+    return r.fits;
+}
+
+bool BodyMountAnswers::ceiling_and_floor(float& ceiling, float& floor) {
+    if (!step) return false;
+    auto c = step->movement.player_ceiling();
+    auto f = step->movement.floor_height();
+    if (!c || !f) return false;
+    ceiling = *c;
+    floor = *f;
+    return true;
+}
+
+void PlayerStep::update_riding(net::GameConnection& conn, game::MountQueries& answers) {
+    conn.set_mount_queries(&answers);
+    std::uint32_t cid = conn.eye_id() ? 0 : conn.controlled_id();
+    if (cid && cid == riding_id && std::chrono::steady_clock::now() - riding_logged > std::chrono::seconds(1)) {
+        riding_logged = std::chrono::steady_clock::now();
+        log::debug("riding: feet ({:.1f}, {:.1f}, {:.1f}) speed {:.3f}", feet.x, feet.y, feet.z, last_speed_run);
+    }
+    if (cid == riding_id) return;
+    if (cid) {
+        // do_stand: the mount took the player's physics block and spawn z; the player's speeds are 0.
+        log::debug("riding: mounted spawn {} (feet {:.2f} {:.2f} {:.2f})", cid, feet.x, feet.y, feet.z);
+    } else {
+        // The dismount: the rider took the mount's position (AttachRiderToMount on its own mount).
+        log::debug("riding: dismounted spawn {}", riding_id);
+    }
+    riding_id = cid;
+}
+
+void PlayerStep::update_npc_bodies(const net::GameConnection& conn,
+                                   const std::function<bool(std::uint32_t id, const game::Spawn& s)>& shown) {
+    npc_bodies.clear();
+    const auto& rules = conn.server_rules();
+    if (rules && rules->configured && !rules->npc_collision) return;
+    // Farther than this an NPC cannot meet the player's sweep in one frame.
+    constexpr float kNpcReach = 100.0f;
+    const std::uint32_t controlled = conn.controlled_id();
+    for (const auto& [id, s] : conn.world().spawns) {
+        if (!game::npc_blocks_player(s, controlled)) continue;
+        const glm::vec3 at = s.display_valid ? s.display_position : s.position;
+        if (glm::distance(at, feet) > kNpcReach) continue;
+        // An NPC the player does not see (invisible to them, an unseen marker, past the clip plane) is no wall.
+        if (shown && !shown(id, s)) continue;
+        npc_bodies.push_back(game::npc_body(s, at));
+    }
+}
+
 void PlayerStep::fit_body(const game::Spawn& me) {
     // AvatarHeight follows the spawn's heights (OP_ChangeSize, an illusion, CreatePlayerActor's fix-up): the
     // spawn's z stays, so the feet move by the difference. The body is the controlled spawn: the player, or

@@ -91,6 +91,17 @@ BoxOptions parse_box_args(std::span<const std::string_view> args) {
 BoxBody::BoxBody(const GameDir& game, std::filesystem::path config_path) : game_(game), stats_(game) {
     if (!config_path.empty()) config_.load(config_path);
     actions_ = std::make_unique<ActionsUi>(config_, std::move(config_path));
+    // The mount answers' room test in the zone's collision (no doors or moving parts in a box yet).
+    mount_answers_.step = &step_;
+    mount_answers_.with_world = [this](const std::function<void(const MoveWorld*)>& fn) {
+        if (!collision_) return fn(nullptr);
+        ZoneMoveWorld world(&*collision_, nullptr, regions_.empty() ? nullptr : &regions_);
+        fn(&world);
+    };
+    mount_answers_.now_ms = [this] { // (the steps' clock: milliseconds since its origin, as a step's now_ms)
+        const double now_s = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        return static_cast<std::uint32_t>((now_s - origin_s_) * 1000.0) + 1;
+    };
 }
 
 BoxBody::~BoxBody() = default;
@@ -127,6 +138,7 @@ void BoxBody::load(const std::string& short_name) {
 }
 
 void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock::Step> steps, double origin_s) {
+    origin_s_ = origin_s;
     using S = net::ConnectionState;
     if (auto z = conn.take_zone_to_load()) {
         ready_ = false;
@@ -176,6 +188,8 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
     const auto melee = step_.melee_before(conn, actions_.get(), ch, ready_,
                                           [&] { return step_.ability_view(conn, collision); });
     if (conn.player_status().dead) keys = MovementKeys{}; // dead: no moving until the server moves us to the bind point
+    mount_answers_.conn = &conn;
+    step_.update_riding(conn, mount_answers_);
     if (const game::Spawn* me = game::controlled_spawn(conn.world())) step_.fit_body(*me);
     const assets::ZoneRegions* regions = regions_.empty() ? nullptr : &regions_;
     if (collision_) {
@@ -183,6 +197,14 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
         collision_->set_solid_ladders(!(rules && rules->configured && !rules->solid_ladders));
     }
     ZoneMoveWorld world(collision_ ? &*collision_ : nullptr, nullptr, regions);
+    // NPCs are walls when the player sees them: the window asks whether its renderer drew one; a box asks the
+    // game's own rule (GameConnection::spawn_invisible), its see-invisible rank only when some spawn needs it.
+    std::optional<std::int32_t> see_invisible;
+    step_.update_npc_bodies(conn, [&](std::uint32_t, const game::Spawn& s) {
+        if (!see_invisible) see_invisible = conn.see_invisible_rank();
+        return !conn.spawn_invisible(s, *see_invisible);
+    });
+    world.set_npcs(&step_.npc_bodies);
     world.apply_rules(conn.server_rules(), conn.doors(), false);
     {
         // Spells that landed on us since the last step (EQ_Character::HitBySpell).
@@ -202,7 +224,7 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
     if (frame.follow_off && conn.follow_target() && !step_.follow_assist_strafed &&
         (!enhanced || (enhanced->flags & game::FollowCancelOnMove)))
         conn.stop_follow(true);
-    step_.report(conn, frame, regions, collision_ ? &*collision_ : nullptr, conn.eye_id() != 0);
+    step_.report(conn, frame, regions, collision_ ? &*collision_ : nullptr, step_.riding_id || conn.eye_id());
 }
 
 BoxLogin::BoxLogin(const GameDir& game, Setup setup)

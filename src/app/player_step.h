@@ -6,10 +6,12 @@
 // the zone-in placement, the step's report to the connection with its zone lines, and DoTeleport / DoTeleportB.
 // What only a window has (the camera, sounds, the renderer's animations, the isometric view) stays in ClientApp.
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <glm/glm.hpp>
 
@@ -17,6 +19,8 @@
 #include "app/navigator.h"
 #include "app/player_movement.h"
 #include "game/follow.h"
+#include "game/mounts.h"
+#include "game/npc_collision.h"
 #include "game/zone_lines.h"
 #include "game/zoning.h"
 
@@ -25,6 +29,26 @@ namespace hailstone::game { class CollisionMesh; struct Spawn; }
 namespace hailstone::net { class GameConnection; }
 
 namespace hailstone::app {
+
+class PlayerStep;
+
+// game::MountQueries answered from the player's body: do_stand's room test (CanIFitHere at the player's position,
+// then the room under the ceiling it found) and SPA 113's ceiling and floor. The mount point is a model's bone: a
+// box has no models and answers yes, as the window does before its renderer is up; the window overrides it.
+class BodyMountAnswers : public game::MountQueries {
+public:
+    PlayerStep* step = nullptr;
+    const net::GameConnection* conn = nullptr;
+    // The zone's MoveWorld for the room test, made for the call (null inside: no collision yet).
+    std::function<void(const std::function<void(const MoveWorld*)>&)> with_world;
+    std::function<std::uint32_t()> now_ms; // the movement's clock (as a step's now_ms)
+
+    bool mount_point(const game::Spawn&, const game::Spawn&) override { return true; }
+    bool can_i_fit_here() override;
+    double room_above() override { return room; }
+    bool ceiling_and_floor(float& ceiling, float& floor) override;
+    double room = 1e30; // the room do_stand's CanIFitHere left (+0x11b4 - +0x1070)
+};
 
 class PlayerStep {
 public:
@@ -43,6 +67,10 @@ public:
     bool follow_move = false, follow_run = false;
     bool enhanced_follow_motion = false; // only this controller owns the generated autorun bit
     std::uint32_t follow_logged = 0;
+    // The spawn the controls drive while riding (the mount), 0 on foot; and the NPCs near enough to be walls.
+    std::uint32_t riding_id = 0;
+    std::chrono::steady_clock::time_point riding_logged{};
+    std::vector<game::NpcBody> npc_bodies;
 
     // The zone-in (CreatePlayerActor): the body placed at the player's spawn, moved into the world's regions as the
     // original's in-world test does, else to the zone's safe point. False when the player has no spawn yet.
@@ -80,6 +108,14 @@ public:
     // The view the abilities read for a body on foot: the spawn's point, heading, velocity, and the line of sight
     // from the eyes to the target over the zone's collision (a box's; the window has its own, mounts included).
     AbilityView ability_view(const net::GameConnection& conn, const game::CollisionMesh* collision) const;
+
+    // Riding (game/mounts.h): the connection asks `answers` about mounting; the body follows the controlled spawn
+    // (the mount while riding, whose physics go out under the rider's id).
+    void update_riding(net::GameConnection& conn, game::MountQueries& answers);
+    // Hailstone: live NPCs are walls to the player (game/npc_collision.h), never floors or ceilings, unless the
+    // server's rules turn it off. `shown`: whether the player sees the spawn (the window: it is drawn).
+    void update_npc_bodies(const net::GameConnection& conn,
+                           const std::function<bool(std::uint32_t id, const game::Spawn& s)>& shown);
 
     // AvatarHeight, the sweep radius and the race follow the controlled spawn (a size change, an illusion, a mount).
     void fit_body(const game::Spawn& controlled);

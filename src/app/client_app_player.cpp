@@ -208,32 +208,6 @@ bool ClientApp::MountAnswers::mount_point(const game::Spawn& rider, const game::
     return r && m && m->mount_point_bone(r->code) >= 0;
 }
 
-// do_stand's own CanIFitHere(+0x64, 0) at the player's position, then the room between +0x11b4 and +0x1070.
-bool ClientApp::MountAnswers::can_i_fit_here() {
-    ZoneMoveWorld world(app->collision_ ? &*app->collision_ : nullptr, app->world_objects_.get(),
-                        app->zone_ ? &app->zone_->regions : nullptr);
-    world.set_animated(app->animated_objects_ ? &*app->animated_objects_ : nullptr);
-    const game::Spawn* me = app->conn_->world().player();
-    auto now_ms = static_cast<std::uint32_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - app->start_time_).count() + 1);
-    PlayerMovement::RoomCheck r = app->movement_.can_i_fit_here_now(app->collision_ ? &world : nullptr,
-                                                                     app->floor_offset_,
-                                                                     me ? me->heights.length : 0.0f, now_ms);
-    room = r.room;
-    return r.fits;
-}
-
-double ClientApp::MountAnswers::room_above() { return room; }
-
-bool ClientApp::MountAnswers::ceiling_and_floor(float& ceiling, float& floor) {
-    auto c = app->movement_.player_ceiling();
-    auto f = app->movement_.floor_height();
-    if (!c || !f) return false;
-    ceiling = *c;
-    floor = *f;
-    return true;
-}
-
 bool ClientApp::touching_switch(std::uint8_t id) {
     const game::Door* d = conn_ ? conn_->door(id) : nullptr;
     if (!d) return true;
@@ -357,38 +331,28 @@ void ClientApp::update_vehicles() {
 void ClientApp::update_npc_bodies() {
     npc_bodies_.clear();
     if (!conn_) return;
-    const auto& rules = conn_->server_rules();
-    if (rules && rules->configured && !rules->npc_collision) return;
-    // Farther than this an NPC cannot meet the player's sweep in one frame.
-    constexpr float kNpcReach = 100.0f;
-    const std::uint32_t controlled = conn_->controlled_id();
-    for (const auto& [id, s] : conn_->world().spawns) {
-        if (!game::npc_blocks_player(s, controlled)) continue;
-        // An NPC that is not drawn (invisible to the player, an unseen marker, past the clip plane) is no wall.
-        if (actor_renderer_ && !actor_renderer_->drawn_model(id)) continue;
-        const glm::vec3 at = s.display_valid ? s.display_position : s.position;
-        if (glm::distance(at, feet_) > kNpcReach) continue;
-        npc_bodies_.push_back(game::npc_body(s, at));
-    }
+    // An NPC that is not drawn (invisible to the player, an unseen marker, past the clip plane) is no wall.
+    player_step_.update_npc_bodies(*conn_, [this](std::uint32_t id, const game::Spawn&) {
+        return !actor_renderer_ || actor_renderer_->drawn_model(id);
+    });
 }
 
 void ClientApp::update_riding() {
+    // The mount answers' room test runs in the zone's collision, its doors and moving parts (app/player_step.h).
     mount_answers_.app = this;
-    conn_->set_mount_queries(&mount_answers_);
-    std::uint32_t cid = conn_->eye_id() ? 0 : conn_->controlled_id();
-    if (cid && cid == riding_id_ && Clock::now() - riding_logged_ > std::chrono::seconds(1)) {
-        riding_logged_ = Clock::now();
-        log::debug("riding: feet ({:.1f}, {:.1f}, {:.1f}) speed {:.3f}", feet_.x, feet_.y, feet_.z, last_speed_run_);
-    }
-    if (cid == riding_id_) return;
-    if (cid) {
-        // do_stand: the mount took the player's physics block and spawn z; the player's speeds are 0.
-        log::debug("riding: mounted spawn {} (feet {:.2f} {:.2f} {:.2f})", cid, feet_.x, feet_.y, feet_.z);
-    } else {
-        // The dismount: the rider took the mount's position (AttachRiderToMount on its own mount).
-        log::debug("riding: dismounted spawn {}", riding_id_);
-    }
-    riding_id_ = cid;
+    mount_answers_.step = &player_step_;
+    mount_answers_.conn = conn_.get();
+    mount_answers_.with_world = [this](const std::function<void(const MoveWorld*)>& fn) {
+        if (!collision_) return fn(nullptr);
+        ZoneMoveWorld world(&*collision_, world_objects_.get(), zone_ ? &zone_->regions : nullptr);
+        world.set_animated(animated_objects_ ? &*animated_objects_ : nullptr);
+        fn(&world);
+    };
+    mount_answers_.now_ms = [this] {
+        return static_cast<std::uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start_time_).count() + 1);
+    };
+    player_step_.update_riding(*conn_, mount_answers_);
 }
 
 void ClientApp::update_player(float dt) {

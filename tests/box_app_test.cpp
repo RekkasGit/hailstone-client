@@ -174,6 +174,25 @@ TEST_CASE("box: the body stands at its spawn and reports its position") {
     CHECK(rig.until([&] { return rig.server.client_updates.size() > sent; }));
 }
 
+TEST_CASE("box: NPCs near the player are walls to its body") {
+    BoxRig rig("Gennro");
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.body().ready(); }));
+    // The mock's own NPCs are not targetable by hotkey, which marks a swarm pet (no wall): a guard that is, 20
+    // units from the player, and one 300 away, past the reach of 100.
+    const glm::vec3 me = game::world_to_server(rig.box.body().step().feet);
+    for (auto [id, dx] : {std::pair<std::uint32_t, float>{160, 20.0f}, {161, 300.0f}}) {
+        net::Spawn s = make_spawn("Guard_Near", id, 1, 1, me.x + dx, me.y, me.z + 3.0f);
+        s.targetable = s.targetable_with_hotkey = true;
+        rig.server.add_spawn(s);
+    }
+    REQUIRE(rig.until([&] { return rig.box.connection()->world().spawns.count(161) != 0; }));
+    REQUIRE(rig.until([&] { return !rig.box.body().step().npc_bodies.empty(); }));
+    CHECK(rig.box.body().step().npc_bodies.size() == 1);
+    CHECK(rig.box.body().step().npc_bodies.front().id == 160);
+    CHECK(rig.box.body().step().riding_id == 0);
+}
+
 TEST_CASE("box: a server move to another zone takes the body there") {
     BoxRig rig("Gennro");
     rig.box.start();

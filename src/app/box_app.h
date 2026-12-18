@@ -80,6 +80,8 @@ private:
     std::unique_ptr<ActionsUi> actions_;
     StatsUi stats_;
     PlayerStep step_;
+    BodyMountAnswers mount_answers_;
+    double origin_s_ = 0.0; // the steps' clock origin (update's origin_s)
     std::optional<game::CollisionMesh> collision_;
     assets::ZoneRegions regions_;
     std::string zone_;

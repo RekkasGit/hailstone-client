@@ -465,7 +465,17 @@ Measurements are made in the step whose decision they inform, not before any cod
          sheet and the skill timers, each step the swing timers and the attacks. `/follow` in a box follows by the
          original's straight line until it has a navigator (1a-3). Tested with `EQ_GAME_DIR`: a box swings at an NPC
          in front of it, and a quit camps and stays camping.
-       - Stage 3: mounts and boats, the doors' collision (see "Doors in a box").
+       - Stage 3, in parts:
+         - Done: riding and NPC bodies. `PlayerStep` tracks the ridden mount (`update_riding`) and the NPCs near
+           enough to be walls (`update_npc_bodies`), and `BodyMountAnswers` answers the connection's mount questions
+           (do_stand's room test, SPA 113's ceiling and floor). The window keeps only the mount point (a bone of the
+           drawn models), and counts an NPC as a wall when it drew it. A box has no models: it answers the mount
+           point yes (as the window before its renderer is up) and counts an NPC when the game's own rule
+           (`spawn_invisible`) lets the player see it. Tested: a box's NPC walls within reach.
+         - The doors' collision: `WorldObjects` holds the door shapes and needs the Vulkan context; its collision
+           half is to be split out so a box can load the shapes alone (see "Doors in a box").
+         - Boats: their hulls come from the renderer's posed model triangles; a box needs them from the models
+           without a renderer.
        - `/nav` in the box comes with the plugins and scripts (1a-3), which are what ask for it.
      - 1a-3, automation: `AutomationEnv`, the CPU-only ImGui context, `${EverQuest.Server}`, `Navigator`.
      - 1a-4, the UiHost without the Lua UI.
