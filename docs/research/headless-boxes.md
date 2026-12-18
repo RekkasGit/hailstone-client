@@ -549,8 +549,36 @@ Measurements are made in the step whose decision they inform, not before any cod
      the UiHost without the Lua UI (docs/todo.md "A headless client's UiHost"); the arguments, status and command
      files of "Starting a box"; a box set's entry may start as a box. Tested: a box logs in to the mock server, zones
      in, runs a script and zones again. Measured: a box's `smaps` in a zone, the base for step 7.
-   - **1b. The event-driven loop.** A wait in `src/platform/` on the UDP socket, the mesh's sockets and a deadline;
-     the box's loop built on it. Tested: wakes on each source, and on the deadline with `tests/manual_clock.h`.
+   - **1b. The event-driven loop.** Planned as a wait in `src/platform/` on the UDP socket, the mesh's sockets and a
+     deadline. Built differently, because neither socket is the loop's: the session (`net/session.cpp`) and the mesh
+     (`net/actor_mesh.cpp`) each read their socket on a thread of their own and queue what came for the loop to read.
+     Done:
+     - `core::LoopWake` (`core/loop_wake.h`): any thread notifies, the loop waits until notified or a deadline; a
+       notify before the wait is kept, so nothing queued between the loop's last read and its wait is slept through.
+       Standard C++ alone, so it needs no `src/platform/` code.
+     - The session notifies it (`SessionOptions::wake`) when a received packet is queued and none was waiting (one
+       wake a batch: the connection drains its queue each update); the mesh (`MeshOptions::wake`, through
+       `AutomationEnv::wake`) when it queues messages. The box gives it to its login, world and zone sessions and its
+       mesh. The window gives none, so nothing in it changes.
+     - The box's loop waits on it instead of sleeping: a pass at least every 33 ms (OnPulse's floor: a box runs its
+       plugins and scripts at least 30 times a second, as a minimized window does; more often is fine) or at the next
+       command look, and at once when a packet or message is queued. The 33 ms bounds nothing else: packets, the
+       actors' messages and later the display's link are handled as they come.
+     - The box's sessions are event driven (`SessionOptions::event_driven`). The original's service thread
+       (UdpManagerThread) sleeps 20 ms between passes, so a datagram could sit up to 20 ms in the socket and a
+       reliable send waited for the next pass. In a box the thread waits on its socket instead
+       (`platform::wait_socket_readable`, the lock let go meanwhile): a datagram is read and the loop woken as it
+       arrives, and `send()` hands a reliable packet to the channel at once. The 20 ms is then only the timers' step
+       (resends, the multi-buffer's 150 ms hold, the keepalive, the link timeout), as in the original; the hold itself
+       stays, being the protocol's. A stop ends the wait with a datagram to the session's own socket. The window keeps
+       the original's timing.
+     - Left for when attaching needs it: the timers' own due times as the session's wait, instead of its 20 ms step.
+     - Tested: a notify before the wait is kept, another thread's notify ends it, a passed deadline returns at once;
+       the mesh notifies when a message arrives; a box's zone session notifies when a server packet is queued; an
+       event-driven session with a 60 s service interval reads a datagram and sends a reliable packet at once, and
+       ends without waiting the interval out. The
+       deadline is not timed with `tests/manual_clock.h`: the wait is a standard condition variable on the steady
+       clock, and the tests use only deadlines already passed.
    - **1c. The forwarding table.** Generated beside the opcode list (`tools/gen_opcodes.py`): per opcode the class
      (state, presentation, unknown), the catch-up log's scope (login, zone) and its compaction (`KeepAll`, `Latest`
      with its key, `Drop`), starting from the previous work's lists. Tested: every opcode has a decision.

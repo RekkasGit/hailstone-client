@@ -412,6 +412,7 @@ Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
     if (m.env.actors_network && !m.env.data_dir.empty()) {
         net::actors::MeshOptions mesh;
         mesh.dir = m.env.data_dir / "actors";
+        mesh.wake = m.env.wake;
         std::string why;
         actor_network = net::actors::MeshNetwork::open(std::move(mesh), why);
         if (!actor_network) log::warn("actors: scripts reach only this client: {}", why);

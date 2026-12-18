@@ -26,6 +26,7 @@
 #include "core/config.h"
 #include "assets/regions.h"
 #include "core/box_status.h"
+#include "core/loop_wake.h"
 #include "core/step_clock.h"
 #include "game/collision.h"
 #include "core/server_profile.h"
@@ -173,6 +174,9 @@ public:
     UiApi* ui_api() { return ui_api_.get(); }
     UiHost& ui_host() { return ui_host_; }
     BoxBody& body() { return body_; }
+    // What the box's loop waits on: notified when the login, world or zone session queues a packet, or the actors'
+    // mesh a message (core/loop_wake.h).
+    core::LoopWake& wake() { return wake_; }
 
 private:
     void update_login();
@@ -183,6 +187,7 @@ private:
 
     const GameDir& game_;
     Setup setup_;
+    core::LoopWake wake_; // (before what notifies it: it outlives them)
     std::unique_ptr<net::LoginClient> login_;
     std::unique_ptr<net::GameConnection> conn_;
     BoxBody body_;

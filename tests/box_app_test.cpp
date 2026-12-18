@@ -452,6 +452,24 @@ TEST_CASE("box: with the game's files the body walks where /moveto sends it") {
     CHECK_FALSE(rig.server.client_updates.empty());
 }
 
+TEST_CASE("box: a packet its zone session queues wakes its loop") {
+    BoxRig rig("Gennro", MockConfig::standard());
+    rig.box.start();
+    REQUIRE(rig.until_status(BoxWindowState::InWorld));
+    CHECK(rig.box.wake().notifies() > 0); // the login, world and zone sessions on the way in
+    (void)rig.until([] { return false; }, 300ms); // (the zone-in's burst read)
+    (void)rig.box.wake().wait_until(core::LoopWake::Clock::now()); // (a notify left from it taken)
+    const auto before = rig.box.wake().notifies();
+    net::DoorRecord door;
+    door.door_id = 38;
+    door.name = "DOOR1";
+    rig.server.zone.send_reliable(net::encode_spawn_doors({door}));
+    // Notified when the packet is queued, before the box reads it.
+    REQUIRE(rig.until([&] { return rig.box.wake().notifies() > before; }));
+    CHECK(rig.box.wake().wait_until(core::LoopWake::Clock::now() + 10s));
+    CHECK(rig.until([&] { return rig.box.connection()->door(38) != nullptr; }));
+}
+
 TEST_CASE("box: a refused login ends the box") {
     MockConfig config = MockConfig::standard();
     config.password = "other";

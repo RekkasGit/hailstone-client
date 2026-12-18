@@ -35,7 +35,6 @@
 #include "platform/crash_log.h"
 #include "platform/credentials.h"
 #include "platform/paths.h"
-#include "platform/precise_sleep.h"
 #include "platform/process.h"
 
 namespace hailstone::app {
@@ -44,8 +43,9 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// A box's loop runs at the rate of a window that draws nothing (display.background_fps -1, app/frame_pace.h) until
-// it waits on events instead (docs/research/headless-boxes.md "The box's loop", step 1b).
+// A box's loop passes at least as often as a window that draws nothing (display.background_fps -1, app/frame_pace.h):
+// the body's steps, the scripts' delays and OnPulse need the passes. Between them it waits on its wake-up, so a
+// packet or an actors' message is handled as soon as it is queued (docs/research/headless-boxes.md, step 1b).
 constexpr auto kBoxTick = std::chrono::microseconds(1'000'000 / 30);
 constexpr auto kBoxCommandPoll = std::chrono::milliseconds(500); // as a box window looks for one
 
@@ -337,6 +337,9 @@ struct BoxImGui {
 BoxLogin::BoxLogin(const GameDir& game, Setup setup)
     : game_(game), setup_(std::move(setup)), body_(game, setup_.config_path) {
     character_ = setup_.character;
+    // Its sessions wait on their sockets: a packet is read and the loop woken as it arrives, and a send leaves at once.
+    setup_.options.session.wake = &wake_;
+    setup_.options.session.event_driven = true;
     clock_.set_fixed(true); // the game clock's 60 steps a second (the window's game.fixed_step default)
 }
 
@@ -410,6 +413,7 @@ void BoxLogin::start_automation() {
     // ${EverQuest.Server}: the world played, as the login server lists it. Automations key real state on it (a
     // plugin's per-server folder, a broker's scope): never empty in the world.
     aenv.server_name = [this] { return world_name_; };
+    aenv.wake = &wake_;
     aenv.actors_network = setup_.actors_network.value_or(config.get("actors.network").value_or("local") != "off");
     aenv.account_name = [this] { return setup_.username; };
     aenv.server_profile = [this] { return setup_.profile_id; };
@@ -475,7 +479,10 @@ void BoxLogin::start_automation() {
 
 void BoxLogin::start() {
     if (setup_.automation && !automation_) start_automation();
-    login_ = std::make_unique<net::LoginClient>();
+    net::LoginClient::Options login_options;
+    login_options.session.wake = &wake_;
+    login_options.session.event_driven = true;
+    login_ = std::make_unique<net::LoginClient>(std::move(login_options));
     login_->start(setup_.host, setup_.port, setup_.username, setup_.password);
     core::wipe(setup_.password);
 }
@@ -824,9 +831,11 @@ int run_box(const BoxOptions& options) {
             command = core::file_writer().read(
                 [box_dir, username = account->username] { return take_box_command(box_dir, username); });
         }
+        // The next pass: at the tick, at the next command look, or once a packet or message is queued.
         next += kBoxTick;
         if (next < now) next = now;
-        platform::precise_sleep_until(next);
+        const auto deadline = command.valid() ? next : std::min(next, command_at);
+        if (box.wake().wait_until(deadline)) next = Clock::now(); // (a woken pass restarts the tick)
     }
     if (const BoxStatus s = box.status(); !s.note.empty()) log::info("box: ended: {}", s.note);
     if (command.valid()) command.wait();

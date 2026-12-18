@@ -39,6 +39,7 @@ namespace hailstone::mq { class ScriptHost; class Registry; class MapFilters; cl
 namespace hailstone::game { class ExtensionChain; class NameplateCanvasRegistry; struct SpellData; }
 namespace hailstone::plugin { class UiBridge; class WebAccess; }
 namespace hailstone::nav { class NavControl; }
+namespace hailstone::core { class LoopWake; }
 
 namespace hailstone::app {
 
@@ -57,6 +58,8 @@ struct AutomationEnv {
     // others see as the sender's account ("" or null: none).
     bool actors_network = false;
     std::function<std::string()> account_name;
+    // The owner's loop wake-up, given to the mesh (net/actor_mesh.h MeshOptions::wake); null: none (the window).
+    core::LoopWake* wake = nullptr;
     std::function<std::string()> server_profile; // the saved server's id (servers/<id>/), "" for a test login
     std::function<std::string()> profile_name;   // the saved server's name as the player knows it ("" none)
     // The .cfg files' server and character layers (app/autoexec.h): servers/<profile>/ and the character's folder

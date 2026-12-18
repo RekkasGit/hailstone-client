@@ -376,6 +376,7 @@ add_library(hailstone_engine STATIC
   src/core/character_import_transaction.cpp
   src/core/atomic_file.cpp
   src/core/file_writer.cpp
+  src/core/loop_wake.cpp
   src/core/config.cpp
   src/core/ini_file.cpp
   src/core/old_ui_settings.cpp
@@ -1414,6 +1415,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/autoexec_test.cpp
     tests/box_launcher_test.cpp
     tests/box_sets_test.cpp
+    tests/loop_wake_test.cpp
     tests/mq_lua_test.cpp
     tests/actors_test.cpp
     tests/mq_script_path_test.cpp

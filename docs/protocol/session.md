@@ -149,6 +149,7 @@ As in the RoF2 client, the session runs on its own thread (receive, acknowledge,
 #### How Hailstone runs it
 
 - Each `Session` starts a service thread on `connect()`, running a pass every `SessionOptions::service_interval` (20 ms) until closed.
+- Hailstone's, for the headless box (`SessionOptions::event_driven`): the service thread waits on its socket instead of sleeping, so a datagram is read as it arrives, and `send()` gives a reliable packet to the channel at once. The 20 ms stays the timers' step, and the multi-buffer's hold is kept. The window uses the original's timing.
 - The owner's `update()` runs a pass too; `receive()` takes the queued packets.
 - Everything the session owns is behind one mutex.
 
