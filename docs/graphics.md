@@ -1142,6 +1142,8 @@ Modern lighting only.
   the sum whole). Between 3 and 4 radii its share moves linearly from the list to the sum, so nothing pops as a
   character walks. A lamp with a shadow cube this frame always stays on the list, ahead of the rest. The carried and
   other dynamic lights (the scene's light list) never enter the sum: they stay per pixel.
+- Texture capacity reserves three storage descriptors per actor set for bones, lighting and lamp records.
+  The world and up to three previews share a quarter of the global update-after-bind descriptor budget.
 - The records go in a per-frame buffer (actor set binding 2, `shaders/actor_lamps.glsl`): a table by bone offset,
   then the records; the actors' textures moved to binding 3. The scene's actor renderer draws with pipelines
   specialised with `actor.frag`'s `kLampSum` (`actor_lamps_summed`), built next to the usual ones, so the switch needs

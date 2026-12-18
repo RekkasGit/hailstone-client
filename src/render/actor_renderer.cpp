@@ -51,8 +51,7 @@ namespace {
 // The actors' set (shaders/actor.frag): 0 the bones, 1 the lighting, 2 Character Lamp Light's records, 3 the textures.
 constexpr std::uint32_t kLampRecordsBinding = 2;
 constexpr std::uint32_t kTexturesBinding = 3;
-constexpr std::uint32_t kActorSetBindings = 4;
-constexpr std::uint32_t kActorSetBuffers = 3; // the storage buffers among them
+constexpr std::uint32_t kActorSetBindings = kActorSetBuffers + 1;
 
 // What an animation pack's `style=` and `combat` conditions read for a spawn (docs/research/animation-packs.md
 // "Weapon styles"): a shield in the secondary is SH, something in both hands DW, an instrument or empty hands none.
