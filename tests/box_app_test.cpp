@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "app/box_app.h"
+#include "app/box_launcher.h"
 #include "app/login_launch.h"
 #include "game/coords.h"
 #include "net/door_packets.h"
@@ -103,6 +104,28 @@ TEST_CASE("box: arguments are a box window's") {
     CHECK_FALSE(parse({"--server", "mock", "--account"}).error.empty()); // a value missing
     CHECK_FALSE(parse({"--server", "mock", "--account", "a", "--zone", "x"}).error.empty());
     CHECK(parse({"--help"}).help);
+}
+
+TEST_CASE("box: it takes the command line a box set starts a headless entry with") {
+    BoxSet set;
+    set.background_fps = -1;
+    const BoxEntry e{"tester", "Mock EQEmu", "Gennro", "", true, true, true};
+    app::BoxStartArgs a;
+    a.server_id = "mock";
+    a.game_dir = "/eq";
+    a.classic_dir = "/classic";
+    const auto args = app::box_start_args(e, set, a);
+    REQUIRE(std::filesystem::path(args[0]).filename() == "hailstone_box");
+    const std::vector<std::string_view> rest(args.begin() + 1, args.end());
+    const auto o = app::parse_box_args(rest);
+    CHECK(o.error.empty());
+    CHECK(o.server == "mock");
+    CHECK(o.account == "tester");
+    CHECK(o.character == "Gennro");
+    CHECK(o.world == "Mock EQEmu");
+    CHECK(o.box_child);
+    CHECK(o.game_dir == "/eq");
+    CHECK(o.classic_dir == "/classic");
 }
 
 TEST_CASE("box: the world an automatic Play picks") {

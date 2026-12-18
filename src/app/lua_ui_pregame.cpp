@@ -448,6 +448,7 @@ void emit_box_sets(Out& o, const ui::LoginView& v) {
             o.str("tag", e.tag);
             o.boolean("on", e.on);
             o.boolean("minimized", e.minimized);
+            o.boolean("headless", e.headless);
             o.boolean("saved", a != nullptr);
             o.boolean("passwordSaved", a && a->save_password && keyring);
             o.boolean("online", ui::box_online(v, e.username));
@@ -751,6 +752,7 @@ std::vector<int> index_list(lua_State* L, int arg, std::size_t n) {
 bool set_box_entry(lua_State* L, ui::LoginView& v, BoxEntry& e, std::string_view key, int arg) {
     if (key == "on") e.on = lua_toboolean(L, arg) != 0;
     else if (key == "minimized") e.minimized = lua_toboolean(L, arg) != 0;
+    else if (key == "headless") e.headless = lua_toboolean(L, arg) != 0;
     else if (key == "tag") e.tag = clean_box_tag(luaL_optstring(L, arg, ""));
     else if (key == "world") {
         e.world = luaL_optstring(L, arg, "");
@@ -855,7 +857,7 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
         BoxEntry* e = entry_at(2);
         if (!e || !set_box_entry(L, v, *e, luaL_checkstring(L, 3), 4)) return false;
     } else if (what == "boxEntriesSet") {
-        // several at once: on, minimized, tag, or "remove"
+        // several at once: on, minimized, headless, tag, or "remove"
         if (!set) return false;
         auto list = index_list(L, 2, set->entries.size());
         const std::string_view key = luaL_checkstring(L, 3);
@@ -864,7 +866,7 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
             std::sort(list.rbegin(), list.rend());
             for (const int i : list) set->entries.erase(set->entries.begin() + i);
             b.copy_to.clear();
-        } else if (key == "on" || key == "minimized" || key == "tag") {
+        } else if (key == "on" || key == "minimized" || key == "headless" || key == "tag") {
             for (const int i : list) set_box_entry(L, v, set->entries[static_cast<std::size_t>(i)], key, 4);
         } else {
             return false;
@@ -958,8 +960,9 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
 //                      launcher, backgroundFps (0 the windows' own, -1 draw nothing), relaunch
 //   "boxEntryAdd", account [, character]  add a saved account (playing what it played last, or that character);
 //                      "boxEntryRemove", i; "boxEntryMove", i, to
-//   "boxEntrySet", i, key, value  entry i's on, minimized, tag, world, or character ("" stop at character select)
-//   "boxEntriesSet", {i...}, key, value  several entries' on, minimized or tag; key "remove" takes them out
+//   "boxEntrySet", i, key, value  entry i's on, minimized, headless, tag, world, or character ("" stop at character
+//                                 select)
+//   "boxEntriesSet", {i...}, key, value  several entries' on, minimized, headless or tag; key "remove" takes them out
 //   "boxImport", text  add the sets in pasted text (an export: boxExport)
 //   "boxPlay"          play the picked set (boxReady)
 //   "boxCopy", from, {to...}, parts  copy entry from's character's settings to the others' (core/character_copy.h

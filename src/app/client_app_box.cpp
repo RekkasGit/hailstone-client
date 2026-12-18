@@ -99,32 +99,25 @@ void ClientApp::start_box_set() {
 void ClientApp::start_box_window(std::size_t i, Clock::time_point now) {
     const auto& w = box_launcher_.windows()[i];
     const BoxEntry& e = w.entry;
+    BoxStartArgs sa;
+    sa.install_dir = platform::install_dir();
 #if defined(_WIN32)
-    const std::filesystem::path exe = platform::install_dir() / "hailstone.exe";
-#else
-    const std::filesystem::path exe = platform::install_dir() / "hailstone";
+    sa.exe_suffix = ".exe";
 #endif
-    // --box-child: only the first window updates the folder and its add-ons (app/updater.h kBoxChildArg)
-    std::vector<std::string> args{path_utf8(exe), "--server", box_server_id_, "--account", e.username,
-                                  std::string(kBoxChildArg)};
-    if (!e.character.empty()) args.insert(args.end(), {"--character", e.character});
-    else args.push_back("--no-enter");
-    if (!e.world.empty()) args.insert(args.end(), {"--world", e.world});
-    if (e.minimized) args.push_back("--minimized");
-    if (box_launcher_.set().background_fps != 0)
-        args.insert(args.end(), {"--background-fps", std::to_string(box_launcher_.set().background_fps)});
-    if (!opts_.game_dir.empty()) args.insert(args.end(), {"--game-dir", opts_.game_dir});
-    if (!opts_.classic_dir.empty()) args.insert(args.end(), {"--classic-dir", opts_.classic_dir});
+    sa.server_id = box_server_id_;
+    sa.game_dir = opts_.game_dir;
+    sa.classic_dir = opts_.classic_dir;
+    const std::vector<std::string> args = box_start_args(e, box_launcher_.set(), sa);
     remove_box_status(box_dir_, e.username); // (a launch, not a frame's routine: done here and now)
     clear_box_commands(box_dir_, e.username);
     box_launch_watch_.clear();
     std::string error;
     int process = -1;
     if (box_clients_.start(args, error, &process)) {
-        log::info("box: started a window for {}", e.username);
+        log::info("box: started {} for {}", e.headless ? "a box" : "a window", e.username);
         box_launcher_.started(i, process, now);
     } else {
-        log::warn("box: could not start a window for {}: {}", e.username, error);
+        log::warn("box: could not start {} for {}: {}", e.headless ? "a box" : "a window", e.username, error);
         box_launcher_.start_failed(i, "Could not start: " + error, now);
     }
 }

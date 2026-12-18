@@ -1336,12 +1336,15 @@ local function boxCharacters(view, set, s, bh)
           if ui.MenuItem("Start minimized", e.minimized) then
             API.pregame.LoginDo("boxEntrySet", i, "minimized", not e.minimized)
           end
+          if ui.MenuItem("Start as a box (no window)", e.headless) then
+            API.pregame.LoginDo("boxEntrySet", i, "headless", not e.headless)
+          end
           ui.Separator()
           if ui.MenuItem("Take out of the set") then API.pregame.LoginDo("boxEntryRemove", i) end
           if ui.MenuItem("Forget the account...") then forget = e.username end
           ui.EndPopup()
         end
-        P.Tip("Right click: move, minimized, take out, forget")
+        P.Tip("Right click: move, minimized, as a box, take out, forget")
         ui.TableNextColumn()
         ui.SetNextItemWidth(-1)
         local tag, tagEnter = ui.InputTextWithHint("##tag", "", e.tag, 32, ENTER)
@@ -1359,6 +1362,7 @@ local function boxCharacters(view, set, s, bh)
         elseif unchecked and not e.online then pill, col = "not checked yet", C.muted
         elseif e.online then pill, col = "playing now", C.good
         elseif plays then pill, col = "this window", C.accent
+        elseif e.on and e.headless then pill, col = "box", C.muted
         elseif e.on and e.minimized then pill, col = "minimized", C.muted end
         if pill then
           local x, y = ui.GetCursorScreenPos()

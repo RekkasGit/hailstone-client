@@ -1553,7 +1553,8 @@ when they arrive. The player can type a name while waiting. Create requires 4 to
   - **Box set** (both packs; `view.boxSets`, `hs.LoginDo("box...")`, docs/layout.md "Box sets"): a server keeps named
     sets, picked from a combo (New, rename, copy, export to the clipboard, import, delete). Modern's card has four tabs:
     - *Characters*: the set's accounts in order with what each plays (a character, or character select), a tag, whether
-      it is on and starts minimized. Search, a tag filter, a selection that turns several rows on or off, tags or
+      it is on and starts minimized, and whether it starts as a box (no window: `hailstone_box`, from the row's
+      right click; its pill says "box"). Search, a tag filter, a selection that turns several rows on or off, tags or
       minimizes them, a right click moves a row, and which ones are online already (another Hailstone window
       plays them on this computer). *New account* (`hs.LoginDo("boxAccountNew", ...)`, `ui::box_add_account`) adds
       an account and the character it plays without logging in: the username, the password (kept in the keyring;

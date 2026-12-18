@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -20,6 +21,17 @@
 #include "core/box_status.h"
 
 namespace hailstone::app {
+
+// The command line that starts an entry's process: its window (`hailstone`), or with BoxEntry::headless a box
+// (`hailstone_box`, app/box_app.h), which takes the same arguments (--minimized and --background-fps it ignores).
+// `exe_suffix`: ".exe" on Windows, else "". Element 0 is the executable's path in `install_dir`.
+struct BoxStartArgs {
+    std::filesystem::path install_dir;
+    std::string exe_suffix;
+    std::string server_id;
+    std::string game_dir, classic_dir; // the launching window's --game-dir / --classic-dir; "" none
+};
+std::vector<std::string> box_start_args(const BoxEntry& e, const BoxSet& set, const BoxStartArgs& a);
 
 class BoxLauncher {
 public:

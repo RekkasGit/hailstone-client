@@ -2,6 +2,11 @@
 // the grid the windows are laid out in.
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <filesystem>
+#include <string>
+#include <vector>
+
 #include "app/box_launcher.h"
 
 using namespace hailstone;
@@ -148,4 +153,32 @@ TEST_CASE("Box launcher: added from a window already playing, its own row by acc
     CHECK(solo.add(set, {0}, "elsewhere") == 1);
     REQUIRE(solo.windows().size() == 1);
     CHECK_FALSE(solo.windows()[0].self);
+}
+
+TEST_CASE("Box launcher: an entry starts as a window, or with headless as a box with the same arguments") {
+    BoxSet set;
+    set.background_fps = 5;
+    BoxEntry e{"alpha", "Server One", "Alf", "", true, true};
+    BoxStartArgs a;
+    a.install_dir = "inst";
+    a.exe_suffix = ".exe";
+    a.server_id = "srv";
+    a.game_dir = "eq";
+    const auto window = box_start_args(e, set, a);
+    REQUIRE_FALSE(window.empty());
+    CHECK(std::filesystem::path(window[0]).filename() == "hailstone.exe");
+    const std::vector<std::string> rest{"--server", "srv", "--account", "alpha", "--box-child", "--character", "Alf",
+                                        "--world", "Server One", "--minimized", "--background-fps", "5",
+                                        "--game-dir", "eq"};
+    CHECK(std::vector<std::string>(window.begin() + 1, window.end()) == rest);
+    e.headless = true;
+    const auto box = box_start_args(e, set, a);
+    CHECK(std::filesystem::path(box[0]).filename() == "hailstone_box.exe");
+    CHECK(std::vector<std::string>(box.begin() + 1, box.end()) == rest);
+    // No character: it stops at character select.
+    e.character.clear();
+    a.exe_suffix.clear();
+    const auto select = box_start_args(e, set, a);
+    CHECK(std::filesystem::path(select[0]).filename() == "hailstone_box");
+    CHECK(std::find(select.begin(), select.end(), "--no-enter") != select.end());
 }

@@ -2,9 +2,26 @@
 
 #include <algorithm>
 
+#include "app/updater.h"
 #include "core/ascii_case.h"
+#include "core/path_utf8.h"
 
 namespace hailstone::app {
+
+std::vector<std::string> box_start_args(const BoxEntry& e, const BoxSet& set, const BoxStartArgs& a) {
+    const std::filesystem::path exe = a.install_dir / ((e.headless ? "hailstone_box" : "hailstone") + a.exe_suffix);
+    // --box-child: only the first window updates the folder and its add-ons (app/updater.h kBoxChildArg)
+    std::vector<std::string> args{path_utf8(exe), "--server", a.server_id, "--account", e.username,
+                                  std::string(kBoxChildArg)};
+    if (!e.character.empty()) args.insert(args.end(), {"--character", e.character});
+    else args.push_back("--no-enter");
+    if (!e.world.empty()) args.insert(args.end(), {"--world", e.world});
+    if (e.minimized) args.push_back("--minimized");
+    if (set.background_fps != 0) args.insert(args.end(), {"--background-fps", std::to_string(set.background_fps)});
+    if (!a.game_dir.empty()) args.insert(args.end(), {"--game-dir", a.game_dir});
+    if (!a.classic_dir.empty()) args.insert(args.end(), {"--classic-dir", a.classic_dir});
+    return args;
+}
 
 void BoxLauncher::start(const BoxSet& set, bool self_plays, Clock::time_point now) {
     set_ = set;

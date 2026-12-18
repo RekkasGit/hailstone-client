@@ -990,7 +990,7 @@ local function boxPlaysList(v, i, e, back)
     items[#items + 1] = { label = "Character select", sub = "On " .. wname, current = e.character == "" and e.world == wname,
       fn = function() API.pregame.LoginDo("boxEntrySet", i, "world", wname) end }
   end
-  -- the entry itself: its tag (Modern's Tag column), starting minimized, its place in the set, or out of it
+  -- the entry itself: its tag (Modern's Tag column), starting minimized or as a box, its place in the set, or out of it
   items[#items + 1] = { label = e.tag ~= "" and ("Tag: " .. e.tag) or "Tag...",
     sub = "Tags pick who settings are copied to, and who Several at once picks", fn = function()
       openEdit({ title = "Tag for " .. e.username .. " (empty: none)", text = e.tag, max = 32, back = back,
@@ -999,6 +999,10 @@ local function boxPlaysList(v, i, e, back)
   items[#items + 1] = { label = e.minimized and "Start minimized: on" or "Start minimized: off",
     sub = "Its window starts minimized", fn = function()
       API.pregame.LoginDo("boxEntrySet", i, "minimized", not e.minimized)
+    end }
+  items[#items + 1] = { label = e.headless and "Start as a box: on" or "Start as a box: off",
+    sub = "It plays with no window (hailstone_box)", fn = function()
+      API.pregame.LoginDo("boxEntrySet", i, "headless", not e.headless)
     end }
   local n = #(v.boxSets[v.boxSet] or { entries = {} }).entries
   if i > 1 then
@@ -1212,7 +1216,8 @@ local function boxPage(v, x0, y, x1, w)
     local e = set.entries[i]
     P.at(x0, y)
     local note = not e.passwordSaved and "No saved password" or e.online and "Playing now" or (e.on and "Plays" or "Left out")
-    if e.on and e.minimized then note = note .. ", minimized" end
+    if e.on and e.headless then note = note .. ", as a box"
+    elseif e.on and e.minimized then note = note .. ", minimized" end
     if e.tag ~= "" then note = note .. "  ·  " .. e.tag end
     if P.toggle(F, "##box" .. k, e.username, e.on, fw, rh, { disabled = busy, note = note }) then
       API.pregame.LoginDo("boxEntrySet", i, "on", not e.on)

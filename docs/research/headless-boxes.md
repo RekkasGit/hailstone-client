@@ -530,7 +530,19 @@ Measurements are made in the step whose decision they inform, not before any cod
          methods do work), `/keypress`.
        - Tested: against the mock, a box's UiHost is in game with a character, the profile's cursor coins read as money, DoOpen
          opens the inventory, and a script's `Window['InventoryWindow'].Open` sees it.
-     - 1a-5, a box set's entry started as a box; the `smaps` measurement.
+     - 1a-5, a box set's entry started as a box; the `smaps` measurement. Done so far:
+       - `BoxEntry::headless` (flag `box` in `boxsets.ini`) starts the entry as `hailstone_box` instead of a window.
+         `box_start_args` (`app/box_launcher.h`) builds either command line, the same arguments for both; the
+         window's `start_box_window` uses it. The box writes the same status files and reads the same command files,
+         so the launch panel follows it unchanged.
+       - Both packs toggle it per entry (Modern's right click, the Gamepad pack's entry menu), and `hs.LoginDo`'s
+         `boxEntrySet` / `boxEntriesSet` take `headless`. An entry the launching window plays itself (a set that is
+         not `launcher`) is played by that window whatever its flag says.
+       - Releases do not install `hailstone_box` yet (only the dev tree has it): such an entry there fails to start,
+         with the reason in its row.
+       - Tested: the flag survives the file; `box_start_args` gives a window and a box the same arguments, and
+         `parse_box_args` takes the box's.
+       - Left: the `smaps` measurement in a zone.
 
      The whole of it: its own target linking `hailstone_engine`; no window, GPU or render assets; only the
      zone's collision and regions; `Automation` behind an `AutomationEnv` and a CPU-only ImGui context (Prior work);

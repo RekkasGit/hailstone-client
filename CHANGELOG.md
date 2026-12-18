@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Box sets: an entry can start as a box, a Hailstone with no window that logs in and plays (scripts, plugins and /nav run as in a window), from the row's right click (Modern) or its menu (Gamepad). Still being built: a box is not part of releases yet, and the set's launcher window must not be the one that plays it.
 - Graphics settings that used to need a restart (anti-aliasing's MSAA, the upscaler, the Advanced rendering choices such as the rendering preset, water reflections and ray-traced lighting) can now be applied in the game: change as many as you like, then press **Apply** in Options. The zone loads again with all of them. Apply checks the server’s add-on rules before switching upscalers. Driver recovery keeps the last applied provider. If the new device cannot be created or fails soon after Apply, the previous settings are restored.
 - Animation packs: the animations a pack's file holds but its manifest does not use no longer fill the log. `--verbose` lists them, one line per file.
 - Particle sets: Options can give spell, environment and actor particles different settings for solo play, a group and a raid, and the client switches as you join or leave a group or raid. Settings left at "Same as solo" keep your normal choice, so you can turn particles down in raids and keep them up in groups.
