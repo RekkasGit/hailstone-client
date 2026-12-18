@@ -24,6 +24,7 @@
 #include "game/particles.h"
 #include "game/revamped_zone.h"
 #include "nav/zone_nav.h"
+#include "platform/crash_log.h"
 #include "platform/process.h"
 #include "render/device_build.h"
 #include <unordered_set>
@@ -754,6 +755,20 @@ void ClientApp::enter_zone() {
     std::string profile = files_profile();
     const auto character = game::display_name(me->name);
     CharacterFiles files = character_files(profile, char_view_.server_name, character);
+    // The log goes on in the character's own file, logs/<YYYYMMDD-HHMMSS>-<pid>_<character>_<server>.log, named as
+    // the chat log is (GameConnection::open_chat_log: the server's short name, sanitize_file_name), so each client of
+    // a box set is plain to see. The start's lines are copied in; at the same character's next zone-in nothing
+    // happens.
+    if (const std::string server = conn_->mail_server(); !conn_->character_name().empty() && !server.empty()) {
+        const std::string log_name = sanitize_file_name(conn_->character_name() + "_" + server);
+        const std::filesystem::path log_was = log::file_path();
+        if (!log::switch_run_log(log_name))
+            log::warn("could not create the log file for {}: the log stays in {}", log_name, path_utf8(log_was));
+        else if (log::file_path() != log_was) {
+            platform::update_crash_log_path();
+            log::info("log: {} from now on (was {})", path_utf8(log::file_path()), path_utf8(log_was));
+        }
+    }
     use_character_settings(files.dir); // (taken over at the entry into the world: the same, unless the name differs)
     actions_ui_->enter_zone(files.hot_buttons());
     // The character's autorun scripts (the Scripts window; the same file at each zone-in starts nothing again).
