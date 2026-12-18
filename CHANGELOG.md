@@ -54,6 +54,7 @@
 - Cinematic grass now grows in uneven tufts, with warmer light through the tips. Ground textures blend more naturally and labelled clothing, skin, fur and metal respond differently to sunlight. These effects follow **Mist and world interactions** in modern lighting.
 - Both UI packs now offer **Ray-traced indirect lighting** on supported Vulkan GPUs. It defaults to off even on Cinematic. Restart the client after changing the switch.
 - Fixed pale rims on hair, fur and clothing under enhanced and Cinematic lighting. Glossy equipment keeps its reflections.
+- Iksar skeletons in The Grey no longer show bright pink between their teeth.
 - Cinematic now adds local character lighting, softer sun shadows, less repetitive terrain and adaptive interior colour. Both Display menus have separate switches for this lighting and for mist, ripples, tracks and other environmental effects. Restart to apply.
 - Optional GPU culling now splits large groups of scenery that share a material, reducing the time spent selecting draws in Greater Faydark.
 - Both UI packs now offer optional graphics presets and individual controls for adaptive GPU culling, distant character animation, texture streaming and enhanced lighting. Restart to apply them.
