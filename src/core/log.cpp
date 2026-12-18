@@ -6,10 +6,12 @@
 #include <cstdio>
 #include <ctime>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
 
+#include "core/path_utf8.h"
 #include "platform/local_time.h"
 #include "platform/process.h"
 
@@ -20,7 +22,12 @@ std::atomic<Level> g_level{Level::Info};
 std::atomic<bool> g_console{true};
 std::mutex g_mutex;
 std::FILE* g_file = nullptr; // guarded by g_mutex
-std::filesystem::path g_path; // the file g_file writes
+std::filesystem::path g_path; // guarded by g_mutex: the file g_file writes
+bool g_startup = false;       // guarded by g_mutex: g_file is the run's first, not switch_run_log's
+std::filesystem::path g_run_dir; // guarded by g_mutex: open_run_log's folder (empty: open_file's plain file)
+std::string g_run_prefix;        // guarded by g_mutex: "<YYYYMMDD-HHMMSS>-<pid>", every file of this run starts so
+// guarded by g_mutex: the files this run has written, which a switch back to one of them goes on in
+std::vector<std::filesystem::path> g_run_files;
 constexpr std::uint64_t kDefaultFileLimit = 100ull * 1024 * 1024;
 std::uint64_t g_file_limit = kDefaultFileLimit; // guarded by g_mutex
 std::uint64_t g_file_written = 0;               // guarded by g_mutex: bytes in g_file
@@ -65,54 +72,94 @@ void remember_line(const char* when, const char* tag, std::string_view message) 
     g_recent_next.store(n + 1, std::memory_order_release);
 }
 
-// <name>.<n><ext>: hailstone.log -> hailstone.1.log.
-std::filesystem::path numbered(const std::filesystem::path& path, const std::string& n) {
-    std::filesystem::path p = path;
-    p.replace_extension("." + n + path.extension().string());
-    return p;
+bool all_digits(std::string_view s) {
+    return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
 
-// The lock beside a log file (<name>.lock), held while the process runs: the program holding it owns the file. A
-// second client (or a viewer) started meanwhile finds it taken and writes a log of its own.
-bool lock_log(const std::filesystem::path& path) {
-    static std::vector<std::filesystem::path> held; // guarded by g_mutex; this process's locks
-    std::filesystem::path lock = path;
-    lock.replace_extension(".lock");
-    if (std::find(held.begin(), held.end(), lock) != held.end()) return true;
-    held.push_back(lock); // undone below when the lock is taken by another program
-    if (platform::hold_lock_file(lock)) return true; // (a lock that cannot be made at all counts as held)
-    held.pop_back();
-    return false;
+// A run log's name taken apart: <prefix><name>.log, the prefix being <YYYYMMDD-HHMMSS>-<pid> and the name starting
+// with '-' (the run's start-up file: -hailstone, -viewer) or '_' (a character's: _Bob_server). '-' sorts before '_',
+// so each run's start-up file comes first among its files.
+struct RunLogName {
+    std::string prefix; // "20261217-140322-12345"
+    std::string name;   // "-hailstone", "_Bob_server"
+};
+
+std::optional<RunLogName> parse_run_log(const std::filesystem::path& file) {
+    const std::string whole = path_utf8(file.filename());
+    std::string_view s = whole;
+    if (!s.ends_with(".log")) return std::nullopt;
+    s.remove_suffix(4);
+    // The start: 8 digits, '-', 6 digits, '-'.
+    if (s.size() < 16 || !all_digits(s.substr(0, 8)) || s[8] != '-' || !all_digits(s.substr(9, 6)) || s[15] != '-')
+        return std::nullopt;
+    // The process id, up to the name's '-' or '_'.
+    const std::size_t pid_end = s.find_first_of("-_", 16);
+    if (pid_end == std::string_view::npos || pid_end + 1 >= s.size() || !all_digits(s.substr(16, pid_end - 16)))
+        return std::nullopt;
+    return RunLogName{std::string(s.substr(0, pid_end)), std::string(s.substr(pid_end))};
 }
 
-// The logs of second clients (<name>.<process id><ext>, which nothing else removes): the newest few stay, and so does
-// any written in the last day (its client may still be running; on Linux and macOS a removed file it writes would
-// vanish with its lines), never `in_use`. The numbers 1 to `kept` are the earlier runs' files, not these.
-void remove_old_pid_logs(const std::filesystem::path& path, const std::filesystem::path& in_use, int kept) {
+struct RunLog {
+    std::filesystem::path path;
+    std::filesystem::file_time_type written;
+    RunLogName name;
+};
+
+// The run logs in `dir`, the last written first.
+std::vector<RunLog> list_run_logs(const std::filesystem::path& dir) {
     namespace fs = std::filesystem;
-    constexpr std::size_t kNewestKept = 5;
-    const std::string stem = path.stem().string() + ".", ext = path.extension().string();
-    std::vector<std::pair<fs::file_time_type, fs::path>> logs;
+    std::vector<RunLog> logs;
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(path.parent_path(), ec)) {
-        const std::string name = e.path().filename().string();
-        if (name.size() <= stem.size() + ext.size() || !name.starts_with(stem) || !name.ends_with(ext)) continue;
-        const std::string_view number =
-            std::string_view(name).substr(stem.size(), name.size() - stem.size() - ext.size());
-        if (!std::all_of(number.begin(), number.end(), [](char c) { return c >= '0' && c <= '9'; }) ||
-            (number.size() == 1 && number[0] >= '1' && number[0] < '1' + kept))
-            continue;
+    for (const auto& e : fs::directory_iterator(dir, ec)) {
+        auto name = parse_run_log(e.path());
+        if (!name) continue;
         std::error_code t_ec;
         const auto when = fs::last_write_time(e.path(), t_ec);
-        if (!t_ec && e.is_regular_file(t_ec)) logs.emplace_back(when, e.path());
+        if (!t_ec && e.is_regular_file(t_ec)) logs.push_back({e.path(), when, std::move(*name)});
     }
-    std::sort(logs.begin(), logs.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    const auto day_ago = fs::file_time_type::clock::now() - std::chrono::hours(24);
-    for (std::size_t i = kNewestKept; i < logs.size(); ++i) {
-        if (logs[i].first > day_ago || logs[i].second == in_use) continue;
-        std::error_code rm_ec;
-        fs::remove(logs[i].second, rm_ec); // still open on Windows: it stays, and goes at a later start
+    std::sort(logs.begin(), logs.end(), [](const RunLog& a, const RunLog& b) { return a.written > b.written; });
+    return logs;
+}
+
+// Of each name (the start-up's, each character's, the viewer's), the newest few stay, and so does any written in the
+// last day (its client may still be running; on Linux and macOS a removed file it writes would vanish with its
+// lines). A file still open on Windows stays, and goes at a later start.
+void remove_old_run_logs(const std::filesystem::path& dir) {
+    constexpr std::size_t kKeptPerName = 5;
+    const auto day_ago = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
+    std::vector<std::pair<std::string, std::size_t>> seen; // each name, and how many newer ones there are
+    for (const RunLog& l : list_run_logs(dir)) {
+        auto it = std::find_if(seen.begin(), seen.end(), [&](const auto& n) { return n.first == l.name.name; });
+        if (it == seen.end()) it = seen.insert(seen.end(), {l.name.name, 0});
+        const std::size_t newer = it->second++;
+        if (newer < kKeptPerName || l.written > day_ago) continue;
+        std::error_code ec;
+        std::filesystem::remove(l.path, ec);
     }
+}
+
+// "<YYYYMMDD-HHMMSS>-<process id>" for a run started at `start` (the player's time zone). Two runs of one id in one
+// second (the id given again that soon) are not told apart: the second would write over the first's files.
+std::string make_run_prefix(std::time_t start) {
+    auto tm = platform::local_time(start);
+    if (!tm) tm = platform::utc_time(start);
+    const std::tm when = tm.value_or(std::tm{});
+    char started[24];
+    std::snprintf(started, sizeof started, "%04d%02d%02d-%02d%02d%02d-", (when.tm_year + 1900) % 10000,
+                  (when.tm_mon + 1) % 100, when.tm_mday % 100, when.tm_hour % 100, when.tm_min % 100,
+                  when.tm_sec % 100);
+    return started + std::to_string(platform::process_id());
+}
+
+// <dir>/<prefix><separator><name>.log.
+std::filesystem::path run_log_path(const std::filesystem::path& dir, std::string_view prefix, char separator,
+                                   std::string_view name) {
+    std::u8string file;
+    for (char c : prefix) file.push_back(static_cast<char8_t>(c));
+    file.push_back(static_cast<char8_t>(separator));
+    for (char c : name) file.push_back(static_cast<char8_t>(c));
+    file += u8".log";
+    return dir / std::filesystem::path(file);
 }
 
 const char* tag(Level level) {
@@ -124,6 +171,40 @@ const char* tag(Level level) {
     }
     return "?";
 }
+
+// Opens `path` for this run (g_mutex held). A file this run wrote before (a switch back to a character) goes on where
+// it was; any other is started empty.
+std::FILE* open_run_file(const std::filesystem::path& path) {
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    const bool again = std::find(g_run_files.begin(), g_run_files.end(), path) != g_run_files.end();
+    // Read as well as written: switch_run_log copies the start-up file's lines out of it.
+    std::FILE* file = platform::open_c_file(path, again ? "a+b" : "w+b");
+    if (file && !again) g_run_files.push_back(path);
+    return file;
+}
+
+// The run's first file (g_mutex held).
+bool open_first(const std::filesystem::path& path) {
+    std::FILE* file = open_run_file(path);
+    if (!file) return false;
+    g_file = file;
+    g_path = path;
+    g_startup = true;
+    g_file_written = 0;
+    g_file_full = false;
+    return true;
+}
+
+// close_file's work, with g_mutex held.
+void close_locked() {
+    if (g_file) std::fclose(g_file);
+    g_file = nullptr;
+    g_startup = false;
+    g_run_dir.clear();
+    g_run_prefix.clear();
+    g_run_files.clear();
+}
 } // namespace
 
 void set_level(Level level) { g_level = level; }
@@ -131,40 +212,107 @@ void set_console(bool on) { g_console = on; }
 bool enabled(Level level) { return level >= g_level.load(); }
 
 bool open_file(const std::filesystem::path& path) {
+    std::lock_guard lock(g_mutex);
+    close_locked();
+    return open_first(path);
+}
+
+bool open_run_log(const std::filesystem::path& dir, std::string_view name, std::time_t start) {
+    std::lock_guard lock(g_mutex);
+    close_locked();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    remove_old_run_logs(dir);
+    g_run_dir = dir;
+    g_run_prefix = make_run_prefix(start);
+    if (open_first(run_log_path(dir, g_run_prefix, '-', name))) return true;
+    close_locked();
+    return false;
+}
+
+bool open_run_log(const std::filesystem::path& dir, std::string_view name) {
+    return open_run_log(dir, name, std::time(nullptr));
+}
+
+bool switch_run_log(std::string_view name) {
     namespace fs = std::filesystem;
     std::lock_guard lock(g_mutex);
+    if (g_run_prefix.empty()) return false;
+    const fs::path target = run_log_path(g_run_dir, g_run_prefix, '_', name);
+    if (g_file && g_path == target) return true;
+    std::FILE* next = open_run_file(target);
+    if (!next) return false; // the log goes on in the file it was in
+    char when[kStampSize];
+    stamp(when);
+    std::uint64_t written = 0;
     if (g_file) {
+        // By file name: the files are side by side.
+        const std::string from = path_utf8(g_path.filename()), to = path_utf8(target.filename());
+        if (g_startup) {
+            // The lines before the character entered the world (the start, the login, character select), so its
+            // file stands alone. Read back from the start-up file (written and flushed line by line; at most the
+            // size limit), once a run, during the zone-in.
+            std::fflush(g_file);
+            if (std::fseek(g_file, 0, SEEK_SET) == 0) {
+                char buffer[64 * 1024];
+                std::size_t n = 0;
+                while ((n = std::fread(buffer, 1, sizeof buffer, g_file)) > 0)
+                    written += std::fwrite(buffer, 1, n, next);
+            }
+            const int n = std::fprintf(next, "%s[info] the lines above were copied from %s\n", when, from.c_str());
+            if (n > 0) written += static_cast<std::uint64_t>(n);
+        } else {
+            const int n = std::fprintf(next, "%s[info] this run logged to %s until now\n", when, from.c_str());
+            if (n > 0) written += static_cast<std::uint64_t>(n);
+        }
+        std::fseek(g_file, 0, SEEK_END);
+        std::fprintf(g_file, "%s[info] this run's log goes on in %s\n", when, to.c_str());
         std::fclose(g_file);
         g_file = nullptr;
     }
-    std::error_code ec;
-    fs::create_directories(path.parent_path(), ec);
-    fs::path target = path;
-    bool own = lock_log(path);
-    if (own && fs::exists(path, ec)) {
-        // The earlier runs' files: hailstone.log -> .1 -> .2 -> .3 (the oldest goes), so a crash's log outlives a
-        // few starts after it.
-        constexpr int kKept = 3; // remove_old_pid_logs is told the same
-        for (int n = kKept - 1; n >= 1; --n) {
-            std::error_code rename_ec;
-            if (fs::exists(numbered(path, std::to_string(n)), rename_ec))
-                fs::rename(numbered(path, std::to_string(n)), numbered(path, std::to_string(n + 1)), rename_ec);
-        }
-        fs::rename(path, numbered(path, "1"), ec);
-        if (ec) own = false; // still open somewhere (Windows): leave it alone
-    }
-    if (!own) target = numbered(path, std::to_string(platform::process_id())); // hailstone.<pid>.log
-    remove_old_pid_logs(path, target, 3);
-    g_file = platform::open_c_file(target, "wb");
-    g_file_written = 0;
+    std::fflush(next);
+    g_file = next;
+    g_path = target;
+    g_startup = false;
+    // The copy counts toward the file's size limit; a start-up file that reached it begins this one at it.
+    g_file_written = written;
     g_file_full = false;
-    if (g_file) g_path = target;
-    return g_file != nullptr;
+    return true;
 }
 
 std::filesystem::path file_path() {
     std::lock_guard lock(g_mutex);
     return g_file ? g_path : std::filesystem::path();
+}
+
+std::vector<std::filesystem::path> files_of_run(const std::filesystem::path& file) {
+    std::vector<std::filesystem::path> files;
+    const auto name = parse_run_log(file);
+    if (!name) return files;
+    for (const RunLog& l : list_run_logs(file.parent_path()))
+        if (l.name.prefix == name->prefix) files.push_back(l.path);
+    // `file` first.
+    if (auto it = std::find(files.begin(), files.end(), file); it != files.end())
+        std::rotate(files.begin(), it, it + 1);
+    return files;
+}
+
+std::filesystem::path previous_run_file(const std::filesystem::path& file) {
+    const auto name = parse_run_log(file);
+    if (!name) return {};
+    for (const RunLog& l : list_run_logs(file.parent_path()))
+        if (l.name.name == name->name && l.name.prefix != name->prefix) return l.path;
+    return {};
+}
+
+std::vector<std::filesystem::path> run_files() {
+    std::lock_guard lock(g_mutex);
+    std::vector<std::filesystem::path> files;
+    if (!g_file) return files;
+    files.push_back(g_path);
+    for (const auto& f : g_run_files)
+        if (f != g_path) files.push_back(f);
+    return files;
 }
 
 void set_file_limit(std::uint64_t bytes) {
@@ -174,8 +322,7 @@ void set_file_limit(std::uint64_t bytes) {
 
 void close_file() {
     std::lock_guard lock(g_mutex);
-    if (g_file) std::fclose(g_file);
-    g_file = nullptr;
+    close_locked();
 }
 
 std::size_t copy_recent_lines(char* out, std::size_t size) {

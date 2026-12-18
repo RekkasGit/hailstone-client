@@ -1154,16 +1154,14 @@ int main(int argc, char** argv) {
             platform::show_error_box("Hailstone", problem);
             return 1;
         }
-        // The log goes to logs/hailstone.log too (the viewers' to logs/viewer.log, so a run of one never pushes the
-        // client's last logs out).
+        // The log goes to logs/<YYYYMMDD-HHMMSS>-<pid>-hailstone.log too (core/log.h), and from the character's
+        // first zone-in to <...>_<character>_<server>.log (ClientApp); a viewer's to <...>-viewer.log.
         const bool viewer =
             !opts.zone.empty() || opts.ui_demo || !opts.model.codes.empty() || !opts.batch.jobs.empty();
-        const std::filesystem::path log_path = viewer ? platform::logs_dir() / "viewer.log" : platform::log_file();
-        if (!log::open_file(log_path)) log::warn("could not create {}", log_path.string());
+        if (!log::open_run_log(platform::logs_dir(), viewer ? "viewer" : "hailstone"))
+            log::warn("could not create a log file in {}", path_utf8(platform::logs_dir()));
         log_written = log::file_path();
         log::info("data folder {}: {}", platform::data_dir().string(), platform::data_dir_reason());
-        if (auto file = log::file_path(); !file.empty() && file != log_path)
-            log::info("another Hailstone is writing {}: this one logs to {}", log_path.string(), file.string());
         // A crash leaves logs/crash-<time>.txt with the last log lines (platform/crash_log.h).
         platform::install_crash_handler(platform::logs_dir());
         move_old_ui_settings();
