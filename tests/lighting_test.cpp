@@ -2189,3 +2189,18 @@ TEST_CASE("Terrain variation preserves layer sums and pure texels") {
         if (noise != 0) CHECK(shift * noise > 0);
     }
 }
+
+TEST_CASE("carried light: invalid arguments preserve the previous mode and percentage") {
+    auto mode = app::DebugCarriedLight::Old;
+    int share = 25;
+    for (auto args : {"above bogus", "above 101", "above -1", "above 20x", "even 40", "above 30 extra"}) {
+        CHECK_FALSE(app::parse_carried_light(args, mode, share));
+        CHECK(mode == app::DebugCarriedLight::Old);
+        CHECK(share == 25);
+    }
+    CHECK(app::parse_carried_light("above 0", mode, share));
+    CHECK(mode == app::DebugCarriedLight::Above);
+    CHECK(share == 0);
+    CHECK(app::parse_carried_light("above 100", mode, share));
+    CHECK(share == 100);
+}
