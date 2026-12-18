@@ -869,15 +869,15 @@ local function currentPreset()
   end
 end
 
-local msaaAtStart -- the MSAA sample count changes at the next start: the setting the client started with
+local msaaAtStart -- the MSAA sample count changes at the next start or Apply: the setting the renderer was made with
 local upscalerAtStart -- so does the upscaler
-local rayLightAtStart -- ray query support is enabled when creating the device
+local graphicsMade -- Option "graphics_applied": the renderer made again (Apply, or its undoing) since these were read
 local packAtStart -- so does the texture pack
 local undoPreset
 local presetHelp = "Sets shadows, anti-aliasing, ambient occlusion, distance blur and view distance together."
 
 -- The Anti-aliasing choices: 0 Off, 1 2x MSAA, 2 4x MSAA, 3 SMAA (app/anti_aliasing_option.h). Off and SMAA both
--- draw with one sample, so only a change of the sample count waits for a restart; SMAA itself applies at once.
+-- draw with one sample, so only a change of the sample count waits for Apply or a restart; SMAA applies at once.
 local SMAA_CHOICE = 3
 local function aaSamplesChoice(choice)
   return choice == SMAA_CHOICE and 0 or choice
@@ -887,9 +887,24 @@ local function aaNeedsRestart(choice)
 end
 
 local function rememberGraphicsStart()
+  local made = API.settings.Option("graphics_applied") or 0
+  if made ~= graphicsMade then
+    graphicsMade = made
+    msaaAtStart, upscalerAtStart = nil, nil
+  end
   msaaAtStart = msaaAtStart or API.settings.Option("msaa")
   upscalerAtStart = upscalerAtStart or API.settings.Option("upscaler")
-  rayLightAtStart = rayLightAtStart or API.settings.Option("ray_light")
+end
+
+-- A note for a setting the renderer takes when it is made (app/graphics_apply.h): Apply makes it again, upscaler
+-- add-ons included, unless the settings kept down after a lost graphics device wait for a restart
+-- (Option "apply_graphics").
+local function applyNote(what)
+  if API.settings.Option("apply_graphics") == 1 then
+    note("Press Apply below to change " .. what .. ". The zone loads again.")
+  else
+    note("Restart the game to change " .. what .. ".")
+  end
 end
 
 local function choosePreset(preset)
@@ -980,11 +995,11 @@ local function graphicsTab()
       function(v) return string.format("%d (%d units)", v, v * 5 + 10) end,
       "How far from the camera characters cast shadows (the original's advanced display setting; /shadows on <n>).")
     combo("msaa", "Anti-aliasing", { "Off", "2x MSAA", "4x MSAA", "SMAA" },
-      "MSAA smooths edges by drawing extra samples of every pixel; it takes effect the next time the game starts. "
+      "MSAA smooths edges by drawing extra samples of every pixel; it takes effect with Apply or the next time the game starts. "
         .. "SMAA smooths the edges it finds in the finished picture: much cheaper, but it can miss very thin lines "
         .. "and texture detail. Switching between Off and SMAA applies at once.")
     if aaNeedsRestart(API.settings.Option("msaa")) then
-      note("Restart the game to change anti-aliasing.")
+      applyNote("anti-aliasing")
     end
     -- 0 Off, 1 FSR 1, 2 Temporal, 3 FSR 3.1, then 4 on the upscaler add-ons installed (render/temporal.h
     -- upscaler_choice); every one from 2 on is temporal.
@@ -994,14 +1009,14 @@ local function graphicsTab()
     local upscalers = { "Off", "AMD FSR 1", "Temporal (TAA)", "AMD FSR 3.1" }
     for _, name in ipairs(API.settings.OptionChoices("upscaler_providers") or {}) do upscalers[#upscalers + 1] = name end
     combo("upscaler", "Upscaler", upscalers,
-      "Off draws the 3D world at full size with no upscaling and no Frame Generation. FSR 1 sharpens each frame on its own, below a render scale of 100. Temporal and FSR 3.1 build a smooth picture over several frames at every render scale and replace MSAA; FSR 3.1 is AMD's, Temporal is Hailstone's own. Upscalers installed as add-ons follow them, and work as FSR 3.1 does; one the graphics card cannot run falls back to FSR 3.1. Takes effect the next time the game starts.")
+      "Off draws the 3D world at full size with no upscaling and no Frame Generation. FSR 1 sharpens each frame on its own, below a render scale of 100. Temporal and FSR 3.1 build a smooth picture over several frames at every render scale and replace MSAA; FSR 3.1 is AMD's, Temporal is Hailstone's own. Upscalers installed as add-ons follow them, and work as FSR 3.1 does; one the graphics card cannot run falls back to FSR 3.1. Takes effect with Apply or the next time the game starts.")
     local upscaler = API.settings.Option("upscaler")
     local active = API.settings.Option("active_upscaler")
     if active and active ~= upscaler then note("Currently running " .. (upscalers[active + 1] or "an add-on")) end
     -- Off and FSR 1 draw the same way, so a change between them needs no restart.
     if upscaler ~= nil and upscalerAtStart ~= nil and upscaler ~= upscalerAtStart
         and (upscaler >= 2 or upscalerAtStart >= 2) then
-      note("Restart the game to change the upscaler.")
+      applyNote("the upscaler")
     end
     -- A Low computer (render/graphics_tier.h): FSR 3.1 and frame generation cost more than they give back there.
     if tier == 0 and (upscaler == 3 or API.settings.Option("frame_gen") == 1) then
@@ -1021,7 +1036,7 @@ local function graphicsTab()
         check("frame_gen", "Frame Generation",
           "Shows a frame made between each two the game draws, from their motion: smoother movement on a high refresh rate screen. The game then draws at most half the refresh rate, keeps vertical sync on and reacts a little later. Needs Temporal or AMD FSR 3.1.")
         if not temporal and API.settings.Option("frame_gen") == 1 then
-          note("Frame Generation starts after a restart, when the new upscaler does.")
+          note("Frame Generation starts when the new upscaler does, after Apply or a restart.")
         end
       end
       slider("render_scale", "Render Scale", 33, 100, pct,
@@ -1041,19 +1056,19 @@ local function graphicsTab()
     check("ao_half", "Half-Size Ambient Occlusion",
       "Works out the contact shadows at half size: faster at high resolutions, and a little softer (modern lighting).")
     check("distance_blur", "Distance Blur", "Softens the far distance a little (modern lighting).")
-    combo("render_preset", "Rendering preset", { "Original", "Economy", "Balanced", "Cinematic" }, "Requires restart. Individual choices override the preset.")
-    combo("gpu_culling", "GPU culling", { "Preset", "CPU", "Adaptive", "GPU" }, "Requires restart. GPU culling needs modern lighting, the depth pre-pass and single-sample depth.")
-    combo("actor_stream", "Character streaming", { "Preset", "Off", "On" }, "Requires restart. Individual choices override the preset.")
-    combo("animation_lod", "Distant animation LOD", { "Preset", "Off", "On" }, "Requires restart. Individual choices override the preset.")
-    combo("horizon_ao", "Horizon AO", { "Preset", "Off", "On" }, "Requires restart. Individual choices override the preset.")
-    combo("indirect_light", "Indirect light", { "Preset", "Off", "On" }, "Requires restart. Individual choices override the preset.")
-    check("ray_light", "Ray-traced indirect lighting (restart)",
-      "Experimental. Requires modern lighting and Vulkan ray queries. Off by default for every preset. Restart the client to apply.")
-    combo("planar_water", "Water reflections", { "Preset", "Off", "On" }, "Requires restart. Individual choices override the preset.")
-    combo("light_shafts", "Cloud shadows and shafts", { "Preset", "Off", "On" }, "Requires restart. Individual choices override the preset.")
-    combo("world_light", "Local lighting and soft shadows", { "Preset", "Off", "On" }, "Requires restart. Includes local character light, materials, exposure and terrain.")
-    combo("world_fx", "Mist and world interactions", { "Preset", "Off", "On" }, "Requires restart. Includes footprints, ripples and weather detail.")
-    combo("surface_detail", "Material and foliage detail", { "Preset", "Off", "On" }, "Requires restart. Individual choices override the preset.")
+    combo("render_preset", "Rendering preset", { "Original", "Economy", "Balanced", "Cinematic" }, "Applies with Apply or at the next start. Individual choices override the preset.")
+    combo("gpu_culling", "GPU culling", { "Preset", "CPU", "Adaptive", "GPU" }, "Applies with Apply or at the next start. GPU culling needs modern lighting, the depth pre-pass and single-sample depth.")
+    combo("actor_stream", "Character streaming", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Individual choices override the preset.")
+    combo("animation_lod", "Distant animation LOD", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Individual choices override the preset.")
+    combo("horizon_ao", "Horizon AO", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Individual choices override the preset.")
+    combo("indirect_light", "Indirect light", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Individual choices override the preset.")
+    check("ray_light", "Ray-traced indirect lighting",
+      "Experimental. Requires modern lighting and Vulkan ray queries. Off by default for every preset. Applies with Apply or at the next start.")
+    combo("planar_water", "Water reflections", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Individual choices override the preset.")
+    combo("light_shafts", "Cloud shadows and shafts", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Individual choices override the preset.")
+    combo("world_light", "Local lighting and soft shadows", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Includes local character light, materials, exposure and terrain.")
+    combo("world_fx", "Mist and world interactions", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Includes footprints, ripples and weather detail.")
+    combo("surface_detail", "Material and foliage detail", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Individual choices override the preset.")
     check("depth_prepass", "Depth Pre-pass",
       "Draws the zone's shapes once without lighting first, then lights only what is in front, so surfaces hidden behind others are not lit (modern lighting). Applies at once, so you can compare.")
     combo("zone_light", "Coarse Lamp Light", { "Off", "2 x 1", "2 x 2" },
@@ -2006,15 +2021,26 @@ local function pages()
   end
   ui.EndChild()
   ui.Separator()
-  local upscaler = upscalerAtStart ~= nil and API.settings.Option("upscaler")
+  -- The settings the renderer takes when it is made (app/graphics_apply.h): 1 Apply makes it again with the saved
+  -- ones, 2 they wait for a restart. The texture pack always does.
+  local applyState = API.settings.Option("apply_graphics") or 0
   local pack = packAtStart ~= nil and API.settings.Option("texture_pack")
-  local restart = aaNeedsRestart(API.settings.Option("msaa")) or (pack and pack ~= packAtStart)
-    or (rayLightAtStart ~= nil and API.settings.Option("ray_light") ~= rayLightAtStart)
-    or (upscaler and upscaler ~= upscalerAtStart and (upscaler >= 2 or upscalerAtStart >= 2))
-  ui.TextDisabled(restart and "Restart to apply graphics changes" or "Changes save automatically")
+  local restart = applyState == 2 or (pack and pack ~= packAtStart)
+  local canApply = applyState == 1
+  ui.TextDisabled(restart and "Restart to apply graphics changes"
+    or canApply and "Apply makes the graphics changes now; the zone loads again"
+    or API.settings.Option("graphics_reverted") == 1 and "The graphics device was lost after Apply: the settings before it are back"
+    or "Changes save automatically")
   local doneWidth = 72 * U
   local hasUndo = canUndoPreset()
-  ui.SameLine(width - doneWidth - (hasUndo and 103 * U or 0))
+  ui.SameLine(width - doneWidth - (hasUndo and 103 * U or 0) - (canApply and 79 * U or 0))
+  if canApply then
+    if ui.Button("Apply", 72 * U, 28 * U) then API.settings.SetOption("apply_graphics", 1) end
+    if ui.IsItemHovered(ui.HoveredFlags.DelayShort) then
+      ui.SetTooltip("Makes the renderer again with the anti-aliasing, upscaler and Advanced rendering settings changed since the game started, all at once, behind a loading screen.")
+    end
+    ui.SameLine()
+  end
   if hasUndo then
     if ui.Button("Undo Preset", 96 * U, 28 * U) then
       for key, value in pairs(undoPreset.previous) do setOption(key, value) end

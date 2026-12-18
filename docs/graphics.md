@@ -162,7 +162,7 @@ All six original fixed views matched the baseline pixel for pixel when both new 
 
 **Ray-traced indirect lighting** starts off in every preset, including Cinematic. To try it, open
 **Options → Graphics & Display → Advanced rendering** in Modern or **Options → Display** in Gamepad. Enable the switch
-and restart the client. To turn it off, clear the switch and restart. Changing presets leaves the
+and press **Apply** (or restart the client). To turn it off, clear the switch and Apply or restart. Changing presets leaves the
 switch alone. The choice is shared across characters in `hailstone.ini` as `display.ray_light`
 (0 off, 1 on). Modern's **Restore Default Graphics** clears it.
 
@@ -490,7 +490,7 @@ picture with SMAA 1x (`third_party/smaa`, the reference of Jimenez et al., MIT; 
 shading rate, as it needs nothing but the picture. It runs only with one sample and no temporal upscaler
 (`render::smaa_running`): MSAA, TAA, FSR 3.1 and upscaler providers anti-alias themselves, and a request beside them
 draws as if SMAA were off. Switching it applies at the next frame, without a restart (the sample count still needs
-one). In `begin_overlay`:
+one, or Apply). In `begin_overlay`:
 
 1. `post.frag` draws into an 8-bit picture at the scene's size (`smaa_color_`, RGBA8 with a UNORM and an sRGB view),
    display-encoded as for a UNORM swapchain, with the dither unless FSR 1 follows.
@@ -641,7 +641,21 @@ again and the zone is loaded again behind the loading screen. The connection, th
 on. A reset during zone loading retries the requested zone. A second loss within 30 seconds or during the rebuild
 switches to one sample per pixel and FSR 1, disables frame generation and limits shadow sizes and light counts
 for this session. A third ends the client with the error box. `/debug_gpulost` simulates a loss. Details, and what new GPU code
-must do to take part: [Device loss recovery](research/device-loss.md). On devices supporting `VK_EXT_device_fault`,
+must do to take part: [Device loss recovery](research/device-loss.md).
+
+### Applying restart-only settings
+
+The settings the renderer takes only when it is made (the MSAA sample count, the upscaler, the Advanced rendering
+quality set and ray-traced indirect lighting) are saved at once when changed. They show at the next start, or at
+once with **Apply** (Modern's Options footer, Gamepad's **Apply graphics changes** row), which makes the renderer
+again as after a lost device, behind the loading screen, with every such change made since the start or the last
+Apply (`app/graphics_apply.h`). An Apply on a healthy device is not a loss: it counts toward neither give-up limit.
+A loss during its rebuild, or within 20 seconds after, puts the settings back as they were before it (in
+`hailstone.ini` too, so the next start does not lose the device the same way) and is then counted as usual.
+An upscaler add-on is unloaded with the old device and loaded again for the new one, from its first call, so Apply
+can switch to, from or between add-ons, and picks up an add-on updated since it was loaded. The safe settings after
+a second lost device still wait for a restart. The texture pack, UI scale and shared memory are not the renderer's and
+always need a restart. On devices supporting `VK_EXT_device_fault`,
 look for `GPU fault at frame` in the client log after a real device loss.
 
 ### Worker threads

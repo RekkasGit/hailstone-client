@@ -228,6 +228,22 @@ local function detectGraphicsRow()
     option = "detect_graphics" }
 end
 
+-- The settings the renderer takes when it is made (the "(Apply)" rows, anti-aliasing's sample count and the upscaler;
+-- app/graphics_apply.h): Option "apply_graphics" 1 makes them now with A, upscaler add-ons included; 2 waits for a
+-- restart (the settings kept down after a lost graphics device).
+local function applyGraphicsRow()
+  local state = API.settings.Option("apply_graphics")
+  if state == 1 then
+    return { "Apply graphics changes", "Apply now (the zone loads again)",
+      function() API.settings.SetOption("apply_graphics", 1) end, option = "apply_graphics" }
+  elseif state == 2 then
+    return { note = "Some graphics changes apply when the game starts again." }
+  elseif API.settings.Option("graphics_reverted") == 1 then
+    return { note = "The graphics device was lost after the last Apply: the settings before it are back." }
+  end
+  return nil
+end
+
 -- The frame caps (Modern's Frame Rate Limit and Background Frame Rate): -1 is auto, just under the display's refresh
 -- rate (app/frame_pace.h kMaxFpsAuto); in the background -1 draws nothing and 0 is the same as the cap above.
 local FPS = { 0, -1, 30, 60, 75, 90, 120, 144, 165, 240 }
@@ -939,18 +955,19 @@ local PAGES = {
       upscalerRow(),
       optionRow("Frame generation (Temporal, FSR 3.1)", "frame_gen", "bool"),
       optionRow("Ambient occlusion", "ao", "bool"),
-      optionRow("Local lighting and soft shadows (restart)", "world_light", { "Preset", "Off", "On" }),
-      optionRow("Mist and world interactions (restart)", "world_fx", { "Preset", "Off", "On" }),
-      optionRow("Rendering preset (restart)", "render_preset", { "Original", "Economy", "Balanced", "Cinematic" }),
-      optionRow("GPU culling (restart)", "gpu_culling", { "Preset", "CPU", "Adaptive", "GPU" }),
-      optionRow("Character streaming (restart)", "actor_stream", { "Preset", "Off", "On" }),
-      optionRow("Distant animation LOD (restart)", "animation_lod", { "Preset", "Off", "On" }),
-      optionRow("Horizon AO (restart)", "horizon_ao", { "Preset", "Off", "On" }),
-      optionRow("Indirect light (restart)", "indirect_light", { "Preset", "Off", "On" }),
-      optionRow("Ray-traced indirect lighting (restart)", "ray_light", "bool"),
-      optionRow("Water reflections (restart)", "planar_water", { "Preset", "Off", "On" }),
-      optionRow("Cloud shadows and shafts (restart)", "light_shafts", { "Preset", "Off", "On" }),
-      optionRow("Material and foliage detail (restart)", "surface_detail", { "Preset", "Off", "On" }),
+      optionRow("Local lighting and soft shadows (Apply)", "world_light", { "Preset", "Off", "On" }),
+      optionRow("Mist and world interactions (Apply)", "world_fx", { "Preset", "Off", "On" }),
+      optionRow("Rendering preset (Apply)", "render_preset", { "Original", "Economy", "Balanced", "Cinematic" }),
+      optionRow("GPU culling (Apply)", "gpu_culling", { "Preset", "CPU", "Adaptive", "GPU" }),
+      optionRow("Character streaming (Apply)", "actor_stream", { "Preset", "Off", "On" }),
+      optionRow("Distant animation LOD (Apply)", "animation_lod", { "Preset", "Off", "On" }),
+      optionRow("Horizon AO (Apply)", "horizon_ao", { "Preset", "Off", "On" }),
+      optionRow("Indirect light (Apply)", "indirect_light", { "Preset", "Off", "On" }),
+      optionRow("Ray-traced indirect lighting (Apply)", "ray_light", "bool"),
+      optionRow("Water reflections (Apply)", "planar_water", { "Preset", "Off", "On" }),
+      optionRow("Cloud shadows and shafts (Apply)", "light_shafts", { "Preset", "Off", "On" }),
+      optionRow("Material and foliage detail (Apply)", "surface_detail", { "Preset", "Off", "On" }),
+      applyGraphicsRow(),
       optionRow("Half-size ambient occlusion", "ao_half", "bool"),
       optionRow("Depth pre-pass", "depth_prepass", "bool"),
       optionRow("Coarse lamp light", "zone_light", { "Off", "2 x 1", "2 x 2" }),

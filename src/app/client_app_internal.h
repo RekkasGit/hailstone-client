@@ -17,6 +17,7 @@
 #include "app/debug_m2_spell.h"
 #include "game/effect_hooks.h"
 #include "app/device_loss.h"
+#include "app/graphics_apply.h"
 #include "app/hud_refresh.h"
 #include "platform/process.h"
 #include "core/step_clock.h"
@@ -1985,27 +1986,20 @@ private:
     // (display_option / set_display_option).
     void apply_scene_options() {
         render::SceneOptions scene;
-        // The sample count stays the one of the first call: the renderers' pipelines are built for it, and scene
-        // targets of another count under them lose the device on some drivers (Intel on Windows). A change in the
-        // Options window is saved and shows at the next start, as the window says.
-        if (msaa_at_start_ == 0)
-            msaa_at_start_ = static_cast<std::uint32_t>(std::clamp(config_.get_int("display.msaa", 4), 1, static_cast<int>(render::kMaxMsaa)));
-        scene.msaa = msaa_at_start_;
-        scene.smaa = saved_smaa_preset();
-        if (!quality_at_start_) {
-            std::array<int, render::quality_keys.size()> values{};
-            for (std::size_t i = 0; i < values.size(); ++i) {
-                const auto key = render::quality_keys[i];
-                values[i] = std::clamp(config_.get_int("display." + std::string(key), 0), 0, render::quality_limit(key));
-            }
-            quality_at_start_ = render::quality_from_environment(render::render_quality(values));
+        // The sample count stays the one of the first call after the renderer is made: its pipelines are built for
+        // it, and scene targets of another count under them lose the device on some drivers (Intel on Windows). The
+        // quality set and the upscaler are taken then too (the temporal upscaler draws with one sample, so it changes
+        // the pipelines' count). A change in the Options window is saved and shows at the next start, or at once
+        // with the window's Apply, which makes the renderer again (app/graphics_apply.h, request_graphics_apply).
+        if (!graphics_at_start_) {
+            graphics_at_start_ = restart_graphics(config_, render::kMaxMsaa);
+            graphics_keys_at_start_ = snapshot_graphics(config_);
         }
-        scene.quality = *quality_at_start_;
+        scene.msaa = graphics_at_start_->msaa;
+        scene.smaa = saved_smaa_preset();
+        scene.quality = graphics_at_start_->quality;
         scene.modern_lighting = lighting_mode_ == render::LightingMode::Modern;
-        // Taken at start-up too: the temporal upscaler draws with one sample, so it changes the pipelines' count.
-        if (!upscaler_at_start_)
-            upscaler_at_start_ = render::upscaler_from_setting(config_.get_string("display.upscaler", "off"));
-        scene.upscaler = *upscaler_at_start_;
+        scene.upscaler = graphics_at_start_->upscaler;
         // Frame generation (render/frame_gen.h): applied at once (the swapchain is made again); only with a temporal
         // upscaler, which VkContext checks.
         scene.frame_gen = config_.get_bool("display.frame_gen", false);
@@ -2050,12 +2044,23 @@ private:
     }
     ConfigSaveDebounce config_save_;
     render::RenderScaleEdit scale_edit_;
-    std::optional<render::RenderQuality> quality_at_start_;
-    std::uint32_t msaa_at_start_ = 0; // apply_scene_options: display.msaa as the client started, 0 before
+    // apply_scene_options: what the renderer was made with (the client's start, or the last Apply), and those keys as
+    // saved then: what a lost device soon after an Apply goes back to (graphics_apply_).
+    std::optional<RestartGraphics> graphics_at_start_;
+    GraphicsSnapshot graphics_keys_at_start_;
+    GraphicsApplyGuard graphics_apply_;
+    bool graphics_apply_requested_ = false; // recover_device: the renderer restart is an Apply, counted as no loss
+    bool graphics_reverted_ = false;        // the last Apply was undone after a lost device (Options' note)
+    int graphics_applies_ = 0; // Applies made or undone (Option "graphics_applied"): the window reads anew
+    // Options > Graphics' Apply (set_display_option "apply_graphics"): drains the device and has the next frame make
+    // the renderer again, uncounted (recover_device). False when nothing can be applied now (graphics_apply_now).
+    bool request_graphics_apply();
+    GraphicsApply graphics_apply_now() const;
+    void reset_graphics_at_start();
+    void revert_recent_graphics_apply();
     DeviceLossPolicy renderer_restarts_;
     DeviceLossPolicy device_loss_; // recover_device: when to give up
     bool safe_graphics_ = false;   // recover_device: frame generation and upscalers off after a second lost device
-    std::optional<render::Upscaler> upscaler_at_start_; // and display.upscaler
     // The upscaler providers installed (render/upscaler_provider.h installed_upscaler_providers): the Options window
     // asks every frame it is open, so the folder is listed once and again only after the add-on manager changed
     // something (update_addons).

@@ -1149,6 +1149,13 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
                                        upscaler_providers());
     if (name == "distance_blur") return config_.get_bool("display.distance_blur", true) ? 1 : 0;
     if (name == "ray_light") return config_.get_bool("display.ray_light", false) ? 1 : 0;
+    // Hailstone: Options > Graphics' Apply (app/graphics_apply.h): 0 nothing waits, 1 Apply makes the renderer again
+    // with the saved sample count, upscaler, quality set and ray-traced light, 2 they wait for a restart (an upscaler
+    // add-on, or safe graphics after lost devices); the Applies made so far, for the window's notes; and 1 when the
+    // last one was undone after a lost device.
+    if (name == "apply_graphics") return static_cast<int>(graphics_apply_now());
+    if (name == "graphics_applied") return graphics_applies_;
+    if (name == "graphics_reverted") return graphics_reverted_ ? 1 : 0;
     // The zone's depth pre-pass (render/zone_renderer.h set_depth_prepass), off by default; switched at once.
     if (name == "depth_prepass") return config_.get_bool("display.depth_prepass", false) ? 1 : 0;
     // Hailstone: the zone's light in a pass of its own (render/zone_light_pass.h), off by default; applied at once.
@@ -1209,9 +1216,14 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
 
 bool ClientApp::set_display_option(std::string_view name, int value) {
     if (name == "ray_light") {
-        // Device feature negotiation happens at startup, outside the presets.
+        // Device feature negotiation happens when the device is made (at start, or Apply), outside the presets.
         config_.set_bool("display.ray_light", value != 0);
         save_config_soon();
+        return true;
+    }
+    if (name == "apply_graphics") {
+        // Options > Graphics' Apply: the renderer made again at the top of the next frame (recover_device).
+        if (value != 0) request_graphics_apply();
         return true;
     }
     if (const int limit = render::quality_limit(name); limit >= 0) {

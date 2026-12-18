@@ -1489,6 +1489,9 @@ TEST_CASE("UI packs (modern): the Options window offers textures and upscalers u
             if (o == "texture_pack") return 2;
             if (o == "texture_studio") return 1;
             if (o == "upscaler") return 4; // the first upscaler add-on (render/temporal.h kFirstProviderChoice)
+            // The client's (app/graphics_apply.h): with the safe settings after lost devices, another sample count
+            // waits for a restart rather than Apply.
+            if (o == "apply_graphics") return settings.at("msaa") != high.at("msaa") ? 2 : 0;
             return std::nullopt;
         };
         s.host.set_option = [&](std::string_view name, int value) {
@@ -1924,7 +1927,7 @@ TEST_CASE("UI packs: Options changes the Find trail style, Tab targeting and res
                         tags[#tags + 1] = y + h / 2
                     end
                     local key = notices[label] or buttons[label]
-                    if label == "Ray-traced indirect lighting (restart)" then key = "Ray lighting" end
+                    if label == "Ray-traced indirect lighting (Apply)" then key = "Ray lighting" end
                     if key or label == "Display" or label == "Interface" or label == "Find trail" or label == "Bracket Invis vs. Undead"
                         or label == "UI Refresh Rate"
                         or label == "Target through walls and doors" or label == "Target off-screen" then

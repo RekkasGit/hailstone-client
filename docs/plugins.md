@@ -2951,6 +2951,11 @@ feature structs; a core feature goes in through its core field. An extension fea
 the chain, valid until `create`; the provider checks its support itself. If the device cannot be made with what the
 provider adds (a feature or extension the driver refuses), the client starts again without the provider and logs why.
 
+**Loaded again.** When the client makes its renderer again in a session (after a lost GPU device, or Options >
+Graphics' Apply), the provider is destroyed and its library unloaded with the old device, then loaded again for the
+new one and taken through the whole order from `hailstone_upscaler`. A provider keeps no state between loads; a
+runtime it loaded itself must stand being loaded and unloaded more than once in one process.
+
 A 0 or NULL from a required call, or an exception there, drops the provider; the client falls back to FSR 3.1
 (or its own temporal upscaler where the GPU cannot run FSR 3.1) and logs why. A failed `evaluate` drops it from
 the next frame.

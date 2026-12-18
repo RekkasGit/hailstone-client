@@ -10,6 +10,7 @@
 #include "app/client_app_internal.h"
 
 #include <new>
+#include <utility>
 
 #include "render/device_build.h"
 
@@ -26,6 +27,23 @@ void ClientApp::recover_device() {
         rebuild_device(zone_name, all_art, saved_vsync, action);
         return quit_ || !vk_.device_lost();
     };
+    // Options > Graphics' Apply: the device was healthy and drained, so making the renderer again with the saved
+    // settings is no loss and counts toward neither limit below. A loss while it rebuilds, or soon after, goes
+    // through the counted paths with the settings the renderer had before (revert_recent_graphics_apply).
+    if (std::exchange(graphics_apply_requested_, false)) {
+        GraphicsSnapshot previous = graphics_keys_at_start_;
+        reset_graphics_at_start();
+        log::info("Graphics settings: making the renderer again to apply them");
+        const bool applied = rebuild(DeviceLossAction::Recover);
+        graphics_apply_.applied(std::move(previous), Clock::now());
+        if (applied) {
+            graphics_reverted_ = false;
+            ++graphics_applies_;
+            if (!quit_) log::info("Graphics settings: applied");
+            return;
+        }
+    }
+    if (!vk_.restart_requested()) revert_recent_graphics_apply();
     // A requested restart has drained a healthy device. Keep its retry limit separate from real losses,
     // including a restart requested while load_zone is drawing the recovery's loading screen.
     const auto restart_renderer = [&] {
@@ -48,14 +66,46 @@ void ClientApp::recover_device() {
     if (!quit_) log::info("GPU recovery: done");
 }
 
+GraphicsApply ClientApp::graphics_apply_now() const {
+    if (!graphics_at_start_) return GraphicsApply::None;
+    return graphics_apply_state(*graphics_at_start_, restart_graphics(config_, render::kMaxMsaa), safe_graphics_);
+}
+
+bool ClientApp::request_graphics_apply() {
+    if (graphics_apply_requested_ || vk_.device_lost() || graphics_apply_now() != GraphicsApply::Ready) return false;
+    // Written first: a lost device while the renderer is made again must not leave the file behind the settings.
+    flush_config();
+    vk_.request_renderer_restart("graphics settings applied");
+    // wait_idle may have found the device already lost: that is a real loss, counted as one.
+    graphics_apply_requested_ = vk_.restart_requested();
+    return graphics_apply_requested_;
+}
+
+void ClientApp::reset_graphics_at_start() {
+    // apply_scene_options takes them again from the config as the renderer is made; the device's own options before.
+    graphics_at_start_.reset();
+    device_options_.ray_light = config_.get_bool("display.ray_light", false);
+}
+
+void ClientApp::revert_recent_graphics_apply() {
+    auto previous = graphics_apply_.take_revert(Clock::now());
+    if (!previous) return;
+    log::warn("GPU device lost soon after graphics settings were applied: putting back the ones before");
+    restore_graphics(config_, *previous);
+    save_config_soon();
+    flush_config(); // the next start too must not come up with the settings that lost the device
+    reset_graphics_at_start();
+    graphics_reverted_ = true;
+    ++graphics_applies_; // the renderer is made again with the settings before: the Options window reads them anew
+}
+
 void ClientApp::rebuild_device(const std::string& zone_name, bool all_art, render::VkContext::Vsync saved_vsync,
                                DeviceLossAction action) {
     const std::string reason = vk_.device_lost_reason();
     if (action == DeviceLossAction::RecoverSafe && !safe_graphics_) {
         // The second loss soon after: the costliest GPU work goes for this session (not saved), as the renderers are
         // made again below. apply_scene_options caps shadow maps and MSAA too.
-        safe_graphics_ = true;
-        upscaler_at_start_ = render::Upscaler::Fsr1;
+        safe_graphics_ = true; // SceneOptions::limit_after_device_loss: the upscaler too
         log::warn("GPU device lost again: conservative shadows, 1x MSAA and no frame generation or temporal upscaling until the client starts again");
     }
     log::info("GPU recovery: tearing down the renderer{}", zone_name.empty() ? "" : " (zone " + zone_name + ")");
@@ -119,9 +169,16 @@ void ClientApp::rebuild_device(const std::string& zone_name, bool all_art, rende
         }
         vk_.~VkContext();
         try {
-            // No upscaler provider: its create is called once per load (sdk/hailstone_upscaler.h); display.upscaler
-            // External falls back to the client's own (VkContext::set_scene_options).
-            new (&vk_) render::VkContext(window_, opts_.validation, nullptr, device_options_);
+            // The upscaler provider display.upscaler names is loaded again for the new device, its whole order of
+            // calls from the start (sdk/hailstone_upscaler.h): the old device's went with it, destroyed and unloaded.
+            // An Apply may have chosen another. Safe graphics run without one (limit_after_device_loss).
+            const std::string upscaler = safe_graphics_ ? std::string(render::kUpscalerOff)
+                                                        : config_.get_string("display.upscaler", "off");
+            new (&vk_) render::VkContext(render::make_with_provider_fallback(
+                render::load_upscaler_setting(upscaler, platform::upscalers_dir(), platform::cache_dir() / "upscalers"),
+                [&](std::unique_ptr<render::UpscalerProvider> p) {
+                    return render::VkContext(window_, opts_.validation, std::move(p), device_options_);
+                }));
             made = true;
         } catch (const std::exception& e) {
             new (&vk_) render::VkContext(window_, render::VkContext::Unusable{});
