@@ -308,7 +308,7 @@ void usage() {
         "                     modern (docs/graphics.md) or none (full-bright; the viewer only)\n"
         "                     The client takes --lighting, --msaa, --smaa, --tonemap, --exposure, --shadows,\n"
         "                     --light-shadows, --no-ao, --ao-half, --no-ao-half, --depth-prepass, --no-shadow-keep,\n"
-        "                     --zone-light, --no-relief, --bloom, --render-scale,\n"
+        "                     --zone-light, --actor-lamps, --no-relief, --bloom, --render-scale,\n"
         "                     --sharpness, --upscaler,\n"
         "                     --frame-gen and --view-distance over its saved settings for that run, unsaved (display.*; a change\n"
         "                     in the Options window takes over and is saved); their defaults are the viewer's\n"
@@ -334,6 +334,9 @@ void usage() {
         "  --no-shadow-keep   draw every sun cascade every frame (default: the far ones every few frames)\n"
         "  --zone-light RATE  the zone's light in a pass of its own: off (default), 1x1, 2x1 or 2x2 pixels a shade\n"
         "                     (--lighting modern, --depth-prepass, --msaa 1; render/zone_light_pass.h)\n"
+        "  --actor-lamps MODE Character Lamp Light: exact (every zone lamp at every pixel; the viewer's\n"
+        "                     default) or fast (the far lamps without a shadow once per character; the\n"
+        "                     game's default; --lighting modern; render/actor_lamps.h)\n"
         "  --no-relief        a texture pack's height maps not drawn in relief (--lighting modern)\n"
         "  --gpu-timing       viewer, with --frames: log each pass's mean GPU time over the timed frames\n"
         "  --bloom N          bloom strength 0..1 (--lighting modern; default 0.5)\n"
@@ -692,6 +695,11 @@ Options parse_args(int argc, char** argv) {
                 const auto rate = hailstone::render::parse_zone_light_rate(argv[++i]);
                 if (!rate) throw std::runtime_error(std::string("unknown --zone-light rate: ") + argv[i]);
                 o.scene.zone_light = *rate;
+            } else if (arg("--actor-lamps")) {
+                need(1);
+                const auto mode = hailstone::render::parse_actor_lamp_light(argv[++i]);
+                if (!mode) throw std::runtime_error(std::string("unknown --actor-lamps mode: ") + argv[i]);
+                o.scene.actor_lamps = *mode;
             } else if (arg("--ui-demo")) {
                 need(1);
                 hailstone::app::DemoScreen screen{};
@@ -989,6 +997,9 @@ struct CrowdScene {
     // This frame's CPU time in the actor work, and the sums over the timed frames.
     double animate_ms = 0.0, pose_ms = 0.0, light_ms = 0.0;
     double animate_sum = 0.0, pose_sum = 0.0, total_sum = 0.0;
+    // Character Lamp Light, Fast: the records' CPU time and counts summed over the timed frames.
+    double lamp_sum = 0.0;
+    hailstone::render::ActorLampCounts lamp_counts;
     int timed_frames = 0;
 
     // The client's calls before the lighting: the actor clip, the shadows' reach, the camera, then animate_spawns.
@@ -1045,14 +1056,26 @@ struct CrowdScene {
         animate_sum += animate_ms;
         pose_sum += pose_ms;
         total_sum += animate_ms + pose_ms + light_ms;
+        lamp_sum += actors->stats().lamp_ms;
+        lamp_counts.add(actors->stats().lamps);
         ++timed_frames;
     }
     void log_time() const {
         using namespace hailstone;
         if (timed_frames == 0) return;
         const double n = static_cast<double>(timed_frames);
-        log::info("crowd cpu: {:.3f} ms mean (animate {:.3f}, pose {:.3f}) over {} frames", total_sum / n,
-                  animate_sum / n, pose_sum / n, timed_frames);
+        log::info("crowd cpu: {:.3f} ms mean (animate {:.3f}, pose {:.3f}, lamp records {:.3f}) over {} frames",
+                  total_sum / n, animate_sum / n, pose_sum / n, lamp_sum / n, timed_frames);
+        // Per character with a record: the lamps in the cube whole, fading between, per pixel whole without and with
+        // a shadow (--actor-lamps fast).
+        if (const auto c = lamp_counts; c.characters) {
+            const double k = static_cast<double>(c.characters);
+            log::info("crowd lamps: {:.1f} characters a frame, each {:.2f} summed, {:.2f} fading, {:.2f} near, "
+                      "{:.2f} shadowed; {:.1f} left to every lamp per pixel",
+                      k / n, static_cast<double>(c.summed) / k, static_cast<double>(c.faded) / k,
+                      static_cast<double>(c.nearby) / k, static_cast<double>(c.shadowed) / k,
+                      static_cast<double>(c.refused) / n);
+        }
         const auto& s = actors->stats();
         log::info("crowd: the last frame prepared {} instances ({} not posed) in {} draws, {} meshes on the GPU",
                   s.instances, s.unposed, s.draws, s.models);

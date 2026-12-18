@@ -37,6 +37,7 @@
 #include "render/gpu.h"
 #include "render/gpu_fallbacks.h"
 #include "render/zone_fog.h"
+#include "render/actor_lamps.h"
 #include "render/zone_light_pass.h"
 
 namespace hailstone::platform { class Window; }
@@ -167,6 +168,10 @@ struct SceneOptions {
     // run: the device's shading rate (DeviceCaps::shading_rate), one sample, the depth pre-pass and the modern
     // lighting, with any upscaler; else, and Off, the zone's colour pass works it out as before.
     ZoneLightRate zone_light = ZoneLightRate::Off;
+    // Character Lamp Light (render/actor_lamps.h, display.actor_lamps): Fast works the far zone lamps without a shadow
+    // out once per character (the modern lighting only); Exact every lamp at every pixel. The game's setting defaults
+    // to Fast; a scene with no setting (the viewer without --actor-lamps) draws Exact.
+    ActorLampLight actor_lamps = ActorLampLight::Exact;
     RenderQuality quality{};
     AoTestOptions ao_test;
 
@@ -286,6 +291,8 @@ struct FrameInfo {
     VkDescriptorSet lamp_grid = VK_NULL_HANDLE;
     // Borrowed for command recording only. The zone outlives all workers recording this frame.
     const ParticleLampGrid* particle_lamps = nullptr;
+    // The zone lights with a shadow cube this frame (render::LampShadowEntries), from share_light_grid.
+    std::span<const std::uint32_t> shadowed_lamps;
 };
 
 // Vulkan 1.3 device, swapchain, scene target and frame loop. Uses dynamic
