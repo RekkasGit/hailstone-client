@@ -1803,6 +1803,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/temporal_test.cpp
     tests/smaa_test.cpp
     tests/anti_aliasing_option_test.cpp
+    tests/graphics_apply_test.cpp
     tests/upscaler_provider_test.cpp
     tests/frame_gen_test.cpp
     tests/click_intent_test.cpp
