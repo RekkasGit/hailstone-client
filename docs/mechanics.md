@@ -2984,6 +2984,17 @@ clients (the sender too, but for a fall). When the damage is not 0, ReportSucces
 - plays the victim's Hit1..4 sound (no FlshHit);
 - plays D01 (0xf3..0xf9), D04 (0xfa, 0xfb) or D03 (0xfc, 0xfd).
 
+Two deliberate differences (Options > General in the Modern interface, Game in the Gamepad one):
+
+- Option `fall_reaction_by_damage` (hailstone.ini `game.fall_reaction_by_damage`, "Light Falls Flinch", on by
+  default): the local player's fall that takes less than 1% of the maximum HP plays D01, the light flinch, not D03
+  (`game::HitAnimInput::fall_by_damage`). A loaded character's jump landing costs a few points (the carried weight's
+  share in ApplyFallDamage), and D03 looked like a heavy blow. Another spawn's maximum HP is not known: its falls
+  play D03. Off: D03 for every fall, as in RoF2.
+- Option `environment_damage_amounts` (hailstone.ini `game.environment_damage_amounts`, "Show Environment Damage",
+  off by default): the line ends with the damage, "YOU were injured by falling. (5 points of damage)"
+  (`game::EnvHitInput::show_damage`). The original's lines carry no number. Off: the original's line.
+
 #### The shared hit tail
 
 ReportSuccessfulHit's tail (`game::hit_landed`, @0x5311ee) runs after every branch. When the target is not a corpse

@@ -584,6 +584,12 @@ public:
     // Hailstone (option cast_animation_fallback): the added proc cast stage's animation for a spell without a
     // casting animation (game::spell_cast_animation).
     void set_cast_animation_fallback(bool on) { cast_animation_fallback_ = on; }
+    // Hailstone (option fall_reaction_by_damage, on by default): the local player's fall that takes less than 1% of
+    // the maximum HP plays D01, not D03 (game::HitAnimInput::fall_by_damage). Off: D03 for every fall, as in RoF2.
+    void set_fall_reaction_by_damage(bool on) { fall_reaction_by_damage_ = on; }
+    // Hailstone (option environment_damage_amounts, off by default): an environmental hit's line ends with its damage
+    // (game::EnvHitInput::show_damage). Off: the original's line, with no number.
+    void set_environment_damage_amounts(bool on) { environment_damage_amounts_ = on; }
     // Hailstone (option pack_stacks_first): auto_inventory tops up the part stacks in the packs before an empty worn
     // slot, a deliberate difference from RoF2 (see top_up_pack_stacks). Off: RoF2's order.
     void set_pack_stacks_first(bool on) { pack_stacks_first_ = on; }
@@ -4194,6 +4200,8 @@ private:
     bool fast_camp_ = false;
     bool emu_stacking_ = true;
     bool cast_animation_fallback_ = true; // set_cast_animation_fallback
+    bool fall_reaction_by_damage_ = true;  // set_fall_reaction_by_damage
+    bool environment_damage_amounts_ = false; // set_environment_damage_amounts
     bool pack_stacks_first_ = true; // set_pack_stacks_first
     bool cast_put_down_ = true; // set_cast_put_down
     bool buttons_while_casting_ = true; // set_buttons_while_casting

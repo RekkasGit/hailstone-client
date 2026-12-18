@@ -873,6 +873,8 @@ local PAGES = {
         { "Auto-duck", "allow_auto_duck" }, { "Auto-stand", "allow_auto_stand" },
         { "Ride while illusioned", "illusion_mounts", true },
         { "Proc cast animations", "cast_animation_fallback", true },
+        { "Light falls flinch", "fall_reaction_by_damage", true },
+        { "Show environment damage", "environment_damage_amounts", true },
         { "Auto-inventory fills pack stacks first", "pack_stacks_first", true },
         { "Put down items while casting", "cast_put_down", true },
         { "Hot buttons while casting", "buttons_while_casting", true },

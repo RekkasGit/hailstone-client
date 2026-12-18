@@ -415,6 +415,10 @@ local function generalTab()
       "Hailstone: buff stacking checks (Spell.StacksTarget, WillLand and where a landing buff goes) pass over a spell's empty effect slots as the EQEmu server does. Off: as in the original, an empty slot ends the comparison, so a buff may be shown to stack that the server refuses.")
     check("cast_animation_fallback", "Proc Cast Animations",
       "Hailstone: a spell that lands without a cast (a weapon or item proc) and has no cast animation of its own plays the heal or the nuke cast animation, by whether it is beneficial. Off: nothing plays for such a spell.")
+    check("fall_reaction_by_damage", "Light Falls Flinch",
+      "Hailstone: a fall that takes less than 1% of your maximum HP (such as landing a jump while heavily loaded) plays the light flinch instead of the heavy hit. Off: as in the original, every fall that hurts plays the heavy hit.")
+    check("environment_damage_amounts", "Show Environment Damage",
+      "Hailstone: the lines for falling, drowning, lava and other environmental damage end with how much damage it did. Off: as in the original, the lines carry no number.")
     check("pack_stacks_first", "Auto-inventory Fills Pack Stacks First",
       "Hailstone: auto-inventory tops up part stacks in your packs before an empty worn slot, so arrows join the stack in your quiver. Off: as in the original, an empty worn slot that takes the item comes first.")
     check("cast_put_down", "Put Down Items While Casting",
