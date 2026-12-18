@@ -2814,6 +2814,12 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
   grew by 0.5 %: no added shimmer. Against the converged kernel the AO term's RMSE grew by 1 to 9 % at half size and
   by up to 22 % at full size, its 8 to 32 pixel block means up to 5 times at full size, all under half an 8-bit step.
   Bias 4 saved another 0.03 to 0.04 ms for four times the changed pixels.
+- **Dense grass up close** changes more than the views above. In Dawnshroud (`--pos 10 20 500 --stand --look 30 -3
+  --time 14 --lighting modern --depth-prepass --msaa 1 --no-dither --frame-dt 0.0166667 --frames 240`, half-size AO),
+  2.62 % of pixels at 1920 x 1080 and 5.11 % at 3840 x 2160 changed by more than 2/255 in at least one RGB channel
+  between biases 7 and 5. Against `--ao-reference`, the finished picture's RGB RMSE in 8-bit steps rose from 1.82
+  to 1.84 at 1080p and from 1.59 to 1.62 at 4K. The 4K AO pass fell from 0.59 to 0.31 ms on a Radeon RX 9060 XT.
+  Match the final plant counts before comparing frames because the grass loads asynchronously.
 - **The earlier choice, bias 7** (same card, indoors with walls near, full-size AO): the AO pass
   took 1.13 to 1.18 ms without mips, 0.76 to 0.80 at bias 7, 0.57 at 6, 0.62 at 5, 0.68 at 4 and 0.75 at 3; the mip
   pass adds 0.03 to 0.04. Below 6 the mip path's own work per sample outweighs what the cache gains. Against the
