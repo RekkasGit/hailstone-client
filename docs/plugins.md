@@ -229,10 +229,23 @@ and add-on messages.
 
 Choosing a channel and subscribing require `events`. Sending requires `chat`. Blocking `/chat` or `/join`
 disables delivery and sending, and blocking `/leave` prevents automatic departure. A chat block prevents
-sending. All add-ons share a limit of three sends in any rolling 60 seconds. Named and numbered channel
-messages from the player count toward this limit, but the client never delays player messages. This leaves
-room for player chat under EQEmu’s default minimum allowance of four attempts per minute. A rejected
-add-on send returns `rate limited` and is never queued.
+sending.
+
+On the login screen, choose **Manage servers → My servers** in Modern or **Server settings** in Gamepad.
+Set **Add-on UCS** and save the server. The choice applies when connecting with that profile.
+
+- **Off (0)** disables add-on sends, incoming add-on delivery and automatic add-on joins. Ordinary chat
+  and player-owned channel memberships remain available.
+- **1–120 per minute** sets a shared limit across all scripts, plugins and channels on this client.
+  The default of **3** leaves room for one player message under EQEmu's minimum allowance of four.
+  Only raise it on servers that allow more. The server can drop messages or disconnect a client for
+  exceeding its own [chat rules](https://github.com/EQEmu/EQEmu/blob/master/common/ruletypes.h#L890-L904).
+
+Each named or numbered channel message from the player also counts for the next 60 seconds. The client
+never holds back player chat. Reconnecting UCS does not clear the count. A rejected add-on send returns
+`rate limited` and is never queued. For example, a five-second check-in needs 12 sends per minute before
+any other traffic. Allow for setup messages, multi-part shares and player chat as well. A missed check-in
+alone cannot distinguish an absent player from a throttled sender.
 The client accepts up to 64 incoming messages per second. Server moderation, limits or connection loss can
 prevent delivery.
 
@@ -832,7 +845,8 @@ local function mark_ready()
 end
 ```
 
-`ucs_status()` needs no capability. It returns `disabled` when the server blocks `/join` or `/chat`,
+`ucs_status()` needs no capability. It returns `disabled` when the player turns off add-on UCS or the server
+blocks `/join` or `/chat`,
 `idle` without listeners on this channel, `offline` without a usable connection,
 `not joined` while waiting for player membership, `joining` during setup, `full` with no channel slot,
 `unavailable` if joining times out, or `ready`. Subscribing can succeed while the service is offline or disabled.

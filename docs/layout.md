@@ -661,6 +661,9 @@ Server settings). Find servers adds one from Hailstone's list of servers (docs/s
 - `login.first_login_done` (hailstone.ini) is set by the first login that goes through; until then, and while no
   saved server keeps an account, the login screen opens on its first-start setup.
 - The folder id is made once from the name, so renaming keeps the folder.
+- **Add-on UCS** sets one [shared add-on send limit](plugins.md#add-on-channels) for this server profile.
+  `server.ini` stores `addon_ucs_per_minute` under `[Server]`. Use 0 for Off or 1–120 for the number of sends
+  per rolling minute. Missing and invalid values use 3. All accounts and worlds on the profile use that setting.
 - The Assets row opens the server's `assets/` folder, where the player may add files beside the downloaded ones.
 
 ### Server files

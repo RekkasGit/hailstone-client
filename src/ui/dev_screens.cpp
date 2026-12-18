@@ -1068,6 +1068,13 @@ LoginAction login_screen(LoginView& view) {
             ImGui::SetTooltip("The look and layout of the game's windows on this server. Kept with the server.%s%s",
                 ui_pack && !ui_pack->available ? "\nUnavailable: " : "",
                 ui_pack && !ui_pack->available ? ui_pack->unavailable_reason.c_str() : "");
+        label("Add-on UCS");
+        ImGui::SliderInt("##addonUcsPerMinute", &view.addon_ucs_per_minute, 0, kMaxAddonUcsPerMinute,
+                         view.addon_ucs_per_minute ? "%d sends per minute" : "Off", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Shared by all add-ons. 0 disables add-on UCS. Default: %d per minute.\n"
+                              "Only raise it on servers that allow more. Excess chat can disconnect you.",
+                              kDefaultAddonUcsPerMinute);
     }
     label("Username");
     // The server's saved accounts in a list beside the field: picking one fills its saved password.
@@ -1355,6 +1362,7 @@ void select_profile(LoginView& view, int index) {
     view.name = p.name;
     view.host = p.host;
     view.port = std::clamp(p.port, 1, 65535);
+    view.addon_ucs_per_minute = p.addon_ucs_per_minute;
     view.remember = p.remember;
     view.accounts = p.accounts;
     view.ui = p.ui.empty() ? view.default_ui : p.ui;
@@ -1597,6 +1605,7 @@ void new_profile(LoginView& view) {
     view.name.clear();
     view.host = fresh.host;
     view.port = fresh.port;
+    view.addon_ucs_per_minute = fresh.addon_ucs_per_minute;
     view.remember = fresh.remember;
     view.accounts.clear();
     view.worlds.clear();
@@ -1630,6 +1639,7 @@ void begin_launcher_login_view(LoginView& view, const ServerProfile& profile) {
     view.name = profile.name;
     view.host = profile.host;
     view.port = profile.port;
+    view.addon_ucs_per_minute = profile.addon_ucs_per_minute;
     view.ui = profile.ui;
     view.username.clear();
     core::wipe(view.password);
@@ -1645,6 +1655,7 @@ void end_launcher_login_view(LoginView& view, std::string_view profile_id, const
         view.name = endpoint->name;
         view.host = endpoint->host;
         view.port = std::clamp(endpoint->port, 1, 65535);
+        view.addon_ucs_per_minute = endpoint->addon_ucs_per_minute;
         if (!endpoint->ui.empty()) view.ui = endpoint->ui;
         return;
     }
@@ -1664,6 +1675,7 @@ ServerProfile profile_from_view(const LoginView& view) {
     p.host = trim(view.host);
     if (p.name.empty()) p.name = p.host;
     p.port = std::clamp(view.port, 1, 65535);
+    p.addon_ucs_per_minute = normalized_addon_ucs_per_minute(view.addon_ucs_per_minute);
     p.username = view.username;
     p.remember = view.remember;
     p.accounts = view.accounts;

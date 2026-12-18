@@ -519,6 +519,7 @@ void emit_login(Out& o, const ui::LoginView& v) {
         o.str("name", p.name);
         o.str("host", p.host);
         o.integer("port", p.port);
+        o.integer("addonUcsPerMinute", p.addon_ucs_per_minute);
         o.str("ui", p.ui.empty() ? v.default_ui : p.ui);
         o.close(i);
     }
@@ -527,6 +528,7 @@ void emit_login(Out& o, const ui::LoginView& v) {
     o.str("name", v.name);
     o.str("host", v.host);
     o.integer("port", v.port);
+    o.integer("addonUcsPerMinute", v.addon_ucs_per_minute);
     o.str("username", v.username);
     o.str("password", v.password);
     o.boolean("remember", v.remember);
@@ -604,7 +606,8 @@ void emit_login(Out& o, const ui::LoginView& v) {
 // view: revision, busy, status {text, error, kind (an error's: "connect", "account" or ""; net::login_error_kind)},
 //   transient (a test login: no saved servers), ready (Login can go),
 //   sessionTicketAvailable (the app holds a returned ticket for this endpoint; no ticket value is exposed),
-//   servers {name, host, port, id, ui}, selected (0: a new server), name, host, port, username, password, remember,
+//   servers {name, host, port, id, ui, addonUcsPerMinute}, selected (0: a new server), name, host, port,
+//   addonUcsPerMinute (0 disables add-on UCS, 1..120 shared sends per rolling minute), username, password, remember,
 //   savePassword, canSavePasswords, music, ui, defaultUi, uiPacks {id, name, description, input, available, reason},
 //   accounts {username, passwordSaved, box, canBox, world, character, characters {name, world, level, classes,
 //   checked (false: typed in on the box set screen, not seen at character select yet)}},
@@ -665,7 +668,8 @@ void split_host_port(std::string& host, int& port) {
 
 // hs.LoginSet(field, value): a field as the player edits it. "name", "host" (a "host:port" also sets the port),
 // "username", "password", "ui" (a pack's id: the client switches to it at once, and a saved server keeps it at once),
-// strings; "port", 1..65535; "remember", "savePassword", "music" (the pre-game music, kept in hailstone.ini at once),
+// strings; "port", 1..65535; "addonUcsPerMinute", 0..120 for this server (default 3, 0 disables add-on UCS);
+// "remember", "savePassword", "music" (the pre-game music, kept in hailstone.ini at once),
 // booleans; "quick", the Characters list's row (0: none); "addonLink", the add-on link field; "addonsOpen", the
 // add-ons panel shown.
 int LoginSet(lua_State* L) {
@@ -681,7 +685,10 @@ int LoginSet(lua_State* L) {
         split_host_port(s, v.port);
         v.host = std::move(s);
     } else if (field == "port") v.port = static_cast<int>(std::clamp<lua_Integer>(luaL_checkinteger(L, 2), 1, 65535));
-    else if (field == "username") v.username = text();
+    else if (field == "addonUcsPerMinute") {
+        const auto limit = luaL_checkinteger(L, 2);
+        if (limit >= 0 && limit <= kMaxAddonUcsPerMinute) v.addon_ucs_per_minute = static_cast<int>(limit);
+    } else if (field == "username") v.username = text();
     else if (field == "password") v.password = text();
     else if (field == "remember") v.remember = lua_toboolean(L, 2) != 0;
     else if (field == "savePassword") {

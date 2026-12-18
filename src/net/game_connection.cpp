@@ -442,6 +442,7 @@ void GameConnection::start(const WorldTicket& ticket) {
     }
     chat_server_.reset();
     addon_ucs_ = {};
+    addon_ucs_sends_ = {};
     chat_server_info_.reset();
     chat_server_refresh_requested_ = false;
     parcel_status_ = ParcelStatus::None;

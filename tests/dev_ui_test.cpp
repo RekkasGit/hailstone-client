@@ -16,6 +16,7 @@
 #include "core/config.h"
 #include "game/eq_names.h"
 #include "platform/open_folder.h"
+#include "scratch_dir.h"
 #include "ui/dev_screens.h"
 #include "ui/imgui_layer.h"
 #include "ui/lua/lua_host.h"
@@ -503,6 +504,38 @@ TEST_CASE("Login profiles: the first-start setup until a login goes through, nev
     ui::LoginView had;
     ui::load_login_settings(had, cfg2, servers.path);
     CHECK_FALSE(had.first_start);
+}
+
+TEST_CASE("Login profiles: add-on UCS limits follow the selected server, including launcher logins") {
+    using namespace hailstone;
+    test::ScratchDir servers("login_ucs_limit");
+    Config cfg;
+    ui::LoginView view;
+    ui::load_login_settings(view, cfg, servers.path());
+    CHECK(view.addon_ucs_per_minute == 3);
+    view.host = "raid.example.org";
+    view.addon_ucs_per_minute = 120;
+    const auto raid = ui::store_login_settings(view, cfg);
+    REQUIRE(raid);
+    ui::new_profile(view);
+    CHECK(view.addon_ucs_per_minute == 3);
+    view.host = "quiet.example.org";
+    view.addon_ucs_per_minute = 0;
+    const auto quiet = ui::store_login_settings(view, cfg);
+    REQUIRE(quiet);
+
+    ui::LoginView again;
+    ui::load_login_settings(again, cfg, servers.path());
+    CHECK(again.addon_ucs_per_minute == 0);
+    REQUIRE(ui::select_profile_named(again, raid->id));
+    CHECK(ui::profile_from_view(again).addon_ucs_per_minute == 120);
+    again.addon_ucs_per_minute = 30; // unsaved draft
+    ui::begin_launcher_login_view(again, *quiet);
+    CHECK(again.addon_ucs_per_minute == 0);
+    ui::end_launcher_login_view(again, raid->id, nullptr);
+    CHECK(again.addon_ucs_per_minute == 120);
+    REQUIRE(ui::select_profile_named(again, quiet->id));
+    CHECK(ui::profile_from_view(again).addon_ucs_per_minute == 0);
 }
 
 TEST_CASE("Login profiles: each server keeps its own user interface") {

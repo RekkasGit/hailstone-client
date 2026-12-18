@@ -570,11 +570,26 @@ local function serverDetails(view, s)
   local picked = view.selected > 0
   local sv = view.servers[view.selected]
   local changed = not picked or sv.name ~= view.name or sv.host ~= view.host or sv.port ~= view.port
+    or sv.addonUcsPerMinute ~= view.addonUcsPerMinute
   P.Heading(picked and view.name ~= "" and view.name or picked and view.host or "New server")
-  if beginDetails("##server", s, 74) then
+  if beginDetails("##server", s, 92) then
     detail("Name", s, function() field(view, "##name", "name", view.host ~= "" and view.host or "Server name") end)
     detail("Address", s, function() addressFields(view, s) end)
     detail("Interface", s, function() interfaceCombo(view) end)
+    detail("Add-on UCS", s, function()
+      local rate = view.addonUcsPerMinute
+      ui.SetNextItemWidth(-ui.CalcTextSize("Default") - 26 * s)
+      local n, edited = ui.SliderInt("##addonUcsPerMinute", rate, 0, 120, rate == 0 and "Off" or rate .. " / min")
+      if edited then API.pregame.LoginSet("addonUcsPerMinute", n) end
+      P.Tip("All add-ons share this send limit. Your channel messages count toward it and are never blocked by it.")
+      ui.SameLine()
+      if ui.Button("Default") then API.pregame.LoginSet("addonUcsPerMinute", 3) end
+      if rate > 3 then
+        wrapped("Only raise this above 3/min with server approval. Excess messages can disconnect you.", C.gold)
+      else
+        wrapped("0 turns off add-on messages and automatic joins. The default is 3 per minute.", C.muted)
+      end
+    end)
     detail("Files", s, function()
       local x, y = ui.GetCursorPos()
       ui.SetCursorPos(x, y + 5 * s) -- (level with the label)

@@ -1229,6 +1229,52 @@ end
                 appear("settings");
                 CHECK(shown("###modern.pregame.login.settings"));
             }
+            // A UCS-only edit enables Save, with no change to the stored server until the client handles it.
+            // Modern has a slider, Gamepad a numeric editor. Both must allow Off, a raised limit and the default.
+            appear(modern ? "servers" : "server");
+            REQUIRE(luaL_dostring(L, R"lua(
+local slider, input = ui.SliderInt, ui.InputText
+ui.SliderInt = function(id, value, low, high, ...)
+  local n, edited = slider(id, value, low, high, ...)
+  if id == "##addonUcsPerMinute" and UCS_EDIT then
+    assert(low == 0 and high == 120)
+    return UCS_EDIT, true
+  end
+  return n, edited
+end
+ui.InputText = function(id, ...)
+  local text, enter = input(id, ...)
+  if id == "##loginedit" and UCS_EDIT then return tostring(UCS_EDIT), true end
+  return text, enter
+end
+RESTORE_UCS_FIELDS = function() ui.SliderInt, ui.InputText = slider, input end
+)lua") == LUA_OK);
+            for (int rate : {120, 0, 3}) {
+                if (modern && rate == 3) click("Default");
+                else {
+                    if (!modern && rate == 120) {
+                        // A typo must keep the numeric editor open instead of truncating 1200 to 120.
+                        REQUIRE(luaL_dostring(L, "UCS_EDIT = 1200") == LUA_OK);
+                        click("##addonUcsPerMinute");
+                        CHECK(login.addon_ucs_per_minute == 3);
+                    }
+                    lua_pushinteger(L, rate);
+                    lua_setglobal(L, "UCS_EDIT");
+                    if (modern || rate == 120) s.frames(2);
+                    else click("##addonUcsPerMinute");
+                    REQUIRE(luaL_dostring(L, "UCS_EDIT = nil") == LUA_OK);
+                }
+                CHECK(login.addon_ucs_per_minute == rate);
+                CHECK(login.profiles.front().addon_ucs_per_minute == 3);
+                CHECK_FALSE(s.host.login_action);
+                if (rate != 3) {
+                    click(modern ? "Save changes" : "##save");
+                    CHECK(s.host.login_action == static_cast<int>(ui::LoginAction::Save));
+                    s.host.login_action.reset();
+                }
+            }
+            REQUIRE(luaL_dostring(L, "RESTORE_UCS_FIELDS()") == LUA_OK);
+            CHECK(no_errors());
             // The box set: the old ticks made the first set; its account (its password saved, a keyring there) is
             // ready to play. Each tab draws, and so does a launch's.
             appear("none");

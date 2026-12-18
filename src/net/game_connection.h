@@ -33,6 +33,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/addon_ucs.h"
 #include "core/character_files.h"
 #include "core/process_serial.h"
 #include "core/server_profile.h"
@@ -3123,7 +3124,10 @@ public:
     // is set the chat commands and socials send nothing.
     bool chat_blocked() const { return chat_blocked_; }
     bool chat_server_connected() const;
-    // Hailstone extension, active only on a server that opts in and while an add-on listens.
+    // A trusted login setting. Changing the cap never grants a fresh minute of sends.
+    void set_addon_ucs_per_minute(int value) {
+        addon_ucs_per_minute_ = normalized_addon_ucs_per_minute(value);
+    }
     std::string_view ucs_status(std::string_view channel = {}, bool joined_only = false) const;
     std::string_view ucs_send(std::string_view topic, std::string_view payload,
                               std::string_view channel = {}, bool joined_only = false); // empty on success
@@ -4596,15 +4600,24 @@ private:
         std::int64_t autojoin_deadline = 0;
         std::int64_t next_join = 0;
         bool quiet_summary = false;
-        // Stock UCS counts named and numbered sends together. Keep one of its four base
-        // attempts per minute for the player, who is never throttled by this client rule.
-        std::array<std::int64_t, 3> send_slots{};
-        void note_send(std::int64_t now) {
-            *std::min_element(send_slots.begin(), send_slots.end()) = now + 60000;
-        }
         std::int64_t receive_window = 0;
         int received = 0;
     } addon_ucs_;
+    int addon_ucs_per_minute_ = kDefaultAddonUcsPerMinute;
+    // Keep named and numbered sends together across UCS reconnects. Only add-ons
+    // are throttled. At limit N, the Nth newest send must be at least a minute old.
+    struct AddonUcsSends {
+        std::array<std::int64_t, kMaxAddonUcsPerMinute> expiries{};
+        std::size_t next = 0;
+        bool limited(std::int64_t now, int limit) const {
+            const auto slot = (next + expiries.size() - static_cast<std::size_t>(limit)) % expiries.size();
+            return expiries[slot] > now;
+        }
+        void note_send(std::int64_t now) {
+            expiries[next] = now + 60000;
+            next = (next + 1) % expiries.size();
+        }
+    } addon_ucs_sends_;
     std::string chat_copy_requested_;
     std::string chat_copy_recipient_;
     std::string afk_message_;

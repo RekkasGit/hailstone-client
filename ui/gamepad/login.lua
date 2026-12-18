@@ -9,7 +9,7 @@
 --                   asks for the first field missing
 --   Account         username and password on the on-screen keys, the saved accounts in a list (its last entry
 --                   forgets one, after a question), Remember me (then Save my password), Log in
---   Server settings the server's name, address, port, its own files folder, Save and Delete
+--   Server settings the server's name, address, port, add-on UCS limit, its own files folder, Save and Delete
 --   Find servers    Hailstone's list of servers (view.serverIndex, docs/server-index.md), from the server list and
 --                   the setup's server step: A on one adds it (then offers its required add-ons' install cards),
 --                   picks it when it is saved already, gives a saved one the list's new address, installs one of
@@ -130,12 +130,17 @@ end
 
 local function closeEdit(accept, enter)
   local e = st.edit
+  -- Validate the whole entry. Truncating 1200 or stripping the sign from -10 would raise the send limit.
+  if accept and e.field == "addonUcsPerMinute" and (not e.buf:match("^%d+$") or tonumber(e.buf) > 120) then
+    e.title = "Enter 0 to 120 messages per minute. Use 0 for Off or 3 for the default."
+    return
+  end
   st.edit = nil
   F:want(e.back)
   if not accept then return end
-  if e.field == "port" then
+  if e.field == "port" or e.field == "addonUcsPerMinute" then
     local n = tonumber(e.buf)
-    if n then API.pregame.LoginSet("port", n) end
+    if n then API.pregame.LoginSet(e.field, n) end
   elseif e.field then
     API.pregame.LoginSet(e.field, e.buf)
   end
@@ -749,6 +754,16 @@ local function serverPage(v, x0, y, x1, w)
     openEdit({ field = "port", title = "Port", text = tostring(v.port), digits = true, back = "##port", submit = true })
   end
   y = y + 3 * (rh + gap)
+  P.at(x0, y)
+  local rate = v.addonUcsPerMinute
+  local note = rate > 3 and "Only raise this above 3/min with server approval. Excess messages can disconnect you."
+    or "0 turns off add-on messages and automatic joins. The default is 3 per minute."
+  if P.field(F, "##addonUcsPerMinute", "Add-on UCS", rate == 0 and "Off" or rate .. " / min", w, rh,
+        { disabled = busy, note = note }) then
+    openEdit({ field = "addonUcsPerMinute", title = "Add-on UCS messages per minute (0 off, 3 default, 120 max)",
+      text = tostring(rate), back = "##addonUcsPerMinute" })
+  end
+  y = y + rh + gap
   P.at(x0, y)
   local files = picked and v.assetsDir or "A folder made when the server is saved"
   if P.field(F, "##files", "Server files", picked and fitStart(files, w - px(420)) or files, w, rh,

@@ -222,6 +222,34 @@ TEST_CASE("Layout: the window title names the server") {
     CHECK(client_window_title("NMS Test", "Nmscanimc [Clr]") == "NMS Test - Nmscanimc [Clr]");
 }
 
+TEST_CASE("Layout: absent or malformed add-on UCS limits keep the stock allowance") {
+    test::ScratchDir tmp("addon_ucs_limit");
+    auto server = ServerProfile{};
+    server.id = "mock";
+    REQUIRE(save_profile(server, tmp.path()));
+    const auto path = profile_ini(server.id, tmp.path());
+    IniFile ini;
+    REQUIRE(ini.load(path));
+    ini.erase("Server", "addon_ucs_per_minute");
+    REQUIRE(ini.save(path));
+    auto read_limit = [&] {
+        const auto profile = load_profile(server.id, tmp.path());
+        return profile ? profile->addon_ucs_per_minute : -1;
+    };
+    CHECK(read_limit() == 3);
+    for (const auto* value : {"", "off", "-1", "121", "120/min", "9999999999999999999999"}) {
+        INFO(value);
+        ini.set("Server", "addon_ucs_per_minute", value);
+        REQUIRE(ini.save(path));
+        CHECK(read_limit() == 3);
+    }
+    for (const int limit : {0, 1, 3, 27, 120}) {
+        server.addon_ucs_per_minute = limit;
+        REQUIRE(save_profile(server, tmp.path()));
+        CHECK(read_limit() == limit);
+    }
+}
+
 TEST_CASE("Layout: server profiles saved, listed and found") {
     TempDir tmp("profiles");
     fs::path servers = tmp.path / "servers";
