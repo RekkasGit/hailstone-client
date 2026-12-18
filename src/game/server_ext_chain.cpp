@@ -91,6 +91,21 @@ std::uint32_t ExtensionChain::spell_id_limit(const net::GameConnection& c) const
     return requested;
 }
 
+std::uint32_t ExtensionChain::nameplate_status(const net::GameConnection& c, std::uint32_t spawn_id,
+                                               std::uint64_t incarnation) const {
+    if ((spawn_id == 0) != (incarnation == 0)) return 0;
+    constexpr auto known = kNameplateDetectsInvis | kNameplatePacified | kNameplateMezzed;
+    std::uint32_t flags = 0;
+    each(c, [&](const ServerExtension& e) {
+        // A provider can supply only its own advertised states, even when another supports more.
+        const auto supported = e.nameplate_status(c, 0, 0) & known;
+        if (spawn_id == 0) flags |= supported;
+        else if (supported) flags |= e.nameplate_status(c, spawn_id, incarnation) & supported;
+        return false;
+    });
+    return flags;
+}
+
 std::optional<FollowProfile> ExtensionChain::follow_profile(const net::GameConnection& c) const {
     std::optional<FollowProfile> out;
     each(c, [&](const ServerExtension& e) {

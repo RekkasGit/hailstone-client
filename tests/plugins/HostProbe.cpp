@@ -137,6 +137,7 @@ static_assert(offsetof(PluginHostApi, ucs_subscribe) == offsetof(PluginHostApi, 
 static_assert(offsetof(PluginHostApi, ucs_send) == offsetof(PluginHostApi, ucs_subscribe) + sizeof(PluginHostApi::caps));
 static_assert(offsetof(PluginHostApi, ucs_channel) == offsetof(PluginHostApi, ucs_send) + sizeof(PluginHostApi::caps));
 static_assert(sizeof(void*) != 8 || offsetof(PluginHostApi, arg_node) == 1136);
+static_assert(offsetof(HailstoneHooks, nameplate_status) == offsetof(HailstoneHooks, aa_string) + sizeof(HailstoneHooks::aa_string));
 
 namespace {
 
@@ -883,6 +884,15 @@ int old_map_policy(void* destination, bool with_revision) {
     std::memcpy(old.prefix.name,"Probe map",sizeof("Probe map"));old.revision=map_revision;
     std::memcpy(destination,&old,old.prefix.size);
     return 1;
+}
+std::uint32_t probe_nameplate_status(std::uint32_t id, std::uint64_t incarnation) {
+    // An unknown future state and an actor flag outside the advertised set must both be ignored.
+    constexpr auto supported = HAILSTONE_NAMEPLATE_DETECTS_INVIS | HAILSTONE_NAMEPLATE_MEZZED | 0x80000000u;
+    if (!id && !incarnation) return supported;
+    if (incarnation != 4294967297ull) return 0;
+    if (id == 42) host->set_active(host->host, 0);
+    if (id == 43) host->do_command(host->host, "/plugin HostProbe unload");
+    return id >= 41 && id <= 43 ? supported | HAILSTONE_NAMEPLATE_PACIFIED : 0;
 }
 int map_policy(HailstoneMapPolicy* out) {
     if (!map_flags && !map_format) return 0;
@@ -1725,6 +1735,7 @@ HAILSTONE_API const HailstoneHooks* hailstone_plugin_hooks(void) {
     hooks.size = sizeof(hooks);
     hooks.map_spawn = map_spawn;
     hooks.map_policy = map_policy;
+    hooks.nameplate_status = probe_nameplate_status;
     hooks.item_description_append = probe_item_description;
     hooks.world_frame = probe_world_frame;
     return &hooks;

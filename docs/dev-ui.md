@@ -588,6 +588,13 @@ plates through walls and closed doors.
 Under **Shared defaults → Indicators**, use **Indicator scale** to size badges from 0.5 to 2.5 times their normal
 size. **Apply draft** saves the scale, including fractional values such as 1.25.
 
+When an active add-on reports server support, **Design → Shared defaults → Indicators** shows **Server indicators**
+at the top. **Sees your invis** adds an eye to NPCs that detect you. **Pacified and Mezzed** controls the dove
+and sleep symbols together. A server that reports only one of those states shows just its name. Both switches start
+on and keep the character's previous Crest choices. Try **Crowded pull** in the preview, enable custom nameplates
+and choose **Apply draft**. The switches and sample badges disappear when the provider becomes unavailable.
+**Concealment display** still describes the plate owner's own invisibility.
+
 **Standard Names** contains the regular nameplate visibility, highlighting, font and sizing controls. These settings
 apply immediately and use the character's existing preferences. Gamepad presents its nameplate controls in Options → Interface.
 

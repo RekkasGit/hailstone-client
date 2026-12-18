@@ -818,6 +818,11 @@ typedef int (*HailstoneUiFn)(void* user, const HailstoneArgs* args, HailstoneOut
 typedef int (*HailstoneOptionGetFn)(void* user);
 typedef void (*HailstoneOptionSetFn)(void* user, int value);
 
+/* Server-reported states for the built-in Nameplate Manager. */
+#define HAILSTONE_NAMEPLATE_DETECTS_INVIS 1u
+#define HAILSTONE_NAMEPLATE_PACIFIED 2u
+#define HAILSTONE_NAMEPLATE_MEZZED 4u
+
 /* What the core asks a plugin (all optional; NULL = the stock answer). "Answered" functions return nonzero when
  * they set *out, zero for the stock answer. They run only while the plugin is active, and need HAILSTONE_CAP_EXTEND.
  * The names in brackets are the original client's functions the hook stands in for. */
@@ -920,6 +925,10 @@ typedef struct HailstoneHooks {
     /* EXTEND. AA database text by string ID and type (1 title, 4 description). NULL defers to the
      * next provider. An empty string is an answer. The host copies the result immediately. ABI 4 addition. */
     const char* (*aa_string)(uint32_t id, uint32_t type);
+    /* READ + UI + EXTEND. (0, 0) returns the supported HAILSTONE_NAMEPLATE_* states on this server.
+     * Otherwise return current states for this exact spawn incarnation. Return zero for unknown or stale data.
+     * Called during drawing, so use cached observations. Added in ABI 4. */
+    uint32_t (*nameplate_status)(uint32_t spawn_id, uint64_t incarnation);
 } HailstoneHooks;
 
 

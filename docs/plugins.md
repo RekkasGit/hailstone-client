@@ -1073,7 +1073,7 @@ a related service elsewhere.
 
 - `command_line`, `follow_profile`, `mount_profile` and `merchant_right_click`
 - `item_flags`, `item_description_append`, `item_presentation_revision` and `loot_confirmation`
-- `world_frame`, `world_frame_result`, `zone_display_name`, `spell_id_limit` and `aa_string`
+- `world_frame`, `world_frame_result`, `zone_display_name`, `spell_id_limit`, `aa_string` and `nameplate_status`
 
 The baseline in `tools/data/public_api.json` covers the current ABI 4 declarations. An intentional break
 before 1.0 needs explicit review, a migration and a baseline update together. Keep existing `mq` names and
@@ -2993,6 +2993,25 @@ fills `action_label` and
 RGBA16F, then linearly blits the colour to the output (no accumulation). The build puts it in
 `build/hailstone/upscalers/example/`; run it with `--upscaler example` in the zone viewer or
 `display.upscaler = example`. Tests: `tests/upscaler_provider_test.cpp`.
+
+## Server indicators on built-in nameplates
+
+A compiled server plugin with `read`, `ui` and `extend` can append badges to custom nameplates through
+`HailstoneHooks::nameplate_status(uint32_t spawn_id, uint64_t incarnation)`. This optional ABI 4 hook leaves
+caption layout, visibility and clicks with the built-in Nameplate Manager. Older hosts ignore the appended hook.
+
+| Flag | What the server reports |
+| --- | --- |
+| `HAILSTONE_NAMEPLATE_DETECTS_INVIS` | The actor detects the player's current concealment. |
+| `HAILSTONE_NAMEPLATE_PACIFIED` | The actor is pacified. |
+| `HAILSTONE_NAMEPLATE_MEZZED` | The actor is mesmerized. |
+
+Return the bitwise OR of supported flags for `(0, 0)` once the plugin recognizes its server. Return zero on
+other servers. For a nonzero pair return the current flags for that exact `HailstoneSpawn.id` and
+`HailstoneSpawn.incarnation`, or zero for missing or stale data. The host combines active providers'
+answers, keeping only known flags each provider advertised. Use cached observations because these calls
+run during drawing. Expire observations when updates stop and clear them on removal, zoning or disconnect.
+The plugin owns the server protocol. Stock RoF2 needs no additional packets.
 
 ## Native world nameplate canvases
 
