@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Logs are named by when the client started, its process id and, once a character enters the world, the character and server: `logs/20261217-140322-12345-hailstone.log` for the start, then `logs/20261217-140322-12345_Bob_myserver.log` with the start, login and character select copied in. Each window of a box set has its own files, side by side, and finding a character's log no longer means opening each one. The 100 MiB limit per file still applies when switching back to a character. The newest 5 of each name are kept, and any from the last day. Bug and crash reports bundle every log of the run. The old `hailstone.log`, `hailstone.1.log` and the like are no longer written and can be deleted.
+- Ambient occlusion in modern lighting takes less GPU time: its far samples read the smaller copies of the depth sooner. At 4K this saves 0.1 to 0.2 ms with half-size AO and 0.07 to 0.22 ms at full size. Under one pixel in ten thousand changes visibly.
 - Server add-ons can supply names and descriptions for alternate advancement abilities missing from the local game files.
 - Local add-on installs keep host slots and dependencies and accept portable hosted packages when no platform-specific package is available.
 - Add-on release helpers protect source and local installation folders from output cleanup, including abbreviated input options.

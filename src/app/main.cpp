@@ -324,7 +324,7 @@ void usage() {
         "  --ao-half          work out the ambient occlusion at half size (the default; --lighting modern)\n"
         "  --no-ao-half       work out the ambient occlusion at full size: sharper, slower (--lighting modern)\n"
         "  --ao-mip-bias N    viewer: an AO sample 2^N pixels or more from its pixel reads the depth mips\n"
-        "                     (default 7; 16 or more: none, every sample reads the full-size depth)\n"
+        "                     (default 5; 16 or more: none, every sample reads the full-size depth)\n"
         "  --ao-mip-levels N  viewer: the highest depth mip level an AO sample may read (default: all, 2; 0: none)\n"
         "  --ao-reference     viewer: the AO takes every turn of its 4 x 4 pattern at every pixel, from the\n"
         "                     full-size depth (slow; the picture the pattern and its filter approximate)\n"
