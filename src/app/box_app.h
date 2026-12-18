@@ -1,0 +1,102 @@
+#pragma once
+
+// A box (docs/research/headless-boxes.md): one character played without a window, GPU or anything drawn, the record
+// of source for a display client that mirrors it. This first part logs in by a saved account, enters the world and
+// keeps the account's box status and commands (core/box_status.h) as a box window does; the zone's collision,
+// movement, plugins and scripts, and the stream to the display, come in later steps.
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+#include "core/box_status.h"
+#include "core/server_profile.h"
+#include "net/game_connection.h"
+#include "net/login.h"
+
+namespace hailstone { class GameDir; }
+
+namespace hailstone::app {
+
+// The box's arguments: those a box window takes (main.cpp), so BoxLauncher starts either the same way.
+struct BoxOptions {
+    std::string game_dir;  // --game-dir, else $EQ_GAME_DIR, else hailstone.ini's assets.path
+    std::string classic_dir; // --classic-dir, else hailstone.ini's assets.classic with its assets.path
+    std::string server;    // --server: a saved server's id, folder or name
+    std::string account;   // --account: one of its saved accounts, the password from the system keyring
+    std::string character; // --character: enter this one instead of the account's last
+    std::string world;     // --world: play this world (a name or login-server id) instead of the account's
+    bool no_enter = false; // --no-enter: stop at character select
+    bool box_child = false; // --box-child: started by a box set (no updater; the same files either way)
+    bool help = false;
+    std::string error; // empty: parsed
+};
+BoxOptions parse_box_args(std::span<const std::string_view> args);
+const char* box_usage();
+
+// One login of one saved account, from the login server to the world, driven by update(). Every choice is the
+// window's for a box login (login_launch.h: auto_play_world, box_login_character); none is asked of anyone, so a
+// missing world or character stops at server or character select with the reason in status().note.
+class BoxLogin {
+public:
+    struct Setup {
+        std::string host;
+        std::uint16_t port = 5997;
+        std::string username;
+        std::string password; // wiped once the login has it
+        std::string world;          // --world, else empty
+        std::string saved_world;    // the account's
+        std::string last_world;     // the server's last played (hailstone.ini), used when the account has none
+        std::string character;      // box_login_character's answer: empty stays at character select
+        net::ConnectionOptions options;
+        // Tests: the mock world listens on a port of its own, not the ticket's 9000.
+        std::function<void(net::WorldTicket&)> adjust_ticket;
+    };
+
+    BoxLogin(const GameDir& game, Setup setup);
+    ~BoxLogin();
+    BoxLogin(const BoxLogin&) = delete;
+    BoxLogin& operator=(const BoxLogin&) = delete;
+
+    void start();
+    void update();
+    // Asked to close: in the world a /camp desktop, then done once camped out; elsewhere done at once.
+    void quit();
+
+    // The box status the launcher reads (written by the caller when it changes).
+    BoxStatus status() const;
+    // Nothing more to do: quit, camped out, the link lost or the login refused. exit_code(): 0 asked or camped, 3 the
+    // link lost (a box set may start it again), 1 a refused login or a choice that could not be made.
+    bool done() const { return done_; }
+    int exit_code() const { return exit_code_; }
+
+    net::GameConnection* connection() { return conn_.get(); }
+    const net::LoginClient* login() const { return login_.get(); }
+
+private:
+    void update_login();
+    void update_connection();
+    void finish(int code, std::string note);
+
+    const GameDir& game_;
+    Setup setup_;
+    std::unique_ptr<net::LoginClient> login_;
+    std::unique_ptr<net::GameConnection> conn_;
+    bool play_sent_ = false;
+    bool enter_sent_ = false;
+    bool quitting_ = false;
+    bool done_ = false;
+    int exit_code_ = 0;
+    std::string note_;
+    std::string character_; // what it enters, or entered
+};
+
+// The box process: options to exit code (box_main.cpp).
+int run_box(const BoxOptions& options);
+
+} // namespace hailstone::app

@@ -127,13 +127,14 @@ void ClientApp::start_account_login() {
         return;
     }
     box_play_ = true;
+    std::string saved_character;
     for (const auto& a : login_view_.accounts)
         if (a.username == login_view_.username) {
-            box_character_ = a.character;
+            saved_character = a.character;
             box_world_ = a.world;
         }
-    if (!opts_.auto_character.empty()) box_character_ = opts_.auto_character;
-    if (opts_.no_enter) box_character_.clear(); // (a box set's entry that stops at character select)
+    // (--no-enter: a box set's entry that stops at character select)
+    box_character_ = box_login_character(saved_character, opts_.auto_character, opts_.no_enter);
     if (!opts_.login_launch.world.empty()) box_world_ = opts_.login_launch.world;
     start_login();
 }
@@ -769,16 +770,11 @@ void ClientApp::update_login() {
         // box login the world played last on this server (the server select's quick connect), else the first.
         if ((!opts_.auto_user.empty() || box_play_ || (token_login_active_ && !opts_.login_launch.world.empty())) &&
             !auto_play_sent_ && !hailstone::core::env("SERVER_SELECT")) {
-            const net::ServerInfo* world = nullptr;
-            if (!opts_.login_launch.world.empty()) {
-                world = launcher_world(servers_, opts_.login_launch.world);
-            } else if (box_play_ && !box_world_.empty()) {
-                world = saved_character_world(servers_, box_world_);
-            } else {
-                if (servers_.empty()) break;
-                if (box_play_) world = saved_character_world(servers_, config_.get_string(world_key("last_world")));
-                if (!world) world = &servers_.front();
-            }
+            const auto pick = auto_play_world(servers_, opts_.login_launch.world, box_world_,
+                                              box_play_ ? config_.get_string(world_key("last_world")) : std::string{},
+                                              box_play_);
+            if (pick.wait) break;
+            const net::ServerInfo* world = pick.world;
             auto_play_sent_ = true;
             if (!world) {
                 // The same name on another world can be a different character. Leave both choices to the player.

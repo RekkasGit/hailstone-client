@@ -1,0 +1,163 @@
+// The box (app/box_app.h): its arguments, the login choices it shares with a box window (app/login_launch.h), and a
+// login against the mock server from the login server to the world.
+
+#include <doctest/doctest.h>
+
+#include <string_view>
+#include <vector>
+
+#include "app/box_app.h"
+#include "app/login_launch.h"
+#include "mock_server/harness.h"
+
+using namespace hailstone;
+using namespace hailstone::test;
+
+namespace {
+
+app::BoxOptions parse(std::vector<std::string_view> args) { return app::parse_box_args(args); }
+
+std::vector<net::ServerInfo> worlds(std::vector<std::string> names) {
+    std::vector<net::ServerInfo> out;
+    std::uint32_t id = 1;
+    for (auto& n : names) {
+        net::ServerInfo s;
+        s.id = id++;
+        s.name = std::move(n);
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+struct BoxRig {
+    MockEqServer server;
+    EmptyGameDir dir;
+    GameDir game;
+    app::BoxLogin box;
+
+    BoxRig(std::string character, MockConfig config = MockConfig::standard())
+        : server(std::move(config)), game(dir.path()), box(game, setup(std::move(character))) {}
+
+    app::BoxLogin::Setup setup(std::string character) {
+        app::BoxLogin::Setup s;
+        s.host = "127.0.0.1";
+        s.port = server.login.port();
+        s.username = "tester";
+        s.password = "secret";
+        s.character = std::move(character);
+        s.options = quick_options();
+        s.adjust_ticket = [this](net::WorldTicket& t) { t.world_port = server.world.port(); };
+        return s;
+    }
+    void step() {
+        box.update();
+        server.poll();
+    }
+    bool until(const std::function<bool()>& done, std::chrono::milliseconds limit = 10s) {
+        return pump([&] { step(); }, [&] { return done() || box.done(); }, limit) && done();
+    }
+    bool until_status(BoxWindowState s) {
+        return until([&] { return box.status().state == s; });
+    }
+};
+
+} // namespace
+
+TEST_CASE("box: arguments are a box window's") {
+    auto o = parse({"--server", "mock", "--account", "tester", "--character", "Gennro", "--world", "Mock EQEmu",
+                    "--minimized", "--background-fps", "-1", "--box-child", "--game-dir", "/eq"});
+    CHECK(o.error.empty());
+    CHECK(o.server == "mock");
+    CHECK(o.account == "tester");
+    CHECK(o.character == "Gennro");
+    CHECK(o.world == "Mock EQEmu");
+    CHECK(o.box_child);
+    CHECK(o.game_dir == "/eq");
+    CHECK_FALSE(o.no_enter);
+
+    CHECK(parse({"--server", "mock", "--account", "tester", "--no-enter"}).no_enter);
+    CHECK_FALSE(parse({"--account", "tester"}).error.empty());           // no server
+    CHECK_FALSE(parse({"--server", "mock"}).error.empty());              // no account
+    CHECK_FALSE(parse({"--server", "mock", "--account"}).error.empty()); // a value missing
+    CHECK_FALSE(parse({"--server", "mock", "--account", "a", "--zone", "x"}).error.empty());
+    CHECK(parse({"--help"}).help);
+}
+
+TEST_CASE("box: the world an automatic Play picks") {
+    const auto list = worlds({"Alpha", "Beta", "Beta Two"});
+    // the launcher's world, by name or id; never another when it is missing
+    CHECK(app::auto_play_world(list, "beta", "Alpha", "", true).world == &list[1]);
+    CHECK(app::auto_play_world(list, "3", "", "", true).world == &list[2]);
+    CHECK(app::auto_play_world(list, "Gamma", "", "", true).world == nullptr);
+    // a box login's saved world, then the server's last played, then the first
+    CHECK(app::auto_play_world(list, "", "Beta", "Alpha", true).world == &list[1]);
+    CHECK(app::auto_play_world(list, "", "Gamma", "Alpha", true).world == nullptr);
+    CHECK(app::auto_play_world(list, "", "", "Beta Two", true).world == &list[2]);
+    CHECK(app::auto_play_world(list, "", "", "Gamma", true).world == &list[0]);
+    // a test login (not a box) plays the first, whatever was saved
+    CHECK(app::auto_play_world(list, "", "Beta", "Beta", false).world == &list[0]);
+    // an empty list waits unless a world is named
+    CHECK(app::auto_play_world({}, "", "", "", true).wait);
+    CHECK_FALSE(app::auto_play_world({}, "", "Beta", "", true).wait);
+}
+
+TEST_CASE("box: the character a box login enters") {
+    CHECK(app::box_login_character("Saved", "", false) == "Saved");
+    CHECK(app::box_login_character("Saved", "Named", false) == "Named");
+    CHECK(app::box_login_character("Saved", "Named", true).empty());
+}
+
+TEST_CASE("box: logs in, plays the world and enters its character") {
+    BoxRig rig("Gennro");
+    rig.box.start();
+    REQUIRE(rig.until_status(BoxWindowState::InWorld));
+    CHECK(rig.box.status().character == "Gennro");
+    REQUIRE(rig.box.connection());
+    CHECK(rig.box.connection()->state() == net::ConnectionState::InZone);
+    CHECK(rig.server.login_user == "tester");
+    CHECK_FALSE(rig.box.done());
+
+    // Asked to quit in the world, it camps to the desktop and is not done until camped out.
+    rig.box.quit();
+    CHECK(rig.until([&] { return rig.box.connection()->state() == net::ConnectionState::Camping; }));
+    CHECK_FALSE(rig.box.done());
+}
+
+TEST_CASE("box: --no-enter stops at character select, and quits from there at once") {
+    BoxRig rig("");
+    rig.box.start();
+    REQUIRE(rig.until_status(BoxWindowState::CharacterSelect));
+    rig.box.quit();
+    CHECK(rig.box.done());
+    CHECK(rig.box.exit_code() == 0);
+}
+
+TEST_CASE("box: a character not on the account stops at character select, saying why") {
+    BoxRig rig("Nobody");
+    rig.box.start();
+    REQUIRE(rig.until([&] { return !rig.box.status().note.empty(); }));
+    CHECK(rig.box.status().state == BoxWindowState::CharacterSelect);
+    CHECK(rig.box.status().note.find("Nobody") != std::string::npos);
+    CHECK_FALSE(rig.box.done());
+}
+
+TEST_CASE("box: a character still in the world is removed, and the box plays on") {
+    MockConfig config = MockConfig::standard();
+    config.play_error = net::login_error::CharacterOnline; // 302
+    config.kick_reply = net::login_error::NoError;
+    BoxRig rig("Gennro", config);
+    rig.box.start();
+    REQUIRE(rig.until_status(BoxWindowState::InWorld));
+    CHECK(rig.server.kick_requests == 1);
+    CHECK(rig.server.play_requests == 2);
+}
+
+TEST_CASE("box: a refused login ends the box") {
+    MockConfig config = MockConfig::standard();
+    config.password = "other";
+    BoxRig rig("Gennro", config);
+    rig.box.start();
+    REQUIRE(pump([&] { rig.step(); }, [&] { return rig.box.done(); }));
+    CHECK(rig.box.exit_code() == 1);
+    CHECK_FALSE(rig.box.status().note.empty());
+}

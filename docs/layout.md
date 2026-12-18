@@ -936,7 +936,9 @@ social added to an imported slot) does not stop it. Changes made after the previ
 A build makes the same folder at `build/hailstone/`: the binary, `shaders/`, `ui/`, `icons/`, `pictures/`, `fonts/`,
 `CHANGELOG.md`, `browser/` (with `HAILSTONE_BROWSER`), the runtime DLLs on Windows, `libMoltenVK.dylib` on macOS, and
 the example plugin in `plugins/`. Run it as `build/hailstone/hailstone`; it keeps its `hailstone.ini`, logs and
-servers beside the binary. The tools (`pfsdump`, `hailstone_check` ...) and the tests stay in `build/`.
+servers beside the binary. `hailstone_box` (a character played without a window; docs/research/headless-boxes.md, in
+progress) is built beside it and shares that folder. The tools (`pfsdump`, `hailstone_check` ...) and the tests stay
+in `build/`.
 
 The server plugins (projecthailstone/hailstone-nms; Project Triune's, private) are add-ons (docs/addons.md). Cloned
 into `plugins/nms/` or `plugins/projecttriune/`, each builds into `build/hailstone/plugins/` and its tests join

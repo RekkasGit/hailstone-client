@@ -408,6 +408,7 @@ add_library(hailstone_engine STATIC
   src/app/startup_error.cpp
   src/app/login_launch.cpp
   src/app/box_launcher.cpp
+  src/app/box_app.cpp
   src/app/client_app_box.cpp
   src/app/login_token_session.cpp
   src/app/updater.cpp
@@ -1133,6 +1134,14 @@ endif()
 target_link_libraries(hailstone PRIVATE hailstone_engine)
 set_target_properties(hailstone PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}$<0:>)
 hailstone_separate_symbols(hailstone)
+# A box: one character played without a window or GPU (docs/research/headless-boxes.md), beside the client.
+add_executable(hailstone_box src/app/box_main.cpp ${HAILSTONE_WIN_MANIFEST})
+target_compile_options(hailstone_box PRIVATE ${HAILSTONE_WARNINGS})
+if(HAILSTONE_CLANG_TIDY)
+  set_target_properties(hailstone_box PROPERTIES CXX_CLANG_TIDY "${HAILSTONE_TIDY_COMMAND}")
+endif()
+target_link_libraries(hailstone_box PRIVATE hailstone_engine)
+set_target_properties(hailstone_box PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}$<0:>)
 # Shaders are looked up next to the executable.
 add_custom_command(TARGET hailstone POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${HAILSTONE_SHADER_OUT} $<TARGET_FILE_DIR:hailstone>/shaders)
@@ -1377,6 +1386,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/bug_report_window_test.cpp
     tests/startup_error_test.cpp
     tests/login_launch_test.cpp
+    tests/box_app_test.cpp
     tests/login_token_session_test.cpp
     tests/gpu_fallbacks_test.cpp
     tests/zone_light_pass_test.cpp

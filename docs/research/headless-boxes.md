@@ -204,11 +204,21 @@ Limits, from the previous work until measured: a message at most 8 MiB, a comman
 
 ### Starting a box
 
-The box executable takes the arguments a box window takes today: `--server`, `--account` (the password from the
-system keyring), `--character`, `--no-enter` and `--box-child`. It writes the same status files and reads the same
-command files, so `BoxLauncher` starts boxes unchanged except for which executable it runs. Management commands move
-to the mesh in step 4. A box set's entry says whether it starts as a box or a window, so the two can be mixed while
-this is built. As in the previous work, every password is checked in the keyring before any box starts.
+The box executable (`hailstone_box`, `app/box_app.h`) takes the arguments a box window takes today: `--server`,
+`--account` (the password from the system keyring), `--character`, `--world`, `--no-enter`, `--box-child`,
+`--game-dir` and `--classic-dir`; it takes `--minimized` and `--background-fps` and ignores them. Without
+`--game-dir` or `EQ_GAME_DIR` it reads the asset folder the client saved, as the viewers do. It writes the same
+status files and reads the same command files, so `BoxLauncher` starts boxes unchanged except for which executable it
+runs. The world and character it picks are the window's for a box login, from the same functions
+(`app/login_launch.h`: `auto_play_world`, `box_login_character`). Where a window would ask the player, a box answers
+for itself: a character still in the world (the kick question) is removed, since the box was started to play that
+account, and a character not on the account stays at character select with the reason in its status. Each status
+change is logged too, so the box's console shows what the launcher's panel shows. `quit` in the world camps to the
+desktop; anywhere else it ends at once.
+
+Management commands move to the mesh in step 4. A box set's entry says whether it starts as a box or a window, so the
+two can be mixed while this is built. As in the previous work, every password is checked in the keyring before any
+box starts.
 
 ### The display's copies
 
@@ -438,7 +448,15 @@ once the one before it is done, except where noted.
 Measurements are made in the step whose decision they inform, not before any code.
 
 1. **The box.** Not started.
-   - **1a. The box executable.** Its own target linking `hailstone_engine`; no window, GPU or render assets; only the
+   - **1a. The box executable.** In progress, in five pieces:
+     - 1a-1, login and play: the target, its arguments, the login from the saved account to the world, the account's
+       lock, status and `quit` command, a 30-a-second loop for now. Tested against the mock server. Done.
+     - 1a-2, zone and movement: collision and regions, `PlayerMovement`, `Navigator`, zone lines, server moves.
+     - 1a-3, automation: `AutomationEnv`, the CPU-only ImGui context, `${EverQuest.Server}`.
+     - 1a-4, the UiHost without the Lua UI.
+     - 1a-5, a box set's entry started as a box; the `smaps` measurement.
+
+     The whole of it: its own target linking `hailstone_engine`; no window, GPU or render assets; only the
      zone's collision and regions; `Automation` behind an `AutomationEnv` and a CPU-only ImGui context (Prior work);
      the UiHost without the Lua UI (docs/todo.md "A headless client's UiHost"); the arguments, status and command
      files of "Starting a box"; a box set's entry may start as a box. Tested: a box logs in to the mock server, zones
