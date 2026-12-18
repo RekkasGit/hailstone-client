@@ -336,7 +336,7 @@ public:
         // (core/config.h set_display_per_character; apply_character_window).
         config_.set_display_per_character(opts_.box_child);
         if (opts_.clip_plane != 15) clip_plane_arg_ = opts_.clip_plane;
-        if (opts_.max_fps > 0 || opts_.max_fps == kMaxFpsAuto) max_fps_arg_ = opts_.max_fps;
+        if (opts_.max_fps_given) max_fps_arg_ = opts_.max_fps; // --max-fps 0 too: no cap over display.max_fps
         // The asset folder: --game-dir or EQ_GAME_DIR, else hailstone.ini assets.path, else the picker asks.
         if (!choose_asset_folder()) {
             quit_ = true;

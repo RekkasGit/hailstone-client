@@ -308,7 +308,9 @@ slower), then three times at 1920x1080 with `--no-vsync`, 600 frames each in the
 keeps each measure's median. The
 window is SDL's offscreen video driver (Vulkan's `VK_EXT_headless_surface`): the timer's service has no display, and
 a compositor's pacing would differ from night to night. Its settings are the build tree's own `hailstone.ini`
-(docs/layout.md), not the player's.
+(docs/layout.md), not the player's. On that surface the swapchain has 12 images and frames are timed present to
+present (docs/dev-ui.md "The performance window"); p99 and max from nights before that change carry a driver-made
+wait on one frame in 31 and are not comparable with later nights.
 
 Each scene's mean and p99 frame time, resident memory and GPU allocations are compared with the median of its last
 seven nights (none before three). The client scene's frame times are only recorded: on one build they ran from 3 to 7

@@ -177,7 +177,7 @@ struct Options {
     int show_items = 0;
     bool show_stats = false;
     std::string move_test;
-    int max_fps = 0;
+    std::optional<int> max_fps; // --max-fps; 0 given lifts display.max_fps for the run
     int load_stall_ms = 0;
     int auto_door = 0;
     float watch_turn = 0.0f;
@@ -273,7 +273,7 @@ void usage() {
         "                     focus)\n"
         "  --auto-accept      accept group invitations (testing)\n"
         "  --max-fps N|auto   cap the frame rate (the original's MaxFPS; movement physics runs per frame); auto: just\n"
-        "                     under the display's refresh rate\n"
+        "                     under the display's refresh rate; 0: no cap, whatever display.max_fps says (this run)\n"
         "  --load-stall MS    sleep MS milliseconds after loading each zone, as a slow disk would (testing)\n"
         "  --move-test T      after zoning in, drive and log the movement: speed, jump,\n"
         "                     fall:H (lift H units and drop) or swim (testing)\n"
@@ -324,7 +324,7 @@ void usage() {
         "  --ao-half          work out the ambient occlusion at half size (the default; --lighting modern)\n"
         "  --no-ao-half       work out the ambient occlusion at full size: sharper, slower (--lighting modern)\n"
         "  --ao-mip-bias N    viewer: an AO sample 2^N pixels or more from its pixel reads the depth mips\n"
-        "                     (default 7; 16 or more: none, every sample reads the full-size depth)\n"
+        "                     (default 5; 16 or more: none, every sample reads the full-size depth)\n"
         "  --ao-mip-levels N  viewer: the highest depth mip level an AO sample may read (default: all, 2; 0: none)\n"
         "  --ao-reference     viewer: the AO takes every turn of its 4 x 4 pattern at every pixel, from the\n"
         "                     full-size depth (slow; the picture the pattern and its filter approximate)\n"
@@ -841,8 +841,8 @@ Options parse_args(int argc, char** argv) {
                 o.auto_accept_invite = true;
             } else if (arg("--max-fps")) {
                 need(1);
-                ++i;
-                o.max_fps = std::string_view(argv[i]) == "auto" ? hailstone::app::kMaxFpsAuto : std::atoi(argv[i]);
+                o.max_fps = hailstone::app::parse_max_fps(argv[++i]);
+                if (!o.max_fps) throw std::runtime_error("--max-fps must be auto or a nonnegative integer.");
             } else if (arg("--load-stall")) {
                 need(1);
                 o.load_stall_ms = std::atoi(argv[++i]);
@@ -1335,7 +1335,8 @@ int main(int argc, char** argv) {
             c.show_items = opts.show_items;
             c.show_stats = opts.show_stats;
             c.move_test = opts.move_test;
-            c.max_fps = opts.max_fps;
+            c.max_fps = opts.max_fps.value_or(0);
+            c.max_fps_given = opts.max_fps.has_value();
             c.load_stall_ms = opts.load_stall_ms;
             c.auto_door = opts.auto_door;
             c.watch_turn = opts.watch_turn;
@@ -1403,6 +1404,7 @@ int main(int argc, char** argv) {
 
         std::unique_ptr<render::FloraRenderer> flora_renderer;
         std::uint32_t flora_drawn = 0;
+        int light_pass_frames = 0; // --zone-light: the timed frames that ran the zone's light pass
         render::WorldDetail world_detail;
         render::ProbeBlend ambient_blend;
         render::AmbientProbe ambient;
@@ -1664,6 +1666,7 @@ int main(int argc, char** argv) {
         std::vector<std::pair<const char*, double>> gpu_totals;
         std::uint64_t gpu_serial = vk.gpu_sections_serial(), gpu_frames = 0;
         app::FrameBench bench(opts.bench_frames, opts.bench_settle < 0.0 ? 2.0 : opts.bench_settle);
+        app::PresentInterval bench_present;
         bool crowd_waited = false; // the last frame was one of --crowd's wait
         for (int frame = 0; window.poll_events(); ++frame) {
             // --crowd: the frames count from when it is dressed, so --frames, --bench and the timing see it whole.
@@ -1702,6 +1705,9 @@ int main(int argc, char** argv) {
                     log::info("frame generation: {} in-between frames presented in frames {}..{}", generated_frames,
                               timed_from, frame - 1);
                 if (flora_renderer) log::info("flora: the last frame drew {} plants", flora_drawn);
+                if (zone_renderer && opts.scene.zone_light != render::ZoneLightRate::Off)
+                    log::info("zone light pass: ran in {} of frames {}..{}; the last weighing {:.2f} lamps a pixel",
+                              light_pass_frames, timed_from, frame - 1, zone_renderer->light_work_weighed());
                 if (crowd) crowd->log_time();
                 break;
             }
@@ -1725,7 +1731,8 @@ int main(int argc, char** argv) {
             if (crowd_waiting) start = now; // the viewer's clock starts when the wait ends
             double t = std::chrono::duration<double>(now - start).count();
             // The viewer's zone is loaded before the loop: ready from the first frame (whose time is the load's).
-            if (bench.add(frame > 0, t, dt * 1000.0f)) {
+            const auto presented = vk.last_present();
+            if (bench.add(frame > 0, t, bench_present.update(presented.count, presented.at))) {
                 log::info("{}", app::bench_line(opts.zone, app::bench_stats(bench.times()), app::bench_memory(vk)));
                 if (crowd) crowd->log_time();
                 break;
@@ -1915,7 +1922,9 @@ int main(int argc, char** argv) {
                     bool shadows = vk.shadows_enabled() && sky.light != glm::vec3(0.0f);
                     if (shadows) {
                         shadow_cache.set_enabled(vk.scene_options().shadow_keep);
-                        auto cascades = render::fit_shadow_cascades(camera.shadow_camera(width, height), sky.to_light,
+                        render::ShadowCamera shadow_view = camera.shadow_camera(width, height);
+                        shadow_view.jitter_ndc = vk.projection_jitter();
+                        auto cascades = render::fit_shadow_cascades(shadow_view, sky.to_light,
                                                                     std::min(render::kShadowDistance, draw_view.far_plane),
                                                                     render::kShadowCasterReach, vk.shadow_size(),
                                                                     shadow_cache.padding());
@@ -1923,6 +1932,7 @@ int main(int argc, char** argv) {
                             cascades, sky.to_light, vk.shadow_size(),
                             render::cover_contents(zone_renderer->id(), vk.shadow_generation(), 0));
                         render::set_shadows(lighting, cascades, vk.shadow_size(), camera.position, camera.forward());
+                        vk.set_shadow_scissors(cascades.scissor);
                     }
                     if (assets::is_water_type(camera_region)) {
                         water_color = render::underwater_color(sky);
@@ -2113,8 +2123,11 @@ int main(int argc, char** argv) {
                     // As the client: the modern haze where no sky is drawn; under water, the water.
                     if (backdrop_drawn) zone_renderer->draw_backdrop(*f, vp);
                 };
-                // Classic draws all zone parts together; WLD details can blend over uncovered samples.
-                const bool background_first = !opts.modern || zone_renderer->opaque_blends_background();
+                // Classic draws all zone parts together; WLD details can blend over uncovered samples. Under such
+                // details the background follows the pre-pass where it ran, else comes first (as the client).
+                const bool background_after_prepass = opts.modern && zone_renderer->background_after_prepass();
+                const bool background_first =
+                    !opts.modern || (zone_renderer->opaque_blends_background() && !background_after_prepass);
                 if (opts.modern) vk.gpu_pass(*f, "sky");
                 if (background_first) draw_background();
                 // The land round an outdoor zone, under an open sky or none (not the planes' painted skies).
@@ -2129,12 +2142,18 @@ int main(int argc, char** argv) {
                     zone_renderer->draw_depth(*f, vp, camera.position, draw_view, t);
                     vk.gpu_mark(*f, "zone depth prepass");
                     if (zone_renderer->gpu_visibility()) zone_renderer->cull_opaque(*f);
+                    if (background_after_prepass) {
+                        vk.gpu_pass(*f, "sky");
+                        draw_background();
+                        vk.gpu_mark(*f, "sky");
+                    }
                     // As the client: over the pre-pass the zone is coloured after the characters
                     // (ZoneRenderer::colour_after_opaque).
                     const bool zone_late = zone_renderer->colour_after_opaque();
                     const auto draw_zone = [&] {
                         // The zone's light first where it has a pass of its own (--zone-light).
-                        zone_renderer->draw_light(*f, vp, camera.position, draw_view, t);
+                        if (zone_renderer->draw_light(*f, vp, camera.position, draw_view, t) && frame >= timed_from)
+                            ++light_pass_frames;
                         vk.gpu_pass(*f, "zone");
                         zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
                         vk.gpu_mark(*f, "zone");
@@ -2152,7 +2171,7 @@ int main(int argc, char** argv) {
                     vk.gpu_mark(*f, "flora");
                     // Before the colour copy (water reflects the sky) and every translucent draw.
                     vk.gpu_pass(*f, "sky");
-                    if (!background_first) draw_background();
+                    if (!background_first && !background_after_prepass) draw_background();
                     vk.gpu_mark(*f, "sky");
                     vk.begin_translucent(*f, zone_renderer->water_in_view(vp));
                     if (crowd) {
