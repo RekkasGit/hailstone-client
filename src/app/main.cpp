@@ -1915,7 +1915,9 @@ int main(int argc, char** argv) {
                     bool shadows = vk.shadows_enabled() && sky.light != glm::vec3(0.0f);
                     if (shadows) {
                         shadow_cache.set_enabled(vk.scene_options().shadow_keep);
-                        auto cascades = render::fit_shadow_cascades(camera.shadow_camera(width, height), sky.to_light,
+                        render::ShadowCamera shadow_view = camera.shadow_camera(width, height);
+                        shadow_view.jitter_ndc = vk.projection_jitter();
+                        auto cascades = render::fit_shadow_cascades(shadow_view, sky.to_light,
                                                                     std::min(render::kShadowDistance, draw_view.far_plane),
                                                                     render::kShadowCasterReach, vk.shadow_size(),
                                                                     shadow_cache.padding());
@@ -1923,6 +1925,7 @@ int main(int argc, char** argv) {
                             cascades, sky.to_light, vk.shadow_size(),
                             render::cover_contents(zone_renderer->id(), vk.shadow_generation(), 0));
                         render::set_shadows(lighting, cascades, vk.shadow_size(), camera.position, camera.forward());
+                        vk.set_shadow_scissors(cascades.scissor);
                     }
                     if (assets::is_water_type(camera_region)) {
                         water_color = render::underwater_color(sky);

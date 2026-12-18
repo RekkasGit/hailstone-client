@@ -392,6 +392,9 @@ public:
     VkCommandBufferInheritanceRenderingInfo shadow_inheritance() const;
     void set_shadow_state(VkCommandBuffer cmd, std::uint32_t cascade) const;
     void end_shadow_cascade(const FrameInfo& frame);
+    // The sun cascades' scissors from now on (ShadowCascades::scissor: the texels the view can read); a cascade's
+    // casters are drawn only there. Until set, and for the cover and water maps, the whole layer.
+    void set_shadow_scissors(const std::array<ShadowRect, kShadowCascades>& rects) { shadow_scissor_ = rects; }
     bool shadows_enabled() const { return scene_options_.shadow_size > 0 && shadow_size_ > 1; }
     // Turns on the AO and the distance blur for this frame (the modern lighting's 3D view); call before begin_overlay.
     void set_ao_view(const AoView& view) { ao_view_ = view; }
@@ -1094,6 +1097,7 @@ private:
     VkImageView shadow_array_view_ = VK_NULL_HANDLE; // every cascade, for sampling
     std::array<VkImageView, kShadowLayers> shadow_layer_views_{}; // one per layer, for rendering
     std::uint32_t shadow_open_ = 0; // the cascade begin_shadow_cascade began
+    std::array<ShadowRect, kShadowCascades> shadow_scissor_{}; // set_shadow_scissors
     VkImage point_image_ = VK_NULL_HANDLE;
     VmaAllocation point_alloc_ = VK_NULL_HANDLE;
     VkImageView point_array_view_ = VK_NULL_HANDLE;    // every face, for sampling
