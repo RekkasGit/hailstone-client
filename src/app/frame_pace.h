@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <optional>
 
 namespace hailstone::app {
 
@@ -74,6 +75,13 @@ inline int auto_frame_cap(float refresh_hz) {
 // display.max_fps as it is kept: 0 (none), kMaxFpsAuto, or 10 .. 1000.
 inline int max_fps_setting(int value) {
     return value == kMaxFpsAuto ? kMaxFpsAuto : value <= 0 ? 0 : std::clamp(value, 10, 1000);
+}
+
+// The cap a run keeps: --max-fps when it was given (0 too: no cap for this run, whatever display.max_fps says), else
+// display.max_fps; below 0 other than kMaxFpsAuto is 0.
+inline int max_fps_in_use(std::optional<int> flag, int setting) {
+    const int value = flag ? *flag : setting;
+    return value == kMaxFpsAuto ? kMaxFpsAuto : std::max(0, value);
 }
 
 // The cap this frame: display.max_fps, or under kMaxFpsAuto the cap for the window's display as it is now.

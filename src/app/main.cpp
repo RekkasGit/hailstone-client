@@ -177,7 +177,7 @@ struct Options {
     int show_items = 0;
     bool show_stats = false;
     std::string move_test;
-    int max_fps = 0;
+    std::optional<int> max_fps; // --max-fps; 0 given lifts display.max_fps for the run
     int load_stall_ms = 0;
     int auto_door = 0;
     float watch_turn = 0.0f;
@@ -273,7 +273,7 @@ void usage() {
         "                     focus)\n"
         "  --auto-accept      accept group invitations (testing)\n"
         "  --max-fps N|auto   cap the frame rate (the original's MaxFPS; movement physics runs per frame); auto: just\n"
-        "                     under the display's refresh rate\n"
+        "                     under the display's refresh rate; 0: no cap, whatever display.max_fps says (this run)\n"
         "  --load-stall MS    sleep MS milliseconds after loading each zone, as a slow disk would (testing)\n"
         "  --move-test T      after zoning in, drive and log the movement: speed, jump,\n"
         "                     fall:H (lift H units and drop) or swim (testing)\n"
@@ -1335,7 +1335,8 @@ int main(int argc, char** argv) {
             c.show_items = opts.show_items;
             c.show_stats = opts.show_stats;
             c.move_test = opts.move_test;
-            c.max_fps = opts.max_fps;
+            c.max_fps = opts.max_fps.value_or(0);
+            c.max_fps_given = opts.max_fps.has_value();
             c.load_stall_ms = opts.load_stall_ms;
             c.auto_door = opts.auto_door;
             c.watch_turn = opts.watch_turn;
@@ -1665,6 +1666,7 @@ int main(int argc, char** argv) {
         std::vector<std::pair<const char*, double>> gpu_totals;
         std::uint64_t gpu_serial = vk.gpu_sections_serial(), gpu_frames = 0;
         app::FrameBench bench(opts.bench_frames, opts.bench_settle < 0.0 ? 2.0 : opts.bench_settle);
+        app::PresentInterval bench_present;
         bool crowd_waited = false; // the last frame was one of --crowd's wait
         for (int frame = 0; window.poll_events(); ++frame) {
             // --crowd: the frames count from when it is dressed, so --frames, --bench and the timing see it whole.
@@ -1729,7 +1731,8 @@ int main(int argc, char** argv) {
             if (crowd_waiting) start = now; // the viewer's clock starts when the wait ends
             double t = std::chrono::duration<double>(now - start).count();
             // The viewer's zone is loaded before the loop: ready from the first frame (whose time is the load's).
-            if (bench.add(frame > 0, t, dt * 1000.0f)) {
+            const auto presented = vk.last_present();
+            if (bench.add(frame > 0, t, bench_present.update(presented.count, presented.at))) {
                 log::info("{}", app::bench_line(opts.zone, app::bench_stats(bench.times()), app::bench_memory(vk)));
                 if (crowd) crowd->log_time();
                 break;
