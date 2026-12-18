@@ -5,7 +5,9 @@
 #include <bit>
 #include <format>
 
+#include "app/world_objects.h"
 #include "assets/regions.h"
+#include "core/game_dir.h"
 #include "core/log.h"
 #include "game/collision.h"
 #include "game/cameras.h"
@@ -14,6 +16,9 @@
 #include "game/follow.h"
 #include "game/mechanics/character.h"
 #include "game/mechanics/collision_movement.h"
+#include "game/clicks.h"
+#include "game/mechanics/touching_switch.h"
+#include "game/zone_names.h"
 #include "game/spawn_heights.h"
 #include "net/game_connection.h"
 
@@ -342,6 +347,67 @@ void PlayerStep::update_npc_bodies(const net::GameConnection& conn,
         if (shown && !shown(id, s)) continue;
         npc_bodies.push_back(game::npc_body(s, at));
     }
+}
+
+bool PlayerStep::touching_switch(net::GameConnection& conn, const GameDir& game, const WorldObjects* objects,
+                                 std::uint8_t id) {
+    const game::Door* d = conn.door(id);
+    if (!d) return true;
+    namespace mech = game::mechanics;
+    mech::TouchedSwitch sw;
+    sw.id = d->id;
+    sw.type = d->type;
+    sw.state = d->state;
+    sw.param = d->param;
+    sw.adventure_id = d->adventure_id;
+    sw.dyn_id = d->dyn_door_id;
+    sw.has_script = d->has_script;
+    sw.repop_ms = game::repop_frequency(*d);
+    sw.damage = static_cast<std::int32_t>(game::switch_damage(d->type));
+    mech::TouchSpawn me;
+    me.spawn_id = static_cast<std::uint16_t>(conn.world().player_id);
+    me.last_touch_ms = touch_time;
+    if (const net::Item* held = conn.inventory().cursor()) me.cursor_item_id = static_cast<std::int32_t>(held->id);
+    mech::TouchHooks h;
+    h.random_percent = [this] { return 1 + static_cast<std::int32_t>(touch_rng() % 100); };
+    h.zone_point_zone = [&conn](std::int32_t param) {
+        for (const auto& row : conn.zone_point_rows())
+            if (row.number == param) return row.zone;
+        return -1;
+    };
+    // EQWorldData::GetGeometryNameFromIndex: indices above 1000 lose their instance bits; 1..1000 have a name.
+    auto zone_file = [&game](std::int32_t zone, const char* ext) {
+        std::int32_t index = zone > 1000 ? (zone & 0x7fff) : zone;
+        if (index <= 0 || index > 1000) return false;
+        std::string name = game::zone_short_name(static_cast<std::uint32_t>(index));
+        return !name.empty() && game.find(name + ext).has_value();
+    };
+    h.zone_s3d_exists = [zone_file](std::int32_t z) { return zone_file(z, ".s3d"); };
+    h.zone_eqg_exists = [zone_file](std::int32_t z) { return zone_file(z, ".eqg"); };
+    auto now = static_cast<std::uint32_t>(net::GameConnection::now_ms());
+    mech::TouchResult r = mech::touching_switch(sw, me, now, last_damage_switch, h);
+    touch_time = me.last_touch_ms;
+    if (r.damage) {
+        log::debug("touching switch {} ({}, type {}): {} trap damage", d->id, d->name, d->type, *r.damage);
+        conn.report_env_damage(static_cast<std::uint32_t>(*r.damage), mech::kTrapDamageType);
+    }
+    if (r.use) {
+        log::debug("touching switch {} ({}, type {}): used by {} with key {}", d->id, d->name, d->type, r.use->user,
+                   r.use->key);
+        conn.use_switch(id, r.use->user, objects ? objects->door_radius(id) : 0.0f, r.use->key);
+    }
+    if (r.close_now) conn.set_door_state_now(id, game::kSwitchClosed);
+    return r.clear;
+}
+
+void PlayerStep::set_door_riders(net::GameConnection& conn, const WorldObjects* objects) {
+    rider_spawns[0] = movement.rider();
+    door_riders.spawns = rider_spawns;
+    door_riders.reset_collision_counter = [this](std::size_t) { movement.reset_collision_counter(); };
+    door_riders.actor_radius = [objects](const game::Door& d) {
+        return objects ? static_cast<double>(objects->door_radius(d.id)) : 0.0;
+    };
+    conn.set_door_riders(&door_riders);
 }
 
 void PlayerStep::fit_body(const game::Spawn& me) {

@@ -6,9 +6,11 @@
 // the zone-in placement, the step's report to the connection with its zone lines, and DoTeleport / DoTeleportB.
 // What only a window has (the camera, sounds, the renderer's animations, the isometric view) stays in ClientApp.
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <random>
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,7 +20,9 @@
 #include "app/actions_ui.h"
 #include "app/navigator.h"
 #include "app/player_movement.h"
+#include "game/doors.h"
 #include "game/follow.h"
+#include "game/mechanics/switches.h"
 #include "game/mounts.h"
 #include "game/npc_collision.h"
 #include "game/zone_lines.h"
@@ -27,10 +31,12 @@
 namespace hailstone::assets { class ZoneRegions; }
 namespace hailstone::game { class CollisionMesh; struct Spawn; }
 namespace hailstone::net { class GameConnection; }
+namespace hailstone { class GameDir; }
 
 namespace hailstone::app {
 
 class PlayerStep;
+class WorldObjects;
 
 // game::MountQueries answered from the player's body: do_stand's room test (CanIFitHere at the player's position,
 // then the room under the ceiling it found) and SPA 113's ceiling and floor. The mount point is a model's bone: a
@@ -71,6 +77,12 @@ public:
     std::uint32_t riding_id = 0;
     std::chrono::steady_clock::time_point riding_logged{};
     std::vector<game::NpcBody> npc_bodies;
+    // The switches the body touches (game/mechanics/touching_switch.h) and the doors that carry it (lifts).
+    std::uint32_t touch_time = 0;                   // PlayerClient +0x3d8
+    std::optional<std::uint8_t> last_damage_switch; // 0xe6418c
+    std::minstd_rand touch_rng{std::random_device{}()};
+    std::array<game::mechanics::SwitchSpawn, 1> rider_spawns{};
+    game::DoorRiders door_riders;
 
     // The zone-in (CreatePlayerActor): the body placed at the player's spawn, moved into the world's regions as the
     // original's in-world test does, else to the zone's safe point. False when the player has no spawn yet.
@@ -116,6 +128,13 @@ public:
     // server's rules turn it off. `shown`: whether the player sees the spawn (the window: it is drawn).
     void update_npc_bodies(const net::GameConnection& conn,
                            const std::function<bool(std::uint32_t id, const game::Spawn& s)>& shown);
+
+    // The movement touched switch `id` (TouchingSwitch: a trap's damage, a touch-activated door or portal used);
+    // false when the movement is to keep the touch (as the original's return). `objects` gives the door's reach.
+    bool touching_switch(net::GameConnection& conn, const GameDir& game, const WorldObjects* objects, std::uint8_t id);
+    // The body as the doors' next ProcessSwitches frame's rider (net/game_connection: update_doors): a lift carries
+    // it, a door swinging into it pushes it.
+    void set_door_riders(net::GameConnection& conn, const WorldObjects* objects);
 
     // AvatarHeight, the sweep radius and the race follow the controlled spawn (a size change, an illusion, a mount).
     void fit_body(const game::Spawn& controlled);

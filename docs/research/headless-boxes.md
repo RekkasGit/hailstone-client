@@ -403,6 +403,11 @@ The least a box needs:
 `player_movement` and `Navigator` then query the doors as in the full client. The cost is one shape per door model
 in the zone; it is to be measured, and could join the shared cache with the collision mesh.
 
+Built (step 1a-2, stage 3): the window's own `WorldObjects`, run without a renderer, does all three. It reads a
+door's model as geometry only when the door first appears. Until it does, the box keeps every object mesh of the zone
+and the zone's archives, since any of them may be a door's: more than the least above. Keeping only the doors'
+shapes once the zone-in's doors are known is the next saving, after 1a-5's measurement.
+
 ### Server plugins: not supported
 
 Box sets on a server whose plugin decodes the server's own packets (the NMS and Triune plugins, through
@@ -472,8 +477,13 @@ Measurements are made in the step whose decision they inform, not before any cod
            drawn models), and counts an NPC as a wall when it drew it. A box has no models: it answers the mount
            point yes (as the window before its renderer is up) and counts an NPC when the game's own rule
            (`spawn_invisible`) lets the player see it. Tested: a box's NPC walls within reach.
-         - The doors' collision: `WorldObjects` holds the door shapes and needs the Vulkan context; its collision
-           half is to be split out so a box can load the shapes alone (see "Doors in a box").
+         - Done: the doors' collision. `WorldObjects` runs without a renderer (its second constructor): the
+           models are read as geometry only, nothing is uploaded, and the drawing calls do nothing. The box keeps
+           what it reads of the zone (the object meshes, their collision hulls and the archives; the terrain,
+           placements, lights, particles and baked textures go) and sweeps the body against the doors and ground
+           objects as the window does. The switch touches (a trap, a touch-activated door or portal) and the door
+           riders (a lift carries the body) moved into `PlayerStep`. Tested with `EQ_GAME_DIR`: a door wearing one
+           of the zone's object models gets its collision shape and reach in a box.
          - Boats: their hulls come from the renderer's posed model triangles; a box needs them from the models
            without a renderer.
        - `/nav` in the box comes with the plugins and scripts (1a-3), which are what ask for it.

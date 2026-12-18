@@ -2878,8 +2878,8 @@ private:
     std::span<const core::StepClock::Step> frame_steps_;
     glm::vec3 step_move_{0.0f};
     float step_turn_ = 0.0f, step_pitch_ = 0.0f;
-    std::array<game::mechanics::SwitchSpawn, 1> rider_spawns_{};
-    game::DoorRiders door_riders_;
+    std::array<game::mechanics::SwitchSpawn, 1>& rider_spawns_ = player_step_.rider_spawns;
+    game::DoorRiders& door_riders_ = player_step_.door_riders;
     game::DoorParticles door_particles_;
     PlayerMovement& movement_ = player_step_.movement;
     std::optional<PlayerMovement> local_body_movement_; // the passive body while an Eye has the controls
@@ -2923,9 +2923,9 @@ private:
     // PlayerClient::TouchingSwitch for the local player on door `id` (game/mechanics/touching_switch.h); returns
     // whether pTouchingSwitch is cleared afterwards.
     bool touching_switch(std::uint8_t id);
-    std::uint32_t touch_time_ = 0;                     // PlayerClient +0x3d8
-    std::optional<std::uint8_t> last_damage_switch_;   // 0xe6418c
-    std::minstd_rand touch_rng_{std::random_device{}()};
+    std::uint32_t& touch_time_ = player_step_.touch_time;                     // PlayerClient +0x3d8
+    std::optional<std::uint8_t>& last_damage_switch_ = player_step_.last_damage_switch; // 0xe6418c
+    std::minstd_rand& touch_rng_ = player_step_.touch_rng;
     MovementTest move_test_{opts_.move_test};
     Clock::time_point start_time_ = Clock::now();
     Clock::time_point zone_entered_{};

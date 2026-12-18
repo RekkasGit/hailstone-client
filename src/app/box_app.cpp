@@ -91,11 +91,11 @@ BoxOptions parse_box_args(std::span<const std::string_view> args) {
 BoxBody::BoxBody(const GameDir& game, std::filesystem::path config_path) : game_(game), stats_(game) {
     if (!config_path.empty()) config_.load(config_path);
     actions_ = std::make_unique<ActionsUi>(config_, std::move(config_path));
-    // The mount answers' room test in the zone's collision (no doors or moving parts in a box yet).
+    // The mount answers' room test in the zone's collision and its doors (not the zone objects' moving parts).
     mount_answers_.step = &step_;
     mount_answers_.with_world = [this](const std::function<void(const MoveWorld*)>& fn) {
         if (!collision_) return fn(nullptr);
-        ZoneMoveWorld world(&*collision_, nullptr, regions_.empty() ? nullptr : &regions_);
+        ZoneMoveWorld world(&*collision_, objects_.get(), regions_.empty() ? nullptr : &regions_);
         fn(&world);
     };
     mount_answers_.now_ms = [this] { // (the steps' clock: milliseconds since its origin, as a step's now_ms)
@@ -113,6 +113,9 @@ void BoxBody::reset() {
 }
 
 void BoxBody::load(const std::string& short_name) {
+    if (objects_) objects_->set_zone(nullptr, nullptr); // (its models read the zone's archives)
+    objects_.reset();
+    objects_zone_.reset();
     collision_.reset();
     regions_ = {};
     zone_ = short_name;
@@ -125,6 +128,22 @@ void BoxBody::load(const std::string& short_name) {
         assets::Zone zone = assets::load_zone(game_, short_name);
         collision_ = game::CollisionMesh::build(zone);
         regions_ = std::move(zone.regions);
+        // The doors' models (WorldObjects) come from the zone's objects and archives: those stay, the rest goes.
+        zone.terrain.clear();
+        zone.placements.clear();
+        zone.placement_collision_hulls.clear();
+        zone.object_animations.clear();
+        zone.draw_objects.clear();
+        zone.draw_terrain.clear();
+        zone.draw_terrain_source.clear();
+        zone.lights.clear();
+        zone.particle_definitions.clear();
+        zone.particle_fixtures.clear();
+        zone.flora = {};
+        zone.generated_files.clear(); // (baked textures: geometry only here)
+        objects_zone_ = std::move(zone);
+        objects_ = std::make_unique<WorldObjects>(game_);
+        objects_->set_zone(&*objects_zone_, nullptr); // (no item models: dropped items have no collision)
     } catch (const std::exception& e) {
         // Without the zone's files the body still stands where the server put it; it neither falls nor meets walls.
         log::warn("box: zone {} not loaded ({}): the body moves without collision", short_name, e.what());
@@ -167,6 +186,9 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
     }
     // Once a pass, as the window once a frame (ClientApp::update_in_game_ui): the character sheet, then the skill
     // timers, the hide-while-moving check and the server's answers. Their messages go to the log.
+    // The doors and ground objects follow the connection's (their models loaded, this pass's transforms), as the
+    // window's once a frame.
+    if (objects_) objects_->update(conn, collision_ ? &*collision_ : nullptr);
     stats_.update(conn);
     actions_->update(conn, stats_.character(), step_.ability_view(conn, collision_ ? &*collision_ : nullptr));
     for (auto& [text, color] : actions_->take_messages()) log::info("box: {}", text);
@@ -190,13 +212,20 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
     if (conn.player_status().dead) keys = MovementKeys{}; // dead: no moving until the server moves us to the bind point
     mount_answers_.conn = &conn;
     step_.update_riding(conn, mount_answers_);
-    if (const game::Spawn* me = game::controlled_spawn(conn.world())) step_.fit_body(*me);
+    if (const game::Spawn* me = game::controlled_spawn(conn.world())) {
+        step_.fit_body(*me);
+        // The switches the body walks into (a trap, a touch-activated door or portal), as the window's.
+        step_.movement.set_touch_context(me->heights.height, static_cast<std::int32_t>(conn.zone_id()));
+        step_.movement.set_touch_handler(
+            [this, &conn](std::uint8_t id) { return step_.touching_switch(conn, game_, objects_.get(), id); });
+    }
+    step_.set_door_riders(conn, objects_.get());
     const assets::ZoneRegions* regions = regions_.empty() ? nullptr : &regions_;
     if (collision_) {
         const auto& rules = conn.server_rules();
         collision_->set_solid_ladders(!(rules && rules->configured && !rules->solid_ladders));
     }
-    ZoneMoveWorld world(collision_ ? &*collision_ : nullptr, nullptr, regions);
+    ZoneMoveWorld world(collision_ ? &*collision_ : nullptr, objects_.get(), regions);
     // NPCs are walls when the player sees them: the window asks whether its renderer drew one; a box asks the
     // game's own rule (GameConnection::spawn_invisible), its see-invisible rank only when some spawn needs it.
     std::optional<std::int32_t> see_invisible;

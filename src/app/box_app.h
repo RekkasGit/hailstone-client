@@ -18,6 +18,8 @@
 #include "app/actions_ui.h"
 #include "app/player_step.h"
 #include "app/stats_ui.h"
+#include "app/world_objects.h"
+#include "assets/zone.h"
 #include "core/config.h"
 #include "assets/regions.h"
 #include "core/box_status.h"
@@ -65,6 +67,9 @@ public:
     const std::string& zone() const { return zone_; }
     bool collision_loaded() const { return collision_.has_value(); }
     const game::CollisionMesh* collision() const { return collision_ ? &*collision_ : nullptr; }
+    // The doors and ground objects (null before a zone's files load): the window's WorldObjects without a renderer.
+    const WorldObjects* objects() const { return objects_.get(); }
+    const assets::Zone* objects_zone() const { return objects_zone_ ? &*objects_zone_ : nullptr; }
     const PlayerStep& step() const { return step_; }
     // The character as the window's stats window builds it (null before the first in-zone pass), and the
     // abilities: the window's own classes, run here with nothing drawn.
@@ -84,6 +89,10 @@ private:
     double origin_s_ = 0.0; // the steps' clock origin (update's origin_s)
     std::optional<game::CollisionMesh> collision_;
     assets::ZoneRegions regions_;
+    // What WorldObjects reads of the zone for the door models: its object meshes, their collision hulls and its
+    // archives; the terrain, placements, lights and the rest are let go once the collision is built.
+    std::optional<assets::Zone> objects_zone_;
+    std::unique_ptr<WorldObjects> objects_;
     std::string zone_;
     bool ready_ = false;
     const net::GameConnection* hooked_ = nullptr; // the connection given the teleport and floor hooks

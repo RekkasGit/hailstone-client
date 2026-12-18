@@ -10,6 +10,7 @@
 #include "app/box_app.h"
 #include "app/login_launch.h"
 #include "game/coords.h"
+#include "net/door_packets.h"
 #include "game_files.h"
 #include "mock_server/harness.h"
 
@@ -247,6 +248,38 @@ TEST_CASE("box: with the game's files the character swings at its target") {
     (void)rig.until([] { return false; }, 2s);
     CHECK(conn.state() == net::ConnectionState::Camping);
     CHECK_FALSE(rig.box.done());
+}
+
+TEST_CASE("box: with the game's files a door gets its model's collision") {
+    const GameDir* files = test::game_dir();
+    if (!files) return; // EQ_GAME_DIR unset
+    BoxRig rig("Gennro", MockConfig::standard(), files);
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.body().ready(); }, 60s));
+    const assets::Zone* zone = rig.box.body().objects_zone();
+    REQUIRE(zone);
+    REQUIRE(rig.box.body().objects());
+    // A door wearing one of the zone's own object models (as the server's doors do), beside the player.
+    std::string model;
+    for (const auto& [name, mesh] : zone->objects)
+        if (!mesh.indices.empty()) {
+            model = name;
+            break;
+        }
+    REQUIRE_FALSE(model.empty());
+    auto& conn = *rig.box.connection();
+    const glm::vec3 at = conn.world().player()->position;
+    net::DoorRecord door;
+    door.door_id = 38;
+    door.name = model;
+    door.x = at.y + 10.0f;
+    door.y = at.x;
+    door.z = at.z;
+    rig.server.zone.send_reliable(net::encode_spawn_doors({door}));
+    REQUIRE(rig.until([&] { return conn.door(38) != nullptr; }));
+    // Its model read as geometry alone (no renderer), so the door collides and has its reach.
+    CHECK(rig.until([&] { return rig.box.body().objects()->modelled_doors() == 1; }));
+    CHECK(rig.box.body().objects()->door_radius(38) > 0.0f);
 }
 
 TEST_CASE("box: a refused login ends the box") {
