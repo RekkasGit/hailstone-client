@@ -529,6 +529,13 @@ CONTRIBUTING.md link here. With the HUD cached, a window is kept between its inp
   work follows visible rows.
 - On a cached HUD a window that reads nothing time- or frame-dependent is not run at all while its inputs stay the
   same ([Kept windows](#kept-windows)).
+- Do not store a table made in this draw (an options table, a list, a plugin's state) in a file-level local from inside
+  a function. The generational collector makes a value stored in a loaded script's upvalue old at once, with all it
+  holds, so no minor collection frees it and it piles up until the next major one. Keep such values in a field of a
+  table made once (`state.opts = opts`) or in a local of the function. A file-level local that is set only when
+  something changed is fine.
+- A library that every window imports runs again at each import. Load pure data it needs once, in a global of the
+  folder, as `lib/theme.lua` does with `lib/palettes.lua` (`modern_palettes`).
 
 **Measuring.**
 
