@@ -1403,6 +1403,7 @@ int main(int argc, char** argv) {
 
         std::unique_ptr<render::FloraRenderer> flora_renderer;
         std::uint32_t flora_drawn = 0;
+        int light_pass_frames = 0; // --zone-light: the timed frames that ran the zone's light pass
         render::WorldDetail world_detail;
         render::ProbeBlend ambient_blend;
         render::AmbientProbe ambient;
@@ -1702,6 +1703,9 @@ int main(int argc, char** argv) {
                     log::info("frame generation: {} in-between frames presented in frames {}..{}", generated_frames,
                               timed_from, frame - 1);
                 if (flora_renderer) log::info("flora: the last frame drew {} plants", flora_drawn);
+                if (zone_renderer && opts.scene.zone_light != render::ZoneLightRate::Off)
+                    log::info("zone light pass: ran in {} of frames {}..{}; the last weighing {:.2f} lamps a pixel",
+                              light_pass_frames, timed_from, frame - 1, zone_renderer->light_work_weighed());
                 if (crowd) crowd->log_time();
                 break;
             }
@@ -2134,7 +2138,8 @@ int main(int argc, char** argv) {
                     const bool zone_late = zone_renderer->colour_after_opaque();
                     const auto draw_zone = [&] {
                         // The zone's light first where it has a pass of its own (--zone-light).
-                        zone_renderer->draw_light(*f, vp, camera.position, draw_view, t);
+                        if (zone_renderer->draw_light(*f, vp, camera.position, draw_view, t) && frame >= timed_from)
+                            ++light_pass_frames;
                         vk.gpu_pass(*f, "zone");
                         zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
                         vk.gpu_mark(*f, "zone");
