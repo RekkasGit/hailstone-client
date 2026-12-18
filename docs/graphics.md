@@ -1121,6 +1121,46 @@ Lamp Light (either UI pack) switches it at once (the scene targets are made agai
   picture, at most 0.002 % by more than 8/255. FSR 3.1's own pass takes 0.02 to 0.06 ms longer with `2x2`, for a
   reason not known.
 
+#### Character lamp light
+
+`display.actor_lamps` is `exact` by default: every zone lamp a character's pixel can reach is worked out at that
+pixel (`light_grid.glsl` `local_lamps`), as before. With `fast` a lamp far from a character, which lights it almost
+evenly, is worked out once per character and frame on the CPU instead (`render/actor_lamps.h`). The Options window's
+Character Lamp Light (either UI pack) switches it at once; the viewer and client have `--actor-lamps exact|fast`.
+Modern lighting only.
+
+- Per character and frame (`ActorRenderer::write_lamp_records`, `ActorLampSum::build`) the CPU takes the zone's lamps
+  that reach the character and are within `local_lamps`' reach of the camera. Distances are measured in the
+  character's radius (its posed draw radius: every pixel of it, wings and weapons included, lies within it of the
+  root). A lamp without a shadow cube at least 4 radii from the root goes into a sum: order-2 spherical harmonics, nine
+  values a colour, of the light it gives each direction at the root with `local_lamps`' colour, falloff and wrapped
+  facing. The pixel reads the sum by its normal (never below 0). For one lamp the harmonics are within 3 % of its
+  light on average and 8.5 % at worst of what the pixel would work out; a six-direction ambient cube was off by 10 %
+  on average and 27 % at the 99th percentile, and changed 1.3 % of the character pixels by more than 2/255.
+- A lamp nearer than 3 radii stays on a short per-pixel list (at most 16, the nearest first; one past that goes into
+  the sum whole). Between 3 and 4 radii its share moves linearly from the list to the sum, so nothing pops as a
+  character walks. A lamp with a shadow cube this frame always stays on the list, ahead of the rest. The carried and
+  other dynamic lights (the scene's light list) never enter the sum: they stay per pixel.
+- The records go in a per-frame buffer (actor set binding 2, `shaders/actor_lamps.glsl`): a table by bone offset,
+  then the records; the actors' textures moved to binding 3. The scene's actor renderer draws with pipelines
+  specialised with `actor.frag`'s `kLampSum` (`actor_lamps_summed`), built next to the usual ones, so the switch needs
+  no reload. A record names the bone offset it was made for; a draw whose offset has none this frame takes
+  `local_lamps`. The listed lamps go through `actor_listed_lamp`, a copy rather than a function shared with
+  `local_lamps`, which cost the Exact pipelines 14 instructions.
+- No records are written, and the frame draws with the Exact pipelines, with `exact`, in the classic lighting, in a
+  zone without a lamp grid, or when the lamps are off (`vision.w` 0). A character gets no record, and every lamp per
+  pixel, when its shadowed lamps do not fit the list, its radius is not a positive finite number, or past 2048
+  characters in a frame. `exact` is the old path, the same picture to the bit.
+- The viewer logs the records' CPU time (`crowd cpu: ... lamp records X`) and, with `fast`, the lamps per character
+  (`crowd lamps:` summed, fading, near, shadowed, and the characters left to every lamp per pixel).
+- Measured (viewer, 3840 x 2053, MSAA 1, depth pre-pass, RX 7900 GRE): in the Bazaar with 120 NPCs, 40 of them
+  carrying a light, each character summed 10.2 lamps and kept 0.4 near and 5.0 shadowed ones per pixel; the actors
+  row went from 1.60 to 1.16 ms and the GPU's frame from 4.34 to 3.91 ms (with Coarse Lamp Light at 2 x 2 3.48 to
+  3.07 ms); at the 144 fps cap 195 to 168 W, with 2 x 2 135 to 114 W. East Freeport at night: actors 1.16 to 0.87 ms;
+  a lane with only shadowed lamps 1.91 to 1.83 ms. The records cost 0.05 ms of CPU for 120 characters. Picture: 0.10 %
+  of the Bazaar's character pixels changed by more than 2/255, none by more than 8 (East Freeport 0.001 %); a crowd
+  moved past the lamps in ten steps showed no jump.
+
 The scene target holds linear colour. The classic lighting computes in display (sRGB) values as the classic renderer
 does, converting at the end of each shader; the modern lighting computes in linear HDR.
 
@@ -3742,9 +3782,10 @@ options by name are in `app/client_app_options.cpp`, the graphics ones in `displ
   `--upscaler`, `--frame-gen`, `--screenshot-generated`.
 - **Client flags:** `--lighting` (`classic`, `smooth`, `modern`; `none` is the viewer's alone), `--msaa`, `--tonemap`,
   `--exposure`, `--shadows`, `--light-shadows`, `--no-ao`, `--ao-half`, `--no-ao-half`, `--depth-prepass`,
-  `--zone-light`, `--bloom`, `--render-scale`, `--sharpness`, `--upscaler`, `--frame-gen`, `--view-distance`. Each
-  sets its `display.*` key (`app/display_flags.h`) for that run only, over hailstone.ini's and the character's values,
-  never saved (`Config::set_run_override`). A change in the Options window takes over and is saved as usual.
+  `--zone-light`, `--actor-lamps`, `--bloom`, `--render-scale`, `--sharpness`, `--upscaler`, `--frame-gen`,
+  `--view-distance`. Each sets its `display.*` key (`app/display_flags.h`) for that run only, over hailstone.ini's and
+  the character's values, never saved (`Config::set_run_override`). A change in the Options window takes over and is
+  saved as usual.
 
 "Start-up": read at start-up; "zone load": read as each zone loads. Bracketed names are doc sections or Options
 labels.
@@ -3771,6 +3812,7 @@ labels.
 | `display.ao_half` | 0, 1 | 1 | that AO worked out for one pixel of every 2 x 2 block and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; 0 the sharper full-size AO; with `display.ao` on; modern only; viewer `--no-ao-half` (`--ao-half` sets it on) |
 | `display.depth_prepass` | 0, 1 | 0 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
 | `display.zone_light` | off, 1x1, 2x1, 2x2 | off | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off and a GPU with fragment shading rate; any upscaler; modern only; viewer `--zone-light` |
+| `display.actor_lamps` | exact, fast | exact | zone lamps on characters: every lamp at every pixel, or the far lamps without a shadow summed once per character and frame, the near and shadowed ones per pixel (Character Lamp Light); applied at once; modern only; viewer `--actor-lamps` |
 | `display.shadow_keep` | 0, 1 | 1 | the far sun cascades kept between frames, drawn every second and fourth frame ("Culling: kept sun cascades"; Keep Far Shadows); from the next frame; viewer `--no-shadow-keep` |
 | `display.distance_blur` | 0, 1 | 1 | far distance's slight blur; modern only |
 | `display.horizon_hills` | 0, 1 | 1 | land round an outdoor zone past its edges (Horizon hills); modern only; viewer `--no-horizon` |

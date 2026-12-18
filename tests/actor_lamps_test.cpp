@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "render/actor_lamps.h"
@@ -147,11 +150,12 @@ TEST_CASE("actor lamps: the share fades linearly from the list to the sum, and t
             check_within(recorded(inside, a, n), recorded(outside, b, n), lamp_light(inside, 0), 1e-3f);
     }
     // Within the near edge the pixel works it out whole: exactly local_lamps'.
-    Zone near({lamp_at(way * (kActorLampNearRadii * kCharacter * 0.5f))});
+    Zone nearby_zone({lamp_at(way * (kActorLampNearRadii * kCharacter * 0.5f))});
     ActorLampCounts counts;
-    const ActorLampRecord r = built(near, counts);
+    const ActorLampRecord r = built(nearby_zone, counts);
     CHECK(far_empty(r));
-    for (const glm::vec3& n : kNormals) check_within(recorded(near, r, n), per_pixel(near, 0, n), glm::vec3(1), 1e-6f);
+    for (const glm::vec3& n : kNormals)
+        check_within(recorded(nearby_zone, r, n), per_pixel(nearby_zone, 0, n), glm::vec3(1), 1e-6f);
 }
 
 TEST_CASE("actor lamps: a lamp with a shadow cube never enters the sum") {
@@ -266,4 +270,14 @@ TEST_CASE("actor lamps: the setting's words and the Options window's choices") {
     }
     CHECK(actor_lamp_from_choice(-1) == ActorLampLight::Exact);
     CHECK(actor_lamp_from_choice(5) == ActorLampLight::Fast);
+}
+
+TEST_CASE("actor lamps: both UI packs' Options windows offer the choice") {
+    for (const char* pack : {"modern", "gamepad"}) {
+        std::ifstream in(std::string(HAILSTONE_SOURCE_DIR "/ui/") + pack + "/options.lua", std::ios::binary);
+        REQUIRE(in);
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        INFO(pack);
+        CHECK(text.find("\"actor_lamps\"") != std::string::npos);
+    }
 }
