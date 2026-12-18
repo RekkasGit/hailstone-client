@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **430/430 method implementation links**, **430/430 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **431/431 method implementation links**, **431/431 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -435,6 +435,7 @@ called it, by priority and registration order.
 | `API.nameplates.RenameProfile` | `NameplateManagerRenameProfile(name, replacement) -> boolean indicating whether the profile was renamed.` | `hs.NameplateManagerRenameProfile` · [source](../src/app/lua_ui_nameplate_manager.cpp) | ui, commands | closed |
 | `API.nameplates.Revision` | `NameplateManagerRevision() -> settings revision, or 0 outside the trusted pack.` | `hs.NameplateManagerRevision` · [source](../src/app/lua_ui_nameplate_manager.cpp) | ui | closed |
 | `API.nameplates.SaveProfile` | `NameplateManagerSaveProfile(name, profileText) -> boolean indicating whether the profile was saved.` | `hs.NameplateManagerSaveProfile` · [source](../src/app/lua_ui_nameplate_manager.cpp) | ui, commands | closed |
+| `API.nameplates.ServerIndicators` | `NameplateManagerServerIndicators() -> three booleans for detection, pacify and mez support.`<br>`All false outside the trusted pack's open manager or without an active provider.` | `hs.NameplateManagerServerIndicators` · [source](../src/app/lua_ui_nameplate_manager.cpp) | ui | closed |
 | `API.nameplates.Unregister` | `NameplateUnregister(handle) -> bool. Only the registration's live source owner can remove it.` | `hs.NameplateUnregister` · [source](../src/app/lua_ui.cpp) | read, ui, extend | closed |
 | `API.nameplates.Version` | `= 1` | `hs.NameplateCanvasVersion` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 

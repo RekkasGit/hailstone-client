@@ -293,6 +293,7 @@ local descriptors = {
   {"NameplateManagerRenameProfile", "nameplates", "RenameProfile", "function", 130, false},
   {"NameplateManagerRevision", "nameplates", "Revision", "function", 128, false},
   {"NameplateManagerSaveProfile", "nameplates", "SaveProfile", "function", 130, false},
+  {"NameplateManagerServerIndicators", "nameplates", "ServerIndicators", "function", 128, false},
   {"NameplateUnregister", "nameplates", "Unregister", "function", 641, false},
   {"NameplateCanvasVersion", "nameplates", "Version", "constant", 0, false},
   {"GetNetworkStats", "network", "Stats", "function", 0, false},
@@ -448,7 +449,7 @@ return function(root)
     end
     return value
   end
-  local API, modules = {version={major=1,minor=29}}, {}
+  local API, modules = {version={major=1,minor=30}}, {}
   for _, row in ipairs(descriptors) do
     local module = modules[row[2]]
     if not module then module={};modules[row[2]]=module end
@@ -489,7 +490,7 @@ return function(root)
       if member~=nil then local row=modules[module][member];return row and describeMember(row) or nil end
       return describeModule(module)
     end
-    local names,result={}, {version={major=1,minor=29},modules={}}
+    local names,result={}, {version={major=1,minor=30},modules={}}
     for name in pairs(modules) do names[#names+1]=name end
     table.sort(names)
     for _, name in ipairs(names) do result.modules[#result.modules+1]=describeModule(name) end

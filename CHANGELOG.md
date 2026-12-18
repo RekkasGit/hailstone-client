@@ -5,6 +5,7 @@
 - With the depth pre-pass on, the sky takes far less GPU time in outdoor zones with blended ground details, such as Umbral Plains: it is now shaded only where it shows. The picture is the same.
 - Sun and moon shadows take less GPU time in the modern lighting: each shadow cascade is drawn only where the view can read it, about half of its map. The shadows are the same.
 - Coarse Lamp Light now works only where the view has enough lamp light to gain from it, as in a lit town, and steps aside in woods and open land where it cost GPU time and saved nothing. There the light is exactly as with the option off.
+- On servers with a supporting add-on, custom NPC nameplates can show an eye for **Sees your invis**, a dove for **Pacified** and a Z for **Mezzed**. In Modern, open **Nameplate Manager → Design → Shared defaults → Indicators** to change them.
 - Modern lighting uses less GPU time for ambient occlusion by sampling lower-resolution depth farther from each pixel. Fine shading can change slightly, especially in close views of dense grass.
 - `--max-fps 0` now runs without a frame cap even when the Options window has one set; before, the saved cap stayed. Invalid values now give an error instead of silently changing the cap.
 - `--bench` times each frame from one present to the next, so a capped run shows its late frames instead of the cap, and headless runs ask for more swapchain images so their p99 and slowest frame no longer show a driver-made wait.

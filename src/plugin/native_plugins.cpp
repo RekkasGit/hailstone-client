@@ -84,6 +84,9 @@ static_assert(HAILSTONE_STAND_STAND == STANDSTATE_STAND && HAILSTONE_STAND_CASTI
               HAILSTONE_STAND_DUCK == STANDSTATE_DUCK && HAILSTONE_STAND_FEIGN == STANDSTATE_FEIGN &&
               HAILSTONE_STAND_DEAD == STANDSTATE_DEAD);
 static_assert(HAILSTONE_ARG_MAX_DEPTH == kMaxValueDepth);
+static_assert(HAILSTONE_NAMEPLATE_DETECTS_INVIS == game::kNameplateDetectsInvis &&
+              HAILSTONE_NAMEPLATE_PACIFIED == game::kNameplatePacified &&
+              HAILSTONE_NAMEPLATE_MEZZED == game::kNameplateMezzed);
 static_assert(sizeof(void*) != 8 || (sizeof(HailstoneNameplateCommand) == 120 && sizeof(HailstoneNameplateModel) == 64));
 static_assert(sizeof(void*) != 8 || (sizeof(HailstoneArgNode) == 64 && sizeof(HailstoneSpawnPosition) == 40));
 static_assert(offsetof(HailstoneMapSpawn, flags) == 76 && sizeof(HailstoneMapSpawn) == 80);
@@ -177,6 +180,7 @@ class NativeExtension;
 
 namespace {
 HailstoneSpawn spawn_struct(const net::GameConnection& c, const game::Spawn& s);
+bool nameplates_allowed(const Loaded& l);
 template <std::size_t N> void copy_name(char (&dst)[N], const std::string& src);
 } // namespace
 
@@ -513,6 +517,13 @@ public:
         if (!active() || l_->unload_pending || !l_->can(kCapExtend) || !h().spell_id_limit) return 0;
         const auto requested = run(h().spell_id_limit);
         return active() && !l_->unload_pending && l_->can(kCapExtend) ? requested : 0;
+    }
+    std::uint32_t nameplate_status(const net::GameConnection&, std::uint32_t spawn_id,
+                                   std::uint64_t incarnation) const override {
+        if (!l_ || !h().nameplate_status || !nameplates_allowed(*l_)) return 0;
+        const auto generation = l_->lifecycle_generation;
+        const auto flags = run(h().nameplate_status, spawn_id, incarnation);
+        return l_ && nameplates_allowed(*l_) && l_->lifecycle_generation == generation ? flags : 0;
     }
 
     std::optional<game::FollowProfile> follow_profile(const net::GameConnection&) const override {
