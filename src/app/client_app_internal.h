@@ -1581,7 +1581,8 @@ private:
     void retry_required_addons();
     void addon_policy_window();
     void show_addon_requirement(const std::vector<AddonRequirementProblem>& problems, std::string message);
-    // The upscaler loaded at startup must be allowed, and a required provider must be selected and loaded.
+    // Validate the proposed provider before loading it, and the actual copy after a rebuild.
+    std::string proposed_upscaler_problem(std::string_view provider) const;
     std::string upscaler_addon_problem(const plugin::Rules& rules) const;
     // Starts the installed tool add-on `name` (tools/<name>/, docs/addons.md), told the data folder; false with
     // *error why not (not installed, its program gone, or the system would not start it).
@@ -1992,10 +1993,7 @@ private:
         // quality set and the upscaler are taken then too (the temporal upscaler draws with one sample, so it changes
         // the pipelines' count). A change in the Options window is saved and shows at the next start, or at once
         // with the window's Apply, which makes the renderer again (app/graphics_apply.h, request_graphics_apply).
-        if (!graphics_at_start_) {
-            graphics_at_start_ = restart_graphics(config_, render::kMaxMsaa);
-            graphics_keys_at_start_ = snapshot_graphics(config_);
-        }
+        if (!graphics_at_start_) reset_graphics_at_start();
         scene.msaa = graphics_at_start_->msaa;
         scene.smaa = saved_smaa_preset();
         scene.quality = graphics_at_start_->quality;

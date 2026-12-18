@@ -153,7 +153,7 @@ instance and surface included, which also covers an instance a driver restart le
   one, so pipelines build quickly.
 
 The external upscaler (sdk/hailstone_upscaler.h) went with the old context: destroyed and unloaded. The new context
-loads the one `display.upscaler` names again and goes through its whole order of calls from `hailstone_upscaler`, as
+reloads the last applied provider and goes through its whole order of calls from `hailstone_upscaler`, as
 at the start; one that says no or whose additions the driver refuses is left out, and the context is made without
 it (`make_with_provider_fallback`). After a second loss (safe graphics) none is loaded.
 
@@ -203,7 +203,9 @@ Options > Graphics' Apply (`app/graphics_apply.h`, docs/graphics.md "Applying re
 the same rebuild by `VkContext::request_renderer_restart`, but `recover_device` makes the renderer once outside both
 policies: a healthy device drained on purpose is no loss. If that rebuild loses the device, or a loss follows within
 `GraphicsApplyGuard::kWindow` (20 seconds), the restart-only settings in `hailstone.ini` go back to the ones before
-the Apply and the loss is counted as any other.
+the Apply and the loss is counted as any other. The rollback snapshot is armed before teardown. If creation
+exhausts its retries during Apply, the unusable context enters recovery with the previous settings. Other rebuild
+exceptions restore the saved settings before propagating.
 
 ## Testing
 

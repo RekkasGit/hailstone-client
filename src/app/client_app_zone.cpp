@@ -1150,8 +1150,8 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "distance_blur") return config_.get_bool("display.distance_blur", true) ? 1 : 0;
     if (name == "ray_light") return config_.get_bool("display.ray_light", false) ? 1 : 0;
     // Hailstone: Options > Graphics' Apply (app/graphics_apply.h): 0 nothing waits, 1 Apply makes the renderer again
-    // with the saved sample count, upscaler, quality set and ray-traced light, 2 they wait for a restart (an upscaler
-    // add-on, or safe graphics after lost devices); the Applies made so far, for the window's notes; and 1 when the
+    // with the saved sample count, upscaler, quality set and ray-traced light, 2 they wait for a restart (safe
+    // graphics after lost devices); the Applies made so far, for the window's notes; and 1 when the
     // last one was undone after a lost device.
     if (name == "apply_graphics") return static_cast<int>(graphics_apply_now());
     if (name == "graphics_applied") return graphics_applies_;

@@ -58,6 +58,22 @@ TEST_CASE("graphics apply: what Apply can do") {
     CHECK(app::graphics_apply_state(running, running, true) == GraphicsApply::None);
 }
 
+TEST_CASE("graphics apply: changing only the provider is pending until Apply") {
+    auto c = config("display.upscaler=xess\n");
+    const auto running = app::restart_graphics(c, 4);
+    const auto previous = app::snapshot_graphics(c);
+    c.set("display.upscaler", "fsr4");
+    const auto pending = app::restart_graphics(c, 4);
+    REQUIRE(running.upscaler == render::Upscaler::External);
+    REQUIRE(pending.upscaler == render::Upscaler::External);
+    CHECK(running.provider == "xess");
+    CHECK(pending.provider == "fsr4");
+    CHECK(app::graphics_apply_state(running, pending, false) == GraphicsApply::Ready);
+    CHECK(app::graphics_apply_state(pending, running, true) == GraphicsApply::NeedsRestart);
+    app::restore_graphics(c, previous);
+    CHECK(app::restart_graphics(c, 4) == running);
+}
+
 TEST_CASE("graphics apply: a snapshot puts back the keys as they were") {
     Config c = config("display.msaa=4\ndisplay.smaa=off\ndisplay.render_preset=2\ndisplay.bloom=0.3\n");
     const auto before = app::snapshot_graphics(c);
@@ -82,13 +98,24 @@ TEST_CASE("graphics apply: a lost device soon after an Apply goes back, once") {
     app::GraphicsApplyGuard guard;
     CHECK_FALSE(guard.take_revert(t0)); // no Apply
 
-    guard.applied(previous, t0);
+    // Even a failed construction that used the entire retry period can restore the prior settings.
+    guard.begin(previous);
+    REQUIRE(guard.rebuilding());
+    const auto failed = guard.take_revert(t0 + seconds(60));
+    REQUIRE(failed);
+    CHECK(failed->values == previous.values);
+    CHECK_FALSE(guard.rebuilding());
+    CHECK_FALSE(guard.take_revert(t0 + seconds(61)));
+
+    guard.begin(previous);
+    guard.completed(t0);
     const auto back = guard.take_revert(t0 + seconds(5));
     REQUIRE(back);
     CHECK(back->values.size() == 1);
     CHECK_FALSE(guard.take_revert(t0 + seconds(6))); // once
 
-    guard.applied(previous, t0);
+    guard.begin(previous);
+    guard.completed(t0);
     CHECK_FALSE(guard.take_revert(t0 + app::GraphicsApplyGuard::kWindow + seconds(1))); // later: the settings stay
     CHECK_FALSE(guard.take_revert(t0 + seconds(1)));                                    // and the guard is spent
 }

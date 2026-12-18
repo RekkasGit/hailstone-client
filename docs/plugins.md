@@ -3382,7 +3382,7 @@ players out of the world. Use the versioned form only once your players run a cl
   - A required compiled plugin still needs the player's approval of its bytes ("The server's compiled plugins ask
     first").
   - A required upscaler must be selected in Options and loaded. Find Upscaler in Modern under **Graphics & Display →
-    Advanced rendering**. It loads at the next start.
+    Advanced rendering**. Choose **Apply** or restart the client to load it.
   - A required tool is met by its intact installation; the client neither starts it nor can tell whether it runs.
 - **The server's own files** (its `scripts/` and `plugins/`, listed by hash at the zone-in) are not add-ons; the
   policy never refuses them. The server decides by sending them or not.
@@ -3424,7 +3424,10 @@ check). Its close box hides it until the next failure. Only the client's own int
 
 #### When blocking upscalers
 
-An upscaler loads at start, before any server is known, and cannot change while the client runs.
+An upscaler loads at start, before any server is known. In a session with server rules, Graphics **Apply** checks
+the proposed provider and its installed files before rebuilding. A blocked selection or removal of a required
+provider leaves the current renderer running. After a rebuild the client rechecks the loaded copy, even if the
+server rules did not change. A failure after admission warns the player without disconnecting them.
 
 An active upscaler the policy refuses, or whose loaded files no longer match its installed add-on, refuses entry with
 instructions to pick another and restart. Under `default = deny`, list permitted ones in `allow` (built-ins need no
