@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "app/close_camp.h"
+#include "app/zone_move_world.h"
+#include "assets/zone.h"
 #include "app/login_launch.h"
 #include "core/ascii_case.h"
 #include "core/asset_folder.h"
@@ -16,6 +18,8 @@
 #include "core/log.h"
 #include "core/path_utf8.h"
 #include "core/wipe.h"
+#include "game/coords.h"
+#include "game/mounts.h"
 #include "platform/crash_log.h"
 #include "platform/credentials.h"
 #include "platform/paths.h"
@@ -84,8 +88,99 @@ BoxOptions parse_box_args(std::span<const std::string_view> args) {
     return o;
 }
 
-BoxLogin::BoxLogin(const GameDir& game, Setup setup) : game_(game), setup_(std::move(setup)) {
+BoxBody::BoxBody(const GameDir& game) : game_(game) {}
+
+void BoxBody::reset() {
+    ready_ = false;
+    hooked_ = nullptr;
+}
+
+void BoxBody::load(const std::string& short_name) {
+    collision_.reset();
+    regions_ = {};
+    zone_ = short_name;
+    const auto t0 = std::chrono::steady_clock::now();
+    try {
+        // The whole zone is read to build its collision, as the window's load does (game/collision.h build: the
+        // zone's own terrain and objects, not the smoothed ground drawn), then let go: a box keeps the collision and
+        // the regions (zone lines, water, the in-world test) and nothing else. No revamped-zone test: a live folder's
+        // revamped .eqg is a window's choice by the server's safe point, to come with it.
+        assets::Zone zone = assets::load_zone(game_, short_name);
+        collision_ = game::CollisionMesh::build(zone);
+        regions_ = std::move(zone.regions);
+    } catch (const std::exception& e) {
+        // Without the zone's files the body still stands where the server put it; it neither falls nor meets walls.
+        log::warn("box: zone {} not loaded ({}): the body moves without collision", short_name, e.what());
+        collision_.reset();
+        regions_ = {};
+        return;
+    }
+    step_.zone_line.set_buried(game::find_buried_zone_lines(regions_, *collision_));
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    log::info("box: zone {} collision loaded in {} ms ({} triangles)", short_name, ms, collision_->triangles().size());
+}
+
+void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock::Step> steps) {
+    using S = net::ConnectionState;
+    if (auto z = conn.take_zone_to_load()) {
+        ready_ = false;
+        load(*z);
+    }
+    const bool in_zone = conn.state() == S::InZone || conn.state() == S::Camping;
+    if (!in_zone) {
+        ready_ = false;
+        return;
+    }
+    if (!ready_) {
+        ready_ = step_.enter_zone(conn, regions_.empty() ? nullptr : &regions_);
+        if (!ready_) return;
+        if (hooked_ != &conn) {
+            // The hooks the window gives each new connection: a server move (a summon, #goto) within the zone moves
+            // the body (DoTeleportB), and the find path's points go on the zone's floor.
+            hooked_ = &conn;
+            conn.set_teleport_handler([this, &conn](const game::TeleportBArgs& a) {
+                step_.teleport_b(conn, collision_ ? &*collision_ : nullptr, a, "zone change request");
+            });
+            conn.set_path_floor([this](const glm::vec3& p, float step_up) -> std::optional<float> {
+                return collision_ ? collision_->floor_below(p, step_up) : std::nullopt;
+            });
+        }
+        log::info("box: in {} at ({:.1f}, {:.1f}, {:.1f})", zone_, step_.feet.x, step_.feet.y, step_.feet.z);
+    }
+    for (const auto& st : steps) run_step(conn, st);
+}
+
+void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& st) {
+    // The window's step (ClientApp::update_player's run_step) without what only a window has: no keys, camera or
+    // sounds. Not yet: /nav and /follow (with the plugins and scripts, step 1a-3), melee, mounts and boats.
+    MovementKeys keys;
+    if (conn.player_status().dead) keys = MovementKeys{}; // dead: no moving until the server moves us to the bind point
+    if (const game::Spawn* me = game::controlled_spawn(conn.world())) step_.fit_body(*me);
+    const assets::ZoneRegions* regions = regions_.empty() ? nullptr : &regions_;
+    if (collision_) {
+        const auto& rules = conn.server_rules();
+        collision_->set_solid_ladders(!(rules && rules->configured && !rules->solid_ladders));
+    }
+    ZoneMoveWorld world(collision_ ? &*collision_ : nullptr, nullptr, regions);
+    world.apply_rules(conn.server_rules(), conn.doors(), false);
+    {
+        // Spells that landed on us since the last step (EQ_Character::HitBySpell).
+        auto landing = conn.take_landing_effects();
+        if (landing.velocity_change != glm::vec3(0.0f)) step_.movement.push(landing.velocity_change);
+        if (landing.heading) step_.yaw = game::heading_to_yaw(*landing.heading);
+    }
+    const auto now_ms = static_cast<std::uint32_t>(st.ms + 1); // the step's time, as the window's
+    PlayerMovement::Frame frame =
+        step_.movement.update(keys, step_.yaw, step_.pitch, static_cast<float>(st.elapsed_ms), now_ms, conn, regions,
+                              step_.floor_offset, &world, nullptr, st.elapsed_ms);
+    step_.pitch = std::clamp(frame.pitch, -1.5f, 1.5f);
+    step_.feet = frame.feet;
+    step_.report(conn, frame, regions, collision_ ? &*collision_ : nullptr, conn.eye_id() != 0);
+}
+
+BoxLogin::BoxLogin(const GameDir& game, Setup setup) : game_(game), setup_(std::move(setup)), body_(game) {
     character_ = setup_.character;
+    clock_.set_fixed(true); // the game clock's 60 steps a second (the window's game.fixed_step default)
 }
 
 BoxLogin::~BoxLogin() { core::wipe(setup_.password); }
@@ -175,7 +270,23 @@ void BoxLogin::update_login() {
 }
 
 void BoxLogin::update_connection() {
+    // The game clock's steps due now, on the connection's clock too (as the window: its once-a-frame timers run
+    // once per step).
+    const auto now = std::chrono::steady_clock::now();
+    const auto steps = clock_.advance(static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(now - started_).count()));
+    {
+        const std::int64_t conn_now = net::GameConnection::now_ms();
+        const auto real_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - started_).count();
+        std::vector<std::int64_t> at;
+        for (const auto& st : steps)
+            at.push_back(conn_now - std::max<std::int64_t>(0, real_ms - static_cast<std::int64_t>(st.ms)));
+        conn_->set_game_steps(std::move(at));
+    }
     conn_->update();
+    // Nobody reads the chat yet (the plugins will, step 1a-3): it is let go so it does not pile up.
+    while (conn_->poll_chat()) {}
+    body_.update(*conn_, steps);
     using S = net::ConnectionState;
     switch (conn_->state()) {
     case S::CharacterSelect:

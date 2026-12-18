@@ -451,8 +451,18 @@ Measurements are made in the step whose decision they inform, not before any cod
    - **1a. The box executable.** In progress, in five pieces:
      - 1a-1, login and play: the target, its arguments, the login from the saved account to the world, the account's
        lock, status and `quit` command, a 30-a-second loop for now. Tested against the mock server. Done.
-     - 1a-2, zone and movement: collision and regions, `PlayerMovement`, `Navigator`, zone lines, server moves.
-     - 1a-3, automation: `AutomationEnv`, the CPU-only ImGui context, `${EverQuest.Server}`.
+     - 1a-2, zone and movement, in stages: the player's per-step rules move out of `ClientApp::update_player` into
+       `app/player_step.h` (`PlayerStep`), which the window and the box both run, so a box moves, falls and zones
+       by the window's rules. `ClientApp`'s body members (`movement_`, `feet_`, `yaw_` ...) are references into it.
+       - Stage 1, done: the body's state, the zone-in placement, `/nav`'s frame and steering, fitting the body to
+         the spawn, the step's report to the connection, underworld recovery, zone lines and DoTeleport /
+         DoTeleportB. The box (`BoxBody`) loads only the zone's collision and regions, places the body at zone-in
+         and steps it at the game clock's 60 a second. Tested against the mock server (placement, position reports,
+         a server move to another zone), and with `EQ_GAME_DIR` a body standing on a real zone's floor.
+       - Stage 2: melee (the swing timers now in `ActionsUi`) and `/follow`, so a box swings and follows.
+       - Stage 3: mounts and boats, the doors' collision (see "Doors in a box").
+       - `/nav` in the box comes with the plugins and scripts (1a-3), which are what ask for it.
+     - 1a-3, automation: `AutomationEnv`, the CPU-only ImGui context, `${EverQuest.Server}`, `Navigator`.
      - 1a-4, the UiHost without the Lua UI.
      - 1a-5, a box set's entry started as a box; the `smaps` measurement.
 

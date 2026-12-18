@@ -1,9 +1,10 @@
 #pragma once
 
 // A box (docs/research/headless-boxes.md): one character played without a window, GPU or anything drawn, the record
-// of source for a display client that mirrors it. This first part logs in by a saved account, enters the world and
-// keeps the account's box status and commands (core/box_status.h) as a box window does; the zone's collision,
-// movement, plugins and scripts, and the stream to the display, come in later steps.
+// of source for a display client that mirrors it. It logs in by a saved account, enters the world and keeps the
+// account's box status and commands (core/box_status.h) as a box window does, and steps the player's body in the
+// zone's collision with the window's own rules (app/player_step.h). Plugins and scripts, and the stream to the
+// display, come in later steps.
 
 #include <chrono>
 #include <cstdint>
@@ -14,7 +15,11 @@
 #include <string>
 #include <string_view>
 
+#include "app/player_step.h"
+#include "assets/regions.h"
 #include "core/box_status.h"
+#include "core/step_clock.h"
+#include "game/collision.h"
 #include "core/server_profile.h"
 #include "net/game_connection.h"
 #include "net/login.h"
@@ -38,6 +43,36 @@ struct BoxOptions {
 };
 BoxOptions parse_box_args(std::span<const std::string_view> args);
 const char* box_usage();
+
+// The player's body in a box: the zone's collision and regions (nothing to draw: the rest of the zone is let go once
+// they are built), and the window's per-step rules on it (app/player_step.h) at the game clock's 60 steps a second.
+class BoxBody {
+public:
+    explicit BoxBody(const GameDir& game);
+    // Once a loop pass, after the connection's update: the zone the connection asks for is loaded, the body is
+    // placed at the zone-in, and each of `steps` moves it.
+    void update(net::GameConnection& conn, std::span<const core::StepClock::Step> steps);
+    // A new connection (after a camp to character select, say): its hooks are set again at the next zone-in.
+    void reset();
+
+    bool ready() const { return ready_; }
+    const std::string& zone() const { return zone_; }
+    bool collision_loaded() const { return collision_.has_value(); }
+    const game::CollisionMesh* collision() const { return collision_ ? &*collision_ : nullptr; }
+    const PlayerStep& step() const { return step_; }
+
+private:
+    void load(const std::string& short_name);
+    void run_step(net::GameConnection& conn, const core::StepClock::Step& st);
+
+    const GameDir& game_;
+    PlayerStep step_;
+    std::optional<game::CollisionMesh> collision_;
+    assets::ZoneRegions regions_;
+    std::string zone_;
+    bool ready_ = false;
+    const net::GameConnection* hooked_ = nullptr; // the connection given the teleport and floor hooks
+};
 
 // One login of one saved account, from the login server to the world, driven by update(). Every choice is the
 // window's for a box login (login_launch.h: auto_play_world, box_login_character); none is asked of anyone, so a
@@ -77,6 +112,7 @@ public:
 
     net::GameConnection* connection() { return conn_.get(); }
     const net::LoginClient* login() const { return login_.get(); }
+    const BoxBody& body() const { return body_; }
 
 private:
     void update_login();
@@ -87,6 +123,9 @@ private:
     Setup setup_;
     std::unique_ptr<net::LoginClient> login_;
     std::unique_ptr<net::GameConnection> conn_;
+    BoxBody body_;
+    core::StepClock clock_;
+    std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
     bool play_sent_ = false;
     bool enter_sent_ = false;
     bool quitting_ = false;

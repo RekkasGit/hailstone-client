@@ -3,11 +3,13 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <string_view>
 #include <vector>
 
 #include "app/box_app.h"
 #include "app/login_launch.h"
+#include "game_files.h"
 #include "mock_server/harness.h"
 
 using namespace hailstone;
@@ -35,8 +37,9 @@ struct BoxRig {
     GameDir game;
     app::BoxLogin box;
 
-    BoxRig(std::string character, MockConfig config = MockConfig::standard())
-        : server(std::move(config)), game(dir.path()), box(game, setup(std::move(character))) {}
+    // `files`: a real game folder (the zone's collision loads), else an empty one.
+    BoxRig(std::string character, MockConfig config = MockConfig::standard(), const GameDir* files = nullptr)
+        : server(std::move(config)), game(dir.path()), box(files ? *files : game, setup(std::move(character))) {}
 
     app::BoxLogin::Setup setup(std::string character) {
         app::BoxLogin::Setup s;
@@ -150,6 +153,48 @@ TEST_CASE("box: a character still in the world is removed, and the box plays on"
     REQUIRE(rig.until_status(BoxWindowState::InWorld));
     CHECK(rig.server.kick_requests == 1);
     CHECK(rig.server.play_requests == 2);
+}
+
+TEST_CASE("box: the body stands at its spawn and reports its position") {
+    BoxRig rig("Gennro");
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.body().ready(); }));
+    const game::Spawn* me = rig.box.connection()->world().player();
+    REQUIRE(me);
+    // (the mock's files are not there: no collision, so the body stays where the zone-in put it)
+    CHECK_FALSE(rig.box.body().collision_loaded());
+    const glm::vec3 feet = rig.box.body().step().feet;
+    CHECK(feet.x == doctest::Approx(me->position.x));
+    CHECK(feet.y == doctest::Approx(me->position.y));
+    CHECK(feet.z == doctest::Approx(me->position.z - me->heights.avatar_height));
+    const std::size_t sent = rig.server.client_updates.size();
+    CHECK(rig.until([&] { return rig.server.client_updates.size() > sent; }));
+}
+
+TEST_CASE("box: a server move to another zone takes the body there") {
+    BoxRig rig("Gennro");
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.body().ready(); }));
+    const std::string first = rig.box.body().zone();
+    rig.server.request_zone_change(1, 20.0f, 10.0f, 3.0f);
+    REQUIRE(rig.until([&] { return rig.box.body().ready() && rig.box.body().zone() != first; }));
+    CHECK(rig.box.body().zone() == "qeynos");
+    CHECK(rig.box.status().state == BoxWindowState::InWorld);
+}
+
+TEST_CASE("box: with the game's files the body stands on the zone's floor") {
+    const GameDir* files = test::game_dir();
+    if (!files) return; // EQ_GAME_DIR unset
+    BoxRig rig("Gennro", MockConfig::standard(), files);
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.body().ready(); }, 60s)); // (the collision build takes a while)
+    REQUIRE(rig.box.body().collision_loaded());
+    // A second of steps: the first landing check stands the body on the floor, as the window's does.
+    (void)rig.until([] { return false; }, 1s);
+    const glm::vec3 feet = rig.box.body().step().feet;
+    const auto floor = rig.box.body().collision()->floor_below(feet + glm::vec3(0, 0, 2.0f), 0.0f);
+    REQUIRE(floor);
+    CHECK(std::abs(feet.z - *floor) < 0.5f);
 }
 
 TEST_CASE("box: a refused login ends the box") {

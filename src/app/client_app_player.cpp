@@ -821,26 +821,7 @@ void ClientApp::update_player(float dt) {
         const double nav_now = std::chrono::duration<double>(start_time_.time_since_epoch()).count() +
                                static_cast<double>(st.ms) / 1000.0;
         // What the navigation steers by (app/navigator.h): last frame's place, water and breath.
-        Navigator::Frame nf;
-        {
-            std::uint8_t stand = conn_->player_status().stand_state;
-            nf.feet = feet_;
-            nf.now = nav_now;
-            nf.can_move = !conn_->interface_locked() && !conn_->player_status().dead &&
-                          (stand == net::kStandStanding || stand == net::kStandCrouching);
-            nf.sitting = !conn_->interface_locked() && !conn_->player_status().dead && stand == net::kStandSitting;
-            nf.player_input = player_moved;
-            nf.height = floor_offset_;
-            nf.swimming = motion_body_wet_ >= 5;
-            if (const game::Spawn* me = conn_->world().player())
-                nf.levitating = me->local_fly_mode == 2 || me->local_fly_mode == 5; // (its own movement's mode)
-            nf.head_under = assets::is_water_type(motion_head_wet_);
-            nf.velocity = last_velocity_;
-            nf.air = movement_.max_air_supply() > 0
-                         ? std::clamp(static_cast<float>(movement_.air_supply()) / static_cast<float>(movement_.max_air_supply()),
-                                      0.0f, 1.0f)
-                         : 1.0f;
-        }
+        const Navigator::Frame nf = player_step_.nav_frame(*conn_, nav_now, player_moved);
         follow_assist_strafed_ = false;
         const bool was_enhanced = conn_->enhanced_follow_active();
         auto enhanced_profile = conn_->active_follow_profile();
@@ -972,24 +953,8 @@ void ClientApp::update_player(float dt) {
         }
         // Navigation (app/navigator.h): /nav and /moveto steer as /follow does, by the heading and the movement keys,
         // so the walk keeps the movement rules. The player's own turn, move or strafe keys end it, as they end /follow.
-        if (nav_ && !conn_->eye_id()) {
-            nav::SteerOutput steer = nav_->frame(nf);
-            if (steer.stand) conn_->sit_toggle(); // (only ever asked while sitting: it stands up)
-            if (steer.active) {
-                yaw_ = steer.yaw;
-                mk.forward = steer.forward;
-                mk.jump = mk.jump || steer.jump;
-                mk.strafe_left = steer.strafe < 0;
-                mk.strafe_right = steer.strafe > 0;
-                if (steer.pitch) {
-                    pitch_ = *steer.pitch;
-                    wheel_follow_pitch_offset_ = 0.0f;
-                }
-                if (steer.vertical_only && steer.pitch)
-                    mk.follow_swim = game::mechanics::SwimSteering{*steer.pitch * 256.0f / glm::pi<float>(), true};
-            }
-            if (steer.move_down) mk.move_down = true;
-        }
+        if (nav_ && !conn_->eye_id())
+            if (player_step_.apply_nav(*conn_, *nav_, nf, mk)) wheel_follow_pitch_offset_ = 0.0f;
         abilities_test(mk);
         melee_test(mk);
         // The isometric camera's mouse look turns the camera alone: to the controls it is the camera behind the
@@ -1028,19 +993,9 @@ void ClientApp::update_player(float dt) {
         // (app/player_movement.cpp).
         update_riding();
         if (const game::Spawn* me = game::controlled_spawn(conn_->world())) {
-            // AvatarHeight follows the spawn's heights (OP_ChangeSize, an illusion, CreatePlayerActor's fix-up): the
-            // spawn's z stays, so the feet move by the difference. The body is the controlled spawn: the player, or
-            // the mount it rides (whose z it took when mounting, and gives back when getting off).
-            if (me->heights.avatar_height != floor_offset_) {
-                movement_.lift(floor_offset_ - me->heights.avatar_height);
-                feet_.z += floor_offset_ - me->heights.avatar_height;
-                floor_offset_ = me->heights.avatar_height;
-            }
-            // The actor's sweep radius (game/mechanics/collision_movement.h: sweep_radius, a stand-in until the
-            // model definition's +0x38 is read).
-            float radius = game::mechanics::sweep_radius(game::mechanics::SweepRadiusSpawn{floor_offset_, me->race});
-            movement_.set_collision_radius(radius);
-            movement_.set_race(me->race);
+            // AvatarHeight, the sweep radius and the race follow the controlled spawn (app/player_step.h): the player,
+            // or the mount it rides.
+            player_step_.fit_body(*me);
             // 0x406740: the duck track's length (L08, or CRCH_BA_1 on an EQG skeleton: the actor's vtable +0xbc, as
             // the bone groups ask it) caps the jump's crouch window.
             const assets::AnimationClip* duck_clip = nullptr;
@@ -1225,13 +1180,9 @@ void ClientApp::update_player(float dt) {
                 log::debug("vehicle: climbed aboard {} at ({:.1f} {:.1f} {:.1f})", boat, feet_.x, feet_.y, feet_.z);
             }
         }
-        last_velocity_ = frame.velocity;
-        last_speed_run_ = frame.speed_run;
         // EQPlayer::TurnOffAutoFollow; not for the strafe /follow's mesh help pressed itself (the player's own keys still).
         if (frame.follow_off && conn_->follow_target() && (!follow_assist_strafed_ || player_moved) &&
             (!enhanced_profile || (enhanced_profile->flags & game::FollowCancelOnMove))) conn_->stop_follow(true);
-        motion_body_wet_ = frame.body_wet;
-        if (!local_body_movement_) conn_->set_player_environment(frame.feet_wet, frame.body_wet, frame.fly_mode);
         if (actor_renderer_ && !local_body_movement_)
             actor_renderer_->set_player_motion({true, frame.velocity, frame.speed_run, frame.feet_wet, frame.body_wet,
                                                 frame.speed_heading, conn_->auto_attack(),
@@ -1240,38 +1191,32 @@ void ClientApp::update_player(float dt) {
         motion_.moving = frame.moving;
         motion_.running = frame.running;
         motion_.wet = frame.wet;
-        motion_head_wet_ = frame.head_wet;
         motion_.flying = frame.flying;
         motion_.jumped = motion_.jumped || frame.jumped;
         motion_.land_sound = motion_.land_sound || frame.land_sound;
         motion_.water_sounds.insert(motion_.water_sounds.end(), frame.water_sounds.begin(), frame.water_sounds.end());
         if (frame.fall_damage && !motion_.fall_damage) motion_.fall_damage = frame.fall_damage;
-        yaw_ = frame.yaw;
-
-        // Riding: the body is the mount (pinstControlledPlayer), and the rider sits where it is (PhysicsObject::vf8);
-        // DoMainLoop sends the mount's physics under the rider's id (@0x53e28b), which set_player_motion does.
-        if (riding_id_ || conn_->eye_id())
-            conn_->set_controlled_motion(feet_ + glm::vec3(0, 0, floor_offset_), game::yaw_to_heading(yaw_),
-                                         frame.velocity, frame.speed_run, frame.body_wet, frame.feet_wet,
-                                         frame.colliding_type, frame.speed_heading);
-        // +0x150: the vehicle the floor test stood on; the position goes out in its frame
-        // (PackPlayerPositionUpdateOnVehicle).
-        if (!local_body_movement_ && movement_.standing_on() != conn_->standing_on())
-            log::debug("vehicle: standing on {} (was {})", movement_.standing_on(), conn_->standing_on());
-        if (!local_body_movement_) conn_->set_standing_on(movement_.standing_on());
-        // +0x2d4 (the movement's pTouchingSwitch, game/mechanics/touching_switch.h): the trader stall check reads it.
-        if (std::int32_t t = movement_.touching_switch(); t >= 0) conn_->set_touching_switch(static_cast<std::uint8_t>(t));
-        else conn_->set_touching_switch(std::nullopt);
         if (!local_body_movement_) {
-            conn_->set_player_motion(feet_ + glm::vec3(0, 0, floor_offset_), game::yaw_to_heading(yaw_), frame.velocity,
-                                     frame.moving);
-            if (const auto recovery = conn_->report_underworld_crossing())
-                teleport_b(*recovery, "underworld recovery");
-            conn_->set_air_supply(movement_.air_supply());
+            // The step's result to the connection, then underworld recovery and the zone lines (app/player_step.h).
+            player_step_.report(*conn_, frame, zone_ ? &zone_->regions : nullptr, collision_ ? &*collision_ : nullptr,
+                                riding_id_ || conn_->eye_id());
+        } else {
+            // An Eye has the controls: its motion goes out under the player's id; the player's own body reports
+            // itself (local_body_movement_ above).
+            last_velocity_ = frame.velocity;
+            last_speed_run_ = frame.speed_run;
+            motion_body_wet_ = frame.body_wet;
+            motion_head_wet_ = frame.head_wet;
+            yaw_ = frame.yaw;
+            if (riding_id_ || conn_->eye_id())
+                conn_->set_controlled_motion(feet_ + glm::vec3(0, 0, floor_offset_), game::yaw_to_heading(yaw_),
+                                             frame.velocity, frame.speed_run, frame.body_wet, frame.feet_wet,
+                                             frame.colliding_type, frame.speed_heading);
+            // +0x2d4 (the movement's pTouchingSwitch, game/mechanics/touching_switch.h): the trader stall check.
+            if (std::int32_t ts = movement_.touching_switch(); ts >= 0)
+                conn_->set_touching_switch(static_cast<std::uint8_t>(ts));
+            else conn_->set_touching_switch(std::nullopt);
         }
-        // Zone lines (game/zone_lines.h): CheckRegionChange -> DoTeleport (game/zoning.h).
-        if (zone_ && !local_body_movement_)
-            if (auto text = zone_line_.update(feet_, zone_->regions)) region_teleport(*text);
         // What this step moved and turned, for the drawing between it and the next (below).
         step_move_ = feet_ - step_from_feet;
         if (glm::length(step_move_) > 20.0f) step_move_ = glm::vec3(0.0f); // a placement or a teleport: not drawn across

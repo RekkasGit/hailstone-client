@@ -515,51 +515,7 @@ void ClientApp::update_placement() {
 }
 
 void ClientApp::region_teleport(const std::string& text) {
-    glm::vec3 pos = feet_ + glm::vec3(0, 0, floor_offset_); // the player's +0x64.. (world x, y, z)
-    const auto rows = conn_->zone_point_rows();
-    const std::uint32_t zone = conn_->current_zone_dword();
-    game::DoTeleportInput in;
-    in.index = -1;
-    in.point[0] = pos.x;
-    in.point[1] = pos.y;
-    in.point[2] = pos.z;
-    in.waiting_for_port = conn_->waiting_for_port() ? 1 : 0;
-    game::DoTeleportHooks h;
-    h.resolve = [&](std::int32_t index, bool& has_description) {
-        has_description = true;
-        float loc[3] = {pos.x, pos.y, pos.z};
-        auto t = game::resolve_teleport_index(text, index, static_cast<std::int32_t>(zone), loc, rows);
-        // A few zone pairs (34 <-> 10, 3 -> 4) translate the position into the destination's coordinates; it goes
-        // to the server in the OP_ClientUpdate before the zone change. Change to a RoF2 rule: the original writes the
-        // offset into the player's own position (+0x64), so a refused request left the player displaced in the old
-        // zone (1044 units on 10 <-> 34); here the player stays where it crossed.
-        pos = glm::vec3(loc[0], loc[1], loc[2]);
-        log::info("zone line {}: {} zone {:#x} zone point {} index request {} ({:.1f}, {:.1f}, {:.1f}) heading {:.1f}", text,
-                  t.ok ? "to" : "unresolved", t.found, t.zone_point, t.index_request, t.x, t.y, t.z, t.heading);
-        return t;
-    };
-    h.teleport_b = [&](std::int32_t to_zone, std::uint32_t x, std::uint32_t y, std::uint32_t z, std::uint32_t heading) {
-        game::TeleportBArgs a;
-        a.zone = to_zone;
-        a.x = std::bit_cast<float>(x);
-        a.y = std::bit_cast<float>(y);
-        a.z = std::bit_cast<float>(z);
-        a.heading = std::bit_cast<float>(heading);
-        a.reason = 0;
-        a.arg8 = -1;
-        a.arg9 = 0;
-        return teleport_b(a, ("zone line " + text).c_str(), pos);
-    };
-    h.send_index_request = [&](std::int32_t zp) { conn_->send_teleport_index_request(zp); };
-    h.position_sample = [&](int kind, const float* point) {
-        const glm::vec3 at = point ? glm::vec3(point[0], point[1], point[2]) : pos;
-        conn_->record_position_sample(static_cast<std::uint32_t>(kind), &at);
-    };
-    h.free_description = [] {};
-    h.get_spell_affect = [](std::int32_t) { return 0; };
-    h.remove_affect = [](std::int32_t, std::int32_t) {};
-    game::do_teleport(in, h);
-    if (in.waiting_for_port == 0 && conn_->waiting_for_port()) conn_->clear_waiting_for_port();
+    player_step_.region_teleport(*conn_, collision_ ? &*collision_ : nullptr, text); // (app/player_step.h)
 }
 
 // --pick-test: turns to each of the nearest NPCs and picks at the screen centre (is each hit, or a wall in the
@@ -800,6 +756,9 @@ void ClientApp::draw_world_container() {
 
 bool ClientApp::teleport_b(const game::TeleportBArgs& a, const char* what,
                            std::optional<glm::vec3> zone_line_position) {
+    // The player's own body: the rule is the box's too (app/player_step.h). An Eye's passive body is moved below.
+    if (!local_body_movement_)
+        return player_step_.teleport_b(*conn_, collision_ ? &*collision_ : nullptr, a, what, zone_line_position);
     const glm::vec3 pos = zone_line_position.value_or(local_body_movement_
         ? local_body_movement_->controller().body.feet + glm::vec3(0, 0, local_body_height_)
         : feet_ + glm::vec3(0, 0, floor_offset_)); // the player's +0x64.. (world x, y, z)

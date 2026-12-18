@@ -708,29 +708,8 @@ void ClientApp::enter_zone() {
         conn_->report_zone_view_distances({static_cast<std::uint32_t>(actor_clip),
                                            static_cast<std::uint32_t>(zone_clip)});
     }
-    // AvatarHeight (+0x138): EQPlayer::SetHeights' moddat.ini ROffset (3.125 for the player races, which have
-    // none) times the classic model scale (size x 0.2); the spawn's z is the feet plus this. (Measuring it from
-    // the server's z over the floor kept any offset a saved position carried, and the collision sphere sits on it.)
-    // CreatePlayerActor's in-world test: the spawn's position (its own OP_ZoneEntry record), raised by 2 up to four
-    // times while it is outside the world's regions, else the zone's safe point; no horizontal push-out. The
-    // feet are AvatarHeight below it (game/spawn_heights.h); the first landing check stands it on the floor.
-    glm::vec3 position = me->position;
-    if (zone_ && !zone_->regions.empty()) {
-        std::array<float, 3> safe{position.x, position.y, position.z};
-        if (const auto& nz = conn_->zone_info()) {
-            glm::vec3 sp = game::server_to_world({nz->safe_x, nz->safe_y, nz->safe_z});
-            safe = {sp.x, sp.y, sp.z};
-        }
-        auto placed = game::place_in_world({position.x, position.y, position.z}, safe, [&](const std::array<float, 3>& p) {
-            return zone_->regions.in_world(glm::vec3(p[0], p[1], p[2]));
-        });
-        if (placed[2] != position.z || placed[0] != position.x)
-            log::info("zone-in: ({:.2f} {:.2f} {:.2f}) is outside the world; placed at ({:.2f} {:.2f} {:.2f})", position.x,
-                      position.y, position.z, placed[0], placed[1], placed[2]);
-        position = glm::vec3(placed[0], placed[1], placed[2]);
-    }
-    floor_offset_ = me->heights.avatar_height;
-    feet_ = position - glm::vec3(0, 0, floor_offset_);
+    // The body at the spawn, inside the world's regions (app/player_step.h: CreatePlayerActor's in-world test).
+    player_step_.enter_zone(*conn_, zone_ ? &zone_->regions : nullptr);
     // The last zone's last step is not drawn across into this one: the body and camera are drawn between steps
     // (update_player), and a frame before the first step here would offset them by it.
     step_move_ = glm::vec3(0.0f);
@@ -742,16 +721,13 @@ void ClientApp::enter_zone() {
         music_dead_ = false;
     }
     listener_ceiling_.reset();
-    head_wet_ = 0;
+    head_wet_ = 0; // (the listener's; the body's own is player_step_'s)
     if (audio_ && special_room_) audio_->set_special_room(std::nullopt);
     special_room_ = false;
     stun_room_ = false;
-    yaw_ = game::heading_to_yaw(me->heading);
-    pitch_ = wheel_follow_pitch_offset_ = 0.0f;
-    movement_.reset(feet_, yaw_);
+    wheel_follow_pitch_offset_ = 0.0f;
     target_manager_ = {};
     zone_entered_ = Clock::now();
-    zone_line_.reset();
     // The character's own files: servers/<profile>/characters/<world>/<name>/ (core/character_files.h).
     std::string profile = files_profile();
     const auto character = game::display_name(me->name);

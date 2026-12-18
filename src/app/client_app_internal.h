@@ -164,6 +164,7 @@
 #include "render/zone_renderer.h"
 #include "app/movement_test.h"
 #include "app/player_movement.h"
+#include "app/player_step.h"
 #include "app/spell_ui.h"
 #include "app/item_ui.h"
 #include "app/item_preview_view.h"
@@ -2495,10 +2496,13 @@ private:
     std::vector<game::KeyMap::Event> script_keys_, script_key_release_;
     render::LightingMode lighting_mode_ = render::LightingMode::Classic;
     float view_distance_ = 2.5f; // display.view_distance
-    glm::vec3 last_velocity_{0.0f};               // the last frame's SpeedX/Y/Z (hide checks)
+    // The player's body and its per-step rules, shared with a box (app/player_step.h). The members below that name
+    // its parts (movement_, feet_, yaw_ ...) are references into it, so it must come first.
+    PlayerStep player_step_;
+    glm::vec3& last_velocity_ = player_step_.last_velocity; // the last frame's SpeedX/Y/Z (hide checks)
     bool follow_detour_ = false;          // /follow's last step went round by the mesh (for the log)
     bool follow_assist_strafed_ = false;  // this frame's strafe was /follow's mesh help, not the player's
-    float last_speed_run_ = 0.0f;                 // the last frame's SpeedRun (+0x7c, /follow's bands)
+    float& last_speed_run_ = player_step_.last_speed_run; // the last frame's SpeedRun (+0x7c, /follow's bands)
     bool follow_move_ = false, follow_run_ = false; // the last follow step (for the log)
     bool enhanced_follow_motion_ = false; // only this controller owns the generated autorun bit
     std::uint32_t follow_logged_ = 0;
@@ -2651,8 +2655,8 @@ private:
     // The global music selections made (EqSoundManager::SetMusicSelection's callers).
     bool music_attack_ = false, music_bank_ = false, music_merchant_ = false, music_trainer_ = false, music_loot_ = false;
     bool music_dead_ = false, music_select_ = false;
-    std::uint8_t motion_head_wet_ = 0; // this frame's HeadWet (PlayerMovement)
-    std::uint8_t motion_body_wet_ = 0; // this frame's BodyWet (+0xa2)
+    std::uint8_t& motion_head_wet_ = player_step_.head_wet; // this frame's HeadWet (PlayerMovement)
+    std::uint8_t& motion_body_wet_ = player_step_.body_wet; // this frame's BodyWet (+0xa2)
     std::unique_ptr<ZoneParticles> zone_particles_;         // the zone's torch and lantern flames (app/zone_particles.h)
     std::unique_ptr<SwitchParticles> switch_particles_;     // server-placed legacy particle switches
     // The modern lighting's flames in place of the zone's own (render/fire_renderer.h): the zone's, found when it
@@ -2855,7 +2859,7 @@ private:
     void update_scene_particles(float dt, bool in_game, bool pre_game, const glm::vec3& eye);
     // The server's level-up effects (OP_LevelAppearance): started on the spawns' spell points.
     void update_level_effects(net::GameConnection& conn);
-    game::ZoneLineTrigger zone_line_;
+    game::ZoneLineTrigger& zone_line_ = player_step_.zone_line;
     game::ViewDistance view_;
     // The per-frame fog and scene light (CDisplay_UpdateSkyWeatherAndFog and SetFog), the player's light level
     // (CActor::GetScaledAmbient) and the region type at the camera (0xd1f3c0).
@@ -2864,8 +2868,9 @@ private:
     std::uint8_t camera_region_ = 0;
 
     bool player_ready_ = false;
-    glm::vec3 feet_{0.0f};
-    float yaw_ = 0.0f, pitch_ = 0.0f;
+    glm::vec3& feet_ = player_step_.feet;
+    float& yaw_ = player_step_.yaw;
+    float& pitch_ = player_step_.pitch;
     // The game clock (core/step_clock.h, game.fixed_step): this drawn frame's steps, and what the last step moved and
     // turned the player by (the camera is drawn between the last two steps).
     core::StepClock step_clock_;
@@ -2875,7 +2880,7 @@ private:
     std::array<game::mechanics::SwitchSpawn, 1> rider_spawns_{};
     game::DoorRiders door_riders_;
     game::DoorParticles door_particles_;
-    PlayerMovement movement_;
+    PlayerMovement& movement_ = player_step_.movement;
     std::optional<PlayerMovement> local_body_movement_; // the passive body while an Eye has the controls
     std::uint32_t driven_eye_ = 0;
     float local_body_height_ = 0.0f, local_body_yaw_ = 0.0f, local_body_pitch_ = 0.0f;
@@ -2945,7 +2950,7 @@ private:
     // When the link death's disconnected screen appeared (update_link_death; the input script's "d<seconds>" clock).
     std::optional<Clock::time_point> link_death_since_;
     // The player's AvatarHeight (+0x138, its spawn's heights): its z is feet_ + this.
-    float floor_offset_ = 0.0f;
+    float& floor_offset_ = player_step_.floor_offset;
     float camera_distance_ = 0.0f; // the camera behind the player's (6) distance; 0 outside it (the mouse wheel's)
     // CDisplay::cameraType (game/cameras.h): 0 first person, 1..5 the original's other cameras (cameras_), 6 the
     // camera behind the player (camera_distance_ > 0), 7 the isometric camera (iso_camera_).
