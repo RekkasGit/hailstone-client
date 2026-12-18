@@ -134,15 +134,21 @@ std::uint8_t carrier_light_value(const Spawn& spawn, std::uint32_t player_id, co
     return spawn.id == player_id ? carried_light_value(inventory) : spawn.light_type;
 }
 
-std::optional<LightSource> player_carried_light(const Spawn& player, const Inventory& inventory,
-                                                const glm::vec3& controlled_position, bool driving_eye) {
-    const auto& body = driving_eye ? player.position : controlled_position;
-    return carried_light(carried_light_value(inventory), body + glm::vec3(0.0f, 0.0f, 4.0f));
+float carried_light_lift(const Spawn& spawn) {
+    return std::max(kCarriedLightInside, spawn.heights.view_height - spawn.heights.avatar_height + 3.0f);
 }
 
-std::optional<LightSource> spawn_carried_light(const Spawn& spawn) {
+std::optional<LightSource> player_carried_light(const Spawn& player, const Inventory& inventory,
+                                                const glm::vec3& controlled_position, bool driving_eye,
+                                                std::optional<float> lift) {
+    const auto& body = driving_eye ? player.position : controlled_position;
+    return carried_light(carried_light_value(inventory),
+                         body + glm::vec3(0.0f, 0.0f, lift.value_or(carried_light_lift(player))));
+}
+
+std::optional<LightSource> spawn_carried_light(const Spawn& spawn, std::optional<float> lift) {
     const auto position = spawn.display_valid ? spawn.display_position : spawn.position;
-    return carried_light(spawn.light_type, position + glm::vec3(0.0f, 0.0f, 4.0f));
+    return carried_light(spawn.light_type, position + glm::vec3(0.0f, 0.0f, lift.value_or(carried_light_lift(spawn))));
 }
 
 LightSource char_select_key_light(const glm::vec3& feet, float height, const glm::vec3& camera) {

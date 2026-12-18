@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <atomic>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cctype>
 #include <cmath>
@@ -809,6 +810,40 @@ public:
             if (lines.empty()) return conn_->ui_message("[debug_animinfo] " + who + " is not drawn as a character model");
             conn_->ui_message("[debug_animinfo] " + who + ":");
             for (const auto& line : lines) conn_->ui_message("  " + line);
+        });
+        // /debug_light_carriedlight [even|above|old]: how a carried light lights the character carrying it (debug_carried_light_).
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_light_carriedlight", [this](std::string_view args) {
+            if (!conn_) return;
+            constexpr std::string_view kUsage = "Usage: /debug_light_carriedlight [even | above [0-100] | old]";
+            auto next = [&args]() {
+                const auto first = args.find_first_not_of(" \t");
+                if (first == std::string_view::npos) return std::string_view{};
+                args.remove_prefix(first);
+                const std::string_view w = args.substr(0, args.find_first_of(" \t"));
+                args.remove_prefix(w.size());
+                return w;
+            };
+            const std::string_view word = next(), share = next();
+            if (!next().empty() || (!share.empty() && word != "above")) return conn_->ui_message(std::string(kUsage));
+            if (word == "even") debug_carried_light_ = DebugCarriedLight::Even;
+            else if (word == "above") debug_carried_light_ = DebugCarriedLight::Above;
+            else if (word == "old") debug_carried_light_ = DebugCarriedLight::Old;
+            else if (!word.empty()) return conn_->ui_message(std::string(kUsage));
+            if (!share.empty()) {
+                int value = -1;
+                const auto r = std::from_chars(share.data(), share.data() + share.size(), value);
+                if (r.ec != std::errc{} || r.ptr != share.data() + share.size() || value < 0 || value > 100)
+                    return conn_->ui_message(std::string(kUsage));
+                debug_carried_light_even_ = value;
+            }
+            const std::string now = debug_carried_light_ == DebugCarriedLight::Even
+                                        ? "even: inside the body, lighting its carrier evenly"
+                                    : debug_carried_light_ == DebugCarriedLight::Above
+                                        ? std::format("above: just over the head, by its facing, {}% of the way to "
+                                                      "even near its carrier ({} by default)", debug_carried_light_even_,
+                                                      static_cast<int>(render::kCarriedLightEven * 100.0f + 0.5f))
+                                        : "old: inside the body, by its facing";
+            conn_->ui_message(std::format("[debug_light_carriedlight] Carried lights {}.", now));
         });
         // /debug_animtrace [seconds]: the target's (or your own) animation logged every frame, for a jerk a snapshot
         // (/debug_animinfo) cannot catch; 5 seconds unless given (1 to 30), `off` stops it, and so does leaving the
@@ -2531,6 +2566,14 @@ private:
         std::size_t lines = 0;
     };
     std::optional<DebugAnimTrace> debug_animtrace_;
+    // /debug_light_carriedlight: where a carried light sits and how it lights its carrier, to compare. Above (the
+    // default): just over the head (game::carried_light_lift), by its facing but debug_carried_light_even_ % of the
+    // way to even near the carrier, so the face is not left in shadow (render::kCarriedLightEven). Even: inside the
+    // body, lighting the carrier evenly (shaders/carried_even.glsl). Old: inside the body by its facing, as before
+    // (the hair flickered as the character ran). Not saved.
+    enum class DebugCarriedLight { Above, Even, Old };
+    DebugCarriedLight debug_carried_light_ = DebugCarriedLight::Above;
+    int debug_carried_light_even_ = static_cast<int>(render::kCarriedLightEven * 100.0f + 0.5f);
     void poll_debug_animtrace();
     std::unique_ptr<render::WorldGeometryRenderer> world_geometry_renderer_;
     std::unique_ptr<render::WorldDecalRenderer> world_decal_renderer_;

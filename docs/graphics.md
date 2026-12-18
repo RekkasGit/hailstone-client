@@ -1175,6 +1175,14 @@ Modern lighting only.
   the sum whole). Between 3 and 4 radii its share moves linearly from the list to the sum, so nothing pops as a
   character walks. A lamp with a shadow cube this frame always stays on the list, ahead of the rest. The carried and
   other dynamic lights (the scene's light list) never enter the sum: they stay per pixel.
+- A carried light sits just over its carrier's head (`game::carried_light_lift`: the eye's height above the spawn's
+  place, plus 3 units) and lights it by facing, with `render::kCarriedLightEven` (15 %) of the way to even for the
+  carrier's pixels near it (`shaders/carried_even.glsl`, characters only): whole within 8 units of the light, gone
+  by 14. The facing lights the hair from above; the share keeps the face out of shadow. It used to sit 4 units over
+  the place, inside the body, where a pixel's facing flipped with every sway of the head over it: white hair
+  flickered on the trailing side as the character ran. The falloff, colour and shadow are unchanged.
+  `/debug_light_carriedlight` compares: `above [0-100]` with another share, `even` inside the body and wholly even,
+  `old` inside the body by facing (`SceneLighting::carried.w` is the share).
 - Texture capacity reserves three storage descriptors per actor set for bones, lighting and lamp records.
   The world and up to three previews share a quarter of the global update-after-bind descriptor budget.
 - The records go in a per-frame buffer (actor set binding 2, `shaders/actor_lamps.glsl`): a table by bone offset,

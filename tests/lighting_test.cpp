@@ -195,6 +195,37 @@ TEST_CASE("The zone light pass's target counts as a change of targets only where
     }
 }
 
+namespace carried_even_test {
+using glm::smoothstep;
+#include "../shaders/carried_even.glsl"
+} // namespace carried_even_test
+
+TEST_CASE("A carried light lights the character carrying it evenly, then by its facing further out") {
+    using namespace carried_even_test;
+    // Inside the carrier (the light 4 units over its place, the head within a few units): the facing counts for nothing.
+    CHECK(carried_light_evenness(0.0f) == 1.0f);
+    CHECK(carried_light_evenness(kCarriedEvenNear) == 1.0f);
+    // Out past kCarriedEvenFar (another character a few steps away): the light's facing as for any other light.
+    CHECK(carried_light_evenness(kCarriedEvenFar) == 0.0f);
+    CHECK(carried_light_evenness(40.0f) == 0.0f);
+    // Between, it eases without a step.
+    const float mid = carried_light_evenness((kCarriedEvenNear + kCarriedEvenFar) * 0.5f);
+    CHECK(mid == doctest::Approx(0.5f));
+    CHECK(carried_light_evenness(9.0f) > carried_light_evenness(10.0f));
+    // The character shader uses it on the carried lights alone.
+    std::ifstream in(std::string(HAILSTONE_SOURCE_DIR "/shaders/actor.frag"), std::ios::binary);
+    REQUIRE(in);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    CHECK(text.find("#include \"carried_even.glsl\"") != std::string::npos);
+    CHECK(text.find("float even = float(i) + 0.5 < lighting.carried.x") != std::string::npos);
+    CHECK(text.find("? lighting.carried.w * carried_light_evenness(") != std::string::npos);
+    // 15 % of the way to even by default, for every view the scene lighting is made for (/debug_light_carriedlight
+    // changes it).
+    const render::SceneLighting lit = render::make_scene_lighting({}, {}, 0, render::LightingMode::Modern, {});
+    CHECK(lit.carried.w == render::kCarriedLightEven);
+    CHECK(render::kCarriedLightEven == 0.15f);
+}
+
 TEST_CASE("Half-size AO: both UI packs' Options windows offer the switch") {
     for (const char* pack : {"modern", "gamepad"}) {
         std::ifstream in(std::string(HAILSTONE_SOURCE_DIR "/ui/") + pack + "/options.lua", std::ios::binary);
@@ -828,8 +859,21 @@ TEST_CASE("carried light: the local body keeps its light while driving an Eye") 
     auto remote = game::player_carried_light(player, inv, controlled, true);
     REQUIRE(riding);
     REQUIRE(remote);
+    // Heights not set yet: never lower than kCarriedLightInside over the place.
     CHECK(riding->position == glm::vec3(100, 300, 44));
     CHECK(remote->position == glm::vec3(3, 4, 9));
+    CHECK(game::carried_light_lift(player) == game::kCarriedLightInside);
+    // Just over the head: the eye's height above the spawn's place, plus 3.
+    player.heights.avatar_height = 3.0f;
+    player.heights.view_height = 6.0f;
+    CHECK(game::carried_light_lift(player) == 6.0f);
+    riding = game::player_carried_light(player, inv, controlled, false);
+    REQUIRE(riding);
+    CHECK(riding->position == glm::vec3(100, 300, 46));
+    // /debug_light_carriedlight even and old: inside the body again.
+    riding = game::player_carried_light(player, inv, controlled, false, game::kCarriedLightInside);
+    REQUIRE(riding);
+    CHECK(riding->position == glm::vec3(100, 300, 44));
 }
 
 TEST_CASE("carried light: the selected inventory item and its look") {
@@ -1134,10 +1178,10 @@ TEST_CASE("make_scene_lighting: the shader block; classic carries no lights") {
     CHECK(render::make_scene_lighting(scene, unlit, 3, render::LightingMode::Modern).light_reach[0] ==
           glm::vec4(0.0f, 0.0f, 6.25f, 0.0f));
     // The carried lights: none by default, and they add as every light does.
-    CHECK(modern.carried == glm::vec4(0, 1, render::kLampLightDistance, 0));
+    CHECK(modern.carried == glm::vec4(0, 1, render::kLampLightDistance, render::kCarriedLightEven));
     // The first `carried` of the dynamic lights, never more than the dynamic ones or the lights; the stacking 0..1.
     auto crowd = render::make_scene_lighting(scene, lights, 6, render::LightingMode::Modern, sky, 4, 0.25f);
-    CHECK(crowd.carried == glm::vec4(4, 0.25f, render::kLampLightDistance, 0));
+    CHECK(crowd.carried == glm::vec4(4, 0.25f, render::kLampLightDistance, render::kCarriedLightEven));
     CHECK(render::make_scene_lighting(scene, lights, 2, render::LightingMode::Modern, sky, 4, 0.25f).carried.x == 2.0f);
     CHECK(render::make_scene_lighting(scene, std::span(lights).first(1), 6, render::LightingMode::Modern, sky, 4)
               .carried.x == 1.0f);
