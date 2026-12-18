@@ -16,6 +16,8 @@
 #include <string_view>
 
 #include "app/actions_ui.h"
+#include "app/automation.h"
+#include "app/navigator.h"
 #include "app/player_step.h"
 #include "app/stats_ui.h"
 #include "app/world_objects.h"
@@ -60,6 +62,16 @@ public:
     // placed at the zone-in, the character sheet and the skill timers run, and each of `steps` moves it.
     // `origin_s`: the steady clock's seconds at the steps' 0 ms (/follow's and /nav's clock).
     void update(net::GameConnection& conn, std::span<const core::StepClock::Step> steps, double origin_s);
+    // The navigator (/nav, /stick, /afollow, and /follow's mesh help) the steps steer by, given each zone's
+    // collision as it loads; the box's, made before it. Null: none.
+    void set_navigator(Navigator* nav, std::filesystem::path navmesh_dir) {
+        nav_ = nav;
+        navmesh_dir_ = std::move(navmesh_dir);
+    }
+    // The player's line of sight to a spawn over the zone's collision (Spawn.LineOfSight); nullopt without either.
+    std::optional<bool> can_see(const net::GameConnection& conn, std::uint32_t id) const;
+    Config& config() { return config_; }
+    PlayerStep& step_for_automation() { return step_; } // /face and /look turn the body
     // A new connection (after a camp to character select, say): its hooks are set again at the next zone-in.
     void reset();
 
@@ -87,6 +99,8 @@ private:
     PlayerStep step_;
     BodyMountAnswers mount_answers_;
     double origin_s_ = 0.0; // the steps' clock origin (update's origin_s)
+    Navigator* nav_ = nullptr;
+    std::filesystem::path navmesh_dir_;
     std::optional<game::CollisionMesh> collision_;
     assets::ZoneRegions regions_;
     // What WorldObjects reads of the zone for the door models: its object meshes, their collision hulls and its
@@ -118,6 +132,13 @@ public:
         std::string last_world;     // the server's last played (hailstone.ini), used when the account has none
         std::string character;      // box_login_character's answer: empty stays at character select
         std::filesystem::path config_path; // hailstone.ini (the abilities' settings); empty: defaults (tests)
+        // The plugins and scripts (app/automation.h), as the window's: the saved server's id and name, and the
+        // Hailstone folders they load from. Tests point these at a scratch folder and name the scripts to start.
+        bool automation = true;
+        std::string profile_id, profile_name;
+        std::filesystem::path data_dir, install_dir;
+        std::optional<std::string> plugin_autoload, script_autoload; // else hailstone.ini's (plugins.autoload ...)
+        std::optional<bool> actors_network;                          // else hailstone.ini's actors.network
         net::ConnectionOptions options;
         // Tests: the mock world listens on a port of its own, not the ticket's 9000.
         std::function<void(net::WorldTicket&)> adjust_ticket;
@@ -143,12 +164,15 @@ public:
     net::GameConnection* connection() { return conn_.get(); }
     const net::LoginClient* login() const { return login_.get(); }
     const BoxBody& body() const { return body_; }
+    Automation* automation() { return automation_.get(); }
+    Navigator* navigator() { return nav_.get(); }
     BoxBody& body() { return body_; }
 
 private:
     void update_login();
     void update_connection();
     void finish(int code, std::string note);
+    void start_automation();
 
     const GameDir& game_;
     Setup setup_;
@@ -156,6 +180,14 @@ private:
     std::unique_ptr<net::GameConnection> conn_;
     BoxBody body_;
     core::StepClock clock_;
+    // The plugins and scripts, made before the connection (it takes their hooks and server extensions), with the
+    // navigator they steer through and a CPU-only ImGui context a plugin may keep from its start (nothing is drawn
+    // until the display draws a box's windows, step 5).
+    void* imgui_ = nullptr;
+    std::unique_ptr<Navigator> nav_;
+    std::unique_ptr<Automation> automation_;
+    std::string world_name_;   // the world played, as the login server's list names it (${EverQuest.Server})
+    bool zone_announced_ = false; // the zone-in's autorun file set for this zone
     std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
     bool play_sent_ = false;
     bool enter_sent_ = false;

@@ -612,19 +612,7 @@ AbilityView ClientApp::ability_view() const {
 // The player's melee range of a spawn (__get_melee_range over both spawns' MeleeRadius, model scale and
 // AvatarHeight), for /stick's default distance; nullopt without such a spawn.
 std::optional<float> ClientApp::melee_range_to(std::uint32_t id) const {
-    const auto& world = conn_->world();
-    const game::Spawn* me = world.player();
-    auto it = world.spawns.find(id);
-    if (!me || it == world.spawns.end()) return std::nullopt;
-    auto actor = [](const game::Spawn& s) {
-        game::mechanics::SkillActor a;
-        a.melee_radius = s.melee_radius;
-        a.scale = s.heights.model_scale;
-        a.avatar_height = s.heights.avatar_height;
-        return a;
-    };
-    const auto a = actor(*me), b = actor(it->second);
-    return game::mechanics::melee_range(&a, &b);
+    return app::melee_range_to(*conn_, id); // (app/navigator_env.h)
 }
 
 // The player's eyes to a point 1 over the spawn's (shown) position, through the zone's collision; nullopt without

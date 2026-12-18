@@ -496,7 +496,24 @@ Measurements are made in the step whose decision they inform, not before any cod
        - `/nav` in the box comes with the plugins and scripts (1a-3), which are what ask for it.
        - Not moved: the Eye of Zomm's own body (the window's `local_body_movement_`), the camera, sounds and the
          renderer's animation hooks (the jump's crouch window, the duck clip).
-     - 1a-3, automation: `AutomationEnv`, the CPU-only ImGui context, `${EverQuest.Server}`, `Navigator`.
+     - 1a-3, automation. Done:
+       - The box makes, before its connection, a CPU-only ImGui context (a plugin that keeps the context from its
+         start keeps this one; no frame runs in it until the display draws the box's windows, step 5), the
+         `Navigator`, and `Automation` with what the window gives it that a box has: the folders, the settings, the
+         connection, `${EverQuest.Server}` (the world as the login server lists it), the account and saved server,
+         the character's folders, `/face` and `/look` on the body, the hot buttons (`ActionsUi`), line of sight.
+         The connection takes the plugins' hooks and server extensions. Each pass runs the automation's frame; each
+         zone-in sets the character's autorun file.
+       - The navigator's environment, and the window's door click, door reach and melee range, moved into
+         `app/navigator_env.h`: the window and the box build their navigators the same way. Each zone's collision
+         goes to it with its cached mesh; `/nav`, `/moveto`, `/stick`, `/afollow` and `/follow`'s mesh help steer
+         the box's body through `PlayerStep::apply_nav`.
+       - Left unset, so their commands and TLOs answer "unavailable": the stock windows' state, the cursor, the
+         Ability Book (all the UiHost's, 1a-4), the camera, the UI's icons, fonts and textures (the remote windows,
+         step 5), `/keypress` (a box has no key map yet), the browser.
+       - A box is never in the foreground (`${EverQuest.Foreground}` false); `/foreground` comes with attaching.
+       - Tested: a box's script runs, sees `${EverQuest.Server}` and acts in the world (against the mock); with
+         `EQ_GAME_DIR`, `/moveto` walks the body 15 units through the navigator.
      - 1a-4, the UiHost without the Lua UI.
      - 1a-5, a box set's entry started as a box; the `smaps` measurement.
 

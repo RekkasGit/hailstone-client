@@ -210,6 +210,7 @@
 #include "app/web_service.h"
 #include "app/guide_path.h"
 #include "app/navigator.h"
+#include "app/navigator_env.h"
 #include "ui/asset_picker.h"
 #include "core/asset_folder_choice.h"
 #include "mq/chat_text_filter.h"
@@ -481,59 +482,17 @@ public:
                 return rules ? rules->web_allow : std::vector<std::string>{};
             },
             [this] { web_text_input_ = true; }});
-        Navigator::Env nenv;
-        nenv.spawn = [this](std::uint32_t id) -> const game::Spawn* {
-            if (!conn_) return nullptr;
-            auto it = conn_->world().spawns.find(id);
-            return it == conn_->world().spawns.end() ? nullptr : &it->second;
+        // The navigator's environment, as a box builds it too (app/navigator_env.h).
+        NavigatorSources nsrc;
+        nsrc.connection = [this] { return conn_.get(); };
+        nsrc.collision = [this]() -> const game::CollisionMesh* { return collision_ ? &*collision_ : nullptr; };
+        nsrc.objects = [this]() -> const WorldObjects* { return world_objects_.get(); };
+        nsrc.character = [this]() -> const game::mechanics::Character* {
+            return stats_ui_ ? stats_ui_->character() : nullptr;
         };
-        nenv.melee_range = [this](std::uint32_t id) { return conn_ ? melee_range_to(id) : std::nullopt; };
-        nenv.line_of_sight = [this](const glm::vec3& a, const glm::vec3& b) {
-            return collision_ && collision_->line_of_sight(a, b);
-        };
-        nenv.door = [this](std::uint8_t id) -> const game::Door* { return conn_ ? conn_->door(id) : nullptr; };
-        nenv.doors = [this] {
-            std::vector<const game::Door*> v;
-            if (conn_)
-                for (const game::Door& d : conn_->doors()) v.push_back(&d);
-            return v;
-        };
-        nenv.use_door = [this](std::uint8_t id) { return use_door(id); };
-        nenv.door_reachable = [this](std::uint8_t id) { return door_reachable(id); };
-        nenv.door_in_way = [this](const glm::vec3& from, const glm::vec3& to) -> std::optional<std::uint8_t> {
-            if (!world_objects_) return std::nullopt;
-            game::SphereSweep s = game::SphereSweep::make(from, to, 2.0f);
-            if (!s.valid()) return std::nullopt;
-            std::vector<WorldObjects::DoorHit> hits;
-            world_objects_->sweep_sphere(s, &hits);
-            // Passing the doors not shut (Navigator::passes_open_doors): the first shut one, behind any open leaf.
-            const bool pass = nav_ && nav_->options().pass_open_doors && conn_;
-            std::erase_if(hits, [&](const WorldObjects::DoorHit& h) {
-                const game::Door* d = pass ? conn_->door(h.id) : nullptr;
-                return d && d->state != game::kSwitchClosed;
-            });
-            if (hits.empty()) return std::nullopt;
-            auto first = std::min_element(hits.begin(), hits.end(), [](const auto& a, const auto& b) { return a.t < b.t; });
-            return first->id;
-        };
-        // The same way as MQ's own lines (/nav's), so they reach the chat and the log alike.
-        nenv.chat = [this](const std::string& t) {
-            if (conn_) conn_->ui_message(t);
-            else game_view_.chat.add(ui::ChatChannel::System, t);
-        };
-        nenv.request_server_path = [this](std::uint32_t id, game::ServerPathOrigin origin) {
-            return conn_ ? conn_->request_quiet_path(id, origin) : game::ServerPathLease{};
-        };
-        nenv.server_path = [this](const game::ServerPathLease& lease) { return conn_ ? conn_->take_quiet_path(lease) : std::nullopt; };
-        nenv.cancel_server_path = [this](const game::ServerPathLease& lease) { if (conn_) conn_->cancel_server_path(lease); };
-        nenv.interaction_context = [this] { return conn_ ? conn_->interaction_context() : 0; };
-        nenv.started = [this] {
-            if (conn_ && conn_->follow_target()) conn_->stop_follow(false);
-        };
-        nenv.threads = std::clamp(config_.get_int("nav.threads", 2), 1, 8);
-        // On by default: a zone with no cached mesh starts building it at the zone-in, so it is there when first wanted.
-        nenv.prebuild = config_.get_bool("nav.prebuild", true);
-        nenv.assist_follow = config_.get_bool("nav.follow", true);
+        nsrc.navigator = [this] { return nav_.get(); };
+        nsrc.chat_without_connection = [this](const std::string& t) { game_view_.chat.add(ui::ChatChannel::System, t); };
+        Navigator::Env nenv = navigator_env(std::move(nsrc), config_);
         nav_ = std::make_unique<Navigator>(std::move(nenv));
         AutomationEnv aenv;
         aenv.nav = [this]() -> nav::NavControl* { return nav_.get(); };

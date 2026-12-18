@@ -3,16 +3,21 @@
 #include <algorithm>
 #include <cstdlib>
 #include <future>
+#include <numbers>
 #include <utility>
 #include <vector>
 
+#include <imgui.h>
+
 #include "app/close_camp.h"
+#include "app/navigator_env.h"
 #include "app/vehicle_hulls.h"
 #include "app/zone_move_world.h"
 #include "assets/character.h"
 #include "assets/zone.h"
 #include "app/login_launch.h"
 #include "core/ascii_case.h"
+#include "core/character_files.h"
 #include "core/asset_folder.h"
 #include "core/config.h"
 #include "core/file_writer.h"
@@ -20,8 +25,11 @@
 #include "core/log.h"
 #include "core/path_utf8.h"
 #include "core/wipe.h"
+#include "game/cameras.h"
 #include "game/coords.h"
+#include "game/spawn_heights.h"
 #include "game/mounts.h"
+#include "nav/zone_nav.h"
 #include "platform/crash_log.h"
 #include "platform/credentials.h"
 #include "platform/paths.h"
@@ -115,6 +123,7 @@ void BoxBody::reset() {
 }
 
 void BoxBody::load(const std::string& short_name) {
+    if (nav_) nav_->zone_unloaded(); // (it reads the collision and regions about to go)
     if (objects_) objects_->set_zone(nullptr, nullptr); // (its models read the zone's archives)
     objects_.reset();
     boat_models_.reset(); // (the zone's own character archives are the next zone's no more)
@@ -157,6 +166,10 @@ void BoxBody::load(const std::string& short_name) {
         return;
     }
     step_.zone_line.set_buried(game::find_buried_zone_lines(regions_, *collision_));
+    // The navigation mesh, from its cache when built before (nav/zone_nav.h), as the window's.
+    if (nav_)
+        nav_->zone_loaded(*collision_, regions_.empty() ? nullptr : &regions_,
+                          navmesh_dir_ / nav::ZoneNav::cache_name(short_name));
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     log::info("box: zone {} collision loaded in {} ms ({} triangles)", short_name, ms, collision_->triangles().size());
 }
@@ -208,10 +221,12 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
     const game::CollisionMesh* collision = collision_ ? &*collision_ : nullptr;
     const float dt_step = static_cast<float>(st.elapsed_ms) / 1000.0f;
     const double now_s = origin_s + static_cast<double>(st.ms) / 1000.0;
-    // /follow (no mesh help until the box has a navigator, 1a-3: the original's straight-line follow).
+    // /follow, with the navigation mesh's help where it is on (nav.follow), as the window's.
     const Navigator::Frame nf = step_.nav_frame(conn, now_s, false);
-    const auto followed = step_.follow(conn, nullptr, collision, regions_.empty() ? nullptr : &regions_, nf, keys,
+    const auto followed = step_.follow(conn, nav_, collision, regions_.empty() ? nullptr : &regions_, nf, keys,
                                        false, false, dt_step, now_s);
+    // /nav, /moveto, /stick and /afollow steer as /follow does (app/navigator.h).
+    if (nav_ && !conn.eye_id()) step_.apply_nav(conn, *nav_, nf, keys);
     const game::mechanics::Character* ch = stats_.character();
     const auto melee = step_.melee_before(conn, actions_.get(), ch, ready_,
                                           [&] { return step_.ability_view(conn, collision); });
@@ -287,15 +302,120 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
     step_.report(conn, frame, regions, collision_ ? &*collision_ : nullptr, step_.riding_id || conn.eye_id());
 }
 
+std::optional<bool> BoxBody::can_see(const net::GameConnection& conn, std::uint32_t id) const {
+    if (!collision_ || !conn.world().spawns.contains(id)) return std::nullopt;
+    // The abilities' view has the same line (PlayerStep::ability_view): the eyes on foot to a point over the spawn.
+    const net::GameConnection& c = conn;
+    const auto& world = c.world();
+    const game::Spawn* me = world.player();
+    if (!me) return std::nullopt;
+    const game::Spawn& s = world.spawns.at(id);
+    const float eye = game::eye_height(me->heights, me->race, false);
+    const glm::vec3 from = step_.feet + glm::vec3(0, 0, game::on_foot_view_height(step_.floor_offset, eye, false));
+    const glm::vec3 to = (s.display_valid ? s.display_position : s.position) + glm::vec3(0, 0, 1.0f);
+    return collision_->line_of_sight(from, to);
+}
+
 BoxLogin::BoxLogin(const GameDir& game, Setup setup)
     : game_(game), setup_(std::move(setup)), body_(game, setup_.config_path) {
     character_ = setup_.character;
     clock_.set_fixed(true); // the game clock's 60 steps a second (the window's game.fixed_step default)
 }
 
-BoxLogin::~BoxLogin() { core::wipe(setup_.password); }
+BoxLogin::~BoxLogin() {
+    core::wipe(setup_.password);
+    // As the window: the plugins unload and the scripts stop before the connection goes, then the navigator.
+    if (automation_) automation_->shutdown();
+    body_.set_navigator(nullptr, {});
+    conn_.reset();
+    automation_.reset();
+    nav_.reset();
+    if (imgui_) ImGui::DestroyContext(static_cast<ImGuiContext*>(imgui_));
+}
+
+void BoxLogin::start_automation() {
+    Config& config = body_.config();
+    // A CPU-only ImGui context, before the plugins load: one that keeps the context from its start (as MQ plugins do)
+    // keeps this one. No frame runs in it until the display draws the box's windows (step 5).
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    imgui_ = ImGui::CreateContext();
+    ImGui::SetCurrentContext(static_cast<ImGuiContext*>(imgui_));
+    ImGui::GetIO().DisplaySize = ImVec2(1920.0f, 1080.0f);
+    ImGui::GetIO().IniFilename = nullptr; // (the box saves no window layout)
+    if (previous) ImGui::SetCurrentContext(previous);
+
+    // The navigator, as the window builds it (app/navigator_env.h).
+    NavigatorSources nsrc;
+    nsrc.connection = [this] { return conn_.get(); };
+    nsrc.collision = [this] { return body_.collision(); };
+    nsrc.objects = [this] { return body_.objects(); };
+    nsrc.character = [this] { return body_.character(); };
+    nsrc.navigator = [this] { return nav_.get(); };
+    nav_ = std::make_unique<Navigator>(navigator_env(std::move(nsrc), config));
+    body_.set_navigator(nav_.get(), platform::cache_dir() / "navmesh" /
+                                        (setup_.profile_id.empty() ? std::string("default") : setup_.profile_id));
+
+    // The plugins and scripts, with what the window gives them that a box has (app/automation.h). The rest (the stock
+    // windows' state, the cursor, the camera, the UI's icons and fonts, the Ability Book) is left unset: the commands
+    // and TLOs that read it answer "unavailable" (the UiHost without a UI comes in step 1a-4).
+    AutomationEnv aenv;
+    aenv.nav = [this]() -> nav::NavControl* { return nav_.get(); };
+    aenv.install_dir = setup_.install_dir.empty() ? platform::install_dir() : setup_.install_dir;
+    aenv.data_dir = setup_.data_dir.empty() ? platform::data_dir() : setup_.data_dir;
+    aenv.config = &config;
+    aenv.autoload = setup_.plugin_autoload.value_or(config.get("plugins.autoload").value_or("*"));
+    aenv.script_autoload = setup_.script_autoload.value_or(config.get("scripts.autoload").value_or(""));
+    aenv.connection = [this] { return conn_.get(); };
+    // ${EverQuest.Server}: the world played, as the login server lists it. Automations key real state on it (a
+    // plugin's per-server folder, a broker's scope): never empty in the world.
+    aenv.server_name = [this] { return world_name_; };
+    aenv.actors_network = setup_.actors_network.value_or(config.get("actors.network").value_or("local") != "off");
+    aenv.account_name = [this] { return setup_.username; };
+    aenv.server_profile = [this] { return setup_.profile_id; };
+    aenv.profile_name = [this] { return setup_.profile_name; };
+    aenv.server_dir = [this]() -> std::filesystem::path {
+        if (setup_.profile_id.empty()) return {};
+        return profile_dir(setup_.profile_id);
+    };
+    aenv.character_dir = [this]() -> std::filesystem::path {
+        if (!conn_ || conn_->character_name().empty() || world_name_.empty() || setup_.profile_id.empty()) return {};
+        return character_files(setup_.profile_id, world_name_, conn_->character_name()).dir;
+    };
+    aenv.face = [this](double degrees, bool) {
+        // MQ's degrees are clockwise from north (game/coords.h); NaN or an infinity leaves the facing as it is.
+        if (auto h = game::mq_degrees_to_heading(degrees)) body_.step_for_automation().yaw = game::heading_to_yaw(*h);
+    };
+    // CameraAngle's units are 256 to a half turn; the body's look pitch takes it (the window's look too).
+    aenv.look = [this](float angle) {
+        body_.step_for_automation().pitch = std::clamp(angle * std::numbers::pi_v<float> / 256.0f, -1.5f, 1.5f);
+    };
+    aenv.hot_button = [this](int bar, int page, int button) {
+        return body_.actions().hot_button_spec(bar, page, button);
+    };
+    aenv.set_hot_button = [this](int bar, int page, int button, const std::string& spec) {
+        return body_.actions().set_hot_button_spec(bar, page, button, spec);
+    };
+    aenv.hot_bar_page = [this](int bar) { return body_.actions().hot_bar_page(bar); };
+    aenv.set_hot_bar_page = [this](int bar, int page) { body_.actions().set_hot_bar_page(bar, page); };
+    // A box is never in the foreground: the display is (/foreground in a box asks to attach, step 3).
+    aenv.foreground = [] { return false; };
+    aenv.can_see = [this](std::uint32_t id) -> std::optional<bool> {
+        return conn_ ? body_.can_see(*conn_, id) : std::nullopt;
+    };
+    aenv.line_of_sight = [this](const std::array<float, 3>& a, const std::array<float, 3>& b) -> std::optional<bool> {
+        const game::CollisionMesh* c = body_.collision();
+        if (!c) return std::nullopt;
+        return c->line_of_sight(glm::vec3(a[0], a[1], a[2]), glm::vec3(b[0], b[1], b[2]));
+    };
+    automation_ = std::make_unique<Automation>(std::move(aenv));
+    // The connection takes their hooks and server extensions, as the window's (ClientApp::start_game).
+    setup_.options.hooks = &automation_->hooks();
+    setup_.options.waiting_for_consent = [this] { return automation_ && automation_->plugin_consent().has_value(); };
+    setup_.options.plugins = automation_->extensions();
+}
 
 void BoxLogin::start() {
+    if (setup_.automation && !automation_) start_automation();
     login_ = std::make_unique<net::LoginClient>();
     login_->start(setup_.host, setup_.port, setup_.username, setup_.password);
     core::wipe(setup_.password);
@@ -326,6 +446,17 @@ void BoxLogin::update() {
     if (done_) return;
     if (login_) update_login();
     else if (conn_) update_connection();
+    if (done_) return;
+    // The zone-in's scripts (the character's scripts.ini autorun list), once a zone, as the window's enter_zone.
+    if (body_.ready() && !zone_announced_) {
+        zone_announced_ = true;
+        if (automation_ && conn_ && !setup_.profile_id.empty() && !world_name_.empty())
+            automation_->set_zone_autorun_file(
+                character_files(setup_.profile_id, world_name_, conn_->character_name()).scripts_ini());
+    }
+    if (!body_.ready()) zone_announced_ = false;
+    // Once a pass after the connection's update: the server's rules, OnPulse, the scripts (as the window's frame).
+    if (automation_) automation_->frame();
 }
 
 void BoxLogin::update_login() {
@@ -364,6 +495,7 @@ void BoxLogin::update_login() {
                                                        : saved_character_world(login_->servers(), setup_.saved_world);
             if (!wanted || wanted->id != ticket.server_id) character_.clear();
         }
+        world_name_ = ticket.server_name;
         login_->close();
         login_.reset();
         if (setup_.adjust_ticket) setup_.adjust_ticket(ticket);
@@ -557,6 +689,8 @@ int run_box(const BoxOptions& options) {
     setup.character = box_login_character(account->character, options.character, options.no_enter);
     setup.options = box_connection_options(*profile, game, config);
     setup.config_path = default_config_path();
+    setup.profile_id = profile->id;
+    setup.profile_name = profile->name;
 
     // The account's box files (core/box_status.h): its lock for as long as the box runs, its status when it
     // changes, its commands taken every half second, all off the loop's thread but the lock.

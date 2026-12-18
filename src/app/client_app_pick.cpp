@@ -167,25 +167,12 @@ void ClientApp::climb_ladder(const game::mechanics::LadderSwitch& ladder) {
 
 bool ClientApp::use_door(std::uint8_t id, std::optional<glm::vec3> hit) {
     if (!conn_ || !world_objects_) return false;
-    const game::Door* d = conn_->door(id);
-    if (!d) return false;
-    game::SwitchClickInput in;
-    in.switch_damage = game::switch_damage(d->type);
-    if (const net::Item* held = conn_->inventory().cursor()) {
-        in.item_on_cursor = true;
-        in.item_base_type = held->item_class;
-        in.item_type = held->item_type;
-        in.item_id = static_cast<std::int32_t>(held->id);
-    }
-    const game::mechanics::Character* ch = stats_ui_ ? stats_ui_->character() : nullptr;
-    auto use = game::clicked_switch(in, [&](std::int32_t skill) {
-        return ch ? ch->adjusted_skill(static_cast<std::uint32_t>(skill)) : conn_->skill_value(static_cast<std::uint32_t>(skill));
-    });
-    return conn_->click_door(id, world_objects_->door_radius(id), use.key, use.skill, hit);
+    // (app/navigator_env.h: a box clicks its doors the same way)
+    return app::use_door(*conn_, *world_objects_, stats_ui_ ? stats_ui_->character() : nullptr, id, hit);
 }
 
 bool ClientApp::door_reachable(std::uint8_t id, std::optional<glm::vec3> hit) const {
-    return conn_ && world_objects_ && conn_->door_in_reach(id, world_objects_->door_radius(id), hit);
+    return conn_ && world_objects_ && app::door_reachable(*conn_, *world_objects_, id, hit);
 }
 
 ClientApp::PickTarget ClientApp::pick_at(float x, float y, std::uint32_t required, std::uint32_t skip, const char* why) {

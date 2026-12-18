@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <fstream>
 #include <string_view>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "game/race_models.h"
 #include "game_files.h"
 #include "mock_server/harness.h"
+#include "scratch_dir.h"
 
 using namespace hailstone;
 using namespace hailstone::test;
@@ -43,11 +45,23 @@ struct BoxRig {
     app::BoxLogin box;
 
     // `files`: a real game folder (the zone's collision loads), else an empty one.
-    BoxRig(std::string character, MockConfig config = MockConfig::standard(), const GameDir* files = nullptr)
-        : server(std::move(config)), game(dir.path()), box(files ? *files : game, setup(std::move(character))) {}
+    // `automation`: the plugins and scripts, from `data` (a scratch folder), starting `scripts`; else none, so a test
+    // never reads the player's own folders.
+    BoxRig(std::string character, MockConfig config = MockConfig::standard(), const GameDir* files = nullptr,
+           const std::filesystem::path* data = nullptr, std::string scripts = {})
+        : server(std::move(config)), game(dir.path()),
+          box(files ? *files : game, setup(std::move(character), data, std::move(scripts))) {}
 
-    app::BoxLogin::Setup setup(std::string character) {
+    app::BoxLogin::Setup setup(std::string character, const std::filesystem::path* data, std::string scripts) {
         app::BoxLogin::Setup s;
+        s.automation = data != nullptr;
+        if (data) {
+            s.data_dir = *data / "data";
+            s.install_dir = *data / "install";
+            s.plugin_autoload = "";
+            s.script_autoload = std::move(scripts);
+            s.actors_network = false;
+        }
         s.host = "127.0.0.1";
         s.port = server.login.port();
         s.username = "tester";
@@ -343,6 +357,47 @@ TEST_CASE("box: with the game's files a boat's hull is its model at rest") {
     }
     MESSAGE("SHI at rest: ", hull->size() / 3, " triangles, ", lo.x, ",", lo.y, ",", lo.z, " .. ", hi.x, ",", hi.y, ",", hi.z);
     CHECK(hi.x - lo.x > 20.0f); // a ship's length
+}
+
+TEST_CASE("box: its scripts run, and see the world it plays") {
+    test::ScratchDir scratch("hailstone_box_scripts");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data" / "scripts" / "lua" / "sitter");
+    std::filesystem::create_directories(data / "install");
+    // ${EverQuest.Server} is the world played, as the login server lists it; the script targets the guard only when
+    // it is, and once it is in the world (it starts at the box's start too, and again at the zone-in).
+    std::ofstream(data / "data" / "scripts" / "lua" / "sitter" / "init.lua")
+        << "local mq = require('mq')\n"
+        << "if mq.TLO.Me.ID() and mq.TLO.EverQuest.Server() == 'Mock EQEmu' then mq.cmd('/target Guard_Bob') end\n";
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, "sitter");
+    rig.box.start();
+    REQUIRE(rig.box.automation());
+    REQUIRE(rig.box.navigator());
+    REQUIRE(rig.until_status(BoxWindowState::InWorld));
+    CHECK(rig.until([&] { return rig.box.connection()->world().target_id == 102; }));
+}
+
+TEST_CASE("box: with the game's files the body walks where /moveto sends it") {
+    const GameDir* files = test::game_dir();
+    if (!files) return; // EQ_GAME_DIR unset
+    test::ScratchDir scratch("hailstone_box_nav");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), files, &data);
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.body().ready() && rig.box.body().collision_loaded(); }, 60s));
+    (void)rig.until([] { return false; }, 1s); // (standing on the floor)
+    // A point 15 ahead, walked straight (/moveto's line, steered through the navigator as the window's).
+    const auto& step = rig.box.body().step();
+    const glm::vec3 from = step.feet;
+    const glm::vec3 to = from + 15.0f * glm::vec3(std::cos(step.yaw), std::sin(step.yaw), 0.0f);
+    REQUIRE(rig.box.navigator());
+    const std::string why = rig.box.navigator()->go_to_point(to, 3.0f, "the test's point", true);
+    REQUIRE_MESSAGE(why.empty(), why);
+    CHECK(rig.until([&] { return glm::length(glm::vec2(rig.box.body().step().feet - to)) < 4.0f; }, 20s));
+    // Its position went to the server as it walked.
+    CHECK_FALSE(rig.server.client_updates.empty());
 }
 
 TEST_CASE("box: a refused login ends the box") {
