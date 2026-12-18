@@ -841,8 +841,8 @@ Options parse_args(int argc, char** argv) {
                 o.auto_accept_invite = true;
             } else if (arg("--max-fps")) {
                 need(1);
-                ++i;
-                o.max_fps = std::string_view(argv[i]) == "auto" ? hailstone::app::kMaxFpsAuto : std::atoi(argv[i]);
+                o.max_fps = hailstone::app::parse_max_fps(argv[++i]);
+                if (!o.max_fps) throw std::runtime_error("--max-fps must be auto or a nonnegative integer.");
             } else if (arg("--load-stall")) {
                 need(1);
                 o.load_stall_ms = std::atoi(argv[++i]);

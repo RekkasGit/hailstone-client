@@ -6,7 +6,7 @@
 - Sun and moon shadows take less GPU time in the modern lighting: each shadow cascade is drawn only where the view can read it, about half of its map. The shadows are the same.
 - Coarse Lamp Light now works only where the view has enough lamp light to gain from it, as in a lit town, and steps aside in woods and open land where it cost GPU time and saved nothing. There the light is exactly as with the option off.
 - Ambient occlusion in modern lighting takes less GPU time: its far samples read the smaller copies of the depth sooner. At 4K this saves 0.1 to 0.2 ms with half-size AO and 0.07 to 0.22 ms at full size. Under one pixel in ten thousand changes visibly.
-- `--max-fps 0` now runs without a frame cap even when the Options window has one set; before, the saved cap stayed.
+- `--max-fps 0` now runs without a frame cap even when the Options window has one set; before, the saved cap stayed. Invalid values now give an error instead of silently changing the cap.
 - `--bench` times each frame from one present to the next, so a capped run shows its late frames instead of the cap, and headless runs ask for more swapchain images so their p99 and slowest frame no longer show a driver-made wait.
 - Shorter UI hitches: the Modern UI's Lua memory is about half what it was (its colour palettes are loaded once instead of in every window), and the Pet and Extended Target windows add-ons build on, the Quest Tracker and the add-on hook service no longer leave garbage each frame that only the rare full collection frees. That collection's pause is about half as long, and the small ones a few times a minute much shorter.
 - Server add-ons can supply names and descriptions for alternate advancement abilities missing from the local game files.

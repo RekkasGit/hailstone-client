@@ -1751,7 +1751,8 @@ requests show as timed requests, about two a second. **Update every refresh** dr
   (N images), and that frame waits a whole GPU frame: with 5 images that was 3.2 % of frames, a false p99 and max in
   every GPU-bound headless bench before this change.
 - The client's `--max-fps 0` lifts `display.max_fps` for the run, so an uncapped bench needs no ini change; before,
-  0 was taken as "not given" and the saved cap stayed.
+  0 was taken as "not given" and the saved cap stayed. Use a nonnegative integer or `auto` (also accepted as `-1`).
+  Invalid arguments stop startup with an error so a typo cannot silently lift the cap.
 - The client also logs `bench-ui:` for HUD work, `bench-hud:` for repaint reasons (with `skip_unchanged=`, the
   `ui.skip_unchanged_refreshes` it ran with), and `bench-gpu:` for mean GPU pass times. The GPU timings are read
   when a frame slot can be reused, so they arrive a couple of frames behind the CPU timings.
