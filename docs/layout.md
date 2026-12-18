@@ -137,8 +137,10 @@ hailstone/
                              a last line naming it. A second character or server in the same run gets a file of its
                              own (nothing copied: each file names the other); back to the first, its file is
                              written on. Of each name (hailstone, viewer, each character's) a start keeps the newest
-                             5 and any written in the last day, and removes the rest. A file stops at
-                             100 MiB with a last line saying so; stdout and stderr still get every line. Each line
+                             5 and any written in the last day, and removes the rest. Cleanup and reports only
+                             match the run prefix with -hailstone, -viewer or _<character>_<server> before .log.
+                             Each file stops at 100 MiB with a last line saying so. Switching back preserves that
+                             limit, including the lines naming the other files. The console still gets every line. Each line
                              starts with its time in the player's time zone, to the millisecond, then the level:
                              "[2026-12-09 14:03:22.123] [info] ...". It holds technical lines only (loading,
                              connection, zoning, assets, GPU, settings, plugins, problems). Chat and the player's

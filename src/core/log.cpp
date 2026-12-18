@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "core/path_utf8.h"
+#include "core/server_profile.h"
 #include "platform/local_time.h"
 #include "platform/process.h"
 
@@ -31,7 +32,6 @@ std::vector<std::filesystem::path> g_run_files;
 constexpr std::uint64_t kDefaultFileLimit = 100ull * 1024 * 1024;
 std::uint64_t g_file_limit = kDefaultFileLimit; // guarded by g_mutex
 std::uint64_t g_file_written = 0;               // guarded by g_mutex: bytes in g_file
-bool g_file_full = false;                       // guarded by g_mutex: the limit was reached, nothing more goes in
 
 // The last lines, for a crash report: written under g_mutex, read without it.
 constexpr std::size_t kRecentLines = 16;
@@ -96,7 +96,16 @@ std::optional<RunLogName> parse_run_log(const std::filesystem::path& file) {
     const std::size_t pid_end = s.find_first_of("-_", 16);
     if (pid_end == std::string_view::npos || pid_end + 1 >= s.size() || !all_digits(s.substr(16, pid_end - 16)))
         return std::nullopt;
-    return RunLogName{std::string(s.substr(0, pid_end)), std::string(s.substr(pid_end))};
+    // Cleanup and report collection must leave other timestamped files alone.
+    const auto suffix = s.substr(pid_end);
+    if (suffix != "-hailstone" && suffix != "-viewer") {
+        const auto character = suffix.substr(1);
+        const auto separator = character.find('_', 1);
+        if (suffix.front() != '_' || separator == std::string_view::npos || separator + 1 == character.size() ||
+            sanitize_file_name(character) != character)
+            return std::nullopt;
+    }
+    return RunLogName{std::string(s.substr(0, pid_end)), std::string(suffix)};
 }
 
 struct RunLog {
@@ -174,25 +183,39 @@ const char* tag(Level level) {
 
 // Opens `path` for this run (g_mutex held). A file this run wrote before (a switch back to a character) goes on where
 // it was; any other is started empty.
-std::FILE* open_run_file(const std::filesystem::path& path) {
+std::FILE* open_run_file(const std::filesystem::path& path, std::uint64_t& written) {
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
     const bool again = std::find(g_run_files.begin(), g_run_files.end(), path) != g_run_files.end();
+    written = again ? std::filesystem::file_size(path, ec) : 0;
+    if (again && ec) {
+        if (ec != std::errc::no_such_file_or_directory) return nullptr;
+        written = 0;
+    }
     // Read as well as written: switch_run_log copies the start-up file's lines out of it.
     std::FILE* file = platform::open_c_file(path, again ? "a+b" : "w+b");
     if (file && !again) g_run_files.push_back(path);
     return file;
 }
 
+// Include the handoff lines in the same budget as ordinary messages. Only the line that
+// crosses the limit gets a final notice, even if the character is played again later.
+void count_line(std::FILE* file, std::uint64_t& written, int bytes, const char* when) {
+    if (bytes <= 0) return;
+    written += static_cast<std::uint64_t>(bytes);
+    if (written >= g_file_limit)
+        std::fprintf(file, "%s[warn] the log reached its limit of %llu bytes: nothing more is written to it in "
+                           "this run\n",
+                     when, static_cast<unsigned long long>(g_file_limit));
+}
+
 // The run's first file (g_mutex held).
 bool open_first(const std::filesystem::path& path) {
-    std::FILE* file = open_run_file(path);
+    std::FILE* file = open_run_file(path, g_file_written);
     if (!file) return false;
     g_file = file;
     g_path = path;
     g_startup = true;
-    g_file_written = 0;
-    g_file_full = false;
     return true;
 }
 
@@ -240,11 +263,11 @@ bool switch_run_log(std::string_view name) {
     if (g_run_prefix.empty()) return false;
     const fs::path target = run_log_path(g_run_dir, g_run_prefix, '_', name);
     if (g_file && g_path == target) return true;
-    std::FILE* next = open_run_file(target);
+    std::uint64_t written = 0;
+    std::FILE* next = open_run_file(target, written);
     if (!next) return false; // the log goes on in the file it was in
     char when[kStampSize];
     stamp(when);
-    std::uint64_t written = 0;
     if (g_file) {
         // By file name: the files are side by side.
         const std::string from = path_utf8(g_path.filename()), to = path_utf8(target.filename());
@@ -259,14 +282,17 @@ bool switch_run_log(std::string_view name) {
                 while ((n = std::fread(buffer, 1, sizeof buffer, g_file)) > 0)
                     written += std::fwrite(buffer, 1, n, next);
             }
-            const int n = std::fprintf(next, "%s[info] the lines above were copied from %s\n", when, from.c_str());
-            if (n > 0) written += static_cast<std::uint64_t>(n);
-        } else {
-            const int n = std::fprintf(next, "%s[info] this run logged to %s until now\n", when, from.c_str());
-            if (n > 0) written += static_cast<std::uint64_t>(n);
         }
-        std::fseek(g_file, 0, SEEK_END);
-        std::fprintf(g_file, "%s[info] this run's log goes on in %s\n", when, to.c_str());
+        if (written < g_file_limit) {
+            const int n = g_startup
+                ? std::fprintf(next, "%s[info] the lines above were copied from %s\n", when, from.c_str())
+                : std::fprintf(next, "%s[info] this run logged to %s until now\n", when, from.c_str());
+            count_line(next, written, n, when);
+        }
+        if (g_file_written < g_file_limit && std::fseek(g_file, 0, SEEK_END) == 0) {
+            const int n = std::fprintf(g_file, "%s[info] this run's log goes on in %s\n", when, to.c_str());
+            count_line(g_file, g_file_written, n, when);
+        }
         std::fclose(g_file);
         g_file = nullptr;
     }
@@ -276,7 +302,6 @@ bool switch_run_log(std::string_view name) {
     g_startup = false;
     // The copy counts toward the file's size limit; a start-up file that reached it begins this one at it.
     g_file_written = written;
-    g_file_full = false;
     return true;
 }
 
@@ -380,19 +405,11 @@ void write(Level level, std::string_view message) {
     if (g_console.load())
         std::fprintf(level >= Level::Warn ? stderr : stdout, "%s[%s] %.*s\n", when, tag(level),
                      static_cast<int>(message.size()), message.data());
-    if (g_file && !g_file_full) {
+    if (g_file && g_file_written < g_file_limit) {
         // Flushed at once, so the file holds everything up to a crash.
         const int n = std::fprintf(g_file, "%s[%s] %.*s\n", when, tag(level), static_cast<int>(message.size()),
                                    message.data());
-        if (n > 0) g_file_written += static_cast<std::uint64_t>(n);
-        if (g_file_written >= g_file_limit) {
-            // A run that logs without end (a message every frame) must not fill the disk: the file stops here, with
-            // a line saying so, and the rest goes to stdout and stderr only.
-            std::fprintf(g_file, "%s[warn] the log reached its limit of %llu bytes: nothing more is written to it in "
-                                 "this run\n",
-                         when, static_cast<unsigned long long>(g_file_limit));
-            g_file_full = true;
-        }
+        count_line(g_file, g_file_written, n, when);
         std::fflush(g_file);
     }
 }

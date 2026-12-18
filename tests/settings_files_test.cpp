@@ -749,6 +749,36 @@ TEST_CASE("Settings files: a second character in one run gets its own log, each 
     CHECK(has(b, "this run's log goes on in " + ann_name));
 }
 
+TEST_CASE("Settings files: switching characters preserves the log limit, including handoff lines") {
+    test::ScratchDir tmp("log_switch_limit");
+    struct ResetLog {
+        ~ResetLog() {
+            log::close_file();
+            log::set_file_limit(0);
+        }
+    } reset;
+    log::set_file_limit(512);
+    REQUIRE(log::open_run_log(tmp.path(), "hailstone"));
+    REQUIRE(log::switch_run_log("Ann_srv"));
+    const auto ann = log::file_path();
+    SUBCASE("a full file gets no more messages or handoffs") {
+        for (int i = 0; i < 10; ++i) log::info("{}", std::string(100, 'x'));
+    }
+    SUBCASE("many short visits count toward one limit") {
+        for (int i = 0; i < 6; ++i) {
+            REQUIRE(log::switch_run_log("Bob_srv"));
+            REQUIRE(log::switch_run_log("Ann_srv"));
+        }
+    }
+    const std::string full = read(ann);
+    CHECK(count_of(full, "reached its limit") == 1);
+    CHECK(full.size() < 800);
+    REQUIRE(log::switch_run_log("Bob_srv"));
+    REQUIRE(log::switch_run_log("Ann_srv"));
+    log::info("after returning");
+    CHECK(read(ann) == full);
+}
+
 TEST_CASE("Settings files: a run's other logs and a character's last run are found by their names") {
     TempDir tmp("log_run_files");
     const fs::path logs = tmp.path / "logs";
@@ -770,6 +800,8 @@ TEST_CASE("Settings files: a run's other logs and a character's last run are fou
                               "20261202-0900-1_a.log", "20261202-090000-1_.log", "20261202-090000-1.log",
                               "20261202-090000-1_a.txt"})
         make(other, 100);
+    make("20261202-090000-222-backup.log", 100);
+    make("20261202-090000-222_Ann.log", 100);
     CHECK(log::files_of_run(bob) == std::vector<fs::path>{bob, ann, start});
     CHECK(log::previous_run_file(ann) == ann_old);
     CHECK(log::previous_run_file(bob).empty());
@@ -794,6 +826,11 @@ TEST_CASE("Settings files: of each log name the newest runs stay, and the recent
     // otherwise (an earlier version's) are left alone.
     for (int i = 0; i < 8; ++i) make("20261201-100000-" + std::to_string(100 + i) + "_Ann_srv.log", 24 * (2 + i));
     make("20261210-100000-200_Ann_srv.log", 1);
+    for (int i = 0; i < 7; ++i) {
+        const auto prefix = "20261201-100000-" + std::to_string(400 + i);
+        for (const char* suffix : {"-backup.log", "_Ann.log", "_Ann_.log", "-viewer.log"})
+            make(prefix + suffix, 24 * (2 + i));
+    }
     for (int i = 0; i < 7; ++i) make("20261201-100000-" + std::to_string(300 + i) + "-hailstone.log", 24 * (2 + i));
     for (const char* other : {"hailstone.log", "hailstone.1.log", "hailstone.1234.log", "viewer.log"})
         make(other, 24 * 30);
@@ -802,6 +839,12 @@ TEST_CASE("Settings files: of each log name the newest runs stay, and the recent
     log::close_file();
     CHECK(fs::exists(mine));
     CHECK(fs::exists(logs / "20261210-100000-200_Ann_srv.log"));
+    for (int i = 0; i < 7; ++i) {
+        const auto prefix = "20261201-100000-" + std::to_string(400 + i);
+        for (const char* suffix : {"-backup.log", "_Ann.log", "_Ann_.log"})
+            CHECK(fs::exists(logs / (prefix + suffix)));
+        CHECK(fs::exists(logs / (prefix + "-viewer.log")) == (i < 5));
+    }
     for (int i = 0; i < 8; ++i)
         CHECK_MESSAGE(fs::exists(logs / ("20261201-100000-" + std::to_string(100 + i) + "_Ann_srv.log")) == (i < 4), i);
     for (int i = 0; i < 7; ++i)
