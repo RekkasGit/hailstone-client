@@ -421,7 +421,8 @@ Physical collision and camera sweeps still use the full set.
    - the bloom (`draw_bloom`): six half-size RGBA16F levels, 13-tap `shaders/bloom_down.frag` down (Karis-weighted on
      the first), `shaders/bloom_up.frag`'s 3 x 3 tent back up;
    - `shaders/post.frag` over the swapchain image: AO, bloom (at `display.bloom` x 8 %), exposure, tonemap, sRGB
-     encode, grade, dither.
+     encode, grade, dither; with SMAA into a picture of its own first, which SMAA's passes then smooth into the
+     swapchain (SMAA, below).
 
    Rendering stays open on the swapchain image for the UI (`ui::ImGuiLayer::render`).
 3. `end_frame` presents (and calls `begin_overlay` if nothing did).
@@ -443,6 +444,7 @@ a weaker GPU would run. Its words, separated by commas or spaces:
 | `no-mip-blit` | `DeviceCaps::srgb_mip_blit` off: colour mip chains are built on the CPU. | |
 | `no-update-after-bind` | `DeviceCaps::update_after_bind` off: the texture arrays' plain sets and their lower limits. | |
 | `no-independent-blend` | `DeviceCaps::independent_blend` off: no scene motion or reactive mask beside the colour. | |
+| `no-shading-rate` | `DeviceCaps::shading_rate` off: `VK_KHR_fragment_shading_rate` is not enabled, so the zone's light stays in its colour pass. | |
 | `all` | Every word above but `depth-d24`. | |
 
 The log names what is forced (`GPU fallbacks forced: ...`) and the depth format taken. Draw them under the validation
@@ -480,6 +482,46 @@ Below 100 % `begin_overlay` runs AMD FidelityFX FSR 1 (`third_party/fsr1`, MIT; 
 
 The UI is drawn after, at window size. Textures keep their LOD bias (none yet). With `display.upscaler = taa` the
 temporal upscaler replaces FSR 1 (Temporal upscaling, below).
+
+#### SMAA
+
+`display.smaa` (the Options window's Anti-aliasing choice SMAA; `--smaa [preset]`) smooths edges in the finished
+picture with SMAA 1x (`third_party/smaa`, the reference of Jimenez et al., MIT; `render/smaa.h`). It works on any
+shading rate, as it needs nothing but the picture. It runs only with one sample and no temporal upscaler
+(`render::smaa_running`): MSAA, TAA, FSR 3.1 and upscaler providers anti-alias themselves, and a request beside them
+draws as if SMAA were off. Switching it applies at the next frame, without a restart (the sample count still needs
+one). In `begin_overlay`:
+
+1. `post.frag` draws into an 8-bit picture at the scene's size (`smaa_color_`, RGBA8 with a UNORM and an sRGB view),
+   display-encoded as for a UNORM swapchain, with the dither unless FSR 1 follows.
+2. `shaders/smaa_edges.frag`: luma edges, read through the UNORM view (gamma space, as the reference asks), into an
+   RG8 target cleared each frame (the pass discards pixels without an edge).
+3. `shaders/smaa_weights.frag`: the blending weights from the edges and the reference's area (160 x 560) and search
+   (64 x 16) textures, uploaded once as RGBA8.
+4. `shaders/smaa_blend.frag`: each pixel mixed with the neighbour its weights name, reading the sRGB view (so the mix
+   is in linear light) into the swapchain under the UI; below a render scale of 100 into FSR 1's source instead, so
+   SMAA runs at the render size before EASU and RCAS dithers at the end.
+
+The three passes share `shaders/smaa_common.glsl`, which works out the reference's vertex-shader offsets per pixel
+from `gl_FragCoord` (the swapchain pass's viewport is flipped). The targets exist only while SMAA runs. The edge and
+weight shaders are compiled once per preset (`smaa_<pass>_<preset>.frag.spv`): `low`, `medium`, `high` (the default,
+also `on`) and `ultra` are the reference's SMAA_PRESET_* (edge threshold 0.15, 0.1, 0.1, 0.05; line searches of 4,
+8, 16, 32 steps; diagonals and corners from `high` on). The GPU timing row and capture label are `smaa`.
+
+Measured at 3840 x 2053 on an RX 7900 GRE (viewer, modern lighting, depth pre-pass; the Bazaar with 120 characters, 40
+carrying lights, and Misty Thicket at noon): `high` costs 0.19 to 0.22 ms, `low` 0.16 to 0.17, `ultra` 0.24 to 0.31,
+against 1.7 to 1.9 ms more for 4x MSAA and about 0.8 ms for TAA at 100 %. Board power at a 144 fps cap rose by 6,
+26 and 9 W with `high` (report camera, stall lane, forest; from 218, 179 and 113 W), by 1, 12 and 4 W with `low`,
+against 52 to 92 W with 4x MSAA and 36 to 51 W with TAA; near a clock step of the GPU's governor a little work can
+cost many watts, as in the lane. `high` is the default: `low` and `medium` save 0.02 to
+0.06 ms and leave diagonals stair-stepped, while `ultra`'s lower threshold changes nearly twice as many pixels
+(texture detail inside surfaces, not only edges) for little visible gain. As the presets differ so little in time the
+Options window offers SMAA alone; `display.smaa` and `--smaa` take the preset (`low` where every watt counts).
+
+What it cannot do: it sees only the final picture, so a line thinner than a pixel that breaks into dashes stays
+broken (only MSAA or a temporal upscaler fills it in), it does not steady edges that crawl in motion, and alpha-tested
+leaves, whose edges are already soft where their texture is magnified, change little. Its 8-bit picture is the
+swapchain's depth; a 10-bit swapchain would lose its extra precision while SMAA runs.
 
 ### Vulkan resources and presentation
 
@@ -764,7 +806,8 @@ held items and other attachments drawn as characters without a motion key.
 
 `display.upscaler = fsr3` (the viewer's `--upscaler fsr3`) runs AMD FidelityFX FSR 3.1's upscaler in the resolve's
 place, on the same groundwork: one sample, the jitter, `temporal_prep.frag`'s colour (with AO) and motion, the same
-history drops. The post pass reads its output at view size. `display.sharpness` drives FSR's own RCAS (0 skips it).
+history drops. The post pass reads its output at view size. FSR's own sharpening stays off: with `display.sharpness`
+above 0 the client's RCAS sharpens after the post pass, as under `taa` (`render::temporal_sharpening`).
 
 - **Vendored:** only the upscaler's GLSL (`third_party/fidelityfx`, FidelityFX SDK tag v1.1.4, upscaler 3.1.4, MIT;
   its README lists the source paths and two local changes). SDK 2.x ships the Vulkan upscaler only as signed prebuilt
@@ -775,7 +818,11 @@ history drops. The post pass reads its output at view size. `display.sharpness` 
 - **Shaders:** `cmake/Shaders.cmake` (`hailstone_add_fsr3_shaders`) compiles each pass as compute with glslc or
   glslangValidator: HDR colour, reverse depth, motion vectors at render size without jitter, 32-bit maths, FSR's
   Lanczos table (the reference Lanczos computes a sin() per tap, doubling the accumulate pass on an Intel Iris Xe).
-  Accumulate is built with and without sharpening (`fsr3_*.spv`).
+  Accumulate is built with and without sharpening (`fsr3_*.spv`); the client dispatches it without.
+- **Sharpening:** FSR's RCAS works on two RGBA16F images at view size (about 0.20 ms at 4K on an RX 7900 GRE at any
+  render scale); the client's RCAS on its 10-bit images does the same job for about 0.08 ms. So `VkContext` passes
+  FSR a sharpness of 0 and sharpens the tonemapped picture instead: about 0.07 ms less at 4K. `Fsr3Upscaler` keeps
+  its own path (`Params::sharpness`) for any caller that wants it.
 - **Inputs:** our jitter is FSR's `jitterOffset` as is; its cycle length is FSR's count rounded up. Motion goes in with
   a scale of 1; near, far and field of view come from the plain projection; exposure is FSR's automatic one.
 - **Device:** storage images in R8, R16F, RG16F (`shaderStorageImageExtendedFormats`) and quad subgroup operations in
@@ -1024,6 +1071,55 @@ pixel is shaded once.
   greater-or-equal; it now goes to the zone, whose equal test passes there too, and to a blended overlay on it.
 - A zone builds both pipelines either way, so the switch needs no reload. Without the optional shader the zone draws
   the single pass, with a log warning.
+
+#### The zone's light pass
+
+`display.zone_light` is `off` by default. Over the depth pre-pass, the zone's own light (its lamps, torches, carried
+and spell lights, sky, ambient and baked light: all but the sun's or moon's direct light) can be worked out in a pass
+of its own, at a coarser shading rate: once per 2 x 1 (`2x1`) or 2 x 2 (`2x2`) pixels. The Options window's Coarse
+Lamp Light (either UI pack) switches it at once (the scene targets are made again); the viewer and client have
+`--zone-light RATE`. `1x1`, the split at full rate, is for comparing and not in the Options window.
+
+- The light pass (`ZoneRenderer::draw_light`, `VkContext::zone_light_pass`) draws into a float target (RGBA16F at
+  the scene's size, about 63 MB at 4K) at the pipeline's own fragment shading rate (`VK_KHR_fragment_shading_rate`,
+  set as dynamic state). The zone's colour pass then reads that light at its pixel (`texelFetch`) and adds the sun's
+  direct light with its shadow and the textures at full rate. Depth is tested per pixel, so light never leaks across
+  an edge.
+- One `zone.frag`, two specialisation constants: `kLightOnly` for the light pass (no discards, the sun's direct term
+  left out) and `kLightFetched` for the colour pass. The light pass's pipeline is built from `zone_light.frag`,
+  `zone.frag` compiled with `HAILSTONE_ZONE_LIGHT`, which leaves out the `gl_SampleMask` write: on RADV a shader that
+  writes a sample mask anywhere, even after its early return, is shaded at 1 x 1 whatever the rate. The colour pass
+  reads the target through its own descriptor set (set 3 binding 1 in `light_shade_sets_`; every other draw has a
+  stand-in there), so no image is bound as target and sampler at once. The zone builds both pipelines where the
+  device can run the pass; an install without `zone_light.frag.spv` draws one pass, with a log warning.
+- It runs only where it can (`render/zone_light_pass.h`): the device has `VK_KHR_fragment_shading_rate` with
+  `pipelineFragmentShadingRate` (`DeviceCaps::shading_rate`; as a rule AMD RX 6000 and later, NVIDIA GTX 16 and RTX,
+  Intel Xe), one sample (MSAA off), the depth pre-pass on, the modern lighting, and a zone lamp or dynamic light can
+  reach the view. Otherwise the colour pass works the light out as before, in one pass.
+  `HAILSTONE_GPU_FALLBACKS=no-shading-rate` forces it off. The target is made with the scene targets only when the
+  pass can run.
+- The upscaler does not matter. Under FSR 1, TAA, FSR 3.1 or an add-on upscaler the pass runs at the render size
+  (the target is made again with the scene targets when the render scale or the window changes), with the frame's
+  jittered projection, so the colour pass reads light shaded under its own jitter. The motion vectors and the reactive
+  mask stay the colour pass's: its light-reading pipeline is the equal one's, with the same attachments, and the
+  light pass's `zone_light.frag` (built without `HAILSTONE_SCENE_MOTION`) writes only the light target and leaves the
+  motion vertex shader's outputs unread. Upscaler add-ons and frame generation read only the scene's colour, depth,
+  motion and masks, never the light target.
+- The GPU timer and captures have a "zone light" row and label, before "zone".
+- At `1x1` the picture differs from the single pass only by the target's half floats: 1.5 % of the pixels by 1/255 in
+  the Bazaar crowd scene, none by more. A 32-bit target gives the single pass's picture exactly, but costs 0.165 ms
+  more in the colour pass at 4K, so the target stays RGBA16F.
+- Measured in the viewer (4K, MSAA 1, RX 7900 GRE, RADV) at `2x2`: the Bazaar's night crowd scene 4.13 -> 3.26 ms of
+  GPU time (the zone 1.38 -> 0.32 + 0.19 ms), without carried lights 2.91 -> 2.47 ms, by day 5.23 -> 4.36 ms; 9 to
+  48 W less at a 144 fps cap. 0.01 to 0.29 % of the pixels differ by more than 2/255, at most 0.01 % by more than
+  8/255 (thin poles and beams, the soft edges of lamp shadows); a turning camera the same. Where a lamp is in view but
+  far off, as in West Commonlands, the pass costs about 0.05 ms more than it saves.
+- Under the temporal upscalers, same viewer and scenes at `2x2`: TAA 100 % 0.20 to 0.78 ms less, TAA 67 % and
+  FSR 3.1 67 % 0.08 to 0.38 ms, FSR 3.1 50 % 0.05 to 0.20 ms; 37 to 47 W less at the 144 fps cap with TAA 100 %, 10
+  to 27 W with FSR 3.1 67 % (at the smaller sizes the card already sits at its lowest clock). A still camera is as
+  steady as without the pass; turning, 0.01 to 0.1 % of the pixels flicker by more than 2/255 against the 1 x 1
+  picture, at most 0.002 % by more than 8/255. FSR 3.1's own pass takes 0.02 to 0.06 ms longer with `2x2`, for a
+  reason not known.
 
 The scene target holds linear colour. The classic lighting computes in display (sRGB) values as the classic renderer
 does, converting at the end of each shader; the modern lighting computes in linear HDR.
@@ -3518,10 +3614,17 @@ rendering rule.
 
 #### Name plates: position
 
-Every name stays at its projected head position: the plate's bottom edge 1.5 units above its model's top, so a
-larger name or more lines grow upward. A rider's head is its model's top in its mount's seat bone frame
+The plate's bottom edge sits 1.5 units above the model's top. A larger name or more lines grow upward.
+The top normally comes from the rest pose. For classic models whose entire body stands above that pose,
+such as Drixies, the client uses the top of the first standing frame (`P01`, falling back to `O01`).
+The name stays steady as the wings move. A rider's head is its model's rest top in its mount's seat bone frame
 (`ActorRenderer::rider_top`). There is no stacking, distance fade, height timer or runtime tuning command in this
 version.
+
+`CharacterModel::measure_wld_bounds` measures this once when loading the model. For these hovering bodies it
+also bounds the vertices across the skeleton's native clips, using the same bone limits as held items. The view,
+shadow and mouse tests use this reach before posing the actor. Neither the spawn position nor the target
+ring moves.
 
 #### Name plates: text style
 
@@ -3638,10 +3741,10 @@ options by name are in `app/client_app_options.cpp`, the graphics ones in `displ
 - **Viewer flags** (`--zone`, `--model`): `--msaa`, `--tonemap`, `--exposure`, `--render-scale`, `--sharpness`,
   `--upscaler`, `--frame-gen`, `--screenshot-generated`.
 - **Client flags:** `--lighting` (`classic`, `smooth`, `modern`; `none` is the viewer's alone), `--msaa`, `--tonemap`,
-  `--exposure`, `--shadows`, `--light-shadows`, `--no-ao`, `--ao-half`, `--no-ao-half`, `--depth-prepass`, `--bloom`,
-  `--render-scale`, `--sharpness`, `--upscaler`, `--frame-gen`, `--view-distance`. Each sets its `display.*` key (`app/display_flags.h`)
-  for that run only, over hailstone.ini's and the character's values, never saved (`Config::set_run_override`). A
-  change in the Options window takes over and is saved as usual.
+  `--exposure`, `--shadows`, `--light-shadows`, `--no-ao`, `--ao-half`, `--no-ao-half`, `--depth-prepass`,
+  `--zone-light`, `--bloom`, `--render-scale`, `--sharpness`, `--upscaler`, `--frame-gen`, `--view-distance`. Each
+  sets its `display.*` key (`app/display_flags.h`) for that run only, over hailstone.ini's and the character's values,
+  never saved (`Config::set_run_override`). A change in the Options window takes over and is saved as usual.
 
 "Start-up": read at start-up; "zone load": read as each zone loads. Bracketed names are doc sections or Options
 labels.
@@ -3652,7 +3755,7 @@ labels.
 | `display.render_scale` | 33 .. 100 | 100 | % of the 3D view's size the scene is drawn at (note 1) |
 | `display.upscaler` | off, fsr1, taa, fsr3 | off | note 2; start-up |
 | `display.frame_gen` | true, false | false | a frame made between each two real ones (Frame generation); only with `display.upscaler` taa or fsr3; forces vertical sync, holds the game to half the refresh; applied at once |
-| `display.sharpness` | 0 .. 1 | 0.5 | RCAS sharpening: FSR 1's below a render scale of 100, the temporal upscaler's or FSR 3.1's own at every scale; 0 none |
+| `display.sharpness` | 0 .. 1 | 0.5 | RCAS sharpening: FSR 1's below a render scale of 100, after the temporal upscaler or FSR 3.1 at every scale; 0 none |
 | `display.tonemap` | auto, none, agx, aces, soft | auto | auto: AgX (a little extra saturation) for modern, soft for smooth classic (Smooth classic lighting), none for classic |
 | `display.exposure` | EV | 0 | scene scaled by 2^EV before the tonemap |
 | `display.shadows` | 0, 256 .. 8192 | 2048 | texels per side of each shadow cascade; 0 off; modern only |
@@ -3667,6 +3770,7 @@ labels.
 | `display.ao` | 0, 1 | 1 | screen-space ambient occlusion; modern only; viewer `--no-ao` |
 | `display.ao_half` | 0, 1 | 1 | that AO worked out for one pixel of every 2 x 2 block and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; 0 the sharper full-size AO; with `display.ao` on; modern only; viewer `--no-ao-half` (`--ao-half` sets it on) |
 | `display.depth_prepass` | 0, 1 | 0 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
+| `display.zone_light` | off, 1x1, 2x1, 2x2 | off | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off and a GPU with fragment shading rate; any upscaler; modern only; viewer `--zone-light` |
 | `display.shadow_keep` | 0, 1 | 1 | the far sun cascades kept between frames, drawn every second and fourth frame ("Culling: kept sun cascades"; Keep Far Shadows); from the next frame; viewer `--no-shadow-keep` |
 | `display.distance_blur` | 0, 1 | 1 | far distance's slight blur; modern only |
 | `display.horizon_hills` | 0, 1 | 1 | land round an outdoor zone past its edges (Horizon hills); modern only; viewer `--no-horizon` |

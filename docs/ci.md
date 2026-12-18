@@ -121,6 +121,9 @@ the code building with Clang and Apple Clang (AGENTS.md's portability rules).
   a log file a test opens get every line either way.
 - With `HAILSTONE_TEST_TRACE` set, each case's name goes to stderr as it starts (`tests/test_main.cpp`), so the last
   `[test]` line names a case that crashed the process before doctest's report.
+- To run the local hosted installation regression, build `hailstone_addon_install_local` and `MQ2Example` and set
+  `HAILSTONE_TEST_ADDON_BIN` to the absolute build directory for `tools/checks.sh ui-api`. The test installs a
+  host and a portable add-on into a temporary folder, then updates it with a platform-specific package.
 - The browser test against the real CEF helper runs when the build has it (`HAILSTONE_BROWSER`). On Linux without
   a display it uses Chromium's headless platform.
 - The server plugins live in repositories of their own (projecthailstone/hailstone-nms and the private

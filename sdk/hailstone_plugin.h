@@ -505,6 +505,8 @@ typedef struct HS_Bulk_SpellSlot {
 typedef int (*HailstoneTloFn)(void* user, const char* index, const char* member, const char* member_index,
                               HailstoneValue* out);
 typedef void (*HailstoneCommandFn)(void* user, const char* args);
+/* UCS channel data is visible to peers and untrusted. Strings are borrowed until the callback returns. */
+typedef void (*HailstoneUcsFn)(void* user, const char* sender, const char* payload, const char* topic);
 
 /* A packet in OnPacket: change data / size in place (resize_packet for a new size). */
 typedef struct HailstonePacket {
@@ -915,6 +917,9 @@ typedef struct HailstoneHooks {
     /* EXTEND. Requests an inclusive spell ID limit above the stock RoF2 range; 0 abstains. The host validates
      * the spell file before selecting a limit for the next zone stream. Added later in ABI 4. */
     uint32_t (*spell_id_limit)(void);
+    /* EXTEND. AA database text by string ID and type (1 title, 4 description). NULL defers to the
+     * next provider. An empty string is an answer. The host copies the result immediately. ABI 4 addition. */
+    const char* (*aa_string)(uint32_t id, uint32_t type);
 } HailstoneHooks;
 
 
@@ -1402,6 +1407,23 @@ typedef struct PluginHostApi {
      * Test HAILSTONE_HOST_HAS(host, get_spawn_page). */
     uint64_t (*get_spawn_page)(void* host, uint64_t generation, uint32_t after_id, HailstoneSpawnPosition* rows,
                                size_t stride, size_t capacity, size_t* count, size_t* total);
+    /* Add-on messages over regular UCS. Test HAILSTONE_HOST_HAS(host, field) for each ABI 4 addition.
+     * Topics match [a-z][a-z0-9_.-]{0,31}. Anyone on the channel can see and send data.
+     * ucs_status writes the selected channel's state (disabled, idle, offline, not joined,
+     * joining, full, unavailable or ready), NUL-terminated and cut to fit. Returns the full length.
+     * Needs no capability. */
+    int (*ucs_status)(void* host, char* out, size_t out_size);
+    /* 'events'. Register or replace a topic callback. NULL removes it. At most 16 topics per plugin.
+     * Returns 1 on success, 0 on failure. Unload and loss of 'events' remove every subscription. */
+    int (*ucs_subscribe)(void* host, const char* topic, HailstoneUcsFn fn, void* user);
+    /* 'chat'. Send 1..180 printable ASCII bytes. Returns 1 if sent to UCS, 0 on failure. An optional
+     * buffer receives the reason on failure, cut to fit. Delivery is not acknowledged. */
+    int (*ucs_send)(void* host, const char* topic, const char* payload, char* why, size_t why_size);
+    /* 'events'. Select one channel for this plugin's subscriptions, sends and status. Name is 1..24 ASCII
+     * letters or digits, starting with a letter. Nonzero joined_only uses an existing membership only.
+     * Pass "", 0 for the client's HSAddons default. Never supply a password. Returns 1 if selected, 0 on invalid
+     * input or missing permission. Check ucs_status for availability. Test HAILSTONE_HOST_HAS first. */
+    int (*ucs_channel)(void* host, const char* name, int joined_only);
 } PluginHostApi;
 /* What hosted_addon_status answers. The values are stable. */
 #define HAILSTONE_HOSTED_NOT_MANAGED 0

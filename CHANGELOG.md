@@ -2,6 +2,15 @@
 
 ## Unreleased
 - Logs are named by when the client started, its process id and, once a character enters the world, the character and server: `logs/20261217-140322-12345-hailstone.log` for the start, then `logs/20261217-140322-12345_Bob_myserver.log` with the start, login and character select copied in. Each window of a box set has its own files, side by side, and finding a character's log no longer means opening each one. The newest 5 of each name are kept, and any from the last day. Bug and crash reports bundle every log of the run. The old `hailstone.log`, `hailstone.1.log` and the like are no longer written and can be deleted.
+- Server add-ons can supply names and descriptions for alternate advancement abilities missing from the local game files.
+- Local add-on installs keep host slots and dependencies and accept portable hosted packages when no platform-specific package is available.
+- Add-on release helpers protect source and local installation folders from output cleanup, including abbreviated input options.
+- Animation packs can no longer supply a missing game animation when packs are switched off or a rule requests the game's own clip.
+- Fixed invalid widths when a Lua window first opens a table with proportionally sized columns.
+- **Anti-aliasing** in Options has a new choice, **SMAA**: it smooths edges in the finished picture for about a fifth of a millisecond at 4K, far less than 4x MSAA, and switches on and off without a restart. It can miss very thin lines and edges that crawl in motion. It runs only without MSAA and without a temporal upscaler; `display.smaa` and `--smaa` also take a preset (low, medium, high, ultra).
+- AMD FSR 3.1 takes slightly less GPU time: the client's own sharpening replaces FSR's. Sharpening now follows tone mapping, so the picture differs a little.
+- Fixed a UI error when opening **Shared defaults → Indicators** in Modern’s Nameplate Manager. Indicator scale now accepts fractional values from 0.5 to 2.5.
+- Hovering Drixies such as Illusionist Acored in the Plane of Knowledge can be clicked where they appear. Their names sit above them.
 - `/debug_weather_show rain`, `storm`, `snow`, `blizzard` or `none` shows that weather in the current zone on your own screen, to check the weather effects; `/debug_weather_show off` gives the server's weather back.
 - Characters standing still no longer jerk every few seconds: their idle fidget (looking around, shifting weight) now plays out, as in the original, where the stand cut it off on its first frame and snapped back to the start of the standing loop.
 - For add-on authors: `tools/make_addon_simple.py` makes, signs and checks any add-on's release in one go, in `~/hailstone-release/<name>` unless `--out` says otherwise, and `make_animation_addon.py` no longer needs `--out` either. Both print where the release and the keys are, and neither makes a signing key unless `--new-key` asks for one, so a release is never signed by mistake with a key players' clients refuse.
@@ -9,12 +18,14 @@
 - Animation packs: a nuke animation that a pack picks at random no longer starts over on every proc (a weapon proc, or a defensive proc such as Pestilent Pustules' on every hit taken), including after a step or two. A spell animation asked again while it still plays goes on, as the game's own does.
 - Animation packs: a manifest's `[clip game:<code>]` section sets the speed and looping of the game's own animation where a rule plays it (`-> game:L02`), and a pack's animation named by a clip code (`L01`) now takes its own `[clip L01]` settings, which were ignored.
 - Three floating willows in West Karana now reach the ground with both the original and generated trees.
+- Coarse Lamp Light (Options, off by default): in modern lighting with the depth pre-pass on, the light of the zone's lamps, torches and spells is worked out once per 2 x 1 or 2 x 2 pixels, while sunlight, shadows of the sun and textures stay sharp. In lit cities such as the Bazaar this saves GPU time and power, with a difference that is hard to see. It works with SMAA and every upscaler, including TAA and FSR 3.1. It requires MSAA off and a GPU with variable-rate shading.
 - Grass in classic zones grows in small tufts even at low density. Nearby blades twist and catch the light, then blend smoothly into fuller cover at a distance.
 - Crowds of characters take less GPU time on AMD: their solid parts are drawn grouped by one-sided and two-sided surfaces instead of switching between them part by part. Exactly overlapping surfaces can break depth ties differently.
 - Lamp shadows take less GPU time with characters near lamps: each frame only the part of a lamp's shadow that characters changed is restored. The shadows are the same.
 - Target rings stay on the ground under players, NPCs and pets, even when viewed from above.
 - Modern water no longer draws white shoreline foam along the outlines of characters and objects in front of shallow water.
 - Modern merchants ignore clicks on goods that changed during a refresh. Filtering out a selected item also hides its Buy and Inspect buttons.
+- Add-ons can choose ordinary UCS channels, quietly join and leave them, and exchange short messages across zones without filling the chat window. Add-ons share a three-message limit per minute that also counts player channel messages. No additional server setup is needed.
 - Add-on installs now back up player files before replacing them. Startup keeps leftover backups even if an older install finished or lost its journal.
 - Server file sync reports failed deletions and retries them at the next login.
 - Saving chat history at logout no longer duplicates lines when earlier writes are still queued.
