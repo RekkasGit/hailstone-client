@@ -876,7 +876,6 @@ end
 --   order[id]    when it was docked (n)          fresh[id]  noted since the dock last checked it
 --   restore[id]  the dock's click, for the owner's hud.Dialog to take (a plugin's settings are its own)
 --   rev          bumped on every change (the dock's list is rebuilt from it)
---   off          the dock switched off in Options (hud.DockSwitch)
 -- A docked dialog begins an empty stand-in window each frame it is drawn (kept with it by a cached HUD), so the dock
 -- drops an entry whose script stopped drawing it (closed without asking hud.Dialog, or stopped) by ui.WindowUp.
 local function dockTable()
@@ -884,8 +883,7 @@ local function dockTable()
   if D == nil then
     local _, owner = ui.StateRevision(true)
     if owner ~= nil then return nil end -- (a plugin before the pack's first dialog: the roll-up as before)
-    -- (off until the pack's dock.lua passes on the Options switch: hud.DockSwitch)
-    D = { titles = {}, marks = {}, order = {}, fresh = {}, restore = {}, n = 0, rev = 0, off = true }
+    D = { titles = {}, marks = {}, order = {}, fresh = {}, restore = {}, n = 0, rev = 0 }
     shared.dock = D
   end
   return D
@@ -966,18 +964,11 @@ function hud.DockLive(id)
   return false
 end
 
--- The Options window's switch (hud.dock "1": on; off by default), passed on by the pack's dock.lua each time it draws, for every
--- owner's dialogs (a plugin reads its own settings, not the pack's). Off, the dock is emptied and dialogs roll up to
--- their title bars as before.
-function hud.DockSwitch(on)
+-- Empties the dock (dock.lua, while Options > Windows > Window Dock is off: the dialogs roll up to their title bars).
+function hud.DockClear()
   local D = dockTable()
-  if not D or (D.off == true) == not on then return end
-  D.off = (not on) or nil
-  if not on then
-    for id in pairs(D.titles) do dockRemove(D, id) end
-  end
-  D.rev = D.rev + 1
-  ui.Invalidate()
+  if not D then return end
+  for id in pairs(D.titles) do dockRemove(D, id) end
 end
 
 -- The dock's button: brings the dialog back at its owner's next draw.
@@ -1025,10 +1016,10 @@ function hud.Dialog(screen, title, opts, body)
   local shown, sx, sy = gameShown(screen)
   if opts.shown ~= nil then shown = opts.shown end
   local rollable = opts.closable ~= false and opts.rollup ~= false
-  -- (the dock is a frame of the game's HUD: a dialog drawn before the world, at character creation, rolls up to its
-  -- title bar as before)
-  local D = rollable and API.session.InGame() and dockTable() or nil
-  if D and D.off then D = nil end -- (Options > Windows > Window Dock off)
+  -- Options > Windows > Window Dock (hud.dock "1"; off by default; a plugin's copy reads the pack's choice through
+  -- ui.GetSetting's fallback to the pack's key). The dock is a frame of the game's HUD: a dialog drawn before the
+  -- world, at character creation, rolls up to its title bar as before.
+  local D = rollable and Setting("hud.dock") == "1" and API.session.InGame() and dockTable() or nil
   local names = D and dockNamesOf(key)
   if not shown then
     if D then dockRemove(D, names.id) end

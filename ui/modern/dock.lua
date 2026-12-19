@@ -104,10 +104,11 @@ local function draw(x, y, w, h, s)
 end
 
 ui.window("Window Dock", function()
-  -- Options > Windows > Window Dock (hud.dock "1", the pack's setting; off by default): off, dialogs roll up to
-  -- their title bars
-  local on = ui.GetSetting("hud.dock") == "1"
-  hud.DockSwitch(on)
-  if not on or not hs.UI.session.InGame() then return end
+  -- Options > Windows > Window Dock (hud.dock "1"; off by default): off, dialogs roll up to their title bars
+  if ui.GetSetting("hud.dock") ~= "1" then
+    hud.DockClear()
+    return
+  end
+  if not hs.UI.session.InGame() then return end
   hud.Window(nil, "Window Dock", OPTS, draw)
 end)
