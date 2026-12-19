@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.7.8-beta (2026-12-19)
 - On supporting servers, the Modern Server Management window can submit a quest text change or NPC rename for web review.
 - Servers built for Hailstone can send their game data while you play (docs/protocol/content-feed.md): spell definitions, database strings such as spell and item descriptions, base hit points and other per-level numbers, skill caps and zone names come from the server at login and change live when its admin edits them, with no patch and no relog. The client keeps a copy per server (`servers/<server>/content/feed.bin`) and fetches only what changed. A stock EQEmu server is not asked for anything and your game folder's files are used as before.
 - On servers built for Hailstone, an alternate ability the admin disables or hides from your class leaves the AA window at once, without a relog. A stock EQEmu server is not affected.
