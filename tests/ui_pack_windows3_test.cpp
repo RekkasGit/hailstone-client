@@ -3623,6 +3623,15 @@ TEST_CASE("UI packs (modern): a dialog rolls up from the button beside its close
     fs::path dir = dir_scratch.path();
     fs::create_directories(dir / "game");
     fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    // (a dialog on AAWindow's screen under a key of its own, drawn while keyedTestShown: as the dye picker draws one)
+    std::ofstream(dir / "modern" / "zz_keyed_dialog_test.lua") << R"(
+local hud = dofile("lib/hud.lua")
+ui.window("Keyed dialog test", function()
+  if not keyedTestShown or not hs.UI.windows.Shown("AAWindow") then return end
+  hud.Dialog("AAWindow", "Keyed test", { key = "KeyedTestDlg", keepTitle = true, size = function() return 200, 100 end,
+    place = function() return 600, 40 end }, function() end)
+end)
+)";
     ImGuiContext* ctx = ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // 1.92: the atlas is built by NewFrame
@@ -3673,6 +3682,92 @@ TEST_CASE("UI packs (modern): a dialog rolls up from the button beside its close
         clickRollup();
         CHECK_FALSE(win->Collapsed);
         CHECK(run("return ui.GetSetting('hud.rolled.AAWindow') or ''") == "");
+        // Options > Windows > Reopened Windows "Always unrolled": closed while rolled up, it opens unrolled
+        run("ui.SetSetting('hud.reopen', 'unrolled')");
+        clickRollup();
+        CHECK(win->Collapsed);
+        run("hs.ShowWindow('AAWindow', false)");
+        s.frames(2);
+        CHECK(run("return ui.GetSetting('hud.rolled.AAWindow') or ''") == "");
+        run("hs.ShowWindow('AAWindow', true)");
+        s.frames(2);
+        CHECK(win->Active);
+        CHECK_FALSE(win->Collapsed);
+        // a window whose script stops drawing while it is closed (the map): reopen.lua forgets its roll-up
+        run("ui.SetSetting('hud.rolled.MapViewWnd', '1') hs.ShowWindow('MapViewWnd', true)");
+        s.frames(3);
+        CHECK(run("return tostring(modern.reopenWatch.MapViewWnd)") == "MapViewWnd");
+        run("hs.ShowWindow('MapViewWnd', false)");
+        s.frames(2);
+        CHECK(run("return ui.GetSetting('hud.rolled.MapViewWnd') or ''") == "");
+        CHECK(run("return tostring(modern.reopenWatch.MapViewWnd)") == "nil");
+        // a dialog whose key is not its game screen (the dye picker's DyeColorPicker on ColorPickerWnd): rolled up while
+        // its screen is open, it stays rolled up
+        run("ui.SetSetting('hud.rolled.KeyedTestDlg', '1') keyedTestShown = true");
+        s.frames(3);
+        CHECK(run("return tostring(modern.reopenWatch.KeyedTestDlg)") == "AAWindow");
+        CHECK(run("return ui.GetSetting('hud.rolled.KeyedTestDlg') or ''") == "1");
+        run("keyedTestShown = false ui.SetSetting('hud.rolled.KeyedTestDlg', '')");
+        s.frames(2);
+        // Keep rolled up: closed and opened again, the map stays rolled up
+        run("ui.SetSetting('hud.reopen', 'rolled') ui.SetSetting('hud.rolled.MapViewWnd', '1') "
+            "hs.ShowWindow('MapViewWnd', true)");
+        s.frames(3);
+        run("hs.ShowWindow('MapViewWnd', false)");
+        s.frames(2);
+        CHECK(run("return ui.GetSetting('hud.rolled.MapViewWnd') or ''") == "1");
+        CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+    }
+    ImGui::DestroyContext(ctx);
+}
+
+// Reopened Windows is the pack's setting; a plugin's ui.GetSetting falls back to the pack's key, so a plugin's dialog
+// closed while rolled up opens unrolled too.
+TEST_CASE("UI packs (modern): Reopened Windows reaches a plugin's dialog") {
+    fs::path src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    hailstone::test::ScratchDir dir_scratch("ui_pack_dialog_reopen_plugin_test");
+    fs::path dir = dir_scratch.path();
+    fs::create_directories(dir / "game");
+    fs::create_directories(dir / "plug");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    std::ofstream(dir / "plug" / "plug.lua") << R"(
+local hud = dofile("lib/hud.lua")
+plugShown = true
+ui.window("Plug", function()
+  hud.Dialog("PlugDlg", "Plug", { shown = plugShown, keepTitle = true, size = function() return 200, 100 end,
+    place = function() return 300, 40 end }, function() end)
+end)
+)";
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    {
+        Session s(dir, "modern");
+        s.lua.set_folders({{"plugin:Example", dir / "plug"}});
+        s.frames(3);
+        auto plug = [&](const std::string& code) { return s.lua.run_for_test("plugin:Example", code); };
+        plug("ui.SetSetting('hud.rolled.PlugDlg', '1')");
+        s.frames(2);
+        ImGuiWindow* win = ImGui::FindWindowByName("Plug###modern.PlugDlg");
+        REQUIRE(win);
+        CHECK(win->Collapsed);
+        // the pack's default: closed and opened again, still rolled up
+        plug("plugShown = false");
+        s.frames(2);
+        plug("plugShown = true");
+        s.frames(2);
+        CHECK(win->Collapsed);
+        // the pack's Always unrolled
+        REQUIRE(luaL_dostring(s.lua.state(), "ui.SetSetting('hud.reopen', 'unrolled')") == LUA_OK);
+        s.frames(2);
+        plug("plugShown = false");
+        s.frames(2);
+        CHECK(plug("return ui.GetSetting('hud.rolled.PlugDlg') or ''") == "");
+        plug("plugShown = true");
+        s.frames(2);
+        CHECK(win->Active);
+        CHECK_FALSE(win->Collapsed);
+        CHECK(s.lua.load_status().errors.empty());
         CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
     }
     ImGui::DestroyContext(ctx);
