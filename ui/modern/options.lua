@@ -1129,6 +1129,8 @@ local function graphicsTab()
       "How far carried lights reach, yours and everyone else's (modern lighting). 100% is normal: a torch about 65 units, the brightest lights about 135.")
     slider("carried_light_stacking", "Carried Light Stacking", 0, 100, pct,
       "Where several carried lights overlap, how much the others add to the brightest (modern lighting). At 0%, the default, a crowd of torches lights no more than the brightest one; at 100% they all add up.")
+    slider("character_effect_lights", "Character Effect Lights", 0, 32, function(v) return string.format("%d", v) end,
+      "How many glowing effects on characters and their weapons light the ground round them (modern lighting): the strongest near the camera. 32 is the default; fewer is faster in a crowd such as a busy Bazaar, and 0 turns their light off.")
     slider("infravision_strength", "Infravision Strength", 0, 100, pct,
       "How much infravision brightens the dark. 100% is the original game's; 0% is as without it.")
     slider("ultravision_strength", "Ultravision Strength", 0, 100, pct,

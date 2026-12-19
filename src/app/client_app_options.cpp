@@ -1082,6 +1082,9 @@ void ClientApp::apply_settings() {
                                       static_cast<int>(game::kMaxCarriedReach * 100.0f));
     carried_light_stacking_ = std::clamp(config_.get_int("display.carried_light_stacking",
                                                          LightTweaks{}.carried_light_stacking), 0, 100);
+    character_effect_lights_ = std::clamp(config_.get_int("display.character_effect_lights",
+                                                          game::kDefaultCharacterEffectLights),
+                                          0, game::kMaxCharacterEffectLights);
     lamp_light_distance_ = std::clamp(config_.get_int("display.lamp_light_distance",
                                                       static_cast<int>(render::kLampLightDistance)),
                                       static_cast<int>(render::kMinLampLightDistance),
