@@ -228,6 +228,7 @@ void GameConnection::open_chat_log(const std::string& name) {
 }
 
 void GameConnection::write_chat_log(const std::string& text) {
+    if (chat_log_path_.empty()) return; // no character folder (the display's copy of a headless box)
     // CEverQuest::OutputTextToLog @0x5130c0 after __CleanItemTags: an item link is its text.
     std::string clean;
     for (std::size_t at = 0; at < text.size();) {

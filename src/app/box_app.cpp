@@ -591,15 +591,18 @@ net::box::OwnState BoxLogin::own_state() const {
     net::box::OwnState o;
     if (!conn_) return o;
     o.character = conn_->character_name();
-    const PlayerStep& s = body_.step();
-    o.x = s.feet.x;
-    o.y = s.feet.y;
-    o.z = s.feet.z;
-    o.heading = game::yaw_to_heading(s.yaw);
-    o.velocity_x = s.last_velocity.x;
-    o.velocity_y = s.last_velocity.y;
-    o.velocity_z = s.last_velocity.z;
-    o.moving = body_.moving();
+    // What the step last gave the connection (set_player_motion: the feet raised by the model's floor offset), so the
+    // copy's player stands where the box's connection has it.
+    const glm::vec3& at = conn_->player_position();
+    o.x = at.x;
+    o.y = at.y;
+    o.z = at.z;
+    o.heading = conn_->player_heading();
+    const glm::vec3& v = conn_->player_velocity();
+    o.velocity_x = v.x;
+    o.velocity_y = v.y;
+    o.velocity_z = v.z;
+    o.moving = conn_->player_moving();
     o.target = conn_->world().target_id;
     const auto& st = conn_->player_status();
     o.stand_state = st.stand_state;

@@ -7,9 +7,13 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <glm/geometric.hpp>
 
 #include "app/box_app.h"
 #include "app/box_launcher.h"
@@ -18,6 +22,7 @@
 #include "net/box_receiver.h"
 #include "net/box_stream.h"
 #include "net/door_packets.h"
+#include "net/mirror_session.h"
 #include "net/opcodes.h"
 #include "app/vehicle_hulls.h"
 #include "assets/character.h"
@@ -87,6 +92,80 @@ struct BoxRig {
     }
     bool until_status(BoxWindowState s) {
         return until([&] { return box.status().state == s; });
+    }
+};
+
+// The display's end of one box's stream: a receiver and its copy, an observer connection over mirror sessions fed
+// what the stream gives. A new zone generation is the box's zone change.
+struct CopyRig {
+    const GameDir& game;
+    std::string character;
+    net::box::StreamReceiver receiver;
+    std::shared_ptr<net::MirrorSession::Feed> world_feed, zone_feed;
+    std::unique_ptr<net::GameConnection> copy;
+    std::uint32_t generation = 0;
+    int builds = 0, zone_changes = 0;
+    std::vector<std::vector<std::byte>> to_box;
+
+    CopyRig(const GameDir& g, std::string name) : game(g), character(std::move(name)) {}
+    void receive(std::span<const std::byte> bytes) {
+        auto r = receiver.receive(bytes, net::box::StreamReceiver::Clock::now());
+        if (r.reset) {
+            world_feed = std::make_shared<net::MirrorSession::Feed>();
+            zone_feed = std::make_shared<net::MirrorSession::Feed>();
+            copy = std::make_unique<net::GameConnection>(game, quick_options());
+            copy->start_observe(std::make_unique<net::MirrorSession>(world_feed),
+                                std::make_unique<net::MirrorSession>(zone_feed), character);
+            generation = receiver.zone_generation();
+            ++builds;
+        } else if (copy && receiver.zone_generation() != generation) {
+            generation = receiver.zone_generation();
+            copy->observe_zone_change();
+            ++zone_changes;
+        }
+        if (copy) {
+            for (const auto& p : r.packets)
+                (p.stream == net::box::Stream::World ? world_feed : zone_feed)->in.push_back(p.packet);
+            copy->update();
+            if (r.own) copy->apply_own_state(*r.own);
+        }
+        if (r.resync) to_box.push_back(*r.resync);
+    }
+    // What the copy shows that differs from the box's own connection (empty: the same).
+    std::vector<std::string> differences(const net::GameConnection& box) const {
+        std::vector<std::string> out;
+        if (!copy) return {"no copy"};
+        const auto& mine = box.world();
+        const auto& theirs = copy->world();
+        if (copy->state() != net::ConnectionState::InZone) out.push_back("the copy is not in the zone");
+        if (mine.zone_long_name != theirs.zone_long_name)
+            out.push_back("zone " + theirs.zone_long_name + " for " + mine.zone_long_name);
+        if (mine.player_id != theirs.player_id) out.push_back("player id");
+        if (mine.target_id != theirs.target_id) out.push_back("target");
+        if (mine.spawns.size() != theirs.spawns.size()) out.push_back("spawn count");
+        for (const auto& [id, s] : mine.spawns) {
+            const auto it = theirs.spawns.find(id);
+            if (it == theirs.spawns.end()) {
+                out.push_back("spawn " + std::to_string(id) + " missing");
+                continue;
+            }
+            const auto& t = it->second;
+            if (t.name != s.name || t.level != s.level || t.race != s.race || t.hp_percent != s.hp_percent ||
+                glm::distance(t.position, s.position) > 0.01f)
+                out.push_back("spawn " + std::to_string(id) + " (" + s.name + ")");
+        }
+        const auto& a = box.player_status();
+        const auto& b = copy->player_status();
+        if (a.hp != b.hp || a.max_hp != b.max_hp || a.mana != b.mana || a.endurance != b.endurance ||
+            a.level != b.level || a.stand_state != b.stand_state)
+            out.push_back("the player's status");
+        if (glm::distance(box.player_position(), copy->player_position()) > 0.01f) out.push_back("the player's position");
+        return out;
+    }
+    std::string report(const net::GameConnection& box) const {
+        std::string out;
+        for (const auto& d : differences(box)) out += (out.empty() ? "" : "; ") + d;
+        return out;
     }
 };
 
@@ -519,57 +598,158 @@ TEST_CASE("box: its stream carries what it forwards and its own state") {
 
 TEST_CASE("box: a lost stream message is followed by a resync, and the copy equals the box's world") {
     BoxRig rig("Gennro", MockConfig::standard());
-    // The display's end: a receiver and its copy, a connection with no socket fed what the stream gives.
-    net::box::StreamReceiver receiver;
-    std::unique_ptr<net::GameConnection> copy;
+    CopyRig display(rig.game, "Gennro");
     bool drop_next = false;
-    std::vector<std::vector<std::byte>> to_box;
-    auto apply = [&](const net::box::StreamReceiver::Result& r) {
-        if (r.reset) copy = std::make_unique<net::GameConnection>(rig.game, quick_options());
-        if (copy)
-            for (const auto& p : r.packets) {
-                if (p.stream == net::box::Stream::World) copy->receive_world_packet_for_test(p.packet);
-                else copy->receive_zone_packet_for_test(p.packet);
-            }
-        if (r.resync) to_box.push_back(*r.resync);
-    };
     rig.box.set_stream_sink([&](std::vector<std::byte> b) {
         if (std::exchange(drop_next, false)) return; // lost on the way
-        apply(receiver.receive(b, net::box::StreamReceiver::Clock::now()));
+        display.receive(b);
     });
     auto pass = [&] {
         rig.step();
-        for (auto& m : std::exchange(to_box, {})) rig.box.stream_request(m);
+        for (auto& m : std::exchange(display.to_box, {})) rig.box.stream_request(m);
     };
     auto until = [&](const std::function<bool()>& done) {
         return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
     };
-    auto same_spawns = [&] {
-        if (!copy || !receiver.valid()) return false;
-        const auto& mine = rig.box.connection()->world().spawns;
-        const auto& theirs = copy->world().spawns;
-        if (mine.size() != theirs.size()) return false;
-        for (const auto& [id, s] : mine) {
-            const auto it = theirs.find(id);
-            if (it == theirs.end() || it->second.name != s.name) return false;
-        }
-        return true;
-    };
+    auto same = [&] { return display.receiver.valid() && display.differences(*rig.box.connection()).empty(); };
     rig.box.start();
     REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
     // A display that came after the box: it asks, and the catch-up builds its copy.
-    REQUIRE(until([&] { return receiver.valid(); }));
-    REQUIRE(until(same_spawns));
-    CHECK(receiver.resyncs_asked() == 1);
+    REQUIRE(until([&] { return display.receiver.valid(); }));
+    {
+        const bool ok = until(same);
+        INFO(display.report(*rig.box.connection()));
+        REQUIRE(ok);
+    }
+    CHECK(display.receiver.resyncs_asked() == 1);
+    CHECK(display.builds == 1);
 
     // A spawn while one stream message is lost: the next one shows the gap, the box answers, the copy is rebuilt.
     drop_next = true;
     rig.server.zone.send_reliable(net::encode_delete_spawn(102));
     REQUIRE(until([&] { return !drop_next; })); // (the message was sent and lost)
     rig.server.zone.send_reliable(net::encode_spawn_doors({}));
-    REQUIRE(until([&] { return receiver.resyncs_asked() == 2 && receiver.valid(); }));
-    REQUIRE(until(same_spawns));
-    CHECK(copy->world().spawns.count(102) == 0);
+    REQUIRE(until([&] { return display.receiver.resyncs_asked() == 2 && display.receiver.valid(); }));
+    {
+        const bool ok = until(same);
+        INFO(display.report(*rig.box.connection()));
+        REQUIRE(ok);
+    }
+    CHECK(display.builds == 2);
+    CHECK(display.copy->world().spawns.count(102) == 0);
+}
+
+TEST_CASE("box: the display's copy follows the box through a zone change") {
+    BoxRig rig("Gennro", MockConfig::standard());
+    CopyRig display(rig.game, "Gennro");
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) { display.receive(b); });
+    auto pass = [&] {
+        rig.step();
+        for (auto& m : std::exchange(display.to_box, {})) rig.box.stream_request(m);
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    auto same = [&] { return display.receiver.valid() && display.differences(*rig.box.connection()).empty(); };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.body().ready(); }));
+    {
+        const bool ok = until(same);
+        INFO(display.report(*rig.box.connection()));
+        REQUIRE(ok);
+    }
+    const std::string first = rig.box.connection()->world().zone_long_name;
+    // (the display came before the box's first zone-in, which its copy followed as a zone change too)
+    const int changes = display.zone_changes;
+
+    rig.server.request_zone_change(1, 20.0f, 10.0f, 3.0f);
+    REQUIRE(until([&] { return rig.box.body().ready() && rig.box.connection()->world().zone_long_name != first; }));
+    {
+        const bool ok = until(same);
+        INFO(display.report(*rig.box.connection()));
+        REQUIRE(ok);
+    }
+    CHECK(display.zone_changes == changes + 1);
+    CHECK(display.builds == 1); // followed live, not built again
+    // The copy answered the zone-in as a client would, and none of it went anywhere.
+    CHECK(display.zone_feed->dropped > 0);
+    CHECK(display.copy->own_files().empty());
+}
+
+TEST_CASE("box: a copy built after a zone change equals the box's world") {
+    BoxRig rig("Gennro", MockConfig::standard());
+    CopyRig display(rig.game, "Gennro");
+    bool listening = false;
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) {
+        if (listening) display.receive(b);
+    });
+    auto pass = [&] {
+        rig.step();
+        for (auto& m : std::exchange(display.to_box, {})) rig.box.stream_request(m);
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.body().ready(); }));
+    const std::string first = rig.box.connection()->world().zone_long_name;
+    rig.server.request_zone_change(1, 20.0f, 10.0f, 3.0f);
+    REQUIRE(until([&] { return rig.box.body().ready() && rig.box.connection()->world().zone_long_name != first; }));
+
+    // The display comes now: its copy is built from the second zone's catch-up alone.
+    listening = true;
+    const bool ok = until([&] { return display.receiver.valid() && display.differences(*rig.box.connection()).empty(); });
+    INFO(display.report(*rig.box.connection()));
+    REQUIRE(ok);
+    CHECK(display.builds == 1);
+    CHECK(display.zone_changes == 0);
+    CHECK(display.copy->world().zone_long_name != first);
+}
+
+TEST_CASE("box: own state applies only to a copy") {
+    BoxRig rig("Gennro", MockConfig::standard());
+    net::GameConnection conn(rig.game, quick_options());
+    net::box::OwnState own;
+    own.character = "Gennro";
+    own.target = 7;
+    own.hp = 50;
+    conn.apply_own_state(own);
+    conn.observe_zone_change();
+    CHECK(conn.world().target_id == 0);
+    CHECK(conn.player_status().hp == 0);
+    CHECK(conn.state() == net::ConnectionState::Idle);
+
+    auto feed = std::make_shared<net::MirrorSession::Feed>();
+    conn.start_observe(std::make_unique<net::MirrorSession>(feed), std::make_unique<net::MirrorSession>(feed),
+                       "Gennro");
+    CHECK(conn.observing());
+    CHECK(conn.state() == net::ConnectionState::ZoneEntering);
+    conn.apply_own_state(own);
+    CHECK(conn.world().target_id == 7);
+    CHECK(conn.player_status().hp == 50);
+    CHECK(conn.own_files().empty());
+}
+
+TEST_CASE("box: a mirror session gives what was queued, in order, and sends nowhere") {
+    auto feed = std::make_shared<net::MirrorSession::Feed>();
+    net::MirrorSession s(feed);
+    CHECK(s.state() == net::SessionState::Connected);
+    CHECK_FALSE(s.receive());
+    feed->in.push_back(net::AppPacket(1));
+    feed->in.push_back(net::AppPacket(2));
+    net::Session& as_session = s; // (as the connection holds it)
+    as_session.send(net::AppPacket(3));
+    as_session.send(net::AppPacket(4), false);
+    CHECK(feed->dropped == 2);
+    auto a = s.receive();
+    auto b = s.receive();
+    REQUIRE(a);
+    REQUIRE(b);
+    CHECK(a->opcode == 1);
+    CHECK(b->opcode == 2);
+    CHECK_FALSE(s.receive());
+    s.disconnect();
+    CHECK(s.state() == net::SessionState::Connected);
 }
 
 TEST_CASE("box: a refused login ends the box") {

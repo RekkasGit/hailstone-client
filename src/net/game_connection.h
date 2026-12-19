@@ -145,6 +145,7 @@ namespace hailstone::game { struct FacialFeatures; }
 namespace hailstone::game { struct ShadowStepWorld; }
 
 namespace hailstone::plugin { class Hooks; }
+namespace hailstone::net::box { struct OwnState; }
 
 namespace hailstone::net {
 
@@ -465,6 +466,22 @@ public:
     // Connects to the world server named in the ticket.
     void start(const WorldTicket& ticket);
     void update();
+
+    // ---- the display's copy of a headless box (docs/research/headless-boxes.md, "The display's copies") ----
+    // Instead of start(): this connection becomes a read-only copy of a box's game state. Its sessions are mirror
+    // sessions (net/mirror_session.h) fed from the box's stream, so update() and every handler run as with a server,
+    // and whatever it sends goes nowhere. It waits in the zone-in, as after OP_ZoneEntry, for the catch-up's zone-in
+    // burst to complete it. `character` is the box's: the zone-in finds the player's spawn by it, before the box's
+    // own state has come. An observer saves no files (own_files() is empty) and connects nowhere.
+    void start_observe(std::unique_ptr<Session> world, std::unique_ptr<Session> zone, std::string character);
+    bool observing() const { return observing_; }
+    // The box changed zone (its messages' zone generation went up). The box's hand-off is its own business and not in
+    // the stream, so the copy forgets the old zone here as the hand-off would (OP_ZoneServerInfo) and waits in the
+    // zone-in again for the next zone's burst. Only while observing.
+    void observe_zone_change();
+    // The state the box sets itself and the server does not echo (its position, target, stand state ...), over the
+    // copy. Only while observing.
+    void apply_own_state(const box::OwnState& own);
     // The ticket start() was given: a camp's end authenticates with world again on it (ProcessGame's
     // WorldAuthenticate with zoning 0 after exit reason 0x1e6).
     const WorldTicket& ticket() const { return ticket_; }
@@ -723,7 +740,8 @@ public:
     void set_player_drawn(const glm::vec3& position, float heading) {
         if (!pstatus_.dead) world_.set_local_drawn(position, heading);
     }
-    // What set_player_motion last gave: whether the player is moving, and the heading (0..512).
+    // What set_player_motion last gave: the position, whether the player is moving, and the heading (0..512).
+    const glm::vec3& player_position() const { return position_; }
     bool player_moving() const { return moving_; }
     // ... and the velocity, world units per tick (the movement's 50 ms step; MQ2Nav's SpeedX/Y/Z).
     const glm::vec3& player_velocity() const { return velocity_; }
@@ -3725,6 +3743,9 @@ private:
     void grouproles_command(const std::string& args);
     void groupleader_command();
     void reset_group_for_zone();
+    // Everything the old zone leaves behind, at the hand-off (OP_ZoneServerInfo) or an observer's zone change;
+    // `hand_off` also ends the world link (OP_WorldComplete) so the zone can be connected.
+    void reset_for_zone_change(bool hand_off);
     void handle_group_vitals(const AppPacket& p);
     void clear_group_vitals();
     void forget_group_vital(std::uint32_t spawn_id);
@@ -4143,6 +4164,7 @@ private:
     std::string welcome_screen_url_;
     bool client_spawn_requested_ = false;
     bool zone_ready_ = false;
+    bool observing_ = false; // start_observe: a copy of a headless box
     // The instrument bit as last published to the zone (OP_PlayerStateAdd / Remove). The local bit may be set before
     // OP_ClientReady, when the server would ignore the packet; it is published once the zone is ready.
     bool instrument_published_ = false;

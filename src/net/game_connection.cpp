@@ -1,5 +1,6 @@
 #include "net/game_connection.h"
 
+#include "net/box_stream.h"
 #include "net/notice_packets.h"
 #include "net/player_packets.h"
 #include "net/settings_packets.h"
@@ -1296,157 +1297,7 @@ void GameConnection::handle_world(const AppPacket& p) {
         // OP_WorldComplete, then the zone is connected once world has dropped the link (case @0x4cac19; EQEmu
         // closes it on OP_WorldComplete). The fresh zone connection replaces any old one.
         zone_session_.reset();
-        reset_staff_tools();
-        reset_item_transactions();
-        reset_inventory_reconcile();
-        idle_status_sent_ = false;
-        invalidate_interaction_context();
-        server_management_offered_ = false;
-        command_account_status_.reset();
-        settings_requested_at_ = {};
-        command_account_status_received_at_ = {};
-        if (!server_management_waiting_for_zone_) close_server_management();
-        send_world(make_empty(Op::WorldComplete));
-        world_drop_pending_ = true;
-        world_drop_deadline_ = Clock::now() + kWorldDropWait;
-        world_.spawns.clear();
-        ++world_.spawn_set_serial;
-        debug_model_saved_.reset(); // /debug_model ends with the zone: the next spawn is the server's
-        findable_npcs_.clear(); // the old zone's ids
-        reset_find_locations();
-        ++findable_npcs_revision_;
-        quest_npcs_.clear();    // and quest NPCs: the next zone's are asked for when wanted
-        quest_npcs_asked_ = false;
-        world_.player_id = 0;
-        world_.controlled_id = 0;
-        if (world_.eye_id) speed_run_ = 0.0f;
-        world_.eye_id = world_.view_id = 0;
-        eye_motion_dirty_ = false;
-        last_eye_position_send_ = {};
-        // No target into the new zone: its spawn ids are the new zone's, so the old one would name another NPC.
-        world_.target_id = 0;
-        target_of_target_ = 0;
-        clear_zone_environment();
-        own_spawn_seen_ = weather_seen_ = client_spawn_requested_ = zone_ready_ = false;
-        reset_server_movement();
-        instrument_published_ = false;
-        // The new local EQPlayer (its constructor @0x596ac0): Send_OP_FloatListThing(1) for it, then the samples
-        // are forgotten. MoveToZone sent the last zone's already; here they are only forgotten.
-        position_tracker_.flush();
-        save_ticks_ = save_tick_ms_ = 0; // SavePCForce on the way out (MoveToZone)
-        motion_known_ = false;
-        new_zone_.reset();
-        spells_.zone_suspends_buffs = false;
-        profile_.reset();
-        pending_armor_dye_.reset();
-        drunkenness_ = 0;
-        invis_state_ = 0;
-        zone_points_.clear();
-        zone_change_pending_ = false;
-        auto_attack_ = sent_auto_attack_ = false;
-        auto_fire_ = sent_auto_fire_ = false;
-        clear_bard_twist(); // the new zone's PlayerClient
-        attack_locked_ = false; // CEverQuest_ResetClientStateForZone
-        safelock_.clear();      // CDisplay::StartWorldDisplay: each zone-in unlocks the interface (/safelock)
-        // The last zone's auras, aggro meter and stun: the new zone's server sends its own (EQEmu keeps none of them
-        // across a zone; a stun is a timer on the old zone's Client). The meter window keeps its shown state.
-        auras_.clear();
-        aggro_.lock_id = aggro_.target_id = aggro_.secondary_id = 0;
-        aggro_.pct = {};
-        aggro_.received = {};
-        stun_timer_ms_ = 0;
-        stun_state_ = false;
-        // The helm goes with the zone: the new zone may reuse the boat's id for another vehicle, which must smooth.
-        controlled_boat_ = standing_on_ = world_.driven_id = 0;
-        reset_vehicle_session();
-        cancel_local_fling();
-        spell_book_open_ = false; // MoveToZone closes the book
-        respawn_.reset();
-        clear_hover_rez();
-        respawn_spawn_deadline_ms_.reset();
-        respawn_placement_.reset();
-        pstatus_.dead = false;
-        pstatus_.max_mana = 0;
-        reported_max_mana_.reset();
-        invalidate_interaction_context();
-        pstatus_.owner_status = 0;
-        pstatus_.stand_state = 100;
-        spells_.casting = {};
-        spells_.pending = 0;
-        cast_reply_.reset();
-        late_cast_reply_.reset();
-        item_verifications_.clear();
-        item_preview_ = {}; // CObjectPreviewWnd::OnPreZone: hidden, its preview actor gone
-        poison_started_ms_ = 0; // CEverQuest_ResetClientStateForZone
-        poison_slot_ = 0;
-        poison_interacting_ = false;
-        spells_.memorizing.reset();
-        spells_.others.clear();
-        cast_stage_shown_.clear();
-        effect_packets_.clear();
-        // Cues not yet taken name the old zone's spawn ids, which the new zone reuses for others.
-        effect_cues_.clear();
-        local_animation_offers_.clear();
-        level_effect_cues_.clear();
-        // The same for the sound cues tied to a spawn or a place in the old zone (a hit, a cast, a door). A 2D
-        // wave, the level-up sound and the new-mail sound name neither and would have played already in the
-        // original, which plays a sound as its packet arrives: they stay.
-        std::erase_if(sound_cues_, [](const SoundCue& c) {
-            return c.kind != SoundCue::Kind::Wave && c.kind != SoundCue::Kind::LevelUp &&
-                   c.kind != SoundCue::Kind::NewMail;
-        });
-        blood_spurts_.clear();
-        spells_.target_buffs.clear();
-        spells_.target_buffs_entity = 0;
-        loot_.reset();
-        loot_popup_pending_ = false; // the corpse's question goes with reset_player_for_zone below
-        doors_.clear();
-        door_target_.reset();
-        ground_objects_.clear();
-        loose_coins_.clear();
-        named_scene_objects_.clear();
-        replace_spline_paths({});
-        world_container_.reset();
-        world_container_requested_.reset();
-        close_tradeskill();
-        switch_clock_ = {};
-        reset_group_for_zone();
-        reset_social_for_zone();
-        reset_fellowship(true);
-        reset_guild_banner();
-        reset_commerce_for_zone();
-        reset_tribute_donations();
-        reset_tribute_bonuses();
-        // The guild's confirmed rank permissions and names stay: the membership has not changed, and EQEmu's
-        // zone-in sends every rank's permissions and the names again (SendGuildRanks / SendGuildRankNames). A
-        // staged table for a guild the GuildID appearance never confirmed is dropped; the next zone resends it.
-        pending_guild_permissions_.reset();
-        reset_progress_for_zone();
-        reset_achievements();
-        reset_rewards();
-        reset_player_for_zone();
-        reset_market_for_zone();
-        path_.stop();
-        // Finds asked in the old zone and never answered there: the new zone's first /find reply is not theirs.
-        find_requests_.clear();
-        npc_find_identity_.reset();
-        expedition_find_identity_.reset();
-        quiet_path_.reset();
-        shown_find_lease_ = {};
-        shown_find_silent_ = false;
-        ++shown_find_generation_;
-        retire_tracking();
-        tracking_request_.reset(); tracking_data_.reset(); tracking_actors_.clear();
-        tracking_request_retired_ = false;
-        expedition_.compass.clear();
-        ++expedition_assignment_revision_;
-        // NPC windows close with the zone (a guild bank deposit outside the guild hall would lose the item).
-        reset_real_estate_for_zone();
-        guild_bank_.banker = 0;
-        guild_bank_.pending = 0;
-        guild_bank_.selected = -1;
-        reset_adventure_for_zone();
-        guild_tribute_.master_id = 0;
+        reset_for_zone_change(true);
         state_ = ConnectionState::ZoneConnecting;
         status_ = "Connecting to the zone server";
         break;
@@ -1467,6 +1318,218 @@ void GameConnection::handle_world(const AppPacket& p) {
     default:
         log::debug("world: {} ({} bytes)", op_name(op), p.data.size());
         break;
+    }
+}
+
+void GameConnection::reset_for_zone_change(bool hand_off) {
+    reset_staff_tools();
+    reset_item_transactions();
+    reset_inventory_reconcile();
+    idle_status_sent_ = false;
+    invalidate_interaction_context();
+    server_management_offered_ = false;
+    command_account_status_.reset();
+    settings_requested_at_ = {};
+    command_account_status_received_at_ = {};
+    if (!server_management_waiting_for_zone_) close_server_management();
+    if (hand_off) {
+        send_world(make_empty(Op::WorldComplete));
+        world_drop_pending_ = true;
+        world_drop_deadline_ = Clock::now() + kWorldDropWait;
+    }
+    world_.spawns.clear();
+    ++world_.spawn_set_serial;
+    debug_model_saved_.reset(); // /debug_model ends with the zone: the next spawn is the server's
+    findable_npcs_.clear(); // the old zone's ids
+    reset_find_locations();
+    ++findable_npcs_revision_;
+    quest_npcs_.clear();    // and quest NPCs: the next zone's are asked for when wanted
+    quest_npcs_asked_ = false;
+    world_.player_id = 0;
+    world_.controlled_id = 0;
+    if (world_.eye_id) speed_run_ = 0.0f;
+    world_.eye_id = world_.view_id = 0;
+    eye_motion_dirty_ = false;
+    last_eye_position_send_ = {};
+    // No target into the new zone: its spawn ids are the new zone's, so the old one would name another NPC.
+    world_.target_id = 0;
+    target_of_target_ = 0;
+    clear_zone_environment();
+    own_spawn_seen_ = weather_seen_ = client_spawn_requested_ = zone_ready_ = false;
+    reset_server_movement();
+    instrument_published_ = false;
+    // The new local EQPlayer (its constructor @0x596ac0): Send_OP_FloatListThing(1) for it, then the samples
+    // are forgotten. MoveToZone sent the last zone's already; here they are only forgotten.
+    position_tracker_.flush();
+    save_ticks_ = save_tick_ms_ = 0; // SavePCForce on the way out (MoveToZone)
+    motion_known_ = false;
+    new_zone_.reset();
+    spells_.zone_suspends_buffs = false;
+    profile_.reset();
+    pending_armor_dye_.reset();
+    drunkenness_ = 0;
+    invis_state_ = 0;
+    zone_points_.clear();
+    zone_change_pending_ = false;
+    auto_attack_ = sent_auto_attack_ = false;
+    auto_fire_ = sent_auto_fire_ = false;
+    clear_bard_twist(); // the new zone's PlayerClient
+    attack_locked_ = false; // CEverQuest_ResetClientStateForZone
+    safelock_.clear();      // CDisplay::StartWorldDisplay: each zone-in unlocks the interface (/safelock)
+    // The last zone's auras, aggro meter and stun: the new zone's server sends its own (EQEmu keeps none of them
+    // across a zone; a stun is a timer on the old zone's Client). The meter window keeps its shown state.
+    auras_.clear();
+    aggro_.lock_id = aggro_.target_id = aggro_.secondary_id = 0;
+    aggro_.pct = {};
+    aggro_.received = {};
+    stun_timer_ms_ = 0;
+    stun_state_ = false;
+    // The helm goes with the zone: the new zone may reuse the boat's id for another vehicle, which must smooth.
+    controlled_boat_ = standing_on_ = world_.driven_id = 0;
+    reset_vehicle_session();
+    cancel_local_fling();
+    spell_book_open_ = false; // MoveToZone closes the book
+    respawn_.reset();
+    clear_hover_rez();
+    respawn_spawn_deadline_ms_.reset();
+    respawn_placement_.reset();
+    pstatus_.dead = false;
+    pstatus_.max_mana = 0;
+    reported_max_mana_.reset();
+    invalidate_interaction_context();
+    pstatus_.owner_status = 0;
+    pstatus_.stand_state = 100;
+    spells_.casting = {};
+    spells_.pending = 0;
+    cast_reply_.reset();
+    late_cast_reply_.reset();
+    item_verifications_.clear();
+    item_preview_ = {}; // CObjectPreviewWnd::OnPreZone: hidden, its preview actor gone
+    poison_started_ms_ = 0; // CEverQuest_ResetClientStateForZone
+    poison_slot_ = 0;
+    poison_interacting_ = false;
+    spells_.memorizing.reset();
+    spells_.others.clear();
+    cast_stage_shown_.clear();
+    effect_packets_.clear();
+    // Cues not yet taken name the old zone's spawn ids, which the new zone reuses for others.
+    effect_cues_.clear();
+    local_animation_offers_.clear();
+    level_effect_cues_.clear();
+    // The same for the sound cues tied to a spawn or a place in the old zone (a hit, a cast, a door). A 2D
+    // wave, the level-up sound and the new-mail sound name neither and would have played already in the
+    // original, which plays a sound as its packet arrives: they stay.
+    std::erase_if(sound_cues_, [](const SoundCue& c) {
+        return c.kind != SoundCue::Kind::Wave && c.kind != SoundCue::Kind::LevelUp &&
+               c.kind != SoundCue::Kind::NewMail;
+    });
+    blood_spurts_.clear();
+    spells_.target_buffs.clear();
+    spells_.target_buffs_entity = 0;
+    loot_.reset();
+    loot_popup_pending_ = false; // the corpse's question goes with reset_player_for_zone below
+    doors_.clear();
+    door_target_.reset();
+    ground_objects_.clear();
+    loose_coins_.clear();
+    named_scene_objects_.clear();
+    replace_spline_paths({});
+    world_container_.reset();
+    world_container_requested_.reset();
+    close_tradeskill();
+    switch_clock_ = {};
+    reset_group_for_zone();
+    reset_social_for_zone();
+    reset_fellowship(true);
+    reset_guild_banner();
+    reset_commerce_for_zone();
+    reset_tribute_donations();
+    reset_tribute_bonuses();
+    // The guild's confirmed rank permissions and names stay: the membership has not changed, and EQEmu's
+    // zone-in sends every rank's permissions and the names again (SendGuildRanks / SendGuildRankNames). A
+    // staged table for a guild the GuildID appearance never confirmed is dropped; the next zone resends it.
+    pending_guild_permissions_.reset();
+    reset_progress_for_zone();
+    reset_achievements();
+    reset_rewards();
+    reset_player_for_zone();
+    reset_market_for_zone();
+    path_.stop();
+    // Finds asked in the old zone and never answered there: the new zone's first /find reply is not theirs.
+    find_requests_.clear();
+    npc_find_identity_.reset();
+    expedition_find_identity_.reset();
+    quiet_path_.reset();
+    shown_find_lease_ = {};
+    shown_find_silent_ = false;
+    ++shown_find_generation_;
+    retire_tracking();
+    tracking_request_.reset(); tracking_data_.reset(); tracking_actors_.clear();
+    tracking_request_retired_ = false;
+    expedition_.compass.clear();
+    ++expedition_assignment_revision_;
+    // NPC windows close with the zone (a guild bank deposit outside the guild hall would lose the item).
+    reset_real_estate_for_zone();
+    guild_bank_.banker = 0;
+    guild_bank_.pending = 0;
+    guild_bank_.selected = -1;
+    reset_adventure_for_zone();
+    guild_tribute_.master_id = 0;
+}
+
+void GameConnection::start_observe(std::unique_ptr<Session> world, std::unique_ptr<Session> zone,
+                                   std::string character) {
+    observing_ = true;
+    character_ = std::move(character);
+    world_session_ = std::move(world);
+    zone_session_ = std::move(zone);
+    world_login_sent_ = true; // (the box logged in)
+    // As after OP_ZoneEntry: the catch-up's zone-in burst (OP_NewZone ... OP_WorldObjectsSent) completes the zone-in
+    // through the same handlers as with a server.
+    select_zone_spell_limit();
+    state_ = ConnectionState::ZoneEntering;
+    status_ = "Entering the zone";
+}
+
+void GameConnection::observe_zone_change() {
+    if (!observing_) return;
+    reset_for_zone_change(false);
+    select_zone_spell_limit();
+    state_ = ConnectionState::ZoneEntering;
+    status_ = "Entering the zone";
+}
+
+void GameConnection::apply_own_state(const box::OwnState& own) {
+    if (!observing_) return;
+    if (!own.character.empty()) character_ = own.character;
+    // Recorded, not acted on: the box made the target's requests (set_target's OP_TargetMouse and the buff
+    // window's), and their answers come in its stream.
+    world_.target_id = own.target;
+    pstatus_.dead = own.dead;
+    pstatus_.owner_status = own.owner_status;
+    pstatus_.stand_state = own.stand_state;
+    pstatus_.hp = own.hp;
+    pstatus_.max_hp = own.max_hp;
+    pstatus_.mana = own.mana;
+    pstatus_.max_mana = own.max_mana;
+    pstatus_.endurance = own.endurance;
+    pstatus_.max_endurance = own.max_endurance;
+    // (sent_* too: the copy has nothing to tell the server)
+    auto_attack_ = sent_auto_attack_ = own.auto_attack;
+    auto_fire_ = sent_auto_fire_ = own.auto_fire;
+    running_ = own.running;
+    auto it = world_.spawns.find(world_.player_id);
+    if (it != world_.spawns.end()) it->second.stand_state = own.stand_state;
+    set_own_spawn_hp();
+    // As set_player_motion: a dead player's spawn is its corpse, which the server places.
+    if (pstatus_.dead) return;
+    position_ = {own.x, own.y, own.z};
+    heading_ = own.heading;
+    velocity_ = {own.velocity_x, own.velocity_y, own.velocity_z};
+    moving_ = own.moving;
+    if (it != world_.spawns.end()) {
+        it->second.position = position_;
+        it->second.heading = heading_;
     }
 }
 
@@ -1528,6 +1591,8 @@ void GameConnection::delete_character(const std::string& name) {
 }
 
 CharacterFiles GameConnection::own_files() const {
+    // The display's copy of a headless box: the box keeps the character's files; a copy writes none of them twice.
+    if (observing_) return {};
     std::string profile = options_.profile_id.empty() ? profile_id_for_world(ticket_.server_name) : options_.profile_id;
     return options_.servers_dir.empty() ? character_files(profile, ticket_.server_name, character_)
                                         : character_files(profile, ticket_.server_name, character_, options_.servers_dir);
