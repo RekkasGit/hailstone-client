@@ -153,6 +153,14 @@ add_library(hailstone_engine STATIC
   src/net/addon_message_packets.cpp
   src/net/sell_items.cpp
   src/net/handshake_packets.cpp
+  src/net/content_feed_packets.cpp
+  src/net/content_feed.cpp
+  src/net/session_packets.cpp
+  src/net/resume_engine.cpp
+  src/net/resume_packets.cpp
+  src/net/select_message_packets.cpp
+  src/net/resync_state.cpp
+  src/net/resync_ask.cpp
   src/net/settings_packets.cpp
   src/net/server_management_packets.cpp
   src/net/quest_npc_packets.cpp
@@ -266,6 +274,8 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_social.cpp
   src/net/game_connection_options.cpp
   src/net/game_connection_client.cpp
+  src/net/game_connection_content.cpp
+  src/net/game_connection_resume.cpp
   src/net/game_connection_petitions.cpp
   src/net/game_connection_soulmarks.cpp
   src/net/game_connection_staff_actions.cpp
@@ -1394,6 +1404,15 @@ if(HAILSTONE_BUILD_TESTS)
     tests/plugin_hooks_test.cpp
     tests/plugin_policy_test.cpp
     tests/server_files_test.cpp
+    tests/content_feed_test.cpp
+    tests/quest_probe_checks_test.cpp
+    tests/resume_packets_test.cpp
+    tests/select_message_test.cpp
+    tests/resync_merge_test.cpp
+    tests/resync_ask_test.cpp
+    tests/resume_engine_test.cpp
+    tests/resume_probe_checks_test.cpp
+    tests/market_probe_checks_test.cpp
     tests/mq_tlo_test.cpp
     tests/mq_calc_test.cpp
     tests/mq_combat_test.cpp
@@ -1523,6 +1542,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/net_login_test.cpp
     tests/net_packets_test.cpp
     tests/server_management_packets_test.cpp
+    tests/session_packets_test.cpp
     tests/shroud_packets_test.cpp
     tests/pfs_test.cpp
     tests/pfs_mapped_test.cpp

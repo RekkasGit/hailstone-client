@@ -2553,7 +2553,7 @@
     "ServerManagementClose": "-> 0",
     "ServerManagementOpen": "-> 1 pushboolean",
     "ServerManagementSave": "1:checklstring 2:checktype -> 1 pushboolean,pushboolean,pushboolean",
-    "ServerManagementView": "-> 0|1 createtable,pushboolean,createtable,pushinteger,pushinteger,pushboolean,pushboolean,pushboolean,pushboolean,pushinteger,createtable,createtable,createtable,createtable,createtable,createtable",
+    "ServerManagementView": "-> 0|1 createtable,pushboolean,createtable,pushinteger,pushinteger,pushboolean,pushboolean,pushboolean,pushboolean,pushboolean,pushinteger,createtable,createtable,createtable,createtable,createtable,createtable",
     "ServerSelect": "-> 1 pushnil",
     "ServerSelectDo": "1:checkstring 1:tostring 2:isnoneornil -> 1 pushboolean",
     "SetItemKept": "1:checkinteger 2:optstring 3:toboolean -> 0",

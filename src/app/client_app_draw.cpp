@@ -59,6 +59,26 @@ void ClientApp::draw_text_overlay() {
     }
 }
 
+void ClientApp::draw_resume_banner() {
+    // Hailstorm's client-resume.md 12 (change CR3; an extension past RoF2, never shown with a stock EQEmu server, which
+    // arms no resume): a small banner over the HUD while the zone link resumes, not a loading screen. The zone stays
+    // drawn and the player keeps moving.
+    if (!conn_ || !conn_->resume_banner()) return;
+    ImDrawList* dl = ui_.foreground_draw_list();
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    ImFont* font = ui::ui_font(6);
+    if (!font) font = ImGui::GetFont();
+    const float size = font->LegacySize;
+    const char* text = net::kResumeBannerText;
+    const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+    const float pad = std::round(size * 0.4f);
+    const float x = std::round((display.x - ts.x) * 0.5f);
+    const float y = std::round(display.y * 0.12f);
+    dl->AddRectFilled(ImVec2(x - pad, y - pad * 0.5f), ImVec2(x + ts.x + pad, y + ts.y + pad * 0.5f), IM_COL32(0, 0, 0, 170),
+                      pad * 0.5f);
+    dl->AddText(font, size, ImVec2(x, y), IM_COL32(255, 230, 140, 255), text);
+}
+
 std::int32_t ClientApp::viewer_see_invisible_rank() const {
     if (!conn_) return 0;
     for (const auto& kv : conn_->world().spawns)
@@ -613,6 +633,7 @@ void ClientApp::update_ui_host() {
                     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") == std::string_view::npos)
                     view.file_revision = revision;
             }
+            view.drafts = snapshot.text.ends_with(net::kDraftMarker);
             view.saving = conn_->server_management_saving();
             view.reload_required = conn_->server_management_reload_required();
             view.reloading = conn_->server_management_reloading();
