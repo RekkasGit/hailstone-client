@@ -1,0 +1,65 @@
+#pragma once
+
+// The display's end of one box's stream (Hailstone's own; docs/research/headless-boxes.md, "Transport", step 1e).
+// PUB/SUB loses messages silently (a slow joiner, the high water mark, a reconnect), so every live message is
+// numbered: a gap, a message that cannot be read or a new epoch (the box started again) makes the copy invalid and
+// asks the box for a resync, which it answers with its catch-up log. Until the catch-up's end, live messages are
+// dropped; after it the stream goes on from the sequence the end names.
+//
+// receive() says what to do with the copy: build it again from nothing (`reset`), then apply `packets` in order and
+// `own`. The copy itself (an observer GameConnection) is the display's, step 2.
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "net/box_stream.h"
+
+namespace hailstone::net::box {
+
+class StreamReceiver {
+public:
+    using Clock = std::chrono::steady_clock;
+    // A resync asked for and not answered is asked again after this long.
+    static constexpr std::chrono::milliseconds kResyncRetry{1000};
+
+    enum class State {
+        NoCopy,     // waiting for a catch-up (a resync asked for)
+        CatchingUp, // the catch-up's parts arriving
+        Live,       // the copy follows the live stream
+    };
+
+    struct Result {
+        bool reset = false;               // the copy is built again from nothing, before `packets`
+        std::vector<StreamPacket> packets; // to apply in order
+        std::optional<OwnState> own;
+        std::optional<std::vector<std::byte>> resync; // a Resync message to send to the box
+    };
+
+    Result receive(std::span<const std::byte> bytes, Clock::time_point now);
+    // A resync again, when the last one went unanswered for kResyncRetry.
+    std::optional<std::vector<std::byte>> tick(Clock::time_point now);
+
+    State state() const { return state_; }
+    bool valid() const { return state_ == State::Live; }
+    std::uint64_t expected() const { return expected_; }
+    std::uint32_t zone_generation() const { return zone_generation_; }
+    std::uint64_t resyncs_asked() const { return resyncs_; }
+
+private:
+    void invalidate(Result& r, Clock::time_point now);
+    std::vector<std::byte> resync_message(Clock::time_point now);
+
+    State state_ = State::NoCopy;
+    std::optional<Epoch> epoch_;
+    std::uint64_t expected_ = 0;
+    std::uint32_t zone_generation_ = 0;
+    std::uint32_t parts_expected_ = 0;
+    std::vector<std::vector<StreamPacket>> parts_;
+    std::optional<Clock::time_point> resync_at_;
+    std::uint64_t resyncs_ = 0;
+};
+
+} // namespace hailstone::net::box

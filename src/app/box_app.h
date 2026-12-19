@@ -18,6 +18,7 @@
 #include "app/actions_ui.h"
 #include "app/automation.h"
 #include "app/box_streamer.h"
+#include "net/box_catchup.h"
 #include "app/lua_ui.h"
 #include "app/navigator.h"
 #include "app/player_step.h"
@@ -189,6 +190,9 @@ public:
     // asks for it (step 2); tests set one. Set before start().
     void set_stream_sink(std::function<void(std::vector<std::byte>)> send);
     BoxStreamer* streamer() { return streamer_.get(); }
+    // A message from the display (net/box_stream.h): a Resync is answered with the catch-up at the next pass.
+    void stream_request(std::span<const std::byte> bytes);
+    const net::box::CatchupLog& catchup_log() const { return catchup_; }
     // The own state the stream carries, from the connection and the body.
     net::box::OwnState own_state() const;
 
@@ -217,6 +221,8 @@ private:
     UiHost ui_host_;
     std::unique_ptr<UiApi> ui_api_;
     std::unique_ptr<BoxStreamer> streamer_;
+    net::box::CatchupLog catchup_; // kept while there is a stream
+    bool resync_pending_ = false;
     std::string world_name_;   // the world played, as the login server's list names it (${EverQuest.Server})
     bool zone_announced_ = false; // the zone-in's autorun file set for this zone
     std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();

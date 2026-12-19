@@ -5,13 +5,17 @@
 
 #include <cmath>
 #include <fstream>
+#include <functional>
+#include <memory>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "app/box_app.h"
 #include "app/box_launcher.h"
 #include "app/login_launch.h"
 #include "game/coords.h"
+#include "net/box_receiver.h"
 #include "net/box_stream.h"
 #include "net/door_packets.h"
 #include "net/opcodes.h"
@@ -511,6 +515,61 @@ TEST_CASE("box: its stream carries what it forwards and its own state") {
     CHECK(world); // the world's state packets
     CHECK(zone);  // the zone-in
     CHECK_FALSE(local); // the box's own hand-off is not the display's
+}
+
+TEST_CASE("box: a lost stream message is followed by a resync, and the copy equals the box's world") {
+    BoxRig rig("Gennro", MockConfig::standard());
+    // The display's end: a receiver and its copy, a connection with no socket fed what the stream gives.
+    net::box::StreamReceiver receiver;
+    std::unique_ptr<net::GameConnection> copy;
+    bool drop_next = false;
+    std::vector<std::vector<std::byte>> to_box;
+    auto apply = [&](const net::box::StreamReceiver::Result& r) {
+        if (r.reset) copy = std::make_unique<net::GameConnection>(rig.game, quick_options());
+        if (copy)
+            for (const auto& p : r.packets) {
+                if (p.stream == net::box::Stream::World) copy->receive_world_packet_for_test(p.packet);
+                else copy->receive_zone_packet_for_test(p.packet);
+            }
+        if (r.resync) to_box.push_back(*r.resync);
+    };
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) {
+        if (std::exchange(drop_next, false)) return; // lost on the way
+        apply(receiver.receive(b, net::box::StreamReceiver::Clock::now()));
+    });
+    auto pass = [&] {
+        rig.step();
+        for (auto& m : std::exchange(to_box, {})) rig.box.stream_request(m);
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    auto same_spawns = [&] {
+        if (!copy || !receiver.valid()) return false;
+        const auto& mine = rig.box.connection()->world().spawns;
+        const auto& theirs = copy->world().spawns;
+        if (mine.size() != theirs.size()) return false;
+        for (const auto& [id, s] : mine) {
+            const auto it = theirs.find(id);
+            if (it == theirs.end() || it->second.name != s.name) return false;
+        }
+        return true;
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    // A display that came after the box: it asks, and the catch-up builds its copy.
+    REQUIRE(until([&] { return receiver.valid(); }));
+    REQUIRE(until(same_spawns));
+    CHECK(receiver.resyncs_asked() == 1);
+
+    // A spawn while one stream message is lost: the next one shows the gap, the box answers, the copy is rebuilt.
+    drop_next = true;
+    rig.server.zone.send_reliable(net::encode_delete_spawn(102));
+    REQUIRE(until([&] { return !drop_next; })); // (the message was sent and lost)
+    rig.server.zone.send_reliable(net::encode_spawn_doors({}));
+    REQUIRE(until([&] { return receiver.resyncs_asked() == 2 && receiver.valid(); }));
+    REQUIRE(until(same_spawns));
+    CHECK(copy->world().spawns.count(102) == 0);
 }
 
 TEST_CASE("box: a refused login ends the box") {

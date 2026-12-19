@@ -56,11 +56,9 @@ std::size_t packets_size(std::span<const StreamPacket> packets) {
     return n;
 }
 
-std::vector<std::byte> encode_packets(Header header, std::span<const StreamPacket> packets) {
-    header.kind = Kind::Packets;
-    ByteWriter w;
-    w.reserve(packets_size(packets));
-    put_header(w, header);
+namespace {
+
+void put_packets(ByteWriter& w, std::span<const StreamPacket> packets) {
     w.le(static_cast<std::uint32_t>(packets.size()));
     for (const auto& p : packets) {
         w.le(static_cast<std::uint8_t>(p.stream));
@@ -68,6 +66,80 @@ std::vector<std::byte> encode_packets(Header header, std::span<const StreamPacke
         w.le(static_cast<std::uint32_t>(p.packet.data.size()));
         w.bytes(p.packet.data);
     }
+}
+
+} // namespace
+
+std::vector<std::byte> encode_catchup_begin(Header header, std::uint32_t parts) {
+    header.kind = Kind::CatchupBegin;
+    ByteWriter w;
+    put_header(w, header);
+    w.le(parts);
+    return w.take();
+}
+
+std::vector<std::byte> encode_catchup_part(Header header, std::span<const StreamPacket> packets) {
+    header.kind = Kind::CatchupPart;
+    ByteWriter w;
+    w.reserve(packets_size(packets));
+    put_header(w, header);
+    put_packets(w, packets);
+    return w.take();
+}
+
+std::vector<std::byte> encode_catchup_end(Header header, std::uint32_t parts, std::uint64_t live_sequence) {
+    header.kind = Kind::CatchupEnd;
+    ByteWriter w;
+    put_header(w, header);
+    w.le(parts);
+    w.le(live_sequence);
+    return w.take();
+}
+
+std::vector<std::byte> encode_resync(Header header) {
+    header.kind = Kind::Resync;
+    ByteWriter w;
+    put_header(w, header);
+    return w.take();
+}
+
+std::vector<std::vector<std::byte>> encode_catchup(Header header, std::span<const StreamPacket> packets,
+                                                   std::uint64_t live_sequence) {
+    // The parts first (each at most kMaxCatchupPart; a packet larger alone goes in a part of its own).
+    std::vector<std::span<const StreamPacket>> parts;
+    std::size_t start = 0;
+    while (start < packets.size()) {
+        std::size_t end = start;
+        std::size_t size = kHeaderSize + 4;
+        while (end < packets.size()) {
+            const std::size_t add = kPacketOverhead + packets[end].packet.data.size();
+            if (end > start && size + add > kMaxCatchupPart) break;
+            size += add;
+            ++end;
+        }
+        parts.push_back(packets.subspan(start, end - start));
+        start = end;
+    }
+    const auto count = static_cast<std::uint32_t>(parts.size());
+    std::vector<std::vector<std::byte>> out;
+    out.reserve(parts.size() + 2);
+    header.sequence = 0;
+    out.push_back(encode_catchup_begin(header, count));
+    for (std::uint32_t i = 0; i < count; ++i) {
+        header.sequence = i;
+        out.push_back(encode_catchup_part(header, parts[i]));
+    }
+    header.sequence = 0;
+    out.push_back(encode_catchup_end(header, count, live_sequence));
+    return out;
+}
+
+std::vector<std::byte> encode_packets(Header header, std::span<const StreamPacket> packets) {
+    header.kind = Kind::Packets;
+    ByteWriter w;
+    w.reserve(packets_size(packets));
+    put_header(w, header);
+    put_packets(w, packets);
     return w.take();
 }
 
@@ -107,8 +179,8 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
         for (auto& b : h.epoch) b = r.le<std::uint8_t>();
         h.sequence = r.le<std::uint64_t>();
         h.zone_generation = r.le<std::uint32_t>();
-        if (kind == static_cast<std::uint16_t>(Kind::Packets)) {
-            h.kind = Kind::Packets;
+        if (kind == static_cast<std::uint16_t>(Kind::Packets) || kind == static_cast<std::uint16_t>(Kind::CatchupPart)) {
+            h.kind = static_cast<Kind>(kind); // (a part over 1 MiB holds one large packet; kMaxMessage bounds it)
             const auto count = r.le<std::uint32_t>();
             // Each packet takes at least its overhead: a count past what the bytes can hold is refused before
             // anything is reserved for it.
@@ -156,6 +228,17 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             o.endurance = r.le<std::uint32_t>();
             o.max_endurance = r.le<std::uint32_t>();
             m.own = std::move(o);
+        } else if (kind == static_cast<std::uint16_t>(Kind::CatchupBegin)) {
+            h.kind = Kind::CatchupBegin;
+            m.catchup_parts = r.le<std::uint32_t>();
+            if (m.catchup_parts > kMaxCatchupParts) return std::nullopt;
+        } else if (kind == static_cast<std::uint16_t>(Kind::CatchupEnd)) {
+            h.kind = Kind::CatchupEnd;
+            m.catchup_parts = r.le<std::uint32_t>();
+            if (m.catchup_parts > kMaxCatchupParts) return std::nullopt;
+            m.live_sequence = r.le<std::uint64_t>();
+        } else if (kind == static_cast<std::uint16_t>(Kind::Resync)) {
+            h.kind = Kind::Resync;
         } else {
             return std::nullopt;
         }

@@ -347,11 +347,16 @@ BoxLogin::BoxLogin(const GameDir& game, Setup setup)
     : game_(game), setup_(std::move(setup)), body_(game, setup_.config_path) {
     character_ = setup_.character;
     // The stream's taps (app/box_streamer.h): every packet both sessions receive, in the zone generation it came in.
+    // The catch-up log takes the same packets.
     setup_.options.world_packet_tap = [this](const net::AppPacket& p) {
-        if (streamer_ && conn_) streamer_->packet(net::box::Stream::World, p, conn_->xtargets().zone);
+        if (!streamer_ || !conn_) return;
+        streamer_->packet(net::box::Stream::World, p, conn_->xtargets().zone);
+        catchup_.record(net::box::Stream::World, p, conn_->xtargets().zone);
     };
     setup_.options.zone_packet_tap = [this](const net::AppPacket& p) {
-        if (streamer_ && conn_) streamer_->packet(net::box::Stream::Zone, p, conn_->xtargets().zone);
+        if (!streamer_ || !conn_) return;
+        streamer_->packet(net::box::Stream::Zone, p, conn_->xtargets().zone);
+        catchup_.record(net::box::Stream::Zone, p, conn_->xtargets().zone);
     };
     // Its sessions wait on their sockets: a packet is read and the loop woken as it arrives, and a send leaves at once.
     setup_.options.session.wake = &wake_;
@@ -546,7 +551,28 @@ void BoxLogin::update() {
         ui_api_->begin_frame(false);
     }
     if (automation_) automation_->frame();
-    if (streamer_) streamer_->flush(BoxStreamer::Clock::now(), own_state());
+    if (streamer_) {
+        const auto now = BoxStreamer::Clock::now();
+        if (std::exchange(resync_pending_, false)) {
+            // The catch-up: the log, then what only the live state gives right (app/box_streamer.h).
+            std::vector<net::box::StreamPacket> packets = catchup_.packets();
+            if (conn_) {
+                const auto unix_now = std::chrono::duration_cast<std::chrono::seconds>(
+                                          std::chrono::system_clock::now().time_since_epoch()).count();
+                for (auto& p : live_catchup_packets(*conn_, unix_now, net::GameConnection::now_ms()))
+                    packets.push_back(std::move(p));
+            }
+            streamer_->send_catchup(now, own_state(), packets, conn_ ? conn_->xtargets().zone : 0);
+        }
+        streamer_->flush(now, own_state());
+    }
+}
+
+void BoxLogin::stream_request(std::span<const std::byte> bytes) {
+    const auto m = net::box::parse_box_message(bytes);
+    if (!m || m->header.kind != net::box::Kind::Resync) return;
+    log::info("box: the display asks for a resync (after {})", m->header.sequence);
+    resync_pending_ = true;
 }
 
 void BoxLogin::set_stream_sink(std::function<void(std::vector<std::byte>)> send) {
@@ -655,6 +681,7 @@ void BoxLogin::update_login() {
         login_.reset();
         if (setup_.adjust_ticket) setup_.adjust_ticket(ticket);
         conn_ = std::make_unique<net::GameConnection>(game_, setup_.options);
+        catchup_.clear(); // a new login: nothing of the last one's
         // As the window's (ClientApp::apply_options): hailstone.ini's game.send_stop_at_once.
         conn_->set_send_stop_at_once(body_.config().get_bool("game.send_stop_at_once", true));
         conn_->start(ticket);

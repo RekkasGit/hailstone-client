@@ -5,8 +5,9 @@
 // that is short, past its limits, of another format version or with bytes left over is refused (nullopt), which
 // the display treats as a gap in the stream.
 //
-// Built so far (step 1d): the box's forwarded packets, one batch a tick, and its own state. The catch-up log, the
-// chat snapshot, the lockstep frames, remote windows and the display's commands come with the steps that use them.
+// Built so far: the box's forwarded packets, one batch a tick, and its own state (step 1d); the catch-up log in
+// parts and the display's resync request (1e). The chat snapshot, the lockstep frames, remote windows and the
+// display's commands come with the steps that use them.
 
 #include <array>
 #include <cstddef>
@@ -25,10 +26,21 @@ inline constexpr std::uint16_t kFormatVersion = 1;
 // From the previous work until measured: a message at most 8 MiB.
 inline constexpr std::size_t kMaxMessage = std::size_t{8} << 20;
 inline constexpr std::size_t kMaxCharacterName = 64;
+// A catch-up part, at most (the design's 1 MiB): a zone-in's burst goes in several.
+inline constexpr std::size_t kMaxCatchupPart = std::size_t{1} << 20;
+inline constexpr std::uint32_t kMaxCatchupParts = 4096;
 
 enum class Kind : std::uint16_t {
     Packets = 1,  // a batch of one tick's forwarded packets
     OwnState = 2, // the box's own state, the whole record each time it changes
+    // The catch-up log (box to display): begin (how many parts), the parts (packets, numbered by the header's
+    // sequence from 0), end (the parts again, and the live stream's sequence it goes on from). The live stream's
+    // messages around it keep their own numbering.
+    CatchupBegin = 3,
+    CatchupPart = 4,
+    CatchupEnd = 5,
+    // Display to box: build my copy again (the header's epoch is the copy's, its sequence the last good one).
+    Resync = 16,
 };
 
 // A box run's presence uuid as 16 bytes: a new epoch is a new copy.
@@ -76,8 +88,10 @@ struct OwnState {
 
 struct Message {
     Header header;
-    std::vector<StreamPacket> packets; // Kind::Packets
+    std::vector<StreamPacket> packets; // Kind::Packets, Kind::CatchupPart
     std::optional<OwnState> own;       // Kind::OwnState
+    std::uint32_t catchup_parts = 0;   // Kind::CatchupBegin, Kind::CatchupEnd
+    std::uint64_t live_sequence = 0;   // Kind::CatchupEnd
 };
 
 // header.kind is set by each. A batch whose encoding would pass kMaxMessage is the caller's to split
@@ -85,6 +99,14 @@ struct Message {
 std::vector<std::byte> encode_packets(Header header, std::span<const StreamPacket> packets);
 std::vector<std::byte> encode_own_state(Header header, const OwnState& own);
 std::size_t packets_size(std::span<const StreamPacket> packets);
+std::vector<std::byte> encode_catchup_begin(Header header, std::uint32_t parts);
+std::vector<std::byte> encode_catchup_part(Header header, std::span<const StreamPacket> packets);
+std::vector<std::byte> encode_catchup_end(Header header, std::uint32_t parts, std::uint64_t live_sequence);
+std::vector<std::byte> encode_resync(Header header);
+// The whole catch-up of `packets`: begin, parts of at most kMaxCatchupPart, end. `header` gives the epoch and zone
+// generation; `live_sequence` is the next live message's.
+std::vector<std::vector<std::byte>> encode_catchup(Header header, std::span<const StreamPacket> packets,
+                                                   std::uint64_t live_sequence);
 
 std::optional<Message> parse_box_message(std::span<const std::byte> bytes);
 

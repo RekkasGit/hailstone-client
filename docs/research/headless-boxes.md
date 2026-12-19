@@ -640,6 +640,32 @@ Measurements are made in the step whose decision they inform, not before any cod
      and the resync request. Tested: a dropped message is followed by a resync and a copy equal to a fresh one.
      Checked against a live login: a copy built from the catch-up log after a zone change matches one kept live,
      which settles the once-per-login list ("Open").
+     Done:
+     - `net/box_catchup.h` (`CatchupLog`): what the forwarding table logs (`keep`, or `latest` by key), in the order
+       received. A new zone generation drops the zone's entries; a `DeleteSpawn` drops the entries keyed by its spawn
+       (position, hit points, appearance, wear, death) and stays itself, since the spawn may have come in a
+       `ZoneSpawns` batch; a new connection clears it all. A key that cannot be read keeps the packet. Erased entries
+       are compacted once they are most of the list.
+     - `live_catchup_packets` (`app/box_streamer.h`) makes from the box's state, at the catch-up: the time of day,
+       the AA table, the abilities owned, AA experience, the AA timers started (as `AltAdvState::set_timer` reads
+       them back), and every buff slot (time left now, or removed when empty, since the copy's profile may hold
+       buffs that have faded). Not yet: the target's and pet's buffs and the discipline, linked, item recast,
+       tribute, mercenary and task timers, which the copy lacks until their next live packet.
+     - Messages: `CatchupBegin` (parts), `CatchupPart` (packets, at most 1 MiB, numbered from 0), `CatchupEnd`
+       (parts again, and the live sequence it goes on from), and the display's `Resync` (its epoch and last good
+       sequence). The box answers a resync at its next pass: what it gathered goes first, then the catch-up, then
+       its own state again.
+     - `net/box_receiver.h` (`StreamReceiver`), the display's end: a gap, an unreadable message or a new epoch makes
+       the copy invalid and asks for a resync (once, again after 1 s unanswered); live messages wait until the
+       catch-up's end; a part missing or out of order is refused; old and repeated messages are dropped.
+     - The box logs only while it has a stream (a sink): a display started after its boxes is the step that gives
+       boxes a sink from their start (2). The log's memory in a busy zone is to measure with the rest ("The display's
+       copies").
+     - Tested: the log's keeping, keys, scopes and despawns, and 20,000 updates compacted to one per spawn; the
+       catch-up's parts round trip; the receiver's new display, gaps, bad bytes, retries, a restarted box and a
+       missing part; against the mock, a display that came after the box builds its copy from the catch-up, and
+       after a lost message asks again and rebuilds a copy whose spawns match the box's, a despawn included.
+     - Not checked live: the once-per-login list ("Open") and a copy built after a zone change against one kept live.
 2. **The display's copy.** A mirror `Session` and `start_observe` (Prior work); copies decoded on worker threads;
    view only. Tested: a box and a display against the mock server, the copy's `WorldState` equal to the box's,
    through a zone change and a resync. Measured: one copy's memory and the decode cost of 20 streams in a busy
