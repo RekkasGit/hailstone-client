@@ -2875,6 +2875,10 @@ TEST_CASE("UI packs (modern): Options global search edits settings and finds nat
         assert(not labels["Field of View"])
     )lua");
     CHECK(volume_writes == std::vector<int>{53});
+    search("luclin wood elf");
+    run(R"lua(assert(labels["Luclin Wood Elf Male"] and labels["Luclin Wood Elf Female"]))lua");
+    search("server chat filtering");
+    run(R"lua(assert(labels["Server Chat Filtering"]))lua");
     search("target ring");
     run(R"lua(
         assert(headings["Target Ring"])

@@ -1465,6 +1465,13 @@ unset).
 Yours are those you cast or that land on you; others go by the caster's kind (pets and mercenaries included), or the
 struck spawn's when the caster is unknown.
 
+#### Shared graphics settings
+
+Under Options > Graphics & Display > Advanced rendering, choose Luclin player models by race and sex, Luclin
+elementals, multi-pass lighting and spell and actor particle opacity. Gamepad has these under Models and Display.
+These settings apply to all characters after a restart. Turning off Luclin player models keeps the individual
+choices. Opacity ranges from 0 to 100 percent and is independent of the particle density sets below.
+
 #### Particles: particle sets
 
 Hailstone's own (the original has one value for each setting): the six particle settings (spell, environment and actor

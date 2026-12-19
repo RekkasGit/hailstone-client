@@ -445,3 +445,18 @@ TEST_CASE("UI packs (gamepad): the login screen forgets a saved account after a 
         CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
     }
 }
+
+TEST_CASE("UI packs (gamepad): Luclin model switches keep individual choices when disabled") {
+    PackFixture f({{"options.section", "Models (restart)"}});
+    f.options = {{"AllLuclinPcModelsOff", 0}, {"UseLuclinElementals", 1}, {"UseLuclinWoodElfFemale", 1}};
+    f.s->api.show("OptionsWindow", true);
+    f.s->frames(3);
+    REQUIRE(f.no_errors());
+    REQUIRE(f.drew("Wood Elf female"));
+    f.click_row("setting:UseLuclinWoodElfFemale");
+    CHECK(f.options["UseLuclinWoodElfFemale"] == 0);
+    f.click_row("setting:AllLuclinPcModelsOff");
+    CHECK(f.options["AllLuclinPcModelsOff"] == 1);
+    CHECK(f.options["UseLuclinWoodElfFemale"] == 0);
+    CHECK(f.options["UseLuclinElementals"] == 1);
+}
