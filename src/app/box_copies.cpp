@@ -1,5 +1,6 @@
 #include "app/box_copies.h"
 
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -25,8 +26,8 @@ BoxCopy::BoxCopy(const GameDir& game, net::ConnectionOptions options, std::strin
 }
 
 std::optional<std::vector<std::byte>> BoxCopy::receive(std::span<const std::byte> bytes, Clock::time_point now) {
-    // Not drawn: what it changes is no HUD's (a drawn copy, attached, is step 3's).
-    const core::ui_revision::Mute mute;
+    // Not drawn: what it changes is no HUD's.
+    const core::ui_revision::Mute mute(!drawn_);
     auto r = receiver_.receive(bytes, now);
     if (r.reset) {
         world_feed_ = std::make_shared<net::MirrorSession::Feed>();
@@ -44,9 +45,21 @@ std::optional<std::vector<std::byte>> BoxCopy::receive(std::span<const std::byte
         conn_->update();
         if (r.own) conn_->apply_own_state(*r.own);
         if (r.possessions) conn_->apply_own_possessions(*r.possessions);
-        drop_requests();
+        if (!drawn_) drop_requests();
     }
     return std::move(r.resync);
+}
+
+void BoxCopy::set_drawn(bool on) {
+    if (on == drawn_) return;
+    drawn_ = on;
+    options_.presentation = on; // (a connection built again by a resync)
+    if (conn_) conn_->set_presentation(on);
+    if (on) {
+        core::ui_revision::bump_game();
+    } else if (conn_) {
+        drop_requests();
+    }
 }
 
 void BoxCopy::drop_requests() {
@@ -83,6 +96,14 @@ struct BoxCopiesWorker {
     std::map<net::box::Epoch, net::box::OwnState> own;
     std::optional<BoxCopies::CopyState> state;
     std::optional<net::box::Epoch> attach_request;
+    // Attaching (step 3b): the box shown, as the frame last said; the attached copy handed over and not taken yet;
+    // the box's messages for the copy the frame holds; a copy the frame gave back; what the frame asks of the box.
+    std::optional<std::optional<net::box::Epoch>> attach_in;
+    std::unique_ptr<BoxCopy> handover;
+    net::box::Epoch handover_epoch{};
+    std::vector<std::vector<std::byte>> to_frame;
+    std::unique_ptr<BoxCopy> returned;
+    std::vector<std::pair<net::box::Epoch, std::vector<std::byte>>> from_frame;
 
     // The copy, under its own lock: the worker holds it while it applies a batch, with_copy while it reads.
     mutable std::mutex copy_mutex;
@@ -92,12 +113,24 @@ struct BoxCopiesWorker {
     // The worker's own.
     std::map<net::box::Epoch, Box> boxes;
     std::optional<net::box::Epoch> kept;
+    std::optional<net::box::Epoch> attached;
+    bool lent = false; // the kept copy is the frame's (handed over, or waiting to be)
+    BoxCopies::CopyState lent_state;
+    std::vector<std::vector<std::byte>> to_box; // the copy's resyncs, sent at the end of the pass
+
+    net::box::Watch watch_of(const net::box::Epoch& epoch) const {
+        return attached == epoch ? net::box::Watch::Attached : net::box::Watch::Copy;
+    }
 
     void run();
     void take_boxes(std::vector<Box> in, Clock::time_point now);
     void take_keep(std::optional<net::box::Epoch> epoch, Clock::time_point now);
     void make_copy(Clock::time_point now); // the kept box's, when it is known and has none
     void drop_copy();
+    void take_attach(std::optional<net::box::Epoch> epoch, Clock::time_point now);
+    void take_back(std::unique_ptr<BoxCopy> back, std::vector<std::vector<std::byte>> left, Clock::time_point now);
+    void forget_lent(); // the frame's copy dropped there (its box gone)
+    void hand_over();
 };
 
 void BoxCopiesWorker::drop_copy() {
@@ -105,8 +138,56 @@ void BoxCopiesWorker::drop_copy() {
     copy.reset();
 }
 
+void BoxCopiesWorker::forget_lent() {
+    lent = false;
+    std::lock_guard g(mutex);
+    handover.reset();
+    to_frame.clear();
+    returned.reset();
+}
+
+void BoxCopiesWorker::take_back(std::unique_ptr<BoxCopy> back, std::vector<std::vector<std::byte>> left,
+                                Clock::time_point now) {
+    if (!lent) return; // (its box went meanwhile)
+    lent = false;
+    // What the frame had not taken yet, in order, before anything newer.
+    for (auto& m : left)
+        if (auto r = back->receive(m, now)) to_box.push_back(std::move(*r));
+    std::lock_guard g(copy_mutex);
+    copy = std::move(back);
+}
+
+void BoxCopiesWorker::hand_over() {
+    if (!attached || lent || kept != attached) return;
+    std::unique_ptr<BoxCopy> c;
+    {
+        std::lock_guard g(copy_mutex);
+        if (!copy || copy_epoch != *attached || !copy->valid()) return;
+        lent_state = {copy_epoch, true, copy->builds(), copy->receiver().resyncs_asked(), true};
+        c = std::move(copy);
+    }
+    lent = true;
+    std::lock_guard g(mutex);
+    handover = std::move(c);
+    handover_epoch = *attached;
+}
+
+void BoxCopiesWorker::take_attach(std::optional<net::box::Epoch> epoch, Clock::time_point now) {
+    if (epoch == attached) return;
+    const auto was = attached;
+    attached = epoch;
+    if (epoch) {
+        // The box attached is the one kept: another kept copy is dropped, this one built if it has none.
+        take_keep(epoch, now);
+        if (boxes.contains(*epoch)) link->set_watch(*epoch, net::box::Watch::Attached, now);
+    } else if (was && kept == was && boxes.contains(*was)) {
+        // Detached: kept, back to the filtered stream.
+        link->set_watch(*was, net::box::Watch::Copy, now);
+    }
+}
+
 void BoxCopiesWorker::make_copy(Clock::time_point now) {
-    if (!kept) return;
+    if (!kept || lent) return; // (lent: the frame has it)
     const auto it = boxes.find(*kept);
     if (it == boxes.end()) return; // (made once its status is read)
     // Every copy reads the same game files: the window's connection's when it gave them, else one load here.
@@ -115,10 +196,11 @@ void BoxCopiesWorker::make_copy(Clock::time_point now) {
         std::lock_guard g(copy_mutex);
         if (copy && copy_epoch == *kept) return;
         copy = std::make_unique<BoxCopy>(game, options, it->second.character);
+        copy->expect_catchup(now);
         copy_epoch = *kept;
     }
     // A watch from none to a copy: the box answers with the catch-up unasked.
-    link->set_watch(*kept, net::box::Watch::Copy, now);
+    link->set_watch(*kept, watch_of(*kept), now);
 }
 
 void BoxCopiesWorker::take_boxes(std::vector<Box> in, Clock::time_point now) {
@@ -133,6 +215,10 @@ void BoxCopiesWorker::take_boxes(std::vector<Box> in, Clock::time_point now) {
             if (attach_request == epoch) attach_request.reset();
         }
         if (kept == epoch) drop_copy();
+        if (attached == epoch) {
+            attached.reset();
+            forget_lent();
+        }
     }
     for (const auto& [epoch, b] : next) link->add_box(epoch, b.port); // (again for a new port; nothing for the same)
     boxes = std::move(next);
@@ -141,6 +227,7 @@ void BoxCopiesWorker::take_boxes(std::vector<Box> in, Clock::time_point now) {
 
 void BoxCopiesWorker::take_keep(std::optional<net::box::Epoch> epoch, Clock::time_point now) {
     if (epoch == kept) return;
+    if (attached && epoch != attached) return; // (the attached box is the one kept)
     if (kept) {
         // The copy dropped, and the box's stream with it: back to its own state alone.
         if (boxes.contains(*kept)) link->set_watch(*kept, net::box::Watch::None, now);
@@ -155,21 +242,33 @@ void BoxCopiesWorker::run() {
     const core::ui_revision::Mute mute;
     for (;;) {
         std::optional<std::vector<Box>> new_boxes;
-        std::optional<std::optional<net::box::Epoch>> new_keep;
+        std::optional<std::optional<net::box::Epoch>> new_keep, new_attach;
+        std::unique_ptr<BoxCopy> back;
+        std::vector<std::vector<std::byte>> left;
+        std::vector<std::pair<net::box::Epoch, std::vector<std::byte>>> asked;
         {
             std::lock_guard g(mutex);
             if (stop) break;
             new_boxes.swap(boxes_in);
             new_keep.swap(keep_in);
+            new_attach.swap(attach_in);
+            back = std::move(returned);
+            // Handed over but never taken: the frame attached elsewhere first (it takes only its own box's).
+            if (!back && new_attach && *new_attach != attached && handover) back = std::move(handover);
+            if (back) left.swap(to_frame);
+            asked.swap(from_frame);
         }
         auto now = Clock::now();
+        if (back) take_back(std::move(back), std::move(left), now);
         if (new_boxes) take_boxes(std::move(*new_boxes), now);
         if (new_keep) take_keep(*new_keep, now);
+        if (new_attach) take_attach(*new_attach, now);
+        for (auto& [epoch, m] : asked) link->send(epoch, std::move(m));
 
         auto messages = link->receive();
         now = Clock::now();
         std::vector<std::pair<net::box::Epoch, net::box::OwnState>> owns;
-        std::vector<std::vector<std::byte>> to_box;
+        std::vector<std::vector<std::byte>> for_frame;
         {
             std::lock_guard g(copy_mutex);
             for (auto& in : messages) {
@@ -182,19 +281,30 @@ void BoxCopiesWorker::run() {
                 }
                 if (kind == static_cast<std::uint16_t>(net::box::Kind::OwnState))
                     if (auto m = net::box::parse_box_message(in.message); m && m->own) owns.emplace_back(in.box, *m->own);
-                if (copy && in.box == copy_epoch)
+                if (in.box != copy_epoch) continue;
+                if (copy) {
                     if (auto r = copy->receive(in.message, now)) to_box.push_back(std::move(*r));
+                } else if (lent) {
+                    for_frame.push_back(std::move(in.message)); // (the frame's copy applies it)
+                }
             }
             if (copy)
                 if (auto r = copy->tick(now)) to_box.push_back(std::move(*r));
             std::optional<BoxCopies::CopyState> s;
-            if (copy) s = BoxCopies::CopyState{copy_epoch, copy->valid(), copy->builds(), copy->receiver().resyncs_asked()};
+            if (copy)
+                s = BoxCopies::CopyState{copy_epoch, copy->valid(), copy->builds(), copy->receiver().resyncs_asked(),
+                                         false};
+            else if (lent) s = lent_state;
             std::lock_guard g2(mutex);
             for (auto& [epoch, o] : owns)
                 if (boxes.contains(epoch)) own[epoch] = std::move(o);
+            for (auto& m : for_frame) to_frame.push_back(std::move(m));
             state = s;
         }
         for (auto& m : to_box) link->send(copy_epoch, std::move(m));
+        to_box.clear();
+        // Attached and valid: the copy is the frame's from the next message on.
+        hand_over();
         link->tick(now);
         wake.wait_until(Clock::now() + kWorkerTick);
     }
@@ -231,11 +341,62 @@ BoxCopies::~BoxCopies() {
 std::uint16_t BoxCopies::port() const { return worker_->link->port(); }
 
 void BoxCopies::set_boxes(std::vector<Box> boxes) {
+    const auto is_attached = [&](const Box& b) { return b.epoch == *attached_box_; };
+    if (attached_box_ && std::none_of(boxes.begin(), boxes.end(), is_attached)) {
+        // The attached box gone: its copy with it (the worker forgets its side as it drops the box).
+        attached_.reset();
+        attached_box_.reset();
+        std::lock_guard g(worker_->mutex);
+        worker_->attach_in = std::nullopt;
+    }
     {
         std::lock_guard g(worker_->mutex);
         worker_->boxes_in = std::move(boxes);
     }
     worker_->wake.notify();
+}
+
+void BoxCopies::attach(std::optional<net::box::Epoch> epoch) {
+    if (epoch == attached_box_) return;
+    std::unique_ptr<BoxCopy> back = std::move(attached_);
+    if (back) back->set_drawn(false);
+    attached_box_ = epoch;
+    {
+        std::lock_guard g(worker_->mutex);
+        worker_->attach_in = epoch;
+        if (back) worker_->returned = std::move(back);
+    }
+    worker_->wake.notify();
+}
+
+BoxCopies::Update BoxCopies::update(Clock::time_point now) {
+    Update u;
+    if (!attached_box_) return u;
+    std::vector<std::vector<std::byte>> messages;
+    {
+        std::lock_guard g(worker_->mutex);
+        if (!attached_ && worker_->handover && worker_->handover_epoch == *attached_box_) {
+            attached_ = std::move(worker_->handover);
+            u.handed_over = true;
+        }
+        if (attached_) messages.swap(worker_->to_frame);
+    }
+    if (!attached_) return u;
+    if (u.handed_over) attached_->set_drawn(true);
+    const int builds = attached_->builds();
+    std::vector<std::vector<std::byte>> asked;
+    for (auto& m : messages)
+        if (auto r = attached_->receive(m, now)) asked.push_back(std::move(*r));
+    if (auto r = attached_->tick(now)) asked.push_back(std::move(*r));
+    u.rebuilt = attached_->builds() != builds;
+    if (!asked.empty()) {
+        {
+            std::lock_guard g(worker_->mutex);
+            for (auto& m : asked) worker_->from_frame.emplace_back(*attached_box_, std::move(m));
+        }
+        worker_->wake.notify();
+    }
+    return u;
 }
 
 void BoxCopies::keep(std::optional<net::box::Epoch> epoch) {

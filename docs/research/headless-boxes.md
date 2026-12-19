@@ -310,20 +310,23 @@ states at once, its own and the copy, and every system that reads `conn_` would 
 removes that case by making the played character a box too. Until then a window in the world does not attach.
 
 **Who owns the attached copy (proposed): the frame.** The copy is built and kept on the `BoxCopies` worker (2e). On
-attach, once it is valid, the worker hands it to the frame, which then applies that box's stream itself, between
-frames, as it applies its own connection's packets today; on detach it goes back to the worker as the kept copy. No
-lock is held per frame, and nothing the renderer or UI reads changes under it. The cost is small: in 2f a copy took
-about 1.4 us per forwarded packet, 35 KB/s attached, so a busy zone's stream is some tens of microseconds a frame. The
-catch-up (about 2 ms for 300 spawns) stays on the worker. The alternatives were a lock the frame and the worker share
-(every reader of the world would run under it) or the worker applying batches only between frames (the frame waits
-on the worker).
+attach, once it is valid, the worker hands it to the frame, which then applies that box's stream itself, between frames,
+as it applies its own connection's packets today; on detach it goes back to the worker as the kept copy. No lock is held
+per frame, and nothing the renderer or UI reads changes under it. The cost is small: in 2f a copy took about 1.4 us per
+forwarded packet, 35 KB/s attached, so a busy zone's stream is some tens of microseconds a frame. The catch-up (about 2
+ms for 300 spawns) stays on the worker; a resync after a gap while attached (a lost message on loopback, rare) is
+applied on the frame: the frame's copy asks for it and builds its connection again from the catch-up
+(`BoxCopies::Update::rebuilt`), which the window then puts in `conn_` again. The alternatives were a lock the frame and
+the worker share (every reader of the world would run under it) or the worker applying batches only between frames (the
+frame waits on the worker).
 
 **How the window shows it: `conn_` becomes the copy.** The window reads its connection through `conn_` in about 1,050
 places in 24 files; rather than change them, the attached copy's `GameConnection` is moved into `conn_` while attached
 and back out on detach (the frame's `BoxCopy` keeps feeding it through its mirror sessions). Then:
 
-- the zone loads through the usual path: the copy's catch-up is a zone-in burst, so `take_zone_to_load` gives the zone
-  and the loading screen runs as after a login; a zone change in the box (a new zone generation) does the same;
+- the zone loads through the usual path, as after a login: on the hand-over from the copy's own zone (the catch-up was
+  applied on the worker, not drawn, which let its zone to load go), and on a zone change in the box (a new zone
+  generation, applied drawn) from `take_zone_to_load`;
 - the server's asset overlay is the set's server's (`set_overlay_links`), as a login sets it;
 - the copy's presentation is on (`set_presentation(true)`) and it is not muted, so sounds, effects and the HUD's
   revisions work as for a window's own connection; every revision is bumped on the switch, so no cached window keeps
@@ -973,10 +976,25 @@ Measurements are made in the step whose decision they inform, not before any cod
        build or none is refused with a reason; against the mock and over the link, `/foreground` with no display
        does nothing, one from another run's epoch is dropped, one from the box is taken once, and the TLO follows
        the watch.
-   - 3b, the frame-owned copy. `BoxCopies` hands a valid copy to the frame and takes it back; the frame applies that
-     box's messages (the worker passes them on unapplied) and sends its resyncs. `BoxCopy::set_drawn` turns the
-     presentation and the revisions on or off. Tested: a copy handed over and back stays equal to the box's and is
-     built once; a drawn copy keeps its cues for the take and bumps revisions; a kept one does neither.
+   - 3b, the frame-owned copy. Done, not yet used by the window (3d):
+     - `BoxCopies::attach(epoch)` (none: detach): the box is watched as attached and kept, its copy built on the
+       worker; once valid the worker hands it over, and `BoxCopies::update` (the frame's, once a pass) takes it,
+       applies the box's messages the worker passed on unapplied, asks its resyncs and says when the copy arrived or
+       a resync built its connection again. `attached()` is the frame's copy.
+     - Detaching or attaching another gives it back to the worker, not drawn, as the kept copy; the messages the
+       frame had not taken are applied first, in order. A copy handed over but never taken (the frame attached
+       elsewhere first) goes back the same way. A box gone from `set_boxes` detaches, its copy dropped. `keep` is
+       ignored while a box is attached (the attached box is the one kept).
+     - `BoxCopy::set_drawn`: presentation on and revisions bumped (every game revision once on the switch), and
+       what the window takes kept; off, as before.
+     - A new copy expects the catch-up its watch brings (`StreamReceiver::expect_catchup`): the box's own state,
+       which answers the watch and can arrive first, no longer asks for a second catch-up (a copy was built twice).
+     - Tested against the mock over the link: attached, the frame's copy equals the box's, is drawn, built once and
+       bumps revisions as the stream applies; detached, the worker's copy equals the box's, is not drawn and is not
+       built again; attached again, the same copy; a gap (a forged message from ahead) is mended on the frame by a
+       resync that builds it again, drawn; the box gone drops it; a copy never taken goes back to the worker with
+       what the frame did not apply; a change to the boxes while attached builds no second copy on the worker. A receiver
+       expecting a catch-up asks for none until kResyncRetry passes. A kept copy bumping nothing is 2e's test.
    - 3c, chat. The box's ring of lines and the new message (the ring, then each line); the copy's own lines dropped;
      the display's chat from the box's lines. Tested: the ring's bounds per channel; on attach the ring then the live
      lines, in order, none twice; a script's echo in the box reaches the display.

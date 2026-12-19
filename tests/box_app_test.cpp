@@ -951,6 +951,176 @@ TEST_CASE("box: the display's worker keeps every box's own state and one copy; d
     REQUIRE(until([&] { return copies->own_states().empty(); }));
 }
 
+TEST_CASE("box: an attached copy is handed to the frame, applied there and drawn, and back to the worker kept") {
+    if (!platform::ZmqPubSub::available()) {
+        MESSAGE("built without ZeroMQ: the stream link is not tested");
+        return;
+    }
+    BoxRig rig("Gennro", MockConfig::standard());
+    std::string error;
+    auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
+    REQUIRE_MESSAGE(copies, error);
+    auto link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    const net::box::Epoch epoch = link->epoch();
+    link->set_display(copies->port());
+    copies->set_boxes({{epoch, link->port(), "Gennro"}});
+    auto revisions = [] {
+        std::vector<std::uint64_t> r;
+        for (std::size_t i = 0; i < static_cast<std::size_t>(core::ui_revision::Source::Count); ++i)
+            r.push_back(core::ui_revision::get(static_cast<core::ui_revision::Source>(i)));
+        return r;
+    };
+    int handed = 0, rebuilt = 0, bumped = 0;
+    auto pass = [&] {
+        link->update();
+        rig.step(); // (the box's own connection bumps as a window's would: only the frame's update is counted)
+        link->wait(1);
+        const auto before = revisions();
+        const auto u = copies->update(app::BoxCopies::Clock::now());
+        if (revisions() != before) ++bumped;
+        handed += u.handed_over ? 1 : 0;
+        rebuilt += u.rebuilt ? 1 : 0;
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    auto frame_same = [&] {
+        const app::BoxCopy* c = copies->attached();
+        return c && c->valid() && c->connection() &&
+               copy_differences(*rig.box.connection(), *c->connection()).empty();
+    };
+    auto kept_same = [&] {
+        const auto st = copies->copy_state();
+        if (!st || !st->valid || st->lent) return false;
+        std::vector<std::string> diff{"not read"};
+        copies->with_copy([&](const net::GameConnection& c) { diff = copy_differences(*rig.box.connection(), c); });
+        return diff.empty();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    REQUIRE(until([&] { return copies->own_states().contains(epoch); })); // (each end hears the other)
+
+    // Attached: the box watched as attached, its copy built on the worker and handed to the frame once valid, drawn.
+    copies->attach(epoch);
+    CHECK(copies->attached_box() == epoch);
+    REQUIRE(until(frame_same));
+    CHECK(handed == 1);
+    CHECK(rig.box.streamer()->watch() == net::box::Watch::Attached);
+    CHECK(copies->attached()->drawn());
+    CHECK(copies->attached()->connection()->presentation());
+    CHECK(copies->attached()->builds() == 1);
+    CHECK_FALSE(copies->with_copy([](const net::GameConnection&) {})); // (the frame's, not the worker's)
+    REQUIRE(until([&] { return copies->copy_state() && copies->copy_state()->lent; }));
+    CHECK(copies->copy_state()->epoch == epoch);
+
+    // Live, applied on the frame: a spawn gone reaches the frame's copy, and the HUD hears of it.
+    bumped = 0;
+    rig.server.zone.send_reliable(net::encode_delete_spawn(102));
+    REQUIRE(until([&] { return copies->attached()->connection()->world().spawns.count(102) == 0 && frame_same(); }));
+    CHECK(bumped > 0);
+
+    // Detached: back to the worker as the kept copy, not drawn, the box's watch a copy's; not built again.
+    copies->attach(std::nullopt);
+    CHECK_FALSE(copies->attached());
+    REQUIRE(until([&] { return kept_same() && rig.box.streamer()->watch() == net::box::Watch::Copy; }));
+    CHECK(copies->copy_state()->builds == 1);
+    bool presenting = true;
+    copies->with_copy([&](const net::GameConnection& c) { presenting = c.presentation(); });
+    CHECK_FALSE(presenting);
+    // Kept, the stream is applied on the worker again.
+    rig.server.zone.send_reliable(net::encode_delete_spawn(101));
+    REQUIRE(until([&] {
+        bool gone = false;
+        copies->with_copy([&](const net::GameConnection& c) { gone = c.world().spawns.count(101) == 0; });
+        return gone && kept_same();
+    }));
+
+    // Attached again: the same copy handed over again, not built again.
+    copies->attach(epoch);
+    REQUIRE(until(frame_same));
+    CHECK(handed == 2);
+    CHECK(copies->attached()->builds() == 1);
+    // (the frame may take it before the box has read its watch)
+    REQUIRE(until([&] { return rig.box.streamer()->watch() == net::box::Watch::Attached; }));
+
+    // A gap in what reaches the frame's copy (a message from far ahead, as if those between were lost): the frame
+    // asks for the resync, and the catch-up builds its connection again, equal to the box's. The forged message comes
+    // from a socket the display subscribes to as another box's, under the attached box's epoch.
+    {
+        const net::box::Epoch stranger = net::box::new_epoch();
+        auto other = net::box::LinkSocket::open(net::box::box_topic(stranger), nullptr, error);
+        REQUIRE_MESSAGE(other, error);
+        copies->set_boxes({{epoch, link->port(), "Gennro"}, {stranger, other->port(), "Nobody"}});
+        net::box::Header h;
+        h.epoch = epoch;
+        h.sequence = copies->attached()->receiver().expected() + 1000;
+        h.zone_generation = copies->attached()->receiver().zone_generation();
+        const auto resyncs = copies->attached()->receiver().resyncs_asked();
+        REQUIRE(until([&] {
+            other->publish(std::string(net::box::kStreamTopic), net::box::encode_packets(h, {}));
+            return copies->attached()->receiver().resyncs_asked() > resyncs;
+        }));
+        copies->set_boxes({{epoch, link->port(), "Gennro"}});
+    }
+    REQUIRE(until([&] { return rebuilt > 0 && frame_same(); }));
+    CHECK(copies->attached()->builds() >= 2); // (a forged message still on its way may make another gap)
+    CHECK(copies->attached()->connection()->presentation()); // (built again drawn)
+    CHECK(handed == 2);
+
+    // The box gone: detached, its copy dropped with it.
+    copies->set_boxes({});
+    CHECK_FALSE(copies->attached());
+    CHECK_FALSE(copies->attached_box());
+    REQUIRE(until([&] { return !copies->copy_state() && copies->own_states().empty(); }));
+}
+
+TEST_CASE("box: attaching elsewhere before the copy is taken leaves it with the worker") {
+    if (!platform::ZmqPubSub::available()) {
+        MESSAGE("built without ZeroMQ: the stream link is not tested");
+        return;
+    }
+    BoxRig rig("Gennro", MockConfig::standard());
+    std::string error;
+    auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
+    REQUIRE_MESSAGE(copies, error);
+    auto link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    const net::box::Epoch epoch = link->epoch();
+    link->set_display(copies->port());
+    copies->set_boxes({{epoch, link->port(), "Gennro"}});
+    // The frame does not update: the copy is handed over but never taken.
+    auto pass = [&] {
+        link->update();
+        rig.step();
+        link->wait(1);
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    copies->attach(epoch);
+    REQUIRE(until([&] { return copies->copy_state() && copies->copy_state()->lent; }));
+    // Messages for the frame meanwhile (a spawn gone), which it never takes.
+    rig.server.zone.send_reliable(net::encode_delete_spawn(102));
+    for (int i = 0; i < 20; ++i) pass();
+
+    // Detached before taking it: the worker takes it back, with what the frame did not apply, as the kept copy.
+    copies->attach(std::nullopt);
+    REQUIRE(until([&] {
+        const auto st = copies->copy_state();
+        if (!st || !st->valid || st->lent) return false;
+        std::vector<std::string> diff{"not read"};
+        copies->with_copy([&](const net::GameConnection& c) { diff = copy_differences(*rig.box.connection(), c); });
+        return diff.empty();
+    }));
+    CHECK(copies->copy_state()->builds == 1);
+    // The update after takes nothing.
+    CHECK_FALSE(copies->update(app::BoxCopies::Clock::now()).handed_over);
+    CHECK_FALSE(copies->attached());
+}
+
 TEST_CASE("box: /foreground in a box asks the display to attach; ${EverQuest.Foreground} is whether it is") {
     if (!platform::ZmqPubSub::available()) {
         MESSAGE("built without ZeroMQ: the stream link is not tested");

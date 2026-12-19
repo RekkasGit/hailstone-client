@@ -187,6 +187,28 @@ TEST_CASE("Stream receiver: a new display asks for a resync, builds from the cat
     CHECK(r.resyncs_asked() == 1);
 }
 
+TEST_CASE("Stream receiver: a catch-up expected unasked is not asked for, unless it does not come") {
+    BoxSide box;
+    box::StreamReceiver r;
+    const auto now = box::StreamReceiver::Clock::now();
+    r.expect_catchup(now);
+    // What comes ahead of it (the box's own state, answering the watch) asks for nothing.
+    auto ahead = r.receive(box.live(Op::HPUpdate), now);
+    CHECK_FALSE(ahead.resync);
+    CHECK_FALSE(r.tick(now + box::StreamReceiver::kResyncRetry / 2));
+    auto built = feed(r, box.catchup({{box::Stream::Zone, op(Op::ZoneSpawns)}}), now);
+    CHECK(built.reset);
+    CHECK(r.valid());
+    CHECK(r.resyncs_asked() == 0);
+
+    // One that never comes is asked for after kResyncRetry.
+    box::StreamReceiver late;
+    late.expect_catchup(now);
+    CHECK_FALSE(late.receive(box.live(Op::HPUpdate), now).resync);
+    CHECK(late.tick(now + box::StreamReceiver::kResyncRetry));
+    CHECK(late.resyncs_asked() == 1);
+}
+
 TEST_CASE("Stream receiver: an attach request round trips, and is no part of the stream") {
     BoxSide box;
     box::Header h = box.h;

@@ -3,17 +3,24 @@
 // The display's copies of the headless boxes (docs/research/headless-boxes.md, "The display's copies", step 2e).
 //
 // BoxCopy is one box's copy: the stream's receiver (net/box_receiver.h) and an observer GameConnection over mirror
-// sessions fed what the stream gives, built from the box's character. No copy is drawn yet (attaching is step 3), so
-// it applies the stream under a ui_revision::Mute, bumping no HUD revision; its connection keeps no presentation
-// cues (ConnectionOptions::presentation off), and it lets go of what the window's UI would take (the chat, the
-// server's requests, the zone to load).
+// sessions fed what the stream gives, built from the box's character. A copy not drawn (the worker's) applies the
+// stream under a ui_revision::Mute, bumping no HUD revision; its connection keeps no presentation cues
+// (ConnectionOptions::presentation off), and it lets go of what the window's UI would take (the chat, the server's
+// requests, the zone to load). A drawn copy (the attached box's, on the frame: set_drawn) keeps them all for the window
+// and bumps revisions as a window's own connection does.
 //
 // BoxCopies is the display's set: the stream link's display end (net/box_link.h) and the copies, on a worker thread
 // of their own, so a catch-up is decoded off the frame's thread. It keeps every box's latest own state (a box list
 // with vitals, zone and target needs no more) and one copy: the box kept (keep(), the box last attached), watched as
 // a kept copy. Every other box is watched as none, and its copy, if it had one, is dropped. The frame gives it the
-// boxes from their status files and reads what it gathered; the copy itself only under with_copy's lock, which the
-// worker holds while it applies a batch.
+// boxes from their status files and reads what it gathered; the kept copy itself only under with_copy's lock, which
+// the worker holds while it applies a batch.
+//
+// Attached (attach(), step 3b; "Attaching"), the box is watched as attached and its copy, once valid, is handed to the
+// frame: from then on the frame owns it and applies that box's messages itself, in update() between frames (the
+// worker passes them on unapplied), so nothing the renderer or UI reads changes under it and no lock is held while
+// it is read. Detached, the copy goes back to the worker as the kept one, with the messages the frame had not taken
+// yet applied first.
 
 #include <chrono>
 #include <cstdint>
@@ -42,15 +49,26 @@ public:
     BoxCopy(const GameDir& game, net::ConnectionOptions options, std::string character);
 
     // One message of the box's stream: the copy built again, moved to another zone or followed. A message for the
-    // box (a resync) when the stream needs one.
+    // box (a resync) when the stream needs one. Called on the thread that owns the copy (the worker's, or the frame's
+    // while it is drawn).
     std::optional<std::vector<std::byte>> receive(std::span<const std::byte> bytes, Clock::time_point now);
     // A resync asked again when the last went unanswered.
     std::optional<std::vector<std::byte>> tick(Clock::time_point now) { return receiver_.tick(now); }
+    // The box sends its catch-up unasked (a watch from none): none is asked for meanwhile (StreamReceiver).
+    void expect_catchup(Clock::time_point now) { receiver_.expect_catchup(now); }
 
     // The copy follows the box's stream (a catch-up applied, no gap since).
     bool valid() const { return receiver_.valid(); }
-    // Null until the first catch-up begins.
+    // Drawn (the attached box's, on the frame): its connection keeps the presentation cues and what the window takes
+    // (chat, the server's requests, the zone to load), and applying the stream bumps UI revisions; turning it on
+    // bumps every game revision once, so no cached window keeps what it read of another character. Not drawn: none
+    // of that (the default).
+    void set_drawn(bool on);
+    bool drawn() const { return drawn_; }
+
+    // Null until the first catch-up ends. A resync's catch-up builds a new one (builds() counts them).
     const net::GameConnection* connection() const { return conn_.get(); }
+    net::GameConnection* connection() { return conn_.get(); }
     const net::box::StreamReceiver& receiver() const { return receiver_; }
     const std::string& character() const { return character_; }
     int builds() const { return builds_; }
@@ -63,6 +81,7 @@ private:
     std::shared_ptr<net::MirrorSession::Feed> world_feed_, zone_feed_;
     std::unique_ptr<net::GameConnection> conn_;
     int builds_ = 0;
+    bool drawn_ = false;
 
     void drop_requests();
 };
@@ -91,6 +110,7 @@ public:
         bool valid = false;
         int builds = 0;
         std::uint64_t resyncs = 0;
+        bool lent = false; // handed to the frame (attached): the rest is as it was then
     };
 
     // The link opened and the worker started; nullptr (and `error`) when the link cannot open. `game` outlives it.
@@ -104,8 +124,26 @@ public:
     std::uint16_t port() const;
     // The boxes as last read: new ones connected to, gone ones left (their own state forgotten, their copy dropped).
     void set_boxes(std::vector<Box> boxes);
-    // The box whose copy is built and kept live (none: no copy); any other copy is dropped.
+    // The box whose copy is built and kept live (none: no copy); any other copy is dropped. Ignored while another box
+    // is attached: the attached box is the one kept.
     void keep(std::optional<net::box::Epoch> epoch);
+
+    // The frame's side of attaching (step 3b). The box shown (none: detached): watched as attached, kept, and its copy
+    // handed to the frame once it is valid. Detaching or attaching another gives the frame's copy back to the worker
+    // (not drawn) as the kept one; attaching another drops it there. A box gone from set_boxes() detaches, its copy
+    // dropped.
+    void attach(std::optional<net::box::Epoch> epoch);
+    std::optional<net::box::Epoch> attached_box() const { return attached_box_; }
+    // The attached box's copy, the frame's and drawn: null until the worker hands it over.
+    BoxCopy* attached() { return attached_.get(); }
+    const BoxCopy* attached() const { return attached_.get(); }
+    struct Update {
+        bool handed_over = false; // the copy arrived on this update
+        bool rebuilt = false;     // a resync's catch-up built its connection again (another object)
+    };
+    // Once a pass on the frame, between frames: takes the copy when it is handed over, applies the box's messages to
+    // it, and gives the worker what it asks of the box (a resync). Nothing while no copy is attached.
+    Update update(Clock::time_point now);
 
     // Every box's latest own state, by epoch.
     std::map<net::box::Epoch, net::box::OwnState> own_states() const;
@@ -121,6 +159,9 @@ public:
 private:
     explicit BoxCopies(std::unique_ptr<detail::BoxCopiesWorker> worker);
     std::unique_ptr<detail::BoxCopiesWorker> worker_;
+    // The frame's own.
+    std::optional<net::box::Epoch> attached_box_;
+    std::unique_ptr<BoxCopy> attached_;
 };
 
 } // namespace hailstone::app

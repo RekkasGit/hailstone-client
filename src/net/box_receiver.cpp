@@ -34,10 +34,11 @@ StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes,
     // Another epoch: the box started again, and a copy of the old one is no copy of this. Its catch-up is taken as
     // it comes; anything else waits for one.
     if (!epoch_ || *epoch_ != h.epoch) {
+        const bool restarted = epoch_.has_value(); // (the first epoch heard: a catch-up expected stays expected)
         epoch_ = h.epoch;
         expected_ = 0;
         if (h.kind != Kind::CatchupBegin) {
-            resync_at_.reset();
+            if (restarted) resync_at_.reset();
             invalidate(r, now);
             return r;
         }

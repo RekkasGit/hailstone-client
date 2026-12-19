@@ -45,6 +45,9 @@ public:
     Result receive(std::span<const std::byte> bytes, Clock::time_point now);
     // A resync again, when the last one went unanswered for kResyncRetry.
     std::optional<std::vector<std::byte>> tick(Clock::time_point now);
+    // A catch-up is on its way unasked (the watch that made the copy brings it): what arrives ahead of it (the box's
+    // answer to the watch, its own state) asks for none, unless none has begun within kResyncRetry.
+    void expect_catchup(Clock::time_point now) { resync_at_ = now; }
 
     State state() const { return state_; }
     bool valid() const { return state_ == State::Live; }
