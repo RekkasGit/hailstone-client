@@ -503,14 +503,16 @@ local function displayTab()
   section("Character Models and Lighting (restart)", function()
     local restart = "Shared by all characters. Restart Hailstone to apply."
     check("MultiPassLighting", "Multi-pass Lighting", restart)
-    check("UseLuclinElementals", "Luclin Elementals", restart)
-    invcheck("AllLuclinPcModelsOff", "Enable Luclin Player Models", "Off uses classic models and keeps the choices below. " .. restart)
+    local models = { "Old Models", "New Models" }
+    combo("UseLuclinElementals", "Elementals", models, "Choose Old Models or New Models for elementals. " .. restart)
+    combo("AllLuclinPcModelsOff", "Player Models", models,
+      "New Models uses your choices below. Old Models overrides them without clearing them. " .. restart, { 1, 0 })
     if API.settings.Option("AllLuclinPcModelsOff") == 0 then
       for _, race in ipairs({ "Human", "Barbarian", "Erudite", "Wood Elf", "High Elf", "Dark Elf", "Half Elf",
                               "Dwarf", "Troll", "Ogre", "Halfling", "Gnome", "Iksar", "Vah Shir" }) do
         local key = "UseLuclin" .. race:gsub(" ", "")
-        check(key .. "Male", "Luclin " .. race .. " Male", restart)
-        check(key .. "Female", "Luclin " .. race .. " Female", restart)
+        combo(key .. "Male", race .. " Male", models, restart)
+        combo(key .. "Female", race .. " Female", models, restart)
       end
     end
   end)

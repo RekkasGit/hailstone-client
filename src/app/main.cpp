@@ -393,7 +393,7 @@ void usage() {
         "                     haircolor, beardcolor, eyes, heritage, tattoo, details, showhelm (0/1),\n"
         "                     npctint (npct.ini index), class, hf (hero's forge set: slot s gets N + s),\n"
         "                     hf0..hf6 (one slot's hero's forge id);\n"
-        "                     --luclin: Luclin player models (as enabled in Hailstone);\n"
+        "                     --new-models: use the player models enabled in Hailstone;\n"
         "                     --ride: the models in pairs (mount,rider,...), each rider seated on its mount's\n"
         "                     dag 0xe; size=S in a model's look gives it its own spawn size;\n"
         "                     --spell-effect N [--spell-stage S]: replay spellsnew.eff effect N's stage S\n"
@@ -888,7 +888,7 @@ Options parse_args(int argc, char** argv) {
                     if (q > p) o.model.codes.push_back(list.substr(p, q - p));
                     p = q + 1;
                 }
-            } else if (arg("--luclin")) {
+            } else if (arg("--new-models") || arg("--luclin")) {
                 o.model.luclin = true;
             } else if (arg("--ride")) {
                 o.model.ride = true;

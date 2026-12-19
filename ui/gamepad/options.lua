@@ -1190,12 +1190,13 @@ local PAGES = {
   { "Controls", controlRows },
   { "Models (restart)", function()
     local rows = {}
-    local function add(label, key, choices)
-      local r = optionRow(label, key, choices or "bool")
+    local models = { "Old Models", "New Models" }
+    local function add(label, key, values)
+      local r = optionRow(label, key, models, values)
       if r then rows[#rows + 1] = r end
     end
-    add("Luclin elementals", "UseLuclinElementals")
-    add("Luclin player models", "AllLuclinPcModelsOff", { "On", "Off" })
+    add("Elementals", "UseLuclinElementals")
+    add("Player models", "AllLuclinPcModelsOff", { 1, 0 })
     if API.settings.Option("AllLuclinPcModelsOff") == 0 then
       for _, race in ipairs({ "Human", "Barbarian", "Erudite", "Wood Elf", "High Elf", "Dark Elf", "Half Elf",
                               "Dwarf", "Troll", "Ogre", "Halfling", "Gnome", "Iksar", "Vah Shir" }) do

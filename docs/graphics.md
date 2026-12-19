@@ -1467,10 +1467,11 @@ struck spawn's when the caster is unknown.
 
 #### Shared graphics settings
 
-Under Options > Graphics & Display > Advanced rendering, choose Luclin player models by race and sex, Luclin
-elementals, multi-pass lighting and spell and actor particle opacity. Gamepad has these under Models and Display.
-These settings apply to all characters after a restart. Turning off Luclin player models keeps the individual
-choices. Opacity ranges from 0 to 100 percent and is independent of the particle density sets below.
+Under Options > Graphics & Display > Advanced rendering, choose **New Models** or **Old Models** for players and
+elementals independently. **New Models** lets you choose by race and sex. Switching to **Old Models** keeps those
+choices for later. Gamepad puts these choices under Models and the lighting and opacity settings under Display.
+Multi-pass lighting, model choices and spell and actor particle opacity apply to all characters after a restart.
+Opacity ranges from 0 to 100 percent and is independent of the particle density sets below.
 
 #### Particles: particle sets
 

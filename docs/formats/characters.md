@@ -11,7 +11,7 @@ Implementation:
 | `src/game/race_models.{h,cpp}` | with the generated `race_models.inc` (`tools/gen_race_models.py`) |
 | `src/render/actor_renderer.{h,cpp}` | with `shaders/actor.{vert,frag}` (GPU skinning, tints) |
 
-Tools: `chrdump` (`--luclin`, `--names TEXT`), `hailstone --model` (appearance per model, `--dress`, `--luclin`).
+Tools: `chrdump` (`--luclin`, `--names TEXT`), `hailstone --model` (appearance per model, `--dress`, `--new-models`).
 Tests: `tests/character_test.cpp`, `tests/appearance_test.cpp`. Fragment layouts are in `docs/formats/wld.md`.
 
 Credits:
