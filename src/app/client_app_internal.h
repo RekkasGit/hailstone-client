@@ -2319,7 +2319,9 @@ private:
     Screen picture_screen_ = Screen::InGame;
     bool picture_behind_ = false; // picture_ goes beneath this frame's screen
     std::mt19937 picture_rng_{std::random_device{}()};
-    std::unique_ptr<net::GameConnection> conn_;
+    // The window's connection: its own login's, or (step 3d) an attached box's copy (BoxCopies::shown), shared with the
+    // copy that feeds it; let go of before the copy goes back to the display's worker.
+    std::shared_ptr<net::GameConnection> conn_;
     bool creating_ = false;
     bool auto_enter_sent_ = false;
 

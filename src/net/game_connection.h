@@ -481,6 +481,10 @@ public:
     // the stream, so the copy forgets the old zone here as the hand-off would (OP_ZoneServerInfo) and waits in the
     // zone-in again for the next zone's burst. Only while observing.
     void observe_zone_change();
+    // The copy is drawn from now on (a window shows the attached box, step 3d): its zone is the one to load again
+    // (take_zone_to_load), as after its zone-in. Its zone-in was applied where nothing was drawn, which let the zone to
+    // load go. Only while observing, and only in a zone.
+    void observe_show();
     // The state the box sets itself and the server does not echo (its position, target, stand state ...), over the
     // copy. Only while observing.
     void apply_own_state(const box::OwnState& own);

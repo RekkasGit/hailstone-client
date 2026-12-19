@@ -79,6 +79,10 @@ public:
     // Null until the first catch-up ends. A resync's catch-up builds a new one (builds() counts them).
     const net::GameConnection* connection() const { return conn_.get(); }
     net::GameConnection* connection() { return conn_.get(); }
+    // The connection for a window to show (step 3d), shared: the window holds it while it shows the box and lets go of
+    // it before the copy goes back to the worker (BoxCopies::attach). How many hold it, this copy among them.
+    std::shared_ptr<net::GameConnection> shared_connection() const { return conn_; }
+    long connection_holders() const { return conn_.use_count(); }
     const net::box::StreamReceiver& receiver() const { return receiver_; }
     const std::string& character() const { return character_; }
     int builds() const { return builds_; }
@@ -89,7 +93,7 @@ private:
     std::string character_;
     net::box::StreamReceiver receiver_;
     std::shared_ptr<net::MirrorSession::Feed> world_feed_, zone_feed_;
-    std::unique_ptr<net::GameConnection> conn_;
+    std::shared_ptr<net::GameConnection> conn_;
     int builds_ = 0;
     bool drawn_ = false;
     std::vector<net::box::ChatLine> chat_;
@@ -148,9 +152,21 @@ public:
     // The attached box's copy, the frame's and drawn: null until the worker hands it over.
     BoxCopy* attached() { return attached_.get(); }
     const BoxCopy* attached() const { return attached_.get(); }
+    // Its connection, for the window to show in place of its own (step 3d): null until the hand-over. The window holds
+    // it while it shows the box and lets go of it before it detaches or attaches another; a copy whose connection the
+    // window still holds then is dropped rather than given back (the worker would apply the stream to it under the
+    // window's reads) and the kept copy is built again.
+    std::shared_ptr<net::GameConnection> shown() const {
+        return attached_ ? attached_->shared_connection() : nullptr;
+    }
     struct Update {
         bool handed_over = false; // the copy arrived on this update
         bool rebuilt = false;     // a resync's catch-up built its connection again (another object)
+        // The attached box went (set_boxes no longer has it): detached, its copy dropped. The window lets go of the
+        // connection it showed and returns to the login screen.
+        bool box_gone = false;
+        // shown() is another connection than at the last update (arrived, built again, or none): the window takes it.
+        bool connection_changed() const { return handed_over || rebuilt || box_gone; }
     };
     // Once a pass on the frame, between frames: takes the copy when it is handed over, applies the box's messages to
     // it, and gives the worker what it asks of the box (a resync). Nothing while no copy is attached.
@@ -178,6 +194,7 @@ private:
     std::optional<net::box::Epoch> attached_box_;
     std::unique_ptr<BoxCopy> attached_;
     std::map<net::box::Epoch, std::uint64_t> chat_shown_; // the last line's number given to the frame, per box
+    bool box_gone_ = false; // (said at the next update)
     std::vector<net::ChatEvent> chat_;
 };
 

@@ -1077,6 +1077,99 @@ TEST_CASE("box: an attached copy is handed to the frame, applied there and drawn
     REQUIRE(until([&] { return !copies->copy_state() && copies->own_states().empty(); }));
 }
 
+TEST_CASE("box: the shown connection: its zone to load again, let go of before detaching, else its copy is built anew") {
+    if (!platform::ZmqPubSub::available()) {
+        MESSAGE("built without ZeroMQ: the stream link is not tested");
+        return;
+    }
+    BoxRig rig("Gennro", MockConfig::standard());
+    std::string error;
+    auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
+    REQUIRE_MESSAGE(copies, error);
+    auto link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    const net::box::Epoch epoch = link->epoch();
+    link->set_display(copies->port());
+    copies->set_boxes({{epoch, link->port(), "Gennro"}});
+    int changed = 0, gone = 0;
+    auto pass = [&] {
+        link->update();
+        rig.step();
+        link->wait(1);
+        const auto u = copies->update(app::BoxCopies::Clock::now());
+        changed += u.connection_changed() ? 1 : 0;
+        gone += u.box_gone ? 1 : 0;
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    auto kept_same = [&] {
+        const auto st = copies->copy_state();
+        if (!st || !st->valid || st->lent) return false;
+        std::vector<std::string> diff{"not read"};
+        copies->with_copy([&](const net::GameConnection& c) { diff = copy_differences(*rig.box.connection(), c); });
+        return diff.empty();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+
+    // A connection not observing has no zone to load again.
+    {
+        net::GameConnection plain(rig.game, quick_options());
+        plain.observe_show();
+        CHECK_FALSE(plain.take_zone_to_load());
+    }
+
+    // Shown: the copy's connection, with its zone to load again (its zone-in was applied on the worker).
+    CHECK_FALSE(copies->shown());
+    copies->attach(epoch);
+    REQUIRE(until([&] { return copies->shown() != nullptr; }));
+    CHECK(changed == 1);
+    auto shown = copies->shown();
+    CHECK(shown.get() == copies->attached()->connection());
+    CHECK(shown->observing());
+    CHECK(shown->take_zone_to_load() == std::optional<std::string>("qeynos2"));
+    CHECK_FALSE(shown->take_zone_to_load()); // (once)
+
+    // Let go of, then detached: back to the worker, not built again.
+    shown.reset();
+    copies->attach(std::nullopt);
+    REQUIRE(until(kept_same));
+    CHECK(copies->copy_state()->builds == 1);
+
+    // Held while detaching: the copy is dropped, not given back, and the kept one built again from a catch-up; the
+    // window's hold keeps the connection it had, fed no more.
+    copies->attach(epoch);
+    REQUIRE(until([&] { return copies->shown() != nullptr; }));
+    auto held = copies->shown();
+    copies->attach(std::nullopt);
+    CHECK(held.use_count() == 1);
+    REQUIRE(until(kept_same));
+    CHECK(rig.box.streamer()->watch() == net::box::Watch::Copy);
+    std::size_t held_spawns = held->world().spawns.size();
+    rig.server.zone.send_reliable(net::encode_delete_spawn(102));
+    REQUIRE(until([&] {
+        bool deleted = false;
+        copies->with_copy([&](const net::GameConnection& c) { deleted = !c.world().spawns.contains(102); });
+        return deleted;
+    }));
+    CHECK(held->world().spawns.size() == held_spawns); // (not fed)
+    held.reset();
+
+    // The box gone while shown: said once at the next update, and the copy dropped.
+    copies->attach(epoch);
+    REQUIRE(until([&] { return copies->shown() != nullptr; }));
+    shown = copies->shown();
+    changed = 0;
+    copies->set_boxes({});
+    CHECK_FALSE(copies->shown());
+    pass();
+    CHECK(gone == 1);
+    CHECK(changed == 1);
+    pass();
+    CHECK(gone == 1);
+}
+
 TEST_CASE("box: attaching elsewhere before the copy is taken leaves it with the worker") {
     if (!platform::ZmqPubSub::available()) {
         MESSAGE("built without ZeroMQ: the stream link is not tested");

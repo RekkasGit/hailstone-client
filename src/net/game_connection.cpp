@@ -1518,6 +1518,11 @@ void GameConnection::observe_zone_change() {
     status_ = "Entering the zone";
 }
 
+void GameConnection::observe_show() {
+    if (!observing_ || state_ != ConnectionState::InZone || world_.zone_short_name.empty()) return;
+    zone_to_load_ = world_.zone_short_name;
+}
+
 void GameConnection::apply_own_state(const box::OwnState& own) {
     if (!observing_) return;
     invalidate_character(); // (the MQ TLOs' cached character reads what changes here)

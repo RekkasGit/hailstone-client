@@ -323,8 +323,10 @@ the worker share (every reader of the world would run under it) or the worker ap
 frame waits on the worker).
 
 **How the window shows it: `conn_` becomes the copy.** The window reads its connection through `conn_` in about 1,050
-places in 24 files; rather than change them, the attached copy's `GameConnection` is moved into `conn_` while attached
-and back out on detach (the frame's `BoxCopy` keeps feeding it through its mirror sessions). Then:
+places in 24 files; rather than change them, `conn_` is shared (`std::shared_ptr`, 3d-1) and holds the attached copy's
+`GameConnection` (`BoxCopies::shown`) while attached, the frame's `BoxCopy` feeding it through its mirror sessions. The
+window lets go of it before detaching; a copy it still holds then is dropped rather than given back (the worker would
+change it under the window's reads) and the kept copy is built again. Then:
 
 - the zone loads through the usual path, as after a login: on the hand-over from the copy's own zone (the catch-up was
   applied on the worker, not drawn, which let its zone to load go), and on a zone change in the box (a new zone
@@ -1011,11 +1013,23 @@ Measurements are made in the step whose decision they inform, not before any cod
        the receiver's gap; against the mock over the link, an `/echo` before the attach comes in the ring, one after
        it live, one while detached with the next attach, none twice, and a server's message makes as many lines on the
        display as in the box.
-   - 3d, the window shows the copy. A launcher window attaches (from the launch panel's row, and by `/foreground`):
-     `conn_` swapped in, the server's overlay, the zone loaded, the UI and the sheet built again, the body not stepped,
-     input refused, a camp or lost link detaching. Tested against the mock with an empty game folder: a launcher
-     window attaches to a box, loads its zone, shows its spawns and chat, follows a zone change, detaches and attaches
-     to another; with `EQ_GAME_DIR`, the zone's assets load.
+   - 3d, the window shows the copy, in two parts. The window (`ClientApp`) needs a real window and GPU, so no test
+     drives it: what can be tested is split out first, and the window's wiring is checked live, against
+     `hailstone_mock_server` (tests/mock_server/README.md, "The program") or a real server.
+   - 3d-1, the groundwork. Done:
+     - `ClientApp::conn_` is a `std::shared_ptr`; `BoxCopy::shared_connection`, and `BoxCopies::shown` for the window.
+     - `GameConnection::observe_show` (observer only, in a zone): the zone to load again, which the worker's undrawn
+       catch-up let go; `BoxCopy::set_drawn(true)` calls it.
+     - Detaching with the connection still held: the copy is dropped, the worker builds the kept copy again
+       (asking the resync at its first message, the box's watch not being none).
+     - `BoxCopies::Update::box_gone` (the attached box left `set_boxes`) and `connection_changed()`.
+     - Tested against the mock over the link: the shown connection is the copy's, with its zone to load once; let go
+       of, the copy goes back unbuilt; held, it is dropped, the held connection is fed no more, and the kept copy is
+       built again equal to the box's; the box gone is said once.
+   - 3d-2, the window. A launcher window attaches (from the launch panel's row, and by `/foreground`): `conn_` from
+     `shown()`, the server's overlay, the zone loaded, the UI and the sheet built again, the box's lines to the chat
+     (not the copy's `poll_chat`), the body not stepped, input refused, a camp or lost link detaching; `enter_zone`'s
+     character side effects (the log file, autorun scripts, writes to the box's files) skipped. Checked live.
    - 3e, measured: the wait from attach to the first frame drawn, in the same zone and in another; the frame time with
      the attached copy's stream applied on the frame.
 4. **Commands:** management commands (switch character, camp, quit) to any box over the mesh; slash commands and

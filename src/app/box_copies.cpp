@@ -32,7 +32,7 @@ std::optional<std::vector<std::byte>> BoxCopy::receive(std::span<const std::byte
     if (r.reset) {
         world_feed_ = std::make_shared<net::MirrorSession::Feed>();
         zone_feed_ = std::make_shared<net::MirrorSession::Feed>();
-        conn_ = std::make_unique<net::GameConnection>(game_, options_);
+        conn_ = std::make_shared<net::GameConnection>(game_, options_);
         conn_->start_observe(std::make_unique<net::MirrorSession>(world_feed_),
                              std::make_unique<net::MirrorSession>(zone_feed_), character_);
         ++builds_;
@@ -61,6 +61,7 @@ void BoxCopy::set_drawn(bool on) {
     options_.presentation = on; // (a connection built again by a resync)
     if (conn_) conn_->set_presentation(on);
     if (on) {
+        if (conn_) conn_->observe_show(); // (its zone to load again: the window loads it)
         core::ui_revision::bump_game();
     } else {
         chat_.clear();
@@ -107,6 +108,7 @@ struct BoxCopiesWorker {
     net::box::Epoch handover_epoch{};
     std::vector<std::vector<std::byte>> to_frame;
     std::unique_ptr<BoxCopy> returned;
+    bool dropped = false; // the frame dropped the copy it had rather than give it back (the window held it)
     std::vector<std::pair<net::box::Epoch, std::vector<std::byte>>> from_frame;
 
     // The copy, under its own lock: the worker holds it while it applies a batch, with_copy while it reads.
@@ -129,7 +131,9 @@ struct BoxCopiesWorker {
     void run();
     void take_boxes(std::vector<Box> in, Clock::time_point now);
     void take_keep(std::optional<net::box::Epoch> epoch, Clock::time_point now);
-    void make_copy(Clock::time_point now); // the kept box's, when it is known and has none
+    // The kept box's, when it is known and has none. `watched`: the box's watch is not none, so no catch-up comes unasked
+    // (the copy asks for one at its first message).
+    void make_copy(Clock::time_point now, bool watched = false);
     void drop_copy();
     void take_attach(std::optional<net::box::Epoch> epoch, Clock::time_point now);
     void take_back(std::unique_ptr<BoxCopy> back, std::vector<std::vector<std::byte>> left, Clock::time_point now);
@@ -190,7 +194,7 @@ void BoxCopiesWorker::take_attach(std::optional<net::box::Epoch> epoch, Clock::t
     }
 }
 
-void BoxCopiesWorker::make_copy(Clock::time_point now) {
+void BoxCopiesWorker::make_copy(Clock::time_point now, bool watched) {
     if (!kept || lent) return; // (lent: the frame has it)
     const auto it = boxes.find(*kept);
     if (it == boxes.end()) return; // (made once its status is read)
@@ -200,7 +204,7 @@ void BoxCopiesWorker::make_copy(Clock::time_point now) {
         std::lock_guard g(copy_mutex);
         if (copy && copy_epoch == *kept) return;
         copy = std::make_unique<BoxCopy>(game, options, it->second.character);
-        copy->expect_catchup(now);
+        if (!watched) copy->expect_catchup(now);
         copy_epoch = *kept;
     }
     // A watch from none to a copy: the box answers with the catch-up unasked.
@@ -248,6 +252,7 @@ void BoxCopiesWorker::run() {
         std::optional<std::vector<Box>> new_boxes;
         std::optional<std::optional<net::box::Epoch>> new_keep, new_attach;
         std::unique_ptr<BoxCopy> back;
+        bool was_dropped = false;
         std::vector<std::vector<std::byte>> left;
         std::vector<std::pair<net::box::Epoch, std::vector<std::byte>>> asked;
         {
@@ -257,6 +262,11 @@ void BoxCopiesWorker::run() {
             new_keep.swap(keep_in);
             new_attach.swap(attach_in);
             back = std::move(returned);
+            if (std::exchange(dropped, false)) {
+                // (its messages for the frame go with it)
+                was_dropped = true;
+                to_frame.clear();
+            }
             // Handed over but never taken: the frame attached elsewhere first (it takes only its own box's).
             if (!back && new_attach && *new_attach != attached && handover) back = std::move(handover);
             if (back) left.swap(to_frame);
@@ -264,9 +274,11 @@ void BoxCopiesWorker::run() {
         }
         auto now = Clock::now();
         if (back) take_back(std::move(back), std::move(left), now);
+        if (was_dropped) lent = false;
         if (new_boxes) take_boxes(std::move(*new_boxes), now);
         if (new_keep) take_keep(*new_keep, now);
         if (new_attach) take_attach(*new_attach, now);
+        if (was_dropped) make_copy(now, true); // (the kept box's again, unless attaching another made one)
         for (auto& [epoch, m] : asked) link->send(epoch, std::move(m));
 
         auto messages = link->receive();
@@ -348,6 +360,7 @@ void BoxCopies::set_boxes(std::vector<Box> boxes) {
     const auto is_attached = [&](const Box& b) { return b.epoch == *attached_box_; };
     if (attached_box_ && std::none_of(boxes.begin(), boxes.end(), is_attached)) {
         // The attached box gone: its copy with it (the worker forgets its side as it drops the box), and its lines.
+        box_gone_ = true;
         chat_.clear();
         attached_.reset();
         attached_box_.reset();
@@ -367,18 +380,29 @@ void BoxCopies::set_boxes(std::vector<Box> boxes) {
 void BoxCopies::attach(std::optional<net::box::Epoch> epoch) {
     if (epoch == attached_box_) return;
     std::unique_ptr<BoxCopy> back = std::move(attached_);
+    bool dropped = false;
+    if (back && back->connection_holders() > 1) {
+        // The window still shows its connection: given back, the worker would apply the stream to it under the
+        // window's reads. Dropped instead (the window's hold keeps the connection, no longer fed), and the kept copy
+        // built again from a catch-up.
+        log::warn("box copies: the window still held the box's connection on detaching; its copy is built again");
+        back.reset();
+        dropped = true;
+    }
     if (back) back->set_drawn(false);
     attached_box_ = epoch;
     {
         std::lock_guard g(worker_->mutex);
         worker_->attach_in = epoch;
         if (back) worker_->returned = std::move(back);
+        if (dropped) worker_->dropped = true;
     }
     worker_->wake.notify();
 }
 
 BoxCopies::Update BoxCopies::update(Clock::time_point now) {
     Update u;
+    u.box_gone = std::exchange(box_gone_, false);
     if (!attached_box_) return u;
     std::vector<std::vector<std::byte>> messages;
     {
