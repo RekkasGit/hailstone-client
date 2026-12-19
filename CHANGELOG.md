@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Marketplace: the store's items now show the first time you open it after logging in, on servers that announce them before the window is opened. Before, the window stayed empty until you changed zone.
 - Hailstone now takes defaults from `eqclient.ini` once. Later edits to that file no longer change your settings. Options in Modern and Gamepad now include New Models and Old Models for players and elementals, multi-pass lighting, particle opacity, chat keepalive, the channel for new chat windows, server chat filtering, swarm pet death messages and player inspection.
 - Server plugins can now replace a conflicting optional plugin for the current server. Both can stay installed.
 - Choose **Add-on UCS** in each saved server's login settings. The default is 3 messages per minute unless a server add-on requests another allowance. Check **Do not allow add-ons to override** to keep 3, choose a fixed limit of 1–1,000, or turn add-on UCS Off. All add-ons share the limit. The server still enforces its own chat rules.
