@@ -166,6 +166,10 @@ local function beginSection(title, group)
   return true
 end
 
+-- Windows > Reopened Windows: hud.reopen's values and their labels
+local REOPEN_VALUES = { "rolled", "unrolled" }
+local REOPEN_LABELS = { "Keep rolled up", "Always unrolled" }
+
 local function row(label, tooltip, draw, name)
   local group = name and contributions["setting:" .. name]
   lastRowShown = matches(label, tooltip) or (group and hasMatchingNotice(group, cur.title or label))
@@ -747,6 +751,18 @@ local function displayTab()
       "for each. Off: the window rolls up to its title bar.", function()
         local v, changed = ui.Checkbox("##hud.dock", ui.GetSetting("hud.dock") == "1")
         if changed then ui.SetSetting("hud.dock", v and "1" or "0") end
+      end)
+    -- Hailstone: whether a window closed rolled up opens rolled up again (lib/hud.lua hud.Dialog; hud.reopen)
+    row("Reopened Windows",
+      "Hailstone: a window you close while it is rolled up opens rolled up again (Keep rolled up), or always opens " ..
+      "unrolled (Always unrolled).", function()
+        local current = ui.GetSetting("hud.reopen") == "unrolled" and 2 or 1
+        if ui.BeginCombo("##hud.reopen", REOPEN_LABELS[current]) then
+          for i, label in ipairs(REOPEN_LABELS) do
+            if ui.Selectable(label, i == current) then ui.SetSetting("hud.reopen", REOPEN_VALUES[i]) end
+          end
+          ui.EndCombo()
+        end
       end)
     -- Hailstone: grid snapping for dragged windows (lib/snap.lua; also in every window's right-click menu)
     local snapOn = snap.On()

@@ -1019,11 +1019,33 @@ end
 --   opts.managedSettings(key) -> settings, reset revision   per-window palette, opacity, and position lock
 -- A resizable dialog's bottom-right corner resizes it as its edges do; its scale (hud.scale.<window>, text and all)
 -- is the right-click menu's slider, or Ctrl+mouse wheel over it. A dialog with a close box also
--- has a roll-up button beside it (and a double click on its title bar) that sends it to the window dock (above;
--- hud.rolled.<window>): its button there brings it back.
+-- rolls up to its title bar or, with Window Dock enabled, to its dock button
+-- (hud.rolled.<window>, kept until it is unrolled, closing and opening it again included unless Reopened Windows,
+-- below, says Always unrolled).
 --   body(x, y, w, h, s [, settings, colors])   draws the contents at that screen rectangle
 local dialogLayoutGeneration = {}
 local dialogResetRevision = {}
+-- Options > Windows > Reopened Windows (hud.reopen, the pack's setting): "unrolled" opens a dialog closed while rolled
+-- up unrolled; anything else keeps it rolled up. A plugin's copy reads the pack's choice through ui.GetSetting's
+-- fallback to the pack's key. A dialog forgets its roll-up when hud.Dialog is asked for it while the game has it
+-- closed; many scripts stop asking then (the map, the inventory, the bags), so the pack's game-window dialogs drawn
+-- rolled up are also noted in shared.reopenWatch (window -> its game screen: opts.key can differ from it), and
+-- reopen.lua forgets the roll-up of each one the game has closed (hud.ReopenSweep).
+shared.reopenWatch = shared.reopenWatch or {}
+
+function hud.ReopenSweep()
+  local watch = shared.reopenWatch
+  if next(watch) == nil or Setting("hud.reopen") ~= "unrolled" or not API.session.InGame() then return end
+  for key, screen in pairs(watch) do
+    local rolledKey = keysOf(key).rolled
+    if Setting(rolledKey) ~= "1" then
+      watch[key] = nil
+    elseif not API.windows.PeekShown(screen) then -- (a look that does not claim the game window)
+      ui.SetSetting(rolledKey, "")
+      watch[key] = nil
+    end
+  end
+end
 function hud.Dialog(screen, title, opts, body)
   local key = opts.key or screen
   local shown, sx, sy = gameShown(screen)
@@ -1036,6 +1058,13 @@ function hud.Dialog(screen, title, opts, body)
   local names = D and dockNamesOf(key)
   if not shown then
     if D then dockRemove(D, names.id) end
+    -- closed in the game (not at a camp, whose windows come back as they were left): with Always unrolled it forgets
+    -- its roll-up
+    if rollable and Setting("hud.reopen") == "unrolled"
+        and API.session.InGame() then
+      local rolledKey = keysOf(key).rolled
+      if Setting(rolledKey) == "1" then ui.SetSetting(rolledKey, "") end
+    end
     return
   end
   local k = keysOf(key)
@@ -1049,10 +1078,17 @@ function hud.Dialog(screen, title, opts, body)
     local gameTitle = API.windows.Title(screen)
     if gameTitle and gameTitle ~= "" then title = gameTitle end
   end
+  -- (a game window of the pack's, for reopen.lua: one the script draws itself, opts.shown, has no game state to
+  -- look at, and a plugin's roll-up is in its own settings)
+  if rolled and opts.shown == nil and not shared.reopenWatch[key] and select(2, ui.StateRevision(true)) == nil then
+    shared.reopenWatch[key] = screen
+    ui.Invalidate() -- (reopen.lua reads the table)
+  end
   if D then
     if rolled then
-      if D.close and D.close[names.id] then -- the dock's close box: closed as its own close box closes it (it stays rolled up)
+      if D.close and D.close[names.id] then
         dockRemove(D, names.id)
+        if Setting("hud.reopen") == "unrolled" then ui.SetSetting(k.rolled, "") end
         if opts.onClose then opts.onClose() else API.windows.Show(screen, false) end
         return
       end

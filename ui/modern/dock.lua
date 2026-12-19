@@ -2,7 +2,7 @@
 -- dialog's close box, a double click on its title bar, or its menu's "Send to dock"). A click on a button brings that
 -- dialog back where it was, in front; the small X at its right closes that window. Off until it is switched on in Options > Windows (hud.dock). Shown while something is docked, and in layout mode so it can be placed; moved,
 -- scaled, sized and locked as the other frames are.
--- The buttons are all one width (the widest title's, within limits) and fill a grid: one row until the player sizes
+-- The buttons are all one width (the widest title's, within limits) and fill a grid: one row if it fits until the player sizes
 -- the dock, then as many columns as the width the player gave holds, and as many rows as they need. The dock is
 -- drawn as large as its buttons: the player's width is the most it takes, so a few buttons make a small dock.
 local hud = dofile("lib/hud.lua")
@@ -55,10 +55,12 @@ local OPTS = {
     return 2 * PAD + #list * cell + (#list - 1) * GAP, heightFor(1)
   end,
   -- the buttons' grid within the size the dock has (at least one button), and the dock as large as that grid
-  grow = function(dw)
+  grow = function(dw, _, s)
     local list = hud.DockEntries()
     if #list == 0 then return EMPTY_W, heightFor(1) end
     local cell = cellWidth(list)
+    -- Saved widths are in design pixels, including after a resolution or scale change.
+    dw = math.min(dw, ui.GetIO().width / s)
     local cols, rows = grid(#list, math.max(dw, cell + 2 * PAD), cell)
     -- (the grid is worked out here, from the design width, once: the frame's screen width is rounded, and dividing
     -- it by the scale again can fall just under a column's edge)
