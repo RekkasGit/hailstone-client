@@ -9,8 +9,8 @@
 // own_interval. While the display keeps a copy, the box's possessions (net::box::Possessions) go too when they
 // change, at the same rate, and after every catch-up.
 //
-// It builds the messages and hands them to `send`; the transport (the actors' mesh, to the display that asked) is
-// the caller's (2d).
+// It builds the messages and hands them to `send`; the transport (app/box_stream_link.h, to the display) is the
+// caller's.
 
 #include <chrono>
 #include <cstdint>
@@ -57,6 +57,11 @@ public:
     void flush(Clock::time_point now, const net::box::OwnState& own);
     // The box's possessions as they are now; the caller gives them only when they change (they are large).
     void set_possessions(net::box::Possessions possessions);
+    // The own state goes again at the next flush, changed or not (the display's watch asks for it).
+    void resend_own() {
+        own_sent_.reset();
+        own_due_ = {};
+    }
 
     std::uint64_t next_sequence() const { return sequence_; }
     // The catch-up (a display's resync, step 1e): what is gathered goes first, then begin, the parts of `packets` and

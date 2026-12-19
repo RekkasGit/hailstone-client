@@ -19,8 +19,10 @@
 
 #include "app/box_app.h"
 #include "app/box_launcher.h"
+#include "app/box_stream_link.h"
 #include "app/login_launch.h"
 #include "game/coords.h"
+#include "net/box_link.h"
 #include "net/box_receiver.h"
 #include "net/box_stream.h"
 #include "net/door_packets.h"
@@ -36,6 +38,7 @@
 #include "game/race_models.h"
 #include "game_files.h"
 #include "mock_server/harness.h"
+#include "platform/zmq_pubsub.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;
@@ -709,6 +712,95 @@ TEST_CASE("box: a lost stream message is followed by a resync, and the copy equa
     }
     CHECK(display.builds == 2);
     CHECK(display.copy->world().spawns.count(102) == 0);
+}
+
+TEST_CASE("box: over the stream link a watch builds the copy, a lost message is mended, a new epoch is a new copy") {
+    if (!platform::ZmqPubSub::available()) {
+        MESSAGE("built without ZeroMQ: the stream link is not tested");
+        return;
+    }
+    using Clock = net::box::DisplayLink::Clock;
+    BoxRig rig("Gennro", MockConfig::standard());
+    std::string error;
+    auto display = net::box::DisplayLink::open(nullptr, error);
+    REQUIRE_MESSAGE(display, error);
+    auto link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    // What the box reads from display.stream, and the display from the box's status file.
+    link->set_display(display->port());
+    display->add_box(link->epoch(), link->port());
+    CopyRig copy(rig.game, "Gennro", false);
+    bool drop_next = false;
+    auto pass = [&] {
+        link->update();
+        rig.step();
+        display->tick(Clock::now());
+        display->wait(1);
+        for (auto& in : display->receive()) {
+            CHECK(in.box == link->epoch());
+            if (std::exchange(drop_next, false)) continue; // lost on the way
+            copy.receive(in.message);
+        }
+        for (auto& m : std::exchange(copy.to_box, {})) display->send(link->epoch(), std::move(m));
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    auto same = [&] { return copy.receiver.valid() && copy.differences(*rig.box.connection()).empty(); };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+
+    // With no copy kept, the display hears the box's own state: its repeated watch of none is answered with it,
+    // whether or not the first got through (a slow joiner).
+    REQUIRE(until([&] { return copy.latest_own && copy.latest_own->character == "Gennro"; }));
+    CHECK(copy.unwanted_messages == 0);
+
+    // A watch for a copy: the catch-up, and a copy equal to the box's world.
+    copy.wanted = true;
+    display->set_watch(link->epoch(), net::box::Watch::Copy, Clock::now());
+    {
+        const bool ok = until(same);
+        INFO(copy.report(*rig.box.connection()));
+        REQUIRE(ok);
+    }
+    const int built = copy.builds;
+    const auto resyncs = copy.receiver.resyncs_asked();
+
+    // A message lost on the way: the next shows the gap, the resync goes over the link, the copy is built again.
+    drop_next = true;
+    rig.server.zone.send_reliable(net::encode_delete_spawn(102));
+    REQUIRE(until([&] { return !drop_next; }));
+    rig.server.zone.send_reliable(net::encode_spawn_doors({}));
+    REQUIRE(until([&] { return copy.receiver.resyncs_asked() > resyncs && copy.receiver.valid(); }));
+    {
+        const bool ok = until(same);
+        INFO(copy.report(*rig.box.connection()));
+        REQUIRE(ok);
+    }
+    CHECK(copy.builds == built + 1);
+    CHECK(copy.copy->world().spawns.count(102) == 0);
+
+    // The box's stream under a new epoch (a box started again): the display leaves the old one, watches the new
+    // one, and the copy is built again from nothing.
+    const net::box::Epoch old_epoch = link->epoch();
+    link.reset();
+    link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    CHECK(link->epoch() != old_epoch);
+    link->set_display(display->port());
+    display->remove_box(old_epoch);
+    CHECK_FALSE(display->has_box(old_epoch));
+    display->add_box(link->epoch(), link->port());
+    display->set_watch(link->epoch(), net::box::Watch::Copy, Clock::now());
+    {
+        const bool ok = until([&] { return copy.builds == built + 2 && same(); });
+        INFO(copy.report(*rig.box.connection()));
+        REQUIRE(ok);
+    }
+
+    // The display gone: the box's watch is none again.
+    link->set_display(std::nullopt);
+    CHECK(rig.box.streamer()->watch() == net::box::Watch::None);
 }
 
 TEST_CASE("box: the display's copy follows the box through a zone change") {

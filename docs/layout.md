@@ -813,6 +813,11 @@ While a set plays, the window that started it and each window it started talk th
 - `<account>.status`: `[Box] state, character, note, beat`, written by the started window when its state changes, and
   only then (`core/box_status.h`). The starting window writes its own too while it plays a character of the set, so
   another window's Box Set counts that character as online.
+  A headless box (`hailstone_box`) adds `stream_port` and `epoch`: where its stream link to the display publishes,
+  and its run's 32 hexadecimal digits (`net/box_link.h`).
+- `display.lock` and `display.stream`: held and written by the display, the window that keeps the headless boxes'
+  copies; `display.stream` is `[Display] port`, where its stream link publishes. A box reads it only while the lock
+  is held.
 - `<account>.cmd` holds the latest `focus` or `quit` from the starting window. The child renames it to
   `<account>.cmd.reading` before reading it, so a new command can arrive while it handles the first.
   A failed read is retried. A fresh launch clears both files.

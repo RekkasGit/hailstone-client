@@ -169,22 +169,39 @@ cannot replay faithfully is made from live state.
 
 ### Transport
 
-The actors' mesh gives presence and reconnection: a crashed box's `.lock` is released and the display sees it gone
-at once. Its sockets are PUB/SUB, which loses messages silently:
+The stream has a link of its own (`net/box_link.h`, step 2d): ZeroMQ PUB/SUB over loopback
+(`platform/zmq_pubsub.h`), apart from the actors' mesh, which scripts may turn off and whose post office reads
+envelopes, not box messages. Presence is the box files the box sets already keep (`core/box_status.h`,
+`cache/box/<server>/`): a box holds `<account>.lock` while it runs and writes its stream port and epoch in its
+`<account>.status`; the display holds `display.lock` and writes its port in `display.stream`. A crashed process's
+lock is let go at once, so either end sees the other gone at its next read. Each end binds a publisher on a free
+port, and its subscriber connects to the other's:
+
+- a box publishes its messages on the topic `s`, which only the display reads; the display tells the boxes apart
+  by the epoch in each message's header, and drops one from a box it has not added;
+- the display publishes to a box on `b<epoch>`, the one topic that box subscribes to.
+
+The sockets run on a thread of their own at each end (`LinkSocket`), which wakes the box's loop when a message comes.
+A box reads `display.stream` with its commands, every half second; a display gone or replaced makes its watch none.
+
+PUB/SUB loses messages silently:
 
 - before a subscription is established (slow joiner);
-- past the high water mark (`kHighWater`, 10000 messages), which a catch-up burst or a display loading a zone can
-  reach;
+- past the high water mark, which a catch-up burst or a display loading a zone can reach;
 - across a reconnect: nothing is resent.
 
 So the state stream carries:
 
-- an epoch per box run (the presence file's uuid): a new epoch is a new copy, and messages of an old one are dropped;
+- an epoch per box run (16 random bytes, in its status file): a new epoch is a new copy, and messages of an old one
+  are dropped;
 - a sequence number per message: a gap marks the copy invalid and the display asks for a resync;
 - a resync request, answered with the catch-up log.
 
-A dedicated socket pair (DEALER/ROUTER) for the state stream, keeping the mesh for presence and commands, is the
-alternative if sequence numbers over PUB/SUB prove awkward. The first version is PUB/SUB with sequence numbers.
+The display also sends each box's watch again every second (`DisplayLink::kWatchRepeat`), and the box answers every
+watch with its own state: a lost watch is mended, and a display that has just come hears each box at once.
+
+A dedicated socket pair (DEALER/ROUTER) is the alternative if sequence numbers over PUB/SUB prove awkward. The first
+version is PUB/SUB with sequence numbers.
 
 ### Messages
 
@@ -198,7 +215,7 @@ The header, in every message:
 |---|---|---|
 | format version | u16 | the attach handshake refuses a box of another version or build |
 | kind | u16 | below |
-| epoch | 16 bytes | the box run's presence uuid |
+| epoch | 16 bytes | the box run's, random, in its status file |
 | sequence | u64 | per box and epoch; stream messages only, commands have their own |
 | zone generation | u32 | as `xtargets_.zone`; anything of an older one is dropped (Prior work) |
 
@@ -705,7 +722,7 @@ Measurements are made in the step whose decision they inform, not before any cod
 2. **The display's copy, built on request.** A mirror `Session` and `start_observe` (Prior work); the copy's zone
    change from the zone generation; the own state applied; the box sends own state only until a copy is asked for,
    and keeps its catch-up log from its start; the catch-up's gaps made from live state (target and pet buffs, the
-   remaining timers, money and inventory changed after the zone-in); the stream and resyncs over the mesh; the copy
+   remaining timers, money and inventory changed after the zone-in); the stream and resyncs over the link; the copy
    built off the frame's thread; view only. Tested: a box and a display against the mock server, the copy's
    `WorldState` equal to the box's, built after a zone change, through a zone change and a resync. Measured: the time
    to build a copy from a busy zone's catch-up, one copy's memory, a box's log memory ("The display's copies").
@@ -772,10 +789,23 @@ Measurements are made in the step whose decision they inform, not before any cod
        after a catch-up and at once attached; a catch-up gives a fresh copy the box's discipline, linked, item recast
        and tribute timers and its target's and pet's buffs; against the mock, every copy now also equals the box's
        inventory and coins, and platinum the box moves from its cursor into its inventory reaches a copy kept live.
-   - 2d, the transport. Not started. The stream, the watch message and resyncs over the actors' mesh, each box's
-     messages on a topic of their own; which boxes there are, and their characters, from their presence files.
-     Tested: a box and a
-     display in one process over the mesh, a lost message mended by a resync, a box restarted under a new epoch.
+   - 2d, the transport. Done ("Transport"):
+     - `net/box_link.{h,cpp}`: `LinkSocket` (a ZeroMQ publisher and subscriber on a thread of their own, waking the
+       owner's loop), `DisplayLink` (the display's end: the boxes added by epoch and port, their watches repeated
+       every second, their messages told apart by the header's epoch), the topics, `new_epoch` and `message_epoch`.
+     - `app/box_stream_link.{h,cpp}`: `BoxStreamLink`, the box's end: the stream sink under its epoch, the display's
+       messages to `BoxLogin::stream_request`, the display's port followed (`BoxLogin::display_changed` when it goes
+       or another takes its place). `run_box` opens it, writes its port and epoch in the status file and reads
+       `display.stream` with the commands.
+     - `core/box_status`: the status's `stream_port` and `epoch`; `display.lock` and `display.stream`.
+     - A box answers every watch with its own state (`BoxStreamer::resend_own`).
+     - Not yet: the display's own end in the window (holding `display.lock`, adding the boxes from their status
+       files), which comes with 2e's copies.
+     - Tested: the status's port and epoch round trip and a bad port is none; the display's port is read only while
+       its lock is held; the display reaches a box on its topic and hears only the boxes it added; against the mock,
+       a box and a display in one process over the link: the own state heard with no watch, a watch building a copy
+       equal to the box's, a lost message mended by a resync, the stream under a new epoch built again from nothing,
+       and the display gone making the watch none.
    - 2e, the display's copies. Not started. `BoxCopy` (the receiver, the mirror sessions and the observer
      connection, built from the box's character) and the display's set of them: every box's latest own state; the
      copy asked for decoded off the frame's thread and shown once valid; the copy of the box last attached kept

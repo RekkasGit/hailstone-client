@@ -107,6 +107,7 @@ void BoxStreamer::send_catchup(Clock::time_point now, const net::box::OwnState& 
     // The possessions wait for after it: ahead of the catch-up a display has no copy to give them to, and takes them
     // for a gap (a resync). They are sent again right after it.
     possessions_pending_ = false;
+    own_sent_ = own; // (the own state likewise: a watch asks for it again, and it goes after the catch-up)
     take_positions();
     flush(now, own);
     net::box::Header h;

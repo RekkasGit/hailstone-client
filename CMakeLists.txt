@@ -363,6 +363,7 @@ add_library(hailstone_engine STATIC
   src/net/box_stream.cpp
   src/net/box_catchup.cpp
   src/net/box_receiver.cpp
+  src/net/box_link.cpp
   src/net/world_packets.cpp
   src/net/zone_packets.cpp
   src/net/directed_motion_packets.cpp
@@ -415,6 +416,7 @@ add_library(hailstone_engine STATIC
   src/app/box_launcher.cpp
   src/app/box_app.cpp
   src/app/box_streamer.cpp
+  src/app/box_stream_link.cpp
   src/app/player_step.cpp
   src/app/vehicle_hulls.cpp
   src/app/navigator_env.cpp
@@ -1423,6 +1425,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/loop_wake_test.cpp
     tests/forwarding_test.cpp
     tests/box_stream_test.cpp
+    tests/box_link_test.cpp
     tests/box_catchup_test.cpp
     tests/mq_lua_test.cpp
     tests/actors_test.cpp

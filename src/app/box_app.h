@@ -188,14 +188,18 @@ public:
     // mesh a message (core/loop_wake.h).
     core::LoopWake& wake() { return wake_; }
     // Where the stream to the display goes (app/box_streamer.h): one encoded message at a time; until the display
-    // watches the box, its own state alone. None until a display asks for it (the transport, step 2d); tests set
-    // one. Set before start().
-    void set_stream_sink(std::function<void(std::vector<std::byte>)> send);
+    // watches the box, its own state alone. The stream link sets it (app/box_stream_link.h, under its epoch); tests
+    // set one. No epoch: a new one. Set before start().
+    void set_stream_sink(std::function<void(std::vector<std::byte>)> send,
+                         std::optional<net::box::Epoch> epoch = std::nullopt);
     BoxStreamer* streamer() { return streamer_.get(); }
     // A message from the display (net/box_stream.h). A Watch sets what the stream carries (BoxStreamer::set_watch);
     // one that asks for a copy where there was none, and any Resync, is answered with the catch-up at the next pass.
     // A Resync with no watch also starts the kept copy's stream.
     void stream_request(std::span<const std::byte> bytes);
+    // The display the stream goes to has gone or another has taken its place: the watch is none (what was gathered
+    // dropped) until the display says what it wants.
+    void display_changed();
     const net::box::CatchupLog& catchup_log() const { return catchup_; }
     // The own state the stream carries, from the connection and the body.
     net::box::OwnState own_state() const;

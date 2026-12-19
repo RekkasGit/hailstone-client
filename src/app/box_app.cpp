@@ -10,6 +10,7 @@
 #include <imgui.h>
 
 #include "app/ability_bulk.h"
+#include "app/box_stream_link.h"
 #include "app/close_camp.h"
 #include "app/navigator_env.h"
 #include "app/spell_ui.h"
@@ -33,7 +34,7 @@
 #include "game/spawn_heights.h"
 #include "game/mounts.h"
 #include "nav/zone_nav.h"
-#include "net/actor_bus.h"
+#include "net/box_link.h"
 #include "net/item_packets.h"
 #include "platform/crash_log.h"
 #include "platform/credentials.h"
@@ -589,6 +590,9 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
         if (was == net::box::Watch::None) streamer_->set_watch(net::box::Watch::Copy);
         resync_pending_ = true;
     } else if (m->header.kind == net::box::Kind::Watch) {
+        // The display repeats its watch (net::box::DisplayLink::kWatchRepeat): each is answered with the own state,
+        // which keeps its list of boxes current and is the first thing a display that has just come hears.
+        streamer_->resend_own();
         if (m->watch == was) return;
         log::info("box: the display's watch {} (was {})", static_cast<int>(m->watch), static_cast<int>(was));
         streamer_->set_watch(m->watch);
@@ -597,16 +601,23 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
     }
 }
 
-void BoxLogin::set_stream_sink(std::function<void(std::vector<std::byte>)> send) {
+void BoxLogin::set_stream_sink(std::function<void(std::vector<std::byte>)> send,
+                               std::optional<net::box::Epoch> epoch) {
     if (!send) {
         streamer_.reset();
         return;
     }
     BoxStreamer::Options o;
     // The epoch: this run's, so a display tells a restarted box's stream from the last one's.
-    o.epoch = net::box::epoch_from_uuid(net::actors::new_uuid()).value_or(net::box::Epoch{});
+    o.epoch = epoch.value_or(net::box::new_epoch());
     o.send = std::move(send);
     streamer_ = std::make_unique<BoxStreamer>(std::move(o));
+}
+
+void BoxLogin::display_changed() {
+    if (!streamer_) return;
+    streamer_->set_watch(net::box::Watch::None);
+    resync_pending_ = false;
 }
 
 BoxLogin::PossessionsKey BoxLogin::possessions_key() const {
@@ -951,6 +962,11 @@ int run_box(const BoxOptions& options) {
     log::info("box: {} on {}, {}", account->username, profile->name,
               setup.character.empty() ? std::string("stopping at character select") : "entering " + setup.character);
     BoxLogin box(game, std::move(setup));
+    // The stream link to the display (app/box_stream_link.h): its port and epoch go in the status file, and the
+    // display's port is read from display.stream with the commands. Without it the box plays on unseen.
+    std::string link_error;
+    auto link = BoxStreamLink::open(box, link_error);
+    if (!link) log::warn("box: no stream link to the display: {}", link_error);
     box.start();
 
     const int fps = box_fps(config);
@@ -961,12 +977,20 @@ int run_box(const BoxOptions& options) {
     BoxStatus written;
     written.state = BoxWindowState::Starting;
     std::future<std::optional<std::string>> command;
+    std::future<std::optional<std::uint16_t>> display;
     auto command_at = Clock::now();
     auto next = Clock::now();
+    bool status_written = false;
     while (!box.done()) {
+        if (link) link->update();
         box.update();
-        const BoxStatus s = box.status();
-        if (s.state != written.state || s.character != written.character || s.note != written.note) {
+        BoxStatus s = box.status();
+        if (link) {
+            s.stream_port = link->port();
+            s.epoch = net::box::epoch_hex(link->epoch());
+        }
+        if (!status_written || s.state != written.state || s.character != written.character || s.note != written.note) {
+            status_written = true;
             save_box_status_later(box_dir, account->username, s);
             // The console (and the run's log) says what the launcher's panel shows from the status file.
             log::info("box: {}{}{}", box_state_name(s.state), s.character.empty() ? "" : " as " + s.character,
@@ -980,11 +1004,15 @@ int run_box(const BoxOptions& options) {
                 // ("focus" raises a window: a box has none)
             }
         }
+        if (display.valid() && display.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            link->set_display(display.get());
         const auto now = Clock::now();
         if (!command.valid() && now >= command_at) {
             command_at = now + kBoxCommandPoll;
             command = core::file_writer().read(
                 [box_dir, username = account->username] { return take_box_command(box_dir, username); });
+            if (link && !display.valid())
+                display = core::file_writer().read([box_dir] { return read_display_stream(box_dir); });
         }
         // The next pass: at the tick, at the next command look, or once a packet or message is queued.
         next += box.body().moving() ? std::min(tick, moving_tick) : tick;
@@ -994,6 +1022,8 @@ int run_box(const BoxOptions& options) {
     }
     if (const BoxStatus s = box.status(); !s.note.empty()) log::info("box: ended: {}", s.note);
     if (command.valid()) command.wait();
+    if (display.valid()) display.wait();
+    link.reset(); // (before the box)
     remove_box_status_later(box_dir, account->username);
     core::file_writer().flush();
     return box.exit_code();
