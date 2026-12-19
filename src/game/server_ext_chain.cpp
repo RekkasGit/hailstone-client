@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "core/addon_ucs.h"
 #include "core/process_serial.h"
 #include "game/spells.h"
 
@@ -104,6 +105,16 @@ std::uint32_t ExtensionChain::nameplate_status(const net::GameConnection& c, std
         return false;
     });
     return flags;
+}
+
+std::uint32_t ExtensionChain::addon_ucs_per_minute(const net::GameConnection& c) const {
+    std::uint32_t requested = 0;
+    each(c, [&](const ServerExtension& e) {
+        const auto candidate = e.addon_ucs_per_minute(c);
+        if (candidate > 0 && candidate <= kMaxAddonUcsPerMinute) requested = candidate;
+        return requested != 0;
+    });
+    return requested;
 }
 
 std::optional<FollowProfile> ExtensionChain::follow_profile(const net::GameConnection& c) const {

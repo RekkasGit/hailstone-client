@@ -1495,6 +1495,7 @@ public:
                 login_view_.selected = -1;
                 login_view_.host = opts_.auto_host.empty() ? fresh.host : opts_.auto_host;
                 login_view_.port = opts_.auto_port > 0 ? opts_.auto_port : fresh.port;
+                login_view_.addon_ucs = fresh.addon_ucs;
             } else if (!opts_.auto_host.empty() || opts_.auto_port > 0) {
                 // --server with --host / --port: the address typed is the one the test password goes to; the
                 // profile gives the assets folder and the characters' files. A test login saves nothing.

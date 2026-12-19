@@ -136,6 +136,8 @@ static_assert(offsetof(PluginHostApi, ucs_status) == offsetof(PluginHostApi, get
 static_assert(offsetof(PluginHostApi, ucs_subscribe) == offsetof(PluginHostApi, ucs_status) + sizeof(PluginHostApi::caps));
 static_assert(offsetof(PluginHostApi, ucs_send) == offsetof(PluginHostApi, ucs_subscribe) + sizeof(PluginHostApi::caps));
 static_assert(offsetof(PluginHostApi, ucs_channel) == offsetof(PluginHostApi, ucs_send) + sizeof(PluginHostApi::caps));
+static_assert(offsetof(PluginHostApi, set_addon_ucs_per_minute) ==
+              offsetof(PluginHostApi, ucs_channel) + sizeof(PluginHostApi::caps));
 static_assert(sizeof(void*) != 8 || offsetof(PluginHostApi, arg_node) == 1136);
 static_assert(offsetof(HailstoneHooks, nameplate_status) == offsetof(HailstoneHooks, aa_string) + sizeof(HailstoneHooks::aa_string));
 
@@ -323,6 +325,12 @@ void probe_ucs(void*, const char* args) {
         const int manual = *args == 'j' ? 1 : 0;
         const int ok = host->ucs_channel(host->host, args + (manual ? 7 : 8), manual);
         WriteChatf("[Probe] ucs channel %d", ok);
+    } else if (std::strncmp(args, "limit=", 6) == 0) {
+        if (!HAILSTONE_HOST_HAS(host, set_addon_ucs_per_minute)) return;
+        const auto value = static_cast<std::uint32_t>(std::strtoul(args + 6, nullptr, 10));
+        WriteChatf("[Probe] ucs limit %d", host->set_addon_ucs_per_minute(host->host, value));
+    } else if (std::strncmp(args, "active=", 7) == 0) {
+        host->set_active(host->host, args[7] == '1');
     } else if (std::strcmp(args, "status") == 0) {
         host->ucs_status(host->host, result, sizeof result);
         WriteChatf("[Probe] ucs state %s", result);

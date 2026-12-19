@@ -52,6 +52,7 @@ public:
     std::uint32_t spell_id_limit(const net::GameConnection& c) const override;
     std::uint32_t nameplate_status(const net::GameConnection& c, std::uint32_t spawn_id,
                                    std::uint64_t incarnation) const override;
+    std::uint32_t addon_ucs_per_minute(const net::GameConnection& c) const override;
 
     std::optional<FollowProfile> follow_profile(const net::GameConnection& c) const override;
     std::optional<MountProfile> mount_profile(const net::GameConnection& c) const override;

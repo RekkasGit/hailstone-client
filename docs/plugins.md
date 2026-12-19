@@ -229,10 +229,30 @@ and add-on messages.
 
 Choosing a channel and subscribing require `events`. Sending requires `chat`. Blocking `/chat` or `/join`
 disables delivery and sending, and blocking `/leave` prevents automatic departure. A chat block prevents
-sending. All add-ons share a limit of three sends in any rolling 60 seconds. Named and numbered channel
-messages from the player count toward this limit, but the client never delays player messages. This leaves
-room for player chat under EQEmu’s default minimum allowance of four attempts per minute. A rejected
-add-on send returns `rate limited` and is never queued.
+sending.
+
+On the login screen, choose **Manage servers → My servers** in Modern or **Server settings** in Gamepad.
+Set **Add-on UCS** and save the server. The choice applies when connecting with that profile.
+
+- **Off (0)** disables add-on sends, incoming add-on delivery and automatic add-on joins. Ordinary chat
+  and player-owned channel memberships remain available.
+- **Use default** starts at **3 per minute**, leaving room for one player message under EQEmu's minimum
+  allowance of four. An active server extension with `extend` permission can request a different default.
+  The first valid request in extension order applies. Requests never add together or change your saved settings.
+- **Do not allow add-ons to override** keeps the default at **3**. This choice is saved per server.
+- **1–1000 per minute** fixes your limit. Even an explicit 3 takes priority over an add-on request.
+  Select **Use default** again to remove a fixed limit. The override checkbox keeps its current state.
+
+All scripts, plugins and channels on this client share one rolling 60-second count. Changing the limit
+or deactivating an extension preserves that count. Only raise the limit on servers that allow more.
+The server can drop messages or disconnect a client for exceeding its own
+[chat rules](https://github.com/EQEmu/EQEmu/blob/master/common/ruletypes.h#L890-L904).
+
+Each named or numbered channel message from the player also counts for the next 60 seconds. The client
+never holds back player chat. Reconnecting UCS does not clear the count. A rejected add-on send returns
+`rate limited` and is never queued. For example, a five-second check-in needs 12 sends per minute before
+any other traffic. Allow for setup messages, multi-part shares and player chat as well. A missed check-in
+alone cannot distinguish an absent player from a throttled sender.
 The client accepts up to 64 incoming messages per second. Server moderation, limits or connection loss can
 prevent delivery.
 
@@ -780,6 +800,7 @@ compiled plugin does. Each part needs the same capability as in a compiled plugi
 | `on_packet(stream, direction, opcode, fn)` | `fn(opcode, data)` for each such packet (`'world'` / `'zone'`, `'in'` / `'out'`, opcode 0 all): `true` drops it, a string replaces its data. At most 256 a script (each call adds one until the script ends; an error past them). Use `string.pack` / `string.unpack` for layouts (`packets`) |
 | `send_packet(stream, opcode, data)` | a packet to the server (`packets`) |
 | `ucs_channel(name [, joined_only])` | select a channel for this script's topics, status and sends (`events`). An empty name selects `HSAddons` |
+| `set_addon_ucs_per_minute(value)` | request the [shared add-on UCS default](#add-on-channels) for this server (`extend`). Pass an integer 1–1000 or 0 to withdraw. Returns true if recorded or false and a reason. Scripts only. |
 | `ucs_status()` | current state of this script's selection. See [UCS messages between players](#ucs-messages-between-players) |
 | `ucs_subscribe(topic, fn)` | receive `fn(sender, payload, topic)` on a script pulse. Pass nil to unsubscribe (`events`) |
 | `ucs_send(topic, payload)` | send a printable string on the selected channel (`chat`). Returns true on submission or false and a reason |
@@ -832,7 +853,8 @@ local function mark_ready()
 end
 ```
 
-`ucs_status()` needs no capability. It returns `disabled` when the server blocks `/join` or `/chat`,
+`ucs_status()` needs no capability. It returns `disabled` when the player turns off add-on UCS or the server
+blocks `/join` or `/chat`,
 `idle` without listeners on this channel, `offline` without a usable connection,
 `not joined` while waiting for player membership, `joining` during setup, `full` with no channel slot,
 `unavailable` if joining times out, or `ready`. Subscribing can succeed while the service is offline or disabled.
@@ -1256,6 +1278,11 @@ before calling it. As with other host functions, pass `host->host` first.
 - `ucs_send(host, topic, payload, why, why_size)` requires `chat`. Send 1 to 180 bytes of printable ASCII
   when ready. A return value of 1 means the client submitted the message to UCS. Delivery is unconfirmed.
   On failure the call returns 0 and can provide a reason such as `rate limited` in an optional buffer.
+- `set_addon_ucs_per_minute(host, value)` requires `extend`. Pass 1–1000 to request the shared default or
+  0 to withdraw. Returns 1 if recorded. Invalid requests return 0 and leave the last request in place.
+  Request a value only after identifying the server and withdraw it on departure. A request applies only
+  while the extension is active and permitted. A successful request grants no chat permissions and leaves
+  the player's choice and the server's own rules in force.
 
 #### The host table
 

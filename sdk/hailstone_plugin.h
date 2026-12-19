@@ -1433,6 +1433,10 @@ typedef struct PluginHostApi {
      * Pass "", 0 for the client's HSAddons default. Never supply a password. Returns 1 if selected, 0 on invalid
      * input or missing permission. Check ucs_status for availability. Test HAILSTONE_HOST_HAS first. */
     int (*ucs_channel)(void* host, const char* name, int joined_only);
+    /* 'extend'. Request a shared default for add-on UCS sends per rolling minute while this extension is
+     * active. Pass 1..1000, or 0 to withdraw. Returns 1 if recorded, 0 if refused. The player's explicit
+     * limit, Off or lock always wins. Server flood checks still apply. Test HAILSTONE_HOST_HAS first. */
+    int (*set_addon_ucs_per_minute)(void* host, uint32_t value);
 } PluginHostApi;
 /* What hosted_addon_status answers. The values are stable. */
 #define HAILSTONE_HOSTED_NOT_MANAGED 0

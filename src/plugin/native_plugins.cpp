@@ -29,6 +29,7 @@
 #include "platform/shared_library.h"
 #include "platform/websocket.h"
 
+#include "core/addon_ucs.h"
 #include "core/ascii_case.h"
 #include "core/atomic_file.h"
 #include "core/binary_measurement.h"
@@ -345,6 +346,7 @@ struct Loaded {
     bool active = true;
     bool world_ready = false;
     std::uint32_t flags = 0;
+    std::uint32_t addon_ucs_per_minute = 0;
     std::optional<HailstoneVitals> vitals;
     std::shared_ptr<NativeExtension> extension;
     int chain_id = 0;
@@ -524,6 +526,9 @@ public:
         const auto generation = l_->lifecycle_generation;
         const auto flags = run(h().nameplate_status, spawn_id, incarnation);
         return l_ && nameplates_allowed(*l_) && l_->lifecycle_generation == generation ? flags : 0;
+    }
+    std::uint32_t addon_ucs_per_minute(const net::GameConnection&) const override {
+        return active() && !l_->unload_pending && l_->can(kCapExtend) ? l_->addon_ucs_per_minute : 0;
     }
 
     std::optional<game::FollowProfile> follow_profile(const net::GameConnection&) const override {
@@ -1378,6 +1383,14 @@ void h_set_flag(void* h, std::uint32_t flag, int on) {
     if (!may_extend(l, "set_flag")) return;
     if (on) l.flags |= flag;
     else l.flags &= ~flag;
+}
+
+int h_set_addon_ucs_per_minute(void* h, std::uint32_t value) {
+    Loaded& l = Loaded::of(h);
+    if (!may_extend(l, "set_addon_ucs_per_minute") || !(caller_caps() & kCapExtend) || l.unload_pending ||
+        value > kMaxAddonUcsPerMinute) return 0;
+    l.addon_ucs_per_minute = value;
+    return 1;
 }
 
 void h_set_player_classes(void* h, std::uint32_t mask) {
@@ -4319,6 +4332,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     p.table.ucs_subscribe = main_only<h_ucs_subscribe>;
     p.table.ucs_send = main_only<h_ucs_send>;
     p.table.ucs_channel = main_only<h_ucs_channel>;
+    p.table.set_addon_ucs_per_minute = main_only<h_set_addon_ucs_per_minute>;
     Hooks& hooks = *m.env.hooks;
     Loaded* lp = &p;
     // Each callback runs with the plugin's capabilities and counts as the plugin being busy (no unloading under it).

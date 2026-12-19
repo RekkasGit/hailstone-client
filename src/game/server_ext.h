@@ -112,6 +112,8 @@ public:
     virtual std::uint32_t spell_id_limit(const net::GameConnection&) const { return 0; }
     // (0, 0) asks which indicators this server supports. Other pairs identify the current spawn incarnation.
     virtual std::uint32_t nameplate_status(const net::GameConnection&, std::uint32_t, std::uint64_t) const { return 0; }
+    // A suggested default for this server's shared add-on UCS budget. Zero abstains.
+    virtual std::uint32_t addon_ucs_per_minute(const net::GameConnection&) const { return 0; }
 
     // ---- the connection (net/game_connection*.cpp) ----
     // Each frame in the zone: true runs the zone-in's last step again.
