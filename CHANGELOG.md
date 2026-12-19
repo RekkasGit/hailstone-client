@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Server plugins can now replace a conflicting optional plugin for the current server. Both can stay installed.
 - Choose **Add-on UCS** in each saved server's login settings. The default is 3 messages per minute unless a server add-on requests another allowance. Check **Do not allow add-ons to override** to keep 3, choose a fixed limit of 1–1,000, or turn add-on UCS Off. All add-ons share the limit. The server still enforces its own chat rules.
 - The bard epic 1.0's musical notes now appear upright. This also fixes upside-down sprites on other classic weapons and environmental effects such as torch flames. The model viewer shows equipped items' particles again.
 - In a crowd, such as a busy Bazaar, the glow a weapon effect casts on the ground no longer flickers when you stand farther away, and far more of them light the ground: up to 32 instead of 4. The glows that light the scene are now kept from frame to frame, and one that comes or goes fades in or out. **Character Effect Lights** in Options sets how many (0 to 32); fewer is faster in a crowd.
