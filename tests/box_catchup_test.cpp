@@ -187,6 +187,37 @@ TEST_CASE("Stream receiver: a new display asks for a resync, builds from the cat
     CHECK(r.resyncs_asked() == 1);
 }
 
+TEST_CASE("Stream receiver: an attach request round trips, and is no part of the stream") {
+    BoxSide box;
+    box::Header h = box.h;
+    h.zone_generation = 4;
+    const auto ask = box::encode_attach_request(h);
+    const auto parsed = box::parse_box_message(ask);
+    REQUIRE(parsed);
+    CHECK(parsed->header.kind == box::Kind::AttachRequest);
+    CHECK(parsed->header.epoch == box.h.epoch);
+    CHECK(parsed->header.zone_generation == 4);
+    CHECK(box::box_request(box::Kind::AttachRequest));
+    CHECK_FALSE(box::from_display(box::Kind::AttachRequest));
+    for (std::size_t n = 0; n < ask.size(); ++n) CHECK_FALSE(box::parse_box_message(std::span(ask).first(n)));
+    auto longer = ask;
+    longer.push_back(std::byte{0});
+    CHECK_FALSE(box::parse_box_message(longer)); // (the header alone)
+
+    // A receiver following the stream takes it as nothing: no gap, no resync, the copy still valid.
+    box::StreamReceiver r;
+    const auto now = box::StreamReceiver::Clock::now();
+    (void)feed(r, box.catchup({{box::Stream::Zone, op(Op::ZoneSpawns)}}), now);
+    REQUIRE(r.valid());
+    const auto taken = r.receive(ask, now);
+    CHECK_FALSE(taken.reset);
+    CHECK_FALSE(taken.resync);
+    CHECK(taken.packets.empty());
+    CHECK(r.valid());
+    CHECK(opcodes(r.receive(box.live(Op::HPUpdate), now).packets) == std::vector<std::uint16_t>{to_wire(Op::HPUpdate)});
+    CHECK(r.resyncs_asked() == 0);
+}
+
 TEST_CASE("Stream receiver: a gap, a bad message or a new epoch ask for a resync; old messages are dropped") {
     BoxSide box;
     box::StreamReceiver r;

@@ -25,6 +25,7 @@ void StreamReceiver::invalidate(Result& r, Clock::time_point now) {
 StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes, Clock::time_point now) {
     Result r;
     auto m = parse_box_message(bytes); // (its packets and possessions are moved out, not copied)
+    if (m && box_request(m->header.kind)) return r; // (a request to the display, not the stream's)
     if (!m || from_display(m->header.kind)) { // unreadable (or not the box's): as a gap
         invalidate(r, now);
         return r;
@@ -91,7 +92,8 @@ StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes,
         else r.possessions = std::move(m->possessions);
         return r;
     case Kind::Resync:
-    case Kind::Watch: break;
+    case Kind::Watch:
+    case Kind::AttachRequest: break; // (none reaches here: the requests and the display's kinds return above)
     }
     return r;
 }

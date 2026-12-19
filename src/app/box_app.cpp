@@ -20,6 +20,7 @@
 #include "assets/zone.h"
 #include "app/login_launch.h"
 #include "core/ascii_case.h"
+#include "core/build_info.h"
 #include "core/character_files.h"
 #include "core/asset_folder.h"
 #include "core/config.h"
@@ -469,8 +470,9 @@ void BoxLogin::start_automation() {
     };
     aenv.hot_bar_page = [this](int bar) { return body_.actions().hot_bar_page(bar); };
     aenv.set_hot_bar_page = [this](int bar, int page) { body_.actions().set_hot_bar_page(bar, page); };
-    // A box is never in the foreground: the display is (/foreground in a box asks to attach, step 3).
-    aenv.foreground = [] { return false; };
+    // A box is in the foreground while the display is attached to it (docs/research/headless-boxes.md "Switching
+    // with /foreground"), as a window is while it has the focus.
+    aenv.foreground = [this] { return attached(); };
     aenv.can_see = [this](std::uint32_t id) -> std::optional<bool> {
         return conn_ ? body_.can_see(*conn_, id) : std::nullopt;
     };
@@ -498,6 +500,10 @@ void BoxLogin::start_automation() {
         return c->line_of_sight(glm::vec3(a[0], a[1], a[2]), glm::vec3(b[0], b[1], b[2]));
     };
     automation_ = std::make_unique<Automation>(std::move(aenv));
+    // MQ's /foreground: a window raises itself with the focus; a box has none, so it asks the display to attach to it.
+    // It takes no arguments and needs no permission, as the window's.
+    automation_->hooks().add_command(plugin::Hooks::kClient, "/foreground",
+                                     [this](std::string_view) { request_foreground(); });
     // The connection takes their hooks and server extensions, as the window's (ClientApp::start_game).
     setup_.options.hooks = &automation_->hooks();
     setup_.options.waiting_for_consent = [this] { return automation_ && automation_->plugin_consent().has_value(); };
@@ -615,6 +621,16 @@ void BoxLogin::set_stream_sink(std::function<void(std::vector<std::byte>)> send,
     o.epoch = epoch.value_or(net::box::new_epoch());
     o.send = std::move(send);
     streamer_ = std::make_unique<BoxStreamer>(std::move(o));
+}
+
+void BoxLogin::request_foreground() {
+    if (!streamer_ || !display_present_) {
+        if (!std::exchange(no_display_said_, true)) log::info("box: /foreground: no display runs to attach to this box");
+        return;
+    }
+    no_display_said_ = false;
+    log::info("box: /foreground: asking the display to attach");
+    streamer_->request_attach();
 }
 
 void BoxLogin::display_changed() {
@@ -993,6 +1009,7 @@ int run_box(const BoxOptions& options) {
         if (link) {
             s.stream_port = link->port();
             s.epoch = net::box::epoch_hex(link->epoch());
+            s.build = build_version();
         }
         if (!status_written || s.state != written.state || s.character != written.character || s.note != written.note) {
             status_written = true;

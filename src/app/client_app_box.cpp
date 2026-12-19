@@ -10,6 +10,7 @@
 #include "app/client_app_internal.h"
 #include "app/updater.h"
 #include "core/ascii_case.h"
+#include "core/build_info.h"
 #include "core/character_copy.h"
 #include "core/path_utf8.h"
 #include "core/ui_revision.h"
@@ -221,9 +222,14 @@ void ClientApp::update_box_display() {
         if (w.self || w.process < 0 || !w.entry.headless) continue;
         any = true;
         const auto st = box_launch_watch_.live(box_dir_, w.entry.username);
-        if (!st || st->stream_port == 0) continue;
-        if (const auto epoch = net::box::epoch_from_uuid(st->epoch))
-            boxes.push_back({*epoch, st->stream_port, st->character});
+        if (!st) continue;
+        std::string refused;
+        if (auto box = BoxCopies::box_from_status(*st, build_version(), &refused)) {
+            boxes.push_back(std::move(*box));
+        } else if (!refused.empty() && box_display_refused_.insert(st->epoch).second) {
+            // (said once per box run)
+            log::warn("box: {}'s box is not shown: {}", w.entry.username, refused);
+        }
     }
     if (!any || (box_copies_ && box_display_dir_ != box_dir_)) close_box_display();
     if (!any || box_display_failed_) return;
@@ -254,6 +260,11 @@ void ClientApp::update_box_display() {
         box_display_boxes_ = boxes;
         box_copies_->set_boxes(std::move(boxes));
     }
+    // A box's /foreground (step 3a): attaching to it comes with the window's attach (3d); until then it is said.
+    if (const auto asked = box_copies_->take_attach_request()) {
+        for (const auto& b : box_display_boxes_)
+            if (b.epoch == *asked) log::info("box: {} asks to be shown (/foreground)", b.character);
+    }
 }
 
 void ClientApp::close_box_display() {
@@ -264,6 +275,7 @@ void ClientApp::close_box_display() {
     box_display_lock_.release();
     box_display_boxes_.clear();
     box_display_dir_.clear();
+    box_display_refused_.clear();
 }
 
 std::string ClientApp::box_self_account() const {

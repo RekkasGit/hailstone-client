@@ -23,8 +23,10 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "core/box_status.h"
 #include "net/box_receiver.h"
 #include "net/box_stream.h"
 #include "net/game_connection.h"
@@ -78,6 +80,11 @@ public:
         std::string character;
         bool operator==(const Box&) const = default;
     };
+    // The box a status names, when the display may reach it: it says where its link listens, under an epoch, and runs
+    // `build` (the display's: core/build_info.h build_version), since both sides decode the same packets. Otherwise
+    // nullopt, and `refused` says why when it is the build.
+    static std::optional<Box> box_from_status(const BoxStatus& status, std::string_view build,
+                                              std::string* refused = nullptr);
     // The kept copy, as the worker last left it.
     struct CopyState {
         net::box::Epoch epoch{};
@@ -103,6 +110,10 @@ public:
     // Every box's latest own state, by epoch.
     std::map<net::box::Epoch, net::box::OwnState> own_states() const;
     std::optional<CopyState> copy_state() const;
+    // The latest box that asked to be attached to (/foreground in it, step 3a) since the last call; a request from a
+    // box not added (an old run's epoch) is dropped. Only the latest is kept: a broadcast that reaches several boxes
+    // ends on the last request to arrive.
+    std::optional<net::box::Epoch> take_attach_request();
     // Calls `read` with the kept copy's connection, between the worker's batches; false (not called) when there is
     // no copy, or it has no connection yet.
     bool with_copy(const std::function<void(const net::GameConnection&)>& read) const;

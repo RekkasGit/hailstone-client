@@ -47,6 +47,7 @@ void BoxStreamLink::set_display(std::optional<std::uint16_t> port) {
         box_.display_changed();
     }
     shared_->display = port;
+    box_.set_display_present(port.has_value());
     if (port) {
         log::info("box: the display's stream link is on port {}", *port);
         shared_->socket->connect(*port);

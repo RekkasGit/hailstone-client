@@ -40,6 +40,9 @@ enum class Kind : std::uint16_t {
     CatchupPart = 4,
     CatchupEnd = 5,
     OwnPossessions = 6, // the box's items and coin, the whole record each time they change
+    // Box to display, outside the stream (the header's sequence unused): attach to me (/foreground in the box, step
+    // 3a). The display keeps the latest and carries it out.
+    AttachRequest = 7,
     // Display to box: build my copy again (the header's epoch is the copy's, its sequence the last good one).
     Resync = 16,
     // Display to box: what the display wants of this box (Watch below). The header's epoch and sequence are unused.
@@ -54,6 +57,8 @@ enum class Watch : std::uint8_t {
 };
 // Display-to-box kinds, which the display's receiver never takes as part of a stream.
 inline bool from_display(Kind k) { return k == Kind::Resync || k == Kind::Watch; }
+// Box-to-display requests, which are not part of the stream either: a receiver leaves them alone (no gap).
+inline bool box_request(Kind k) { return k == Kind::AttachRequest; }
 
 // A box run's presence uuid as 16 bytes: a new epoch is a new copy.
 using Epoch = std::array<std::uint8_t, 16>;
@@ -132,6 +137,7 @@ std::vector<std::byte> encode_catchup_part(Header header, std::span<const Stream
 std::vector<std::byte> encode_catchup_end(Header header, std::uint32_t parts, std::uint64_t live_sequence);
 std::vector<std::byte> encode_resync(Header header);
 std::vector<std::byte> encode_watch(Header header, Watch watch);
+std::vector<std::byte> encode_attach_request(Header header);
 // The whole catch-up of `packets`: begin, parts of at most kMaxCatchupPart, end. `header` gives the epoch and zone
 // generation; `live_sequence` is the next live message's.
 std::vector<std::vector<std::byte>> encode_catchup(Header header, std::span<const StreamPacket> packets,

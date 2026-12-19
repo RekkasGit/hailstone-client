@@ -951,6 +951,79 @@ TEST_CASE("box: the display's worker keeps every box's own state and one copy; d
     REQUIRE(until([&] { return copies->own_states().empty(); }));
 }
 
+TEST_CASE("box: /foreground in a box asks the display to attach; ${EverQuest.Foreground} is whether it is") {
+    if (!platform::ZmqPubSub::available()) {
+        MESSAGE("built without ZeroMQ: the stream link is not tested");
+        return;
+    }
+    test::ScratchDir scratch("hailstone_box_foreground");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data); // (with its automation, which has the command)
+    std::string error;
+    auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
+    REQUIRE_MESSAGE(copies, error);
+    auto link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    const net::box::Epoch epoch = link->epoch();
+    auto pass = [&] {
+        link->update();
+        rig.step();
+        link->wait(1);
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    rig.box.start();
+    REQUIRE(rig.box.automation());
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    const auto foreground = [&] {
+        const auto& ctx = rig.box.automation()->context();
+        return ctx.foreground && ctx.foreground();
+    };
+    const auto type = [&](std::string line) { return rig.box.automation()->hooks().command(line); };
+
+    // No display running: it says so (in the log) and sends nothing.
+    REQUIRE(type("/foreground"));
+    CHECK_FALSE(foreground());
+
+    link->set_display(copies->port());
+    copies->set_boxes({{epoch, link->port(), "Gennro"}});
+    REQUIRE(until([&] { return copies->own_states().contains(epoch); })); // (each end hears the other)
+
+    // A request from a box the display has not added (another run's epoch) is dropped: the display subscribes only to
+    // the boxes it added, and drops a message from any other (Box link: "hears only the boxes it added").
+    const net::box::Epoch stranger = net::box::new_epoch();
+    auto other = net::box::LinkSocket::open(net::box::box_topic(stranger), nullptr, error);
+    REQUIRE_MESSAGE(other, error);
+    other->connect(copies->port());
+    net::box::Header h;
+    h.epoch = stranger;
+    for (int i = 0; i < 20; ++i) {
+        other->publish(std::string(net::box::kStreamTopic), net::box::encode_attach_request(h));
+        pass();
+    }
+    CHECK_FALSE(copies->take_attach_request());
+
+    // From the box: kept (the latest) until the display takes it, once.
+    REQUIRE(type("/foreground"));
+    std::optional<net::box::Epoch> asked;
+    REQUIRE(until([&] { // (until asks its condition again at the end: what was taken is kept)
+        if (!asked) asked = copies->take_attach_request();
+        return asked.has_value();
+    }));
+    CHECK(*asked == epoch);
+    CHECK_FALSE(copies->take_attach_request());
+    CHECK_FALSE(foreground()); // (asking changes nothing in the box: the display's attach does)
+
+    // Attached (the display's watch, as its attach will set it, 3d): the TLO says so; detached, not.
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    CHECK(foreground());
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::None));
+    CHECK_FALSE(foreground());
+}
+
 TEST_CASE("box: the display's copy follows the box through a zone change") {
     BoxRig rig("Gennro", MockConfig::standard());
     CopyRig display(rig.game, "Gennro");

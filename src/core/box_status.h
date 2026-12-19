@@ -56,6 +56,9 @@ struct BoxStatus {
     // 0 and "" for a box window or a box without one.
     std::uint16_t stream_port = 0;
     std::string epoch;
+    // The build it runs (core/build_info.h build_version), with the port: a display attaches only to a box of its own
+    // build, since both decode the same packets.
+    std::string build;
 };
 
 std::int64_t box_now_seconds(); // the time a status is written with

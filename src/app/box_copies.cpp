@@ -82,6 +82,7 @@ struct BoxCopiesWorker {
     bool stop = false;
     std::map<net::box::Epoch, net::box::OwnState> own;
     std::optional<BoxCopies::CopyState> state;
+    std::optional<net::box::Epoch> attach_request;
 
     // The copy, under its own lock: the worker holds it while it applies a batch, with_copy while it reads.
     mutable std::mutex copy_mutex;
@@ -129,6 +130,7 @@ void BoxCopiesWorker::take_boxes(std::vector<Box> in, Clock::time_point now) {
         {
             std::lock_guard g(mutex);
             own.erase(epoch);
+            if (attach_request == epoch) attach_request.reset();
         }
         if (kept == epoch) drop_copy();
     }
@@ -171,7 +173,14 @@ void BoxCopiesWorker::run() {
         {
             std::lock_guard g(copy_mutex);
             for (auto& in : messages) {
-                if (net::box::message_kind(in.message) == static_cast<std::uint16_t>(net::box::Kind::OwnState))
+                const auto kind = net::box::message_kind(in.message);
+                if (kind == static_cast<std::uint16_t>(net::box::Kind::AttachRequest)) {
+                    // (from a box added: DisplayLink drops the rest; not the stream's, so not the copy's)
+                    std::lock_guard g2(mutex);
+                    attach_request = in.box;
+                    continue;
+                }
+                if (kind == static_cast<std::uint16_t>(net::box::Kind::OwnState))
                     if (auto m = net::box::parse_box_message(in.message); m && m->own) owns.emplace_back(in.box, *m->own);
                 if (copy && in.box == copy_epoch)
                     if (auto r = copy->receive(in.message, now)) to_box.push_back(std::move(*r));
@@ -240,6 +249,24 @@ void BoxCopies::keep(std::optional<net::box::Epoch> epoch) {
 std::map<net::box::Epoch, net::box::OwnState> BoxCopies::own_states() const {
     std::lock_guard g(worker_->mutex);
     return worker_->own;
+}
+
+std::optional<net::box::Epoch> BoxCopies::take_attach_request() {
+    std::lock_guard g(worker_->mutex);
+    return std::exchange(worker_->attach_request, std::nullopt); // (the worker clears one whose box went)
+}
+
+std::optional<BoxCopies::Box> BoxCopies::box_from_status(const BoxStatus& status, std::string_view build,
+                                                         std::string* refused) {
+    if (status.stream_port == 0) return std::nullopt;
+    const auto epoch = net::box::epoch_from_uuid(status.epoch);
+    if (!epoch) return std::nullopt;
+    if (status.build != build) {
+        if (refused) *refused = "it runs " + (status.build.empty() ? std::string("an older build") : status.build) +
+                                ", the display " + std::string(build);
+        return std::nullopt;
+    }
+    return Box{*epoch, status.stream_port, status.character};
 }
 
 std::optional<BoxCopies::CopyState> BoxCopies::copy_state() const {

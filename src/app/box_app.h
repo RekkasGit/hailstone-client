@@ -200,6 +200,12 @@ public:
     // The display the stream goes to has gone or another has taken its place: the watch is none (what was gathered
     // dropped) until the display says what it wants.
     void display_changed();
+    // Whether a display runs (app/box_stream_link.h follows display.stream): /foreground with none says so once.
+    void set_display_present(bool present) { display_present_ = present; }
+    // MQ's /foreground in a box (docs/research/headless-boxes.md "Switching with /foreground"): asks the display to
+    // attach to it; with none running, says so once in the log. ${EverQuest.Foreground} reads attached().
+    void request_foreground();
+    bool attached() const { return streamer_ && streamer_->attached(); }
     const net::box::CatchupLog& catchup_log() const { return catchup_; }
     // The own state the stream carries, from the connection and the body.
     net::box::OwnState own_state() const;
@@ -233,6 +239,8 @@ private:
     std::unique_ptr<BoxStreamer> streamer_;
     net::box::CatchupLog catchup_; // kept from the login, a display or not
     bool resync_pending_ = false;
+    bool display_present_ = false;
+    bool no_display_said_ = false;
     // What the possessions were last built from: built again only when one of these changes (the inventory's encoding
     // is large). The connection's address tells a new login's inventory from the last one's.
     struct PossessionsKey {

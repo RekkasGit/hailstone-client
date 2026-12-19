@@ -2246,6 +2246,7 @@ private:
     std::filesystem::path box_display_dir_;
     std::vector<BoxCopies::Box> box_display_boxes_;
     bool box_display_failed_ = false; // (said once in the log, not tried again until the set ends)
+    std::set<std::string> box_display_refused_; // the box runs (epochs) whose other build was said
     ui::BoxPickView box_pick_view_;
     std::string box_pick_set_; // the set the in-game window shows ("" not picked yet)
     // The in-game window's ticks that differ from the set's own, by "<set>\n<account>" (lower case); this run only.

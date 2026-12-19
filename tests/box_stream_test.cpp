@@ -369,3 +369,15 @@ TEST_CASE("Box streamer: possessions go to a kept copy when they change, at most
     s.flush(now + 511ms, own());
     CHECK(sink.got.back().possessions == possessions(3));
 }
+
+TEST_CASE("Box streamer: an attach request spends no sequence of the stream and changes no watch") {
+    Sink sink;
+    auto s = streamer(sink, box::Watch::None);
+    const auto before = s.next_sequence();
+    s.request_attach();
+    REQUIRE(sink.got.size() == 1);
+    CHECK(sink.got.front().header.kind == box::Kind::AttachRequest);
+    CHECK(s.next_sequence() == before);
+    CHECK(s.watch() == box::Watch::None); // (what it forwards follows the display's watch)
+    CHECK_FALSE(s.attached());
+}

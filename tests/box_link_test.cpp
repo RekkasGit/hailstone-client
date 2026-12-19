@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "app/box_copies.h"
 #include "core/box_status.h"
 #include "net/box_link.h"
 #include "net/box_stream.h"
@@ -47,10 +48,12 @@ TEST_CASE("Box link: a box's status says its stream port and epoch; the display'
     CHECK(box_status_text(s).find("stream_port") == std::string::npos); // (a box window has none)
     s.stream_port = 51234;
     s.epoch = "00112233445566778899aabbccddeeff";
+    s.build = "0.6.1-beta (f6a07d7)";
     const auto back = parse_box_status(box_status_text(s));
     REQUIRE(back);
     CHECK(back->stream_port == 51234);
     CHECK(back->epoch == s.epoch);
+    CHECK(back->build == s.build);
     for (const char* bad : {"0", "65536", "12x", "-1", ""}) {
         auto text = box_status_text(s);
         text.replace(text.find("51234"), 5, bad);
@@ -127,4 +130,37 @@ TEST_CASE("Box link: the display reaches a box on its topic, and hears only the 
     socket->publish(std::string(box::kStreamTopic), own);
     display->wait(50);
     CHECK(display->receive().empty());
+}
+
+TEST_CASE("Box link: the display reaches a box whose status names its link and runs the display's build") {
+    BoxStatus s;
+    s.state = BoxWindowState::InWorld;
+    s.character = "Gennro";
+    s.stream_port = 51234;
+    s.epoch = "00112233445566778899aabbccddeeff";
+    s.build = "0.6.1-beta (f6a07d7)";
+    std::string why;
+    const auto box = app::BoxCopies::box_from_status(s, "0.6.1-beta (f6a07d7)", &why);
+    REQUIRE(box);
+    CHECK(box->port == 51234);
+    CHECK(box->character == "Gennro");
+    CHECK(box->epoch == *box::epoch_from_uuid(s.epoch));
+    CHECK(why.empty());
+    // Another build (or one too old to say): refused, and why.
+    CHECK_FALSE(app::BoxCopies::box_from_status(s, "0.6.1-beta (0000000)", &why));
+    CHECK(why.find("0.6.1-beta (f6a07d7)") != std::string::npos);
+    auto old = s;
+    old.build.clear();
+    why.clear();
+    CHECK_FALSE(app::BoxCopies::box_from_status(old, "0.6.1-beta (f6a07d7)", &why));
+    CHECK(why.find("older build") != std::string::npos);
+    // No link (a box window, or a box without one) or no epoch: not a box the display reaches, and no reason given.
+    auto window = s;
+    window.stream_port = 0;
+    why.clear();
+    CHECK_FALSE(app::BoxCopies::box_from_status(window, "0.6.1-beta (f6a07d7)", &why));
+    CHECK(why.empty());
+    auto no_epoch = s;
+    no_epoch.epoch = "not hex";
+    CHECK_FALSE(app::BoxCopies::box_from_status(no_epoch, "0.6.1-beta (f6a07d7)", &why));
 }
