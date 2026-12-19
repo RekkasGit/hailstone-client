@@ -1,8 +1,10 @@
 # Headless boxes
 
 A box set's characters run as headless processes that load no render assets, and one display client keeps a
-read-only copy of each box's game state built from the box's packets. The display can attach to any box: it loads
-that box's zone if needed, draws from the copy and sends the box commands. The box stays the record of source.
+read-only copy of the game state of the box it is attached to, and of the one it was attached to last, built from
+those boxes' packets. Of every other box it has only the box's own state (vitals, position, target). The display
+can attach to any box: it builds that box's copy from the box's catch-up if it has none, loads its zone if needed,
+draws from the copy and sends the box commands. The box stays the record of source.
 Every character is a box, the one being played too: the display has no connection or game state of its own.
 
 A mostly working version by another contributor may exist; see "Prior work".
