@@ -186,11 +186,14 @@ public:
     // What the box's loop waits on: notified when the login, world or zone session queues a packet, or the actors'
     // mesh a message (core/loop_wake.h).
     core::LoopWake& wake() { return wake_; }
-    // Where the stream to the display goes (app/box_streamer.h): one encoded message at a time. None until a display
-    // asks for it (step 2); tests set one. Set before start().
+    // Where the stream to the display goes (app/box_streamer.h): one encoded message at a time; until the display
+    // watches the box, its own state alone. None until a display asks for it (the transport, step 2d); tests set
+    // one. Set before start().
     void set_stream_sink(std::function<void(std::vector<std::byte>)> send);
     BoxStreamer* streamer() { return streamer_.get(); }
-    // A message from the display (net/box_stream.h): a Resync is answered with the catch-up at the next pass.
+    // A message from the display (net/box_stream.h). A Watch sets what the stream carries (BoxStreamer::set_watch);
+    // one that asks for a copy where there was none, and any Resync, is answered with the catch-up at the next pass.
+    // A Resync with no watch also starts the kept copy's stream.
     void stream_request(std::span<const std::byte> bytes);
     const net::box::CatchupLog& catchup_log() const { return catchup_; }
     // The own state the stream carries, from the connection and the body.
@@ -221,7 +224,7 @@ private:
     UiHost ui_host_;
     std::unique_ptr<UiApi> ui_api_;
     std::unique_ptr<BoxStreamer> streamer_;
-    net::box::CatchupLog catchup_; // kept while there is a stream
+    net::box::CatchupLog catchup_; // kept from the login, a display or not
     bool resync_pending_ = false;
     std::string world_name_;   // the world played, as the login server's list names it (${EverQuest.Server})
     bool zone_announced_ = false; // the zone-in's autorun file set for this zone

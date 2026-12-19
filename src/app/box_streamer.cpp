@@ -32,14 +32,16 @@ std::optional<std::uint16_t> position_spawn(const net::AppPacket& p) {
 
 void BoxStreamer::packet(net::box::Stream stream, const net::AppPacket& p, std::uint32_t zone_generation) {
     if (!opt_.send) return;
-    if (!net::forwarded(net::forward_rule_for_wire(p.opcode), attached_)) return;
-    // A new zone: what was gathered in the old one goes in its own generation, and its positions are dropped.
+    // A new zone: what was gathered in the old one goes in its own generation, and its positions are dropped. (Kept
+    // with no watch too: the own state's header carries it.)
     if (zone_generation != generation_) {
         send_batch();
         positions_.clear();
         generation_ = zone_generation;
     }
-    if (!attached_) {
+    if (watch_ == net::box::Watch::None) return;
+    if (!net::forwarded(net::forward_rule_for_wire(p.opcode), attached())) return;
+    if (!attached()) {
         if (const auto spawn = position_spawn(p)) {
             positions_[*spawn] = {stream, p};
             return;
@@ -52,11 +54,15 @@ void BoxStreamer::packet(net::box::Stream stream, const net::AppPacket& p, std::
     batch_.push_back({stream, p});
 }
 
-void BoxStreamer::set_attached(bool attached) {
-    if (attached == attached_) return;
-    attached_ = attached;
+void BoxStreamer::set_watch(net::box::Watch watch) {
+    if (watch == watch_) return;
+    watch_ = watch;
+    if (watch_ == net::box::Watch::None) {
+        batch_.clear();
+        positions_.clear();
+    }
     // Attaching: the held positions go now, ahead of what comes uncoalesced.
-    if (attached_) take_positions();
+    if (attached()) take_positions();
 }
 
 void BoxStreamer::take_positions() {
@@ -102,7 +108,8 @@ void BoxStreamer::send_catchup(Clock::time_point now, const net::box::OwnState& 
     h.zone_generation = zone_generation;
     for (auto& m : net::box::encode_catchup(h, packets, sequence_)) opt_.send(std::move(m));
     generation_ = zone_generation;
-    own_sent_.reset(); // a copy built from nothing has none
+    own_sent_.reset(); // a copy built from nothing has none, and has it at once
+    own_due_ = {};
     flush(now, own);
 }
 
@@ -113,13 +120,14 @@ void BoxStreamer::flush(Clock::time_point now, const net::box::OwnState& own) {
         positions_due_ = now + opt_.position_interval;
     }
     send_batch();
-    if (own_sent_ != own) {
+    if (own_sent_ != own && (attached() || now >= own_due_)) {
         net::box::Header h;
         h.epoch = opt_.epoch;
         h.zone_generation = generation_;
         h.sequence = sequence_++;
         opt_.send(net::box::encode_own_state(h, own));
         own_sent_ = own;
+        own_due_ = now + opt_.own_interval;
     }
 }
 

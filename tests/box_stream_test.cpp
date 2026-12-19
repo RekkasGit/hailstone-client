@@ -77,11 +77,14 @@ struct Sink {
     }
 };
 
-app::BoxStreamer streamer(Sink& sink) {
+// A streamer the display watches for a kept copy, unless `watch` says otherwise.
+app::BoxStreamer streamer(Sink& sink, box::Watch watch = box::Watch::Copy) {
     app::BoxStreamer::Options o;
     o.epoch = *box::epoch_from_uuid(actors::new_uuid());
     o.send = sink.fn();
-    return app::BoxStreamer(std::move(o));
+    app::BoxStreamer s(std::move(o));
+    s.set_watch(watch);
+    return s;
 }
 
 } // namespace
@@ -177,7 +180,7 @@ TEST_CASE("Box streamer: what is forwarded follows the table, attached and not")
     s.flush(now, {});
     CHECK(sink.opcodes() == std::vector<std::uint16_t>{to_wire(Op::HPUpdate), free_value});
     sink.got.clear();
-    s.set_attached(true);
+    s.set_watch(box::Watch::Attached);
     s.packet(box::Stream::Zone, op(Op::ChannelMessage), 1);
     s.packet(box::Stream::World, op(Op::ZoneServerInfo), 1);
     s.flush(now, {});
@@ -216,7 +219,7 @@ TEST_CASE("Box streamer: unattached, positions are the latest per spawn, at most
     CHECK(sink.opcodes() == std::vector<std::uint16_t>{to_wire(Op::DeleteSpawn)});
     sink.got.clear();
     // Attached, every update goes as it came.
-    s.set_attached(true);
+    s.set_watch(box::Watch::Attached);
     s.packet(box::Stream::Zone, position(5, 4.0f), 1);
     s.packet(box::Stream::Zone, position(5, 5.0f), 1);
     s.flush(now + 310ms, {});
@@ -229,10 +232,10 @@ TEST_CASE("Box streamer: one sequence for every message; the own state only when
     const auto now = app::BoxStreamer::Clock::now();
     s.packet(box::Stream::Zone, op(Op::HPUpdate), 1);
     s.flush(now, own());
-    s.flush(now, own()); // nothing new
+    s.flush(now + 200ms, own()); // nothing new
     box::OwnState moved = own();
     moved.x += 1.0f;
-    s.flush(now, moved);
+    s.flush(now + 200ms, moved);
     REQUIRE(sink.got.size() == 3);
     CHECK(sink.got[0].header.kind == box::Kind::Packets);
     CHECK(sink.got[1].header.kind == box::Kind::OwnState);
@@ -247,4 +250,58 @@ TEST_CASE("Box streamer: one sequence for every message; the own state only when
     CHECK(sink.got[0].header.zone_generation == 1);
     CHECK(sink.got[1].header.zone_generation == 2);
     CHECK(sink.got[1].header.sequence == sink.got[0].header.sequence + 1);
+}
+
+TEST_CASE("Box stream: the display's watch round trips; a level past attached is refused") {
+    for (const auto w : {box::Watch::None, box::Watch::Copy, box::Watch::Attached}) {
+        const auto m = box::parse_box_message(box::encode_watch(header(), w));
+        REQUIRE(m);
+        CHECK(m->header.kind == box::Kind::Watch);
+        CHECK(m->watch == w);
+    }
+    auto bad = box::encode_watch(header(), box::Watch::Attached);
+    bad.back() = std::byte{3};
+    CHECK_FALSE(box::parse_box_message(bad));
+    bad.pop_back();
+    CHECK_FALSE(box::parse_box_message(bad));
+}
+
+TEST_CASE("Box streamer: with no watch, the own state alone, at most every interval, in its zone generation") {
+    Sink sink;
+    auto s = streamer(sink, box::Watch::None);
+    const auto now = app::BoxStreamer::Clock::now();
+    s.packet(box::Stream::Zone, op(Op::HPUpdate), 1);
+    s.packet(box::Stream::Zone, position(5, 1.0f), 1);
+    s.flush(now, own());
+    REQUIRE(sink.got.size() == 1);
+    CHECK(sink.got[0].header.kind == box::Kind::OwnState);
+    CHECK(sink.got[0].header.zone_generation == 1);
+    box::OwnState moved = own();
+    moved.x += 1.0f;
+    s.flush(now + 50ms, moved); // within the interval: waits
+    CHECK(sink.got.size() == 1);
+    s.packet(box::Stream::Zone, op(Op::HPUpdate), 2);
+    s.flush(now + 100ms, moved);
+    REQUIRE(sink.got.size() == 2);
+    CHECK(sink.got[1].own->x == doctest::Approx(moved.x));
+    CHECK(sink.got[1].header.zone_generation == 2);
+    CHECK(sink.got[1].header.sequence == 1);
+}
+
+TEST_CASE("Box streamer: attached, the own state goes at once; back to no watch, what was gathered is dropped") {
+    Sink sink;
+    auto s = streamer(sink, box::Watch::Attached);
+    const auto now = app::BoxStreamer::Clock::now();
+    s.flush(now, own());
+    box::OwnState moved = own();
+    moved.x += 1.0f;
+    s.flush(now + 1ms, moved);
+    CHECK(sink.got.size() == 2);
+    sink.got.clear();
+    s.set_watch(box::Watch::Copy);
+    s.packet(box::Stream::Zone, position(5, 1.0f), 1); // held for the interval
+    s.packet(box::Stream::Zone, op(Op::HPUpdate), 1);
+    s.set_watch(box::Watch::None);
+    s.flush(now + 1s, moved);
+    CHECK(sink.got.empty());
 }

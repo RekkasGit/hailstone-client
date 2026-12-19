@@ -6,7 +6,7 @@
 // the display treats as a gap in the stream.
 //
 // Built so far: the box's forwarded packets, one batch a tick, and its own state (step 1d); the catch-up log in
-// parts and the display's resync request (1e). The chat snapshot, the lockstep frames, remote windows and the
+// parts and the display's resync request (1e); the display's watch (2b). The chat snapshot, the lockstep frames, remote windows and the
 // display's commands come with the steps that use them.
 
 #include <array>
@@ -41,7 +41,18 @@ enum class Kind : std::uint16_t {
     CatchupEnd = 5,
     // Display to box: build my copy again (the header's epoch is the copy's, its sequence the last good one).
     Resync = 16,
+    // Display to box: what the display wants of this box (Watch below). The header's epoch and sequence are unused.
+    Watch = 17,
 };
+
+// What the display wants of a box (docs/research/headless-boxes.md, "The stream").
+enum class Watch : std::uint8_t {
+    None = 0,     // its own state alone (the default): the display keeps no copy of it
+    Copy = 1,     // a copy kept live but not drawn: the filtered stream (presentation left out, positions coalesced)
+    Attached = 2, // the copy drawn: everything forwarded
+};
+// Display-to-box kinds, which the display's receiver never takes as part of a stream.
+inline bool from_display(Kind k) { return k == Kind::Resync || k == Kind::Watch; }
 
 // A box run's presence uuid as 16 bytes: a new epoch is a new copy.
 using Epoch = std::array<std::uint8_t, 16>;
@@ -92,6 +103,7 @@ struct Message {
     std::optional<OwnState> own;       // Kind::OwnState
     std::uint32_t catchup_parts = 0;   // Kind::CatchupBegin, Kind::CatchupEnd
     std::uint64_t live_sequence = 0;   // Kind::CatchupEnd
+    Watch watch = Watch::None;         // Kind::Watch
 };
 
 // header.kind is set by each. A batch whose encoding would pass kMaxMessage is the caller's to split
@@ -103,6 +115,7 @@ std::vector<std::byte> encode_catchup_begin(Header header, std::uint32_t parts);
 std::vector<std::byte> encode_catchup_part(Header header, std::span<const StreamPacket> packets);
 std::vector<std::byte> encode_catchup_end(Header header, std::uint32_t parts, std::uint64_t live_sequence);
 std::vector<std::byte> encode_resync(Header header);
+std::vector<std::byte> encode_watch(Header header, Watch watch);
 // The whole catch-up of `packets`: begin, parts of at most kMaxCatchupPart, end. `header` gives the epoch and zone
 // generation; `live_sequence` is the next live message's.
 std::vector<std::vector<std::byte>> encode_catchup(Header header, std::span<const StreamPacket> packets,

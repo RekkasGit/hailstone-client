@@ -23,7 +23,7 @@ void StreamReceiver::invalidate(Result& r, Clock::time_point now) {
 StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes, Clock::time_point now) {
     Result r;
     const auto m = parse_box_message(bytes);
-    if (!m || m->header.kind == Kind::Resync) { // unreadable (or not the box's): as a gap
+    if (!m || from_display(m->header.kind)) { // unreadable (or not the box's): as a gap
         invalidate(r, now);
         return r;
     }
@@ -81,11 +81,13 @@ StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes,
         ++expected_;
         // Of a zone the copy has left: dropped (the stream is in order, so only a bad box sends one).
         if (h.zone_generation < zone_generation_) return r;
+        r.zone_changed = h.zone_generation > zone_generation_;
         zone_generation_ = h.zone_generation;
         if (h.kind == Kind::Packets) r.packets = m->packets;
         else r.own = m->own;
         return r;
-    case Kind::Resync: break;
+    case Kind::Resync:
+    case Kind::Watch: break;
     }
     return r;
 }

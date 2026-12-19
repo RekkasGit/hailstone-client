@@ -7,6 +7,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -103,12 +104,25 @@ struct CopyRig {
     net::box::StreamReceiver receiver;
     std::shared_ptr<net::MirrorSession::Feed> world_feed, zone_feed;
     std::unique_ptr<net::GameConnection> copy;
-    std::uint32_t generation = 0;
     int builds = 0, zone_changes = 0;
     std::vector<std::vector<std::byte>> to_box;
+    // A display that keeps no copy of the box reads its own state alone (the box list) and counts what else came.
+    bool wanted = true;
+    std::optional<net::box::OwnState> latest_own;
+    int unwanted_messages = 0;
 
-    CopyRig(const GameDir& g, std::string name) : game(g), character(std::move(name)) {}
+    CopyRig(const GameDir& g, std::string name, bool want = true) : game(g), character(std::move(name)), wanted(want) {}
+    // The display asks for a copy: a watch, which the box answers with the catch-up.
+    void want() {
+        wanted = true;
+        to_box.push_back(net::box::encode_watch({}, net::box::Watch::Copy));
+    }
     void receive(std::span<const std::byte> bytes) {
+        if (const auto m = net::box::parse_box_message(bytes)) {
+            if (m->own) latest_own = m->own;
+            if (!wanted && m->header.kind != net::box::Kind::OwnState) ++unwanted_messages;
+        }
+        if (!wanted) return;
         auto r = receiver.receive(bytes, net::box::StreamReceiver::Clock::now());
         if (r.reset) {
             world_feed = std::make_shared<net::MirrorSession::Feed>();
@@ -116,10 +130,8 @@ struct CopyRig {
             copy = std::make_unique<net::GameConnection>(game, quick_options());
             copy->start_observe(std::make_unique<net::MirrorSession>(world_feed),
                                 std::make_unique<net::MirrorSession>(zone_feed), character);
-            generation = receiver.zone_generation();
             ++builds;
-        } else if (copy && receiver.zone_generation() != generation) {
-            generation = receiver.zone_generation();
+        } else if (copy && r.zone_changed) {
             copy->observe_zone_change();
             ++zone_changes;
         }
@@ -574,6 +586,7 @@ TEST_CASE("box: its stream carries what it forwards and its own state") {
         REQUIRE(m);
         got.push_back(std::move(*m));
     });
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Copy)); // a display keeping a copy
     rig.box.start();
     REQUIRE(rig.until_status(BoxWindowState::InWorld));
     REQUIRE(rig.until([&] {
@@ -582,18 +595,53 @@ TEST_CASE("box: its stream carries what it forwards and its own state") {
         return false;
     }));
     bool world = false, zone = false, local = false;
-    for (std::size_t i = 0; i < got.size(); ++i) {
-        CHECK(got[i].header.sequence == i);
-        CHECK(got[i].header.epoch == got[0].header.epoch);
-        for (const auto& p : got[i].packets) {
+    // The live messages' sequence, from the catch-up's end. What the box gathered before answering the watch goes
+    // ahead of the catch-up, numbered below its end, and a display drops it as old (it is in the log too).
+    std::optional<std::uint64_t> next;
+    bool catchup = false;
+    for (const auto& m : got) {
+        CHECK(m.header.epoch == got[0].header.epoch);
+        catchup |= m.header.kind == net::box::Kind::CatchupBegin;
+        if (m.header.kind == net::box::Kind::CatchupEnd) next = m.live_sequence;
+        if (m.header.kind != net::box::Kind::Packets && m.header.kind != net::box::Kind::OwnState) continue;
+        if (!next) continue;
+        CHECK(m.header.sequence == *next);
+        next = m.header.sequence + 1;
+        for (const auto& p : m.packets) {
             world |= p.stream == net::box::Stream::World;
             zone |= p.stream == net::box::Stream::Zone;
             local |= net::from_wire(p.packet.opcode) == net::Op::ZoneServerInfo;
         }
     }
+    CHECK(catchup); // the watch's, unasked
+    CHECK(next);
     CHECK(world); // the world's state packets
     CHECK(zone);  // the zone-in
     CHECK_FALSE(local); // the box's own hand-off is not the display's
+}
+
+TEST_CASE("box: with no watch it sends its own state alone; a watch brings the catch-up and the copy") {
+    BoxRig rig("Gennro", MockConfig::standard());
+    CopyRig display(rig.game, "Gennro", false);
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) { display.receive(b); });
+    auto pass = [&] {
+        rig.step();
+        for (auto& m : std::exchange(display.to_box, {})) rig.box.stream_request(m);
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.body().ready() && display.latest_own && display.latest_own->character == "Gennro"; }));
+    CHECK(display.unwanted_messages == 0);
+    CHECK(rig.box.catchup_log().size() > 0); // logged with no one watching
+
+    display.want();
+    const bool ok = until([&] { return display.receiver.valid() && display.differences(*rig.box.connection()).empty(); });
+    INFO(display.report(*rig.box.connection()));
+    REQUIRE(ok);
+    CHECK(display.builds == 1);
+    CHECK(display.receiver.resyncs_asked() == 0); // the watch brought the catch-up unasked
 }
 
 TEST_CASE("box: a lost stream message is followed by a resync, and the copy equals the box's world") {
@@ -678,11 +726,8 @@ TEST_CASE("box: the display's copy follows the box through a zone change") {
 
 TEST_CASE("box: a copy built after a zone change equals the box's world") {
     BoxRig rig("Gennro", MockConfig::standard());
-    CopyRig display(rig.game, "Gennro");
-    bool listening = false;
-    rig.box.set_stream_sink([&](std::vector<std::byte> b) {
-        if (listening) display.receive(b);
-    });
+    CopyRig display(rig.game, "Gennro", false);
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) { display.receive(b); });
     auto pass = [&] {
         rig.step();
         for (auto& m : std::exchange(display.to_box, {})) rig.box.stream_request(m);
@@ -696,8 +741,8 @@ TEST_CASE("box: a copy built after a zone change equals the box's world") {
     rig.server.request_zone_change(1, 20.0f, 10.0f, 3.0f);
     REQUIRE(until([&] { return rig.box.body().ready() && rig.box.connection()->world().zone_long_name != first; }));
 
-    // The display comes now: its copy is built from the second zone's catch-up alone.
-    listening = true;
+    // The display asks for a copy now: it is built from the second zone's catch-up alone.
+    display.want();
     const bool ok = until([&] { return display.receiver.valid() && display.differences(*rig.box.connection()).empty(); });
     INFO(display.report(*rig.box.connection()));
     REQUIRE(ok);

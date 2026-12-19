@@ -220,3 +220,20 @@ TEST_CASE("Stream receiver: a gap, a bad message or a new epoch ask for a resync
     CHECK(feed(r, msgs, now + 5s).resync);
     CHECK_FALSE(r.valid());
 }
+
+TEST_CASE("Stream receiver: a message of a newer zone generation says the box changed zone, once") {
+    BoxSide box;
+    box::StreamReceiver r;
+    const auto now = box::StreamReceiver::Clock::now();
+    CHECK_FALSE(feed(r, box.catchup({}), now).zone_changed); // (a copy built from nothing follows no change)
+    REQUIRE(r.valid());
+    CHECK_FALSE(r.receive(box.live(Op::HPUpdate), now).zone_changed);
+    box.h.zone_generation += 1;
+    auto moved = r.receive(box.live(Op::HPUpdate), now);
+    CHECK(moved.zone_changed);
+    CHECK(moved.packets.size() == 1);
+    CHECK(r.zone_generation() == box.h.zone_generation);
+    CHECK_FALSE(r.receive(box.live(Op::HPUpdate), now).zone_changed);
+    // A watch is the display's, never part of the box's stream: as a gap.
+    CHECK(r.receive(box::encode_watch(box.h, box::Watch::Copy), now).resync);
+}

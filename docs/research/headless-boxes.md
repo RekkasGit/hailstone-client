@@ -213,8 +213,9 @@ Box to display:
 - **Frame reply**: the result of a lockstep frame while attached.
 - **Remote window frame**: ImGui draw data, and textures in bands (Prior work's limits).
 
-Display to box: resync (epoch and the last good sequence), attach, detach, lockstep frame (input and `dt`),
-gameplay command, management command, remote window input. Each carries the zone generation it was made in.
+Display to box: resync (epoch and the last good sequence), watch (none, a kept copy, attached: what the stream
+carries; attach and detach are watches), lockstep frame (input and `dt`), gameplay command, management command,
+remote window input. Each carries the zone generation it was made in.
 
 Limits, from the previous work until measured: a message at most 8 MiB, a command 2,048 bytes, a chat line 4,096.
 
@@ -727,12 +728,25 @@ Measurements are made in the step whose decision they inform, not before any cod
        thread only.
      - Left for the copy's owner (2e): the cue queues (sounds, effects, the zone to load) fill with no one to take
        them, so the owner drains them while the copy is not drawn.
-   - 2b, what the box sends. Not started. A watch message from the display says what it wants of a box: nothing
-     (the default: the own state message alone), a kept copy (the filtered stream) or, from step 3, attached
-     (everything). The box keeps its catch-up log from its first zone-in, whether a display listens or not, and
-     answers a resync whatever it was sending. `StreamReceiver`'s result says when a message's zone generation went
-     up, so a copy's owner need not compare it. Tested: a box with no watch sends own state only; a watch for a copy
-     brings the catch-up and the filtered stream; a box started before the display logs its zone-in.
+   - 2b, what the box sends. Done:
+     - `Kind::Watch` (display to box) carries `net::box::Watch`: `None` (the default), `Copy` or `Attached`; a
+       level past attached is refused. The display's receiver takes a watch, as a resync, as a gap.
+     - `BoxStreamer::set_watch` replaces `set_attached`. With no watch the streamer drops every packet and sends the
+       own state alone, still in its zone generation; `Copy` is the filtered stream of 1d; `Attached` everything,
+       the held positions first. Unattached, a changed own state goes at most every 100 ms (`own_interval`): it
+       changes on every pass while the body moves, and a box list or a copy not drawn needs no more. Attached it goes
+       at once, and after a catch-up at once whatever the interval.
+     - The box (`BoxLogin::stream_request`): a watch from none to a copy or attached is answered with the catch-up
+       at the next pass, without the display asking; a resync with no watch also starts the kept copy's stream. Its
+       catch-up log is kept from the login, a display or not.
+     - `StreamReceiver::Result::zone_changed`: a live message's zone generation went up, so the copy's owner calls
+       `observe_zone_change` without comparing generations itself.
+     - Tested: the watch round trips and a bad level is refused; with no watch the streamer sends the own state
+       alone, at most every interval, in its zone generation; attached it goes at once; back to no watch what was
+       gathered is dropped; the receiver says a zone changed once and takes a watch as a gap; against the mock, a box
+       nobody watches sends only its own state while logging its zone-in, and a watch then brings the catch-up and a
+       copy equal to the box's without a resync asked; a watch before the start brings the catch-up unasked, then the
+       live messages in one sequence from its end.
    - 2c, the catch-up's gaps, made from live state at the catch-up as buffs already are. Not started. The target's
      and pet's buffs; the discipline, linked, item recast, tribute, mercenary and task timers; money and the
      inventory changed after the zone-in by a `drop` transaction (merchant, trade, loot), as an `OP_CharInventory` of

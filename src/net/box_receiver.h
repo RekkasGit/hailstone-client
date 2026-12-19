@@ -6,8 +6,8 @@
 // asks the box for a resync, which it answers with its catch-up log. Until the catch-up's end, live messages are
 // dropped; after it the stream goes on from the sequence the end names.
 //
-// receive() says what to do with the copy: build it again from nothing (`reset`), then apply `packets` in order and
-// `own`. The copy itself (an observer GameConnection) is the display's, step 2.
+// receive() says what to do with the copy: build it again from nothing (`reset`) or follow the box to another zone
+// (`zone_changed`), then apply `packets` in order and `own`. The copy itself (an observer GameConnection) is the display's, step 2.
 
 #include <chrono>
 #include <cstdint>
@@ -33,6 +33,9 @@ public:
 
     struct Result {
         bool reset = false;               // the copy is built again from nothing, before `packets`
+        // The box changed zone (the message's zone generation went up): the copy forgets the old zone
+        // (GameConnection::observe_zone_change) before `packets` and `own`. Never with `reset`.
+        bool zone_changed = false;
         std::vector<StreamPacket> packets; // to apply in order
         std::optional<OwnState> own;
         std::optional<std::vector<std::byte>> resync; // a Resync message to send to the box

@@ -1,12 +1,15 @@
 #pragma once
 
-// A headless box's stream to the display (docs/research/headless-boxes.md, "The stream", step 1d): the packets its
-// sessions receive, filtered by the forwarding table (net/forwarding.h), one batch a loop pass, and its own state
-// when it changes, numbered in one sequence per epoch (the box run's presence uuid). Unattached, the position
-// updates are coalesced: the latest per spawn, sent at most every position_interval.
+// A headless box's stream to the display (docs/research/headless-boxes.md, "The stream", steps 1d and 2b): its own
+// state when it changes and, while the display keeps a copy of the box, the packets its sessions receive, filtered
+// by the forwarding table (net/forwarding.h), one batch a loop pass; numbered in one sequence per epoch (the box
+// run's presence uuid). What goes follows the display's watch (net::box::Watch): with none, the own state alone;
+// for a kept copy, the filtered stream with the position updates coalesced (the latest per spawn, at most every
+// position_interval); attached, everything forwarded as it comes. Unattached, the own state goes at most every
+// own_interval.
 //
 // It builds the messages and hands them to `send`; the transport (the actors' mesh, to the display that asked) is
-// the caller's. No display yet (step 2): the box gives it nothing to send to, and nothing is built.
+// the caller's (2d).
 
 #include <chrono>
 #include <cstdint>
@@ -33,15 +36,21 @@ public:
         std::function<void(std::vector<std::byte>)> send;
         // Unattached, the coalesced position updates go at most this often.
         std::chrono::milliseconds position_interval{100};
+        // Unattached, a changed own state goes at most this often (attached: at once). It moves with the body on
+        // every pass, and a box list or a copy not drawn needs no more.
+        std::chrono::milliseconds own_interval{100};
     };
 
     explicit BoxStreamer(Options options) : opt_(std::move(options)) {}
 
     // A packet a session received (the connection's taps), in the zone generation it came in.
     void packet(net::box::Stream stream, const net::AppPacket& p, std::uint32_t zone_generation);
-    // While attached everything forwarded goes, presentation too, and positions are not coalesced.
-    void set_attached(bool attached);
-    bool attached() const { return attached_; }
+    // What the display wants: Watch::None drops what was gathered and sends the own state alone; Copy the filtered
+    // stream; Attached everything forwarded, presentation too, and positions not coalesced (what was held goes now).
+    // A copy built from nothing needs a catch-up too, which is the caller's (send_catchup).
+    void set_watch(net::box::Watch watch);
+    net::box::Watch watch() const { return watch_; }
+    bool attached() const { return watch_ == net::box::Watch::Attached; }
     // Once a loop pass: the batch, if anything is in it, then the own state if it changed.
     void flush(Clock::time_point now, const net::box::OwnState& own);
 
@@ -56,12 +65,13 @@ private:
     void take_positions();
 
     Options opt_;
-    bool attached_ = false;
+    net::box::Watch watch_ = net::box::Watch::None;
     std::uint64_t sequence_ = 0;
     std::uint32_t generation_ = 0; // the batch's and the coalesced positions' zone generation
     std::vector<net::box::StreamPacket> batch_;
     std::map<std::uint16_t, net::box::StreamPacket> positions_; // the latest per spawn, unattached
     Clock::time_point positions_due_{};
+    Clock::time_point own_due_{};
     std::optional<net::box::OwnState> own_sent_;
 };
 

@@ -347,15 +347,16 @@ BoxLogin::BoxLogin(const GameDir& game, Setup setup)
     : game_(game), setup_(std::move(setup)), body_(game, setup_.config_path) {
     character_ = setup_.character;
     // The stream's taps (app/box_streamer.h): every packet both sessions receive, in the zone generation it came in.
-    // The catch-up log takes the same packets.
+    // The catch-up log takes the same packets, from the login on, with a display or not: a display that comes later
+    // builds its copy from it.
     setup_.options.world_packet_tap = [this](const net::AppPacket& p) {
-        if (!streamer_ || !conn_) return;
-        streamer_->packet(net::box::Stream::World, p, conn_->xtargets().zone);
+        if (!conn_) return;
+        if (streamer_) streamer_->packet(net::box::Stream::World, p, conn_->xtargets().zone);
         catchup_.record(net::box::Stream::World, p, conn_->xtargets().zone);
     };
     setup_.options.zone_packet_tap = [this](const net::AppPacket& p) {
-        if (!streamer_ || !conn_) return;
-        streamer_->packet(net::box::Stream::Zone, p, conn_->xtargets().zone);
+        if (!conn_) return;
+        if (streamer_) streamer_->packet(net::box::Stream::Zone, p, conn_->xtargets().zone);
         catchup_.record(net::box::Stream::Zone, p, conn_->xtargets().zone);
     };
     // Its sessions wait on their sockets: a packet is read and the loop woken as it arrives, and a send leaves at once.
@@ -570,9 +571,20 @@ void BoxLogin::update() {
 
 void BoxLogin::stream_request(std::span<const std::byte> bytes) {
     const auto m = net::box::parse_box_message(bytes);
-    if (!m || m->header.kind != net::box::Kind::Resync) return;
-    log::info("box: the display asks for a resync (after {})", m->header.sequence);
-    resync_pending_ = true;
+    if (!m || !streamer_) return;
+    const net::box::Watch was = streamer_->watch();
+    if (m->header.kind == net::box::Kind::Resync) {
+        log::info("box: the display asks for a resync (after {})", m->header.sequence);
+        // A copy asked for is a copy kept: its stream follows the catch-up.
+        if (was == net::box::Watch::None) streamer_->set_watch(net::box::Watch::Copy);
+        resync_pending_ = true;
+    } else if (m->header.kind == net::box::Kind::Watch) {
+        if (m->watch == was) return;
+        log::info("box: the display's watch {} (was {})", static_cast<int>(m->watch), static_cast<int>(was));
+        streamer_->set_watch(m->watch);
+        // From no copy to one: it is built from the catch-up, sent without waiting for the display to ask.
+        if (was == net::box::Watch::None) resync_pending_ = true;
+    }
 }
 
 void BoxLogin::set_stream_sink(std::function<void(std::vector<std::byte>)> send) {
