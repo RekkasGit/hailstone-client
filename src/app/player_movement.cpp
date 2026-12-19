@@ -506,6 +506,22 @@ void PlayerMovement::floor_test(const MoveWorld* world, float floor_offset) {
     std::array<float, 3> at{body.feet.x, body.feet.y, body.feet.z + floor_offset + floor_probe_lift(floor_offset)};
     floor_ = static_cast<float>(mech::get_player_floor_height(floor_cache_, at, true, floor_offset, fw, probe));
     collision_.step_count = floor_cache_.collision_counter;
+
+    // A dry ledge can cut through the walking sphere (Dragon Necropolis after the pool).
+    // The BSP rejects the floor probe inside the rock, but the movement sweep holds the
+    // sphere there. Only recover a front face between the rejected point and the centre.
+    if (floor_ == mech::kNoFloorHeight && body.fly_mode == mech::FlyMode::Ground && body.body_wet == 0 &&
+        radius_ > 0.0f && floor_offset > 0.0f) {
+        const float height = mech::collision_height_offset(ctl_.stand_state(), body.body_wet, race_, floor_offset, radius_);
+        const glm::vec3 centre = body.feet + glm::vec3(0, 0, floor_offset + height);
+        const glm::vec3 bottom = to_glm(at);
+        if (centre.z > bottom.z && world->in_world(centre) && !world->in_world(bottom)) {
+            const float r = floor_offset * 0.1f; // GetPlayerFloorHeight's probe radius
+            const auto hit = world->world_sweep(centre, bottom, r);
+            if (hit.collided && hit.out.position.z - r > bottom.z)
+                floor_ = hit.out.position.z - r + 0.001f;
+        }
+    }
 }
 
 void PlayerMovement::reset(const glm::vec3& feet, float yaw) {
