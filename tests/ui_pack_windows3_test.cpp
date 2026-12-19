@@ -3698,8 +3698,8 @@ TEST_CASE("UI packs (modern): a dialog goes to the window dock from the button b
         CHECK_FALSE(win->Active);
         CHECK(run("return tostring(#dofile('lib/hud.lua').DockEntries())") == "1");
         REQUIRE(dock()->Active);
-        // the buttons fill a grid: one row until the dock is sized, then as many columns as its width holds, and the
-        // dock grows to fit the rows
+        // the buttons, all one width, fill a grid: one row until the dock is sized, then as many columns as its width
+        // holds; the dock is as large as its buttons
         run("ui.SetSetting('hud.rolled.SkillsWindow', '1') hs.ShowWindow('SkillsWindow', true)");
         s.frames(3);
         REQUIRE(run("return tostring(#dofile('lib/hud.lua').DockEntries())") == "2");
@@ -3709,15 +3709,15 @@ TEST_CASE("UI packs (modern): a dialog goes to the window dock from the button b
         s.frames(3);
         CHECK(dock()->Size.y > oneRow * 1.5f);
         CHECK(dock()->Size.x < twoButtons);
-        run("ui.SetSetting('hud.size.WindowDock', '600,28')");
+        run("ui.SetSetting('hud.size.WindowDock', '600,200')"); // (wider and taller than two buttons need)
         s.frames(3);
         CHECK(dock()->Size.y == doctest::Approx(oneRow));
-        CHECK(dock()->Size.x > twoButtons);
+        CHECK(dock()->Size.x == doctest::Approx(twoButtons));
         run("ui.SetSetting('hud.size.WindowDock', '') ui.SetSetting('hud.rolled.SkillsWindow', '') "
             "hs.ShowWindow('SkillsWindow', false)");
         s.frames(3);
         REQUIRE(run("return tostring(#dofile('lib/hud.lua').DockEntries())") == "1");
-        // at another HUD scale an unsized dock is still one row, and its last button is inside it: a click at its
+        // at another HUD scale an unsized dock is still one row, and its last button is inside it: a click near its
         // right end brings back the window docked last
         run("ui.SetSetting('hud.scale', '1.32') ui.SetSetting('hud.rolled.InventoryWindow', '1') "
             "hs.ShowWindow('InventoryWindow', true)");
@@ -3728,7 +3728,7 @@ TEST_CASE("UI packs (modern): a dialog goes to the window dock from the button b
                 "SkillsWindow");
         const float uiScale = std::stof(run("return tostring(ui.GetIO().uiScale or 1)"));
         CHECK(dock()->Size.y == doctest::Approx(28 * uiScale * 1.32f).epsilon(0.05));
-        click(ImVec2(dock()->Pos.x + dock()->Size.x - 12, dock()->Pos.y + dock()->Size.y / 2));
+        click(ImVec2(dock()->Pos.x + dock()->Size.x - 40, dock()->Pos.y + dock()->Size.y / 2)); // (left of its X)
         CHECK(run("return ui.GetSetting('hud.rolled.SkillsWindow') or ''") == "");
         CHECK(run("return ui.GetSetting('hud.rolled.InventoryWindow') or ''") == "1");
         run("ui.SetSetting('hud.scale', '') ui.SetSetting('hud.rolled.InventoryWindow', '') "
@@ -3747,6 +3747,18 @@ TEST_CASE("UI packs (modern): a dialog goes to the window dock from the button b
         s.frames(3);
         CHECK_FALSE(win->Active);
         CHECK(dock()->Active);
+        // the close box at a button's right end closes that window, also its lower right part under the frame's
+        // corner grip; it stays rolled up, so it is back in the dock
+        // when opened again
+        REQUIRE(dock()->Active);
+        click(ImVec2(dock()->Pos.x + dock()->Size.x - 13, dock()->Pos.y + dock()->Size.y / 2));
+        CHECK(run("return tostring(hs.WindowShown('AAWindow'))") == "false");
+        CHECK(run("return tostring(#dofile('lib/hud.lua').DockEntries())") == "0");
+        CHECK(run("return ui.GetSetting('hud.rolled.AAWindow') or ''") == "1");
+        run("hs.ShowWindow('AAWindow', true)");
+        s.frames(3);
+        CHECK_FALSE(win->Active);
+        REQUIRE(dock()->Active);
         // a docked dialog whose script stops drawing it leaves the dock
         run("ui.DisableWindow('Alternate Advancement')");
         s.frames(4);

@@ -508,9 +508,10 @@ function hud.AutoZControls(s)
   if ca or cb then API.map.AutoZ(on, a, b) end
 end
 
--- An X button of this UI's own (a frame's close box): size x size at x, y; onClose() when it is clicked.
-function hud.CloseX(id, x, y, size, onClose)
-  local clicked = T.Hit(id, x, y, x + size, y + size)
+-- An X button of this UI's own (a frame's close box): size x size at x, y; onClose() when it is clicked. overlap
+-- false keeps the hover from items drawn over it later (T.Hit's).
+function hud.CloseX(id, x, y, size, onClose, overlap)
+  local clicked = T.Hit(id, x, y, x + size, y + size, overlap)
   local hovered, active = ui.IsItemHovered(), ui.IsItemActive()
   local c = (hovered or active) and T.color.text or T.color.faint
   if hovered then ui.DrawRectFilled(x, y, x + size, y + size, 0.85, 0.30, 0.30, active and 0.9 or 0.6, size / 4) end
@@ -875,6 +876,7 @@ end
 --   titles[id]   the button's text              marks[id]  the ImGui name of the dialog's stand-in window
 --   order[id]    when it was docked (n)          fresh[id]  noted since the dock last checked it
 --   restore[id]  the dock's click, for the owner's hud.Dialog to take (a plugin's settings are its own)
+--   close[id]    the dock's close box, taken the same way (the owner closes it as its own close box does)
 --   rev          bumped on every change (the dock's list is rebuilt from it)
 -- A docked dialog begins an empty stand-in window each frame it is drawn (kept with it by a cached HUD), so the dock
 -- drops an entry whose script stopped drawing it (closed without asking hud.Dialog, or stopped) by ui.WindowUp.
@@ -883,8 +885,10 @@ local function dockTable()
   if D == nil then
     local _, owner = ui.StateRevision(true)
     if owner ~= nil then return nil end -- (a plugin before the pack's first dialog: the roll-up as before)
-    D = { titles = {}, marks = {}, order = {}, fresh = {}, restore = {}, n = 0, rev = 0 }
+    D = { titles = {}, marks = {}, order = {}, fresh = {}, restore = {}, close = {}, n = 0, rev = 0 }
     shared.dock = D
+  elseif D.close == nil and select(2, ui.StateRevision(true)) == nil then
+    D.close = {} -- (a table made by an older copy of this file, before a source reload)
   end
   return D
 end
@@ -903,8 +907,9 @@ local function dockNamesOf(key)
 end
 
 local function dockRemove(D, id)
-  if D.titles[id] == nil and D.restore[id] == nil then return end
-  D.titles[id], D.marks[id], D.order[id], D.fresh[id], D.restore[id] = nil, nil, nil, nil, nil
+  local close = D.close or {}
+  if D.titles[id] == nil and D.restore[id] == nil and close[id] == nil then return end
+  D.titles[id], D.marks[id], D.order[id], D.fresh[id], D.restore[id], close[id] = nil, nil, nil, nil, nil, nil
   D.rev = D.rev + 1
   ui.Invalidate() -- (the dock reads this table, not an hs read)
 end
@@ -979,6 +984,14 @@ function hud.DockRestore(id)
   ui.Invalidate()
 end
 
+-- The dock's close box: closes the dialog at its owner's next draw.
+function hud.DockClose(id)
+  local D = dockTable()
+  if not D or D.titles[id] == nil or not D.close then return end
+  D.close[id] = true
+  ui.Invalidate()
+end
+
 -- ---------------------------------------------------------------- dialogs
 -- A resizable dialog's right (right = true) or bottom edge, with the window's corner at gx, gy: lit while hovered or
 -- held; true while dragged.
@@ -1038,6 +1051,11 @@ function hud.Dialog(screen, title, opts, body)
   end
   if D then
     if rolled then
+      if D.close and D.close[names.id] then -- the dock's close box: closed as its own close box closes it (it stays rolled up)
+        dockRemove(D, names.id)
+        if opts.onClose then opts.onClose() else API.windows.Show(screen, false) end
+        return
+      end
       dockNote(D, names.id, title, names.mark)
       dockMark(names.mark)
       return
