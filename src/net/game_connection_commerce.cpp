@@ -731,7 +731,7 @@ void GameConnection::handle_commerce(Op op, const AppPacket& p) {
                 SoundCue cue;
                 cue.kind = SoundCue::Kind::Wave;
                 cue.spell = kMerchantSound; // FinishBuyingItem plays it only when TakeMoney succeeded
-                sound_cues_.push_back(cue);
+                presentation_.sound_cues.push_back(cue);
             }
             say_str(1437, {game::money_words(price), merchant_ ? merchant_->name : std::string("the merchant")},
                     kMerchantsColour);
@@ -756,7 +756,7 @@ void GameConnection::handle_commerce(Op op, const AppPacket& p) {
             SoundCue cue;
             cue.kind = SoundCue::Kind::Wave;
             cue.spell = kMerchantSound;
-            sound_cues_.push_back(cue);
+            presentation_.sound_cues.push_back(cue);
             say_str(1361, {game::money_words(s->price), who, item->name}, kMerchantsColour);
             if (item->stackable() && s->quantity < item->stack_count) {
                 item->stack_count -= s->quantity;

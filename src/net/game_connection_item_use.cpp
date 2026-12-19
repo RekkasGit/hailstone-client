@@ -207,7 +207,7 @@ void GameConnection::handle_item_verify_reply(const ItemVerifyReply& r) {
         SoundCue cue;
         cue.kind = SoundCue::Kind::Wave;
         cue.spell = id;
-        sound_cues_.push_back(cue);
+        presentation_.sound_cues.push_back(cue);
     };
     switch (item->item_type) {
     case kItemTypePoison:

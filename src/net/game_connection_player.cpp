@@ -1376,7 +1376,7 @@ void GameConnection::handle_player(Op op, const AppPacket& p) {
         SoundCue cue;
         cue.kind = SoundCue::Kind::Wave;
         cue.spell = game::kSoundStruckDown;
-        sound_cues_.push_back(cue);
+        presentation_.sound_cues.push_back(cue);
         // Then the case's own kill, with nothing sent to the server (0x4c8ab0..0x4c8aec): 0x45ffa0 sets the local
         // PC's profile HP (PcProfile +0x3394, our pstatus_.hp) to -10000, 0x4423b0 sets the local player spawn's
         // HPCurrent (+0x2e4) to -10000, and the spawn's RespawnTimer (+0x2bc, the time of death PlayerZoneClient::IDied
@@ -1510,8 +1510,9 @@ bool GameConnection::player_command(std::string_view h, const std::string& args)
         // Cmd_survey @0x478b70 opens the survey page in an HTML window (SurveyWebWnd): the URL with "&custom1=" and
         // the SHA-1 of the login's account id (EQLogin +0x40c) in lower-case hex. Here the browser window, as
         // OP_Weblink's pages (docs/browser.md).
-        web_links_.push_back("http://www.questionpro.com/akira/TakeSurvey?id=1069785&custom1=" +
-                             to_hex(sha1(std::to_string(ticket_.account_id))));
+        if (web_links_.size() < kWebLinksKept)
+            web_links_.push_back("http://www.questionpro.com/akira/TakeSurvey?id=1069785&custom1=" +
+                                 to_hex(sha1(std::to_string(ticket_.account_id))));
         return true;
     }
     if (h == "Cmd_autosplit") { autosplit_command(args); return true; }

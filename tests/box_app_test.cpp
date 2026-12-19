@@ -18,9 +18,11 @@
 #include <glm/geometric.hpp>
 
 #include "app/box_app.h"
+#include "app/box_copies.h"
 #include "app/box_launcher.h"
 #include "app/box_stream_link.h"
 #include "app/login_launch.h"
+#include "core/ui_revision.h"
 #include "game/coords.h"
 #include "net/box_link.h"
 #include "net/box_receiver.h"
@@ -105,6 +107,51 @@ struct BoxRig {
     }
 };
 
+// What a copy shows that differs from the box's own connection (empty: the same).
+std::vector<std::string> copy_differences(const net::GameConnection& box, const net::GameConnection& copy) {
+    std::vector<std::string> out;
+    const auto& mine = box.world();
+    const auto& theirs = copy.world();
+    if (copy.state() != net::ConnectionState::InZone) out.push_back("the copy is not in the zone");
+    if (mine.zone_long_name != theirs.zone_long_name)
+        out.push_back("zone " + theirs.zone_long_name + " for " + mine.zone_long_name);
+    if (mine.player_id != theirs.player_id) out.push_back("player id");
+    if (mine.target_id != theirs.target_id) out.push_back("target");
+    if (mine.spawns.size() != theirs.spawns.size()) out.push_back("spawn count");
+    for (const auto& [id, s] : mine.spawns) {
+        const auto it = theirs.spawns.find(id);
+        if (it == theirs.spawns.end()) {
+            out.push_back("spawn " + std::to_string(id) + " missing");
+            continue;
+        }
+        const auto& t = it->second;
+        if (t.name != s.name || t.level != s.level || t.race != s.race || t.hp_percent != s.hp_percent ||
+            glm::distance(t.position, s.position) > 0.01f)
+            out.push_back("spawn " + std::to_string(id) + " (" + s.name + ")");
+    }
+    const auto& a = box.player_status();
+    const auto& b = copy.player_status();
+    if (a.hp != b.hp || a.max_hp != b.max_hp || a.mana != b.mana || a.endurance != b.endurance ||
+        a.level != b.level || a.stand_state != b.stand_state)
+        out.push_back("the player's status");
+    if (glm::distance(box.player_position(), copy.player_position()) > 0.01f) out.push_back("the player's position");
+    auto inventory = [](const net::GameConnection& c) {
+        std::vector<net::Item> items;
+        for (const auto& [key, item] : c.inventory().items()) items.push_back(item);
+        return net::encode_char_inventory(items).data;
+    };
+    if (inventory(box) != inventory(copy)) out.push_back("the inventory");
+    const auto& ca = box.coins();
+    const auto& cb = copy.coins();
+    if (ca.platinum != cb.platinum || ca.gold != cb.gold || ca.silver != cb.silver || ca.copper != cb.copper)
+        out.push_back("the carried coins");
+    if (box.cursor_coins() != copy.cursor_coins()) out.push_back("the cursor's coins");
+    if (box.bank_coins().platinum != copy.bank_coins().platinum ||
+        box.bank_coins().shared_platinum != copy.bank_coins().shared_platinum)
+        out.push_back("the bank's coins");
+    return out;
+}
+
 // The display's end of one box's stream: a receiver and its copy, an observer connection over mirror sessions fed
 // what the stream gives. A new zone generation is the box's zone change.
 struct CopyRig {
@@ -155,48 +202,8 @@ struct CopyRig {
     }
     // What the copy shows that differs from the box's own connection (empty: the same).
     std::vector<std::string> differences(const net::GameConnection& box) const {
-        std::vector<std::string> out;
         if (!copy) return {"no copy"};
-        const auto& mine = box.world();
-        const auto& theirs = copy->world();
-        if (copy->state() != net::ConnectionState::InZone) out.push_back("the copy is not in the zone");
-        if (mine.zone_long_name != theirs.zone_long_name)
-            out.push_back("zone " + theirs.zone_long_name + " for " + mine.zone_long_name);
-        if (mine.player_id != theirs.player_id) out.push_back("player id");
-        if (mine.target_id != theirs.target_id) out.push_back("target");
-        if (mine.spawns.size() != theirs.spawns.size()) out.push_back("spawn count");
-        for (const auto& [id, s] : mine.spawns) {
-            const auto it = theirs.spawns.find(id);
-            if (it == theirs.spawns.end()) {
-                out.push_back("spawn " + std::to_string(id) + " missing");
-                continue;
-            }
-            const auto& t = it->second;
-            if (t.name != s.name || t.level != s.level || t.race != s.race || t.hp_percent != s.hp_percent ||
-                glm::distance(t.position, s.position) > 0.01f)
-                out.push_back("spawn " + std::to_string(id) + " (" + s.name + ")");
-        }
-        const auto& a = box.player_status();
-        const auto& b = copy->player_status();
-        if (a.hp != b.hp || a.max_hp != b.max_hp || a.mana != b.mana || a.endurance != b.endurance ||
-            a.level != b.level || a.stand_state != b.stand_state)
-            out.push_back("the player's status");
-        if (glm::distance(box.player_position(), copy->player_position()) > 0.01f) out.push_back("the player's position");
-        auto inventory = [](const net::GameConnection& c) {
-            std::vector<net::Item> items;
-            for (const auto& [key, item] : c.inventory().items()) items.push_back(item);
-            return net::encode_char_inventory(items).data;
-        };
-        if (inventory(box) != inventory(*copy)) out.push_back("the inventory");
-        const auto& ca = box.coins();
-        const auto& cb = copy->coins();
-        if (ca.platinum != cb.platinum || ca.gold != cb.gold || ca.silver != cb.silver || ca.copper != cb.copper)
-            out.push_back("the carried coins");
-        if (box.cursor_coins() != copy->cursor_coins()) out.push_back("the cursor's coins");
-        if (box.bank_coins().platinum != copy->bank_coins().platinum ||
-            box.bank_coins().shared_platinum != copy->bank_coins().shared_platinum)
-            out.push_back("the bank's coins");
-        return out;
+        return copy_differences(box, *copy);
     }
     std::string report(const net::GameConnection& box) const {
         std::string out;
@@ -801,6 +808,119 @@ TEST_CASE("box: over the stream link a watch builds the copy, a lost message is 
     // The display gone: the box's watch is none again.
     link->set_display(std::nullopt);
     CHECK(rig.box.streamer()->watch() == net::box::Watch::None);
+}
+
+TEST_CASE("box: what only a drawn client takes does not pile up in the box") {
+    BoxRig rig("Gennro", MockConfig::standard());
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    CHECK_FALSE(rig.box.connection()->presentation());
+    // The zone-in's weather (a window has it to take here) went at the update that brought it; the zone to load was
+    // the body's all the same.
+    CHECK(rig.box.connection()->take_weather().empty());
+    CHECK(rig.box.connection()->take_sound_cues().empty());
+}
+
+TEST_CASE("box: a copy not drawn bumps no UI revision") {
+    BoxRig rig("Gennro", MockConfig::standard());
+    std::vector<std::vector<std::byte>> queued;
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) { queued.push_back(std::move(b)); });
+    app::BoxCopy copy(rig.game, quick_options(), "Gennro");
+    auto revisions = [] {
+        std::vector<std::uint64_t> r;
+        for (std::size_t i = 0; i < static_cast<std::size_t>(core::ui_revision::Source::Count); ++i)
+            r.push_back(core::ui_revision::get(static_cast<core::ui_revision::Source>(i)));
+        return r;
+    };
+    int bumped = 0, applied = 0;
+    auto pass = [&] {
+        rig.step(); // (the box's own connection bumps as a window's would)
+        const auto before = revisions();
+        for (auto& m : std::exchange(queued, {})) {
+            ++applied;
+            if (auto r = copy.receive(m, app::BoxCopy::Clock::now())) rig.box.stream_request(*r);
+        }
+        if (revisions() != before) ++bumped;
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Copy));
+    const bool ok = until([&] {
+        return copy.valid() && copy.connection() && copy_differences(*rig.box.connection(), *copy.connection()).empty();
+    });
+    REQUIRE(ok);
+    CHECK(copy.builds() == 1);
+    CHECK(applied > 3); // (the catch-up's begin, parts and end, and the stream after it)
+    CHECK(bumped == 0);
+}
+
+TEST_CASE("box: the display's worker keeps every box's own state and one copy; dropping it stops its stream") {
+    if (!platform::ZmqPubSub::available()) {
+        MESSAGE("built without ZeroMQ: the stream link is not tested");
+        return;
+    }
+    BoxRig rig("Gennro", MockConfig::standard());
+    std::string error;
+    auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
+    REQUIRE_MESSAGE(copies, error);
+    auto link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    const net::box::Epoch epoch = link->epoch();
+    // What each reads of the other's files.
+    link->set_display(copies->port());
+    copies->set_boxes({{epoch, link->port(), "Gennro"}});
+    auto pass = [&] {
+        link->update();
+        rig.step();
+        link->wait(1);
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+
+    // With no copy kept, the box's own state alone.
+    REQUIRE(until([&] {
+        const auto own = copies->own_states();
+        const auto it = own.find(epoch);
+        return it != own.end() && it->second.character == "Gennro" && it->second.max_hp > 0;
+    }));
+    CHECK_FALSE(copies->copy_state());
+    CHECK(rig.box.streamer()->watch() == net::box::Watch::None);
+
+    // Kept: built on the worker from the catch-up, equal to the box's world, and read between its batches.
+    copies->keep(epoch);
+    auto same = [&] {
+        const auto st = copies->copy_state();
+        if (!st || !st->valid) return false;
+        std::vector<std::string> diff{"not read"};
+        copies->with_copy([&](const net::GameConnection& c) { diff = copy_differences(*rig.box.connection(), c); });
+        return diff.empty();
+    };
+    REQUIRE(until(same));
+    CHECK(copies->copy_state()->epoch == epoch);
+    CHECK(rig.box.streamer()->watch() == net::box::Watch::Copy);
+
+    // Live: a spawn gone reaches the copy kept.
+    rig.server.zone.send_reliable(net::encode_delete_spawn(102));
+    REQUIRE(until([&] {
+        bool gone = false;
+        copies->with_copy([&](const net::GameConnection& c) { gone = c.world().spawns.count(102) == 0; });
+        return gone && same();
+    }));
+
+    // Dropped: no copy, and the box's watch back to none.
+    copies->keep(std::nullopt);
+    REQUIRE(until([&] { return !copies->copy_state() && rig.box.streamer()->watch() == net::box::Watch::None; }));
+    CHECK_FALSE(copies->with_copy([](const net::GameConnection&) {}));
+
+    // A box gone: its own state forgotten.
+    copies->set_boxes({});
+    REQUIRE(until([&] { return copies->own_states().empty(); }));
 }
 
 TEST_CASE("box: the display's copy follows the box through a zone change") {

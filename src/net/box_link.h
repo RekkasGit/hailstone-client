@@ -39,6 +39,8 @@ std::string epoch_hex(const Epoch& epoch);
 Epoch new_epoch();
 // The epoch in a message's header, read without parsing the rest; nullopt for a message too short to have one.
 std::optional<Epoch> message_epoch(std::span<const std::byte> bytes);
+// Likewise the kind (any value, a known kind or not).
+std::optional<std::uint16_t> message_kind(std::span<const std::byte> bytes);
 
 // One publisher and one subscriber (platform::ZmqPubSub) on a thread of their own. Everything but port() is queued
 // for that thread; receive() takes what it got.

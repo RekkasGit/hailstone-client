@@ -269,7 +269,7 @@ void GameConnection::handle_mail_event(const ChatServerEvent& e) {
         if (client_option(game::ClientOption::NewMailSound)) {
             SoundCue cue;
             cue.kind = SoundCue::Kind::NewMail;
-            sound_cues_.push_back(cue);
+            presentation_.sound_cues.push_back(cue);
         }
         if (!is_ignored(game::mail_short_name(h.from))) mail_.store(std::move(h));
         break;

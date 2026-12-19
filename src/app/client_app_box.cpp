@@ -164,6 +164,7 @@ void ClientApp::update_box_launch() {
 
     if (box_launcher_.empty()) {
         login_view_.box_launching = false;
+        close_box_display();
         return;
     }
     if (now >= box_poll_at_) {
@@ -181,6 +182,7 @@ void ClientApp::update_box_launch() {
                 if (auto st = box_launch_watch_.live(box_dir_, w.entry.username)) box_launcher_.report(i, *st);
             }
         }
+        update_box_display();
         // the panel's view
         ui::BoxLaunchView v;
         v.set = box_launcher_.set().name;
@@ -209,6 +211,56 @@ void ClientApp::update_box_launch() {
     if (auto i = box_launcher_.due(now)) start_box_window(*i, now);
     // another set can play once this one has nothing queued and none of its windows runs (this one aside)
     login_view_.box_launching = box_launcher_.queued() || box_clients_.running() > 0;
+}
+
+void ClientApp::update_box_display() {
+    // The set's headless boxes that run, and those of them whose status says where their stream link is.
+    bool any = false;
+    std::vector<BoxCopies::Box> boxes;
+    for (const auto& w : box_launcher_.windows()) {
+        if (w.self || w.process < 0 || !w.entry.headless) continue;
+        any = true;
+        const auto st = box_launch_watch_.live(box_dir_, w.entry.username);
+        if (!st || st->stream_port == 0) continue;
+        if (const auto epoch = net::box::epoch_from_uuid(st->epoch))
+            boxes.push_back({*epoch, st->stream_port, st->character});
+    }
+    if (!any || (box_copies_ && box_display_dir_ != box_dir_)) close_box_display();
+    if (!any || box_display_failed_) return;
+    if (!box_copies_) {
+        // One display per server's box folder: the boxes read its port only while it holds the lock.
+        std::string error;
+        if (!box_display_lock_.take(display_lock_file(box_dir_), error)) {
+            log::warn("box: the boxes' copies stay off: another window keeps them ({})", error);
+            box_display_failed_ = true;
+            return;
+        }
+        box_copies_ = BoxCopies::open(game_, {}, error);
+        if (!box_copies_) {
+            log::warn("box: the boxes' copies stay off: {}", error);
+            box_display_lock_.release();
+            box_display_failed_ = true;
+            return;
+        }
+        box_display_dir_ = box_dir_;
+        box_display_boxes_.clear();
+        save_display_stream_later(box_display_dir_, box_copies_->port());
+        log::info("box: the display's stream link is on port {}", box_copies_->port());
+    }
+    if (boxes != box_display_boxes_) {
+        box_display_boxes_ = boxes;
+        box_copies_->set_boxes(std::move(boxes));
+    }
+}
+
+void ClientApp::close_box_display() {
+    box_display_failed_ = false;
+    if (!box_copies_) return;
+    box_copies_.reset();
+    remove_display_stream_later(box_display_dir_);
+    box_display_lock_.release();
+    box_display_boxes_.clear();
+    box_display_dir_.clear();
 }
 
 std::string ClientApp::box_self_account() const {

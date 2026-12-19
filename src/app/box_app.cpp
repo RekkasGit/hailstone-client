@@ -365,6 +365,8 @@ BoxLogin::BoxLogin(const GameDir& game, Setup setup)
     // Its sessions wait on their sockets: a packet is read and the loop woken as it arrives, and a send leaves at once.
     setup_.options.session.wake = &wake_;
     setup_.options.session.event_driven = true;
+    // Nothing is drawn: the sound, effect and missile cues go as they come (GameConnection::Presentation).
+    setup_.options.presentation = false;
     clock_.set_fixed(true); // the game clock's 60 steps a second (the window's game.fixed_step default)
 }
 
@@ -557,6 +559,7 @@ void BoxLogin::update() {
     if (automation_) automation_->frame();
     if (streamer_) {
         const auto now = BoxStreamer::Clock::now();
+        const net::box::OwnState own = own_state(); // (once a pass)
         if (std::exchange(resync_pending_, false)) {
             // The catch-up: the log, then what only the live state gives right (app/box_streamer.h).
             std::vector<net::box::StreamPacket> packets = catchup_.packets();
@@ -566,7 +569,7 @@ void BoxLogin::update() {
                 for (auto& p : live_catchup_packets(*conn_, unix_now, net::GameConnection::now_ms()))
                     packets.push_back(std::move(p));
             }
-            streamer_->send_catchup(now, own_state(), packets, conn_ ? conn_->xtargets().zone : 0);
+            streamer_->send_catchup(now, own, packets, conn_ ? conn_->xtargets().zone : 0);
         }
         // The possessions, built again when they changed (the encoding of a whole inventory is not for every pass).
         if (conn_) {
@@ -576,7 +579,7 @@ void BoxLogin::update() {
                 streamer_->set_possessions(possessions());
             }
         }
-        streamer_->flush(now, own_state());
+        streamer_->flush(now, own);
     }
 }
 

@@ -402,6 +402,10 @@ struct ConnectionOptions {
     std::shared_ptr<game::ServerExtension> plugins;
     // Called with every zone packet before it is handled (tools: packet captures; the headless box's stream).
     std::function<void(const AppPacket&)> zone_packet_tap;
+    // Whether the sound, effect, weather, missile and other cues only a drawn client takes are kept for it (the
+    // take_*() calls). Off for a connection no one draws (the headless box, the display's copies): they are let go at
+    // the end of every update().
+    bool presentation = true;
     // The same for the world session's packets (the headless box's stream: the world's state packets).
     std::function<void(const AppPacket&)> world_packet_tap;
     // The plugin hook bus (plugin/hooks.h): packets both ways, chat lines, commands, game state, zoning and spawns
@@ -644,7 +648,7 @@ public:
     }
     const std::optional<PlayerProfile>& profile() const { return profile_; }
     // The level-up effects to show (OP_LevelAppearance), once a frame; at most kLevelEffectCuesKept.
-    std::vector<LevelEffectCue> take_level_effect_cues() { return std::exchange(level_effect_cues_, {}); }
+    std::vector<LevelEffectCue> take_level_effect_cues() { return std::exchange(presentation_.level_effect_cues, {}); }
     // The character we play (as the server names it).
     const std::string& character_name() const { return character_; }
     // The game state last given to the plugin hooks (plugin::kGameState*; 0 none yet).
@@ -654,9 +658,9 @@ public:
     const std::optional<TimeOfDay>& time_of_day() const { return time_; }
     std::optional<TimeOfDay> current_time_of_day() const;
     // The OP_Weather messages since the last call (game::Weather::handle_message takes them).
-    std::vector<Weather> take_weather() { return std::exchange(weather_messages_, {}); }
+    std::vector<Weather> take_weather() { return std::exchange(presentation_.weather, {}); }
     const std::optional<ZoneEnvironmentOverrides>& environment_overrides() const { return environment_overrides_; }
-    std::vector<NamedEnvironmentEmitter> take_environment_emitters() { return std::exchange(environment_emitters_, {}); }
+    std::vector<NamedEnvironmentEmitter> take_environment_emitters() { return std::exchange(presentation_.environment_emitters, {}); }
     std::optional<std::string> take_zone_mp3() { return std::exchange(zone_mp3_, {}); }
     auto take_zone_post_effects() { return std::exchange(zone_post_effects_, {}); }
     const std::string& welcome_screen_url() const { return welcome_screen_url_; }
@@ -705,14 +709,14 @@ public:
     std::vector<ZoneClientMessage> take_zone_client_messages();
     // The spell effect stages queued since the last call, in order (cast stages from OP_BeginCast and procs, impact
     // stages from OP_Action 231); a zone change drops those not yet taken.
-    std::vector<SpellEffectCue> take_spell_effect_cues() { return std::exchange(effect_cues_, {}); }
-    std::vector<LocalAnimationOffer> take_local_animation_offers() { return std::exchange(local_animation_offers_, {}); }
+    std::vector<SpellEffectCue> take_spell_effect_cues() { return std::exchange(presentation_.effect_cues, {}); }
+    std::vector<LocalAnimationOffer> take_local_animation_offers() { return std::exchange(presentation_.local_animation_offers, {}); }
     void answer_local_animation(const LocalAnimationOffer& offer, std::uint32_t duration_ms);
     // The effect packets since the last call, in order (app/spell_particles.h plays them).
-    std::vector<EffectPacketCue> take_effect_packets() { return std::exchange(effect_packets_, {}); }
-    std::vector<std::uint32_t> take_blood_spurts() { return std::exchange(blood_spurts_, {}); }
+    std::vector<EffectPacketCue> take_effect_packets() { return std::exchange(presentation_.effect_packets, {}); }
+    std::vector<std::uint32_t> take_blood_spurts() { return std::exchange(presentation_.blood_spurts, {}); }
     // The missiles the server launched since the last call (OP_SomeItemPacketMaybe, game/missiles.h), in order.
-    std::vector<game::MissilePacket> take_missiles() { return std::exchange(missiles_, {}); }
+    std::vector<game::MissilePacket> take_missiles() { return std::exchange(presentation_.missiles, {}); }
     // Spell 859 local presentation; no packet is encoded or sent.
     void spell_missile_hit(const game::Missile& missile);
     // Hailstone (/debug_m2_spell_play): the cues a spell's cast stage (`landing` false: OP_BeginCast's, `cast_ms` its
@@ -723,6 +727,10 @@ public:
                                   std::int32_t cast_ms = 0);
     // The sound events since the last call (doors included).
     std::vector<SoundCue> take_sound_cues();
+    // Whether the connection keeps what only a drawn client shows or plays (ConnectionOptions::presentation): off, it
+    // is let go at the end of every update(). A display's copy turns it on when it is drawn (attached, step 3).
+    void set_presentation(bool on);
+    bool presentation() const { return presenting_; }
     // CContainerMgr::OpenContainer / CloseContainer's sound for a bag of `bag_type`: a 2D wave cue
     // (game/sound_rules.h container_sound). The windows and the bag keys call it; nothing is sent.
     // `in_bank`: the bag sits in a bank slot (Hailstone: its opening has its own volume).
@@ -4158,10 +4166,8 @@ private:
     game::WorldState world_;
     bool own_spawn_seen_ = false;
     bool weather_seen_ = false;
-    std::vector<Weather> weather_messages_;
     std::optional<Weather> zone_weather_;
     std::optional<ZoneEnvironmentOverrides> environment_overrides_;
-    std::vector<NamedEnvironmentEmitter> environment_emitters_;
     std::optional<std::string> zone_mp3_;
     std::array<std::optional<ZonePostEffect>, kZonePostEffectCount> zone_post_effects_;
     std::string welcome_screen_url_;
@@ -4481,18 +4487,30 @@ private:
     std::optional<game::WorldContainer> world_container_;
     std::optional<std::uint32_t> world_container_requested_;
     std::uint32_t door_moves_seen_ = 0;
-    std::vector<SoundCue> sound_cues_;
-    std::vector<SpellEffectCue> effect_cues_;
-    std::vector<LocalAnimationOffer> local_animation_offers_;
-    std::vector<EffectPacketCue> effect_packets_;
-    std::vector<std::uint32_t> blood_spurts_; // local player landed sharp-weapon hit target IDs
+    // What only a drawn client shows or plays, as the packets bring it: taken once a frame by the take_*() calls.
+    // With ConnectionOptions::presentation off (a headless box, the display's copy of one) it is let go at the end of
+    // every update(), with the doors' sound states, so nothing piles up. The zone's music and post-effects are the
+    // zone's state, not cues, and stay outside it. A new member is cleared in let_presentation_go too.
+    struct Presentation {
+        std::vector<SoundCue> sound_cues;
+        std::vector<SpellEffectCue> effect_cues;
+        std::vector<LevelEffectCue> level_effect_cues;
+        std::vector<Weather> weather;
+        std::vector<NamedEnvironmentEmitter> environment_emitters;
+        std::vector<LocalAnimationOffer> local_animation_offers;
+        std::vector<EffectPacketCue> effect_packets;
+        std::vector<std::uint32_t> blood_spurts; // local player landed sharp-weapon hit target IDs
+        std::vector<game::MissilePacket> missiles;
+    };
+    Presentation presentation_;
+    bool presenting_ = true;
+    void let_presentation_go();
     // Per caster, the spell whose cast stage has played (its OP_BeginCast, or the one added for a proc) and until when
     // (now_ms) an OP_Action of it counts as that cast's landing rather than a proc.
     // Pruned once past its window, with the spawn (apply_spawn, OP_DeleteSpawn) and at the zone change; at most
     // kCastStagesKept casters (a cast time near 2^32 ms would otherwise keep an unknown caster's entry for weeks).
     static constexpr std::size_t kCastStagesKept = 4096;
     std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::int64_t>> cast_stage_shown_;
-    std::vector<game::MissilePacket> missiles_;
     LandingEffects landing_;
     std::int32_t drunkenness_ = 0; // PcBase's drunkenness as HitBySpell's SPA 160 sets it
     std::uint32_t drunkenness_updates_ = 0;
@@ -4968,6 +4986,7 @@ private:
     std::vector<JournalLine> journal_lines_;
     std::optional<std::string> random_name_;
     std::vector<int> context_tips_;
+    static constexpr std::size_t kWebLinksKept = 64; // (the window takes them every frame)
     std::vector<std::string> web_links_;
     void context_tip(int tip) {
         context_tips_.push_back(tip);
@@ -4983,7 +5002,6 @@ private:
     void apply_gm_last_name(const GMLastName& r);
     void apply_level_appearance(const LevelAppearance& r);
     std::uint32_t find_spawn_by_name(std::string_view name) const; // 0 = none (GetSpawnByName @0x599b40)
-    std::vector<LevelEffectCue> level_effect_cues_;
     bool handle_group_search(const AppPacket& p);
     bool handle_marketplace(const AppPacket& p);
     void marketplace_build();                     // the constructor's tail (0x6e18eb): 0x5bd5, 0x5148, 0x76c3, 0x356f

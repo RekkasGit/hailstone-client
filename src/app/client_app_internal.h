@@ -29,6 +29,7 @@
 #include "app/server_finder.h"
 #include "app/ability_bulk.h"
 #include "app/window_icon.h"
+#include "app/box_copies.h"
 #include "app/box_launcher.h"
 #include "app/window_desc.h"
 #include "app/automation.h"
@@ -1480,6 +1481,8 @@ private:
     // Once a frame: the launch's windows (their processes, their status files), the next start, the panel's view
     // and its buttons; on the login screen, which accounts' windows run.
     void update_box_launch();
+    void update_box_display();
+    void close_box_display();
     void start_box_window(std::size_t i, Clock::time_point now);
     void box_launch_action(ui::BoxLaunchAction action, int index);
     // The in-game Box Set window's sets (ui::BoxPickView): the picked set's characters, ticked for this run only, and
@@ -2235,6 +2238,14 @@ private:
     // screen's running accounts, and the in-game box set window's.
     BoxStatusWatch box_launch_watch_, box_online_watch_, box_pick_watch_;
     ui::BoxLaunchView box_launch_view_;
+    // The display's end for the set's headless boxes (app/box_copies.h, docs/research/headless-boxes.md step 2e),
+    // while one of them runs: display.lock held in its folder, display.stream written, and every box's own state and
+    // the kept copy gathered on a worker. Which box's copy is kept is the attach's (step 3): none yet.
+    std::unique_ptr<BoxCopies> box_copies_;
+    platform::HeldLock box_display_lock_;
+    std::filesystem::path box_display_dir_;
+    std::vector<BoxCopies::Box> box_display_boxes_;
+    bool box_display_failed_ = false; // (said once in the log, not tried again until the set ends)
     ui::BoxPickView box_pick_view_;
     std::string box_pick_set_; // the set the in-game window shows ("" not picked yet)
     // The in-game window's ticks that differ from the set's own, by "<set>\n<account>" (lower case); this run only.

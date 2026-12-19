@@ -1876,6 +1876,33 @@ TEST_CASE("GameConnection: local chat groups validate together and filter their 
 
 // ---------------------------------------------------------------- zoning
 
+TEST_CASE("mock server: a connection that presents nothing keeps no cue past its update") {
+    auto options = quick_options();
+    options.presentation = false;
+    Rig rig(MockConfig::standard(), std::move(options));
+    REQUIRE(rig.to_zone());
+    CHECK_FALSE(rig.conn.presentation());
+    CHECK(rig.conn.take_weather().empty()); // (a window has the zone's weather here)
+
+    // Switched on (a copy drawn): kept for the take, as a window's.
+    rig.conn.set_presentation(true);
+    rig.server.zone.send_reliable(encode(Weather{1, 7, 0}));
+    std::vector<Weather> got;
+    REQUIRE(rig.until([&] {
+        got = rig.conn.take_weather();
+        return !got.empty();
+    }));
+    CHECK(got.front().kind == 1);
+
+    // Off again: what is queued goes at once, and what comes later at the end of the update that brought it.
+    rig.conn.receive_zone_packet_for_test(encode(Weather{1, 7, 0}));
+    rig.conn.set_presentation(false);
+    CHECK(rig.conn.take_weather().empty());
+    rig.conn.receive_zone_packet_for_test(encode(Weather{1, 7, 0}));
+    rig.conn.update();
+    CHECK(rig.conn.take_weather().empty());
+}
+
 TEST_CASE("mock server: zoning discards queued weather from the departing zone") {
     Rig rig;
     REQUIRE(rig.to_zone());

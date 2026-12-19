@@ -107,7 +107,7 @@ void GameConnection::process_cursor_queue() {
         SoundCue cue;
         cue.kind = SoundCue::Kind::Wave;
         cue.spell = 0x8a;
-        sound_cues_.push_back(cue);
+        presentation_.sound_cues.push_back(cue);
         std::vector<std::string> args{game::coin_amounts_text(split.platinum, split.gold, split.silver, split.copper)};
         chat(ChatEvent::Kind::System, strings_.format(0x2f27, args), 0, 285); // the Money Splits filter
         split = {};
@@ -361,7 +361,7 @@ void GameConnection::handle_item(Op op, const AppPacket& p) {
                     SoundCue cue;
                     cue.kind = SoundCue::Kind::Wave;
                     cue.spell = 0x8a;
-                    sound_cues_.push_back(cue);
+                    presentation_.sound_cues.push_back(cue);
                     // With /autosplit on (the profile's +0x46c) "You receive %1 as your split.", else
                     // "You receive %1 from the corpse." (colour 0x11d).
                     system(autosplit_ ? 12071 : 12072,
@@ -443,7 +443,7 @@ void GameConnection::handle_item(Op op, const AppPacket& p) {
             cue.kind = SoundCue::Kind::Wave;
             cue.spell = game::kSoundEndQuest;
             if (!r->target_id) cue.context = SoundCue::Context::AAGain;
-            sound_cues_.push_back(cue);
+            presentation_.sound_cues.push_back(cue);
         }
         break;
     }
@@ -622,7 +622,7 @@ void GameConnection::item_moved_sound(SoundCue::Context context) {
     cue.kind = SoundCue::Kind::Wave;
     cue.spell = game::kSoundItemMoved;
     cue.context = context;
-    sound_cues_.push_back(cue);
+    presentation_.sound_cues.push_back(cue);
 }
 
 SoundCue::Context GameConnection::worn_context(const ItemSlot& from, const ItemSlot& to) const {
@@ -1074,7 +1074,7 @@ void GameConnection::container_sound(std::uint32_t bag_type, bool open, bool in_
     cue.kind = SoundCue::Kind::Wave;
     cue.spell = static_cast<std::uint32_t>(game::container_sound(bag_type, open));
     cue.context = in_bank ? SoundCue::Context::BankBag : SoundCue::Context::Bag;
-    sound_cues_.push_back(cue);
+    presentation_.sound_cues.push_back(cue);
 }
 
 bool GameConnection::move_into_bag(const ItemSlot& to, bool force_bag) {

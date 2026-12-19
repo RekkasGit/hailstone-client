@@ -19,7 +19,7 @@
 using namespace hailstone;
 namespace box = hailstone::net::box;
 
-TEST_CASE("Box link: an epoch's digits, its topic, and the epoch read from a message's header") {
+TEST_CASE("Box link: an epoch's digits, its topic, and the epoch and kind read from a message's header") {
     const auto e = box::epoch_from_uuid("00112233445566778899aabbccddeeff");
     REQUIRE(e);
     CHECK(box::epoch_hex(*e) == "00112233445566778899aabbccddeeff");
@@ -33,6 +33,8 @@ TEST_CASE("Box link: an epoch's digits, its topic, and the epoch read from a mes
     const auto m = box::encode_watch(h, box::Watch::Copy);
     CHECK(box::message_epoch(m) == e);
     CHECK_FALSE(box::message_epoch(std::span(m).first(box::kHeaderSize - 1)));
+    CHECK(box::message_kind(m) == static_cast<std::uint16_t>(box::Kind::Watch));
+    CHECK_FALSE(box::message_kind(std::span(m).first(box::kHeaderSize - 1)));
 
     const auto a = box::new_epoch(), b = box::new_epoch();
     CHECK(a != b);

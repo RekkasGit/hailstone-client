@@ -111,7 +111,7 @@ void GameConnection::handle_death(const Death& d) {
         SoundCue cue;
         cue.kind = SoundCue::Kind::Death;
         cue.target = d.spawn_id;
-        sound_cues_.push_back(cue);
+        presentation_.sound_cues.push_back(cue);
     }
     if (in.dead_is_local) send_position_history(true); // PlayerZoneClient::IDied @0x5a3d91
     using F = game::DeathCall::Fn;

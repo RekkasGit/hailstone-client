@@ -1371,7 +1371,7 @@ void GameConnection::handle_spell_action(const Action& a, std::int64_t now, bool
     c.source = a.source;
     c.target = a.target;
     c.spell = a.spell_id;
-    sound_cues_.push_back(c);
+    presentation_.sound_cues.push_back(c);
     // Hailstone: a spell landing plays the spell's casting animation at its source, at the first of its two
     // OP_Actions (flag 4 marks the second), and only for one the server sent: spell 859's local landing plays only
     // the impact, and never sends an animation. The renderer applies the classic/Luclin instrument-song rule where
@@ -1401,7 +1401,7 @@ void GameConnection::handle_spell_action(const Action& a, std::int64_t now, bool
             if (shown == cast_stage_shown_.end() || shown->second.first != a.spell_id || now > shown->second.second) {
                 SpellEffectCue cue{kCastStage, a.source, 0, a.spell_id, 0};
                 cue.proc = true;
-                effect_cues_.push_back(cue);
+                presentation_.effect_cues.push_back(cue);
                 // An area proc's other targets, landing with it, share this one.
                 core::assign_capped(cast_stage_shown_, a.source,
                                     std::pair<std::uint32_t, std::int64_t>{a.spell_id, now + kProcLandingMs}, kCastStagesKept);
@@ -1409,7 +1409,7 @@ void GameConnection::handle_spell_action(const Action& a, std::int64_t now, bool
         }
     }
     // The impact stage: the source as its caster, the struck spawn as its target (app/spell_particles.h).
-    effect_cues_.push_back({kImpactStage, a.target, a.target, a.spell_id, 0, a.source});
+    presentation_.effect_cues.push_back({kImpactStage, a.target, a.target, a.spell_id, 0, a.source});
     // PlayerZoneClient::IWasHit @0x5a07b0: a spell on us with packet flag 4 goes through EQ_Character::HitBySpell
     // (game/hit_landing.h).
     if (!from_server || a.target != world_.player_id || !profile_ || !spell_table_) return;
@@ -1436,9 +1436,9 @@ bool GameConnection::play_spell_stage_locally(bool landing, std::uint32_t caster
     c.target = landing ? target : 0;
     c.spell = spell;
     c.cast_ms = landing ? 0 : cast_ms;
-    sound_cues_.push_back(c);
-    if (landing) effect_cues_.push_back({kImpactStage, target, target, spell, 0, caster});
-    else effect_cues_.push_back({kCastStage, caster, 0, spell, cast_ms});
+    presentation_.sound_cues.push_back(c);
+    if (landing) presentation_.effect_cues.push_back({kImpactStage, target, target, spell, 0, caster});
+    else presentation_.effect_cues.push_back({kCastStage, caster, 0, spell, cast_ms});
     return true;
 }
 
@@ -1612,9 +1612,9 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
                 c.source = b->caster_id;
                 c.spell = b->spell_id;
                 c.cast_ms = static_cast<std::int32_t>(b->cast_time);
-                sound_cues_.push_back(c);
+                presentation_.sound_cues.push_back(c);
                 // The cast stage's particles, for the cast time.
-                effect_cues_.push_back({0, b->caster_id, 0, b->spell_id, static_cast<std::int32_t>(b->cast_time)});
+                presentation_.effect_cues.push_back({0, b->caster_id, 0, b->spell_id, static_cast<std::int32_t>(b->cast_time)});
                 core::assign_capped(cast_stage_shown_, static_cast<std::uint32_t>(b->caster_id),
                                     std::pair<std::uint32_t, std::int64_t>{b->spell_id, now + b->cast_time + kCastLandingSlackMs},
                                     kCastStagesKept);
@@ -1673,7 +1673,7 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
             SoundCue ended;
             ended.kind = SoundCue::Kind::CastInterrupted;
             ended.source = ic->spawn_id;
-            sound_cues_.push_back(ended);
+            presentation_.sound_cues.push_back(ended);
             chat(ChatEvent::Kind::Spell, strings_.format(ic->message_id, ic->args), 0, 289); // spell failures
         }
         break;
@@ -1770,14 +1770,14 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
     case Op::SpellEffect:
         // CEverQuest::HandleWorldMessage @0x4d0087: +0x19 set adds a timed effect, clear removes it.
         if (auto e = decode_spell_effect(p))
-            effect_packets_.push_back({e->add ? EffectPacketCue::Kind::Add : EffectPacketCue::Kind::Remove, e->effect,
+            presentation_.effect_packets.push_back({e->add ? EffectPacketCue::Kind::Add : EffectPacketCue::Kind::Remove, e->effect,
                                        e->caster, e->target, e->stage1_ms, e->stage1_length_ms, e->stage2_length_ms,
                                        e->full});
         break;
     case Op::AddNimbusEffect:
     case Op::RemoveNimbusEffect:
         if (auto n = decode_nimbus_effect(p))
-            effect_packets_.push_back({op == Op::AddNimbusEffect ? EffectPacketCue::Kind::AddNimbus
+            presentation_.effect_packets.push_back({op == Op::AddNimbusEffect ? EffectPacketCue::Kind::AddNimbus
                                                                  : EffectPacketCue::Kind::RemoveNimbus,
                                        static_cast<std::uint32_t>(n->effect), n->spawn_id, n->spawn_id});
         break;
@@ -1881,7 +1881,7 @@ void GameConnection::land_spell_on_me(const Action& a, std::int64_t now) {
         c.kind = SoundCue::Kind::SpawnWave;
         c.target = world_.player_id;
         c.spell = static_cast<std::uint32_t>(wave);
-        sound_cues_.push_back(c);
+        presentation_.sound_cues.push_back(c);
     }
     for (int slot : r.removed_buffs) spells_.buffs[static_cast<std::size_t>(slot)] = {};
     if (r.buff_timers_on_hold) spells_.buff_timers_on_hold = true;

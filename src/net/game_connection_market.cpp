@@ -471,7 +471,7 @@ void GameConnection::handle_trader_message(const TraderMessage& m) {
             SoundCue c;
             c.kind = SoundCue::Kind::Wave;
             c.spell = 0x8a;
-            sound_cues_.push_back(c);
+            presentation_.sound_cues.push_back(c);
         }
         trader_reconcile();
         break;
@@ -611,7 +611,7 @@ void GameConnection::handle_trader_purchase(const TraderBuy& in) {
                 SoundCue c;
                 c.kind = SoundCue::Kind::Wave;
                 c.spell = kCashRegisterSound;
-                sound_cues_.push_back(c);
+                presentation_.sound_cues.push_back(c);
             }
             system(1437, {game::money_words(total), merchant_ ? merchant_->name : b.seller_name}, kMerchantsColour);
         }
@@ -1592,7 +1592,7 @@ void GameConnection::handle_buyer_items(const AppPacket& p) {
             SoundCue c;
             c.kind = SoundCue::Kind::Wave;
             c.spell = kCashRegisterSound;
-            sound_cues_.push_back(c);
+            presentation_.sound_cues.push_back(c);
             chat(ChatEvent::Kind::System, game::barter_report("You've sold ", " to ", sale.line, sale.buyer_name, count), 0, 0x114);
         } else if (sale.result != kBarterNoResult) {
             std::string text;
@@ -1640,7 +1640,7 @@ void GameConnection::handle_buyer_items(const AppPacket& p) {
         SoundCue c;
         c.kind = SoundCue::Kind::Wave;
         c.spell = kCashRegisterSound;
-        sound_cues_.push_back(c);
+        presentation_.sound_cues.push_back(c);
         barter_status(0, game::barter_report("You've bought ", " from ", sale.line, sale.seller_name, count));
         if (w.open) w.inventory = game::barter_window_inventory(inventory_);
         break;

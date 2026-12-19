@@ -148,10 +148,30 @@ std::optional<BoxStatus> read_running_box_status(const std::filesystem::path& di
 
 std::filesystem::path display_lock_file(const std::filesystem::path& dir) { return dir / "display.lock"; }
 
-bool write_display_stream(const std::filesystem::path& dir, std::uint16_t port) {
+namespace {
+
+std::string display_stream_text(std::uint16_t port) {
     IniFile ini;
     ini.set("Display", "port", std::to_string(port));
-    return write_file_atomic(dir / "display.stream", ini.to_string());
+    return ini.to_string();
+}
+
+} // namespace
+
+bool write_display_stream(const std::filesystem::path& dir, std::uint16_t port) {
+    return write_file_atomic(dir / "display.stream", display_stream_text(port));
+}
+
+void save_display_stream_later(const std::filesystem::path& dir, std::uint16_t port) {
+    core::file_writer().replace(dir / "display.stream", display_stream_text(port));
+}
+
+void remove_display_stream_later(const std::filesystem::path& dir) {
+    const auto file = dir / "display.stream";
+    core::file_writer().post(file, [file] {
+        std::error_code ec;
+        std::filesystem::remove(file, ec);
+    });
 }
 
 std::optional<std::uint16_t> read_display_stream(const std::filesystem::path& dir) {

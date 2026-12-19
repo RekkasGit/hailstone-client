@@ -281,6 +281,7 @@ unattached box, and reuses the catch-up and resync path of step 1e.
 - A kept copy (the box last attached) is not drawn: it applies its stream, bumps no UI revision and does no
   per-frame work that only drawing needs (`WorldState::smooth`, grounding).
 - The display keeps the own state message of every box: enough for a box list with vitals, zone and target.
+- Built in 2e as `app/box_copies.h`: `BoxCopy` and the display's set `BoxCopies`, on a worker thread of their own.
 - To measure: the time to build a copy from a busy zone's catch-up (the wait on a same-zone switch), one copy's memory
   and the box's log memory. If the build is slow, keep more than one copy live.
 
@@ -799,21 +800,51 @@ Measurements are made in the step whose decision they inform, not before any cod
        `display.stream` with the commands.
      - `core/box_status`: the status's `stream_port` and `epoch`; `display.lock` and `display.stream`.
      - A box answers every watch with its own state (`BoxStreamer::resend_own`).
-     - Not yet: the display's own end in the window (holding `display.lock`, adding the boxes from their status
-       files), which comes with 2e's copies.
+     - The display's own end in the window (holding `display.lock`, adding the boxes from their status files) came
+       with 2e.
      - Tested: the status's port and epoch round trip and a bad port is none; the display's port is read only while
        its lock is held; the display reaches a box on its topic and hears only the boxes it added; against the mock,
        a box and a display in one process over the link: the own state heard with no watch, a watch building a copy
        equal to the box's, a lost message mended by a resync, the stream under a new epoch built again from nothing,
        and the display gone making the watch none.
-   - 2e, the display's copies. Not started. `BoxCopy` (the receiver, the mirror sessions and the observer
-     connection, built from the box's character) and the display's set of them: every box's latest own state; the
-     copy asked for decoded off the frame's thread and shown once valid; the copy of the box last attached kept
-     live, under a `Mute` and with its cue queues drained; any other dropped. Tested: a copy built and kept on a
-     worker; a kept copy bumps no UI revision; dropping a copy stops its stream.
+   - 2e, the display's copies. Done ("The display's copies"):
+     - `app/box_copies.{h,cpp}`: `BoxCopy`, one box's copy (the receiver, the mirror sessions and the observer
+       connection, built from the box's character), which applies the stream under a `Mute`, keeps no presentation
+       cues (below) and lets go of what the window's UI would take (the chat, the journal's lines, the server's window
+       requests, links and tips, the zone to load). `BoxCopies`, the display's set, on a worker thread with the
+       display's link: every box's latest own state; one copy, the box kept (`keep`), watched as a copy and built from
+       its catch-up on the worker; every other box watched as none and its copy dropped. The frame reads the own
+       states and the copy's state, and the copy itself under `with_copy`'s lock, which the worker holds while it
+       applies a batch.
+     - The window (`ClientApp::update_box_display`): while the set it launched has a headless box running, it holds
+       `display.lock`, writes `display.stream` and gives `BoxCopies` the boxes from the status files it already reads.
+       Nothing keeps a copy yet: the attach does (step 3).
+     - `GameConnection::Presentation`: the cues only a drawn client takes (sounds, spell and level effects, effect
+       packets, weather messages, environment emitters, animation offers, blood, missiles) in one member, and
+       `ConnectionOptions::presentation` with `set_presentation`. Off (the box, the copies), they go at the end of
+       every `update()`, with the doors' sound states; a copy drawn (step 3) turns it on. The zone's music,
+       post-effects and weather state are the zone's, not cues, and stay. Before, a box that stayed in a zone kept
+       every sound and missile the server sent (some only a zone change cleared, some nothing did).
+     - The server's web links are kept at most 64 between two takes, as its window requests are: a box takes none.
+     - Allocations: the display's receiver moves a message's packets and possessions out instead of copying them (a
+       catch-up's parts and a whole inventory were copied once more); the cues let go are cleared, keeping their
+       capacity, not freed every update; the coalesced positions are a flat list with each spawn's place in it, not
+       a map whose nodes went and came every interval, and a newer update reuses the held one's buffer; the box
+       builds its own state once a pass; a message of 256 bytes or more is handed to ZeroMQ, which frees it once
+       sent (`ZmqPubSub::publish` taking the vector), instead of copied into its buffer. Left for 2f to measure with
+       the tests' allocation count: the copy out of ZeroMQ at the display, the catch-up's copies of the log, the
+       cues the connection still builds before letting them go, and the possessions' item copies.
+     - The copies share the window's `GameDir` and build their connections on the worker; a new asset folder chosen
+       while a set's boxes run is not guarded against.
+     - Tested: a copy not drawn bumps no UI revision; against the mock and over the link, the worker gathers the box's
+       own state with no copy, builds and keeps a copy equal to the box's and follows it live, and dropping it ends
+       the box's stream (its watch back to none); a box gone is forgotten; a connection with presentation off keeps
+       no cue past its update, and one switched on keeps them for the take; a box keeps no weather or sound cue and
+       still loads its zone.
    - 2f, the measurements. Not started. A synthetic busy zone (about 300 spawns, their positions, HP and appearance
      traffic) through a box's log and into a copy: the time to build the copy from the catch-up, one copy's memory,
-     the log's memory. They decide whether more than one copy stays live.
+     the log's memory, and the allocations and bytes per forwarded packet at the box and at the display
+     (`fuzz::start_allocation_count`). They decide whether more than one copy stays live.
 3. **Attach:** the zone load, the chat snapshot, the UI's switch, `/foreground`. Not started.
 4. **Commands:** management commands (switch character, camp, quit) to any box over the mesh; slash commands and
    keys; then lockstep movement, input and UI actions. Not started.

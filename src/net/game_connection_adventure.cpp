@@ -411,7 +411,7 @@ void GameConnection::handle_adventure(Op op, const AppPacket& p) {
             SoundCue cue;
             cue.kind = SoundCue::Kind::Wave;
             cue.spell = v->won ? game::kSoundEndQuest : game::kSoundAdventureFailed;
-            sound_cues_.push_back(cue);
+            presentation_.sound_cues.push_back(cue);
         }
         break;
     case Op::AdventurePointsUpdate:

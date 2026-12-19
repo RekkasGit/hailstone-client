@@ -138,6 +138,7 @@ const char* to_string(ConnectionState s) {
 }
 
 GameConnection::GameConnection(const GameDir& game, ConnectionOptions options) : game_(game), options_(std::move(options)) {
+    presenting_ = options_.presentation;
     if (options_.plugins) ext_chain_.add(options_.plugins);
     load_chat_filters();
     load_client_options();
@@ -489,6 +490,8 @@ void GameConnection::update() {
         ~UpdateScope() {
             c.in_update_ = was;
             c.invalidate_character();
+            // With no one drawing it, what only drawing takes goes as it came (ConnectionOptions::presentation).
+            if (!was && !c.presenting_) c.let_presentation_go();
         }
     } update_scope(*this);
     if (confirmation_ && confirmation_->expires_at != Clock::time_point{} &&
@@ -1411,19 +1414,19 @@ void GameConnection::reset_for_zone_change(bool hand_off) {
     spells_.memorizing.reset();
     spells_.others.clear();
     cast_stage_shown_.clear();
-    effect_packets_.clear();
+    presentation_.effect_packets.clear();
     // Cues not yet taken name the old zone's spawn ids, which the new zone reuses for others.
-    effect_cues_.clear();
-    local_animation_offers_.clear();
-    level_effect_cues_.clear();
+    presentation_.effect_cues.clear();
+    presentation_.local_animation_offers.clear();
+    presentation_.level_effect_cues.clear();
     // The same for the sound cues tied to a spawn or a place in the old zone (a hit, a cast, a door). A 2D
     // wave, the level-up sound and the new-mail sound name neither and would have played already in the
     // original, which plays a sound as its packet arrives: they stay.
-    std::erase_if(sound_cues_, [](const SoundCue& c) {
+    std::erase_if(presentation_.sound_cues, [](const SoundCue& c) {
         return c.kind != SoundCue::Kind::Wave && c.kind != SoundCue::Kind::LevelUp &&
                c.kind != SoundCue::Kind::NewMail;
     });
-    blood_spurts_.clear();
+    presentation_.blood_spurts.clear();
     spells_.target_buffs.clear();
     spells_.target_buffs_entity = 0;
     loot_.reset();
@@ -2343,13 +2346,13 @@ bool GameConnection::handle_spawn_presentation(const AppPacket& p) {
     case kOpSpawnSpellVisualBatch:
         if (auto visuals = decode_spawn_spell_visuals(p)) {
             for (const auto& visual : *visuals) {
-                if (effect_cues_.size() >= 1024) break;
+                if (presentation_.effect_cues.size() >= 1024) break;
                 const auto* at = find(visual.spawn_id);
                 if (!at || !spell_table_->get(visual.spell_id)) continue;
                 // Installed effect records end at the impact stage. Use that stage for direct spell visuals.
                 SpellEffectCue cue{2, at->id, at->id, visual.spell_id, 0, at->id};
                 cue.spawn_visual_incarnation = at->incarnation;
-                effect_cues_.push_back(cue);
+                presentation_.effect_cues.push_back(cue);
             }
         }
         return true;
@@ -2434,8 +2437,8 @@ bool GameConnection::handle_spawn_presentation(const AppPacket& p) {
     case kOpLocalAnimation:
         if (in_zone_before_exit() && !zone_change_pending_) {
             if (auto cmd = decode_local_animation_command(p)) {
-                if (auto* local = find(world_.player_id); local && local_animation_offers_.size() < 64)
-                    local_animation_offers_.push_back({*cmd, local->incarnation});
+                if (auto* local = find(world_.player_id); local && presentation_.local_animation_offers.size() < 64)
+                    presentation_.local_animation_offers.push_back({*cmd, local->incarnation});
             }
         }
         return true;
@@ -2466,10 +2469,10 @@ void GameConnection::handle_zone(const AppPacket& p) {
         return;
     case kNamedEnvironmentEmitter:
         if (auto update = decode_named_environment_emitter(p)) {
-            auto prior = std::find_if(environment_emitters_.begin(), environment_emitters_.end(),
+            auto prior = std::find_if(presentation_.environment_emitters.begin(), presentation_.environment_emitters.end(),
                                       [&](const auto& emitter) { return iequals(emitter.name, update->name); });
-            if (prior != environment_emitters_.end()) *prior = std::move(*update);
-            else if (environment_emitters_.size() < 256) environment_emitters_.push_back(std::move(*update));
+            if (prior != presentation_.environment_emitters.end()) *prior = std::move(*update);
+            else if (presentation_.environment_emitters.size() < 256) presentation_.environment_emitters.push_back(std::move(*update));
         }
         return;
     case kZonePostEffect:
@@ -2482,7 +2485,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
             cue.kind = SoundCue::Kind::PositionalWave;
             cue.target = sound->spawn_id;
             cue.spell = static_cast<std::uint32_t>(sound->wave);
-            sound_cues_.push_back(cue);
+            presentation_.sound_cues.push_back(cue);
         }
         return;
     case kWelcomeScreenUrl:
@@ -2809,7 +2812,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
     case Op::Weather:
         if (auto w = decode_weather(p)) {
             log::info("weather: OP_Weather kind {:#x} intensity {}", w->kind, w->intensity);
-            weather_messages_.push_back(*w);
+            presentation_.weather.push_back(*w);
             zone_weather_ = *w;
         }
         weather_seen_ = true;
@@ -3270,7 +3273,9 @@ void GameConnection::handle_zone(const AppPacket& p) {
         break;
     case Op::Weblink:
         // The case @0x4c5b5d hands the address to WebManager_CreateHtmlWnd (an in-game HTML window); the app opens it.
-        if (auto url = decode_weblink(p)) web_links_.push_back(std::move(*url));
+        // (at most kWebLinksKept between two takes: a headless box takes none)
+        if (auto url = decode_weblink(p); url && web_links_.size() < kWebLinksKept)
+            web_links_.push_back(std::move(*url));
         break;
     case Op::Marquee:
         // The case @0x4cb7f7: CTextOverlay::DisplayText(text, colour, priority, alpha, fade-in, fade-out, hold) and a
@@ -3621,7 +3626,7 @@ void GameConnection::report_successful_hit(const CombatDamage& d, bool reported)
                 c.kind = SoundCue::Kind::SpawnWave;
                 c.target = d.target;
                 c.spell = game::kSoundFallHurt;
-                sound_cues_.push_back(c);
+                presentation_.sound_cues.push_back(c);
             }
             if (reported && !e.text.empty()) chat(ChatEvent::Kind::Combat, e.text, 0, e.color);
             if (d.damage > 0 && !t->is_corpse) {
@@ -3631,7 +3636,7 @@ void GameConnection::report_successful_hit(const CombatDamage& d, bool reported)
                 c.source = d.source;
                 c.damage = d.damage;
                 c.environment = true;
-                sound_cues_.push_back(c);
+                presentation_.sound_cues.push_back(c);
             }
         }
     } else {
@@ -3682,8 +3687,8 @@ void GameConnection::report_successful_hit(const CombatDamage& d, bool reported)
             // ReportSuccessfulHit's blood branch: only the local attacker's sharp-weapon skills. The renderer
             // checks the target's BLD_DAG attachment and sprite; other hits never invent an attachment.
             if (d.source == me && (d.type <= 3 || d.type == 8 || d.type == 10 || d.type == 36 || d.type == 77) &&
-                blood_spurts_.size() < 128)
-                blood_spurts_.push_back(d.target);
+                presentation_.blood_spurts.size() < 128)
+                presentation_.blood_spurts.push_back(d.target);
             if (d.target == me) {
                 // The spell book closes (its Deactivate: OnShow stands a player it sat down), then a kneeling or
                 // sitting player stands, and a mounted one too (unk_SetStandState(100)).
@@ -3701,7 +3706,7 @@ void GameConnection::report_successful_hit(const CombatDamage& d, bool reported)
                 c.source = d.source;
                 c.damage = d.damage;
                 c.environment = true;
-                sound_cues_.push_back(c);
+                presentation_.sound_cues.push_back(c);
             }
         }
     }
@@ -3714,7 +3719,27 @@ void GameConnection::melee_sound(std::uint32_t target, std::uint32_t source, std
     c.target = target;
     c.source = source;
     c.damage = damage;
-    sound_cues_.push_back(c);
+    presentation_.sound_cues.push_back(c);
+}
+
+void GameConnection::let_presentation_go() {
+    // Cleared, not freed: a box in a fight queues cues every update, and the capacity is used again.
+    Presentation& p = presentation_;
+    p.sound_cues.clear();
+    p.effect_cues.clear();
+    p.level_effect_cues.clear();
+    p.weather.clear();
+    p.environment_emitters.clear();
+    p.local_animation_offers.clear();
+    p.effect_packets.clear();
+    p.blood_spurts.clear();
+    p.missiles.clear();
+    for (auto& d : doors_) d.sound_states.clear();
+}
+
+void GameConnection::set_presentation(bool on) {
+    presenting_ = on;
+    if (!on) let_presentation_go();
 }
 
 std::vector<SoundCue> GameConnection::take_sound_cues() {
@@ -3725,12 +3750,12 @@ std::vector<SoundCue> GameConnection::take_sound_cues() {
             c.door_type = d.type;
             c.door_state = st;
             c.position = d.world_position();
-            sound_cues_.push_back(c);
+            presentation_.sound_cues.push_back(c);
         }
         d.sound_states.clear();
     }
     std::vector<SoundCue> out;
-    out.swap(sound_cues_);
+    out.swap(presentation_.sound_cues);
     return out;
 }
 
@@ -4013,7 +4038,7 @@ void GameConnection::disconnect() {
     reset_tribute_bonuses();
     reset_guild_permissions(kTributeNone);
     release_eye_control();
-    blood_spurts_.clear();
+    presentation_.blood_spurts.clear();
     world_drop_pending_ = false;
     pending_zone_assignment_.reset();
     world_entry_request_.reset();
@@ -4037,14 +4062,14 @@ void GameConnection::disconnect() {
 }
 
 void GameConnection::clear_zone_environment() {
-    weather_messages_.clear();
+    presentation_.weather.clear();
     zone_weather_.reset();
     environment_overrides_.reset();
-    environment_emitters_.clear();
+    presentation_.environment_emitters.clear();
     zone_mp3_.reset();
     zone_post_effects_ = {};
     welcome_screen_url_.clear();
-    std::erase_if(sound_cues_, [](const SoundCue& cue) { return cue.kind == SoundCue::Kind::PositionalWave; });
+    std::erase_if(presentation_.sound_cues, [](const SoundCue& cue) { return cue.kind == SoundCue::Kind::PositionalWave; });
 }
 
 // ---------------------------------------------------------------- combat
@@ -4543,7 +4568,7 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
             level_before_snapshot_.reset();
             handle_level_update(previous, l->level, last_level_gain_notice_ != l->level);
             if (l->level == 10) context_tip(0x18); // Handle_OP_LevelUpdate: the level ten tip
-            if (l->level > previous && previous != 0) sound_cues_.push_back({SoundCue::Kind::LevelUp});
+            if (l->level > previous && previous != 0) presentation_.sound_cues.push_back({SoundCue::Kind::LevelUp});
             if (l->level != previous) pstatus_.exp = l->exp;
             apply_profile_level(static_cast<std::uint8_t>(l->level));
         }
@@ -4588,7 +4613,7 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
         if (auto d = decode_death(p)) handle_death(*d); // net/game_connection_death.cpp
         break;
     case Op::SomeItemPacketMaybe: // HandleWorldMessage -> the EQMissile constructor (game/missiles.h)
-        if (auto m = game::decode_missile_packet(p.data)) missiles_.push_back(std::move(*m));
+        if (auto m = game::decode_missile_packet(p.data)) presentation_.missiles.push_back(std::move(*m));
         break;
     case Op::Animation:
         if (auto a = decode_animation(p))

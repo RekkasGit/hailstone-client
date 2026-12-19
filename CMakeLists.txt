@@ -417,6 +417,7 @@ add_library(hailstone_engine STATIC
   src/app/box_app.cpp
   src/app/box_streamer.cpp
   src/app/box_stream_link.cpp
+  src/app/box_copies.cpp
   src/app/player_step.cpp
   src/app/vehicle_hulls.cpp
   src/app/navigator_env.cpp

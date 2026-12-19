@@ -241,7 +241,7 @@ bool GameConnection::move_coin(int from, int to, int from_type, int to_type, std
         SoundCue cue;
         cue.kind = SoundCue::Kind::Wave;
         cue.spell = 0x8a;
-        sound_cues_.push_back(cue);
+        presentation_.sound_cues.push_back(cue);
     }
     return true;
 }

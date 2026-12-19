@@ -15,7 +15,6 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <optional>
 #include <span>
 #include <vector>
@@ -78,7 +77,18 @@ private:
     std::uint64_t sequence_ = 0;
     std::uint32_t generation_ = 0; // the batch's and the coalesced positions' zone generation
     std::vector<net::box::StreamPacket> batch_;
-    std::map<std::uint16_t, net::box::StreamPacket> positions_; // the latest per spawn, unattached
+    // The latest position update per spawn, unattached: a flat list, and each spawn's place in it (kNoPosition: none),
+    // so holding one allocates nothing new once the list has grown, and a newer update reuses the older's buffer.
+    struct HeldPosition {
+        std::uint16_t spawn = 0;
+        net::box::StreamPacket packet;
+    };
+    static constexpr std::uint16_t kNoPosition = 0xffff;
+    std::vector<HeldPosition> positions_;
+    std::vector<std::uint16_t> position_at_; // by spawn id (65536 of them), made with the first held position
+    void hold_position(std::uint16_t spawn, net::box::Stream stream, const net::AppPacket& p);
+    void drop_position(std::uint16_t spawn);
+    void clear_positions();
     Clock::time_point positions_due_{};
     Clock::time_point own_due_{};
     std::optional<net::box::OwnState> own_sent_;

@@ -39,20 +39,20 @@ void BoxStreamer::packet(net::box::Stream stream, const net::AppPacket& p, std::
     // with no watch too: the own state's header carries it.)
     if (zone_generation != generation_) {
         send_batch();
-        positions_.clear();
+        clear_positions();
         generation_ = zone_generation;
     }
     if (watch_ == net::box::Watch::None) return;
     if (!net::forwarded(net::forward_rule_for_wire(p.opcode), attached())) return;
     if (!attached()) {
         if (const auto spawn = position_spawn(p)) {
-            positions_[*spawn] = {stream, p};
+            hold_position(*spawn, stream, p);
             return;
         }
         // A spawn gone (or its id given to a new one) takes its held position with it: a later update of the old
         // spawn must not move the new one.
         if (net::from_wire(p.opcode) == net::Op::DeleteSpawn)
-            if (const auto id = net::decode_delete_spawn(p)) positions_.erase(static_cast<std::uint16_t>(*id));
+            if (const auto id = net::decode_delete_spawn(p)) drop_position(static_cast<std::uint16_t>(*id));
     }
     batch_.push_back({stream, p});
 }
@@ -62,14 +62,46 @@ void BoxStreamer::set_watch(net::box::Watch watch) {
     watch_ = watch;
     if (watch_ == net::box::Watch::None) {
         batch_.clear();
-        positions_.clear();
+        clear_positions();
     }
     // Attaching: the held positions go now, ahead of what comes uncoalesced.
     if (attached()) take_positions();
 }
 
 void BoxStreamer::take_positions() {
-    for (auto& [spawn, p] : positions_) batch_.push_back(std::move(p));
+    for (auto& h : positions_) batch_.push_back(std::move(h.packet));
+    clear_positions();
+}
+
+void BoxStreamer::hold_position(std::uint16_t spawn, net::box::Stream stream, const net::AppPacket& p) {
+    if (position_at_.empty()) position_at_.assign(std::size_t{65536}, kNoPosition);
+    const std::uint16_t at = position_at_[spawn];
+    if (at != kNoPosition) {
+        HeldPosition& h = positions_[at];
+        h.packet.stream = stream;
+        h.packet.packet = p; // (into the held one's buffer)
+        return;
+    }
+    if (positions_.size() >= kNoPosition) return; // (more held than spawns can be: not reached)
+    position_at_[spawn] = static_cast<std::uint16_t>(positions_.size());
+    positions_.push_back({spawn, {stream, p}});
+}
+
+void BoxStreamer::drop_position(std::uint16_t spawn) {
+    if (position_at_.empty()) return;
+    const std::uint16_t at = position_at_[spawn];
+    if (at == kNoPosition) return;
+    // The last one takes its place.
+    if (at + std::size_t{1} != positions_.size()) {
+        positions_[at] = std::move(positions_.back());
+        position_at_[positions_[at].spawn] = at;
+    }
+    positions_.pop_back();
+    position_at_[spawn] = kNoPosition;
+}
+
+void BoxStreamer::clear_positions() {
+    for (const auto& h : positions_) position_at_[h.spawn] = kNoPosition;
     positions_.clear();
 }
 

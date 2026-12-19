@@ -11,6 +11,7 @@
 #include <utility>
 #include <variant>
 
+#include "core/byte_io.h"
 #include "core/log.h"
 #include "core/loop_wake.h"
 #include "platform/zmq_pubsub.h"
@@ -57,9 +58,18 @@ std::string box_topic(const Epoch& epoch) { return "b" + epoch_hex(epoch); }
 std::optional<Epoch> message_epoch(std::span<const std::byte> bytes) {
     // The header: version u16, kind u16, then the epoch (net/box_stream.h).
     if (bytes.size() < kHeaderSize) return std::nullopt;
+    ByteReader r(bytes);
+    r.skip(4);
     Epoch e{};
-    for (std::size_t i = 0; i < e.size(); ++i) e[i] = static_cast<std::uint8_t>(bytes[4 + i]);
+    for (auto& b : e) b = r.le<std::uint8_t>();
     return e;
+}
+
+std::optional<std::uint16_t> message_kind(std::span<const std::byte> bytes) {
+    if (bytes.size() < kHeaderSize) return std::nullopt;
+    ByteReader r(bytes);
+    r.skip(2);
+    return r.le<std::uint16_t>();
 }
 
 struct LinkSocket::State {
@@ -106,7 +116,7 @@ void LinkSocket::State::run(std::promise<std::string> started) {
             for (auto& w : work) {
                 if (auto* c = std::get_if<Connect>(&w)) pubsub.connect(std::string(kHost), c->port);
                 else if (auto* d = std::get_if<Disconnect>(&w)) pubsub.disconnect(std::string(kHost), d->port);
-                else if (auto* p = std::get_if<Publish>(&w)) pubsub.publish(p->topic, p->body);
+                else if (auto* p = std::get_if<Publish>(&w)) pubsub.publish(p->topic, std::move(p->body));
             }
             auto got = pubsub.receive(kMaxReceivePerWake, kIdleWaitMs);
             if (got.empty()) continue;

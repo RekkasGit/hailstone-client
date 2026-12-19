@@ -82,6 +82,9 @@ std::filesystem::path display_lock_file(const std::filesystem::path& dir);
 bool write_display_stream(const std::filesystem::path& dir, std::uint16_t port);
 std::optional<std::uint16_t> read_display_stream(const std::filesystem::path& dir);
 void remove_display_stream(const std::filesystem::path& dir);
+// The same two on the file thread, for the frame.
+void save_display_stream_later(const std::filesystem::path& dir, std::uint16_t port);
+void remove_display_stream_later(const std::filesystem::path& dir);
 
 bool write_box_command(const std::filesystem::path& dir, std::string_view username, std::string_view command);
 
