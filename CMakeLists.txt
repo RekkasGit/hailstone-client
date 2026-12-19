@@ -359,6 +359,7 @@ add_library(hailstone_engine STATIC
   src/game/group_role_sets.cpp
   src/game/group_search.cpp
   src/net/opcodes.cpp
+  src/net/forwarding.cpp
   src/net/world_packets.cpp
   src/net/zone_packets.cpp
   src/net/directed_motion_packets.cpp
@@ -1416,6 +1417,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/box_launcher_test.cpp
     tests/box_sets_test.cpp
     tests/loop_wake_test.cpp
+    tests/forwarding_test.cpp
     tests/mq_lua_test.cpp
     tests/actors_test.cpp
     tests/mq_script_path_test.cpp

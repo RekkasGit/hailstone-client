@@ -15,6 +15,7 @@ run() {
 
 core_names() {
   run python3 tools/check_core_names.py
+  run python3 tools/gen_forwarding.py --check
 }
 
 layers() {

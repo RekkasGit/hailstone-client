@@ -588,7 +588,30 @@ Measurements are made in the step whose decision they inform, not before any cod
        clock, and the tests use only deadlines already passed.
    - **1c. The forwarding table.** Generated beside the opcode list (`tools/gen_opcodes.py`): per opcode the class
      (state, presentation, unknown), the catch-up log's scope (login, zone) and its compaction (`KeepAll`, `Latest`
-     with its key, `Drop`), starting from the previous work's lists. Tested: every opcode has a decision.
+     with its key, `Drop`), starting from the previous work's lists. Tested: every opcode has a decision. Done:
+     - `tools/data/forwarding_rof2.txt` holds one line per RoF2 opcode with a wire value: its class, scope and log.
+       `tools/gen_forwarding.py` writes `src/net/forwarding_rof2.inc` in the opcode table's order and refuses an
+       opcode with no line, a line for no opcode, a bad value, or two names sharing a wire value that disagree;
+       `tools/checks.sh` (core-names) runs it with `--check`.
+     - Two classes beyond the plan: `local` (the world's login and character select, the zone hand-off and zone
+       changes, which the box handles itself and the display learns from the box's own state) and `sent` (only the
+       client sends it; one that arrives anyway goes as unknown). Two log policies beyond it: `drop` (forwarded live,
+       not logged: transactions and window replies a replay would apply twice) and `live` (made again from live
+       state at the catch-up: buffs, the AA table and its timers, the time of day, and the other packets that carry
+       time left: discipline, linked and item recast, tribute, mercenary and task timers).
+     - `net/forwarding.h`: `forward_rule(Op)`, `forward_rule_for_wire` (a value the table does not know, a server
+       extension's or a plugin's, is unknown), `forwarded(rule, attached)`.
+     - First pass: 172 state, 32 presentation, 22 local, 75 sent, 288 unknown. Presentation is only what is text,
+       sound or effect alone; window replies that change money or items (merchant, trade, loot) are state with `drop`,
+       not presentation, and so are the offers waiting for an answer (`RezzRequest`, `Translocate`,
+       `SharedTaskInvite`): the display gets them unattached too, so one attached a moment later still shows the
+       offer, and a stale one is never replayed. `DeleteSpawn` is kept: a copy built from the log must see the spawn
+       go, and the compaction (1e) drops a spawn's entries by it. A copy built from the log misses money and items
+       changed by a `drop` transaction after the zone-in's profile and inventory, until the next update of them;
+       1e can make those from live state as it does for `live`. Checking the unknown ones is a todo item (docs/todo.md); being forwarded and kept, they cost
+       bandwidth, not correctness.
+     - Tested: every opcode with a wire value has a decision that fits its class; presentation goes only attached,
+       local never; a value the table does not know goes as unknown.
    - **1d. The stream.** The "Messages" codec; the tap through the filter to the mesh, one batch a tick; the own
      state message; positions coalesced while unattached. Tested: codec round trips and bounds, fuzzing, the filter
      per class.
