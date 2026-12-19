@@ -741,6 +741,13 @@ local function displayTab()
       { from = function(ms) return math.max(0, ms // 500 - 1) end, to = function(v) return (v + 1) * 500 end },
       function(v) return string.format("%.1f", v * 0.5 + 0.5) end,
       "How long a window takes to fade, in or out.")
+    -- Hailstone: the window dock (dock.lua, lib/hud.lua)
+    row("Window Dock",
+      "Hailstone: the roll-up button beside a window's close box puts the window in the dock, a strip with a button " ..
+      "for each. Off: the window rolls up to its title bar.", function()
+        local v, changed = ui.Checkbox("##hud.dock", ui.GetSetting("hud.dock") == "1")
+        if changed then ui.SetSetting("hud.dock", v and "1" or "0") end
+      end)
     -- Hailstone: grid snapping for dragged windows (lib/snap.lua; also in every window's right-click menu)
     local snapOn = snap.On()
     row("Snap Windows to Grid",
