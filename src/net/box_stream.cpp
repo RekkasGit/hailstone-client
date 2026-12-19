@@ -1,0 +1,169 @@
+#include "net/box_stream.h"
+
+#include <stdexcept>
+
+#include "core/byte_io.h"
+
+namespace hailstone::net::box {
+
+namespace {
+
+int hex_value(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+void put_header(ByteWriter& w, const Header& h) {
+    w.le(h.version);
+    w.le(static_cast<std::uint16_t>(h.kind));
+    for (const std::uint8_t b : h.epoch) w.le(b);
+    w.le(h.sequence);
+    w.le(h.zone_generation);
+}
+
+constexpr std::uint8_t kMoving = 1, kDead = 2, kAutoAttack = 4, kAutoFire = 8, kRunning = 16;
+
+} // namespace
+
+std::optional<Epoch> epoch_from_uuid(std::string_view uuid) {
+    const bool dashed = uuid.size() == 36;
+    if (!dashed && uuid.size() != 32) return std::nullopt;
+    Epoch e{};
+    std::size_t at = 0;
+    int hi = -1;
+    for (std::size_t i = 0; i < uuid.size(); ++i) {
+        if (dashed && (i == 8 || i == 13 || i == 18 || i == 23)) {
+            if (uuid[i] != '-') return std::nullopt;
+            continue;
+        }
+        const int v = hex_value(uuid[i]);
+        if (v < 0) return std::nullopt;
+        if (hi < 0) {
+            hi = v;
+            continue;
+        }
+        e[at++] = static_cast<std::uint8_t>(hi * 16 + v);
+        hi = -1;
+    }
+    return e;
+}
+
+std::size_t packets_size(std::span<const StreamPacket> packets) {
+    std::size_t n = kHeaderSize + 4;
+    for (const auto& p : packets) n += kPacketOverhead + p.packet.data.size();
+    return n;
+}
+
+std::vector<std::byte> encode_packets(Header header, std::span<const StreamPacket> packets) {
+    header.kind = Kind::Packets;
+    ByteWriter w;
+    w.reserve(packets_size(packets));
+    put_header(w, header);
+    w.le(static_cast<std::uint32_t>(packets.size()));
+    for (const auto& p : packets) {
+        w.le(static_cast<std::uint8_t>(p.stream));
+        w.le(p.packet.opcode);
+        w.le(static_cast<std::uint32_t>(p.packet.data.size()));
+        w.bytes(p.packet.data);
+    }
+    return w.take();
+}
+
+std::vector<std::byte> encode_own_state(Header header, const OwnState& own) {
+    header.kind = Kind::OwnState;
+    ByteWriter w;
+    put_header(w, header);
+    const std::string_view name = std::string_view(own.character).substr(0, kMaxCharacterName);
+    w.le(static_cast<std::uint8_t>(name.size()));
+    w.bytes({reinterpret_cast<const std::byte*>(name.data()), name.size()});
+    for (const float f : {own.x, own.y, own.z, own.heading, own.velocity_x, own.velocity_y, own.velocity_z}) w.f32(f);
+    w.le(own.target);
+    w.le(own.stand_state);
+    w.le(own.owner_status);
+    std::uint8_t flags = 0;
+    if (own.moving) flags |= kMoving;
+    if (own.dead) flags |= kDead;
+    if (own.auto_attack) flags |= kAutoAttack;
+    if (own.auto_fire) flags |= kAutoFire;
+    if (own.running) flags |= kRunning;
+    w.le(flags);
+    w.le(own.hp);
+    w.le(own.max_hp);
+    for (const std::uint32_t v : {own.mana, own.max_mana, own.endurance, own.max_endurance}) w.le(v);
+    return w.take();
+}
+
+std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
+    if (bytes.size() > kMaxMessage) return std::nullopt;
+    try {
+        ByteReader r(bytes);
+        Message m;
+        Header& h = m.header;
+        h.version = r.le<std::uint16_t>();
+        if (h.version != kFormatVersion) return std::nullopt;
+        const auto kind = r.le<std::uint16_t>();
+        for (auto& b : h.epoch) b = r.le<std::uint8_t>();
+        h.sequence = r.le<std::uint64_t>();
+        h.zone_generation = r.le<std::uint32_t>();
+        if (kind == static_cast<std::uint16_t>(Kind::Packets)) {
+            h.kind = Kind::Packets;
+            const auto count = r.le<std::uint32_t>();
+            // Each packet takes at least its overhead: a count past what the bytes can hold is refused before
+            // anything is reserved for it.
+            if (count > r.remaining() / kPacketOverhead) return std::nullopt;
+            m.packets.reserve(count);
+            for (std::uint32_t i = 0; i < count; ++i) {
+                StreamPacket p;
+                const auto stream = r.le<std::uint8_t>();
+                if (stream > static_cast<std::uint8_t>(Stream::Zone)) return std::nullopt;
+                p.stream = static_cast<Stream>(stream);
+                p.packet.opcode = r.le<std::uint16_t>();
+                const auto size = r.le<std::uint32_t>();
+                if (size > r.remaining()) return std::nullopt;
+                const auto body = r.bytes(size);
+                p.packet.data.assign(body.begin(), body.end());
+                m.packets.push_back(std::move(p));
+            }
+        } else if (kind == static_cast<std::uint16_t>(Kind::OwnState)) {
+            h.kind = Kind::OwnState;
+            OwnState o;
+            const auto name_size = r.le<std::uint8_t>();
+            if (name_size > kMaxCharacterName) return std::nullopt;
+            const auto name = r.bytes(name_size);
+            o.character.assign(reinterpret_cast<const char*>(name.data()), name.size());
+            o.x = r.f32();
+            o.y = r.f32();
+            o.z = r.f32();
+            o.heading = r.f32();
+            o.velocity_x = r.f32();
+            o.velocity_y = r.f32();
+            o.velocity_z = r.f32();
+            o.target = r.le<std::uint32_t>();
+            o.stand_state = r.le<std::uint8_t>();
+            o.owner_status = r.le<std::int8_t>();
+            const auto flags = r.le<std::uint8_t>();
+            o.moving = (flags & kMoving) != 0;
+            o.dead = (flags & kDead) != 0;
+            o.auto_attack = (flags & kAutoAttack) != 0;
+            o.auto_fire = (flags & kAutoFire) != 0;
+            o.running = (flags & kRunning) != 0;
+            o.hp = r.le<std::int64_t>();
+            o.max_hp = r.le<std::int64_t>();
+            o.mana = r.le<std::uint32_t>();
+            o.max_mana = r.le<std::uint32_t>();
+            o.endurance = r.le<std::uint32_t>();
+            o.max_endurance = r.le<std::uint32_t>();
+            m.own = std::move(o);
+        } else {
+            return std::nullopt;
+        }
+        if (!r.empty()) return std::nullopt;
+        return m;
+    } catch (const std::out_of_range&) {
+        return std::nullopt;
+    }
+}
+
+} // namespace hailstone::net::box

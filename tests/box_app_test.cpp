@@ -12,7 +12,9 @@
 #include "app/box_launcher.h"
 #include "app/login_launch.h"
 #include "game/coords.h"
+#include "net/box_stream.h"
 #include "net/door_packets.h"
+#include "net/opcodes.h"
 #include "app/vehicle_hulls.h"
 #include "assets/character.h"
 #include "game/race_models.h"
@@ -479,6 +481,36 @@ TEST_CASE("box: a packet its zone session queues wakes its loop") {
     REQUIRE(rig.until([&] { return rig.box.wake().notifies() > before; }));
     CHECK(rig.box.wake().wait_until(core::LoopWake::Clock::now() + 10s));
     CHECK(rig.until([&] { return rig.box.connection()->door(38) != nullptr; }));
+}
+
+TEST_CASE("box: its stream carries what it forwards and its own state") {
+    BoxRig rig("Gennro", MockConfig::standard());
+    std::vector<net::box::Message> got;
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) {
+        auto m = net::box::parse_box_message(b);
+        REQUIRE(m);
+        got.push_back(std::move(*m));
+    });
+    rig.box.start();
+    REQUIRE(rig.until_status(BoxWindowState::InWorld));
+    REQUIRE(rig.until([&] {
+        for (const auto& m : got)
+            if (m.own && m.own->character == "Gennro") return true;
+        return false;
+    }));
+    bool world = false, zone = false, local = false;
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        CHECK(got[i].header.sequence == i);
+        CHECK(got[i].header.epoch == got[0].header.epoch);
+        for (const auto& p : got[i].packets) {
+            world |= p.stream == net::box::Stream::World;
+            zone |= p.stream == net::box::Stream::Zone;
+            local |= net::from_wire(p.packet.opcode) == net::Op::ZoneServerInfo;
+        }
+    }
+    CHECK(world); // the world's state packets
+    CHECK(zone);  // the zone-in
+    CHECK_FALSE(local); // the box's own hand-off is not the display's
 }
 
 TEST_CASE("box: a refused login ends the box") {

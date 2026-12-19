@@ -615,6 +615,27 @@ Measurements are made in the step whose decision they inform, not before any cod
    - **1d. The stream.** The "Messages" codec; the tap through the filter to the mesh, one batch a tick; the own
      state message; positions coalesced while unattached. Tested: codec round trips and bounds, fuzzing, the filter
      per class.
+     Done:
+     - `net/box_stream.h`: the header (format version, kind, epoch, sequence, zone generation) and two kinds,
+       `Packets` (per packet its session, the opcode as received and the body) and `OwnState`. `parse_box_message`
+       refuses a short message, bytes left over, another version or kind, a count the bytes cannot hold, a name past
+       64 bytes and anything past 8 MiB.
+     - `OwnState` holds the previous work's fields that need nothing more from the client: the character, position,
+       heading, velocity, moving, target, stand state, owner status, dead, auto attack and fire, running, and HP,
+       mana and endurance with their maximums. The position report's sequence counters, the extended target slots,
+       the inventory's revision and open dialogs come with control (steps 3 and 4).
+     - `app/box_streamer.h`: the connection's taps (`zone_packet_tap`, and a new `world_packet_tap`) give it every
+       received packet with its zone generation; the forwarding table filters it; each loop pass sends the batch,
+       split under 8 MiB, then the own state if it changed, numbered in one sequence. Unattached, position updates
+       (`ClientUpdate`, `MobUpdate`, `NPCMoveUpdate`) are the latest per spawn, sent at most every 100 ms; a
+       `DeleteSpawn` drops its spawn's held update, and a new zone generation sends the old batch first and drops
+       the held positions. Attaching sends the held positions at once.
+     - The transport waits for the display (step 2): `BoxLogin::set_stream_sink` takes where the messages go, and a
+       box with none builds nothing. The epoch is a uuid made at the sink's setting, one per box run.
+     - Tested: round trips, every truncation, a byte too many and the limits refused; 4,000 mangled and random
+       messages parsed without fault; the filter per class attached and not; coalescing, its interval, a despawn
+       and attaching; one sequence, the own state only on change, zone generations apart; a box against the mock
+       streams the world's and the zone's packets and its own state, and not its zone hand-off.
    - **1e. The catch-up log and resync.** The log's scopes and compaction; timers made from live state; epochs, gaps
      and the resync request. Tested: a dropped message is followed by a resync and a copy equal to a fresh one.
      Checked against a live login: a copy built from the catch-up log after a zone change matches one kept live,

@@ -32,6 +32,7 @@
 #include "game/spawn_heights.h"
 #include "game/mounts.h"
 #include "nav/zone_nav.h"
+#include "net/actor_bus.h"
 #include "platform/crash_log.h"
 #include "platform/credentials.h"
 #include "platform/paths.h"
@@ -345,6 +346,13 @@ struct BoxImGui {
 BoxLogin::BoxLogin(const GameDir& game, Setup setup)
     : game_(game), setup_(std::move(setup)), body_(game, setup_.config_path) {
     character_ = setup_.character;
+    // The stream's taps (app/box_streamer.h): every packet both sessions receive, in the zone generation it came in.
+    setup_.options.world_packet_tap = [this](const net::AppPacket& p) {
+        if (streamer_ && conn_) streamer_->packet(net::box::Stream::World, p, conn_->xtargets().zone);
+    };
+    setup_.options.zone_packet_tap = [this](const net::AppPacket& p) {
+        if (streamer_ && conn_) streamer_->packet(net::box::Stream::Zone, p, conn_->xtargets().zone);
+    };
     // Its sessions wait on their sockets: a packet is read and the loop woken as it arrives, and a send leaves at once.
     setup_.options.session.wake = &wake_;
     setup_.options.session.event_driven = true;
@@ -538,6 +546,49 @@ void BoxLogin::update() {
         ui_api_->begin_frame(false);
     }
     if (automation_) automation_->frame();
+    if (streamer_) streamer_->flush(BoxStreamer::Clock::now(), own_state());
+}
+
+void BoxLogin::set_stream_sink(std::function<void(std::vector<std::byte>)> send) {
+    if (!send) {
+        streamer_.reset();
+        return;
+    }
+    BoxStreamer::Options o;
+    // The epoch: this run's, so a display tells a restarted box's stream from the last one's.
+    o.epoch = net::box::epoch_from_uuid(net::actors::new_uuid()).value_or(net::box::Epoch{});
+    o.send = std::move(send);
+    streamer_ = std::make_unique<BoxStreamer>(std::move(o));
+}
+
+net::box::OwnState BoxLogin::own_state() const {
+    net::box::OwnState o;
+    if (!conn_) return o;
+    o.character = conn_->character_name();
+    const PlayerStep& s = body_.step();
+    o.x = s.feet.x;
+    o.y = s.feet.y;
+    o.z = s.feet.z;
+    o.heading = game::yaw_to_heading(s.yaw);
+    o.velocity_x = s.last_velocity.x;
+    o.velocity_y = s.last_velocity.y;
+    o.velocity_z = s.last_velocity.z;
+    o.moving = body_.moving();
+    o.target = conn_->world().target_id;
+    const auto& st = conn_->player_status();
+    o.stand_state = st.stand_state;
+    o.owner_status = st.owner_status;
+    o.dead = st.dead;
+    o.auto_attack = conn_->auto_attack();
+    o.auto_fire = conn_->auto_fire();
+    o.running = conn_->running();
+    o.hp = st.hp;
+    o.max_hp = st.max_hp;
+    o.mana = st.mana;
+    o.max_mana = st.max_mana;
+    o.endurance = st.endurance;
+    o.max_endurance = st.max_endurance;
+    return o;
 }
 
 void BoxLogin::update_ui_host() {

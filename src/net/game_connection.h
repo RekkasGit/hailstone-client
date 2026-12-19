@@ -399,8 +399,10 @@ struct ConnectionOptions {
     // The plugins' extensions (game/server_ext_chain.h, plugin/native_plugins.h): asked first, each member while it
     // says it is active. Null: none.
     std::shared_ptr<game::ServerExtension> plugins;
-    // Called with every zone packet before it is handled (tools: packet captures).
+    // Called with every zone packet before it is handled (tools: packet captures; the headless box's stream).
     std::function<void(const AppPacket&)> zone_packet_tap;
+    // The same for the world session's packets (the headless box's stream: the world's state packets).
+    std::function<void(const AppPacket&)> world_packet_tap;
     // The plugin hook bus (plugin/hooks.h): packets both ways, chat lines, commands, game state, zoning and spawns
     // pass it. Null: no plugins.
     plugin::Hooks* hooks = nullptr;

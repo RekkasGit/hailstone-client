@@ -1172,6 +1172,7 @@ void GameConnection::session_control_tick() {
 }
 
 void GameConnection::handle_world(const AppPacket& p) {
+    if (options_.world_packet_tap) options_.world_packet_tap(p);
     if (p.opcode == kOpHailstoneHandshake) {
         handle_server_hello(p);
         return;

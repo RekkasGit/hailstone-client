@@ -17,6 +17,7 @@
 
 #include "app/actions_ui.h"
 #include "app/automation.h"
+#include "app/box_streamer.h"
 #include "app/lua_ui.h"
 #include "app/navigator.h"
 #include "app/player_step.h"
@@ -184,6 +185,12 @@ public:
     // What the box's loop waits on: notified when the login, world or zone session queues a packet, or the actors'
     // mesh a message (core/loop_wake.h).
     core::LoopWake& wake() { return wake_; }
+    // Where the stream to the display goes (app/box_streamer.h): one encoded message at a time. None until a display
+    // asks for it (step 2); tests set one. Set before start().
+    void set_stream_sink(std::function<void(std::vector<std::byte>)> send);
+    BoxStreamer* streamer() { return streamer_.get(); }
+    // The own state the stream carries, from the connection and the body.
+    net::box::OwnState own_state() const;
 
 private:
     void update_login();
@@ -209,6 +216,7 @@ private:
     // /notify's and the scripts' Window reads, the cursor and the Ability Book, from the connection and the body.
     UiHost ui_host_;
     std::unique_ptr<UiApi> ui_api_;
+    std::unique_ptr<BoxStreamer> streamer_;
     std::string world_name_;   // the world played, as the login server's list names it (${EverQuest.Server})
     bool zone_announced_ = false; // the zone-in's autorun file set for this zone
     std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
