@@ -710,9 +710,8 @@ Measurements are made in the step whose decision they inform, not before any cod
      - `GameConnection::start_observe(world, zone, character)`: the copy waits in the zone-in, as after
        `OP_ZoneEntry`, and the catch-up's zone-in burst completes it through the usual handlers (its replies
        dropped). It takes the box's character because the zone-in finds the player's spawn by name, and the box's
-       own state comes only after the catch-up. An observer's
-       `own_files()` is empty, so it writes none of the character's files (the chat log, the barter log, bank.dat,
-       the sell and kept lists).
+       own state comes only after the catch-up. An observer's `own_files()` is empty, so it writes none of the
+       character's files (the chat log, the barter log, bank.dat, the sell and kept lists).
      - `observe_zone_change()`: the hand-off's reset of the old zone, moved out of the `OP_ZoneServerInfo` handler
        into `reset_for_zone_change` (the hand-off alone also ends the world link), then the zone-in again.
      - `apply_own_state(OwnState)`: target, stand state (the player's spawn too), owner status, dead, vitals, auto
@@ -728,6 +727,28 @@ Measurements are made in the step whose decision they inform, not before any cod
        thread only.
      - Left for the copy's owner (2e): the cue queues (sounds, effects, the zone to load) fill with no one to take
        them, so the owner drains them while the copy is not drawn.
+   - 2b, what the box sends. Not started. A watch message from the display says what it wants of a box: nothing
+     (the default: the own state message alone), a kept copy (the filtered stream) or, from step 3, attached
+     (everything). The box keeps its catch-up log from its first zone-in, whether a display listens or not, and
+     answers a resync whatever it was sending. `StreamReceiver`'s result says when a message's zone generation went
+     up, so a copy's owner need not compare it. Tested: a box with no watch sends own state only; a watch for a copy
+     brings the catch-up and the filtered stream; a box started before the display logs its zone-in.
+   - 2c, the catch-up's gaps, made from live state at the catch-up as buffs already are. Not started. The target's
+     and pet's buffs; the discipline, linked, item recast, tribute, mercenary and task timers; money and the
+     inventory changed after the zone-in by a `drop` transaction (merchant, trade, loot), as an `OP_CharInventory` of
+     the live items and a money update. Tested: a copy built after each of these equals the box's.
+   - 2d, the transport. Not started. The stream, the watch message and resyncs over the actors' mesh, each box's
+     messages on a topic of their own; which boxes there are, and their characters, from their presence files.
+     Tested: a box and a
+     display in one process over the mesh, a lost message mended by a resync, a box restarted under a new epoch.
+   - 2e, the display's copies. Not started. `BoxCopy` (the receiver, the mirror sessions and the observer
+     connection, built from the box's character) and the display's set of them: every box's latest own state; the
+     copy asked for decoded off the frame's thread and shown once valid; the copy of the box last attached kept
+     live, under a `Mute` and with its cue queues drained; any other dropped. Tested: a copy built and kept on a
+     worker; a kept copy bumps no UI revision; dropping a copy stops its stream.
+   - 2f, the measurements. Not started. A synthetic busy zone (about 300 spawns, their positions, HP and appearance
+     traffic) through a box's log and into a copy: the time to build the copy from the catch-up, one copy's memory,
+     the log's memory. They decide whether more than one copy stays live.
 3. **Attach:** the zone load, the chat snapshot, the UI's switch, `/foreground`. Not started.
 4. **Commands:** management commands (switch character, camp, quit) to any box over the mesh; slash commands and
    keys; then lockstep movement, input and UI actions. Not started.
