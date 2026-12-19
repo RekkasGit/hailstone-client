@@ -118,8 +118,12 @@ and a point 4 past the leaf. At most twice per door and walk; each restarts the 
 
 - A door a walk opened is not clicked shut while there may be a way round it, for 2 minutes and by later walks too.
 - Once its ways round have failed, the door is taken to swing across the passage and is shut at the stall.
-- No door is clicked more than twice in 2 minutes by the walks. Exception: a door shut that way which a walk then
-  finds shut in its way is opened again, once.
+- A click that opens a door is always made: the server shuts the door again after its close timer, so every pass
+  through needs one. That is a door at rest shut, or one that reads open while in the way but that no walk opened
+  (inverted doors, a gate's other halves). A shutting click (the give-way shut of a door a walk opened) is made at
+  most once per door in 2 minutes by the walks. So a door shut to give way which a walk then finds shut in its way
+  is opened again, and not swung shut once more. A shut held back this way is logged once per walk:
+  `nav: door 15 (DNDOOR204) not clicked: 1 click in 2 minutes`.
 - What the walks did with doors is forgotten at a zone load: door ids are the zone's.
 
 **Keeping out of the swing.** A door a walk clicks is kept clear of while it swings: within 14 of its origin (times its
@@ -148,7 +152,8 @@ this off (`docs/unknowns.md`).
 
 **The stuck log.** A walk that gives up logs `nav: stuck at ...`: where it stood, its next corner, each door within 50
 (place, heading and closed heading, swing, state, type, scale, whether its model is on the body, whether a walk opened
-it, its recent clicks) and the door the way on runs into. Early clicks and ways round are logged too.
+it, its recent shutting clicks) and the door the way on runs into. Early clicks, ways round and shuts held back by
+the 2-minute limit are logged too.
 
 ### Links: drops, swims and ladders
 
