@@ -1986,6 +1986,18 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_options(hailstone_mock_web_helper PRIVATE ${HAILSTONE_WARNINGS})
   target_link_libraries(hailstone_mock_web_helper PRIVATE hailstone_web_protocol)
   set_target_properties(hailstone_mock_web_helper PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:hailstone_tests>)
+  # The tests' mock EQEmu as a program of its own (tests/mock_server/README.md, "The program"): a box set and the
+  # display checked by hand without a real server. Beside hailstone_tests (and its SDL3.dll on Windows); never released.
+  add_executable(hailstone_mock_server ${HAILSTONE_WIN_MANIFEST}
+    tests/mock_server/mock_server_main.cpp
+    tests/mock_server/mock_eqemu.cpp
+    tests/mock_server/soe_endpoint.cpp
+    tests/mock_server/profile_builder.cpp)
+  target_include_directories(hailstone_mock_server PRIVATE tests)
+  target_compile_options(hailstone_mock_server PRIVATE ${HAILSTONE_WARNINGS})
+  target_link_libraries(hailstone_mock_server PRIVATE hailstone_engine)
+  set_target_properties(hailstone_mock_server PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:hailstone_tests>)
+  add_dependencies(hailstone_tests hailstone_mock_server)
   # The example upscaler provider built as the tests' fixtures (tests/upscaler_provider_test.cpp), each in a folder of
   # its name under test_upscalers/ beside the tests: as it is, one that says no, one for a newer ABI, one that refuses
   # every GPU, one that fails a frame for the renderer fallback test.
