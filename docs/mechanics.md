@@ -927,6 +927,12 @@ caused by a category click (a sort, a find) shows only Player Studio items. Chec
 SyncShelfToSelection (@0x6d8030). NavigateToEntry (@0x6dca60) has no such fallback: it takes the entry's own
 category, or "New and Featured" for a new or featured entry in game, as this client does.
 
+A second deliberate difference: the original ignores a state feed (0x77a7) while a catalog that came with the window
+hidden waits for the next show, and counts on the server answering that show's Ready. A server that answers only the
+Ready sent at the window's build (seen live: the first zone after character select showed an empty window, the next
+zone a full one) left every row in state 2. Hailstone holds the last such feed and applies it when the show populates
+the catalog; a new catalog, or the window built again, drops it. A feed answering the show's Ready still applies over it.
+
 ## Tradeskill window: Hailstone's combine batch
 
 For a carried tradeskill container, RoF2's `HasSkill` checks adjusted skill when choosing the recipe
