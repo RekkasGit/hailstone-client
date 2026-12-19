@@ -3075,6 +3075,8 @@ public:
     // FollowPlayerAI's end: `eqstr` (12692 dead, 12693 too far) with the followed name, then TurnOffAutoFollow.
     void stop_follow_with(std::uint32_t eqstr);
     // The chat filters (eqclient.ini [Options] Channel00.., BadWord, Spam ...; game/chat_text.h).
+    bool server_filter() const { return server_filter_; }
+    void change_server_filter(bool enabled);
     const game::ChatFilters& chat_filters() const { return chat_filters_; }
     void set_chat_filter(int filter, std::int32_t value) { chat_filters_.set(filter, value); }
     // Hailstone extension (hailstone.ini combat.report_range): one distance from the player to the victim for
@@ -4634,6 +4636,7 @@ private:
     bool announce_ = false; // eqclient.ini [Defaults] Announce (Cmd_announce; not kept here)
     std::optional<std::string> window_toggle_;
     bool death_tip_pending_ = false;
+    bool server_filter_ = false;
     game::ChatFilters chat_filters_;
     float combat_report_range_ = 0.0f; // 0: RoF2's ranges
     game::ClientOptions client_options_;

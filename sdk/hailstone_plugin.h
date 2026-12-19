@@ -929,6 +929,10 @@ typedef struct HailstoneHooks {
      * Otherwise return current states for this exact spawn incarnation. Return zero for unknown or stale data.
      * Called during drawing, so use cached observations. Added in ABI 4. */
     uint32_t (*nameplate_status)(uint32_t spawn_id, uint64_t incarnation);
+    /* READ + EXTEND. Optional name of one player plugin this extension replaces on this server,
+     * or NULL. Queried after successful startup and again at activation if initially unknown.
+     * The host copies the name. Server-owned and required plugins are protected. Added in ABI 4. */
+    const char* (*replaces_plugin)(void);
 } HailstoneHooks;
 
 

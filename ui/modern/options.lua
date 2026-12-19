@@ -344,6 +344,12 @@ local function generalTab()
       "At level 10 or below, switching to a target more than two levels above you during auto attack can stop combat, as in the original client.")
   end)
   section("Social", function()
+    check("inspect_others", "Inspect Other Players", "Right-click a player to inspect them when the player menu is bypassed.")
+    check("hide_swarm_pet_deaths", "Hide Swarm Pet Deaths", "Ask the server to filter swarm pet death messages.")
+    check("server_filter", "Server Chat Filtering", "Send the server filtering flag with this character's chat filters.")
+    check("ChatKeepAlive", "Chat Keepalive (restart)", "Send keepalive packets to the chat server. Shared by all characters.")
+    combo("DefaultChannel", "New Chat Windows (restart)", { "Say", "Group", "Raid", "Guild", "OOC", "Auction" },
+      "Shared starting channel for new chat windows. Existing windows keep their own channels.", { 8, 2, 15, 0, 5, 4 })
     check("guild_invites", "Receive Guild Invites", "Off: guild invitations are declined for you.")
     combo("trade_with", "Allow Trading With", { "Everyone", "Party members only", "No one" },
       "Who can open a trade with you.", { 2, 1, 0 })
@@ -494,10 +500,24 @@ local function displayTab()
       .. "At 0 nothing is drawn; the game, chat and scripts keep running.",
       BG_FPS)
   end)
+  section("Character Models and Lighting (restart)", function()
+    local restart = "Shared by all characters. Restart Hailstone to apply."
+    check("MultiPassLighting", "Multi-pass Lighting", restart)
+    local models = { "Old Models", "New Models" }
+    combo("UseLuclinElementals", "Elementals", models, "Choose Old Models or New Models for elementals. " .. restart)
+    combo("AllLuclinPcModelsOff", "Player Models", models,
+      "New Models uses your choices below. Old Models overrides them without clearing them. " .. restart, { 1, 0 })
+    if API.settings.Option("AllLuclinPcModelsOff") == 0 then
+      for _, race in ipairs({ "Human", "Barbarian", "Erudite", "Wood Elf", "High Elf", "Dark Elf", "Half Elf",
+                              "Dwarf", "Troll", "Ogre", "Halfling", "Gnome", "Iksar", "Vah Shir" }) do
+        local key = "UseLuclin" .. race:gsub(" ", "")
+        combo(key .. "Male", race .. " Male", models, restart)
+        combo(key .. "Female", race .. " Female", models, restart)
+      end
+    end
+  end)
   section("View", function()
-    -- The original Display page's hero's forge ("new armor") list: whose forge armour is drawn. Hailstone keeps
-    -- the choice in hailstone.ini over the game folder eqclient.ini's ActorNewArmorFilter, which governs until
-    -- this is first changed; the window opens on the choice that draws as the filter in force does.
+    -- The character's choice overrides the initial Hero's Forge mask.
     combo("hero_forge_armor", "Hero's Forge Armor",
       { "None", "Me", "My Group", "My Raid", "All PCs", "Me + NPCs", "Group + NPCs", "Raid + NPCs", "All" },
       "Whose Hero's Forge armor is shown. Changes at once.")
@@ -741,6 +761,8 @@ local function displayTab()
   -- client uses the set that matches the player's grouping (a raid over a group), and a Group or Raid choice left at
   -- "Same as solo" follows the Solo one.
   section("Particles", function()
+    slider("SpellParticleOpacity", "Spell Opacity (restart)", 0, 100, pct, "Spell particle opacity for all characters.")
+    slider("ActorParticleOpacity", "Actor Opacity (restart)", 0, 100, pct, "Actor particle opacity for all characters.")
     local DENSITIES = { "Off", "Low", "Medium", "High" }
     local SET_CHOICES = { "Same as solo", "Off", "Low", "Medium", "High" }
     local SETS = { { key = nil, label = "Solo" }, { key = "group", label = "Group" }, { key = "raid", label = "Raid" } }
@@ -1848,7 +1870,7 @@ end
 
 -- ---------------------------------------------------------------- window
 local WINDOW_SECTIONS = { Window = true, ["Frame Rates"] = true }
-local RENDER_SECTIONS = { Particles = true, Picture = true }
+local RENDER_SECTIONS = { Particles = true, Picture = true, ["Character Models and Lighting (restart)"] = true }
 local HUD_SECTIONS = { Interface = true, ["Target Ring"] = true, Windows = true }
 local CHARACTER_SECTIONS = { Character = true, Combat = true, Items = true, Purchases = true,
   ["Mercenaries and Offline Mode"] = true, ["Movement and Clicking"] = true }

@@ -234,6 +234,46 @@ void nameplate_test_metrics(game::NameplateCanvasRegistry& canvas) {
 
 } // namespace
 
+TEST_CASE("native plugins: a replacement applies only to optional plugins and only with permission") {
+    Host h;
+    const fs::path probe(HAILSTONE_PROBE_PLUGIN);
+    fs::copy_file(probe, h.plugin_dir / ("ReplacementProbe" + probe.extension().string()));
+    h.approve(plugin::kCapAll);
+    REQUIRE(h.plugins->load("MQ2Example"));
+    SUBCASE("replacement wins in both orders and unloading releases the name") {
+        REQUIRE(h.plugins->load("ReplacementProbe"));
+        CHECK_FALSE(h.plugins->loaded("MQ2Example"));
+        std::string reason;
+        CHECK_FALSE(h.plugins->load("mq2example", &reason));
+        CHECK(reason.find("ReplacementProbe") != std::string::npos);
+        h.plugins->policy_changed({"*"});
+        CHECK_FALSE(h.plugins->loaded("MQ2Example"));
+        REQUIRE(h.plugins->unload("ReplacementProbe"));
+        CHECK(h.plugins->load("MQ2Example"));
+    }
+    SUBCASE("without extend the existing plugin stays") {
+        h.approve(plugin::kCapAll & ~plugin::kCapExtend);
+        REQUIRE(h.plugins->load("ReplacementProbe"));
+        CHECK(h.plugins->loaded("MQ2Example"));
+    }
+    SUBCASE("revoking extend releases the name") {
+        REQUIRE(h.plugins->load("ReplacementProbe"));
+        REQUIRE_FALSE(h.plugins->loaded("MQ2Example"));
+        h.approve(plugin::kCapAll & ~plugin::kCapExtend);
+        h.plugins->policy_changed({"*"});
+        CHECK(h.plugins->loaded("MQ2Example"));
+    }
+    SUBCASE("a server-owned plugin stays") {
+        plugin::Rules rules;
+        rules.configured = true;
+        rules.player_plugin_caps = plugin::kCapAll;
+        rules.server_files.push_back({plugin::FileKind::Plugin, "plugins/MQ2Example", h.hash()});
+        h.policy.set(rules);
+        REQUIRE(h.plugins->load("ReplacementProbe"));
+        CHECK(h.plugins->loaded("MQ2Example"));
+    }
+}
+
 TEST_CASE("native plugins: placement is advertised without a render frame and remains owner scoped") {
     Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
     h.approve(plugin::kCapAll);

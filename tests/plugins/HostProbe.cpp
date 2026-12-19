@@ -140,6 +140,8 @@ static_assert(offsetof(PluginHostApi, set_addon_ucs_per_minute) ==
               offsetof(PluginHostApi, ucs_channel) + sizeof(PluginHostApi::caps));
 static_assert(sizeof(void*) != 8 || offsetof(PluginHostApi, arg_node) == 1136);
 static_assert(offsetof(HailstoneHooks, nameplate_status) == offsetof(HailstoneHooks, aa_string) + sizeof(HailstoneHooks::aa_string));
+static_assert(offsetof(HailstoneHooks, replaces_plugin) ==
+              offsetof(HailstoneHooks, nameplate_status) + sizeof(HailstoneHooks::nameplate_status));
 
 namespace {
 
@@ -1744,6 +1746,9 @@ HAILSTONE_API const HailstoneHooks* hailstone_plugin_hooks(void) {
     hooks.map_spawn = map_spawn;
     hooks.map_policy = map_policy;
     hooks.nameplate_status = probe_nameplate_status;
+    hooks.replaces_plugin = []() -> const char* {
+        return own_name() == "ReplacementProbe" ? "MQ2Example" : nullptr;
+    };
     hooks.item_description_append = probe_item_description;
     hooks.world_frame = probe_world_frame;
     return &hooks;

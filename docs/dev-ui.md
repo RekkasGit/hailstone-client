@@ -1058,6 +1058,12 @@ The main button's cascade menu keeps the game's rows and commands, laid out by `
 
 #### The Options window
 
+**Chat & Social** (Gamepad **Game**) offers chat keepalive and the default channel for new windows.
+Changes to these two settings apply to all characters after a restart. Existing windows keep their channel.
+Server filtering, swarm pet death messages and player inspection apply immediately to the current character.
+[Shared graphics settings](graphics.md#shared-graphics-settings) also lists the model, lighting and particle
+choices that take effect at the next start.
+
 Modern's `options.lua` offers a category sidebar and searches across all categories. **Graphics & Display** puts quality
 presets, window settings and frame rates up front. Open **Advanced rendering** for individual rendering options and
 texture tools; its Particles section has a Solo, Group and Raid choice per setting (graphics.md "Particles: particle
@@ -1638,7 +1644,7 @@ NameChangeWnd, NameChangePetWnd and NameChangeMercWnd over `net/game_connection_
 #### Other lua_ui files
 
 - `lua_ui_items.cpp`: InventoryWindow, the bag windows (Pack<n>, BankPack<n>, SharedBankPack<n>), WorldContainer (the open tradeskill object, as a container or by Experiment; the plain fallback shows only without a pack's window), LootWnd, MerchantWnd, BankWnd / BigBankWnd, TradeWnd, GiveWnd.
-- `lua_ui_chat.cpp`: the 32 chat windows, channel routing, the chat menu and [ChatManager] keys, tabs, in the eqclient.ini user colours.
+- `lua_ui_chat.cpp`: the 32 chat windows, channel routing, the chat menu and [ChatManager] keys, tabs, in the saved user colours.
 - `lua_ui_menu.{h,cpp}`: the cascade menu (Hailstone's layout, or a server's `uifiles/default/CascadeMenu.txt`; docs/layout.md). EQMainWnd is in `lua_ui.cpp`.
 - `lua_ui_progress.cpp`: SkillsWindow, TrainWindow, AAWindow, TaskWnd, TaskSelectWnd.
 - `lua_ui_market.cpp`: BazaarWnd, BazaarSearchWnd, BazaarConfirmationWnd, BarterMerchantWnd, BarterSearchWnd, BarterWnd.
@@ -1653,7 +1659,7 @@ NameChangeWnd, NameChangePetWnd and NameChangeMercWnd over `net/game_connection_
 
 #### User colours
 
-`user_color_rgb(i)` (app/lua_ui_windows.h) is CDisplay's table of 99 plus Hailstone's 54 extended ones, read from the character's `chat.ini` [TextColors] over the asset folder's eqclient.ini, with the game's defaults. The Colors page writes `chat.ini` (`servers/<profile>/characters/<world>/<name>/`, core/character_files.h); the asset folder is never written.
+`user_color_rgb(i)` (app/lua_ui_windows.h) is CDisplay's table of 99 plus Hailstone's 54 extended ones, read from the character's `chat.ini` [TextColors] over the shared settings in `hailstone.ini`, with the game's defaults. The Colors page writes `chat.ini` (`servers/<profile>/characters/<world>/<name>/`, core/character_files.h); the asset folder is never written.
 
 #### Context menus
 

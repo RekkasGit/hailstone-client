@@ -1637,6 +1637,13 @@ returned `size` is. A missing or clear flag leaves the map as it was.
 A plugin is active from its load. `set_active(0)` keeps its hooks, switches and vitals out until it has seen its
 server (its own packets, for example); `set_active(1)` brings them back.
 
+An extension with `read` and `extend` can return the name of one optional compiled plugin from
+`HailstoneHooks.replaces_plugin` for the current server, or return null for no replacement. The host asks
+after startup succeeds, including during server detection. If there is no answer yet it asks again when
+the plugin becomes active. The host copies the name, unloads the other plugin if present and blocks manual
+and automatic loads until the replacement unloads or loses permission. Server-owned and required plugins
+take precedence. The field was appended to ABI 4. Older hosts ignore it.
+
 Several plugins may extend the client at once: they are asked in load order and the first answer wins
 (`src/game/server_ext_chain.h` lists how each kind of answer combines). Example: `tests/plugins/ExtendTest.c`.
 
