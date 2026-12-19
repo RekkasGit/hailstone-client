@@ -3,6 +3,8 @@
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <span>
+#include <string>
 #include <vector>
 
 #include "net/actor_bus.h"
@@ -207,6 +209,34 @@ TEST_CASE("Stream receiver: a catch-up expected unasked is not asked for, unless
     CHECK_FALSE(late.receive(box.live(Op::HPUpdate), now).resync);
     CHECK(late.tick(now + box::StreamReceiver::kResyncRetry));
     CHECK(late.resyncs_asked() == 1);
+}
+
+TEST_CASE("Stream receiver: chat lines are part of the stream: in order once live, a gap before them asks again") {
+    BoxSide box;
+    box::StreamReceiver r;
+    const auto now = box::StreamReceiver::Clock::now();
+    auto chat = [&](std::uint64_t number, std::string text) {
+        box::Header x = box.h;
+        x.sequence = box.seq++;
+        box::ChatLine l;
+        l.number = number;
+        l.event.text = std::move(text);
+        return box::encode_chat_lines(x, std::span(&l, 1));
+    };
+    // Waiting for a catch-up: a line applies to nothing.
+    CHECK(r.receive(chat(1, "early"), now).chat.empty());
+    (void)feed(r, box.catchup({}), now);
+    REQUIRE(r.valid());
+    auto got = r.receive(chat(2, "live"), now);
+    REQUIRE(got.chat.size() == 1);
+    CHECK(got.chat[0].number == 2);
+    CHECK(got.chat[0].event.text == "live");
+    // A line lost: the next shows the gap.
+    (void)chat(3, "lost");
+    auto after = r.receive(chat(4, "after"), now);
+    CHECK(after.chat.empty());
+    CHECK(after.resync);
+    CHECK_FALSE(r.valid());
 }
 
 TEST_CASE("Stream receiver: an attach request round trips, and is no part of the stream") {

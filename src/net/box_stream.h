@@ -6,8 +6,8 @@
 // the display treats as a gap in the stream.
 //
 // Built so far: the box's forwarded packets, one batch a tick, and its own state (step 1d); the catch-up log in
-// parts and the display's resync request (1e); the display's watch (2b). The chat snapshot, the lockstep frames, remote windows and the
-// display's commands come with the steps that use them.
+// parts and the display's resync request (1e); the display's watch (2b); the attach request (3a); the box's chat
+// lines (3c). The lockstep frames, remote windows and the display's commands come with the steps that use them.
 
 #include <array>
 #include <cstddef>
@@ -18,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "net/chat_event.h"
 #include "net/packet.h"
 
 namespace hailstone::net::box {
@@ -43,6 +44,9 @@ enum class Kind : std::uint16_t {
     // Box to display, outside the stream (the header's sequence unused): attach to me (/foreground in the box, step
     // 3a). The display keeps the latest and carries it out.
     AttachRequest = 7,
+    // Box to display, while attached (3c): chat lines the box made, numbered by the box (ChatLine), in the stream's
+    // order with its packets. Its ring of recent lines goes the same way, ahead of the live ones.
+    ChatLines = 8,
     // Display to box: build my copy again (the header's epoch is the copy's, its sequence the last good one).
     Resync = 16,
     // Display to box: what the display wants of this box (Watch below). The header's epoch and sequence are unused.
@@ -116,11 +120,20 @@ struct Possessions {
     bool operator==(const Possessions&) const = default;
 };
 
+// One of a box's chat lines: the box numbers them from 1 in the order it made them (per run), so a display that is
+// given a line twice (the ring again after a resync) shows it once.
+struct ChatLine {
+    std::uint64_t number = 0;
+    ChatEvent event;
+};
+inline constexpr std::size_t kMaxChatText = 64 * 1024; // a line's text, or one of its strings, at most
+
 struct Message {
     Header header;
     std::vector<StreamPacket> packets; // Kind::Packets, Kind::CatchupPart
     std::optional<OwnState> own;       // Kind::OwnState
     std::optional<Possessions> possessions; // Kind::OwnPossessions
+    std::vector<ChatLine> chat;        // Kind::ChatLines
     std::uint32_t catchup_parts = 0;   // Kind::CatchupBegin, Kind::CatchupEnd
     std::uint64_t live_sequence = 0;   // Kind::CatchupEnd
     Watch watch = Watch::None;         // Kind::Watch
@@ -138,6 +151,10 @@ std::vector<std::byte> encode_catchup_end(Header header, std::uint32_t parts, st
 std::vector<std::byte> encode_resync(Header header);
 std::vector<std::byte> encode_watch(Header header, Watch watch);
 std::vector<std::byte> encode_attach_request(Header header);
+// Strings past kMaxChatText are cut there, a group's rows past kChatGroupMaxRows left out. A message whose encoding
+// would pass kMaxMessage is the caller's to split (chat_line_size gives a line's share).
+std::vector<std::byte> encode_chat_lines(Header header, std::span<const ChatLine> lines);
+std::size_t chat_line_size(const ChatLine& line);
 // The whole catch-up of `packets`: begin, parts of at most kMaxCatchupPart, end. `header` gives the epoch and zone
 // generation; `live_sequence` is the next live message's.
 std::vector<std::vector<std::byte>> encode_catchup(Header header, std::span<const StreamPacket> packets,

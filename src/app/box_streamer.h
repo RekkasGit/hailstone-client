@@ -9,11 +9,19 @@
 // own_interval. While the display keeps a copy, the box's possessions (net::box::Possessions) go too when they
 // change, at the same rate, and after every catch-up.
 //
+// Chat (step 3c): the box's own chat lines, numbered as it makes them (net::box::ChatLine), the ones a script or plugin
+// writes too. It keeps the last kChatRingPerKind of each kind in a ring, whether a display listens or not. Attached,
+// the ring goes first (on the pass the watch turns to attached, and after a catch-up while attached), then each new
+// line as it comes, after that pass's packets. The ring's lines carry no bubble speech: it is for the line as it was
+// said, not again. The display shows a line it was given twice (the ring again) once, by its number.
+//
 // It builds the messages and hands them to `send`; the transport (app/box_stream_link.h, to the display) is the
 // caller's.
 
 #include <chrono>
+#include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <optional>
 #include <span>
@@ -62,6 +70,12 @@ public:
         own_due_ = {};
     }
 
+    // One of the box's chat lines (GameConnection::poll_chat), into the ring and, attached, to the display.
+    void chat(net::ChatEvent line);
+    static constexpr std::size_t kChatRingPerKind = 100;
+    // The ring's lines, oldest first.
+    std::vector<net::box::ChatLine> chat_ring() const;
+
     std::uint64_t next_sequence() const { return sequence_; }
     // Asks the display to attach to this box (/foreground, step 3a): a message outside the stream's numbering, in the
     // current zone generation. What the box forwards follows the display's watch, not this.
@@ -73,6 +87,7 @@ public:
 
 private:
     void send_batch();
+    void send_chat();
     void take_positions();
 
     Options opt_;
@@ -98,6 +113,10 @@ private:
     std::optional<net::box::Possessions> possessions_; // the latest
     bool possessions_pending_ = false;                  // not sent since they changed, or since a catch-up
     Clock::time_point possessions_due_{};
+    std::uint64_t chat_number_ = 0; // the last line's
+    std::array<std::deque<net::box::ChatLine>, static_cast<std::size_t>(net::ChatEvent::Kind::Other) + 1> chat_ring_;
+    std::vector<net::box::ChatLine> chat_pending_; // attached: new lines not yet sent
+    bool ring_pending_ = false;                    // attached: the ring goes at the next flush
 };
 
 // The packets a catch-up makes from the box's live state instead of its log (forwarding table "live"): the time of

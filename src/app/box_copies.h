@@ -9,6 +9,11 @@
 // requests, the zone to load). A drawn copy (the attached box's, on the frame: set_drawn) keeps them all for the window
 // and bumps revisions as a window's own connection does.
 //
+// Chat (step 3c): a copy's own chat, made from the packets it decodes, is always let go; what the window shows is the
+// box's lines (net::box::ChatLine), which carry what the box's scripts and plugins write too. The box sends them while
+// attached, its ring first; the copy holds them (at most kChatKept) for BoxCopies, which gives the frame each line
+// once (take_chat).
+//
 // BoxCopies is the display's set: the stream link's display end (net/box_link.h) and the copies, on a worker thread
 // of their own, so a catch-up is decoded off the frame's thread. It keeps every box's latest own state (a box list
 // with vitals, zone and target needs no more) and one copy: the box kept (keep(), the box last attached), watched as
@@ -31,6 +36,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "core/box_status.h"
@@ -59,6 +65,10 @@ public:
 
     // The copy follows the box's stream (a catch-up applied, no gap since).
     bool valid() const { return receiver_.valid(); }
+    // The box's chat lines as they came, since the last call; dropped when it stops being drawn.
+    std::vector<net::box::ChatLine> take_chat() { return std::exchange(chat_, {}); }
+    static constexpr std::size_t kChatKept = 2000;
+
     // Drawn (the attached box's, on the frame): its connection keeps the presentation cues and what the window takes
     // (chat, the server's requests, the zone to load), and applying the stream bumps UI revisions; turning it on
     // bumps every game revision once, so no cached window keeps what it read of another character. Not drawn: none
@@ -82,6 +92,7 @@ private:
     std::unique_ptr<net::GameConnection> conn_;
     int builds_ = 0;
     bool drawn_ = false;
+    std::vector<net::box::ChatLine> chat_;
 
     void drop_requests();
 };
@@ -144,6 +155,10 @@ public:
     // Once a pass on the frame, between frames: takes the copy when it is handed over, applies the box's messages to
     // it, and gives the worker what it asks of the box (a resync). Nothing while no copy is attached.
     Update update(Clock::time_point now);
+    // The attached box's chat lines the frame has not had yet, in order: each of a box's lines once, the ring's after
+    // a resync or a new attach to it included (by their numbers, kept per box while it runs). At most
+    // BoxCopy::kChatKept wait; older ones are dropped.
+    std::vector<net::ChatEvent> take_chat() { return std::exchange(chat_, {}); }
 
     // Every box's latest own state, by epoch.
     std::map<net::box::Epoch, net::box::OwnState> own_states() const;
@@ -162,6 +177,8 @@ private:
     // The frame's own.
     std::optional<net::box::Epoch> attached_box_;
     std::unique_ptr<BoxCopy> attached_;
+    std::map<net::box::Epoch, std::uint64_t> chat_shown_; // the last line's number given to the frame, per box
+    std::vector<net::ChatEvent> chat_;
 };
 
 } // namespace hailstone::app

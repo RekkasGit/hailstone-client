@@ -39,6 +39,7 @@ public:
         std::vector<StreamPacket> packets; // to apply in order
         std::optional<OwnState> own;
         std::optional<Possessions> possessions;
+        std::vector<ChatLine> chat; // the box's chat lines (attached), in order
         std::optional<std::vector<std::byte>> resync; // a Resync message to send to the box
     };
 

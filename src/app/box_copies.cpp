@@ -45,8 +45,13 @@ std::optional<std::vector<std::byte>> BoxCopy::receive(std::span<const std::byte
         conn_->update();
         if (r.own) conn_->apply_own_state(*r.own);
         if (r.possessions) conn_->apply_own_possessions(*r.possessions);
+        // The copy's own chat is never shown: the box's lines are (3c).
+        while (conn_->poll_chat()) {
+        }
         if (!drawn_) drop_requests();
     }
+    for (auto& line : r.chat) chat_.push_back(std::move(line));
+    if (chat_.size() > kChatKept) chat_.erase(chat_.begin(), chat_.end() - static_cast<std::ptrdiff_t>(kChatKept));
     return std::move(r.resync);
 }
 
@@ -57,16 +62,15 @@ void BoxCopy::set_drawn(bool on) {
     if (conn_) conn_->set_presentation(on);
     if (on) {
         core::ui_revision::bump_game();
-    } else if (conn_) {
-        drop_requests();
+    } else {
+        chat_.clear();
+        if (conn_) drop_requests();
     }
 }
 
 void BoxCopy::drop_requests() {
-    // What the window or its stock windows take from a connection, which a copy has none of yet: the chat, the
-    // journal's lines, the server's window requests, links and tips, and the zone to load.
-    while (conn_->poll_chat()) {
-    }
+    // What the window or its stock windows take from a connection, which a copy not drawn has none of: the journal's
+    // lines, the server's window requests, links and tips, and the zone to load. (Its chat goes whether drawn or not.)
     (void)conn_->take_journal_lines();
     (void)conn_->take_server_window_requests();
     (void)conn_->take_web_links();
@@ -343,12 +347,16 @@ std::uint16_t BoxCopies::port() const { return worker_->link->port(); }
 void BoxCopies::set_boxes(std::vector<Box> boxes) {
     const auto is_attached = [&](const Box& b) { return b.epoch == *attached_box_; };
     if (attached_box_ && std::none_of(boxes.begin(), boxes.end(), is_attached)) {
-        // The attached box gone: its copy with it (the worker forgets its side as it drops the box).
+        // The attached box gone: its copy with it (the worker forgets its side as it drops the box), and its lines.
+        chat_.clear();
         attached_.reset();
         attached_box_.reset();
         std::lock_guard g(worker_->mutex);
         worker_->attach_in = std::nullopt;
     }
+    std::erase_if(chat_shown_, [&](const auto& e) {
+        return std::none_of(boxes.begin(), boxes.end(), [&](const Box& b) { return b.epoch == e.first; });
+    });
     {
         std::lock_guard g(worker_->mutex);
         worker_->boxes_in = std::move(boxes);
@@ -389,6 +397,14 @@ BoxCopies::Update BoxCopies::update(Clock::time_point now) {
         if (auto r = attached_->receive(m, now)) asked.push_back(std::move(*r));
     if (auto r = attached_->tick(now)) asked.push_back(std::move(*r));
     u.rebuilt = attached_->builds() != builds;
+    std::uint64_t& shown = chat_shown_[*attached_box_];
+    for (auto& line : attached_->take_chat()) {
+        if (line.number <= shown) continue; // (given already: the ring again)
+        shown = line.number;
+        chat_.push_back(std::move(line.event));
+    }
+    if (chat_.size() > BoxCopy::kChatKept)
+        chat_.erase(chat_.begin(), chat_.end() - static_cast<std::ptrdiff_t>(BoxCopy::kChatKept));
     if (!asked.empty()) {
         {
             std::lock_guard g(worker_->mutex);

@@ -1,5 +1,7 @@
 #include "net/box_stream.h"
 
+#include <algorithm>
+#include <limits>
 #include <stdexcept>
 
 #include "core/byte_io.h"
@@ -68,7 +70,142 @@ void put_packets(ByteWriter& w, std::span<const StreamPacket> packets) {
     }
 }
 
+std::string_view chat_text(const std::string& s) { return std::string_view(s).substr(0, kMaxChatText); }
+
+void put_text(ByteWriter& w, const std::string& s) {
+    const auto t = chat_text(s);
+    w.le(static_cast<std::uint32_t>(t.size()));
+    w.bytes({reinterpret_cast<const std::byte*>(t.data()), t.size()});
+}
+
+std::string get_text(ByteReader& r) {
+    const auto size = r.le<std::uint32_t>();
+    if (size > kMaxChatText || size > r.remaining()) throw std::out_of_range("chat text");
+    const auto b = r.bytes(size);
+    return std::string(reinterpret_cast<const char*>(b.data()), b.size());
+}
+
+constexpr std::uint8_t kChatFromCode = 1, kChatUnfiltered = 2, kChatSpeechLine = 4, kChatWhoClass = 8;
+
+void put_chat_line(ByteWriter& w, const ChatLine& line) {
+    const ChatEvent& e = line.event;
+    w.le(line.number);
+    w.le(static_cast<std::uint8_t>(e.kind));
+    put_text(w, e.text);
+    w.le(e.rgb);
+    w.le(e.color);
+    put_text(w, e.peer);
+    const std::size_t rows = std::min(e.group.size(), kChatGroupMaxRows);
+    w.le(static_cast<std::uint8_t>(rows));
+    for (std::size_t i = 0; i < rows; ++i) put_text(w, e.group[i]);
+    std::uint8_t flags = 0;
+    if (e.from_code) flags |= kChatFromCode;
+    if (e.unfiltered) flags |= kChatUnfiltered;
+    if (e.speech.use_line) flags |= kChatSpeechLine;
+    if (e.presentation.who_class) flags |= kChatWhoClass;
+    w.le(flags);
+    w.le(e.string_id);
+    const ChatPresentation& p = e.presentation;
+    w.le(static_cast<std::int32_t>(p.channel));
+    w.le(static_cast<std::int32_t>(p.channel_number));
+    put_text(w, p.channel_name);
+    put_text(w, p.speaker);
+    put_text(w, p.body);
+    w.le(p.class_id);
+    w.le(p.level);
+    put_text(w, p.mention);
+    if (p.who_class) {
+        w.le(p.who_class->class_id);
+        constexpr std::size_t kMax = std::numeric_limits<std::uint32_t>::max();
+        w.le(static_cast<std::uint32_t>(std::min(p.who_class->offset, kMax)));
+        w.le(static_cast<std::uint32_t>(std::min(p.who_class->length, kMax)));
+    }
+    w.le(e.speech.speaker);
+    w.le(static_cast<std::uint8_t>(e.speech.channel));
+    put_text(w, e.speech.body);
+    w.le(e.speech.incarnation);
+}
+
+std::optional<ChatEvent::Kind> chat_kind(std::uint8_t k) {
+    if (k > static_cast<std::uint8_t>(ChatEvent::Kind::Other)) return std::nullopt;
+    return static_cast<ChatEvent::Kind>(k);
+}
+
+// Throws std::out_of_range (as ByteReader does) for anything refused.
+ChatLine get_chat_line(ByteReader& r) {
+    ChatLine line;
+    ChatEvent& e = line.event;
+    line.number = r.le<std::uint64_t>();
+    const auto kind = chat_kind(r.le<std::uint8_t>());
+    if (!kind) throw std::out_of_range("chat kind");
+    e.kind = *kind;
+    e.text = get_text(r);
+    e.rgb = r.le<std::uint32_t>();
+    e.color = r.le<std::uint32_t>();
+    e.peer = get_text(r);
+    const auto rows = r.le<std::uint8_t>();
+    if (rows > kChatGroupMaxRows) throw std::out_of_range("chat group");
+    for (std::uint8_t i = 0; i < rows; ++i) e.group.push_back(get_text(r));
+    const auto flags = r.le<std::uint8_t>();
+    if ((flags & ~(kChatFromCode | kChatUnfiltered | kChatSpeechLine | kChatWhoClass)) != 0)
+        throw std::out_of_range("chat flags");
+    e.from_code = (flags & kChatFromCode) != 0;
+    e.unfiltered = (flags & kChatUnfiltered) != 0;
+    e.speech.use_line = (flags & kChatSpeechLine) != 0;
+    e.string_id = r.le<std::uint32_t>();
+    ChatPresentation& p = e.presentation;
+    p.channel = r.le<std::int32_t>();
+    p.channel_number = r.le<std::int32_t>();
+    p.channel_name = get_text(r);
+    p.speaker = get_text(r);
+    p.body = get_text(r);
+    p.class_id = r.le<std::uint8_t>();
+    p.level = r.le<std::uint8_t>();
+    p.mention = get_text(r);
+    if ((flags & kChatWhoClass) != 0) {
+        WhoClassSpan span;
+        span.class_id = r.le<std::uint32_t>();
+        span.offset = r.le<std::uint32_t>();
+        span.length = r.le<std::uint32_t>();
+        p.who_class = span;
+    }
+    e.speech.speaker = r.le<std::uint32_t>();
+    const auto channel = chat_kind(r.le<std::uint8_t>());
+    if (!channel) throw std::out_of_range("chat speech channel");
+    e.speech.channel = *channel;
+    e.speech.body = get_text(r);
+    e.speech.incarnation = r.le<std::uint64_t>();
+    return line;
+}
+
+// The least a line takes: number, kind, the text's length, rgb, color, the peer's length, rows, flags, string id,
+// channel, number, three lengths, class, level, the mention's length, speaker, channel, the body's length, incarnation.
+constexpr std::size_t kChatLineMin = 8 + 1 + 4 + 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4 + 12 + 1 + 1 + 4 + 4 + 1 + 4 + 8;
+
 } // namespace
+
+std::size_t chat_line_size(const ChatLine& line) {
+    const ChatEvent& e = line.event;
+    std::size_t size = kChatLineMin + 12;
+    for (const std::string* s : {&e.text, &e.peer, &e.presentation.channel_name, &e.presentation.speaker,
+                                 &e.presentation.body, &e.presentation.mention, &e.speech.body})
+        size += chat_text(*s).size();
+    for (std::size_t i = 0; i < std::min(e.group.size(), kChatGroupMaxRows); ++i)
+        size += 4 + chat_text(e.group[i]).size();
+    return size;
+}
+
+std::vector<std::byte> encode_chat_lines(Header header, std::span<const ChatLine> lines) {
+    header.kind = Kind::ChatLines;
+    ByteWriter w;
+    std::size_t size = kHeaderSize + 4;
+    for (const auto& l : lines) size += chat_line_size(l);
+    w.reserve(size);
+    put_header(w, header);
+    w.le(static_cast<std::uint32_t>(lines.size()));
+    for (const auto& l : lines) put_chat_line(w, l);
+    return w.take();
+}
 
 std::vector<std::byte> encode_catchup_begin(Header header, std::uint32_t parts) {
     header.kind = Kind::CatchupBegin;
@@ -281,6 +418,12 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             m.live_sequence = r.le<std::uint64_t>();
         } else if (kind == static_cast<std::uint16_t>(Kind::Resync)) {
             h.kind = Kind::Resync;
+        } else if (kind == static_cast<std::uint16_t>(Kind::ChatLines)) {
+            h.kind = Kind::ChatLines;
+            const auto count = r.le<std::uint32_t>();
+            if (count > r.remaining() / kChatLineMin) return std::nullopt; // (before anything is reserved)
+            m.chat.reserve(count);
+            for (std::uint32_t i = 0; i < count; ++i) m.chat.push_back(get_chat_line(r));
         } else if (kind == static_cast<std::uint16_t>(Kind::AttachRequest)) {
             h.kind = Kind::AttachRequest; // (the header alone)
         } else if (kind == static_cast<std::uint16_t>(Kind::Watch)) {

@@ -804,8 +804,10 @@ void BoxLogin::update_connection() {
         conn_->set_game_steps(std::move(at));
     }
     conn_->update();
-    // Nobody reads the chat yet (the plugins will, step 1a-3): it is let go so it does not pile up.
-    while (conn_->poll_chat()) {}
+    // The chat goes to the stream (its ring, and the display while attached: step 3c); the plugins' hooks had it as
+    // it was made. Without a stream it is let go so it does not pile up.
+    while (auto c = conn_->poll_chat())
+        if (streamer_) streamer_->chat(std::move(*c));
     body_.update(*conn_, steps,
                  std::chrono::duration<double>(started_.time_since_epoch()).count());
     using S = net::ConnectionState;

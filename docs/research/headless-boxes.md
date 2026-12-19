@@ -242,7 +242,9 @@ Box to display:
   stream's packets do not carry those changes.
 - **Catch-up begin, part, end**: the catch-up log in parts of at most 1 MiB. The end carries the sequence the live
   stream goes on from.
-- **Chat lines** (step 3): the box's chat while attached, and on attach its recent lines first ("Attaching").
+- **Chat lines** (3c, `Kind::ChatLines`): the box's chat lines while attached, numbered by the box, in the stream's
+  order with its packets; on attach (and after a catch-up while attached) its ring of recent lines first
+  ("Attaching").
 - **Attach request** (step 3): the box asks the display to attach to it (`/foreground`).
 - **Frame reply** (step 4): the result of a lockstep frame while attached.
 - **Remote window frame** (step 5): ImGui draw data, and textures in bands (Prior work's limits).
@@ -347,11 +349,12 @@ what a player reads is written in the box and never travels as a packet: its scr
 messages, the replies to its commands. So the box sends its own chat lines (the `ChatEvent`s it drains each pass
 today and drops), and the copy's own lines are dropped:
 
-1. The box keeps its last lines per channel in a ring (chat, combat, the other windows' logs), whether a display
-   listens or not.
-2. On the pass it switches to attached, in one step: the watch set, the ring sent as one message, then every new line
-   in the stream in order with its packets. A line is neither lost nor shown twice.
-3. The display gives the lines to its chat windows as the window's own connection's (`poll_chat`), the ring's first.
+1. The box keeps its last lines of each kind (`ChatEvent::Kind`: say, tell, combat, ...) in a ring, 100 a kind,
+   whether a display listens or not. Each line is numbered as the box makes it.
+2. On the pass it switches to attached: the ring, then every new line in the stream after that pass's packets. After a
+   catch-up while attached (a resync) the ring goes again. The ring's lines carry no bubble speech.
+3. The display gives each line to its chat windows once, by its number (`BoxCopies::take_chat`), as the window's own
+   connection's lines (`poll_chat`); a line it had already (the ring again) is skipped.
 4. A detached box's lines go nowhere, but stay in its ring for the next attach.
 
 The alternative is the copy's decoded chat plus a snapshot of the box's: simpler, but it misses every line the box's
@@ -995,9 +998,19 @@ Measurements are made in the step whose decision they inform, not before any cod
        resync that builds it again, drawn; the box gone drops it; a copy never taken goes back to the worker with
        what the frame did not apply; a change to the boxes while attached builds no second copy on the worker. A receiver
        expecting a catch-up asks for none until kResyncRetry passes. A kept copy bumping nothing is 2e's test.
-   - 3c, chat. The box's ring of lines and the new message (the ring, then each line); the copy's own lines dropped;
-     the display's chat from the box's lines. Tested: the ring's bounds per channel; on attach the ring then the live
-     lines, in order, none twice; a script's echo in the box reaches the display.
+   - 3c, chat. Done, the window's chat windows not yet fed (3d):
+     - `ChatEvent` in its own header (`net/chat_event.h`); `Kind::ChatLines` (a list of `ChatLine`: the box's
+       number and the line, every field; strings cut at 64 KiB), part of the numbered stream.
+     - `BoxStreamer::chat`: the box's drained lines (`BoxLogin` no longer drops them) into a ring of 100 per kind and,
+       attached, to the display after the pass's packets; the ring goes on attaching and after a catch-up while
+       attached, without speech.
+     - The copy drains its own chat always; it holds the box's lines (at most 2000) and `BoxCopies::update` gives the
+       frame each once per box run (`take_chat`), by number.
+     - Tested: round trip of every field, short, mangled and oversized lines; the ring's bounds per kind; nothing
+       unattached; attached the ring then live lines after their packets, the ring again after a catch-up's end;
+       the receiver's gap; against the mock over the link, an `/echo` before the attach comes in the ring, one after
+       it live, one while detached with the next attach, none twice, and a server's message makes as many lines on the
+       display as in the box.
    - 3d, the window shows the copy. A launcher window attaches (from the launch panel's row, and by `/foreground`):
      `conn_` swapped in, the server's overlay, the zone loaded, the UI and the sheet built again, the body not stepped,
      input refused, a camp or lost link detaching. Tested against the mock with an empty game folder: a launcher

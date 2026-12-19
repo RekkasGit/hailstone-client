@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +39,7 @@
 #include "net/spell_packets.h"
 #include "net/trade_packets.h"
 #include "net/tribute_packets.h"
+#include "net/zone_packets.h"
 #include "app/vehicle_hulls.h"
 #include "core/byte_io.h"
 #include "assets/character.h"
@@ -1119,6 +1121,86 @@ TEST_CASE("box: attaching elsewhere before the copy is taken leaves it with the 
     // The update after takes nothing.
     CHECK_FALSE(copies->update(app::BoxCopies::Clock::now()).handed_over);
     CHECK_FALSE(copies->attached());
+}
+
+TEST_CASE("box: attached, the display has the box's chat: its ring, then each line, none twice; a script's echo too") {
+    if (!platform::ZmqPubSub::available()) {
+        MESSAGE("built without ZeroMQ: the stream link is not tested");
+        return;
+    }
+    test::ScratchDir scratch("hailstone_box_chat");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data); // (with its automation, which has /echo)
+    std::string error;
+    auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
+    REQUIRE_MESSAGE(copies, error);
+    auto link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    const net::box::Epoch epoch = link->epoch();
+    link->set_display(copies->port());
+    copies->set_boxes({{epoch, link->port(), "Gennro"}});
+    std::vector<std::string> got;
+    auto pass = [&] {
+        link->update();
+        rig.step();
+        link->wait(1);
+        (void)copies->update(app::BoxCopies::Clock::now());
+        for (auto& c : copies->take_chat()) got.push_back(std::move(c.text));
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    auto has = [](std::string_view text) {
+        return [text](const std::string& t) { return t.find(text) != std::string::npos; };
+    };
+    auto times = [&](std::string_view text) { return std::count_if(got.begin(), got.end(), has(text)); };
+    auto at = [&](std::string_view text) { return std::find_if(got.begin(), got.end(), has(text)) - got.begin(); };
+    const auto type = [&](std::string line) { return rig.box.automation()->hooks().command(line); };
+    rig.box.start();
+    REQUIRE(rig.box.automation());
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    REQUIRE(until([&] { return copies->own_states().contains(epoch); }));
+
+    // Before the display attaches: kept in the box's ring, and nothing reaches the display.
+    REQUIRE(type("/echo before the attach"));
+    for (int i = 0; i < 10; ++i) pass();
+    CHECK(got.empty());
+
+    // Attached: the ring (the line from before), then a line made now.
+    copies->attach(epoch);
+    REQUIRE(until([&] { return times("before the attach") == 1; }));
+    REQUIRE(type("/echo while attached"));
+    REQUIRE(until([&] { return times("while attached") == 1; }));
+    CHECK(at("before the attach") < at("while attached"));
+
+    // Detached, a line meanwhile; attached again, the ring brings it, and nothing shown already comes twice.
+    copies->attach(std::nullopt);
+    for (int i = 0; i < 10; ++i) pass();
+    REQUIRE(type("/echo while away"));
+    for (int i = 0; i < 10; ++i) pass();
+    CHECK(times("while away") == 0);
+    copies->attach(epoch);
+    REQUIRE(until([&] { return times("while away") == 1; }));
+    for (int i = 0; i < 10; ++i) pass();
+    CHECK(times("before the attach") == 1);
+    CHECK(times("while attached") == 1);
+    CHECK(at("while attached") < at("while away"));
+
+    // The copy's own chat (made from the packets it decodes, forwarded to it attached) is never the display's: a
+    // line the server sends makes as many lines on the display as in the box, not twice as many.
+    for (int i = 0; i < 10; ++i) pass();
+    const std::size_t shown = got.size();
+    const std::size_t made = rig.box.streamer()->chat_ring().size();
+    net::SimpleMessage gain;
+    gain.string_id = 138;
+    gain.color = 15;
+    rig.server.zone.send_reliable(net::encode(gain));
+    REQUIRE(until([&] { return got.size() > shown; }));
+    for (int i = 0; i < 10; ++i) pass();
+    CHECK(rig.box.streamer()->chat_ring().size() > made);
+    CHECK(got.size() - shown == rig.box.streamer()->chat_ring().size() - made);
 }
 
 TEST_CASE("box: /foreground in a box asks the display to attach; ${EverQuest.Foreground} is whether it is") {

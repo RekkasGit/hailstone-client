@@ -5,8 +5,10 @@
 
 #include <chrono>
 #include <cstddef>
+#include <optional>
 #include <random>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "app/box_streamer.h"
@@ -380,4 +382,200 @@ TEST_CASE("Box streamer: an attach request spends no sequence of the stream and 
     CHECK(s.next_sequence() == before);
     CHECK(s.watch() == box::Watch::None); // (what it forwards follows the display's watch)
     CHECK_FALSE(s.attached());
+}
+
+namespace {
+ChatEvent chat_line(ChatEvent::Kind kind, std::string text) {
+    ChatEvent e;
+    e.kind = kind;
+    e.text = std::move(text);
+    return e;
+}
+std::vector<std::string> chat_texts(const Sink& sink) {
+    std::vector<std::string> out;
+    for (const auto& m : sink.got)
+        for (const auto& l : m.chat) out.push_back(l.event.text);
+    return out;
+}
+} // namespace
+
+TEST_CASE("Box stream: chat lines round trip, every field; a short or mangled one is refused") {
+    box::ChatLine a;
+    a.number = 41;
+    ChatEvent& e = a.event;
+    e.kind = ChatEvent::Kind::Tell;
+    e.text = "Gennro tells you, 'hi'";
+    e.rgb = 0x102030;
+    e.color = 257;
+    e.peer = "Gennro";
+    e.from_code = true;
+    e.unfiltered = true;
+    e.string_id = 554;
+    e.presentation.channel = 20;
+    e.presentation.channel_number = 2;
+    e.presentation.channel_name = "raid";
+    e.presentation.speaker = "Gennro";
+    e.presentation.body = "hi";
+    e.presentation.class_id = 3;
+    e.presentation.level = 60;
+    e.presentation.mention = "Bob";
+    e.presentation.who_class = WhoClassSpan{3, 5, 7};
+    e.speech.speaker = 99;
+    e.speech.channel = ChatEvent::Kind::Say;
+    e.speech.body = "hi";
+    e.speech.use_line = true;
+    e.speech.incarnation = 12345678901ull;
+    box::ChatLine g;
+    g.number = 42;
+    g.event.text = "Group";
+    g.event.group = {"row one", "row two"};
+    const std::vector<box::ChatLine> lines{a, g};
+    const auto bytes = box::encode_chat_lines(header(9), lines);
+    const auto m = box::parse_box_message(bytes);
+    REQUIRE(m);
+    CHECK(m->header.kind == box::Kind::ChatLines);
+    CHECK(m->header.sequence == 9);
+    REQUIRE(m->chat.size() == 2);
+    const auto& r = m->chat[0];
+    CHECK(r.number == 41);
+    CHECK(r.event.kind == e.kind);
+    CHECK(r.event.text == e.text);
+    CHECK(r.event.rgb == e.rgb);
+    CHECK(r.event.color == e.color);
+    CHECK(r.event.peer == e.peer);
+    CHECK(r.event.from_code);
+    CHECK(r.event.unfiltered);
+    CHECK(r.event.string_id == 554);
+    CHECK(r.event.presentation.channel == 20);
+    CHECK(r.event.presentation.channel_number == 2);
+    CHECK(r.event.presentation.channel_name == "raid");
+    CHECK(r.event.presentation.speaker == "Gennro");
+    CHECK(r.event.presentation.body == "hi");
+    CHECK(r.event.presentation.class_id == 3);
+    CHECK(r.event.presentation.level == 60);
+    CHECK(r.event.presentation.mention == "Bob");
+    REQUIRE(r.event.presentation.who_class);
+    CHECK(r.event.presentation.who_class->class_id == 3);
+    CHECK(r.event.presentation.who_class->offset == 5);
+    CHECK(r.event.presentation.who_class->length == 7);
+    CHECK(r.event.speech.speaker == 99);
+    CHECK(r.event.speech.channel == ChatEvent::Kind::Say);
+    CHECK(r.event.speech.body == "hi");
+    CHECK(r.event.speech.use_line);
+    CHECK(r.event.speech.incarnation == 12345678901ull);
+    CHECK(m->chat[1].number == 42);
+    CHECK(m->chat[1].event.group == std::vector<std::string>{"row one", "row two"});
+    CHECK_FALSE(m->chat[1].event.presentation.who_class);
+    std::size_t sizes = box::kHeaderSize + 4;
+    for (const auto& l : lines) sizes += box::chat_line_size(l);
+    CHECK(bytes.size() <= sizes);
+
+    for (std::size_t n = 0; n < bytes.size(); ++n) CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
+    auto longer = bytes;
+    longer.push_back(std::byte{0});
+    CHECK_FALSE(box::parse_box_message(longer));
+    // A kind past the last is refused (the first line's kind, after the count and its number).
+    auto bad = bytes;
+    bad[box::kHeaderSize + 4 + 8] = std::byte{200};
+    CHECK_FALSE(box::parse_box_message(bad));
+    // A count past what the bytes hold is refused before anything is reserved.
+    auto many = box::encode_chat_lines(header(), {});
+    many[box::kHeaderSize] = std::byte{0xff};
+    many[box::kHeaderSize + 1] = std::byte{0xff};
+    CHECK_FALSE(box::parse_box_message(many));
+
+    // A text past kMaxChatText is cut there.
+    box::ChatLine huge;
+    huge.event.text.assign(box::kMaxChatText + 10, 'x');
+    const auto cut = box::parse_box_message(box::encode_chat_lines(header(), std::span(&huge, 1)));
+    REQUIRE(cut);
+    CHECK(cut->chat.at(0).event.text.size() == box::kMaxChatText);
+}
+
+TEST_CASE("Box streamer: the chat ring keeps the last lines of each kind, numbered, without their speech") {
+    Sink sink;
+    auto s = streamer(sink, box::Watch::None);
+    const auto n = app::BoxStreamer::kChatRingPerKind;
+    for (std::size_t i = 0; i < n + 10; ++i) s.chat(chat_line(ChatEvent::Kind::Combat, "hit " + std::to_string(i)));
+    auto said = chat_line(ChatEvent::Kind::Say, "hello");
+    said.speech.speaker = 5;
+    said.speech.body = "hello";
+    s.chat(said);
+    const auto ring = s.chat_ring();
+    REQUIRE(ring.size() == n + 1);
+    CHECK(ring.front().event.text == "hit 10"); // (the first ten went)
+    CHECK(ring.front().number == 11);
+    CHECK(ring.back().event.text == "hello");
+    CHECK(ring.back().number == n + 11);
+    CHECK(ring.back().event.speech.speaker == 0);
+    for (std::size_t i = 1; i < ring.size(); ++i) CHECK(ring[i - 1].number < ring[i].number);
+    // Kept whatever the watch: nothing of it goes unattached.
+    s.flush(app::BoxStreamer::Clock::now(), own());
+    s.set_watch(box::Watch::Copy);
+    s.chat(chat_line(ChatEvent::Kind::Say, "kept"));
+    s.flush(app::BoxStreamer::Clock::now(), own());
+    CHECK(count_kind(sink, box::Kind::ChatLines) == 0);
+}
+
+TEST_CASE("Box streamer: attached, the ring goes first, then each new line after its pass's packets, in order") {
+    Sink sink;
+    auto s = streamer(sink, box::Watch::Copy);
+    auto now = app::BoxStreamer::Clock::now();
+    s.chat(chat_line(ChatEvent::Kind::Say, "one"));
+    s.chat(chat_line(ChatEvent::Kind::Combat, "two"));
+    s.set_watch(box::Watch::Attached);
+    s.chat(chat_line(ChatEvent::Kind::Say, "three")); // (made on the pass it attached: in the ring)
+    s.flush(now, own());
+    CHECK(chat_texts(sink) == std::vector<std::string>{"one", "two", "three"});
+    s.packet(box::Stream::Zone, op(Op::HPUpdate), 0);
+    auto said = chat_line(ChatEvent::Kind::Say, "four");
+    said.speech.speaker = 5;
+    s.chat(said);
+    s.flush(now, own());
+    CHECK(chat_texts(sink) == std::vector<std::string>{"one", "two", "three", "four"});
+    // The live line keeps its speech; it goes after that pass's packets.
+    std::optional<std::size_t> packets_at, line_at;
+    for (std::size_t i = 0; i < sink.got.size(); ++i) {
+        if (!sink.got[i].packets.empty()) packets_at = i;
+        for (const auto& l : sink.got[i].chat)
+            if (l.event.text == "four") {
+                line_at = i;
+                CHECK(l.event.speech.speaker == 5);
+            }
+    }
+    REQUIRE(packets_at);
+    REQUIRE(line_at);
+    CHECK(*packets_at < *line_at);
+    // Every message numbered in the one sequence.
+    for (std::size_t i = 1; i < sink.got.size(); ++i)
+        if (sink.got[i].header.kind != box::Kind::CatchupBegin)
+            CHECK(sink.got[i].header.sequence > sink.got[i - 1].header.sequence);
+
+    // A catch-up while attached: the ring again, after the catch-up's end (the display shows each line once).
+    sink.got.clear();
+    s.chat(chat_line(ChatEvent::Kind::Say, "five")); // (not flushed yet: in the ring the catch-up sends)
+    s.send_catchup(now, own(), {}, 0);
+    std::optional<std::size_t> end_at, ring_at;
+    for (std::size_t i = 0; i < sink.got.size(); ++i) {
+        if (sink.got[i].header.kind == box::Kind::CatchupEnd) end_at = i;
+        if (sink.got[i].header.kind == box::Kind::ChatLines) {
+            CHECK_FALSE(ring_at); // (once)
+            ring_at = i;
+        }
+    }
+    REQUIRE(end_at);
+    REQUIRE(ring_at);
+    CHECK(*end_at < *ring_at);
+    CHECK(chat_texts(sink) == std::vector<std::string>{"one", "two", "three", "four", "five"});
+
+    // Detached: no chat goes.
+    sink.got.clear();
+    s.set_watch(box::Watch::Copy);
+    s.chat(chat_line(ChatEvent::Kind::Say, "six"));
+    s.flush(now, own());
+    CHECK(count_kind(sink, box::Kind::ChatLines) == 0);
+    // Attached again: the ring, the line made meanwhile in it.
+    s.set_watch(box::Watch::Attached);
+    s.flush(now, own());
+    CHECK(chat_texts(sink) == std::vector<std::string>{"one", "two", "three", "four", "five", "six"});
 }

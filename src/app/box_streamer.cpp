@@ -60,6 +60,9 @@ void BoxStreamer::packet(net::box::Stream stream, const net::AppPacket& p, std::
 void BoxStreamer::set_watch(net::box::Watch watch) {
     if (watch == watch_) return;
     watch_ = watch;
+    // Attached: the ring first, which holds whatever was made before; not attached, no chat goes.
+    ring_pending_ = attached();
+    chat_pending_.clear();
     if (watch_ == net::box::Watch::None) {
         batch_.clear();
         clear_positions();
@@ -140,6 +143,9 @@ void BoxStreamer::send_catchup(Clock::time_point now, const net::box::OwnState& 
     // for a gap (a resync). They are sent again right after it.
     possessions_pending_ = false;
     own_sent_ = own; // (the own state likewise: a watch asks for it again, and it goes after the catch-up)
+    // And the chat: ahead of the catch-up a display has nothing to give it to. The ring goes after it.
+    ring_pending_ = false;
+    chat_pending_.clear();
     take_positions();
     flush(now, own);
     net::box::Header h;
@@ -151,7 +157,55 @@ void BoxStreamer::send_catchup(Clock::time_point now, const net::box::OwnState& 
     own_due_ = {};
     possessions_pending_ = possessions_.has_value(); // nor the possessions
     possessions_due_ = {};
+    ring_pending_ = attached(); // nor the chat it was shown
     flush(now, own);
+}
+
+void BoxStreamer::chat(net::ChatEvent line) {
+    const std::uint64_t number = ++chat_number_;
+    auto& ring = chat_ring_[static_cast<std::size_t>(line.kind)];
+    if (ring.size() >= kChatRingPerKind) ring.pop_front();
+    net::box::ChatLine kept{number, line};
+    kept.event.speech = {};
+    ring.push_back(std::move(kept));
+    // (the ring, when it is due, already holds this one)
+    if (attached() && opt_.send && !ring_pending_) chat_pending_.push_back({number, std::move(line)});
+}
+
+std::vector<net::box::ChatLine> BoxStreamer::chat_ring() const {
+    std::vector<net::box::ChatLine> out;
+    for (const auto& ring : chat_ring_) out.insert(out.end(), ring.begin(), ring.end());
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.number < b.number; });
+    return out;
+}
+
+void BoxStreamer::send_chat() {
+    std::vector<net::box::ChatLine> lines;
+    if (std::exchange(ring_pending_, false)) {
+        lines = chat_ring();
+        chat_pending_.clear();
+    } else {
+        lines.swap(chat_pending_);
+    }
+    if (lines.empty()) return;
+    net::box::Header h;
+    h.epoch = opt_.epoch;
+    h.zone_generation = generation_;
+    // Split where one message would pass the limit (a line alone never does: its strings are bounded).
+    std::size_t start = 0;
+    while (start < lines.size()) {
+        std::size_t end = start;
+        std::size_t size = net::box::kHeaderSize + 4;
+        while (end < lines.size()) {
+            const std::size_t add = net::box::chat_line_size(lines[end]);
+            if (end > start && size + add > net::box::kMaxMessage) break;
+            size += add;
+            ++end;
+        }
+        h.sequence = sequence_++;
+        opt_.send(net::box::encode_chat_lines(h, std::span(lines).subspan(start, end - start)));
+        start = end;
+    }
 }
 
 void BoxStreamer::request_attach() {
@@ -169,6 +223,7 @@ void BoxStreamer::flush(Clock::time_point now, const net::box::OwnState& own) {
         positions_due_ = now + opt_.position_interval;
     }
     send_batch();
+    send_chat();
     if (own_sent_ != own && (attached() || now >= own_due_)) {
         net::box::Header h;
         h.epoch = opt_.epoch;
