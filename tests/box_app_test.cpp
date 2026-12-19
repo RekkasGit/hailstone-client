@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <ctime>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -23,8 +24,13 @@
 #include "net/box_receiver.h"
 #include "net/box_stream.h"
 #include "net/door_packets.h"
+#include "net/item_packets.h"
+#include "net/notice_packets.h"
 #include "net/mirror_session.h"
 #include "net/opcodes.h"
+#include "net/spell_packets.h"
+#include "net/trade_packets.h"
+#include "net/tribute_packets.h"
 #include "app/vehicle_hulls.h"
 #include "assets/character.h"
 #include "game/race_models.h"
@@ -140,6 +146,7 @@ struct CopyRig {
                 (p.stream == net::box::Stream::World ? world_feed : zone_feed)->in.push_back(p.packet);
             copy->update();
             if (r.own) copy->apply_own_state(*r.own);
+            if (r.possessions) copy->apply_own_possessions(*r.possessions);
         }
         if (r.resync) to_box.push_back(*r.resync);
     }
@@ -172,6 +179,20 @@ struct CopyRig {
             a.level != b.level || a.stand_state != b.stand_state)
             out.push_back("the player's status");
         if (glm::distance(box.player_position(), copy->player_position()) > 0.01f) out.push_back("the player's position");
+        auto inventory = [](const net::GameConnection& c) {
+            std::vector<net::Item> items;
+            for (const auto& [key, item] : c.inventory().items()) items.push_back(item);
+            return net::encode_char_inventory(items).data;
+        };
+        if (inventory(box) != inventory(*copy)) out.push_back("the inventory");
+        const auto& ca = box.coins();
+        const auto& cb = copy->coins();
+        if (ca.platinum != cb.platinum || ca.gold != cb.gold || ca.silver != cb.silver || ca.copper != cb.copper)
+            out.push_back("the carried coins");
+        if (box.cursor_coins() != copy->cursor_coins()) out.push_back("the cursor's coins");
+        if (box.bank_coins().platinum != copy->bank_coins().platinum ||
+            box.bank_coins().shared_platinum != copy->bank_coins().shared_platinum)
+            out.push_back("the bank's coins");
         return out;
     }
     std::string report(const net::GameConnection& box) const {
@@ -603,7 +624,10 @@ TEST_CASE("box: its stream carries what it forwards and its own state") {
         CHECK(m.header.epoch == got[0].header.epoch);
         catchup |= m.header.kind == net::box::Kind::CatchupBegin;
         if (m.header.kind == net::box::Kind::CatchupEnd) next = m.live_sequence;
-        if (m.header.kind != net::box::Kind::Packets && m.header.kind != net::box::Kind::OwnState) continue;
+        // (the live kinds: packets, the box's own state, its possessions)
+        if (m.header.kind != net::box::Kind::Packets && m.header.kind != net::box::Kind::OwnState &&
+            m.header.kind != net::box::Kind::OwnPossessions)
+            continue;
         if (!next) continue;
         CHECK(m.header.sequence == *next);
         next = m.header.sequence + 1;
@@ -749,6 +773,87 @@ TEST_CASE("box: a copy built after a zone change equals the box's world") {
     CHECK(display.builds == 1);
     CHECK(display.zone_changes == 0);
     CHECK(display.copy->world().zone_long_name != first);
+}
+
+TEST_CASE("box: a catch-up gives a fresh copy the box's timers and its target's and pet's buffs") {
+    EmptyGameDir dir;
+    GameDir game(dir.path());
+    net::GameConnection box(game, quick_options());
+    net::GameConnection copy(game, quick_options());
+    const net::PlayerProfile profile;
+    box.set_profile_for_test(profile);
+    copy.set_profile_for_test(profile); // (a catch-up's log brings the profile ahead of these)
+    const auto unix_now = static_cast<std::uint32_t>(std::time(nullptr));
+    box.receive_zone_packet_for_test(net::encode(net::DisciplineTimer{3, 600}));
+    box.receive_zone_packet_for_test(net::encode(net::LinkedReuse{5, unix_now + 300, unix_now}));
+    box.receive_zone_packet_for_test(net::encode(net::ItemRecastDelay{120, 7, true}));
+    box.receive_zone_packet_for_test(net::encode_tribute_timer(90'000));
+    net::BuffIcons target;
+    target.entity_id = 900;
+    target.all_buffs = 1;
+    target.entries.push_back({0, 13, 20, 0, "Bob"});
+    box.receive_zone_packet_for_test(net::encode(target, true));
+    net::BuffIcons pet = target;
+    pet.entity_id = 901;
+    pet.entries[0].slot = 1;
+    net::AppPacket pet_packet = net::encode(pet, true);
+    pet_packet.opcode = net::to_wire(net::Op::PetBuffWindow);
+    box.receive_zone_packet_for_test(pet_packet);
+    REQUIRE(box.spell_state().target_buffs.size() == 1);
+    REQUIRE(box.pet_buffs().size() == 1);
+
+    for (const auto& p : app::live_catchup_packets(box, unix_now, net::GameConnection::now_ms()))
+        copy.receive_zone_packet_for_test(p.packet);
+    auto near = [](std::uint32_t a, std::uint32_t b) { return a + 1 >= b && b + 1 >= a; }; // (a second may turn)
+    CHECK(near(copy.spell_state().discipline_ready[3], box.spell_state().discipline_ready[3]));
+    CHECK(near(copy.spell_state().linked_ready[5], box.spell_state().linked_ready[5]));
+    CHECK(box.item_recast_type_timer(7) > unix_now);
+    CHECK(near(copy.item_recast_type_timer(7), box.item_recast_type_timer(7)));
+    CHECK(copy.tribute().time_left(net::GameConnection::now_ms()) == box.tribute().time_left(net::GameConnection::now_ms()));
+    CHECK(copy.spell_state().target_buffs_entity == 900);
+    REQUIRE(copy.spell_state().target_buffs.size() == 1);
+    CHECK(copy.spell_state().target_buffs[0].second.spell == 13);
+    CHECK(copy.spell_state().target_buffs[0].second.caster_name == "Bob");
+    CHECK(copy.pets().focused == 901);
+    REQUIRE(copy.pet_buffs().size() == 1);
+    CHECK(copy.pet_buffs()[0].first == 1);
+}
+
+TEST_CASE("box: coin the box moves itself reaches a copy kept live") {
+    BoxRig rig("Gennro", MockConfig::standard());
+    CopyRig display(rig.game, "Gennro");
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) { display.receive(b); });
+    auto pass = [&] {
+        rig.step();
+        for (auto& m : std::exchange(display.to_box, {})) rig.box.stream_request(m);
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    auto same = [&] { return display.receiver.valid() && display.differences(*rig.box.connection()).empty(); };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.body().ready(); }));
+    rig.server.zone.send_reliable(net::encode_money_update({10, 0, 0, 0}));
+    REQUIRE(until([&] { return rig.box.connection()->coins().platinum == 10; }));
+    {
+        const bool ok = until(same);
+        INFO(display.report(*rig.box.connection()));
+        REQUIRE(ok);
+    }
+    // The cursor's five platinum into the inventory: the box's own move, which no server packet tells the copy.
+    // (The mock's profile holds coin on the cursor, 5 platinum .. 8 copper, so a move onto the cursor is refused,
+    // as MoveMoney refuses it while the cursor holds money.)
+    const auto platinum = static_cast<std::size_t>(net::kCoinPlatinum);
+    REQUIRE(rig.box.connection()->cursor_coins()[platinum] == 5);
+    REQUIRE(rig.box.connection()->move_coin(net::kCoinCursor, net::kCoinInventory, net::kCoinPlatinum,
+                                            net::kCoinPlatinum, 5));
+    const bool ok = until([&] { return display.copy && display.copy->coins().platinum == 15; });
+    INFO(display.report(*rig.box.connection()));
+    REQUIRE(ok);
+    CHECK(display.copy->cursor_coins()[platinum] == 0);
+    CHECK(display.copy->cursor_coins()[static_cast<std::size_t>(net::kCoinGold)] == 6);
+    CHECK(display.differences(*rig.box.connection()).empty());
+    CHECK(display.builds == 1); // followed live, not rebuilt
 }
 
 TEST_CASE("box: own state applies only to a copy") {

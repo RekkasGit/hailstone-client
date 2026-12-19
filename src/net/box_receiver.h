@@ -7,7 +7,7 @@
 // dropped; after it the stream goes on from the sequence the end names.
 //
 // receive() says what to do with the copy: build it again from nothing (`reset`) or follow the box to another zone
-// (`zone_changed`), then apply `packets` in order and `own`. The copy itself (an observer GameConnection) is the display's, step 2.
+// (`zone_changed`), then apply `packets` in order, `own` and `possessions`. The copy itself (an observer GameConnection) is the display's, step 2.
 
 #include <chrono>
 #include <cstdint>
@@ -38,6 +38,7 @@ public:
         bool zone_changed = false;
         std::vector<StreamPacket> packets; // to apply in order
         std::optional<OwnState> own;
+        std::optional<Possessions> possessions;
         std::optional<std::vector<std::byte>> resync; // a Resync message to send to the box
     };
 

@@ -68,6 +68,7 @@ StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes,
         return r;
     case Kind::Packets:
     case Kind::OwnState:
+    case Kind::OwnPossessions:
         if (state_ != State::Live) {
             // Waiting for a catch-up: nothing live applies to no copy. (Asked for already, or asked now.)
             if (!resync_at_) r.resync = resync_message(now);
@@ -84,7 +85,8 @@ StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes,
         r.zone_changed = h.zone_generation > zone_generation_;
         zone_generation_ = h.zone_generation;
         if (h.kind == Kind::Packets) r.packets = m->packets;
-        else r.own = m->own;
+        else if (h.kind == Kind::OwnState) r.own = m->own;
+        else r.possessions = m->possessions;
         return r;
     case Kind::Resync:
     case Kind::Watch: break;

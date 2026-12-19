@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -198,6 +199,8 @@ public:
     const net::box::CatchupLog& catchup_log() const { return catchup_; }
     // The own state the stream carries, from the connection and the body.
     net::box::OwnState own_state() const;
+    // The possessions it carries (net::box::Possessions), from the connection's inventory and coins.
+    net::box::Possessions possessions() const;
 
 private:
     void update_login();
@@ -226,6 +229,18 @@ private:
     std::unique_ptr<BoxStreamer> streamer_;
     net::box::CatchupLog catchup_; // kept from the login, a display or not
     bool resync_pending_ = false;
+    // What the possessions were last built from: built again only when one of these changes (the inventory's encoding
+    // is large). The connection's address tells a new login's inventory from the last one's.
+    struct PossessionsKey {
+        const void* conn = nullptr;
+        std::uint64_t revision = 0;
+        std::array<std::uint32_t, 4> carried{}, cursor{}, bank{};
+        std::uint32_t shared_platinum = 0;
+        bool operator==(const PossessionsKey&) const = default;
+    };
+    std::optional<PossessionsKey> possessions_key_;
+    PossessionsKey possessions_key() const;
+    net::box::Possessions possession_coins() const; // the coins alone
     std::string world_name_;   // the world played, as the login server's list names it (${EverQuest.Server})
     bool zone_announced_ = false; // the zone-in's autorun file set for this zone
     std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();

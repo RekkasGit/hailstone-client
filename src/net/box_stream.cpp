@@ -175,6 +175,18 @@ std::vector<std::byte> encode_own_state(Header header, const OwnState& own) {
     return w.take();
 }
 
+std::vector<std::byte> encode_possessions(Header header, const Possessions& p) {
+    header.kind = Kind::OwnPossessions;
+    ByteWriter w;
+    put_header(w, header);
+    w.le(static_cast<std::uint32_t>(p.inventory.size()));
+    w.bytes(p.inventory);
+    for (const auto* coins : {&p.carried, &p.cursor, &p.bank})
+        for (const std::uint32_t v : *coins) w.le(v);
+    w.le(p.shared_platinum);
+    return w.take();
+}
+
 std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
     if (bytes.size() > kMaxMessage) return std::nullopt;
     try {
@@ -236,6 +248,17 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             o.endurance = r.le<std::uint32_t>();
             o.max_endurance = r.le<std::uint32_t>();
             m.own = std::move(o);
+        } else if (kind == static_cast<std::uint16_t>(Kind::OwnPossessions)) {
+            h.kind = Kind::OwnPossessions;
+            Possessions p;
+            const auto size = r.le<std::uint32_t>();
+            if (size > r.remaining()) return std::nullopt;
+            const auto body = r.bytes(size);
+            p.inventory.assign(body.begin(), body.end());
+            for (auto* coins : {&p.carried, &p.cursor, &p.bank})
+                for (auto& v : *coins) v = r.le<std::uint32_t>();
+            p.shared_platinum = r.le<std::uint32_t>();
+            m.possessions = std::move(p);
         } else if (kind == static_cast<std::uint16_t>(Kind::CatchupBegin)) {
             h.kind = Kind::CatchupBegin;
             m.catchup_parts = r.le<std::uint32_t>();

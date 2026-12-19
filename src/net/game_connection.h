@@ -145,7 +145,7 @@ namespace hailstone::game { struct FacialFeatures; }
 namespace hailstone::game { struct ShadowStepWorld; }
 
 namespace hailstone::plugin { class Hooks; }
-namespace hailstone::net::box { struct OwnState; }
+namespace hailstone::net::box { struct OwnState; struct Possessions; }
 
 namespace hailstone::net {
 
@@ -482,6 +482,9 @@ public:
     // The state the box sets itself and the server does not echo (its position, target, stand state ...), over the
     // copy. Only while observing.
     void apply_own_state(const box::OwnState& own);
+    // The box's items and coin, which it moves itself (net/box_stream.h, Possessions): the inventory as the
+    // OP_CharInventory it carries, and the carried, cursor and bank coins. Only while observing.
+    void apply_own_possessions(const box::Possessions& possessions);
     // The ticket start() was given: a camp's end authenticates with world again on it (ProcessGame's
     // WorldAuthenticate with zoning 0 after exit reason 0x1e6).
     const WorldTicket& ticket() const { return ticket_; }

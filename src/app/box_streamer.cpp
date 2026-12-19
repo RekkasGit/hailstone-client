@@ -1,13 +1,16 @@
 #include "app/box_streamer.h"
 
+#include <algorithm>
 #include <limits>
 
 #include "game/spells.h"
 #include "net/aa_packets.h"
 #include "net/forwarding.h"
 #include "net/game_connection.h"
+#include "net/notice_packets.h"
 #include "net/opcodes.h"
 #include "net/spell_packets.h"
+#include "net/tribute_packets.h"
 #include "net/zone_packets.h"
 
 namespace hailstone::app {
@@ -101,6 +104,9 @@ void BoxStreamer::send_catchup(Clock::time_point now, const net::box::OwnState& 
                                std::span<const net::box::StreamPacket> packets, std::uint32_t zone_generation) {
     if (!opt_.send) return;
     // What was gathered before it goes first, numbered before the catch-up's end; nothing is held back after it.
+    // The possessions wait for after it: ahead of the catch-up a display has no copy to give them to, and takes them
+    // for a gap (a resync). They are sent again right after it.
+    possessions_pending_ = false;
     take_positions();
     flush(now, own);
     net::box::Header h;
@@ -110,6 +116,8 @@ void BoxStreamer::send_catchup(Clock::time_point now, const net::box::OwnState& 
     generation_ = zone_generation;
     own_sent_.reset(); // a copy built from nothing has none, and has it at once
     own_due_ = {};
+    possessions_pending_ = possessions_.has_value(); // nor the possessions
+    possessions_due_ = {};
     flush(now, own);
 }
 
@@ -129,6 +137,22 @@ void BoxStreamer::flush(Clock::time_point now, const net::box::OwnState& own) {
         own_sent_ = own;
         own_due_ = now + opt_.own_interval;
     }
+    if (possessions_pending_ && possessions_ && watch_ != net::box::Watch::None &&
+        (attached() || now >= possessions_due_)) {
+        net::box::Header h;
+        h.epoch = opt_.epoch;
+        h.zone_generation = generation_;
+        h.sequence = sequence_++;
+        opt_.send(net::box::encode_possessions(h, *possessions_));
+        possessions_pending_ = false;
+        possessions_due_ = now + opt_.own_interval;
+    }
+}
+
+void BoxStreamer::set_possessions(net::box::Possessions possessions) {
+    if (possessions_ == possessions) return;
+    possessions_ = std::move(possessions);
+    possessions_pending_ = true;
 }
 
 std::vector<net::box::StreamPacket> live_catchup_packets(const net::GameConnection& conn, std::int64_t unix_now,
@@ -189,6 +213,56 @@ std::vector<net::box::StreamPacket> live_catchup_packets(const net::GameConnecti
             }
             add(net::encode(p));
         }
+    }
+    // The target's and the pet's buff windows, whole lists with each buff's time left now.
+    auto buff_window = [&](std::uint32_t entity, const std::vector<std::pair<std::uint32_t, game::BuffSlot>>& list,
+                           net::Op op) {
+        net::BuffIcons icons;
+        icons.entity_id = entity;
+        icons.all_buffs = 1;
+        for (const auto& [slot, b] : list) {
+            net::BuffIconEntry e;
+            e.slot = slot;
+            e.spell_id = b.spell;
+            e.tics = game::buff_tics_left(b.tics, b.received_ms, now_ms);
+            e.num_hits = b.num_hits;
+            e.caster = b.caster_name;
+            icons.entries.push_back(std::move(e));
+        }
+        net::AppPacket p = net::encode(icons, true); // (OP_PetBuffWindow has OP_TargetBuffs' layout)
+        p.opcode = net::to_wire(op);
+        add(std::move(p));
+    };
+    const game::SpellState& spells = conn.spell_state();
+    if (spells.target_buffs_entity != 0) buff_window(spells.target_buffs_entity, spells.target_buffs, net::Op::TargetBuffs);
+    if (conn.pets().focused != 0) buff_window(conn.pets().focused, conn.pet_buffs(), net::Op::PetBuffWindow);
+    // Timers kept as the Unix second they are ready: the seconds left now, which the copy adds to its own clock.
+    if (unix_now >= 0 && unix_now <= std::numeric_limits<std::uint32_t>::max()) {
+        const auto now_s = static_cast<std::uint32_t>(unix_now);
+        for (std::size_t i = 0; i < spells.discipline_ready.size(); ++i)
+            if (spells.discipline_ready[i] > now_s)
+                add(net::encode(net::DisciplineTimer{static_cast<std::uint32_t>(i), spells.discipline_ready[i] - now_s}));
+        // The copy reads it back as its now - start + end (game::mechanics::gems::linked_reuse_ready).
+        for (std::size_t i = 1; i < spells.linked_ready.size(); ++i)
+            if (spells.linked_ready[i] > now_s)
+                add(net::encode(net::LinkedReuse{static_cast<std::uint32_t>(i), spells.linked_ready[i], now_s}));
+        // The item recast types, with ignore_casting so the copy takes them with no item being cast. Each item's own
+        // timer is in its inventory header, which the possessions carry.
+        for (std::int32_t type = 0; type < 100; ++type) {
+            const std::uint32_t ready = conn.item_recast_type_timer(type);
+            if (ready <= now_s) continue;
+            net::ItemRecastDelay d;
+            d.delay_s = ready - now_s;
+            d.type = static_cast<std::uint32_t>(type);
+            d.ignore_casting = true;
+            add(net::encode(d));
+        }
+    }
+    const auto& tribute = conn.tribute();
+    if (tribute.timer_ms != 0 || tribute.timer_at != 0) {
+        const std::int64_t left = tribute.time_left(now_ms);
+        add(net::encode_tribute_timer(static_cast<std::uint32_t>(
+            std::clamp<std::int64_t>(left, 0, std::numeric_limits<std::uint32_t>::max()))));
     }
     return out;
 }

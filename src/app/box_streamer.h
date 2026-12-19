@@ -6,7 +6,8 @@
 // run's presence uuid). What goes follows the display's watch (net::box::Watch): with none, the own state alone;
 // for a kept copy, the filtered stream with the position updates coalesced (the latest per spawn, at most every
 // position_interval); attached, everything forwarded as it comes. Unattached, the own state goes at most every
-// own_interval.
+// own_interval. While the display keeps a copy, the box's possessions (net::box::Possessions) go too when they
+// change, at the same rate, and after every catch-up.
 //
 // It builds the messages and hands them to `send`; the transport (the actors' mesh, to the display that asked) is
 // the caller's (2d).
@@ -51,8 +52,11 @@ public:
     void set_watch(net::box::Watch watch);
     net::box::Watch watch() const { return watch_; }
     bool attached() const { return watch_ == net::box::Watch::Attached; }
-    // Once a loop pass: the batch, if anything is in it, then the own state if it changed.
+    // Once a loop pass: the batch, if anything is in it, then the own state if it changed, then the possessions if
+    // they changed (set_possessions) and the display keeps a copy.
     void flush(Clock::time_point now, const net::box::OwnState& own);
+    // The box's possessions as they are now; the caller gives them only when they change (they are large).
+    void set_possessions(net::box::Possessions possessions);
 
     std::uint64_t next_sequence() const { return sequence_; }
     // The catch-up (a display's resync, step 1e): what is gathered goes first, then begin, the parts of `packets` and
@@ -73,13 +77,17 @@ private:
     Clock::time_point positions_due_{};
     Clock::time_point own_due_{};
     std::optional<net::box::OwnState> own_sent_;
+    std::optional<net::box::Possessions> possessions_; // the latest
+    bool possessions_pending_ = false;                  // not sent since they changed, or since a catch-up
+    Clock::time_point possessions_due_{};
 };
 
 // The packets a catch-up makes from the box's live state instead of its log (forwarding table "live"): the time of
-// day, the AA table, the abilities owned, AA experience and the AA timers started, and every buff slot (a fresh
-// time left, or removed when empty). `unix_now`: the system clock's seconds; `now_ms`: GameConnection::now_ms().
-// Not yet made: the target's and the pet's buffs (TargetBuffs, PetBuffWindow; they come again with the next target
-// or pet change) and the discipline, linked, item recast, tribute, mercenary and task timers.
+// day, the AA table, the abilities owned, AA experience and the AA timers started, every buff slot (a fresh time
+// left, or removed when empty), the target's and the pet's buff windows, and the discipline, linked reuse, item
+// recast type and tribute timers, each with its time left now. `unix_now`: the system clock's seconds; `now_ms`:
+// GameConnection::now_ms(). The mercenary and task timers are not made: the client keeps nothing from them (it has no
+// OP_MercenaryTimer handler and only sends OP_TaskTimers). The possessions go in a message of their own.
 std::vector<net::box::StreamPacket> live_catchup_packets(const net::GameConnection& conn, std::int64_t unix_now,
                                                          std::int64_t now_ms);
 

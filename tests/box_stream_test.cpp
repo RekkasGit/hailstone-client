@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <random>
+#include <span>
 #include <vector>
 
 #include "app/box_streamer.h"
@@ -304,4 +305,65 @@ TEST_CASE("Box streamer: attached, the own state goes at once; back to no watch,
     s.set_watch(box::Watch::None);
     s.flush(now + 1s, moved);
     CHECK(sink.got.empty());
+}
+
+namespace {
+box::Possessions possessions(std::uint8_t mark) {
+    box::Possessions p;
+    p.inventory = {std::byte{1}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{mark}};
+    p.carried = {1, 2, 3, 4};
+    p.cursor = {5, 6, 7, 8};
+    p.bank = {9, 10, 11, 12};
+    p.shared_platinum = 13;
+    return p;
+}
+std::size_t count_kind(const Sink& sink, box::Kind k) {
+    std::size_t n = 0;
+    for (const auto& m : sink.got) n += m.header.kind == k;
+    return n;
+}
+} // namespace
+
+TEST_CASE("Box stream: the possessions round trip; a short one or an inventory past its bytes is refused") {
+    const auto bytes = box::encode_possessions(header(), possessions(7));
+    const auto m = box::parse_box_message(bytes);
+    REQUIRE(m);
+    CHECK(m->header.kind == box::Kind::OwnPossessions);
+    REQUIRE(m->possessions);
+    CHECK(*m->possessions == possessions(7));
+    for (std::size_t n = 0; n < bytes.size(); ++n) CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
+    auto longer = bytes;
+    longer[box::kHeaderSize] = std::byte{0xff}; // the inventory's length, past what follows
+    CHECK_FALSE(box::parse_box_message(longer));
+}
+
+TEST_CASE("Box streamer: possessions go to a kept copy when they change, at most every interval, and after a catch-up") {
+    Sink sink;
+    auto s = streamer(sink, box::Watch::None);
+    const auto now = app::BoxStreamer::Clock::now();
+    s.set_possessions(possessions(1));
+    s.flush(now, own());
+    CHECK(count_kind(sink, box::Kind::OwnPossessions) == 0); // no copy kept: the own state alone
+    s.set_watch(box::Watch::Copy);
+    s.flush(now + 200ms, own());
+    CHECK(count_kind(sink, box::Kind::OwnPossessions) == 1);
+    s.set_possessions(possessions(1)); // the same: nothing new
+    s.flush(now + 210ms, own());
+    CHECK(count_kind(sink, box::Kind::OwnPossessions) == 1);
+    s.set_possessions(possessions(2));
+    s.flush(now + 250ms, own()); // within the 100 ms interval of the last (+200 ms)
+    CHECK(count_kind(sink, box::Kind::OwnPossessions) == 1);
+    s.flush(now + 300ms, own());
+    REQUIRE(count_kind(sink, box::Kind::OwnPossessions) == 2);
+    CHECK(sink.got.back().possessions == possessions(2));
+    // A catch-up: a copy built from nothing has them again, after the catch-up's end.
+    sink.got.clear();
+    s.send_catchup(now + 510ms, own(), {}, 1);
+    REQUIRE_FALSE(sink.got.empty());
+    CHECK(sink.got.back().header.kind == box::Kind::OwnPossessions);
+    // Attached, a change goes at once.
+    s.set_watch(box::Watch::Attached);
+    s.set_possessions(possessions(3));
+    s.flush(now + 511ms, own());
+    CHECK(sink.got.back().possessions == possessions(3));
 }

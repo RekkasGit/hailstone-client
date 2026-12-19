@@ -27,12 +27,14 @@
 #include "core/log.h"
 #include "core/path_utf8.h"
 #include "core/wipe.h"
+#include "game/bank.h"
 #include "game/cameras.h"
 #include "game/coords.h"
 #include "game/spawn_heights.h"
 #include "game/mounts.h"
 #include "nav/zone_nav.h"
 #include "net/actor_bus.h"
+#include "net/item_packets.h"
 #include "platform/crash_log.h"
 #include "platform/credentials.h"
 #include "platform/paths.h"
@@ -565,6 +567,14 @@ void BoxLogin::update() {
             }
             streamer_->send_catchup(now, own_state(), packets, conn_ ? conn_->xtargets().zone : 0);
         }
+        // The possessions, built again when they changed (the encoding of a whole inventory is not for every pass).
+        if (conn_) {
+            const PossessionsKey key = possessions_key();
+            if (possessions_key_ != key) {
+                possessions_key_ = key;
+                streamer_->set_possessions(possessions());
+            }
+        }
         streamer_->flush(now, own_state());
     }
 }
@@ -597,6 +607,42 @@ void BoxLogin::set_stream_sink(std::function<void(std::vector<std::byte>)> send)
     o.epoch = net::box::epoch_from_uuid(net::actors::new_uuid()).value_or(net::box::Epoch{});
     o.send = std::move(send);
     streamer_ = std::make_unique<BoxStreamer>(std::move(o));
+}
+
+BoxLogin::PossessionsKey BoxLogin::possessions_key() const {
+    PossessionsKey k;
+    if (!conn_) return k;
+    const net::box::Possessions coins = possession_coins();
+    k.conn = conn_.get();
+    k.revision = conn_->inventory().revision();
+    k.carried = coins.carried;
+    k.cursor = coins.cursor;
+    k.bank = coins.bank;
+    k.shared_platinum = coins.shared_platinum;
+    return k;
+}
+
+net::box::Possessions BoxLogin::possession_coins() const {
+    net::box::Possessions p;
+    if (!conn_) return p;
+    const net::Coins& c = conn_->coins();
+    p.carried = {c.platinum, c.gold, c.silver, c.copper};
+    const auto& cursor = conn_->cursor_coins(); // by wire coin type, 0 copper .. 3 platinum
+    p.cursor = {cursor[3], cursor[2], cursor[1], cursor[0]};
+    const game::BankCoins& bank = conn_->bank_coins();
+    p.bank = {bank.platinum, bank.gold, bank.silver, bank.copper};
+    p.shared_platinum = bank.shared_platinum;
+    return p;
+}
+
+net::box::Possessions BoxLogin::possessions() const {
+    net::box::Possessions p = possession_coins();
+    if (!conn_) return p;
+    std::vector<net::Item> items;
+    items.reserve(conn_->inventory().items().size());
+    for (const auto& [key, item] : conn_->inventory().items()) items.push_back(item);
+    p.inventory = net::encode_char_inventory(items).data;
+    return p;
 }
 
 net::box::OwnState BoxLogin::own_state() const {
@@ -697,6 +743,7 @@ void BoxLogin::update_login() {
         if (setup_.adjust_ticket) setup_.adjust_ticket(ticket);
         conn_ = std::make_unique<net::GameConnection>(game_, setup_.options);
         catchup_.clear(); // a new login: nothing of the last one's
+        possessions_key_.reset();
         // As the window's (ClientApp::apply_options): hailstone.ini's game.send_stop_at_once.
         conn_->set_send_stop_at_once(body_.config().get_bool("game.send_stop_at_once", true));
         conn_->start(ticket);

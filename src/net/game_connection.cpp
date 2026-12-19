@@ -1501,6 +1501,7 @@ void GameConnection::observe_zone_change() {
 
 void GameConnection::apply_own_state(const box::OwnState& own) {
     if (!observing_) return;
+    invalidate_character(); // (the MQ TLOs' cached character reads what changes here)
     if (!own.character.empty()) character_ = own.character;
     // Recorded, not acted on: the box made the target's requests (set_target's OP_TargetMouse and the buff
     // window's), and their answers come in its stream.
@@ -1531,6 +1532,18 @@ void GameConnection::apply_own_state(const box::OwnState& own) {
         it->second.position = position_;
         it->second.heading = heading_;
     }
+}
+
+void GameConnection::apply_own_possessions(const box::Possessions& possessions) {
+    if (!observing_) return;
+    invalidate_character();
+    handle_zone(AppPacket(to_wire(Op::CharInventory), possessions.inventory));
+    coins_ = {possessions.carried[0], possessions.carried[1], possessions.carried[2], possessions.carried[3]};
+    // cursor_coins_ is by wire coin type, 0 copper .. 3 platinum.
+    for (std::size_t type = 0; type < cursor_coins_.size(); ++type) cursor_coins_[type] = possessions.cursor[3 - type];
+    bank_coins_ = {possessions.bank[0], possessions.bank[1], possessions.bank[2], possessions.bank[3],
+                   possessions.shared_platinum};
+    invalidate_character();
 }
 
 std::uint32_t GameConnection::classes_mask(const std::string& name) const {

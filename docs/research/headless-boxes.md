@@ -209,6 +209,9 @@ Box to display:
   mesh's high water mark.
 - **Own state**: the box's own state ("Prior work"), the whole record each time it changes. It is small, so a lost
   one is mended by the next.
+- **Own possessions**: the box's items (as an `OP_CharInventory`) and its carried, cursor and bank coins, the whole
+  record each time they change, while the display keeps a copy. The box moves its items and coin itself, so the
+  stream's packets do not carry those changes.
 - **Catch-up begin, part, end**: the catch-up log in parts of at most 1 MiB. The end carries the sequence the live
   stream goes on from.
 - **Chat snapshot**: sent on attach, in step with the stream ("Attaching").
@@ -749,10 +752,26 @@ Measurements are made in the step whose decision they inform, not before any cod
        nobody watches sends only its own state while logging its zone-in, and a watch then brings the catch-up and a
        copy equal to the box's without a resync asked; a watch before the start brings the catch-up unasked, then the
        live messages in one sequence from its end.
-   - 2c, the catch-up's gaps, made from live state at the catch-up as buffs already are. Not started. The target's
-     and pet's buffs; the discipline, linked, item recast, tribute, mercenary and task timers; money and the
-     inventory changed after the zone-in by a `drop` transaction (merchant, trade, loot), as an `OP_CharInventory` of
-     the live items and a money update. Tested: a copy built after each of these equals the box's.
+   - 2c, the catch-up's gaps. Done:
+     - `live_catchup_packets` also makes the target's and the pet's buff windows (`OP_TargetBuffs`,
+       `OP_PetBuffWindow`: the whole list, each buff's time left now) and the discipline, linked reuse, item recast
+       type and tribute timers (their time left now; an item recast with `ignore_casting`, so the copy takes it with
+       no item cast). New server-direction encoders for `OP_DisciplineTimer`, `OP_LinkedReuse`, `OP_ItemRecastDelay`
+       and `OP_TributeTimer`.
+     - Not made, because the client keeps nothing from them: the mercenary timer (no handler) and the task timers
+       (only sent, as a request).
+     - Items and coin go further than the catch-up: the box moves them itself (a move the client applies, its
+       inventory reconcile), so a copy kept live would miss them too. A message of their own, `OwnPossessions`
+       (`net::box::Possessions`): the inventory as an `OP_CharInventory` body, which re-encodes a decoded item to the
+       same bytes, and the carried, cursor and bank coins. The box builds it again only when the inventory's revision
+       or a coin pile changes; the streamer sends it while the display keeps a copy, at the own state's rate
+       unattached, at once attached and after every catch-up. The copy applies it (`apply_own_possessions`) through
+       its `OP_CharInventory` handler; each item's own recast time is in its inventory header.
+     - Tested: the four encoders round trip; the possessions round trip and a short one or one whose inventory
+       passes its bytes is refused; the streamer sends them only for a copy, on change, at most every interval,
+       after a catch-up and at once attached; a catch-up gives a fresh copy the box's discipline, linked, item recast
+       and tribute timers and its target's and pet's buffs; against the mock, every copy now also equals the box's
+       inventory and coins, and platinum the box moves from its cursor into its inventory reaches a copy kept live.
    - 2d, the transport. Not started. The stream, the watch message and resyncs over the actors' mesh, each box's
      messages on a topic of their own; which boxes there are, and their characters, from their presence files.
      Tested: a box and a

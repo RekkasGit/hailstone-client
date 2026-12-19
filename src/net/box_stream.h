@@ -39,6 +39,7 @@ enum class Kind : std::uint16_t {
     CatchupBegin = 3,
     CatchupPart = 4,
     CatchupEnd = 5,
+    OwnPossessions = 6, // the box's items and coin, the whole record each time they change
     // Display to box: build my copy again (the header's epoch is the copy's, its sequence the last good one).
     Resync = 16,
     // Display to box: what the display wants of this box (Watch below). The header's epoch and sequence are unused.
@@ -97,10 +98,21 @@ struct OwnState {
     bool operator==(const OwnState&) const = default;
 };
 
+// The box's possessions (2c). The box moves its items and coin itself (the client applies a move and its inventory
+// reconcile keeps the books), so the stream's packets do not carry them: a copy has them from here, kept live or
+// built from a catch-up. Coins as platinum, gold, silver, copper.
+struct Possessions {
+    std::vector<std::byte> inventory; // the body of an OP_CharInventory of every item the box has, its banks' too
+    std::array<std::uint32_t, 4> carried{}, cursor{}, bank{};
+    std::uint32_t shared_platinum = 0;
+    bool operator==(const Possessions&) const = default;
+};
+
 struct Message {
     Header header;
     std::vector<StreamPacket> packets; // Kind::Packets, Kind::CatchupPart
     std::optional<OwnState> own;       // Kind::OwnState
+    std::optional<Possessions> possessions; // Kind::OwnPossessions
     std::uint32_t catchup_parts = 0;   // Kind::CatchupBegin, Kind::CatchupEnd
     std::uint64_t live_sequence = 0;   // Kind::CatchupEnd
     Watch watch = Watch::None;         // Kind::Watch
@@ -110,6 +122,7 @@ struct Message {
 // (packets_size gives a batch's size).
 std::vector<std::byte> encode_packets(Header header, std::span<const StreamPacket> packets);
 std::vector<std::byte> encode_own_state(Header header, const OwnState& own);
+std::vector<std::byte> encode_possessions(Header header, const Possessions& p);
 std::size_t packets_size(std::span<const StreamPacket> packets);
 std::vector<std::byte> encode_catchup_begin(Header header, std::uint32_t parts);
 std::vector<std::byte> encode_catchup_part(Header header, std::span<const StreamPacket> packets);

@@ -9,7 +9,10 @@
 #include "net/box_catchup.h"
 #include "net/box_receiver.h"
 #include "net/box_stream.h"
+#include "net/notice_packets.h"
 #include "net/opcodes.h"
+#include "net/spell_packets.h"
+#include "net/tribute_packets.h"
 #include "net/zone_packets.h"
 
 using namespace hailstone;
@@ -236,4 +239,26 @@ TEST_CASE("Stream receiver: a message of a newer zone generation says the box ch
     CHECK_FALSE(r.receive(box.live(Op::HPUpdate), now).zone_changed);
     // A watch is the display's, never part of the box's stream: as a gap.
     CHECK(r.receive(box::encode_watch(box.h, box::Watch::Copy), now).resync);
+}
+
+TEST_CASE("Catch-up: the timer packets it makes from live state round trip") {
+    const auto d = decode_discipline_timer(encode(DisciplineTimer{3, 600}));
+    REQUIRE(d);
+    CHECK(d->timer_id == 3);
+    CHECK(d->seconds == 600);
+    CHECK(encode(DisciplineTimer{}).data.size() == 12);
+    const auto l = decode_linked_reuse(encode(LinkedReuse{5, 2000, 1700}));
+    REQUIRE(l);
+    CHECK(l->timer_id == 5);
+    CHECK(l->end_time == 2000);
+    CHECK(l->start_time == 1700);
+    const auto r = decode_item_recast_delay(encode(ItemRecastDelay{120, 7, true}));
+    REQUIRE(r);
+    CHECK(r->delay_s == 120);
+    CHECK(r->type == 7);
+    CHECK(r->ignore_casting);
+    CHECK(encode(ItemRecastDelay{}).data.size() == 12);
+    const auto t = decode_tribute_timer(encode_tribute_timer(90'000));
+    REQUIRE(t);
+    CHECK(*t == 90'000);
 }
