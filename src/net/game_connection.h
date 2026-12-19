@@ -147,6 +147,9 @@ namespace hailstone::game { struct ShadowStepWorld; }
 namespace hailstone::plugin { class Hooks; }
 namespace hailstone::net::box { struct OwnState; struct Possessions; }
 
+namespace hailstone::game { struct HeightTables; }
+namespace hailstone::game::mechanics { struct GameTables; }
+
 namespace hailstone::net {
 
 struct MemorizeSpell;
@@ -396,12 +399,39 @@ struct PlayerStatus {
     bool berserk = false;
 };
 
+// The game folder's tables a GameConnection reads and never changes: the string tables (eqstr, dbstr), the spell
+// table as spells_us.txt has it, SkillCaps and BaseData, the race heights (racedata.txt, moddat.ini), the character
+// property sets, npct.ini's tint count and eqclient.ini's UseLuclinElementals.
+//
+// Loaded once (load) and shared, read-only, by every connection given them (ConnectionOptions::files): the display's
+// own and its copies of the headless boxes (app/box_copies.h), which would otherwise each hold the same tables, some
+// 60 MB with a full game folder (docs/research/headless-boxes.md, step 2f). Nothing here is written after load, and
+// no const member keeps a cache, so connections on different threads read them at once. A server's spell definitions
+// (a Hailstone extension) go into a connection's own copy of the spell table, never into this one.
+//
+// Shared within one process only: across processes (each box) they need a flat form in the shared cache (step 7).
+struct GameFiles {
+    game::EqStrings strings;
+    std::shared_ptr<const game::SpellTable> spells;               // never null after load
+    std::shared_ptr<const game::mechanics::GameTables> tables;    // never null after load (empty without the files)
+    std::shared_ptr<const game::HeightTables> heights;            // never null after load
+    game::CharacterPropertySets property_sets;
+    std::size_t npc_tint_count = 0;
+    bool luclin_elementals = true;
+
+    // Reads them from `game` as it is now (its overlay included), with the warnings a connection's load gives.
+    static std::shared_ptr<const GameFiles> load(const GameDir& game);
+};
+
 struct ConnectionOptions {
     // The plugins' extensions (game/server_ext_chain.h, plugin/native_plugins.h): asked first, each member while it
     // says it is active. Null: none.
     std::shared_ptr<game::ServerExtension> plugins;
     // Called with every zone packet before it is handled (tools: packet captures; the headless box's stream).
     std::function<void(const AppPacket&)> zone_packet_tap;
+    // The game folder's tables, loaded once and shared read-only (GameFiles, net/game_connection.h): the display's copies of the
+    // headless boxes share one load. Null: the connection loads its own from the GameDir it is given.
+    std::shared_ptr<const GameFiles> files;
     // Whether the sound, effect, weather, missile and other cues only a drawn client takes are kept for it (the
     // take_*() calls). Off for a connection no one draws (the headless box, the display's copies): they are let go at
     // the end of every update().
@@ -677,7 +707,7 @@ public:
     // the GameDir it gave the connection, then calls reload_game_files().
     bool take_server_files_changed() { return std::exchange(server_files_changed_, false); }
     // Reads the connection's own game files again (the constructor's: strings, spells, race data; the stat tables).
-    void reload_game_files();
+    void reload_game_files(); // (always from the folder: never the shared ones it was given)
     std::optional<ChatEvent> poll_chat();
     void set_chat_speech_enabled(bool enabled) { chat_speech_enabled_ = enabled; }
     // A line the UI prints (CEverQuest::dsp_chat): `rgb` 0 for the system colour, or a chat colour index (`color`, as
@@ -1881,8 +1911,10 @@ public:
         return world_.player_id != 0 && spells_.target_buffs_entity == world_.player_id;
     }
     // eqstr_us.txt / dbstr_us.txt (spell descriptions are dbstr type 6).
-    const game::EqStrings& strings() const { return strings_; }
-    const game::CharacterPropertySets& character_property_sets() const { return character_property_sets_; }
+    const game::EqStrings& strings() const { return files_->strings; }
+    const game::CharacterPropertySets& character_property_sets() const { return files_->property_sets; }
+    // The game folder's tables this connection reads (shared with others given the same, ConnectionOptions::files).
+    const std::shared_ptr<const GameFiles>& game_files() const { return files_; }
     // The player's classes as a bit mask: server_class_mask(), else the profile's class; with a new class's stock
     // class added (game::rules_class_mask).
     std::uint32_t player_class_mask() const;
@@ -4196,9 +4228,9 @@ private:
     bool zone_change_pending_ = false;
     ZoneChange zone_change_request_; // the pending request, for "not ready" retries
     std::chrono::steady_clock::time_point zone_change_started_{}, zone_change_sent_{}, zone_change_retry_at_{};
-    game::EqStrings strings_;
-    std::size_t npc_tint_count_ = 0;
-    game::CharacterPropertySets character_property_sets_;
+    // The game folder's tables (GameFiles, net/game_connection.h): loaded here, or the ones ConnectionOptions::files shares.
+    std::shared_ptr<const GameFiles> files_;
+    void use_game_files(std::shared_ptr<const GameFiles> files);
 
     // Movement sending.
     glm::vec3 position_{0.0f};
@@ -4764,7 +4796,6 @@ private:
     game::CameraShake camera_shake_{[] { return std::rand() & game::kCameraShakeRandMax; }};
     bool aa_requested_ = false;
     std::uint32_t aa_buy_all_ = 0; // the rank a client-side "buy all ranks" is waiting on (0: none)
-    mutable std::unique_ptr<game::mechanics::GameTables> tables_; // SkillCaps / BaseData, shared by character rules
     std::int64_t sat_down_ms_ = 0;  // the spawn's +0x374: when the player sat down (0 standing)
     bool was_sitting_ = false;
     std::uint32_t tick_rand_ = 0;   // the buff tick's rand() state

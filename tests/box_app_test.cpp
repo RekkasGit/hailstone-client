@@ -927,10 +927,24 @@ TEST_CASE("box: the display's worker keeps every box's own state and one copy; d
         return gone && same();
     }));
 
+    // The copy reads game files loaded once on the worker (none were given), not its own load.
+    std::shared_ptr<const net::GameFiles> files;
+    copies->with_copy([&](const net::GameConnection& c) { files = c.game_files(); });
+    REQUIRE(files);
+
     // Dropped: no copy, and the box's watch back to none.
     copies->keep(std::nullopt);
     REQUIRE(until([&] { return !copies->copy_state() && rig.box.streamer()->watch() == net::box::Watch::None; }));
     CHECK_FALSE(copies->with_copy([](const net::GameConnection&) {}));
+
+    // Kept again: a new copy, the same game files.
+    copies->keep(epoch);
+    REQUIRE(until(same));
+    std::shared_ptr<const net::GameFiles> again;
+    copies->with_copy([&](const net::GameConnection& c) { again = c.game_files(); });
+    CHECK(again == files);
+    copies->keep(std::nullopt);
+    REQUIRE(until([&] { return !copies->copy_state(); }));
 
     // A box gone: its own state forgotten.
     copies->set_boxes({});

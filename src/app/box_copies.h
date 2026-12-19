@@ -87,6 +87,7 @@ public:
     };
 
     // The link opened and the worker started; nullptr (and `error`) when the link cannot open. `game` outlives it.
+    // `options.files`: the game files every copy reads (the window's connection's); none: loaded once on the worker.
     static std::unique_ptr<BoxCopies> open(const GameDir& game, net::ConnectionOptions options, std::string& error);
     ~BoxCopies(); // the worker stopped, the copies dropped
     BoxCopies(const BoxCopies&) = delete;

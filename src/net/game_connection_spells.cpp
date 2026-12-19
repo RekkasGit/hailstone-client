@@ -145,7 +145,7 @@ bool GameConnection::knows_discipline(std::uint32_t id) const {
 }
 
 void GameConnection::spell_message(std::uint32_t eqstr, std::vector<std::string> args, std::uint32_t color) {
-    chat(ChatEvent::Kind::Spell, strings_.format(eqstr, args), 0, color);
+    chat(ChatEvent::Kind::Spell, files_->strings.format(eqstr, args), 0, color);
 }
 
 void GameConnection::init_spells_from_profile(bool zone_reentry) {
@@ -584,7 +584,7 @@ int GameConnection::spell_landing_slot(std::uint32_t spell, std::optional<std::u
         ctx.world = &world_;
         ctx.spell_state = &state;
         ctx.character = &ch;
-        ctx.strings = &strings_;
+        ctx.strings = &files_->strings;
         ctx.class_id = rules_class();
         ctx.level = pstatus_.level;
         ctx.mana = static_cast<std::int32_t>(pstatus_.mana);
@@ -1640,10 +1640,10 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
                     std::string text;
                     if (!bard) {
                         const std::array<std::string, 1> args{who};
-                        text = strings_.format(12206, args); // %1 begins to cast a spell.
+                        text = files_->strings.format(12206, args); // %1 begins to cast a spell.
                     } else if (sp && !sp->cast_by_other.empty()) {
                         const std::array<std::string, 2> args{who, sp->cast_by_other};
-                        text = strings_.format(12207, args);
+                        text = files_->strings.format(12207, args);
                     }
                     // StartCasting @0x522b76: Spell Awareness identifies another caster's spell through five
                     // levels above the player. Group (8) or raid (23) suffices; a GM sees it independently.
@@ -1674,7 +1674,7 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
             ended.kind = SoundCue::Kind::CastInterrupted;
             ended.source = ic->spawn_id;
             presentation_.sound_cues.push_back(ended);
-            chat(ChatEvent::Kind::Spell, strings_.format(ic->message_id, ic->args), 0, 289); // spell failures
+            chat(ChatEvent::Kind::Spell, files_->strings.format(ic->message_id, ic->args), 0, 289); // spell failures
         }
         break;
     case Op::Buff:
@@ -1847,7 +1847,7 @@ void GameConnection::land_spell_on_me(const Action& a, std::int64_t now) {
     ctx.world = &world_;
     ctx.spell_state = &spells_;
     ctx.character = &ch;
-    ctx.strings = &strings_;
+    ctx.strings = &files_->strings;
     ctx.class_id = rules_class();
     ctx.level = pstatus_.level;
     ctx.mana = static_cast<std::int32_t>(pstatus_.mana);

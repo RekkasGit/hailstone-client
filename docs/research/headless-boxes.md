@@ -69,8 +69,9 @@ joining it is their form: each is heap objects built per process, so each needs 
 |---|---|---|---|
 | Collision (`game::CollisionMesh`) | `std::vector<CollisionTriangle>`, a per-triangle light array, grids as `unordered_map<int64_t, std::vector<uint32_t>>` and `unordered_map<int64_t, GroundSubgrid>` | the triangles as one array; each grid as sorted cell keys and offsets into one index array; read with `ByteReader` or checked views, as the animation keys are | fully, by every box in the zone |
 | Navmesh (`nav::NavMesh`) | built once with Recast from the zone's collision and kept in `cache/navmesh/<server profile>/<zone>.navmesh` (docs/navigation.md "Cache"); each process reads the file onto its heap and copies each tile into Detour's own allocation | not planned | no: each box keeps its own copy (below) |
-| Spell table (`game::SpellTable`) | `unordered_map<uint32_t, SpellData>`; `SpellData` holds several `std::string`s | fixed-size numeric columns, strings as offsets into one pool, an id index; keyed by the source file's hash | fully, by every box whatever its zone |
-| String tables (eqstr, dbstr) | likely as the spell table (not checked) | as the spell table | fully |
+| Spell table (`game::SpellTable`) | `unordered_map<uint32_t, SpellData>`; `SpellData` holds eight `std::string`s and its numeric columns; indexes by name (`unordered_map<std::string, std::vector<uint32_t>>`), by group and by CRC. Lazarus's `spells_us.txt`: 28 MB, 41,410 spells | fixed-size numeric columns, strings as offsets into one pool, an id index and sorted name and group indexes; keyed by the source file's hash. `SpellTable::get` hands out `const SpellData*` whose strings are read across the client: their text fields become views into the pool, or the flat form is read through accessors | fully, by every box whatever its zone |
+| String tables (eqstr, dbstr; `game::EqStrings`) | two `unordered_map`s of `std::string` (Lazarus: dbstr 6.3 MB, eqstr 0.4 MB) | as the spell table's strings | fully |
+| SkillCaps, BaseData (`GameTables`); race heights, property sets | heap tables, parsed (SkillCaps 0.85 MB of text) | not checked | likely, once flat |
 
 - Collision: the queries keep their behaviour; only the storage under them changes. It is already the next candidate
   in docs/research/shared-asset-memory.md.
@@ -83,6 +84,11 @@ joining it is their form: each is heap objects built per process, so each needs 
 
 Order: measure a box first (step 1a) to see which of these is large per process; then collision and the spell table,
 which share fully once flat.
+
+Measured in 2f: a `GameConnection`'s game files (the last four rows together) keep about 62 MB resident with
+Project Lazarus's folder, and ask for 129 MB while parsing, in every box's process. Within one process they are
+shared already (`net::GameFiles`, step 2e/2f: the display's own connection and its copies); across processes they
+need the flat form. Not yet measured: the share of each table (the spell table is likely most of it).
 
 ### The played character is a box too
 
@@ -870,10 +876,17 @@ Measurements are made in the step whose decision they inform, not before any cod
 
      - What they say: a copy's cost is the game files every `GameConnection` loads for itself, not the zone. The
        zone's state is under a megabyte and builds in a few milliseconds; the files take about a third of a second
-       and some 60-80 MB, for every copy and for the box too. Loaded once and shared read-only (the display's own
-       connection's and its copies'), a copy would cost about a megabyte and build in milliseconds, so a copy built
-       on attach would be no wait and more than one could stay live cheaply. Which to do, and whether step 7's shared
-       data (now "the spell table in the shared cache") takes in the game files, is open: the user's call.
+       and some 60-80 MB (129 MB asked for while parsing), for every copy and for every box. Zoning reloads none of
+       it (a connection keeps its files; a copy follows with `observe_zone_change`); a copy pays it when it is made,
+       and so on a watch and on every resync, which builds its connection again.
+     - Decided (2026-12-19): the memory, not the third of a second, is what matters. Within one process the files are
+       shared now (`net::GameFiles` in `net/game_connection.h`, below); across the boxes' processes they need a flat form, which is step 7's.
+     - `net::GameFiles` (`net/game_connection.h`): the string tables, the spell table as the file has it, SkillCaps and BaseData, the race
+       heights, the property sets, npct's tint count and UseLuclinElementals, loaded once and read-only. A connection
+       given one (`ConnectionOptions::files`) reads it; one given none loads its own, as before;
+       `reload_game_files` always reads the folder again, for that connection alone. A server's spell definitions go
+       into the connection's own copy of the spell table, as they did. The display's copies all read the window's
+       connection's, or one load made on the worker when the window has no connection.
      - Found by it: the copy worked out the player's own spawn's HP percent from the own state's HP each time, which
        the box never does (its 1 s and 6 s ticks change the HP without it); with the real game files the two then
        differed (87 for 86). The copy now leaves the percent to what sets it in the box: the forwarded server HP

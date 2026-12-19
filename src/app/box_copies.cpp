@@ -70,7 +70,7 @@ struct BoxCopiesWorker {
     BoxCopiesWorker(const GameDir& g, net::ConnectionOptions o) : game(g), options(std::move(o)) {}
 
     const GameDir& game;
-    const net::ConnectionOptions options;
+    net::ConnectionOptions options; // (its game files loaded on the worker with the first copy, when none were given)
     core::LoopWake wake; // (before the link, which notifies it)
     std::unique_ptr<net::box::DisplayLink> link; // the worker's alone, but for its port
     std::thread thread;
@@ -108,6 +108,8 @@ void BoxCopiesWorker::make_copy(Clock::time_point now) {
     if (!kept) return;
     const auto it = boxes.find(*kept);
     if (it == boxes.end()) return; // (made once its status is read)
+    // Every copy reads the same game files: the window's connection's when it gave them, else one load here.
+    if (!options.files) options.files = net::GameFiles::load(game);
     {
         std::lock_guard g(copy_mutex);
         if (copy && copy_epoch == *kept) return;

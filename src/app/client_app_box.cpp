@@ -235,7 +235,10 @@ void ClientApp::update_box_display() {
             box_display_failed_ = true;
             return;
         }
-        box_copies_ = BoxCopies::open(game_, {}, error);
+        // The copies read the window's own connection's game files rather than load their own (GameFiles, net/game_connection.h).
+        net::ConnectionOptions copy_options;
+        if (conn_) copy_options.files = conn_->game_files();
+        box_copies_ = BoxCopies::open(game_, std::move(copy_options), error);
         if (!box_copies_) {
             log::warn("box: the boxes' copies stay off: {}", error);
             box_display_lock_.release();
