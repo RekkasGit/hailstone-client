@@ -171,6 +171,8 @@ std::vector<std::byte> encode_own_state(Header header, const OwnState& own) {
     w.le(flags);
     w.le(own.hp);
     w.le(own.max_hp);
+    w.le(own.hp_items);
+    w.le(own.max_hp_items);
     for (const std::uint32_t v : {own.mana, own.max_mana, own.endurance, own.max_endurance}) w.le(v);
     return w.take();
 }
@@ -243,6 +245,8 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             o.running = (flags & kRunning) != 0;
             o.hp = r.le<std::int64_t>();
             o.max_hp = r.le<std::int64_t>();
+            o.hp_items = r.le<std::int64_t>();
+            o.max_hp_items = r.le<std::int64_t>();
             o.mana = r.le<std::uint32_t>();
             o.max_mana = r.le<std::uint32_t>();
             o.endurance = r.le<std::uint32_t>();

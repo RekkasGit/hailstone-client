@@ -94,6 +94,9 @@ struct OwnState {
     std::int8_t owner_status = 0;
     bool dead = false, auto_attack = false, auto_fire = false, running = true;
     std::int64_t hp = 0, max_hp = 0;
+    // What the box's worn items add to them, which the client works out from its character sheet and the server's
+    // points leave out (GameConnection::set_own_hp_items): the player's own spawn shows the sum.
+    std::int64_t hp_items = 0, max_hp_items = 0;
     std::uint32_t mana = 0, max_mana = 0, endurance = 0, max_endurance = 0;
     bool operator==(const OwnState&) const = default;
 };

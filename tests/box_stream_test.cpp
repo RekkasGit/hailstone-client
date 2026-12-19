@@ -45,6 +45,8 @@ box::OwnState own() {
     o.running = false;
     o.hp = 5'000'000'000;
     o.max_hp = 6'000'000'000;
+    o.hp_items = 120;
+    o.max_hp_items = 150;
     o.mana = 10;
     o.max_mana = 20;
     o.endurance = 30;

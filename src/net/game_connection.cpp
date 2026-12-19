@@ -1524,7 +1524,10 @@ void GameConnection::apply_own_state(const box::OwnState& own) {
     running_ = own.running;
     auto it = world_.spawns.find(world_.player_id);
     if (it != world_.spawns.end()) it->second.stand_state = own.stand_state;
-    set_own_spawn_hp();
+    // The player's spawn's HP percent is left to what sets it in the box too: the server's HP packets (forwarded) and a
+    // change in the worn items' HP (the box's character sheet's; a copy has none). The 1 s and 6 s ticks change the
+    // HP without it, so a percent worked out here from the own state's HP would differ from the box's.
+    set_own_hp_items(own.hp_items, own.max_hp_items);
     // As set_player_motion: a dead player's spawn is its corpse, which the server places.
     if (pstatus_.dead) return;
     position_ = {own.x, own.y, own.z};

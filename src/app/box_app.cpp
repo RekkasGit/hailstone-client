@@ -685,6 +685,8 @@ net::box::OwnState BoxLogin::own_state() const {
     o.running = conn_->running();
     o.hp = st.hp;
     o.max_hp = st.max_hp;
+    o.hp_items = conn_->own_hp_items().cur;
+    o.max_hp_items = conn_->own_hp_items().max;
     o.mana = st.mana;
     o.max_mana = st.max_mana;
     o.endurance = st.endurance;

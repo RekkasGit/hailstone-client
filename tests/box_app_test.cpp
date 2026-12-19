@@ -4,6 +4,8 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <functional>
@@ -12,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -36,10 +39,13 @@
 #include "net/trade_packets.h"
 #include "net/tribute_packets.h"
 #include "app/vehicle_hulls.h"
+#include "core/byte_io.h"
 #include "assets/character.h"
 #include "game/race_models.h"
+#include "fuzz_support.h"
 #include "game_files.h"
 #include "mock_server/harness.h"
+#include "platform/process.h"
 #include "platform/zmq_pubsub.h"
 #include "scratch_dir.h"
 
@@ -125,9 +131,17 @@ std::vector<std::string> copy_differences(const net::GameConnection& box, const 
             continue;
         }
         const auto& t = it->second;
-        if (t.name != s.name || t.level != s.level || t.race != s.race || t.hp_percent != s.hp_percent ||
-            glm::distance(t.position, s.position) > 0.01f)
-            out.push_back("spawn " + std::to_string(id) + " (" + s.name + ")");
+        std::string what;
+        if (t.name != s.name) what += " name";
+        if (t.level != s.level) what += " level";
+        if (t.race != s.race) what += " race";
+        if (t.hp_percent != s.hp_percent)
+            what += " hp " + std::to_string(t.hp_percent) + " for " + std::to_string(s.hp_percent);
+        if (glm::distance(t.position, s.position) > 0.01f)
+            what += " position (" + std::to_string(t.position.x) + ", " + std::to_string(t.position.y) + ", " +
+                    std::to_string(t.position.z) + ") for (" + std::to_string(s.position.x) + ", " +
+                    std::to_string(s.position.y) + ", " + std::to_string(s.position.z) + ")";
+        if (!what.empty()) out.push_back("spawn " + std::to_string(id) + " (" + s.name + "):" + what);
     }
     const auto& a = box.player_status();
     const auto& b = copy.player_status();
@@ -1086,9 +1100,14 @@ TEST_CASE("box: own state applies only to a copy") {
                        "Gennro");
     CHECK(conn.observing());
     CHECK(conn.state() == net::ConnectionState::ZoneEntering);
+    own.max_hp = 100;
+    own.hp_items = 10; // (the box's worn items, from its character sheet)
+    own.max_hp_items = 20;
     conn.apply_own_state(own);
     CHECK(conn.world().target_id == 7);
     CHECK(conn.player_status().hp == 50);
+    CHECK(conn.own_hp().cur == 60);
+    CHECK(conn.own_hp().max == 120);
     CHECK(conn.own_files().empty());
 }
 
@@ -1122,4 +1141,259 @@ TEST_CASE("box: a refused login ends the box") {
     REQUIRE(pump([&] { rig.step(); }, [&] { return rig.box.done(); }));
     CHECK(rig.box.exit_code() == 1);
     CHECK_FALSE(rig.box.status().note.empty());
+}
+
+namespace {
+
+// Step 2f's synthetic busy zone (docs/research/headless-boxes.md): the shape of its traffic, set here, not a claim
+// about any real zone. Every tick is the stream's 100 ms; each brings the moving spawns' positions, some spawns'
+// health and a few stand-state changes.
+struct BusyZone {
+    int spawns = 300;
+    int moving = 100;            // a position update each tick
+    int health_per_tick = 30;    // OP_MobHealth, round the spawns
+    int appearance_per_tick = 5; // OP_SpawnAppearance, a stand state
+    int ticks = 50;
+};
+constexpr std::uint32_t kBusyFirstSpawn = 1000;
+
+net::AppPacket mob_health(std::uint32_t spawn, std::uint8_t percent) {
+    ByteWriter w; // OP_MobHealth: u16 spawn id, u8 percent
+    w.le(static_cast<std::uint16_t>(spawn));
+    w.le(percent);
+    return net::AppPacket(net::to_wire(net::Op::MobHealth), w.take());
+}
+
+// The health of the first spawn a tick ends with: the bench waits for it.
+std::uint8_t busy_marker(int tick) { return static_cast<std::uint8_t>(1 + tick % 99); }
+
+std::vector<net::AppPacket> busy_tick(const BusyZone& z, int tick) {
+    std::vector<net::AppPacket> out;
+    for (int i = 0; i < z.moving; ++i) {
+        net::SpawnPositionUpdate u;
+        u.spawn_id = static_cast<std::uint16_t>(kBusyFirstSpawn + static_cast<std::uint32_t>(i));
+        u.motion.x = 2.0f * static_cast<float>(i);
+        u.motion.y = 0.5f * static_cast<float>(tick);
+        u.motion.delta_y = 0.5f;
+        u.motion.heading = 128.0f;
+        out.push_back(net::encode(u));
+    }
+    for (int k = 0; k < z.health_per_tick; ++k) {
+        const int i = (tick * z.health_per_tick + k) % z.spawns;
+        out.push_back(mob_health(kBusyFirstSpawn + static_cast<std::uint32_t>(i),
+                                 static_cast<std::uint8_t>(1 + (tick + k) % 99)));
+    }
+    for (int k = 0; k < z.appearance_per_tick; ++k) {
+        net::SpawnAppearance a;
+        a.spawn_id = static_cast<std::uint16_t>(kBusyFirstSpawn + static_cast<std::uint32_t>((tick * 7 + k) % z.spawns));
+        a.type = net::kAppearanceAnimation; // sitting and standing
+        a.parameter = (tick + k) % 2 ? net::kStandSitting : net::kStandStanding;
+        out.push_back(net::encode(a));
+    }
+    out.push_back(mob_health(kBusyFirstSpawn, busy_marker(tick)));
+    return out;
+}
+
+// What one stretch of the bench cost: the box's passes (its own update, not the mock server's) and the copy's.
+struct BenchCost {
+    std::size_t box_calls = 0, box_bytes = 0, copy_calls = 0, copy_bytes = 0;
+    std::size_t sent = 0, messages = 0, message_bytes = 0, forwarded = 0;
+    double box_ms = 0.0, copy_ms = 0.0;
+};
+
+void print_cost(bool print, const char* phase, const BenchCost& c) {
+    if (!print) return;
+    const auto per = [](std::size_t n, std::size_t d) { return d ? static_cast<double>(n) / static_cast<double>(d) : 0.0; };
+    std::printf("BOX_BENCH,phase=%s,server_packets=%zu,messages=%zu,message_bytes=%zu,forwarded=%zu,"
+                "box_ms=%.3f,box_allocs_per_server_packet=%.2f,box_bytes_per_server_packet=%.1f,"
+                "copy_ms=%.3f,copy_allocs_per_forwarded=%.2f,copy_bytes_per_forwarded=%.1f\n",
+                phase, c.sent, c.messages, c.message_bytes, c.forwarded, c.box_ms, per(c.box_calls, c.sent),
+                per(c.box_bytes, c.sent), c.copy_ms, per(c.copy_calls, c.forwarded), per(c.copy_bytes, c.forwarded));
+}
+
+// A box in the busy zone and the display's copy of it, on this thread (the link left out: its cost is ZeroMQ's).
+// `print`: the full measurement, each tick a real 100 ms (the stream's position and own-state intervals are real
+// time: run faster, the positions would be coalesced far more than in play) and the game files of EQ_GAME_DIR when
+// it is set (a connection loads its string tables, spells and race data when it is made); otherwise as fast as it
+// goes, over an empty folder.
+void run_busy_zone(const BusyZone& z, bool print) {
+    using Clock = std::chrono::steady_clock;
+    const auto ms_since = [](Clock::time_point t0) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    };
+    const GameDir* files = print ? game_dir() : nullptr;
+    BoxRig rig("Gennro", MockConfig::standard(), files);
+    const GameDir& game = files ? *files : rig.game;
+    if (print) {
+        // A connection's own cost before any zone: its game files.
+        fuzz::start_allocation_count();
+        const auto rss_before = platform::resident_memory();
+        const auto t0 = Clock::now();
+        auto probe = std::make_unique<net::GameConnection>(game, quick_options());
+        const double made_ms = ms_since(t0);
+        const auto rss_after = platform::resident_memory();
+        const auto c = fuzz::stop_allocation_count();
+        probe.reset();
+        std::printf("BOX_BENCH,game_files=%s,connection_made_ms=%.3f,connection_bytes_requested=%zu,"
+                    "connection_rss_delta_bytes=%lld\n",
+                    files ? "EQ_GAME_DIR" : "none", made_ms, c.bytes,
+                    rss_before && rss_after ? static_cast<long long>(*rss_after) - static_cast<long long>(*rss_before)
+                                            : -1LL);
+    }
+    std::vector<std::vector<std::byte>> queued;
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) { queued.push_back(std::move(b)); });
+    app::BoxCopy copy(game, quick_options(), "Gennro");
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    for (int i = 0; i < z.spawns; ++i)
+        rig.server.zone.send_reliable(net::encode(make_spawn("Orc_pawn" + std::to_string(i),
+                                                             kBusyFirstSpawn + static_cast<std::uint32_t>(i), 1, 54,
+                                                             2.0f * static_cast<float>(i), 0.0f, 0.0f)));
+    REQUIRE(rig.until([&] {
+        return rig.box.connection()->world().spawns.count(kBusyFirstSpawn + static_cast<std::uint32_t>(z.spawns) - 1) > 0;
+    }));
+
+    BenchCost cost;
+    // The box's own pass, counted apart from the mock server's.
+    const auto box_pass = [&] {
+        fuzz::start_allocation_count();
+        const auto t0 = Clock::now();
+        rig.box.update();
+        cost.box_ms += ms_since(t0);
+        const auto c = fuzz::stop_allocation_count();
+        cost.box_calls += c.calls;
+        cost.box_bytes += c.bytes;
+        rig.server.poll();
+    };
+    // The display's: the copy takes what the box sent (none before a watch: the own state alone is not counted).
+    bool copying = false;
+    const auto display = [&] {
+        for (auto& m : std::exchange(queued, {})) {
+            if (!copying) continue;
+            ++cost.messages;
+            cost.message_bytes += m.size();
+            if (const auto parsed = net::box::parse_box_message(m)) cost.forwarded += parsed->packets.size();
+            fuzz::start_allocation_count();
+            const auto t0 = Clock::now();
+            auto r = copy.receive(m, app::BoxCopy::Clock::now());
+            cost.copy_ms += ms_since(t0);
+            const auto c = fuzz::stop_allocation_count();
+            cost.copy_calls += c.calls;
+            cost.copy_bytes += c.bytes;
+            if (r) rig.box.stream_request(*r);
+        }
+    };
+    const auto pass = [&] {
+        box_pass();
+        display();
+    };
+    const auto run_ticks = [&](int first) {
+        for (int t = first; t < first + z.ticks; ++t) {
+            const auto tick_start = Clock::now();
+            for (const auto& p : busy_tick(z, t)) {
+                rig.server.zone.send_reliable(p);
+                ++cost.sent;
+            }
+            REQUIRE(pump([&] { pass(); }, [&] {
+                const auto& spawns = rig.box.connection()->world().spawns;
+                const auto it = spawns.find(kBusyFirstSpawn);
+                return rig.box.done() || (it != spawns.end() && it->second.hp_percent == busy_marker(t));
+            }, 10s));
+            // The rest of the tick waited out, not stepped through: a box's passes between packets are its loop's.
+            if (print) std::this_thread::sleep_until(tick_start + std::chrono::milliseconds(100));
+        }
+    };
+    const auto log_bytes = [&] {
+        std::size_t n = 0;
+        for (const auto& p : rig.box.catchup_log().packets()) n += net::box::kPacketOverhead + p.packet.data.size();
+        return n;
+    };
+    const auto same = [&] {
+        return copy.valid() && copy.connection() && copy_differences(*rig.box.connection(), *copy.connection()).empty();
+    };
+
+    // 1. No watch: the box alone, its catch-up log kept.
+    cost = {};
+    run_ticks(0);
+    print_cost(print, "box_alone", cost);
+    if (print)
+        std::printf("BOX_BENCH,log_entries=%zu,log_bytes=%zu,spawns=%zu\n", rig.box.catchup_log().size(), log_bytes(),
+                    rig.box.connection()->world().spawns.size());
+
+    // 2. A watch for a copy: the catch-up built at the box and applied at the display, and the memory it took.
+    cost = {};
+    copying = true;
+    const auto commit_before = platform::private_commit_memory();
+    const auto rss_before = platform::resident_memory();
+    const auto t0 = Clock::now();
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Copy));
+    REQUIRE(pump([&] { pass(); }, [&] { return copy.valid() || rig.box.done(); }, 10s));
+    const double build_ms = ms_since(t0);
+    const auto commit_after = platform::private_commit_memory();
+    const auto rss_after = platform::resident_memory();
+    print_cost(print, "catchup", cost);
+    const auto delta = [](const std::optional<std::uint64_t>& a, const std::optional<std::uint64_t>& b) {
+        return a && b ? static_cast<long long>(*b) - static_cast<long long>(*a) : -1LL; // (-1: not read here)
+    };
+    if (print)
+        std::printf("BOX_BENCH,copy_build_wall_ms=%.3f,copy_commit_delta_bytes=%lld,copy_rss_delta_bytes=%lld,"
+                    "copy_bytes_requested=%zu\n",
+                    build_ms, delta(commit_before, commit_after), delta(rss_before, rss_after), cost.copy_bytes);
+    const auto report = [&] {
+        if (!copy.connection()) return std::string("no copy");
+        std::string out;
+        for (const auto& d : copy_differences(*rig.box.connection(), *copy.connection())) out += d + "; ";
+        // The player's own points on each side, which its spawn's percent comes from (GameConnection::own_hp).
+        const auto points = [](const net::GameConnection& c) {
+            return std::to_string(c.player_status().hp) + "/" + std::to_string(c.player_status().max_hp) + " items " +
+                   std::to_string(c.own_hp_items().cur) + "/" + std::to_string(c.own_hp_items().max) + " dead " +
+                   std::to_string(c.player_status().dead);
+        };
+        out += "box " + points(*rig.box.connection()) + ", copy " + points(*copy.connection());
+        return out;
+    };
+    {
+        const bool ok = rig.until([&] {
+            display();
+            return same();
+        });
+        INFO(report());
+        REQUIRE(ok);
+    }
+
+    // 3. The kept copy followed live: the filtered stream, positions coalesced.
+    cost = {};
+    run_ticks(z.ticks);
+    print_cost(print, "copy_live", cost);
+
+    // 4. Attached: everything forwarded as it comes.
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    cost = {};
+    run_ticks(2 * z.ticks);
+    print_cost(print, "attached_live", cost);
+
+    const bool ok = rig.until([&] {
+        display();
+        return same();
+    });
+    INFO(report());
+    REQUIRE(ok);
+    CHECK(copy.builds() == 1); // followed, never rebuilt
+}
+
+} // namespace
+
+TEST_CASE("box: a synthetic busy zone through the box's log and into a copy (small)") {
+    BusyZone z;
+    z.spawns = 20;
+    z.moving = 10;
+    z.health_per_tick = 5;
+    z.appearance_per_tick = 2;
+    z.ticks = 3;
+    run_busy_zone(z, false);
+}
+
+TEST_CASE("box: step 2f's measurements of a synthetic busy zone (HAILSTONE_BOX_BENCH)") {
+    if (!std::getenv("HAILSTONE_BOX_BENCH")) return;
+    run_busy_zone(BusyZone{}, true);
 }

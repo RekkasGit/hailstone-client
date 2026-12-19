@@ -841,10 +841,44 @@ Measurements are made in the step whose decision they inform, not before any cod
        the box's stream (its watch back to none); a box gone is forgotten; a connection with presentation off keeps
        no cue past its update, and one switched on keeps them for the take; a box keeps no weather or sound cue and
        still loads its zone.
-   - 2f, the measurements. Not started. A synthetic busy zone (about 300 spawns, their positions, HP and appearance
-     traffic) through a box's log and into a copy: the time to build the copy from the catch-up, one copy's memory,
-     the log's memory, and the allocations and bytes per forwarded packet at the box and at the display
-     (`fuzz::start_allocation_count`). They decide whether more than one copy stays live.
+   - 2f, the measurements. Done (results below; what to make of them is open). A synthetic busy zone through a box's
+     log and into a copy, on one thread against the mock (the link left out: its cost is ZeroMQ's): `run_busy_zone`
+     in tests/box_app_test.cpp, run in full with
+     `EQ_GAME_DIR=<game folder> HAILSTONE_BOX_BENCH=1 build/hailstone_tests -tc='box: step 2f*'`, which prints
+     `BOX_BENCH` lines; a small run checks the same path on every test run.
+     - The zone: 300 spawns; each 100 ms tick, 100 of them move (a position update each), 30 health updates
+       (`OP_MobHealth`) and 5 stand-state changes (`OP_SpawnAppearance`); 50 ticks a phase, each a real 100 ms (the
+       stream's intervals are real time). The shape is chosen, not taken from a real zone.
+     - Phases: the box alone (no watch), the catch-up (a watch for a copy), the kept copy followed live, attached.
+       The box's cost is its own passes only, not the mock server's; the copy's is its `BoxCopy::receive`.
+     - Results (2026-12-19, Linux, RelWithDebInfo, the Project Lazarus game folder; two runs agreed within a few
+       percent):
+
+       | What | Measured |
+       |---|---|
+       | A `GameConnection` made (its game files: string tables, spells, race data, stat tables) | about 330-350 ms; 129 MB asked for; about 62 MB more resident |
+       | A copy built from the catch-up, game files included | about 327 ms wall; about 79 MB more resident |
+       | The zone's part of that (the same with an empty game folder) | about 2 ms; 0.66 MB more resident, 0.93 MB asked for |
+       | The catch-up log of the 300-spawn zone | 942 entries, 119 KB |
+       | The catch-up sent | 5 messages, 128 KB; 0.3 ms to make at the box |
+       | The box alone, per server packet | 3.1 allocations, 566 bytes asked for; about 3.4 us |
+       | The box with a kept copy, per server packet | 4.1 allocations, 711 bytes (one allocation and 145 bytes for the stream); the same time |
+       | The box attached, per server packet | 4.2 allocations, 586 bytes |
+       | The copy, per forwarded packet | 1.2 allocations, 96 bytes; about 1.4 us |
+       | Packets forwarded to a kept copy | 6000-6300 of 6800: a spawn updated once a tick has little to coalesce |
+       | The stream's bytes | about 31 KB/s kept, 35 KB/s attached |
+
+     - What they say: a copy's cost is the game files every `GameConnection` loads for itself, not the zone. The
+       zone's state is under a megabyte and builds in a few milliseconds; the files take about a third of a second
+       and some 60-80 MB, for every copy and for the box too. Loaded once and shared read-only (the display's own
+       connection's and its copies'), a copy would cost about a megabyte and build in milliseconds, so a copy built
+       on attach would be no wait and more than one could stay live cheaply. Which to do, and whether step 7's shared
+       data (now "the spell table in the shared cache") takes in the game files, is open: the user's call.
+     - Found by it: the copy worked out the player's own spawn's HP percent from the own state's HP each time, which
+       the box never does (its 1 s and 6 s ticks change the HP without it); with the real game files the two then
+       differed (87 for 86). The copy now leaves the percent to what sets it in the box: the forwarded server HP
+       packets and the worn items' HP, which the own state now carries (`hp_items`, `max_hp_items`).
+     - Not measured: the link (ZeroMQ), a second box's or display's process, a real zone's traffic, Windows.
 3. **Attach:** the zone load, the chat snapshot, the UI's switch, `/foreground`. Not started.
 4. **Commands:** management commands (switch character, camp, quit) to any box over the mesh; slash commands and
    keys; then lockstep movement, input and UI actions. Not started.

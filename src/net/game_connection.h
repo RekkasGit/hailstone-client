@@ -824,6 +824,7 @@ public:
     }
     // Also sets the player's own spawn's HP percent again (SetSpawnHP's, from own_hp()) when the items' HP changed.
     void set_own_hp_items(std::int64_t cur, std::int64_t max);
+    const OwnHp& own_hp_items() const { return own_hp_items_; }
     std::uint32_t target() const { return world_.target_id; }
     std::uint64_t target_revision() const { return target_revision_; }
     // The distance to the target as the client's range checks measure it (distance_to: CDisplay::PlayerDistance from
