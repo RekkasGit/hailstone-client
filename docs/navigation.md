@@ -418,7 +418,9 @@ would sooner. `.Command` and the text: the command walking, `STICK`, `MOVETO` or
 player's own movement keys, or the spawn dying or leaving. Near enough it holds still and faces the spawn. Further, it
 walks, the path found again as the spawn moves: straight when the spot is within 40, in plain sight, and the straight
 line stays on the mesh until within that distance of the spot; over the mesh otherwise (straight without a mesh, or
-off it).
+off it). A door that blocks the straight line (a shut one, or any with `passdoors` off) sends it over the mesh too,
+where the walk clicks the door, until the line is clear again; with `/nav option doors off` the doors are not looked
+at.
 
 `/stick [<distance>] [behind] [id <#>]`:
 

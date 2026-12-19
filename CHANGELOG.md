@@ -2,6 +2,7 @@
 
 ## Unreleased
 - `/nav` walks (and add-ons that use them, such as Auto Combat) open a door every time they pass it. Before, a door passed more than twice in 2 minutes stayed shut and the walk ran into it. Only shutting a door to make way is still limited, to once in 2 minutes; a shut held back is now logged.
+- `/stick` no longer walks into a shut door between you and the target: it walks there over the navigation mesh and opens the door, as `/nav` does.
 
 ## 0.7.8-beta (2026-12-19)
 - On supporting servers, the Modern Server Management window can submit a quest text change or NPC rename for web review.

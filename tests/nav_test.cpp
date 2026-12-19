@@ -1547,6 +1547,98 @@ TEST_CASE("nav: /stick behind walks round to the spawn's back; a /nav walk ends 
     CHECK(h.nav.status().active);
 }
 
+TEST_CASE("nav: /stick does not walk straight into a shut door: over the mesh, the door clicked, then on") {
+    // A corridor (y 10..30) with a door across it at x 35, between the player (x 20) and the spawn (x 50): 30 apart
+    // in plain sight (doors are not in the zone's geometry), well within the stick's straight reach.
+    Scene s;
+    s.floor(0, 10, 100, 30, 0);
+    game::CollisionMesh collision = s.collision();
+    game::Door door;
+    door.id = 15;
+    door.name = "DNDOOR204";
+    door.state = game::kSwitchClosed;
+    door.y = 35.0f; // world x
+    door.x = 20.0f; // world y: the corridor's middle
+    game::Spawn mob;
+    mob.id = 7;
+    mob.name = "a_skeleton01";
+    mob.is_npc = true;
+    mob.position = {50, 20, 0};
+    int clicks = 0;
+    bool swing = false; // a click's answer (OP_MoveDoor) comes on the next frame
+    glm::vec3 feet(20, 20, 0);
+    app::Navigator::Env env;
+    env.spawn = [&](std::uint32_t id) -> const game::Spawn* { return id == mob.id ? &mob : nullptr; };
+    env.melee_range = [](std::uint32_t) -> std::optional<float> { return 8.0f; };
+    env.line_of_sight = [&](const glm::vec3& a, const glm::vec3& b) { return collision.line_of_sight(a, b); };
+    env.door = [&](std::uint8_t id) -> const game::Door* { return id == door.id ? &door : nullptr; };
+    env.doors = [&] { return std::vector<const game::Door*>{&door}; };
+    env.use_door = [&](std::uint8_t id) {
+        if (id != door.id) return false;
+        ++clicks;
+        swing = true;
+        return true;
+    };
+    env.door_reachable = [&](std::uint8_t) { return std::abs(feet.x - 35.0f) <= 25.0f; };
+    env.door_in_way = [&](const glm::vec3& a, const glm::vec3& b) -> std::optional<std::uint8_t> {
+        bool crosses = (a.x - 35.0f) * (b.x - 35.0f) <= 0.0f;
+        return door.state != game::kSwitchOpen && crosses ? std::optional<std::uint8_t>(door.id) : std::nullopt;
+    };
+    app::Navigator nav{env};
+    REQUIRE(nav.options().pass_open_doors);
+    nav.zone_loaded(collision, nullptr, {});
+    wait_for_mesh_of(nav, feet);
+    const glm::vec2 at(mob.position);
+    double t = 0.0;
+    // The stick walked over the mesh at some point: its walk's goal carries the spawn's name (status().active stays
+    // false under a stick), and the straight branch clears it.
+    bool walked = false;
+    auto run = [&](int frames) {
+        for (int i = 0; i < frames && glm::length(glm::vec2(feet) - at) > 6.0f; ++i) {
+            if (swing) {
+                door.state = game::kSwitchOpen;
+                ++door.timestamp;
+                swing = false;
+            }
+            app::Navigator::Frame f;
+            f.feet = feet;
+            f.now = t;
+            f.can_move = true;
+            nav::SteerOutput o = nav.frame(f);
+            walked = walked || nav.status().goal == mob.name;
+            feet = move(feet, o, 15.0f, 0.05f, [&](const glm::vec3& p) {
+                return door.state != game::kSwitchOpen && std::abs(p.x - 35.0f) < 2.0f;
+            });
+            t += 0.05;
+        }
+    };
+    SUBCASE("shut: clicked, and the spawn reached once it is open") {
+        REQUIRE(nav.stick(7, {}).empty());
+        run(400);
+        CHECK(clicks == 1);
+        CHECK(walked);
+        CHECK(door.state == game::kSwitchOpen);
+        CHECK(glm::length(glm::vec2(feet) - at) <= 6.0f);
+        CHECK(nav.status().stick_spawn == 7);
+    }
+    SUBCASE("open, with the doors not shut passed: straight at it as before, no click") {
+        door.state = game::kSwitchOpen;
+        REQUIRE(nav.stick(7, {}).empty());
+        run(400);
+        CHECK(clicks == 0);
+        CHECK_FALSE(walked);
+        CHECK(glm::length(glm::vec2(feet) - at) <= 6.0f);
+    }
+    SUBCASE("with the doors off: straight at it as before, into the door, no click") {
+        nav.options().open_doors = false;
+        REQUIRE(nav.stick(7, {}).empty());
+        run(100);
+        CHECK(clicks == 0);
+        CHECK_FALSE(walked);
+        CHECK(feet.x < 35.0f);
+    }
+}
+
 namespace {
 // The spawn walks a route at `speed` a second, one frame of the harness at a time: north past the wall's end, east,
 // then south down its far side.

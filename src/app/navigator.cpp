@@ -906,7 +906,9 @@ nav::SteerOutput Navigator::stick_frame(const Frame& f) {
     // Close and in plain sight: straight at the spot. Plain sight at the body's middle can still have a wall's
     // corner in the body's way, so the straight line must also stay on the mesh (which keeps its margin from walls)
     // until it is within reach of the spot: a mob against a wall stands off the mesh's margin itself. Off the mesh
-    // (no answer), sight alone.
+    // (no answer), sight alone. Doors are not in the zone's geometry, so sight runs through a shut one: a door in
+    // the line's way (blocking_door, at the body's middle) sends the stick over the mesh, whose walk clicks it, until
+    // the line is clear again (the door open, with the doors not shut passed, or swung out of the way).
     const glm::vec2 to_spot = glm::vec2(spot - f.feet);
     const glm::vec3 eye(0.0f, 0.0f, f.height * 0.5f);
     auto mesh_clear = [&] {
@@ -915,8 +917,9 @@ nav::SteerOutput Navigator::stick_frame(const Frame& f) {
         if (!part) return true;
         return (1.0f - *part) * glm::length(to_spot) <= want;
     };
+    auto door_clear = [&] { return !doors_on() || !blocking_door(f.feet + eye, spot + eye); };
     if (glm::length(to_spot) <= kStickStraight && env_.line_of_sight && env_.line_of_sight(f.feet + eye, spot + eye) &&
-        mesh_clear()) {
+        door_clear() && mesh_clear()) {
         if (goal_.kind != GoalKind::None) {
             follower_.stop();
             goal_ = {};
