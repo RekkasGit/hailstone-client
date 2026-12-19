@@ -324,6 +324,10 @@ radius (`model_sweep_radius`, 6.68 for a human) cannot pass South Qeynos' doorwa
   (`PlayerMovement::floor_test`) starts at the sphere's bottom when that is higher (a deliberate difference,
   `floor_probe_lift`). Without it a step slightly taller than AvatarHeight (the Bazaar arena's tiers) leaves the player
   hanging inside it.
+- A dry, grounded player can still have the bottom of the sphere inside solid ground, as on the ledge past the
+  water in Dragon Necropolis. If the BSP rejects the floor probe but accepts the sphere centre, Hailstone sweeps
+  down from the centre to the rejected point. Only a surface within that interval can supply the missing floor.
+  This recovery uses the zone mesh alone and leaves the normal landing check to place the feet.
 
 Two things in eqgame point away from the type 1 reading: the centre's 1.9 fallback fits the player value, and
 ChangeHeight keeps the volume's sphere radius (vf48) in step with size although only a type 2 volume reads it. The
