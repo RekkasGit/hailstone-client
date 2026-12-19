@@ -3744,6 +3744,9 @@ void GameConnection::send_position(bool force, glm::vec3 position, bool reliable
     u.motion.delta_z = v.z;
     u.motion.animation = animation;
     send_zone(encode(u), reliable);
+    // The same deliberate change: the stop leaves now, not after the multi-buffer's 150 ms hold, or other clients
+    // still see the player run on past it for that long.
+    if (stopped && zone_session_) zone_session_->flush_held();
     last_sent_animation_ = animation;
     last_position_send_ = now;
     last_sent_position_ = position;

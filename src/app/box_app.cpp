@@ -43,15 +43,23 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// A box's loop passes at least as often as a window that draws nothing (display.background_fps -1, app/frame_pace.h):
-// the body's steps, the scripts' delays and OnPulse need the passes. Between them it waits on its wake-up, so a
-// packet or an actors' message is handled as soon as it is queued (docs/research/headless-boxes.md, step 1b).
-constexpr auto kBoxTick = std::chrono::microseconds(1'000'000 / 30);
+// A box's loop passes box.fps times a second (hailstone.ini; 144, as a window rendering at 144 fps), never fewer than
+// 30: OnPulse's floor, a minimized window's rate. Between passes it waits on its wake-up, so a packet or an actors'
+// message is handled as soon as it is queued (docs/research/headless-boxes.md, step 1b). While the body moves, it
+// passes at least at the game clock's 60 steps a second, so each step's position goes out on its own.
+constexpr int kBoxDefaultFps = 144;
+constexpr int kBoxMinFps = 30;
+constexpr int kBoxMaxFps = 1000;
+constexpr int kBoxMovingFps = 60;
 constexpr auto kBoxCommandPoll = std::chrono::milliseconds(500); // as a box window looks for one
 
 bool is_arg(std::string_view a, std::string_view name) { return a == name; }
 
 } // namespace
+
+int box_fps(const Config& config) {
+    return std::clamp(config.get_int("box.fps", kBoxDefaultFps), kBoxMinFps, kBoxMaxFps);
+}
 
 const char* box_usage() {
     return "hailstone_box: plays one character without a window (docs/research/headless-boxes.md)\n"
@@ -596,6 +604,8 @@ void BoxLogin::update_login() {
         login_.reset();
         if (setup_.adjust_ticket) setup_.adjust_ticket(ticket);
         conn_ = std::make_unique<net::GameConnection>(game_, setup_.options);
+        // As the window's (ClientApp::apply_options): hailstone.ini's game.send_stop_at_once.
+        conn_->set_send_stop_at_once(body_.config().get_bool("game.send_stop_at_once", true));
         conn_->start(ticket);
         break;
     }
@@ -803,6 +813,11 @@ int run_box(const BoxOptions& options) {
     BoxLogin box(game, std::move(setup));
     box.start();
 
+    const int fps = box_fps(config);
+    const auto tick = std::chrono::duration_cast<Clock::duration>(std::chrono::seconds(1)) / fps;
+    const auto moving_tick = std::chrono::duration_cast<Clock::duration>(std::chrono::seconds(1)) / kBoxMovingFps;
+    log::info("box: {} passes a second at the least", fps);
+
     BoxStatus written;
     written.state = BoxWindowState::Starting;
     std::future<std::optional<std::string>> command;
@@ -832,7 +847,7 @@ int run_box(const BoxOptions& options) {
                 [box_dir, username = account->username] { return take_box_command(box_dir, username); });
         }
         // The next pass: at the tick, at the next command look, or once a packet or message is queued.
-        next += kBoxTick;
+        next += box.body().moving() ? std::min(tick, moving_tick) : tick;
         if (next < now) next = now;
         const auto deadline = command.valid() ? next : std::min(next, command_at);
         if (box.wake().wait_until(deadline)) next = Clock::now(); // (a woken pass restarts the tick)

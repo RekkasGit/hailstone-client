@@ -128,6 +128,17 @@ TEST_CASE("box: it takes the command line a box set starts a headless entry with
     CHECK(o.classic_dir == "/classic");
 }
 
+TEST_CASE("box: its loop passes box.fps times a second, 144 unset, never fewer than 30") {
+    Config config;
+    CHECK(app::box_fps(config) == 144);
+    config.set_int("box.fps", 60);
+    CHECK(app::box_fps(config) == 60);
+    config.set_int("box.fps", 10); // below OnPulse's floor
+    CHECK(app::box_fps(config) == 30);
+    config.set_int("box.fps", 100000);
+    CHECK(app::box_fps(config) == 1000);
+}
+
 TEST_CASE("box: the world an automatic Play picks") {
     const auto list = worlds({"Alpha", "Beta", "Beta Two"});
     // the launcher's world, by name or id; never another when it is missing

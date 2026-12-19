@@ -149,6 +149,9 @@ public:
     // instead of waiting out the multi-buffer's hold_time, so the server's pieces are asked for and acknowledged
     // at once. Off: the original's hold.
     virtual void set_no_hold(bool) {}
+    // Sends what waits in the multi-buffer now, without waiting out its hold (Hailstone's: the stop's position
+    // update, GameConnection::set_send_stop_at_once).
+    virtual void flush_held() {}
 
     // Testing (app/input_script.h's droplink): from now on nothing goes out or comes in, as when the network goes
     // away, so the link dies by the idle timeout as a real link death would.

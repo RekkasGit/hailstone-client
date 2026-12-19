@@ -206,7 +206,8 @@ Limits, from the previous work until measured: a message at most 8 MiB, a comman
 
 The box executable (`hailstone_box`, `app/box_app.h`) takes the arguments a box window takes today: `--server`,
 `--account` (the password from the system keyring), `--character`, `--world`, `--no-enter`, `--box-child`,
-`--game-dir` and `--classic-dir`; it takes `--minimized` and `--background-fps` and ignores them. Without
+`--game-dir` and `--classic-dir`; it takes `--minimized` and `--background-fps` and ignores them. Its loop's rate is
+`box.fps` in hailstone.ini (144 unset, at least 30). Without
 `--game-dir` or `EQ_GAME_DIR` it reads the asset folder the client saved, as the viewers do. It writes the same
 status files and reads the same command files, so `BoxLauncher` starts boxes unchanged except for which executable it
 runs. The world and character it picks are the window's for a box login, from the same functions
@@ -560,10 +561,13 @@ Measurements are made in the step whose decision they inform, not before any cod
        wake a batch: the connection drains its queue each update); the mesh (`MeshOptions::wake`, through
        `AutomationEnv::wake`) when it queues messages. The box gives it to its login, world and zone sessions and its
        mesh. The window gives none, so nothing in it changes.
-     - The box's loop waits on it instead of sleeping: a pass at least every 33 ms (OnPulse's floor: a box runs its
-       plugins and scripts at least 30 times a second, as a minimized window does; more often is fine) or at the next
-       command look, and at once when a packet or message is queued. The 33 ms bounds nothing else: packets, the
-       actors' messages and later the display's link are handled as they come.
+     - The box's loop waits on it instead of sleeping: a pass `box.fps` times a second (hailstone.ini, 144 unset, as
+       a window rendering at 144 fps; never fewer than 30, OnPulse's floor, the rate a minimized window keeps), or
+       at the next command look, and at once when a packet or message is queued. While the body moves it passes at
+       least at the game clock's 60 steps a second, so each step's position goes out on its own. E3 keeps its own
+       timer inside HSMono, so the extra passes cost it nothing; Lua scripts resume each pass, as in a window at
+       that frame rate. Packets, the actors' messages and later the display's link are handled as they come,
+       whatever the rate.
      - The box's sessions are event driven (`SessionOptions::event_driven`). The original's service thread
        (UdpManagerThread) sleeps 20 ms between passes, so a datagram could sit up to 20 ms in the socket and a
        reliable send waited for the next pass. In a box the thread waits on its socket instead
@@ -572,7 +576,10 @@ Measurements are made in the step whose decision they inform, not before any cod
        (resends, the multi-buffer's 150 ms hold, the keepalive, the link timeout), as in the original; the hold itself
        stays, being the protocol's. A stop ends the wait with a datagram to the session's own socket. The window keeps
        the original's timing.
-     - Left for when attaching needs it: the timers' own due times as the session's wait, instead of its 20 ms step.
+     - The stop's position update (`game.send_stop_at_once`, docs/mechanics.md) skips the multi-buffer's hold too
+       (`Session::flush_held`), in the window and the box; the box reads that setting as the window does.
+     - Left for when attaching needs it: the timers' own due times as the session's wait, instead of its 20 ms step;
+       the attached box passing with the display's frames (lockstep, step 3).
      - Tested: a notify before the wait is kept, another thread's notify ends it, a passed deadline returns at once;
        the mesh notifies when a message arrives; a box's zone session notifies when a server packet is queued; an
        event-driven session with a 60 s service interval reads a datagram and sends a reliable packet at once, and

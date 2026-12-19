@@ -1627,6 +1627,36 @@ TEST_CASE("mock server: stationary position reports let the zone set AFK") {
     }));
 }
 
+TEST_CASE("mock server: the update that says the player stopped skips the multi-buffer's hold") {
+    // The same deliberate change: the zone's 150 ms hold would keep the stop from the server for that long too.
+    ManualClock clock;
+    ConnectionOptions options = quick_options();
+    options.session.clock = clock.source();
+    options.session.hold_time = 150ms; // the zone's, as the original's
+    Rig rig(MockConfig::standard(), options);
+    REQUIRE(rig.to_zone());
+    clock.hold();
+    rig.step();
+    auto& updates = rig.server.client_updates;
+    glm::vec3 p(-90.0f, -270.0f, 4.0f);
+    auto run = [&](float speed_run) {
+        rig.conn.set_speed_run(speed_run);
+        p.x += 1.0f;
+        rig.conn.set_player_motion(p, 100.0f, glm::vec3(speed_run, 0.0f, 0.0f), true);
+    };
+    // A running update waits out the hold (the clock is held: it goes once the clock passes it).
+    run(1.0f);
+    clock.advance(1300ms);
+    rig.run_for(50ms);
+    clock.advance(200ms);
+    REQUIRE(rig.until([&] { return !updates.empty() && updates.back().motion.animation == 40; }));
+    const std::size_t sent = updates.size();
+    // The stop: on the wire with the clock still held.
+    run(0.0f);
+    REQUIRE(rig.until([&] { return updates.size() == sent + 1; }));
+    CHECK(updates.back().motion.animation == 0);
+}
+
 TEST_CASE("mock server: the update that says the player stopped goes out at once, not at the next 280 ms slot") {
     // A deliberate change (GameConnection::set_send_stop_at_once): other clients step the player on at its last
     // SpeedRun until an update says it stopped, so held for the interval they saw it run past where it stopped.

@@ -138,6 +138,8 @@ Every protocol packet sent after the handshake (acks, new and resent reliable pa
 
 Hold time is UdpManager Params 0x15 (`SessionOptions::hold_time`): **150 ms** for world and zone, **0** for login. Hold size is min(max packet, Params 0x16); 0x16 defaults to −1, meaning the max packet size, so 512.
 
+Hailstone's exception (docs/mechanics.md, `game.send_stop_at_once`): the position update that says the player stopped flushes the multi-buffer at once (`Session::flush_held`), with whatever waits there.
+
 #### Server resends
 
 EQEmu resends every unacknowledged packet as soon as *any* ack arrives (`m_acked_since_last_resend`), so duplicates are normal; they are answered with an Ack and dropped.

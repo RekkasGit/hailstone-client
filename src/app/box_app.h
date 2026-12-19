@@ -52,6 +52,9 @@ struct BoxOptions {
 };
 BoxOptions parse_box_args(std::span<const std::string_view> args);
 const char* box_usage();
+// How many times a second the box's loop passes when nothing wakes it: hailstone.ini's box.fps, 144 unset, held to
+// 30 (OnPulse's floor) .. 1000.
+int box_fps(const Config& config);
 
 // The player's body in a box: the zone's collision and regions (nothing to draw: the rest of the zone is let go once
 // they are built), and the window's per-step rules on it (app/player_step.h) at the game clock's 60 steps a second.
@@ -85,6 +88,10 @@ public:
     const WorldObjects* objects() const { return objects_.get(); }
     const assets::Zone* objects_zone() const { return objects_zone_ ? &*objects_zone_ : nullptr; }
     const PlayerStep& step() const { return step_; }
+    // The body moved in its last step (its speed or SpeedRun not zero): the loop passes at each step meanwhile.
+    bool moving() const {
+        return ready_ && (step_.last_velocity != glm::vec3(0.0f) || step_.last_speed_run != 0.0f);
+    }
     // The character as the window's stats window builds it (null before the first in-zone pass), and the
     // abilities: the window's own classes, run here with nothing drawn.
     const game::mechanics::Character* character() const { return stats_.character(); }

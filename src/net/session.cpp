@@ -175,6 +175,11 @@ public:
         no_hold_ = on;
     }
 
+    void flush_held() override {
+        std::lock_guard lock(mutex_);
+        if (state_ == SessionState::Connected || state_ == SessionState::Disconnecting) flush_multi();
+    }
+
     void disconnect() override {
         bool join = false;
         {
