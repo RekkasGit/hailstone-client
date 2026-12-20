@@ -56,6 +56,7 @@
 #include "game/option_commands.h"
 #include "game/scene_light.h"
 #include "render/actor_renderer.h"
+#include "render/actor_surface.h"
 #include "render/ambient_probe.h"
 #include "render/cover_map.h"
 #include "render/fire_renderer.h"
@@ -400,7 +401,9 @@ void usage() {
         "                     --spell-effect N [--spell-stage S]: replay spellsnew.eff effect N's stage S\n"
         "                     (0 cast, 2 impact) on every model every 3 s, on their spell points, at full\n"
         "                     density and opacity; --spell-id N plays it as EQ spell N (an M2 pack's\n"
-        "                     [spell N] looks)\n"
+        "                     [spell N] looks);\n"
+        "                     --armor-min-brightness P, --dye-boost P: display.armor_min_brightness (0..50)\n"
+        "                     and display.dye_boost (0..100), percent, 0 off\n"
         "  --model-batch FILE pictures of an extension's looks: each job of FILE (m2races --images writes\n"
         "                     race-images/jobs.txt, m2items item-images/, m2spells spell-images/: a spell\n"
         "                     look as a WebM video of its cast, missile and landing, and a still) drawn\n"
@@ -917,6 +920,13 @@ Options parse_args(int argc, char** argv) {
             } else if (arg("--heading")) {
                 need(1);
                 o.model.heading = std::strtof(argv[++i], nullptr);
+            } else if (arg("--armor-min-brightness")) {
+                need(1);
+                o.model.armor_min_brightness =
+                    std::clamp(std::atoi(argv[++i]), 0, hailstone::render::kMaxArmorMinBrightness);
+            } else if (arg("--dye-boost")) {
+                need(1);
+                o.model.dye_boost = std::clamp(std::atoi(argv[++i]), 0, 100);
             } else if (arg("--model-at")) {
                 need(3);
                 o.model.at = glm::vec3(std::strtof(argv[i + 1], nullptr), std::strtof(argv[i + 2], nullptr),

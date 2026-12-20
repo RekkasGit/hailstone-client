@@ -224,6 +224,8 @@ public:
     // The camera's actor clip distance (game::actor_clip_distance): spawns farther from the camera are not drawn,
     // and draw_spawns / draw_prepared still count them as the actor renderer's. 0 (the default): no clip.
     void set_actor_clip(float distance) { actor_clip_ = distance; }
+    // Dye Boost (display.dye_boost, percent; render::boosted_dye on armour parts' tints as they are drawn). 0: none.
+    void set_dye_boost(int percent) { dye_boost_ = std::clamp(percent, 0, 100); }
     // Spawns the game hides (PlayerZoneClient::IsInvisible: the bazaar's Hide Traders, the barter hall's Hide
     // Buyers): not drawn, and not handed to the placeholder boxes either. Null: none.
     void set_hidden_spawns(const std::unordered_set<std::uint32_t>* ids) { hidden_ = ids; }
@@ -586,6 +588,7 @@ private:
         bool two_sided = false;
         bool fog = true;
         bool lit = true;
+        bool armor = false; // assets::Material::armor: Armor Minimum Brightness and Dye Boost apply
     };
     struct GpuModel {
         Buffer vertices;
@@ -844,6 +847,7 @@ private:
     // prepare_spawns' spawns whose actor draws nothing: empty, or past the actor clip (no box either).
     std::vector<std::uint32_t> empty_ids_;
     float actor_clip_ = 0.0f; // set_actor_clip
+    int dye_boost_ = 0;       // set_dye_boost
     const std::unordered_set<std::uint32_t>* hidden_ = nullptr; // set_hidden_spawns
     std::unordered_map<std::uint32_t, SpawnState> spawns_;
     std::unordered_set<std::uint32_t> drawn_;

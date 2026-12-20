@@ -23,7 +23,7 @@ struct PointLightGpu {
     vec4 direction;                                                                                                    \
     vec4 bounce;                                                                                                       \
     vec4 params; /* x: 1 modern, y: light count, z: dynamic lights, w: the light floor */                              \
-    vec4 to_light; /* the modern mode's daylight */                                                                    \
+    vec4 to_light; /* the modern mode's daylight; w: Armor Minimum Brightness (actor.frag), 0 off */                   \
     vec4 light;                                                                                                        \
     vec4 sky; /* w: the share of the zone's baked colour kept (render::Daylight::baked) */                             \
     vec4 ground; /* w: the share of the baked colour's lamp light kept (render::Daylight::baked_lamps) */              \

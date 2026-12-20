@@ -1872,6 +1872,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zone_liquid_test.cpp
     tests/depth_prepass_test.cpp
     tests/actor_constants_test.cpp
+    tests/armor_light_test.cpp
     tests/gpu_limits_test.cpp
     tests/player_placement_test.cpp
     tests/step_landing_test.cpp

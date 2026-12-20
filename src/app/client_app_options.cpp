@@ -17,6 +17,7 @@
 #include "game/appearance.h"
 #include "mq/calc.h"
 #include "mq/map_filter.h"
+#include "render/actor_surface.h"
 
 namespace hailstone::app {
 
@@ -1087,6 +1088,9 @@ void ClientApp::apply_settings() {
     relief_ = config_.get_bool("display.relief", true);
     volumetric_clouds_ = config_.get_bool("display.volumetric_clouds", true);
     ambient_light_ = std::clamp(config_.get_int("display.ambient_light", 100), 0, 100);
+    armor_min_brightness_ =
+        std::clamp(config_.get_int("display.armor_min_brightness", 0), 0, render::kMaxArmorMinBrightness);
+    dye_boost_ = std::clamp(config_.get_int("display.dye_boost", 0), 0, 100);
     baked_lamp_light_ = std::clamp(config_.get_int("display.baked_lamp_light", 100), 0,
                                    static_cast<int>(render::kMaxBakedLamps * 100.0f));
     carried_light_ = std::clamp(config_.get_int("display.carried_light", 100), 0,

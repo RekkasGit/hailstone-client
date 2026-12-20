@@ -1123,6 +1123,27 @@ TEST_CASE("SwapFace names the Luclin head materials by face variant and index") 
     CHECK(elf.palette[0] == "ELMHE0021_MDF");
 }
 
+TEST_CASE("Luclin hair and beards attach as features, never as armour (Armor Minimum Brightness)") {
+    using namespace hailstone::game;
+    // The classic Luclin hair and beards are IT<n> models like armour; attach_feature keeps them out of
+    // assets::Material::armor.
+    struct FeatureEnv : FaceEnv {
+        std::vector<std::string> features;
+        bool attach_feature(std::int32_t dag, const std::string& name, const NewArmorAdjustment* adjustment) override {
+            features.push_back(name);
+            return FaceEnv::attach(dag, name, adjustment);
+        }
+    };
+    FeatureEnv env;
+    ActorLook look = luclin_look(1, 0, "HUM"); // a human man: hair and a beard of the first kind
+    CHECK(set_fheb(look, env, 2, 2, 0) == 1);
+    CHECK(set_fheb(look, env, 1, 4, 0) == 1);
+    REQUIRE(env.features.size() == 2);
+    CHECK(env.features[0].starts_with("IT1"));
+    CHECK(env.features[1].starts_with("IT2"));
+    CHECK(env.armor_attachments == 0);
+}
+
 TEST_CASE("Luclin eyes: CHR_EYE<colour + race offset> on the eye palette entries, eye patches") {
     using namespace hailstone::game;
     FaceEnv env;

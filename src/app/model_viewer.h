@@ -49,6 +49,8 @@ struct ModelViewerOptions {
     std::string record;   // --record: a folder each recorded frame is saved to, frame_00000.png ...; empty: none
     int record_every = 1; // --record-every: every this many frames
     int record_width = 0; // --record-width: frames wider are shrunk by a whole factor until they fit; 0 as drawn
+    int armor_min_brightness = 0; // --armor-min-brightness P: display.armor_min_brightness, percent (0 off)
+    int dye_boost = 0;    // --dye-boost P: display.dye_boost, percent (0 off)
 };
 
 // The file --record saves frame `frame` to (every `every` frames: the n-th saved is frame_<n>.png, five digits), or

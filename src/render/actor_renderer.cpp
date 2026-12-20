@@ -834,6 +834,7 @@ ActorRenderer::MeshPlan ActorRenderer::plan_mesh(const assets::CharacterMesh& mo
         part.first_index = p.first_index;
         part.index_count = p.index_count;
         part.tint = p.material < model.tints.size() ? model.tints[p.material] : 0;
+        part.armor = m.armor;
         part.two_sided = m.two_sided;
         MaterialState st = material_state(m);
         for (const auto& frame : m.frames)
@@ -2312,12 +2313,13 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
         }
         pc.texture = animated_texture_slot(part.frames, part.texture, texture_time_ms_, part.frame_delay_ms) |
                      part.rough_map << 16;
-        pc.tint = part.tint;
+        pc.tint = part.armor ? boosted_dye(part.tint, dye_boost_) : part.tint;
         pc.texture2 = (part.texture2 == 0xffffffffu ? 0xffffu : part.texture2) | part.normal_map << 16;
         const auto surface = p.surface_offset != 0 ? p.surface_offset + static_cast<std::uint32_t>(part_index) : 0u;
         pc.bone_offset = p.bone_offset;
         pc.material = glm::vec4(part.alpha_ref, part.opacity * p.alpha,
-                                actor_surface_token(surface, part.lit, part.fog), part.fog ? 1.0f : 0.0f);
+                                actor_surface_token(surface, part.lit, part.fog),
+                                actor_part_flags(part.fog, part.armor));
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                            &pc);
         vkCmdDrawIndexed(cmd, part.index_count, 1, part.first_index, 0, 0);

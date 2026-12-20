@@ -27,6 +27,7 @@
 #include "nav/zone_nav.h"
 #include "platform/crash_log.h"
 #include "platform/process.h"
+#include "render/actor_surface.h"
 #include "render/device_build.h"
 #include <unordered_set>
 
@@ -948,6 +949,8 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
     else if (debug_carried_light_ == DebugCarriedLight::Old) out.carried.w = 0.0f;
     else out.carried.w = static_cast<float>(debug_carried_light_even_) / 100.0f;
     out.params.w = 0.04f; // the light characters and objects never fall below (readable in the dark), linear
+    // Armor Minimum Brightness: how dark worn armour may be shown, a share of white (actor.frag).
+    out.to_light.w = static_cast<float>(armor_min_brightness_) / 100.0f;
     // Less of the fill light (display.ambient_light; Hailstone's own, the modern lighting only): the floor goes with the
     // special ambient (scaled where the frame computes the scene light), so at 0 what no light reaches is dark.
     // Infravision and ultravision have their own strengths (SceneLighting::vision).
@@ -1196,6 +1199,9 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "carried_light_stacking") return carried_light_stacking_;
     // How many lights the characters' own effects give (game::kMaxCharacterEffectLights).
     if (name == "character_effect_lights") return character_effect_lights_;
+    // Hailstone: Armor Minimum Brightness and Dye Boost, percent (shaders/actor.frag, render::boosted_dye).
+    if (name == "armor_min_brightness") return armor_min_brightness_;
+    if (name == "dye_boost") return dye_boost_;
     // Hailstone: the Light Tweaks preset the sliders match (option_choices "light_tweaks"), its size Custom.
     if (name == "light_tweaks") return static_cast<int>(light_tweak_preset(light_tweaks()));
     // Hailstone: how strong infravision and ultravision are, percent (game::SkyWeatherInput's strengths).
@@ -1338,6 +1344,14 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         v = reach ? std::clamp(value, static_cast<int>(game::kMinCarriedReach * 100.0f),
                                static_cast<int>(game::kMaxCarriedReach * 100.0f))
                   : std::clamp(value, 0, static_cast<int>(game::kMaxCarriedLight * 100.0f));
+        config_.set_int("display." + std::string(name), v);
+        save_config_soon();
+        return true;
+    }
+    if (name == "armor_min_brightness" || name == "dye_boost") {
+        const bool brightness = name == "armor_min_brightness";
+        int& v = brightness ? armor_min_brightness_ : dye_boost_;
+        v = std::clamp(value, 0, brightness ? render::kMaxArmorMinBrightness : 100);
         config_.set_int("display." + std::string(name), v);
         save_config_soon();
         return true;

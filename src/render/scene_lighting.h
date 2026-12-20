@@ -144,7 +144,8 @@ struct SceneLighting {
     glm::vec4 direction{0.0f};
     glm::vec4 bounce{0.0f};
     glm::vec4 params{0.0f}; // x: 1 modern, y: light count, z: how many of the first lights are dynamic, w: floor
-    glm::vec4 to_light{0.0f, 0.0f, 1.0f, 0.0f}; // Daylight, modern only
+    // Daylight, modern only; w: how dark armour may be shown (display.armor_min_brightness / 100; actor.frag), 0 off
+    glm::vec4 to_light{0.0f, 0.0f, 1.0f, 0.0f};
     glm::vec4 light{0.0f};
     glm::vec4 sky{0.0f};
     glm::vec4 ground{0.0f};
