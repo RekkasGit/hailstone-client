@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 
+#include "app/box_windows.h"
 #include "app/character_keys.h"
 #include "app/lua_ui_menu.h"
 #include "game/mechanics/controls.h"
@@ -54,17 +55,20 @@ enum class BoxKeyHome : std::uint8_t {
     Refused,   // not sent yet: the ones that need the window's physics or world objects (duck, use) and the rest
 };
 
-// The display's keys that open and close the box's windows (app/box_windows.h: the inventory, the bags, the Actions
-// window and its pages, the AA and task windows): while the display draws the box's windows (piece 3 of the remote
+// The display's keys that open and close the box's windows, and turn its hot bars' pages (app/box_windows.h: every
+// window is the box's but the display's few): while the display draws the box's windows (piece 3 of the remote
 // windows, docs/research/headless-boxes.md) they go to the box as a Key command, which runs them on its own windows;
-// before that they stay the display's (its own windows). The spell book's is not among them: it is refused (above).
+// before that they stay the display's (its own windows). A key toggling one of the display's windows
+// (kDisplayScreens: the map, the compass, the options) stays here. The spell book's is not among them: it is refused
+// (above).
 inline bool box_window_key(int command) {
     using C = game::KeyCommand;
     for (const C c : {C::INVENTORY, C::OPEN_INV_BAGS, C::CLOSE_INV_BAGS, C::TOGGLE_INV_BAGS, C::CMD_TOGGLE_BANK_BAGS,
-                      C::MAIN, C::ABILITIES, C::COMBAT, C::SOCIALS, C::TOGGLE_MAINMENUWIN, C::TOGGLE_ALTADVWIN,
-                      C::CMD_TOGGLETASKWIN})
+                      C::MAIN, C::ABILITIES, C::COMBAT, C::SOCIALS})
         if (command == static_cast<int>(c)) return true;
-    return false;
+    if (command >= static_cast<int>(C::HOTPAGE1_1) && command <= static_cast<int>(C::HOTPAGE10_10)) return true;
+    const char* screen = toggle_command_window(command);
+    return screen && std::ranges::find(kDisplayScreens, std::string_view(screen)) == kDisplayScreens.end();
 }
 
 inline BoxKeyHome box_key_home(int command) {

@@ -33,22 +33,29 @@ inline bool window_named(std::string_view name, std::string_view base) {
 }
 } // namespace detail
 
-// The display's own windows, never the box's. The views of the world and the HUD: they read what the copy already
-// has and change every frame or line, which a frame delta sends badly (the hot bars' and buffs' timers, chat's lines,
-// fed by the box's own lines), and their few actions go to the box as commands (a hot button's press, a map click's
-// target). Then the display's own settings, layouts and screens.
-inline constexpr std::array<std::string_view, 55> kDisplayPackWindows = {
-    // the world and the HUD
-    "Map", "Minimap", "Map Toolbar", "Edit Map Label", "Compass", "Zone Path", "Zone Guide", "Tracking",
-    "Aggro Meter", "Extended Target", "Target", "Target of Target", "Player", "Group", "Pet", "Raid", "Breath",
-    "Cast", "Spell Gems", "Buffs", "Songs", "Potion Belt", "Auras", "Network Bar", "Cursor Item", "Hotbuttons",
-    "Chat", "Alarm", "Alert History", "Quest Tracker", "Spirit Shroud Progress", "EQ Button", "EQ Menu",
-    // the display's own
-    "Options", "Video Modes", "Individual Sounds", "Load Skin", "Layout Profiles", "Copy Layout",
-    "Nameplate Manager" /* (its settings are the client's options: the machine's) */, "Box Set", "Login",
-    "Server Select", "Character Select", "Character Creation", "Crash Report", "Bug Report", "Send Feedback",
-    "Web Browser", "Help", "Tip of the Day", "Server add-ons", "Server Plugins", "Server Management",
-    "Item Preview", // (a 3D view: the display's renderer)
+// The display's own windows, never the box's (decided 2026-12-20: the box owns everything but these). The views of
+// the world: the map and its parts, the compass, the zone guide's path, the cursor's item over the world; chat, its
+// lines streamed from the box; the EQ menu, a launcher whose rows open the box's windows (route_box_key, box_shows).
+// The display's own settings, until the box's Options window edits them for it (docs/todo.md); the windows that
+// need the display's renderer or screen; and the screens before the world.
+inline constexpr std::array<std::string_view, 29> kDisplayPackWindows = {
+    // the world, chat, the launcher
+    "Map", "Minimap", "Map Toolbar", "Edit Map Label", "Compass", "Zone Path", "Zone Guide", "Cursor Item", "Chat",
+    "EQ Button", "EQ Menu",
+    // the display's settings
+    "Options", "Video Modes", "Individual Sounds", "Load Skin",
+    "Nameplate Manager", // (the nameplates are drawn in the display's 3D view)
+    // the display's renderer and screen
+    "Item Preview", "Web Browser", "Bug Report", "Send Feedback", "Crash Report",
+    // before the world
+    "Box Set", "Login", "Server Select", "Character Select", "Character Creation", "Server add-ons", "Server Plugins",
+    "Server Management",
+};
+
+// The stock screens of those windows a key toggles (app/lua_ui_menu.h toggle_command_window): their keys stay the
+// display's; every other window key goes to a shown box (box_window_key).
+inline constexpr std::array<std::string_view, 6> kDisplayScreens = {
+    "MapViewWnd", "CompassWindow", "ZoneGuideWnd", "ZonePathWnd", "OptionsWindow", "VideoModesWindow",
 };
 
 // Windows both draw: the box's windows open them in the box (a right click's item display, a stack's quantity, a
@@ -56,9 +63,9 @@ inline constexpr std::array<std::string_view, 55> kDisplayPackWindows = {
 // them on the display (its own questions and menus), so the display does not hide its own of these names. The chat
 // windows are the display's, but their settings the box's: the Chat Window Manager is the box's, and a chat tab's
 // menu and a link that asks the server open in the box (UiHost::box_chat_menu, box_chat_link).
-inline constexpr std::array<std::string_view, 10> kBoxAlsoWindows = {
+inline constexpr std::array<std::string_view, 9> kBoxAlsoWindows = {
     "Item Display", "Spell Display", "Quantity", "Confirmation Dialog Box", "Large Dialog", "Enter Text",
-    "Color Picker", "Icon Selection", "UI errors", "Game Menus",
+    "Color Picker", "Icon Selection", "Game Menus",
 };
 
 inline bool display_window(std::string_view name) {

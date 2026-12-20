@@ -748,7 +748,9 @@ bool ClientApp::send_box_key(net::box::Command command) {
 }
 
 bool ClientApp::send_box_hot_button(int bar, int button) {
-    // The display's page of that bar: the button the player sees is the one pressed (the box's pages are its own).
+    // While the display draws the box's windows its hot bars are the box's: the box presses its own page's button.
+    if (box_windows_hidden_in_) return send_box_key({net::box::CommandKind::HotButton, {}, {bar, -1, button}});
+    // Else the display's page of that bar: the button the player sees is the one pressed (the box's pages are its own).
     // The button as this window shows it goes with the press: one made here (dragged from a gem, the Actions window,
     // the AA window) is not in the box's store yet, which keeps it before pressing (this window writes no file of the
     // box's character: set_read_only).

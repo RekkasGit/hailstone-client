@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -298,8 +300,13 @@ TEST_CASE("box: where a key acts while a box is shown: the display's own, the ch
     for (const C c : {C::USE, C::SPELLBOOK, C::TOGGLE_POTION_BELT}) CHECK(home(c) == H::Refused);
     // The keys of the box's windows are the display's keys (sent on only while it draws the box's windows), never a
     // character's or refused.
-    for (const C c : {C::INVENTORY, C::TOGGLE_INV_BAGS, C::MAIN, C::TOGGLE_ALTADVWIN, C::CMD_TOGGLETASKWIN})
-        CHECK(app::box_window_key(static_cast<int>(c)));
+    for (const C c : {C::INVENTORY, C::TOGGLE_INV_BAGS, C::MAIN, C::TOGGLE_ALTADVWIN, C::CMD_TOGGLETASKWIN,
+                      C::TOGGLE_PLAYERWIN, C::TOGGLE_TARGETWIN, C::TOGGLE_BUFFWIN, C::TOGGLE_HOTBOX2WIN, C::NETSTAT,
+                      C::HOTPAGE1_1, C::HOTPAGE10_10}) // (the HUD and the hot bars' pages are the box's too)
+        CHECK_MESSAGE(app::box_window_key(static_cast<int>(c)), static_cast<int>(c));
+    // The display's few windows' keys stay its own: the map, the compass, the options.
+    for (const C c : {C::TOGGLE_MAPWIN, C::TOGGLE_COMPASSWIN, C::TOGGLE_OPTIONSWIN, C::TOGGLE_VIDEOMODEWIN})
+        CHECK_FALSE_MESSAGE(app::box_window_key(static_cast<int>(c)), static_cast<int>(c));
     for (int k = 0; k < game::kKeyCommands; ++k)
         if (app::box_window_key(k)) CHECK_MESSAGE(app::box_key_home(k) == H::Display, k);
     CHECK_FALSE(app::box_window_key(static_cast<int>(C::SPELLBOOK)));
@@ -1095,23 +1102,26 @@ TEST_CASE("box: the stock windows' state answers without a UI") {
     CHECK(rig.until([&] { return rig.box.connection()->world().target_id == 102; }));
 }
 
-TEST_CASE("box: the windows it draws for the display are the character's, never the views of the world") {
+TEST_CASE("box: the windows it draws for the display are all but the views of the world, chat and the display's own") {
     CHECK(app::box_window("Inventory", ""));
     CHECK(app::box_window("Bags", ""));
     CHECK(app::box_window("anything", "e3")); // (an add-on folder's: the box's)
     CHECK_FALSE(app::box_window("Map", ""));
     CHECK_FALSE(app::box_window("Chat", ""));
-    CHECK_FALSE(app::box_window("Hotbuttons", "")); // (the hot bars count down every frame: the display's)
+    CHECK(app::box_window("Hotbuttons", "")); // (the HUD is the box's too: decided 2026-12-20)
+    CHECK(app::box_window("Target", ""));
+    CHECK(app::box_window("Buffs", ""));
     // The windows its windows open: drawn by the box too, not hidden on the display (a chat link's item display).
     for (const char* name : {"Item Display", "Item Display 3", "Spell Display 2", "Quantity"}) {
         CHECK(app::box_also_window(name));
         CHECK_FALSE(app::box_window(name, ""));
     }
-    // Every other window is the box's; the display's are its views of the world and the HUD, and its own screens, and
-    // a listed name's numbered copies ("Chat 3"), not another window that starts with it ("Group Invite").
-    for (const char* name : {"Trade", "Merchant", "Group Invite", "Respawn", "Lua Scripts", "Skills"})
+    // Every other window is the box's; the display's are its views of the world, chat, its own settings and screens,
+    // and a listed name's numbered copies ("Chat 3"), not another window that starts with it ("Group Invite").
+    for (const char* name : {"Trade", "Merchant", "Group Invite", "Respawn", "Lua Scripts", "Skills", "Hotbuttons 2",
+                             "Group", "Target of Target", "Player"})
         CHECK_MESSAGE(app::box_window(name, ""), name);
-    for (const char* name : {"Chat 3", "Hotbuttons 2", "Group", "Target of Target", "Options", "Box Set", "EQ Menu"})
+    for (const char* name : {"Chat 3", "Map", "Minimap", "Compass", "Options", "Box Set", "EQ Menu"})
         CHECK_MESSAGE((app::display_window(name) && !app::box_window(name, "")), name);
     CHECK_FALSE(app::display_window("Chat x"));
     CHECK_FALSE(app::box_also_window("Item Displays"));
@@ -1284,6 +1294,20 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
     social.type = game::HotButtonType::Skill;
     social.slot = 0; // (1H blunt: a skill's name from the game's strings, or empty without them)
     h.set_hot_button(0, 3, social);
+    CHECK(rig.box.body().actions().hot_buttons().current(0, 3).type == game::HotButtonType::Skill);
+    // The hot bars are the box's windows: a page key turns its own page, and a hot key from the display presses its
+    // own page's button (page -1), the display's copy of the button not taken.
+    press(static_cast<game::KeyCommand>(static_cast<int>(game::KeyCommand::HOTPAGE1_1) + 1));
+    CHECK(rig.box.body().actions().hot_bar_page(0) == 1);
+    {
+        net::box::Header hd;
+        hd.sequence = ++sequence;
+        hd.zone_generation = rig.box.connection()->xtargets().zone;
+        rig.box.stream_request(net::box::encode_command(hd, {net::box::CommandKind::HotButton, "not a spec", {0, -1, 3}}));
+    }
+    CHECK(rig.box.body().actions().hot_bar_page(0) == 1);
+    press(game::KeyCommand::HOTPAGE1_1);
+    CHECK(rig.box.body().actions().hot_bar_page(0) == 0);
     CHECK(rig.box.body().actions().hot_buttons().current(0, 3).type == game::HotButtonType::Skill);
     (void)h.hot_button_label(0, 3);
     const bool was = ui.shown("InventoryWindow");
@@ -1474,6 +1498,78 @@ TEST_CASE("box: a display that asks gets the box's windows: textures, then frame
     CHECK(remote.frames() == 3);
     CHECK(textures > textures_first);
     CHECK(frame_bytes >= whole / 2);
+}
+
+TEST_CASE("box: the HUD drawn by the box: a whole frame, then small changes (measured)") {
+    // The box owns every window but the display's few (app/box_windows.h): the HUD too. What that costs per frame on
+    // the mock: a whole frame's size, each change's, and the box's step with its frame (not a live measure: the box
+    // and the display share this thread, and the mock's character changes little).
+    test::ScratchDir scratch("hailstone_box_hud_frames");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, {}, {}, true);
+    std::vector<std::vector<std::byte>> sent;
+    rig.box.set_stream_sink([&](std::vector<std::byte> m) { sent.push_back(std::move(m)); });
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    net::box::UiSetup setup;
+    setup.pack_id = "modern";
+    setup.pack_dir = generic_path_utf8(std::filesystem::path(__FILE__).parent_path().parent_path() / "ui" / "modern");
+    setup.settings_file = generic_path_utf8(data / "modern.txt");
+    setup.data_root = generic_path_utf8(data / "ui-data");
+    setup.width = 1920.0f;
+    setup.height = 1080.0f;
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.box.stream_request(net::box::encode_ui_setup({}, setup));
+    rig.step();
+    REQUIRE(rig.box.lua_ui());
+    for (const char* screen : {"PlayerWindow", "TargetWindow", "GroupWindow", "PetInfoWindow", "BuffWindow",
+                               "ShortDurationBuffWindow", "CastSpellWnd", "HotButtonWnd", "ExtendedTargetWnd"})
+        rig.box.ui_api()->show(screen, true);
+    if (rig.box.connection()->world().spawns.count(101)) rig.box.connection()->set_target(101); // (a target to draw)
+
+    app::BoxRemoteUi remote;
+    std::size_t whole = 0, changes = 0, change_bytes = 0, change_max = 0;
+    double step_ms = 0.0, step_max = 0.0;
+    std::set<std::string> windows;
+    for (int i = 0; i < 64; ++i) {
+        const auto t0 = std::chrono::steady_clock::now();
+        rig.box.stream_request(net::box::encode_ui_request({}, remote.request()));
+        rig.step();
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        for (const auto& bytes : sent) {
+            const auto m = net::box::parse_box_message(bytes);
+            REQUIRE(m);
+            if (m->ui_texture) remote.texture(*m->ui_texture);
+            if (!m->ui_names.empty()) remote.names(m->ui_names);
+            if (!m->ui_frame) continue;
+            remote.frame(*m->ui_frame);
+            if (m->ui_frame->base == 0) {
+                whole = m->ui_frame->draw.size();
+            } else if (i >= 4) { // (warmed: every window drawn from its second frame)
+                ++changes;
+                change_bytes += m->ui_frame->draw.size();
+                change_max = std::max(change_max, m->ui_frame->draw.size());
+            }
+            for (const auto& w : m->ui_frame->windows)
+                if (!w.name.starts_with("##")) windows.insert(w.name.substr(0, w.name.find("##")));
+        }
+        sent.clear();
+        if (i >= 4) {
+            step_ms += ms;
+            step_max = std::max(step_max, ms);
+        }
+    }
+    CHECK(remote.dropped() == 0);
+    REQUIRE(changes > 0);
+    for (const char* name : {"Player", "Target", "Spell Gems", "Hotbuttons"}) // (buffs and cast bar: none on the mock)
+        CHECK_MESSAGE(windows.contains(name), name);
+    std::string names;
+    for (const auto& n : windows) names += (names.empty() ? "" : ", ") + n;
+    MESSAGE("box HUD over the stream (", names, "): a whole frame ", whole, " bytes; a change ", change_bytes / changes,
+            " bytes on average, ", change_max, " at most; the box's step with its frame ",
+            step_ms / static_cast<double>(changes), " ms on average, ", step_max, " ms at most");
 }
 
 TEST_CASE("box: the display draws the shown box's windows: its UI told, frames asked one at a time, drawn") {

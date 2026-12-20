@@ -11,6 +11,7 @@
 #include <lua.hpp>
 
 #include "app/lua_ui.h"
+#include "core/log.h"
 #include "game/eq_names.h"
 #include "ui/lua/lua_host.h"
 #include "scratch_dir.h"
@@ -327,4 +328,32 @@ TEST_CASE("Lua UI: a box's display is fed the character's settings, sends its ow
     }
     ImGui::DestroyContext(ctx);
     CHECK(read(character) == "hud.pos.GroupWindow=10,10\n");
+}
+
+TEST_CASE("Lua UI: a box keeps a pack-wide setting its windows set for the run only, and says so once") {
+    using hailstone::ui::lua::LuaUi;
+    hailstone::test::ScratchDir scratch("lua_box_shared_settings");
+    const auto shared = scratch.path() / "pack.txt";
+    std::ofstream(shared) << "palette=Midnight\n";
+    const auto told = [] {
+        std::string lines(std::size_t{1} << 16, '\0');
+        lines.resize(hailstone::log::copy_recent_lines(lines.data(), lines.size()));
+        std::size_t n = 0;
+        for (auto at = lines.find("pack-wide setting aa.test.columns"); at != std::string::npos;
+             at = lines.find("pack-wide setting aa.test.columns", at + 1))
+            ++n;
+        return n;
+    };
+    const std::size_t before = told();
+    auto* ctx = ImGui::CreateContext();
+    {
+        LuaUi lua(scratch.path(), shared);
+        lua.keep_shared_settings_unsaved();
+        REQUIRE(lua.set_setting("aa.test.columns", "3"));
+        REQUIRE(lua.set_setting("aa.test.columns", "4"));
+        CHECK(lua.setting("aa.test.columns") == "4"); // (kept for the run)
+        CHECK(told() == before + 1);                   // (said once)
+    }
+    ImGui::DestroyContext(ctx);
+    CHECK(read(shared) == "palette=Midnight\n"); // (the display's file, never written by the box)
 }

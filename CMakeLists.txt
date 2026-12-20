@@ -1441,6 +1441,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/box_chat_layout_test.cpp
     tests/box_remote_input_test.cpp
     tests/box_ui_call_test.cpp
+    tests/box_windows_test.cpp
     tests/box_stream_test.cpp
     tests/box_link_test.cpp
     tests/box_catchup_test.cpp

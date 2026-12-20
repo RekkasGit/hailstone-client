@@ -173,6 +173,8 @@ public:
     // Unset: every window.
     using WindowFilter = std::function<bool(std::string_view name, std::string_view tag)>;
     void set_window_filter(WindowFilter filter);
+    // Every window the scripts registered, as the filter sees it: its name and its folder's tag ("" the pack's own).
+    std::vector<std::pair<std::string, std::string>> window_names() const;
     struct PaintStats {
         std::size_t live = 0, kept = 0; // windows drawn and kept on the last drawn frame
     };

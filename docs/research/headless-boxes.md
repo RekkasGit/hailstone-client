@@ -749,6 +749,20 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   even where a display window lies beneath, and the display's ImGui is told the mouse is nowhere (its queued places
   rewritten, or one added under a still pointer) until the pointer leaves it, so the window beneath neither hovers
   nor takes the click. The box's other windows stay under the display's.
+- The box owns everything (decided 2026-12-20, to make the split simple): every window is the box's but the map and
+  minimap with their parts, the compass and zone guide, chat, the EQ menu (a launcher), the display's settings windows
+  (until the box's Options edits them for it), the windows that need the display's renderer or screen, and the
+  screens before the world (`kDisplayPackWindows`). The HUD is the box's: player, target, group, pet, raid, buffs,
+  songs, the cast bar, spell gems, the hot bars. A window key goes to the box unless it toggles one of the display's
+  windows (`kDisplayScreens`); the hot bars' page keys turn the box's pages, and a hot key presses the box's own page's
+  button (`HotButton` page -1, the display's copy of the button not sent). Measured on the mock (unit test, the box
+  and display on one thread): the HUD's whole frame 85 KB, a change about 600 bytes, the box's step with its frame
+  1.6 to 1.8 ms on average over two runs, under 4 ms at most. Not measured: a click's latency live.
+- Keeping the split right while windows change without the box in mind: docs/dev-ui.md "Windows and headless boxes".
+  `tests/box_windows_test.cpp` checks every name on the display's lists is a window of the pack (it found the network
+  bar listed by its title, "Network Bar"); `tools/check_box_ui.py` (CI) checks every UiHost field the window sets is
+  set on the box or listed; the box says on its console when one of its windows sets a pack-wide setting it cannot
+  keep. The gaps found are in docs/todo.md.
 - One rule for the display's own windows (decided 2026-12-20): they are views, and whatever they do to the character
   goes to the box. The EQ menu stays the display's, and its commands go as keys do (`route_box_key`: the box's windows
   and the character's commands to the box, the display's windows here). The calls the display's windows make that

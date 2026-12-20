@@ -3269,13 +3269,14 @@ int CascadeClick(lua_State* L) {
     if (cmd && *cmd == kMenuReportBug) {
         if (m.host.conn) m.host.conn->set_bug_report_open(true);
     } else if (cmd && *cmd == kMenuScripts) {
-        if (StockWindow* w = m.window("ScriptsWnd")) w->set_shown(m.host, true);
+        if (!box_shows(m.host, "ScriptsWnd"))
+            if (StockWindow* w = m.window("ScriptsWnd")) w->set_shown(m.host, true);
     } else if (cmd && *cmd == kMenuBoxSet) {
         if (StockWindow* w = m.window("BoxLaunchWnd")) w->set_shown(m.host, true);
     } else if (cmd && *cmd == kMenuWebBrowser) {
         if (StockWindow* w = m.window("BrowserWnd")) w->set_shown(m.host, true);
     } else if (cmd && *cmd == kMenuLayoutProfiles) {
-        if (m.layout_profiles_ready())
+        if (!box_shows(m.host, "LayoutProfilesWindow") && m.layout_profiles_ready())
             if (StockWindow* w = m.window("LayoutProfilesWindow")) w->set_shown(m.host, true);
     } else if (cmd && *cmd == kMenuHotbarManager) {
         if (m.host.trusted_ui && !box_shows(m.host, "HotbarManagerWindow"))

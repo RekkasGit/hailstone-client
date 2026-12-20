@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -242,6 +243,9 @@ struct LuaUi::Impl {
     // here; a box: the shared file is never written (keep_shared_settings_unsaved).
     std::function<void(std::string_view, std::string_view)> character_sink;
     bool shared_unsaved = false;
+    // A box: the pack-wide keys its windows set, said once each on its console: kept for this run only (the display
+    // owns the pack's file; docs/dev-ui.md "Windows and headless boxes").
+    std::set<std::string, std::less<>> shared_unsaved_told;
     std::map<std::string, std::size_t, std::less<>> plugin_settings; // each plugin's count of keys (plugin_keys)
     std::size_t plugin_sections = 0; // plugin windows' timed sections kept by name (kPluginSections)
     Clock::time_point last_scan{};
@@ -550,6 +554,8 @@ struct LuaUi::Impl {
         } else {
             if (!store(settings, key, value)) return false;
             settings_dirty = true;
+            if (shared_unsaved && shared_unsaved_told.emplace(key).second)
+                log::info("box: a window set the pack-wide setting {}: the display's, so kept for this run only", key);
         }
         settings_changed = Clock::now();
         bump_settings_revision();
@@ -2865,6 +2871,13 @@ void LuaUi::invalidate_paint() {
 }
 
 LuaUi::PaintStats LuaUi::paint_stats() const { return impl_->paint_stats; }
+
+std::vector<std::pair<std::string, std::string>> LuaUi::window_names() const {
+    std::vector<std::pair<std::string, std::string>> out;
+    out.reserve(impl_->windows.size());
+    for (const Window& w : impl_->windows) out.emplace_back(w.name, w.tag);
+    return out;
+}
 
 void LuaUi::set_paint_listener(std::function<void(std::string_view, bool)> listener) {
     impl_->paint_listener = std::move(listener);

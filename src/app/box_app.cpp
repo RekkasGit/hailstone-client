@@ -1224,6 +1224,12 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
             body_.duck(*conn_);
             break;
         }
+        // A hot bar's page turned (its hot bars are the box's windows): bar (command - HOTPAGE1_1) / 10's page.
+        if (const int page_key = c.values[0] - static_cast<int>(game::KeyCommand::HOTPAGE1_1);
+            page_key >= 0 && page_key < game::kHotBars * game::kHotPages) {
+            body_.actions().set_hot_bar_page(page_key / game::kHotPages, page_key % game::kHotPages);
+            break;
+        }
         // A key for one of the box's windows (app/box_view_input.h box_window_key): on its own windows, which the
         // display draws.
         if (box_window_key(c.values[0])) {
@@ -1243,16 +1249,19 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
         break;
     }
     case net::box::CommandKind::HotButton: {
-        // The button the display pressed: its bar's page as the display shows it, then that button, as a window's
-        // key or click (CHotButtonWnd::DoHotButton: a social runs here, its lines and pauses the box's).
+        // The button the display pressed, as a window's key or click (CHotButtonWnd::DoHotButton: a social runs here,
+        // its lines and pauses the box's). Page -1: the box's own page and button (its hot bars are its windows, drawn
+        // on the display); else the bar's page as the display showed it, with the button as it was there.
         const int bar = c.values[0], page = c.values[1], button = c.values[2];
-        if (bar < 0 || bar >= game::kHotBars || page < 0 || page >= game::kHotPages || button < 0 ||
+        if (bar < 0 || bar >= game::kHotBars || page < -1 || page >= game::kHotPages || button < 0 ||
             button >= game::kHotButtons)
             break;
-        // The button as the display showed it, kept first (one made there is new to this store; the same one
-        // changes and saves nothing).
-        body_.actions().set_hot_button_spec(bar, page, button, c.text);
-        body_.actions().set_hot_bar_page(bar, page);
+        if (page >= 0) {
+            // The button as the display showed it, kept first (one made there is new to this store; the same one
+            // changes and saves nothing).
+            body_.actions().set_hot_button_spec(bar, page, button, c.text);
+            body_.actions().set_hot_bar_page(bar, page);
+        }
         body_.actions().hot_button(*conn_, body_.character(), body_.ability_view(*conn_), bar, button);
         break;
     }
@@ -1447,6 +1456,8 @@ void BoxLogin::update_ui_host() {
     h.hot_buttons = &body_.actions().hot_buttons();
     h.actions = &body_.actions();
     h.chat = &chat_view_; // (no lines: there for the chat windows' settings, the Chat Window Manager's)
+    h.air = body_.step().movement.air_supply(); // (the breath gauge: the body's, as the window's movement's)
+    h.max_air = body_.step().movement.max_air_supply();
     h.zone_short_name = conn_ ? conn_->world().zone_short_name : std::string();
     h.zone_long_name = conn_ ? conn_->zone_display_name() : std::string();
     h.heading = game::yaw_to_heading(body_.step().yaw);

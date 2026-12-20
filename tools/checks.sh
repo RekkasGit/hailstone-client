@@ -21,6 +21,7 @@ core_names() {
 layers() {
   run python3 tools/check_layers.py
   run python3 tools/check_path_strings.py
+  run python3 tools/check_box_ui.py
   run python3 -m unittest discover -s tests -p 'test_debt_checks.py'
 }
 
