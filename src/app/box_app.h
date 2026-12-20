@@ -43,7 +43,7 @@
 #include "ui/texture_names.h"
 
 namespace hailstone { class GameDir; }
-namespace hailstone::ui { class UiTextures; }
+namespace hailstone::ui { class UiTextures; class RemoteFrameEncoder; }
 namespace hailstone::ui::lua { class LuaUi; }
 struct ImDrawData;
 
@@ -254,6 +254,8 @@ public:
     // (TextureNames::font_id); valid until the next frame. How many frames were built.
     const ImDrawData* ui_draw_data() const;
     std::uint64_t ui_frames() const { return ui_frames_; }
+    // The display's UI setup message as a BoxUi (net/box_stream.h UiSetup).
+    static BoxUi box_ui(const net::box::UiSetup& setup);
     BoxBody& body() { return body_; }
     // What the box's loop waits on: notified when the login, world or zone session queues a packet, or the actors'
     // mesh a message (core/loop_wake.h).
@@ -296,6 +298,10 @@ private:
     void start_automation();
     void update_ui_host();
     void frame_ui(); // one frame of the box's UI, in its ImGui context
+    // The frame just built to the display (attached): the new texture names, ImGui's textures made, changed or let
+    // go, then the frame, a change from the one the display holds (ui_have_) or whole.
+    void send_ui_frame();
+    void forget_display_ui(); // a display that holds none of it: everything whole at the next frame
     void load_ui_layout(); // the character's window places and UI settings, once a character's files are known
 
     const GameDir& game_;
@@ -324,6 +330,18 @@ private:
     std::uint64_t ui_frames_ = 0;
     std::chrono::steady_clock::time_point last_ui_frame_{};
     std::string layout_for_; // the UI.ini the layout was loaded from
+    std::unique_ptr<ui::RemoteFrameEncoder> ui_encoder_;
+    std::uint64_t ui_number_ = 0; // the last frame sent's
+    std::uint64_t ui_have_ = 0;   // the frame the display says it holds (UiFrameRequest::have)
+    bool ui_whole_ = true;        // the next frame goes whole, with every name and texture
+    // ImGui's textures' changes in the frame just built (frame_ui), for send_ui_frame.
+    struct UiTextureChange {
+        int id = 0; // ImTextureData::UniqueID
+        net::box::UiTextureOp op = net::box::UiTextureOp::Create;
+        void* texture = nullptr; // ImTextureData (Create, Update)
+        std::vector<std::array<std::uint32_t, 4>> rects; // Update: x, y, w, h
+    };
+    std::vector<UiTextureChange> ui_texture_changes_;
     std::unique_ptr<BoxStreamer> streamer_;
     net::box::CatchupLog catchup_; // kept from the login, a display or not
     bool resync_pending_ = false;

@@ -74,6 +74,9 @@ StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes,
     case Kind::OwnState:
     case Kind::OwnPossessions:
     case Kind::ChatLines:
+    case Kind::UiFrame:
+    case Kind::UiTexture:
+    case Kind::UiNames:
         if (state_ != State::Live) {
             // Waiting for a catch-up: nothing live applies to no copy. (Asked for already, or asked now.)
             if (!resync_at_) r.resync = resync_message(now);
@@ -92,12 +95,17 @@ StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes,
         if (h.kind == Kind::Packets) r.packets = std::move(m->packets);
         else if (h.kind == Kind::OwnState) r.own = std::move(m->own);
         else if (h.kind == Kind::ChatLines) r.chat = std::move(m->chat);
+        else if (h.kind == Kind::UiFrame) r.ui_frame = std::move(m->ui_frame);
+        else if (h.kind == Kind::UiTexture) r.ui_texture = std::move(m->ui_texture);
+        else if (h.kind == Kind::UiNames) r.ui_names = std::move(m->ui_names);
         else r.possessions = std::move(m->possessions);
         return r;
     case Kind::Resync:
     case Kind::Watch:
     case Kind::Command:
     case Kind::Motion:
+    case Kind::UiSetup:
+    case Kind::UiFrameRequest:
     case Kind::AttachRequest: break; // (none reaches here: the requests and the display's kinds return above)
     }
     return r;

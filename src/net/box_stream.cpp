@@ -404,6 +404,138 @@ std::vector<std::byte> encode_possessions(Header header, const Possessions& p) {
     return w.take();
 }
 
+namespace {
+
+void put_list(ByteWriter& w, const std::vector<std::string>& list) {
+    const std::size_t n = std::min(list.size(), kMaxUiList);
+    w.le(static_cast<std::uint16_t>(n));
+    for (std::size_t i = 0; i < n; ++i) put_text(w, list[i]);
+}
+
+std::vector<std::string> get_list(ByteReader& r) {
+    const auto n = r.le<std::uint16_t>();
+    if (n > kMaxUiList) throw std::out_of_range("ui list");
+    std::vector<std::string> out;
+    for (std::uint16_t i = 0; i < n; ++i) out.push_back(get_text(r));
+    return out;
+}
+
+void put_blob(ByteWriter& w, std::span<const std::byte> b) {
+    w.le(static_cast<std::uint32_t>(b.size()));
+    w.bytes(b);
+}
+
+std::vector<std::byte> get_blob(ByteReader& r) {
+    const auto size = r.le<std::uint32_t>();
+    if (size > r.remaining()) throw std::out_of_range("ui blob");
+    const auto b = r.bytes(size);
+    return {b.begin(), b.end()};
+}
+
+constexpr std::uint8_t kUiGameArt = 1, kUiPlateBold = 2;
+
+} // namespace
+
+std::size_t ui_texel_bytes(UiTextureFormat format) { return format == UiTextureFormat::Alpha8 ? 1 : 4; }
+
+std::vector<std::byte> encode_ui_setup(Header header, const UiSetup& u) {
+    header.kind = Kind::UiSetup;
+    ByteWriter w;
+    put_header(w, header);
+    for (const std::string* t : {&u.pack_id, &u.pack_dir, &u.settings_file, &u.data_root}) put_text(w, *t);
+    put_list(w, u.base_dirs);
+    put_list(w, u.base_ids);
+    w.le(static_cast<std::uint8_t>((u.game_art ? kUiGameArt : 0) | (u.plate_bold ? kUiPlateBold : 0)));
+    for (const float f : {u.font_size, u.scale, u.plate_size, u.min_text_points, u.width, u.height}) w.f32(f);
+    for (const std::string* t : {&u.font_path, &u.face, &u.face_bold, &u.bundled_fonts_dir, &u.plate_face,
+                                 &u.plate_face_bold})
+        put_text(w, *t);
+    const std::size_t faces = std::min(u.chat_faces.size(), kMaxUiList);
+    w.le(static_cast<std::uint16_t>(faces));
+    for (std::size_t i = 0; i < faces; ++i)
+        for (const std::string* t : {&u.chat_faces[i].family, &u.chat_faces[i].regular, &u.chat_faces[i].bold})
+            put_text(w, *t);
+    return w.take();
+}
+
+std::vector<std::byte> encode_ui_request(Header header, const UiFrameRequest& request) {
+    header.kind = Kind::UiFrameRequest;
+    ByteWriter w;
+    put_header(w, header);
+    w.le(request.have);
+    return w.take();
+}
+
+std::vector<std::byte> encode_ui_frame(Header header, const UiFrame& f) {
+    header.kind = Kind::UiFrame;
+    ByteWriter w;
+    put_header(w, header);
+    w.le(f.number);
+    w.le(f.base);
+    const std::size_t n = std::min(f.windows.size(), kMaxUiWindows);
+    w.le(static_cast<std::uint16_t>(n));
+    for (std::size_t i = 0; i < n; ++i) {
+        const UiWindow& win = f.windows[i];
+        w.le(win.group);
+        put_text(w, win.name);
+        for (const float v : {win.x, win.y, win.w, win.h}) w.f32(v);
+    }
+    put_blob(w, f.draw);
+    return w.take();
+}
+
+std::vector<std::byte> encode_ui_texture(Header header, const UiTexture& t) {
+    header.kind = Kind::UiTexture;
+    ByteWriter w;
+    put_header(w, header);
+    w.le(t.id);
+    w.le(static_cast<std::uint8_t>(t.op));
+    w.le(static_cast<std::uint8_t>(t.format));
+    for (const std::uint32_t v : {t.width, t.height, t.x, t.y, t.w, t.h}) w.le(v);
+    put_blob(w, t.pixels);
+    return w.take();
+}
+
+std::vector<std::byte> encode_ui_names(Header header, std::span<const UiName> names) {
+    header.kind = Kind::UiNames;
+    ByteWriter w;
+    put_header(w, header);
+    const std::size_t n = std::min(names.size(), kMaxUiNames);
+    w.le(static_cast<std::uint16_t>(n));
+    for (std::size_t i = 0; i < n; ++i) {
+        w.le(names[i].id);
+        put_text(w, names[i].name);
+    }
+    return w.take();
+}
+
+std::vector<UiTexture> ui_texture_parts(const UiTexture& texture, std::span<const std::byte> pixels, std::size_t pitch) {
+    std::vector<UiTexture> parts;
+    const std::size_t row = static_cast<std::size_t>(texture.w) * ui_texel_bytes(texture.format);
+    if (texture.op == UiTextureOp::Destroy || row == 0 || texture.h == 0) {
+        UiTexture t = texture;
+        t.pixels.clear();
+        parts.push_back(std::move(t));
+        return parts;
+    }
+    const std::uint32_t rows_per_part = static_cast<std::uint32_t>(std::max<std::size_t>(1, kMaxUiTexturePart / row));
+    for (std::uint32_t y = 0; y < texture.h; y += rows_per_part) {
+        UiTexture t = texture;
+        if (y > 0) t.op = UiTextureOp::Update;
+        t.y = texture.y + y;
+        t.h = std::min(rows_per_part, texture.h - y);
+        t.pixels.resize(row * t.h);
+        for (std::uint32_t i = 0; i < t.h; ++i) {
+            const std::size_t from = (static_cast<std::size_t>(y) + i) * pitch;
+            if (from + row > pixels.size()) throw std::out_of_range("ui texture pixels");
+            std::copy_n(pixels.begin() + static_cast<std::ptrdiff_t>(from), row,
+                        t.pixels.begin() + static_cast<std::ptrdiff_t>(i * row));
+        }
+        parts.push_back(std::move(t));
+    }
+    return parts;
+}
+
 std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
     if (bytes.size() > kMaxMessage) return std::nullopt;
     try {
@@ -569,6 +701,81 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
                 mo.events.push_back(e);
             }
             m.motion = std::move(mo);
+        } else if (kind == static_cast<std::uint16_t>(Kind::UiSetup)) {
+            h.kind = Kind::UiSetup;
+            UiSetup u;
+            for (std::string* t : {&u.pack_id, &u.pack_dir, &u.settings_file, &u.data_root}) *t = get_text(r);
+            u.base_dirs = get_list(r);
+            u.base_ids = get_list(r);
+            const auto flags = r.le<std::uint8_t>();
+            u.game_art = (flags & kUiGameArt) != 0;
+            u.plate_bold = (flags & kUiPlateBold) != 0;
+            for (float* f : {&u.font_size, &u.scale, &u.plate_size, &u.min_text_points, &u.width, &u.height}) *f = r.f32();
+            for (std::string* t : {&u.font_path, &u.face, &u.face_bold, &u.bundled_fonts_dir, &u.plate_face,
+                                   &u.plate_face_bold})
+                *t = get_text(r);
+            const auto faces = r.le<std::uint16_t>();
+            if (faces > kMaxUiList) return std::nullopt;
+            for (std::uint16_t i = 0; i < faces; ++i) {
+                UiChatFace face;
+                for (std::string* t : {&face.family, &face.regular, &face.bold}) *t = get_text(r);
+                u.chat_faces.push_back(std::move(face));
+            }
+            m.ui_setup = std::move(u);
+        } else if (kind == static_cast<std::uint16_t>(Kind::UiFrameRequest)) {
+            h.kind = Kind::UiFrameRequest;
+            m.ui_request = UiFrameRequest{r.le<std::uint64_t>()};
+        } else if (kind == static_cast<std::uint16_t>(Kind::UiFrame)) {
+            h.kind = Kind::UiFrame;
+            UiFrame f;
+            f.number = r.le<std::uint64_t>();
+            f.base = r.le<std::uint64_t>();
+            const auto n = r.le<std::uint16_t>();
+            if (n > kMaxUiWindows) return std::nullopt;
+            for (std::uint16_t i = 0; i < n; ++i) {
+                UiWindow win;
+                win.group = r.le<std::uint64_t>();
+                win.name = get_text(r);
+                for (float* v : {&win.x, &win.y, &win.w, &win.h}) *v = r.f32();
+                f.windows.push_back(std::move(win));
+            }
+            f.draw = get_blob(r);
+            m.ui_frame = std::move(f);
+        } else if (kind == static_cast<std::uint16_t>(Kind::UiTexture)) {
+            h.kind = Kind::UiTexture;
+            UiTexture t;
+            t.id = r.le<std::uint32_t>();
+            const auto op = r.le<std::uint8_t>();
+            const auto format = r.le<std::uint8_t>();
+            if (op < static_cast<std::uint8_t>(UiTextureOp::Create) || op > static_cast<std::uint8_t>(UiTextureOp::Destroy))
+                return std::nullopt;
+            if (format < static_cast<std::uint8_t>(UiTextureFormat::Rgba32) ||
+                format > static_cast<std::uint8_t>(UiTextureFormat::Alpha8))
+                return std::nullopt;
+            t.op = static_cast<UiTextureOp>(op);
+            t.format = static_cast<UiTextureFormat>(format);
+            for (std::uint32_t* v : {&t.width, &t.height, &t.x, &t.y, &t.w, &t.h}) *v = r.le<std::uint32_t>();
+            t.pixels = get_blob(r);
+            // The rectangle inside the texture, and its pixels exactly its rows (none to let it go).
+            if (t.width > kMaxUiTextureSide || t.height > kMaxUiTextureSide) return std::nullopt;
+            if (t.op == UiTextureOp::Destroy) {
+                if (!t.pixels.empty()) return std::nullopt;
+            } else {
+                if (t.x > t.width || t.w > t.width - t.x || t.y > t.height || t.h > t.height - t.y) return std::nullopt;
+                if (t.pixels.size() != static_cast<std::size_t>(t.w) * t.h * ui_texel_bytes(t.format))
+                    return std::nullopt;
+            }
+            m.ui_texture = std::move(t);
+        } else if (kind == static_cast<std::uint16_t>(Kind::UiNames)) {
+            h.kind = Kind::UiNames;
+            const auto n = r.le<std::uint16_t>();
+            if (n > kMaxUiNames) return std::nullopt;
+            for (std::uint16_t i = 0; i < n; ++i) {
+                UiName name;
+                name.id = r.le<std::uint64_t>();
+                name.name = get_text(r);
+                m.ui_names.push_back(std::move(name));
+            }
         } else {
             return std::nullopt;
         }

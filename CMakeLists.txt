@@ -416,6 +416,7 @@ add_library(hailstone_engine STATIC
   src/app/box_launcher.cpp
   src/app/box_app.cpp
   src/app/box_streamer.cpp
+  src/app/box_remote_ui.cpp
   src/app/box_stream_link.cpp
   src/app/box_copies.cpp
   src/app/player_step.cpp
@@ -701,6 +702,7 @@ add_library(hailstone_engine STATIC
   src/ui/lua/lua_code_editor.cpp
   src/ui/code_syntax.cpp
   src/ui/clipped_rows.cpp
+  src/ui/remote_frame.cpp
   src/ui/ui_textures.cpp
   src/ui/ui_packs.cpp
   src/ui/ui_ini.cpp
@@ -910,6 +912,8 @@ target_link_libraries(hailstone_lsqlite3 PUBLIC hailstone_lua hailstone_sqlite)
 set_target_properties(hailstone_lsqlite3 PROPERTIES LINKER_LANGUAGE C)
 target_compile_options(hailstone_lsqlite3 PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
 target_link_libraries(hailstone_engine PUBLIC hailstone_lsqlite3)
+# netImgui's draw frame command (cmake/Dependencies.cmake), for ui/remote_frame.cpp alone (AGENTS.md's exception).
+target_link_libraries(hailstone_engine PRIVATE hailstone_netimgui)
 # The actors' mesh (platform/zmq_pubsub.h): libzmq when HAILSTONE_ACTORS_ZMQ is on (cmake/Dependencies.cmake).
 if(HAILSTONE_ACTORS_ZMQ)
   target_link_libraries(hailstone_engine PRIVATE libzmq-static)
@@ -1460,6 +1464,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zone_fires_test.cpp
     tests/texture_frame_test.cpp
     tests/texture_names_test.cpp
+    tests/remote_frame_test.cpp
     tests/point_shadows_test.cpp
     tests/caster_bounds_test.cpp
     tests/descriptor_limits_test.cpp

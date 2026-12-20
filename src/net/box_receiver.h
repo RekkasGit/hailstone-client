@@ -40,6 +40,10 @@ public:
         std::optional<OwnState> own;
         std::optional<Possessions> possessions;
         std::vector<ChatLine> chat; // the box's chat lines (attached), in order
+        // The box's remote windows (attached): one of these a message, in the stream's order (ui/remote_frame.h).
+        std::optional<UiFrame> ui_frame;
+        std::optional<UiTexture> ui_texture;
+        std::vector<UiName> ui_names;
         std::optional<std::vector<std::byte>> resync; // a Resync message to send to the box
     };
 

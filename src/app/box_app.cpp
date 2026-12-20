@@ -47,6 +47,7 @@
 #include "platform/process.h"
 #include "plugin/policy.h"
 #include "ui/lua/lua_host.h"
+#include "ui/remote_frame.h"
 #include "ui/ui_textures.h"
 
 namespace hailstone::app {
@@ -541,6 +542,7 @@ BoxLogin::~BoxLogin() {
     body_.set_navigator(nullptr, {});
     {
         const BoxImGui scope(imgui_);
+        ui_encoder_.reset(); // (netImgui's frames are ImGui's allocations)
         lua_ui_.reset();
         ui_api_.reset();
     }
@@ -747,8 +749,12 @@ void BoxLogin::update() {
         update_ui_host();
         load_ui_layout();
         // A UI frame only when the display asked for one and is attached; else the stock windows' state alone.
-        if (lua_ui_ && std::exchange(ui_frame_wanted_, false) && attached()) frame_ui();
-        else ui_api_->begin_frame(false);
+        if (lua_ui_ && std::exchange(ui_frame_wanted_, false) && attached()) {
+            frame_ui();
+            send_ui_frame();
+        } else {
+            ui_api_->begin_frame(false);
+        }
     }
     if (automation_) automation_->frame();
     if (streamer_) {
@@ -850,16 +856,26 @@ void BoxLogin::frame_ui() {
     ImGui::Render();
     // The renderer's part for ImGui's own textures, with no GPU: each is "made" under an id of its own, its pixels
     // kept in its ImTextureData for the display (step 5's draw data message).
+    // What changed goes to the display with the frame (send_ui_frame).
+    ui_texture_changes_.clear();
     for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
         switch (t->Status) {
         case ImTextureStatus_WantCreate:
             t->SetTexID(static_cast<ImTextureID>(ui::TextureNames::font_id(t->UniqueID)));
             t->SetStatus(ImTextureStatus_OK);
+            ui_texture_changes_.push_back({t->UniqueID, net::box::UiTextureOp::Create, t, {}});
             break;
-        case ImTextureStatus_WantUpdates:
+        case ImTextureStatus_WantUpdates: {
+            UiTextureChange c{t->UniqueID, net::box::UiTextureOp::Update, t, {}};
+            for (const ImTextureRect& r : t->Updates) c.rects.push_back({r.x, r.y, r.w, r.h});
+            if (c.rects.empty())
+                c.rects.push_back({t->UpdateRect.x, t->UpdateRect.y, t->UpdateRect.w, t->UpdateRect.h});
             t->SetStatus(ImTextureStatus_OK);
+            ui_texture_changes_.push_back(std::move(c));
             break;
+        }
         case ImTextureStatus_WantDestroy:
+            ui_texture_changes_.push_back({t->UniqueID, net::box::UiTextureOp::Destroy, nullptr, {}});
             t->SetTexID(ImTextureID_Invalid);
             t->SetStatus(ImTextureStatus_Destroyed);
             break;
@@ -868,6 +884,112 @@ void BoxLogin::frame_ui() {
         }
     }
     ++ui_frames_;
+}
+
+void BoxLogin::forget_display_ui() {
+    ui_whole_ = true;
+    ui_have_ = 0;
+    if (ui_encoder_) ui_encoder_->reset();
+}
+
+void BoxLogin::send_ui_frame() {
+    // (in the box's ImGui context, after frame_ui)
+    if (!streamer_ || !streamer_->attached()) return;
+    const ImDrawData* data = ImGui::GetDrawData();
+    if (!data || !data->Valid) return;
+    if (!ui_encoder_) ui_encoder_ = std::make_unique<ui::RemoteFrameEncoder>();
+    const bool whole = std::exchange(ui_whole_, false);
+    // The names first: all of them to a display that holds none, else those new since.
+    auto fresh = texture_names_.take_new();
+    if (whole) fresh = texture_names_.all();
+    std::vector<net::box::UiName> names;
+    names.reserve(fresh.size());
+    for (auto& [id, name] : fresh) names.push_back({id, std::move(name)});
+    for (std::size_t at = 0; at < names.size(); at += net::box::kMaxUiNames) {
+        const auto part = std::span(names).subspan(at, std::min(net::box::kMaxUiNames, names.size() - at));
+        streamer_->send_ui([&](net::box::Header h) { return net::box::encode_ui_names(h, part); });
+    }
+    // ImGui's textures: every one made, to a display that holds none; else what this frame changed.
+    const auto send_texture = [&](const ImTextureData& t, net::box::UiTextureOp op, std::uint32_t x, std::uint32_t y,
+                                  std::uint32_t w, std::uint32_t h) {
+        net::box::UiTexture tex;
+        tex.id = static_cast<std::uint32_t>(t.UniqueID);
+        tex.op = op;
+        tex.format = t.Format == ImTextureFormat_Alpha8 ? net::box::UiTextureFormat::Alpha8
+                                                         : net::box::UiTextureFormat::Rgba32;
+        tex.width = static_cast<std::uint32_t>(t.Width);
+        tex.height = static_cast<std::uint32_t>(t.Height);
+        tex.x = x;
+        tex.y = y;
+        tex.w = w;
+        tex.h = h;
+        const auto texel = static_cast<std::size_t>(t.BytesPerPixel);
+        const auto pitch = static_cast<std::size_t>(t.Width) * texel;
+        const auto* pixels = static_cast<const std::byte*>(static_cast<const void*>(t.Pixels));
+        const auto* first = pixels + y * pitch + x * texel;
+        const auto* end = pixels + pitch * static_cast<std::size_t>(t.Height);
+        for (auto& part : net::box::ui_texture_parts(tex, {first, end}, pitch))
+            streamer_->send_ui([&](net::box::Header hd) { return net::box::encode_ui_texture(hd, part); });
+    };
+    const auto whole_texture = [&](const ImTextureData& t) {
+        send_texture(t, net::box::UiTextureOp::Create, 0, 0, static_cast<std::uint32_t>(t.Width),
+                     static_cast<std::uint32_t>(t.Height));
+    };
+    if (whole) {
+        for (const ImTextureData* t : ImGui::GetPlatformIO().Textures)
+            if (t->Status == ImTextureStatus_OK && t->Pixels) whole_texture(*t);
+    } else {
+        for (const UiTextureChange& c : ui_texture_changes_) {
+            if (c.op == net::box::UiTextureOp::Destroy) {
+                net::box::UiTexture tex;
+                tex.id = static_cast<std::uint32_t>(c.id);
+                tex.op = net::box::UiTextureOp::Destroy;
+                streamer_->send_ui([&](net::box::Header h) { return net::box::encode_ui_texture(h, tex); });
+                continue;
+            }
+            const auto& t = *static_cast<const ImTextureData*>(c.texture);
+            if (!t.Pixels) continue;
+            if (c.op == net::box::UiTextureOp::Create) whole_texture(t);
+            else
+                for (const auto& r : c.rects) send_texture(t, net::box::UiTextureOp::Update, r[0], r[1], r[2], r[3]);
+        }
+    }
+    // Then the frame: a change from the one the display holds when that is the last sent, else whole.
+    const std::uint64_t base = !whole && ui_have_ != 0 && ui_have_ == ui_encoder_->last() ? ui_have_ : 0;
+    net::box::UiFrame frame = ui_encoder_->encode(*data, ++ui_number_, base);
+    if (frame.draw.size() + 64 * 1024 > net::box::kMaxMessage) {
+        log::warn("box: a UI frame of {} bytes is too large to send", frame.draw.size());
+        forget_display_ui();
+        return;
+    }
+    streamer_->send_ui([&](net::box::Header h) { return net::box::encode_ui_frame(h, frame); });
+}
+
+BoxUi BoxLogin::box_ui(const net::box::UiSetup& u) {
+    BoxUi b;
+    b.pack_id = u.pack_id;
+    b.pack_dir = path_from_utf8(u.pack_dir);
+    for (const auto& d : u.base_dirs) b.base_dirs.push_back(path_from_utf8(d));
+    b.base_ids = u.base_ids;
+    b.game_art = u.game_art;
+    b.settings_file = path_from_utf8(u.settings_file);
+    b.data_root = path_from_utf8(u.data_root);
+    b.fonts.font_size = u.font_size;
+    b.fonts.scale = u.scale;
+    b.fonts.font_path = path_from_utf8(u.font_path);
+    b.fonts.face = path_from_utf8(u.face);
+    b.fonts.face_bold = path_from_utf8(u.face_bold);
+    b.fonts.bundled_fonts_dir = path_from_utf8(u.bundled_fonts_dir);
+    for (const auto& f : u.chat_faces)
+        b.fonts.chat_faces.push_back({f.family, path_from_utf8(f.regular), path_from_utf8(f.bold)});
+    b.fonts.plate_face = path_from_utf8(u.plate_face);
+    b.fonts.plate_face_bold = path_from_utf8(u.plate_face_bold);
+    b.fonts.plate_size = u.plate_size;
+    b.fonts.plate_bold = u.plate_bold;
+    b.fonts.min_text_points = u.min_text_points;
+    b.width = u.width;
+    b.height = u.height;
+    return b;
 }
 
 const ImDrawData* BoxLogin::ui_draw_data() const {
@@ -893,9 +1015,22 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
         if (m->watch == was) return;
         log::info("box: the display's watch {} (was {})", static_cast<int>(m->watch), static_cast<int>(was));
         streamer_->set_watch(m->watch);
-        if (m->watch != net::box::Watch::Attached) body_.release_display(); // (a detach: the body is the box's again)
+        if (m->watch != net::box::Watch::Attached) {
+            body_.release_display(); // (a detach: the body is the box's again)
+            forget_display_ui();     // (an attach again starts whole)
+        }
         // From no copy to one: it is built from the catch-up, sent without waiting for the display to ask.
         if (was == net::box::Watch::None) resync_pending_ = true;
+    } else if (m->header.kind == net::box::Kind::UiSetup && m->ui_setup) {
+        // The display's UI (attach, or a change): the windows made with it; everything goes whole again.
+        set_ui(box_ui(*m->ui_setup));
+        forget_display_ui();
+    } else if (m->header.kind == net::box::Kind::UiFrameRequest && m->ui_request) {
+        // A frame of the box's windows, attached: built at the next pass, a change from the one the display holds.
+        if (!attached()) return;
+        if (m->ui_request->have == 0) forget_display_ui();
+        else ui_have_ = m->ui_request->have;
+        request_ui_frame();
     } else if (m->header.kind == net::box::Kind::Command && m->command) {
         run_display_command(m->header, *m->command);
     } else if (m->header.kind == net::box::Kind::Motion && m->motion) {
@@ -1035,6 +1170,7 @@ void BoxLogin::display_changed() {
     last_command_ = 0; // (another display counts its commands from 1)
     last_motion_ = 0;
     body_.release_display();
+    forget_display_ui();
 }
 
 BoxLogin::PossessionsKey BoxLogin::possessions_key() const {

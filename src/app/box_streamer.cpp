@@ -179,6 +179,16 @@ std::vector<net::box::ChatLine> BoxStreamer::chat_ring() const {
     return out;
 }
 
+bool BoxStreamer::send_ui(const std::function<std::vector<std::byte>(net::box::Header)>& encode) {
+    if (!attached() || !opt_.send) return false;
+    net::box::Header h;
+    h.epoch = opt_.epoch;
+    h.zone_generation = generation_;
+    h.sequence = sequence_++;
+    opt_.send(encode(h));
+    return true;
+}
+
 void BoxStreamer::send_chat() {
     std::vector<net::box::ChatLine> lines;
     if (std::exchange(ring_pending_, false)) {

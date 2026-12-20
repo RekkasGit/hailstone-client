@@ -219,6 +219,109 @@ TEST_CASE("Box stream: the display's motion round trips with its events; a bad e
         CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
 }
 
+TEST_CASE("Box stream: the remote windows' messages round trip; a texture rectangle off its texture is refused") {
+    box::UiSetup u;
+    u.pack_id = "modern";
+    u.pack_dir = "/install/ui/modern";
+    u.settings_file = "/data/ui/settings/modern.txt";
+    u.data_root = "/data/ui-data";
+    u.base_dirs = {"/install/ui/base"};
+    u.base_ids = {"base"};
+    u.game_art = true;
+    u.font_size = 16.0f;
+    u.scale = 1.25f;
+    u.face = "/fonts/Arial.ttf";
+    u.chat_faces = {{"Mono", "/fonts/mono.ttf", ""}};
+    u.plate_bold = true;
+    u.min_text_points = 9.0f;
+    u.width = 2560.0f;
+    u.height = 1440.0f;
+    auto p = box::parse_box_message(box::encode_ui_setup(header(), u));
+    REQUIRE(p);
+    CHECK(p->header.kind == box::Kind::UiSetup);
+    CHECK(box::from_display(box::Kind::UiSetup));
+    REQUIRE(p->ui_setup);
+    CHECK(*p->ui_setup == u);
+
+    p = box::parse_box_message(box::encode_ui_request(header(), {41}));
+    REQUIRE(p);
+    CHECK(box::from_display(box::Kind::UiFrameRequest));
+    REQUIRE(p->ui_request);
+    CHECK(p->ui_request->have == 41);
+
+    box::UiFrame f;
+    f.number = 42;
+    f.base = 41;
+    f.windows = {{0x1234, "Inventory##modern", 10.0f, 20.0f, 300.0f, 400.0f}};
+    f.draw = {std::byte{1}, std::byte{2}, std::byte{3}};
+    p = box::parse_box_message(box::encode_ui_frame(header(), f));
+    REQUIRE(p);
+    CHECK_FALSE(box::from_display(box::Kind::UiFrame));
+    REQUIRE(p->ui_frame);
+    CHECK(*p->ui_frame == f);
+
+    const std::vector<box::UiName> names = {{0x7e00000000000001ull, "f:dragitem1.dds"}, {0x7e00000000000002ull, "p:/a.png"}};
+    p = box::parse_box_message(box::encode_ui_names(header(), names));
+    REQUIRE(p);
+    CHECK(p->ui_names == names);
+
+    box::UiTexture t;
+    t.id = 3;
+    t.op = box::UiTextureOp::Update;
+    t.format = box::UiTextureFormat::Rgba32;
+    t.width = 64;
+    t.height = 32;
+    t.x = 60;
+    t.y = 30;
+    t.w = 4;
+    t.h = 2;
+    t.pixels.assign(4 * 2 * 4, std::byte{7});
+    const auto bytes = box::encode_ui_texture(header(), t);
+    p = box::parse_box_message(bytes);
+    REQUIRE(p);
+    REQUIRE(p->ui_texture);
+    CHECK(*p->ui_texture == t);
+    // Past its texture's edge, pixels not the rectangle's, pixels on a let-go: refused.
+    auto off = t;
+    off.x = 61;
+    CHECK_FALSE(box::parse_box_message(box::encode_ui_texture(header(), off)));
+    auto short_pixels = t;
+    short_pixels.pixels.pop_back();
+    CHECK_FALSE(box::parse_box_message(box::encode_ui_texture(header(), short_pixels)));
+    auto gone = t;
+    gone.op = box::UiTextureOp::Destroy;
+    CHECK_FALSE(box::parse_box_message(box::encode_ui_texture(header(), gone)));
+    gone.pixels.clear();
+    CHECK(box::parse_box_message(box::encode_ui_texture(header(), gone)));
+    for (std::size_t n = box::kHeaderSize; n < bytes.size(); n += 5)
+        CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
+}
+
+TEST_CASE("Box stream: a large texture goes in parts of whole rows, the first making it") {
+    box::UiTexture t;
+    t.id = 1;
+    t.op = box::UiTextureOp::Create;
+    t.width = 1024;
+    t.height = 1024;
+    t.w = 1024;
+    t.h = 1024;
+    std::vector<std::byte> pixels(std::size_t{1024} * 1024 * 4);
+    for (std::size_t i = 0; i < pixels.size(); ++i) pixels[i] = static_cast<std::byte>(i / 4096); // (the row)
+    const auto parts = box::ui_texture_parts(t, pixels, 1024 * 4);
+    REQUIRE(parts.size() == 4); // (256 rows of 4 KiB each in 1 MiB)
+    CHECK(parts[0].op == box::UiTextureOp::Create);
+    CHECK(parts[1].op == box::UiTextureOp::Update);
+    std::uint32_t rows = 0;
+    for (const auto& part : parts) {
+        CHECK(part.y == rows);
+        CHECK(part.pixels.size() <= box::kMaxUiTexturePart);
+        CHECK(part.pixels.front() == static_cast<std::byte>(part.y));
+        CHECK(box::parse_box_message(box::encode_ui_texture(header(), part)));
+        rows += part.h;
+    }
+    CHECK(rows == 1024);
+}
+
 TEST_CASE("Box stream: a short, long, foreign or mangled message is refused, never misread") {
     const auto good = box::encode_packets(header(), std::vector<box::StreamPacket>{{box::Stream::Zone, op(Op::HPUpdate)}});
     const auto state = box::encode_own_state(header(), own());

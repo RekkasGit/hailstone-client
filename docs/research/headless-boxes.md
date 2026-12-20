@@ -666,6 +666,19 @@ plays the renderer's part for ImGui's own textures (each given `TextureNames::fo
 display); its pictures are named. Window places and UI settings are the character's, loaded as a window loads them.
 Measured on the mock (unit test, Linux, no game files): with the inventory open, one draw list of 6,174 vertices
 and 13,983 indices a frame, and the Lua state at about 14 MB after three frames (0.4 MB before the first).
+Piece 2 as written (2026-12-20): netImgui's draw frames go over the box's own link, not its sockets (only its
+`NetImgui_CmdPackets_DrawFrame.cpp` is built: conversion and delta compression). New stream kinds
+(`net/box_stream.h`): the display sends `UiSetup` (its UI as `BoxUi`, on attach) and `UiFrameRequest` (one at a
+time; `have`: the frame it holds, so the next is a change from it, else whole); the box answers each, attached, with
+`UiNames` (new picture names; all of them to a display that holds none), `UiTexture` (ImGui's own textures made,
+changed or let go, rows in parts of at most 1 MiB) and then `UiFrame` (the windows' names and places, and the netImgui
+frame). They travel in the stream's numbering, after the receiver's checks. The display reads a frame with
+`ui::RemoteFrameDecoder`, bounds-checked (netImgui's decompressor trusts its input), and keeps it with the textures'
+pixels and the names in `app::BoxRemoteUi` for piece 3 to draw. A detach, a new display or a frame it cannot read
+starts whole again. A frame with nothing drawn goes as an empty command, not netImgui's: its empty-stream write
+(`SetAndIncreaseDataPointer` with no data) overwrites the frame header's group pointer when there is no group.
+Measured on the mock (unit test, Linux, no game files): the inventory's frame 104,752 bytes whole, about 1 KB as a
+change; ImGui's font atlas goes once per attach.
 Open: the pack's settings file is the display's, so both may write it; the Gamepad pack's window names; the MQ
 scripts' ImGui windows (drawn during the automation's frame, outside a UI frame in a box).
 

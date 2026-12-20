@@ -76,6 +76,10 @@ public:
     // The ring's lines, oldest first.
     std::vector<net::box::ChatLine> chat_ring() const;
 
+    // One of the remote windows' messages (net/box_stream.h UiFrame, UiTexture, UiNames), sent now in the stream's
+    // order: `encode` makes it from the header given. Attached only: otherwise nothing is sent (false).
+    bool send_ui(const std::function<std::vector<std::byte>(net::box::Header)>& encode);
+
     std::uint64_t next_sequence() const { return sequence_; }
     // Asks the display to attach to this box (/foreground, step 3a): a message outside the stream's numbering, in the
     // current zone generation. What the box forwards follows the display's watch, not this.

@@ -28,6 +28,7 @@
 #include "app/box_copies.h"
 #include "app/box_frame_cost.h"
 #include "app/box_launcher.h"
+#include "app/box_remote_ui.h"
 #include "app/box_stream_link.h"
 #include "app/box_view_input.h"
 #include "app/box_windows.h"
@@ -59,6 +60,7 @@
 #include "scratch_dir.h"
 #include "core/file_writer.h"
 #include "core/atomic_file.h"
+#include "core/path_utf8.h"
 #include "ui/lua/lua_host.h"
 #include "ui/ui_textures.h"
 
@@ -1154,6 +1156,100 @@ TEST_CASE("box: the display's UI draws the box's windows in the box, on frames a
     rig.box.request_ui_frame();
     rig.step();
     CHECK(rig.box.ui_frames() == 3);
+}
+
+TEST_CASE("box: a display that asks gets the box's windows: textures, then frames, each a change from the last") {
+    test::ScratchDir scratch("hailstone_box_ui_stream");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, {}, {}, true);
+    std::vector<std::vector<std::byte>> sent;
+    rig.box.set_stream_sink([&](std::vector<std::byte> m) { sent.push_back(std::move(m)); });
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+
+    // The display's UI, as its attach sends it.
+    net::box::UiSetup setup;
+    setup.pack_id = "modern";
+    setup.pack_dir = generic_path_utf8(std::filesystem::path(__FILE__).parent_path().parent_path() / "ui" / "modern");
+    setup.settings_file = generic_path_utf8(data / "modern.txt");
+    setup.data_root = generic_path_utf8(data / "ui-data");
+    setup.width = 1280.0f;
+    setup.height = 800.0f;
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.box.stream_request(net::box::encode_ui_setup({}, setup));
+    rig.step();
+    REQUIRE(rig.box.attached());
+    REQUIRE(rig.box.lua_ui());
+    CHECK(rig.box.ui()->width == 1280.0f);
+    rig.box.ui_api()->show("InventoryWindow", true);
+
+    app::BoxRemoteUi remote;
+    std::size_t textures = 0, frames = 0, frame_bytes = 0;
+    const auto take = [&] {
+        for (const auto& bytes : sent) {
+            const auto m = net::box::parse_box_message(bytes);
+            REQUIRE(m);
+            if (m->ui_texture) {
+                ++textures;
+                remote.texture(*m->ui_texture);
+            }
+            if (!m->ui_names.empty()) remote.names(m->ui_names);
+            if (m->ui_frame) {
+                ++frames;
+                frame_bytes = m->ui_frame->draw.size();
+                remote.frame(*m->ui_frame);
+            }
+        }
+        sent.clear();
+    };
+    const auto ask = [&] {
+        rig.box.stream_request(net::box::encode_ui_request({}, remote.request()));
+        rig.step();
+        take();
+    };
+    ask();
+    // The first: ImGui's font texture whole (its pixels, the atlas the box built), then the frame whole.
+    CHECK(frames == 1);
+    REQUIRE(textures >= 1);
+    REQUIRE(remote.last());
+    CHECK(remote.frames() == 1);
+    CHECK(remote.request().have == 1);
+    REQUIRE_FALSE(remote.textures().empty());
+    const auto& font = remote.textures().begin()->second;
+    CHECK(font.width > 0);
+    bool ink = false;
+    for (const std::byte b : font.pixels) ink = ink || b != std::byte{0};
+    CHECK(ink);
+    // Every draw's texture is one the display was given: the font's by its id, a picture by its name.
+    for (const auto& g : remote.last()->groups)
+        for (const auto& d : g.draws) CHECK((remote.texture(static_cast<std::uint32_t>(d.texture)) || remote.name(d.texture)));
+    bool inventory = false;
+    for (const auto& w : remote.last()->windows) inventory = inventory || w.name.find("Inventory") != std::string::npos;
+    CHECK(inventory);
+    const std::size_t whole = frame_bytes;
+    const std::size_t textures_first = textures;
+
+    // The next: no texture again, and the frame a small change from the first.
+    ask();
+    CHECK(frames == 2);
+    CHECK(textures == textures_first);
+    CHECK(remote.frames() == 2);
+    CHECK(remote.dropped() == 0);
+    CHECK(frame_bytes * 4 < whole);
+    MESSAGE("box UI over the stream: a whole frame ", whole, " bytes, a change ", frame_bytes, " bytes");
+
+    // Detached and attached again: the display holds nothing, so everything goes whole.
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::None));
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    sent.clear();
+    remote.reset();
+    ask();
+    CHECK(remote.frames() == 3);
+    CHECK(textures > textures_first);
+    CHECK(frame_bytes >= whole / 2);
 }
 
 TEST_CASE("box: with the game's files the body walks where /moveto sends it") {

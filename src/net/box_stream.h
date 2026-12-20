@@ -47,6 +47,12 @@ enum class Kind : std::uint16_t {
     // Box to display, while attached (3c): chat lines the box made, numbered by the box (ChatLine), in the stream's
     // order with its packets. Its ring of recent lines goes the same way, ahead of the live ones.
     ChatLines = 8,
+    // Box to display, while attached, in the stream (the remote windows, docs/research/headless-boxes.md "Which windows
+    // are the box's"): a frame of the box's windows (UiFrame below), one of ImGui's own textures made, changed or let
+    // go (UiTexture), and the names of the pictures its windows draw (UiNames), each before the frame that uses it.
+    UiFrame = 9,
+    UiTexture = 10,
+    UiNames = 11,
     // Display to box: build my copy again (the header's epoch is the copy's, its sequence the last good one).
     Resync = 16,
     // Display to box: what the display wants of this box (Watch below). The header's epoch and sequence are unused.
@@ -59,6 +65,11 @@ enum class Kind : std::uint16_t {
     // that ran a step. The header's sequence is the display's own count of motions (an older one is dropped), its
     // zone generation the copy's.
     Motion = 19,
+    // Display to box: the display's UI (UiSetup below), at an attach and when it changes; the header's sequence and
+    // zone generation unused.
+    UiSetup = 20,
+    // Display to box: draw me a frame of your windows (UiFrameRequest); one at a time, the next asked once it came.
+    UiFrameRequest = 21,
 };
 
 // What the display wants of a box (docs/research/headless-boxes.md, "The stream").
@@ -69,7 +80,8 @@ enum class Watch : std::uint8_t {
 };
 // Display-to-box kinds, which the display's receiver never takes as part of a stream.
 inline bool from_display(Kind k) {
-    return k == Kind::Resync || k == Kind::Watch || k == Kind::Command || k == Kind::Motion;
+    return k == Kind::Resync || k == Kind::Watch || k == Kind::Command || k == Kind::Motion || k == Kind::UiSetup ||
+           k == Kind::UiFrameRequest;
 }
 // Box-to-display requests, which are not part of the stream either: a receiver leaves them alone (no gap).
 inline bool box_request(Kind k) { return k == Kind::AttachRequest; }
@@ -221,6 +233,72 @@ struct Possessions {
     bool operator==(const Possessions&) const = default;
 };
 
+// The remote windows (docs/research/headless-boxes.md "Which windows are the box's"). Paths are UTF-8: both ends are
+// this build on one machine.
+struct UiChatFace {
+    std::string family, regular, bold;
+    bool operator==(const UiChatFace&) const = default;
+};
+struct UiSetup {
+    std::string pack_id, pack_dir, settings_file, data_root;
+    std::vector<std::string> base_dirs, base_ids;
+    bool game_art = false;
+    // The fonts (ui::UiFontSetup's fields).
+    float font_size = 15.0f, scale = 1.0f;
+    std::string font_path, face, face_bold, bundled_fonts_dir;
+    std::vector<UiChatFace> chat_faces;
+    std::string plate_face, plate_face_bold;
+    float plate_size = 15.0f;
+    bool plate_bold = false;
+    float min_text_points = 0.0f;
+    float width = 1920.0f, height = 1080.0f; // the screen, in ImGui's units
+    bool operator==(const UiSetup&) const = default;
+};
+inline constexpr std::size_t kMaxUiList = 64; // a setup's folders, ids or chat faces at most
+struct UiFrameRequest {
+    // The last frame the display holds whole (UiFrame::number; 0 none): the next is a change from it, else whole.
+    std::uint64_t have = 0;
+    bool operator==(const UiFrameRequest&) const = default;
+};
+// A box window drawn in the frame: its draw group (netImgui's group id) and ImGui window, and where it is on the
+// screen (the display's mouse goes to the box over it, step 4).
+struct UiWindow {
+    std::uint64_t group = 0;
+    std::string name;
+    float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+    bool operator==(const UiWindow&) const = default;
+};
+inline constexpr std::size_t kMaxUiWindows = 1024;
+struct UiFrame {
+    std::uint64_t number = 0; // from 1, per box run
+    std::uint64_t base = 0;   // the frame `draw` is a change from (0: whole)
+    std::vector<UiWindow> windows;
+    // netImgui's draw frame command (CmdDrawFrame, offsets form), as it is: ui/remote_frame.h checks and reads it.
+    std::vector<std::byte> draw;
+    bool operator==(const UiFrame&) const = default;
+};
+enum class UiTextureOp : std::uint8_t { Create = 1, Update = 2, Destroy = 3 };
+enum class UiTextureFormat : std::uint8_t { Rgba32 = 1, Alpha8 = 2 };
+// One of ImGui's own textures (the font atlas's pages), by its ImTextureData::UniqueID: made (its size, then the
+// rows of its pixels in parts), changed (a rectangle's pixels) or let go. A part is at most kMaxUiTexturePart.
+struct UiTexture {
+    std::uint32_t id = 0;
+    UiTextureOp op = UiTextureOp::Create;
+    UiTextureFormat format = UiTextureFormat::Rgba32;
+    std::uint32_t width = 0, height = 0;    // the texture's
+    std::uint32_t x = 0, y = 0, w = 0, h = 0; // the rectangle `pixels` fills (Create and Update)
+    std::vector<std::byte> pixels;
+    bool operator==(const UiTexture&) const = default;
+};
+inline constexpr std::size_t kMaxUiTexturePart = std::size_t{1} << 20;
+inline constexpr std::uint32_t kMaxUiTextureSide = 16384;
+// Names of the pictures the box's windows draw (ui::TextureNames: an id and what it names).
+struct UiName {
+    std::uint64_t id = 0;
+    std::string name;
+    bool operator==(const UiName&) const = default;
+};
+
 // One of a box's chat lines: the box numbers them from 1 in the order it made them (per run), so a display that is
 // given a line twice (the ring again after a resync) shows it once.
 struct ChatLine {
@@ -240,6 +318,11 @@ struct Message {
     Watch watch = Watch::None;         // Kind::Watch
     std::optional<Command> command;    // Kind::Command
     std::optional<Motion> motion;      // Kind::Motion
+    std::optional<UiSetup> ui_setup;   // Kind::UiSetup
+    std::optional<UiFrameRequest> ui_request; // Kind::UiFrameRequest
+    std::optional<UiFrame> ui_frame;   // Kind::UiFrame
+    std::optional<UiTexture> ui_texture; // Kind::UiTexture
+    std::vector<UiName> ui_names;      // Kind::UiNames
 };
 
 // header.kind is set by each. A batch whose encoding would pass kMaxMessage is the caller's to split
@@ -262,6 +345,21 @@ std::vector<std::byte> encode_motion(Header header, const Motion& motion);
 // would pass kMaxMessage is the caller's to split (chat_line_size gives a line's share).
 std::vector<std::byte> encode_chat_lines(Header header, std::span<const ChatLine> lines);
 std::size_t chat_line_size(const ChatLine& line);
+// The remote windows' messages. Strings past kMaxChatText, lists past their limits are cut. A frame or a texture part
+// whose encoding would pass kMaxMessage is the caller's to keep under it (ui_texture_parts splits a texture).
+std::vector<std::byte> encode_ui_setup(Header header, const UiSetup& setup);
+std::vector<std::byte> encode_ui_request(Header header, const UiFrameRequest& request);
+std::vector<std::byte> encode_ui_frame(Header header, const UiFrame& frame);
+std::vector<std::byte> encode_ui_texture(Header header, const UiTexture& texture);
+// Names past what fits in kMaxMessage are the caller's to send in another message (at most 4096 a message here).
+std::vector<std::byte> encode_ui_names(Header header, std::span<const UiName> names);
+inline constexpr std::size_t kMaxUiNames = 4096;
+// A texture's whole pixels (Create, or an Update of rectangle x, y, w, h) as parts of whole rows of at most
+// kMaxUiTexturePart bytes each (a row larger alone goes as one part). `pixels`: the rectangle's rows, `pitch` bytes
+// apart in it.
+std::vector<UiTexture> ui_texture_parts(const UiTexture& texture, std::span<const std::byte> pixels, std::size_t pitch);
+std::size_t ui_texel_bytes(UiTextureFormat format);
+
 // The whole catch-up of `packets`: begin, parts of at most kMaxCatchupPart, end. `header` gives the epoch and zone
 // generation; `live_sequence` is the next live message's.
 std::vector<std::vector<std::byte>> encode_catchup(Header header, std::span<const StreamPacket> packets,
