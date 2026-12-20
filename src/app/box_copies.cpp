@@ -50,6 +50,13 @@ std::optional<std::vector<std::byte>> BoxCopy::receive(std::span<const std::byte
         }
         if (!drawn_) drop_requests();
     }
+    // The box's windows, drawn only: what a catch-up follows may have lost a texture's part or a frame.
+    if (r.reset) remote_ui_.reset();
+    if (drawn_) {
+        if (!r.ui_names.empty()) remote_ui_.names(r.ui_names);
+        if (r.ui_texture) remote_ui_.texture(*r.ui_texture);
+        if (r.ui_frame) remote_ui_.frame(*r.ui_frame);
+    }
     for (auto& line : r.chat) chat_.push_back(std::move(line));
     if (chat_.size() > kChatKept) chat_.erase(chat_.begin(), chat_.end() - static_cast<std::ptrdiff_t>(kChatKept));
     return std::move(r.resync);
@@ -65,6 +72,7 @@ void BoxCopy::set_drawn(bool on) {
         core::ui_revision::bump_game();
     } else {
         chat_.clear();
+        remote_ui_.reset();
         if (conn_) drop_requests();
     }
 }
@@ -395,6 +403,8 @@ void BoxCopies::attach(std::optional<net::box::Epoch> epoch) {
     }
     if (back) back->set_drawn(false);
     attached_box_ = epoch;
+    ui_setup_sent_ = false; // (the next attached box hears the display's UI when its copy comes)
+    ui_asked_.reset();
     {
         std::lock_guard g(worker_->mutex);
         worker_->attach_in = epoch;
@@ -441,7 +451,41 @@ BoxCopies::Update BoxCopies::update(Clock::time_point now) {
         }
         worker_->wake.notify();
     }
+    update_ui(now, u.handed_over);
     return u;
+}
+
+void BoxCopies::send_to_attached(std::vector<std::byte> message) {
+    {
+        std::lock_guard g(worker_->mutex);
+        worker_->from_frame.emplace_back(*attached_box_, std::move(message));
+    }
+    worker_->wake.notify();
+}
+
+void BoxCopies::set_ui_setup(const net::box::UiSetup& setup) {
+    if (ui_setup_ == setup) return;
+    ui_setup_ = setup;
+    ui_setup_sent_ = false;
+}
+
+void BoxCopies::update_ui(Clock::time_point now, bool handed_over) {
+    if (!attached_box_ || !attached_ || !ui_setup_) return;
+    if (handed_over) ui_setup_sent_ = false; // (a new attach: the box hears the display's UI again)
+    net::box::Header h;
+    h.epoch = *attached_box_;
+    if (!ui_setup_sent_) {
+        send_to_attached(net::box::encode_ui_setup(h, *ui_setup_));
+        ui_setup_sent_ = true;
+        ui_asked_.reset();
+    }
+    // One frame at a time: the next is asked once the last came (or was refused), or the ask went unanswered.
+    const BoxRemoteUi& remote = attached_->remote_ui();
+    const std::uint64_t answers = remote.frames() + remote.dropped();
+    if (ui_asked_ && answers == ui_answers_ && now - *ui_asked_ < kUiAskAgain) return;
+    ui_asked_ = now;
+    ui_answers_ = answers;
+    send_to_attached(net::box::encode_ui_request(h, remote.request()));
 }
 
 bool BoxCopies::send_command(net::box::Command command) {

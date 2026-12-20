@@ -416,6 +416,7 @@ add_library(hailstone_engine STATIC
   src/app/box_launcher.cpp
   src/app/box_app.cpp
   src/app/box_streamer.cpp
+  src/app/box_remote_draw.cpp
   src/app/box_remote_ui.cpp
   src/app/box_stream_link.cpp
   src/app/box_copies.cpp

@@ -283,6 +283,7 @@ struct ImGuiLayer::LiveOverlays {
     ImDrawList world{ImGui::GetDrawListSharedData()};
     ImDrawList foreground{ImGui::GetDrawListSharedData()};
     ImDrawData data;
+    ImVector<ImTextureData*> textures;
 
     void reset() {
         const auto& viewport = *ImGui::GetMainViewport();
@@ -303,8 +304,12 @@ struct ImGuiLayer::LiveOverlays {
         data.DisplaySize = viewport.Size;
         data.FramebufferScale = viewport.FramebufferScale;
         // A frame that kept the HUD can draw overlays before EndFrame publishes the backend's texture list.
-        // Use the live atlas list so the backend sees both newly grown pages and pages removed by NewFrame.
-        data.Textures = &ImGui::GetIO().Fonts->TexList;
+        // Use the live atlas list so the backend sees both newly grown pages and pages removed by NewFrame, and the
+        // registered user textures (a headless box's fonts, app/box_remote_draw.h), which the draw guard
+        // (ui/imgui_draw_texture.h) draws only when they are in the list.
+        textures = ImGui::GetIO().Fonts->TexList;
+        for (ImTextureData* t : ImGui::GetCurrentContext()->UserTextures) textures.push_back(t);
+        data.Textures = &textures;
         data.AddDrawList(&list);
         ImGui_ImplVulkan_RenderDrawData(&data, frame.cmd);
     }
@@ -538,7 +543,9 @@ ImGuiLayer::~ImGuiLayer() {
     ImGui::DestroyContext();
 }
 
-void ImGuiLayer::build_fonts() {
+void ImGuiLayer::build_fonts() { build_ui_fonts(font_setup()); }
+
+UiFontSetup ImGuiLayer::font_setup() const {
     UiFontSetup setup;
     setup.font_size = font_size_;
     setup.scale = scale_;
@@ -552,7 +559,7 @@ void ImGuiLayer::build_fonts() {
     setup.plate_size = plate_size_;
     setup.plate_bold = plate_bold_;
     setup.min_text_points = min_text_points_;
-    build_ui_fonts(setup);
+    return setup;
 }
 
 void ImGuiLayer::set_font_face(const std::filesystem::path& regular, const std::filesystem::path& bold) {

@@ -30,6 +30,7 @@
 #include "app/ability_bulk.h"
 #include "app/window_icon.h"
 #include "app/box_copies.h"
+#include "app/box_remote_draw.h"
 #include "app/box_frame_cost.h"
 #include "app/box_launcher.h"
 #include "app/window_desc.h"
@@ -1492,6 +1493,12 @@ private:
     void show_box(const net::box::Epoch& epoch);
     void hide_box();
     void update_box_shown();
+    // The shown box's windows (step 5, piece 3): the display's UI told to the box, its textures made, its frame drawn,
+    // and the display's own windows of the same names hidden while the box's are shown.
+    void update_box_windows(Clock::time_point now);
+    void draw_box_windows();
+    void show_own_box_windows();
+    net::box::UiSetup box_ui_setup() const;
     std::optional<std::string> cannot_show_box() const;
     bool showing_box() const { return box_shown_.has_value(); }
     // The box's character follows its own state: the window's body is not stepped, the camera placed behind it.
@@ -2233,6 +2240,8 @@ private:
     glm::vec3 plate_camera_{0.0f}, plate_forward_{1, 0, 0};
     glm::vec4 plate_hit_view_{0.0f};
     NameplateGesture plate_gesture_;
+    // The shown box's windows (step 5): before ui_, so it goes after it (the renderer destroys its textures).
+    BoxRemoteDraw box_remote_draw_;
     ui::ImGuiLayer ui_;
     bool quit_ = false;
     bool close_pending_ = false; // a window close request held through a loading screen
@@ -2302,6 +2311,15 @@ private:
     std::optional<net::box::Epoch> box_shown_;
     std::string box_shown_character_, box_shown_world_;
     bool box_shown_taken_ = false;
+    // What the box's UI setup was last built from (box_ui_setup): built again when one changes.
+    struct BoxUiKey {
+        std::string pack;
+        std::uint32_t fonts = 0;
+        float width = 0.0f, height = 0.0f;
+        bool operator==(const BoxUiKey&) const = default;
+    };
+    std::optional<BoxUiKey> box_ui_key_;
+    const void* box_windows_hidden_in_ = nullptr; // the Lua UI whose box windows are hidden (none: shown)
     float box_look_yaw_ = 0.0f; // the mouse's turn of the camera from the box's heading
     // Step 4d: this window moves the shown box's body (docs/research/headless-boxes.md "Who moves the body"): taken
     // on a movement key, given back once the keys are up and the body at rest for kBoxDriveRest, or when the box

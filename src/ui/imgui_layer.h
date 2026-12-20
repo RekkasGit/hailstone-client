@@ -178,6 +178,8 @@ public:
     bool wants_keyboard() const;
 
     float scale() const { return scale_; }
+    // What the fonts are built from now (a headless box builds the same: app/box_app.h BoxUi).
+    UiFontSetup font_setup() const;
     // The UI font's face (/fontface, ui.font_face; ui/font_faces.h): its regular and bold files (empty: the
     // Arial-class font found), for every font from the next frame.
     void set_font_face(const std::filesystem::path& regular, const std::filesystem::path& bold);

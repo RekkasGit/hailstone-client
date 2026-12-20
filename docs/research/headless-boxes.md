@@ -679,6 +679,17 @@ starts whole again. A frame with nothing drawn goes as an empty command, not net
 (`SetAndIncreaseDataPointer` with no data) overwrites the frame header's group pointer when there is no group.
 Measured on the mock (unit test, Linux, no game files): the inventory's frame 104,752 bytes whole, about 1 KB as a
 change; ImGui's font atlas goes once per attach.
+Piece 3 as written (2026-12-20): `BoxCopies` sends the display's UI (`set_ui_setup`, built by
+`ClientApp::box_ui_setup` from its pack, `ImGuiLayer::font_setup` and its screen, again when one changes) once the
+attached copy is the frame's, then asks for one frame at a time (the next once the last came or was refused, or
+after 500 ms). `BoxCopy` feeds the stream's UI messages to its `BoxRemoteUi` while drawn (forgotten at a catch-up or
+when not drawn). `app::BoxRemoteDraw` makes the box's ImGui textures as ImGui user textures (`RegisterUserTexture`:
+the renderer makes, changes and, at shutdown or a lost device, destroys them as its own atlas; a change repaints the
+HUD) and draws the last frame into the display's world list each frame (over the name plates, under its own windows;
+live while the HUD is cached, whose overlay draw now lists the user textures, as the draw guard requires). Named
+pictures are the display's own (`UiTextures::resolve`). While the box's frames come, the display's own windows of the
+same names are hidden (`LuaUi::set_window_filter` with `box_window`). Input is piece 4: the display's windows still
+take the mouse.
 Open: the pack's settings file is the display's, so both may write it; the Gamepad pack's window names; the MQ
 scripts' ImGui windows (drawn during the automation's frame, outside a UI frame in a box).
 

@@ -1543,6 +1543,8 @@ int ClientApp::run() {
                     if (!chat_bubbles_.empty()) draw_chat_bubbles(plain_vp, now);
                     draw_text_overlay();
                     lap.mark("text overlay");
+                    draw_box_windows(); // (over the plates, under the display's own windows)
+                    lap.mark("box windows");
                 }
                 // The camera as CCamera::GetScreenRay reads it, in the 3D view's window (mouse) coordinates. Picking
                 // and its line of sight keep the true camera: the frame's shake is only in the image.

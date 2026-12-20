@@ -8,7 +8,10 @@
 #include <format>
 #include <utility>
 
+#include <imgui.h>
+
 #include "app/box_view_input.h"
+#include "app/box_windows.h"
 #include "app/client_app_internal.h"
 #include "app/updater.h"
 #include "core/ascii_case.h"
@@ -18,6 +21,7 @@
 #include "core/path_utf8.h"
 #include "core/ui_revision.h"
 #include "core/wipe.h"
+#include "platform/paths.h"
 #include "platform/local_time.h"
 
 namespace hailstone::app::client_internal {
@@ -366,6 +370,9 @@ void ClientApp::hide_box() {
     }
     box_shown_.reset();
     box_shown_taken_ = false;
+    box_remote_draw_.clear();
+    show_own_box_windows();
+    box_ui_key_.reset();
     box_poll_at_ = {}; // (the launch's rows say Show at once)
     core::ui_revision::bump(core::ui_revision::Source::Game);
     if (box_copies_) box_copies_->attach(std::nullopt);
@@ -377,6 +384,7 @@ void ClientApp::update_box_shown() {
     const auto t0 = Clock::now();
     const auto u = box_copies_->update(t0);
     if (!showing_box()) return;
+    update_box_windows(t0);
     // Step 3e: the stream applied on the frame (or an idle frame's lock and check).
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     box_frame_cost_.add(ms, u.messages);
@@ -410,6 +418,72 @@ void ClientApp::update_box_shown() {
     conn_->set_client_commands([this](std::string_view h, const std::string& args) { return client_command(h, args); });
     // From here the usual path: update_connection sees the zone to load (BoxCopy::set_drawn armed it), loads it on the
     // loading screen and enters it.
+}
+
+net::box::UiSetup ClientApp::box_ui_setup() const {
+    net::box::UiSetup u;
+    u.pack_id = ui_name_;
+    if (const ui::UiPack* pack = ui::find_ui_pack_exact(ui_packs_, ui_name_)) {
+        u.pack_dir = generic_path_utf8(pack->dir);
+        for (const auto& d : pack->base_dirs) u.base_dirs.push_back(generic_path_utf8(d));
+        u.base_ids = pack->base_ids;
+        u.game_art = pack->game_art;
+        const auto data = ui_data_roots(pack);
+        u.data_root = generic_path_utf8(data.root);
+    }
+    u.settings_file = generic_path_utf8(platform::ui_settings_file(ui_name_));
+    const ui::UiFontSetup f = ui_.font_setup();
+    u.font_size = f.font_size;
+    u.scale = f.scale;
+    u.font_path = generic_path_utf8(f.font_path);
+    u.face = generic_path_utf8(f.face);
+    u.face_bold = generic_path_utf8(f.face_bold);
+    u.bundled_fonts_dir = generic_path_utf8(f.bundled_fonts_dir);
+    for (const auto& c : f.chat_faces)
+        u.chat_faces.push_back({c.family, generic_path_utf8(c.regular), generic_path_utf8(c.bold)});
+    u.plate_face = generic_path_utf8(f.plate_face);
+    u.plate_face_bold = generic_path_utf8(f.plate_face_bold);
+    u.plate_size = f.plate_size;
+    u.plate_bold = f.plate_bold;
+    u.min_text_points = f.min_text_points;
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    u.width = size.x;
+    u.height = size.y;
+    return u;
+}
+
+void ClientApp::update_box_windows(Clock::time_point now) {
+    if (!box_shown_taken_) return;
+    // The display's UI, told again when the pack, the fonts or the screen changed (the box draws for it).
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    BoxUiKey key{ui_name_, ui::ui_font_revision(), size.x, size.y};
+    if (box_ui_key_ != key) {
+        box_ui_key_ = std::move(key);
+        box_copies_->set_ui_setup(box_ui_setup());
+    }
+    const BoxRemoteUi* remote = box_copies_->remote_ui();
+    if (remote && box_remote_draw_.sync(*remote)) core::ui_revision::request_refresh_by(now); // (a texture: repaint)
+    // While the box's windows come, the display's own of the same names are hidden (app/box_windows.h).
+    if (remote && remote->last() && lua_ui_) {
+        if (box_windows_hidden_in_ != lua_ui_.get()) {
+            lua_ui_->set_window_filter([](std::string_view name, std::string_view tag) { return !box_window(name, tag); });
+            box_windows_hidden_in_ = lua_ui_.get();
+        }
+    } else {
+        show_own_box_windows();
+    }
+}
+
+void ClientApp::show_own_box_windows() {
+    if (!box_windows_hidden_in_) return;
+    if (lua_ui_ && lua_ui_.get() == box_windows_hidden_in_) lua_ui_->set_window_filter({});
+    box_windows_hidden_in_ = nullptr;
+}
+
+void ClientApp::draw_box_windows() {
+    if (!showing_box() || !box_copies_) return;
+    if (const BoxRemoteUi* remote = box_copies_->remote_ui())
+        box_remote_draw_.draw(*ui_.world_draw_list(), *remote, ui_textures_.get());
 }
 
 void ClientApp::let_go_of_box_connection() {

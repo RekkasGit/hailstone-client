@@ -42,6 +42,7 @@
 
 #include "core/box_status.h"
 #include "net/box_receiver.h"
+#include "app/box_remote_ui.h"
 #include "net/box_stream.h"
 #include "net/game_connection.h"
 #include "net/mirror_session.h"
@@ -87,6 +88,9 @@ public:
     const net::box::StreamReceiver& receiver() const { return receiver_; }
     const std::string& character() const { return character_; }
     int builds() const { return builds_; }
+    // The box's windows as its stream brings them (step 5, app/box_remote_ui.h): taken only while drawn, forgotten
+    // when it stops being drawn or the stream starts again (a catch-up: something may have been lost).
+    const BoxRemoteUi& remote_ui() const { return remote_ui_; }
 
 private:
     const GameDir& game_;
@@ -98,6 +102,7 @@ private:
     int builds_ = 0;
     bool drawn_ = false;
     std::vector<net::box::ChatLine> chat_;
+    BoxRemoteUi remote_ui_;
 
     void drop_requests();
 };
@@ -188,6 +193,12 @@ public:
     // A management command (4b: quit, camp, enter a character) to any box added, attached or not. False (nothing
     // sent) for a box not in the last set_boxes(), or a gameplay command (a Line: send_command's).
     bool send_management(const net::box::Epoch& epoch, net::box::Command command);
+    // The remote windows (step 5): the display's UI, sent to the attached box once its copy is the frame's and again
+    // when it changes; then one frame asked for at a time (the next once the last came, or after kUiAskAgain).
+    void set_ui_setup(const net::box::UiSetup& setup);
+    // The attached box's windows as they came (null until its copy is the frame's).
+    const BoxRemoteUi* remote_ui() const { return attached_ ? &attached_->remote_ui() : nullptr; }
+    static constexpr std::chrono::milliseconds kUiAskAgain{500};
 
     // Every box's latest own state, by epoch.
     std::map<net::box::Epoch, net::box::OwnState> own_states() const;
@@ -212,6 +223,12 @@ private:
     std::map<net::box::Epoch, std::uint64_t> motions_sent_;  // the last motion's, per box
     std::vector<net::box::Epoch> boxes_;                     // the last set_boxes()'s
     bool box_gone_ = false; // (said at the next update)
+    void send_to_attached(std::vector<std::byte> message);
+    void update_ui(Clock::time_point now, bool handed_over);
+    std::optional<net::box::UiSetup> ui_setup_;
+    bool ui_setup_sent_ = false;               // to the attached box since its copy came or the setup changed
+    std::optional<Clock::time_point> ui_asked_; // the frame asked for and not yet come
+    std::uint64_t ui_answers_ = 0;             // the remote UI's frames and refusals when it was asked
     std::vector<net::ChatEvent> chat_;
 };
 

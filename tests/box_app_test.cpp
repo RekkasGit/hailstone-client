@@ -28,6 +28,7 @@
 #include "app/box_copies.h"
 #include "app/box_frame_cost.h"
 #include "app/box_launcher.h"
+#include "app/box_remote_draw.h"
 #include "app/box_remote_ui.h"
 #include "app/box_stream_link.h"
 #include "app/box_view_input.h"
@@ -1250,6 +1251,102 @@ TEST_CASE("box: a display that asks gets the box's windows: textures, then frame
     CHECK(remote.frames() == 3);
     CHECK(textures > textures_first);
     CHECK(frame_bytes >= whole / 2);
+}
+
+TEST_CASE("box: the display draws the shown box's windows: its UI told, frames asked one at a time, drawn") {
+    if (!platform::ZmqPubSub::available()) {
+        MESSAGE("built without ZeroMQ: the stream link is not tested");
+        return;
+    }
+    test::ScratchDir scratch("hailstone_box_remote_draw");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, {}, {}, true);
+    std::string error;
+    auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
+    REQUIRE_MESSAGE(copies, error);
+    auto link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    const net::box::Epoch epoch = link->epoch();
+    link->set_display(copies->port());
+    copies->set_boxes({{epoch, link->port(), "Gennro"}});
+    auto pass = [&] {
+        link->update();
+        rig.step();
+        link->wait(1);
+        (void)copies->update(app::BoxCopies::Clock::now());
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    REQUIRE(until([&] { return copies->own_states().contains(epoch); }));
+
+    // The display's UI, given before the copy comes: told to the box once it is the frame's.
+    net::box::UiSetup setup;
+    setup.pack_id = "modern";
+    setup.pack_dir = generic_path_utf8(std::filesystem::path(__FILE__).parent_path().parent_path() / "ui" / "modern");
+    setup.settings_file = generic_path_utf8(data / "modern.txt");
+    setup.data_root = generic_path_utf8(data / "ui-data");
+    setup.width = 1280.0f;
+    setup.height = 800.0f;
+    copies->set_ui_setup(setup);
+    copies->attach(epoch);
+    REQUIRE(until([&] { return copies->attached() && copies->attached()->valid() && rig.box.lua_ui(); }));
+    rig.box.ui_api()->show("InventoryWindow", true);
+    REQUIRE(until([&] {
+        const app::BoxRemoteUi* r = copies->remote_ui();
+        if (!r || !r->last()) return false;
+        for (const auto& w : r->last()->windows)
+            if (w.name.find("Inventory") != std::string::npos) return true;
+        return false;
+    }));
+    // Frames keep coming, one at a time (each asked once the last came), every one read.
+    const std::uint64_t built = rig.box.ui_frames();
+    const std::uint64_t got = copies->remote_ui()->frames();
+    for (int i = 0; i < 30; ++i) pass();
+    CHECK(copies->remote_ui()->frames() > got + 5);
+    CHECK(rig.box.ui_frames() - built <= copies->remote_ui()->frames() - got + 2); // (none built unasked)
+    CHECK(copies->remote_ui()->dropped() == 0);
+
+    // The display's side: the box's font texture made as a user texture, the frame drawn into one of its lists.
+    ImGuiContext* before = ImGui::GetCurrentContext();
+    ImGuiContext* display = ImGui::CreateContext();
+    ImGui::SetCurrentContext(display);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ImGui::GetIO().DisplaySize = ImVec2(1280, 800);
+    {
+        app::BoxRemoteDraw draw;
+        const app::BoxRemoteUi& remote = *copies->remote_ui();
+        CHECK(draw.sync(remote));
+        CHECK(draw.textures() == remote.textures().size());
+        CHECK_FALSE(draw.sync(remote)); // (nothing changed)
+        ImGui::NewFrame();
+        ImDrawList& list = *ImGui::GetBackgroundDrawList();
+        const int vertices_before = list.VtxBuffer.Size;
+        draw.draw(list, remote, nullptr);
+        std::size_t indices = 0;
+        for (const auto& g : remote.last()->groups)
+            for (const auto& d : g.draws) indices += d.index_count;
+        CHECK(draw.draws_left_out() == 0); // (no picture without game files: the font's alone)
+        CHECK(list.VtxBuffer.Size > vertices_before);
+        CHECK(static_cast<std::size_t>(list.IdxBuffer.Size) >= indices);
+        ImGui::Render();
+        draw.clear();
+        CHECK(draw.textures() == 0);
+    }
+    ImGui::DestroyContext(display);
+    ImGui::SetCurrentContext(before);
+
+    // Detached: no more frames asked or built.
+    copies->attach(std::nullopt);
+    for (int i = 0; i < 5; ++i) pass();
+    const std::uint64_t after = rig.box.ui_frames();
+    for (int i = 0; i < 10; ++i) pass();
+    CHECK(rig.box.ui_frames() == after);
 }
 
 TEST_CASE("box: with the game's files the body walks where /moveto sends it") {
