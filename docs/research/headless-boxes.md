@@ -1115,7 +1115,7 @@ Measurements are made in the step whose decision they inform, not before any cod
        missing part; against the mock, a display that came after the box builds its copy from the catch-up, and
        after a lost message asks again and rebuilds a copy whose spawns match the box's, a despawn included.
      - Not checked live: the once-per-login list ("Open") and a copy built after a zone change against one kept live.
-2. **The display's copy, built on request.** A mirror `Session` and `start_observe` (Prior work); the copy's zone
+2. **The display's copy, built on request.** Done (2a to 2f below). A mirror `Session` and `start_observe` (Prior work); the copy's zone
    change from the zone generation; the own state applied; the box sends own state only until a copy is asked for,
    and keeps its catch-up log from its start; the catch-up's gaps made from live state (target and pet buffs, the
    remaining timers, money and inventory changed after the zone-in); the stream and resyncs over the link; the copy
@@ -1281,7 +1281,8 @@ Measurements are made in the step whose decision they inform, not before any cod
        differed (87 for 86). The copy now leaves the percent to what sets it in the box: the forwarded server HP
        packets and the worn items' HP, which the own state now carries (`hp_items`, `max_hp_items`).
      - Not measured: the link (ZeroMQ), a second box's or display's process, a real zone's traffic, Windows.
-3. **Attach:** view only ("Attaching"). Not started. Proposed pieces, each with its tests:
+3. **Attach:** view only ("Attaching"). Done but for 3e's live numbers (Show to the world drawn): 3a to 3d below,
+   3d-2 checked live on Windows (2026-12-19). Pieces, each with its tests:
    - 3a, the build check and the attach request. Done:
      - The box's status gains `build` (`build_version()`, written with its port and epoch); the display adds a box
        only when its status names a link and runs the display's own build (`BoxCopies::box_from_status`), and says
@@ -1488,7 +1489,9 @@ Measurements are made in the step whose decision they inform, not before any cod
        server's placements (respawn, motion correction), which the box did not take before.
      - Not checked: the box's movers keeping the body (the mock has no group to /follow), mounts and boats while the
        display moves the body.
-   - 4e, the UI windows' actions. Decided 2026-12-20: most of it goes to step 5 instead (the windows where the
+   - 4e, the UI windows' actions. In part: spawn clicks and the ground's drop are built (`WorldClick`, "World
+     clicks while a box is shown" above); doors, ground objects, placed items and ladders are not.
+     Decided 2026-12-20: most of it goes to step 5 instead (the windows where the
      player acts on the character's things run in the box and are drawn remotely: "Which windows are the box's").
      What stays in 4e is what crosses from the display's world to the box: the cursor item dropped or given, clicks
      on spawns, doors, objects and corpses, and the map's target and walk commands, as typed actions.
@@ -1504,12 +1507,20 @@ Measurements are made in the step whose decision they inform, not before any cod
      target group buff, inspect others; hot buttons and socials) are never written by the display: it sends the box
      a set-option command, the box applies it (with any packet it sends) and saves it in its own files, and the
      display's copy hears the new value back. Two processes writing the same file would also lose each other's
-     changes. Until that command is built (with 4e), the Options window shows those options read only while a box
-     is shown, as the hot buttons are (3d-2); the slash commands that set them (`/lootnodrop`, `/fastdrop`, `/anon`)
-     are the game's and reach the box with 4a.
+     changes. Settled 2026-12-20 another way: the Options window is the box's (step 5), the character's options set
+     there on its own connection, the machine's mirrored from the display (app/box_options.h); the slash commands
+     that set them (`/lootnodrop`, `/fastdrop`, `/anon`) are the game's and run in the box with every line.
 5. **Remote windows** (script and plugin windows, and the game's windows where the player acts: "Which windows are
-   the box's"). Pulled ahead of 4e (2026-12-20). Not started: next is the spike described there.
-6. **The display as launcher,** the played character a box, character select drawn from a box. Not started.
+   the box's"). Pulled ahead of 4e (2026-12-20). Largely done: the spike's pieces 1 to 4 (the box's UI, its frames
+   over netImgui, drawn and worked on the display), then the box owning every window but the map, chat and the
+   display's own (the HUD, the EQ menu and Options too), the box's requests of its display (`DisplayRequest`), the
+   options mirror, the box's own UiHost hooks, and the checks that keep the split right (the bullets under "Which
+   windows are the box's", from "Piece 3 as written"). Open: piece 5's live measure of a click's latency; the 3D
+   previews and Lua Social's web (a named picture the display renders); plugin and script ImGui windows (E3's); the
+   gamepad pack's windows; a pack-wide setting a box window sets kept; the gaps in docs/todo.md.
+6. **The display as launcher,** the played character a box, character select drawn from a box. Not started. It is
+   what lets a window that played its own character show a box and come back to it: today such a window refuses to
+   show one (`ClientApp::cannot_show_box`), and hiding a box returns to the login screen.
 7. **Data shared between boxes:** flat collision, and the game files (the spell table first) in the shared cache:
    about 62 MB per box process today (2f). First measure each table's share; needs 1a's `smaps` for collision. Not
    step 6. Not started.
