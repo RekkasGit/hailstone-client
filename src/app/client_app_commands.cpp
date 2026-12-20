@@ -12,6 +12,7 @@
 
 #include "app/chat_tabs_command.h"
 #include "app/client_app_internal.h"
+#include "app/window_commands.h"
 #include "app/lua_ui.h"
 #include "app/lua_ui_windows.h"
 #include "core/msvc_atoi.h"
@@ -194,87 +195,23 @@ bool ClientApp::client_command(std::string_view h, const std::string& args) {
     const std::string off = eqstr(12946), on = eqstr(12947);
 
     // ---- windows
+    // The windows' own commands, the box's as well (app/window_commands.h).
+    {
+        WindowCommandContext ctx{c, ui_api_.get(), ui_host_, automation_ ? &automation_->chat_text_filters() : nullptr,
+                                 char_view_.server_name};
+        if (run_window_command(ctx, h, args)) return true;
+    }
     if (h == "Hailstone_import") {
         if (args.empty()) open_character_import();
         else c.show_chat("Usage: /import", 15);
-        return true;
-    }
-    if (h == "Hailstone_layoutprofiles") {
-        if (args.empty() && ui_api_) ui_api_->show("LayoutProfilesWindow", true);
-        else if (!args.empty()) c.show_chat("Usage: /layoutprofiles", 15);
-        return true;
-    }
-    if (h == "Hailstone_chatmanager") {
-        if (!args.empty()) c.show_chat("Usage: /chatmanager", 15);
-        else if (ui_api_ && ui_api_->replaces("ChatWindowManagerWindow")) ui_api_->show("ChatWindowManagerWindow", true);
-        else c.show_chat("The current interface does not draw the Chat Window Manager.", 15);
-        return true;
-    }
-    if (h == "Hailstone_abilitybook") {
-        // The Ability Book (game/ability_book.h): no argument shows or hides it; "auto" toggles autoskill, "auto on"
-        // / "auto off" set it.
-        if (!ui_api_) return true;
-        std::string_view rest = args;
-        std::string word = game::next_cmd_arg(rest);
-        for (char& ch : word) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        if (word.empty()) {
-            ui_api_->show("AbilityBookWnd", !ui_api_->shown("AbilityBookWnd"));
-        } else if (word == "auto") {
-            std::string to = game::next_cmd_arg(rest);
-            for (char& ch : to) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            ui_api_->click_child("AbilityBookWnd", to == "on" ? "AutoskillOn" : to == "off" ? "AutoskillOff" : "AutoskillToggle");
-        } else {
-            c.show_chat("Usage: /abilitybook [auto [on|off]]", 15);
-        }
         return true;
     }
     if (h == "Hailstone_camera") {
         camera_command(args);
         return true;
     }
-    if (h == "Hailstone_finditem") {
-        // The Advanced Inventory (/finditem, /advi): no argument shows or hides it; text opens it searching for that
-        // (its filters cleared, so the search covers everything the character has).
-        if (!ui_api_) return true;
-        std::string text = args;
-        while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.pop_back();
-        if (text.empty()) {
-            ui_api_->toggle("InventoryManagerWnd");
-        } else {
-            ui_host_.item_search = text;
-            ui_api_->show("InventoryManagerWnd", true);
-        }
-        return true;
-    }
     if (h == "Cmd_xtarget") {
         xtarget_command(args);
-        return true;
-    }
-    if (h == "Cmd_filter") {
-        // Hailstone: MacroQuest's /filter name (mq/chat_text_filter.h), the chat lines hidden by their text. MQ
-        // replaces /filter with its own, which takes other words too (skills, target, money ...); only name is here.
-        {
-            std::string_view rest = args;
-            std::string word = game::next_cmd_arg(rest);
-            for (char& ch : word) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            if (automation_ && word == "name") {
-                for (const std::string& line : mq::filter_name_command(automation_->chat_text_filters(), rest))
-                    c.show_chat_unfiltered(line, 15);
-                return true;
-            }
-        }
-        // Cmd_filter @0x4e83a0: the options window shown on its chat filter page (4).
-        if (ui_api_) {
-            ui_api_->show("OptionsWindow", true);
-            ui_api_->set_tab_page("OptionsWindow", "OPTW_OptionsSubwindows", 4);
-        }
-        return true;
-    }
-    if (h == "Cmd_note") {
-        // Cmd_note @0x4f5e50: no text opens the notes window; text is added to it (13224 when that fails).
-        if (!ui_api_) return true;
-        if (args.empty()) ui_api_->show("PlayerNotesWindow", true);
-        else if (!ui_api_->add_player_note(args)) c.show_eqstr(13224);
         return true;
     }
     if (h == "Cmd_map") {
@@ -310,80 +247,8 @@ bool ClientApp::client_command(std::string_view h, const std::string& args) {
         return true;
     }
 
-    if (h == "Cmd_copylayout") {
-        // Cmd_copylayout @0x4f33d0: no argument opens the layout copy window
-        // (LayoutCopyWindow, app/lua_ui_layout.cpp); not while the give, trade or send-money window is open (3192,
-        // colour 0xf); "usage" / "help" print 6335; "restore" is the screen's size as "%dx%d", else the first two
-        // words are the size and the ini file (none: the current one; neither: 6335). It prints 6336 and copies
-        // (UiHost::copy_layout, the boxes off). The ini file is UI_<name>_<server>.ini, default(s).ini or a
-        // character's name here; the posted message's own reading of it (WndProc 0x4646) is not decoded
-        // (docs/unknowns.md).
-        if (!ui_api_) return true;
-        if (args.empty()) {
-            ui_api_->show("LayoutCopyWindow", true);
-            return true;
-        }
-        if (ui_api_->shown("GiveWnd") || ui_api_->shown("TradeWnd") || c.trade().has_value()) {
-            c.show_eqstr(3192, {}, 0xf);
-            return true;
-        }
-        if (game::same_no_case(args, "usage") || game::same_no_case(args, "help")) {
-            c.show_eqstr(6335);
-            c.show_chat_unfiltered("To include saved nameplates, use /copylayout <mode> <character> nameplates.");
-            return true;
-        }
-        std::string resolution, ini;
-        UiHost::LayoutCopyParts parts;
-        if (game::same_no_case(args, "restore")) {
-            resolution = std::format("{}x{}", static_cast<int>(ImGui::GetIO().DisplaySize.x), static_cast<int>(ImGui::GetIO().DisplaySize.y));
-        } else {
-            std::string_view rest = args;
-            resolution = game::next_cmd_arg(rest);
-            ini = game::next_cmd_arg(rest);
-            parts.nameplates = game::same_no_case(game::next_cmd_arg(rest), "nameplates");
-        }
-        if (resolution.empty()) return c.show_eqstr(6335), true;
-        std::vector<UiHost::LayoutSource> sources = ui_host_.layout_sources ? ui_host_.layout_sources() : std::vector<UiHost::LayoutSource>{};
-        auto names = [&](const UiHost::LayoutSource& s) {
-            if (ini.empty()) return s.file == ui_api_->layout_file();
-            if (s.label == "Defaults.ini") return game::same_no_case(ini, "defaults.ini") || game::same_no_case(ini, "default.ini");
-            return game::same_no_case(ini, s.label) || game::same_no_case(ini, "UI_" + s.label + "_" + char_view_.server_name + ".ini");
-        };
-        UiHost::LayoutSource from;
-        from.mode = game::same_no_case(resolution, "windowed") ? "Windowed" : resolution;
-        from.label = ini.empty() ? "UI.ini" : ini;
-        for (const auto& source : sources) {
-            if (!names(source)) continue;
-            if (!from.file.empty()) {
-                if (from.character_dir != source.character_dir) {
-                    c.show_chat_unfiltered("More than one character matches. Open /copylayout to select the source's world.");
-                    return true;
-                }
-                continue;
-            }
-            from.file = source.file;
-            from.label = source.label;
-            if (!parts.nameplates) break;
-            from.character_dir = source.character_dir;
-        }
-        // An ini no source names is looked for beside the current layout file, by its bare name only: a path (a
-        // folder, "..", a drive) is no layout, and copy_layout gives 6338 for the empty file as for a missing one.
-        if (from.file.empty()) {
-            if (ini.empty()) from.file = ui_api_->layout_file();
-            else if (game::bare_file_name(ini) && !ui_api_->layout_file().empty())
-                from.file = ui_api_->layout_file().parent_path() / ini;
-        }
-        c.show_eqstr(6336, {from.label, resolution});
-        if (ui_host_.copy_layout)
-            if (auto refused = ui_host_.copy_layout(from, parts)) c.show_eqstr(refused->first, refused->second);
-        return true;
-    }
 
     // ---- chat windows
-    if (h == "Hailstone_chattabs") {
-        run_chat_tabs_command(c, args);
-        return true;
-    }
     if (h == "Cmd_chatfontsize") {
         // Cmd_chatfontsize @0x4e9a10: atoi 0..10 for the active chat window (a word that is not a number is 0);
         // otherwise 13270 (colour 0x111, to the active window in the original).

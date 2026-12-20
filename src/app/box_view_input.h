@@ -88,26 +88,33 @@ inline BoxKeyHome box_key_home(int command) {
     return BoxKeyHome::Refused;
 }
 
-// Step 4a (docs/research/headless-boxes.md, "Commands"): where a line typed on the display runs while a box is shown.
-// The display's own commands (its windows, the display, sound and mouse settings, the camera, the UI skin, the
-// /debug_ ones) act on the display; every other line (chat, the game's commands, plugins' and scripts' commands) goes to
-// the box. /xtarget and /hotbutton, which the window answers itself, change what the box acts on, so they go too.
+// Step 4a (docs/research/headless-boxes.md, "Commands"): where a line runs while a box is shown. Every line goes to
+// the box (typed on the display, a script's, a hot button's), which runs it, but for the display's own commands (the
+// map, the display, sound and mouse settings, the camera, the chat windows' look, the UI skin, the /debug_ ones): the
+// box asks the display to run those (net::box::DisplayRequest RunLine, ClientCommand), which runs only these. The
+// windows' commands (/finditem, /chatmanager, /note, /copylayout ...) are the box's, as its windows are
+// (app/window_commands.h).
 enum class BoxLineHome : std::uint8_t { Display, Box };
 
 // The handlers of the original's table that ClientApp::client_command answers on the display (client_app_commands.cpp),
-// less Cmd_xtarget and Cmd_hotbutton.
-inline constexpr std::array<std::string_view, 23> kDisplayCommandHandlers = {
-    "Cmd_chatfontsize", "Cmd_clearallchat", "Cmd_clearchat",    "Cmd_combatmusic",   "Cmd_copylayout",
-    "Cmd_dynamiclights", "Cmd_filter",      "Cmd_fontface",     "Cmd_fullscreen",    "Cmd_indicator",
-    "Cmd_loadskin",     "Cmd_map",          "Cmd_mixahead",     "Cmd_mousespeed",    "Cmd_note",
-    "Cmd_particledensity", "Cmd_reversesound", "Cmd_shadows",   "Cmd_showgrass",     "Cmd_shownames",
-    "Cmd_showspelleffects", "Cmd_usercolor", "Cmd_viewport"};
+// less Cmd_xtarget and Cmd_hotbutton, and the windows' (app/window_commands.h: /copylayout, /filter, /note).
+inline constexpr std::array<std::string_view, 20> kDisplayCommandHandlers = {
+    "Cmd_chatfontsize", "Cmd_clearallchat", "Cmd_clearchat",    "Cmd_combatmusic",   "Cmd_dynamiclights",
+    "Cmd_fontface",     "Cmd_fullscreen",   "Cmd_indicator",    "Cmd_loadskin",      "Cmd_map",
+    "Cmd_mixahead",     "Cmd_mousespeed",   "Cmd_particledensity", "Cmd_reversesound", "Cmd_shadows",
+    "Cmd_showgrass",    "Cmd_shownames",    "Cmd_showspelleffects", "Cmd_usercolor",  "Cmd_viewport"};
 // The window's own words outside the table: its client hooks (the debug ones, the performance window, a
-// screenshot, lighting, the browser, /foreground) and Hailstone's windows (GameConnection::send_command's
-// "Hailstone_" handlers, /petitionqueue left out: it asks the server).
-inline constexpr std::array<std::string_view, 14> kDisplayWords = {
-    "/perf",   "/screenshot", "/lighting",    "/web",      "/beep",           "/foreground", "/abilitybook",
-    "/camera", "/chatmanager", "/chattabs",   "/import",   "/layoutprofiles", "/finditem",   "/advi"};
+// screenshot, lighting, the browser, /foreground), the camera, and the import of another client's characters
+// (GameConnection::send_command's "Hailstone_camera", "Hailstone_import").
+inline constexpr std::array<std::string_view, 8> kDisplayWords = {
+    "/perf", "/screenshot", "/lighting", "/web", "/beep", "/foreground", "/camera", "/import"};
+
+// Whether client handler `h` (GameConnection's client_commands) is the display's: ClientApp::client_command runs it
+// there for a box (net::box::DisplayRequest ClientCommand).
+inline bool display_client_handler(std::string_view h) {
+    return h == "Hailstone_camera" || h == "Hailstone_import" ||
+           std::ranges::find(kDisplayCommandHandlers, h) != kDisplayCommandHandlers.end();
+}
 
 inline BoxLineHome box_line_home(std::string_view line, bool gm, const game::EqStrings* strings) {
     std::string_view rest = line;

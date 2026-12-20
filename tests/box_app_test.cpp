@@ -530,19 +530,27 @@ TEST_CASE("box: a spell gem key from the display casts in the box, and the serve
     CHECK(shown([&](const net::GameConnection& c) { return c.world().player()->action_seq != copy_seq; }));
 }
 
-TEST_CASE("box: a line typed while a box is shown: the display's own commands stay, the rest go to the box") {
+TEST_CASE("box: a line while a box is shown: the box runs it, but the display's own commands, which it sends back") {
     const auto home = [](std::string_view line) { return app::box_line_home(line, false, nullptr); };
     using H = app::BoxLineHome;
-    // The display's: its windows, the display, sound and mouse settings, the skin, the debug and client hooks.
+    // The display's: the map, the display, sound and mouse settings, the chat windows' look, the skin, the camera,
+    // the debug and client hooks.
     for (const char* line : {"/viewport 0 0 800 600", "/loadskin default 1", "/LOADSKIN default", "/showgrass off",
-                             "/clearchat", "/map", "/filter", "/mousespeed 3", "/debug_hudstats", "/perf",
-                             " /screenshot", "/chattabs", "/camera", "/finditem sword", "/foreground"})
+                             "/clearchat", "/map", "/mousespeed 3", "/debug_hudstats", "/perf", " /screenshot",
+                             "/camera", "/foreground"})
         CHECK_MESSAGE(home(line) == H::Display, line);
-    // The box's: chat, the game's commands, a plugin's or script's, and the window's two that change the box.
+    // The box's: chat, the game's commands, a plugin's or script's, the window's two that change the box, and the
+    // windows' commands (its windows are the box's).
     for (const char* line : {"hello there", "/say hi", "/g inc", "/target Fippy", "/camp", "/quit", "/loc",
                              "/xtarget 1 autohater", "/hotbutton Hi 1 /say hi", "/e3 bark", "/lua run x",
-                             "/echo hi", "/petitionqueue", ";chat", "/lootnodrop never", "/anon"})
+                             "/echo hi", "/petitionqueue", ";chat", "/lootnodrop never", "/anon", "/filter",
+                             "/chattabs", "/finditem sword", "/advi", "/chatmanager", "/layoutprofiles", "/note hi",
+                             "/copylayout", "/abilitybook"})
         CHECK_MESSAGE(home(line) == H::Box, line);
+    CHECK(app::display_client_handler("Cmd_viewport"));
+    CHECK(app::display_client_handler("Hailstone_camera"));
+    CHECK_FALSE(app::display_client_handler("Hailstone_finditem"));
+    CHECK_FALSE(app::display_client_handler("Cmd_note"));
     // Every handler kept on the display is one of the table's, so a typed word reaches it.
     for (const std::string_view handler : app::kDisplayCommandHandlers) {
         const auto t = game::slash_commands();
@@ -1447,6 +1455,25 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
         const std::string_view game_option = game::kClientOptions[0].name;
         CHECK(host.find_option(game_option).has_value());
         CHECK(asked.empty());
+        // Every line runs here: a window's command on its windows (/finditem with its search); one of the display's
+        // sent back to it, typed (RunLine) or a script's (ClientCommand).
+        const auto line = [&](std::string text) {
+            net::box::Header lh;
+            lh.sequence = ++sequence;
+            lh.zone_generation = rig.box.connection()->xtargets().zone;
+            rig.box.stream_request(net::box::encode_command(lh, {net::box::CommandKind::Line, std::move(text)}));
+        };
+        line("/finditem sword");
+        CHECK(ui.shown("InventoryManagerWnd"));
+        CHECK(host.item_search == std::optional<std::string>("sword"));
+        line("/viewport 0 0 800 600");
+        REQUIRE_FALSE(asked.empty());
+        CHECK(asked.back() == net::box::DisplayRequest{net::box::DisplayRequestKind::RunLine, 0, "/viewport 0 0 800 600"});
+        asked.clear();
+        rig.box.connection()->send_command("/fullscreen"); // (as a script's line)
+        REQUIRE(asked.size() == 1);
+        CHECK(asked[0].kind == net::box::DisplayRequestKind::ClientCommand);
+        CHECK(asked[0].text.starts_with("Cmd_fullscreen\n"));
         frames();
         CHECK(logged("box: window Chat Window Manager opened")); // (drawn, not only shown)
         // One the box does not run (not an action on the character): dropped.

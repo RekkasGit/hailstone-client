@@ -666,13 +666,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] **Box set New account** (both packs): an account and its character added to a set without a login (`ui::box_add_account`, `hs.LoginDo("boxAccountNew")`); the character unchecked until a character select lists it. Unit and Lua bridge tests; the login screens' card and page are not driven by a test. Not tried live.
 - [x] **Box sets started from the world** (both packs): BoxLaunchWnd lists the server's sets, ticks for this run only, characters already online greyed out, and Start adds the ticked ones to this window's launch (`hs.BoxSets`, `BoxLauncher::add`). The window that started a set writes its own status file while it plays in it. Unit, Lua bridge and UI pack tests. Open: not built or run yet; not tried live (a solo login starting a set, a box window starting the rest, the grid in game).
 - [ ] **Headless boxes with one display** (docs/research/headless-boxes.md): box processes with no window, GPU or render assets stream their packets to one display client, which keeps a read-only copy of each box's state, attaches to any of them and sends the box commands. Built: the box (`hailstone_box`, steps 1a and 1b) and the forwarding table (1c); the stream, the display's copies and attaching are not.
-  - [ ] What a box window reads and the box does not set (`gap` rows of `tools/data/box_ui_host.txt`): the Inventory
-    Manager's search (`/finditem`), the drop confirmation (with the world drop, 4e), the forced modifier keys of a
+  - [ ] What a box window reads and the box does not set (`gap` rows of `tools/data/box_ui_host.txt`): the drop confirmation (with the world drop, 4e), the forced modifier keys of a
     script's clicks, Lua Social's web, the item and appearance 3D previews (the display's renderer); the Options
     window's interface page (`interface_list`, `interface_status`: the pack list's details).
-  - [ ] The client's own commands that open windows (`/finditem`, `/chatmanager`, `/layoutprofiles`, `/abilitybook`
-    and the like: `ClientApp::client_command`) run on the display while a box is shown, where those windows are the
-    box's and hidden; the box has no client command handler of its own.
   - [ ] A machine option that changes how a connection behaves (`cast_put_down`, `emu_stacking`, `pack_stacks_first`
     and the like), set from the box's Options window, is applied to the display's copy, not the box's own connection,
     until the box starts again.

@@ -891,7 +891,7 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             DisplayRequest d;
             const auto what = r.le<std::uint8_t>();
             if (what < static_cast<std::uint8_t>(DisplayRequestKind::Key) ||
-                what > static_cast<std::uint8_t>(DisplayRequestKind::ChatFaces))
+                what > static_cast<std::uint8_t>(DisplayRequestKind::ClientCommand))
                 return std::nullopt;
             d.kind = static_cast<DisplayRequestKind>(what);
             d.value = r.le<std::int32_t>();

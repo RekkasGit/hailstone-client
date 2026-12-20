@@ -592,6 +592,26 @@ void ClientApp::run_display_request(const net::box::DisplayRequest& request) {
         if (ui_host_.chat_font_faces) ui_host_.chat_font_faces(families);
         return;
     }
+    case K::RunLine:
+        // A line of the display's own the box sent back (every line runs there first: submit_box_line).
+        if (!conn_ || box_line_home(request.text, conn_->player_is_gm(), &conn_->strings()) != BoxLineHome::Display) {
+            log::info("box: the box asked to run a line that is not the display's: dropped");
+            return;
+        }
+        run_display_line(request.text);
+        return;
+    case K::ClientCommand: {
+        // One of the display's client commands the box's connection met (a script's /viewport, /camera ...).
+        const std::size_t cut = request.text.find('\n');
+        const std::string handler = request.text.substr(0, cut);
+        if (!conn_ || cut == std::string::npos || !display_client_handler(handler)) {
+            log::info("box: the box asked to run a command that is not the display's: dropped");
+            return;
+        }
+        (void)client_command(handler, request.text.substr(cut + 1));
+        while (auto line = conn_->poll_chat()) box_local_chat_.push_back(std::move(*line));
+        return;
+    }
     case K::ShowWindow: break;
     }
     if (!display_screen(request.text)) {
@@ -825,11 +845,12 @@ bool ClientApp::send_box_hot_button(int bar, int button) {
 }
 
 void ClientApp::submit_box_line(const std::string& line) {
+    // Every line to the box, which runs it, or asks this display to run one of its own (run_display_line).
     if (!conn_ || !box_copies_) return refuse_box_input(); // (the copy not here yet)
-    if (box_line_home(line, conn_->player_is_gm(), &conn_->strings()) == BoxLineHome::Box) {
-        if (!box_copies_->send_command({net::box::CommandKind::Line, line})) refuse_box_input();
-        return;
-    }
+    if (!box_copies_->send_command({net::box::CommandKind::Line, line})) refuse_box_input();
+}
+
+void ClientApp::run_display_line(const std::string& line) {
     // The window's hooks first (its /debug_ commands, /perf, /screenshot ...), then the table's, which reach
     // client_command (set on the shown copy by update_box_shown). Run on the frame's thread, between stream
     // applications, so what the copy says now is the command's.

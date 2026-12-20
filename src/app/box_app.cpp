@@ -19,6 +19,7 @@
 #include "app/box_view_input.h"
 #include "app/guide_path.h"
 #include "app/box_ui_call.h"
+#include "app/window_commands.h"
 #include "app/box_windows.h"
 #include "app/character_keys.h"
 #include "app/close_camp.h"
@@ -943,6 +944,21 @@ void BoxLogin::frame_ui() {
     ++ui_frames_;
 }
 
+bool BoxLogin::client_command(std::string_view h, const std::string& args) {
+    if (!conn_) return false;
+    // The windows' commands: its own (/finditem, /chatmanager, /note, /copylayout ...).
+    WindowCommandContext ctx{*conn_, ui_api_.get(), ui_host_,
+                             automation_ ? &automation_->chat_text_filters() : nullptr, world_name_};
+    if (run_window_command(ctx, h, args)) return true;
+    // The display's (a script's /viewport, /loadskin, /camera ...): asked of it; with no display, nothing to do.
+    if (display_client_handler(h)) {
+        if (!send_display_request({net::box::DisplayRequestKind::ClientCommand, 0, std::string(h) + '\n' + args}))
+            log::info("box: {} is the display's, and no display is attached", h);
+        return true;
+    }
+    return false;
+}
+
 bool BoxLogin::send_display_request(const net::box::DisplayRequest& request) {
     // Only to an attached display that draws the box's windows (they asked); else nobody shows it.
     if (!streamer_ || !streamer_->attached() || !ui_setup_) return false;
@@ -1232,8 +1248,15 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
     }
     switch (c.kind) {
     case net::box::CommandKind::Line:
-        // As the window runs a typed line (its submit_chat): the plugins' and scripts' commands first (the hooks),
-        // then the game's. What it says comes back as the box's chat lines (3c).
+        // Every line typed on the display comes here. One of the display's own (its camera, its settings, its
+        // /debug_ and /perf hooks: app/box_view_input.h box_line_home) goes back to it; the rest runs as the window
+        // runs a typed line (its submit_chat): the plugins' and scripts' commands first (the hooks), then the game's.
+        // What it says comes back as the box's chat lines (3c).
+        if (box_line_home(c.text, conn_->player_is_gm(), &conn_->strings()) == BoxLineHome::Display) {
+            if (!send_display_request({net::box::DisplayRequestKind::RunLine, 0, c.text}))
+                log::info("box: a line of the display's not sent back to it: {}", c.text);
+            break;
+        }
         conn_->send_command(c.text);
         break;
     case net::box::CommandKind::Key:
@@ -1713,6 +1736,9 @@ void BoxLogin::start_connection(const net::WorldTicket& ticket) {
     enter_sent_ = false;
     // As the window's (ClientApp::apply_options): hailstone.ini's game.send_stop_at_once.
     conn_->set_send_stop_at_once(body_.config().get_bool("game.send_stop_at_once", true));
+    // The client's own commands (the window's ClientApp::client_command): the windows' here (app/window_commands.h),
+    // the display's asked of the display it draws for.
+    conn_->set_client_commands([this](std::string_view h, const std::string& args) { return client_command(h, args); });
     conn_->start(ticket);
 }
 

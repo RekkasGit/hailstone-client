@@ -311,6 +311,7 @@ private:
     void send_ui_frame();
     void forget_display_ui(); // a display that holds none of it: everything whole at the next frame
     bool send_display_request(const net::box::DisplayRequest& request); // (to the attached display)
+    bool client_command(std::string_view h, const std::string& args); // the connection's client handlers
     void send_chat_layout();  // the chat windows' layout to the attached display, when it changed
     void send_ui_settings();  // the character's UI settings to it: whole, then what changed
     void load_ui_layout(); // the character's window places and UI settings, once a character's files are known

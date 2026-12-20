@@ -362,6 +362,8 @@ enum class DisplayRequestKind : std::uint8_t {
     WatchOption = 4, // send option `text`'s value, and its choices when `value` is 1, now and when they change
     SoundTest = 5,   // play the Individual Sounds option `text` once on the display (its speakers)
     ChatFaces = 6,   // the chat windows' font families, one a line in `text` (the display draws chat)
+    RunLine = 7,     // run line `text` on the display: one of its own commands (app/box_view_input.h box_line_home)
+    ClientCommand = 8, // run the display's client command: `text` its handler, a line break, its arguments
 };
 inline constexpr std::size_t kMaxRequestText = 16 * 1024;
 // The display's options for the box's windows (Kind::DisplayOptions): each a name with its value (none: not an option

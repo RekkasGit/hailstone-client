@@ -776,6 +776,14 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   display's setup says (`UiSetup::trusted`), and Escape: CLOSE_TOP_WINDOW goes to the box while its windows are
   drawn (`box_window_key`), which sets `close_top_window` for its next UI frame. Still the display's or open: the
   3D previews, Lua Social's web, `/finditem`'s search, the drop confirmation, forced modifier keys (docs/todo.md).
+- Every line runs in the box (2026-12-20): a line typed on the display goes to the box (`Line`), which runs it as
+  the window runs a typed line. The windows' own commands (`/finditem` and `/advi` with their search, `/chatmanager`,
+  `/layoutprofiles`, `/abilitybook`, `/filter`, `/note`, `/copylayout`, `/chattabs`) run on the box's windows
+  (app/window_commands.h, the window's and the box's one code). A line that is the display's (the map, the camera,
+  video, sound and mouse settings, the chat windows' look, the skin, `/screenshot`, `/perf`, `/debug_*`:
+  `box_line_home`) goes back (`DisplayRequest` RunLine); one the box's connection meets from a script (its client
+  handler, `display_client_handler`) goes as ClientCommand. The display runs only its own of either. A display-only
+  line typed on the display makes a trip to the box and back; box scripts can run display commands.
 - Keeping the split right while windows change without the box in mind: docs/dev-ui.md "Windows and headless boxes".
   `tests/box_windows_test.cpp` checks every name on the display's lists is a window of the pack (it found the network
   bar listed by its title, "Network Bar"); `tools/check_box_ui.py` (CI) checks every UiHost field the window sets is
@@ -1407,7 +1415,8 @@ Measurements are made in the step whose decision they inform, not before any cod
        one (`GameConnection::send_command`: the plugins' and scripts' commands first, then the game's). What it says
        comes back as its chat lines (3c).
      - The window: every line through its `submit_chat` (the chat input, the Lua windows' lines) while a box is shown
-       goes by `box_line_home` (`app/box_view_input.h`, below); a display line runs on the shown copy (the window's
+       goes to the box (since 2026-12-20; it used to be split here by `box_line_home`, which the box now applies and
+       sends the display's lines back: "Every line runs in the box" above); a display line runs on the shown copy (the window's
        hooks, then `client_command`, which the copy is given while shown), its replies kept apart for the chat
        windows (the copy's own chat is let go of); a box line is sent, or refused until the copy is the frame's.
      - Hot buttons and socials run their lines on the actions window's own path (pauses, Lua socials): with 4c.
