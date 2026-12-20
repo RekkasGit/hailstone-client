@@ -60,6 +60,7 @@
 #include "ui/lua/lua_host.h"
 #include "ui/remote_frame.h"
 #include "ui/settings_revision.h"
+#include "ui/texture_ids.h"
 #include "ui/ui_textures.h"
 
 namespace hailstone::app {
@@ -668,6 +669,27 @@ void BoxLogin::start_automation() {
         if (auto h = game::mq_degrees_to_heading(degrees)) body_.step_for_automation().yaw = game::heading_to_yaw(*h);
     };
     // CameraAngle's units are 256 to a half turn; the body's look pitch takes it (the window's look too).
+    // The plugins' and scripts' drawing (in the box's UI frame, for its display): EverQuest's fonts are the chat
+    // windows' (built from the display's setup), the stock icons and a script's pictures names the display loads
+    // (ui/texture_names.h), as the window's are its own textures.
+    aenv.ui_font = [](plugin::UiFontKind kind, std::int32_t index) -> void* {
+        return kind == plugin::UiFontKind::Eq ? static_cast<void*>(ui::chat_font(index)) : nullptr;
+    };
+    aenv.ui_icon = [this](plugin::UiIconKind kind, std::int32_t icon) -> std::optional<plugin::UiIconImage> {
+        if (!textures_) return std::nullopt;
+        const auto cell = kind == plugin::UiIconKind::Gem ? textures_->gem_icon(icon) : textures_->spell_icon(icon);
+        if (!cell || !ui::texture_id_live(cell->id)) return std::nullopt;
+        return plugin::UiIconImage{reinterpret_cast<std::uintptr_t>(cell->id), cell->u0, cell->v0, cell->u1, cell->v1};
+    };
+    aenv.script_texture = [this](const std::filesystem::path& file,
+                                 std::string_view game_relative) -> std::optional<mq::ScriptTexture> {
+        if (!textures_) return std::nullopt;
+        const ui::UiTextures::Texture* t = nullptr;
+        if (!file.empty()) t = textures_->interface_file(file);
+        else if (const auto path = ui::ui_image_path(game_relative)) t = textures_->game_file(*path);
+        if (!t || !ui::texture_id_live(t->id)) return std::nullopt;
+        return mq::ScriptTexture{t->id, t->width, t->height};
+    };
     aenv.look = [this](float angle) {
         body_.step_for_automation().pitch = std::clamp(angle * std::numbers::pi_v<float> / 256.0f, -1.5f, 1.5f);
     };
@@ -894,6 +916,10 @@ void BoxLogin::frame_ui() {
     ImGui::NewFrame();
     ui_api_->begin_frame(true);
     lua_ui_->frame(true);
+    // The scripts' and plugins' own ImGui windows (mq.imgui, OnUpdateImGui: E3's), as the window draws them after its
+    // UI pack's: in this frame, so the display draws them and its mouse and keys work them as any box window. Only
+    // while a display asks for frames; a callback that does more than draw runs only then (as a hidden window's).
+    if (automation_) automation_->imgui(false);
     ui_host_.close_top_window = false; // (an Escape no window took this frame is not kept)
     ImGui::Render();
     // Whether the display's keys are its windows' now (a field typed in): told with the frame (step 4).

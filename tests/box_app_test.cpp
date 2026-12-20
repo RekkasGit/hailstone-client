@@ -44,6 +44,7 @@
 #include "core/ui_revision.h"
 #include "game/appearance.h"
 #include "game/coords.h"
+#include "mq/lua_mq.h"
 #include "net/box_link.h"
 #include "net/box_receiver.h"
 #include "net/box_stream.h"
@@ -1602,6 +1603,69 @@ TEST_CASE("box: a display that asks gets the box's windows: textures, then frame
     CHECK(remote.frames() == 3);
     CHECK(textures > textures_first);
     CHECK(frame_bytes >= whole / 2);
+}
+
+TEST_CASE("box: a script's ImGui window is in the box's frames, a window the display's mouse works") {
+    // The scripts' and plugins' own windows (mq.imgui, OnUpdateImGui: E3's) are drawn in the box's UI frame, as the
+    // window draws them after its pack's, so they come to the display as the box's other windows do.
+    test::ScratchDir scratch("hailstone_box_script_window");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data" / "scripts" / "lua");
+    std::filesystem::create_directories(data / "install");
+    {
+        std::ofstream script(data / "data" / "scripts" / "lua" / "boxwin.lua");
+        script << R"(
+local mq = require('mq')
+mq.imgui.init('boxwin', function()
+    ImGui.SetNextWindowPos(200, 150)
+    ImGui.SetNextWindowSize(240, 120)
+    if ImGui.Begin('Box Script Window') then
+        ImGui.Text('drawn in the box')
+    end
+    ImGui.End()
+end)
+while true do mq.delay(100) end
+)";
+    }
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, "boxwin", {}, true);
+    std::vector<net::box::UiWindow> windows; // (the last frame's)
+    std::uint64_t held = 0;
+    rig.box.set_stream_sink([&](std::vector<std::byte> bytes) {
+        const auto m = net::box::parse_box_message(bytes);
+        if (m && m->ui_frame) {
+            windows = m->ui_frame->windows;
+            held = m->ui_frame->number;
+        }
+    });
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    REQUIRE(rig.until([&] { return rig.box.automation() && rig.box.automation()->scripts().running("boxwin"); }));
+    net::box::UiSetup setup;
+    setup.pack_id = "modern";
+    setup.pack_dir = generic_path_utf8(std::filesystem::path(__FILE__).parent_path().parent_path() / "ui" / "modern");
+    setup.settings_file = generic_path_utf8(data / "modern.txt");
+    setup.data_root = generic_path_utf8(data / "ui-data");
+    setup.trusted = true;
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.box.stream_request(net::box::encode_ui_setup({}, setup));
+    rig.step();
+    REQUIRE(rig.box.lua_ui());
+    const auto script_window = [&]() -> const net::box::UiWindow* {
+        for (const auto& w : windows)
+            if (w.name.starts_with("Box Script Window")) return &w;
+        return nullptr;
+    };
+    for (int i = 0; i < 20 && !script_window(); ++i) {
+        rig.box.stream_request(net::box::encode_ui_request({}, {held}));
+        rig.step();
+    }
+    const net::box::UiWindow* w = script_window();
+    REQUIRE(w);
+    CHECK(w->mouse); // (the display's mouse goes to it over its rectangle)
+    CHECK_FALSE(w->top);
+    CHECK(w->x == 200.0f);
+    CHECK(w->y == 150.0f);
+    CHECK(w->w == 240.0f);
 }
 
 TEST_CASE("box: the HUD drawn by the box: a whole frame, then small changes (measured)") {

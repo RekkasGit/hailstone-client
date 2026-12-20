@@ -791,6 +791,12 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   refused, /fastdrop dropping at once, else its confirmation window, drawn on the display, whose yes drops it). The
   ground drop has no place to send: RoF2's is an empty OP_GroundSpawn, the server putting the item at the
   character's feet. Doors, ground objects, placed items and ladders are not sent yet.
+- The scripts' and plugins' own ImGui windows (2026-12-20): the box's UI frame runs `Automation::imgui` after its
+  pack's windows, as the window does (mq.imgui windows, plugins' OnUpdateImGui: E3's through HSMono, the ImGui
+  hooks), so they are in its frames and the display draws and works them as any box window (they are not Lua UI
+  windows, so no window list applies). The box's plugins get the chat windows' fonts (`ui_font`), the stock icons
+  and a script's pictures as names the display loads (`ui_icon`, `script_texture`). Those callbacks run only while a
+  display asks for frames: a script that does more than draw in one does it only then, as in a hidden window.
 - Keeping the split right while windows change without the box in mind: docs/dev-ui.md "Windows and headless boxes".
   `tests/box_windows_test.cpp` checks every name on the display's lists is a window of the pack (it found the network
   bar listed by its title, "Network Bar"); `tools/check_box_ui.py` (CI) checks every UiHost field the window sets is
@@ -1516,7 +1522,8 @@ Measurements are made in the step whose decision they inform, not before any cod
    display's own (the HUD, the EQ menu and Options too), the box's requests of its display (`DisplayRequest`), the
    options mirror, the box's own UiHost hooks, and the checks that keep the split right (the bullets under "Which
    windows are the box's", from "Piece 3 as written"). Open: piece 5's live measure of a click's latency; the 3D
-   previews and Lua Social's web (a named picture the display renders); plugin and script ImGui windows (E3's); the
+   previews and Lua Social's web (a named picture the display renders); E3's windows tried live (the scripts' and
+   plugins' ImGui windows are in the box's frames since 2026-12-20, checked with a script's mq.imgui window); the
    gamepad pack's windows; a pack-wide setting a box window sets kept; the gaps in docs/todo.md.
 6. **The display as launcher,** the played character a box, character select drawn from a box. Not started. It is
    what lets a window that played its own character show a box and come back to it: today such a window refuses to
