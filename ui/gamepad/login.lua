@@ -1725,7 +1725,17 @@ local function boxCopyPage(v, x0, y, x1, w)
   return y + px(72)
 end
 
--- The launch's windows (hs.BoxLaunch): A brings one to the front, or starts one that ended again.
+-- RT's command on a launch row (step 4b): Camp on a box in the world, Enter world on one at character select whose
+-- entry names a character; nil when it has none (a window, a box this window does not reach).
+local function rowCommand(r)
+  if not (r and r.headless and r.linked) then return nil end
+  if r.state == "inWorld" then return "camp", "Camp" end
+  if r.state == "characterSelect" and r.setCharacter ~= "" then return "enter", "Enter world" end
+  return nil
+end
+
+-- The launch's windows (hs.BoxLaunch): A brings one to the front (attaches to a box), or starts one that ended again;
+-- RT camps a box or has it enter the world (rowCommand).
 local function boxLaunchPage(v, x0, y, x1, w)
   local rh, gap = px(ROW_H), px(GAP)
   local launch = API.pregame.BoxLaunch()
@@ -1740,11 +1750,16 @@ local function boxLaunchPage(v, x0, y, x1, w)
     local i = st.boxLaunchFirst + k
     local r = launch.rows[i]
     P.at(x0, y)
-    if P.field(F, "##bl" .. k, r.character ~= "" and r.character or r.username, BOX_STATE[r.state] or r.state, w, rh,
-          { labelW = 300, note = r.note ~= "" and r.note or nil }) then
+    local cmd, cmdLabel = rowCommand(r)
+    local note = r.note ~= "" and r.note or nil
+    if cmdLabel then note = (note and (note .. "  ·  ") or "") .. "RT: " .. cmdLabel end
+    local clicked, focused = P.field(F, "##bl" .. k, r.character ~= "" and r.character or r.username,
+      BOX_STATE[r.state] or r.state, w, rh, { labelW = 300, note = note })
+    if clicked then
       if r.running then API.pregame.BoxLaunchDo("focus", i)
       elseif not r.self then API.pregame.BoxLaunchDo("relaunch", i) end
     end
+    if focused and cmd and P.press("rt") then API.pregame.BoxLaunchDo(cmd, i) end
     y = y + rh + gap
   end
   local bw = (w - 3 * gap) / 4
@@ -1762,7 +1777,7 @@ local function boxLaunchPage(v, x0, y, x1, w)
   end
   ui.SameLine(0, gap)
   if P.button(F, "##blclose", "Close all", bw, rh, { align = 0.5 }) then
-    st.confirm = { "Close every other window? In the world they camp to the desktop.", function()
+    st.confirm = { "Close every other window? In the world a window camps to the desktop, a box exits.", function()
       API.pregame.BoxLaunchDo("closeAll")
     end }
   end

@@ -444,7 +444,8 @@ Choosing the character is a management command, so no box has to be attached:
   set entry already names its character (`hs.LoginDo("boxEntrySet", i, "character", name)`; `""` stops at character
   select).
 - Many boxes: in the box set's launch view (BoxLaunchWnd), set each entry's character and switch them all at once.
-  Each box switches in parallel and reports through its status.
+  Each box switches in parallel and reports through its status. Dropped (2026-12-19, step 4b): an entry's character
+  is changed in the set; Camp and Enter world switch a box to it.
 - Another box set: boxes whose accounts are in the new set switch character; the others are camped or started.
 
 To browse a box's characters with the 3D preview, the display attaches to it at character select:
@@ -1132,11 +1133,13 @@ Measurements are made in the step whose decision they inform, not before any cod
      - The box's status says `camping` while it camps (a window's too), counted as in the world by the launch.
      - The launch (Modern): Close and Close all reach a linked box at once over the link (the command file stays for
        one the window does not reach); a linked box in the world has Camp, one at character select whose entry names
-       a character has Enter world (`hs.BoxLaunchDo("camp" | "enter", i)`; the rows' `linked` and `setCharacter`). Not yet
-       in the Gamepad pack's launch.
+       a character has Enter world (`hs.BoxLaunchDo("camp" | "enter", i)`; the rows' `linked` and `setCharacter`). The
+       Gamepad pack's launch (the Box Set window and the login screen's launch page) has both on RT, for the row
+       focused, named in its hints.
      - A shown box that leaves the world, or whose status names another character, is let go of by the window.
-     - Left: choosing the character per entry in the launch and switching many at once; character select drawn from
-       a box.
+     - Dropped (the user, 2026-12-19): choosing another character per entry in the launch, and switching many at
+       once. A box enters its entry's character; to play another, the entry is changed in the set (its Characters
+       tab), then Camp and Enter world. Left: character select drawn from a box.
    - 4b as proposed: quit (in the world, /exit), camp to
      character select, enter character X. The launcher's Quit for a headless row goes over the link (the command file
      stays for a box the display has not added). Then switching characters ("Character select and switching

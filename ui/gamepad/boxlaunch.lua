@@ -13,6 +13,7 @@ local WIN = "BoxLaunchWnd"
 local listState = {}
 local setsState = {}
 local wasShown = false
+local focusedRow = nil -- the playing list's focused row last frame (its RT hint)
 local page = nil -- 1 sets, 2 playing (nil: chosen when the window opens)
 
 local STATE = {
@@ -61,6 +62,15 @@ local function drawSets(p, x0, y0, y1, cw)
   return row
 end
 
+-- RT's command on a launch row (step 4b): Camp on a box in the world, Enter world on one at character select whose
+-- entry names a character; nil when it has none (a window, a box this window does not reach).
+local function rowCommand(r)
+  if not (r and r.headless and r.linked) then return nil end
+  if r.state == "inWorld" then return "camp", "Camp" end
+  if r.state == "characterSelect" and r.setCharacter ~= "" then return "enter", "Enter world" end
+  return nil
+end
+
 local function drawPlaying(v, x0, y0, y1, cw)
   local rows = v and v.rows or {}
   local rowH = 64
@@ -94,7 +104,10 @@ local function drawPlaying(v, x0, y0, y1, cw)
   if row then
     local r = rows[row]
     if W.pressed("x") and r.running and not r.self then API.pregame.BoxLaunchDo("close", row) end
+    local cmd = rowCommand(r)
+    if cmd and W.pressed("rt") then API.pregame.BoxLaunchDo(cmd, row) end
   end
+  focusedRow = row
   if v and v.queued and W.pressed("y") then API.pregame.BoxLaunchDo("stop") end
 end
 
@@ -131,6 +144,8 @@ ui.window("Box Set", function()
     local rows = v and v.rows or {}
     subtitle = v and string.format("%s: %d of %d in the world", v.set, v.inWorld, #rows) or "Nothing playing"
     hints = { { "a", "Focus or attach / start again" }, { "x", "Close it" }, { "b", "Close" } }
+    local _, label = rowCommand(focusedRow and rows[focusedRow])
+    if label then table.insert(hints, 3, { "rt", label }) end
     if v and v.queued then table.insert(hints, 3, { "y", "Stop starting" }) end
     if p then table.insert(hints, 3, { "lb", "Sets" }) end
   end
