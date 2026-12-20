@@ -19,6 +19,46 @@ namespace {
 constexpr auto kUnused = std::numeric_limits<unsigned int>::max();
 } // namespace
 
+// Kelethin's rail sides repeat the top UV at the bottom. Only replace a
+// rail side or bevel with collapsed UVs and a surviving horizontal run.
+// Work before vertex reordering so the top and the sides can share corners.
+bool repair_timber_uvs(std::vector<ZoneGpuVertex>& vertices, std::span<std::uint32_t> indices) {
+    bool repaired = false;
+    for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
+        const auto& a = vertices[indices[i]];
+        const auto& b = vertices[indices[i + 1]];
+        const auto& c = vertices[indices[i + 2]];
+        const auto x = b.position - a.position, y = c.position - a.position;
+        const auto face = glm::cross(x, y);
+        const float area = glm::length(face);
+        if (!(area > 1e-6f) || std::abs(face.z) > 0.85f * area) continue;
+        const auto u = b.uv - a.uv, v = c.uv - a.uv;
+        if (std::abs(u.x * v.y - u.y * v.x) > 0.0001f * area ||
+            glm::length(u * y.z - v * x.z) < 0.02f * area) continue;
+        // A bevel moves the seam off the authored plane. Only the flat
+        // sides can be checked for a constant UV along the vertical.
+        const auto horizontal = glm::cross(face, glm::vec3(0, 0, 1));
+        if (std::abs(face.z) < 0.01f * area &&
+            glm::length(u * glm::dot(y, horizontal) - v * glm::dot(x, horizontal)) > 0.001f * area * area)
+            continue;
+
+        // WLD terrain has a spare second UV set. Preserve the original on all
+        // other triangles in this draw, including those sharing an edge.
+        if (!repaired) {
+            for (auto index : indices) vertices[index].uv2 = vertices[index].uv;
+            repaired = true;
+        }
+        const int axis = std::abs(face.x) > std::abs(face.y) ? 1 : 0;
+        for (auto& index : indices.subspan(i, 3)) {
+            auto copy = vertices[index];
+            copy.uv2 = glm::vec2(-copy.position.z, copy.position[axis] * 0.5f) * 0.25f;
+            index = static_cast<std::uint32_t>(vertices.size());
+            vertices.push_back(copy);
+        }
+    }
+    return repaired;
+}
+
 // One object per 16-unit cell. Keep the widest base on a tie, so a sapling never
 // displaces a large trunk. A radius below half a cell needs just four lookups.
 assets::Image ground_contacts(const assets::Zone& zone) {

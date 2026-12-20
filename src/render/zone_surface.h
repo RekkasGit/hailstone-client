@@ -16,6 +16,7 @@ inline constexpr std::uint32_t kReflective = 256;        // modern: the sky refl
 inline constexpr std::uint32_t kPackedNormal = 131072;   // CBGG1/CBSG1: RG normal, B glow, A gloss
 inline constexpr std::uint32_t kGlow = 262144;           // slot 1's blue channel is self-illumination
 inline constexpr std::uint32_t kAdditiveGlow = 524288;   // AddAlpha surfaces, HDR in modern lighting
+inline constexpr std::uint32_t kTimberUV = 1u << 30; // modern: repaired rail coordinates in uv2
 inline constexpr std::uint32_t kClassicGround = 1u << 28;
 inline constexpr std::uint32_t kPaintedPath = 1u << 29;
 inline std::uint32_t ground_flags(std::string_view name) {

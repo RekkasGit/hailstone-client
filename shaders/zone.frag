@@ -956,6 +956,14 @@ vec3 classic_detail(vec3 base, uint kind, uint slot, vec2 uv) {
     float lift = clamp(contrast * 0.82, -0.075, 0.075) * (1.0 - smoothstep(0.10, 0.32, abs(contrast)));
     float detail;
     if (kind == 1u) {
+        // Reuse the original wood's fine contrast at quarter scale. Subtract
+        // its local mean so board outlines and baked shadows stay at full size.
+        float fine = 1.0 - smoothstep(0.09, 0.23, footprint);
+        if (fine > 0.0) {
+            vec3 sample_rgb = textureLod(textures[nonuniformEXT(slot)], uv * 4.0, 0.0).rgb;
+            vec3 mean = textureLod(textures[nonuniformEXT(slot)], uv * 4.0, 1.65).rgb;
+            lift += fine * timber_contrast(dot(sample_rgb, luma), dot(mean, luma));
+        }
         // Bend long fibres together, with finer pores between them.
         p = timber_coord(p);
         detail = 0.24 * grain_band(p * vec2(1.0, 0.082), footprint)

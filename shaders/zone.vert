@@ -120,7 +120,8 @@ void main() {
     vec3 position = instance_point(motion_point(in_position, motion, 0), in_row0, in_row1, in_row2);
     vec3 n = instance_normal(motion_normal(zone_normal(in_normal), motion), in_normal_row0, in_normal_row1, in_normal_row2);
     vec4 color = in_color * in_tint;
-    v_uv = in_uv;
+    const uint kTimberUV = 1u << 30; // render/zone_surface.h
+    v_uv = scene.params.x > 0.5 && (pc.tex2.z & kTimberUV) != 0u ? in_uv2 : in_uv;
     v_uv2 = in_uv2;
     v_color = color;
     v_color2 = in_color2;

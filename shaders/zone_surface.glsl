@@ -1,6 +1,12 @@
 #ifndef HAILSTONE_ZONE_SURFACE_GLSL
 #define HAILSTONE_ZONE_SURFACE_GLSL
 
+// Limit the gain in dark timber and suppress strong painted edges.
+float timber_contrast(float sample_luma, float mean_luma) {
+    float delta = (sample_luma - mean_luma) / (mean_luma + 0.06f);
+    return clamp(delta * 0.68f, -0.13f, 0.13f) * (1.0f - smoothstep(0.26f, 0.65f, abs(delta)));
+}
+
 // Transfer weight only where two layers already meet. Pure texels
 // remain pure and non-normalized author weights retain their total.
 float terrain_transfer(float a, float b, float noise) {

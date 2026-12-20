@@ -39,6 +39,9 @@ struct ZoneGpuVertex {
 };
 static_assert(sizeof(ZoneGpuVertex) == 60);
 
+// WLD terrain only. Keep the authored UVs for classic lighting.
+bool repair_timber_uvs(std::vector<ZoneGpuVertex>& vertices, std::span<std::uint32_t> indices);
+
 // Three classic West Karana willows stand above the terrain. Only their drawn roots change.
 bool floating_willow(std::string_view zone, std::string_view actor, glm::vec3 origin);
 void extend_willow_base(std::span<ZoneGpuVertex> vertices, float origin_z);

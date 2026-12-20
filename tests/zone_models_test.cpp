@@ -583,3 +583,36 @@ TEST_CASE("classic ground uses a spare data slot only after the original zone te
     zone.from_eqg = true;
     CHECK(counts(true, 16).data_textures == 0);
 }
+
+TEST_CASE("classic rail repair separates collapsed sides from the shared top") {
+    std::vector<render::ZoneGpuVertex> vertices(4);
+    vertices[0].position = {0, 0, 2};
+    vertices[1].position = {2, 0, 2};
+    vertices[2].position = {2, 0, 0};
+    vertices[3].position = {2, 1, 2};
+    vertices[0].uv = {0, 0};
+    vertices[1].uv = vertices[2].uv = {0.2f, 0.1f};
+    vertices[3].uv = {0, 1};
+    std::array<std::uint32_t, 6> indices{0, 1, 2, 0, 1, 3};
+    SUBCASE("bevel") {
+        vertices[2].position.y = 1;
+        CHECK(render::repair_timber_uvs(vertices, indices));
+    }
+    SUBCASE("collapsed side") {
+        REQUIRE(render::repair_timber_uvs(vertices, indices));
+        REQUIRE(vertices.size() == 7);
+        CHECK(indices[3] == 0);
+        CHECK(indices[4] == 1);
+        CHECK(vertices[1].uv2 == vertices[1].uv);
+        CHECK(vertices[indices[1]].uv == vertices[indices[2]].uv);
+        CHECK(vertices[indices[1]].uv2 != vertices[indices[2]].uv2);
+        CHECK(vertices[indices[1]].position == vertices[1].position);
+    }
+    SUBCASE("keep original mapping") {
+        SUBCASE("authored side") { vertices[2].uv = {0, 1}; }
+        SUBCASE("flat colour") { vertices[1].uv = vertices[2].uv = {0, 0}; }
+        SUBCASE("diagonal mapping") { vertices[2].uv = {0.4f, 0.2f}; }
+        CHECK_FALSE(render::repair_timber_uvs(vertices, indices));
+        CHECK(vertices.size() == 4);
+    }
+}

@@ -505,11 +505,24 @@ TEST_CASE("automatic_tonemap: AgX modern, soft for the smooth classic lighting, 
 }
 
 namespace zone_surface_test {
+using glm::abs;
+using glm::smoothstep;
 using glm::vec3;
 using glm::vec4;
 using glm::clamp;
 using glm::mix;
 #include "../shaders/zone_surface.glsl"
+}
+
+TEST_CASE("timber detail keeps flat colours and strong painted edges intact") {
+    using zone_surface_test::timber_contrast;
+    CHECK(timber_contrast(0, 0) == 0);
+    CHECK(timber_contrast(0.7f, 0.7f) == 0);
+    CHECK(timber_contrast(1, 0) == 0);
+    CHECK(timber_contrast(0, 1) == 0);
+    CHECK(timber_contrast(0.12f, 0.1f) > 0);
+    CHECK(timber_contrast(0.08f, 0.1f) < 0);
+    CHECK(timber_contrast(0.14f, 0.1f) <= 0.13f);
 }
 
 TEST_CASE("EQG packed surfaces: glow and gloss channels never reverse the tangent normal") {

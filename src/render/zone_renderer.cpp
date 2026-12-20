@@ -2259,6 +2259,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 return slot != first && !same_shadow_alpha(prep.images[first].image, prep.images[slot].image);
             });
         }
+        if (!d.instanced && (d.surface & (zone_surface::kTimber | zone_surface::kStone)) == zone_surface::kTimber &&
+            repair_timber_uvs(vertices, list))
+            d.surface |= zone_surface::kTimberUV;
         indices.insert(indices.end(), list.begin(), list.end());
         prep.draws.push_back(std::move(d));
     }

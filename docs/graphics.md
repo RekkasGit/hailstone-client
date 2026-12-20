@@ -3350,6 +3350,17 @@ pixel footprint and limits local contrast at painted edges. The effect changes o
 diffuse colour. It skips liquids, cutouts, animated textures and EQG zones, and a loaded
 texture pack disables it for the whole zone.
 
+Close timber also picks up fine light and dark variation from a smaller repeat of the
+same texture. The shader removes the local average, limits contrast at painted edges
+and fades this layer as the texels shrink. This cannot recover missing artwork.
+
+With classic detail or classic relief enabled, the zone loader checks non-instanced
+timber for collapsed texture coordinates, as on the sides of Kelethin's handrails.
+It projects the original wood across the affected sides and bevels using height and
+the dominant horizontal axis. Each repaired triangle gets separate render vertices
+so the deck and adjacent faces keep their own mapping. The direction and scale are
+estimates. Classic lighting still reads the original coordinates. Collision is unchanged.
+
 #### Experimental classic surface relief
 
 Set `display.classic_relief=1` before loading a zone or pass `--classic-relief` to the viewer.
