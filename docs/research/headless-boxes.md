@@ -771,6 +771,11 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   (SoundTest), the Chat Window Manager's fonts are the display's chat (ChatFaces). Options, Individual Sounds and the
   Nameplate Manager are the box's windows now; Video Modes and Load Skin stay the display's (C++ windows over its
   screen modes and interfaces), opened by the box's request.
+- The box's own UiHost hooks its windows read (2026-12-20): its Lua UI's settings (`layout_setting`), the spell
+  book's state and toggle (the connection's rules), its plugins' bridge (`plugin_ui`), the pack's trust as the
+  display's setup says (`UiSetup::trusted`), and Escape: CLOSE_TOP_WINDOW goes to the box while its windows are
+  drawn (`box_window_key`), which sets `close_top_window` for its next UI frame. Still the display's or open: the
+  3D previews, Lua Social's web, `/finditem`'s search, the drop confirmation, forced modifier keys (docs/todo.md).
 - Keeping the split right while windows change without the box in mind: docs/dev-ui.md "Windows and headless boxes".
   `tests/box_windows_test.cpp` checks every name on the display's lists is a window of the pack (it found the network
   bar listed by its title, "Network Bar"); `tools/check_box_ui.py` (CI) checks every UiHost field the window sets is

@@ -273,6 +273,7 @@ struct UiSetup {
     std::string pack_id, pack_dir, settings_file, data_root;
     std::vector<std::string> base_dirs, base_ids;
     bool game_art = false;
+    bool trusted = false; // a pack Hailstone ships (ui::trusted_ui_pack): UiHost::trusted_ui on the box
     // The fonts (ui::UiFontSetup's fields).
     float font_size = 15.0f, scale = 1.0f;
     std::string font_path, face, face_bold, bundled_fonts_dir;

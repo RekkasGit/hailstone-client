@@ -61,6 +61,7 @@ struct BoxUi {
     std::vector<std::filesystem::path> base_dirs;  // ui::UiPack::base_dirs
     std::vector<std::string> base_ids;             // ui::UiPack::base_ids
     bool game_art = false;                         // ui::UiPack::game_art
+    bool trusted = false;                          // ui::trusted_ui_pack: UiHost::trusted_ui
     std::filesystem::path settings_file;           // the pack's settings (platform::ui_settings_file)
     std::filesystem::path data_root;               // its presentation data (LuaUi::DataRoots::root)
     ui::UiFontSetup fonts;

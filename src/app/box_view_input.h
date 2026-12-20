@@ -63,8 +63,9 @@ enum class BoxKeyHome : std::uint8_t {
 // (above).
 inline bool box_window_key(int command) {
     using C = game::KeyCommand;
+    // (Escape too: it closes the top window, which is the box's)
     for (const C c : {C::INVENTORY, C::OPEN_INV_BAGS, C::CLOSE_INV_BAGS, C::TOGGLE_INV_BAGS, C::CMD_TOGGLE_BANK_BAGS,
-                      C::MAIN, C::ABILITIES, C::COMBAT, C::SOCIALS})
+                      C::MAIN, C::ABILITIES, C::COMBAT, C::SOCIALS, C::CLOSE_TOP_WINDOW})
         if (command == static_cast<int>(c)) return true;
     if (command >= static_cast<int>(C::HOTPAGE1_1) && command <= static_cast<int>(C::HOTPAGE10_10)) return true;
     const char* screen = toggle_command_window(command);

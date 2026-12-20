@@ -1235,6 +1235,7 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
     setup.pack_dir = generic_path_utf8(std::filesystem::path(__FILE__).parent_path().parent_path() / "ui" / "modern");
     setup.settings_file = generic_path_utf8(data / "modern.txt");
     setup.data_root = generic_path_utf8(data / "ui-data");
+    setup.trusted = true; // (the modern pack: one Hailstone ships)
     rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
     rig.box.stream_request(net::box::encode_ui_setup({}, setup));
     rig.step();
@@ -1286,6 +1287,34 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
     CHECK(rig.box.ui_host().item_displays->empty());
     // What the box's windows call on the client is the box's: its hot buttons, its key commands, its lines.
     auto& h = rig.box.ui_host();
+    // Its own: the pack's trust as the display's setup said, its Lua UI's settings, the spell book's state and toggle
+    // (the connection's rules), its plugins.
+    CHECK(h.trusted_ui);
+    REQUIRE(h.set_layout_setting);
+    h.set_layout_setting("hotbarManager.test", "7");
+    CHECK(h.layout_setting("hotbarManager.test") == "7");
+    REQUIRE(h.spell_book_open);
+    REQUIRE(h.toggle_spell_book);
+    REQUIRE_FALSE(h.spell_book_open());
+    h.toggle_spell_book(); // (opened, or refused by the book's rules: the connection's answer either way)
+    CHECK(h.spell_book_open() == rig.box.connection()->spell_book_open());
+    if (h.spell_book_open()) {
+        h.toggle_spell_book();
+        CHECK_FALSE(h.spell_book_open());
+    }
+    CHECK(h.plugin_ui != nullptr);
+    // Escape from the display: the box's top window closed (UiHost::close_top_window, for one UI frame).
+    {
+        const bool shown = ui.shown("InventoryWindow");
+        if (!shown) press(game::KeyCommand::INVENTORY);
+        frames();
+        REQUIRE(ui.shown("InventoryWindow"));
+        press(game::KeyCommand::CLOSE_TOP_WINDOW);
+        CHECK(h.close_top_window);
+        frames();
+        CHECK_FALSE(h.close_top_window);
+        CHECK_FALSE(ui.shown("InventoryWindow"));
+    }
     for (const bool set : {static_cast<bool>(h.press_hot_button), static_cast<bool>(h.hot_button_menu),
                            static_cast<bool>(h.hot_button_label), static_cast<bool>(h.set_hot_button),
                            static_cast<bool>(h.button_label), static_cast<bool>(h.run_button),

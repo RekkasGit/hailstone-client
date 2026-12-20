@@ -62,13 +62,7 @@ display box_key                    the display's window keys sent to a shown box
 display box_target                 the display's map and find targets sent to a shown box
 
 # Gaps: box windows read these and the box does not set them.
-gap layout_setting                 Hotbar Manager, chat settings read layout settings
-gap set_layout_setting             Hotbar Manager, chat settings set layout settings
 display slot_colors                the display's QoL struct; the box reads the qol_color_* options it stands for (nullptr)
-gap spell_book_open                the spell book's open state on the box
-gap toggle_spell_book              the spell gems' book button, forwarded to the box (CastSpellWnd)
-gap trusted_ui                     Hotbar Manager, Inventory Manager, dialogs gate on the pack being trusted
-gap plugin_ui                      plugin and script windows (E3's ImGui windows are not in a box frame)
 gap item_search                    the Inventory Manager's search
 gap drop_confirm                   the drop confirmation
 gap forced_mods                    dialogs
@@ -77,4 +71,3 @@ gap item_preview_control           an item display's 3D preview (the renderer is
 gap item_preview_image             an item display's 3D preview (the renderer is the display's)
 gap model_player                   Set Appearance's 3D preview (the renderer is the display's)
 gap player_model                   Set Appearance's 3D preview (the renderer is the display's)
-gap close_top_window               Escape closing the top window (the box's windows)

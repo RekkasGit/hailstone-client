@@ -892,6 +892,7 @@ void BoxLogin::frame_ui() {
     ImGui::NewFrame();
     ui_api_->begin_frame(true);
     lua_ui_->frame(true);
+    ui_host_.close_top_window = false; // (an Escape no window took this frame is not kept)
     ImGui::Render();
     // Whether the display's keys are its windows' now (a field typed in): told with the frame (step 4).
     ui_keyboard_ = ui::keyboard_for_ui(keyboard_request);
@@ -1085,6 +1086,7 @@ BoxUi BoxLogin::box_ui(const net::box::UiSetup& u) {
     for (const auto& d : u.base_dirs) b.base_dirs.push_back(path_from_utf8(d));
     b.base_ids = u.base_ids;
     b.game_art = u.game_art;
+    b.trusted = u.trusted;
     b.settings_file = path_from_utf8(u.settings_file);
     b.data_root = path_from_utf8(u.data_root);
     b.fonts.font_size = u.font_size;
@@ -1238,6 +1240,12 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
         // Duck, the body's (step 4d): as the window's key_command, with the box's own jump check and room.
         if (c.values[0] == static_cast<int>(game::KeyCommand::DUCK)) {
             body_.duck(*conn_);
+            break;
+        }
+        // Escape: the top window closed, as the window's key_command leaves it to the UI pack when no window of its own
+        // took it (UiHost::close_top_window, for the next UI frame).
+        if (c.values[0] == static_cast<int>(game::KeyCommand::CLOSE_TOP_WINDOW)) {
+            ui_host_.close_top_window = true;
             break;
         }
         // A hot bar's page turned (its hot bars are the box's windows): bar (command - HOTPAGE1_1) / 10's page.
@@ -1468,6 +1476,8 @@ void BoxLogin::update_ui_host() {
     h.hot_buttons = &body_.actions().hot_buttons();
     h.actions = &body_.actions();
     h.chat = &chat_view_; // (no lines: there for the chat windows' settings, the Chat Window Manager's)
+    if (ui_setup_) h.trusted_ui = ui_setup_->trusted; // (the display's pack: one Hailstone ships, or not)
+    h.plugin_ui = automation_ ? &automation_->plugin_ui() : nullptr; // (its plugins' menu entries and windows)
     h.air = body_.step().movement.air_supply(); // (the breath gauge: the body's, as the window's movement's)
     h.max_air = body_.step().movement.max_air_supply();
     h.zone_short_name = conn_ ? conn_->world().zone_short_name : std::string();
@@ -1551,6 +1561,10 @@ void BoxLogin::set_ui_host_hooks() {
             if (ui_host_.display_key) ui_host_.display_key(command);
             return;
         }
+        if (command == static_cast<int>(game::KeyCommand::CLOSE_TOP_WINDOW)) { // (as the display's Escape: below)
+            ui_host_.close_top_window = true;
+            return;
+        }
         if (ui_api_ && window_key_command(*ui_api_, command)) return;
         if (conn_) (void)character_key_command(*conn_, body_.actions(), command);
     };
@@ -1562,6 +1576,19 @@ void BoxLogin::set_ui_host_hooks() {
     };
     h.display_key = [this](int command) {
         send_display_request({net::box::DisplayRequestKind::Key, command, {}});
+    };
+    // Its own Lua UI's settings (the Hotbar Manager's, the chat settings'), as the window's are its Lua UI's.
+    h.layout_setting = [this](std::string_view key) { return lua_ui_ ? lua_ui_->setting(key) : std::string(); };
+    h.set_layout_setting = [this](std::string_view key, std::string_view value) {
+        if (lua_ui_) (void)lua_ui_->set_setting(key, value);
+    };
+    // The spell book: CSpellBookWnd's rules are the connection's (game/spell_book.h: opening may be refused, it sits
+    // the player down, standing, moving or zoning close it), as the window's SpellUi applies them.
+    h.spell_book_open = [this] { return conn_ && conn_->spell_book_open(); };
+    h.toggle_spell_book = [this] {
+        if (!conn_) return;
+        if (conn_->spell_book_open()) conn_->close_spell_book();
+        else conn_->open_spell_book();
     };
     // The options its windows read and set (app/box_options.h): the character's from its own connection, as the
     // window's ClientApp::option_value answers them; the machine's the display's, as it last sent them.

@@ -466,6 +466,7 @@ net::box::UiSetup ClientApp::box_ui_setup() const {
         for (const auto& d : pack->base_dirs) u.base_dirs.push_back(generic_path_utf8(d));
         u.base_ids = pack->base_ids;
         u.game_art = pack->game_art;
+        u.trusted = ui::trusted_ui_pack(*pack);
         const auto data = ui_data_roots(pack);
         u.data_root = generic_path_utf8(data.root);
     }

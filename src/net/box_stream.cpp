@@ -432,7 +432,7 @@ std::vector<std::byte> get_blob(ByteReader& r) {
     return {b.begin(), b.end()};
 }
 
-constexpr std::uint8_t kUiGameArt = 1, kUiPlateBold = 2;
+constexpr std::uint8_t kUiGameArt = 1, kUiPlateBold = 2, kUiTrusted = 4;
 
 } // namespace
 
@@ -445,7 +445,8 @@ std::vector<std::byte> encode_ui_setup(Header header, const UiSetup& u) {
     for (const std::string* t : {&u.pack_id, &u.pack_dir, &u.settings_file, &u.data_root}) put_text(w, *t);
     put_list(w, u.base_dirs);
     put_list(w, u.base_ids);
-    w.le(static_cast<std::uint8_t>((u.game_art ? kUiGameArt : 0) | (u.plate_bold ? kUiPlateBold : 0)));
+    w.le(static_cast<std::uint8_t>((u.game_art ? kUiGameArt : 0) | (u.plate_bold ? kUiPlateBold : 0) |
+                                   (u.trusted ? kUiTrusted : 0)));
     for (const float f : {u.font_size, u.scale, u.plate_size, u.min_text_points, u.width, u.height}) w.f32(f);
     for (const std::string* t : {&u.font_path, &u.face, &u.face_bold, &u.bundled_fonts_dir, &u.plate_face,
                                  &u.plate_face_bold})
@@ -787,6 +788,7 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             const auto flags = r.le<std::uint8_t>();
             u.game_art = (flags & kUiGameArt) != 0;
             u.plate_bold = (flags & kUiPlateBold) != 0;
+            u.trusted = (flags & kUiTrusted) != 0;
             for (float* f : {&u.font_size, &u.scale, &u.plate_size, &u.min_text_points, &u.width, &u.height}) *f = r.f32();
             for (std::string* t : {&u.font_path, &u.face, &u.face_bold, &u.bundled_fonts_dir, &u.plate_face,
                                    &u.plate_face_bold})
