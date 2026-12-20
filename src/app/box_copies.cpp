@@ -450,6 +450,20 @@ bool BoxCopies::send_command(net::box::Command command) {
     return true;
 }
 
+bool BoxCopies::send_motion(const net::box::Motion& motion) {
+    if (!attached_box_ || !attached_) return false;
+    net::box::Header h;
+    h.epoch = *attached_box_;
+    h.sequence = ++motions_sent_[*attached_box_];
+    h.zone_generation = attached_->receiver().zone_generation();
+    {
+        std::lock_guard g(worker_->mutex);
+        worker_->from_frame.emplace_back(*attached_box_, net::box::encode_motion(h, motion));
+    }
+    worker_->wake.notify();
+    return true;
+}
+
 bool BoxCopies::send_management(const net::box::Epoch& epoch, net::box::Command command) {
     if (!net::box::management_command(command.kind) || std::ranges::find(boxes_, epoch) == boxes_.end()) return false;
     queue_command(epoch, 0, command); // (a management command's zone generation is not read)

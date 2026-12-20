@@ -46,6 +46,8 @@ build/hailstone_mock_server --zone poknowledge --character Mockbox,Mockalt
   in the book). A cast is answered with OP_ManaChange, the end of the cast, after the spell's cast time from the game
   folder's spells_us.txt (3 s without one; `MockConfig::cast_reply`, which the tests leave unset: no answer). Minor Healing wants a target: F1 first.
 - A zone `/who` (OP_WhoAllRequest) is answered with the character alone.
+- An OP_Animation (an emote's, /wave) is echoed back to the client, as EQEmu's `Mob::DoAnim` sends it to the clients
+  close by, the sender too: a client plays its own emotes from the echo.
 - Its console takes `goto X Y Z` (a move in the zone, as a GM's `#goto`: OP_RequestClientZoneChange for the zone the
   character is in), `zone NAME [X Y Z]`, `where`, `say`/`tell`/`ooc TEXT`, `chat S` and `quit`.
 - One client at a time (each server holds one session), and one mock per machine: the client always looks for the

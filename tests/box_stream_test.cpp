@@ -54,6 +54,13 @@ box::OwnState own() {
     o.max_mana = 20;
     o.endurance = 30;
     o.max_endurance = 40;
+    o.box_moves = true;
+    o.body_resets = 3;
+    o.speed_run = 0.7f;
+    o.speed_heading = -1.5f;
+    o.feet_wet = 2;
+    o.body_wet = 1;
+    o.colliding_type = 6;
     return o;
 }
 
@@ -163,6 +170,53 @@ TEST_CASE("Box stream: a batch of packets and the own state round trip") {
     REQUIRE(late);
     CHECK(late->own->cast_eta_ms != 0);
     CHECK(late->own->cast_eta_ms <= box::clock_ms());
+}
+
+TEST_CASE("Box stream: the display's motion round trips with its events; a bad event kind is refused") {
+    box::Motion m;
+    m.drives = true;
+    m.player_moved = true;
+    m.x = 10.5f;
+    m.y = -20.25f;
+    m.z = 3.0f;
+    m.heading = 128.0f;
+    m.velocity_x = 0.5f;
+    m.velocity_z = -1.0f;
+    m.moving = true;
+    m.speed_run = 0.7f;
+    m.speed_heading = -2.0f;
+    m.body_wet = 1;
+    m.feet_wet = 2;
+    m.head_wet = 5;
+    m.fly_mode = 2;
+    m.colliding_type = 6;
+    m.standing_on = 77;
+    m.touching_switch = 12;
+    m.air_supply = 30;
+    m.events = {{box::MotionEventKind::Jump, 15},
+                {box::MotionEventKind::EnvDamage, 120, 252},
+                {box::MotionEventKind::PositionSample, 3, 0, 1.0f, 2.0f, 3.0f},
+                {box::MotionEventKind::Attack, 13}};
+    const auto bytes = box::encode_motion(header(), m);
+    const auto p = box::parse_box_message(bytes);
+    REQUIRE(p);
+    CHECK(p->header.kind == box::Kind::Motion);
+    CHECK(box::from_display(box::Kind::Motion));
+    REQUIRE(p->motion);
+    CHECK(*p->motion == m);
+    // Given back: the flag alone.
+    box::Motion back;
+    back.drives = false;
+    const auto b = box::parse_box_message(box::encode_motion(header(), back));
+    REQUIRE(b);
+    CHECK_FALSE(b->motion->drives);
+    CHECK(b->motion->events.empty());
+    // An event of no such kind, a cut message: refused.
+    auto bad = bytes;
+    bad[bad.size() - 4 * 5 - 1] = std::byte{99}; // (the last event's kind)
+    CHECK_FALSE(box::parse_box_message(bad));
+    for (std::size_t n = box::kHeaderSize; n < bytes.size(); n += 7)
+        CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
 }
 
 TEST_CASE("Box stream: a short, long, foreign or mangled message is refused, never misread") {

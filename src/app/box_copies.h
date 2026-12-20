@@ -182,6 +182,9 @@ public:
     // A command to the attached box (step 4), numbered for it and stamped with the zone its copy is in: the box runs
     // it once, and only in that zone. False (nothing sent) until the copy is handed over.
     bool send_command(net::box::Command command);
+    // The body's motion while this window moves it (step 4d) to the attached box, numbered on its own; false with
+    // none attached.
+    bool send_motion(const net::box::Motion& motion);
     // A management command (4b: quit, camp, enter a character) to any box added, attached or not. False (nothing
     // sent) for a box not in the last set_boxes(), or a gameplay command (a Line: send_command's).
     bool send_management(const net::box::Epoch& epoch, net::box::Command command);
@@ -206,6 +209,7 @@ private:
     std::unique_ptr<BoxCopy> attached_;
     std::map<net::box::Epoch, std::uint64_t> chat_shown_; // the last line's number given to the frame, per box
     std::map<net::box::Epoch, std::uint64_t> commands_sent_; // the last command's sequence, per box
+    std::map<net::box::Epoch, std::uint64_t> motions_sent_;  // the last motion's, per box
     std::vector<net::box::Epoch> boxes_;                     // the last set_boxes()'s
     bool box_gone_ = false; // (said at the next update)
     std::vector<net::ChatEvent> chat_;

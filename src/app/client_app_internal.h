@@ -1511,6 +1511,15 @@ private:
     // not be (no copy yet).
     bool send_box_key(net::box::Command command);
     bool send_box_hot_button(int bar, int button);
+    // A shown box's key presses by their home (box_key_home): the display's act here, the character's, a target
+    // cycle's and a hot button's go to the box; a movement key takes the body (step 4d) when `take_body`, else it
+    // was the movement's already. `refused` / `acted` gather what the frame did.
+    void route_box_key(const game::KeyMap::Event& e, bool take_body, bool& refused, bool& acted);
+    // Step 4d: this window takes the shown box's body (the box's place and heading, at rest), and gives it back.
+    void begin_box_drive();
+    void end_box_drive(bool tell_box);
+    // After this frame's steps while it moves the body: their result to the box (Motion), then the give-back check.
+    void send_box_motion(bool player_moved);
     // A management command (step 4b) to the set's headless box of `account` over the stream's link: false when this
     // window does not reach it (no display, or its status names no link yet).
     bool box_management(std::string_view account, net::box::Command command);
@@ -2292,6 +2301,25 @@ private:
     std::string box_shown_character_, box_shown_world_;
     bool box_shown_taken_ = false;
     float box_look_yaw_ = 0.0f; // the mouse's turn of the camera from the box's heading
+    // Step 4d: this window moves the shown box's body (docs/research/headless-boxes.md "Who moves the body"): taken
+    // on a movement key, given back once the keys are up and the body at rest for kBoxDriveRest, or when the box
+    // takes it (its body_resets change).
+    bool box_drive_ = false;
+    bool box_drive_announce_ = false; // the first motion says the player's keys moved it (they end the box's movers)
+    std::uint32_t box_resets_seen_ = 0;
+    std::optional<Clock::time_point> box_drive_rest_since_;
+    static constexpr std::chrono::milliseconds kBoxDriveRest{300};
+    // A motion goes out when it differs from the last sent (or carries events); unchanged, only every
+    // kBoxDriveKeepAlive, which keeps the box's hold (BoxBody::kDisplayQuiet).
+    std::optional<net::box::Motion> box_motion_sent_;
+    Clock::time_point box_motion_sent_at_{};
+    static constexpr std::chrono::milliseconds kBoxDriveKeepAlive{100};
+    // What the last step left that the motion carries and the copy's report does not keep.
+    struct BoxDriveFrame {
+        float speed_heading = 0.0f;
+        std::uint8_t feet_wet = 0, fly_mode = 0, colliding_type = 0;
+        bool moving = false;
+    } box_drive_frame_;
     Clock::time_point box_refused_said_{};
     // Step 3e's measurements (docs/research/headless-boxes.md): when Show was asked, when the copy came (ms after it,
     // -1 not yet), whether the zone loaded was kept for it (reuse_zone_for_box), logged when the loading screen

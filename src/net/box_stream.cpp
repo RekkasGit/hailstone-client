@@ -31,7 +31,8 @@ void put_header(ByteWriter& w, const Header& h) {
     w.le(h.zone_generation);
 }
 
-constexpr std::uint8_t kMoving = 1, kDead = 2, kAutoAttack = 4, kAutoFire = 8, kRunning = 16;
+constexpr std::uint8_t kMoving = 1, kDead = 2, kAutoAttack = 4, kAutoFire = 8, kRunning = 16, kBoxMoves = 32;
+constexpr std::uint8_t kMotionDrives = 1, kMotionPlayerMoved = 2, kMotionMoving = 4;
 
 } // namespace
 
@@ -330,6 +331,7 @@ std::vector<std::byte> encode_own_state(Header header, const OwnState& own) {
     if (own.auto_attack) flags |= kAutoAttack;
     if (own.auto_fire) flags |= kAutoFire;
     if (own.running) flags |= kRunning;
+    if (own.box_moves) flags |= kBoxMoves;
     w.le(flags);
     w.le(own.hp);
     w.le(own.max_hp);
@@ -355,6 +357,38 @@ std::vector<std::byte> encode_own_state(Header header, const OwnState& own) {
     w.le(own.cast_eta_ms != 0 ? left(own.cast_eta_ms, now) : std::int32_t{0});
     for (const std::uint32_t ready : own.gem_ready) w.le(left32(ready));
     w.le(left32(own.recovery_ready));
+    w.le(own.body_resets);
+    w.f32(own.speed_run);
+    w.f32(own.speed_heading);
+    for (const std::uint8_t b : {own.feet_wet, own.body_wet, own.colliding_type}) w.le(b);
+    return w.take();
+}
+
+std::vector<std::byte> encode_motion(Header header, const Motion& m) {
+    header.kind = Kind::Motion;
+    ByteWriter w;
+    put_header(w, header);
+    std::uint8_t flags = 0;
+    if (m.drives) flags |= kMotionDrives;
+    if (m.player_moved) flags |= kMotionPlayerMoved;
+    if (m.moving) flags |= kMotionMoving;
+    w.le(flags);
+    for (const float f : {m.x, m.y, m.z, m.heading, m.velocity_x, m.velocity_y, m.velocity_z, m.speed_run,
+                          m.speed_heading})
+        w.f32(f);
+    for (const std::uint8_t b : {m.body_wet, m.feet_wet, m.head_wet, m.fly_mode, m.colliding_type}) w.le(b);
+    w.le(m.standing_on);
+    w.le(m.touching_switch);
+    w.le(m.air_supply);
+    const std::size_t events = std::min(m.events.size(), kMaxMotionEvents);
+    w.le(static_cast<std::uint16_t>(events));
+    for (std::size_t i = 0; i < events; ++i) {
+        const MotionEvent& e = m.events[i];
+        w.le(static_cast<std::uint8_t>(e.kind));
+        w.le(e.a);
+        w.le(e.b);
+        for (const float f : {e.x, e.y, e.z}) w.f32(f);
+    }
     return w.take();
 }
 
@@ -424,6 +458,7 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             o.auto_attack = (flags & kAutoAttack) != 0;
             o.auto_fire = (flags & kAutoFire) != 0;
             o.running = (flags & kRunning) != 0;
+            o.box_moves = (flags & kBoxMoves) != 0;
             o.hp = r.le<std::int64_t>();
             o.max_hp = r.le<std::int64_t>();
             o.hp_items = r.le<std::int64_t>();
@@ -446,6 +481,12 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             o.cast_eta_ms = bar ? now + std::max(0, bar_left) : 0;
             for (auto& ready : o.gem_ready) ready = ready_at(r.le<std::int32_t>());
             o.recovery_ready = ready_at(r.le<std::int32_t>());
+            o.body_resets = r.le<std::uint32_t>();
+            o.speed_run = r.f32();
+            o.speed_heading = r.f32();
+            o.feet_wet = r.le<std::uint8_t>();
+            o.body_wet = r.le<std::uint8_t>();
+            o.colliding_type = r.le<std::uint8_t>();
             m.own = std::move(o);
         } else if (kind == static_cast<std::uint16_t>(Kind::OwnPossessions)) {
             h.kind = Kind::OwnPossessions;
@@ -496,6 +537,38 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             const auto text = r.bytes(size);
             c.text.assign(reinterpret_cast<const char*>(text.data()), text.size());
             m.command = std::move(c);
+        } else if (kind == static_cast<std::uint16_t>(Kind::Motion)) {
+            h.kind = Kind::Motion;
+            Motion mo;
+            const auto flags = r.le<std::uint8_t>();
+            mo.drives = (flags & kMotionDrives) != 0;
+            mo.player_moved = (flags & kMotionPlayerMoved) != 0;
+            mo.moving = (flags & kMotionMoving) != 0;
+            for (float* f : {&mo.x, &mo.y, &mo.z, &mo.heading, &mo.velocity_x, &mo.velocity_y, &mo.velocity_z,
+                             &mo.speed_run, &mo.speed_heading})
+                *f = r.f32();
+            for (std::uint8_t* b : {&mo.body_wet, &mo.feet_wet, &mo.head_wet, &mo.fly_mode, &mo.colliding_type})
+                *b = r.le<std::uint8_t>();
+            mo.standing_on = r.le<std::uint32_t>();
+            mo.touching_switch = r.le<std::int32_t>();
+            mo.air_supply = r.le<std::int32_t>();
+            const auto events = r.le<std::uint16_t>();
+            if (events > kMaxMotionEvents) return std::nullopt;
+            for (std::uint16_t i = 0; i < events; ++i) {
+                MotionEvent e;
+                const auto what = r.le<std::uint8_t>();
+                if (what < static_cast<std::uint8_t>(MotionEventKind::Jump) ||
+                    what > static_cast<std::uint8_t>(MotionEventKind::Attack))
+                    return std::nullopt;
+                e.kind = static_cast<MotionEventKind>(what);
+                e.a = r.le<std::int32_t>();
+                e.b = r.le<std::int32_t>();
+                e.x = r.f32();
+                e.y = r.f32();
+                e.z = r.f32();
+                mo.events.push_back(e);
+            }
+            m.motion = std::move(mo);
         } else {
             return std::nullopt;
         }

@@ -50,7 +50,7 @@ enum class BoxKeyHome : std::uint8_t {
     Target,    // a target cycle key: picked on the display (its view: on screen, line of sight, the cycle's order),
                // the spawn sent to the box
     HotButton, // a hot button: sent as bar, the display's page of it, button (the box presses that button)
-    Movement,  // moving and turning: refused until step 4d (lockstep)
+    Movement,  // moving, turning and duck: the body's (step 4d: the display takes it, or the box ducks)
     Refused,   // not sent yet: the ones that need the window's physics or world objects (duck, use) and the rest
 };
 
@@ -65,7 +65,8 @@ inline BoxKeyHome box_key_home(int command) {
                       C::CYCLECORPSETARGETS, C::TOGGLETARGET, C::TOGGLETWOTARGETS})
         if (command == static_cast<int>(c)) return BoxKeyHome::Target;
     if (is_character_key(command)) return BoxKeyHome::Character;
-    if (game::mechanics::is_movement_command(command)) return BoxKeyHome::Movement;
+    // Duck goes with the body (step 4d): its jump check and room to stand are the body's.
+    if (game::mechanics::is_movement_command(command) || command == static_cast<int>(C::DUCK)) return BoxKeyHome::Movement;
     return BoxKeyHome::Refused;
 }
 

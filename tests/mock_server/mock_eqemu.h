@@ -140,6 +140,7 @@ public:
     int logouts = 0;                         // OP_Logout received
     int kick_requests = 0;                   // the login server's kick request (0x16) received
     int own_delete_spawns = 0;               // OP_DeleteSpawn received (the zone then drops the link)
+    int animations = 0;                      // OP_Animation received (echoed back, as EQEmu's DoAnim does)
     int who_requests = 0;                    // OP_WhoAllRequest received (answered with the character alone)
     bool drop_on_logout = true;              // EQEmu drops the link on OP_Logout
     // The names of the opcodes in a log, for assertions on order.

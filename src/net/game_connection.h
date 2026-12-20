@@ -49,6 +49,7 @@
 #include "game/chat_text.h"
 #include "core/chat_presentation.h"
 #include "net/chat_event.h"
+#include "net/box_stream.h"
 #include "game/client_options.h"
 #include "game/character_property_sets.h"
 #include "game/combat.h"
@@ -146,7 +147,6 @@ namespace hailstone::game { struct FacialFeatures; }
 namespace hailstone::game { struct ShadowStepWorld; }
 
 namespace hailstone::plugin { class Hooks; }
-namespace hailstone::net::box { struct OwnState; struct Possessions; }
 
 namespace hailstone::game { struct HeightTables; }
 namespace hailstone::game::mechanics { struct GameTables; }
@@ -488,6 +488,24 @@ public:
     // The state the box sets itself and the server does not echo (its position, target, stand state ...), over the
     // copy. Only while observing.
     void apply_own_state(const box::OwnState& own);
+    // While the display moves the body of the box it shows (step 4d): the own state's position, heading and velocity
+    // are left alone (the display's steps set them). Only while observing.
+    void set_display_moves(bool on) { display_moves_ = observing_ && on; }
+    bool display_moves() const { return display_moves_; }
+    // Around the display's movement update (PlayerMovement::update) while it moves the body: what the step would tell
+    // the server (a jump, fall damage, drowning, a position sample ...) is kept as motion events for the display to
+    // send the box, which tells the server. The copy's own handlers (the stream's packets) are left out: the box runs
+    // them too. Only while observing.
+    void capture_motion(bool on) { capturing_motion_ = observing_ && on; }
+    void add_motion_event(const box::MotionEvent& e) {
+        if (observing_ && motion_events_.size() < box::kMaxMotionEvents) motion_events_.push_back(e);
+    }
+    std::vector<box::MotionEvent> take_motion_events() { return std::exchange(motion_events_, {}); }
+    // The own state's word on who moves the body (box::OwnState::box_moves, body_resets).
+    bool box_moves() const { return box_moves_; }
+    // The last own state applied (its motion fields: the walk animation of a box's character, step 4d).
+    const box::OwnState& last_own_state() const { return last_own_; }
+    std::uint32_t box_body_resets() const { return box_body_resets_; }
     // The box's items and coin, which it moves itself (net/box_stream.h, Possessions): the inventory as the
     // OP_CharInventory it carries, and the carried, cursor and bank coins. Only while observing.
     void apply_own_possessions(const box::Possessions& possessions);
@@ -4179,6 +4197,15 @@ private:
     bool client_spawn_requested_ = false;
     bool zone_ready_ = false;
     bool observing_ = false; // start_observe: a copy of a headless box
+    bool display_moves_ = false;     // set_display_moves
+    bool capturing_motion_ = false;  // capture_motion
+    bool box_moves_ = false;
+    std::uint32_t box_body_resets_ = 0;
+    box::OwnState last_own_;
+    std::vector<box::MotionEvent> motion_events_;
+    // While the display moves the body: the event kept for the box instead of sent (true), else false.
+    bool keep_motion_event(box::MotionEventKind kind, std::int32_t a = 0, std::int32_t b = 0,
+                           const glm::vec3* at = nullptr);
     // The instrument bit as last published to the zone (OP_PlayerStateAdd / Remove). The local bit may be set before
     // OP_ClientReady, when the server would ignore the packet; it is published once the zone is ready.
     bool instrument_published_ = false;

@@ -97,6 +97,7 @@ StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes,
     case Kind::Resync:
     case Kind::Watch:
     case Kind::Command:
+    case Kind::Motion:
     case Kind::AttachRequest: break; // (none reaches here: the requests and the display's kinds return above)
     }
     return r;

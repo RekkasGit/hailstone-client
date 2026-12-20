@@ -55,6 +55,10 @@ enum class Kind : std::uint16_t {
     // box (a repeat or an older one is dropped), its zone generation the copy's when it was given (a gameplay command
     // of another zone is dropped).
     Command = 18,
+    // Display to box (step 4d): the body's motion while the display moves it (Motion below), once a display frame
+    // that ran a step. The header's sequence is the display's own count of motions (an older one is dropped), its
+    // zone generation the copy's.
+    Motion = 19,
 };
 
 // What the display wants of a box (docs/research/headless-boxes.md, "The stream").
@@ -64,7 +68,9 @@ enum class Watch : std::uint8_t {
     Attached = 2, // the copy drawn: everything forwarded
 };
 // Display-to-box kinds, which the display's receiver never takes as part of a stream.
-inline bool from_display(Kind k) { return k == Kind::Resync || k == Kind::Watch || k == Kind::Command; }
+inline bool from_display(Kind k) {
+    return k == Kind::Resync || k == Kind::Watch || k == Kind::Command || k == Kind::Motion;
+}
 // Box-to-display requests, which are not part of the stream either: a receiver leaves them alone (no gap).
 inline bool box_request(Kind k) { return k == Kind::AttachRequest; }
 
@@ -148,7 +154,61 @@ struct OwnState {
     std::int64_t cast_eta_ms = 0;                     // 0: no bar running
     std::array<std::uint32_t, kOwnGems> gem_ready{}; // ready at (eq_time), 0 ready
     std::uint32_t recovery_ready = 0;
+    // Who moves the body (4d, docs/research/headless-boxes.md "Who moves the body"): the box's own movers are on
+    // (/nav, /stick, /moveto, /follow: the display leaves the body to them), and how many times the box took the
+    // body back or the server placed it (a summon, a #goto, a respawn): the display, on a change, gives the body up
+    // and takes the box's place.
+    bool box_moves = false;
+    std::uint32_t body_resets = 0;
+    // What the walk animation reads of the body's last step (PlayerStep's): the display animates the box's character
+    // from them while the box moves it (/nav, /follow), as from its own steps while it does.
+    float speed_run = 0.0f, speed_heading = 0.0f;
+    std::uint8_t feet_wet = 0, body_wet = 0, colliding_type = 0;
     bool operator==(const OwnState&) const = default;
+};
+
+// The display's moving of the body (4d): each step's result goes to the box, which takes it as its own body's and
+// reports it to the server (PlayerStep::report: the position updates, the zone lines, the underworld), with what the
+// step did that the display's copy cannot tell the server (MotionEvent).
+enum class MotionEventKind : std::uint8_t {
+    Jump = 1,           // GameConnection::report_jump(a: the endurance cost)
+    MountJump = 2,      // report_mount_jump
+    EnvDamage = 3,      // report_env_damage(a: damage, b: type): a fall, drowning, a region's
+    SafeFall = 4,       // report_safe_fall
+    FlingLanding = 5,   // report_fling_landing
+    PositionSample = 6, // record_position_sample(a: reason, at)
+    PositionHistory = 7, // send_position_history(a: force)
+    StandState = 8,     // set_stand_state(a: the state, b: room to stand)
+    SitToggle = 9,      // ProcessControls' forward while unable to move: CEverQuest::Sit
+    CloseLoot = 10,     // end_loot
+    FollowOff = 11,     // stop_follow(true): the player's keys ended /follow
+    TouchSwitch = 12,   // the body walked into switch a (a trap, a touch door, a portal)
+    Attack = 13,        // a melee attack ProcessControls asked for, with slot a (DoAttack)
+};
+struct MotionEvent {
+    MotionEventKind kind = MotionEventKind::Jump;
+    std::int32_t a = 0, b = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool operator==(const MotionEvent&) const = default;
+};
+inline constexpr std::size_t kMaxMotionEvents = 256; // a frame's at most
+struct Motion {
+    // The display moves the body; false gives it back (the box steps it again from here).
+    bool drives = true;
+    // The player's own move, turn or strafe keys this frame: they end the box's /nav, /stick and /follow, as a
+    // window's keys end its own.
+    bool player_moved = false;
+    float x = 0.0f, y = 0.0f, z = 0.0f; // the player's spawn (the feet raised by its floor offset)
+    float heading = 0.0f;              // 0..512
+    float velocity_x = 0.0f, velocity_y = 0.0f, velocity_z = 0.0f;
+    bool moving = false;
+    float speed_run = 0.0f, speed_heading = 0.0f;
+    std::uint8_t body_wet = 0, feet_wet = 0, head_wet = 0, fly_mode = 0, colliding_type = 0;
+    std::uint32_t standing_on = 0;     // the vehicle the floor test stood on
+    std::int32_t touching_switch = -1; // pTouchingSwitch, -1 none
+    std::int32_t air_supply = 0;
+    std::vector<MotionEvent> events;
+    bool operator==(const Motion&) const = default;
 };
 
 // The box's possessions (2c). The box moves its items and coin itself (the client applies a move and its inventory
@@ -179,6 +239,7 @@ struct Message {
     std::uint64_t live_sequence = 0;   // Kind::CatchupEnd
     Watch watch = Watch::None;         // Kind::Watch
     std::optional<Command> command;    // Kind::Command
+    std::optional<Motion> motion;      // Kind::Motion
 };
 
 // header.kind is set by each. A batch whose encoding would pass kMaxMessage is the caller's to split
@@ -195,6 +256,8 @@ std::vector<std::byte> encode_watch(Header header, Watch watch);
 std::vector<std::byte> encode_attach_request(Header header);
 // Text past kMaxCommandText is cut there.
 std::vector<std::byte> encode_command(Header header, const Command& command);
+// Events past kMaxMotionEvents are left out.
+std::vector<std::byte> encode_motion(Header header, const Motion& motion);
 // Strings past kMaxChatText are cut there, a group's rows past kChatGroupMaxRows left out. A message whose encoding
 // would pass kMaxMessage is the caller's to split (chat_line_size gives a line's share).
 std::vector<std::byte> encode_chat_lines(Header header, std::span<const ChatLine> lines);

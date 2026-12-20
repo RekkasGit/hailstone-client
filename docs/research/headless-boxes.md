@@ -449,8 +449,8 @@ server would never hear of it. So every key command has one category, in one tab
 | Character | spell gems, auto attack, sit, consider, hail, targeting yourself or a group member, the extended target keys, combat abilities, the potion belt's slots, stop casting or an action, /who, invite, disband, camp, run / walk, clear target, the aggro lock | The box, as the key command: it runs the same code a window does (`app/character_keys.h` `character_key_command`, which the window's `key_command` calls too), so the two cannot drift apart. |
 | Target | the target cycle keys (Tab and the others) | Picked on the display, the spawn sent: the cycle depends on the view (what is on screen, line of sight from the camera, the cycle's remembered order), which only the display has. |
 | Hot button | a hot button's key or click | The box presses bar, page, button, and the button itself goes with the press: the page is the display's and a button may have been made there (a gem or an ability dragged to the bar), so the one pressed is the one the player sees. The box keeps it in that slot first and saves it (the display writes no file of the box's character). A social runs in the box, its lines and pauses the box's. |
-| Movement | moving and turning | Refused until step 4d: movement goes with the lockstep frame, not as single commands. |
-| Refused | duck and use (the window's physics and world objects), the spell book (it sits the player), and the rest | Refused with "This character is played by its box." until each has a home. |
+| Movement | moving and turning, mouse look, duck | The display: its player's first move takes the body, which the display then steps and the box reports ("Who moves the body", step 4d). Duck goes with the body: the display ducks while it moves it (the stand state goes with its motion), else the box ducks (its own jump check and room to stand). |
+| Refused | use (the window's world objects), the spell book (it sits the player), and the rest | Refused with "This character is played by its box." until each has a home. |
 
 A command that acts on the character carries the zone generation it was given in; the box drops one of another
 zone (a target picked from the last zone's spawns would name what is gone), and runs one only while attached.
@@ -502,18 +502,44 @@ Taken:
   variable the session, the actors' mesh and the stream's link notify from their own threads when they queue
   something, rather than one `zmq_poll` over every socket: none of those sockets is the loop's. The box reacts at
   once and uses no CPU between events, and Windows' coarse timer does not come into it.
-- **Lockstep while attached.** The attached box does not step movement on its own clock. Each display frame sends its
-  input and `dt`; the box steps movement with them at once and replies with the result; the display waits for the
-  reply before drawing, with a short timeout. The frame shows the result of its own input, with no frame of lag and
-  no prediction.
-- **A stalled box never stalls the display.** Past the timeout the display draws the last state it has and goes on.
+- **The display moves the body while its player does** (decided 2026-12-20, step 4d, in place of the lockstep first
+  proposed): "Who moves the body" below. The display never waits on the box, so a stalled box never stalls it.
 
 To check when it is built:
 
 - Wake-up time under the scheduler: boxes may run under `nice` or Windows' background priority; the attached box may
   need normal priority while attached.
-- Stalls: an E3 `OnPulse` that blocks the box's thread delays the reply. Movement stepping must run where E3 does not
-  hold it, or the timeout will be hit often.
+- Stalls: an E3 `OnPulse` that blocks the box's thread delays its taking of the display's motion (the display's own
+  drawing is not held).
+
+### Who moves the body
+
+Decided 2026-12-20 (step 4d), in place of lockstep (each display frame's input sent, the box stepping, the display
+waiting for its reply): the display has the zone's collision, its doors and moving objects, the movement rules and
+the copy's state (a snare, a levitation), so it steps the body itself while its player moves it, with no wait, and
+the box takes the result as its own and tells the server. One of them moves the body at a time:
+
+- **The display**, from its player's first movement key or mouse look while a box is shown (`ClientApp::
+  begin_box_drive`): from the box's place and heading, at rest. Its steps are the window's own (`update_player`);
+  each step's result goes to the box (`Kind::Motion`: the place, heading, speed, wetness, the vehicle stood on, the
+  switch touched, the air supply). A motion goes out only when it differs from the last one sent or carries events,
+  and otherwise every 100 ms to keep the hold (and the loopback link warm: Windows' TCP loopback is said to slow
+  after about 150 ms idle, not measured here). It gives the body back once no movement key is held, there is no
+  mouse look and the body is at rest for 300 ms (`drives` false).
+- **The box** otherwise: its own movers (/nav, /stick, /moveto, /afollow, /follow), the server's placements (a
+  summon, a #goto, a respawn, a motion correction: `BoxBody::place_by_server`), and whenever the display gives the
+  body back, detaches, or goes quiet for 250 ms (`BoxBody::kDisplayQuiet`). The player's own keys end the box's
+  movers (`Motion::player_moved`), as a window's keys end its own; a mover a script starts again takes the body back.
+  The own state says which (`box_moves`, `body_resets`): when `body_resets` changes, the display gives the body up
+  and takes the box's place.
+
+What a step does beyond moving, the display's copy cannot tell the server; the box does, from the motion's events in
+the step's order (`MotionEventKind`): a jump (its endurance), a mount's jump, fall, drowning and region damage, a
+safe fall, a fling's landing, the position history's samples, the stand state the step set (auto stand, the jump's
+crouch), the loot window's close, /follow's end, a switch walked into, and the melee attacks the controls asked for.
+The copy's report (`PlayerStep::motion_only`) moves only the copy; the box's report of the same motion sends the
+position updates and runs the zone lines and the underworld recovery. While the display moves the body, the own
+state's place does not overwrite the copy's (`GameConnection::set_display_moves`).
 
 ### Script and plugin windows
 
@@ -1192,8 +1218,17 @@ Measurements are made in the step whose decision they inform, not before any cod
        NPCs, a `/who` answer, a cast's end (OP_ManaChange after the spell's cast time), and a cleric (`--class`) whose first gem casts.
      - Not yet: a pending mark until the stream confirms; the box turning to its target on auto attack; duck, use,
        clicks in the world; the Actions window's buttons (`run_button`).
-   - 4d, lockstep movement: each display frame sends its movement input, heading and `dt`; the box steps with them
-     and replies; the display waits for the reply before drawing, with a short timeout ("The box's loop").
+   - 4d, the display moves the body while its player does ("Who moves the body"; decided 2026-12-20 in place of
+     lockstep). Built, not yet checked live:
+     - `Kind::Motion` (display to box, its own count, the copy's zone generation) with `MotionEvent`s; the own state's
+       `box_moves` and `body_resets`.
+     - The display: `begin_box_drive` on a movement key or mouse look, `update_player`'s own steps with the copy
+       (`capture_motion` around the movement update keeps what it would send), `send_box_motion` (only on a change,
+       else a 100 ms keep-alive), `end_box_drive` at rest or when the box takes the body.
+     - The box: `BoxBody::apply_motion` (events, then `PlayerStep::report`), its own steps skipped meanwhile; the
+       server's placements (respawn, motion correction), which the box did not take before.
+     - Not checked: the box's movers keeping the body (the mock has no group to /follow), mounts and boats while the
+       display moves the body.
    - 4e, the UI windows' actions: what the client decides (inventory, loot, merchant, trade, doors) as typed actions;
      what the server decides (AA, tasks, guild, tradeskills) as packets through the deny list ("Prior work").
    - A typed line's home (decided 2026-12-19): the display's own commands (its windows, the display, sound and mouse

@@ -1571,8 +1571,12 @@ void GameConnection::apply_own_state(const box::OwnState& own) {
     for (std::size_t g = 0; g < own.gem_ready.size(); ++g) spells_.gems[g].ready = own.gem_ready[g];
     spells_.recovery_ready = own.recovery_ready;
     if (spells_changed) core::ui_revision::bump(core::ui_revision::Source::Game); // (the cast bar and gems redraw)
-    // As set_player_motion: a dead player's spawn is its corpse, which the server places.
-    if (pstatus_.dead) return;
+    box_moves_ = own.box_moves;
+    box_body_resets_ = own.body_resets;
+    last_own_ = own;
+    // As set_player_motion: a dead player's spawn is its corpse, which the server places. While the display moves
+    // the body its steps place it (set_display_moves).
+    if (pstatus_.dead || display_moves_) return;
     position_ = {own.x, own.y, own.z};
     heading_ = own.heading;
     velocity_ = {own.velocity_x, own.velocity_y, own.velocity_z};

@@ -65,9 +65,17 @@ public:
     float yaw = 0.0f, pitch = 0.0f;
     float floor_offset = 0.0f;             // AvatarHeight: the spawn's z is the feet plus this
     game::ZoneLineTrigger zone_line;
+    // report() on the copy of a headless box the display moves (step 4d): the motion alone, no underworld recovery or
+    // zone lines (the box runs those when it reports the same motion).
+    bool motion_only = false;
     glm::vec3 last_velocity{0.0f};         // the last step's SpeedX/Y/Z (hide checks)
     float last_speed_run = 0.0f;           // the last step's SpeedRun (+0x7c, /follow's bands)
     std::uint8_t body_wet = 0, head_wet = 0; // the last step's BodyWet (+0xa2) and HeadWet
+    // ... its turn (SpeedHeading +0x8c), the region at its feet and CollidingType (+0x24): with the above, what the
+    // walk animation reads (a headless box sends them to its display, step 4d).
+    float last_speed_heading = 0.0f;
+    std::uint8_t feet_wet = 0;
+    std::int32_t colliding_type = 0;
     // /follow's last steps (for the log, and the autorun bit an enhanced follow owns).
     bool follow_detour = false;          // the last step went round by the mesh
     bool follow_assist_strafed = false;  // this step's strafe was the mesh help's, not the player's

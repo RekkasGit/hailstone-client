@@ -623,6 +623,12 @@ void MockEqServer::on_zone_packet(const AppPacket& p) {
                                      [](const CastReply& a, const CastReply& b) { return a.due < b.due; });
                 }
         break;
+    case Op::Animation:
+        // EQEmu's Handle_OP_Animation -> Mob::DoAnim: the animation goes to the clients close by, the sender too
+        // (QueueCloseClients with ignore_sender false): a client plays its own emotes (/wave) from that echo.
+        ++animations;
+        if (auto a = decode_animation(p)) zone.send_reliable(encode(*a));
+        break;
     case Op::WhoAllRequest: {
         // A zone /who (EQEmu's EntityList::ZoneWho): the one player in the zone, the character, answered at once.
         // The strings are the who window's (title, "[level class] name (race) ZONE:" line, count footer).

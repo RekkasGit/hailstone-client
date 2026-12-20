@@ -426,6 +426,9 @@ void GameConnection::send_teleport_index_request(std::int32_t zone_point) {
 // ---------------------------------------------------------------- the position history
 
 void GameConnection::record_position_sample(std::uint32_t reason, const glm::vec3* world) {
+    if (keep_motion_event(box::MotionEventKind::PositionSample, static_cast<std::int32_t>(reason), 0,
+                          world ? world : &position_))
+        return;
     game::PositionTracker::Gate g;
     g.in_game = zone_ready_ && (state_ == ConnectionState::InZone || state_ == ConnectionState::Camping);
     g.zone_connected = zone_session_ != nullptr;
@@ -438,6 +441,7 @@ void GameConnection::record_position_sample(std::uint32_t reason, const glm::vec
 }
 
 void GameConnection::send_position_history(bool force) {
+    if (keep_motion_event(box::MotionEventKind::PositionHistory, force ? 1 : 0)) return;
     // IsSpawnInfoPlayerSpawn on the local player; nothing recorded, nothing sent.
     if (!world_.player() || position_tracker_.empty() || !zone_session_) return;
     auto now = static_cast<std::uint32_t>(now_ms());

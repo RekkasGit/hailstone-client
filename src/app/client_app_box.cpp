@@ -337,6 +337,7 @@ void ClientApp::show_box(const net::box::Epoch& epoch) {
 
 void ClientApp::hide_box() {
     if (!showing_box()) return;
+    end_box_drive(false); // (the detach gives the box its body back)
     log::info("box: no longer showing {}", box_shown_character_);
     log_box_frame_cost();
     if (box_shown_taken_) {
@@ -479,6 +480,101 @@ bool ClientApp::box_management(std::string_view account, net::box::Command comma
     const auto b = std::ranges::find(box_display_boxes_, account, &BoxCopies::Box::account);
     if (b == box_display_boxes_.end()) return false;
     return box_copies_->send_management(b->epoch, std::move(command));
+}
+
+void ClientApp::begin_box_drive() {
+    if (box_drive_ || !conn_ || !box_copies_) return;
+    const game::Spawn* me = conn_->world().player();
+    if (!me) return;
+    // From the box's place and heading, at rest; the camera turns back behind the body (its look offset is the
+    // body's turn now).
+    box_drive_ = true;
+    box_drive_announce_ = true;
+    box_motion_sent_.reset();
+    box_drive_rest_since_.reset();
+    box_resets_seen_ = conn_->box_body_resets();
+    conn_->set_display_moves(true);
+    floor_offset_ = me->heights.avatar_height;
+    feet_ = me->position - glm::vec3(0.0f, 0.0f, floor_offset_);
+    yaw_ = game::heading_to_yaw(me->heading);
+    box_look_yaw_ = 0.0f;
+    movement_.reset(feet_, yaw_);
+    step_move_ = glm::vec3(0.0f);
+    step_turn_ = step_pitch_ = 0.0f;
+    log::info("box: this window moves {}'s body", box_shown_character_);
+}
+
+void ClientApp::end_box_drive(bool tell_box) {
+    if (!box_drive_) return;
+    box_drive_ = false;
+    box_drive_rest_since_.reset();
+    if (conn_) {
+        conn_->set_display_moves(false);
+        (void)conn_->take_motion_events(); // (nothing more of this window's steps goes to the box)
+    }
+    box_look_yaw_ = 0.0f;
+    if (tell_box && box_copies_) {
+        net::box::Motion m;
+        m.drives = false;
+        const glm::vec3 c = feet_ + glm::vec3(0.0f, 0.0f, floor_offset_);
+        m.x = c.x;
+        m.y = c.y;
+        m.z = c.z;
+        m.heading = game::yaw_to_heading(yaw_);
+        (void)box_copies_->send_motion(m);
+    }
+    log::info("box: {}'s body is its box's again", box_shown_character_);
+}
+
+void ClientApp::send_box_motion(bool player_moved) {
+    if (!box_drive_ || !conn_ || !box_copies_) return;
+    net::box::Motion m;
+    m.player_moved = player_moved || std::exchange(box_drive_announce_, false);
+    const glm::vec3 c = feet_ + glm::vec3(0.0f, 0.0f, floor_offset_);
+    m.x = c.x;
+    m.y = c.y;
+    m.z = c.z;
+    m.heading = game::yaw_to_heading(yaw_);
+    m.velocity_x = last_velocity_.x;
+    m.velocity_y = last_velocity_.y;
+    m.velocity_z = last_velocity_.z;
+    m.moving = box_drive_frame_.moving;
+    m.speed_run = last_speed_run_;
+    m.speed_heading = box_drive_frame_.speed_heading;
+    m.body_wet = player_step_.body_wet;
+    m.head_wet = player_step_.head_wet;
+    m.feet_wet = box_drive_frame_.feet_wet;
+    m.fly_mode = box_drive_frame_.fly_mode;
+    m.colliding_type = box_drive_frame_.colliding_type;
+    m.standing_on = movement_.standing_on();
+    m.touching_switch = movement_.touching_switch();
+    m.air_supply = movement_.air_supply();
+    m.events = conn_->take_motion_events();
+    // Sent when something changed (the user's rule: an unchanged place is not sent again), or to keep the hold.
+    const auto now = Clock::now();
+    net::box::Motion bare = m;
+    bare.events.clear();
+    bare.player_moved = false;
+    const bool changed = !box_motion_sent_ || *box_motion_sent_ != bare || !m.events.empty() || m.player_moved;
+    if (changed || now - box_motion_sent_at_ >= kBoxDriveKeepAlive) {
+        if (!box_copies_->send_motion(m)) {
+            end_box_drive(false); // (no box attached any more)
+            return;
+        }
+        box_motion_sent_ = std::move(bare);
+        box_motion_sent_at_ = now;
+    }
+    // Given back once nothing moves it: no movement key, no turn, no mouse look, the body at rest, for a moment (so
+    // a key let go and pressed again keeps it).
+    const bool rest = !movement_.moving_keys() && !mouse_look_.active && !m.moving &&
+                      last_velocity_ == glm::vec3(0.0f) && last_speed_run_ == 0.0f &&
+                      box_drive_frame_.speed_heading == 0.0f;
+    if (!rest) {
+        box_drive_rest_since_.reset();
+        return;
+    }
+    if (!box_drive_rest_since_) box_drive_rest_since_ = now;
+    else if (now - *box_drive_rest_since_ >= kBoxDriveRest) end_box_drive(true);
 }
 
 bool ClientApp::send_box_key(net::box::Command command) {

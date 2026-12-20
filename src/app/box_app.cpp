@@ -34,6 +34,7 @@
 #include "game/cameras.h"
 #include "game/coords.h"
 #include "game/hotbuttons.h"
+#include "game/keymap.h"
 #include "game/spawn_heights.h"
 #include "game/mounts.h"
 #include "nav/zone_nav.h"
@@ -212,6 +213,7 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
             hooked_ = &conn;
             conn.set_teleport_handler([this, &conn](const game::TeleportBArgs& a) {
                 step_.teleport_b(conn, collision_ ? &*collision_ : nullptr, a, "zone change request");
+                body_reset(); // (the server placed it: the display takes the box's place)
             });
             conn.set_path_floor([this](const glm::vec3& p, float step_up) -> std::optional<float> {
                 return collision_ ? collision_->floor_below(p, step_up) : std::nullopt;
@@ -225,13 +227,168 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
     // The doors and ground objects follow the connection's (their models loaded, this pass's transforms), as the
     // window's once a frame.
     if (objects_) objects_->update(conn, collision_ ? &*collision_ : nullptr);
+    place_by_server(conn);
+    // The display's hold (step 4d): gone quiet, or the box's own movers started again (a script's /nav): the box
+    // steps the body again.
+    if (display_drives_ && (std::chrono::steady_clock::now() - last_motion_ > kDisplayQuiet || box_moves(conn))) {
+        if (box_moves(conn)) body_reset();
+        else hand_back();
+    }
     stats_.update(conn);
     actions_->update(conn, stats_.character(), step_.ability_view(conn, collision_ ? &*collision_ : nullptr));
     for (auto& [text, color] : actions_->take_messages()) log::info("box: {}", text);
     for (const auto& st : steps) run_step(conn, st, origin_s);
 }
 
+void BoxBody::duck(net::GameConnection& conn) {
+    if (step_.movement.controller().jump_pending()) return;
+    const std::uint8_t st = conn.player_status().stand_state;
+    if (st == net::kStandStanding) {
+        conn.set_stand_state(net::kStandCrouching);
+    } else if (st == net::kStandCrouching) {
+        // ClientApp::room_to_stand: a clear line from the feet to the body's top.
+        const bool room = !collision_ || collision_->line_of_sight(step_.feet + glm::vec3(0, 0, 0.5f),
+                                                                   step_.feet + glm::vec3(0, 0, step_.floor_offset + 0.5f));
+        conn.set_stand_state(net::kStandStanding, room);
+    }
+}
+
+bool BoxBody::box_moves(const net::GameConnection& conn) const {
+    return (nav_ && nav_->steering()) || conn.follow_target() != 0;
+}
+
+void BoxBody::hand_back() {
+    if (!display_drives_) return;
+    display_drives_ = false;
+    // From where the display left it, at rest (its speed and contacts were the display's step's).
+    step_.movement.correct_position(step_.feet);
+    log::info("box: the display gave the body back at ({:.1f}, {:.1f}, {:.1f})", step_.feet.x, step_.feet.y,
+              step_.feet.z);
+}
+
+void BoxBody::body_reset() {
+    ++body_resets_;
+    if (display_drives_) {
+        display_drives_ = false;
+        log::info("box: the body taken back from the display");
+    }
+}
+
+void BoxBody::place_by_server(net::GameConnection& conn) {
+    // The server's placements within the zone, as the window's update_player takes them: a respawn's new spawn
+    // (a hover recovery) and a motion correction (EQEmu's position correction, a #goto's or summon's settle).
+    if (auto respawn = conn.take_respawn_placement()) {
+        if (const game::Spawn* me = conn.world().player()) {
+            step_.floor_offset = me->heights.avatar_height;
+            step_.feet = respawn->position - glm::vec3(0, 0, step_.floor_offset);
+            step_.yaw = game::heading_to_yaw(respawn->heading);
+            step_.pitch = 0.0f;
+            step_.movement.reset(step_.feet, step_.yaw);
+            conn.set_standing_on(0);
+            conn.set_touching_switch(std::nullopt);
+            if (nav_) nav_->stop("");
+            if (conn.follow_target()) conn.stop_follow(false);
+            step_.zone_line.reset();
+            if (!regions_.empty()) (void)step_.zone_line.update(step_.feet, regions_);
+            body_reset();
+        }
+    }
+    if (auto correction = conn.take_server_motion_correction()) {
+        if (correction->heading) step_.yaw = game::heading_to_yaw(*correction->heading);
+        if (correction->position) {
+            glm::vec3 center = *correction->position;
+            if (correction->settle_on_ground && collision_)
+                if (auto floor = collision_->floor_below(center, 1.0f)) center.z = *floor + step_.floor_offset;
+            step_.feet = center - glm::vec3(0, 0, step_.floor_offset);
+            step_.movement.correct_position(step_.feet);
+            conn.set_player_motion(center, game::yaw_to_heading(step_.yaw), glm::vec3(0.0f), false);
+            if (correction->settle_on_ground) {
+                conn.record_position_sample(game::kPositionTeleport, &center);
+                if (nav_) nav_->stop("");
+                if (conn.follow_target()) conn.stop_follow(false);
+            }
+            conn.set_touching_switch(std::nullopt);
+            step_.zone_line.reset();
+            if (!regions_.empty()) (void)step_.zone_line.update(step_.feet, regions_);
+        }
+        body_reset();
+    }
+}
+
+void BoxBody::apply_motion(net::GameConnection& conn, const net::box::Motion& m,
+                           std::chrono::steady_clock::time_point now) {
+    if (!ready_) return;
+    last_motion_ = now;
+    if (!m.drives) {
+        hand_back();
+        return;
+    }
+    // The player's own keys end the box's movers, as the window's end its own (/nav's frame, /follow's keys).
+    if (m.player_moved) {
+        if (nav_ && nav_->steering()) nav_->stop("");
+        if (conn.follow_target()) conn.stop_follow(true);
+    }
+    // The box's movers still on (a script's, given after the keys): the body stays theirs, and the own state says so.
+    if (!display_drives_ && box_moves(conn)) return;
+    if (!display_drives_) log::info("box: the display moves the body");
+    display_drives_ = true;
+    step_.feet = glm::vec3(m.x, m.y, m.z) - glm::vec3(0, 0, step_.floor_offset);
+    step_.yaw = game::heading_to_yaw(m.heading);
+    step_.movement.place(step_.feet); // (where the box's own steps go on from when the body comes back)
+    step_.movement.set_contacts(m.standing_on, m.touching_switch, m.air_supply);
+    // What the display's step did that only the box can tell the server, in its order, then the report (as the
+    // window's: the movement's update, then PlayerStep::report).
+    const game::CollisionMesh* collision = collision_ ? &*collision_ : nullptr;
+    using K = net::box::MotionEventKind;
+    for (const auto& e : m.events) {
+        const glm::vec3 at(e.x, e.y, e.z);
+        switch (e.kind) {
+        case K::Jump: conn.report_jump(e.a); break;
+        case K::MountJump: conn.report_mount_jump(); break;
+        case K::EnvDamage:
+            if (e.a > 0) conn.report_env_damage(static_cast<std::uint32_t>(e.a), static_cast<std::uint8_t>(e.b));
+            break;
+        case K::SafeFall: conn.report_safe_fall(); break;
+        case K::FlingLanding: conn.report_fling_landing(); break;
+        case K::PositionSample: conn.record_position_sample(static_cast<std::uint32_t>(e.a), &at); break;
+        case K::PositionHistory: conn.send_position_history(e.a != 0); break;
+        case K::StandState: conn.set_stand_state(static_cast<std::uint32_t>(e.a), e.b != 0); break;
+        case K::SitToggle: conn.sit_toggle(); break;
+        case K::CloseLoot: conn.end_loot(); break;
+        case K::FollowOff:
+            if (conn.follow_target()) conn.stop_follow(true);
+            break;
+        case K::TouchSwitch:
+            if (e.a >= 0 && e.a <= 255) (void)step_.touching_switch(conn, game_, objects_.get(), static_cast<std::uint8_t>(e.a));
+            break;
+        case K::Attack:
+            if (const game::mechanics::Character* ch = stats_.character())
+                actions_->melee_attack(conn, ch, step_.ability_view(conn, collision), e.a);
+            break;
+        }
+    }
+    PlayerMovement::Frame f;
+    f.feet = step_.feet;
+    f.yaw = step_.yaw;
+    f.velocity = {m.velocity_x, m.velocity_y, m.velocity_z};
+    f.moving = m.moving;
+    f.speed_run = m.speed_run;
+    f.speed_heading = m.speed_heading;
+    f.body_wet = m.body_wet;
+    f.feet_wet = m.feet_wet;
+    f.head_wet = m.head_wet;
+    f.fly_mode = m.fly_mode;
+    f.colliding_type = m.colliding_type;
+    step_.report(conn, f, regions_.empty() ? nullptr : &regions_, collision, step_.riding_id || conn.eye_id());
+}
+
 void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& st, double origin_s) {
+    // While the display moves the body its steps are the body's (apply_motion): only what lands on it is let go,
+    // as the display's copy takes it too (a spell's push, its turn).
+    if (display_drives_) {
+        (void)conn.take_landing_effects();
+        return;
+    }
     // The window's step (ClientApp::update_player's run_step) without what only a window has: no keys, camera or
     // sounds. Not yet: /nav (with the plugins and scripts, step 1a-3), mounts and boats.
     MovementKeys keys;
@@ -621,10 +778,18 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
         if (m->watch == was) return;
         log::info("box: the display's watch {} (was {})", static_cast<int>(m->watch), static_cast<int>(was));
         streamer_->set_watch(m->watch);
+        if (m->watch != net::box::Watch::Attached) body_.release_display(); // (a detach: the body is the box's again)
         // From no copy to one: it is built from the catch-up, sent without waiting for the display to ask.
         if (was == net::box::Watch::None) resync_pending_ = true;
     } else if (m->header.kind == net::box::Kind::Command && m->command) {
         run_display_command(m->header, *m->command);
+    } else if (m->header.kind == net::box::Kind::Motion && m->motion) {
+        // The display moving the body (4d): attached, in this zone, each once and in order (its own count).
+        if (m->header.sequence <= last_motion_ || !attached() || !conn_ ||
+            m->header.zone_generation != zone_generation())
+            return;
+        last_motion_ = m->header.sequence;
+        body_.apply_motion(*conn_, *m->motion, std::chrono::steady_clock::now());
     }
 }
 
@@ -688,6 +853,11 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
         conn_->send_command(c.text);
         break;
     case net::box::CommandKind::Key:
+        // Duck, the body's (step 4d): as the window's key_command, with the box's own jump check and room.
+        if (c.values[0] == static_cast<int>(game::KeyCommand::DUCK)) {
+            body_.duck(*conn_);
+            break;
+        }
         // A key the box runs as a window does (app/character_keys.h); any other is not the box's to run.
         if (!character_key_command(*conn_, body_.actions(), c.values[0]))
             log::info("box: a key from the display dropped: {} is not a character key", c.values[0]);
@@ -748,6 +918,8 @@ void BoxLogin::display_changed() {
     streamer_->set_watch(net::box::Watch::None);
     resync_pending_ = false;
     last_command_ = 0; // (another display counts its commands from 1)
+    last_motion_ = 0;
+    body_.release_display();
 }
 
 BoxLogin::PossessionsKey BoxLogin::possessions_key() const {
@@ -827,6 +999,14 @@ net::box::OwnState BoxLogin::own_state() const {
     o.cast_eta_ms = spells.casting.eta_ms;
     for (std::size_t g = 0; g < o.gem_ready.size(); ++g) o.gem_ready[g] = spells.gems[g].ready;
     o.recovery_ready = spells.recovery_ready;
+    o.box_moves = body_.box_moves(*conn_);
+    o.body_resets = body_.body_resets();
+    const PlayerStep& step = body_.step();
+    o.speed_run = step.last_speed_run;
+    o.speed_heading = step.last_speed_heading;
+    o.feet_wet = step.feet_wet;
+    o.body_wet = step.body_wet;
+    o.colliding_type = static_cast<std::uint8_t>(std::clamp(step.colliding_type, 0, 255));
     return o;
 }
 

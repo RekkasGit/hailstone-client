@@ -211,6 +211,8 @@ bool ClientApp::MountAnswers::mount_point(const game::Spawn& rider, const game::
 
 bool ClientApp::touching_switch(std::uint8_t id) {
     if (!conn_) return true;
+    // A shown box's body walked into it (step 4d): the box clicks it (the copy's click goes nowhere).
+    if (showing_box()) conn_->add_motion_event({net::box::MotionEventKind::TouchSwitch, id});
     return player_step_.touching_switch(*conn_, game_, world_objects_.get(), id); // (app/player_step.h)
 }
 
@@ -272,8 +274,8 @@ void ClientApp::follow_box_player(float dt) {
     // its heading, never stepped here. The camera and the mouse's look are this window's (docs/research/
     // headless-boxes.md, "Commands"): the camera turns with the box and the mouse turns it further round. The keys
     // that touch only this window act; those that act on the character go to the box by their kind (step 4c,
-    // box_key_home: docs/research/headless-boxes.md "Where a key acts"); moving waits for step 4d, and the pad's and
-    // the scripts' presses are not taken.
+    // box_key_home: docs/research/headless-boxes.md "Where a key acts"); a movement key makes this window move the
+    // body (step 4d: update_player then steps it), and the pad's and the scripts' presses are not taken.
     script_keys_.clear();
     script_key_release_.clear();
     pad_events_.clear();
@@ -283,51 +285,97 @@ void ClientApp::follow_box_player(float dt) {
     feet_ = me->position - glm::vec3(0.0f, 0.0f, floor_offset_);
     const float box_yaw = game::heading_to_yaw(me->heading);
     yaw_ = box_yaw + box_look_yaw_;
+    const float yaw_before = yaw_;
     update_mouse_look();
     box_look_yaw_ = yaw_ - box_yaw;
+    // Mouse look turns the character, as in a window (HandleMouseLook): it takes the body (step 4d), keeping the turn.
+    if (mouse_look_.active && yaw_ != yaw_before && conn_->player_status().stand_state != net::kStandFreeze &&
+        !conn_->interface_locked()) {
+        const float turned = yaw_;
+        begin_box_drive();
+        if (box_drive_) {
+            yaw_ = turned;
+            movement_.reset(feet_, yaw_);
+        }
+    }
     step_move_ = glm::vec3(0.0f);
     step_turn_ = step_pitch_ = 0.0f;
+    // The walk animation from the box's last step (its own state), as from this window's own steps when it moves the
+    // body: /nav, /follow and the scripts' moves walk, run, turn and swim on screen.
+    if (actor_renderer_) {
+        const net::box::OwnState& own = conn_->last_own_state();
+        actor_renderer_->set_player_motion({true, conn_->player_velocity(), own.speed_run, own.feet_wet, own.body_wet,
+                                            own.speed_heading, conn_->auto_attack(),
+                                            camera_type_ == game::kCameraFirstPerson, own.colliding_type});
+    }
     const bool keys = !ui_.wants_keyboard() && !zone_settling();
     key_events_ = actions_ui_->process_keys(window_.input(), keys);
     bool refused = false, acted = false;
-    for (const auto& e : key_events_) {
-        if (!e.down) continue;
-        if (conn_->interface_locked() && game::key_command_needs_control(e.command)) continue; // (as key_command)
-        using H = BoxKeyHome;
-        switch (box_key_home(e.command)) {
-        case H::Display:
-            key_command(e);
-            acted = true;
-            break;
-        case H::Character:
-            refused |= !send_box_key({net::box::CommandKind::Key, {}, {e.command, 0, 0}});
-            break;
-        case H::Target: {
-            // Picked here, from this window's view (on screen, in sight, the cycle's order), as key_command picks.
-            prepare_target_cycle();
-            if (conn_->player_status().stand_state == net::kStandFreeze) break;
-            if (auto id = game::target_key_command(target_manager_, e.command, conn_->world(), eye_position()))
-                refused |= !send_box_key({net::box::CommandKind::Target, {}, {static_cast<std::int32_t>(*id), 0, 0}});
-            else
-                log::debug("box: target key {} picked nothing here", e.command);
-            break;
-        }
-        case H::HotButton: {
-            const int i = e.command - static_cast<int>(game::KeyCommand::HOT1_1);
-            refused |= !send_box_hot_button(i / 12, i % 12);
-            break;
-        }
-        case H::Movement:
-        case H::Refused: refused = true; break;
-        }
-    }
+    for (const auto& e : key_events_) route_box_key(e, true, refused, acted);
     key_events_.clear();
     // As update_player: a key command may change what a window shows (a window toggled), so a cached HUD's kept
     // windows draw again. Found live: without it the inventory came up late, or a second press hid it unseen.
     if (acted) core::ui_revision::bump(core::ui_revision::Source::Ui);
     if (refused) refuse_box_input();
     wheel_zoom(window_.input().wheel); // (the camera is this window's: its zoom too)
-    place_camera(dt, box_yaw);
+    place_camera(dt, box_drive_ ? std::nullopt : std::optional(box_yaw));
+}
+
+void ClientApp::route_box_key(const game::KeyMap::Event& e, bool take_body, bool& refused, bool& acted) {
+    if (e.command == static_cast<int>(game::KeyCommand::DUCK)) {
+        // While this window moves the body it ducks here (key_command: the jump check and the room to stand are its
+        // steps'), and the box takes the stand state with the next motion; else the box ducks (BoxBody::duck).
+        if (!e.down || (conn_->interface_locked() && game::key_command_needs_control(e.command))) return;
+        if (box_drive_) {
+            const std::uint8_t was = conn_->player_status().stand_state;
+            key_command(e);
+            const std::uint8_t now = conn_->player_status().stand_state;
+            if (now != was)
+                conn_->add_motion_event({net::box::MotionEventKind::StandState, now, room_to_stand() ? 1 : 0});
+        } else {
+            refused |= !send_box_key({net::box::CommandKind::Key, {}, {e.command, 0, 0}});
+        }
+        return;
+    }
+    if (game::mechanics::is_movement_command(e.command)) {
+        // Step 4d: the first movement key takes the body, and goes to the movement as in a window. (While this window
+        // moves the body, update_player gave its keys to the movement already.)
+        if (!take_body) return;
+        if (!e.down) return;
+        if (conn_->player_status().stand_state == net::kStandFreeze || conn_->interface_locked()) return;
+        begin_box_drive();
+        movement_command(e.command, true, true);
+        return;
+    }
+    if (!e.down) return;
+    if (conn_->interface_locked() && game::key_command_needs_control(e.command)) return; // (as key_command)
+    using H = BoxKeyHome;
+    switch (box_key_home(e.command)) {
+    case H::Display:
+        key_command(e);
+        acted = true;
+        break;
+    case H::Character:
+        refused |= !send_box_key({net::box::CommandKind::Key, {}, {e.command, 0, 0}});
+        break;
+    case H::Target: {
+        // Picked here, from this window's view (on screen, in sight, the cycle's order), as key_command picks.
+        prepare_target_cycle();
+        if (conn_->player_status().stand_state == net::kStandFreeze) break;
+        if (auto id = game::target_key_command(target_manager_, e.command, conn_->world(), eye_position()))
+            refused |= !send_box_key({net::box::CommandKind::Target, {}, {static_cast<std::int32_t>(*id), 0, 0}});
+        else
+            log::debug("box: target key {} picked nothing here", e.command);
+        break;
+    }
+    case H::HotButton: {
+        const int i = e.command - static_cast<int>(game::KeyCommand::HOT1_1);
+        refused |= !send_box_hot_button(i / 12, i % 12);
+        break;
+    }
+    case H::Movement: // (is_movement_command above)
+    case H::Refused: refused = true; break;
+    }
 }
 
 void ClientApp::update_player(float dt) {
@@ -347,9 +395,22 @@ void ClientApp::update_player(float dt) {
         movement_.apply_releases(released);
         return;
     }
+    player_step_.motion_only = conn_ && showing_box(); // (the box reports the zone lines and the underworld)
     if (conn_ && showing_box()) {
-        follow_box_player(dt);
-        return;
+        // A box shown: what the server places of the body is the box's to do (its body_resets tell this window).
+        (void)conn_->take_respawn_placement();
+        (void)conn_->take_server_motion_correction();
+        if (box_drive_ && conn_->box_body_resets() != box_resets_seen_) end_box_drive(false); // (the box took it)
+        box_resets_seen_ = conn_->box_body_resets();
+        if (!box_drive_) {
+            follow_box_player(dt);
+            return;
+        }
+        // Step 4d: this window moves the body: the window's own frame below, its steps' result to the box. The pad's
+        // and the scripts' presses are not taken, as when the box moves it.
+        script_keys_.clear();
+        script_key_release_.clear();
+        pad_events_.clear();
     }
     if (conn_ && driven_eye_ != conn_->eye_id()) {
         // An Eye takes only the controls and view. Keep the local physics body alive at its own position, with
@@ -591,7 +652,12 @@ void ClientApp::update_player(float dt) {
     }
     // The keys and clicks act once a drawn frame: the key map's own commands, placing, the item clicks, the test
     // drivers. (Before the movement, as they ran before; ahead of /follow and /nav now, since those run per step.)
-    if (keys) {
+    if (showing_box()) {
+        // (step 4d, this window moving the body: the movement keys went to the movement above; the rest by home)
+        bool refused = false, acted = false;
+        for (const auto& e : key_events_) route_box_key(e, false, refused, acted);
+        if (refused) refuse_box_input();
+    } else if (keys) {
         update_combat_input();
     } else {
         // A window has the keyboard (typing in the chat): the scripts' /keypress and the pad are not the keyboard,
@@ -601,11 +667,13 @@ void ClientApp::update_player(float dt) {
                 key_command(key_events_[i]);
         update_placement();
     }
-    update_item_input();
-    update_iso_clicks(player_moved);
-    update_iso_hover();
+    if (!showing_box()) { // (a shown box's clicks in the world and on items are not taken yet)
+        update_item_input();
+        update_iso_clicks(player_moved);
+        update_iso_hover();
+    }
     // --auto-keys: one key command pressed and released every 2 s, 6 s after zoning in.
-    if (!opts_.auto_keys.empty() && std::chrono::duration<float>(Clock::now() - zone_entered_).count() > 6.0f &&
+    if (!showing_box() && !opts_.auto_keys.empty() && std::chrono::duration<float>(Clock::now() - zone_entered_).count() > 6.0f &&
         Clock::now() - auto_key_time_ > std::chrono::seconds(2)) {
         auto_key_time_ = Clock::now();
         std::size_t comma = opts_.auto_keys.find(',');
@@ -737,7 +805,7 @@ void ClientApp::update_player(float dt) {
             log::warn("auto key {}: no such command", name);
         }
     }
-    if (opts_.auto_target && conn_->world().target_id == 0) {
+    if (!showing_box() && opts_.auto_target && conn_->world().target_id == 0) {
         opts_.auto_target = false;
         auto id = game::nearest_npc(conn_->world(), feet_, yaw_, 1e6f, 0);
         if (!id) id = game::nearest_npc(conn_->world(), feet_, yaw_ + glm::pi<float>(), 1e6f, 0);
@@ -850,7 +918,7 @@ void ClientApp::update_player(float dt) {
             // Hailstone keeps combat active on a target change by default. The optional guard follows
             // DoPassageOfTime (0x45dc59): warn about a red-con target outside the group and stop combat.
             const auto& w = conn_->world();
-            if (w.target_id != frame_target_) {
+            if (w.target_id != frame_target_ && !showing_box()) { // (a shown box's guard is the box's)
                 frame_target_ = w.target_id;
                 const game::Spawn* me = w.player();
                 auto t = w.spawns.find(w.target_id);
@@ -877,9 +945,11 @@ void ClientApp::update_player(float dt) {
             player_step_.steer_at_helm(*conn_, mk, dt_step, zone_ ? &zone_->regions : nullptr, world);
         // The isometric camera: the movement keys point relative to the camera (game::iso_move).
         movement_.set_key_override(at_helm ? std::nullopt : iso_key_override());
+        conn_->capture_motion(showing_box()); // (step 4d: what the step tells the server goes to the box)
         PlayerMovement::Frame frame = movement_.update(mk, yaw_, pitch_, dt_step * 1000.0f, now_ms, *conn_,
                                                        zone_ ? &zone_->regions : nullptr, floor_offset_, &world, melee_ch,
                                                        st.elapsed_ms);
+        conn_->capture_motion(false);
         if (local_body_movement_) {
             local_body_pitch_ = movement_.controls_state().local.pitch * glm::pi<float>() / 256.0f;
             auto body = local_body_movement_->update({}, local_body_yaw_, local_body_pitch_, dt_step * 1000.0f,
@@ -896,14 +966,30 @@ void ClientApp::update_player(float dt) {
                 actor_renderer_->set_player_motion({true, body.velocity, body.speed_run, body.feet_wet, body.body_wet,
                     body.speed_heading, conn_->auto_attack(), false, body.colliding_type});
         }
-        if (actions_ui_) player_step_.melee_after(*conn_, *actions_ui_, melee_ch, melee, frame);
+        if (showing_box()) {
+            // Step 4d: what the step asks of the character, the box does (its melee, its stand state, its loot).
+            using K = net::box::MotionEventKind;
+            for (const std::int32_t slot : frame.attacks) conn_->add_motion_event({K::Attack, slot});
+            if (frame.stand_state)
+                conn_->add_motion_event({K::StandState, static_cast<std::int32_t>(*frame.stand_state),
+                                         room_to_stand() ? 1 : 0});
+            if (frame.sit_toggle) conn_->add_motion_event({K::SitToggle});
+            if (frame.close_loot) conn_->add_motion_event({K::CloseLoot});
+            if (frame.stand_state) conn_->set_stand_state(*frame.stand_state, room_to_stand()); // (the copy's, at once)
+            box_drive_frame_ = {frame.speed_heading, frame.feet_wet, frame.fly_mode,
+                                static_cast<std::uint8_t>(frame.colliding_type), frame.moving};
+        } else {
+            if (actions_ui_) player_step_.melee_after(*conn_, *actions_ui_, melee_ch, melee, frame);
+        }
         for (const auto& line : frame.messages) game_view_.chat.add(ui::ChatChannel::System, line);
         conn_->set_speed_run(frame.speed_run); // the spell book refuses to open while it is above 0
-        if (frame.stand_state && !local_body_movement_) conn_->set_stand_state(*frame.stand_state, room_to_stand());
-        // ProcessControls' forward key while unable to move, with AllowAutoStand: CEverQuest::Sit stands a sitting
-        // player up; a looting one has the loot window closed.
-        if (frame.sit_toggle) conn_->sit_toggle();
-        if (frame.close_loot) conn_->end_loot();
+        if (!showing_box()) {
+            if (frame.stand_state && !local_body_movement_) conn_->set_stand_state(*frame.stand_state, room_to_stand());
+            // ProcessControls' forward key while unable to move, with AllowAutoStand: CEverQuest::Sit stands a sitting
+            // player up; a looting one has the loot window closed.
+            if (frame.sit_toggle) conn_->sit_toggle();
+            if (frame.close_loot) conn_->end_loot();
+        }
         pitch_ = std::clamp(frame.pitch, -1.5f, 1.5f); // LookSpring, the look keys
         // The camera keys moved the active camera (cameras 1..5; the camera behind the player is this client's and
         // takes none: its pan and pitch keys do nothing here).
@@ -922,7 +1008,10 @@ void ClientApp::update_player(float dt) {
         player_step_.climb_aboard(*conn_, frame, mk, world);
         // EQPlayer::TurnOffAutoFollow; not for the strafe /follow's mesh help pressed itself (the player's own keys still).
         if (frame.follow_off && conn_->follow_target() && (!follow_assist_strafed_ || player_moved) &&
-            (!enhanced_profile || (enhanced_profile->flags & game::FollowCancelOnMove))) conn_->stop_follow(true);
+            (!enhanced_profile || (enhanced_profile->flags & game::FollowCancelOnMove))) {
+            if (showing_box()) conn_->add_motion_event({net::box::MotionEventKind::FollowOff});
+            else conn_->stop_follow(true);
+        }
         if (actor_renderer_ && !local_body_movement_)
             actor_renderer_->set_player_motion({true, frame.velocity, frame.speed_run, frame.feet_wet, frame.body_wet,
                                                 frame.speed_heading, conn_->auto_attack(),
@@ -964,6 +1053,7 @@ void ClientApp::update_player(float dt) {
         step_pitch_ = pitch_ - step_from_pitch;
     };
     for (const auto& st : frame_steps_) run_step(st);
+    if (showing_box() && box_drive_) send_box_motion(player_moved); // (step 4d: the steps' result to the box)
     iso_turn_keys(dt);
     wheel_zoom(in.wheel);
     place_camera(dt);

@@ -507,6 +507,9 @@ void PlayerStep::report(net::GameConnection& conn, const PlayerMovement::Frame& 
     last_speed_run = frame.speed_run;
     body_wet = frame.body_wet;
     head_wet = frame.head_wet;
+    last_speed_heading = frame.speed_heading;
+    feet_wet = frame.feet_wet;
+    colliding_type = frame.colliding_type;
     conn.set_player_environment(frame.feet_wet, frame.body_wet, frame.fly_mode);
     yaw = frame.yaw;
     // Riding: the body is the mount (pinstControlledPlayer), and the rider sits where it is (PhysicsObject::vf8);
@@ -525,6 +528,11 @@ void PlayerStep::report(net::GameConnection& conn, const PlayerMovement::Frame& 
     else conn.set_touching_switch(std::nullopt);
     conn.set_player_motion(feet + glm::vec3(0, 0, floor_offset), game::yaw_to_heading(yaw), frame.velocity,
                            frame.moving);
+    // A headless box's copy (motion_only): the box reports the underworld and the zone lines from the same motion.
+    if (motion_only) {
+        conn.set_air_supply(movement.air_supply());
+        return;
+    }
     if (const auto recovery = conn.report_underworld_crossing()) teleport_b(conn, collision, *recovery,
                                                                             "underworld recovery");
     conn.set_air_supply(movement.air_supply());

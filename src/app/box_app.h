@@ -104,7 +104,29 @@ public:
     // What the abilities see from where the body stands (PlayerStep::ability_view over the zone's collision).
     AbilityView ability_view(const net::GameConnection& conn) const { return step_.ability_view(conn, collision()); }
 
+    // Who moves the body (step 4d, docs/research/headless-boxes.md "Who moves the body"). The display, while it is
+    // shown and its player moves: each display step's result (Motion) is the body's, reported to the server here,
+    // and the box's own steps leave it alone. The box, when its own movers run (/nav, /stick, /moveto, /follow) or
+    // the server places the body (a summon, a #goto, a respawn), and when the display gives the body back, detaches
+    // or goes quiet for kDisplayQuiet. The player's own keys end the box's movers, as a window's keys end its own.
+    void apply_motion(net::GameConnection& conn, const net::box::Motion& m, std::chrono::steady_clock::time_point now);
+    bool display_drives() const { return display_drives_; }
+    // The duck key (__ExecuteCmd case 12, as the window's key_command): standing crouches, crouching stands where
+    // there is room, when no jump is pending.
+    void duck(net::GameConnection& conn);
+    // The box's own movers are on.
+    bool box_moves(const net::GameConnection& conn) const;
+    // How many times the box took the body back or the server placed it (OwnState::body_resets).
+    std::uint32_t body_resets() const { return body_resets_; }
+    // The display's hold ends (a detach): the box steps the body again from where the display left it.
+    void release_display() { hand_back(); }
+    static constexpr std::chrono::milliseconds kDisplayQuiet{250};
+
 private:
+    void hand_back();
+    void place_by_server(net::GameConnection& conn);
+    // The box takes the body: from the display (revoked) or from anyone (the server placed it).
+    void body_reset();
     void load(const std::string& short_name);
     void run_step(net::GameConnection& conn, const core::StepClock::Step& st, double origin_s);
 
@@ -131,6 +153,9 @@ private:
     std::string zone_;
     bool ready_ = false;
     const net::GameConnection* hooked_ = nullptr; // the connection given the teleport and floor hooks
+    bool display_drives_ = false;
+    std::chrono::steady_clock::time_point last_motion_{};
+    std::uint32_t body_resets_ = 0;
 };
 
 // One login of one saved account, from the login server to the world, driven by update(). Every choice is the
@@ -255,6 +280,7 @@ private:
     net::box::CatchupLog catchup_; // kept from the login, a display or not
     bool resync_pending_ = false;
     std::uint64_t last_command_ = 0; // the display's last command run (its sequence); a new display starts again
+    std::uint64_t last_motion_ = 0;  // the display's last motion taken (its own count), likewise
     bool display_present_ = false;
     bool no_display_said_ = false;
     // What the possessions were last built from: built again only when one of these changes (the inventory's encoding

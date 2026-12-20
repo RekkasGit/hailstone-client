@@ -281,7 +281,8 @@ TEST_CASE("box: where a key acts while a box is shown: the display's own, the ch
     CHECK(home(C::HOT1_1) == H::HotButton);
     CHECK(home(C::HOT10_12) == H::HotButton);
     CHECK(app::box_key_home(game::mechanics::kCmdForward) == H::Movement);
-    for (const C c : {C::DUCK, C::USE, C::SPELLBOOK, C::TOGGLE_POTION_BELT}) CHECK(home(c) == H::Refused);
+    CHECK(home(C::DUCK) == H::Movement);
+    for (const C c : {C::USE, C::SPELLBOOK, C::TOGGLE_POTION_BELT}) CHECK(home(c) == H::Refused);
     // One table: a character key is the box's (never the display's), and every key has one home.
     for (int k = 0; k < game::kKeyCommands; ++k) {
         CHECK((app::box_key_home(k) == H::Character) == (app::is_character_key(k) && !app::box_view_command(k)));
@@ -328,6 +329,11 @@ TEST_CASE("box: a key, a target and a hot button from the display run in the box
     send(key(game::KeyCommand::INVENTORY)); // (the display's own: not the box's to run)
     send(key(game::KeyCommand::SIT_STAND));
     CHECK_FALSE(conn.sitting());
+    // Duck, the body's: the box crouches and stands up again (step 4d).
+    send(key(game::KeyCommand::DUCK));
+    CHECK(conn.player_status().stand_state == net::kStandCrouching);
+    send(key(game::KeyCommand::DUCK));
+    CHECK(conn.player_status().stand_state == net::kStandStanding);
     // A hot button out of range is dropped; one in range is pressed on the page given (an empty button: nothing).
     send({net::box::CommandKind::HotButton, {}, {10, 0, 0}});
     send({net::box::CommandKind::HotButton, {}, {0, 3, 5}});
@@ -356,11 +362,90 @@ TEST_CASE("box: a key, a target and a hot button from the display run in the box
     CHECK(whos() == before + 1);
     send(key(game::KeyCommand::WHO));
     CHECK(whos() == before + 2);
+    // An emote typed on the display (/wave): the box sends its animation, and the server's echo (EQEmu's DoAnim sends
+    // it to the sender too) plays it on the box's character, which the stream carries to the display.
+    const std::uint32_t seq = conn.world().player()->action_seq;
+    send({net::box::CommandKind::Line, "/wave"});
+    CHECK(rig.server.animations == 1);
+    CHECK(rig.until([&] { return conn.world().player()->action_seq != seq; }));
     // The mock answers each (the character alone), as a live session's lines come back.
     CHECK(rig.until([&] { return conn.who_count() >= 2; }));
     REQUIRE(conn.last_who());
     REQUIRE(conn.last_who()->entries.size() == 1);
     CHECK(conn.last_who()->entries[0].name == "Gennro");
+}
+
+TEST_CASE("box: the display moves the body: the box takes its motion, reports it, and takes the body back") {
+    BoxRig rig("Gennro");
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    auto& conn = *rig.box.connection();
+    std::uint64_t sequence = 0;
+    const auto motion = [&](net::box::Motion m, int zone_offset = 0) {
+        net::box::Header h;
+        h.sequence = ++sequence;
+        h.zone_generation = conn.xtargets().zone + static_cast<std::uint32_t>(zone_offset);
+        rig.box.stream_request(net::box::encode_motion(h, m));
+        rig.step();
+    };
+    const glm::vec3 start = conn.player_position();
+    net::box::Motion m;
+    m.player_moved = true;
+    m.x = start.x + 5.0f;
+    m.y = start.y;
+    m.z = start.z;
+    m.heading = 64.0f;
+    m.velocity_x = 0.5f;
+    m.moving = true;
+    m.speed_run = 0.7f;
+    m.events = {{net::box::MotionEventKind::Jump, 10}};
+
+    // Not attached: nothing taken.
+    motion(m);
+    CHECK_FALSE(rig.box.body().display_drives());
+    CHECK(conn.player_position().x == doctest::Approx(start.x));
+
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    REQUIRE(rig.box.attached());
+    // Another zone's: dropped.
+    motion(m, 1);
+    CHECK_FALSE(rig.box.body().display_drives());
+    // Taken: the body is where the display put it, its jump told the server, and the position goes out.
+    const int jumps = MockEqServer::count(rig.server.zone_log, net::Op::Jump);
+    const std::size_t updates = rig.server.client_updates.size();
+    motion(m);
+    CHECK(rig.box.body().display_drives());
+    CHECK(conn.player_position().x == doctest::Approx(start.x + 5.0f));
+    CHECK(conn.player_heading() == doctest::Approx(64.0f));
+    CHECK(MockEqServer::count(rig.server.zone_log, net::Op::Jump) == jumps + 1);
+    CHECK(rig.box.own_state().speed_run == doctest::Approx(0.7f)); // (the walk animation's, for the display)
+    CHECK(rig.until([&] { return rig.server.client_updates.size() > updates; }));
+    CHECK(rig.box.own_state().x == doctest::Approx(start.x + 5.0f));
+    // The box's own steps leave it alone meanwhile.
+    m.events.clear();
+    m.player_moved = false;
+    motion(m);
+    for (int i = 0; i < 5; ++i) rig.step();
+    CHECK(conn.player_position().x == doctest::Approx(start.x + 5.0f));
+    // Given back: the box steps it again from there.
+    net::box::Motion back = m;
+    back.drives = false;
+    motion(back);
+    CHECK_FALSE(rig.box.body().display_drives());
+    CHECK(rig.box.body().step().feet.x == doctest::Approx(start.x + 5.0f));
+    // Taken again, then quiet past kDisplayQuiet: the box takes it back on its own.
+    motion(m);
+    REQUIRE(rig.box.body().display_drives());
+    CHECK(rig.until([&] { return !rig.box.body().display_drives(); }, 2s));
+    // A detach gives it back at once.
+    motion(m);
+    REQUIRE(rig.box.body().display_drives());
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Copy));
+    rig.step();
+    CHECK_FALSE(rig.box.body().display_drives());
+    CHECK_FALSE(rig.box.own_state().box_moves); // (no /nav, /stick or /follow on)
 }
 
 TEST_CASE("box: a spell gem key from the display casts in the box, and the server's reply ends the cast") {
