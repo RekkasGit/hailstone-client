@@ -3318,6 +3318,19 @@ flora.
 `display.smooth_ground` (on by default, read as each zone loads) turns it off; the viewer takes
 `--no-smooth-ground`. The log says how many triangles were refined into how many.
 
+#### Experimental wall bevels
+
+Set `display.wall_bevels=1` in hailstone.ini before loading a zone, or use `--wall-bevels` in the viewer.
+The option defaults off and requires smoothed ground. In North Qeynos, try
+`--zone qeynos2 --pos 0 0 300 --stand --look 35 3 --lighting modern --time 16`.
+
+On classic zone geometry the two flat, opaque, solid faces at an exposed vertical corner can share a
+narrow rounded edge. Both must fit the cut. The strip reaches 0.18 units along each wall, meets 0.065
+units inside the old edge and tapers to the original endpoints. This preserves the surrounding triangles
+and each side's own texture coordinates and baked light. Each eligible pair becomes fourteen triangles.
+Inside corners, short or narrow faces, curved terrain, placed models and EQG geometry keep their existing
+shape. Movement and line of sight still use the original geometry.
+
 #### Smoothed ground: curved edges
 
 - An edge is curved only where exactly two ground triangles meet on it and agree on both corners' normals.
@@ -3944,6 +3957,7 @@ labels.
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
+| `display.wall_bevels` | 0, 1 | 0 | experimental vertical corner bevels with smoothed ground, applied on zone load, viewer `--wall-bevels` |
 | `display.smooth_ground` | 0, 1 | 1 | classic zone's ground drawn smooth and curved (Smoothed ground); zone load; viewer `--no-smooth-ground` |
 | `display.tree_detail` | 50 to 200 | 100 | how far replacement models (generated trees) keep nearer levels of detail, % of their own distances (Tree Detail Distance); viewer `--tree-detail` |
 | `display.target_ring_cues` | 0, 1 | 1 | target ring's sweep on a new target, pulse while attacking (Target Ring Cues; The target ring) |

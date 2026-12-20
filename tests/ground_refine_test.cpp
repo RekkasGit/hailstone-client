@@ -355,3 +355,89 @@ TEST_CASE("qeytoqrg's smoothed ground has no cracks" * doctest::skip(!hailstone:
     MESSAGE("edges used once: ", once, " of ", total, " (", flat_once, " in the file)");
     CHECK(once <= flat_once);
 }
+
+TEST_CASE("wall bevels share their seam across meshes and leave collision and the outer boundary intact") {
+    Zone z;
+    const glm::vec3 a(0, 0, 0), b(0, 0, 10);
+    auto wall = [&](glm::vec3 p, glm::vec3 q, glm::vec3 r, glm::vec3 normal) {
+        Mesh& m = z.terrain.emplace_back();
+        m.materials = {material("stone")};
+        for (const auto& pos : {p, q, r}) {
+            Vertex v;
+            v.position = pos;
+            v.normal = normal;
+            v.uv = {pos.x + pos.y, pos.z};
+            m.vertices.push_back(v);
+        }
+        m.indices = {0, 1, 2};
+        m.parts.emplace_back().index_count = 3;
+    };
+    wall(a, b, {-10, 0, 0}, {0, 1, 0});
+    wall(b, a, {0, -10, 0}, {1, 0, 0});
+    GroundRefineOptions options;
+    options.wall_bevels = true;
+    SUBCASE("concave corner") {
+        for (auto& m : z.terrain) {
+            std::swap(m.indices[0], m.indices[1]);
+            for (auto& v : m.vertices) v.normal = -v.normal;
+        }
+        CHECK(refine_ground(z, options).beveled_edges == 0);
+        return;
+    }
+    SUBCASE("thin wall, masked wall or third incident face") {
+        SUBCASE("thin") { z.terrain[1].vertices[2].position.y = -0.5f; }
+        SUBCASE("masked") { z.terrain[1].materials[0].blend = BlendMode::Masked; }
+        SUBCASE("non-manifold") { wall(a, b, {-3, 0, 0}, {0, 1, 0}); }
+        CHECK(refine_ground(z, options).beveled_edges == 0);
+        return;
+    }
+    SUBCASE("convex corner") {
+        CHECK(refine_ground(z).triangles == 2);
+        const auto original = drawn_edges(z);
+        const auto stats = refine_ground(z, options);
+        REQUIRE(stats.beveled_edges == 1);
+        CHECK(stats.triangles == 14);
+        CHECK(stats.max_offset == doctest::Approx(0.065).epsilon(0.0001));
+        // The movement ray still meets the original plane, even inside the beveled strip.
+        const auto hit = game::CollisionMesh::build(z).first_hit({-0.06f, 1, 5}, {-0.06f, -1, 5}, true);
+        REQUIRE(hit);
+        CHECK(hit->t == doctest::Approx(0.5f));
+        const auto drawn = drawn_edges(z);
+        for (const auto& [edge, count] : drawn) {
+            REQUIRE(count <= 2);
+            if (count == 1) REQUIRE(original.contains(edge));
+        }
+        for (const auto& [edge, count] : original)
+            if (count == 1) REQUIRE(drawn.contains(edge));
+        for (std::size_t j = 0; j < 2; ++j) {
+            const auto& m = z.draw_terrain[j];
+            CHECK(z.terrain[j].vertices.size() == 3);
+            CHECK(z.terrain[j].indices.size() == 3);
+            REQUIRE(m.parts[0].index_count == 21);
+            CHECK(z.draw_terrain_source[j] == std::vector<std::uint32_t>(7, 0));
+            for (std::size_t i = 0; i < m.indices.size(); i += 3)
+                CHECK(glm::dot(front(m, i), z.terrain[j].vertices[0].normal) > 0.0f);
+            for (const auto& v : m.vertices) {
+                CHECK(v.uv.y == doctest::Approx(v.position.z));
+                CHECK(glm::length(v.normal) == doctest::Approx(1.0f));
+            }
+        }
+        CHECK(refine_ground(z).triangles == 2);
+        CHECK(drawn_edges(z) == original);
+    }
+}
+
+TEST_CASE("North Qeynos wall bevels preserve mesh boundaries" * doctest::skip(!hailstone::test::game_dir())) {
+    if (!test::game_file("qeynos2.s3d")) return;
+    Zone z = load_classic_zone(*test::game_dir(), "qeynos2");
+    const auto base = refine_ground(z);
+    const auto original = drawn_edges(z);
+    const auto revised = refine_ground(z, {.wall_bevels = true});
+    REQUIRE(revised.beveled_edges > 0);
+    CHECK(revised.triangles == base.triangles + 12 * revised.beveled_edges);
+    const auto beveled = drawn_edges(z);
+    std::size_t gaps = 0;
+    for (const auto& [edge, count] : beveled)
+        if (count == 1 && !original.contains(edge)) ++gaps;
+    CHECK(gaps == 0);
+}

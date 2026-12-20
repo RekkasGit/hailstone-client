@@ -129,6 +129,7 @@ struct Options {
     std::vector<hailstone::render::FireSource> fires; // --fire X Y Z H W: flames placed by hand (modern)
     bool no_fire = false;                         // --no-fire: the modern lighting without its flames (timing)
     bool no_grass = false;                        // --no-grass: the viewer without the zone's flora
+    bool wall_bevels = false;
     bool no_smooth_ground = false;                // --no-smooth-ground: the viewer draws the file's flat ground
     bool no_horizon = false;                      // --no-horizon: no land round the zone (render/horizon.h)
     bool no_land_trees = false;                   // --no-land-trees: the land round the zone without its trees
@@ -352,6 +353,7 @@ void usage() {
         "  --no-fire          viewer: no flames at all in the modern lighting (to time them)\n"
         "  --no-grass         viewer: no flora (radial flora, and Hailstone's zone flora: flora/<zone>.txt); the\n"
         "                     viewer draws flora with --lighting modern only\n"
+        "  --wall-bevels      viewer: bevel exposed classic wall corners with smoothed ground (experimental)\n"
         "  --no-smooth-ground viewer: draw the zone's ground as the file's flat triangles (display.smooth_ground off)\n"
         "  --flora-distance U viewer: draw the flora U units round the camera (400 .. 1200; default 400)\n"
         "  --grass-density P  viewer: the lawn's thickness in percent (25 .. 300; default 100)\n"
@@ -574,6 +576,8 @@ Options parse_args(int argc, char** argv) {
             o.view_distance = std::strtof(argv[++i], nullptr);
         } else if (arg("--no-grass")) {
             o.no_grass = true;
+        } else if (arg("--wall-bevels")) {
+            o.wall_bevels = true;
         } else if (arg("--no-smooth-ground")) {
             o.no_smooth_ground = true;
         } else if (arg("--flora-push")) {
@@ -1359,7 +1363,8 @@ int main(int argc, char** argv) {
             auto t0 = std::chrono::steady_clock::now();
             zone = assets::load_zone(game, opts.zone);
             if (!opts.no_smooth_ground) {
-                const auto r = assets::refine_ground(*zone);
+                const auto r = assets::refine_ground(*zone, {.wall_bevels = opts.wall_bevels});
+                if (opts.wall_bevels) log::info("wall bevels: {} edges", r.beveled_edges);
                 log::info("smoothed ground: {} triangles drawn as {}, {} curved edges, at most {:.2f} units off",
                           r.ground_triangles, r.triangles, r.curved_edges, r.max_offset);
             }
