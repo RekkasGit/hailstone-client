@@ -360,6 +360,11 @@ void ClientApp::show_box(const net::box::Epoch& epoch) {
     // The display's own windows acting on the character (a frame's click, a buff's, a gem's, their menus): run in the
     // box (app/box_ui_call.h), once its windows come. A target the map or find window picked: the box's.
     ui_host_.box_call = [this](const UiCall& call) { return send_box_call(call); };
+    // The box's windows drawn here: their C++ fallbacks are not (a screen the box draws counts as presented; the
+    // display's own screens are still asked of its pack).
+    ui_host_.box_presents = [this](std::string_view screen) {
+        return box_windows_hidden_in_ && box_windows_hidden_in_ == lua_ui_.get() && !display_screen(screen);
+    };
     ui_host_.box_target = [this](std::uint32_t spawn) {
         if (!box_copies_) return false;
         if (!send_box_key({net::box::CommandKind::Target, {}, {static_cast<std::int32_t>(spawn), 0, 0}}))
@@ -406,6 +411,7 @@ void ClientApp::hide_box() {
     ui_host_.box_chat_link = nullptr;
     ui_host_.box_call = nullptr;
     ui_host_.box_target = nullptr;
+    ui_host_.box_presents = nullptr;
     box_options_feed_.reset(); // (the next box shown asks for its own)
     box_remote_draw_.clear();
     show_own_box_windows();

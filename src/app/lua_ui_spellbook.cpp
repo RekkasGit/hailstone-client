@@ -212,7 +212,7 @@ int SpellBookSwap(lua_State* L) {
 // hs.SpellBookMemorize(slot, gem) requests memorization from the book. Both indices start at zero. Returns nothing.
 int SpellBookMemorize(lua_State* L) {
     auto& h = host(L);
-    if (forward_ui_call(L, h, "SpellBookMemorize")) return 1;
+    if (forward_ui_call(L, h, "SpellBookMemorize")) return 0; // (a shown box's character: app/box_ui_call.h)
     int slot = held_int(luaL_checkinteger(L, 1)), gem = held_int(luaL_checkinteger(L, 2));
     // HandleSpellLeftClick's StartSpellMemorization(slot, gem, bReplace 0) @0x75bf30 refuses a gem that holds a
     // spell; Hailstone's replace_gem_spell lets it through (UiHost::gem_takes_book_spell). The book is never

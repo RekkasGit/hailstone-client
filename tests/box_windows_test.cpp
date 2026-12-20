@@ -86,3 +86,24 @@ TEST_CASE("Box windows: the box draws its own windows and those both draw; the d
     CHECK(app::box_top_window("##gamemenu2"));
     CHECK_FALSE(app::box_top_window("Inventory"));
 }
+
+TEST_CASE("Box windows: on the display, a screen a shown box draws counts as presented, its C++ fallback off") {
+    app::UiHost host;
+    app::UiApi api(host);
+    // No box: nothing presented (no pack drew anything), so the C++ fallbacks draw.
+    CHECK_FALSE(api.replaces("TargetWindow"));
+    CHECK_FALSE(api.replaces("MapViewWnd"));
+    // A box shown, its windows drawn here (as ClientApp sets it): its screens are presented; the display's own still
+    // ask its pack.
+    host.box_presents = [](std::string_view screen) { return !app::display_screen(screen); };
+    CHECK(api.replaces("TargetWindow"));
+    CHECK(api.replaces("GroupWindow"));
+    CHECK(api.replaces("ConfirmationDialogBox"));
+    CHECK_FALSE(api.replaces("MapViewWnd"));
+    CHECK_FALSE(api.replaces("BrowserWnd"));
+    // The C++ windows' own check (ui::lua::replaces) answers the same through the window's replaced check.
+    ui::lua::set_replaced_check([&api](std::string_view screen) { return api.replaces(screen); });
+    CHECK(ui::lua::replaces("BuffWindow"));
+    CHECK_FALSE(ui::lua::replaces("CompassWindow"));
+    ui::lua::set_replaced_check({});
+}

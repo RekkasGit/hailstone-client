@@ -457,6 +457,7 @@ struct UiApi::Impl {
 
     bool presents_window(std::string_view name) const {
         if (host.display_presents && host.display_presents(name)) return true; // (a box: the display draws it)
+        if (host.box_presents && host.box_presents(name)) return true;         // (a display: the box draws it)
         auto it = replaced_at.find(name);
         return it != replaced_at.end() && ui_frame - it->second <= 2;
     }

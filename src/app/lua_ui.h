@@ -189,6 +189,9 @@ struct UiHost {
     // A box shown: a call of the display's own windows that acts on the character goes to the box (app/box_ui_call.h,
     // forward_ui_call), and a target the map or the find window picked is the box's. True when sent there.
     std::function<bool(const UiCall& call)> box_call;
+    // A box shown, its windows drawn here: whether `screen` is one the box draws (any but the display's own,
+    // app/box_windows.h kDisplayScreens), counted as presented so the display's C++ fallback of it is not drawn.
+    std::function<bool(std::string_view screen)> box_presents;
     std::function<bool(std::uint32_t spawn)> box_target;
     // A box drawing for a display: whether `screen` is one of the display's windows (app/box_windows.h
     // kDisplayScreens), counted as drawn so the box's menus offer it; showing one there; and running a key of the

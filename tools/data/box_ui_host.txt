@@ -60,6 +60,7 @@ display box_chat_link              the display's chat links sent to a shown box
 display box_chat_menu              the display's chat tab menus opened in a shown box
 display box_key                    the display's window keys sent to a shown box
 display box_target                 the display's map and find targets sent to a shown box
+display box_presents               the display's C++ fallbacks of the windows a shown box draws
 
 # Gaps: box windows read these and the box does not set them.
 display slot_colors                the display's QoL struct; the box reads the qol_color_* options it stands for (nullptr)
