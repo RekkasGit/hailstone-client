@@ -663,6 +663,7 @@ void ClientApp::update_player(float dt) {
         bool refused = false, acted = false;
         for (const auto& e : key_events_) route_box_key(e, false, refused, acted);
         if (refused) refuse_box_input();
+        box_world_click();
     } else if (keys) {
         update_combat_input();
     } else {

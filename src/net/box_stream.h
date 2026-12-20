@@ -128,7 +128,12 @@ enum class CommandKind : std::uint8_t {
     // {mouse x, mouse y}: a call of the display's own windows that acts on the character (app/box_ui_call.h), run in
     // the box's; the text is the call (encode_ui_call), the mouse where the display's was (a menu it opens opens there)
     UiCall = 10,
+    // {what, spawn id}: a left click in the display's world, picked from its view (4e): what 1 the ground (the
+    // cursor's item dropped, CEverQuest::LMouseUp: the box asks first, as the window does), 2 a spawn (targeted, or
+    // the cursor's item or coin given to it: app/world_click.h)
+    WorldClick = 11,
 };
+inline constexpr std::int32_t kWorldClickGround = 1, kWorldClickSpawn = 2;
 inline bool management_command(CommandKind k) {
     return k == CommandKind::Quit || k == CommandKind::Camp || k == CommandKind::EnterCharacter;
 }

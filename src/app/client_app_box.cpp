@@ -844,6 +844,30 @@ bool ClientApp::send_box_hot_button(int bar, int button) {
     return send_box_key({net::box::CommandKind::HotButton, *spec, {bar, page, button}});
 }
 
+void ClientApp::box_world_click() {
+    // A left click in the world while a box is shown (4e): picked here, from this window's view, as update_combat_input
+    // picks; the box acts on it (WorldClick: a spawn targeted or given the cursor's item, the ground's drop asked
+    // first in the box's own confirmation). Doors, objects and placed items are not sent yet (docs/todo.md).
+    const auto at = std::exchange(left_click_, std::nullopt);
+    if (!at || !conn_ || !box_copies_) return;
+    PickTarget hit = pick_at(at->x, at->y, game::kClickRequired, game::kClickSkip, "left click");
+    std::array<std::int32_t, 3> values{};
+    if (hit.kind == PickTarget::Kind::Spawn) {
+        // A mount race with a rider gives the rider (LMouseUp @0x53875b), as the window's click.
+        const auto& spawns = conn_->world().spawns;
+        if (auto m = spawns.find(hit.id); m != spawns.end() && game::is_mount_race(m->second.race) &&
+                                          m->second.rider_id != 0 && spawns.contains(m->second.rider_id))
+            hit.id = m->second.rider_id;
+        values = {net::box::kWorldClickSpawn, static_cast<std::int32_t>(hit.id), 0};
+    } else if (hit.kind == PickTarget::Kind::None && conn_->inventory().cursor()) {
+        values = {net::box::kWorldClickGround, 0, 0};
+    } else {
+        if (hit.kind != PickTarget::Kind::None) log::debug("box: a world click on a door or object is not sent yet");
+        return;
+    }
+    if (!send_box_key({net::box::CommandKind::WorldClick, {}, values})) refuse_box_input();
+}
+
 void ClientApp::submit_box_line(const std::string& line) {
     // Every line to the box, which runs it, or asks this display to run one of its own (run_display_line).
     if (!conn_ || !box_copies_) return refuse_box_input(); // (the copy not here yet)

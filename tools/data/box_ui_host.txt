@@ -63,7 +63,6 @@ display box_target                 the display's map and find targets sent to a 
 
 # Gaps: box windows read these and the box does not set them.
 display slot_colors                the display's QoL struct; the box reads the qol_color_* options it stands for (nullptr)
-gap drop_confirm                   the drop confirmation
 gap forced_mods                    dialogs
 gap web                            Lua Social
 gap item_preview_control           an item display's 3D preview (the renderer is the display's)

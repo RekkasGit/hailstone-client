@@ -784,6 +784,13 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   `box_line_home`) goes back (`DisplayRequest` RunLine); one the box's connection meets from a script (its client
   handler, `display_client_handler`) goes as ClientCommand. The display runs only its own of either. A display-only
   line typed on the display makes a trip to the box and back; box scripts can run display commands.
+- World clicks while a box is shown (4e, 2026-12-20): the display picks a left click from its view, as the window's
+  `update_combat_input` does (a mount's rider for its mount), and sends `WorldClick` (command kind 11): a spawn's
+  (the box's `left_click_spawn`, app/world_click.h, the window's own code: targeted, its lines, or the cursor's
+  item or coin given) or the ground's with an item on the cursor (the box's `request_drop_cursor`: a no-drop item
+  refused, /fastdrop dropping at once, else its confirmation window, drawn on the display, whose yes drops it). The
+  ground drop has no place to send: RoF2's is an empty OP_GroundSpawn, the server putting the item at the
+  character's feet. Doors, ground objects, placed items and ladders are not sent yet.
 - Keeping the split right while windows change without the box in mind: docs/dev-ui.md "Windows and headless boxes".
   `tests/box_windows_test.cpp` checks every name on the display's lists is a window of the pack (it found the network
   bar listed by its title, "Network Bar"); `tools/check_box_ui.py` (CI) checks every UiHost field the window sets is

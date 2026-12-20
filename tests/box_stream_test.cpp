@@ -354,7 +354,8 @@ TEST_CASE("Box stream: a box's chat layout and the display's chat commands round
     REQUIRE(changes);
     CHECK_FALSE(changes->ui_settings_whole);
     for (const box::Command& c : {box::Command{box::CommandKind::ChatMenu, "modern", {3, 120, 400}},
-                                  box::Command{box::CommandKind::ChatLink, "0012345...", {27, 0, 0}}}) {
+                                  box::Command{box::CommandKind::ChatLink, "0012345...", {27, 0, 0}},
+                                  box::Command{box::CommandKind::WorldClick, {}, {box::kWorldClickSpawn, 101, 0}}}) {
         const auto m = box::parse_box_message(box::encode_command(header(), c));
         REQUIRE(m);
         REQUIRE(m->command);

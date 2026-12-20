@@ -738,7 +738,7 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             Command c;
             const auto what = r.le<std::uint8_t>();
             if (what < static_cast<std::uint8_t>(CommandKind::Line) ||
-                what > static_cast<std::uint8_t>(CommandKind::UiCall))
+                what > static_cast<std::uint8_t>(CommandKind::WorldClick))
                 return std::nullopt;
             c.kind = static_cast<CommandKind>(what);
             for (std::int32_t& v : c.values) v = r.le<std::int32_t>();

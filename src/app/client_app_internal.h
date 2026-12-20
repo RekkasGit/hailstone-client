@@ -1515,6 +1515,7 @@ private:
     // A line typed while a box is shown (step 4a, app/box_view_input.h box_line_home): the display's own commands run
     // here, on the shown copy (their replies kept in box_local_chat_: the copy's own chat is let go of); any other
     // line goes to the box, whose chat lines say what came of it.
+    void box_world_click(); // a world left click while a box is shown, sent to the box (4e)
     void submit_box_line(const std::string& line);
     // A key (step 4c, app/box_view_input.h box_key_home) or a hot button sent to the shown box; false when it could
     // not be (no copy yet).

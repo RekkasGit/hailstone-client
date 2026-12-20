@@ -19,6 +19,7 @@
 #include "app/box_view_input.h"
 #include "app/guide_path.h"
 #include "app/box_ui_call.h"
+#include "app/world_click.h"
 #include "app/window_commands.h"
 #include "app/box_windows.h"
 #include "app/character_keys.h"
@@ -1223,6 +1224,7 @@ void BoxLogin::run_management_command(const net::box::Command& c) {
     case net::box::CommandKind::ChatMenu:
     case net::box::CommandKind::ChatLink:
     case net::box::CommandKind::UiCall:
+    case net::box::CommandKind::WorldClick:
         break; // (gameplay commands: run_display_command's)
     }
 }
@@ -1350,6 +1352,16 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
         (void)run_ui_call(lua_ui_->state(), *call);
         break;
     }
+    case net::box::CommandKind::WorldClick:
+        // A left click in the display's world (4e), picked from its view.
+        if (c.values[0] == net::box::kWorldClickGround) {
+            // The ground with an item on the cursor (CEverQuest::LMouseUp): dropped, refused or asked first; the
+            // question is the box's confirmation (its window, drawn on the display), whose yes drops it.
+            if (conn_->request_drop_cursor()) drop_confirm_ = true;
+        } else if (c.values[0] == net::box::kWorldClickSpawn) {
+            left_click_spawn(*conn_, ui_api_.get(), static_cast<std::uint32_t>(c.values[1]), nullptr);
+        }
+        break;
     case net::box::CommandKind::ChatLink:
         // A chat link that asks the server (an item's, an achievement's): the answer shows in the box's windows.
         if (ui_api_) ui_api_->chat_link(c.values[0], c.text);
@@ -1499,6 +1511,7 @@ void BoxLogin::update_ui_host() {
     h.hot_buttons = &body_.actions().hot_buttons();
     h.actions = &body_.actions();
     h.chat = &chat_view_; // (no lines: there for the chat windows' settings, the Chat Window Manager's)
+    h.drop_confirm = &drop_confirm_; // (a ground click from the display asks first: WorldClick)
     if (ui_setup_) h.trusted_ui = ui_setup_->trusted; // (the display's pack: one Hailstone ships, or not)
     h.plugin_ui = automation_ ? &automation_->plugin_ui() : nullptr; // (its plugins' menu entries and windows)
     h.air = body_.step().movement.air_supply(); // (the breath gauge: the body's, as the window's movement's)

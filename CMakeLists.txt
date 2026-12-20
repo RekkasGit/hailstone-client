@@ -421,6 +421,7 @@ add_library(hailstone_engine STATIC
   src/app/box_ui_call.cpp
   src/app/box_options.cpp
   src/app/window_commands.cpp
+  src/app/world_click.cpp
   src/app/box_remote_ui.cpp
   src/app/box_stream_link.cpp
   src/app/box_copies.cpp

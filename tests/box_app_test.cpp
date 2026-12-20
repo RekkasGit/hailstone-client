@@ -351,6 +351,23 @@ TEST_CASE("box: a key, a target and a hot button from the display run in the box
     CHECK(conn.world().target_id == 101);
     send(key(game::KeyCommand::CLEAR_TARGET));
     CHECK(conn.world().target_id == 0);
+    // A world click the display picked (4e): a spawn's targets it, as the window's left click.
+    send({net::box::CommandKind::WorldClick, {}, {net::box::kWorldClickSpawn, 101, 0}});
+    CHECK(conn.world().target_id == 101);
+    send(key(game::KeyCommand::CLEAR_TARGET));
+    // The ground's with nothing on the cursor: nothing; with an item, the box's drop question (its confirmation
+    // window, drawn on the display), as the window asks (CEverQuest::LMouseUp).
+    send({net::box::CommandKind::WorldClick, {}, {net::box::kWorldClickGround, 0, 0}});
+    CHECK_FALSE(rig.box.drop_confirm());
+    REQUIRE(conn.inventory().at(net::ItemSlot::possessions(net::kSlotPrimary)));
+    conn.click_slot(net::ItemSlot::possessions(net::kSlotPrimary)); // (picked up)
+    REQUIRE(conn.inventory().cursor());
+    send({net::box::CommandKind::WorldClick, {}, {net::box::kWorldClickGround, 0, 0}});
+    CHECK(rig.box.drop_confirm());
+    CHECK(conn.inventory().cursor()); // (not dropped until the yes)
+    rig.box.drop_confirm() = false;
+    conn.click_slot(net::ItemSlot::possessions(net::kSlotPrimary)); // (put back)
+    CHECK_FALSE(conn.inventory().cursor());
     send(key(game::KeyCommand::SIT_STAND));
     CHECK(conn.sitting());
     send(key(game::KeyCommand::SIT_STAND), 1); // (another zone's: dropped)

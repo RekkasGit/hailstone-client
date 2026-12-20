@@ -244,6 +244,9 @@ public:
     // The stock windows' state (UiApi over UiHost, nothing drawn), made with the automation; null without it.
     UiApi* ui_api() { return ui_api_.get(); }
     UiHost& ui_host() { return ui_host_; }
+    // The ground drop's question up (a WorldClick on the ground with an item on the cursor): its confirmation's
+    // UiHost::drop_confirm.
+    bool& drop_confirm() { return drop_confirm_; }
     // The names the box's UI pictures go by (ui/texture_names.h): its UiHost's textures name them, the display loads
     // them by name.
     ui::TextureNames& texture_names() { return texture_names_; }
@@ -347,6 +350,7 @@ private:
     std::unique_ptr<UiApi> ui_api_;
     std::optional<BoxUi> ui_setup_;
     BoxDisplayOptions display_options_; // the display's options its windows read (app/box_options.h)
+    bool drop_confirm_ = false;          // the ground drop's question up (UiHost::drop_confirm)
     std::unique_ptr<ui::lua::LuaUi> lua_ui_; // (after ui_api_: its hs functions call it)
     bool ui_frame_wanted_ = false;
     std::uint64_t ui_frames_ = 0;
