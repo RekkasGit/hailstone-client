@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
 #include <optional>
 #include <random>
 #include <span>
@@ -130,6 +131,38 @@ TEST_CASE("Box stream: a batch of packets and the own state round trip") {
     CHECK(o->header.kind == box::Kind::OwnState);
     REQUIRE(o->own);
     CHECK(*o->own == own());
+
+    // The cast and the spell timers go as what is left of each and come back on the receiver's clock (a millisecond
+    // may pass between the two); a timer run out, or none, comes back 0.
+    box::OwnState casting = own();
+    const std::int64_t now = box::clock_ms();
+    const auto now32 = static_cast<std::uint32_t>(now);
+    casting.cast_spell = 200;
+    casting.cast_slot = 0;
+    casting.cast_target = 5;
+    casting.cast_time = 1500;
+    casting.cast_eta_ms = now + 1200;
+    casting.gem_ready[0] = now32 + 10'000;
+    casting.gem_ready[3] = now32 - 2'000; // (run out)
+    casting.recovery_ready = now32 + 2'250;
+    const auto c = box::parse_box_message(box::encode_own_state(h, casting));
+    REQUIRE(c);
+    REQUIRE(c->own);
+    CHECK(c->own->cast_spell == 200);
+    CHECK(c->own->cast_slot == 0);
+    CHECK(c->own->cast_target == 5);
+    CHECK(c->own->cast_time == 1500);
+    CHECK(std::abs(c->own->cast_eta_ms - casting.cast_eta_ms) <= 5);
+    CHECK(std::abs(static_cast<std::int32_t>(c->own->gem_ready[0] - casting.gem_ready[0])) <= 5);
+    CHECK(c->own->gem_ready[3] == 0);
+    CHECK(c->own->gem_ready[1] == 0);
+    CHECK(std::abs(static_cast<std::int32_t>(c->own->recovery_ready - casting.recovery_ready)) <= 5);
+    // A cast waiting for the server's answer past its bar's end keeps its bar (ended, not gone).
+    casting.cast_eta_ms = now - 300;
+    const auto late = box::parse_box_message(box::encode_own_state(h, casting));
+    REQUIRE(late);
+    CHECK(late->own->cast_eta_ms != 0);
+    CHECK(late->own->cast_eta_ms <= box::clock_ms());
 }
 
 TEST_CASE("Box stream: a short, long, foreign or mangled message is refused, never misread") {
@@ -296,6 +329,15 @@ TEST_CASE("Box stream: a display's command round trips, cut at its limit; anothe
         CHECK(box::management_command(k));
     }
     CHECK_FALSE(box::management_command(box::CommandKind::Line));
+    // The keys (4c) carry their values; they are gameplay commands, as a line.
+    for (const box::Command& k : {box::Command{box::CommandKind::Key, {}, {257, 0, 0}},
+                                 box::Command{box::CommandKind::Target, {}, {1001, 0, 0}},
+                                 box::Command{box::CommandKind::HotButton, {}, {2, 9, -11}}}) {
+        const auto mm = box::parse_box_message(box::encode_command(header(), k));
+        REQUIRE(mm);
+        CHECK(*mm->command == k);
+        CHECK_FALSE(box::management_command(k.kind));
+    }
 
     auto bad = box::encode_command(header(), line);
     bad[box::kHeaderSize] = std::byte{9}; // (no such command)
@@ -304,8 +346,8 @@ TEST_CASE("Box stream: a display's command round trips, cut at its limit; anothe
     bad.pop_back();
     CHECK_FALSE(box::parse_box_message(bad));
     bad = box::encode_command(header(), line);
-    bad[box::kHeaderSize + 1] = std::byte{0x01}; // its length past the limit
-    bad[box::kHeaderSize + 2] = std::byte{0x10};
+    bad[box::kHeaderSize + 1 + 12] = std::byte{0x01}; // its length past the limit (after the kind and three values)
+    bad[box::kHeaderSize + 2 + 12] = std::byte{0x10};
     CHECK_FALSE(box::parse_box_message(bad));
 }
 

@@ -115,6 +115,10 @@ struct UiHost {
     std::function<std::string(int bar, int button)> hot_button_label;
     // A quick right click on a hotbutton (0x54fc10: a social's stop or editor, an item's use, ...).
     std::function<void(int bar, int button)> hot_button_menu;
+    // While a window shows a headless box (step 4c): a key command (game::KeyCommand) its windows' clicks stand for,
+    // sent to the box instead of acting on the shown copy; true when a box is shown (sent, or refused with its
+    // message; -1 refuses an action the box takes no key for yet). Empty or false: no box, act as usual.
+    std::function<bool(int command)> box_key;
     // The hotbutton CCursorAttachment carries (dragged from the Actions or AA window or off a bar; a click on a
     // hotbutton puts it there), putting a button on bar 0..9, button 0..11 of the bar's current page (saved), and
     // the text a button shows wherever it is (its label, or the skill / spell / menu name).

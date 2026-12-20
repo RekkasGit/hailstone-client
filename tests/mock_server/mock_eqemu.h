@@ -14,8 +14,10 @@
 // and the chat server's own protocol (the UCS socket only records what arrives).
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -96,6 +98,10 @@ struct MockConfig {
     std::uint16_t world_port = 0; // the client connects to world at net::kWorldPort (9000), whatever the login says
     bool any_login = false;
     bool keep_logs = true;
+    // A cast (OP_CastSpell) of a spell is answered this long after with OP_ManaChange, the end of the cast as
+    // EQEmu's Mob::CastedSpellFinished sends it (the program: the spell's cast time); unset, or nullopt for the
+    // spell: never (the client lets the cast go after its own wait).
+    std::function<std::optional<std::chrono::milliseconds>(std::uint32_t spell)> cast_reply;
 
     // One character (Gennro, a human warrior in qeynos2 with two NPCs, a guard and a zone line into qeynos) and
     // two zones.
@@ -134,6 +140,7 @@ public:
     int logouts = 0;                         // OP_Logout received
     int kick_requests = 0;                   // the login server's kick request (0x16) received
     int own_delete_spawns = 0;               // OP_DeleteSpawn received (the zone then drops the link)
+    int who_requests = 0;                    // OP_WhoAllRequest received (answered with the character alone)
     bool drop_on_logout = true;              // EQEmu drops the link on OP_Logout
     // The names of the opcodes in a log, for assertions on order.
     static std::vector<net::Op> ops(const std::vector<net::AppPacket>& log);
@@ -182,6 +189,12 @@ private:
     std::uint16_t current_zone_ = 0;
     std::string entering_;      // the character the world is sending into a zone
     std::string zone_char_;     // the character in the zone session
+    struct CastReply {
+        std::chrono::steady_clock::time_point due;
+        std::uint32_t spell = 0;
+        std::int32_t slot = -1;
+    };
+    std::vector<CastReply> cast_replies_; // config.cast_reply's, due in order
     bool zoning_ = false;
 };
 

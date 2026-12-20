@@ -30,6 +30,7 @@
 #include "core/config.h"
 #include "assets/regions.h"
 #include "core/box_status.h"
+#include "core/character_files.h"
 #include "core/loop_wake.h"
 #include "core/step_clock.h"
 #include "game/collision.h"
@@ -152,6 +153,9 @@ public:
         bool automation = true;
         std::string profile_id, profile_name;
         std::filesystem::path data_dir, install_dir;
+        // Where the saved servers' folders are (core/character_files.h: the character's hot buttons and scripts);
+        // empty: platform::servers_dir(). Tests point it at a scratch folder.
+        std::filesystem::path servers_dir;
         std::optional<std::string> plugin_autoload, script_autoload; // else hailstone.ini's (plugins.autoload ...)
         std::optional<bool> actors_network;                          // else hailstone.ini's actors.network
         net::ConnectionOptions options;
@@ -266,7 +270,10 @@ private:
     PossessionsKey possessions_key() const;
     net::box::Possessions possession_coins() const; // the coins alone
     std::string world_name_;   // the world played, as the login server's list names it (${EverQuest.Server})
-    bool zone_announced_ = false; // the zone-in's autorun file set for this zone
+    bool zone_announced_ = false; // the zone-in's hot buttons and autorun file set for this zone
+    // The character's files (core/character_files.h) under Setup::servers_dir; nullopt before the world names itself
+    // or without a saved server.
+    std::optional<CharacterFiles> character_files_now() const;
     std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
     bool play_sent_ = false;
     bool enter_sent_ = false;

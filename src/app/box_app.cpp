@@ -11,6 +11,7 @@
 
 #include "app/ability_bulk.h"
 #include "app/box_stream_link.h"
+#include "app/character_keys.h"
 #include "app/close_camp.h"
 #include "app/navigator_env.h"
 #include "app/spell_ui.h"
@@ -32,6 +33,7 @@
 #include "game/bank.h"
 #include "game/cameras.h"
 #include "game/coords.h"
+#include "game/hotbuttons.h"
 #include "game/spawn_heights.h"
 #include "game/mounts.h"
 #include "nav/zone_nav.h"
@@ -451,8 +453,8 @@ void BoxLogin::start_automation() {
         return profile_dir(setup_.profile_id);
     };
     aenv.character_dir = [this]() -> std::filesystem::path {
-        if (!conn_ || conn_->character_name().empty() || world_name_.empty() || setup_.profile_id.empty()) return {};
-        return character_files(setup_.profile_id, world_name_, conn_->character_name()).dir;
+        const auto files = character_files_now();
+        return files ? files->dir : std::filesystem::path();
     };
     aenv.face = [this](double degrees, bool) {
         // MQ's degrees are clockwise from north (game/coords.h); NaN or an infinity leaves the facing as it is.
@@ -520,11 +522,19 @@ void BoxLogin::start() {
     core::wipe(setup_.password);
 }
 
+std::optional<CharacterFiles> BoxLogin::character_files_now() const {
+    if (!conn_ || conn_->character_name().empty() || world_name_.empty() || setup_.profile_id.empty())
+        return std::nullopt;
+    if (setup_.servers_dir.empty()) return character_files(setup_.profile_id, world_name_, conn_->character_name());
+    return character_files(setup_.profile_id, world_name_, conn_->character_name(), setup_.servers_dir);
+}
+
 void BoxLogin::finish(int code, std::string note) {
     if (done_) return;
     done_ = true;
     exit_code_ = code;
     note_ = std::move(note);
+    body_.actions().save_character(); // the hot buttons' last changes (ActionsUi::save_if_due's wait)
     if (login_) login_->close();
     login_.reset();
 }
@@ -550,12 +560,14 @@ void BoxLogin::update() {
     if (login_) update_login();
     else if (conn_) update_connection();
     if (done_) return;
-    // The zone-in's scripts (the character's scripts.ini autorun list), once a zone, as the window's enter_zone.
+    // The zone-in's hot buttons (the character's hotbuttons.ini: its hot bars, socials and the Actions window's
+    // buttons) and scripts (its scripts.ini autorun list), once a zone, as the window's enter_zone.
     if (body_.ready() && !zone_announced_) {
         zone_announced_ = true;
-        if (automation_ && conn_ && !setup_.profile_id.empty() && !world_name_.empty())
-            automation_->set_zone_autorun_file(
-                character_files(setup_.profile_id, world_name_, conn_->character_name()).scripts_ini());
+        if (const auto files = character_files_now()) {
+            body_.actions().enter_zone(files->hot_buttons());
+            if (automation_) automation_->set_zone_autorun_file(files->scripts_ini());
+        }
     }
     if (!body_.ready()) zone_announced_ = false;
     // Once a pass after the connection's update, in the box's ImGui context: UiHost's state and the stock windows'
@@ -643,7 +655,10 @@ void BoxLogin::run_management_command(const net::box::Command& c) {
         }
         break;
     case net::box::CommandKind::Line:
-        break;
+    case net::box::CommandKind::Key:
+    case net::box::CommandKind::Target:
+    case net::box::CommandKind::HotButton:
+        break; // (gameplay commands: run_display_command's)
     }
 }
 
@@ -672,6 +687,32 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
         // then the game's. What it says comes back as the box's chat lines (3c).
         conn_->send_command(c.text);
         break;
+    case net::box::CommandKind::Key:
+        // A key the box runs as a window does (app/character_keys.h); any other is not the box's to run.
+        if (!character_key_command(*conn_, body_.actions(), c.values[0]))
+            log::info("box: a key from the display dropped: {} is not a character key", c.values[0]);
+        break;
+    case net::box::CommandKind::Target: {
+        // The spawn a target cycle key picked on the display, from its view; gone meanwhile, nothing.
+        const auto id = static_cast<std::uint32_t>(c.values[0]);
+        if (conn_->world().spawns.count(id)) conn_->set_target(id);
+        else log::info("box: a target from the display dropped: no spawn {} here", id);
+        break;
+    }
+    case net::box::CommandKind::HotButton: {
+        // The button the display pressed: its bar's page as the display shows it, then that button, as a window's
+        // key or click (CHotButtonWnd::DoHotButton: a social runs here, its lines and pauses the box's).
+        const int bar = c.values[0], page = c.values[1], button = c.values[2];
+        if (bar < 0 || bar >= game::kHotBars || page < 0 || page >= game::kHotPages || button < 0 ||
+            button >= game::kHotButtons)
+            break;
+        // The button as the display showed it, kept first (one made there is new to this store; the same one
+        // changes and saves nothing).
+        body_.actions().set_hot_button_spec(bar, page, button, c.text);
+        body_.actions().set_hot_bar_page(bar, page);
+        body_.actions().hot_button(*conn_, body_.character(), body_.ability_view(*conn_), bar, button);
+        break;
+    }
     case net::box::CommandKind::Quit:
     case net::box::CommandKind::Camp:
     case net::box::CommandKind::EnterCharacter:
@@ -777,6 +818,15 @@ net::box::OwnState BoxLogin::own_state() const {
     o.max_mana = st.max_mana;
     o.endurance = st.endurance;
     o.max_endurance = st.max_endurance;
+    // The cast and the spell timers CastSpell keeps (4c): the display's cast bar and gems.
+    const auto& spells = conn_->spell_state();
+    o.cast_spell = spells.casting.spell;
+    o.cast_slot = spells.casting.slot;
+    o.cast_target = spells.casting.target;
+    o.cast_time = spells.casting.cast_time;
+    o.cast_eta_ms = spells.casting.eta_ms;
+    for (std::size_t g = 0; g < o.gem_ready.size(); ++g) o.gem_ready[g] = spells.gems[g].ready;
+    o.recovery_ready = spells.recovery_ready;
     return o;
 }
 
@@ -860,6 +910,7 @@ void BoxLogin::start_connection(const net::WorldTicket& ticket) {
         // with it. Found live: entering again after a camp crashed in the stock windows' frame, which still held the
         // last session's state.
         generation_base_ = zone_generation() + 1; // (the stream's generations go on rising)
+        body_.actions().save_character(); // (the next character's hot buttons load at its zone-in)
         body_.reset(); // its hooks and its player (which reads the connection's spell table)
         ui_host_.drop_session_dialogs();
         ui_host_.character = nullptr;

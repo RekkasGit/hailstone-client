@@ -236,7 +236,9 @@ Box to display:
   received, the body's length and the body. One message per tick, not per packet, keeps a busy zone well under the
   link's high water mark.
 - **Own state**: the box's own state ("Prior work"), the whole record each time it changes. It is small, so a lost
-  one is mended by the next.
+  one is mended by the next. Since 4c it also holds the cast in progress (spell, gem, target, bar length, its end)
+  and the gems' and the recovery's timers, which the client sets itself when it casts and no packet carries. Times go
+  as what is left of each, so the two processes' clocks need not agree; the copy's cast bar and gems show them.
 - **Own possessions**: the box's items (as an `OP_CharInventory`) and its carried, cursor and bank coins, the whole
   record each time they change, while the display keeps a copy. The box moves its items and coin itself, so the
   stream's packets do not carry those changes.
@@ -431,6 +433,27 @@ to its attach state.
 - Two kinds of command. Gameplay commands go to the attached box only. Management commands (switch character, camp,
   quit) go to any box over the stream's link, attached or not, as box windows take commands from their command files
   today.
+
+### Where a key acts
+
+While a window shows a box, two things share one keyboard: the character, which is the box's (its connection, its
+actions, its scripts), and the view, which is the display's (its windows, its camera, what it draws). A key goes to
+the one whose state it changes. Sending everything to the box would lose the display's windows and camera (the box
+has neither); acting on everything at the display would change the copy, which the box's stream overwrites, and the
+server would never hear of it. So every key command has one category, in one table
+(`app/box_view_input.h` `box_key_home`, tested to give every command one home):
+
+| Category | Keys | Where and why |
+|---|---|---|
+| Display | windows shown or hidden, the chat input and its keys, the cameras, the hot bars' pages, a screenshot | The display: they change only what it draws. |
+| Character | spell gems, auto attack, sit, consider, hail, targeting yourself or a group member, the extended target keys, combat abilities, the potion belt's slots, stop casting or an action, /who, invite, disband, camp, run / walk, clear target, the aggro lock | The box, as the key command: it runs the same code a window does (`app/character_keys.h` `character_key_command`, which the window's `key_command` calls too), so the two cannot drift apart. |
+| Target | the target cycle keys (Tab and the others) | Picked on the display, the spawn sent: the cycle depends on the view (what is on screen, line of sight from the camera, the cycle's remembered order), which only the display has. |
+| Hot button | a hot button's key or click | The box presses bar, page, button, and the button itself goes with the press: the page is the display's and a button may have been made there (a gem or an ability dragged to the bar), so the one pressed is the one the player sees. The box keeps it in that slot first and saves it (the display writes no file of the box's character). A social runs in the box, its lines and pauses the box's. |
+| Movement | moving and turning | Refused until step 4d: movement goes with the lockstep frame, not as single commands. |
+| Refused | duck and use (the window's physics and world objects), the spell book (it sits the player), and the rest | Refused with "This character is played by its box." until each has a home. |
+
+A command that acts on the character carries the zone generation it was given in; the box drops one of another
+zone (a target picked from the last zone's spawns would name what is gone), and runs one only while attached.
 
 ### Character select and switching characters
 
@@ -1150,7 +1173,25 @@ Measurements are made in the step whose decision they inform, not before any cod
        /exit is refused (the interface locked) it camps. A box now also ends on /quit or /exit typed in it (a script's,
        or a line from the display), as a window does. A box window's close still camps.
    - 4c, the keys that act (target, attack, sit, a hot button's line, social, ability or spell gem) as typed actions, the zone
-     generation checked; the display shows one as pending until the stream confirms it.
+     generation checked; the display shows one as pending until the stream confirms it. Built, not yet checked live
+     ("Where a key acts"):
+     - `CommandKind` Key {command}, Target {spawn}, HotButton {bar, page, button} (`Command::values`); gameplay
+       commands, as a line: attached, in their zone, once.
+     - `app/character_keys.h`: the character keys, the window's `key_command` and the box alike (the window keeps
+       auto attack's red con tip and its turn to the target; a box toggles).
+     - The display: `follow_box_player` sends each press by its category; the hot bars' clicks go as HotButton
+       (a right click is refused). The mouse wheel zooms its camera, as in play.
+     - A cast shows on the display: the own state carries the box's cast and spell timers (Messages, "Own state").
+       A spell gem's left click (the Lua window's `hs.SpellGemClick`, the ImGui bar) goes to the box as the gem's key
+       (`UiHost::box_key`); forgetting or memorizing from the gems is refused until 4e.
+     - A box loads its character's hot buttons (hotbuttons.ini: bars, socials, the Actions window's buttons) at each
+       zone-in, as a window does, and saves their changes; before, its bars were empty. A HotButton command carries
+       the button as the display shows it (`ActionsUi::hot_button_spec`), which the box keeps there before pressing.
+       Not yet: a change made in the box (a script's `/hotbutton`) reaches the display's bars only at its next attach.
+     - The mock server program (tests/mock_server/README.md) supports what this step is checked with: Tab-cyclable
+       NPCs, a `/who` answer, a cast's end (OP_ManaChange after the spell's cast time), and a cleric (`--class`) whose first gem casts.
+     - Not yet: a pending mark until the stream confirms; the box turning to its target on auto attack; duck, use,
+       clicks in the world; the Actions window's buttons (`run_button`).
    - 4d, lockstep movement: each display frame sends its movement input, heading and `dt`; the box steps with them
      and replies; the display waits for the reply before drawing, with a short timeout ("The box's loop").
    - 4e, the UI windows' actions: what the client decides (inventory, loot, merchant, trade, doors) as typed actions;

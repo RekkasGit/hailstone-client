@@ -445,6 +445,7 @@ add_library(hailstone_engine STATIC
   src/app/viewer_crowd.cpp
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp
+  src/app/character_keys.cpp
   src/app/actions_ui_hotbar_bindings.cpp
   src/app/actions_ui_sets.cpp
   src/app/actions_ui_import.cpp

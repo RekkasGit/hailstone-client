@@ -54,6 +54,8 @@
 #include "platform/process.h"
 #include "platform/zmq_pubsub.h"
 #include "scratch_dir.h"
+#include "core/file_writer.h"
+#include "core/atomic_file.h"
 
 using namespace hailstone;
 using namespace hailstone::test;
@@ -78,21 +80,28 @@ struct BoxRig {
     MockEqServer server;
     EmptyGameDir dir;
     GameDir game;
+    test::ScratchDir servers{"hailstone_box_servers"}; // the character's files, with `character_files`
     app::BoxLogin box;
 
     // `files`: a real game folder (the zone's collision loads), else an empty one.
     // `automation`: the plugins and scripts, from `data` (a scratch folder), starting `scripts`; else none, so a test
     // never reads the player's own folders.
     // `console`: the box's console lines (box.console_chat's default kinds); none without.
+    // `character_files`: a saved server's id, so the character's files (hot buttons) load and save, in `servers`.
     BoxRig(std::string character, MockConfig config = MockConfig::standard(), const GameDir* files = nullptr,
            const std::filesystem::path* data = nullptr, std::string scripts = {},
-           std::function<void(const std::string&)> console = {})
+           std::function<void(const std::string&)> console = {}, bool character_files = false)
         : server(std::move(config)), game(dir.path()),
-          box(files ? *files : game, setup(std::move(character), data, std::move(scripts), std::move(console))) {}
+          box(files ? *files : game,
+              setup(std::move(character), data, std::move(scripts), std::move(console), character_files)) {}
 
     app::BoxLogin::Setup setup(std::string character, const std::filesystem::path* data, std::string scripts,
-                               std::function<void(const std::string&)> console) {
+                               std::function<void(const std::string&)> console, bool character_files) {
         app::BoxLogin::Setup s;
+        if (character_files) {
+            s.profile_id = "mockserver";
+            s.servers_dir = servers.path();
+        }
         if (console) {
             s.console_chat = app::box_console_chat(app::kBoxConsoleChatDefault);
             s.console = std::move(console);
@@ -255,6 +264,150 @@ TEST_CASE("box: a window showing a box takes the keys that touch only itself, an
                       C::CONSIDER, C::USE})
         CHECK_FALSE(ok(c));
     CHECK_FALSE(app::box_view_command(game::mechanics::kCmdForward));
+}
+
+TEST_CASE("box: where a key acts while a box is shown: the display's own, the character's, picked here, refused") {
+    using C = game::KeyCommand;
+    using H = app::BoxKeyHome;
+    const auto home = [](C c) { return app::box_key_home(static_cast<int>(c)); };
+    for (const C c : {C::INVENTORY, C::TOGGLE_OPTIONSWIN, C::CHASE_CAMERA, C::HOTPAGE1_1, C::SCREENCAP})
+        CHECK(home(c) == H::Display);
+    for (const C c : {C::CAST1, C::CAST12, C::AUTOPRIM, C::SIT_STAND, C::CONSIDER, C::HAIL, C::TARGETME, C::PARTY3,
+                      C::CLEAR_TARGET, C::TARGET_XTARGET_20, C::CMD_OPENING_ATTACK8, C::POTION_SLOT_5, C::CAMP,
+                      C::CMD_STOP_ACTION})
+        CHECK_MESSAGE(home(c) == H::Character, static_cast<int>(c));
+    for (const C c : {C::TARGETNPC, C::CYCLENPCTARGETS, C::TARGETPC, C::TARGETCORPSE, C::TOGGLETARGET})
+        CHECK(home(c) == H::Target);
+    CHECK(home(C::HOT1_1) == H::HotButton);
+    CHECK(home(C::HOT10_12) == H::HotButton);
+    CHECK(app::box_key_home(game::mechanics::kCmdForward) == H::Movement);
+    for (const C c : {C::DUCK, C::USE, C::SPELLBOOK, C::TOGGLE_POTION_BELT}) CHECK(home(c) == H::Refused);
+    // One table: a character key is the box's (never the display's), and every key has one home.
+    for (int k = 0; k < game::kKeyCommands; ++k) {
+        CHECK((app::box_key_home(k) == H::Character) == (app::is_character_key(k) && !app::box_view_command(k)));
+        CHECK_FALSE((app::box_view_command(k) && app::is_character_key(k)));
+    }
+}
+
+TEST_CASE("box: a key, a target and a hot button from the display run in the box, attached, in their zone") {
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, nullptr, {}, {}, true);
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    auto& conn = *rig.box.connection();
+    std::uint64_t sequence = 0;
+    const auto send = [&](net::box::Command c, int zone_offset = 0) {
+        net::box::Header h;
+        h.sequence = ++sequence;
+        h.zone_generation = conn.xtargets().zone + static_cast<std::uint32_t>(zone_offset);
+        rig.box.stream_request(net::box::encode_command(h, c));
+        for (int i = 0; i < 5; ++i) rig.step();
+    };
+    const auto key = [](game::KeyCommand k) {
+        return net::box::Command{net::box::CommandKind::Key, {}, {static_cast<std::int32_t>(k), 0, 0}};
+    };
+    REQUIRE(conn.world().spawns.count(101));
+
+    // Not attached: dropped, as a line is.
+    send({net::box::CommandKind::Target, {}, {101, 0, 0}});
+    CHECK(conn.world().target_id != 101);
+
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    REQUIRE(rig.box.attached());
+    send({net::box::CommandKind::Target, {}, {101, 0, 0}});
+    CHECK(conn.world().target_id == 101);
+    send({net::box::CommandKind::Target, {}, {99999, 0, 0}}); // (gone meanwhile: nothing)
+    CHECK(conn.world().target_id == 101);
+    send(key(game::KeyCommand::CLEAR_TARGET));
+    CHECK(conn.world().target_id == 0);
+    send(key(game::KeyCommand::SIT_STAND));
+    CHECK(conn.sitting());
+    send(key(game::KeyCommand::SIT_STAND), 1); // (another zone's: dropped)
+    CHECK(conn.sitting());
+    send(key(game::KeyCommand::INVENTORY)); // (the display's own: not the box's to run)
+    send(key(game::KeyCommand::SIT_STAND));
+    CHECK_FALSE(conn.sitting());
+    // A hot button out of range is dropped; one in range is pressed on the page given (an empty button: nothing).
+    send({net::box::CommandKind::HotButton, {}, {10, 0, 0}});
+    send({net::box::CommandKind::HotButton, {}, {0, 3, 5}});
+    CHECK(rig.box.body().actions().hot_bar_page(0) == 3);
+    // A button made on the display (a gem dragged to the bar) comes with its press: the box keeps it there.
+    game::HotButton gem;
+    gem.type = game::HotButtonType::SpellGem;
+    gem.slot = 0;
+    gem.label = "Minor Healing";
+    const std::string spec = game::format_hot_button(gem);
+    send({net::box::CommandKind::HotButton, spec, {0, 3, 6}});
+    CHECK(rig.box.body().actions().hot_button_spec(0, 3, 6) == spec);
+    CHECK(rig.box.body().actions().hot_button_spec(0, 3, 7) == std::string());
+    // The box keeps it in the character's hotbuttons.ini (its zone-in loaded that file, as a window's does).
+    rig.box.body().actions().save_character();
+    core::file_writer().flush();
+    bool saved = false;
+    for (const auto& f : std::filesystem::recursive_directory_iterator(rig.servers.path()))
+        if (f.path().filename() == "hotbuttons.ini")
+            if (const auto text = read_text_file(f.path())) saved = text->find(spec) != std::string::npos;
+    CHECK(saved);
+    // A typed /who and the Who key both reach the server from the box.
+    const auto whos = [&] { return MockEqServer::count(rig.server.zone_log, net::Op::WhoAllRequest); };
+    const int before = whos();
+    send({net::box::CommandKind::Line, "/who"});
+    CHECK(whos() == before + 1);
+    send(key(game::KeyCommand::WHO));
+    CHECK(whos() == before + 2);
+    // The mock answers each (the character alone), as a live session's lines come back.
+    CHECK(rig.until([&] { return conn.who_count() >= 2; }));
+    REQUIRE(conn.last_who());
+    REQUIRE(conn.last_who()->entries.size() == 1);
+    CHECK(conn.last_who()->entries[0].name == "Gennro");
+}
+
+TEST_CASE("box: a spell gem key from the display casts in the box, and the server's reply ends the cast") {
+    const GameDir* files = test::game_dir();
+    if (!files) return; // EQ_GAME_DIR unset (the spell table is the game's)
+    MockConfig config = MockConfig::standard();
+    config.characters.front().class_ = 2; // a cleric: the profile's first gem holds Minor Healing (200)
+    config.cast_reply = [](std::uint32_t) { return std::optional(std::chrono::milliseconds(3000)); };
+    BoxRig rig("Gennro", std::move(config), files);
+    CopyRig display(*files, "Gennro"); // (the display's copy, built from the box's stream)
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) { display.receive(b); });
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); },
+                      60s));
+    auto& conn = *rig.box.connection();
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    const auto pass = [&] {
+        rig.step();
+        for (auto& m : std::exchange(display.to_box, {})) rig.box.stream_request(m);
+    };
+    pass();
+    REQUIRE(rig.box.attached());
+    (void)rig.until([] { return false; }, 1s); // (the zone-in's stand and the first update)
+    std::uint64_t sequence = 0;
+    const auto press = [&](game::KeyCommand k) {
+        net::box::Header h;
+        h.sequence = ++sequence;
+        h.zone_generation = conn.xtargets().zone;
+        rig.box.stream_request(
+            net::box::encode_command(h, {net::box::CommandKind::Key, {}, {static_cast<std::int32_t>(k), 0, 0}}));
+    };
+    press(game::KeyCommand::TARGETME); // (Minor Healing wants a target, as in a window: F1, then the gem)
+    press(game::KeyCommand::CAST1);
+    CHECK(rig.until([&] { return MockEqServer::count(rig.server.zone_log, net::Op::CastSpell) == 1; }));
+    CHECK(conn.spell_state().casting.casting());
+    // The copy shows the box's cast (its bar) and the gem's and the recovery's timers, which no packet carries.
+    const auto shown = [&](auto&& f) { return pump(pass, [&] { return display.copy && f(*display.copy); }, 5s); };
+    CHECK(shown([](const net::GameConnection& c) { return c.spell_state().casting.spell == 200u; }));
+    REQUIRE(display.copy);
+    const auto& copied = display.copy->spell_state();
+    CHECK(copied.casting.cast_time == conn.spell_state().casting.cast_time);
+    CHECK(std::abs(copied.casting.eta_ms - conn.spell_state().casting.eta_ms) <= 5);
+    CHECK(std::abs(static_cast<std::int32_t>(copied.gems[0].ready - conn.spell_state().gems[0].ready)) <= 5);
+    CHECK(std::abs(static_cast<std::int32_t>(copied.recovery_ready - conn.spell_state().recovery_ready)) <= 5);
+    // The server's answer ends the cast in the box, and so in the copy.
+    CHECK(rig.until([&] { return !conn.spell_state().casting.casting(); }, 10s));
+    CHECK(shown([](const net::GameConnection& c) { return !c.spell_state().casting.casting(); }));
 }
 
 TEST_CASE("box: a line typed while a box is shown: the display's own commands stay, the rest go to the box") {
@@ -613,10 +766,12 @@ TEST_CASE("box: the body stands at its spawn and reports its position") {
 
 TEST_CASE("box: NPCs near the player are walls to its body") {
     BoxRig rig("Gennro");
+    // The mock's own NPCs made swarm pets (not targetable by hotkey: no wall), out of the count: a guard that is
+    // targetable, 20 units from the player, and one 300 away, past the reach of 100.
+    for (auto& [zone_id, zone] : rig.server.config.zones)
+        for (auto& npc : zone.spawns) npc.targetable_with_hotkey = false;
     rig.box.start();
     REQUIRE(rig.until([&] { return rig.box.body().ready(); }));
-    // The mock's own NPCs are not targetable by hotkey, which marks a swarm pet (no wall): a guard that is, 20
-    // units from the player, and one 300 away, past the reach of 100.
     const glm::vec3 me = game::world_to_server(rig.box.body().step().feet);
     for (auto [id, dx] : {std::pair<std::uint32_t, float>{160, 20.0f}, {161, 300.0f}}) {
         net::Spawn s = make_spawn("Guard_Near", id, 1, 1, me.x + dx, me.y, me.z + 3.0f);

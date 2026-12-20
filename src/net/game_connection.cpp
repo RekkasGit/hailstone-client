@@ -1549,6 +1549,28 @@ void GameConnection::apply_own_state(const box::OwnState& own) {
     // change in the worn items' HP (the box's character sheet's; a copy has none). The 1 s and 6 s ticks change the
     // HP without it, so a percent worked out here from the own state's HP would differ from the box's.
     set_own_hp_items(own.hp_items, own.max_hp_items);
+    // The box's cast and spell timers (its CastSpell's, which no packet carries): the cast bar and the gems. The gems'
+    // spells are the stream's (OP_MemorizeSpell and the profile).
+    static_assert(box::kOwnGems == game::kSpellGems);
+    // (Sent as time left, a time comes back a millisecond or two off: only a real change redraws.)
+    const auto moved = [](std::int64_t a, std::int64_t b) { return a > b + 5 || b > a + 5; };
+    bool spells_changed = moved(own.recovery_ready, spells_.recovery_ready);
+    for (std::size_t g = 0; g < own.gem_ready.size(); ++g) spells_changed |= moved(own.gem_ready[g], spells_.gems[g].ready);
+    if (own.cast_spell != spells_.casting.spell || moved(own.cast_eta_ms, spells_.casting.eta_ms)) {
+        spells_changed = true;
+        if (own.cast_spell == game::kNoSpell) {
+            spells_.casting = {};
+        } else {
+            spells_.casting.spell = own.cast_spell;
+            spells_.casting.slot = own.cast_slot;
+            spells_.casting.target = own.cast_target;
+            spells_.casting.cast_time = own.cast_time;
+            spells_.casting.eta_ms = own.cast_eta_ms;
+        }
+    }
+    for (std::size_t g = 0; g < own.gem_ready.size(); ++g) spells_.gems[g].ready = own.gem_ready[g];
+    spells_.recovery_ready = own.recovery_ready;
+    if (spells_changed) core::ui_revision::bump(core::ui_revision::Source::Game); // (the cast bar and gems redraw)
     // As set_player_motion: a dead player's spawn is its corpse, which the server places.
     if (pstatus_.dead) return;
     position_ = {own.x, own.y, own.z};

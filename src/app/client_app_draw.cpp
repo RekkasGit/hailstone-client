@@ -756,11 +756,22 @@ void ClientApp::update_ui_host() {
     h.item_display_ids = item_ui_ ? &item_ui_->item_display_ids() : nullptr;
     if (!h.press_hot_button) {
         h.press_hot_button = [this](int bar, int button, bool mouse) {
+            // A box shown: its button pressed there (step 4c); the copy's would act on nothing.
+            if (showing_box()) {
+                if (!send_box_hot_button(bar, button)) refuse_box_input();
+                return;
+            }
             if (conn_ && actions_ui_) actions_ui_->hot_button(*conn_, stats_ui_ ? stats_ui_->character() : nullptr,
                                                               ability_view(), bar, button, mouse);
         };
         h.hot_button_menu = [this](int bar, int button) {
+            if (showing_box()) return refuse_box_input(); // (a right click: not sent yet)
             if (conn_ && actions_ui_) actions_ui_->hot_button_right_click(*conn_, bar, button);
+        };
+        h.box_key = [this](int command) {
+            if (!showing_box()) return false;
+            if (command < 0 || !send_box_key({net::box::CommandKind::Key, {}, {command, 0, 0}})) refuse_box_input();
+            return true;
         };
         {
             // DoHotButton's reach outside the actions code (game/hot_button_press.h).

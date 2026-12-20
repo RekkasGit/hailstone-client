@@ -41,7 +41,11 @@ build/hailstone_mock_server --zone poknowledge --character Mockbox,Mockalt
   near the zone's middle found in the game folder's collision (`--game-dir`, else `EQ_GAME_DIR`), or at 0, 0, 0. The
   safe point a real server sends is its database's (EQEmu's zone table); no client file has it.
 - A few NPCs wander near it (`--npcs`), and a chat line comes every `--chat-every` seconds: say, ooc, shout, auction,
-  a tell and group in turn.
+  a tell and group in turn. The NPCs are targetable by hotkey, as EQEmu sends ordinary NPCs, so Tab cycles them.
+- The characters are of `--class` (default 2, a cleric: the profile memorizes Minor Healing in the first gem and has it
+  in the book). A cast is answered with OP_ManaChange, the end of the cast, after the spell's cast time from the game
+  folder's spells_us.txt (3 s without one; `MockConfig::cast_reply`, which the tests leave unset: no answer). Minor Healing wants a target: F1 first.
+- A zone `/who` (OP_WhoAllRequest) is answered with the character alone.
 - Its console takes `goto X Y Z` (a move in the zone, as a GM's `#goto`: OP_RequestClientZoneChange for the zone the
   character is in), `zone NAME [X Y Z]`, `where`, `say`/`tell`/`ooc TEXT`, `chat S` and `quit`.
 - One client at a time (each server holds one session), and one mock per machine: the client always looks for the

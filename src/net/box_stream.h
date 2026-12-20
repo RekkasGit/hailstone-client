@@ -75,12 +75,20 @@ enum class CommandKind : std::uint8_t {
     Quit = 2,           // in the world /exit, anywhere else at once (BoxLogin::quit)
     Camp = 3,           // camp to character select, and stay there
     EnterCharacter = 4, // the text names the character: entered from character select, or camped to it first
+    // Keys (4c), gameplay commands as a line is: attached, in the zone they were pressed in. The values:
+    Key = 5,       // {key command}: one the box runs as a window (app/character_keys.h)
+    Target = 6,    // {spawn id}: the target a target cycle key picked on the display
+    HotButton = 7, // {bar, page, button}: that button pressed; the text is the button as the display shows it
+                   // (ActionsUi::hot_button_spec, "" empty), which the box keeps there first
 };
-inline bool management_command(CommandKind k) { return k != CommandKind::Line; }
+inline bool management_command(CommandKind k) {
+    return k == CommandKind::Quit || k == CommandKind::Camp || k == CommandKind::EnterCharacter;
+}
 inline constexpr std::size_t kMaxCommandText = 2048; // a command's text at most (the previous work's limit)
 struct Command {
     CommandKind kind = CommandKind::Line;
     std::string text;
+    std::array<std::int32_t, 3> values{}; // Key, Target, HotButton (above)
     bool operator==(const Command&) const = default;
 };
 
@@ -112,6 +120,9 @@ inline constexpr std::size_t kPacketOverhead = 1 + 2 + 4;
 // The box's own state: what the server does not echo back to it (the previous work's field list, "Prior work").
 // Not yet: the position report's sequence counters, the extended target slots, the inventory's revision and open
 // dialogs, which the attached box's control needs (steps 3 and 4).
+inline constexpr std::size_t kOwnGems = 12; // the spell gems (game::kSpellGems; net does not include game)
+// The clock the own state's times are on: GameConnection::now_ms's (the steady clock in ms).
+std::int64_t clock_ms();
 struct OwnState {
     std::string character;
     float x = 0.0f, y = 0.0f, z = 0.0f;
@@ -127,6 +138,16 @@ struct OwnState {
     // points leave out (GameConnection::set_own_hp_items): the player's own spawn shows the sum.
     std::int64_t hp_items = 0, max_hp_items = 0;
     std::uint32_t mana = 0, max_mana = 0, endurance = 0, max_endurance = 0;
+    // The cast in progress and the spell timers (4c), which the client keeps itself (CastSpell sets them; no packet
+    // carries them): the copy's cast bar and gems show them. Times are on the sender's clock
+    // (GameConnection::now_ms, eq_time for the gems' and the recovery's); the wire carries what is left of each, so
+    // the receiver's clock need not match, and parse_box_message puts them on the receiver's.
+    std::uint32_t cast_spell = 0xffffffffu; // none
+    std::uint8_t cast_slot = 0xff;
+    std::uint32_t cast_target = 0, cast_time = 0;
+    std::int64_t cast_eta_ms = 0;                     // 0: no bar running
+    std::array<std::uint32_t, kOwnGems> gem_ready{}; // ready at (eq_time), 0 ready
+    std::uint32_t recovery_ready = 0;
     bool operator==(const OwnState&) const = default;
 };
 

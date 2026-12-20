@@ -1,12 +1,18 @@
 #include "net/box_stream.h"
 
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <stdexcept>
 
 #include "core/byte_io.h"
 
 namespace hailstone::net::box {
+
+std::int64_t clock_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
 
 namespace {
 
@@ -254,6 +260,7 @@ std::vector<std::byte> encode_command(Header header, const Command& command) {
     ByteWriter w;
     put_header(w, header);
     w.le(static_cast<std::uint8_t>(command.kind));
+    for (const std::int32_t v : command.values) w.le(v);
     w.le(static_cast<std::uint16_t>(text.size()));
     w.bytes({reinterpret_cast<const std::byte*>(text.data()), text.size()});
     return w.take();
@@ -329,6 +336,25 @@ std::vector<std::byte> encode_own_state(Header header, const OwnState& own) {
     w.le(own.hp_items);
     w.le(own.max_hp_items);
     for (const std::uint32_t v : {own.mana, own.max_mana, own.endurance, own.max_endurance}) w.le(v);
+    // The cast and the timers as what is left of each (OwnState): a bar's end (flag set while one runs), then the
+    // gems' and the recovery's, 0 when ready.
+    const std::int64_t now = clock_ms();
+    const auto now32 = static_cast<std::uint32_t>(now);
+    const auto left = [](std::int64_t until, std::int64_t from) {
+        return static_cast<std::int32_t>(std::clamp<std::int64_t>(until - from, 0, std::numeric_limits<std::int32_t>::max()));
+    };
+    const auto left32 = [&](std::uint32_t ready) {
+        // (eq_time wraps at 2^32 ms: the difference read as signed)
+        return ready == 0 ? 0 : left(static_cast<std::int32_t>(ready - now32), 0);
+    };
+    w.le(own.cast_spell);
+    w.le(own.cast_slot);
+    w.le(own.cast_target);
+    w.le(own.cast_time);
+    w.le(static_cast<std::uint8_t>(own.cast_eta_ms != 0));
+    w.le(own.cast_eta_ms != 0 ? left(own.cast_eta_ms, now) : std::int32_t{0});
+    for (const std::uint32_t ready : own.gem_ready) w.le(left32(ready));
+    w.le(left32(own.recovery_ready));
     return w.take();
 }
 
@@ -406,6 +432,20 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             o.max_mana = r.le<std::uint32_t>();
             o.endurance = r.le<std::uint32_t>();
             o.max_endurance = r.le<std::uint32_t>();
+            const std::int64_t now = clock_ms();
+            const auto now32 = static_cast<std::uint32_t>(now);
+            const auto ready_at = [&](std::int32_t left) {
+                return left <= 0 ? 0u : static_cast<std::uint32_t>(now32 + static_cast<std::uint32_t>(left));
+            };
+            o.cast_spell = r.le<std::uint32_t>();
+            o.cast_slot = r.le<std::uint8_t>();
+            o.cast_target = r.le<std::uint32_t>();
+            o.cast_time = r.le<std::uint32_t>();
+            const bool bar = r.le<std::uint8_t>() != 0;
+            const auto bar_left = r.le<std::int32_t>();
+            o.cast_eta_ms = bar ? now + std::max(0, bar_left) : 0;
+            for (auto& ready : o.gem_ready) ready = ready_at(r.le<std::int32_t>());
+            o.recovery_ready = ready_at(r.le<std::int32_t>());
             m.own = std::move(o);
         } else if (kind == static_cast<std::uint16_t>(Kind::OwnPossessions)) {
             h.kind = Kind::OwnPossessions;
@@ -447,9 +487,10 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             Command c;
             const auto what = r.le<std::uint8_t>();
             if (what < static_cast<std::uint8_t>(CommandKind::Line) ||
-                what > static_cast<std::uint8_t>(CommandKind::EnterCharacter))
+                what > static_cast<std::uint8_t>(CommandKind::HotButton))
                 return std::nullopt;
             c.kind = static_cast<CommandKind>(what);
+            for (std::int32_t& v : c.values) v = r.le<std::int32_t>();
             const auto size = r.le<std::uint16_t>();
             if (size > kMaxCommandText || size > r.remaining()) return std::nullopt;
             const auto text = r.bytes(size);

@@ -4,6 +4,7 @@
 // its console move the character (as a GM's #goto) or send it to another zone. Never released: it is built beside
 // hailstone_tests.
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -14,6 +15,7 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -26,6 +28,7 @@
 #include "assets/zone.h"
 #include "core/game_dir.h"
 #include "game/collision.h"
+#include "game/spells.h"
 #include "game/zone_names.h"
 #include "mock_server/mock_eqemu.h"
 
@@ -43,6 +46,7 @@ struct Options {
     std::string game_dir;
     double chat_every = 5.0; // seconds; 0: none
     int npcs = 6;
+    int class_ = 2; // a cleric: the profile memorizes Minor Healing in the first gem
     float wander = 40.0f; // how far an NPC goes from where it stands
 };
 
@@ -57,6 +61,7 @@ void usage() {
         "  --game-dir DIR     the game folder, for the default place (default EQ_GAME_DIR)\n"
         "  --chat-every S     a chat line every S seconds (default 5; 0 none)\n"
         "  --npcs N           NPCs wandering near the character (default 6)\n"
+        "  --class N          the characters' class (default 2, cleric: the first gem's Minor Healing casts)\n"
         "Every account and password is let in. Commands while it runs: help.\n");
 }
 
@@ -152,12 +157,12 @@ public:
     explicit Program(Options o) : opt_(std::move(o)), rng_(std::random_device{}()) {}
 
     int run() {
+        game_dir_ = opt_.game_dir;
+        if (game_dir_.empty())
+            if (const char* env = std::getenv("EQ_GAME_DIR")) game_dir_ = env;
         auto place = opt_.at;
         if (!place) {
-            std::string dir = opt_.game_dir;
-            if (dir.empty())
-                if (const char* env = std::getenv("EQ_GAME_DIR")) dir = env;
-            place = floor_point(dir, opt_.zone);
+            place = floor_point(game_dir_, opt_.zone);
             if (place)
                 std::printf("mock: %s's place from its floor: %.1f, %.1f, %.1f (server x, y, z)\n", opt_.zone.c_str(),
                             (*place)[0], (*place)[1], (*place)[2]);
@@ -170,6 +175,24 @@ public:
         c.world_port = net::kWorldPort; // (where the client looks for it)
         c.any_login = true;
         c.keep_logs = false;
+        // A cast ends after the spell's cast time from the game folder's spells_us.txt (the server's timer, without
+        // the caster's focus and haste), else 3 s.
+        auto spells = std::make_shared<game::SpellTable>();
+        if (!game_dir_.empty()) {
+            try {
+                if (!spells->load(GameDir{std::filesystem::path(game_dir_)})) spells.reset();
+            } catch (const std::exception&) {
+                spells.reset();
+            }
+        } else {
+            spells.reset();
+        }
+        std::printf(spells ? "mock: casts end after the spell's cast time (spells_us.txt)\n"
+                           : "mock: no spell file (no game folder?): casts end after 3 s\n");
+        c.cast_reply = [spells](std::uint32_t id) {
+            const game::SpellData* s = spells ? spells->get(id) : nullptr;
+            return std::optional(std::chrono::milliseconds(s ? s->cast_time : 3000u));
+        };
         c.server_name = "Mock EQEmu";
         const std::uint16_t zone_id = zone_id_of(opt_.zone);
         if (!zone_id) {
@@ -180,6 +203,7 @@ public:
             test::MockCharacter ch;
             ch.name = name;
             ch.zone_id = zone_id;
+            ch.class_ = static_cast<std::uint8_t>(opt_.class_);
             ch.inventory = {test::make_item(1001, "Short Sword", 13), test::make_item(1002, "Rations", 23, 5)};
             c.characters.push_back(ch);
         }
@@ -233,6 +257,7 @@ public:
 
 private:
     Options opt_;
+    std::string game_dir_; // --game-dir, else EQ_GAME_DIR
     std::optional<test::MockEqServer> server_;
     std::mt19937 rng_;
     std::vector<Npc> npcs_;
@@ -421,6 +446,7 @@ int main(int argc, char** argv) {
             else if (a == "--game-dir") o.game_dir = std::string(value());
             else if (a == "--chat-every") o.chat_every = std::stod(std::string(value()));
             else if (a == "--npcs") o.npcs = std::stoi(std::string(value()));
+            else if (a == "--class") o.class_ = std::clamp(std::stoi(std::string(value())), 1, 16);
             else {
                 usage();
                 return a == "--help" || a == "-h" ? 0 : 2;

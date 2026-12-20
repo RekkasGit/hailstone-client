@@ -481,6 +481,23 @@ bool ClientApp::box_management(std::string_view account, net::box::Command comma
     return box_copies_->send_management(b->epoch, std::move(command));
 }
 
+bool ClientApp::send_box_key(net::box::Command command) {
+    // (false before the copy is here: the key is refused, as one not sent yet)
+    return showing_box() && box_copies_ && box_copies_->send_command(std::move(command));
+}
+
+bool ClientApp::send_box_hot_button(int bar, int button) {
+    // The display's page of that bar: the button the player sees is the one pressed (the box's pages are its own).
+    // The button as this window shows it goes with the press: one made here (dragged from a gem, the Actions window,
+    // the AA window) is not in the box's store yet, which keeps it before pressing (this window writes no file of the
+    // box's character: set_read_only).
+    const int page = actions_ui_ ? actions_ui_->hot_bar_page(bar) : -1;
+    if (page < 0) return false;
+    const auto spec = actions_ui_->hot_button_spec(bar, page, button);
+    if (!spec) return false;
+    return send_box_key({net::box::CommandKind::HotButton, *spec, {bar, page, button}});
+}
+
 void ClientApp::submit_box_line(const std::string& line) {
     if (!conn_ || !box_copies_) return refuse_box_input(); // (the copy not here yet)
     if (box_line_home(line, conn_->player_is_gm(), &conn_->strings()) == BoxLineHome::Box) {

@@ -32,6 +32,7 @@
 #include "game/hot_button_sets.h"
 #include "net/market_packets.h"
 #include "game/hotbuttons.h"
+#include "game/keymap.h"
 #include "core/game_dir.h"
 #include "game/spell_gem.h"
 #include "game/mechanics/character.h"
@@ -672,6 +673,11 @@ public:
         int g = index_after(id, "CSPW_Spell");
         if (!host.conn || g < 0 || g >= game::kSpellGems) return false;
         auto& c = *host.conn;
+        // A box shown: a left click casts there (the gem's key, CAST1 + gem); forgetting or memorizing is refused
+        // until the box takes the spell windows' actions (4e). The copy's own cast would be undone by the box's state.
+        if (host.box_key &&
+            host.box_key(right || host.cursor_spell ? -1 : static_cast<int>(game::KeyCommand::CAST1) + g))
+            return true;
         if (right) {
             // HandleSpellRightClick @0x648c10: a gem with a spell forgets it (Unmemorize); an empty one pops up the
             // spell select menu at the gem's right edge, half way down (GemMemming = the gem).

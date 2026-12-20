@@ -1,9 +1,9 @@
 #pragma once
 
-// What a window showing a headless box (step 3d, docs/research/headless-boxes.md "Attaching") lets its keys do while
-// the box is view only (until step 4 sends input to the box): the key commands that touch only this window (its
-// windows shown or hidden, the chat input, the camera, the hot bars' pages, a screenshot) act; any other (moving,
-// targeting, attacking, a hot button, sitting) would act on the copy alone and is refused.
+// Where a key command acts while a window shows a headless box (step 3d, then 4c: docs/research/headless-boxes.md
+// "Where a key acts"). The character is the box's; the view, the windows and the camera are the display's. A key
+// that only touches what the display draws acts there; a key that acts on the character goes to the box, as what
+// the box can run itself or as what the display decided from its own view.
 
 #include <algorithm>
 #include <array>
@@ -12,13 +12,17 @@
 #include <string>
 #include <string_view>
 
+#include "app/character_keys.h"
 #include "app/lua_ui_menu.h"
+#include "game/mechanics/controls.h"
 #include "game/chat_input.h"
 #include "game/keymap.h"
 #include "game/slash_commands.h"
 
 namespace hailstone::app {
 
+// The display's own keys: its windows shown or hidden, the chat input, the cameras, the hot bars' pages, a
+// screenshot. They change nothing of the character's.
 inline bool box_view_command(int command) {
     using C = game::KeyCommand;
     const auto is = [&](C c) { return command == static_cast<int>(c); };
@@ -38,6 +42,31 @@ inline bool box_view_command(int command) {
                       C::CYCLEREPLY_BACK, C::CLIP_IN, C::CLIP_OUT, C::TOGGLE_CONTEXTMENUS, C::CMD_TOGGLE_BANK_BAGS})
         if (is(c)) return true;
     return false;
+}
+
+enum class BoxKeyHome : std::uint8_t {
+    Display,   // box_view_command: acts on the display
+    Character, // the box runs it as a window would (app/character_keys.h): sent as the key command
+    Target,    // a target cycle key: picked on the display (its view: on screen, line of sight, the cycle's order),
+               // the spawn sent to the box
+    HotButton, // a hot button: sent as bar, the display's page of it, button (the box presses that button)
+    Movement,  // moving and turning: refused until step 4d (lockstep)
+    Refused,   // not sent yet: the ones that need the window's physics or world objects (duck, use) and the rest
+};
+
+inline BoxKeyHome box_key_home(int command) {
+    using C = game::KeyCommand;
+    const auto in = [&](C first, C last) {
+        return command >= static_cast<int>(first) && command <= static_cast<int>(last);
+    };
+    if (box_view_command(command)) return BoxKeyHome::Display;
+    if (in(C::HOT1_1, C::HOT10_12)) return BoxKeyHome::HotButton;
+    for (const C c : {C::TARGETPC, C::CYCLEPCTARGETS, C::TARGETNPC, C::CYCLENPCTARGETS, C::TARGETCORPSE,
+                      C::CYCLECORPSETARGETS, C::TOGGLETARGET, C::TOGGLETWOTARGETS})
+        if (command == static_cast<int>(c)) return BoxKeyHome::Target;
+    if (is_character_key(command)) return BoxKeyHome::Character;
+    if (game::mechanics::is_movement_command(command)) return BoxKeyHome::Movement;
+    return BoxKeyHome::Refused;
 }
 
 // Step 4a (docs/research/headless-boxes.md, "Commands"): where a line typed on the display runs while a box is shown.

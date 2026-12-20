@@ -432,7 +432,7 @@ void ClientApp::draw_ui(float fps, const AbilityView& ability) {
         group_ui_.draw(*conn_, ui_host_.class_colors);
         social_ui_.draw(*conn_, ui_host_.class_colors);
         if (spell_ui_) {
-            spell_ui_->draw(*conn_, stats_ui_ ? stats_ui_->character() : nullptr);
+            spell_ui_->draw(*conn_, stats_ui_ ? stats_ui_->character() : nullptr, &ui_host_.box_key);
             if (opts_.auto_cast != 0 && player_ready_) {
                 // Testing: 6 s after zoning in cast gem N (or, for -1, open the
                 // book); with --screenshot and no --frames, save the screen

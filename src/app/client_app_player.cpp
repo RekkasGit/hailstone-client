@@ -271,8 +271,9 @@ void ClientApp::follow_box_player(float dt) {
     // A box shown (step 3d): view only. The body is the box's: where its own state puts the player's spawn and facing
     // its heading, never stepped here. The camera and the mouse's look are this window's (docs/research/
     // headless-boxes.md, "Commands"): the camera turns with the box and the mouse turns it further round. The keys
-    // that touch only this window act (box_view_command: its windows, the chat input, the camera); any other press,
-    // the pad's and the scripts' too, is refused until step 4 sends it to the box.
+    // that touch only this window act; those that act on the character go to the box by their kind (step 4c,
+    // box_key_home: docs/research/headless-boxes.md "Where a key acts"); moving waits for step 4d, and the pad's and
+    // the scripts' presses are not taken.
     script_keys_.clear();
     script_key_release_.clear();
     pad_events_.clear();
@@ -291,11 +292,33 @@ void ClientApp::follow_box_player(float dt) {
     bool refused = false, acted = false;
     for (const auto& e : key_events_) {
         if (!e.down) continue;
-        if (box_view_command(e.command)) {
+        if (conn_->interface_locked() && game::key_command_needs_control(e.command)) continue; // (as key_command)
+        using H = BoxKeyHome;
+        switch (box_key_home(e.command)) {
+        case H::Display:
             key_command(e);
             acted = true;
-        } else {
-            refused = true;
+            break;
+        case H::Character:
+            refused |= !send_box_key({net::box::CommandKind::Key, {}, {e.command, 0, 0}});
+            break;
+        case H::Target: {
+            // Picked here, from this window's view (on screen, in sight, the cycle's order), as key_command picks.
+            prepare_target_cycle();
+            if (conn_->player_status().stand_state == net::kStandFreeze) break;
+            if (auto id = game::target_key_command(target_manager_, e.command, conn_->world(), eye_position()))
+                refused |= !send_box_key({net::box::CommandKind::Target, {}, {static_cast<std::int32_t>(*id), 0, 0}});
+            else
+                log::debug("box: target key {} picked nothing here", e.command);
+            break;
+        }
+        case H::HotButton: {
+            const int i = e.command - static_cast<int>(game::KeyCommand::HOT1_1);
+            refused |= !send_box_hot_button(i / 12, i % 12);
+            break;
+        }
+        case H::Movement:
+        case H::Refused: refused = true; break;
         }
     }
     key_events_.clear();
@@ -303,6 +326,7 @@ void ClientApp::follow_box_player(float dt) {
     // windows draw again. Found live: without it the inventory came up late, or a second press hid it unseen.
     if (acted) core::ui_revision::bump(core::ui_revision::Source::Ui);
     if (refused) refuse_box_input();
+    wheel_zoom(window_.input().wheel); // (the camera is this window's: its zoom too)
     place_camera(dt, box_yaw);
 }
 
@@ -940,19 +964,23 @@ void ClientApp::update_player(float dt) {
         step_pitch_ = pitch_ - step_from_pitch;
     };
     for (const auto& st : frame_steps_) run_step(st);
+    iso_turn_keys(dt);
+    wheel_zoom(in.wheel);
+    place_camera(dt);
+}
+
+void ClientApp::wheel_zoom(float wheel) {
     // The wheel (CEverQuest::MouseWheelHandler) is __ProcessMouseEvents', which stops at a locked interface. It
     // zooms between first person and the camera behind the player; in the cameras 1..5 it does nothing.
-    iso_turn_keys(dt);
     const bool wheel_zooms = !conn_->placement().active() && !ui_.wants_mouse() && mouse_wheel_zoom_ &&
                              !conn_->interface_locked();
     if (wheel_zooms && iso()) {
-        game::iso_zoom(iso_camera_, in.wheel, iso_settings_);
+        game::iso_zoom(iso_camera_, wheel, iso_settings_);
     } else if (wheel_zooms && (camera_type_ == game::kCameraFirstPerson || camera_type_ == game::kCameraWheelFollow)) {
-        const float distance = std::clamp(camera_distance_ - in.wheel * 4.0f, 0.0f, max_camera_distance_);
+        const float distance = std::clamp(camera_distance_ - wheel * 4.0f, 0.0f, max_camera_distance_);
         apply_camera_selection({distance > 0.0f ? game::kCameraWheelFollow : game::kCameraFirstPerson,
                                 distance, pad_camera_distance_});
     }
-    place_camera(dt);
 }
 
 void ClientApp::place_camera(float dt, std::optional<float> body_yaw) {

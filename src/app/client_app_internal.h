@@ -1496,6 +1496,8 @@ private:
     bool showing_box() const { return box_shown_.has_value(); }
     // The box's character follows its own state: the window's body is not stepped, the camera placed behind it.
     void follow_box_player(float dt);
+    // The mouse wheel's zoom of the camera (update_player, and a shown box's follow_box_player).
+    void wheel_zoom(float wheel);
     // update_player's end: the camera from feet_, yaw_ and pitch_ (shared with follow_box_player); the body drawn at
     // `body_yaw` when given (a box's own heading), else at the camera's.
     void place_camera(float dt, std::optional<float> body_yaw = std::nullopt);
@@ -1505,6 +1507,10 @@ private:
     // here, on the shown copy (their replies kept in box_local_chat_: the copy's own chat is let go of); any other
     // line goes to the box, whose chat lines say what came of it.
     void submit_box_line(const std::string& line);
+    // A key (step 4c, app/box_view_input.h box_key_home) or a hot button sent to the shown box; false when it could
+    // not be (no copy yet).
+    bool send_box_key(net::box::Command command);
+    bool send_box_hot_button(int bar, int button);
     // A management command (step 4b) to the set's headless box of `account` over the stream's link: false when this
     // window does not reach it (no display, or its status names no link yet).
     bool box_management(std::string_view account, net::box::Command command);

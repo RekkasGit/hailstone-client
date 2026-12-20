@@ -8,6 +8,8 @@
 #include "mock_server/profile_builder.h"
 #include "net/des.h"
 #include "net/packet_io.h"
+#include "net/social_packets.h"
+#include "net/spell_packets.h"
 
 namespace hailstone::test {
 
@@ -66,6 +68,7 @@ Spawn make_spawn(const std::string& name, std::uint32_t id, std::uint8_t npc, st
     s.gender = 0;
     s.show_helm = true;
     s.targetable = true;
+    s.targetable_with_hotkey = true; // EQEmu: on unless the NPC is flagged no_target_hotkey (Tab skips it then)
     s.show_name = true;
     s.body_type = 1;
     s.hp_percent = 100;
@@ -234,6 +237,18 @@ void MockEqServer::poll() {
     ucs.poll();
     while (auto p = ucs.take())
         if (config.keep_logs) ucs_log.push_back(*p);
+    const auto now = std::chrono::steady_clock::now();
+    while (!cast_replies_.empty() && cast_replies_.front().due <= now) {
+        const CastReply r = cast_replies_.front();
+        cast_replies_.erase(cast_replies_.begin());
+        const MockCharacter* c = character(zone_char_);
+        ManaChange m;
+        m.mana = c ? c->mana : 0;
+        m.endurance = c ? c->endurance : 0;
+        m.spell_id = r.spell;
+        m.slot = r.slot;
+        zone.send_reliable(encode(m));
+    }
 }
 
 // ---------------------------------------------------------------- login server
@@ -598,6 +613,39 @@ void MockEqServer::on_zone_packet(const AppPacket& p) {
         ++logouts;
         if (drop_on_logout) zone.send_disconnect(); // Handle_OP_Logout: Disconnect()
         break;
+    case Op::CastSpell:
+        if (config.cast_reply)
+            if (auto c = decode_cast_spell(p))
+                if (auto after = config.cast_reply(c->spell_id)) {
+                    cast_replies_.push_back({std::chrono::steady_clock::now() + *after, c->spell_id,
+                                             static_cast<std::int32_t>(c->slot)});
+                    std::stable_sort(cast_replies_.begin(), cast_replies_.end(),
+                                     [](const CastReply& a, const CastReply& b) { return a.due < b.due; });
+                }
+        break;
+    case Op::WhoAllRequest: {
+        // A zone /who (EQEmu's EntityList::ZoneWho): the one player in the zone, the character, answered at once.
+        // The strings are the who window's (title, "[level class] name (race) ZONE:" line, count footer).
+        ++who_requests;
+        const MockCharacter* c = character(zone_char_);
+        if (!c) break;
+        WhoResponse r;
+        r.title_string = 5001;
+        r.line = "---------------------------";
+        r.footer_string = 5036;
+        r.footer_count = 1;
+        WhoEntry e;
+        e.format = 5025;
+        e.name = c->name;
+        e.zone_string = 5006;
+        e.zone_id = current_zone_;
+        e.class_ = c->class_;
+        e.level = c->level;
+        e.race = c->race;
+        r.entries = {e};
+        zone.send_reliable(encode(r));
+        break;
+    }
     case Op::DeleteSpawn:
         ++own_delete_spawns;
         zone.send_disconnect(); // Handle_OP_DeleteSpawn: Disconnect()
