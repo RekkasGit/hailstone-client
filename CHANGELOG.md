@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Add-ons can draw icons above standard and custom nameplates while keeping the player's chosen layout and click area.
 
 ## 0.7.8-beta (2026-12-19)
 - On supporting servers, the Modern Server Management window can submit a quest text change or NPC rename for web review.
