@@ -26,6 +26,7 @@
 #include "mq/parse.h"
 #include "platform/tcp_socket.h"
 #include "platform/websocket.h"
+#include "plugin/imgui_compatibility.h"
 #include "plugin/native_nameplates.h"
 #include "plugin/native_plugins.h"
 #include "plugin/ui_bridge.h"
@@ -1016,6 +1017,22 @@ TEST_CASE("native plugins: a plugin built against the 0.7.1 SDK loads and finds 
     h.run("/sdk071");
     // Whole 16-byte xtarget records (remainder 0): the call reached get_xtarget_data_bulk, not a later entry.
     CHECK(h.printed_line("[Sdk071] abi 4 table 1 name Sdk071Plugin xtarget 0")); // the host table's ABI, not its own
+}
+
+TEST_CASE("native plugins: the ImGui fallback is limited to the released ABI 4 layout") {
+    constexpr plugin::ImGuiLayout released{19300, 3016, 1328, 20, 2, 2};
+    CHECK(released.accepts_legacy_plugin(4) == (sizeof(void*) == 8));
+    CHECK_FALSE(released.accepts_legacy_plugin(3));
+    CHECK_FALSE(released.accepts_legacy_plugin(5));
+    auto newer = released;
+    ++newer.version;
+    CHECK_FALSE(newer.accepts_legacy_plugin(4));
+    using Layout = plugin::ImGuiLayout;
+    for (auto field : {&Layout::io, &Layout::style, &Layout::vertex, &Layout::index, &Layout::character}) {
+        auto changed = released;
+        ++(changed.*field);
+        CHECK_FALSE(changed.accepts_legacy_plugin(4));
+    }
 }
 
 TEST_CASE("native plugins: frozen ABI 4 keeps its host prefix when the ImGui build differs") {
@@ -3554,6 +3571,28 @@ TEST_CASE("native plugins: get_scripts_config_dir gives the scripts' settings fo
     const std::string text = dir.string();
     CHECK(h.printed_line("[Probe] scripts dir " + std::to_string(text.size()) + " " + text));
     CHECK(fs::is_directory(dir));
+}
+
+TEST_CASE("native plugins: unloading one C++ wrapper keeps the other plugin's commands and TLOs") {
+    Host h(false, nullptr, HAILSTONE_CPP_PLUGIN);
+    h.approve(plugin::kCapAll);
+    fs::path peer = h.plugin_dir / "CppPeer";
+    peer.replace_extension(h.file.extension());
+    fs::copy_file(h.file, peer);
+    REQUIRE(h.plugins->load("CppWrapper"));
+    for (int pass = 0; pass < 2; ++pass) {
+        REQUIRE(h.plugins->load("CppPeer"));
+        CHECK(h.p("${PeerValue}") == "42");
+        CHECK(h.hooks.has_command("/peerhello"));
+        REQUIRE(h.plugins->unload("CppPeer"));
+        CHECK_FALSE(h.reg.has_tlo("PeerValue"));
+        CHECK_FALSE(h.hooks.has_command("/peerhello"));
+    }
+    // Check ownership through a plain C callback before invoking wrapper callbacks.
+    h.run("/cppcheckowner");
+    REQUIRE(h.printed_line("[Cpp] retained 1 1"));
+    h.run("/cpphello");
+    CHECK(h.printed_line("[Cpp] hi /cpphello '' 1"));
 }
 
 TEST_CASE("native plugins: the SDK's C++ wrapper, capturing lambdas as commands and TLOs") {

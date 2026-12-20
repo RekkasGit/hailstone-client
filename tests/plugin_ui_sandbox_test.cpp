@@ -696,6 +696,31 @@ ui.window('Legacy root',function() rootDraw=hs.InGame() and eq==nil end)
     CHECK(s.run("plugin:legacy", "return tostring(hs.ClickChild('NoWnd','X'))") == "false");
 }
 
+TEST_CASE("Plugin UI: both shipped consent windows are reserved before the first pack draw") {
+    SandboxUi s;
+    s.caps["plugin:X"] = plugin::kCapAll;
+    s.add_folder("plugin:X", R"lua(
+ui.window("Other", function()
+  MODERN = ui.Begin("Another title###modern.PluginConsent") ui.End()
+  GAMEPAD = ui.Begin("Server Plugins") ui.End()
+  ui.Begin("Ordinary") ui.End()
+end)
+)lua");
+    // No pack window has registered itself yet. Neither Begin may create the prompt.
+    ui::lua::set_consent_guard(true);
+    s.frame();
+    ui::lua::set_consent_guard(false);
+    CHECK(s.run("plugin:X", "return tostring(MODERN) .. '/' .. tostring(GAMEPAD)") == "false/false");
+    CHECK_FALSE(ImGui::FindWindowByName("Allow?###modern.PluginConsent"));
+    CHECK_FALSE(ImGui::FindWindowByName("Server Plugins"));
+    CHECK(ImGui::FindWindowByName("Ordinary") != nullptr);
+
+    // The reservation lasts only for a pending question.
+    s.frame();
+    CHECK(ImGui::FindWindowByName("Allow?###modern.PluginConsent") != nullptr);
+    CHECK(ImGui::FindWindowByName("Server Plugins") != nullptr);
+}
+
 // While the player is asked about a server's compiled plugins, no plugin can draw over the question (ui.Foreground),
 // find where it is (ui.FindWindowRect) or put the client's own prompt away (hs.WindowShown("PluginConsent")), and the
 // question's windows are raised above the rest at the end of the frame.

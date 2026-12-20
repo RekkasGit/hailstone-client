@@ -1505,10 +1505,6 @@ enum HS_AbilityKinds {
  *   int  OnPacket(int stream, int direction, HailstonePacket* p);  (HAILSTONE_CAP_PACKETS; nonzero drops it)
  *   const HailstoneHooks* hailstone_plugin_hooks(void);
  *                                   (ABI 2, HAILSTONE_CAP_EXTEND; read once after InitializePlugin)
- *
- * Up to 0.6 the three hailstone_plugin_* exports were named nmsc_plugin_*. The client takes either name;
- * HAILSTONE_PLUGIN exports both, so the plugin also loads in those clients. A plugin with hooks that should work in
- * them exports nmsc_plugin_hooks too (returning the same table).
  */
 
 
@@ -1526,14 +1522,12 @@ extern const PluginHostApi* host;
                vertex == sizeof(ImDrawVert) && index == sizeof(ImDrawIdx) && character == sizeof(ImWchar);             \
     }
 
-/* In one source file of the plugin: the two required exports (under both names, see above) and the `host`
+/* In one source file of the plugin: the two required exports and the `host`
  * global. */
 #define HAILSTONE_PLUGIN                                                                                               \
     HAILSTONE_HOST_GLOBAL                                                                                              \
     HAILSTONE_API uint32_t hailstone_plugin_abi(void) { return HAILSTONE_PLUGIN_ABI; }                                 \
-    HAILSTONE_API void hailstone_plugin_set_host(const PluginHostApi* h) { host = h; }                                 \
-    HAILSTONE_API uint32_t nmsc_plugin_abi(void) { return HAILSTONE_PLUGIN_ABI; }                                      \
-    HAILSTONE_API void nmsc_plugin_set_host(const PluginHostApi* h) { host = h; }
+    HAILSTONE_API void hailstone_plugin_set_host(const PluginHostApi* h) { host = h; }
 
 /* MQ-style helpers over `host` (plain C). */
 #include <stdarg.h>

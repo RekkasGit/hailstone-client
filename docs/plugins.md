@@ -110,7 +110,7 @@ While the question is up its window is raised above all others each frame. No pl
 
 - draw over all windows (`ui.Foreground` is refused them);
 - find where the question is (`ui.FindWindowRect`);
-- draw into it: `ui.Begin` on the question's window (or the client's prompt's name, even before its first frame)
+- draw into it: `ui.Begin` on the question's window (including both built-in packs and the native prompt before their first frame)
   returns not visible and begins nothing, `ui.BeginChild` inside it likewise, and `ui.End` cannot close it.
 
 What a draw function leaves open is dropped when it returns. Only the pack's own code can replace the client's prompt
@@ -145,7 +145,7 @@ The packs (`ui/modern/pluginconsent.lua`, the Gamepad UI's `dialogs.lua`) use tw
   `hs.AddonPolicyAction`: plugin code, another Lua state with the hs API, and an interface Hailstone does not ship get
   false.
 
-Both packs keep Allow and Don't allow off for a second after a question shows or changes. Plugin code gets nil.
+Both packs and the native prompt keep Allow and Don't allow disabled for one second when a question opens or changes. Closing the prompt without answering works immediately. Plugin code gets nil.
 Without a pack window (`hs.ReplaceWindow("PluginConsent")`) the client draws its own.
 
 ## For players
@@ -1097,9 +1097,15 @@ a related service elsewhere.
 - `item_flags`, `item_description_append`, `item_presentation_revision` and `loot_confirmation`
 - `world_frame`, `world_frame_result`, `zone_display_name`, `spell_id_limit`, `aa_string` and `nameplate_status`
 
-The baseline in `tools/data/public_api.json` covers the current ABI 4 declarations. An intentional break
-before 1.0 needs explicit review, a migration and a baseline update together. Keep existing `mq` names and
-value kinds when extending the script module. Entries starting with an underscore are implementation details.
+ABI 4 is the compatibility baseline for 0.8. Keep it for additive changes. A change that cannot preserve the
+published ABI needs a new ABI number, explicit review and a migration plan. Existing ABI 4 binaries must
+retain their original entry points and behavior. The ImGui build requirements below apply separately.
+The 0.8 baseline starts with the Hailstone export names. See the migration below for older add-ons.
+
+The [compatibility checks](ci.md) pin declarations and loader callbacks in `tools/data/public_api.json`.
+Add compatible entries to the snapshot in the same change. Keep existing `mq` and `hailstone` names,
+value kinds, argument order, result counts, units, indexing and callback lifetimes. Give incompatible
+behavior a new name. Entries starting with an underscore are implementation details.
 
 ### Building a plugin
 
@@ -1209,7 +1215,11 @@ HAILSTONE_API void ShutdownPlugin(void) { bot.reset(); hs::RemoveAllCommands(); 
 Only C function pointers and `void*` cross into the client: the callables stay in the plugin, one registry per plugin
 binary, so a plugin built with the wrapper loads in any client of its ABI, whatever compiler built either. A handler
 may remove or replace itself while it runs, and the wrapper catches what a handler throws. Call it on the client's
-thread, as the rest of the host table; remove what captures an object before the object goes.
+thread, as the rest of the host table. Remove what captures an object before the object goes.
+
+Rebuild C++ add-ons with the 0.8 SDK to isolate their callback registries. On Linux the loader could merge
+registries built with earlier headers. Unloading one add-on could then remove another's commands and TLOs.
+The fix lives in the header and requires no change to the C ABI.
 
 #### Colour codes
 
@@ -1322,17 +1332,16 @@ gives the stock answer), chat and log say so once, and one out of `InitializePlu
 unloads the plugin with everything it registered. That is best effort: an exception crossing a C interface is
 undefined behaviour, and one from another compiler or runtime may end the client.
 
-#### The names up to 0.6
+#### Migrating plugins from 0.6 and earlier
 
-The SDK was `nmsc_plugin.h` and `nmsc_byte_io.h`, with `NmscHost` and the other `Nmsc*` types, the `NMSC_*` macros,
-the global `nmsc`, the namespace `nmsc` for `ByteReader` / `ByteWriter`, and the exports `nmsc_plugin_abi`,
-`nmsc_plugin_set_host` and `nmsc_plugin_hooks`.
+0.8 removes the old headers and accepts only the Hailstone entry points. Rebuild plugins that only
+export `nmsc_plugin_abi` and `nmsc_plugin_set_host`. A plugin already exporting both sets of names
+continues to load. The host only reads hooks from `hailstone_plugin_hooks`.
 
-- Old source builds unchanged (the old headers in `sdk/` add the old names). `nmsc` is a macro for `host`; define
-  `NMSC_NO_OLD_GLOBAL` before the include to free the name.
-- Old binaries load unchanged: the client tries each export's new name, then its old one.
-- `HAILSTONE_PLUGIN` exports the two required functions under both names, so new plugins load in a 0.6 client too;
-  one with hooks for 0.6 exports `nmsc_plugin_hooks` as well.
+- Include `hailstone_plugin.h` and, for C++ byte readers and writers, `hailstone_byte_io.h`.
+- Replace `NmscHost` with `PluginHostApi`, other `Nmsc` type prefixes with `Hailstone`, and `NMSC_`
+  macros with `HAILSTONE_`. Use `host` for the host pointer and `hailstone::` for byte readers and writers.
+- Put `HAILSTONE_PLUGIN` in one source file. Rename any `nmsc_plugin_hooks` export to `hailstone_plugin_hooks`.
 
 #### Building a plugin
 
@@ -1352,11 +1361,13 @@ the draw callbacks), so the client does not call `OnUpdateImGui` of a plugin bui
 plugin loads), and `imgui_context` and `web_view` give such a plugin nothing. Rebuild it against this SDK.
 
 Compile with `IMGUI_DISABLE_OBSOLETE_FUNCTIONS` and the same ImGui options as the client. In one C++ source
-file include `imgui.h` and put `HAILSTONE_PLUGIN_IMGUI` alongside `HAILSTONE_PLUGIN`. Its optional export
+file include `imgui.h` and put `HAILSTONE_PLUGIN_IMGUI` alongside `HAILSTONE_PLUGIN` for new native drawing code. Its export
 `hailstone_plugin_imgui_compatible` compares the version number and the sizes of the IO, style, vertex, index
 and character types before the client supplies the host table. A mismatch disables `OnUpdateImGui`,
 `imgui_context`, `ui_font`, `ui_icon` and `web_view`. Other services, including Lua windows and options, remain
-available. ABI 4 plugins without the export still use the documented build by agreement. Older clients ignore
+available. For older ABI 4 plugins without the export, the host permits native drawing only on the original
+64-bit Dear ImGui 1.93.0 layout (respectively 3016, 1328, 20, 2 and 2 bytes). If the host upgrades ImGui or
+changes these sizes, rebuild the plugin with the matching headers and the export. Older clients ignore
 the export. Matching sizes cannot detect every configuration mismatch.
 
 Balance every window and stack in the callback. On return, including a caught exception, the client asks ImGui

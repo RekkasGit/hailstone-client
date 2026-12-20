@@ -16,6 +16,7 @@
 
 #include "app/addon_install.h"
 #include "app/autoexec.h"
+#include "app/plugin_consent_delay.h"
 #include "core/file_writer.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
@@ -136,6 +137,7 @@ struct Automation::Impl {
     fs::path class_names_dir; // the server folder the class names were given on (game/eq_names.h)
     char run_name[128] = {};
     std::chrono::steady_clock::time_point consent_checked{};
+    PluginConsentDelay consent_delay;
     // The dev window's compiled plugins: NativePlugins::list() reads and hashes every plugin file and reads the
     // approvals file, so it is asked once a second (and at once after a button there), not every frame.
     std::vector<plugin::NativePlugins::Info> dev_plugins;
@@ -721,9 +723,12 @@ void Automation::Impl::consent_window() {
     ImGui::SetNextWindowBgAlpha(0.95f);
     bool open = true;
     const plugin::ConsentWording words = plugin::consent_wording(*prompt, server);
-    ImGui::Begin((words.title + ui::lua::kConsentWindowId).c_str(), &open,
-                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse);
+    const bool visible = ImGui::Begin((words.title + ui::lua::kConsentWindowId).c_str(), &open,
+                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
+                                          ImGuiWindowFlags_NoCollapse);
     ui::lua::guard_current_window();
+    const bool armed = visible &&
+                       consent_delay.armed(prompt->serial, ImGui::GetFrameCount(), std::chrono::steady_clock::now());
     ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
     ImGui::TextUnformatted(words.intro.c_str());
     ImGui::PopTextWrapPos();
@@ -737,9 +742,11 @@ void Automation::Impl::consent_window() {
     ImGui::TextDisabled("Your answer is kept for this server. The add-on list on the login screen can change it.");
     ImGui::PopTextWrapPos();
     const float em = ImGui::GetFontSize();
-    if (ImGui::Button("Allow", ImVec2(em * 7.0f, 0.0f))) plugins->answer_consent(true);
+    ImGui::BeginDisabled(!armed);
+    if (ImGui::Button("Allow", ImVec2(em * 7.0f, 0.0f)) && armed) plugins->answer_consent(true);
     ImGui::SameLine();
-    if (ImGui::Button("Don't allow", ImVec2(em * 7.0f, 0.0f))) plugins->answer_consent(false);
+    if (ImGui::Button("Don't allow", ImVec2(em * 7.0f, 0.0f)) && armed) plugins->answer_consent(false);
+    ImGui::EndDisabled();
     ImGui::End();
     if (!open) plugins->answer_consent(std::nullopt);
 }

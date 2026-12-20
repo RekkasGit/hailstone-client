@@ -182,10 +182,24 @@ expect(mq, "string", "luaDir configDir")
 expect(mq.imgui, "function", "init destroy exists")
 expect(mq.web, "function", "available open navigate nav close eval post text messages state tabs view")
 expect(mq.LinkTypes, "number", "Item Player Spam Achievement Dialog Command Spell Faction Invalid")
+local hs = require("hailstone")
+assert(hs == hailstone)
+expect(hs, "function", [[hooks map_policy map_visible set_active set_flag set_addon_ucs_per_minute
+    set_player_classes set_class_name register_class set_character_classes set_pet_list set_vitals
+    on_packet send_packet server_message on_server_message ucs_channel ucs_status ucs_send ucs_subscribe
+    ui_function option menu ui_contribution remove_ui_contribution player spawn spawns spell item buff
+    xtarget raid eqstr zone_name server chat chat_group server_dir server_rule hold_autoskill autoskill_list
+    alt_abilities train_aa use_ability character_dir right_click_item close_spell_book clear_spell_recovery
+    set_window_pet inspect_item max_camera_distance set_max_camera_distance]])
+expect(hs, "number", [[RAID_LEADER RAID_GROUP_LEADER RAID_MAIN_ASSIST RAID_MARKER RAID_WAYPOINTER
+    RAID_LOOTER RAID_PRESENT RAID_ME]])
+expect(hs, "table", "nameplates")
+expect(hs.nameplates, "function", "Register Unregister MeasureText SpellIcon")
+expect(hs.nameplates, "number", "version")
 print("contract checked")
 )lua");
     REQUIRE(h.scripts->run("contract", {}));
-    h.pulses(1);
+    h.finish("contract");
     CHECK(h.printed_line("contract checked"));
 }
 
@@ -315,6 +329,41 @@ print('references restored')
     net::GameConnectionTestAccess::set_server_rules(*h.world.conn, std::nullopt);
     h.pulses(1, 10);
     CHECK(h.printed_line("references restored"));
+}
+
+TEST_CASE("MQ Lua: missing hailstone lookups return one nil even when forwarded") {
+    Host h;
+    std::string script = R"lua(
+local hs = require('hailstone')
+local function missing(name, ...)
+    assert(select('#', ...) == 1 and (...) == nil, name)
+end
+missing('spawn', hs.spawn(99999))
+missing('spell', hs.spell(45000))
+missing('item', hs.item(24, 1))
+missing('buff', hs.buff(2))
+missing('out of range buff', hs.buff(0))
+missing('xtarget', hs.xtarget(0))
+missing('eqstr', hs.eqstr(99999999))
+)lua";
+    SUBCASE("in game") {
+        script += R"lua(
+assert(hs.spawn(10).id == 10 and hs.spell(11).id == 11)
+assert(hs.item(24, 0).id == 5001 and hs.buff(1).spell_id == 11)
+)lua";
+    }
+    SUBCASE("without a connection") {
+        h.ctx.conn = nullptr;
+        script += R"lua(
+missing('player', hs.player())
+missing('raid', hs.raid())
+assert(#hs.spawns() == 0)
+)lua";
+    }
+    h.write("lookups.lua", script + "print('lookups checked')");
+    REQUIRE(h.scripts->run("lookups", {}));
+    h.finish("lookups");
+    CHECK(h.printed_line("lookups checked"));
 }
 
 TEST_CASE("MQ Lua: spell data exposes raw display fields") {

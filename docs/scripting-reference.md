@@ -895,6 +895,12 @@ code. A script that registers any of these stays loaded after its main chunk ret
 
 ### Reading the game (`read`)
 
+Starting in 0.8, a missing `spawn`, `spell`, `item`, `buff`, `xtarget` or `eqstr` returns one `nil`.
+The same applies to `player()` and `raid()` without a connection. Earlier builds returned no values
+in these cases. Assignment works the same, but `select('#', hailstone.spawn(id))` now returns 1
+even when the spawn is missing. List calls such as `spawns()` still return an empty table when
+there are no entries. Missing the required permission still raises an error.
+
 | Function | Gives |
 |---|---|
 | `player()` | `{spawn_id, name, level, race, class, visible_class, class_mask, cur_hp, max_hp, cur_mana, max_mana, cur_endurance, max_endurance, target_id, zone_id, game_state, in_group, in_raid, spell_book_open, buff_slots, xtarget_slots, casting_spell_id, scribing_spell_id, stand_state, pet_id, filter_pc_spells, in_zone, aa_points, aa_spent}`; `cur_hp` / `max_hp` include the items' HP |

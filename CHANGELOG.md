@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **Plugin migration:** 0.8 removes the old `nmsc` headers and exports. Plugins with only those names must [migrate and rebuild](docs/plugins.md#migrating-plugins-from-06-and-earlier).
+- The Hailstone ABI 4 table layout remains compatible. Rebuild C++ plugins with the updated SDK to keep their commands and TLOs independent when another plugin unloads on Linux.
+- Native ImGui plugins without a compatibility export use only the original ABI 4 ImGui layout. Other plugin services remain available.
+- Missing Lua `hailstone` lookups now pass exactly one `nil` to callers, including when forwarded as function arguments.
+- The native plugin prompt waits one second before taking an answer. Both built-in packs reserve their prompt windows before the first draw. The client refuses versioned shared libraries in server file transfers.
 - The item window now shows the names of two-handed weapons, shields and augments in red when your class cannot use them.
 - Add-ons can draw icons above standard and custom nameplates while keeping the player's chosen layout and click area.
 - `/nav` walks (and add-ons that use them, such as Auto Combat) open a door every time they pass it. Before, a door passed more than twice in 2 minutes stayed shut and the walk ran into it. Only shutting a door to make way is still limited, to once in 2 minutes; a shut held back is now logged.

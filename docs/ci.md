@@ -8,7 +8,7 @@ into `tools/checks.sh`, not into the workflow alone.
 - `core-names`: `tools/check_core_names.py` checks that the client's sources name no server outside comments. Lua
   long strings and C++ raw strings count as code, and Objective-C++ and the ini, JSON and text files under those
   folders are scanned too.
-  - The old names pass only in their own spellings (`nmsc`, `nmsc_`, `nmsc::`, `NMSC_`, the SDK's `Nmsc<Word>`,
+  - The old names pass only in their own spellings (`nmsc`, `NMSC_`,
     `nms-client`), so `NMSChat`, `kNmsCombatOp`, `HSNMS_OP` or `kHSNMSFlag` fails (tests/server_tools_test.cpp).
   - A digit separator (`1'000`) opens no character literal, so a comment after it is still one.
   - The build files and `tools/` are not scanned: `CMakeLists.txt` names the NMS plugin's clone on purpose
@@ -36,13 +36,19 @@ into `tools/checks.sh`, not into the workflow alone.
   - `tools/gen_ui_api_docs.py --check` (`docs/ui-api-reference.md`; it links each binding's file, not a line, so
     unrelated edits do not make it stale).
   - `tools/check_public_api.py` compares the plugin SDK and UI catalog with `tools/data/public_api.json`.
-    New names and table tails are allowed. It checks the main and included SDK declarations, the upscaler,
-    enum values, exports, packing, widget registrations, UI aliases, constants, outer gates and hook policies.
+    It checks the main and included SDK declarations, the upscaler, enum values, exports, packing,
+    native loader callback names and signatures, widget registrations, UI aliases, constants, outer gates
+    and hook policies. It records script module `hailstone` registrations, including their kinds, the
+    mapping of raid flags to SDK constants and the `nameplates` table members and version.
     It also records documented call parameters and direct Lua stack operations as change signals. This check
     cannot prove compiler-specific offsets, callback behavior or all return paths. Keep the compiled older
-    plugin fixtures, widget value checks and both pack tests. The MQ Lua test loads the actual module and
-    checks member kinds. Compare `python3 tools/check_public_api.py --snapshot` with the saved file.
-    Review the API and any migration before accepting a changed baseline.
+    plugin fixtures, widget value checks and both pack tests. The MQ Lua test loads both `mq` and
+    `hailstone` and checks member kinds.
+  - Add new names and append table entries with a matching snapshot in the same change. Run
+    `python3 tools/check_public_api.py --update` and review the diff. This accepts compatible additions
+    only. CI fails on a stale snapshot so every addition gets checked from then on. Use
+    `python3 tools/check_public_api.py --snapshot` to inspect the current declarations without writing.
+    Review any incompatible change and its migration under the [plugin compatibility rules](plugins.md#compatibility-baseline).
   - The Python tests of those tools and of `tools/make_addon.py`'s UI, animation and autoload packages
     (`tests/test_public_api.py`, `test_migrate_ui_api.py`, `test_gen_ui_api_docs.py`, `test_make_addon_ui.py`,
     `test_make_animation_addon.py`, `test_make_addon_simple.py`, `test_make_addon_autoload.py`).

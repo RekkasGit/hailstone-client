@@ -1305,10 +1305,16 @@ int l_remove_ui_contribution(lua_State* L) {
 
 // ---------------------------------------------------------------- read
 
+// Forwarding a missing lookup as the last argument must still pass one value.
+int missing_read(lua_State* L) {
+    lua_pushnil(L);
+    return 1;
+}
+
 int l_player(lua_State* L) {
     need_cap(L, plugin::kCapRead, "hailstone.player");
     const net::GameConnection* c = readable(Script::of(L));
-    if (!c) return 0;
+    if (!c) return missing_read(L);
     const auto& ps = c->player_status();
     lua_createtable(L, 0, 20);
     set_int(L, "spawn_id", c->world().player_id);
@@ -1349,9 +1355,9 @@ int l_player(lua_State* L) {
 int l_spawn(lua_State* L) {
     need_cap(L, plugin::kCapRead, "hailstone.spawn");
     const net::GameConnection* c = readable(Script::of(L));
-    if (!c) return 0;
+    if (!c) return missing_read(L);
     auto it = c->world().spawns.find(static_cast<std::uint32_t>(luaL_checkinteger(L, 1)));
-    if (it == c->world().spawns.end()) return 0;
+    if (it == c->world().spawns.end()) return missing_read(L);
     push_spawn(L, it->second);
     return 1;
 }
@@ -1378,7 +1384,7 @@ int l_spawns(lua_State* L) {
 int l_raid(lua_State* L) {
     need_cap(L, plugin::kCapRead, "hailstone.raid");
     const net::GameConnection* c = readable(Script::of(L));
-    if (!c) return 0;
+    if (!c) return missing_read(L);
     const plugin::RaidSnapshot raid = plugin::build_raid_snapshot(*c);
     lua_createtable(L, 0, 21);
     set_bool(L, "active", raid.active);
@@ -1436,7 +1442,7 @@ int l_spell(lua_State* L) {
     need_cap(L, plugin::kCapRead, "hailstone.spell");
     const net::GameConnection* c = readable(Script::of(L));
     const game::SpellData* s = c ? c->spell_table().get(static_cast<std::uint32_t>(luaL_checkinteger(L, 1))) : nullptr;
-    if (!s) return 0;
+    if (!s) return missing_read(L);
     lua_createtable(L, 0, 12);
     set_int(L, "id", s->id);
     set_str(L, "name", s->name);
@@ -1501,7 +1507,7 @@ int l_item(lua_State* L) {
     }
     const net::GameConnection* c = readable(Script::of(L));
     const net::Item* it = c ? c->inventory().at(slot) : nullptr;
-    if (!it) return 0;
+    if (!it) return missing_read(L);
     push_item(L, *it, c);
     return 1;
 }
@@ -1511,9 +1517,9 @@ int l_buff(lua_State* L) {
     need_cap(L, plugin::kCapRead, "hailstone.buff");
     const net::GameConnection* c = readable(Script::of(L));
     const lua_Integer i = luaL_checkinteger(L, 1);
-    if (!c || i < 1 || static_cast<std::size_t>(i) > c->spell_state().buffs.size()) return 0;
+    if (!c || i < 1 || static_cast<std::size_t>(i) > c->spell_state().buffs.size()) return missing_read(L);
     const game::BuffSlot& b = c->spell_state().buffs[static_cast<std::size_t>(i - 1)];
-    if (b.empty()) return 0;
+    if (b.empty()) return missing_read(L);
     lua_createtable(L, 0, 4);
     set_int(L, "spell_id", b.spell);
     set_int(L, "tics", b.tics);
@@ -1527,7 +1533,7 @@ int l_xtarget(lua_State* L) {
     need_cap(L, plugin::kCapRead, "hailstone.xtarget");
     const net::GameConnection* c = readable(Script::of(L));
     const lua_Integer i = luaL_checkinteger(L, 1);
-    if (!c || i < 1 || static_cast<std::size_t>(i) > c->xtargets().slots.size()) return 0;
+    if (!c || i < 1 || static_cast<std::size_t>(i) > c->xtargets().slots.size()) return missing_read(L);
     const game::XTargetSlot& x = c->xtargets().slots[static_cast<std::size_t>(i - 1)];
     lua_createtable(L, 0, 4);
     set_int(L, "type", x.type);
@@ -1542,7 +1548,7 @@ int l_eqstr(lua_State* L) {
     need_cap(L, plugin::kCapRead, "hailstone.eqstr");
     const net::GameConnection* c = readable(Script::of(L));
     const auto id = static_cast<std::uint32_t>(luaL_checkinteger(L, 1));
-    if (!c || !c->strings().has(id)) return 0;
+    if (!c || !c->strings().has(id)) return missing_read(L);
     // Every argument made text on the stack first: a __tostring may raise, and that longjmp would skip the vector.
     const int top = lua_gettop(L);
     const int last = std::min(top, 17);

@@ -60,6 +60,7 @@
 #include "net/chat_server.h"
 #include "net/game_connection.h"
 #include "net/social_packets.h"
+#include "plugin/imgui_compatibility.h"
 #include "plugin/native_nameplates.h"
 #include "plugin/lua_value.h"
 #include "plugin/plugin_tcp.h"
@@ -336,7 +337,7 @@ struct Loaded {
     bool ucs_joined_only = false;
     void (*update_imgui)() = nullptr;
     std::uint32_t built_abi = 0; // the ABI the plugin reported
-    bool imgui_layout_matches = true; // ABI 4 plugins without the optional export use the documented build
+    bool imgui_layout_matches = false;
     int (*packet)(int, int, HailstonePacket*) = nullptr;
     const HailstoneHooks* (*hooks_fn)() = nullptr;
 
@@ -3770,11 +3771,6 @@ unsigned char* acquire_bulk_buffer_entry(void* h, int32_t* size) {
 template <typename F> F symbol(void* lib, const char* name) {
     return reinterpret_cast<F>(platform::library_symbol(lib, name));
 }
-// One of the SDK's own exports: hailstone_plugin_<what>, or nmsc_plugin_<what> as plugins built up to 0.6 name it.
-template <typename F> F sdk_symbol(void* lib, const std::string& what) {
-    if (F f = symbol<F>(lib, ("hailstone_plugin_" + what).c_str())) return f;
-    return symbol<F>(lib, ("nmsc_plugin_" + what).c_str());
-}
 
 } // namespace
 
@@ -4176,12 +4172,12 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     if (!p.lib) return refuse(std::format("{} did not load: {}", name, load_error));
     if (const std::size_t removed = remove_other_copies(copy))
         log::info("plugin {}: removed {} copies of its earlier builds from the plugin cache", name, removed);
-    auto abi = sdk_symbol<std::uint32_t (*)()>(p.lib, "abi");
-    auto set_host = sdk_symbol<void (*)(const PluginHostApi*)>(p.lib, "set_host");
+    auto abi = symbol<std::uint32_t (*)()>(p.lib, "hailstone_plugin_abi");
+    auto set_host = symbol<void (*)(const PluginHostApi*)>(p.lib, "hailstone_plugin_set_host");
     if (!abi || !set_host) {
         platform::unload_library(p.lib);
         return refuse(name +
-                      " is not a Hailstone plugin (no hailstone_plugin_abi / hailstone_plugin_set_host; use HAILSTONE_PLUGIN)");
+                      " is not a Hailstone plugin (missing hailstone_plugin_abi or hailstone_plugin_set_host; rebuild with HAILSTONE_PLUGIN)");
     }
     // Older ABIs load (the tables only grow at their end); a newer one needs a newer client.
     std::uint32_t got = 0;
@@ -4194,12 +4190,15 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
         return refuse(std::format("{} was built for plugin ABI {}, this client has {}", name, got, HAILSTONE_PLUGIN_ABI));
     }
     p.built_abi = got;
+    constexpr ImGuiLayout layout{IMGUI_VERSION_NUM, sizeof(ImGuiIO), sizeof(ImGuiStyle), sizeof(ImDrawVert),
+                                 sizeof(ImDrawIdx), sizeof(ImWchar)};
     using CheckImGui = int (*)(std::uint32_t, std::size_t, std::size_t, std::size_t, std::size_t, std::size_t);
     if (auto check = symbol<CheckImGui>(p.lib, "hailstone_plugin_imgui_compatible")) {
         p.imgui_layout_matches = guarded(p, "hailstone_plugin_imgui_compatible", [&] {
-            return check(IMGUI_VERSION_NUM, sizeof(ImGuiIO), sizeof(ImGuiStyle), sizeof(ImDrawVert), sizeof(ImDrawIdx),
-                         sizeof(ImWchar)) != 0;
+            return check(layout.version, layout.io, layout.style, layout.vertex, layout.index, layout.character) != 0;
         });
+    } else {
+        p.imgui_layout_matches = layout.accepts_legacy_plugin(got);
     }
     p.initialize = symbol<void (*)()>(p.lib, "InitializePlugin");
     p.shutdown = symbol<void (*)()>(p.lib, "ShutdownPlugin");
@@ -4218,7 +4217,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
         log::warn("plugin {}: incompatible Dear ImGui layout (plugin ABI {}, host ImGui {}), skipping OnUpdateImGui",
                   name, got, IMGUI_VERSION);
     p.packet = symbol<int (*)(int, int, HailstonePacket*)>(p.lib, "OnPacket");
-    p.hooks_fn = sdk_symbol<const HailstoneHooks* (*)()>(p.lib, "hooks");
+    p.hooks_fn = symbol<const HailstoneHooks* (*)()>(p.lib, "hailstone_plugin_hooks");
 
     p.table.abi = HAILSTONE_PLUGIN_ABI;
     p.table.size = sizeof(PluginHostApi);
