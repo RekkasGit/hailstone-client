@@ -394,6 +394,17 @@ std::string_view escape_controls(std::string_view message, std::string& scratch)
     return scratch;
 }
 
+void console_line(std::string_view message) {
+    if (!g_console.load()) return;
+    std::string escaped;
+    message = escape_controls(message, escaped);
+    std::lock_guard lock(g_mutex);
+    char when[kStampSize];
+    stamp(when);
+    std::fprintf(stdout, "%s[%s] %.*s\n", when, tag(Level::Info), static_cast<int>(message.size()), message.data());
+    std::fflush(stdout);
+}
+
 void write(Level level, std::string_view message) {
     if (level < g_level.load()) return;
     std::string escaped; // empty, so no allocation, unless the message has a control character

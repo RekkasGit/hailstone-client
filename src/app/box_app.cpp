@@ -847,7 +847,7 @@ void BoxLogin::update_connection() {
     // it was made. Without a stream it is let go so it does not pile up.
     while (auto c = conn_->poll_chat()) {
         // The lines worth a glance in the console too (box.console_chat): tells, yells, the camp's countdown ...
-        if (setup_.console_chat.shows(*c)) log::info("{}", box_console_line(*c));
+        if (setup_.console && setup_.console_chat.shows(*c)) setup_.console(box_console_line(*c));
         if (streamer_) streamer_->chat(std::move(*c));
     }
     body_.update(*conn_, steps,
@@ -1014,6 +1014,7 @@ int run_box(const BoxOptions& options) {
     setup.profile_id = profile->id;
     setup.profile_name = profile->name;
     setup.console_chat = box_console_chat(config.get_string("box.console_chat", kBoxConsoleChatDefault));
+    setup.console = [](const std::string& line) { log::console_line(line); };
     for (const auto& word : setup.console_chat.unknown)
         log::warn("box: box.console_chat: \"{}\" is not a chat channel (tell, group, raid, guild, shout, system, say, "
                   "auction, ooc, emote, combat, spell, other, scripts or none)", word);

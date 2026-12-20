@@ -83,13 +83,20 @@ struct BoxRig {
     // `files`: a real game folder (the zone's collision loads), else an empty one.
     // `automation`: the plugins and scripts, from `data` (a scratch folder), starting `scripts`; else none, so a test
     // never reads the player's own folders.
+    // `console`: the box's console lines (box.console_chat's default kinds); none without.
     BoxRig(std::string character, MockConfig config = MockConfig::standard(), const GameDir* files = nullptr,
-           const std::filesystem::path* data = nullptr, std::string scripts = {})
+           const std::filesystem::path* data = nullptr, std::string scripts = {},
+           std::function<void(const std::string&)> console = {})
         : server(std::move(config)), game(dir.path()),
-          box(files ? *files : game, setup(std::move(character), data, std::move(scripts))) {}
+          box(files ? *files : game, setup(std::move(character), data, std::move(scripts), std::move(console))) {}
 
-    app::BoxLogin::Setup setup(std::string character, const std::filesystem::path* data, std::string scripts) {
+    app::BoxLogin::Setup setup(std::string character, const std::filesystem::path* data, std::string scripts,
+                               std::function<void(const std::string&)> console) {
         app::BoxLogin::Setup s;
+        if (console) {
+            s.console_chat = app::box_console_chat(app::kBoxConsoleChatDefault);
+            s.console = std::move(console);
+        }
         s.automation = data != nullptr;
         if (data) {
             s.data_dir = *data / "data";
@@ -303,6 +310,26 @@ TEST_CASE("box: its console shows the chat kinds box.console_chat names; a scrip
     CHECK(app::box_console_line(line(K::Shout, "Bob shouts, 'look: \x12" + tag + "\x12!'")) ==
           "[shout] Bob shouts, 'look: Rusty Sword!'");
     CHECK(game::item_tags_as_text("odd \x12not a link\x12 and \x12unclosed") == "odd not a link and \x12unclosed");
+}
+
+TEST_CASE("box: the server's tells and shouts reach the box's console; its OOC does not, by default") {
+    std::vector<std::string> console;
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, nullptr, {},
+               [&](const std::string& line) { console.push_back(line); });
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    const auto has = [&](std::string_view text) {
+        return std::any_of(console.begin(), console.end(),
+                           [&](const std::string& l) { return l.find(text) != std::string::npos; });
+    };
+    rig.server.chat("Mock_Friend", 7, "a tell for you", "Gennro");
+    rig.server.chat("Mock_Player", 3, "a shout for all");
+    rig.server.chat("Mock_Player", 5, "an ooc line");
+    REQUIRE(rig.until([&] { return has("a tell for you") && has("a shout for all"); }));
+    for (int i = 0; i < 10; ++i) rig.step();
+    CHECK_FALSE(has("an ooc line"));
+    INFO(console.front());
+    CHECK(console.front().starts_with("[tell] "));
 }
 
 TEST_CASE("box: a display's command runs once, attached, in the zone it was typed in; a new display counts again") {

@@ -155,8 +155,10 @@ public:
         std::optional<std::string> plugin_autoload, script_autoload; // else hailstone.ini's (plugins.autoload ...)
         std::optional<bool> actors_network;                          // else hailstone.ini's actors.network
         net::ConnectionOptions options;
-        // The chat lines its console (and log) shows (app/box_console.h, box.console_chat); none unset (tests).
+        // The chat lines its console shows (app/box_console.h, box.console_chat), and where each goes (the console
+        // alone, log::console_line: never the log file); unset, none (tests set one).
         BoxConsoleChat console_chat;
+        std::function<void(const std::string&)> console;
         // Tests: the mock world listens on a port of its own, not the ticket's 9000.
         std::function<void(net::WorldTicket&)> adjust_ticket;
     };

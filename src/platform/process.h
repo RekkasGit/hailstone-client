@@ -67,6 +67,12 @@ std::FILE* open_c_file(const std::filesystem::path& path, const char* mode);
 // it does nothing and returns true.
 bool attach_parent_console();
 
+// Windows: a console program started with its standard output and error sent to NUL (the box set's launcher starts
+// every program so, platform/child_processes.h) still gets a console window of its own, which then stays black. Sends
+// both to that console instead. A stream redirected to a file or a pipe, or already the console, is left as it is;
+// without a console window, and elsewhere, nothing is done.
+void use_own_console_for_output();
+
 // The title of the console this process writes to (a headless box's window: its character): SetConsoleTitleW on
 // Windows; elsewhere the terminal's title escape, written only when stdout is a terminal. Nothing without a console.
 void set_console_title(std::string_view title);

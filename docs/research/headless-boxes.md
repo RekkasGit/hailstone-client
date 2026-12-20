@@ -271,10 +271,13 @@ change is logged too, so the box's console shows what the launcher's panel shows
 (step 4b's note); anywhere else it ends at once.
 
 The console shows more than the status (asked for 2026-12-19): its title names the character ("Gennro - Hailstone
-box"; the account until one is in the world), and the chat lines worth a glance are logged there too, one a line with
-their kind first (`[tell] Fippy tells you, 'hi'`, an item link as its name): the kinds `box.console_chat` in
+box"; the account until one is in the world), and the chat lines worth a glance are printed there too (the console
+alone, `log::console_line`: other players' words never go in the log files), one a line with their kind first (`[tell] Fippy tells you, 'hi'`, an item link as its name): the kinds `box.console_chat` in
 hailstone.ini names (`app/box_console.h`; unset, tells, group, raid, guild, shouts and system lines such as the camp's
-countdown; `none` for none). The plugins' and scripts' own output is left out unless the list has `scripts`.
+countdown; `none` for none). The plugins' and scripts' own output is left out unless the list has `scripts`. Found live on Windows: the console stayed black, status
+lines too, because the launcher starts every program with its output sent to NUL (`platform/child_processes.cpp`, so
+a window started from Explorer can start others); the box now sends its output to its own console window when it has
+one and its output goes nowhere (`platform::use_own_console_for_output`).
 
 Management commands move to the stream's link in step 4. A box set's entry says whether it starts as a box or a window, so the
 two can be mixed while this is built. As in the previous work, every password is checked in the keyring before any

@@ -250,6 +250,22 @@ std::string system_description() {
     return out;
 }
 
+void use_own_console_for_output() {
+#if defined(_WIN32)
+    if (!GetConsoleWindow()) return;
+    // NUL is a character device that is not a console (GetConsoleMode fails on it); a missing handle the same.
+    const auto goes_nowhere = [](DWORD which) {
+        const HANDLE h = GetStdHandle(which);
+        if (h == nullptr || h == INVALID_HANDLE_VALUE) return true;
+        DWORD mode = 0;
+        return GetFileType(h) == FILE_TYPE_CHAR && !GetConsoleMode(h, &mode);
+    };
+    FILE* f = nullptr;
+    if (goes_nowhere(STD_OUTPUT_HANDLE)) freopen_s(&f, "CONOUT$", "w", stdout);
+    if (goes_nowhere(STD_ERROR_HANDLE)) freopen_s(&f, "CONOUT$", "w", stderr);
+#endif
+}
+
 void set_console_title(std::string_view title) {
 #if defined(_WIN32)
     if (!GetConsoleWindow()) return;

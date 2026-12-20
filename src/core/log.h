@@ -24,6 +24,10 @@ void write(Level level, std::string_view message);
 // and the recent lines a crash report copies, are written either way. hailstone_tests turns it off, so a run's
 // thousands of expected warnings do not bury its report (tests/test_main.cpp).
 void set_console(bool on);
+// A line for the console alone (stdout, as write's info lines look, when the console is on): never the file nor the
+// recent lines a crash or bug report copies. For what has no place in a log, as other players' words (a headless
+// box's chat, app/box_console.h).
+void console_line(std::string_view message);
 // Also writes every line to `path` itself from now on (started empty), as well as to stdout and stderr; for tests
 // and tools. A file stops at a size limit (100 MiB), with a last line saying so; the lines after it go to stdout and
 // stderr only. False when the file cannot be created: the log then goes to stdout and stderr only.
