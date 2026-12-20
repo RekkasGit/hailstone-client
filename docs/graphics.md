@@ -3350,6 +3350,23 @@ as joints and dark lines on other masonry as joints. Painted highlights and shad
 mislead it. Relief fades with distance, at grazing angles and as the detail becomes too
 small to resolve. Silhouettes, depth buffer values and collision stay unchanged.
 
+#### Experimental layered tree crowns
+
+Set `display.classic_canopy=1` before loading a classic zone, or use `--classic-canopy` in the
+viewer. It defaults off. For a pine in Qeynos Hills, try
+`--zone qeytoqrg --pos 150 572 12 --look 38 11 --lighting modern --textures off --time 16`.
+
+On small original tree meshes with a separate bark part and a single masked leaf part, the
+renderer adds one smaller layer of leaves rotated 45 degrees around the crown. Its tips hang
+lower. Large crowns get a proportionately smaller layer to limit the cost of drawing overlapping
+leaves and their shadows. Normals point out and up so light follows the shape of the crown.
+The original texture and per-placement colours carry over. Both layers use the usual plant
+sway, depth and shadow passes. The leaves are still textured planes and can look flat up close.
+
+The renderer prepares the shape once per model when loading a zone. It leaves the original
+model intact for collision and picking. A loaded texture pack disables the effect. Animated
+objects, replacement models, EQG zones and trees built into terrain are unaffected.
+
 #### Experimental rounded trunks
 
 With smoothed ground on, set `display.round_trunks=1` before loading a classic zone or use
@@ -4002,6 +4019,7 @@ labels.
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
+| `display.classic_canopy` | 0, 1 | 0 | layered foliage on original classic trees, zone load, viewer `--classic-canopy` |
 | `display.classic_relief` | 0, 1 | 0 | inferred relief on classic timber and stone in modern lighting, zone load, viewer `--classic-relief` |
 | `display.classic_detail` | 0, 1 | 0 | extra grain on original classic textures in modern lighting, zone load, viewer `--classic-detail` |
 | `display.round_trunks` | 0, 1 | 0 | experimental rounding of classic bark geometry with smoothed ground, zone load, viewer `--round-trunks` |

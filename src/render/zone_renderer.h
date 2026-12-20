@@ -117,6 +117,7 @@ struct ZoneRenderOptions {
     // The classic regions' detail passes, and a texture pack's normal and roughness maps.
     bool details = true;
     bool material_maps = true;
+    bool classic_canopy = false; // layered foliage for classic placed trees
     bool classic_relief = false; // inferred height on original timber and masonry
     bool classic_detail = false; // procedural grain on original WLD textures in modern lighting
     // Asked between meshes and materials while preparing: true stops it, and prepare() returns null. Unset: never.

@@ -430,3 +430,64 @@ TEST_CASE("opaque zone cache ordering keeps each chunk's triangles and winding w
     order.optimize_fetch(vertices, indices);
     for (std::size_t i = 0; i < indices.size(); ++i) CHECK(vertices.at(indices[i]).color == reordered[i]);
 }
+
+TEST_CASE("classic canopy layers only masked leaves and preserves their placement colour sources") {
+    auto zone = zone_with(1, 1);
+    zone.draw_objects.clear();
+    auto& tree = zone.objects.at("TREE_ACTORDEF");
+    auto leaves = tree.materials.front();
+    leaves.frames = {"leaves.bmp"};
+    leaves.blend = assets::BlendMode::Masked;
+    tree.materials.push_back(leaves);
+    for (int side = 0; side < 2; ++side) {
+        auto part = tree.parts.front();
+        part.material = 1;
+        part.first_index = 6;
+        part.index_count = 12;
+        if (!side) tree.parts.push_back(part);
+        for (auto v : quad_model(1).vertices) {
+            const float x = 6.f * v.position.x - 3.f;
+            v.position = {side ? x : 0.f, side ? 0.f : x, 4.f + v.position.z};
+            v.uv = {x, v.position.z};
+            tree.vertices.push_back(v);
+        }
+        for (auto i : {0u, 1u, 2u, 0u, 2u, 3u}) tree.indices.push_back((side ? 8u : 4u) + i);
+    }
+    zone.placements.front().vertex_colors.resize(12, 0xff8090a0u);
+    SUBCASE("the second layer uses the existing plant and material paths") {
+        const auto result = render::classic_canopy(tree);
+        REQUIRE(result.sources.size() == 8);
+        REQUIRE(result.mesh.vertices.size() == 20);
+        CHECK(result.mesh.indices.size() == 30);
+        CHECK(result.mesh.vertices.front().normal == tree.vertices.front().normal);
+        for (std::size_t j = 0; j < result.sources.size(); ++j) {
+            const auto& v = result.mesh.vertices[12 + j];
+            REQUIRE(result.sources[j] == 4 + j);
+            CHECK(v.uv == tree.vertices[result.sources[j]].uv);
+            CHECK(glm::length(v.normal) == doctest::Approx(1.f));
+            CHECK(glm::length(glm::vec2(v.position)) < 3.f);
+            CHECK(v.position.z > 4.f);
+            CHECK(v.position.z < 9.f);
+        }
+        auto triangles = [&](bool enabled) {
+            render::ZoneRenderOptions options;
+            options.classic_canopy = enabled;
+            const auto built = render::ZoneRenderer::prepare(zone, options, 16);
+            REQUIRE(built);
+            return render::ZoneRenderer::prepared_counts(*built).triangles;
+        };
+        CHECK(triangles(false) == 6);
+        CHECK(triangles(true) == 10);
+        CHECK(tree.indices.size() == 18);
+        zone.from_eqg = true;
+        CHECK(triangles(true) == 6);
+    }
+    SUBCASE("reject unsupported geometry") {
+        SUBCASE("shared bark vertex") { tree.indices[6] = 0; }
+        SUBCASE("bad vertex") { tree.indices[6] = 99; }
+        SUBCASE("animated texture") { tree.materials.back().frames.push_back("other.bmp"); }
+        SUBCASE("generated tree") { tree.sway_heights = true; }
+        SUBCASE("no bark") { tree.materials.front().frames = {"pot.bmp"}; }
+        CHECK(render::classic_canopy(tree).sources.empty());
+    }
+}

@@ -1015,6 +1015,10 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         bool level, by_edge;
     };
     std::vector<LandTri> land_tris;
+    const auto& pack = assets::texture_overrides();
+    const bool layer_trees = options.classic_canopy && !zone.from_eqg && pack.size() == 0;
+    std::unordered_map<const assets::Mesh*, ClassicCanopy> canopies;
+    std::size_t layered = 0;
     std::size_t plants = 0;
     // The replacement models (assets/model_overrides.h), drawn instanced: each mesh once, in its own space, with a
     // transform for each of its placements (GpuInstance). Kept apart from `vertices` and `by_material` until the end.
@@ -1055,7 +1059,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     // `instanced`: an instanced model's number + 1, its mesh appended to model_vertices untransformed.
     auto append = [&](const assets::Mesh& mesh, const glm::mat4& transform, const std::vector<std::uint32_t>& colors,
                       bool region, bool plant, const std::vector<std::uint8_t>* liquid = nullptr,
-                      std::uint32_t instanced = 0) {
+                      std::uint32_t instanced = 0, std::span<const std::uint32_t> sources = {}) {
         std::vector<ZoneGpuVertex>& out = instanced ? model_vertices : vertices;
         auto& out_by_material = instanced ? model_by_material : by_material;
         auto base = static_cast<std::uint32_t>(out.size());
@@ -1074,7 +1078,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             n = glm::dot(n, n) > 0.0f ? glm::normalize(n) : glm::vec3(0, 0, 1);
             g.set_normal(n);
             g.uv = v.uv;
-            g.color = i < colors.size() ? colors[i] : v.color;
+            const auto original = mesh.vertices.size() - sources.size();
+            const auto source = i < original ? i : sources[i - original];
+            g.color = source < colors.size() ? colors[source] : v.color;
             g.uv2 = v.uv2;
             g.color2 = v.color2;
             if (any_mpl) {
@@ -1387,9 +1393,21 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             continue;
         }
         const auto base = vertices.size();
-        append(it->second, p.transform, p.vertex_colors, false, is_plant(p.actor, it->second));
+        const bool plant = is_plant(p.actor, it->second);
+        if (layer_trees && plant && !willow) {
+            auto [entry, fresh] = canopies.try_emplace(&it->second);
+            if (fresh) entry->second = classic_canopy(it->second);
+            const auto& canopy = entry->second;
+            if (!canopy.sources.empty()) {
+                append(canopy.mesh, p.transform, p.vertex_colors, false, true, nullptr, 0, canopy.sources);
+                ++layered;
+                continue;
+            }
+        }
+        append(it->second, p.transform, p.vertex_colors, false, plant);
         if (willow) extend_willow_base(std::span(vertices).subspan(base), p.transform[3].z);
     }
+    if (layered) log::info("zone renderer: {} layered tree crowns", layered);
     if (plants) log::info("zone renderer: {} plants sway in the wind", plants);
     if (missing_objects) log::warn("{} placements name objects the zone does not define", missing_objects);
     if (replaced_objects)
@@ -1866,7 +1884,6 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     // instanced models' in their own space (zone.vert turns them with the placement).
     // Pack maps resolve during texture decoding below, so an active pack keeps the full path. Otherwise only
     // vertices used by a native normal map need a tangent, even in a zone with millions of other corners.
-    const auto& pack = assets::texture_overrides();
     const bool pack_maps = options.material_maps && pack.material_maps() && pack.size() != 0;
     const auto add_tangents = [&](std::span<ZoneGpuVertex> verts, const auto& lists) {
         if (verts.empty() || !assets::mesh_tangents_enabled()) return;

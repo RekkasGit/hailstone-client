@@ -8,7 +8,16 @@
 
 #include <glm/glm.hpp>
 
+#include "assets/model.h"
+
 namespace hailstone::render {
+
+// Empty for unsupported models. Each added vertex inherits the placement colour of its source.
+struct ClassicCanopy {
+    assets::Mesh mesh;
+    std::vector<std::uint32_t> sources;
+};
+ClassicCanopy classic_canopy(const assets::Mesh& mesh);
 
 struct ZoneGpuVertex {
     glm::vec3 position;
