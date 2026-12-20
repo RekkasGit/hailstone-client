@@ -93,16 +93,32 @@ void release_box_input() {
     io.AddMousePosEvent(kNowhere, kNowhere);
 }
 
-bool BoxInputRouter::on_box(const ui::RemoteFrame* frame, float x, float y) const {
-    if (!frame || x <= kNowhere || y <= kNowhere) return false;
-    if (ui::window_under(x, y)) return false; // (the display's windows are drawn over the box's)
-    // A box window's resize borders reach past it as the display's do (the same style: the box was given its scale).
+namespace {
+// Whether (x, y) is on box window `w`: its resize borders reach past it as the display's do (the same style: the box
+// was given its scale).
+bool over_window(const net::box::UiWindow& w, float x, float y) {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float pad = std::max({style.TouchExtraPadding.x, style.TouchExtraPadding.y, style.WindowBorderHoverPadding});
-    return std::ranges::any_of(frame->windows, [&](const net::box::UiWindow& w) {
-        return w.mouse && w.w > 0.0f && w.h > 0.0f && x >= w.x - pad && x < w.x + w.w + pad && y >= w.y - pad &&
-               y < w.y + w.h + pad;
-    });
+    return w.mouse && w.w > 0.0f && w.h > 0.0f && x >= w.x - pad && x < w.x + w.w + pad && y >= w.y - pad &&
+           y < w.y + w.h + pad;
+}
+} // namespace
+
+bool BoxInputRouter::on_top(const ui::RemoteFrame* frame, float x, float y) const {
+    if (!frame || x <= kNowhere || y <= kNowhere) return false;
+    return std::ranges::any_of(frame->windows,
+                               [&](const net::box::UiWindow& w) { return w.top && over_window(w, x, y); });
+}
+
+bool BoxInputRouter::on_box(const ui::RemoteFrame* frame, float x, float y) const {
+    if (!frame || x <= kNowhere || y <= kNowhere) return false;
+    if (on_top(frame, x, y)) return true; // (drawn over the display's windows)
+    if (ui::window_under(x, y)) return false; // (the display's windows are drawn over the box's)
+    return std::ranges::any_of(frame->windows, [&](const net::box::UiWindow& w) { return over_window(w, x, y); });
+}
+
+bool BoxInputRouter::hide_from_display(const ui::RemoteFrame* frame) const {
+    return mouse_ && (on_top(frame, x_, y_) || (hidden_ && box_buttons_ != 0));
 }
 
 void BoxInputRouter::point(std::vector<UiInputEvent>& out, const ui::RemoteFrame* frame, bool display_holds) {
@@ -153,6 +169,8 @@ std::vector<UiInputEvent> BoxInputRouter::route(const ui::RemoteFrame* frame, bo
             x_ = e.MousePos.PosX;
             y_ = e.MousePos.PosY;
             point(out, frame, display_holds);
+            hidden_ = hide_from_display(frame);
+            if (hidden_) q[i].MousePos.PosX = q[i].MousePos.PosY = kNowhere; // (on a box menu: the display's is nowhere)
             break;
         case ImGuiInputEventType_MouseButton: {
             const int b = e.MouseButton.Button;
@@ -195,6 +213,13 @@ std::vector<UiInputEvent> BoxInputRouter::route(const ui::RemoteFrame* frame, bo
         else ++i;
     }
     point(out, frame, display_holds); // (the box's windows moved, or came, under a still mouse)
+    // A box menu came under, or went from, a still pointer: the display's mouse hidden or given back, an event of its
+    // own (already routed: its place is not the display's mouse moving).
+    if (const bool hide = hide_from_display(frame); hide != hidden_) {
+        hidden_ = hide;
+        g.IO.AddMousePosEvent(hide ? kNowhere : x_, hide ? kNowhere : y_);
+        next_event_ = g.InputEventsNextEventId;
+    }
     return out;
 }
 
@@ -231,6 +256,11 @@ std::vector<UiInputEvent> BoxInputRouter::release() {
     told_down_ = box_buttons_ = display_buttons_ = 0;
     box_keys_.clear();
     pointing_ = mouse_ = keyboard_ = false;
+    if (std::exchange(hidden_, false))
+        if (ImGuiContext* ctx = ImGui::GetCurrentContext()) { // (the display's mouse given back)
+            ctx->IO.AddMousePosEvent(x_, y_);
+            next_event_ = ctx->InputEventsNextEventId;
+        }
     return out;
 }
 

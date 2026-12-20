@@ -31,8 +31,9 @@ public:
     // The box's textures as they are now: made, changed, let go. True when any changed (the HUD repaints).
     bool sync(const BoxRemoteUi& remote);
     // The last frame into `list`, each draw with its texture (one not made yet, or a picture the display cannot load,
-    // is left out).
-    void draw(ImDrawList& list, const BoxRemoteUi& remote, ui::UiTextures* pictures);
+    // is left out): its windows under the display's own when `top` is false, those drawn over them (its menus, popups
+    // and tooltips: net::box::UiWindow::top) when true. Draws left out are counted over both.
+    void draw(ImDrawList& list, const BoxRemoteUi& remote, ui::UiTextures* pictures, bool top = false);
     // No box shown: every texture let go (the renderer destroys each once no frame uses it).
     void clear();
     // The textures let go of that the renderer has destroyed, unregistered and freed: every frame, a box shown or not.

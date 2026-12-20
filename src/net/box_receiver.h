@@ -44,6 +44,9 @@ public:
         std::optional<UiFrame> ui_frame;
         std::optional<UiTexture> ui_texture;
         std::vector<UiName> ui_names;
+        std::optional<std::vector<std::pair<std::string, std::string>>> chat_layout; // Kind::ChatLayout
+        std::optional<std::vector<std::pair<std::string, std::string>>> ui_settings; // Kind::UiSettings
+        bool ui_settings_whole = false;
         std::optional<std::vector<std::byte>> resync; // a Resync message to send to the box
     };
 

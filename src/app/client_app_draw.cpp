@@ -733,12 +733,20 @@ void ClientApp::update_ui_host() {
         };
         h.end_guide = [this] { guide_.stop(); };
         h.walk_to = [this](std::uint32_t id) -> std::string {
+            // A box shown: its navigator walks its body (the walk worked out here, from this window's map or find).
+            if (showing_box() && send_box_call({"WalkTo", {{UiCallArg::Kind::Number, static_cast<double>(id), {}}}}))
+                return {};
             if (!nav_ || !ui_host_.guide_to || !ui_host_.guide_to(id)) return "no such NPC";
             // Close enough to talk to (within the guide path's arrival, so it says "You have reached").
             return nav_->go_to_spawn_guarded(id, 10.0f,
                 find_walk_eligibility([this] { return conn_.get(); }, *conn_, id));
         };
         h.walk_to_point = [this](const glm::vec3& world) -> std::string {
+            if (showing_box() &&
+                send_box_call({"WalkToPoint",
+                               {{UiCallArg::Kind::Number, world.x, {}}, {UiCallArg::Kind::Number, world.y, {}},
+                                {UiCallArg::Kind::Number, world.z, {}}}}))
+                return {};
             if (!nav_) return "walking is not available";
             // A map click knows no height (the player's is given): arrival ignores it (`flat`).
             return nav_->go_to_point(world, 4.0f, "the spot on the map", false, true);
@@ -891,7 +899,17 @@ void ClientApp::update_ui_host() {
         };
         h.play_sound_test = [this](std::string_view o) { return play_sound_test(o); };
         h.run_command = [this](int command) {
-            if (conn_) key_command({command, true});
+            if (!conn_) return;
+            // A box shown: as its key would (the EQ menu's Inventory opens the box's, a character's command runs
+            // there, the display's own windows open here: route_box_key).
+            if (showing_box() && box_shown_taken_) {
+                bool refused = false, acted = false;
+                route_box_key({command, true}, false, refused, acted);
+                if (acted) core::ui_revision::bump(core::ui_revision::Source::Ui);
+                if (refused) refuse_box_input();
+                return;
+            }
+            key_command({command, true});
         };
         h.close_item_display = [this](int index) {
             if (item_ui_) item_ui_->close_item_display(index);

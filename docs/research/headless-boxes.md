@@ -729,6 +729,50 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   line's submit, a walk to a point. Left unset: the options (a box window reads its defaults), the chat view, the
   spell book's open state, the drop confirmation and the screens before the world. The box says on its console when
   one of its windows opens or closes.
+- The chat settings are the box's (decided 2026-12-20): the character's chat windows' layout (tabs, which channels
+  each takes, their formatting, the hit modes; `[ChatManager]` of its UI ini) is kept and saved by the box, which
+  sends it whole to the attached display (`ChatLayout`, when it changes and to a display that holds none). The
+  display's chat windows take it in place of their own (`UiApi::take_chat_layout`, kept apart and never saved) and
+  route the box's lines by it; they stay dumb views. The Chat Window Manager is a box window; a chat tab's
+  right-click menu opens in the box (`CommandKind::ChatMenu`, drawn by its Game Menus window, which both sides
+  draw), and a chat link that asks the server (an item's, an achievement's: `ChatLink`) goes through the box, whose
+  item display shows the answer. A name link (a tell's start in the chat input) and a chat group's fold stay the
+  display's. Open: a change the display's chat windows make themselves (a tab dragged, a tab's own close button)
+  is not sent to the box and is undone by its next layout; the chat windows' places are the display's.
+  The box's UI host has a chat view that holds no lines (`max_lines` 0: the lines are the display's), so the chat
+  code counts the box's chat windows as live and the Chat Window Manager lists them; without it the manager drew
+  nothing. The box saves no chat history, so the empty view writes nothing.
+- The box's menus, popups and tooltips are drawn over the display's own windows (2026-12-20: a chat tab's menu,
+  opened in the box over the display's chat window, was drawn under it). The frame marks them
+  (`UiWindow::top`: ImGui's popup, menu and tooltip windows, and the modern pack's `##gamemenu<n>` context menus,
+  `box_top_window`); the display draws them on its foreground list after the rest. Over one the box has the mouse
+  even where a display window lies beneath, and the display's ImGui is told the mouse is nowhere (its queued places
+  rewritten, or one added under a still pointer) until the pointer leaves it, so the window beneath neither hovers
+  nor takes the click. The box's other windows stay under the display's.
+- One rule for the display's own windows (decided 2026-12-20): they are views, and whatever they do to the character
+  goes to the box. The EQ menu stays the display's, and its commands go as keys do (`route_box_key`: the box's windows
+  and the character's commands to the box, the display's windows here). The calls the display's windows make that
+  act on the character (a click, list click or combo choice in the target, group, player, pet, raid, extended target,
+  buff, song, potion belt, aura, spell gem or tracking window; a gem's click; a spell set or book spell memorized)
+  go to the box as the call and its arguments (`CommandKind::UiCall`, `app/box_ui_call.h`), which runs them on its
+  own windows with its mouse where the display's was, so a menu they open (a target's, a group member's) opens there
+  and its Game Menus draws it. The map's and the find window's target and walk are worked out on the display (its
+  map, its find list) and go as a target (`Target`) or a walk (`WalkTo`, `WalkToPoint`, the box's navigator).
+  The display's chat tab menu (ui.ChatTabMenu) hands itself to the box likewise. The box's manager windows (the Chat
+  Window Manager, the Hotbar Manager) count as drawn on the display while a box is shown, so its EQ menu and
+  /chatmanager offer them and open the box's (`ShowWindow`). The Unit Frame and Buff & Song Bar managers are the
+  box's too; the Nameplate Manager stays the display's (its settings are the client's options, the machine's).
+- The character's UI settings are the box's (decided 2026-12-20): the keys `ui::lua::LuaUi::character_setting` names
+  (the window layout `hud.*`, unit frames, buff bars, item marks, tracked tasks...), saved by the box to the
+  character's file. The box sends them to the attached display (`UiSettings`: all of them to a display that holds
+  none, then what changed); while the box's windows are shown the display's Lua UI is fed them
+  (`LuaUi::feed_character_settings` / `take_character_settings`): it never reads or writes the character's file, and
+  what its own windows set of them (a HUD window it moved) goes to the box (`SetSetting`), which saves it and sends
+  it back. The pack's shared settings file is the display's: a box reads it but never writes it
+  (`LuaUi::keep_shared_settings_unsaved`). Key bindings are the character's config, which the display loads for the
+  shown box; the box takes commands, not keys, so it needs none.
+  Open: a hot button's right-click menu (refused), a change to a hot button or a hot bar's page made on the display,
+  and the Options window's character pages (game options, the chat filters), which are still applied to the copy.
 Open: the pack's settings file is the display's, so both may write it; the Gamepad pack's window names, and the pad's
 pointer and keys across the display's and the box's windows (not routed); the MQ scripts' ImGui windows (drawn during
 the automation's frame, outside a UI frame in a box); the box's mouse cursor shape (a text beam over its field) is not

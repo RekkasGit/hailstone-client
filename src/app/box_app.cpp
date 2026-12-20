@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstdlib>
 #include <future>
+#include <map>
 #include <numbers>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -15,6 +17,8 @@
 #include "app/box_remote_input.h"
 #include "app/box_stream_link.h"
 #include "app/box_view_input.h"
+#include "app/guide_path.h"
+#include "app/box_ui_call.h"
 #include "app/box_windows.h"
 #include "app/character_keys.h"
 #include "app/close_camp.h"
@@ -52,6 +56,7 @@
 #include "plugin/policy.h"
 #include "ui/lua/lua_host.h"
 #include "ui/remote_frame.h"
+#include "ui/settings_revision.h"
 #include "ui/ui_textures.h"
 
 namespace hailstone::app {
@@ -783,6 +788,8 @@ void BoxLogin::update() {
         } else {
             ui_api_->begin_frame(false);
         }
+        send_chat_layout();
+        send_ui_settings();
     }
     if (automation_) automation_->frame();
     if (streamer_) {
@@ -841,6 +848,7 @@ void BoxLogin::set_ui(std::optional<BoxUi> ui) {
     });
     lua_ui_->set_window_filter(
         [](std::string_view name, std::string_view tag) { return box_window(name, tag) || box_also_window(name); });
+    lua_ui_->keep_shared_settings_unsaved(); // (the pack's settings are the display's; the character's the box's)
     // As the window's: a plugin folder's code runs under its plugin's capabilities; the clipboard is only for one
     // with all of them.
     lua_ui_->set_caller_scope([this](std::string_view tag) -> std::shared_ptr<void> {
@@ -933,7 +941,50 @@ void BoxLogin::frame_ui() {
     ++ui_frames_;
 }
 
+void BoxLogin::send_chat_layout() {
+    // The chat windows' layout, the box's to keep (it saves the character's): to the attached display when it changes,
+    // and whole to one that holds none (forget_display_ui). Only once the character's layout is loaded.
+    if (!streamer_ || !streamer_->attached() || !ui_api_ || layout_for_.empty()) return;
+    const std::uint64_t revision = ui_api_->chat_layout_revision();
+    if (revision == chat_layout_sent_) return;
+    const auto entries = ui_api_->chat_layout();
+    if (streamer_->send_ui([&](net::box::Header h) { return net::box::encode_chat_layout(h, entries); }))
+        chat_layout_sent_ = revision;
+}
+
+void BoxLogin::send_ui_settings() {
+    // The character's UI settings (its windows' places and the like), the box's to keep: all of them to a display that
+    // holds none, then what changed since (an empty value: gone). Only once the character's are loaded.
+    if (!streamer_ || !streamer_->attached() || !lua_ui_ || layout_for_.empty()) return;
+    const std::uint64_t revision = ui::settings_revision();
+    if (!ui_settings_whole_ && revision == ui_settings_revision_) return;
+    ui_settings_revision_ = revision;
+    std::map<std::string, std::string, std::less<>> now;
+    for (auto& [k, v] : lua_ui_->character_settings()) now.emplace(std::move(k), std::move(v));
+    std::vector<std::pair<std::string, std::string>> out;
+    if (ui_settings_whole_) {
+        out.assign(now.begin(), now.end());
+    } else {
+        for (const auto& [k, v] : now)
+            if (auto it = ui_settings_sent_.find(k); it == ui_settings_sent_.end() || it->second != v) out.emplace_back(k, v);
+        for (const auto& [k, v] : ui_settings_sent_)
+            if (!now.contains(k)) out.emplace_back(k, std::string());
+        if (out.empty()) return;
+    }
+    bool whole = ui_settings_whole_;
+    for (std::size_t at = 0; at < out.size() || whole; at += net::box::kMaxChatLayoutEntries) {
+        const auto part = std::span(out).subspan(at, std::min(net::box::kMaxChatLayoutEntries, out.size() - at));
+        if (!streamer_->send_ui([&](net::box::Header h) { return net::box::encode_ui_settings(h, whole, part); }))
+            return; // (sent again whole at the next attach)
+        whole = false;
+    }
+    ui_settings_whole_ = false;
+    ui_settings_sent_ = std::move(now);
+}
+
 void BoxLogin::forget_display_ui() {
+    ui_settings_whole_ = true;
+    chat_layout_sent_ = 0;
     ui_whole_ = true;
     ui_have_ = 0;
     if (ui_encoder_) ui_encoder_->reset();
@@ -944,7 +995,10 @@ void BoxLogin::send_ui_frame() {
     if (!streamer_ || !streamer_->attached()) return;
     const ImDrawData* data = ImGui::GetDrawData();
     if (!data || !data->Valid) return;
-    if (!ui_encoder_) ui_encoder_ = std::make_unique<ui::RemoteFrameEncoder>();
+    if (!ui_encoder_) {
+        ui_encoder_ = std::make_unique<ui::RemoteFrameEncoder>();
+        ui_encoder_->set_top_windows(box_top_window);
+    }
     const bool whole = std::exchange(ui_whole_, false);
     // The names first: all of them to a display that holds none, else those new since.
     auto fresh = texture_names_.take_new();
@@ -1132,6 +1186,9 @@ void BoxLogin::run_management_command(const net::box::Command& c) {
     case net::box::CommandKind::Key:
     case net::box::CommandKind::Target:
     case net::box::CommandKind::HotButton:
+    case net::box::CommandKind::ChatMenu:
+    case net::box::CommandKind::ChatLink:
+    case net::box::CommandKind::UiCall:
         break; // (gameplay commands: run_display_command's)
     }
 }
@@ -1199,6 +1256,52 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
         body_.actions().hot_button(*conn_, body_.character(), body_.ability_view(*conn_), bar, button);
         break;
     }
+    case net::box::CommandKind::ChatMenu:
+        // A chat tab's menu, opened here where the chat settings are (its rows change them; the box's Game Menus window
+        // draws it on the display).
+        if (!ui_api_ || !lua_ui_) break;
+        ui_api_->open_chat_menu(c.values[0], c.text == "modern", static_cast<float>(c.values[1]),
+                                static_cast<float>(c.values[2]));
+        break;
+    case net::box::CommandKind::UiCall: {
+        // A call of the display's own windows that acts on the character (app/box_ui_call.h): run on the box's, its
+        // mouse where the display's was (a menu it opens opens there; the next input moves it again).
+        const auto call = decode_ui_call(c.text);
+        if (!call || !box_forwarded_call(call->name, call->args)) {
+            log::info("box: a call from the display dropped: not one the box runs");
+            break;
+        }
+        if (call->name == "SetSetting") {
+            // One of the character's settings set on the display (a HUD window moved): kept here, and sent back.
+            if (lua_ui_) (void)lua_ui_->set_setting(call->args[0].text, call->args[1].text);
+            break;
+        }
+        if (call->name == "ShowWindow") {
+            if (ui_api_) ui_api_->show(call->args[0].text, true); // (the box's manager: its chat or hot buttons)
+            break;
+        }
+        if (call->name == "WalkTo" || call->name == "WalkToPoint") {
+            const auto& a = call->args;
+            const std::string why =
+                call->name == "WalkTo"
+                    ? (ui_host_.walk_to ? ui_host_.walk_to(static_cast<std::uint32_t>(a[0].number)) : "no walking")
+                    : (ui_host_.walk_to_point ? ui_host_.walk_to_point(glm::vec3(static_cast<float>(a[0].number),
+                                                                                 static_cast<float>(a[1].number),
+                                                                                 static_cast<float>(a[2].number)))
+                                              : "no walking");
+            if (!why.empty()) log::info("box: the display's walk: {}", why);
+            break;
+        }
+        if (!lua_ui_ || !imgui_) break;
+        const BoxImGui scope(imgui_);
+        ImGui::GetIO().MousePos = ImVec2(static_cast<float>(c.values[0]), static_cast<float>(c.values[1]));
+        (void)run_ui_call(lua_ui_->state(), *call);
+        break;
+    }
+    case net::box::CommandKind::ChatLink:
+        // A chat link that asks the server (an item's, an achievement's): the answer shows in the box's windows.
+        if (ui_api_) ui_api_->chat_link(c.values[0], c.text);
+        break;
     case net::box::CommandKind::Quit:
     case net::box::CommandKind::Camp:
     case net::box::CommandKind::EnterCharacter:
@@ -1343,6 +1446,7 @@ void BoxLogin::update_ui_host() {
     h.character = body_.character();
     h.hot_buttons = &body_.actions().hot_buttons();
     h.actions = &body_.actions();
+    h.chat = &chat_view_; // (no lines: there for the chat windows' settings, the Chat Window Manager's)
     h.zone_short_name = conn_ ? conn_->world().zone_short_name : std::string();
     h.zone_long_name = conn_ ? conn_->zone_display_name() : std::string();
     h.heading = game::yaw_to_heading(body_.step().yaw);
@@ -1421,7 +1525,12 @@ void BoxLogin::set_ui_host_hooks() {
         if (ui_api_ && window_key_command(*ui_api_, command)) return;
         if (conn_) (void)character_key_command(*conn_, body_.actions(), command);
     };
-    // A walk a window asks for (a task's or a map point's), the box's navigator's.
+    // A walk a window asks for (a task's, the map's or the find window's), the box's navigator's.
+    h.walk_to = [this](std::uint32_t id) -> std::string {
+        if (!nav_ || !conn_) return "walking is not available";
+        return nav_->go_to_spawn_guarded(id, 10.0f,
+                                         find_walk_eligibility([this] { return conn_.get(); }, *conn_, id));
+    };
     h.walk_to_point = [this](const glm::vec3& world) -> std::string {
         if (!nav_) return "walking is not available";
         return nav_->go_to_point(world, 4.0f, "the spot on the map", false, true);

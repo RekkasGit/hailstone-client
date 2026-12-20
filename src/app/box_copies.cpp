@@ -57,6 +57,17 @@ std::optional<std::vector<std::byte>> BoxCopy::receive(std::span<const std::byte
         if (r.ui_texture) remote_ui_.texture(*r.ui_texture);
         if (r.ui_frame) remote_ui_.frame(*r.ui_frame);
     }
+    if (r.chat_layout) {
+        chat_layout_ = std::move(*r.chat_layout);
+        ++chat_layouts_;
+    }
+    if (r.ui_settings) {
+        if (r.ui_settings_whole) {
+            ui_settings_.clear();
+            ui_settings_whole_ = true;
+        }
+        for (auto& e : *r.ui_settings) ui_settings_.push_back(std::move(e));
+    }
     for (auto& line : r.chat) chat_.push_back(std::move(line));
     if (chat_.size() > kChatKept) chat_.erase(chat_.begin(), chat_.end() - static_cast<std::ptrdiff_t>(kChatKept));
     return std::move(r.resync);

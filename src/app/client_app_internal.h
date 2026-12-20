@@ -2244,6 +2244,10 @@ private:
     // The shown box's windows (step 5): before ui_, so it goes after it (the renderer destroys its textures).
     BoxRemoteDraw box_remote_draw_;
     BoxInputRouter box_input_; // the display's mouse and keys for the shown box's windows (step 4)
+    // A call of the display's own windows that acts on the character, sent to the shown box (app/box_ui_call.h); false
+    // when it is not one, or the box's windows have not come yet (it runs here).
+    bool send_box_call(const UiCall& call);
+    std::uint64_t box_chat_layouts_ = 0; // the box's chat layouts taken (BoxCopy::chat_layouts)
     ui::ImGuiLayer ui_;
     bool quit_ = false;
     bool close_pending_ = false; // a window close request held through a loading screen

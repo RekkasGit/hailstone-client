@@ -102,11 +102,15 @@ bool BoxRemoteDraw::sync(const BoxRemoteUi& remote) {
     return changed;
 }
 
-void BoxRemoteDraw::draw(ImDrawList& list, const BoxRemoteUi& remote, ui::UiTextures* pictures) {
-    left_out_ = 0;
+void BoxRemoteDraw::draw(ImDrawList& list, const BoxRemoteUi& remote, ui::UiTextures* pictures, bool top) {
+    if (!top) left_out_ = 0; // (the under pass comes first each frame)
     const auto& frame = remote.last();
     if (!frame) return;
     for (const ui::RemoteGroup& g : frame->groups) {
+        const bool group_top = std::ranges::any_of(frame->windows, [&](const net::box::UiWindow& w) {
+            return w.group == g.id && w.top;
+        });
+        if (group_top != top) continue;
         for (const ui::RemoteDraw& d : g.draws) {
             if (d.index_count == 0) continue;
             // Its texture: a picture the box named, loaded here by name, or one of the box's own made here.

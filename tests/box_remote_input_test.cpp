@@ -172,6 +172,65 @@ TEST_CASE("Box input: the display's own window over a box window keeps the mouse
     CHECK(r.mouse());
 }
 
+TEST_CASE("Box input: a box menu over the display's own window takes the mouse there, hidden from the display") {
+    Context display;
+    for (int i = 0; i < 2; ++i) { // (the display's chat window drawn: Active between frames)
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(100.0f, 100.0f));
+        ImGui::SetNextWindowSize(ImVec2(300.0f, 300.0f));
+        ImGui::Begin("Chat");
+        ImGui::End();
+        ImGui::Render();
+    }
+    REQUIRE(ui::window_under(150.0f, 150.0f));
+    // The box's chat tab menu, drawn over the display's windows (UiWindow::top).
+    ui::RemoteFrame frame;
+    frame.windows = {{7, "##gamemenu1", 140.0f, 140.0f, 80.0f, 120.0f, true, true}};
+    app::BoxInputRouter r;
+    ImGuiIO& io = ImGui::GetIO();
+    const auto display_pos = [] {
+        const ImGuiInputEvent* e = nullptr;
+        for (const ImGuiInputEvent& q : GImGui->InputEventsQueue)
+            if (q.Type == ImGuiInputEventType_MousePos) e = &q;
+        return e ? ImVec2(e->MousePos.PosX, e->MousePos.PosY) : ImVec2(0.0f, 0.0f);
+    };
+
+    // On the menu: the box's, and the display's own place is nowhere (its chat window neither hovers nor clicks).
+    io.AddMousePosEvent(150.0f, 150.0f);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    auto out = r.route(&frame, false);
+    REQUIRE(out.size() == 2);
+    CHECK(is_pos(out[0], 150.0f, 150.0f));
+    CHECK(is_button(out[1], 0, true));
+    CHECK(r.mouse());
+    CHECK(display_pos().x == -FLT_MAX);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    (void)r.route(&frame, false);
+    CHECK(r.mouse());
+    // Off the menu onto the chat window: the display's again, its place its own.
+    io.AddMousePosEvent(300.0f, 300.0f);
+    out = r.route(&frame, false);
+    REQUIRE(out.size() == 1);
+    CHECK(is_nowhere(out[0]));
+    CHECK_FALSE(r.mouse());
+    CHECK(display_pos().x == 300.0f);
+    // The menu gone from under a still pointer on it: the display is given its place back with no move.
+    io.AddMousePosEvent(150.0f, 150.0f);
+    (void)r.route(&frame, false);
+    CHECK(display_pos().x == -FLT_MAX);
+    ui::RemoteFrame none;
+    out = r.route(&none, false);
+    REQUIRE(out.size() == 1);
+    CHECK(is_nowhere(out[0]));
+    CHECK(display_pos().x == 150.0f);
+    CHECK(r.route(&none, false).empty()); // (the place it was given is not routed as a move)
+    // And one coming under a still pointer hides it again.
+    out = r.route(&frame, false);
+    REQUIRE(out.size() == 1);
+    CHECK(is_pos(out[0], 150.0f, 150.0f));
+    CHECK(display_pos().x == -FLT_MAX);
+}
+
 TEST_CASE("Box input: keys go to the box while its windows take them; a release goes where its press went") {
     Context display;
     ui::RemoteFrame frame = box_frame();

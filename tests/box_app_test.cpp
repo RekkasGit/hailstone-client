@@ -31,6 +31,7 @@
 #include "app/box_launcher.h"
 #include "app/box_remote_draw.h"
 #include "app/box_remote_input.h"
+#include "app/box_ui_call.h"
 #include "app/box_remote_ui.h"
 #include "app/box_stream_link.h"
 #include "app/box_view_input.h"
@@ -1192,7 +1193,27 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
     std::filesystem::create_directories(data / "data");
     std::filesystem::create_directories(data / "install");
     BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, {}, {}, true);
-    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    std::vector<std::pair<std::string, std::string>> chat_layout; // (the last the box sent)
+    int chat_layouts = 0;
+    int settings_whole = 0;
+    std::vector<std::pair<std::string, std::string>> settings_changes;
+    std::vector<net::box::UiWindow> frame_windows; // (the last frame's)
+    std::uint64_t frame_held = 0;                  // (its number: what a display that holds it asks with)
+    rig.box.set_stream_sink([&](std::vector<std::byte> bytes) {
+        const auto m = net::box::parse_box_message(bytes);
+        if (m && m->ui_frame) {
+            frame_windows = m->ui_frame->windows;
+            frame_held = m->ui_frame->number;
+        }
+        if (m && m->header.kind == net::box::Kind::ChatLayout) {
+            chat_layout = m->chat_layout;
+            ++chat_layouts;
+        }
+        if (m && m->header.kind == net::box::Kind::UiSettings) {
+            if (m->ui_settings_whole) ++settings_whole;
+            else settings_changes.insert(settings_changes.end(), m->chat_layout.begin(), m->chat_layout.end());
+        }
+    });
     rig.box.start();
     REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
     net::box::UiSetup setup;
@@ -1268,6 +1289,92 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
     const bool was = ui.shown("InventoryWindow");
     h.run_command(static_cast<int>(game::KeyCommand::INVENTORY)); // (the EQ menu's Inventory, in a box window)
     CHECK(ui.shown("InventoryWindow") != was);
+    // The chat settings are the box's: its chat windows' layout went to the display once loaded (whole), and a chat
+    // tab's menu the display asks for opens here, where the box's Game Menus window draws it.
+    rig.step();
+    REQUIRE(chat_layouts >= 1);
+    CHECK(std::ranges::any_of(chat_layout, [](const auto& kv) { return kv.first == "ChatWindow0_Name"; }));
+    const int sent = chat_layouts;
+    rig.step();
+    CHECK(chat_layouts == sent); // (unchanged: not again)
+    h.menus.clear();
+    {
+        net::box::Header hd;
+        hd.sequence = ++sequence;
+        hd.zone_generation = rig.box.connection()->xtargets().zone;
+        rig.box.stream_request(net::box::encode_command(hd, {net::box::CommandKind::ChatMenu, "", {1, 30, 40}}));
+    }
+    REQUIRE(h.menus.size() == 1);
+    CHECK(h.menus.front().x == 30.0f);
+    // It goes to the display as a window drawn over the display's own (its chat window, under the menu).
+    for (int i = 0; i < 3; ++i) {
+        rig.box.stream_request(net::box::encode_ui_request({}, {frame_held})); // (0 first: a display holding none)
+        rig.step();
+    }
+    CHECK(std::ranges::any_of(frame_windows, [](const net::box::UiWindow& w) {
+        return w.name.starts_with("##gamemenu") && w.top && w.mouse;
+    }));
+    CHECK(std::ranges::none_of(frame_windows, [](const net::box::UiWindow& w) {
+        return w.top && w.name.starts_with("Inventory");
+    }));
+    // The character's UI settings are the box's: whole to the display once, then what changed; one the display sets
+    // (a HUD window it moved) is kept here.
+    CHECK(settings_whole == 1);
+    REQUIRE(rig.box.lua_ui()->set_setting("hud.pos.InventoryWindow", "77,88"));
+    rig.step();
+    CHECK(std::ranges::find(settings_changes, std::pair<std::string, std::string>{"hud.pos.InventoryWindow", "77,88"}) !=
+          settings_changes.end());
+    {
+        net::box::Header hd;
+        hd.sequence = ++sequence;
+        hd.zone_generation = rig.box.connection()->xtargets().zone;
+        const app::UiCall set{"SetSetting", {{app::UiCallArg::Kind::String, 0.0, "hud.pos.GroupWindow"},
+                                             {app::UiCallArg::Kind::String, 0.0, "12,34"}}};
+        rig.box.stream_request(
+            net::box::encode_command(hd, {net::box::CommandKind::UiCall, app::encode_ui_call(set), {0, 0, 0}}));
+    }
+    CHECK(rig.box.lua_ui()->setting("hud.pos.GroupWindow") == "12,34");
+    // A display that holds none (a detach and attach again) gets it whole again.
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::None));
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    CHECK(chat_layouts == sent + 1);
+    CHECK(settings_whole == 2);
+    // A call of the display's own windows that acts on the character runs in the box's, with its arguments (here a
+    // spell gem's click, the box's function stood in for to see what it is given).
+    {
+        lua_State* L = rig.box.lua_ui()->state();
+        REQUIRE(luaL_dostring(L, "seen = nil; hs.SpellGemClick = function(...) seen = table.pack(...) end") == LUA_OK);
+        net::box::Header hd;
+        hd.sequence = ++sequence;
+        hd.zone_generation = rig.box.connection()->xtargets().zone;
+        const app::UiCall call{"SpellGemClick", {{app::UiCallArg::Kind::String, 0.0, "CSPW_Spell3"},
+                                                 {app::UiCallArg::Kind::Bool, 1.0, {}}}};
+        rig.box.stream_request(
+            net::box::encode_command(hd, {net::box::CommandKind::UiCall, app::encode_ui_call(call), {10, 20, 0}}));
+        REQUIRE(luaL_dostring(L, "return seen and seen.n, seen and seen[1], seen and seen[2]") == LUA_OK);
+        CHECK(lua_tointeger(L, -3) == 2);
+        CHECK(std::string_view(lua_tostring(L, -2) ? lua_tostring(L, -2) : "") == "CSPW_Spell3");
+        CHECK(lua_toboolean(L, -1) == 1);
+        lua_pop(L, 3);
+        // The chat manager the display's EQ menu opens: the box's.
+        hd.sequence = ++sequence;
+        const app::UiCall manager{"ShowWindow", {{app::UiCallArg::Kind::String, 0.0, "ChatWindowManagerWindow"}}};
+        rig.box.stream_request(
+            net::box::encode_command(hd, {net::box::CommandKind::UiCall, app::encode_ui_call(manager), {0, 0, 0}}));
+        CHECK(ui.shown("ChatWindowManagerWindow"));
+        frames();
+        CHECK(logged("box: window Chat Window Manager opened")); // (drawn, not only shown)
+        // One the box does not run (not an action on the character): dropped.
+        REQUIRE(luaL_dostring(L, "seen = nil") == LUA_OK);
+        hd.sequence = ++sequence;
+        const app::UiCall other{"ChatSubmit", {{app::UiCallArg::Kind::String, 0.0, "/camp"}}};
+        rig.box.stream_request(
+            net::box::encode_command(hd, {net::box::CommandKind::UiCall, app::encode_ui_call(other), {0, 0, 0}}));
+        REQUIRE(luaL_dostring(L, "return seen == nil") == LUA_OK);
+        CHECK(lua_toboolean(L, -1) == 1);
+        lua_pop(L, 1);
+    }
     // Without the display's UI (no windows of its in the box) a window key does nothing.
     rig.box.set_ui(std::nullopt);
     const bool before = ui.shown("InventoryWindow");

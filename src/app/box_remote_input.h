@@ -12,6 +12,10 @@
 //   the display's windows covers it there (they are drawn over the box's), or while a press the box took is held (a
 //   drag); otherwise the box is told the mouse is nowhere, once. The display keeps every place: over a box window it
 //   hovers nothing of its own.
+// - The box's menus, popups and tooltips (net::box::UiWindow::top) are drawn over the display's windows: over one the
+//   box has the mouse even where a display window lies beneath, and the display is told the mouse is nowhere (its
+//   queued places rewritten, or one added under a still pointer) until the pointer leaves it, so the window beneath
+//   neither hovers nor takes the click.
 // - A button goes to both: to the box on its window, or nowhere (its focus let go, as a click outside its windows
 //   would), and to the display, for which a press over a box window is one on nothing (its own focus let go). The
 //   game ignores it there: the box has the mouse (ImGuiLayer::set_box_input).
@@ -59,6 +63,9 @@ public:
 
 private:
     bool on_box(const ui::RemoteFrame* frame, float x, float y) const;
+    bool on_top(const ui::RemoteFrame* frame, float x, float y) const; // over one of its top windows
+    // Whether the display's mouse is hidden now (the box has it on a top window, or a drag begun there is held).
+    bool hide_from_display(const ui::RemoteFrame* frame) const;
     void point(std::vector<net::box::UiInputEvent>& out, const ui::RemoteFrame* frame, bool display_holds);
 
     std::uint32_t next_event_ = 0;  // the first of ImGui's event ids not yet routed
@@ -72,6 +79,7 @@ private:
     std::vector<std::uint32_t> box_keys_; // keys pressed for the box and held
     std::vector<net::box::UiInputEvent> taken_; // keys and characters taken since the last route
     bool mouse_ = false, keyboard_ = false;
+    bool hidden_ = false; // the display's ImGui was last told the mouse is nowhere (hide_from_display)
 };
 
 } // namespace hailstone::app

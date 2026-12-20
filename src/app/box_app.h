@@ -14,6 +14,7 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -39,6 +40,7 @@
 #include "core/server_profile.h"
 #include "net/game_connection.h"
 #include "net/login.h"
+#include "ui/dev_screens.h"
 #include "ui/imgui_layer.h"
 #include "ui/item_windows.h"
 #include "ui/texture_names.h"
@@ -306,6 +308,8 @@ private:
     // go, then the frame, a change from the one the display holds (ui_have_) or whole.
     void send_ui_frame();
     void forget_display_ui(); // a display that holds none of it: everything whole at the next frame
+    void send_chat_layout();  // the chat windows' layout to the attached display, when it changed
+    void send_ui_settings();  // the character's UI settings to it: whole, then what changed
     void load_ui_layout(); // the character's window places and UI settings, once a character's files are known
 
     const GameDir& game_;
@@ -326,7 +330,15 @@ private:
     // Its textures name the pictures instead of loading them (ui/texture_names.h); kept for the run, as the names are.
     ui::TextureNames texture_names_;
     std::unique_ptr<ui::UiTextures> textures_;
-    UiHost ui_host_;
+    // The UI host's chat: no lines of its own (max_lines 0: the box's lines are the display's, ChatLines), there so
+    // the chat code counts the box's chat windows as live (the Chat Window Manager lists them) on a box that never
+    // draws them. The box saves no chat history (the window's ClientApp does), so the empty view writes nothing.
+    ui::ChatView chat_view_ = [] {
+        ui::ChatView v;
+        v.max_lines = 0;
+        return v;
+    }();
+    UiHost ui_host_; // (after chat_view_, which it points to)
     ui::ItemWindowsState item_windows_; // the item displays' items (UiHost::item_displays)
     std::unique_ptr<UiApi> ui_api_;
     std::optional<BoxUi> ui_setup_;
@@ -341,6 +353,10 @@ private:
     bool ui_whole_ = true;        // the next frame goes whole, with every name and texture
     bool ui_keyboard_ = false;    // the last frame's windows take the keys (net::box::UiFrame::keyboard)
     std::vector<std::string> ui_windows_up_; // the last frame's windows, sorted (their opening and closing logged)
+    std::uint64_t chat_layout_sent_ = 0;     // the chat layout's revision the display holds (0: none)
+    bool ui_settings_whole_ = true;          // the display holds none of the character's UI settings
+    std::uint64_t ui_settings_revision_ = 0; // ui::settings_revision() when last looked at
+    std::map<std::string, std::string, std::less<>> ui_settings_sent_; // what the display holds
     // ImGui's textures' changes in the frame just built (frame_ui), for send_ui_frame.
     struct UiTextureChange {
         int id = 0; // ImTextureData::UniqueID

@@ -15,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -53,6 +54,14 @@ enum class Kind : std::uint16_t {
     UiFrame = 9,
     UiTexture = 10,
     UiNames = 11,
+    // Box to display, while attached, in the stream: the box's chat windows' layout (ChatLayout below), whole, when it
+    // changes and to a display that holds none. The box owns the character's chat settings; the display's chat windows
+    // take their tabs and routing from it.
+    ChatLayout = 12,
+    // Box to display, while attached, in the stream: the character's UI settings (its window layout and the like,
+    // ui::lua::LuaUi::character_setting keys), which the box keeps (UiSettings below): all of them to a display that
+    // holds none, then what changed.
+    UiSettings = 13,
     // Display to box: build my copy again (the header's epoch is the copy's, its sequence the last good one).
     Resync = 16,
     // Display to box: what the display wants of this box (Watch below). The header's epoch and sequence are unused.
@@ -101,6 +110,14 @@ enum class CommandKind : std::uint8_t {
     Target = 6,    // {spawn id}: the target a target cycle key picked on the display
     HotButton = 7, // {bar, page, button}: that button pressed; the text is the button as the display shows it
                    // (ActionsUi::hot_button_spec, "" empty), which the box keeps there first
+    // The chat windows' (the box owns the chat settings, docs/research/headless-boxes.md "Which windows are the box's"):
+    ChatMenu = 8, // {tab slot, x, y}: a chat tab's right-click menu, opened in the box there; text "modern" for the
+                  // Modern pack's menu (hs.ChatMenu's second argument), else ""
+    ChatLink = 9, // {link kind}: a link clicked in a chat line that asks the server (an item's, an achievement's); the
+                  // text is the link's data as the line holds it
+    // {mouse x, mouse y}: a call of the display's own windows that acts on the character (app/box_ui_call.h), run in
+    // the box's; the text is the call (encode_ui_call), the mouse where the display's was (a menu it opens opens there)
+    UiCall = 10,
 };
 inline bool management_command(CommandKind k) {
     return k == CommandKind::Quit || k == CommandKind::Camp || k == CommandKind::EnterCharacter;
@@ -270,6 +287,7 @@ struct UiWindow {
     std::string name;
     float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
     bool mouse = true; // takes the mouse (not a tooltip: ImGuiWindowFlags_NoMouseInputs)
+    bool top = false;  // drawn over the display's own windows (a menu, a popup, a tooltip), and takes the mouse there
     bool operator==(const UiWindow&) const = default;
 };
 inline constexpr std::size_t kMaxUiWindows = 1024;
@@ -342,6 +360,8 @@ struct Message {
     std::optional<UiTexture> ui_texture; // Kind::UiTexture
     std::vector<UiName> ui_names;      // Kind::UiNames
     std::vector<UiInputEvent> ui_input; // Kind::UiInput
+    std::vector<std::pair<std::string, std::string>> chat_layout; // Kind::ChatLayout, Kind::UiSettings
+    bool ui_settings_whole = false;                              // Kind::UiSettings: every setting, not changes
 };
 
 // header.kind is set by each. A batch whose encoding would pass kMaxMessage is the caller's to split
@@ -373,6 +393,14 @@ std::vector<std::byte> encode_ui_texture(Header header, const UiTexture& texture
 // Names past what fits in kMaxMessage are the caller's to send in another message (at most 4096 a message here).
 std::vector<std::byte> encode_ui_names(Header header, std::span<const UiName> names);
 inline constexpr std::size_t kMaxUiNames = 4096;
+// The chat windows' layout: the [ChatManager] keys and values of the character's UI ini, as the chat manager saves
+// them. Entries past kMaxChatLayoutEntries are left out, strings cut at kMaxChatText.
+inline constexpr std::size_t kMaxChatLayoutEntries = 4096;
+std::vector<std::byte> encode_chat_layout(Header header, std::span<const std::pair<std::string, std::string>> entries);
+// The character's UI settings: `whole` all of them, else what changed (an empty value: the key gone). Entries past
+// kMaxChatLayoutEntries are the caller's to send in another message (as changes).
+std::vector<std::byte> encode_ui_settings(Header header, bool whole,
+                                          std::span<const std::pair<std::string, std::string>> entries);
 // Events past kMaxUiInputEvents are left out.
 std::vector<std::byte> encode_ui_input(Header header, std::span<const UiInputEvent> events);
 // A texture's whole pixels (Create, or an Update of rectangle x, y, w, h) as parts of whole rows of at most

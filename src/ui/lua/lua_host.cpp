@@ -238,6 +238,10 @@ struct LuaUi::Impl {
     fs::path character_file;
     Settings character_settings;
     bool character_dirty = false;
+    // A box's display: the character's settings are the box's (feed_character_settings), what is set of them goes
+    // here; a box: the shared file is never written (keep_shared_settings_unsaved).
+    std::function<void(std::string_view, std::string_view)> character_sink;
+    bool shared_unsaved = false;
     std::map<std::string, std::size_t, std::less<>> plugin_settings; // each plugin's count of keys (plugin_keys)
     std::size_t plugin_sections = 0; // plugin windows' timed sections kept by name (kPluginSections)
     Clock::time_point last_scan{};
@@ -425,9 +429,9 @@ struct LuaUi::Impl {
     // never finds it half written, and text the file already holds is not written again. A failure is logged and
     // tried again there.
     void hand_over_settings() {
-        if (settings_dirty) core::file_writer().replace(settings_file, settings_text(settings));
+        if (settings_dirty && !shared_unsaved) core::file_writer().replace(settings_file, settings_text(settings));
         settings_dirty = false;
-        if (character_dirty && !character_file.empty())
+        if (character_dirty && !character_file.empty() && !character_sink)
             core::file_writer().replace(character_file, settings_text(character_settings));
         character_dirty = false;
     }
@@ -450,7 +454,7 @@ struct LuaUi::Impl {
         hand_over_settings();
     }
     bool per_character(std::string_view key) const {
-        return !character_file.empty() && LuaUi::character_setting(plugin_key_rest(key));
+        return (!character_file.empty() || character_sink) && LuaUi::character_setting(plugin_key_rest(key));
     }
     const std::string* get_setting(std::string_view key) const {
         if (per_character(key)) {
@@ -538,6 +542,10 @@ struct LuaUi::Impl {
             } else {
                 if (!store(character_settings, key, value)) return false;
                 character_dirty = true;
+            }
+            if (character_sink) {
+                character_dirty = false; // (the box's to save)
+                character_sink(key, value);
             }
         } else {
             if (!store(settings, key, value)) return false;
@@ -2526,6 +2534,42 @@ bool LuaUi::set_setting(std::string_view key, std::string_view value) {
     return impl_->set_setting(key, value);
 }
 
+std::vector<std::pair<std::string, std::string>> LuaUi::character_settings() const {
+    return {impl_->character_settings.begin(), impl_->character_settings.end()};
+}
+
+void LuaUi::feed_character_settings(std::function<void(std::string_view key, std::string_view value)> sink) {
+    Impl& m = *impl_;
+    const bool ending = !sink && m.character_sink;
+    if (sink && !m.character_sink) m.save_settings_now(); // (what was pending of the window's own, first)
+    m.character_sink = std::move(sink);
+    if (!ending) return;
+    m.character_settings = m.character_file.empty() ? Impl::Settings{} : Impl::read_settings(m.character_file);
+    m.character_dirty = false;
+    m.plugin_settings.clear(); // (counted again)
+    ++m.layout_generation;
+    core::ui_revision::bump(core::ui_revision::Source::Ui);
+    bump_settings_revision();
+}
+
+void LuaUi::take_character_settings(std::span<const std::pair<std::string, std::string>> entries, bool whole) {
+    Impl& m = *impl_;
+    if (!m.character_sink) return;
+    if (whole) {
+        m.character_settings.clear();
+        ++m.layout_generation;
+    }
+    for (const auto& [key, value] : entries) {
+        if (value.empty()) m.character_settings.erase(key);
+        else m.character_settings.insert_or_assign(key, value);
+    }
+    m.plugin_settings.clear(); // (counted again)
+    core::ui_revision::bump(core::ui_revision::Source::Ui); // the windows reading them draw again (window_replay.h)
+    bump_settings_revision();
+}
+
+void LuaUi::keep_shared_settings_unsaved() { impl_->shared_unsaved = true; }
+
 bool LuaUi::character_setting(std::string_view key) {
     return layout_setting(key) || layout_profile_setting(key) || key.starts_with("items.") ||
            key.starts_with("tasks.tracked.") || key.starts_with("tasks.tracker.") ||
@@ -2536,6 +2580,10 @@ bool LuaUi::character_setting(std::string_view key) {
 void LuaUi::set_character_settings(const fs::path& file) {
     Impl& m = *impl_;
     if (file == m.character_file) return;
+    if (m.character_sink) { // (fed by a box: its settings stand, the file is not read)
+        m.character_file = file;
+        return;
+    }
     m.save_settings_now();
     m.character_file = file;
     ++m.layout_generation;

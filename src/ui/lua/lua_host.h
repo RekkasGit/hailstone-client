@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -310,6 +311,19 @@ public:
     // storage, saved to the character's layout or the shared file as that key asks). For the client's own menus.
     std::string setting(std::string_view key) const;
     bool set_setting(std::string_view key, std::string_view value);
+
+    // A headless box's settings on its display (docs/research/headless-boxes.md "Which windows are the box's"): the
+    // character's settings (character_setting keys) are the box's to keep. The box reads them to send them
+    // (character_settings). The display is fed them (feed_character_settings): from then on it takes the box's
+    // (take_character_settings: all of them, or what changed, an empty value a key gone), never reads or saves the
+    // character's file, and what its own windows set of them goes to `sink` (the box saves it, and sends it back).
+    // A null sink ends the feed: the character's file is read again.
+    std::vector<std::pair<std::string, std::string>> character_settings() const;
+    void feed_character_settings(std::function<void(std::string_view key, std::string_view value)> sink);
+    void take_character_settings(std::span<const std::pair<std::string, std::string>> entries, bool whole);
+    // A box's Lua UI: the shared settings file (the pack's, the display's) is read but never written (its keys are
+    // the display's; what a box window sets of them lasts until the box's UI is made again).
+    void keep_shared_settings_unsaved();
 
     struct Impl; // lua_host.cpp
 

@@ -37,26 +37,28 @@ inline bool window_named(std::string_view name, std::string_view base) {
 // has and change every frame or line, which a frame delta sends badly (the hot bars' and buffs' timers, chat's lines,
 // fed by the box's own lines), and their few actions go to the box as commands (a hot button's press, a map click's
 // target). Then the display's own settings, layouts and screens.
-inline constexpr std::array<std::string_view, 59> kDisplayPackWindows = {
+inline constexpr std::array<std::string_view, 55> kDisplayPackWindows = {
     // the world and the HUD
     "Map", "Minimap", "Map Toolbar", "Edit Map Label", "Compass", "Zone Path", "Zone Guide", "Tracking",
     "Aggro Meter", "Extended Target", "Target", "Target of Target", "Player", "Group", "Pet", "Raid", "Breath",
     "Cast", "Spell Gems", "Buffs", "Songs", "Potion Belt", "Auras", "Network Bar", "Cursor Item", "Hotbuttons",
-    "Chat", "Alarm", "Alert History", "Quest Tracker", "Spirit Shroud Progress", "EQ Button", "EQ Menu", "Game Menus",
+    "Chat", "Alarm", "Alert History", "Quest Tracker", "Spirit Shroud Progress", "EQ Button", "EQ Menu",
     // the display's own
     "Options", "Video Modes", "Individual Sounds", "Load Skin", "Layout Profiles", "Copy Layout",
-    "Unit Frame Manager", "Buff & Song Bar Manager", "Chat Window Manager", "Nameplate Manager", "Box Set", "Login",
+    "Nameplate Manager" /* (its settings are the client's options: the machine's) */, "Box Set", "Login",
     "Server Select", "Character Select", "Character Creation", "Crash Report", "Bug Report", "Send Feedback",
     "Web Browser", "Help", "Tip of the Day", "Server add-ons", "Server Plugins", "Server Management",
     "Item Preview", // (a 3D view: the display's renderer)
 };
 
 // Windows both draw: the box's windows open them in the box (a right click's item display, a stack's quantity, a
-// confirmation), and the display's own windows open them on the display (a chat link's item display, its own
-// questions), so the display does not hide its own of these names.
-inline constexpr std::array<std::string_view, 9> kBoxAlsoWindows = {
+// confirmation, a context menu: Game Menus draws every menu the UI host opens), and the display's own windows open
+// them on the display (its own questions and menus), so the display does not hide its own of these names. The chat
+// windows are the display's, but their settings the box's: the Chat Window Manager is the box's, and a chat tab's
+// menu and a link that asks the server open in the box (UiHost::box_chat_menu, box_chat_link).
+inline constexpr std::array<std::string_view, 10> kBoxAlsoWindows = {
     "Item Display", "Spell Display", "Quantity", "Confirmation Dialog Box", "Large Dialog", "Enter Text",
-    "Color Picker", "Icon Selection", "UI errors",
+    "Color Picker", "Icon Selection", "UI errors", "Game Menus",
 };
 
 inline bool display_window(std::string_view name) {
@@ -69,6 +71,11 @@ inline bool box_also_window(std::string_view name) {
         if (detail::window_named(name, w)) return true;
     return false;
 }
+
+// The box's windows the display draws over its own (net::box::UiWindow::top), by ImGui window name, besides ImGui's
+// popups, menus and tooltips: the modern pack's context menus, which its Game Menus window opens as plain windows
+// ("##gamemenu1", ...; ui/modern/menus.lua). A box's chat tab menu opens there, over the display's chat window.
+inline bool box_top_window(std::string_view imgui_name) { return imgui_name.starts_with("##gamemenu"); }
 
 // Whether the Lua window `name` of folder `tag` ("" the pack's own) is the box's alone: drawn by the box, and the
 // display's own of that name hidden while it shows the box.

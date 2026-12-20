@@ -418,6 +418,7 @@ add_library(hailstone_engine STATIC
   src/app/box_streamer.cpp
   src/app/box_remote_draw.cpp
   src/app/box_remote_input.cpp
+  src/app/box_ui_call.cpp
   src/app/box_remote_ui.cpp
   src/app/box_stream_link.cpp
   src/app/box_copies.cpp
@@ -1437,7 +1438,9 @@ if(HAILSTONE_BUILD_TESTS)
     tests/box_sets_test.cpp
     tests/loop_wake_test.cpp
     tests/forwarding_test.cpp
+    tests/box_chat_layout_test.cpp
     tests/box_remote_input_test.cpp
+    tests/box_ui_call_test.cpp
     tests/box_stream_test.cpp
     tests/box_link_test.cpp
     tests/box_catchup_test.cpp

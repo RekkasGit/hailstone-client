@@ -287,3 +287,44 @@ TEST_CASE("Lua UI: tracked objectives and journal sections are per character and
     CHECK(text.find("achievements.tracked") == std::string::npos);
     CHECK(text.find("achievements.collapsed.101") == std::string::npos);
 }
+
+TEST_CASE("Lua UI: a box's display is fed the character's settings, sends its own to the box and saves none") {
+    using hailstone::ui::lua::LuaUi;
+    hailstone::test::ScratchDir scratch("lua_fed_settings");
+    const auto shared = scratch.path() / "pack.txt";
+    const auto character = scratch.path() / "character" / "ui-pack.txt";
+    std::filesystem::create_directories(character.parent_path());
+    std::ofstream(shared) << "palette=Midnight\n";
+    std::ofstream(character) << "hud.pos.GroupWindow=10,10\n";
+    auto* ctx = ImGui::CreateContext();
+    {
+        LuaUi lua(scratch.path(), shared);
+        std::vector<std::pair<std::string, std::string>> sent;
+        lua.feed_character_settings([&](std::string_view k, std::string_view v) { sent.emplace_back(k, v); });
+        lua.set_character_settings(character); // (fed: the box's stand, the file is not read)
+        CHECK(lua.setting("hud.pos.GroupWindow").empty());
+        // The box's, whole, then a change and a key gone.
+        const std::vector<std::pair<std::string, std::string>> whole = {{"hud.pos.GroupWindow", "300,40"},
+                                                                         {"hud.pos.TargetWindow", "5,5"}};
+        lua.take_character_settings(whole, true);
+        CHECK(lua.setting("hud.pos.GroupWindow") == "300,40");
+        const std::vector<std::pair<std::string, std::string>> changes = {{"hud.pos.TargetWindow", ""},
+                                                                           {"items.lock.5", "1"}};
+        lua.take_character_settings(changes, false);
+        CHECK(lua.setting("hud.pos.TargetWindow").empty());
+        CHECK(lua.setting("items.lock.5") == "1");
+        // A HUD window moved here: shown at once, sent to the box, never saved; a shared key stays the display's.
+        REQUIRE(lua.set_setting("hud.pos.GroupWindow", "320,40"));
+        CHECK(lua.setting("hud.pos.GroupWindow") == "320,40");
+        REQUIRE(sent.size() == 1);
+        CHECK(sent[0] == std::pair<std::string, std::string>{"hud.pos.GroupWindow", "320,40"});
+        REQUIRE(lua.set_setting("palette", "Ember"));
+        CHECK(sent.size() == 1);
+        CHECK(lua.character_settings().size() == 2);
+        // The feed ends: the character's file again, untouched.
+        lua.feed_character_settings(nullptr);
+        CHECK(lua.setting("hud.pos.GroupWindow") == "10,10");
+    }
+    ImGui::DestroyContext(ctx);
+    CHECK(read(character) == "hud.pos.GroupWindow=10,10\n");
+}

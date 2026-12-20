@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <utility>
 
@@ -342,6 +343,33 @@ void ClientApp::show_box(const net::box::Epoch& epoch) {
     // The window's keys and characters offered to the box's windows first (a field of theirs typed in, step 4).
     ui_.set_key_takers([this](int key, bool down) { return box_input_.take_key(key, down); },
                        [this](std::uint32_t c) { return box_input_.take_text(c); });
+    // The chat settings are the box's: a chat tab's menu opens there, a chat link that asks the server goes through it.
+    box_chat_layouts_ = 0;
+    ui_host_.box_chat_menu = [this](int tab, bool modern, float x, float y) {
+        if (!box_copies_ || !box_windows_hidden_in_) return false; // (until the box's windows come: the display's)
+        if (!send_box_key({net::box::CommandKind::ChatMenu, modern ? "modern" : "",
+                           {tab, static_cast<std::int32_t>(x), static_cast<std::int32_t>(y)}}))
+            refuse_box_input();
+        return true;
+    };
+    ui_host_.box_chat_link = [this](int kind, const std::string& data) {
+        if (!box_copies_) return false;
+        if (!send_box_key({net::box::CommandKind::ChatLink, data, {kind, 0, 0}})) refuse_box_input();
+        return true;
+    };
+    // The display's own windows acting on the character (a frame's click, a buff's, a gem's, their menus): run in the
+    // box (app/box_ui_call.h), once its windows come. A target the map or find window picked: the box's.
+    ui_host_.box_call = [this](const UiCall& call) { return send_box_call(call); };
+    ui_host_.box_presents = [this](std::string_view screen) {
+        return box_windows_hidden_in_ &&
+               std::ranges::find(kBoxManagerScreens, screen) != kBoxManagerScreens.end();
+    };
+    ui_host_.box_target = [this](std::uint32_t spawn) {
+        if (!box_copies_) return false;
+        if (!send_box_key({net::box::CommandKind::Target, {}, {static_cast<std::int32_t>(spawn), 0, 0}}))
+            refuse_box_input();
+        return true;
+    };
     box_copies_->attach(epoch);
     // The loading screen until the copy comes (update_box_shown), then the zone's load as after a login.
     loading_since_ = Clock::now();
@@ -378,6 +406,11 @@ void ClientApp::hide_box() {
     else (void)box_input_.release();
     ui_.set_box_input(false, false);
     ui_.set_key_takers({}, {});
+    ui_host_.box_chat_menu = nullptr;
+    ui_host_.box_chat_link = nullptr;
+    ui_host_.box_call = nullptr;
+    ui_host_.box_target = nullptr;
+    ui_host_.box_presents = nullptr;
     box_remote_draw_.clear();
     show_own_box_windows();
     box_ui_key_.reset();
@@ -465,14 +498,20 @@ void ClientApp::update_box_windows(Clock::time_point now) {
     if (!box_shown_taken_) return;
     // The display's UI, told again when the pack, the fonts or the screen changed (the box draws for it).
     const ImVec2 size = ImGui::GetIO().DisplaySize;
-    BoxUiKey key{ui_name_, ui::ui_font_revision(), size.x, size.y};
+    BoxUiKey ui_key{ui_name_, ui::ui_font_revision(), size.x, size.y};
     // (Only the pack whose window names app/box_windows.h lists: with another, the display's own windows stay.)
-    if (box_ui_key_ != key && ui_name_ == kBoxWindowsPack) {
-        box_ui_key_ = std::move(key);
+    if (box_ui_key_ != ui_key && ui_name_ == kBoxWindowsPack) {
+        box_ui_key_ = std::move(ui_key);
         box_copies_->set_ui_setup(box_ui_setup());
     }
     const BoxRemoteUi* remote = box_copies_->remote_ui();
     if (remote && box_remote_draw_.sync(*remote)) core::ui_revision::request_refresh_by(now); // (a texture: repaint)
+    // The box's chat layout: its tabs and routing are the display's chat windows' while it is shown (the box owns the
+    // chat settings; what the display changes meanwhile is not saved, and the box's next layout replaces it).
+    if (const BoxCopy* copy = box_copies_->attached(); copy && ui_api_ && copy->chat_layouts() != box_chat_layouts_) {
+        box_chat_layouts_ = copy->chat_layouts();
+        if (!copy->chat_layout().empty()) ui_api_->take_chat_layout(copy->chat_layout());
+    }
     // The display's mouse and keys over the box's windows go to the box (app/box_remote_input.h), taken from its ImGui
     // input before the HUD decides on a repaint or the game reads them. Mouse look, a modal of the display's own or
     // the UI hidden keep them all the display's.
@@ -482,27 +521,53 @@ void ClientApp::update_box_windows(Clock::time_point now) {
     if (!input.empty()) (void)box_copies_->send_ui_input(input);
     ui_.set_box_input(box_input_.mouse(), box_input_.keyboard());
     if (box_input_.keyboard()) window_.set_text_input(true); // (SDL's characters for a box's field; off at a repaint)
-    // While the box's windows come, the display's own of the same names are hidden (app/box_windows.h).
+    // While the box's windows come, the display's own of the same names are hidden (app/box_windows.h), and the
+    // character's UI settings are the box's: taken from it, and what the display's own windows set of them (a HUD
+    // window moved) sent to it, never saved here.
     if (remote && remote->last() && lua_ui_) {
         if (box_windows_hidden_in_ != lua_ui_.get()) {
             lua_ui_->set_window_filter([](std::string_view name, std::string_view tag) { return !box_window(name, tag); });
+            lua_ui_->feed_character_settings([this](std::string_view key, std::string_view value) {
+                (void)send_box_call({"SetSetting", {{UiCallArg::Kind::String, 0.0, std::string(key)},
+                                                    {UiCallArg::Kind::String, 0.0, std::string(value)}}});
+            });
             box_windows_hidden_in_ = lua_ui_.get();
+        }
+        if (BoxCopy* copy = box_copies_->attached()) {
+            auto settings = copy->take_ui_settings();
+            if (settings.whole || !settings.entries.empty())
+                lua_ui_->take_character_settings(settings.entries, settings.whole);
         }
     } else {
         show_own_box_windows();
     }
 }
 
+bool ClientApp::send_box_call(const UiCall& call) {
+    if (!box_copies_ || !box_windows_hidden_in_ || !box_forwarded_call(call.name, call.args)) return false;
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const auto coordinate = [](float v) { return std::isfinite(v) ? static_cast<std::int32_t>(v) : -1; };
+    if (!send_box_key({net::box::CommandKind::UiCall, encode_ui_call(call), {coordinate(mouse.x), coordinate(mouse.y), 0}}))
+        refuse_box_input();
+    return true;
+}
+
 void ClientApp::show_own_box_windows() {
     if (!box_windows_hidden_in_) return;
-    if (lua_ui_ && lua_ui_.get() == box_windows_hidden_in_) lua_ui_->set_window_filter({});
+    if (lua_ui_ && lua_ui_.get() == box_windows_hidden_in_) {
+        lua_ui_->set_window_filter({});
+        lua_ui_->feed_character_settings(nullptr); // (the character's file read again)
+    }
     box_windows_hidden_in_ = nullptr;
 }
 
 void ClientApp::draw_box_windows() {
     if (!showing_box() || !box_copies_) return;
-    if (const BoxRemoteUi* remote = box_copies_->remote_ui())
+    if (const BoxRemoteUi* remote = box_copies_->remote_ui()) {
         box_remote_draw_.draw(*ui_.world_draw_list(), *remote, ui_textures_.get());
+        // (its menus, popups and tooltips over the display's own windows: a chat tab's menu over the chat window)
+        box_remote_draw_.draw(*ui_.foreground_draw_list(), *remote, ui_textures_.get(), true);
+    }
 }
 
 void ClientApp::let_go_of_box_connection() {

@@ -77,6 +77,17 @@ namespace hailstone::app {
 
 // app/lua_ui_chat.cpp: the chat windows' settings, and the user colours from the character's chat.ini in `user_dir`.
 void chat_layout_loaded(ui::UiIni& ini, UiHost& host, const std::filesystem::path& user_dir, bool profile_change);
+void take_chat_layout(UiHost& host, const std::vector<std::pair<std::string, std::string>>& entries); // lua_ui_chat
+void open_chat_menu(UiHost& host, int tab, bool modern, float x, float y);                         // lua_ui_chat
+void chat_link(UiHost& host, int kind, const std::string& data);                                    // lua_ui_chat
+
+namespace {
+// One of a shown box's manager windows (app/box_ui_call.h kBoxManagerScreens) opened in the box: true when sent there.
+bool box_shows(UiHost& host, std::string_view screen) {
+    if (!host.box_call || !host.box_presents || !host.box_presents(screen)) return false;
+    return host.box_call(UiCall{"ShowWindow", {UiCallArg{UiCallArg::Kind::String, 0.0, std::string(screen)}}});
+}
+} // namespace
 void capture_chat_layout(const ui::UiIni& active, ui::UiIni& snapshot);
 void chat_host_gone(const UiHost& host, const ui::UiIni& ini);
 
@@ -443,6 +454,7 @@ struct UiApi::Impl {
     }
 
     bool presents_window(std::string_view name) const {
+        if (host.box_presents && host.box_presents(name)) return true; // (a shown box's manager: drawn by the box)
         auto it = replaced_at.find(name);
         return it != replaced_at.end() && ui_frame - it->second <= 2;
     }
@@ -1339,6 +1351,7 @@ int WindowButton(lua_State* L) {
 // shows the item's display
 int ClickChild(lua_State* L) {
     auto& m = Impl::of(L);
+    if (forward_ui_call(L, m.host, "ClickChild")) return 1; // (a shown box's character: app/box_ui_call.h)
     note_click_rect(m.host);
     const char* name = luaL_checkstring(L, 1);
     StockWindow* w = m.window(name);
@@ -2132,6 +2145,7 @@ int ClearCursorButton(lua_State* L) {
 // (right) forget the spell
 int SpellGemClick(lua_State* L) {
     auto& m = Impl::of(L);
+    if (forward_ui_call(L, m.host, "SpellGemClick")) return 1;
     StockWindow* w = m.window("CastSpellWnd");
     const char* id_arg = luaL_checkstring(L, 1);
     std::string phase = lua_isstring(L, 2) ? lua_tostring(L, 2) : "left";
@@ -2714,6 +2728,7 @@ int ListRowFn(lua_State* L) {
 // click, after the click's own "left"; mods (1 shift, 2 ctrl) for a list that selects several rows
 int ListClick(lua_State* L) {
     auto& m = Impl::of(L);
+    if (forward_ui_call(L, m.host, "ListClick")) return 1;
     StockWindow* w = m.window(luaL_checkstring(L, 1));
     const std::string_view button = lua_isstring(L, 4) ? lua_tostring(L, 4) : "left"; // (nothing to destroy)
     bool right = button == "right";
@@ -3004,6 +3019,7 @@ int OptionChoices(lua_State* L) {
 // ok = hs.ComboSelect(name, child, index)   -- picks choice `index` (0-based), as the stock drop-down does
 int ComboSelect(lua_State* L) {
     auto& m = Impl::of(L);
+    if (forward_ui_call(L, m.host, "ComboSelect")) return 1;
     StockWindow* w = m.window(luaL_checkstring(L, 1));
     lua_pushboolean(L, w && w->combo_select(m.host, luaL_checkstring(L, 2), held_int(luaL_checkinteger(L, 3))));
     return 1;
@@ -3262,15 +3278,17 @@ int CascadeClick(lua_State* L) {
         if (m.layout_profiles_ready())
             if (StockWindow* w = m.window("LayoutProfilesWindow")) w->set_shown(m.host, true);
     } else if (cmd && *cmd == kMenuHotbarManager) {
-        if (m.host.trusted_ui)
+        if (m.host.trusted_ui && !box_shows(m.host, "HotbarManagerWindow"))
             if (StockWindow* w = m.window("HotbarManagerWindow")) w->set_shown(m.host, true);
     } else if (cmd && *cmd == kMenuBuffSongBarManager) {
-        if (m.host.trusted_ui)
+        if (m.host.trusted_ui && !box_shows(m.host, "BuffSongBarManagerWindow"))
             if (StockWindow* w = m.window("BuffSongBarManagerWindow")) w->set_shown(m.host, true);
     } else if (cmd && *cmd == kMenuUnitFrameManager) {
-        if (StockWindow* w = m.window("UnitFrameManagerWindow")) w->set_shown(m.host, true);
+        if (!box_shows(m.host, "UnitFrameManagerWindow"))
+            if (StockWindow* w = m.window("UnitFrameManagerWindow")) w->set_shown(m.host, true);
     } else if (cmd && *cmd == kMenuChatWindowManager) {
-        if (StockWindow* w = m.window("ChatWindowManagerWindow")) w->set_shown(m.host, true);
+        if (!box_shows(m.host, "ChatWindowManagerWindow"))
+            if (StockWindow* w = m.window("ChatWindowManagerWindow")) w->set_shown(m.host, true);
     } else if (cmd && *cmd == kMenuNameplateManager) {
         if (m.host.trusted_ui)
             if (StockWindow* w = m.window("NameplateManagerWindow")) w->set_shown(m.host, true);
@@ -4057,6 +4075,7 @@ bool UiApi::shown(std::string_view screen) const {
 }
 
 void UiApi::show(std::string_view screen, bool show) {
+    if (show && box_shows(impl_->host, screen)) return; // (a shown box's manager: the box's opens)
     impl_->lists_changed();
     if (StockWindow* w = impl_->window(screen)) w->set_shown(impl_->host, show);
 }
@@ -4536,6 +4555,80 @@ std::chrono::milliseconds buff_redraw_in(std::int64_t ms_left, std::chrono::stea
     const std::int64_t step = ms_left < 60000 ? 250 : 1000;
     const std::int64_t at = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
     return std::chrono::milliseconds(step - at % step);
+}
+
+void UiApi::take_chat_layout(const std::vector<std::pair<std::string, std::string>>& entries) {
+    app::take_chat_layout(impl_->host, entries);
+}
+void UiApi::open_chat_menu(int tab, bool modern, float x, float y) { app::open_chat_menu(impl_->host, tab, modern, x, y); }
+void UiApi::chat_link(int kind, const std::string& data) { app::chat_link(impl_->host, kind, data); }
+
+bool forward_ui_call(lua_State* L, UiHost& h, std::string_view name) {
+    if (!h.box_call) return false;
+    UiCall call;
+    call.name = std::string(name);
+    const int top = lua_gettop(L);
+    for (int i = 1; i <= top; ++i) {
+        UiCallArg a;
+        switch (lua_type(L, i)) {
+        case LUA_TNIL: break;
+        case LUA_TBOOLEAN:
+            a.kind = UiCallArg::Kind::Bool;
+            a.number = lua_toboolean(L, i) ? 1.0 : 0.0;
+            break;
+        case LUA_TNUMBER:
+            a.kind = UiCallArg::Kind::Number;
+            a.number = static_cast<double>(lua_tonumber(L, i));
+            break;
+        case LUA_TSTRING: {
+            std::size_t length = 0;
+            const char* text = lua_tolstring(L, i, &length);
+            a.kind = UiCallArg::Kind::String;
+            a.text.assign(text, length);
+            break;
+        }
+        default: return false; // (a table, a function: not one the box can take)
+        }
+        call.args.push_back(std::move(a));
+    }
+    if (!box_forwarded_call(call.name, call.args) || !h.box_call(call)) return false;
+    lua_settop(L, 0);
+    lua_pushboolean(L, 1);
+    return true;
+}
+
+bool run_ui_call(lua_State* L, const UiCall& call) {
+    if (!box_forwarded_call(call.name, call.args)) return false;
+    lua_getglobal(L, "hs");
+    if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        return false;
+    }
+    lua_getfield(L, -1, call.name.c_str());
+    lua_remove(L, -2);
+    if (!lua_isfunction(L, -1)) {
+        lua_pop(L, 1);
+        return false;
+    }
+    for (const UiCallArg& a : call.args) {
+        switch (a.kind) {
+        case UiCallArg::Kind::Nil: lua_pushnil(L); break;
+        case UiCallArg::Kind::Bool: lua_pushboolean(L, a.number != 0.0); break;
+        case UiCallArg::Kind::Number:
+            if (a.number == std::floor(a.number) && std::abs(a.number) < 9.0e15)
+                lua_pushinteger(L, static_cast<lua_Integer>(a.number));
+            else
+                lua_pushnumber(L, static_cast<lua_Number>(a.number));
+            break;
+        case UiCallArg::Kind::String: lua_pushlstring(L, a.text.data(), a.text.size()); break;
+        }
+    }
+    if (lua_pcall(L, static_cast<int>(call.args.size()), 0, 0) != LUA_OK) {
+        log::warn("box: the display's {} failed: {}", call.name, lua_tostring(L, -1) ? lua_tostring(L, -1) : "?");
+        lua_pop(L, 1);
+        return false;
+    }
+    return true;
 }
 
 } // namespace hailstone::app

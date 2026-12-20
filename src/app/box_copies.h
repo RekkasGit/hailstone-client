@@ -91,6 +91,21 @@ public:
     // The box's windows as its stream brings them (step 5, app/box_remote_ui.h): taken only while drawn, forgotten
     // when it stops being drawn or the stream starts again (a catch-up: something may have been lost).
     const BoxRemoteUi& remote_ui() const { return remote_ui_; }
+    // The box's chat windows' layout as it last sent it (net/box_stream.h ChatLayout), and how many it sent: the
+    // display's chat windows take it while the box is shown.
+    const std::vector<std::pair<std::string, std::string>>& chat_layout() const { return chat_layout_; }
+    std::uint64_t chat_layouts() const { return chat_layouts_; }
+    // The box's character UI settings that came since the last call (net/box_stream.h UiSettings): `whole` when they
+    // are all of them (the display's go first), else changes (an empty value: the key gone).
+    struct UiSettings {
+        bool whole = false;
+        std::vector<std::pair<std::string, std::string>> entries;
+    };
+    UiSettings take_ui_settings() {
+        UiSettings out{std::exchange(ui_settings_whole_, false), std::move(ui_settings_)};
+        ui_settings_.clear();
+        return out;
+    }
 
 private:
     const GameDir& game_;
@@ -103,6 +118,10 @@ private:
     bool drawn_ = false;
     std::vector<net::box::ChatLine> chat_;
     BoxRemoteUi remote_ui_;
+    std::vector<std::pair<std::string, std::string>> chat_layout_;
+    std::uint64_t chat_layouts_ = 0;
+    std::vector<std::pair<std::string, std::string>> ui_settings_;
+    bool ui_settings_whole_ = false;
 
     void drop_requests();
 };

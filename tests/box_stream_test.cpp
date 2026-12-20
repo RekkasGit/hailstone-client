@@ -255,7 +255,8 @@ TEST_CASE("Box stream: the remote windows' messages round trip; a texture rectan
     f.base = 41;
     f.keyboard = true;
     f.windows = {{0x1234, "Inventory##modern", 10.0f, 20.0f, 300.0f, 400.0f, true},
-                 {0x5678, "##Tooltip_00", 40.0f, 50.0f, 80.0f, 20.0f, false}};
+                 {0x5678, "##Tooltip_00", 40.0f, 50.0f, 80.0f, 20.0f, false, true},
+                 {0x9abc, "##gamemenu1", 60.0f, 70.0f, 90.0f, 120.0f, true, true}}; // (top: over the display's)
     f.draw = {std::byte{1}, std::byte{2}, std::byte{3}};
     p = box::parse_box_message(box::encode_ui_frame(header(), f));
     REQUIRE(p);
@@ -331,6 +332,34 @@ TEST_CASE("Box stream: the display's input for a box's windows round trips; a ba
     const auto cut = box::parse_box_message(box::encode_ui_input(header(), many));
     REQUIRE(cut);
     CHECK(cut->ui_input.size() == box::kMaxUiInputEvents);
+}
+
+TEST_CASE("Box stream: a box's chat layout and the display's chat commands round trip") {
+    const std::vector<std::pair<std::string, std::string>> layout = {
+        {"NumWindows", "2"}, {"ChatWindow1_Name", "Loot"}, {"ChannelMap13", "1"}, {"Empty", ""}};
+    const auto bytes = box::encode_chat_layout(header(), layout);
+    const auto p = box::parse_box_message(bytes);
+    REQUIRE(p);
+    CHECK(p->header.kind == box::Kind::ChatLayout);
+    CHECK_FALSE(box::from_display(box::Kind::ChatLayout));
+    CHECK(p->chat_layout == layout);
+    for (std::size_t n = box::kHeaderSize; n < bytes.size(); n += 3)
+        CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
+    const auto settings = box::parse_box_message(box::encode_ui_settings(header(), true, layout));
+    REQUIRE(settings);
+    CHECK(settings->header.kind == box::Kind::UiSettings);
+    CHECK(settings->ui_settings_whole);
+    CHECK(settings->chat_layout == layout);
+    const auto changes = box::parse_box_message(box::encode_ui_settings(header(), false, layout));
+    REQUIRE(changes);
+    CHECK_FALSE(changes->ui_settings_whole);
+    for (const box::Command& c : {box::Command{box::CommandKind::ChatMenu, "modern", {3, 120, 400}},
+                                  box::Command{box::CommandKind::ChatLink, "0012345...", {27, 0, 0}}}) {
+        const auto m = box::parse_box_message(box::encode_command(header(), c));
+        REQUIRE(m);
+        REQUIRE(m->command);
+        CHECK(*m->command == c);
+    }
 }
 
 TEST_CASE("Box stream: a large texture goes in parts of whole rows, the first making it") {
@@ -533,7 +562,7 @@ TEST_CASE("Box stream: a display's command round trips, cut at its limit; anothe
     }
 
     auto bad = box::encode_command(header(), line);
-    bad[box::kHeaderSize] = std::byte{9}; // (no such command)
+    bad[box::kHeaderSize] = std::byte{99}; // (no such command)
     CHECK_FALSE(box::parse_box_message(bad));
     bad = box::encode_command(header(), line);
     bad.pop_back();

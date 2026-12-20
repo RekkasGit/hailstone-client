@@ -108,6 +108,9 @@ net::box::UiFrame RemoteFrameEncoder::encode(const ImDrawData& data, std::uint64
             w.w = win->Size.x;
             w.h = win->Size.y;
             w.mouse = (win->Flags & ImGuiWindowFlags_NoMouseInputs) == 0;
+            const ImGuiWindow* root = win->RootWindow ? win->RootWindow : win;
+            w.top = (root->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_ChildMenu)) != 0 ||
+                    (top_ && top_(root->Name));
         }
         out.windows.push_back(std::move(w));
     }

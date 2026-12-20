@@ -480,7 +480,7 @@ std::vector<std::byte> encode_ui_frame(Header header, const UiFrame& f) {
         w.le(win.group);
         put_text(w, win.name);
         for (const float v : {win.x, win.y, win.w, win.h}) w.f32(v);
-        w.le(static_cast<std::uint8_t>(win.mouse ? 1 : 0));
+        w.le(static_cast<std::uint8_t>((win.mouse ? 1 : 0) | (win.top ? 2 : 0)));
     }
     put_blob(w, f.draw);
     return w.take();
@@ -495,6 +495,34 @@ std::vector<std::byte> encode_ui_texture(Header header, const UiTexture& t) {
     w.le(static_cast<std::uint8_t>(t.format));
     for (const std::uint32_t v : {t.width, t.height, t.x, t.y, t.w, t.h}) w.le(v);
     put_blob(w, t.pixels);
+    return w.take();
+}
+
+std::vector<std::byte> encode_chat_layout(Header header, std::span<const std::pair<std::string, std::string>> entries) {
+    header.kind = Kind::ChatLayout;
+    ByteWriter w;
+    put_header(w, header);
+    const std::size_t n = std::min(entries.size(), kMaxChatLayoutEntries);
+    w.le(static_cast<std::uint16_t>(n));
+    for (std::size_t i = 0; i < n; ++i) {
+        put_text(w, entries[i].first);
+        put_text(w, entries[i].second);
+    }
+    return w.take();
+}
+
+std::vector<std::byte> encode_ui_settings(Header header, bool whole,
+                                          std::span<const std::pair<std::string, std::string>> entries) {
+    header.kind = Kind::UiSettings;
+    ByteWriter w;
+    put_header(w, header);
+    w.le(static_cast<std::uint8_t>(whole ? 1 : 0));
+    const std::size_t n = std::min(entries.size(), kMaxChatLayoutEntries);
+    w.le(static_cast<std::uint16_t>(n));
+    for (std::size_t i = 0; i < n; ++i) {
+        put_text(w, entries[i].first);
+        put_text(w, entries[i].second);
+    }
     return w.take();
 }
 
@@ -679,7 +707,7 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             Command c;
             const auto what = r.le<std::uint8_t>();
             if (what < static_cast<std::uint8_t>(CommandKind::Line) ||
-                what > static_cast<std::uint8_t>(CommandKind::HotButton))
+                what > static_cast<std::uint8_t>(CommandKind::UiCall))
                 return std::nullopt;
             c.kind = static_cast<CommandKind>(what);
             for (std::int32_t& v : c.values) v = r.le<std::int32_t>();
@@ -759,9 +787,10 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
                 win.group = r.le<std::uint64_t>();
                 win.name = get_text(r);
                 for (float* v : {&win.x, &win.y, &win.w, &win.h}) *v = r.f32();
-                const auto mouse = r.le<std::uint8_t>();
-                if (mouse > 1) return std::nullopt;
-                win.mouse = mouse != 0;
+                const auto window_flags = r.le<std::uint8_t>();
+                if (window_flags > 3) return std::nullopt;
+                win.mouse = (window_flags & 1) != 0;
+                win.top = (window_flags & 2) != 0;
                 f.windows.push_back(std::move(win));
             }
             f.draw = get_blob(r);
@@ -791,6 +820,21 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
                     return std::nullopt;
             }
             m.ui_texture = std::move(t);
+        } else if (kind == static_cast<std::uint16_t>(Kind::ChatLayout) ||
+                   kind == static_cast<std::uint16_t>(Kind::UiSettings)) {
+            h.kind = static_cast<Kind>(kind);
+            if (h.kind == Kind::UiSettings) {
+                const auto whole = r.le<std::uint8_t>();
+                if (whole > 1) return std::nullopt;
+                m.ui_settings_whole = whole != 0;
+            }
+            const auto n = r.le<std::uint16_t>();
+            if (n > kMaxChatLayoutEntries) return std::nullopt;
+            for (std::uint16_t i = 0; i < n; ++i) {
+                std::string key = get_text(r);
+                std::string value = get_text(r);
+                m.chat_layout.emplace_back(std::move(key), std::move(value));
+            }
         } else if (kind == static_cast<std::uint16_t>(Kind::UiInput)) {
             h.kind = Kind::UiInput;
             const auto n = r.le<std::uint16_t>();

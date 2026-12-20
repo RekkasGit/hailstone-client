@@ -10,9 +10,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <imgui.h>
@@ -36,8 +38,12 @@ public:
     // The last frame's number (0: none): what a display that holds it may be sent changes from.
     std::uint64_t last() const { return last_number_; }
     void reset();
+    // Which of the box's windows (by ImGui window name) the display draws over its own, besides ImGui's popups, menus
+    // and tooltips (UiWindow::top): the UI pack's own menus, which are plain windows.
+    void set_top_windows(std::function<bool(std::string_view imgui_name)> top) { top_ = std::move(top); }
 
 private:
+    std::function<bool(std::string_view)> top_;
     void* last_ = nullptr; // netImgui's CmdDrawFrame, whole, in pointer form
     std::uint64_t last_number_ = 0;
 };

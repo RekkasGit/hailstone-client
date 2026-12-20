@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/box_ui_call.h"
 #include "app/nameplate_manager_settings.h"
 
 // The `hs` table of the Lua UI packs (ui/<pack>): the scripts are written against the original client's
@@ -180,6 +181,18 @@ struct UiHost {
     bool pick_class_color(std::uint32_t class_id);
     std::function<void(const std::string& line)> submit_chat;    // a typed line (CEverQuest::InterpretCmd)
     std::function<void(const game::ItemLink& link)> click_link;  // an item link clicked in chat
+    // A box shown (the remote windows, docs/research/headless-boxes.md): it owns the chat settings, so a chat tab's
+    // menu opens in the box, and a chat link that asks the server (an item's 27, an achievement's) goes through it.
+    // True when sent there (nothing opens here). Unset: the window's own.
+    std::function<bool(int tab, bool modern, float x, float y)> box_chat_menu;
+    std::function<bool(int kind, const std::string& data)> box_chat_link;
+    // A box shown: a call of the display's own windows that acts on the character goes to the box (app/box_ui_call.h,
+    // forward_ui_call), and a target the map or the find window picked is the box's. True when sent there.
+    std::function<bool(const UiCall& call)> box_call;
+    std::function<bool(std::uint32_t spawn)> box_target;
+    // A box shown: whether one of its manager windows (app/box_ui_call.h kBoxManagerScreens) counts as drawn here, so
+    // the EQ menu offers it and opens the box's.
+    std::function<bool(std::string_view screen)> box_presents;
     float heading = 0.0f;                   // the player's heading, 0..512 (the compass and the map)
     // The map (app/lua_ui_map.cpp): the zone the player is in, the player's feet in world coordinates
     // (game/coords.h) and the zone's box, the terrain's min / max (pinstSceneGraph +0x50, game/collision.h
@@ -656,6 +669,16 @@ public:
     std::string character_layout_settings() const;
     void reload_imported_layout();
     void reload_chat_colors();
+    // The chat windows' layout as the character's UI ini keeps it ([ChatManager] keys and values), and a revision that
+    // moves with every change: what a box sends its display. On the display, a box's layout taken in place of its own
+    // (kept apart, never saved: the box saves the character's).
+    std::uint64_t chat_layout_revision() const;
+    std::vector<std::pair<std::string, std::string>> chat_layout() const;
+    void take_chat_layout(const std::vector<std::pair<std::string, std::string>>& entries);
+    // In a box: a chat tab's menu opened at x, y, and a chat link acted on, as the display asked (net::box::CommandKind
+    // ChatMenu, ChatLink).
+    void open_chat_menu(int tab, bool modern, float x, float y);
+    void chat_link(int kind, const std::string& data);
     void clear_layout_profile_undo();
     // The character's UI ini load_layout read (empty before one).
     const std::filesystem::path& layout_file() const;
@@ -733,5 +756,12 @@ bool use_ability(UiHost& h, mq::AbilityKind kind, std::string_view name);
 // /doability <name> (Hailstone's extension): the player's ability of that name, as use_ability finds it, trying a
 // skill first, then a discipline, then an activated AA. nullopt when none matches, else whether it was used.
 std::optional<bool> use_ability_named(UiHost& h, std::string_view name);
+
+// At the top of a call that may act on the character (app/box_ui_call.h): with the host's box_call set and the call
+// one box_forwarded_call names, its arguments (nil, booleans, numbers, strings) go to the box and it returns true,
+// with true on the Lua stack as its one result; otherwise false and the call runs here.
+bool forward_ui_call(lua_State* L, UiHost& h, std::string_view name);
+// In a box: the display's call run as its own windows would (hs.<name> with the arguments). False when it is not one.
+bool run_ui_call(lua_State* L, const UiCall& call);
 
 } // namespace hailstone::app
