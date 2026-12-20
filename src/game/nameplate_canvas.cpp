@@ -279,6 +279,18 @@ void NameplateCanvasRegistry::frame(NameplateCanvasFrame& frame, std::vector<Nam
             }
         }
     }
+    // A later callback can retire a provider. Its caption must neither hide a live
+    // decoration nor consume its budget. Recount only when a caption was removed.
+    const auto retired = [&](const auto& submission) { return !owner_valid(submission.owner); };
+    std::erase_if(impl_->overlays, retired);
+    if (std::erase_if(out, retired)) {
+        budget = {};
+        hidden.reset();
+        for (const auto& caption : out) {
+            budget.admit(caption.model);
+            if (caption.model.hide) hidden.set(caption.candidate_index);
+        }
+    }
     // Even the last fallback caption has priority over a decoration. Bound the pending list above,
     // then spend only the remaining frame budget on visible overlays, target first.
     for (const bool targets : {true, false}) {
@@ -288,8 +300,6 @@ void NameplateCanvasRegistry::frame(NameplateCanvasFrame& frame, std::vector<Nam
                 out.push_back(std::move(overlay));
         }
     }
-    // A later callback may disable an earlier owner. Never commit that owner's prepared claims.
-    std::erase_if(out, [&](const auto &s) { return !owner_valid(s.owner); });
 }
 void NameplateCanvasRegistry::set_measure(Measure measure) { impl_->measure = std::move(measure); }
 std::optional<CanvasTextMetrics> NameplateCanvasRegistry::measure(std::string_view value, float size, int font) const {

@@ -685,3 +685,36 @@ TEST_CASE("nameplate canvas registry: frame-borrowed commands use the normal val
     commands.assign(kCanvasMaxCommands + 1, {});
     CHECK(registry.frame(frame).empty());
 }
+
+TEST_CASE("nameplate canvas registry: retiring a hide provider restores the overlay in the same frame") {
+    NameplateCanvasRegistry registry;
+    auto frame = canvas_frame();
+    const auto hide = registry.add("hide", [](const auto& current) {
+        NameplateCanvasModel model;
+        model.token = current.candidates.front().token;
+        model.hide = true;
+        model.clickable = false;
+        return std::vector{model};
+    });
+    bool retire = false;
+    const auto icon = registry.add("icon", [&](const auto& current) {
+        if (retire) registry.remove(hide);
+        NameplateCanvasModel model;
+        model.token = current.candidates.front().token;
+        model.bounds = {0, 0, 10, 10};
+        model.overlay = true;
+        model.clickable = false;
+        CanvasCommand box;
+        box.kind = CanvasCommandKind::Rect;
+        box.x1 = box.y1 = 10;
+        model.commands.push_back(box);
+        return std::vector{model};
+    });
+    const auto hidden = registry.frame(frame);
+    REQUIRE(hidden.size() == 1);
+    CHECK(hidden.front().owner == hide);
+    retire = true;
+    const auto visible = registry.frame(frame);
+    REQUIRE(visible.size() == 1);
+    CHECK(visible.front().owner == icon);
+}

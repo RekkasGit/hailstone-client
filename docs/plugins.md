@@ -3107,7 +3107,8 @@ Use the overlay flag alone. Combining it with hide, clickable or through-walls f
 commands and offsets use window pixels relative to the top center of the final caption, including any
 stacking offset. A negative Y puts the drawing above the caption. The standard target arrow has room to bob.
 The overlay inherits the caption's scene depth policy and fade. It adds no hit area and leaves the original
-provider's click and overlap bounds unchanged. Hidden captions also hide their overlays.
+provider's click and overlap bounds unchanged. Hidden captions also hide their overlays. If a callback retires the provider
+that hid a caption, the overlay can draw again in that same frame.
 
 A provider may submit one model per candidate per frame. The first accepted overlay and the first accepted
 caption can come from different providers. A decoration leaves the caption available to the built-in renderer.
