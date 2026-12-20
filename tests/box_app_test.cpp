@@ -56,6 +56,7 @@
 #include "scratch_dir.h"
 #include "core/file_writer.h"
 #include "core/atomic_file.h"
+#include "ui/ui_textures.h"
 
 using namespace hailstone;
 using namespace hailstone::test;
@@ -1054,6 +1055,10 @@ TEST_CASE("box: the stock windows' state answers without a UI") {
     BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, "watcher");
     rig.box.start();
     REQUIRE(rig.box.ui_api());
+    // Its pictures are named, not loaded (ui/texture_names.h); with no game files there is nothing to name.
+    REQUIRE(rig.box.ui_host().textures);
+    CHECK_FALSE(rig.box.ui_host().textures->item_icon(500));
+    CHECK(rig.box.texture_names().size() == 0);
     REQUIRE(rig.until_status(BoxWindowState::InWorld));
     REQUIRE(rig.until([&] { return rig.box.ui_host().in_game; }));
     CHECK(rig.box.ui_host().game_state == 5);
@@ -1079,6 +1084,12 @@ TEST_CASE("box: with the game's files the body walks where /moveto sends it") {
     std::filesystem::create_directories(data / "install");
     BoxRig rig("Gennro", MockConfig::standard(), files, &data);
     rig.box.start();
+    // With the game's files the box's UI names an item icon's sheet, the cell's place worked out as a window's.
+    REQUIRE(rig.box.ui_host().textures);
+    const auto icon = rig.box.ui_host().textures->item_icon(500);
+    REQUIRE(icon);
+    CHECK(ui::TextureNames::named(icon->id));
+    CHECK(rig.box.texture_names().name(icon->id).value_or("").starts_with("f:dragitem"));
     REQUIRE(rig.until([&] { return rig.box.body().ready() && rig.box.body().collision_loaded(); }, 60s));
     (void)rig.until([] { return false; }, 1s); // (standing on the floor)
     // A point 15 ahead, walked straight (/moveto's line, steered through the navigator as the window's).

@@ -37,8 +37,10 @@
 #include "core/server_profile.h"
 #include "net/game_connection.h"
 #include "net/login.h"
+#include "ui/texture_names.h"
 
 namespace hailstone { class GameDir; }
+namespace hailstone::ui { class UiTextures; }
 
 namespace hailstone::app {
 
@@ -217,6 +219,9 @@ public:
     // The stock windows' state (UiApi over UiHost, nothing drawn), made with the automation; null without it.
     UiApi* ui_api() { return ui_api_.get(); }
     UiHost& ui_host() { return ui_host_; }
+    // The names the box's UI pictures go by (ui/texture_names.h): its UiHost's textures name them, the display loads
+    // them by name.
+    ui::TextureNames& texture_names() { return texture_names_; }
     BoxBody& body() { return body_; }
     // What the box's loop waits on: notified when the login, world or zone session queues a packet, or the actors'
     // mesh a message (core/loop_wake.h).
@@ -274,6 +279,9 @@ private:
     std::unique_ptr<Automation> automation_;
     // The window's UiHost and stock windows without a Lua UI or renderer (docs/todo.md "A headless client's UiHost"):
     // /notify's and the scripts' Window reads, the cursor and the Ability Book, from the connection and the body.
+    // Its textures name the pictures instead of loading them (ui/texture_names.h); kept for the run, as the names are.
+    ui::TextureNames texture_names_;
+    std::unique_ptr<ui::UiTextures> textures_;
     UiHost ui_host_;
     std::unique_ptr<UiApi> ui_api_;
     std::unique_ptr<BoxStreamer> streamer_;

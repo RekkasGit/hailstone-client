@@ -1459,6 +1459,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/particle_view_test.cpp
     tests/zone_fires_test.cpp
     tests/texture_frame_test.cpp
+    tests/texture_names_test.cpp
     tests/point_shadows_test.cpp
     tests/caster_bounds_test.cpp
     tests/descriptor_limits_test.cpp

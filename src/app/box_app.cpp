@@ -44,6 +44,7 @@
 #include "platform/credentials.h"
 #include "platform/paths.h"
 #include "platform/process.h"
+#include "ui/ui_textures.h"
 
 namespace hailstone::app {
 
@@ -582,6 +583,9 @@ void BoxLogin::start_automation() {
         return conn_ && ch && body_.actions().target_in_melee_range(*conn_, *ch, body_.ability_view(*conn_));
     };
     ui_host_.tlo_context = [this]() -> const mq::Context& { return automation_->context(); };
+    // The UI's pictures by name (ui/texture_names.h): the box has no GPU; the display loads what each id names.
+    textures_ = std::make_unique<ui::UiTextures>(game_, texture_names_);
+    ui_host_.textures = textures_.get();
     {
         const BoxImGui scope(imgui_);
         ui_api_ = std::make_unique<UiApi>(ui_host_);
