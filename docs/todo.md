@@ -175,6 +175,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 
 - [x] Generic owner-scoped world nameplate canvas, bounded drawing and measurements, whole-caption claims, guarded physical clicks, automatic Lua addon activation and color widgets.
 - [x] Native SDK registration for the shared world-caption canvas (scoped measurements, drawing, observed concealment fields).
+- [x] Compiled add-ons can draw an overlay above a visible caption while preserving its layout and click area.
 - [ ] Live acceptance of custom nameplate callbacks, scene depth, dense layouts, click/drag/focus handling, reloads and zoning.
 
 - [x] Shared versioned UI data/action API, module discovery, preserved guarded closures and a central method/capability catalog; Modern and Gamepad call the same contract.
