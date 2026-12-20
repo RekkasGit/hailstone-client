@@ -11,6 +11,7 @@
 
 #include "app/ability_bulk.h"
 #include "app/box_stream_link.h"
+#include "app/box_windows.h"
 #include "app/character_keys.h"
 #include "app/close_camp.h"
 #include "app/navigator_env.h"
@@ -44,6 +45,8 @@
 #include "platform/credentials.h"
 #include "platform/paths.h"
 #include "platform/process.h"
+#include "plugin/policy.h"
+#include "ui/lua/lua_host.h"
 #include "ui/ui_textures.h"
 
 namespace hailstone::app {
@@ -538,12 +541,17 @@ BoxLogin::~BoxLogin() {
     body_.set_navigator(nullptr, {});
     {
         const BoxImGui scope(imgui_);
+        lua_ui_.reset();
         ui_api_.reset();
     }
     ui_host_.conn = nullptr;
     conn_.reset();
     automation_.reset();
     nav_.reset();
+    if (imgui_) {
+        const BoxImGui scope(imgui_);
+        if (ui_setup_) ui::clear_ui_fonts(); // (they point into this context's atlas)
+    }
     if (imgui_) ImGui::DestroyContext(static_cast<ImGuiContext*>(imgui_));
 }
 
@@ -737,7 +745,10 @@ void BoxLogin::update() {
     const BoxImGui scope(imgui_);
     if (ui_api_) {
         update_ui_host();
-        ui_api_->begin_frame(false);
+        load_ui_layout();
+        // A UI frame only when the display asked for one and is attached; else the stock windows' state alone.
+        if (lua_ui_ && std::exchange(ui_frame_wanted_, false) && attached()) frame_ui();
+        else ui_api_->begin_frame(false);
     }
     if (automation_) automation_->frame();
     if (streamer_) {
@@ -764,6 +775,106 @@ void BoxLogin::update() {
         }
         streamer_->flush(now, own);
     }
+}
+
+void BoxLogin::set_ui(std::optional<BoxUi> ui) {
+    if (ui == ui_setup_) return;
+    const BoxImGui scope(imgui_);
+    lua_ui_.reset(); // its settings saved
+    ui_setup_ = std::move(ui);
+    layout_for_.clear();
+    if (!ui_setup_) {
+        ui::clear_ui_fonts();
+        return;
+    }
+    if (!ui_api_ || !imgui_) {
+        log::warn("box: no UI without the plugins and scripts (the UiApi)");
+        return;
+    }
+    const BoxUi& u = *ui_setup_;
+    // The context as the display's: its style at its scale, its fonts. The box plays the renderer's part for ImGui's
+    // own textures (frame_ui), so the atlas is built by NewFrame as with a renderer.
+    ImGui::GetStyle() = ImGuiStyle();
+    ui::configure_ui_context(u.fonts.scale);
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ui::build_ui_fonts(u.fonts);
+    ui::lua::LuaUi::DataRoots data{u.data_root, {u.pack_id}};
+    data.ids.insert(data.ids.end(), u.base_ids.begin(), u.base_ids.end());
+    lua_ui_ = std::make_unique<ui::lua::LuaUi>(u.pack_dir, u.settings_file, u.base_dirs, std::move(data));
+    lua_ui_->add_ui_api([this](lua_State* L) { ui_api_->register_functions(L); });
+    lua_ui_->set_paint_listener([this](std::string_view window, bool kept) {
+        if (ui_api_) ui_api_->window_painted(window, kept);
+    });
+    lua_ui_->set_window_filter(box_window);
+    // As the window's: a plugin folder's code runs under its plugin's capabilities; the clipboard is only for one
+    // with all of them.
+    lua_ui_->set_caller_scope([this](std::string_view tag) -> std::shared_ptr<void> {
+        const std::uint32_t caps = automation_ ? automation_->plugin_caps(tag) : 0u;
+        return std::make_shared<plugin::CallerScope>(caps, tag);
+    });
+    lua_ui_->set_clipboard_check(
+        [this](std::string_view tag) { return automation_ && automation_->plugin_caps(tag) == plugin::kCapAll; });
+    textures_->set_all_art(u.game_art);
+    ui_api_->reload_game_files(); // (as the window's on a new pack)
+    ui_api_->reset_bags();
+    log::info("box: user interface {} for the display", u.pack_id);
+}
+
+void BoxLogin::load_ui_layout() {
+    if (!lua_ui_) return;
+    const auto files = character_files_now();
+    if (!files || files->empty()) return;
+    const std::string file = generic_path_utf8(files->ui_ini());
+    if (file == layout_for_) return;
+    layout_for_ = file;
+    // As the window's at a zone-in: the character's UI.ini over the game's defaults.ini. The box keeps the places
+    // (docs/research/headless-boxes.md): its character's own, as a window playing it would.
+    const auto defaults = game_.find("defaults.ini");
+    ui_api_->load_layout(defaults ? *defaults : std::filesystem::path(), files->ui_ini(), {});
+    lua_ui_->set_character_settings(files->ui_settings(ui_setup_->pack_id));
+}
+
+void BoxLogin::frame_ui() {
+    // (in the box's ImGui context)
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(ui_setup_->width, ui_setup_->height);
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = last_ui_frame_ == std::chrono::steady_clock::time_point{}
+                         ? 1.0f / 60.0f
+                         : std::chrono::duration<float>(now - last_ui_frame_).count();
+    io.DeltaTime = std::clamp(dt, 0.0001f, 0.5f);
+    last_ui_frame_ = now;
+    ImGui::NewFrame();
+    ui_api_->begin_frame(true);
+    lua_ui_->frame(true);
+    ImGui::Render();
+    // The renderer's part for ImGui's own textures, with no GPU: each is "made" under an id of its own, its pixels
+    // kept in its ImTextureData for the display (step 5's draw data message).
+    for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
+        switch (t->Status) {
+        case ImTextureStatus_WantCreate:
+            t->SetTexID(static_cast<ImTextureID>(ui::TextureNames::font_id(t->UniqueID)));
+            t->SetStatus(ImTextureStatus_OK);
+            break;
+        case ImTextureStatus_WantUpdates:
+            t->SetStatus(ImTextureStatus_OK);
+            break;
+        case ImTextureStatus_WantDestroy:
+            t->SetTexID(ImTextureID_Invalid);
+            t->SetStatus(ImTextureStatus_Destroyed);
+            break;
+        default:
+            break;
+        }
+    }
+    ++ui_frames_;
+}
+
+const ImDrawData* BoxLogin::ui_draw_data() const {
+    if (!imgui_ || ui_frames_ == 0) return nullptr;
+    const BoxImGui scope(imgui_);
+    const ImDrawData* d = ImGui::GetDrawData();
+    return d && d->Valid ? d : nullptr;
 }
 
 void BoxLogin::stream_request(std::span<const std::byte> bytes) {

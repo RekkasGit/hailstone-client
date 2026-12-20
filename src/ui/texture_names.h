@@ -31,6 +31,11 @@ public:
     static bool named(const void* id) {
         return (reinterpret_cast<std::uintptr_t>(id) & ~kNumberMask) == kTag;
     }
+    // ImGui's own textures in a box's context (the font atlas's pages): the box plays the renderer's part with no GPU
+    // and gives each this id from its ImTextureData::UniqueID; their pixels go to the display, which makes them there.
+    static constexpr std::uint64_t kFontTag = 0x7d00'0000'0000'0000ull;
+    static constexpr std::uint64_t font_id(int unique_id) { return kFontTag | static_cast<std::uint32_t>(unique_id); }
+    static bool font(std::uint64_t id) { return (id & ~kNumberMask) == kFontTag; }
 
     // The id for a name, the same for the whole run. A new name is also queued for the display (take_new) and
     // counts as a live texture, so the Lua drawing calls draw it (ui/texture_ids.h).

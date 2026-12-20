@@ -189,6 +189,7 @@ struct LuaUi::Impl {
     bool replay_stale = false;           // the atlas changed under a kept window: repaint at once, every window live
     LuaUi::PaintStats paint_stats;
     std::function<void(std::string_view, bool)> paint_listener; // set_paint_listener
+    LuaUi::WindowFilter window_filter;                           // set_window_filter
     // A live draw publishes its window's managed rects again: one it no longer publishes is not its window's any more,
     // so keeping the window later does not renew it (it goes stale as any rect not published).
     void release_managed_rects(std::string_view window) {
@@ -2821,6 +2822,8 @@ void LuaUi::set_paint_listener(std::function<void(std::string_view, bool)> liste
     impl_->paint_listener = std::move(listener);
 }
 
+void LuaUi::set_window_filter(WindowFilter filter) { impl_->window_filter = std::move(filter); }
+
 std::vector<std::pair<std::string, std::string>> LuaUi::volatile_windows(bool frame_stamped) const {
     std::vector<std::pair<std::string, std::string>> out;
     for (const Window& w : impl_->windows) {
@@ -2927,6 +2930,7 @@ void LuaUi::frame(bool draw) {
     for (std::size_t i = 0; draw && i < m.windows.size(); ++i) {
         Window& w = m.windows[i];
         if (!w.enabled || w.failed || (i < m.window_coverage.size() && m.window_coverage[i])) continue;
+        if (m.window_filter && !m.window_filter(w.name, w.tag)) continue;
         const PaintRevisions paint_before = m.revisions_for(w.tag);
         if (replaying && !(w.paint.classes & m.input_reads) &&
             !paint_inputs_changed(w.paint, paint_before, paint_now) &&

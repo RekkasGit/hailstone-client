@@ -167,6 +167,11 @@ public:
     // state its draw renews every frame (the screens it replaces: app UiApi::window_painted). A kept window's state
     // stays; a live draw starts it again, so what that draw no longer asks for is dropped.
     void set_paint_listener(std::function<void(std::string_view window, bool kept)> listener);
+    // Which windows draw (a headless box: only those it shows on the display, app/box_windows.h): one the filter
+    // refuses (its name, and its folder's tag: "" the pack's own) is not drawn, kept or told to the paint listener.
+    // Unset: every window.
+    using WindowFilter = std::function<bool(std::string_view name, std::string_view tag)>;
+    void set_window_filter(WindowFilter filter);
     struct PaintStats {
         std::size_t live = 0, kept = 0; // windows drawn and kept on the last drawn frame
     };

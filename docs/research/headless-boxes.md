@@ -579,10 +579,20 @@ windows use, measured at about 60 Lua UI binding files, several with over 250 co
 where the player acts on the character's things run in the box and are drawn on the display:
 
 - **In the box, drawn remotely:** the inventory, bags and equipment, the bank, merchant, loot, trade, tradeskill,
-  the spell book, the Actions and AA windows, tasks, the hot bars, and every script's and plugin's window (E3's).
-  Their clicks run against the box's own state, so selections, a merchant's row, a quantity typed and the client's
-  own confirmations stay consistent with no forwarding. Dragging between them (an item or a gem to a hot bar, an item
-  between bags, equipping from a bag, the cursor item between windows) stays inside the box's one ImGui.
+  the spell book, the Actions and AA windows, tasks, and every script's and plugin's window (E3's). Their clicks
+  run against the box's own state, so selections, a merchant's row, a quantity typed and the client's own
+  confirmations stay consistent with no forwarding. Dragging between them (an item between bags, equipping from a
+  bag, the cursor item between windows) stays inside the box's one ImGui.
+- **Not the box's, though the character's (changed 2026-12-20, after reviewing netImgui):** windows that change on
+  their own every frame or with every line. netImgui sends a window's draw data as a delta against its last frame,
+  word for word; that suits a window that stands still and fails one that scrolls or counts down (every vertex moves),
+  and each change would cost the box a UI frame and a round trip for every scroll or hover. So:
+  - **Chat** stays the display's, fed by the box's own lines (3c/3d, `Kind::ChatLines`): an append each, the box the
+    one source of their order, its MQ and E3 lines among the server's.
+  - **The hot bars** stay the display's (their cooldown sweeps and refresh timers): their presses already go to the
+    box (4c, HotButton). Open: dragging an item, a gem or a spell from a box window onto a hot bar crosses the
+    boundary, a typed action as the 3D world's do.
+  - Likewise the buff windows and the cast bar (timers), with the HUD gauges below.
 - **On the display:** views of the world that read what its copy already has, changing every frame: the minimap
   and the map, the compass, the nameplates and the 3D picking (the HUD gauges such as target, group and buffs may
   stay too: they are reads). Their few actions go to the box as small commands: a click on the map targets (4c's
@@ -645,6 +655,19 @@ The spike's pieces, in order:
 4. Input back: over a box window's rectangle (sent with its group) the display's mouse and keys go to the box;
    elsewhere they stay the display's.
 5. Measured on the mock: a click's latency, a frame's size, with the inventory and a bag open.
+
+Piece 1 as written (2026-12-20): the display hands the box its UI (`app::BoxUi`: the pack's id, folders and
+settings file, its fonts as `ui::UiFontSetup`, its screen size; one build on one machine, so paths serve as they
+are); `BoxLogin::set_ui` makes a `ui::lua::LuaUi` over the box's `UiApi` in the box's ImGui context, builds the same
+fonts there (`ui::build_ui_fonts`, split out of `ImGuiLayer`) and draws only the box's windows
+(`app/box_windows.h`, `LuaUi::set_window_filter`): the modern pack's character windows by their `ui.window` names,
+and every add-on folder's. A frame runs only when the display asks (`request_ui_frame`) and is attached. The box
+plays the renderer's part for ImGui's own textures (each given `TextureNames::font_id`, its pixels kept for the
+display); its pictures are named. Window places and UI settings are the character's, loaded as a window loads them.
+Measured on the mock (unit test, Linux, no game files): with the inventory open, one draw list of 6,174 vertices
+and 13,983 indices a frame, and the Lua state at about 14 MB after three frames (0.4 MB before the first).
+Open: the pack's settings file is the display's, so both may write it; the Gamepad pack's window names; the MQ
+scripts' ImGui windows (drawn during the automation's frame, outside a UI frame in a box).
 
 The previous work builds a remote frame up to about 30 times a second while a viewer is attached and only coalesces
 queued frames. How often E3's windows are kept in play (skipping is off by default, `ui.skip_unchanged_refreshes`)

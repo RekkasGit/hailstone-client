@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <array>
@@ -15,6 +16,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "app/actions_ui.h"
 #include "app/automation.h"
@@ -37,12 +39,30 @@
 #include "core/server_profile.h"
 #include "net/game_connection.h"
 #include "net/login.h"
+#include "ui/imgui_layer.h"
 #include "ui/texture_names.h"
 
 namespace hailstone { class GameDir; }
 namespace hailstone::ui { class UiTextures; }
+namespace hailstone::ui::lua { class LuaUi; }
+struct ImDrawData;
 
 namespace hailstone::app {
+
+// The display's UI as a box draws its windows for it (docs/research/headless-boxes.md "Which windows are the box's"):
+// the same pack, fonts and screen. Both ends are this build on one machine, so the display's paths serve as they are.
+struct BoxUi {
+    std::string pack_id;                           // ui::UiPack::id
+    std::filesystem::path pack_dir;                // ui::UiPack::dir
+    std::vector<std::filesystem::path> base_dirs;  // ui::UiPack::base_dirs
+    std::vector<std::string> base_ids;             // ui::UiPack::base_ids
+    bool game_art = false;                         // ui::UiPack::game_art
+    std::filesystem::path settings_file;           // the pack's settings (platform::ui_settings_file)
+    std::filesystem::path data_root;               // its presentation data (LuaUi::DataRoots::root)
+    ui::UiFontSetup fonts;
+    float width = 1920.0f, height = 1080.0f;       // the display's screen, in ImGui's units
+    bool operator==(const BoxUi&) const = default;
+};
 
 // The box's arguments: those a box window takes (main.cpp), so BoxLauncher starts either the same way.
 struct BoxOptions {
@@ -222,6 +242,18 @@ public:
     // The names the box's UI pictures go by (ui/texture_names.h): its UiHost's textures name them, the display loads
     // them by name.
     ui::TextureNames& texture_names() { return texture_names_; }
+    // The display's UI (nullopt: none): the box's Lua UI made with its pack, over the box's UiApi, its fonts built in the
+    // box's ImGui context. It draws only the box's windows (app/box_windows.h), on a frame the display asks for
+    // (request_ui_frame) while it is attached; between those it runs no frame. Kept across attaches and connections;
+    // made again when the setup changes. Needs the automation (the UiApi); without it nothing is made.
+    void set_ui(std::optional<BoxUi> ui);
+    const std::optional<BoxUi>& ui() const { return ui_setup_; }
+    void request_ui_frame() { ui_frame_wanted_ = true; }
+    ui::lua::LuaUi* lua_ui() { return lua_ui_.get(); }
+    // The last UI frame's draw data (null before one), its textures named (ui/texture_names.h) or ImGui's own
+    // (TextureNames::font_id); valid until the next frame. How many frames were built.
+    const ImDrawData* ui_draw_data() const;
+    std::uint64_t ui_frames() const { return ui_frames_; }
     BoxBody& body() { return body_; }
     // What the box's loop waits on: notified when the login, world or zone session queues a packet, or the actors'
     // mesh a message (core/loop_wake.h).
@@ -263,6 +295,8 @@ private:
     void finish(int code, std::string note);
     void start_automation();
     void update_ui_host();
+    void frame_ui(); // one frame of the box's UI, in its ImGui context
+    void load_ui_layout(); // the character's window places and UI settings, once a character's files are known
 
     const GameDir& game_;
     Setup setup_;
@@ -284,6 +318,12 @@ private:
     std::unique_ptr<ui::UiTextures> textures_;
     UiHost ui_host_;
     std::unique_ptr<UiApi> ui_api_;
+    std::optional<BoxUi> ui_setup_;
+    std::unique_ptr<ui::lua::LuaUi> lua_ui_; // (after ui_api_: its hs functions call it)
+    bool ui_frame_wanted_ = false;
+    std::uint64_t ui_frames_ = 0;
+    std::chrono::steady_clock::time_point last_ui_frame_{};
+    std::string layout_for_; // the UI.ini the layout was loaded from
     std::unique_ptr<BoxStreamer> streamer_;
     net::box::CatchupLog catchup_; // kept from the login, a display or not
     bool resync_pending_ = false;

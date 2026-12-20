@@ -112,6 +112,30 @@ struct ChatFaceFiles {
     bool operator==(const ChatFaceFiles&) const = default;
 };
 
+// What the UI's fonts are built from (build_ui_fonts): ImGuiLayer's settings, or a headless box's, which builds the
+// display's for the windows it draws there (docs/research/headless-boxes.md "Which windows are the box's").
+struct UiFontSetup {
+    float font_size = 15.0f;                       // in points at 100% display scale
+    float scale = 1.0f;                            // the display scale
+    std::filesystem::path font_path;               // ImGuiLayerDesc::font_path
+    std::filesystem::path face, face_bold;         // ImGuiLayer::set_font_face
+    std::filesystem::path bundled_fonts_dir;       // ImGuiLayerDesc::bundled_fonts_dir
+    std::vector<ChatFaceFiles> chat_faces;         // ImGuiLayer::set_chat_faces
+    std::filesystem::path plate_face, plate_face_bold; // ImGuiLayer::set_plate_font
+    float plate_size = 15.0f;
+    bool plate_bold = false;
+    float min_text_points = 0.0f;                  // ImGuiLayer::set_min_text_size
+    bool operator==(const UiFontSetup&) const = default;
+};
+// The current ImGui context's font atlas built from `setup`, outside a frame, with the UI, chat and name plate fonts
+// (ui_font, chat_font, plate_font) and the minimum text size pointing into it. Needs no renderer: the atlas's texture
+// is made by whatever renders the context (ImGuiBackendFlags_RendererHasTextures).
+void build_ui_fonts(const UiFontSetup& setup);
+// The fonts' handles let go (they point into the context's atlas): before the context that built them is destroyed.
+void clear_ui_fonts();
+// A new context's style (scaled), error recovery and keys, as the client's UI has them.
+void configure_ui_context(float scale);
+
 // One per process. Construct after the VkContext; destroy before it.
 class ImGuiLayer {
 public:
@@ -209,7 +233,6 @@ private:
     std::filesystem::path font_path_, face_, face_bold_;
     std::filesystem::path bundled_fonts_dir_;
     std::vector<ChatFaceFiles> chat_faces_;
-    void add_chat_faces();
     std::filesystem::path plate_face_, plate_face_bold_; // set_plate_font's
     float plate_size_ = 15.0f;
     bool plate_bold_ = false;

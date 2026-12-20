@@ -20,6 +20,8 @@
 #include <vector>
 
 #include <glm/geometric.hpp>
+#include <imgui.h>
+#include <lua.hpp>
 
 #include "app/box_app.h"
 #include "app/box_console.h"
@@ -28,6 +30,7 @@
 #include "app/box_launcher.h"
 #include "app/box_stream_link.h"
 #include "app/box_view_input.h"
+#include "app/box_windows.h"
 #include "game/mechanics/controls.h"
 #include "app/login_launch.h"
 #include "core/ui_revision.h"
@@ -56,6 +59,7 @@
 #include "scratch_dir.h"
 #include "core/file_writer.h"
 #include "core/atomic_file.h"
+#include "ui/lua/lua_host.h"
 #include "ui/ui_textures.h"
 
 using namespace hailstone;
@@ -1073,6 +1077,83 @@ TEST_CASE("box: the stock windows' state answers without a UI") {
     REQUIRE(app::run_window_act(rig.box.ui_host(), rig.box.ui_api(), "InventoryWindow", "", "doopen"));
     CHECK(rig.box.ui_api()->window_shown("InventoryWindow"));
     CHECK(rig.until([&] { return rig.box.connection()->world().target_id == 102; }));
+}
+
+TEST_CASE("box: the windows it draws for the display are the character's, never the views of the world") {
+    CHECK(app::box_window("Inventory", ""));
+    CHECK(app::box_window("Bags", ""));
+    CHECK(app::box_window("anything", "e3")); // (an add-on folder's: the box's)
+    CHECK_FALSE(app::box_window("Map", ""));
+    CHECK_FALSE(app::box_window("Chat", ""));
+    CHECK_FALSE(app::box_window("Hotbuttons", "")); // (the hot bars count down every frame: the display's)
+}
+
+TEST_CASE("box: the display's UI draws the box's windows in the box, on frames asked for while attached") {
+    test::ScratchDir scratch("hailstone_box_ui");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, {}, {}, true);
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+
+    app::BoxUi ui;
+    ui.pack_id = "modern";
+    ui.pack_dir = std::filesystem::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    ui.settings_file = data / "modern.txt";
+    ui.data_root = data / "ui-data";
+    ui.width = 1280.0f;
+    ui.height = 800.0f;
+    rig.box.set_ui(ui);
+    REQUIRE(rig.box.lua_ui());
+
+    // Not attached: asked or not, no frame.
+    rig.box.request_ui_frame();
+    rig.step();
+    CHECK(rig.box.ui_frames() == 0);
+    CHECK_FALSE(rig.box.ui_draw_data());
+
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    REQUIRE(rig.box.attached());
+    REQUIRE(rig.box.ui_api());
+    rig.box.ui_api()->show("InventoryWindow", true);
+    for (int i = 0; i < 3; ++i) {
+        rig.box.request_ui_frame();
+        rig.step();
+    }
+    CHECK(rig.box.ui_frames() == 3);
+    rig.step(); // (not asked: none)
+    CHECK(rig.box.ui_frames() == 3);
+    const ImDrawData* d = rig.box.ui_draw_data();
+    REQUIRE(d);
+    // The inventory drawn, with no script error; its text in ImGui's own (font) texture, which the box made with no
+    // GPU; every other texture id a named one (none without game files).
+    bool inventory = false, errors = false, font = false, unknown = false;
+    for (const ImDrawList* list : d->CmdLists) {
+        const std::string_view owner = list->_OwnerName ? list->_OwnerName : "";
+        inventory = inventory || owner.find("Inventory") != std::string_view::npos;
+        errors = errors || owner.starts_with("UI errors");
+        for (const ImDrawCmd& cmd : list->CmdBuffer) {
+            const ImTextureID id = cmd.TexRef.GetTexID();
+            if (ui::TextureNames::font(id)) font = true;
+            else if (!ui::TextureNames::named(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(id))))
+                unknown = true;
+        }
+    }
+    CHECK(inventory);
+    CHECK_FALSE(errors);
+    CHECK(font);
+    CHECK_FALSE(unknown);
+    MESSAGE("box UI frame: ", d->CmdLists.Size, " lists, ", d->TotalVtxCount, " vertices, ", d->TotalIdxCount,
+            " indices; the Lua state holds ", lua_gc(rig.box.lua_ui()->state(), LUA_GCCOUNT, 0), " KB");
+
+    // Detached: no more frames.
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::None));
+    rig.box.request_ui_frame();
+    rig.step();
+    CHECK(rig.box.ui_frames() == 3);
 }
 
 TEST_CASE("box: with the game's files the body walks where /moveto sends it") {
