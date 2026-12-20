@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- On Windows with AMD graphics, Hailstone names recognized overlay and capture components loaded at startup. You can dismiss the warning for that combination.
 - The item window now shows the names of two-handed weapons, shields and augments in red when your class cannot use them.
 - Add-ons can draw icons above standard and custom nameplates while keeping the player's chosen layout and click area.
 - `/nav` walks (and add-ons that use them, such as Auto Combat) open a door every time they pass it. Before, a door passed more than twice in 2 minutes stayed shut and the walk ran into it. Only shutting a door to make way is still limited, to once in 2 minutes; a shut held back is now logged.
