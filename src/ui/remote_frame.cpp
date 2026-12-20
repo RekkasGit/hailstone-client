@@ -107,6 +107,7 @@ net::box::UiFrame RemoteFrameEncoder::encode(const ImDrawData& data, std::uint64
             w.y = win->Pos.y;
             w.w = win->Size.x;
             w.h = win->Size.y;
+            w.mouse = (win->Flags & ImGuiWindowFlags_NoMouseInputs) == 0;
         }
         out.windows.push_back(std::move(w));
     }
@@ -176,6 +177,7 @@ std::optional<RemoteFrame> RemoteFrameDecoder::decode(const net::box::UiFrame& f
     out.number = frame.number;
     std::copy_n(head.mDisplayArea, 4, out.display);
     out.windows = frame.windows;
+    out.keyboard = frame.keyboard;
     std::vector<RawGroup> raw(head.mDrawGroupCount);
     for (std::uint32_t i = 0; i < head.mDrawGroupCount; ++i) {
         const std::size_t at = *groups_at + i * sizeof(ni::ImguiDrawGroup);

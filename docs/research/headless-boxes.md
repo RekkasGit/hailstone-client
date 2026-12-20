@@ -688,10 +688,39 @@ the renderer makes, changes and, at shutdown or a lost device, destroys them as 
 HUD) and draws the last frame into the display's world list each frame (over the name plates, under its own windows;
 live while the HUD is cached, whose overlay draw now lists the user textures, as the draw guard requires). Named
 pictures are the display's own (`UiTextures::resolve`). While the box's frames come, the display's own windows of the
-same names are hidden (`LuaUi::set_window_filter` with `box_window`). Input is piece 4: the display's windows still
-take the mouse.
-Open: the pack's settings file is the display's, so both may write it; the Gamepad pack's window names; the MQ
-scripts' ImGui windows (drawn during the automation's frame, outside a UI frame in a box).
+same names are hidden (`LuaUi::set_window_filter` with `box_window`).
+Piece 4 as written (2026-12-20): the display's input for the box goes as ImGui's own events (`UiInput`, a new
+display-to-box kind: the mouse's place, a button, the wheel, a key as its `ImGuiKey`, a character, the window's
+focus), which the box adds to its ImGui's input as a backend would (`app::apply_box_input`, each checked against
+ImGui's numbering) for its next frame; a detach lets go of everything held there. Each frame says whether its windows
+take the keys (`UiFrame::keyboard`, `ui::keyboard_for_ui` in the box), and each window whether it takes the mouse (a
+tooltip does not). On the display `app::BoxInputRouter` takes what is the box's from the display's ImGui input, before
+the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_box_input` counts it in `wants_mouse` and
+`wants_keyboard`):
+- The mouse's place goes to the box over one of its windows that none of the display's covers (they are drawn over
+  it; `ui::window_under`), or while a press the box took is held (a drag); else the box is told it is nowhere, once.
+- A button goes to both: the box gets it on its window, or nowhere (its focus let go); the display gets a press on
+  nothing of its own (its focus let go) that the game ignores, since the box has the mouse. So a click on one side
+  ends typing on the other.
+- The wheel goes to whichever has the mouse. Keys and characters go to the box while its last frame took the keys, a
+  release where its press went, Ctrl, Shift, Alt and Super to both. Keys and characters are taken from the window's
+  SDL events before the display's ImGui has them (`ImGuiLayer::set_key_takers`), not from its queue: ImGui's queue
+  drops a release whose press it never had, so a press taken from the queue would leave its release unseen. While a
+  box field has the keys the display keeps SDL's text input on.
+- Mouse look, a modal of the display's own and the hidden UI keep everything the display's, and what the box holds
+  is let go.
+- The keys that open and close the box's windows (the inventory, the bags and bank bags, the Actions window and its
+  pages, the AA and task windows: `box_window_key`, app/box_view_input.h) stay display keys in "Where a key acts",
+  but while the display draws the box's windows they go to the box as a Key command, which runs them on its own
+  windows (the display's of those names are hidden). Open: the display's own buttons and menu entries that open
+  those windows (the EQ menu, a HUD button) still open the display's hidden ones; Esc (close the top window) does not
+  close a box window.
+Open: the pack's settings file is the display's, so both may write it; the Gamepad pack's window names, and the pad's
+pointer and keys across the display's and the box's windows (not routed); the MQ scripts' ImGui windows (drawn during
+the automation's frame, outside a UI frame in a box); the box's mouse cursor shape (a text beam over its field) is not
+shown; a key typed in the round trip after a click into a box field, before its frame says it takes the keys, is the
+display's (a game key); the mouse outside the window while a box drag is held (ImGui's SDL backend adds it in the
+display's NewFrame) is the display's.
 
 The previous work builds a remote frame up to about 30 times a second while a viewer is attached and only coalesces
 queued frames. How often E3's windows are kept in play (skipping is off by default, `ui.skip_unchanged_refreshes`)

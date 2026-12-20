@@ -472,6 +472,7 @@ std::vector<std::byte> encode_ui_frame(Header header, const UiFrame& f) {
     put_header(w, header);
     w.le(f.number);
     w.le(f.base);
+    w.le(static_cast<std::uint8_t>(f.keyboard ? 1 : 0));
     const std::size_t n = std::min(f.windows.size(), kMaxUiWindows);
     w.le(static_cast<std::uint16_t>(n));
     for (std::size_t i = 0; i < n; ++i) {
@@ -479,6 +480,7 @@ std::vector<std::byte> encode_ui_frame(Header header, const UiFrame& f) {
         w.le(win.group);
         put_text(w, win.name);
         for (const float v : {win.x, win.y, win.w, win.h}) w.f32(v);
+        w.le(static_cast<std::uint8_t>(win.mouse ? 1 : 0));
     }
     put_blob(w, f.draw);
     return w.take();
@@ -493,6 +495,23 @@ std::vector<std::byte> encode_ui_texture(Header header, const UiTexture& t) {
     w.le(static_cast<std::uint8_t>(t.format));
     for (const std::uint32_t v : {t.width, t.height, t.x, t.y, t.w, t.h}) w.le(v);
     put_blob(w, t.pixels);
+    return w.take();
+}
+
+std::vector<std::byte> encode_ui_input(Header header, std::span<const UiInputEvent> events) {
+    header.kind = Kind::UiInput;
+    ByteWriter w;
+    put_header(w, header);
+    const std::size_t n = std::min(events.size(), kMaxUiInputEvents);
+    w.le(static_cast<std::uint16_t>(n));
+    for (std::size_t i = 0; i < n; ++i) {
+        const UiInputEvent& e = events[i];
+        w.le(static_cast<std::uint8_t>(e.type));
+        w.le(e.code);
+        w.le(static_cast<std::uint8_t>(e.down ? 1 : 0));
+        w.f32(e.x);
+        w.f32(e.y);
+    }
     return w.take();
 }
 
@@ -730,6 +749,9 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             UiFrame f;
             f.number = r.le<std::uint64_t>();
             f.base = r.le<std::uint64_t>();
+            const auto flags = r.le<std::uint8_t>();
+            if (flags > 1) return std::nullopt;
+            f.keyboard = flags != 0;
             const auto n = r.le<std::uint16_t>();
             if (n > kMaxUiWindows) return std::nullopt;
             for (std::uint16_t i = 0; i < n; ++i) {
@@ -737,6 +759,9 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
                 win.group = r.le<std::uint64_t>();
                 win.name = get_text(r);
                 for (float* v : {&win.x, &win.y, &win.w, &win.h}) *v = r.f32();
+                const auto mouse = r.le<std::uint8_t>();
+                if (mouse > 1) return std::nullopt;
+                win.mouse = mouse != 0;
                 f.windows.push_back(std::move(win));
             }
             f.draw = get_blob(r);
@@ -766,6 +791,25 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
                     return std::nullopt;
             }
             m.ui_texture = std::move(t);
+        } else if (kind == static_cast<std::uint16_t>(Kind::UiInput)) {
+            h.kind = Kind::UiInput;
+            const auto n = r.le<std::uint16_t>();
+            if (n > kMaxUiInputEvents) return std::nullopt;
+            for (std::uint16_t i = 0; i < n; ++i) {
+                UiInputEvent e;
+                const auto type = r.le<std::uint8_t>();
+                if (type < static_cast<std::uint8_t>(UiInputType::MousePos) ||
+                    type > static_cast<std::uint8_t>(UiInputType::Focus))
+                    return std::nullopt;
+                e.type = static_cast<UiInputType>(type);
+                e.code = r.le<std::uint32_t>();
+                const auto down = r.le<std::uint8_t>();
+                if (down > 1) return std::nullopt;
+                e.down = down != 0;
+                e.x = r.f32();
+                e.y = r.f32();
+                m.ui_input.push_back(e);
+            }
         } else if (kind == static_cast<std::uint16_t>(Kind::UiNames)) {
             h.kind = Kind::UiNames;
             const auto n = r.le<std::uint16_t>();

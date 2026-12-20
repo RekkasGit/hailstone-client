@@ -70,6 +70,9 @@ enum class Kind : std::uint16_t {
     UiSetup = 20,
     // Display to box: draw me a frame of your windows (UiFrameRequest); one at a time, the next asked once it came.
     UiFrameRequest = 21,
+    // Display to box: the display's mouse and keys for the box's windows (UiInput below), in the order they came; the
+    // header's sequence and zone generation unused.
+    UiInput = 22,
 };
 
 // What the display wants of a box (docs/research/headless-boxes.md, "The stream").
@@ -81,7 +84,7 @@ enum class Watch : std::uint8_t {
 // Display-to-box kinds, which the display's receiver never takes as part of a stream.
 inline bool from_display(Kind k) {
     return k == Kind::Resync || k == Kind::Watch || k == Kind::Command || k == Kind::Motion || k == Kind::UiSetup ||
-           k == Kind::UiFrameRequest;
+           k == Kind::UiFrameRequest || k == Kind::UiInput;
 }
 // Box-to-display requests, which are not part of the stream either: a receiver leaves them alone (no gap).
 inline bool box_request(Kind k) { return k == Kind::AttachRequest; }
@@ -266,12 +269,14 @@ struct UiWindow {
     std::uint64_t group = 0;
     std::string name;
     float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+    bool mouse = true; // takes the mouse (not a tooltip: ImGuiWindowFlags_NoMouseInputs)
     bool operator==(const UiWindow&) const = default;
 };
 inline constexpr std::size_t kMaxUiWindows = 1024;
 struct UiFrame {
     std::uint64_t number = 0; // from 1, per box run
     std::uint64_t base = 0;   // the frame `draw` is a change from (0: whole)
+    bool keyboard = false;    // the box's windows take the keys (a field typed in, ui::keyboard_for_ui)
     std::vector<UiWindow> windows;
     // netImgui's draw frame command (CmdDrawFrame, offsets form), as it is: ui/remote_frame.h checks and reads it.
     std::vector<std::byte> draw;
@@ -292,6 +297,19 @@ struct UiTexture {
 };
 inline constexpr std::size_t kMaxUiTexturePart = std::size_t{1} << 20;
 inline constexpr std::uint32_t kMaxUiTextureSide = 16384;
+// One of the display's input events for the box's ImGui (step 4), as ImGui's own: `code` an ImGuiKey (a named key
+// or one of ImGuiMod_Ctrl, _Shift, _Alt, _Super), a mouse button or a character; `down` a key's or button's state,
+// or the window's focus; `x`, `y` a mouse position (-FLT_MAX: none) or a wheel's turn. Both ends are this build, so
+// ImGui's numbering is shared; the box checks each against it.
+enum class UiInputType : std::uint8_t { MousePos = 1, MouseButton = 2, MouseWheel = 3, Key = 4, Text = 5, Focus = 6 };
+struct UiInputEvent {
+    UiInputType type = UiInputType::MousePos;
+    std::uint32_t code = 0;
+    bool down = false;
+    float x = 0.0f, y = 0.0f;
+    bool operator==(const UiInputEvent&) const = default;
+};
+inline constexpr std::size_t kMaxUiInputEvents = 4096;
 // Names of the pictures the box's windows draw (ui::TextureNames: an id and what it names).
 struct UiName {
     std::uint64_t id = 0;
@@ -323,6 +341,7 @@ struct Message {
     std::optional<UiFrame> ui_frame;   // Kind::UiFrame
     std::optional<UiTexture> ui_texture; // Kind::UiTexture
     std::vector<UiName> ui_names;      // Kind::UiNames
+    std::vector<UiInputEvent> ui_input; // Kind::UiInput
 };
 
 // header.kind is set by each. A batch whose encoding would pass kMaxMessage is the caller's to split
@@ -354,6 +373,8 @@ std::vector<std::byte> encode_ui_texture(Header header, const UiTexture& texture
 // Names past what fits in kMaxMessage are the caller's to send in another message (at most 4096 a message here).
 std::vector<std::byte> encode_ui_names(Header header, std::span<const UiName> names);
 inline constexpr std::size_t kMaxUiNames = 4096;
+// Events past kMaxUiInputEvents are left out.
+std::vector<std::byte> encode_ui_input(Header header, std::span<const UiInputEvent> events);
 // A texture's whole pixels (Create, or an Update of rectangle x, y, w, h) as parts of whole rows of at most
 // kMaxUiTexturePart bytes each (a row larger alone goes as one part). `pixels`: the rectangle's rows, `pitch` bytes
 // apart in it.

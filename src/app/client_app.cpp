@@ -562,7 +562,8 @@ int ClientApp::run() {
         }
         if (draw_hud && ui_.visible() && screen_ == Screen::InGame && conn_) market_ui_.draw_confirmation_fallback(*conn_);
         if (draw_hud)
-            window_.set_text_input(std::exchange(web_text_input_, false) && ui_.visible()); // a page that has the keys
+            // a page that has the keys, or a shown box's field (app/box_remote_input.h)
+            window_.set_text_input((std::exchange(web_text_input_, false) || box_input_.keyboard()) && ui_.visible());
         settle_frame_.ui = true; // UI maintenance ran; loading/settling presentations are always visible
         if (draw_hud && screen_ == Screen::InGame && zone_settling() && !loading_under_question_)
             ui::loading_overlay(loading_view_);

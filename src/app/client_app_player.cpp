@@ -352,6 +352,12 @@ void ClientApp::route_box_key(const game::KeyMap::Event& e, bool take_body, bool
     using H = BoxKeyHome;
     switch (box_key_home(e.command)) {
     case H::Display:
+        // A key for one of the box's windows, while the display draws them, opens or closes the box's (piece 4 of
+        // the remote windows); the display's own of that name is hidden.
+        if (box_windows_hidden_in_ && box_window_key(e.command)) {
+            refused |= !send_box_key({net::box::CommandKind::Key, {}, {e.command, 0, 0}});
+            break;
+        }
         key_command(e);
         acted = true;
         break;

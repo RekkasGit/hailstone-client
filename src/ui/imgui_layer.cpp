@@ -16,6 +16,10 @@
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
 
+// ImGui's SDL backend's own key mapping (defined in imgui_impl_sdl3.cpp, not declared in its header): the keys a
+// taker is offered are the ImGuiKey values the backend would have queued.
+ImGuiKey ImGui_ImplSDL3_KeyEventToImGuiKey(SDL_Keycode keycode, SDL_Scancode scancode);
+
 #include "core/log.h"
 #include "platform/window.h"
 #include "render/vk_context.h"
@@ -471,7 +475,7 @@ ImGuiLayer::ImGuiLayer(platform::Window& window, render::VkContext& vk, const Im
 
     if (!ImGui_ImplSDL3_InitForVulkan(window_.sdl_window())) throw std::runtime_error("ImGui_ImplSDL3_InitForVulkan failed");
     window_.set_event_listener([this](const SDL_Event& ev) {
-        ImGui_ImplSDL3_ProcessEvent(&ev);
+        if (!offered_to_takers(ev)) ImGui_ImplSDL3_ProcessEvent(&ev);
         switch (ev.type) {
         case SDL_EVENT_WINDOW_RESIZED:
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
@@ -488,6 +492,28 @@ ImGuiLayer::ImGuiLayer(platform::Window& window, render::VkContext& vk, const Im
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
 
     attach_device();
+}
+
+bool ImGuiLayer::offered_to_takers(const SDL_Event& ev) {
+    if ((ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) && take_key_) {
+        const ImGuiKey key = ImGui_ImplSDL3_KeyEventToImGuiKey(ev.key.key, ev.key.scancode);
+        return key != ImGuiKey_None && take_key_(static_cast<int>(key), ev.type == SDL_EVENT_KEY_DOWN);
+    }
+    if (ev.type == SDL_EVENT_TEXT_INPUT && take_text_ && ev.text.text) {
+        // One event's characters go together: the taker's answer for the first is every one's.
+        bool taken = false;
+        for (const char* at = ev.text.text; *at;) {
+            unsigned int c = 0;
+            const int n = ImTextCharFromUtf8(&c, at, nullptr);
+            if (n <= 0) break;
+            at += n;
+            if (c == 0) continue;
+            if (at - n == ev.text.text) taken = take_text_(c);
+            else if (taken) (void)take_text_(c);
+        }
+        return taken;
+    }
+    return false;
 }
 
 void ImGuiLayer::attach_device() {
@@ -623,6 +649,8 @@ bool window_at(const ImGuiContext& g, const ImVec2& pos) {
 }
 
 } // namespace
+
+bool window_under(float x, float y) { return ImGui::GetCurrentContext() && window_at(*GImGui, ImVec2(x, y)); }
 
 detail::InputRefresh detail::queued_input_refresh(bool mouse_look, InputReads* reads) {
     const ImGuiContext& g = *GImGui;
@@ -940,8 +968,10 @@ void ImGuiLayer::set_visible(bool visible) {
         pad_windows_.clear();
     }
 }
-bool ImGuiLayer::wants_mouse() const { return visibility_.wants_mouse(); }
-bool ImGuiLayer::wants_keyboard() const { return visibility_.wants_keyboard(keyboard_request_); }
+bool ImGuiLayer::wants_mouse() const { return visibility_.wants_mouse() || (visible() && box_mouse_); }
+bool ImGuiLayer::wants_keyboard() const {
+    return visibility_.wants_keyboard(keyboard_request_) || (visible() && box_keyboard_);
+}
 
 void configure_keys() { ImGui::GetIO().ConfigMacOSXBehaviors = false; }
 

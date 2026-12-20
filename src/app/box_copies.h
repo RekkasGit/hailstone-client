@@ -199,6 +199,9 @@ public:
     // The attached box's windows as they came (null until its copy is the frame's).
     const BoxRemoteUi* remote_ui() const { return attached_ ? &attached_->remote_ui() : nullptr; }
     static constexpr std::chrono::milliseconds kUiAskAgain{500};
+    // The display's input for the attached box's windows (step 4, app/box_remote_input.h); false (nothing sent) with
+    // no copy the frame's.
+    bool send_ui_input(std::span<const net::box::UiInputEvent> events);
 
     // Every box's latest own state, by epoch.
     std::map<net::box::Epoch, net::box::OwnState> own_states() const;

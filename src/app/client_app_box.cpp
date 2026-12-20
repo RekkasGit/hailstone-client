@@ -9,6 +9,7 @@
 #include <utility>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include "app/box_view_input.h"
 #include "app/box_windows.h"
@@ -338,6 +339,9 @@ void ClientApp::show_box(const net::box::Epoch& epoch) {
     box_handed_ms_ = -1;
     box_zone_kept_ = false;
     box_frame_cost_ = {};
+    // The window's keys and characters offered to the box's windows first (a field of theirs typed in, step 4).
+    ui_.set_key_takers([this](int key, bool down) { return box_input_.take_key(key, down); },
+                       [this](std::uint32_t c) { return box_input_.take_text(c); });
     box_copies_->attach(epoch);
     // The loading screen until the copy comes (update_box_shown), then the zone's load as after a login.
     loading_since_ = Clock::now();
@@ -370,6 +374,10 @@ void ClientApp::hide_box() {
     }
     box_shown_.reset();
     box_shown_taken_ = false;
+    if (box_copies_) (void)box_copies_->send_ui_input(box_input_.release()); // (before the detach below)
+    else (void)box_input_.release();
+    ui_.set_box_input(false, false);
+    ui_.set_key_takers({}, {});
     box_remote_draw_.clear();
     show_own_box_windows();
     box_ui_key_.reset();
@@ -463,6 +471,15 @@ void ClientApp::update_box_windows(Clock::time_point now) {
     }
     const BoxRemoteUi* remote = box_copies_->remote_ui();
     if (remote && box_remote_draw_.sync(*remote)) core::ui_revision::request_refresh_by(now); // (a texture: repaint)
+    // The display's mouse and keys over the box's windows go to the box (app/box_remote_input.h), taken from its ImGui
+    // input before the HUD decides on a repaint or the game reads them. Mouse look, a modal of the display's own or
+    // the UI hidden keep them all the display's.
+    const ui::RemoteFrame* frame = remote && remote->last() ? &*remote->last() : nullptr;
+    const bool display_holds = !ui_.visible() || mouse_look_.active || ImGui::GetTopMostPopupModal() != nullptr;
+    const auto input = box_input_.route(frame, display_holds);
+    if (!input.empty()) (void)box_copies_->send_ui_input(input);
+    ui_.set_box_input(box_input_.mouse(), box_input_.keyboard());
+    if (box_input_.keyboard()) window_.set_text_input(true); // (SDL's characters for a box's field; off at a repaint)
     // While the box's windows come, the display's own of the same names are hidden (app/box_windows.h).
     if (remote && remote->last() && lua_ui_) {
         if (box_windows_hidden_in_ != lua_ui_.get()) {

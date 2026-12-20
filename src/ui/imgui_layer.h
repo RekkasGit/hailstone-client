@@ -4,9 +4,11 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <volk.h>
@@ -15,6 +17,7 @@ struct ImFont;
 struct ImFontAtlas;
 struct ImFontConfig;
 struct ImDrawList;
+union SDL_Event;
 
 namespace hailstone::platform { class Window; }
 namespace hailstone::render { class VkContext; struct FrameInfo; }
@@ -176,6 +179,21 @@ public:
     // keyboard_for_ui.
     bool wants_mouse() const;
     bool wants_keyboard() const;
+    // A shown box's windows have the mouse or the keys (app/box_remote_input.h): the game ignores them as for the
+    // display's own windows, while the UI is visible.
+    void set_box_input(bool mouse, bool keyboard) {
+        box_mouse_ = mouse;
+        box_keyboard_ = keyboard;
+    }
+    // The window's key events (as ImGuiKey values, ImGui's SDL backend's mapping) and typed characters, offered first to
+    // these as they come: one they take never reaches the display's ImGui (app/box_remote_input.h: a shown box's
+    // field). None set: all are the display's.
+    using KeyTaker = std::function<bool(int key, bool down)>;
+    using TextTaker = std::function<bool(std::uint32_t character)>;
+    void set_key_takers(KeyTaker key, TextTaker text) {
+        take_key_ = std::move(key);
+        take_text_ = std::move(text);
+    }
 
     float scale() const { return scale_; }
     // What the fonts are built from now (a headless box builds the same: app/box_app.h BoxUi).
@@ -244,6 +262,10 @@ private:
     bool frame_open_ = false;
     detail::ImGuiVisibility visibility_;
     int keyboard_request_ = -1; // the last frame's SetNextFrameWantCaptureKeyboard (-1: none), read before NewFrame
+    bool box_mouse_ = false, box_keyboard_ = false; // set_box_input
+    KeyTaker take_key_;
+    TextTaker take_text_;
+    bool offered_to_takers(const SDL_Event& ev); // true: taken, not the display's ImGui's
     bool pad_nav_ = false;
     bool mouse_locked_ = false;
     std::vector<std::string> pad_windows_; // request_window_focus's windows, newest last
@@ -264,6 +286,10 @@ private:
 // the pad, and a frame that asked for the keys (`requested` == 1: the last frame's SetNextFrameWantCaptureKeyboard,
 // ui.CaptureKeyboard) keep them.
 bool keyboard_for_ui(int requested);
+
+// Between frames: whether one of the current ImGui context's windows drawn on the last frame is under (x, y) (as
+// ImGui's own hover test finds it, its resize borders included). What the display's windows cover of a box's.
+bool window_under(float x, float y);
 
 // Called before ImGui::NewFrame: a Tab pressed while no item is active does not move ImGui's focus into a window's
 // first field (the chat input), so it stays the game's. Tab still moves between fields while one is typed in.

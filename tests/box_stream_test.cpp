@@ -3,6 +3,7 @@
 // number every message in one sequence.
 #include <doctest/doctest.h>
 
+#include <cfloat>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
@@ -252,7 +253,9 @@ TEST_CASE("Box stream: the remote windows' messages round trip; a texture rectan
     box::UiFrame f;
     f.number = 42;
     f.base = 41;
-    f.windows = {{0x1234, "Inventory##modern", 10.0f, 20.0f, 300.0f, 400.0f}};
+    f.keyboard = true;
+    f.windows = {{0x1234, "Inventory##modern", 10.0f, 20.0f, 300.0f, 400.0f, true},
+                 {0x5678, "##Tooltip_00", 40.0f, 50.0f, 80.0f, 20.0f, false}};
     f.draw = {std::byte{1}, std::byte{2}, std::byte{3}};
     p = box::parse_box_message(box::encode_ui_frame(header(), f));
     REQUIRE(p);
@@ -295,6 +298,39 @@ TEST_CASE("Box stream: the remote windows' messages round trip; a texture rectan
     CHECK(box::parse_box_message(box::encode_ui_texture(header(), gone)));
     for (std::size_t n = box::kHeaderSize; n < bytes.size(); n += 5)
         CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
+}
+
+TEST_CASE("Box stream: the display's input for a box's windows round trips; a bad event type or flag is refused") {
+    const std::vector<box::UiInputEvent> events = {
+        {box::UiInputType::MousePos, 0, false, 120.5f, 80.0f},
+        {box::UiInputType::MousePos, 0, false, -FLT_MAX, -FLT_MAX},
+        {box::UiInputType::MouseButton, 1, true, 0.0f, 0.0f},
+        {box::UiInputType::MouseWheel, 0, false, 0.0f, -1.0f},
+        {box::UiInputType::Key, 0x1000, true, 0.0f, 0.0f},
+        {box::UiInputType::Text, 0x00e9, false, 0.0f, 0.0f},
+        {box::UiInputType::Focus, 0, true, 0.0f, 0.0f},
+    };
+    const auto bytes = box::encode_ui_input(header(), events);
+    const auto p = box::parse_box_message(bytes);
+    REQUIRE(p);
+    CHECK(p->header.kind == box::Kind::UiInput);
+    CHECK(box::from_display(box::Kind::UiInput));
+    CHECK(p->ui_input == events);
+    // An event of no such type, a press neither up nor down, a cut message: refused.
+    constexpr std::size_t kEvent = 1 + 4 + 1 + 4 + 4;
+    auto bad = bytes;
+    bad[bad.size() - kEvent] = std::byte{9};
+    CHECK_FALSE(box::parse_box_message(bad));
+    bad = bytes;
+    bad[bad.size() - kEvent + 5] = std::byte{2};
+    CHECK_FALSE(box::parse_box_message(bad));
+    for (std::size_t n = box::kHeaderSize; n < bytes.size(); n += 3)
+        CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
+    // Past the limit, left out.
+    const std::vector<box::UiInputEvent> many(box::kMaxUiInputEvents + 5);
+    const auto cut = box::parse_box_message(box::encode_ui_input(header(), many));
+    REQUIRE(cut);
+    CHECK(cut->ui_input.size() == box::kMaxUiInputEvents);
 }
 
 TEST_CASE("Box stream: a large texture goes in parts of whole rows, the first making it") {

@@ -250,6 +250,8 @@ public:
     const std::optional<BoxUi>& ui() const { return ui_setup_; }
     void request_ui_frame() { ui_frame_wanted_ = true; }
     ui::lua::LuaUi* lua_ui() { return lua_ui_.get(); }
+    // The box's own ImGui context (an ImGuiContext; null before the automation starts): what its windows draw in.
+    void* imgui_context() const { return imgui_; }
     // The last UI frame's draw data (null before one), its textures named (ui/texture_names.h) or ImGui's own
     // (TextureNames::font_id); valid until the next frame. How many frames were built.
     const ImDrawData* ui_draw_data() const;
@@ -334,6 +336,7 @@ private:
     std::uint64_t ui_number_ = 0; // the last frame sent's
     std::uint64_t ui_have_ = 0;   // the frame the display says it holds (UiFrameRequest::have)
     bool ui_whole_ = true;        // the next frame goes whole, with every name and texture
+    bool ui_keyboard_ = false;    // the last frame's windows take the keys (net::box::UiFrame::keyboard)
     // ImGui's textures' changes in the frame just built (frame_ui), for send_ui_frame.
     struct UiTextureChange {
         int id = 0; // ImTextureData::UniqueID

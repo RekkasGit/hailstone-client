@@ -31,6 +31,7 @@
 #include "app/window_icon.h"
 #include "app/box_copies.h"
 #include "app/box_remote_draw.h"
+#include "app/box_remote_input.h"
 #include "app/box_frame_cost.h"
 #include "app/box_launcher.h"
 #include "app/window_desc.h"
@@ -2242,6 +2243,7 @@ private:
     NameplateGesture plate_gesture_;
     // The shown box's windows (step 5): before ui_, so it goes after it (the renderer destroys its textures).
     BoxRemoteDraw box_remote_draw_;
+    BoxInputRouter box_input_; // the display's mouse and keys for the shown box's windows (step 4)
     ui::ImGuiLayer ui_;
     bool quit_ = false;
     bool close_pending_ = false; // a window close request held through a loading screen

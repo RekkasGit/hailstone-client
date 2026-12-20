@@ -488,6 +488,18 @@ void BoxCopies::update_ui(Clock::time_point now, bool handed_over) {
     send_to_attached(net::box::encode_ui_request(h, remote.request()));
 }
 
+bool BoxCopies::send_ui_input(std::span<const net::box::UiInputEvent> events) {
+    if (!attached_box_ || !attached_) return false;
+    if (events.empty()) return true;
+    net::box::Header h;
+    h.epoch = *attached_box_;
+    for (std::size_t at = 0; at < events.size(); at += net::box::kMaxUiInputEvents) {
+        const std::size_t n = std::min(net::box::kMaxUiInputEvents, events.size() - at);
+        send_to_attached(net::box::encode_ui_input(h, events.subspan(at, n)));
+    }
+    return true;
+}
+
 bool BoxCopies::send_command(net::box::Command command) {
     if (!attached_box_ || !attached_ || net::box::management_command(command.kind)) return false;
     queue_command(*attached_box_, attached_->receiver().zone_generation(), command);

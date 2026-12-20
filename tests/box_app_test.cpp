@@ -21,6 +21,7 @@
 
 #include <glm/geometric.hpp>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <lua.hpp>
 
 #include "app/box_app.h"
@@ -29,6 +30,7 @@
 #include "app/box_frame_cost.h"
 #include "app/box_launcher.h"
 #include "app/box_remote_draw.h"
+#include "app/box_remote_input.h"
 #include "app/box_remote_ui.h"
 #include "app/box_stream_link.h"
 #include "app/box_view_input.h"
@@ -291,6 +293,14 @@ TEST_CASE("box: where a key acts while a box is shown: the display's own, the ch
     CHECK(app::box_key_home(game::mechanics::kCmdForward) == H::Movement);
     CHECK(home(C::DUCK) == H::Movement);
     for (const C c : {C::USE, C::SPELLBOOK, C::TOGGLE_POTION_BELT}) CHECK(home(c) == H::Refused);
+    // The keys of the box's windows are the display's keys (sent on only while it draws the box's windows), never a
+    // character's or refused.
+    for (const C c : {C::INVENTORY, C::TOGGLE_INV_BAGS, C::MAIN, C::TOGGLE_ALTADVWIN, C::CMD_TOGGLETASKWIN})
+        CHECK(app::box_window_key(static_cast<int>(c)));
+    for (int k = 0; k < game::kKeyCommands; ++k)
+        if (app::box_window_key(k)) CHECK_MESSAGE(app::box_key_home(k) == H::Display, k);
+    CHECK_FALSE(app::box_window_key(static_cast<int>(C::SPELLBOOK)));
+    CHECK_FALSE(app::box_window_key(static_cast<int>(C::CAST1)));
     // One table: a character key is the box's (never the display's), and every key has one home.
     for (int k = 0; k < game::kKeyCommands; ++k) {
         CHECK((app::box_key_home(k) == H::Character) == (app::is_character_key(k) && !app::box_view_command(k)));
@@ -1159,6 +1169,48 @@ TEST_CASE("box: the display's UI draws the box's windows in the box, on frames a
     CHECK(rig.box.ui_frames() == 3);
 }
 
+TEST_CASE("box: the display's window keys open and close the box's windows, in the box") {
+    test::ScratchDir scratch("hailstone_box_window_keys");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, {}, {}, true);
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    net::box::UiSetup setup;
+    setup.pack_id = "modern";
+    setup.pack_dir = generic_path_utf8(std::filesystem::path(__FILE__).parent_path().parent_path() / "ui" / "modern");
+    setup.settings_file = generic_path_utf8(data / "modern.txt");
+    setup.data_root = generic_path_utf8(data / "ui-data");
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.box.stream_request(net::box::encode_ui_setup({}, setup));
+    rig.step();
+    REQUIRE(rig.box.lua_ui());
+    auto& ui = *rig.box.ui_api();
+    std::uint64_t sequence = 0;
+    const auto press = [&](game::KeyCommand k) {
+        net::box::Header h;
+        h.sequence = ++sequence;
+        h.zone_generation = rig.box.connection()->xtargets().zone;
+        rig.box.stream_request(
+            net::box::encode_command(h, {net::box::CommandKind::Key, {}, {static_cast<std::int32_t>(k), 0, 0}}));
+    };
+    REQUIRE_FALSE(ui.shown("InventoryWindow"));
+    press(game::KeyCommand::INVENTORY);
+    CHECK(ui.shown("InventoryWindow"));
+    press(game::KeyCommand::INVENTORY);
+    CHECK_FALSE(ui.shown("InventoryWindow"));
+    press(game::KeyCommand::TOGGLE_ALTADVWIN);
+    CHECK(ui.shown("AAWindow"));
+    press(game::KeyCommand::CMD_TOGGLETASKWIN);
+    CHECK(ui.shown("TaskWnd"));
+    // Without the display's UI (no windows of its in the box) a window key does nothing.
+    rig.box.set_ui(std::nullopt);
+    press(game::KeyCommand::INVENTORY);
+    CHECK_FALSE(ui.shown("InventoryWindow"));
+}
+
 TEST_CASE("box: a display that asks gets the box's windows: textures, then frames, each a change from the last") {
     test::ScratchDir scratch("hailstone_box_ui_stream");
     const std::filesystem::path data = scratch.path();
@@ -1337,6 +1389,39 @@ TEST_CASE("box: the display draws the shown box's windows: its UI told, frames a
         ImGui::Render();
         draw.clear();
         CHECK(draw.textures() == 0);
+    }
+    {
+        // Step 4: the display's mouse over the box's inventory reaches the box's ImGui (its window hovered there), and
+        // a click there focuses it; off its windows the box hears the mouse is nowhere.
+        const auto* box_ui = static_cast<const ImGuiContext*>(rig.box.imgui_context());
+        REQUIRE(box_ui);
+        const auto box_window_named = [](const ImGuiWindow* w, std::string_view part) {
+            return w && std::string_view(w->RootWindow->Name).find(part) != std::string_view::npos;
+        };
+        net::box::UiWindow inventory;
+        for (const auto& w : copies->remote_ui()->last()->windows)
+            if (w.name.find("Inventory") != std::string::npos) inventory = w;
+        REQUIRE(inventory.w > 0.0f);
+        app::BoxInputRouter router;
+        const auto send = [&] {
+            const auto events = router.route(&*copies->remote_ui()->last(), false);
+            CHECK(copies->send_ui_input(events));
+        };
+        ImGui::GetIO().AddMousePosEvent(inventory.x + 6.0f, inventory.y + 6.0f);
+        send();
+        CHECK(router.mouse());
+        CHECK(until([&] { return box_window_named(box_ui->HoveredWindow, "Inventory"); }));
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        send();
+        CHECK(until([&] { return box_ui->IO.MouseDown[0]; }));
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        send();
+        CHECK(until([&] { return !box_ui->IO.MouseDown[0] && box_window_named(box_ui->NavWindow, "Inventory"); }));
+        CHECK_FALSE(router.keyboard()); // (no field typed in)
+        ImGui::GetIO().AddMousePosEvent(inventory.x + inventory.w + 200.0f, inventory.y + inventory.h + 200.0f);
+        send();
+        CHECK_FALSE(router.mouse());
+        CHECK(until([&] { return box_ui->HoveredWindow == nullptr; }));
     }
     ImGui::DestroyContext(display);
     ImGui::SetCurrentContext(before);

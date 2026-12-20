@@ -8,9 +8,12 @@
 #include <vector>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include "app/ability_bulk.h"
+#include "app/box_remote_input.h"
 #include "app/box_stream_link.h"
+#include "app/box_view_input.h"
 #include "app/box_windows.h"
 #include "app/character_keys.h"
 #include "app/close_camp.h"
@@ -497,6 +500,30 @@ std::optional<bool> BoxBody::can_see(const net::GameConnection& conn, std::uint3
 
 namespace {
 
+// A key that opens or closes one of the box's windows (app/box_view_input.h box_window_key), as the window's
+// key_command runs it with its Lua windows (ClientApp::key_command; the box has no C++ windows to fall back on).
+bool window_key_command(UiApi& ui, int command) {
+    using C = game::KeyCommand;
+    if (!box_window_key(command)) return false;
+    switch (static_cast<C>(command)) {
+    case C::INVENTORY: ui.toggle("InventoryWindow"); return true;
+    case C::OPEN_INV_BAGS: ui.open_all_bags(); return true;
+    case C::CLOSE_INV_BAGS: ui.close_all_bags(); return true;
+    case C::TOGGLE_INV_BAGS: ui.toggle_all_bags(); return true;
+    case C::CMD_TOGGLE_BANK_BAGS: ui.toggle_all_bank_bags(); return true;
+    case C::MAIN: ui.actions_key(0); return true;
+    case C::ABILITIES: ui.actions_key(1); return true;
+    case C::COMBAT: ui.actions_key(2); return true;
+    case C::SOCIALS: ui.actions_key(3); return true;
+    default: break;
+    }
+    // The Actions, AA and task windows' keys: the stock window shown or hidden (toggle_command_window's table).
+    const char* screen = toggle_command_window(command);
+    if (!screen) return false;
+    ui.toggle(screen);
+    return true;
+}
+
 // The box's ImGui context current while its automation and stock windows run, the caller's back after: a process with
 // several boxes (the tests) or a context of its own keeps each apart.
 struct BoxImGui {
@@ -850,10 +877,13 @@ void BoxLogin::frame_ui() {
                          : std::chrono::duration<float>(now - last_ui_frame_).count();
     io.DeltaTime = std::clamp(dt, 0.0001f, 0.5f);
     last_ui_frame_ = now;
+    const int keyboard_request = GImGui->WantCaptureKeyboardNextFrame; // (NewFrame applies it, then clears it)
     ImGui::NewFrame();
     ui_api_->begin_frame(true);
     lua_ui_->frame(true);
     ImGui::Render();
+    // Whether the display's keys are its windows' now (a field typed in): told with the frame (step 4).
+    ui_keyboard_ = ui::keyboard_for_ui(keyboard_request);
     // The renderer's part for ImGui's own textures, with no GPU: each is "made" under an id of its own, its pixels
     // kept in its ImTextureData for the display (step 5's draw data message).
     // What changed goes to the display with the frame (send_ui_frame).
@@ -962,6 +992,7 @@ void BoxLogin::send_ui_frame() {
         forget_display_ui();
         return;
     }
+    frame.keyboard = ui_keyboard_;
     streamer_->send_ui([&](net::box::Header h) { return net::box::encode_ui_frame(h, frame); });
 }
 
@@ -1018,6 +1049,11 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
         if (m->watch != net::box::Watch::Attached) {
             body_.release_display(); // (a detach: the body is the box's again)
             forget_display_ui();     // (an attach again starts whole)
+            if (imgui_) {
+                // The display's keys and buttons held on the box's windows let go, its mouse gone.
+                const BoxImGui scope(imgui_);
+                release_box_input();
+            }
         }
         // From no copy to one: it is built from the catch-up, sent without waiting for the display to ask.
         if (was == net::box::Watch::None) resync_pending_ = true;
@@ -1031,6 +1067,12 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
         if (m->ui_request->have == 0) forget_display_ui();
         else ui_have_ = m->ui_request->have;
         request_ui_frame();
+    } else if (m->header.kind == net::box::Kind::UiInput) {
+        // The display's mouse and keys on the box's windows (step 4), for the next frame: attached only.
+        if (!attached() || !lua_ui_ || !imgui_) return;
+        const BoxImGui scope(imgui_);
+        if (const std::size_t left_out = apply_box_input(m->ui_input))
+            log::debug("box: {} of the display's input events were not ImGui's", left_out);
     } else if (m->header.kind == net::box::Kind::Command && m->command) {
         run_display_command(m->header, *m->command);
     } else if (m->header.kind == net::box::Kind::Motion && m->motion) {
@@ -1106,6 +1148,13 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
         // Duck, the body's (step 4d): as the window's key_command, with the box's own jump check and room.
         if (c.values[0] == static_cast<int>(game::KeyCommand::DUCK)) {
             body_.duck(*conn_);
+            break;
+        }
+        // A key for one of the box's windows (app/box_view_input.h box_window_key): on its own windows, which the
+        // display draws.
+        if (box_window_key(c.values[0])) {
+            if (!ui_api_ || !lua_ui_ || !window_key_command(*ui_api_, c.values[0]))
+                log::info("box: a window key from the display dropped: {} (no windows of the display's)", c.values[0]);
             break;
         }
         // A key the box runs as a window does (app/character_keys.h); any other is not the box's to run.
