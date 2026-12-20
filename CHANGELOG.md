@@ -1,7 +1,8 @@
 # Changelog
 
 ## Unreleased
-- **Plugin migration:** 0.8 removes the old `nmsc` headers and exports. Plugins with only those names must [migrate and rebuild](docs/plugins.md#migrating-plugins-from-06-and-earlier).
+- Lua and compiled add-ons can discover versioned spawn and UCS services. Lua scripts can read positions a page at a time and detect when a spawn ID was reused.
+- **Hailstone 0.8** removes the old `nmsc` headers and exports. Plugins with only those names must [migrate and rebuild](docs/plugins.md#migrating-plugins-from-06-and-earlier).
 - The Hailstone ABI 4 table layout remains compatible. Rebuild C++ plugins with the updated SDK to keep their commands and TLOs independent when another plugin unloads on Linux.
 - Native ImGui plugins without a compatibility export use only the original ABI 4 ImGui layout. Other plugin services remain available.
 - Missing Lua `hailstone` lookups now pass exactly one `nil` to callers, including when forwarded as function arguments.

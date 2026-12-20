@@ -34,6 +34,7 @@
 //   strings and effect lines after each
 //   /probecommand <name>  command_exists with the rest of the line as it is, when the host table has it
 //   /probescriptsdir  get_scripts_config_dir, when the host table has it
+//   /probegetservice  discover versioned spawn and UCS tables and read one spawn through the service
 //   /probeaddon <name>  addon_version for that name into 4 bytes and into 64, when the host table has it
 //   /probehosted <slot> <name>  hosted_addon_status into a 64-byte reason, and with a null slot
 //   /probehostedrun <slot> <name> <0|1>  hosted_addon_running
@@ -138,6 +139,8 @@ static_assert(offsetof(PluginHostApi, ucs_send) == offsetof(PluginHostApi, ucs_s
 static_assert(offsetof(PluginHostApi, ucs_channel) == offsetof(PluginHostApi, ucs_send) + sizeof(PluginHostApi::caps));
 static_assert(offsetof(PluginHostApi, set_addon_ucs_per_minute) ==
               offsetof(PluginHostApi, ucs_channel) + sizeof(PluginHostApi::caps));
+static_assert(offsetof(PluginHostApi, get_service) ==
+              offsetof(PluginHostApi, set_addon_ucs_per_minute) + sizeof(PluginHostApi::caps));
 static_assert(sizeof(void*) != 8 || offsetof(PluginHostApi, arg_node) == 1136);
 static_assert(offsetof(HailstoneHooks, nameplate_status) == offsetof(HailstoneHooks, aa_string) + sizeof(HailstoneHooks::aa_string));
 static_assert(offsetof(HailstoneHooks, replaces_plugin) ==
@@ -148,6 +151,33 @@ namespace {
 std::vector<unsigned char> received_item_bytes;
 
 void nothing(void*, const char*) {}
+
+void probe_get_service(void*, const char*) {
+    if (!HAILSTONE_HOST_HAS(host, get_service)) return;
+    const auto lookup = [](const char* name, std::uint32_t version) {
+        return host->get_service(host->host, name, version);
+    };
+    constexpr auto unsupported = std::numeric_limits<std::uint32_t>::max();
+    if (lookup(nullptr, 1) || lookup("", 1) || lookup("missing.test", 1) ||
+        lookup("spawns", 0) || lookup("spawns", unsupported) || lookup("ucs", 0) || lookup("ucs", unsupported)) {
+        WriteChatf("[Probe] unexpected service");
+        return;
+    }
+    const auto* spawns = static_cast<const HailstoneSpawnsV1*>(lookup("spawns", 1));
+    const auto* ucs = static_cast<const HailstoneUcsV1*>(lookup("ucs", 1));
+    if (!spawns || spawns->size < sizeof(*spawns) || !spawns->get || !spawns->next || !spawns->page ||
+        spawns->get != host->get_spawn || spawns->next != host->next_spawn || spawns->page != host->get_spawn_page ||
+        !ucs || ucs->size < sizeof(*ucs) || !ucs->status || !ucs->send || !ucs->subscribe || !ucs->channel ||
+        ucs->status != host->ucs_status || ucs->send != host->ucs_send ||
+        ucs->subscribe != host->ucs_subscribe || ucs->channel != host->ucs_channel) {
+        WriteChatf("[Probe] service table mismatch");
+        return;
+    }
+    HailstoneSpawnPosition row{};
+    std::size_t count = 99, total = 99;
+    const auto generation = spawns->page(host->host, 0, 0, &row, sizeof(row), 1, &count, &total);
+    WriteChatf("[Probe] service page %d %zu/%zu id %u", generation ? 1 : 0, count, total, row.id);
+}
 
 void probe_page(void*, const char* args) {
     if (!HAILSTONE_HOST_HAS(host, get_spawn_page)) return;
@@ -1627,6 +1657,7 @@ int probe_tlo(void*, const char*, const char* member, const char*, HailstoneValu
 } // namespace
 
 HAILSTONE_API void InitializePlugin(void) {
+    AddCommand("/probegetservice", probe_get_service, nullptr);
     AddCommand("/probepage", probe_page, nullptr);
     AddCommand("/proberecords", probe_record_sizes, nullptr);
     AddCommand("/probethread", probe_thread, nullptr);
@@ -1693,6 +1724,7 @@ HAILSTONE_API void InitializePlugin(void) {
 #endif
 }
 HAILSTONE_API void ShutdownPlugin(void) {
+    RemoveCommand("/probegetservice");
     RemoveCommand("/probepage");
     RemoveCommand("/proberecords");
     RemoveCommand("/probethread");

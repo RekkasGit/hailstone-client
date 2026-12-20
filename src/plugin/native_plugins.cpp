@@ -1,5 +1,6 @@
 #include "plugin/native_plugins.h"
 #include "plugin/raid_snapshot.h"
+#include "plugin/spawn_roster.h"
 
 #include <algorithm>
 #include <atomic>
@@ -370,9 +371,7 @@ struct Loaded {
     bool chat_queue_full = false; // said once that lines were dropped
     std::vector<std::string> threw_at;       // the callbacks that let an exception out (said once each)
 
-    // Both walks share the sorted ids. Never cache a position, name or other live spawn data here.
-    std::vector<std::uint32_t> spawn_ids;
-    std::uint64_t spawn_ids_context = 0, spawn_ids_serial = 0, spawn_generation = 0;
+    SpawnRoster roster;
 
     // The packet OnPacket is looking at (resize_packet's target).
     net::AppPacket* current_packet = nullptr;
@@ -2185,20 +2184,6 @@ int h_raid_action(void* h, const char* name, std::uint32_t action, std::int32_t 
     return 1;
 }
 
-void refresh_spawn_ids(Loaded& l, const net::GameConnection& c) {
-    const auto& world = c.world();
-    const auto context = c.interaction_context();
-    if (l.spawn_generation && l.spawn_ids_context == context && l.spawn_ids_serial == world.spawn_set_serial &&
-        l.spawn_ids.size() == world.spawns.size()) return;
-    l.spawn_ids.clear();
-    l.spawn_ids.reserve(world.spawns.size());
-    for (const auto& [id, s] : world.spawns) l.spawn_ids.push_back(id);
-    std::sort(l.spawn_ids.begin(), l.spawn_ids.end());
-    l.spawn_ids_context = context;
-    l.spawn_ids_serial = world.spawn_set_serial;
-    l.spawn_generation = core::next_process_identity();
-}
-
 std::uint64_t h_get_spawn_page(void* h, std::uint64_t generation, std::uint32_t after_id, HailstoneSpawnPosition* rows,
                                std::size_t stride, std::size_t capacity, std::size_t* count, std::size_t* total) {
     if (!count || !total) return 0;
@@ -2208,15 +2193,14 @@ std::uint64_t h_get_spawn_page(void* h, std::uint64_t generation, std::uint32_t 
     Loaded& l = Loaded::of(h);
     const auto* c = readable(l, "get_spawn_page");
     if (!c) return 0;
-    refresh_spawn_ids(l, *c);
-    if (generation && generation != l.spawn_generation) return 0;
+    l.roster.refresh(*c);
+    if (generation && generation != l.roster.generation()) return 0;
     const auto& spawns = c->world().spawns;
-    const auto begin = std::upper_bound(l.spawn_ids.begin(), l.spawn_ids.end(), after_id);
-    const auto n = std::min(capacity, static_cast<std::size_t>(l.spawn_ids.end() - begin));
-    for (std::size_t i = 0; i < n; ++i) {
-        const auto it = spawns.find(begin[static_cast<std::ptrdiff_t>(i)]);
+    const auto ids = l.roster.page(after_id, capacity);
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const auto it = spawns.find(ids[i]);
         if (it == spawns.end()) {
-            l.spawn_generation = 0;
+            l.roster.invalidate();
             return 0;
         }
         const auto& s = it->second;
@@ -2224,9 +2208,9 @@ std::uint64_t h_get_spawn_page(void* h, std::uint64_t generation, std::uint32_t 
                                          s.position.x, s.position.y, s.position.z, s.heading};
         std::memcpy(reinterpret_cast<unsigned char*>(rows) + i * stride, &row, sizeof(row));
     }
-    *count = n;
-    *total = l.spawn_ids.size() - (!l.spawn_ids.empty() && !l.spawn_ids.front() ? 1u : 0u);
-    return l.spawn_generation;
+    *count = ids.size();
+    *total = l.roster.total();
+    return l.roster.generation();
 }
 
 int h_next_spawn(void* h, std::uint32_t after_id, HailstoneSpawn* out) {
@@ -2235,12 +2219,12 @@ int h_next_spawn(void* h, std::uint32_t after_id, HailstoneSpawn* out) {
     if (!c) return 0;
     const auto& spawns = c->world().spawns;
     for (int pass = 0; pass < 2; ++pass) {
-        refresh_spawn_ids(l, *c);
-        auto it = std::upper_bound(l.spawn_ids.begin(), l.spawn_ids.end(), after_id);
-        if (it == l.spawn_ids.end()) return 0;
-        auto s = spawns.find(*it);
+        l.roster.refresh(*c);
+        const auto ids = l.roster.page(after_id, 1);
+        if (ids.empty()) return 0;
+        auto s = spawns.find(ids.front());
         if (s != spawns.end()) return give(out, spawn_struct(*c, s->second));
-        l.spawn_generation = 0; // one gone since: rebuild on the next pass
+        l.roster.invalidate(); // one gone since: rebuild on the next pass
     }
     return 0;
 }
@@ -3693,6 +3677,19 @@ template <typename R, typename... A, R (*F)(void*, A...)> struct MainOnly<F> {
 };
 template <auto F> constexpr auto main_only = &MainOnly<F>::call;
 
+// Publish exactly the same guarded entry points as the flat ABI 4 table.
+const void* h_get_service(void*, const char* name, std::uint32_t version) {
+    if (!name || version != 1) return nullptr;
+    static constexpr HailstoneSpawnsV1 spawns{sizeof(HailstoneSpawnsV1), main_only<h_get_spawn>,
+                                               main_only<h_next_spawn>, main_only<h_get_spawn_page>};
+    static constexpr HailstoneUcsV1 ucs{sizeof(HailstoneUcsV1), main_only<h_ucs_status>, main_only<h_ucs_send>,
+                                        main_only<h_ucs_subscribe>, main_only<h_ucs_channel>};
+    const std::string_view key(name);
+    if (key == HAILSTONE_SERVICE_SPAWNS) return &spawns;
+    if (key == HAILSTONE_SERVICE_UCS) return &ucs;
+    return nullptr;
+}
+
 // write_chat and write_chat_color: on the client's thread (or a lent one) at once; from another of the plugin's
 // threads queued for the next pulse (show_queued_chat), as MacroQuest's WriteChatColor does, where every other host
 // function is refused there. At most kQueuedChatLines wait; past them a line is dropped and the log says so once.
@@ -4371,6 +4368,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     p.table.ucs_send = main_only<h_ucs_send>;
     p.table.ucs_channel = main_only<h_ucs_channel>;
     p.table.set_addon_ucs_per_minute = main_only<h_set_addon_ucs_per_minute>;
+    p.table.get_service = main_only<h_get_service>;
     Hooks& hooks = *m.env.hooks;
     Loaded* lp = &p;
     // Each callback runs with the plugin's capabilities and counts as the plugin being busy (no unloading under it).

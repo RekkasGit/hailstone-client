@@ -785,6 +785,9 @@ client starts and again when one of those changes; nothing rewrites it to say th
 
 ## Lua plugins
 
+Scripts can discover [versioned spawn and UCS services](scripting-reference.md#versioned-services)
+through `hailstone.supports` and `hailstone.service`.
+
 The `hailstone` module (`require('hailstone')`, or the global `hailstone`) lets a script extend the client as a
 compiled plugin does. Each part needs the same capability as in a compiled plugin.
 
@@ -1106,6 +1109,37 @@ The [compatibility checks](ci.md) pin declarations and loader callbacks in `tool
 Add compatible entries to the snapshot in the same change. Keep existing `mq` and `hailstone` names,
 value kinds, argument order, result counts, units, indexing and callback lifetimes. Give incompatible
 behavior a new name. Entries starting with an underscore are implementation details.
+
+### Versioned host services
+
+From 0.8 a plugin can ask for a particular service version on the client thread during a callback.
+Call `get_service` only when the host table has it. The name is case-sensitive and the version is an
+exact match. Missing services return a null pointer. The returned table belongs to the host and can
+be kept until the plugin unloads. Pass the plugin's own `host->host` to each method.
+
+| Name | Version | C table | Methods |
+|---|---|---|---|
+| `spawns` | 1 | `HailstoneSpawnsV1` | `get`, `next`, `page` call `get_spawn`, `next_spawn`, `get_spawn_page` |
+| `ucs` | 1 | `HailstoneUcsV1` | `status`, `send`, `subscribe`, `channel` call their `ucs_*` counterparts |
+
+Discovery is available regardless of permissions. Each call checks the current permissions and uses
+the same state as the original host entry. Existing flat calls stay available. Each published service
+version has a fixed layout. Add another version alongside it to change the table.
+
+```c
+const HailstoneSpawnsV1* actors = NULL;
+if (HAILSTONE_HOST_HAS(host, get_service))
+    actors = (const HailstoneSpawnsV1*)host->get_service(host->host, HAILSTONE_SERVICE_SPAWNS, 1);
+if (actors && actors->size >= sizeof(*actors)) {
+    HailstoneSpawnPosition rows[32];
+    size_t count = 0, total = 0;
+    uint64_t generation = actors->page(host->host, 0, 0, rows, sizeof(rows[0]), 32, &count, &total);
+    if (generation) WriteChatf("Read %zu of %zu spawns", count, total);
+}
+```
+
+See [spawn pages](#get_spawn_page) for continuation and [Lua services](scripting-reference.md#versioned-services)
+for the equivalent script interface.
 
 ### Building a plugin
 

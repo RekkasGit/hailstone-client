@@ -48,6 +48,7 @@
 #include "plugin/lua_value.h"
 #include "plugin/policy.h"
 #include "plugin/raid_snapshot.h"
+#include "plugin/spawn_roster.h"
 #include "plugin/ui_bridge.h"
 #include "ui/lua/lua_nameplate_canvas.h"
 #include "ui/lua/lua_host.h"
@@ -1362,6 +1363,84 @@ int l_spawn(lua_State* L) {
     return 1;
 }
 
+// Only cache IDs. Keep each call bounded and copy current positions, even during a multi-page walk.
+int l_spawn_page(lua_State* L) {
+    need_cap(L, plugin::kCapRead, "hailstone spawns.page");
+    const lua_Integer generation = luaL_optinteger(L, 1, 0);
+    const lua_Integer after = luaL_optinteger(L, 2, 0);
+    const lua_Integer limit = luaL_optinteger(L, 3, 128);
+    luaL_argcheck(L, generation >= 0, 1, "expected a generation or zero");
+    luaL_argcheck(L, after >= 0 && after <= UINT32_MAX, 2, "expected a spawn ID or zero");
+    luaL_argcheck(L, limit >= 1 && limit <= HAILSTONE_SPAWN_PAGE_MAX, 3, "page size must be 1..1024");
+
+    const auto* c = readable(Script::of(L));
+    if (!c) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "unavailable");
+        return 2;
+    }
+    auto& roster = plugin::lua_state_value<plugin::SpawnRoster>(L);
+    plugin::cxx_guard(L, [&] { roster.refresh(*c); });
+    auto stale = [&] {
+        lua_pushnil(L);
+        lua_pushliteral(L, "stale");
+        return 2;
+    };
+    if (generation && static_cast<std::uint64_t>(generation) != roster.generation()) return stale();
+    const auto ids = roster.page(static_cast<std::uint32_t>(after), static_cast<std::size_t>(limit));
+    lua_pushinteger(L, static_cast<lua_Integer>(roster.generation()));
+    lua_createtable(L, static_cast<int>(ids.size()), 0);
+    lua_Integer index = 0;
+    const auto& spawns = c->world().spawns;
+    for (const auto id : ids) {
+        const auto it = spawns.find(id);
+        if (it == spawns.end()) {
+            roster.invalidate();
+            return stale();
+        }
+        const auto& actor = it->second;
+        lua_createtable(L, 0, 8);
+        set_int(L, "id", id);
+        set_int(L, "incarnation", static_cast<lua_Integer>(actor.incarnation));
+        set_bool(L, "npc", actor.is_npc);
+        set_bool(L, "corpse", actor.is_corpse);
+        set_num(L, "x", actor.position.x);
+        set_num(L, "y", actor.position.y);
+        set_num(L, "z", actor.position.z);
+        set_num(L, "heading", actor.heading);
+        lua_rawseti(L, -2, ++index);
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(roster.total()));
+    return 3;
+}
+
+// Discovery reports host support only. The methods use the same gates and state as the flat API.
+const luaL_Reg* find_service(lua_State* L) {
+    if (lua_type(L, 1) != LUA_TSTRING || !lua_isinteger(L, 2) || lua_tointeger(L, 2) != 1) return nullptr;
+    std::size_t length = 0;
+    const char* text = lua_tolstring(L, 1, &length);
+    const std::string_view name(text, length);
+    static constexpr luaL_Reg spawns[] = {{"get", l_spawn}, {"page", l_spawn_page}, {nullptr, nullptr}};
+    static constexpr luaL_Reg ucs[] = {{"status", l_ucs_status}, {"send", l_ucs_send},
+                                       {"subscribe", l_ucs_subscribe}, {"channel", l_ucs_channel}, {nullptr, nullptr}};
+    if (name == HAILSTONE_SERVICE_SPAWNS) return spawns;
+    if (name == HAILSTONE_SERVICE_UCS) return ucs;
+    return nullptr;
+}
+
+int l_supports(lua_State* L) {
+    lua_pushboolean(L, find_service(L) != nullptr);
+    return 1;
+}
+
+int l_service(lua_State* L) {
+    const auto* methods = find_service(L);
+    if (!methods) return missing_read(L);
+    lua_newtable(L);
+    luaL_setfuncs(L, methods, 0);
+    return 1;
+}
+
 // hailstone.spawns(): every spawn in the zone, by id.
 int l_spawns(lua_State* L) {
     need_cap(L, plugin::kCapRead, "hailstone.spawns");
@@ -1993,6 +2072,8 @@ void register_hailstone(lua_State* L) {
     ui::lua::push_nameplate_canvas(L,std::move(canvas));
     lua_setfield(L,-2,"nameplates");
     for (auto [n, fn] : std::initializer_list<std::pair<const char*, lua_CFunction>>{
+             {"supports", l_supports},
+             {"service", l_service},
              {"hooks", l_hooks},
              {"map_policy", l_map_policy},
              {"map_visible", l_map_visible},

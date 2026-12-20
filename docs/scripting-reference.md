@@ -893,6 +893,35 @@ memory is capped at 256 MB.
 The global `hailstone` (also `require('hailstone')`) lets a script do what a compiled plugin does, without native
 code. A script that registers any of these stays loaded after its main chunk returns, until it is stopped.
 
+### Versioned services
+
+In 0.8, `hailstone.supports(name, version)` reports whether the client knows an exact service name
+and integer version. `hailstone.service(name, version)` returns a fresh method table or one `nil`
+for an unsupported pair. Use dot calls. Discovery grants no permissions.
+
+- `ucs`, version 1, offers `status`, `send`, `subscribe` and `channel`. They use the script's existing
+  `ucs_*` functions, permissions, channel selection and subscriptions.
+- `spawns`, version 1, requires `read` for both calls. `get(id)` is `hailstone.spawn(id)`.
+  `page([generation=0 [, after_id=0 [, limit=128]]])` returns `generation, rows, total`.
+  Rows are sorted by ID and contain `id, incarnation, x, y, z, heading, npc, corpse`.
+  The units are the same as for `spawn`. A limit outside 1–1024 raises an argument error.
+
+Start with zeroes. Pass the generation and last ID to continue. A short or empty page ends the walk.
+The generation belongs to this script and tracks membership and actor identity. Positions are live
+at each read. On `nil, "stale"`, discard the walk and restart on a later pulse.
+On `nil, "unavailable"`, wait for a connection.
+
+```lua
+local hs = require('hailstone')
+local actors = hs.service and hs.service('spawns', 1)
+if actors then
+    local generation, rows, total = actors.page(0, 0, 32)
+    if generation and #rows > 0 then
+        print(rows[1].id, rows[1].x, rows[1].y, total)
+    end
+end
+```
+
 ### Reading the game (`read`)
 
 Starting in 0.8, a missing `spawn`, `spell`, `item`, `buff`, `xtarget` or `eqstr` returns one `nil`.
@@ -1936,6 +1965,8 @@ or -1 and say so in the chat window. Only call these on the client's thread, fro
 | `set_addon_ucs_per_minute(value)` | `extend` | As in the `hailstone` module. Returns 1 if recorded or 0 if refused. Added in ABI 4. Test `HAILSTONE_HOST_HAS(host, set_addon_ucs_per_minute)` first. |
 | `set_class_name(class_id, name, short_name)` | `extend` | as in the `hailstone` module; NULL or `""` the stock name; refused input changes nothing and logs a line (once). Added later in ABI 3: test `HAILSTONE_HOST_HAS(host, set_class_name)` |
 | `register_class(class_id, name, short_name, like_class)` | `extend` | as in the `hailstone` module; returns 1, or 0 when refused (nothing changes; a line in the log, once). Added later in ABI 4: test `HAILSTONE_HOST_HAS(host, register_class)` |
+| `get_service(name, version)` | — | Borrow a [versioned service table](plugins.md#versioned-host-services) until unload. Unsupported pairs return NULL. Check `HAILSTONE_HOST_HAS(host, get_service)` first. |
+| `get_spawn_page(generation, after_id, rows, stride, capacity, count, total)` | `read` | [Page through spawn positions](plugins.md#get_spawn_page). Returns zero on a stale generation or failure. Check `HAILSTONE_HOST_HAS(host, get_spawn_page)` first. |
 | `get_player`, `get_spawn(id)`, `next_spawn(after_id)`, `get_spell(id)`, `get_item(slot)`, `get_buff(i)`, `get_xtarget(i)` | `read` | fill the [structs](#structs); `next_spawn` from 0 walks every spawn by id. Indexes are 0-based |
 | `eqstr(id, args, count, out, size)` | `read` | a game string with `%1`.. filled; -1 when there is none |
 | `zone_name(id, out, size)` | `read` | a zone's short name |
@@ -2078,5 +2109,5 @@ so a plugin built against an older SDK keeps working. Names are copied in, cut t
 | `HAILSTONE_WS_MAX`, `HAILSTONE_WS_SEND_MAX` | 4; 16777216 (16 MiB) |
 | `HS_BULK_RAID_*` | `LEADER` 0x001, `GROUP_LEADER` 0x002, `MAIN_ASSIST` 0x004, `MARKER` 0x008 (the member holds the raid Marker role), `WAYPOINTER` 0x010, `LOOTER` 0x020, `PRESENT` 0x080, `ME` 0x100; 0x040 is reserved (no offline flag is kept) |
 
-docs/plugins.md "Server extensions (ABI 2)" explains what each flag does. "The names up to 0.6" there covers the old
-`nmsc_*` names, which still build and load.
+docs/plugins.md "Server extensions (ABI 2)" explains what each flag does. For plugins with retired
+entry points, follow the [0.8 migration guide](plugins.md#migrating-plugins-from-06-and-earlier).

@@ -1103,6 +1103,21 @@ TEST_CASE("native plugins: caller-sized output preserves prefix size and unknown
     CHECK(h.printed_line("[Probe] old 1 larger 1 short 1"));
 }
 
+TEST_CASE("native plugins: versioned services stay discoverable when read permission changes") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapCommands | plugin::kCapRead);
+    REQUIRE(h.plugins->load("HostProbe"));
+    h.run("/probegetservice");
+    CHECK(h.printed_line("[Probe] service page 1 1/5 id 1"));
+
+    h.approve(plugin::kCapCommands);
+    h.plugins->policy_changed({"*"});
+    REQUIRE(h.plugins->loaded("HostProbe"));
+    h.printed.clear();
+    h.run("/probegetservice");
+    CHECK(h.printed_line("[Probe] service page 0 0/0 id 0"));
+}
+
 TEST_CASE("native plugins: projected spawn pages pin membership but sample live positions") {
     Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
     h.approve(plugin::kCapAll);

@@ -224,6 +224,7 @@
     "server_dir": "function",
     "server_message": "function",
     "server_rule": "function",
+    "service": "function",
     "set_active": "function",
     "set_addon_ucs_per_minute": "function",
     "set_character_classes": "function",
@@ -237,6 +238,7 @@
     "spawn": "function",
     "spawns": "function",
     "spell": "function",
+    "supports": "function",
     "train_aa": "function",
     "ucs_channel": "function",
     "ucs_send": "function",
@@ -1013,6 +1015,16 @@
       "packed": false,
       "tag": "HailstoneSpawnPosition"
     },
+    "HailstoneSpawnsV1": {
+      "fields": [
+        "uint32_t size",
+        "int(*get)(void*host,uint32_t spawn_id,HailstoneSpawn*out)",
+        "int(*next)(void*host,uint32_t after_id,HailstoneSpawn*out)",
+        "uint64_t(*page)(void*host,uint64_t generation,uint32_t after_id,HailstoneSpawnPosition*rows,size_t stride,size_t capacity,size_t*count,size_t*total)"
+      ],
+      "packed": false,
+      "tag": "HailstoneSpawnsV1"
+    },
     "HailstoneSpell": {
       "fields": [
         "uint32_t size",
@@ -1029,6 +1041,17 @@
       ],
       "packed": false,
       "tag": "HailstoneSpell"
+    },
+    "HailstoneUcsV1": {
+      "fields": [
+        "uint32_t size",
+        "int(*status)(void*host,char*out,size_t out_size)",
+        "int(*send)(void*host,const char*topic,const char*payload,char*why,size_t why_size)",
+        "int(*subscribe)(void*host,const char*topic,HailstoneUcsFn fn,void*user)",
+        "int(*channel)(void*host,const char*name,int joined_only)"
+      ],
+      "packed": false,
+      "tag": "HailstoneUcsV1"
     },
     "HailstoneUiContribution": {
       "fields": [
@@ -1477,13 +1500,16 @@
         "int(*ucs_subscribe)(void*host,const char*topic,HailstoneUcsFn fn,void*user)",
         "int(*ucs_send)(void*host,const char*topic,const char*payload,char*why,size_t why_size)",
         "int(*ucs_channel)(void*host,const char*name,int joined_only)",
-        "int(*set_addon_ucs_per_minute)(void*host,uint32_t value)"
+        "int(*set_addon_ucs_per_minute)(void*host,uint32_t value)",
+        "const void*(*get_service)(void*host,const char*name,uint32_t version)"
       ],
       "packed": false,
       "tag": "PluginHostApi"
     }
   },
   "strings": {
+    "HAILSTONE_SERVICE_SPAWNS": "\"spawns\"",
+    "HAILSTONE_SERVICE_UCS": "\"ucs\"",
     "HAILSTONE_UPSCALER_ENTRY": "\"hailstone_upscaler\""
   },
   "ui": {

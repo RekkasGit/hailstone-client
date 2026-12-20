@@ -936,6 +936,26 @@ typedef struct HailstoneHooks {
 } HailstoneHooks;
 
 
+/* Fixed service tables for get_service. Pass the original host->host to every call.
+ * Each function has the same contract as its corresponding PluginHostApi entry. */
+#define HAILSTONE_SERVICE_SPAWNS "spawns"
+typedef struct HailstoneSpawnsV1 {
+    uint32_t size;
+    int (*get)(void* host, uint32_t spawn_id, HailstoneSpawn* out);
+    int (*next)(void* host, uint32_t after_id, HailstoneSpawn* out);
+    uint64_t (*page)(void* host, uint64_t generation, uint32_t after_id, HailstoneSpawnPosition* rows,
+                     size_t stride, size_t capacity, size_t* count, size_t* total);
+} HailstoneSpawnsV1;
+
+#define HAILSTONE_SERVICE_UCS "ucs"
+typedef struct HailstoneUcsV1 {
+    uint32_t size;
+    int (*status)(void* host, char* out, size_t out_size);
+    int (*send)(void* host, const char* topic, const char* payload, char* why, size_t why_size);
+    int (*subscribe)(void* host, const char* topic, HailstoneUcsFn fn, void* user);
+    int (*channel)(void* host, const char* name, int joined_only);
+} HailstoneUcsV1;
+
 /* The client's functions a plugin calls (the host table): one per plugin, handed over by hailstone_plugin_set_host. */
 /* WARNING! ALWAYS APPEND: ORDER MATTERS IN PluginHostApi (see size below) */
 /* WARNING!  ALWAYS APPEND: ORDER MATTERS IN PluginHostApi (see size below) */
@@ -1441,6 +1461,10 @@ typedef struct PluginHostApi {
      * active. Pass 1..1000, or 0 to withdraw. Returns 1 if recorded, 0 if refused. The player's explicit
      * limit, Off or lock always wins. Server flood checks still apply. Test HAILSTONE_HOST_HAS first. */
     int (*set_addon_ucs_per_minute)(void* host, uint32_t value);
+    /* ABI 4 addition. Check HAILSTONE_HOST_HAS(host, get_service). Exact, case-sensitive name
+     * and version, or NULL if unsupported. Borrowed until unload. No capability is needed to
+     * discover a table. Each call through it still checks the caller's current permissions. */
+    const void* (*get_service)(void* host, const char* name, uint32_t version);
 } PluginHostApi;
 /* What hosted_addon_status answers. The values are stable. */
 #define HAILSTONE_HOSTED_NOT_MANAGED 0
