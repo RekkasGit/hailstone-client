@@ -715,6 +715,13 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   windows (the display's of those names are hidden). Open: the display's own buttons and menu entries that open
   those windows (the EQ menu, a HUD button) still open the display's hidden ones; Esc (close the top window) does not
   close a box window.
+- What the box wears shows on the display's model: the zone-in's own spawn carries it, and since a server tells no
+  client of its own gear, the copy changes its model's look from each possessions record the box sends
+  (`GameConnection::apply_own_possessions`), as the box does after its own moves.
+- The windows the box's windows open (an item's or a spell's display on a right click, a stack's quantity:
+  `box_also_window`) are drawn by the box too; unlike its own windows, the display's of those names are not hidden
+  (a chat link's item display is the display's). The box says on its console when one of its windows opens or
+  closes.
 Open: the pack's settings file is the display's, so both may write it; the Gamepad pack's window names, and the pad's
 pointer and keys across the display's and the box's windows (not routed); the MQ scripts' ImGui windows (drawn during
 the automation's frame, outside a UI frame in a box); the box's mouse cursor shape (a text beam over its field) is not

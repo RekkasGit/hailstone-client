@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <future>
 #include <numbers>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -838,7 +839,8 @@ void BoxLogin::set_ui(std::optional<BoxUi> ui) {
     lua_ui_->set_paint_listener([this](std::string_view window, bool kept) {
         if (ui_api_) ui_api_->window_painted(window, kept);
     });
-    lua_ui_->set_window_filter(box_window);
+    lua_ui_->set_window_filter(
+        [](std::string_view name, std::string_view tag) { return box_window(name, tag) || box_also_window(name); });
     // As the window's: a plugin folder's code runs under its plugin's capabilities; the clipboard is only for one
     // with all of them.
     lua_ui_->set_caller_scope([this](std::string_view tag) -> std::shared_ptr<void> {
@@ -884,6 +886,21 @@ void BoxLogin::frame_ui() {
     ImGui::Render();
     // Whether the display's keys are its windows' now (a field typed in): told with the frame (step 4).
     ui_keyboard_ = ui::keyboard_for_ui(keyboard_request);
+    // Its windows up, said on the box's console as they open and close (what the display's clicks and keys did here).
+    std::vector<std::string> up;
+    for (const ImDrawList* list : ImGui::GetDrawData()->CmdLists) {
+        const ImGuiWindow* w = list->_OwnerName ? ImGui::FindWindowByName(list->_OwnerName) : nullptr;
+        if (!w || w->RootWindow != w) continue;
+        const std::string_view name = std::string_view(w->Name).substr(0, std::string_view(w->Name).find("##"));
+        if (!name.empty()) up.emplace_back(name); // (a menu's, a tooltip's: "##..." alone, left out)
+    }
+    std::ranges::sort(up);
+    up.erase(std::unique(up.begin(), up.end()), up.end());
+    for (const std::string& name : up)
+        if (!std::ranges::binary_search(ui_windows_up_, name)) log::info("box: window {} opened", name);
+    for (const std::string& name : ui_windows_up_)
+        if (!std::ranges::binary_search(up, name)) log::info("box: window {} closed", name);
+    ui_windows_up_ = std::move(up);
     // The renderer's part for ImGui's own textures, with no GPU: each is "made" under an id of its own, its pixels
     // kept in its ImTextureData for the display (step 5's draw data message).
     // What changed goes to the display with the frame (send_ui_frame).

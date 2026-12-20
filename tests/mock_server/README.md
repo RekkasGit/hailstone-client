@@ -47,6 +47,10 @@ build/hailstone_mock_server --zone poknowledge --character Mockbox,Mockalt
   `MockConfig::cast_reply`, which the tests leave unset: no answer) as EQEmu answers it: the spell lands (two
   OP_Actions from the caster to its target, flag 0 then 4: the first plays the casting animation), then
   OP_ManaChange ends the cast. Minor Healing wants a target: F1 first.
+- Every character carries the same made-up things: leather starter gear and a short sword worn (its model shows them:
+  the own spawn's equipment is filled from the worn items, as a server fills it), a backpack and a small bag with a
+  few things in each (stacks among them, to split), and rations and water in the general slots, each with the stock item's icon and model. Item moves are not
+  answered, as EQEmu does not answer one that works.
 - A zone `/who` (OP_WhoAllRequest) is answered with the character alone.
 - An OP_Animation (an emote's, /wave) is echoed back to the client, as EQEmu's `Mob::DoAnim` sends it to the clients
   close by, the sender too: a client plays its own emotes from the echo.

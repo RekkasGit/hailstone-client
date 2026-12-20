@@ -38,6 +38,7 @@
 #include "game/mechanics/controls.h"
 #include "app/login_launch.h"
 #include "core/ui_revision.h"
+#include "game/appearance.h"
 #include "game/coords.h"
 #include "net/box_link.h"
 #include "net/box_receiver.h"
@@ -62,6 +63,7 @@
 #include "platform/zmq_pubsub.h"
 #include "scratch_dir.h"
 #include "core/file_writer.h"
+#include "core/log.h"
 #include "core/atomic_file.h"
 #include "core/path_utf8.h"
 #include "ui/lua/lua_host.h"
@@ -1099,6 +1101,14 @@ TEST_CASE("box: the windows it draws for the display are the character's, never 
     CHECK_FALSE(app::box_window("Map", ""));
     CHECK_FALSE(app::box_window("Chat", ""));
     CHECK_FALSE(app::box_window("Hotbuttons", "")); // (the hot bars count down every frame: the display's)
+    // The windows its windows open: drawn by the box too, not hidden on the display (a chat link's item display).
+    for (const char* name : {"Item Display", "Item Display 3", "Spell Display 2", "Quantity"}) {
+        CHECK(app::box_also_window(name));
+        CHECK_FALSE(app::box_window(name, ""));
+    }
+    CHECK_FALSE(app::box_also_window("Item Displays"));
+    CHECK_FALSE(app::box_also_window("Item Display "));
+    CHECK_FALSE(app::box_also_window("Inventory"));
 }
 
 TEST_CASE("box: the display's UI draws the box's windows in the box, on frames asked for while attached") {
@@ -1196,11 +1206,27 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
         rig.box.stream_request(
             net::box::encode_command(h, {net::box::CommandKind::Key, {}, {static_cast<std::int32_t>(k), 0, 0}}));
     };
+    // What the box's console says (the log's recent lines, as a crash report copies them).
+    const auto logged = [](std::string_view text) {
+        std::string lines(std::size_t{1} << 16, '\0');
+        lines.resize(log::copy_recent_lines(lines.data(), lines.size()));
+        return lines.find(text) != std::string::npos;
+    };
+    const auto frames = [&] {
+        for (int i = 0; i < 3; ++i) { // (a new window draws from its second frame)
+            rig.box.request_ui_frame();
+            rig.step();
+        }
+    };
     REQUIRE_FALSE(ui.shown("InventoryWindow"));
     press(game::KeyCommand::INVENTORY);
     CHECK(ui.shown("InventoryWindow"));
+    frames();
+    CHECK(logged("box: window Inventory opened"));
     press(game::KeyCommand::INVENTORY);
     CHECK_FALSE(ui.shown("InventoryWindow"));
+    frames();
+    CHECK(logged("box: window Inventory closed"));
     press(game::KeyCommand::TOGGLE_ALTADVWIN);
     CHECK(ui.shown("AAWindow"));
     press(game::KeyCommand::CMD_TOGGLETASKWIN);
@@ -1387,8 +1413,36 @@ TEST_CASE("box: the display draws the shown box's windows: its UI told, frames a
         CHECK(list.VtxBuffer.Size > vertices_before);
         CHECK(static_cast<std::size_t>(list.IdxBuffer.Size) >= indices);
         ImGui::Render();
+        // The renderer's part, as ImGui's Vulkan backend plays it: a texture asked for is made; one let go of is
+        // destroyed once unused for a few frames. A texture made again with no pixels is the crash a box's exit gave.
+        bool made_again_without_pixels = false;
+        const auto renderer = [&] {
+            for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
+                if (t->Status == ImTextureStatus_WantCreate || t->Status == ImTextureStatus_WantUpdates) {
+                    made_again_without_pixels = made_again_without_pixels || !t->Pixels;
+                    t->SetTexID(static_cast<ImTextureID>(1));
+                    t->SetStatus(ImTextureStatus_OK);
+                } else if (t->Status == ImTextureStatus_WantDestroy && t->UnusedFrames >= 2) {
+                    t->SetTexID(ImTextureID_Invalid);
+                    t->SetStatus(ImTextureStatus_Destroyed);
+                }
+            }
+        };
+        renderer();
+        const int registered = GImGui->UserTextures.Size;
+        CHECK(registered == static_cast<int>(draw.textures()));
         draw.clear();
         CHECK(draw.textures() == 0);
+        // The box hidden: its textures destroyed over the next frames and never made again, though nothing unregisters
+        // them yet (a destroyed one stays so); then unregistered.
+        for (int i = 0; i < 6; ++i) {
+            ImGui::NewFrame();
+            ImGui::Render();
+            renderer();
+        }
+        CHECK_FALSE(made_again_without_pixels);
+        draw.reap();
+        CHECK(GImGui->UserTextures.Size == 0);
     }
     {
         // Step 4: the display's mouse over the box's inventory reaches the box's ImGui (its window hovered there), and
@@ -1591,6 +1645,39 @@ TEST_CASE("box: a lost stream message is followed by a resync, and the copy equa
     }
     CHECK(display.builds == 2);
     CHECK(display.copy->world().spawns.count(102) == 0);
+}
+
+TEST_CASE("box: the copy's model wears what the box wears, as the box's gear moves") {
+    BoxRig rig("Gennro", MockConfig::standard());
+    CopyRig display(rig.game, "Gennro");
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) { display.receive(b); });
+    auto pass = [&] {
+        rig.step();
+        for (auto& m : std::exchange(display.to_box, {})) rig.box.stream_request(m);
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    REQUIRE(until([&] { return display.receiver.valid() && display.copy; }));
+    auto& box = *rig.box.connection();
+    const auto primary = [](const net::GameConnection& c) {
+        const auto it = c.world().spawns.find(c.world().player_id);
+        return it == c.world().spawns.end() ? ~0u : it->second.appearance.material[game::kSlotPrimary];
+    };
+    // The mock's spawn wears the sword it carries (the server fills it from the worn items); the copy shows it.
+    const std::uint32_t sword = primary(box);
+    CHECK(sword != 0);
+    REQUIRE(until([&] { return primary(*display.copy) == sword; }));
+    // Picked up: the box's model lets go of it (its own refresh), and the copy's follows from the possessions.
+    box.click_slot(net::ItemSlot::possessions(net::kSlotPrimary));
+    CHECK(primary(box) == 0);
+    CHECK(until([&] { return primary(*display.copy) == 0; }));
+    // Put back: both hold it again.
+    box.click_slot(net::ItemSlot::possessions(net::kSlotPrimary));
+    CHECK(primary(box) == sword);
+    CHECK(until([&] { return primary(*display.copy) == sword; }));
 }
 
 TEST_CASE("box: over the stream link a watch builds the copy, a lost message is mended, a new epoch is a new copy") {

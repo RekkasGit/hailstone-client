@@ -21,6 +21,16 @@ inline constexpr std::array<std::string_view, 15> kBoxPackWindows = {
     "Give",        "Tradeskills",   "My Spell Book", "Actions", "Alternate Advancement", "Tasks", "Hotbar Manager",
 };
 
+// Windows the box's windows open, which the box draws for them (a right click's item display, a spell's, a stack's
+// quantity): unlike the list above the display keeps drawing its own of these names too (a chat link's item display is
+// the display's). A name is one of these, or one of them with a number after a space ("Item Display 2").
+inline constexpr std::array<std::string_view, 3> kBoxAlsoWindows = {"Item Display", "Spell Display", "Quantity"};
+inline bool box_also_window(std::string_view name) {
+    for (std::string_view w : kBoxAlsoWindows)
+        if (name == w || (name.starts_with(w) && name.size() > w.size() + 1 && name[w.size()] == ' ')) return true;
+    return false;
+}
+
 // Whether the Lua window `name` of folder `tag` ("" the pack's own) is drawn by the box.
 inline bool box_window(std::string_view name, std::string_view tag) {
     if (!tag.empty()) return true;

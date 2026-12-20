@@ -337,6 +337,7 @@ private:
     std::uint64_t ui_have_ = 0;   // the frame the display says it holds (UiFrameRequest::have)
     bool ui_whole_ = true;        // the next frame goes whole, with every name and texture
     bool ui_keyboard_ = false;    // the last frame's windows take the keys (net::box::UiFrame::keyboard)
+    std::vector<std::string> ui_windows_up_; // the last frame's windows, sorted (their opening and closing logged)
     // ImGui's textures' changes in the frame just built (frame_ui), for send_ui_frame.
     struct UiTextureChange {
         int id = 0; // ImTextureData::UniqueID

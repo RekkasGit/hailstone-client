@@ -5,6 +5,8 @@
 #include <stdexcept>
 
 #include "core/byte_io.h"
+#include "game/augments.h"
+#include "game/inventory.h"
 #include "mock_server/profile_builder.h"
 #include "net/des.h"
 #include "net/packet_io.h"
@@ -546,6 +548,18 @@ void MockEqServer::send_zone_in(const MockCharacter& c, const MockZone& z) {
     Spawn own = make_spawn(c.name, config.own_spawn_id, 0, c.race, z.start_x, z.start_y, z.start_z, z.start_heading);
     own.class_ = c.class_;
     own.level = c.level;
+    // What it wears shows on its model: the worn items' looks in the spawn, as a server fills a client's spawn from
+    // its worn items (EQEmu's Client::FillSpawnStruct).
+    for (const Item& it : c.inventory) {
+        if (it.slot.type != 0 || it.slot.sub >= 0) continue;
+        const int ms = game::material_slot(it.slot.slot);
+        if (ms < 0 || static_cast<std::size_t>(ms) >= own.equipment.size()) continue;
+        const game::WornLook look = game::worn_look(it, ms);
+        own.equipment[static_cast<std::size_t>(ms)].material = look.material;
+        own.equipment[static_cast<std::size_t>(ms)].elite_material = look.elite_material;
+        own.equipment[static_cast<std::size_t>(ms)].hero_forge_model = look.hero_forge;
+        own.equipment_tint[static_cast<std::size_t>(ms)] = look.tint;
+    }
     zone.send_reliable(encode(own));
     for (const auto& s : z.spawns) zone.send_reliable(encode(s));
     zone.send_reliable(encode(TimeOfDay{12, 30, 5, 6, 3200}));

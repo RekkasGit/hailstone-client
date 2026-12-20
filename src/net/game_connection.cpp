@@ -1591,6 +1591,11 @@ void GameConnection::apply_own_possessions(const box::Possessions& possessions) 
     if (!observing_) return;
     invalidate_character();
     handle_zone(AppPacket(to_wire(Op::CharInventory), possessions.inventory));
+    // The model shows what the box wears now: a server tells no client of its own gear (OP_WearChange goes to the
+    // others), and the box changes its model's look itself after each move (refresh_worn_slot, do_item_slot), so the
+    // copy does the same from the possessions. What it would send goes nowhere (an observer's).
+    for (int slot = 0; slot < kEquipmentSlots; ++slot) refresh_worn_slot(slot);
+    do_item_slot(kSlotPrimary);
     coins_ = {possessions.carried[0], possessions.carried[1], possessions.carried[2], possessions.carried[3]};
     // cursor_coins_ is by wire coin type, 0 copper .. 3 platinum.
     for (std::size_t type = 0; type < cursor_coins_.size(); ++type) cursor_coins_[type] = possessions.cursor[3 - type];

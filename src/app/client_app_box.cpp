@@ -388,6 +388,7 @@ void ClientApp::hide_box() {
 }
 
 void ClientApp::update_box_shown() {
+    box_remote_draw_.reap(); // (every frame: a hidden box's textures go once the renderer has destroyed them)
     if (!box_copies_) return;
     const auto t0 = Clock::now();
     const auto u = box_copies_->update(t0);

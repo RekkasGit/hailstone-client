@@ -42,7 +42,10 @@ void BoxRemoteDraw::retire(std::unique_ptr<ImTextureData> t) {
         ImGui::UnregisterUserTexture(t.get()); // (never made on the GPU)
         return;
     }
-    t->DestroyPixels(); // (or the renderer's destroy would make it again: ImTextureData::SetStatus)
+    // A destroy planned by its owner: without WantDestroyNextFrame ImGui takes the renderer's destroy for one of its own
+    // (a lost device) and asks for the texture again at its next frame (ImTextureDataUpdateNewFrame), and the renderer
+    // would make it from pixels let go of. Its pixels stay until it goes (reap): a destroy may wait a few frames.
+    t->WantDestroyNextFrame = true;
     t->SetStatus(ImTextureStatus_WantDestroy);
     retiring_.push_back(std::move(t));
 }

@@ -35,6 +35,8 @@ public:
     void draw(ImDrawList& list, const BoxRemoteUi& remote, ui::UiTextures* pictures);
     // No box shown: every texture let go (the renderer destroys each once no frame uses it).
     void clear();
+    // The textures let go of that the renderer has destroyed, unregistered and freed: every frame, a box shown or not.
+    void reap();
     std::size_t textures() const { return made_.size(); }
     std::size_t draws_left_out() const { return left_out_; }
 
@@ -47,7 +49,6 @@ private:
     std::vector<std::unique_ptr<ImTextureData>> retiring_;
     std::size_t left_out_ = 0;
     void retire(std::unique_ptr<ImTextureData> texture);
-    void reap();
 };
 
 } // namespace hailstone::app

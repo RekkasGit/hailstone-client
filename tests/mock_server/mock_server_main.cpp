@@ -65,6 +65,78 @@ void usage() {
         "Every account and password is let in. Commands while it runs: help.\n");
 }
 
+// What every character carries (made up for the mock, no server's items): starter gear worn (leather, a sword), a
+// backpack and a small bag with a few things in each, food and drink in the general slots, so the inventory and bag
+// windows (a box's too) have something to move about. Each has the icon and the model of the stock item of its name
+// (as an EQEmu item database lists them), so it looks right with the game's files.
+std::vector<net::Item> starter_inventory() {
+    std::uint32_t next_id = 1001;
+    const auto thing = [&](const char* name, std::int16_t slot, std::uint32_t icon, std::uint32_t stack = 1) {
+        net::Item it = test::make_item(next_id++, name, slot, stack);
+        it.icon = icon;
+        it.equip_slots = 0;
+        it.item_type = 11; // (misc)
+        return it;
+    };
+    const auto worn = [&](const char* name, std::int16_t slot, std::uint32_t icon) {
+        net::Item it = thing(name, slot, icon);
+        it.equip_slots = 1u << slot;
+        it.item_type = 10; // (armour)
+        it.material = 1;   // leather
+        it.ac = 2;
+        return it;
+    };
+    const auto bag = [&](const char* name, std::int16_t slot, std::uint32_t icon, std::uint8_t slots,
+                         std::vector<net::Item> inside) {
+        net::Item b = thing(name, slot, icon);
+        b.item_class = 1; // a container
+        b.bag_slots = slots;
+        b.bag_size = 3; // (large: holds anything up to large)
+        for (std::size_t i = 0; i < inside.size() && i < slots; ++i) {
+            inside[i].slot = net::ItemSlot::possessions(slot, static_cast<std::int16_t>(i));
+            b.contents.push_back({static_cast<std::uint32_t>(i), std::move(inside[i])});
+        }
+        return b;
+    };
+    std::vector<net::Item> inv;
+    net::Item sword = thing("Short Sword", net::kSlotPrimary, 580);
+    sword.item_type = 0; // one-hand slashing
+    sword.equip_slots = (1u << net::kSlotPrimary) | (1u << net::kSlotSecondary);
+    sword.id_file = "IT10653"; // (IT63, the default, is the bag on the ground)
+    sword.damage = 5;
+    inv.push_back(std::move(sword));
+    inv.push_back(worn("Leather Skullcap", net::kSlotHead, 640));
+    inv.push_back(worn("Leather Tunic", net::kSlotChest, 632));
+    inv.push_back(worn("Leather Sleeves", net::kSlotArms, 634));
+    inv.push_back(worn("Leather Wristbands", net::kSlotWrist1, 637));
+    inv.push_back(worn("Leather Gloves", net::kSlotHands, 636));
+    inv.push_back(worn("Leather Leggings", net::kSlotLegs, 635));
+    inv.push_back(worn("Leather Boots", net::kSlotFeet, 633));
+    net::Item cloak = worn("Patchwork Cloak", net::kSlotBack, 660);
+    cloak.material = 0; // (the back shows nothing on the model)
+    inv.push_back(std::move(cloak));
+    std::vector<net::Item> pack;
+    pack.push_back(thing("Bone Chips", 0, 804, 12));
+    pack.back().max_stack = 20;
+    pack.push_back(thing("Spider Silk", 0, 782, 4));
+    pack.back().max_stack = 20;
+    pack.push_back(thing("Torch", 0, 547));
+    pack.push_back(thing("Fishing Pole", 0, 749));
+    pack.push_back(thing("Snake Scales", 0, 813, 3));
+    pack.back().max_stack = 20;
+    inv.push_back(bag("Backpack", net::kSlotGeneral1, 565, 8, std::move(pack)));
+    std::vector<net::Item> small;
+    small.push_back(thing("Gold Ring", 0, 615));
+    small.push_back(thing("Bandages", 0, 812, 10));
+    small.back().max_stack = 20;
+    inv.push_back(bag("Small Bag", static_cast<std::int16_t>(net::kSlotGeneral1 + 1), 539, 4, std::move(small)));
+    inv.push_back(thing("Ration", static_cast<std::int16_t>(net::kSlotGeneral1 + 2), 570, 5));
+    inv.back().max_stack = 20;
+    inv.push_back(thing("Water Flask", static_cast<std::int16_t>(net::kSlotGeneral1 + 3), 584, 5));
+    inv.back().max_stack = 20;
+    return inv;
+}
+
 std::optional<std::array<float, 3>> parse_xyz(std::string_view s) {
     std::array<float, 3> v{};
     std::istringstream in{std::string(s)};
@@ -204,7 +276,7 @@ public:
             ch.name = name;
             ch.zone_id = zone_id;
             ch.class_ = static_cast<std::uint8_t>(opt_.class_);
-            ch.inventory = {test::make_item(1001, "Short Sword", 13), test::make_item(1002, "Rations", 23, 5)};
+            ch.inventory = starter_inventory();
             c.characters.push_back(ch);
         }
         c.zones[zone_id] = make_zone(zone_id, place.value_or(std::array<float, 3>{0, 0, 0}));
