@@ -26,6 +26,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <imgui.h>
@@ -44,6 +45,7 @@
 #include "net/chat_server.h"
 #include "net/game_connection.h"
 #include "net/social_packets.h"
+#include "plugin/addon_bus.h"
 #include "plugin/lua_keep.h"
 #include "plugin/lua_value.h"
 #include "plugin/policy.h"
@@ -1231,6 +1233,82 @@ int l_option(lua_State* L) {
     return 0;
 }
 
+// Read only data fields. Keep the strings live on the stack until the bridge has copied them.
+int l_declare_setting(lua_State* L) {
+    need_cap(L, plugin::kCapUi, "settings.declare");
+    no_social(L, "settings.declare");
+    luaL_checktype(L, 1, LUA_TTABLE);
+    auto text = [&](const char* key) -> std::string_view {
+        lua_pushstring(L, key);
+        lua_rawget(L, 1);
+        if (lua_isnil(L, -1)) return {};
+        luaL_checktype(L, -1, LUA_TSTRING);
+        std::size_t size = 0;
+        const char* data = lua_tolstring(L, -1, &size);
+        return {data, size};
+    };
+    auto number = [&](const char* key, lua_Integer fallback) {
+        lua_pushstring(L, key);
+        lua_rawget(L, 1);
+        return luaL_optinteger(L, -1, fallback);
+    };
+    const auto name = text("name");
+    const auto label = text("label");
+    const auto section = text("section");
+    const auto low = number("min", 0);
+    const auto high = number("max", 1);
+    const auto initial = number("default", low);
+    auto& s = Script::of(L);
+    bool added = false;
+    if (s.host->env.ui && std::in_range<int>(low) && std::in_range<int>(high) && std::in_range<int>(initial)) {
+        plugin::cxx_guard(L, [&] {
+            added = s.host->env.ui->declare_setting(plugin::UiBridge::Kind::Script, s.name, name, label, section,
+                static_cast<int>(low), static_cast<int>(high), static_cast<int>(initial),
+                plugin::UiBridge::setting_profile(s.entry, s.host->server_dir));
+        });
+    }
+    if (added) s.registered = true;
+    lua_pushboolean(L, added);
+    return 1;
+}
+
+int l_get_setting(lua_State* L) {
+    need_cap(L, plugin::kCapUi, "settings.get");
+    no_social(L, "settings.get");
+    auto& s = Script::of(L);
+    std::size_t size = 0;
+    const char* name = luaL_checklstring(L, 1, &size);
+    if (auto* ui = s.host->env.ui) {
+        const auto value = ui->get_setting(plugin::UiBridge::Kind::Script, s.name, {name, size});
+        if (value) {
+            lua_pushinteger(L, *value);
+            return 1;
+        }
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
+template <bool Reset>
+int l_write_setting(lua_State* L) {
+    const char* what = Reset ? "settings.reset" : "settings.set";
+    need_cap(L, plugin::kCapUi, what);
+    no_social(L, what);
+    auto& s = Script::of(L);
+    std::size_t size = 0;
+    const char* name = luaL_checklstring(L, 1, &size);
+    const lua_Integer value = Reset ? 0 : luaL_checkinteger(L, 2);
+    bool ok = false;
+    if (s.host->env.ui && std::in_range<int>(value)) {
+        plugin::cxx_guard(L, [&] {
+            ok = s.host->env.ui->set_setting(plugin::UiBridge::Kind::Script, s.name, {name, size},
+                Reset ? std::nullopt : std::optional<int>(static_cast<int>(value)));
+        });
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
 // hailstone.menu(label, command): the same label again changes that entry's command.
 int l_menu(lua_State* L) {
     need_cap(L, plugin::kCapUi, "hailstone.menu");
@@ -1414,6 +1492,154 @@ int l_spawn_page(lua_State* L) {
     return 3;
 }
 
+using Bus = plugin::AddonBus;
+
+Script& bus_script(lua_State* L) {
+    auto& s = Script::of(L);
+    constexpr auto required = plugin::kCapEvents | plugin::kCapRead;
+    need_caps(L, required, "add-on bus");
+    if (s.social >= 0 || !s.owner || !s.host->env.hooks || s.stop_requested ||
+        (plugin::caller_caps() & required) != required) luaL_error(L, "add-on bus unavailable");
+    return s;
+}
+
+std::string_view bus_string(lua_State* L, int index) {
+    luaL_checktype(L, index, LUA_TSTRING);
+    std::size_t len = 0;
+    const auto* p = lua_tolstring(L, index, &len);
+    return {p, len};
+}
+
+int l_subscribe(lua_State* L) {
+    auto& s = bus_script(L);
+    const auto topic = bus_string(L, 1);
+    const auto filter = luaL_optinteger(L, 2, Bus::any);
+    std::uint64_t token = 0;
+    plugin::cxx_guard(L, [&] { token = s.host->env.hooks->addons().subscribe(s.owner, topic, filter); });
+    if (!token) return missing_read(L);
+    lua_pushinteger(L, static_cast<lua_Integer>(token));
+    return 1;
+}
+
+int l_unsubscribe(lua_State* L) {
+    auto& s = bus_script(L);
+    const auto token = static_cast<std::uint64_t>(luaL_checkinteger(L, 1));
+    lua_pushboolean(L, s.host->env.hooks->addons().unsubscribe(s.owner, token));
+    return 1;
+}
+
+int l_poll_event(lua_State* L) {
+    auto& s = bus_script(L);
+    const auto token = static_cast<std::uint64_t>(luaL_checkinteger(L, 1));
+    // Leave no owning C++ temporaries across Lua pushes, which may raise at the script memory cap.
+    auto& event = plugin::lua_state_value<std::optional<Bus::Event>>(L);
+    event = s.host->env.hooks->addons().poll(s.owner, token);
+    if (!event) return missing_read(L);
+    lua_pushinteger(L, event->value);
+    lua_pushlstring(L, event->text.data(), event->text.size());
+    lua_pushinteger(L, event->dropped);
+    return 3;
+}
+
+std::uint32_t service_version(lua_State* L) {
+    luaL_argcheck(L, lua_isinteger(L, 2), 2, "expected an integer version");
+    const auto version = lua_tointeger(L, 2);
+    luaL_argcheck(L, version > 0 && version <= UINT32_MAX, 2, "invalid version");
+    return static_cast<std::uint32_t>(version);
+}
+
+// Construct the request string inside the provider's protected call, even at its memory limit.
+int invoke_service(lua_State* L) {
+    const auto* request = static_cast<const std::string_view*>(lua_touserdata(L, 2));
+    lua_pop(L, 1);
+    lua_pushlstring(L, request->data(), request->size());
+    lua_call(L, 1, 1);
+    return 1;
+}
+
+Bus::Reply script_service(Script& s, int ref, std::string_view request) {
+    if (!usable(s) || (s.caps & plugin::caller_caps()) != s.caps || !lua_checkstack(s.L, 3)) return {};
+    lua_pushcfunction(s.L, invoke_service);
+    lua_rawgeti(s.L, LUA_REGISTRYINDEX, ref);
+    lua_pushlightuserdata(s.L, &request);
+    if (!call_script(s, 2, 1)) return {};
+    Bus::Reply reply;
+    if (lua_type(s.L, -1) == LUA_TSTRING) {
+        std::size_t len = 0;
+        const auto* text = lua_tolstring(s.L, -1, &len);
+        if (len <= Bus::max_text) reply.emplace(text, len);
+    }
+    lua_pop(s.L, 1);
+    return reply;
+}
+
+int l_publish(lua_State* L) {
+    auto& s = bus_script(L);
+    const auto name = bus_string(L, 1);
+    const auto version = service_version(L);
+    luaL_checktype(L, 3, LUA_TFUNCTION);
+    bool ok = false;
+    if (Bus::valid_name(name) && (s.caps & s.narrowed & plugin::caller_caps()) == s.caps) {
+        lua_pushvalue(L, 3);
+        const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        plugin::cxx_guard(L, [&] {
+            auto [it, added] = s.service_refs.emplace(std::make_pair(std::string(name), version), ref);
+            if (!added) return;
+            ok = s.host->env.hooks->addons().publish(s.owner, name, version,
+                [&s, ref](std::string_view request) { return script_service(s, ref, request); });
+            if (!ok) s.service_refs.erase(it);
+        });
+        if (ok) s.registered = true;
+        else luaL_unref(L, LUA_REGISTRYINDEX, ref);
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+int l_withdraw(lua_State* L) {
+    auto& s = bus_script(L);
+    const auto name = bus_string(L, 1);
+    const auto version = service_version(L);
+    int ref = LUA_NOREF;
+    plugin::cxx_guard(L, [&] {
+        if (!Bus::valid_name(name)) return;
+        const auto it = s.service_refs.find({std::string(name), version});
+        if (it == s.service_refs.end() || !s.host->env.hooks->addons().withdraw(s.owner, name, version)) return;
+        ref = it->second;
+        s.service_refs.erase(it);
+    });
+    if (ref != LUA_NOREF) luaL_unref(L, LUA_REGISTRYINDEX, ref);
+    lua_pushboolean(L, ref != LUA_NOREF);
+    return 1;
+}
+
+int l_provider(lua_State* L) {
+    auto& hooks = *bus_script(L).host->env.hooks;
+    const auto name = bus_string(L, 1);
+    const auto version = service_version(L);
+    Bus::Owner owner = 0;
+    plugin::cxx_guard(L, [&] { if (Bus::valid_name(name)) owner = hooks.addons().provider(name, version); });
+    if (!owner) return missing_read(L);
+    lua_pushstring(L, hooks.owner_name(owner).c_str());
+    return 1;
+}
+
+int l_call_service(lua_State* L) {
+    auto& s = bus_script(L);
+    const auto name = bus_string(L, 1);
+    const auto version = service_version(L);
+    const auto request = bus_string(L, 3);
+    if (!Bus::valid_name(name) || !Bus::valid_text(request)) return missing_read(L);
+    auto& reply = plugin::lua_state_value<Bus::Reply>(L);
+    plugin::cxx_guard(L, [&] {
+        plugin::CallerScope scope(s.caps & s.narrowed, s.name, s.tlo_caller);
+        reply = s.host->env.hooks->addons().call(name, version, request);
+    });
+    if (!reply) return missing_read(L);
+    lua_pushlstring(L, reply->data(), reply->size());
+    return 1;
+}
+
 // Discovery reports host support only. The methods use the same gates and state as the flat API.
 const luaL_Reg* find_service(lua_State* L) {
     if (lua_type(L, 1) != LUA_TSTRING || !lua_isinteger(L, 2) || lua_tointeger(L, 2) != 1) return nullptr;
@@ -1423,8 +1649,18 @@ const luaL_Reg* find_service(lua_State* L) {
     static constexpr luaL_Reg spawns[] = {{"get", l_spawn}, {"page", l_spawn_page}, {nullptr, nullptr}};
     static constexpr luaL_Reg ucs[] = {{"status", l_ucs_status}, {"send", l_ucs_send},
                                        {"subscribe", l_ucs_subscribe}, {"channel", l_ucs_channel}, {nullptr, nullptr}};
+    static constexpr luaL_Reg events[] = {{"subscribe", l_subscribe}, {"poll", l_poll_event},
+                                          {"unsubscribe", l_unsubscribe}, {nullptr, nullptr}};
+    static constexpr luaL_Reg services[] = {{"publish", l_publish}, {"withdraw", l_withdraw},
+                                            {"provider", l_provider}, {"call", l_call_service}, {nullptr, nullptr}};
+    static constexpr luaL_Reg settings[] = {{"declare", l_declare_setting}, {"get", l_get_setting},
+                                             {"set", l_write_setting<false>}, {"reset", l_write_setting<true>},
+                                             {nullptr, nullptr}};
+    if (name == HAILSTONE_SERVICE_EVENTS) return events;
+    if (name == HAILSTONE_SERVICE_SERVICES) return services;
     if (name == HAILSTONE_SERVICE_SPAWNS) return spawns;
     if (name == HAILSTONE_SERVICE_UCS) return ucs;
+    if (name == HAILSTONE_SERVICE_SETTINGS) return settings;
     return nullptr;
 }
 

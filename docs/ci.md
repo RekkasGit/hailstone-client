@@ -40,6 +40,7 @@ into `tools/checks.sh`, not into the workflow alone.
     native loader callback names and signatures, widget registrations, UI aliases, constants, outer gates
     and hook policies. It records script module `hailstone` registrations, including their kinds, the
     mapping of raid flags to SDK constants and the `nameplates` table members and version.
+    It checks the `mq` completion lists and versioned Lua service methods too.
     It also records documented call parameters and direct Lua stack operations as change signals. This check
     cannot prove compiler-specific offsets, callback behavior or all return paths. Keep the compiled older
     plugin fixtures, widget value checks and both pack tests. The MQ Lua test loads both `mq` and
@@ -64,6 +65,54 @@ started by hand or by a push to a `macos/**` branch.
 
 Everything else is built and tested on the developer's machine, to save Actions minutes (the old build legs are in
 the workflow's history), or on a maintainer's machine registered as a runner ("Self-hosted build" below).
+
+## Add-on developer tools
+
+### Look up an interface and check requirements
+
+Run `tools/addon_api.py` with Python 3 from the client checkout. It reads the reviewed
+`tools/data/public_api.json` offline, without running an add-on. Use `find` for a case-insensitive
+substring of a name and `check` for exact names. To test an older client, save its snapshot and
+give it to `--snapshot`. An optional `--against` compares the selected entries to a reference
+snapshot, for example the release you built against.
+
+```sh
+python3 tools/addon_api.py find spawn
+python3 tools/addon_api.py check mq.delay hailstone.service service.spawns.1.page
+python3 tools/addon_api.py --json check sdk.PluginHostApi.get_service sdk.HailstoneSpawnsV1.page
+python3 tools/addon_api.py --snapshot target.json check --against reference.json sdk.PluginHostApi.get_spawn
+```
+
+| Prefix | What to search |
+|---|---|
+| `sdk.` | C records, fields, callback signatures, exports and constants |
+| `loader.` | Plugin entry points the client looks up |
+| `mq.`, `hailstone.` | Lua module members |
+| `service.` | Lua methods qualified by service name, version and method |
+| `hs.UI.`, `ui.` | UI pack calls with documented parameter names when available, widgets and flags |
+
+The exit code is 0 for a match, 1 for missing or changed entries, and 2 for an invalid command
+or unreadable snapshot. `--json` returns `entries` and `errors` for add-on CI. A missing name may also
+mean an older snapshot did not record that interface. The comparison uses recorded declarations.
+Checking a whole C record includes all fields, so an appended optional function changes the result.
+Check individual methods to allow unrelated additions. A field number identifies its declaration
+order in the record. To check binary compatibility, still build and load the plugin.
+Lua checks cover names and recorded metadata. Test permissions, callback results and argument
+handling at runtime.
+
+### Profile callbacks in the client
+
+In the world, press **Ctrl+Shift+D** to show **Plugins & Lua**. Select **Profile callbacks**,
+exercise the add-on, then clear the checkbox to hold the totals. Capture continues while the window
+is hidden. **Reset timings** clears the samples for every loaded plugin and script. Each instance starts
+fresh on reload. Sampling starts off and needs no timer reads while off.
+
+Every row shows the count, average and peak in microseconds and total in milliseconds after the first
+sample. Scripts also show current Lua allocator usage in KiB, even with capture off. The timer covers
+an outermost native callback or a protected Lua call or resume. Time spent yielded between resumes
+is excluded. Elapsed time includes synchronous work by the host and any other add-on called within
+the sample. Nested calls to the same instance count once. Adding rows can double-count time.
+Use the [performance window](dev-ui.md#the-performance-window) to separate pulse, drawing and plugin-defined frame sections.
 
 ## Before a merge
 

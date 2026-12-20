@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import addon_api
 import check_public_api as api
 
 SDK = """
@@ -48,6 +49,7 @@ class ContractTests(unittest.TestCase):
 
     def test_sdk_expression_flags_string_entries_and_macro_exports(self):
         header = SDK + r'''
+#define HAILSTONE_EVENT_ANY INT64_MIN
 #define HAILSTONE_UI_CONTRIBUTION_DISABLED (1u << 0)
 #define HAILSTONE_UPSCALER_ENTRY "hailstone_upscaler"
 #ifndef HAILSTONE_HOST
@@ -60,7 +62,7 @@ class ContractTests(unittest.TestCase):
         old = sample(header)
         self.assertEqual(set(old["exports"]), {"hailstone_plugin_abi", "example_plugin_entry"})
         self.assertFalse(list(api.changes(old, sample(header.replace("1u << 0", "1u<<0")))))
-        for before, after in (("1u << 0", "1u << 1"), ('"hailstone_upscaler"', '"other"'),
+        for before, after in (("INT64_MIN", "INT32_MIN"), ("1u << 0", "1u << 1"), ('"hailstone_upscaler"', '"other"'),
                               ("example_plugin_entry", "renamed_abi"), ("int example_", "float example_")):
             with self.subTest(before=before):
                 self.assertTrue(list(api.changes(old, sample(header.replace(before, after)))))
@@ -192,3 +194,61 @@ class ContractTests(unittest.TestCase):
     def test_a_ui_method_cannot_disappear_or_become_a_constant(self):
         for ui in ({}, {"session.InGame": "CONSTANT"}):
             self.assertTrue(list(api.changes(sample(), dict(sample(), ui=ui))))
+
+
+class AddonApiTests(unittest.TestCase):
+    def test_mq_and_versioned_services_are_pinned(self):
+        header = '''
+            const char* kMqNames[] = {"cmd", "delay", /* "retired", */ "imgui"};
+            const char* kMqImguiNames[] = {"exists"};
+            const char* kMqWebNames[] = {"open"};
+            const char* kMqLinkNames[] = {"Item"};
+        '''
+        module = '''
+            const luaL_Reg* find_service(lua_State* L) {
+                if (lua_tointeger(L, 2) != 1) return nullptr;
+                static constexpr luaL_Reg spawns[] = {
+                    {"page", l_page}, // {"old", l_old},
+                    {"get", l_get}, {"set", l_write<false>}, {"reset", l_write<true>}, {nullptr, nullptr}};
+                if (name == HAILSTONE_SERVICE_SPAWNS) return spawns;
+            }
+        '''
+        def surface(text, source):
+            return dict(sample(), mq=api.mq_contract(text), services=api.service_contract(
+                source, {"HAILSTONE_SERVICE_SPAWNS": '"spawns"'}))
+        old = surface(header, module)
+        self.assertEqual(set(old["mq"]), {"cmd", "delay", "imgui", "imgui.exists", "web.open", "LinkTypes.Item"})
+        self.assertEqual(set(old["services"]), {"spawns.1.get", "spawns.1.page", "spawns.1.set", "spawns.1.reset"})
+        with self.assertRaises(ValueError):
+            surface(header, module.replace('"set"', "METHOD_NAME"))
+        for new in (surface(header.replace("delay", "wait"), module),
+                    surface(header, module.replace("page", "list")), surface(header, module.replace("!= 1", "!= 2"))):
+            self.assertTrue(list(api.changes(old, new)))
+        with self.assertRaises(ValueError):
+            surface(header, module.replace('"page"', '"get"'))
+
+    def test_find_and_check_names_across_snapshots(self):
+        old = dict(sample(SDK.replace("int x; float y;", "float x,y,z;")), ui_parameters={"session.InGame": "it?"},
+                   mq={"delay": "member"}, services={"spawns.1.get": "function"})
+        target = dict(old, **api.sdk_contract(SDK.replace("int n", "float n")))
+        with tempfile.TemporaryDirectory() as folder:
+            before = Path(folder) / "before.json"
+            after = Path(folder) / "after.json"
+            before.write_text(json.dumps(old), encoding="utf-8")
+            after.write_text(json.dumps(target), encoding="utf-8")
+
+            def run(*args, status=0):
+                text = io.StringIO()
+                with redirect_stdout(text):
+                    self.assertEqual(addon_api.main(["--json", "--snapshot", str(after), *args]), status)
+                return json.loads(text.getvalue())
+
+            self.assertIn("sdk.Row.y", addon_api.load(before))
+            self.assertIn("float x,y,z", addon_api.load(before)["sdk.Row"])
+            self.assertIn("int n", addon_api.load(before)["sdk.PluginHostApi.run"])
+            self.assertEqual(run("find", "INgame")["entries"], {"hs.UI.session.InGame": "(it?) METHOD"})
+            run("check", "mq.delay", "service.spawns.1.get", "--against", str(before))
+            self.assertIn("mq.delay", run("check", "mq.Delay", status=1)["errors"][0])
+            self.assertIn("changed", run("check", "sdk.PluginHostApi.run", "--against", str(before),
+                                         status=1)["errors"][0])
+            self.assertIn("missing", run("check", "sdk.Row.z", status=1)["errors"][0])

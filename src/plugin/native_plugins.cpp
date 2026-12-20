@@ -1,3 +1,4 @@
+#include "plugin/addon_bus.h"
 #include "plugin/native_plugins.h"
 #include "plugin/raid_snapshot.h"
 #include "plugin/spawn_roster.h"
@@ -192,6 +193,7 @@ struct NativePlugins::Impl {
     NativePlugins* self = nullptr;
     Hooks::Owner owner = 0;
     std::vector<std::unique_ptr<Loaded>> loaded;
+    bool profiling = false;
     // list_job's hashes, by file, while its size and time stay the same (list_from keeps them).
     struct ListedHash {
         std::uintmax_t size = 0;
@@ -375,6 +377,7 @@ struct Loaded {
 
     // The packet OnPacket is looking at (resize_packet's target).
     net::AppPacket* current_packet = nullptr;
+    CallbackProfile profile;
     int busy = 0;              // inside one of its callbacks
     // Its own bulk buffer (acquire_bulk_buffer): HS_BULK_BUFFER_SIZE bytes, made at its first acquire, never zeroed,
     // freed with it. bulk_held_at is the callback depth (busy) it was acquired at, 0 while not held: a release in a
@@ -448,7 +451,9 @@ void end_lending(Loaded& l) {
 
 // Inside a plugin's code: its capabilities, and it stays loaded until this ends.
 struct Busy {
-    explicit Busy(Loaded& l) : l_(l), scope_(l.caps, l.name, l.tlo_caller) { ++l_.busy; }
+    explicit Busy(Loaded& l) : l_(l), scope_(l.caps, l.name, l.tlo_caller) {
+        if (++l_.busy == 1 && l_.host->profiling) l_.profile.begin();
+    }
     ~Busy() {
         // While a plugin lends, a lent thread's host call may run this plugin's callbacks (their Busy) under
         // g_lend_mutex at the same time: the counts change under it too. (A callback's return here may come while a
@@ -457,6 +462,7 @@ struct Busy {
         if (g_lender.load()) lock = std::unique_lock<std::recursive_mutex>(g_lend_mutex);
         // The callback its bulk buffer was acquired in has returned: the pointer is no longer the plugin's to use.
         if (--l_.busy < l_.bulk_held_at) l_.bulk_held_at = 0;
+        if (!l_.busy && l_.host->profiling) l_.profile.end();
         // ... and the one it lent the client's thread in: its threads can no longer act for it.
         if (l_.lend_held_at && l_.busy < l_.lend_held_at) end_lending(l_);
     }
@@ -1635,6 +1641,37 @@ void h_out_key(void*, HailstoneOut* o, const char* key) {
 
 void h_out_end(void*, HailstoneOut* o) {
     if (o && !o->open.empty()) o->open.pop_back();
+}
+
+int h_declare_setting(void* h, const char* name, const char* label, const char* section, int min, int max, int initial) {
+    auto& l = Loaded::of(h);
+    if (!l.host->env.ui || !may_ui(l, "settings.declare")) return 0;
+    const auto title = UiBridge::option_section_from_sdk(label);
+    const auto group = UiBridge::option_section_from_sdk(section);
+    return name && title && group &&
+           l.host->env.ui->declare_setting(UiBridge::Kind::Plugin, l.name, name, *title, *group, min, max, initial,
+                                           UiBridge::setting_profile(l.file, l.host->server_dir));
+}
+
+int h_get_setting(void* h, const char* name, int* value) {
+    auto& l = Loaded::of(h);
+    if (!name || !value || !l.host->env.ui || !may_ui(l, "settings.get")) return 0;
+    const auto result = l.host->env.ui->get_setting(UiBridge::Kind::Plugin, l.name, name);
+    if (!result) return 0;
+    *value = *result;
+    return 1;
+}
+
+int h_set_setting(void* h, const char* name, int value) {
+    auto& l = Loaded::of(h);
+    return name && l.host->env.ui && may_ui(l, "settings.set") &&
+           l.host->env.ui->set_setting(UiBridge::Kind::Plugin, l.name, name, value);
+}
+
+int h_reset_setting(void* h, const char* name) {
+    auto& l = Loaded::of(h);
+    return name && l.host->env.ui && may_ui(l, "settings.reset") &&
+           l.host->env.ui->set_setting(UiBridge::Kind::Plugin, l.name, name, std::nullopt);
 }
 
 int h_add_option_in_section(void* h, const char* section, const char* name, const char* label, int min, int max,
@@ -3677,6 +3714,76 @@ template <typename R, typename... A, R (*F)(void*, A...)> struct MainOnly<F> {
 };
 template <auto F> constexpr auto main_only = &MainOnly<F>::call;
 
+constexpr auto kBusCaps = kCapEvents | kCapRead;
+static_assert(HAILSTONE_ADDON_TEXT_MAX == AddonBus::max_text);
+
+bool bus_allowed(const Loaded& l) {
+    return !l.unload_pending && l.can(kBusCaps) && (caller_caps() & kBusCaps) == kBusCaps;
+}
+
+std::uint64_t h_subscribe(void* h, const char* topic, std::int64_t filter) {
+    auto& l = Loaded::of(h);
+    return bus_allowed(l) ? l.host->env.hooks->addons().subscribe(l.owner, bounded_arg(topic, 32), filter) : 0;
+}
+
+int h_poll_event(void* h, std::uint64_t token, HailstoneEventV1* out) {
+    auto& l = Loaded::of(h);
+    if (!out || !bus_allowed(l)) return 0;
+    auto event = l.host->env.hooks->addons().poll(l.owner, token);
+    if (!event) return 0;
+    out->value = event->value;
+    out->dropped = event->dropped;
+    copy_out(event->text, out->text, sizeof(out->text));
+    return 1;
+}
+
+int h_unsubscribe(void* h, std::uint64_t token) {
+    auto& l = Loaded::of(h);
+    return bus_allowed(l) && l.host->env.hooks->addons().unsubscribe(l.owner, token);
+}
+
+int h_publish(void* h, const char* name, std::uint32_t version, HailstoneServiceFn fn, void* user) {
+    auto& l = Loaded::of(h);
+    if (!fn || !bus_allowed(l) || (l.caps & caller_caps()) != l.caps) return 0;
+    return l.host->env.hooks->addons().publish(l.owner, bounded_arg(name, AddonBus::max_name), version,
+        [&l, fn, user](std::string_view request) -> AddonBus::Reply {
+            // Native plugins can use their own host table. Do not lend a caller additional permissions.
+            if (!bus_allowed(l) || l.busy || (l.caps & caller_caps()) != l.caps) return {};
+            std::string input(request);
+            char result[AddonBus::max_text + 1]{};
+            if (!guarded(l, "a published service", [&] { return fn(user, input.c_str(), result, sizeof(result)); }))
+                return {};
+            if (result[AddonBus::max_text]) return {};
+            return std::string(result);
+        });
+}
+
+int h_withdraw(void* h, const char* name, std::uint32_t version) {
+    auto& l = Loaded::of(h);
+    return bus_allowed(l) && l.host->env.hooks->addons().withdraw(l.owner, bounded_arg(name, AddonBus::max_name), version);
+}
+
+int h_provider(void* h, const char* name, std::uint32_t version, char* out, std::size_t capacity) {
+    auto& l = Loaded::of(h);
+    if (!bus_allowed(l) || !out) return 0;
+    auto& hooks = *l.host->env.hooks;
+    const auto owner = hooks.addons().provider(bounded_arg(name, AddonBus::max_name), version);
+    if (!owner || hooks.owner_name(owner).size() >= capacity) return 0;
+    copy_out(hooks.owner_name(owner), out, capacity);
+    return 1;
+}
+
+int h_call_service(void* h, const char* name, std::uint32_t version, const char* request, char* out, std::size_t capacity) {
+    auto& l = Loaded::of(h);
+    if (!bus_allowed(l) || !out || !capacity || !request) return 0;
+    const auto input = bounded_arg(request, AddonBus::max_text);
+    if (*request && input.empty()) return 0;
+    auto reply = l.host->env.hooks->addons().call(bounded_arg(name, AddonBus::max_name), version, input);
+    if (!reply || reply->size() >= capacity) return 0;
+    copy_out(*reply, out, capacity);
+    return 1;
+}
+
 // Publish exactly the same guarded entry points as the flat ABI 4 table.
 const void* h_get_service(void*, const char* name, std::uint32_t version) {
     if (!name || version != 1) return nullptr;
@@ -3685,8 +3792,18 @@ const void* h_get_service(void*, const char* name, std::uint32_t version) {
     static constexpr HailstoneUcsV1 ucs{sizeof(HailstoneUcsV1), main_only<h_ucs_status>, main_only<h_ucs_send>,
                                         main_only<h_ucs_subscribe>, main_only<h_ucs_channel>};
     const std::string_view key(name);
+    static constexpr HailstoneEventsV1 events{sizeof(HailstoneEventsV1), main_only<h_subscribe>,
+                                               main_only<h_poll_event>, main_only<h_unsubscribe>};
+    static constexpr HailstoneServicesV1 services{sizeof(HailstoneServicesV1), main_only<h_publish>,
+                                                 main_only<h_withdraw>, main_only<h_provider>, main_only<h_call_service>};
+    static constexpr HailstoneSettingsV1 settings{sizeof(HailstoneSettingsV1), main_only<h_declare_setting>,
+                                                  main_only<h_get_setting>, main_only<h_set_setting>,
+                                                  main_only<h_reset_setting>};
+    if (key == HAILSTONE_SERVICE_EVENTS) return &events;
+    if (key == HAILSTONE_SERVICE_SERVICES) return &services;
     if (key == HAILSTONE_SERVICE_SPAWNS) return &spawns;
     if (key == HAILSTONE_SERVICE_UCS) return &ucs;
+    if (key == HAILSTONE_SERVICE_SETTINGS) return &settings;
     return nullptr;
 }
 
@@ -3853,6 +3970,17 @@ std::function<std::vector<NativePlugins::Listed>()> NativePlugins::list_job() co
         }
         return out;
     };
+}
+
+void NativePlugins::profile_callbacks(bool enabled, bool reset) {
+    impl_->profiling = enabled;
+    if (reset)
+        for (const auto& l : impl_->loaded) l->profile = {};
+}
+
+CallbackProfile NativePlugins::callback_profile(std::string_view name) const {
+    const auto* l = impl_->find(name);
+    return l ? l->profile : CallbackProfile{};
 }
 
 std::vector<NativePlugins::Info> NativePlugins::list_from(const std::vector<Listed>& listed) const {
@@ -4573,6 +4701,7 @@ void NativePlugins::policy_changed(const std::vector<std::string>& autoload, boo
                 l->tlo_caller.reset();
             }
         }
+        if (!l->can(kBusCaps)) m.env.hooks->addons().remove(l->owner);
         if (!l->can(kCapEvents) && !l->ucs.empty()) {
             m.env.hooks->remove_ucs(l->owner);
             l->ucs.clear();

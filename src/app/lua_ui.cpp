@@ -4328,7 +4328,7 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
         "AbilityBook", "AbilityBookState", "AllItems", "AtlasIndex", "AtlasPageData", "AtlasTexture", "BankItem",
         "BankSeen", "BoxSets", "CharacterCreateHelp", "CharacterStats", "CompareBagSlotItem", "CompareItem",
         "CompareSlotItem", "CompassMarkers", "CompassStrips", "CurrentSocial", "Disciplines", "DisplayItemData",
-        "DisplaySpellId", "DrawAtlas", "DrawMap", "DrawZoneMap", "ExtensionDrawSection", "ExtensionIsRegistered",
+        "DisplaySpellId", "DrawAtlas", "DrawMap", "DrawZoneMap", "ExtensionDrawSection", "ExtensionHasContent", "ExtensionIsRegistered",
         "ExtensionListActions", "ExtensionPoints", "FindCategories", "FindNpcs", "FindPathShown", "FreeSocial",
         "GetNetworkStats", "HotBarActionSpec", "IconSelectionIcon", "IconSelectionIcons", "ItemDisplayCanTransfer",
         "ItemStats", "LuaComplete", "LuaSocial", "LuaSocialExport", "LuaSocialFace", "LuaSocialImport",

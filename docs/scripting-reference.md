@@ -899,6 +899,9 @@ In 0.8, `hailstone.supports(name, version)` reports whether the client knows an 
 and integer version. `hailstone.service(name, version)` returns a fresh method table or one `nil`
 for an unsupported pair. Use dot calls. Discovery grants no permissions.
 
+- [`events`, version 1](#filtered-events), offers `subscribe`, `poll` and `unsubscribe`.
+- [`services`, version 1](#services-between-add-ons), offers `publish`, `withdraw`, `provider` and `call`.
+- [`settings`, version 1](ui-api.md#declarative-add-on-settings), offers `declare`, `get`, `set` and `reset`.
 - `ucs`, version 1, offers `status`, `send`, `subscribe` and `channel`. They use the script's existing
   `ucs_*` functions, permissions, channel selection and subscriptions.
 - `spawns`, version 1, requires `read` for both calls. `get(id)` is `hailstone.spawn(id)`.
@@ -920,6 +923,77 @@ if actors then
         print(rows[1].id, rows[1].x, rows[1].y, total)
     end
 end
+```
+
+### Filtered events
+
+Get `hailstone.service("events", 1)`. The service requires both `events` and `read`, as does
+`services` below. A script or native plugin owns its registrations. Socials cannot use them.
+Losing either permission or unloading removes subscriptions and published services. Register again
+after permission returns. Pausing a script discards queued events, stops collection and hides its
+services until it resumes.
+
+| Topic | Numeric value | Text |
+|---|---|---|
+| `spawn.add`, `spawn.remove` | Spawn ID | Empty |
+| `zone` | 0 begin, 1 end, 2 zoned | Empty |
+| `state` | Game state, e.g. 5 in game | Empty |
+| `chat` | Incoming chat kind | Line before filtering, excluding lines from add-ons |
+
+- `subscribe(topic [, value])` returns a token or nil. The optional number filters for an exact
+  match. Omit it for all values. Each owner gets up to 16 subscriptions.
+- `poll(token)` returns the oldest matching `value, text, dropped` or one nil when empty or unknown.
+  Each queue keeps the newest 64 records. The next successful poll reports how many records were
+  displaced or skipped since the last successful poll. Text over 4096 bytes or containing NUL is skipped.
+- `unsubscribe(token)` returns true if removed. Stop polling when a script ends. Use a loop or
+  another registered callback to keep a listener running.
+
+```lua
+local mq = require('mq')
+local events = require('hailstone').service('events', 1)
+local zoned = assert(events.subscribe('zone', 2))
+while true do
+    if events.poll(zoned) then print('Zone ready') end
+    mq.delay(100)
+end
+```
+
+Spawn events use the client's normal ID changes between updates. For a complete view after overflow
+or to detect ID reuse between updates, start a new [spawn page](#versioned-services) walk.
+
+### Services between add-ons
+
+Get `hailstone.service("services", 1)` for local requests between compiled plugins and Lua scripts.
+This registry is separate from host service discovery. Use a distinctive name such as `guild.calendar`.
+Names are case sensitive and accept 1–64 ASCII letters, digits, dots, underscores or hyphens. Versions
+are integers from 1 to 4294967295. Each name and version pair has one owner.
+
+- `publish(name, version, fn)` accepts a synchronous function taking one string and returning one
+  string. Returns false for an invalid name, a duplicate or a full registry (16 entries per owner).
+  Successful publication keeps the script loaded. Only the owner can `withdraw(name, version)`.
+- `provider(name, version)` returns the registered owner label (e.g. `lua:calendar`) or nil.
+  A label is for diagnostics. Treat responses as data supplied by another add-on.
+- `call(name, version, request)` looks up the current provider and returns its reply or nil.
+  Requests and replies can be empty, up to 4096 bytes, without NUL. Missing, paused or busy providers,
+  insufficient permissions, excessive nesting (more than eight service calls), errors and invalid
+  replies return nil. No retries. Keep callbacks short and do not yield.
+- A provider may publish only from a context with its full current permissions. For a call to run,
+  the caller must have all the provider's current capabilities. Ask only for what you use.
+
+In a provider script, publish each supported version separately.
+
+```lua
+local services = require('hailstone').service('services', 1)
+assert(services.publish('example.label', 1, function(id)
+    return 'Item ' .. id
+end))
+```
+
+A separate consumer can run before or after the provider loads.
+
+```lua
+local services = require('hailstone').service('services', 1)
+print(services.call('example.label', 1, '42') or '42')
 ```
 
 ### Reading the game (`read`)

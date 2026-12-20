@@ -7,6 +7,7 @@
     "HailstoneNameplateFn": "void(void*userdata,const HailstoneNameplateFrame*frame)",
     "HailstoneOptionGetFn": "int(void*user)",
     "HailstoneOptionSetFn": "void(void*user,int value)",
+    "HailstoneServiceFn": "int(void*user,const char*request,char*out,size_t capacity)",
     "HailstoneTloFn": "int(void*user,const char*index,const char*member,const char*member_index,HailstoneValue*out)",
     "HailstoneUcsFn": "void(void*user,const char*sender,const char*payload,const char*topic)",
     "HailstoneUiFn": "int(void*user,const HailstoneArgs*args,HailstoneOut*out)",
@@ -270,8 +271,61 @@
     "hailstone_plugin_imgui_compatible": "int(*)(std::uint32_t,std::size_t,std::size_t,std::size_t,std::size_t,std::size_t)",
     "hailstone_plugin_set_host": "void(*)(const PluginHostApi*)"
   },
+  "mq": {
+    "CreateTexture": "member",
+    "ExtractLinks": "member",
+    "LinkTypes": "member",
+    "LinkTypes.Achievement": "member",
+    "LinkTypes.Command": "member",
+    "LinkTypes.Dialog": "member",
+    "LinkTypes.Faction": "member",
+    "LinkTypes.Invalid": "member",
+    "LinkTypes.Item": "member",
+    "LinkTypes.Player": "member",
+    "LinkTypes.Spam": "member",
+    "LinkTypes.Spell": "member",
+    "ParseItemLink": "member",
+    "StripTextLinks": "member",
+    "TLO": "member",
+    "addon": "member",
+    "bind": "member",
+    "cmd": "member",
+    "cmdf": "member",
+    "configDir": "member",
+    "delay": "member",
+    "doevents": "member",
+    "event": "member",
+    "exit": "member",
+    "flushevents": "member",
+    "getAllSpawns": "member",
+    "getFilteredSpawns": "member",
+    "gettime": "member",
+    "imgui": "member",
+    "imgui.destroy": "member",
+    "imgui.exists": "member",
+    "imgui.init": "member",
+    "luaDir": "member",
+    "parse": "member",
+    "pickle": "member",
+    "unbind": "member",
+    "unevent": "member",
+    "web": "member",
+    "web.available": "member",
+    "web.close": "member",
+    "web.eval": "member",
+    "web.messages": "member",
+    "web.nav": "member",
+    "web.navigate": "member",
+    "web.open": "member",
+    "web.post": "member",
+    "web.state": "member",
+    "web.tabs": "member",
+    "web.text": "member",
+    "web.view": "member"
+  },
   "numbers": {
     "HAILSTONE_ABILITY_RECORD_SIZE": "32",
+    "HAILSTONE_ADDON_TEXT_MAX": "4096",
     "HAILSTONE_ARG_ARRAY": "6",
     "HAILSTONE_ARG_MAX_DEPTH": "16",
     "HAILSTONE_BUFF_NAME_RECORD_SIZE": "29",
@@ -298,6 +352,7 @@
     "HAILSTONE_CURSOR_ORIGIN_INVENTORY": "1",
     "HAILSTONE_CURSOR_ORIGIN_SERVER": "2",
     "HAILSTONE_CURSOR_ORIGIN_UNKNOWN": "0",
+    "HAILSTONE_EVENT_ANY": "INT64_MIN",
     "HAILSTONE_FLAG_AA_ANY_LEVEL": "0x08",
     "HAILSTONE_FLAG_AA_TRAIN_ALL": "0x10",
     "HAILSTONE_FLAG_AUGMENT_CLASSES": "0x20",
@@ -672,6 +727,25 @@
       "packed": false,
       "tag": "HailstoneBuff"
     },
+    "HailstoneEventV1": {
+      "fields": [
+        "int64_t value",
+        "uint32_t dropped",
+        "char text[HAILSTONE_ADDON_TEXT_MAX + 1]"
+      ],
+      "packed": false,
+      "tag": "HailstoneEventV1"
+    },
+    "HailstoneEventsV1": {
+      "fields": [
+        "uint32_t size",
+        "uint64_t(*subscribe)(void*host,const char*topic,int64_t filter)",
+        "int(*poll)(void*host,uint64_t token,HailstoneEventV1*out)",
+        "int(*unsubscribe)(void*host,uint64_t token)"
+      ],
+      "packed": false,
+      "tag": "HailstoneEventsV1"
+    },
     "HailstoneFollowProfile": {
       "fields": [
         "uint32_t size",
@@ -973,6 +1047,28 @@
       ],
       "packed": false,
       "tag": "HailstoneServer"
+    },
+    "HailstoneServicesV1": {
+      "fields": [
+        "uint32_t size",
+        "int(*publish)(void*host,const char*name,uint32_t version,HailstoneServiceFn fn,void*user)",
+        "int(*withdraw)(void*host,const char*name,uint32_t version)",
+        "int(*provider)(void*host,const char*name,uint32_t version,char*out,size_t capacity)",
+        "int(*call)(void*host,const char*name,uint32_t version,const char*request,char*out,size_t capacity)"
+      ],
+      "packed": false,
+      "tag": "HailstoneServicesV1"
+    },
+    "HailstoneSettingsV1": {
+      "fields": [
+        "uint32_t size",
+        "int(*declare)(void*host,const char*name,const char*label,const char*section,int min,int max,int initial)",
+        "int(*get)(void*host,const char*name,int*value)",
+        "int(*set)(void*host,const char*name,int value)",
+        "int(*reset)(void*host,const char*name)"
+      ],
+      "packed": false,
+      "tag": "HailstoneSettingsV1"
     },
     "HailstoneSpawn": {
       "fields": [
@@ -1507,7 +1603,29 @@
       "tag": "PluginHostApi"
     }
   },
+  "services": {
+    "events.1.poll": "function",
+    "events.1.subscribe": "function",
+    "events.1.unsubscribe": "function",
+    "services.1.call": "function",
+    "services.1.provider": "function",
+    "services.1.publish": "function",
+    "services.1.withdraw": "function",
+    "settings.1.declare": "function",
+    "settings.1.get": "function",
+    "settings.1.reset": "function",
+    "settings.1.set": "function",
+    "spawns.1.get": "function",
+    "spawns.1.page": "function",
+    "ucs.1.channel": "function",
+    "ucs.1.send": "function",
+    "ucs.1.status": "function",
+    "ucs.1.subscribe": "function"
+  },
   "strings": {
+    "HAILSTONE_SERVICE_EVENTS": "\"events\"",
+    "HAILSTONE_SERVICE_SERVICES": "\"services\"",
+    "HAILSTONE_SERVICE_SETTINGS": "\"settings\"",
     "HAILSTONE_SERVICE_SPAWNS": "\"spawns\"",
     "HAILSTONE_SERVICE_UCS": "\"ucs\"",
     "HAILSTONE_UPSCALER_ENTRY": "\"hailstone_upscaler\""
@@ -1628,6 +1746,7 @@
     "evolving.Select": "METHOD ItemExpTransferSelect kCapActions closed",
     "evolving.State": "METHOD ItemExpTransfer 0 closed",
     "extensions.DrawSection": "METHOD ExtensionDrawSection 0 closed",
+    "extensions.HasContent": "METHOD ExtensionHasContent 0 closed",
     "extensions.InvokeAction": "METHOD ExtensionInvokeAction 0 closed",
     "extensions.IsRegistered": "METHOD ExtensionIsRegistered 0 closed",
     "extensions.ListActions": "METHOD ExtensionListActions 0 closed",
@@ -2067,6 +2186,7 @@
     "evolving.Select": "side,token",
     "evolving.State": "into?",
     "extensions.DrawSection": "window,section,placement,context",
+    "extensions.HasContent": "window,section",
     "extensions.InvokeAction": "handle,phase,context,token?",
     "extensions.IsRegistered": "handle",
     "extensions.ListActions": "window,section,context?",
@@ -2527,6 +2647,7 @@
     "EditSpellSet": "1:checkinteger 2:checklstring -> 1 pushinteger,pushnil",
     "EndFind": "-> 0",
     "ExtensionDrawSection": "-> 1|3 pushboolean,pushinteger,pushlstring,pushlstring,pushlstring,pushinteger,pushboolean,pushinteger",
+    "ExtensionHasContent": "-> 3 pushboolean,pushboolean,pushboolean",
     "ExtensionInvokeAction": "4:optlstring ->  pushlstring,pushlstring,pushlstring,pushlstring",
     "ExtensionIsRegistered": "-> 1 pushboolean",
     "ExtensionListActions": "-> 1 createtable,createtable,pushinteger,createtable,createtable,pushinteger",

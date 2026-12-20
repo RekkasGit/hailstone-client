@@ -152,6 +152,42 @@ std::vector<unsigned char> received_item_bytes;
 
 void nothing(void*, const char*) {}
 
+void probe_settings(void*, const char*) {
+    if (!HAILSTONE_HOST_HAS(host, get_service)) return;
+    auto* service = static_cast<const HailstoneSettingsV1*>(host->get_service(host->host, HAILSTONE_SERVICE_SETTINGS, 1));
+    if (!service || service->size < sizeof(*service)) return;
+    void* h = host->host;
+    int value = -1;
+    const int added = service->declare(h, "distance", "Distance", "Map", 0, 100, 30);
+    const int changed = service->set(h, "distance", 44);
+    const int got = service->get(h, "distance", &value);
+    const int reset = service->reset(h, "distance");
+    WriteChatf("[Probe] settings %d %d %d %d %d", added, changed, got, value, reset);
+}
+
+void probe_bus(void*, const char* args) {
+    auto* h = host->host;
+    const auto* e = static_cast<const HailstoneEventsV1*>(host->get_service(h, "events", 1));
+    const auto* api = static_cast<const HailstoneServicesV1*>(host->get_service(h, "services", 1));
+    if (!e || !api || e->size != sizeof(*e) || api->size != sizeof(*api)) return;
+    static std::uint64_t token = 0;
+    if (args && std::string_view(args) == "start") {
+        token = e->subscribe(h, "spawn.remove", 44);
+        const auto fn = [](void*, const char* text, char* out, std::size_t n) {
+            return std::snprintf(out, n, "reply-%s", text) > 0 ? 1 : 0;
+        };
+        const int ok = api->publish(h, "probe.echo", 1, fn, nullptr);
+        WriteChatf("[Probe] bus %d %d", token ? 1 : 0, ok);
+    } else {
+        HailstoneEventV1 event{};
+        char owner[128]{}, reply[128]{};
+        if (e->poll(h, token, &event) && e->unsubscribe(h, token) &&
+            api->provider(h, "external", 1, owner, sizeof(owner)) &&
+            api->call(h, "external", 1, "abc", reply, sizeof(reply)))
+            WriteChatf("[Probe] bus %d %s %s", static_cast<int>(event.value), owner, reply);
+    }
+}
+
 void probe_get_service(void*, const char*) {
     if (!HAILSTONE_HOST_HAS(host, get_service)) return;
     const auto lookup = [](const char* name, std::uint32_t version) {
@@ -1657,6 +1693,8 @@ int probe_tlo(void*, const char*, const char* member, const char*, HailstoneValu
 } // namespace
 
 HAILSTONE_API void InitializePlugin(void) {
+    AddCommand("/probesettings", probe_settings, nullptr);
+    AddCommand("/probebus", probe_bus, nullptr);
     AddCommand("/probegetservice", probe_get_service, nullptr);
     AddCommand("/probepage", probe_page, nullptr);
     AddCommand("/proberecords", probe_record_sizes, nullptr);
@@ -1724,6 +1762,8 @@ HAILSTONE_API void InitializePlugin(void) {
 #endif
 }
 HAILSTONE_API void ShutdownPlugin(void) {
+    RemoveCommand("/probesettings");
+    RemoveCommand("/probebus");
     RemoveCommand("/probegetservice");
     RemoveCommand("/probepage");
     RemoveCommand("/proberecords");

@@ -26,6 +26,7 @@
 #include "mq/parse.h"
 #include "platform/tcp_socket.h"
 #include "platform/websocket.h"
+#include "plugin/addon_bus.h"
 #include "plugin/imgui_compatibility.h"
 #include "plugin/native_nameplates.h"
 #include "plugin/native_plugins.h"
@@ -1101,6 +1102,73 @@ TEST_CASE("native plugins: caller-sized output preserves prefix size and unknown
     REQUIRE(h.plugins->load("HostProbe"));
     h.run("/proberecords");
     CHECK(h.printed_line("[Probe] old 1 larger 1 short 1"));
+}
+
+TEST_CASE("native plugins: the settings service checks ui permission on every call") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapCommands | plugin::kCapUi);
+    REQUIRE(h.plugins->load("HostProbe"));
+    h.run("/probesettings");
+    CHECK(h.printed_line("[Probe] settings 1 1 1 44 1"));
+    auto* option = h.bridge.find_option("plugin:HostProbe", "distance");
+    REQUIRE(option);
+    CHECK(option->get() == 30);
+    CHECK(option->section == "Map");
+    h.approve(plugin::kCapCommands);
+    h.plugins->policy_changed({"*"});
+    h.run("/probesettings");
+    CHECK(h.printed_line("[Probe] settings 0 0 0 -1 0"));
+}
+
+TEST_CASE("native plugins: versioned event polling and service calls retire with the provider") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    plugin::Rules rules;
+    rules.configured = true;
+    rules.player_script_caps = rules.player_plugin_caps = plugin::kCapAll;
+    h.policy.set(rules);
+    REQUIRE(h.plugins->load("HostProbe"));
+    auto& bus = h.hooks.addons();
+    h.run("/probebus start");
+    REQUIRE(h.printed_line("[Probe] bus 1 1"));
+    {
+        plugin::CallerScope restricted(plugin::kCapRead | plugin::kCapEvents, "limited");
+        CHECK_FALSE(bus.call("probe.echo", 1, "abc"));
+    }
+    const auto dir = h.world.dir / "scripts";
+    fs::create_directories(dir);
+    std::ofstream(dir / "consumer.lua") << R"lua(
+local api = require('hailstone').service('services', 1)
+assert(api.call('probe.echo', 1, 'abc') == 'reply-abc')
+assert(api.publish('external', 1, function(q)
+    assert(api.call('probe.echo', 1, 'recursive') == nil)
+    return q .. '.ok'
+end))
+)lua";
+    mq::ScriptEnv env;
+    env.hooks = &h.hooks;
+    env.policy = &h.policy;
+    env.registry = &h.reg;
+    env.context = [&]() -> const mq::Context& { return h.ctx; };
+    env.dirs = {dir};
+    env.config_dir = h.world.dir / "config";
+    mq::ScriptHost scripts(std::move(env));
+    REQUIRE(scripts.run("consumer", {}));
+    scripts.pulse();
+    REQUIRE(bus.provider("external", 1));
+    h.hooks.spawn(45, false);
+    h.hooks.spawn(44, false);
+    h.run("/probebus poll");
+    CHECK(h.printed_line("[Probe] bus 44 lua:consumer abc.ok"));
+    REQUIRE(h.plugins->unload("HostProbe"));
+    CHECK_FALSE(bus.provider("probe.echo", 1));
+    REQUIRE(h.plugins->load("HostProbe"));
+    h.run("/probebus start");
+    REQUIRE(bus.provider("probe.echo", 1));
+    h.approve(plugin::kCapCommands);
+    h.plugins->policy_changed({"*"});
+    CHECK_FALSE(bus.provider("probe.echo", 1));
+    h.run("/probebus start");
+    CHECK(h.printed_line("[Probe] bus 0 0"));
 }
 
 TEST_CASE("native plugins: versioned services stay discoverable when read permission changes") {
@@ -3806,4 +3874,23 @@ TEST_CASE("native plugins: addon_version says which add-on runs, and its version
     CHECK(h.printed_line("[Probe] addon 0 '' 0 '' null 0"));
     h.run("/probeaddon " + std::string(40, 'a')); // longer than any add-on's name
     CHECK(h.printed_line("[Probe] addon 0 '' 0 '' null 0"));
+}
+
+TEST_CASE("native plugins: callback timings belong to the loaded instance") {
+    Host h;
+    h.approve(plugin::kCapAll);
+    REQUIRE(h.plugins->load("MQ2Example"));
+    h.hooks.pulse();
+    CHECK(h.plugins->callback_profile("MQ2Example").calls == 0);
+    h.plugins->profile_callbacks(true);
+    h.hooks.pulse();
+    const auto stats = h.plugins->callback_profile("MQ2Example");
+    REQUIRE(stats.calls > 0);
+    CHECK(stats.total_us >= stats.peak_us);
+    h.plugins->profile_callbacks(false);
+    h.hooks.pulse();
+    CHECK(h.plugins->callback_profile("MQ2Example").calls == stats.calls);
+    REQUIRE(h.plugins->unload("MQ2Example"));
+    REQUIRE(h.plugins->load("MQ2Example"));
+    CHECK(h.plugins->callback_profile("MQ2Example").calls == 0);
 }

@@ -146,6 +146,7 @@ add_library(hailstone_engine STATIC
     src/core/binary_measurement.cpp
   src/core/shared_file_cache.cpp
   src/core/worker_pool.cpp
+  src/plugin/addon_bus.cpp
   src/plugin/hooks.cpp
   src/plugin/consent.cpp
   src/plugin/policy.cpp

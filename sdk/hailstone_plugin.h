@@ -938,6 +938,36 @@ typedef struct HailstoneHooks {
 
 /* Fixed service tables for get_service. Pass the original host->host to every call.
  * Each function has the same contract as its corresponding PluginHostApi entry. */
+/* Both services require READ and EVENTS. Tokens belong to the subscriber and die on unload.
+ * Poll consumes one matching event. dropped counts lost records since the previous poll. */
+#define HAILSTONE_SERVICE_EVENTS "events"
+#define HAILSTONE_EVENT_ANY INT64_MIN
+#define HAILSTONE_ADDON_TEXT_MAX 4096
+typedef struct HailstoneEventV1 {
+    int64_t value;
+    uint32_t dropped;
+    char text[HAILSTONE_ADDON_TEXT_MAX + 1];
+} HailstoneEventV1;
+
+typedef struct HailstoneEventsV1 {
+    uint32_t size;
+    uint64_t (*subscribe)(void* host, const char* topic, int64_t filter);
+    int (*poll)(void* host, uint64_t token, HailstoneEventV1* out);
+    int (*unsubscribe)(void* host, uint64_t token);
+} HailstoneEventsV1;
+
+/* Client-thread text requests. A handler writes a terminated reply and returns 1 on success.
+ * The handler owns user until withdrawal or unload. No pointers cross between add-ons. */
+#define HAILSTONE_SERVICE_SERVICES "services"
+typedef int (*HailstoneServiceFn)(void* user, const char* request, char* out, size_t capacity);
+typedef struct HailstoneServicesV1 {
+    uint32_t size;
+    int (*publish)(void* host, const char* name, uint32_t version, HailstoneServiceFn fn, void* user);
+    int (*withdraw)(void* host, const char* name, uint32_t version);
+    int (*provider)(void* host, const char* name, uint32_t version, char* out, size_t capacity);
+    int (*call)(void* host, const char* name, uint32_t version, const char* request, char* out, size_t capacity);
+} HailstoneServicesV1;
+
 #define HAILSTONE_SERVICE_SPAWNS "spawns"
 typedef struct HailstoneSpawnsV1 {
     uint32_t size;
@@ -955,6 +985,17 @@ typedef struct HailstoneUcsV1 {
     int (*subscribe)(void* host, const char* topic, HailstoneUcsFn fn, void* user);
     int (*channel)(void* host, const char* name, int joined_only);
 } HailstoneUcsV1;
+
+/* Host-managed integer settings. Requires ui. Returns 1 on success, 0 on refusal.
+ * Declare a switch with min=0, max=1. Keys are local to the caller. Label and section are optional. */
+#define HAILSTONE_SERVICE_SETTINGS "settings"
+typedef struct HailstoneSettingsV1 {
+    uint32_t size;
+    int (*declare)(void* host, const char* name, const char* label, const char* section, int min, int max, int initial);
+    int (*get)(void* host, const char* name, int* value);
+    int (*set)(void* host, const char* name, int value);
+    int (*reset)(void* host, const char* name);
+} HailstoneSettingsV1;
 
 /* The client's functions a plugin calls (the host table): one per plugin, handed over by hailstone_plugin_set_host. */
 /* WARNING! ALWAYS APPEND: ORDER MATTERS IN PluginHostApi (see size below) */

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Lua and compiled add-ons can subscribe to filtered game events, publish versioned local services and declare controls under Options → Addons. Both packs support panels, menu actions and tooltips in item displays.
+- Ctrl+Shift+D → Plugins & Lua shows optional callback timings and Lua memory use. Authors can search the API and check requirements with `tools/addon_api.py`.
 - Lua and compiled add-ons can discover versioned spawn and UCS services. Lua scripts can read positions a page at a time and detect when a spawn ID was reused.
 - **Hailstone 0.8** removes the old `nmsc` headers and exports. Plugins with only those names must [migrate and rebuild](docs/plugins.md#migrating-plugins-from-06-and-earlier).
 - The Hailstone ABI 4 table layout remains compatible. Rebuild C++ plugins with the updated SDK to keep their commands and TLOs independent when another plugin unloads on Linux.

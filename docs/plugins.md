@@ -785,7 +785,7 @@ client starts and again when one of those changes; nothing rewrites it to say th
 
 ## Lua plugins
 
-Scripts can discover [versioned spawn and UCS services](scripting-reference.md#versioned-services)
+Scripts can discover [versioned host services](scripting-reference.md#versioned-services)
 through `hailstone.supports` and `hailstone.service`.
 
 The `hailstone` module (`require('hailstone')`, or the global `hailstone`) lets a script extend the client as a
@@ -1119,6 +1119,9 @@ be kept until the plugin unloads. Pass the plugin's own `host->host` to each met
 
 | Name | Version | C table | Methods |
 |---|---|---|---|
+| `events` | 1 | `HailstoneEventsV1` | [Filtered events](scripting-reference.md#filtered-events) through `subscribe`, `poll`, `unsubscribe` |
+| `services` | 1 | `HailstoneServicesV1` | [Local requests](scripting-reference.md#services-between-add-ons) through `publish`, `withdraw`, `provider`, `call` |
+| `settings` | 1 | `HailstoneSettingsV1` | [Generated controls](ui-api.md#declarative-add-on-settings) through `declare`, `get`, `set`, `reset` |
 | `spawns` | 1 | `HailstoneSpawnsV1` | `get`, `next`, `page` call `get_spawn`, `next_spawn`, `get_spawn_page` |
 | `ucs` | 1 | `HailstoneUcsV1` | `status`, `send`, `subscribe`, `channel` call their `ucs_*` counterparts |
 
@@ -1140,6 +1143,17 @@ if (actors && actors->size >= sizeof(*actors)) {
 
 See [spawn pages](#get_spawn_page) for continuation and [Lua services](scripting-reference.md#versioned-services)
 for the equivalent script interface.
+
+For events and local requests, both `read` and `events` are required. The topic names, queue limits,
+service names, permission checks and unload behavior are shared with Lua. Pass `HAILSTONE_EVENT_ANY`
+to subscribe without filtering. A zero token means refusal. Poll into a `HailstoneEventV1`.
+Poll, unsubscribe and the four local service operations return 1 on success and 0 otherwise.
+`provider` and `call` copy a NUL-terminated result to the supplied buffer. A short buffer fails after
+a call may have run. Allow `HAILSTONE_ADDON_TEXT_MAX + 1` bytes for a reply. Keep the callback and its
+user data alive until withdrawal or unload and any active call has returned.
+
+For examples of how to extend both built-in packs see [item add-ons](ui-api.md#item-add-ons).
+For API searches, compatibility checks and callback profiles see [developer tools](ci.md#add-on-developer-tools).
 
 ### Building a plugin
 
