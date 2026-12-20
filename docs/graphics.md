@@ -2639,6 +2639,22 @@ wide, capped at 0.05 of alpha so far minified textures leave no specks against t
   - A sky/ground hemisphere ambient: by day the sky model's own light (Sky), by night a dark blue floor.
   - Indoor zones (time types other than 1, 2, 5): no sun, a dim neutral ambient.
 
+#### Experimental daylight fill
+
+Set `display.daylight_fill=1` in hailstone.ini before starting the client or use
+`--daylight-fill` in the viewer. It defaults off. Compare the shaded timber and paving with
+`--zone qeynos2 --pos 0 0 300 --stand --look 35 3 --time 12 --lighting modern`.
+
+Outdoors in modern lighting, this warms direct sunlight and adds a cool sky contribution
+and a warmer ground reflection to the existing hemisphere lighting. It estimates reflected
+light from the sun's colour and elevation. It does not sample nearby materials. The effect
+fades at the horizon and as storms strengthen. It skips indoor zones, underwater cameras and
+nighttime. Sheltered areas within an outdoor zone still follow the mesh's existing sky weights.
+
+Four extra shadow comparisons soften the two nearest sunlight cascades. They fade before
+the third cascade and contribute less where Local lighting and soft shadows already uses
+a wide filter. The option also works with shadows off, with only the lighting changes.
+
 #### Modern lighting: zone geometry and characters
 
 - **Zone geometry**: the WLD vertex colour, the special ambient and the per-vertex lights.wld sum (the classic MPL
@@ -4041,6 +4057,7 @@ labels.
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
+| `display.daylight_fill` | 0, 1 | 0 | outdoor diffuse light and softer daylight shadows in modern lighting, startup, viewer `--daylight-fill` |
 | `display.classic_ground` | 0, 1 | 0 | grass variation, painted trail edges and ground contacts in modern lighting, zone load, viewer `--classic-ground` |
 | `display.classic_canopy` | 0, 1 | 0 | layered foliage on original classic trees, zone load, viewer `--classic-canopy` |
 | `display.classic_relief` | 0, 1 | 0 | inferred relief on classic timber and stone in modern lighting, zone load, viewer `--classic-relief` |

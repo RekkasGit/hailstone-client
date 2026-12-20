@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Try `display.daylight_fill=1` with modern lighting for cooler open shade, warmer reflected daylight and softer nearby sun shadows.
 - Try `display.classic_ground=1` with modern lighting and original textures for more varied grass, softer trail edges and shading around trees and rocks.
 - Try `display.classic_canopy=1` with texture packs off for fuller foliage on classic trees in Greater Faydark and Qeynos Hills.
 - Try `display.round_trunks=1` with Smoothed ground for rounder trees in Greater Faydark. Experimental wall bevels now also fit narrow railing posts.

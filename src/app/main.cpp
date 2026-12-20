@@ -54,6 +54,7 @@
 #include "game/light_list.h"
 #include "game/option_commands.h"
 #include "game/scene_light.h"
+#include "render/daylight_fill.h"
 #include "render/actor_renderer.h"
 #include "render/ambient_probe.h"
 #include "render/cover_map.h"
@@ -129,6 +130,7 @@ struct Options {
     std::vector<hailstone::render::FireSource> fires; // --fire X Y Z H W: flames placed by hand (modern)
     bool no_fire = false;                         // --no-fire: the modern lighting without its flames (timing)
     bool no_grass = false;                        // --no-grass: the viewer without the zone's flora
+    bool daylight_fill = false;
     bool classic_ground = false;
     bool classic_canopy = false;
     bool round_trunks = false;
@@ -360,6 +362,7 @@ void usage() {
         "                     viewer draws flora with --lighting modern only\n"
         "  --classic-relief   viewer: infer relief on classic timber and stone in modern lighting (experimental)\n"
         "  --classic-detail   viewer: add surface grain to original zone textures in modern lighting (experimental)\n"
+        "  --daylight-fill    viewer: softer sun shadows and outdoor diffuse fill in modern lighting (experimental)\n"
         "  --classic-ground   viewer: vary classic grass and soften painted paths in modern lighting (experimental)\n"
         "  --classic-canopy   viewer: layer the foliage of original classic trees (experimental)\n"
         "  --round-trunks     viewer: curve classic bark surfaces with smoothed ground (experimental)\n"
@@ -590,6 +593,8 @@ Options parse_args(int argc, char** argv) {
             o.classic_relief = true;
         } else if (arg("--classic-detail")) {
             o.classic_detail = true;
+        } else if (arg("--daylight-fill")) {
+            o.daylight_fill = true;
         } else if (arg("--classic-ground")) {
             o.classic_ground = true;
         } else if (arg("--classic-canopy")) {
@@ -1962,6 +1967,8 @@ int main(int argc, char** argv) {
                         render::set_shadows(lighting, cascades, vk.shadow_size(), camera.position, camera.forward());
                         vk.set_shadow_scissors(cascades.scissor);
                     }
+                    if (opts.daylight_fill && outdoor && !assets::is_water_type(camera_region))
+                        render::apply_daylight_fill(lighting, sky.to_sun.z, weather_look.storm);
                     if (assets::is_water_type(camera_region)) {
                         water_color = render::underwater_color(sky);
                         render::set_underwater(lighting, camera.position, *water_color);

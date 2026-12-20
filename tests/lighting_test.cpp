@@ -28,6 +28,7 @@
 #include "game/scene_light.h"
 #include "game/sky_clock.h"
 #include "game/weather.h"
+#include "render/daylight_fill.h"
 #include "render/ambient_probe.h"
 #include "render/actor_surface.h"
 #include "render/atmosphere.h"
@@ -2292,4 +2293,49 @@ TEST_CASE("carried light: invalid arguments preserve the previous mode and perce
     CHECK(share == 0);
     CHECK(app::parse_carried_light("above 100", mode, share));
     CHECK(share == 100);
+}
+
+TEST_CASE("daylight fill warms the ground return and cools open shade without scaling lamps") {
+    using namespace render;
+    const auto day = render::daylight(12.f, true);
+    const auto base = make_scene_lighting({}, {}, 0, LightingMode::Modern, day);
+    auto scene = base;
+    scene.shadow_params = {1.f, 1.f / 2048.f, 1.f, 0.f};
+    apply_daylight_fill(scene, day.to_sun.z, 0.f);
+    const auto sky = scene.sky - base.sky;
+    const auto ground = scene.ground - base.ground;
+    CHECK(sky.b > sky.r);
+    CHECK(sky.r > 0.f);
+    CHECK(ground.r > ground.b);
+    CHECK(ground.b > 0.f);
+    CHECK(scene.sky.w == base.sky.w);
+    CHECK(scene.ground.w == base.ground.w);
+    CHECK(scene.vision == base.vision);
+    CHECK(scene.light.r > base.light.r);
+    CHECK(scene.light.b < base.light.b);
+    CHECK(scene.shadow_params == glm::vec4(1.f, 1.f / 2048.f, 1.f, 1.f));
+    auto rain = base;
+    apply_daylight_fill(rain, day.to_sun.z, 0.5f);
+    CHECK(rain.sky.b == doctest::Approx(base.sky.b + sky.b * 0.5f));
+    CHECK(rain.shadow_params.w == 0.5f);
+}
+
+TEST_CASE("daylight fill leaves night, the horizon, indoor zones, full storms and classic lighting unchanged") {
+    using namespace render;
+    const auto check = [](Daylight d, LightingMode mode, float storm) {
+        const auto original = make_scene_lighting({}, {}, 0, mode, d);
+        auto scene = original;
+        apply_daylight_fill(scene, d.to_sun.z, storm);
+        CHECK(scene.sky == original.sky);
+        CHECK(scene.ground == original.ground);
+        CHECK(scene.light == original.light);
+        CHECK(scene.shadow_params == original.shadow_params);
+    };
+    check(render::daylight(23.f, true), LightingMode::Modern, 0.f);
+    check(render::daylight(12.f, false), LightingMode::Modern, 0.f);
+    check(render::daylight(12.f, true), LightingMode::Modern, 1.f);
+    check(render::daylight(12.f, true), LightingMode::Classic, 0.f);
+    auto horizon = render::daylight(6.f, true);
+    horizon.to_sun.z = 0.f;
+    check(horizon, LightingMode::Modern, 0.f);
 }

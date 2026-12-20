@@ -6,6 +6,7 @@
 #include "app/frame_pace.h"
 #include "app/hud_refresh.h"
 #include "platform/precise_sleep.h"
+#include "render/daylight_fill.h"
 #include "render/device_build.h"
 #include "core/build_info.h"
 #include "core/file_writer.h"
@@ -92,6 +93,7 @@ int ClientApp::run() {
     auto start = last;
     DrawCadence cadence;
     auto frame_deadline = last; // the frame cap's schedule (next_frame_deadline)
+    const bool daylight_fill = config_.get_bool("display.daylight_fill", false);
     // The game clock (core/step_clock.h): the rules run at 60 steps a second; game.fixed_step false steps once a
     // drawn frame instead, as the original's code is written (docs/mechanics.md "Frame rate").
     step_clock_.set_fixed(config_.get_bool("game.fixed_step", true));
@@ -969,6 +971,8 @@ int ClientApp::run() {
                     lighting.probe = probe_blend_.update(ambient_probe_.sample(probe_at), dt);
                 }
                 if (modern) {
+                    if (daylight_fill && outdoor && !under_water)
+                        render::apply_daylight_fill(lighting, sky.to_sun.z, weather_look_.storm);
                     lighting.wind = render::wind_at(t, weather_look_.storm);
                     // A storm closes the distance in; under water, the water does.
                     if (under_water)

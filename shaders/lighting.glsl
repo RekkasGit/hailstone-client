@@ -30,7 +30,7 @@ struct PointLightGpu {
     mat4 shadow_view_proj[4];                                                                                          \
     vec4 shadow_splits;                                                                                                \
     vec4 shadow_texel;                                                                                                 \
-    vec4 shadow_params; /* x: 1 shadows drawn, y: 1 / map size, z: soft edges */                                       \
+    vec4 shadow_params; /* x: 1 shadows drawn, y: 1 / map size, z: soft edges, w: daylight fill */                     \
     vec4 shadow_origin;                                                                                                \
     vec4 shadow_forward;                                                                                               \
     vec4 haze; /* x: 1 / length, y: 1 / height scale, z: 1 on, w: the sun's glow */                                    \
@@ -337,7 +337,20 @@ float shadow_visibility(sampler2DArrayShadow map, sampler2DArray depths, mat4 vi
         float fade = 1.0 - smoothstep(splits.y * 0.8, splits.y, depth);
         radius = mix(1.0, clamp(0.72 + spread * 0.012, 0.72, 2.3), fade);
     }
-    return mix(shadow_pcf(map, uv, float(c), q.z, params.y * radius), 1.0, smoothstep(splits.w * 0.85, splits.w, depth));
+    float visibility = shadow_pcf(map, uv, float(c), q.z, params.y * radius);
+    if (params.w > 0.0 && c < 2) {
+        // A fixed outer ring keeps the soft edge stable as the camera moves. Ease it
+        // out before the third cascade and where blocker filtering is already wider.
+        float weight = params.w * (1.0 - smoothstep(0.7 * splits.y, splits.y, depth)) *
+                       (1.0 - smoothstep(1.0, 2.0, radius));
+        vec2 tap = vec2(1.65, 1.65) * params.y;
+        float ring = texture(map, vec4(uv + tap, float(c), q.z)) +
+                     texture(map, vec4(uv - tap, float(c), q.z)) +
+                     texture(map, vec4(uv + vec2(tap.x, -tap.y), float(c), q.z)) +
+                     texture(map, vec4(uv + vec2(-tap.x, tap.y), float(c), q.z));
+        visibility = mix(visibility, ring * 0.25, 0.45 * weight);
+    }
+    return mix(visibility, 1.0, smoothstep(splits.w * 0.85, splits.w, depth));
 }
 
 // The zone lights' shadows (render/point_shadows.h). The face a direction `d` from the light falls on (0..5: +x,
