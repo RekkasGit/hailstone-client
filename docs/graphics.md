@@ -3334,6 +3334,22 @@ pixel footprint and limits local contrast at painted edges. The effect changes o
 diffuse colour. It skips liquids, cutouts, animated textures and EQG zones, and a loaded
 texture pack disables it for the whole zone.
 
+#### Experimental classic surface relief
+
+Set `display.classic_relief=1` before loading a zone or pass `--classic-relief` to the viewer.
+Use modern lighting, Ground Relief and the original textures. Try the paving in North Qeynos
+with `--zone qeynos2 --pos 0 0 300 --stand --look 45 -38 --lighting modern --textures off --time 16`.
+
+This adds grain and depth to the timber and stone identified above. Mixed surfaces only
+get grain and only with classic detail enabled. The same texture pack and material exclusions
+apply. Turning off Ground Relief (`--no-relief`) removes the depth and keeps the grain.
+
+The shader traces a short ray through the wood fibres or an estimate of the stone height,
+then shades the local slope and darkens recesses. It treats pale lines on cobbled paving
+as joints and dark lines on other masonry as joints. Painted highlights and shadows can
+mislead it. Relief fades with distance, at grazing angles and as the detail becomes too
+small to resolve. Silhouettes, depth buffer values and collision stay unchanged.
+
 #### Experimental wall bevels
 
 Set `display.wall_bevels=1` in hailstone.ini before loading a zone, or use `--wall-bevels` in the viewer.
@@ -3973,6 +3989,7 @@ labels.
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
+| `display.classic_relief` | 0, 1 | 0 | inferred relief on classic timber and stone in modern lighting, zone load, viewer `--classic-relief` |
 | `display.classic_detail` | 0, 1 | 0 | extra grain on original classic textures in modern lighting, zone load, viewer `--classic-detail` |
 | `display.wall_bevels` | 0, 1 | 0 | experimental vertical corner bevels with smoothed ground, applied on zone load, viewer `--wall-bevels` |
 | `display.smooth_ground` | 0, 1 | 1 | classic zone's ground drawn smooth and curved (Smoothed ground); zone load; viewer `--no-smooth-ground` |

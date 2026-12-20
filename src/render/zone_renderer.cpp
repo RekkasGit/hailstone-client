@@ -2220,12 +2220,14 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         if (d.mode == kClassic && d.pass == Pass::Opaque && d.alpha_ref <= 0 && d.liquid == Liquid::None &&
             d.instanced == 0 && !d.moving && key.frames.size() == 1 && zone_surface::natural_ground(key.frames.front()))
             d.surface |= zone_surface::kNaturalGround;
-        if (options.classic_detail && !zone.from_eqg && pack.size() == 0 && key.eqg == assets::EqgShader::None &&
+        if ((options.classic_detail || options.classic_relief) && !zone.from_eqg && pack.size() == 0 &&
+            key.eqg == assets::EqgShader::None &&
             d.lit && d.pass == Pass::Opaque && d.alpha_ref <= 0 && d.liquid == Liquid::None &&
             (!d.instanced || models[d.instanced - 1].static_prop) && !d.distant && !d.flame &&
             key.frames.size() == 1 && d.frame_slots.front() != 0 &&
             d.maps == 0 && look.detail_layers.empty() && (d.surface & ~zone_surface::kNaturalGround) == 0)
-            d.surface |= zone_surface::classic_grain(key.frames.front());
+            d.surface |= zone_surface::classic_surface_flags(key.frames.front(), options.classic_detail,
+                                                             options.classic_relief);
         if (d.pass == Pass::Opaque && !d.flame && !d.distant && !d.land_trees && d.alpha_ref > 0.0f &&
             d.frame_delay_ms && d.frame_slots.size() > 1) {
             const auto first = d.frame_slots.front();
@@ -3308,6 +3310,7 @@ void ZoneRenderer::bind_draw(VkCommandBuffer cmd, const Draw& d, std::uint32_t f
     pc.tex = {animated_texture_slot(d.frame_slots, 0, time_ms, d.frame_delay_ms),
               d.extra_slots[0], d.extra_slots[1], d.extra_slots[2]};
     // The heightmap tiles bind their third detail map in slot 4.
+    if (!relief_) flags &= ~zone_surface::kClassicRelief;
     pc.tex2 = {d.extra_slots[3], d.mode, flags, d.maps};
     pc.params = glm::vec4(d.alpha_ref, d.opacity, d.param_z, static_cast<float>(relief_ ? d.height_slot : 0u));
     pc.slide = d.slide;

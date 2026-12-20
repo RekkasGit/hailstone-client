@@ -40,6 +40,16 @@ inline std::uint32_t classic_grain(std::string_view name) {
     return 0;
 }
 
+inline constexpr std::uint32_t kClassicRelief = 1u << 26;
+inline constexpr std::uint32_t kPaleMortar = 1u << 27;
+inline std::uint32_t classic_surface_flags(std::string_view name, bool detail, bool relief) {
+    const auto grain = classic_grain(name);
+    if (!relief || (grain != kStone && grain != kTimber)) return detail ? grain : 0u;
+    // The classic cobble tiles in North Qeynos paint the joints lighter than the stones.
+    const bool pale = grain == kStone && (iglob("*coble*", name) || iglob("*cobble*", name));
+    return grain | kClassicRelief | (pale ? kPaleMortar : 0u);
+}
+
 inline constexpr std::uint32_t kMplCoverage = 4194304; // slot 4, separate from the native normal map
 
 // The surface bits of an opaque, Alpha or Chroma EQG material in the classic effect mode. `normal_map_loaded`: its

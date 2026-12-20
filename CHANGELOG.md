@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- With modern lighting and original textures, try `display.classic_relief=1` for recessed mortar and wood grain that catches the light in classic zones.
 - Try `display.classic_detail=1` with modern lighting and texture packs off for finer wood, masonry and ground textures in classic zones.
 - Experimental wall bevels soften exposed corners in classic zones. Set `display.wall_bevels=1` with Smoothed ground enabled to try them. Collision stays unchanged.
 - On supporting servers, the Modern Server Management window can submit a quest text change or NPC rename for web review.

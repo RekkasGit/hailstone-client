@@ -131,6 +131,7 @@ struct Options {
     bool no_grass = false;                        // --no-grass: the viewer without the zone's flora
     bool wall_bevels = false;
     bool classic_detail = false;
+    bool classic_relief = false;
     bool no_smooth_ground = false;                // --no-smooth-ground: the viewer draws the file's flat ground
     bool no_horizon = false;                      // --no-horizon: no land round the zone (render/horizon.h)
     bool no_land_trees = false;                   // --no-land-trees: the land round the zone without its trees
@@ -354,6 +355,7 @@ void usage() {
         "  --no-fire          viewer: no flames at all in the modern lighting (to time them)\n"
         "  --no-grass         viewer: no flora (radial flora, and Hailstone's zone flora: flora/<zone>.txt); the\n"
         "                     viewer draws flora with --lighting modern only\n"
+        "  --classic-relief   viewer: infer relief on classic timber and stone in modern lighting (experimental)\n"
         "  --classic-detail   viewer: add surface grain to original zone textures in modern lighting (experimental)\n"
         "  --wall-bevels      viewer: bevel exposed classic wall corners with smoothed ground (experimental)\n"
         "  --no-smooth-ground viewer: draw the zone's ground as the file's flat triangles (display.smooth_ground off)\n"
@@ -578,6 +580,8 @@ Options parse_args(int argc, char** argv) {
             o.view_distance = std::strtof(argv[++i], nullptr);
         } else if (arg("--no-grass")) {
             o.no_grass = true;
+        } else if (arg("--classic-relief")) {
+            o.classic_relief = true;
         } else if (arg("--classic-detail")) {
             o.classic_detail = true;
         } else if (arg("--wall-bevels")) {
@@ -1430,6 +1434,7 @@ int main(int argc, char** argv) {
             auto options = render::zone_render_options(game);
             options.land_trees = !opts.no_land_trees;
             options.classic_detail = opts.classic_detail;
+            options.classic_relief = opts.classic_relief;
             options.terrain_cache = app::terrain_cache_path("viewer", zone->name);
             options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
             zone_renderer = std::make_unique<render::ZoneRenderer>(vk, *zone, shader_dir, options);

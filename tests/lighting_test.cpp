@@ -2251,6 +2251,19 @@ TEST_CASE("classic grain distinguishes wood, masonry and mixed surfaces and leav
     CHECK(classic_grain("unknown.bmp") == 0);
 }
 
+TEST_CASE("classic relief uses raised timber and stone, with pale joints on cobbled paving") {
+    using namespace render::zone_surface;
+    CHECK(classic_surface_flags("16deck.BMP", false, false) == 0);
+    CHECK(classic_surface_flags("16deck.BMP", true, false) == kTimber);
+    CHECK(classic_surface_flags("16deck.BMP", false, true) == (kTimber | kClassicRelief));
+    CHECK(classic_surface_flags("Coble3.BMP", true, false) == kStone);
+    CHECK(classic_surface_flags("Coble3.BMP", true, true) == (kStone | kClassicRelief | kPaleMortar));
+    CHECK(classic_surface_flags("brick.bmp", true, true) == (kStone | kClassicRelief));
+    CHECK(classic_surface_flags("grassrock.bmp", false, true) == 0);
+    CHECK(classic_surface_flags("grassrock.bmp", true, true) == kFine);
+    CHECK(classic_surface_flags("woodsign.bmp", true, true) == 0);
+}
+
 TEST_CASE("Terrain variation preserves layer sums and pure texels") {
     using zone_surface_test::terrain_transfer;
     CHECK(render::zone_surface::natural_ground("KAR_GRASS01.bmp"));
