@@ -271,6 +271,35 @@ TEST_CASE("Box stream: the display's watch round trips; a level past attached is
     CHECK_FALSE(box::parse_box_message(bad));
 }
 
+TEST_CASE("Box stream: a display's command round trips, cut at its limit; another kind or a long text is refused") {
+    const box::Command line{box::CommandKind::Line, "/say hello there"};
+    auto h = header();
+    h.sequence = 7;
+    const auto m = box::parse_box_message(box::encode_command(h, line));
+    REQUIRE(m);
+    CHECK(m->header.kind == box::Kind::Command);
+    CHECK(m->header.sequence == 7);
+    REQUIRE(m->command);
+    CHECK(*m->command == line);
+    CHECK(box::from_display(box::Kind::Command));
+
+    const auto cut = box::parse_box_message(box::encode_command(header(), {box::CommandKind::Line,
+                                                                           std::string(box::kMaxCommandText + 10, 'x')}));
+    REQUIRE(cut);
+    CHECK(cut->command->text.size() == box::kMaxCommandText);
+
+    auto bad = box::encode_command(header(), line);
+    bad[box::kHeaderSize] = std::byte{9}; // (no such command)
+    CHECK_FALSE(box::parse_box_message(bad));
+    bad = box::encode_command(header(), line);
+    bad.pop_back();
+    CHECK_FALSE(box::parse_box_message(bad));
+    bad = box::encode_command(header(), line);
+    bad[box::kHeaderSize + 1] = std::byte{0x01}; // its length past the limit
+    bad[box::kHeaderSize + 2] = std::byte{0x10};
+    CHECK_FALSE(box::parse_box_message(bad));
+}
+
 TEST_CASE("Box streamer: with no watch, the own state alone, at most every interval, in its zone generation") {
     Sink sink;
     auto s = streamer(sink, box::Watch::None);

@@ -22,6 +22,7 @@
 #include <glm/geometric.hpp>
 
 #include "app/box_app.h"
+#include "app/box_console.h"
 #include "app/box_copies.h"
 #include "app/box_frame_cost.h"
 #include "app/box_launcher.h"
@@ -249,6 +250,116 @@ TEST_CASE("box: a window showing a box takes the keys that touch only itself, an
     CHECK_FALSE(app::box_view_command(game::mechanics::kCmdForward));
 }
 
+TEST_CASE("box: a line typed while a box is shown: the display's own commands stay, the rest go to the box") {
+    const auto home = [](std::string_view line) { return app::box_line_home(line, false, nullptr); };
+    using H = app::BoxLineHome;
+    // The display's: its windows, the display, sound and mouse settings, the skin, the debug and client hooks.
+    for (const char* line : {"/viewport 0 0 800 600", "/loadskin default 1", "/LOADSKIN default", "/showgrass off",
+                             "/clearchat", "/map", "/filter", "/mousespeed 3", "/debug_hudstats", "/perf",
+                             " /screenshot", "/chattabs", "/camera", "/finditem sword", "/foreground"})
+        CHECK_MESSAGE(home(line) == H::Display, line);
+    // The box's: chat, the game's commands, a plugin's or script's, and the window's two that change the box.
+    for (const char* line : {"hello there", "/say hi", "/g inc", "/target Fippy", "/camp", "/quit", "/loc",
+                             "/xtarget 1 autohater", "/hotbutton Hi 1 /say hi", "/e3 bark", "/lua run x",
+                             "/echo hi", "/petitionqueue", ";chat", "/lootnodrop never", "/anon"})
+        CHECK_MESSAGE(home(line) == H::Box, line);
+    // Every handler kept on the display is one of the table's, so a typed word reaches it.
+    for (const std::string_view handler : app::kDisplayCommandHandlers) {
+        const auto t = game::slash_commands();
+        CHECK_MESSAGE(std::any_of(t.begin(), t.end(), [&](const game::SlashCommand& c) { return handler == c.handler; }),
+                      handler);
+    }
+}
+
+TEST_CASE("box: its console shows the chat kinds box.console_chat names; a script's output only when asked") {
+    using K = net::ChatEvent::Kind;
+    const auto line = [](K kind, std::string text, bool from_code = false) {
+        net::ChatEvent c;
+        c.kind = kind;
+        c.text = std::move(text);
+        c.from_code = from_code;
+        return c;
+    };
+    const app::BoxConsoleChat d = app::box_console_chat(app::kBoxConsoleChatDefault);
+    CHECK(d.unknown.empty());
+    for (const K k : {K::Tell, K::Group, K::Raid, K::Guild, K::Shout, K::System}) CHECK(d.shows(line(k, "x")));
+    for (const K k : {K::Say, K::Auction, K::OOC, K::Emote, K::Combat, K::Spell, K::Other})
+        CHECK_FALSE(d.shows(line(k, "x")));
+    CHECK_FALSE(d.shows(line(K::System, "E3 says", true))); // (a plugin's or script's own)
+
+    const app::BoxConsoleChat c = app::box_console_chat("TELL,ooc  scripts, nonsense");
+    CHECK(c.shows(line(K::Tell, "x")));
+    CHECK(c.shows(line(K::OOC, "x")));
+    CHECK_FALSE(c.shows(line(K::System, "x")));
+    CHECK(c.shows(line(K::Tell, "x", true)));
+    CHECK(c.unknown == std::vector<std::string>{"nonsense"});
+    const app::BoxConsoleChat none = app::box_console_chat("none");
+    CHECK(none.unknown.empty());
+    CHECK_FALSE(none.shows(line(K::Tell, "x")));
+
+    // The kind first; an item link as its name, a tag that is not one as its own text.
+    CHECK(app::box_console_line(line(K::Tell, "Fippy tells you, 'hi'")) == "[tell] Fippy tells you, 'hi'");
+    const std::string tag = "0" + std::string("00000001") + std::string(6 * 8 + 12, '0') + "0000ABCD" + "Rusty Sword";
+    CHECK(app::box_console_line(line(K::Shout, "Bob shouts, 'look: \x12" + tag + "\x12!'")) ==
+          "[shout] Bob shouts, 'look: Rusty Sword!'");
+    CHECK(game::item_tags_as_text("odd \x12not a link\x12 and \x12unclosed") == "odd not a link and \x12unclosed");
+}
+
+TEST_CASE("box: a display's command runs once, attached, in the zone it was typed in; a new display counts again") {
+    test::ScratchDir scratch("hailstone_box_command");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data); // (with its automation, which has /echo)
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    const auto said = [&](std::string_view text) {
+        std::size_t n = 0;
+        for (const auto& l : rig.box.streamer()->chat_ring())
+            if (l.event.text.find(text) != std::string::npos) ++n;
+        return n;
+    };
+    const auto send = [&](std::uint64_t sequence, std::string text, int zone_offset = 0) {
+        net::box::Header h;
+        h.sequence = sequence;
+        h.zone_generation = rig.box.connection()->xtargets().zone + static_cast<std::uint32_t>(zone_offset);
+        rig.box.stream_request(net::box::encode_command(h, {net::box::CommandKind::Line, std::move(text)}));
+        for (int i = 0; i < 5; ++i) rig.step();
+    };
+    const auto watch = [&](net::box::Watch w) {
+        rig.box.stream_request(net::box::encode_watch({}, w));
+        rig.step();
+    };
+
+    // Not attached: dropped (a gameplay command is the attached box's only).
+    send(1, "/echo unattached");
+    CHECK(said("unattached") == 0);
+    watch(net::box::Watch::Copy);
+    send(2, "/echo kept");
+    CHECK(said("kept") == 0);
+
+    // Attached: run as typed in a window (a script's command here), once.
+    watch(net::box::Watch::Attached);
+    REQUIRE(rig.box.attached());
+    send(3, "/echo typed on the display");
+    CHECK(said("typed on the display") == 1);
+    send(3, "/echo typed on the display"); // (the same again)
+    send(2, "/echo an older one");
+    CHECK(said("typed on the display") == 1);
+    CHECK(said("an older one") == 0);
+
+    // Typed in another zone: dropped.
+    send(4, "/echo another zone", 1);
+    CHECK(said("another zone") == 0);
+
+    // Another display counts its commands from 1 again.
+    rig.box.display_changed();
+    watch(net::box::Watch::Attached);
+    send(1, "/echo a new display");
+    CHECK(said("a new display") == 1);
+}
+
 TEST_CASE("box: arguments are a box window's") {
     auto o = parse({"--server", "mock", "--account", "tester", "--character", "Gennro", "--world", "Mock EQEmu",
                     "--minimized", "--background-fps", "-1", "--box-child", "--game-dir", "/eq"});
@@ -336,12 +447,22 @@ TEST_CASE("box: logs in, plays the world and enters its character") {
     CHECK(rig.server.login_user == "tester");
     CHECK_FALSE(rig.box.done());
 
-    // Asked to quit in the world, it camps to the desktop and is not done until camped out. (Only the camp's
-    // request is checked here: without the game's tables the character sheet is empty, and the HP it gives the
-    // connection stands the camper up again, in a window too. The game-files test below sees the camp go on.)
+    // Asked to quit in the world, it exits at once (/exit), not camping.
     rig.box.quit();
-    CHECK(rig.until([&] { return rig.server.camp_requests == 1; }));
-    CHECK_FALSE(rig.box.done());
+    CHECK(rig.until([&] { return rig.box.done(); }));
+    CHECK(rig.box.exit_code() == 0);
+    CHECK(rig.server.camp_requests == 0);
+}
+
+TEST_CASE("box: /quit or /exit typed in a box ends it, as in a window") {
+    for (const char* line : {"/quit", "/exit"}) {
+        BoxRig rig("Gennro");
+        rig.box.start();
+        REQUIRE(rig.until_status(BoxWindowState::InWorld));
+        rig.box.connection()->send_command(line);
+        CHECK_MESSAGE(rig.until([&] { return rig.box.done(); }), line);
+        CHECK(rig.box.exit_code() == 0);
+    }
 }
 
 TEST_CASE("box: --no-enter stops at character select, and quits from there at once") {
@@ -455,13 +576,12 @@ TEST_CASE("box: with the game's files the character swings at its target") {
     REQUIRE(conn.auto_attack());
     CHECK(rig.until([&] { return rig.box.body().actions().attack_state().last_primary != 0; }, 10s));
 
-    // Asked to quit, it camps to the desktop and stays camping (sitting), not done until camped out.
+    // Asked to quit, it exits at once (/exit), not camping.
     conn.set_auto_attack(false);
     rig.box.quit();
-    REQUIRE(rig.until([&] { return conn.state() == net::ConnectionState::Camping; }));
-    (void)rig.until([] { return false; }, 2s);
-    CHECK(conn.state() == net::ConnectionState::Camping);
-    CHECK_FALSE(rig.box.done());
+    CHECK(rig.until([&] { return rig.box.done(); }));
+    CHECK(rig.box.exit_code() == 0);
+    CHECK(rig.server.camp_requests == 0);
 }
 
 TEST_CASE("box: with the game's files a door gets its model's collision") {
@@ -1287,8 +1407,15 @@ TEST_CASE("box: attached, the display has the box's chat: its ring, then each li
     REQUIRE(until([&] { return times("while attached") == 1; }));
     CHECK(at("before the attach") < at("while attached"));
 
+    // A line sent from the display (step 4a) runs in the box: its reply is the box's chat line. Not before the copy
+    // is the frame's.
+    REQUIRE(copies->attached());
+    REQUIRE(copies->send_command({net::box::CommandKind::Line, "/echo sent from the display"}));
+    REQUIRE(until([&] { return times("sent from the display") == 1; }));
+
     // Detached, a line meanwhile; attached again, the ring brings it, and nothing shown already comes twice.
     copies->attach(std::nullopt);
+    CHECK_FALSE(copies->send_command({net::box::CommandKind::Line, "/echo detached"}));
     for (int i = 0; i < 10; ++i) pass();
     REQUIRE(type("/echo while away"));
     for (int i = 0; i < 10; ++i) pass();

@@ -18,6 +18,7 @@
 
 #include "app/actions_ui.h"
 #include "app/automation.h"
+#include "app/box_console.h"
 #include "app/box_streamer.h"
 #include "net/box_catchup.h"
 #include "app/lua_ui.h"
@@ -154,6 +155,8 @@ public:
         std::optional<std::string> plugin_autoload, script_autoload; // else hailstone.ini's (plugins.autoload ...)
         std::optional<bool> actors_network;                          // else hailstone.ini's actors.network
         net::ConnectionOptions options;
+        // The chat lines its console (and log) shows (app/box_console.h, box.console_chat); none unset (tests).
+        BoxConsoleChat console_chat;
         // Tests: the mock world listens on a port of its own, not the ticket's 9000.
         std::function<void(net::WorldTicket&)> adjust_ticket;
     };
@@ -195,7 +198,8 @@ public:
     BoxStreamer* streamer() { return streamer_.get(); }
     // A message from the display (net/box_stream.h). A Watch sets what the stream carries (BoxStreamer::set_watch);
     // one that asks for a copy where there was none, and any Resync, is answered with the catch-up at the next pass.
-    // A Resync with no watch also starts the kept copy's stream.
+    // A Resync with no watch also starts the kept copy's stream. A Command (step 4a) runs while the display is
+    // attached, once (by its sequence) and in the zone it was given in: a line runs as typed in a window.
     void stream_request(std::span<const std::byte> bytes);
     // The display the stream goes to has gone or another has taken its place: the watch is none (what was gathered
     // dropped) until the display says what it wants.
@@ -215,6 +219,7 @@ public:
 private:
     void update_login();
     void update_connection();
+    void run_display_command(const net::box::Header& h, const net::box::Command& c);
     void finish(int code, std::string note);
     void start_automation();
     void update_ui_host();
@@ -239,6 +244,7 @@ private:
     std::unique_ptr<BoxStreamer> streamer_;
     net::box::CatchupLog catchup_; // kept from the login, a display or not
     bool resync_pending_ = false;
+    std::uint64_t last_command_ = 0; // the display's last command run (its sequence); a new display starts again
     bool display_present_ = false;
     bool no_display_said_ = false;
     // What the possessions were last built from: built again only when one of these changes (the inventory's encoding
@@ -259,6 +265,7 @@ private:
     bool play_sent_ = false;
     bool enter_sent_ = false;
     bool quitting_ = false;
+    bool exit_pending_ = false; // quit()'s /exit taken: the connection closes at the next update
     bool done_ = false;
     int exit_code_ = 0;
     std::string note_;

@@ -8,6 +8,7 @@
 #include <format>
 #include <utility>
 
+#include "app/box_view_input.h"
 #include "app/client_app_internal.h"
 #include "app/updater.h"
 #include "core/ascii_case.h"
@@ -329,6 +330,7 @@ void ClientApp::hide_box() {
         // next box shown is most likely in it (reuse_zone_for_box).
         if (ui_api_) ui_api_->save_layout(); // (the window's layout is the display's own)
         game_view_.chat.lines.clear();
+        box_local_chat_.clear();
         ++game_view_.chat.revision;
         core::ui_revision::bump(core::ui_revision::Source::Chat);
         let_go_of_box_connection(); // (before the copy goes back to the worker: BoxCopies::attach)
@@ -381,6 +383,8 @@ void ClientApp::update_box_shown() {
     asset_rules_serial_ = 0;
     pre_game_failed_ = false;
     apply_connection_settings();
+    // The display's own commands typed while the box is shown (submit_box_line) reach the window as at a login.
+    conn_->set_client_commands([this](std::string_view h, const std::string& args) { return client_command(h, args); });
     // From here the usual path: update_connection sees the zone to load (BoxCopy::set_drawn armed it), loads it on the
     // loading screen and enters it.
 }
@@ -403,6 +407,7 @@ void ClientApp::let_go_of_box_connection() {
         conn_->set_app_commands({});
         conn_->set_path_floor({});
         conn_->set_trader_stall_probe({});
+        conn_->set_client_commands({});
     }
     conn_.reset();
     ui_host_.conn = nullptr;
@@ -452,6 +457,20 @@ void ClientApp::log_box_frame_cost() {
     log::info("box: {}'s stream applied on the frame: {} messages in {} frames (and {} idle), {:.3f} ms a frame "
               "applying, {:.3f} ms at most",
               box_shown_character_, c.messages, c.frames, c.idle, c.busy_average_ms(), c.max_ms);
+}
+
+void ClientApp::submit_box_line(const std::string& line) {
+    if (!conn_ || !box_copies_) return refuse_box_input(); // (the copy not here yet)
+    if (box_line_home(line, conn_->player_is_gm(), &conn_->strings()) == BoxLineHome::Box) {
+        if (!box_copies_->send_command({net::box::CommandKind::Line, line})) refuse_box_input();
+        return;
+    }
+    // The window's hooks first (its /debug_ commands, /perf, /screenshot ...), then the table's, which reach
+    // client_command (set on the shown copy by update_box_shown). Run on the frame's thread, between stream
+    // applications, so what the copy says now is the command's.
+    std::string l = line;
+    if (!automation_ || !automation_->hooks().command(l)) conn_->send_command(l);
+    while (auto c = conn_->poll_chat()) box_local_chat_.push_back(std::move(*c));
 }
 
 void ClientApp::refuse_box_input() {

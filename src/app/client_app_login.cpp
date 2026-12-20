@@ -1360,6 +1360,9 @@ void ClientApp::update_connection() {
         while (conn_->poll_chat()) {
         }
         if (box_copies_) box_lines = box_copies_->take_chat();
+        // What the display's own commands said (submit_box_line), after the box's lines of this frame.
+        for (auto& c : box_local_chat_) box_lines.push_back(std::move(c));
+        box_local_chat_.clear();
     }
     const auto next_line = [&]() -> std::optional<net::ChatEvent> {
         if (!showing_box()) return conn_->poll_chat();

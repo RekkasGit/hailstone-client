@@ -1,6 +1,8 @@
 #include "platform/process.h"
 
+#include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <format>
 #include <fstream>
@@ -246,6 +248,25 @@ std::string system_description() {
     if (const char* session = std::getenv("XDG_SESSION_TYPE")) out += std::string(", ") + session;
 #endif
     return out;
+}
+
+void set_console_title(std::string_view title) {
+#if defined(_WIN32)
+    if (!GetConsoleWindow()) return;
+    const int wn = MultiByteToWideChar(CP_UTF8, 0, title.data(), static_cast<int>(title.size()), nullptr, 0);
+    std::wstring wide(static_cast<std::size_t>(std::max(wn, 0)), L'\0');
+    if (wn > 0) MultiByteToWideChar(CP_UTF8, 0, title.data(), static_cast<int>(title.size()), wide.data(), wn);
+    SetConsoleTitleW(wide.c_str());
+#else
+    if (!isatty(STDOUT_FILENO)) return;
+    // OSC 0 (icon name and window title); control characters left out so the title cannot end the sequence.
+    std::string out = "\033]0;";
+    for (const char c : title)
+        if (static_cast<unsigned char>(c) >= 0x20 && c != 0x7f) out += c;
+    out += '\a';
+    std::fputs(out.c_str(), stdout);
+    std::fflush(stdout);
+#endif
 }
 
 bool attach_parent_console() {

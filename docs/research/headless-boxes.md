@@ -267,8 +267,14 @@ runs. The world and character it picks are the window's for a box login, from th
 (`app/login_launch.h`: `auto_play_world`, `box_login_character`). Where a window would ask the player, a box answers
 for itself: a character still in the world (the kick question) is removed, since the box was started to play that
 account, and a character not on the account stays at character select with the reason in its status. Each status
-change is logged too, so the box's console shows what the launcher's panel shows. `quit` in the world camps to the
-desktop; anywhere else it ends at once.
+change is logged too, so the box's console shows what the launcher's panel shows. `quit` in the world is an /exit
+(step 4b's note); anywhere else it ends at once.
+
+The console shows more than the status (asked for 2026-12-19): its title names the character ("Gennro - Hailstone
+box"; the account until one is in the world), and the chat lines worth a glance are logged there too, one a line with
+their kind first (`[tell] Fippy tells you, 'hi'`, an item link as its name): the kinds `box.console_chat` in
+hailstone.ini names (`app/box_console.h`; unset, tells, group, raid, guild, shouts and system lines such as the camp's
+countdown; `none` for none). The plugins' and scripts' own output is left out unless the list has `scripts`.
 
 Management commands move to the stream's link in step 4. A box set's entry says whether it starts as a box or a window, so the
 two can be mixed while this is built. As in the previous work, every password is checked in the keyring before any
@@ -1045,7 +1051,8 @@ Measurements are made in the step whose decision they inform, not before any cod
        split out of `update_player`, draws the body at the box's heading). The keys that touch only the window act
        (`app/box_view_input.h` `box_view_command`: its windows, the chat input, the cameras, hot bar pages, a
        screenshot; not the spell book, which sits the player); any other press, the pad's and scripts' too, is
-       refused.
+       refused. A key that acts bumps the UI revision, as `update_player` does, so a cached HUD draws the window
+       it toggled (found live: the inventory came up late, or a second press hid it unseen).
      - Typed lines refused ("This character is played by its box.", once a second at most).
      - Nothing of the character written: the log stays the window's, no autorun scripts, hot buttons and socials read
        only (`ActionsUi::set_read_only`). The window's layout is its own and saved.
@@ -1089,7 +1096,50 @@ Measurements are made in the step whose decision they inform, not before any cod
        Show's own wait is the copy's first build (the game files, as 2f found); with a copy kept it is a few
        milliseconds, so what a player waits for after Show is the zone: none when it is kept (3d-2), its load when not.
 4. **Commands:** management commands (switch character, camp, quit) to any box over the mesh; slash commands and
-   keys; then lockstep movement, input and UI actions. Not started.
+   keys; then lockstep movement, input and UI actions. In progress. Pieces, each with its tests:
+   - 4a, the command message and typed lines. Built, not yet checked live:
+     - `Kind::Command` (display to box, on the box's topic; `net::box::Command`, `encode_command`): the display's own
+       sequence per box (`BoxCopies::send_command`; the box runs a command once, and drops one no newer than the
+       last; a new display counts from 1 again, `display_changed`), the zone generation of the attached copy (the box
+       drops a command of another zone), a kind (`Line`) and up to 2,048 bytes of text (cut there).
+     - The box runs a command only while attached (`BoxLogin::run_display_command`), a line as a window runs a typed
+       one (`GameConnection::send_command`: the plugins' and scripts' commands first, then the game's). What it says
+       comes back as its chat lines (3c).
+     - The window: every line through its `submit_chat` (the chat input, the Lua windows' lines) while a box is shown
+       goes by `box_line_home` (`app/box_view_input.h`, below); a display line runs on the shown copy (the window's
+       hooks, then `client_command`, which the copy is given while shown), its replies kept apart for the chat
+       windows (the copy's own chat is let go of); a box line is sent, or refused until the copy is the frame's.
+     - Hot buttons and socials run their lines on the actions window's own path (pauses, Lua socials): with 4c.
+   - 4b, management commands over the link, attached or not: quit (in the world, /exit), camp to
+     character select, enter character X. The launcher's Quit for a headless row goes over the link (the command file
+     stays for a box the display has not added). Then switching characters ("Character select and switching
+     characters").
+     - Found live (2026-12-19): Close in the launcher took about half a minute to end a box: a box asked to quit in
+       the world camped to the desktop (as a box window's close does), saying In the world meanwhile. Decided: a box
+       asked to quit in the world does /exit (`BoxLogin::quit`), and ends once its connection is closed; only where
+       /exit is refused (the interface locked) it camps. A box now also ends on /quit or /exit typed in it (a script's,
+       or a line from the display), as a window does. A box window's close still camps.
+   - 4c, the keys that act (target, attack, sit, a hot button's line, social, ability or spell gem) as typed actions, the zone
+     generation checked; the display shows one as pending until the stream confirms it.
+   - 4d, lockstep movement: each display frame sends its movement input, heading and `dt`; the box steps with them
+     and replies; the display waits for the reply before drawing, with a short timeout ("The box's loop").
+   - 4e, the UI windows' actions: what the client decides (inventory, loot, merchant, trade, doors) as typed actions;
+     what the server decides (AA, tasks, guild, tradeskills) as packets through the deny list ("Prior work").
+   - A typed line's home (decided 2026-12-19): the display's own commands (its windows, the display, sound and mouse
+     settings, camera, UI skin, the `/debug_*` ones: what `ClientApp::client_command` and the window's handlers
+     answer) run on the display; every other line (chat, the game's commands, plugin and script commands) goes to the
+     box. Of the window's handlers, those that change what the box acts on go to the box too: `/xtarget` (its slots
+     and their packets) and `/hotbutton` (the character's hot buttons).
+   - Settings the box acts on (proposed): the box is the record of its character's settings, as of its state. The
+     display-only ones (graphics, sound, fonts, chat windows, camera, mouse, the map, the layout, the buff timers'
+     look) stay the display's. The game options the box decides with (`game::ClientOption`'s auto stand and duck,
+     loot no-drop, fast drop, trade with, anonymous and roleplay, guild invites, kick requests, the confirmations;
+     target group buff, inspect others; hot buttons and socials) are never written by the display: it sends the box
+     a set-option command, the box applies it (with any packet it sends) and saves it in its own files, and the
+     display's copy hears the new value back. Two processes writing the same file would also lose each other's
+     changes. Until that command is built (with 4e), the Options window shows those options read only while a box
+     is shown, as the hot buttons are (3d-2); the slash commands that set them (`/lootnodrop`, `/fastdrop`, `/anon`)
+     are the game's and reach the box with 4a.
 5. **Remote script and plugin windows.** Not started.
 6. **The display as launcher,** the played character a box, character select drawn from a box. Not started.
 7. **Data shared between boxes:** flat collision, and the game files (the spell table first) in the shared cache:

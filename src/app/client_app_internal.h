@@ -1501,6 +1501,10 @@ private:
     void place_camera(float dt, std::optional<float> body_yaw = std::nullopt);
     // "This character is played by its box." in the chat, once a second at most (step 4 routes input to the box).
     void refuse_box_input();
+    // A line typed while a box is shown (step 4a, app/box_view_input.h box_line_home): the display's own commands run
+    // here, on the shown copy (their replies kept in box_local_chat_: the copy's own chat is let go of); any other
+    // line goes to the box, whose chat lines say what came of it.
+    void submit_box_line(const std::string& line);
     void log_box_shown_time(std::int64_t total_ms); // step 3e, when the loading screen goes
     void log_box_frame_cost();                      // step 3e, when the box is hidden
     // The shown box's connection let go of (before its copy goes back to the display's worker, which would otherwise
@@ -2287,6 +2291,7 @@ private:
     std::int64_t box_handed_ms_ = -1;
     bool box_zone_kept_ = false;
     BoxFrameCost box_frame_cost_;
+    std::vector<net::ChatEvent> box_local_chat_; // what the display's own commands said, for the chat windows
     ui::BoxPickView box_pick_view_;
     std::string box_pick_set_; // the set the in-game window shows ("" not picked yet)
     // The in-game window's ticks that differ from the set's own, by "<set>\n<account>" (lower case); this run only.

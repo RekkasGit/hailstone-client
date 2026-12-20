@@ -288,13 +288,20 @@ void ClientApp::follow_box_player(float dt) {
     step_turn_ = step_pitch_ = 0.0f;
     const bool keys = !ui_.wants_keyboard() && !zone_settling();
     key_events_ = actions_ui_->process_keys(window_.input(), keys);
-    bool refused = false;
+    bool refused = false, acted = false;
     for (const auto& e : key_events_) {
         if (!e.down) continue;
-        if (box_view_command(e.command)) key_command(e);
-        else refused = true;
+        if (box_view_command(e.command)) {
+            key_command(e);
+            acted = true;
+        } else {
+            refused = true;
+        }
     }
     key_events_.clear();
+    // As update_player: a key command may change what a window shows (a window toggled), so a cached HUD's kept
+    // windows draw again. Found live: without it the inventory came up late, or a second press hid it unseen.
+    if (acted) core::ui_revision::bump(core::ui_revision::Source::Ui);
     if (refused) refuse_box_input();
     place_camera(dt, box_yaw);
 }

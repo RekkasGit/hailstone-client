@@ -5,9 +5,17 @@
 // windows shown or hidden, the chat input, the camera, the hot bars' pages, a screenshot) act; any other (moving,
 // targeting, attacking, a hot button, sitting) would act on the copy alone and is refused.
 
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
 #include "app/lua_ui_menu.h"
 #include "game/chat_input.h"
 #include "game/keymap.h"
+#include "game/slash_commands.h"
 
 namespace hailstone::app {
 
@@ -30,6 +38,44 @@ inline bool box_view_command(int command) {
                       C::CYCLEREPLY_BACK, C::CLIP_IN, C::CLIP_OUT, C::TOGGLE_CONTEXTMENUS, C::CMD_TOGGLE_BANK_BAGS})
         if (is(c)) return true;
     return false;
+}
+
+// Step 4a (docs/research/headless-boxes.md, "Commands"): where a line typed on the display runs while a box is shown.
+// The display's own commands (its windows, the display, sound and mouse settings, the camera, the UI skin, the
+// /debug_ ones) act on the display; every other line (chat, the game's commands, plugins' and scripts' commands) goes to
+// the box. /xtarget and /hotbutton, which the window answers itself, change what the box acts on, so they go too.
+enum class BoxLineHome : std::uint8_t { Display, Box };
+
+// The handlers of the original's table that ClientApp::client_command answers on the display (client_app_commands.cpp),
+// less Cmd_xtarget and Cmd_hotbutton.
+inline constexpr std::array<std::string_view, 23> kDisplayCommandHandlers = {
+    "Cmd_chatfontsize", "Cmd_clearallchat", "Cmd_clearchat",    "Cmd_combatmusic",   "Cmd_copylayout",
+    "Cmd_dynamiclights", "Cmd_filter",      "Cmd_fontface",     "Cmd_fullscreen",    "Cmd_indicator",
+    "Cmd_loadskin",     "Cmd_map",          "Cmd_mixahead",     "Cmd_mousespeed",    "Cmd_note",
+    "Cmd_particledensity", "Cmd_reversesound", "Cmd_shadows",   "Cmd_showgrass",     "Cmd_shownames",
+    "Cmd_showspelleffects", "Cmd_usercolor", "Cmd_viewport"};
+// The window's own words outside the table: its client hooks (the debug ones, the performance window, a
+// screenshot, lighting, the browser, /foreground) and Hailstone's windows (GameConnection::send_command's
+// "Hailstone_" handlers, /petitionqueue left out: it asks the server).
+inline constexpr std::array<std::string_view, 14> kDisplayWords = {
+    "/perf",   "/screenshot", "/lighting",    "/web",      "/beep",           "/foreground", "/abilitybook",
+    "/camera", "/chatmanager", "/chattabs",   "/import",   "/layoutprofiles", "/finditem",   "/advi"};
+
+inline BoxLineHome box_line_home(std::string_view line, bool gm, const game::EqStrings* strings) {
+    std::string_view rest = line;
+    while (!rest.empty() && rest.front() == ' ') rest.remove_prefix(1);
+    if (rest.starts_with('/')) {
+        std::string word(rest.substr(0, rest.find(' ')));
+        for (char& c : word) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (word.starts_with("/debug_") || std::ranges::find(kDisplayWords, word) != kDisplayWords.end())
+            return BoxLineHome::Display;
+    }
+    const game::CommandLine cl = game::parse_command_line(line, gm, strings);
+    if (cl.kind == game::CommandLine::Kind::Command &&
+        std::ranges::find(kDisplayCommandHandlers, std::string_view(game::slash_commands()[cl.index].handler)) !=
+            kDisplayCommandHandlers.end())
+        return BoxLineHome::Display;
+    return BoxLineHome::Box;
 }
 
 } // namespace hailstone::app

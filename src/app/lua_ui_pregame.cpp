@@ -1311,7 +1311,7 @@ int BoxLaunch(lua_State* L) {
 // ok = hs.BoxLaunchDo(action [, i]): the launch's buttons. "focus", i brings window i to the front (a headless box's
 // row: this window shows it, step 3d; "hide" shows it no more); "relaunch", i
 // starts a window that ended (or was left out) again; "skip", i leaves a waiting one out; "close", i closes one (in
-// the world it camps to the desktop); "stop" starts no more; "closeAll" closes every window but this one; "clear"
+// the world a window camps to the desktop, a box exits); "stop" starts no more; "closeAll" closes every window but this one; "clear"
 // puts away a launch that has ended. False when there is no launch or no such row.
 int BoxLaunchDo(lua_State* L) {
     UiHost& h = host_of(L);

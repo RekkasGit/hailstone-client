@@ -853,8 +853,8 @@ void ClientApp::update_ui_host() {
         h.game = &game_;
         h.chat = &game_view_.chat;
         h.submit_chat = [this](const std::string& line) {
-            // A box shown: view only until step 4 routes what is typed to the box.
-            if (showing_box()) refuse_box_input();
+            // A box shown: to the box, or the display's own commands here (step 4a, submit_box_line).
+            if (showing_box()) submit_box_line(line);
             else if (conn_) conn_->send_command(line);
         };
         h.click_link = [this](const game::ItemLink& link) {

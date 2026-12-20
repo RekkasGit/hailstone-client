@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace hailstone::platform {
 
@@ -65,6 +66,10 @@ std::FILE* open_c_file(const std::filesystem::path& path, const char* mode);
 // now on (a tool's command-line mode). True when it did; elsewhere, where the streams already go to the terminal,
 // it does nothing and returns true.
 bool attach_parent_console();
+
+// The title of the console this process writes to (a headless box's window: its character): SetConsoleTitleW on
+// Windows; elsewhere the terminal's title escape, written only when stdout is a terminal. Nothing without a console.
+void set_console_title(std::string_view title);
 
 // Reads the environment variable `name` and removes it from this process's environment, so that the processes it
 // starts afterwards do not inherit it (a launcher's ticket: --ticket-env). Nullopt when it is not set. The copy is the

@@ -367,9 +367,11 @@ void BoxCopies::set_boxes(std::vector<Box> boxes) {
         std::lock_guard g(worker_->mutex);
         worker_->attach_in = std::nullopt;
     }
-    std::erase_if(chat_shown_, [&](const auto& e) {
+    const auto gone = [&](const auto& e) {
         return std::none_of(boxes.begin(), boxes.end(), [&](const Box& b) { return b.epoch == e.first; });
-    });
+    };
+    std::erase_if(chat_shown_, gone);
+    std::erase_if(commands_sent_, gone);
     {
         std::lock_guard g(worker_->mutex);
         worker_->boxes_in = std::move(boxes);
@@ -438,6 +440,20 @@ BoxCopies::Update BoxCopies::update(Clock::time_point now) {
         worker_->wake.notify();
     }
     return u;
+}
+
+bool BoxCopies::send_command(net::box::Command command) {
+    if (!attached_box_ || !attached_) return false;
+    net::box::Header h;
+    h.epoch = *attached_box_;
+    h.sequence = ++commands_sent_[*attached_box_];
+    h.zone_generation = attached_->receiver().zone_generation();
+    {
+        std::lock_guard g(worker_->mutex);
+        worker_->from_frame.emplace_back(*attached_box_, net::box::encode_command(h, command));
+    }
+    worker_->wake.notify();
+    return true;
 }
 
 void BoxCopies::keep(std::optional<net::box::Epoch> epoch) {

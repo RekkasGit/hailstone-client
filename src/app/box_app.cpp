@@ -532,10 +532,14 @@ void BoxLogin::finish(int code, std::string note) {
 void BoxLogin::quit() {
     if (done_ || quitting_) return;
     quitting_ = true;
-    // In the world a box window's close is a /camp desktop (app/close_camp.h); the box does the same, and ends once
-    // camped out. Anywhere else there is nothing to wait for.
+    // In the world, /exit (decided 2026-12-19: a box window's close camps to the desktop, app/close_camp.h, which
+    // kept the launcher's Close waiting half a minute): its position history sent, the connection closed at the next
+    // pass, after the update has sent it (update_connection). Where /exit is refused (the interface locked, a
+    // player who may not leave) the camp to the desktop stays. Anywhere else there is nothing to wait for.
     if (conn_ && conn_->state() == net::ConnectionState::InZone) {
-        conn_->camp_command("desktop");
+        conn_->send_command("/exit");
+        if (conn_->take_quit_request() != net::GameConnection::QuitRequest::None) exit_pending_ = true;
+        else conn_->camp_command("desktop");
         return;
     }
     finish(0, {});
@@ -607,6 +611,31 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
         streamer_->set_watch(m->watch);
         // From no copy to one: it is built from the catch-up, sent without waiting for the display to ask.
         if (was == net::box::Watch::None) resync_pending_ = true;
+    } else if (m->header.kind == net::box::Kind::Command && m->command) {
+        run_display_command(m->header, *m->command);
+    }
+}
+
+void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Command& c) {
+    // A repeat (the link resends nothing today, but a command must never run twice) or one older than the last.
+    if (h.sequence <= last_command_) return;
+    last_command_ = h.sequence;
+    // Gameplay commands go to the attached box only (docs/research/headless-boxes.md "Commands"), and only in the
+    // zone they were typed in: a line typed against the last zone's spawns may name what is gone.
+    if (!attached()) {
+        log::info("box: a command from the display dropped: not attached");
+        return;
+    }
+    if (!conn_ || h.zone_generation != conn_->xtargets().zone) {
+        log::info("box: a command from the display dropped: typed in another zone");
+        return;
+    }
+    switch (c.kind) {
+    case net::box::CommandKind::Line:
+        // As the window runs a typed line (its submit_chat): the plugins' and scripts' commands first (the hooks),
+        // then the game's. What it says comes back as the box's chat lines (3c).
+        conn_->send_command(c.text);
+        break;
     }
 }
 
@@ -637,6 +666,7 @@ void BoxLogin::display_changed() {
     if (!streamer_) return;
     streamer_->set_watch(net::box::Watch::None);
     resync_pending_ = false;
+    last_command_ = 0; // (another display counts its commands from 1)
 }
 
 BoxLogin::PossessionsKey BoxLogin::possessions_key() const {
@@ -804,10 +834,22 @@ void BoxLogin::update_connection() {
         conn_->set_game_steps(std::move(at));
     }
     conn_->update();
+    // /exit or /quit (quit() above, a line from the display or a script): the connection closed, as a window closes
+    // it (ClientApp's connection_frontend), once the update has sent the position history.
+    if (exit_pending_ || conn_->take_quit_request() != net::GameConnection::QuitRequest::None) {
+        log::info("box: exiting");
+        exit_pending_ = false;
+        conn_->disconnect();
+        finish(0, {});
+        return;
+    }
     // The chat goes to the stream (its ring, and the display while attached: step 3c); the plugins' hooks had it as
     // it was made. Without a stream it is let go so it does not pile up.
-    while (auto c = conn_->poll_chat())
+    while (auto c = conn_->poll_chat()) {
+        // The lines worth a glance in the console too (box.console_chat): tells, yells, the camp's countdown ...
+        if (setup_.console_chat.shows(*c)) log::info("{}", box_console_line(*c));
         if (streamer_) streamer_->chat(std::move(*c));
+    }
     body_.update(*conn_, steps,
                  std::chrono::duration<double>(started_.time_since_epoch()).count());
     using S = net::ConnectionState;
@@ -971,6 +1013,10 @@ int run_box(const BoxOptions& options) {
     setup.config_path = default_config_path();
     setup.profile_id = profile->id;
     setup.profile_name = profile->name;
+    setup.console_chat = box_console_chat(config.get_string("box.console_chat", kBoxConsoleChatDefault));
+    for (const auto& word : setup.console_chat.unknown)
+        log::warn("box: box.console_chat: \"{}\" is not a chat channel (tell, group, raid, guild, shout, system, say, "
+                  "auction, ooc, emote, combat, spell, other, scripts or none)", word);
 
     // The account's box files (core/box_status.h): its lock for as long as the box runs, its status when it
     // changes, its commands taken every half second, all off the loop's thread but the lock.
@@ -1016,11 +1062,16 @@ int run_box(const BoxOptions& options) {
         }
         if (!status_written || s.state != written.state || s.character != written.character || s.note != written.note ||
             s.world != written.world) {
+            const bool first = !status_written;
             status_written = true;
             save_box_status_later(box_dir, account->username, s);
             // The console (and the run's log) says what the launcher's panel shows from the status file.
             log::info("box: {}{}{}", box_state_name(s.state), s.character.empty() ? "" : " as " + s.character,
                       s.note.empty() ? "" : ": " + s.note);
+            // The console's title names the character, so a row of box consoles tells them apart.
+            if (first || s.character != written.character)
+                platform::set_console_title(s.character.empty() ? "Hailstone box: " + account->username
+                                                                : s.character + " - Hailstone box");
             written = s;
         }
         if (command.valid() && command.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {

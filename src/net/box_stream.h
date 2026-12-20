@@ -51,6 +51,10 @@ enum class Kind : std::uint16_t {
     Resync = 16,
     // Display to box: what the display wants of this box (Watch below). The header's epoch and sequence are unused.
     Watch = 17,
+    // Display to box (step 4): a command (Command below). The header's sequence is the display's own count for this
+    // box (a repeat or an older one is dropped), its zone generation the copy's when it was given (a gameplay command
+    // of another zone is dropped).
+    Command = 18,
 };
 
 // What the display wants of a box (docs/research/headless-boxes.md, "The stream").
@@ -60,9 +64,20 @@ enum class Watch : std::uint8_t {
     Attached = 2, // the copy drawn: everything forwarded
 };
 // Display-to-box kinds, which the display's receiver never takes as part of a stream.
-inline bool from_display(Kind k) { return k == Kind::Resync || k == Kind::Watch; }
+inline bool from_display(Kind k) { return k == Kind::Resync || k == Kind::Watch || k == Kind::Command; }
 // Box-to-display requests, which are not part of the stream either: a receiver leaves them alone (no gap).
 inline bool box_request(Kind k) { return k == Kind::AttachRequest; }
+
+// What a Kind::Command asks of a box.
+enum class CommandKind : std::uint8_t {
+    Line = 1, // a line typed on the display while the box is attached: run as typed in a window (4a)
+};
+inline constexpr std::size_t kMaxCommandText = 2048; // a command's text at most (the previous work's limit)
+struct Command {
+    CommandKind kind = CommandKind::Line;
+    std::string text;
+    bool operator==(const Command&) const = default;
+};
 
 // A box run's presence uuid as 16 bytes: a new epoch is a new copy.
 using Epoch = std::array<std::uint8_t, 16>;
@@ -137,6 +152,7 @@ struct Message {
     std::uint32_t catchup_parts = 0;   // Kind::CatchupBegin, Kind::CatchupEnd
     std::uint64_t live_sequence = 0;   // Kind::CatchupEnd
     Watch watch = Watch::None;         // Kind::Watch
+    std::optional<Command> command;    // Kind::Command
 };
 
 // header.kind is set by each. A batch whose encoding would pass kMaxMessage is the caller's to split
@@ -151,6 +167,8 @@ std::vector<std::byte> encode_catchup_end(Header header, std::uint32_t parts, st
 std::vector<std::byte> encode_resync(Header header);
 std::vector<std::byte> encode_watch(Header header, Watch watch);
 std::vector<std::byte> encode_attach_request(Header header);
+// Text past kMaxCommandText is cut there.
+std::vector<std::byte> encode_command(Header header, const Command& command);
 // Strings past kMaxChatText are cut there, a group's rows past kChatGroupMaxRows left out. A message whose encoding
 // would pass kMaxMessage is the caller's to split (chat_line_size gives a line's share).
 std::vector<std::byte> encode_chat_lines(Header header, std::span<const ChatLine> lines);

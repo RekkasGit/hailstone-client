@@ -179,6 +179,9 @@ public:
     // a resync or a new attach to it included (by their numbers, kept per box while it runs). At most
     // BoxCopy::kChatKept wait; older ones are dropped.
     std::vector<net::ChatEvent> take_chat() { return std::exchange(chat_, {}); }
+    // A command to the attached box (step 4), numbered for it and stamped with the zone its copy is in: the box runs
+    // it once, and only in that zone. False (nothing sent) until the copy is handed over.
+    bool send_command(net::box::Command command);
 
     // Every box's latest own state, by epoch.
     std::map<net::box::Epoch, net::box::OwnState> own_states() const;
@@ -198,6 +201,7 @@ private:
     std::optional<net::box::Epoch> attached_box_;
     std::unique_ptr<BoxCopy> attached_;
     std::map<net::box::Epoch, std::uint64_t> chat_shown_; // the last line's number given to the frame, per box
+    std::map<net::box::Epoch, std::uint64_t> commands_sent_; // the last command's sequence, per box
     bool box_gone_ = false; // (said at the next update)
     std::vector<net::ChatEvent> chat_;
 };

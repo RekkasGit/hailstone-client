@@ -248,6 +248,17 @@ std::vector<std::byte> encode_watch(Header header, Watch watch) {
     return w.take();
 }
 
+std::vector<std::byte> encode_command(Header header, const Command& command) {
+    header.kind = Kind::Command;
+    const std::string_view text = std::string_view(command.text).substr(0, kMaxCommandText);
+    ByteWriter w;
+    put_header(w, header);
+    w.le(static_cast<std::uint8_t>(command.kind));
+    w.le(static_cast<std::uint16_t>(text.size()));
+    w.bytes({reinterpret_cast<const std::byte*>(text.data()), text.size()});
+    return w.take();
+}
+
 std::vector<std::byte> encode_attach_request(Header header) {
     header.kind = Kind::AttachRequest;
     ByteWriter w;
@@ -431,6 +442,17 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             const auto watch = r.le<std::uint8_t>();
             if (watch > static_cast<std::uint8_t>(Watch::Attached)) return std::nullopt;
             m.watch = static_cast<Watch>(watch);
+        } else if (kind == static_cast<std::uint16_t>(Kind::Command)) {
+            h.kind = Kind::Command;
+            Command c;
+            const auto what = r.le<std::uint8_t>();
+            if (what != static_cast<std::uint8_t>(CommandKind::Line)) return std::nullopt;
+            c.kind = static_cast<CommandKind>(what);
+            const auto size = r.le<std::uint16_t>();
+            if (size > kMaxCommandText || size > r.remaining()) return std::nullopt;
+            const auto text = r.bytes(size);
+            c.text.assign(reinterpret_cast<const char*>(text.data()), text.size());
+            m.command = std::move(c);
         } else {
             return std::nullopt;
         }
