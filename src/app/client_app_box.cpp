@@ -82,6 +82,9 @@ void ClientApp::start_box_set() {
     }
     login_view_.box_launching = true;
     b.status = {};
+    // A launcher window may show the set's headless boxes (step 3d): the server's assets are over the asset folder, as
+    // a login would put them, before the boxes' copies read the game files.
+    if (!self) apply_server_profile(*saved);
     log::info("box: playing the set {} ({} windows{})", set.name, count, self ? ", this window plays the first" : "");
     if (self && !box_launcher_.empty()) {
         const auto& first = box_launcher_.windows().front();
@@ -200,6 +203,10 @@ void ClientApp::update_box_launch() {
             r.self = w.self;
             r.running = w.self || w.process >= 0;
             r.launches = w.launches;
+            r.headless = w.entry.headless;
+            if (box_shown_)
+                for (const auto& b : box_display_boxes_)
+                    r.shown |= b.epoch == *box_shown_ && b.account == w.entry.username;
             if (w.state == BoxWindowState::Waiting && !w.skipped) ++v.waiting;
             else if (box_state_loading(w.state)) ++v.loading;
             else if (w.state == BoxWindowState::InWorld) ++v.in_world;
@@ -225,6 +232,7 @@ void ClientApp::update_box_display() {
         if (!st) continue;
         std::string refused;
         if (auto box = BoxCopies::box_from_status(*st, build_version(), &refused)) {
+            box->account = w.entry.username;
             boxes.push_back(std::move(*box));
         } else if (!refused.empty() && box_display_refused_.insert(st->epoch).second) {
             // (said once per box run)
@@ -260,16 +268,174 @@ void ClientApp::update_box_display() {
         box_display_boxes_ = boxes;
         box_copies_->set_boxes(std::move(boxes));
     }
-    // A box's /foreground (step 3a): attaching to it comes with the window's attach (3d); until then it is said.
+    // A box's /foreground (step 3a): shown, when this window can show one (as the window's /foreground raises it).
     if (const auto asked = box_copies_->take_attach_request()) {
-        for (const auto& b : box_display_boxes_)
-            if (b.epoch == *asked) log::info("box: {} asks to be shown (/foreground)", b.character);
+        for (const auto& b : box_display_boxes_) {
+            if (b.epoch != *asked) continue;
+            if (const auto why = cannot_show_box()) log::info("box: {} asks to be shown, but {}", b.character, *why);
+            else show_box(b.epoch);
+        }
     }
+}
+
+std::optional<std::string> ClientApp::cannot_show_box() const {
+    if (!box_copies_) return "no headless box of this window's set runs";
+    // A window that plays a character of its own would hold two games at once (docs/research/headless-boxes.md,
+    // "Which window is the display"): only a launcher window shows a box, until step 6.
+    if (conn_ && !showing_box()) return "this window plays a character of its own (a launcher window shows boxes)";
+    return std::nullopt;
+}
+
+void ClientApp::show_box(const net::box::Epoch& epoch) {
+    if (const auto why = cannot_show_box()) {
+        log::info("box: not shown: {}", *why);
+        return;
+    }
+    const auto it = std::ranges::find(box_display_boxes_, epoch, &BoxCopies::Box::epoch);
+    if (it == box_display_boxes_.end()) return;
+    window_.raise_focused(); // (as /foreground: the box asked to be in front)
+    if (box_shown_ == epoch) return;
+    const BoxCopies::Box box = *it; // (hide_box may read the list)
+    if (showing_box()) hide_box(); // the last one's connection let go of before the copy goes back
+    log::info("box: showing {} (view only)", box.character);
+    box_shown_ = epoch;
+    box_poll_at_ = {}; // (the launch's rows say Hide at once: update_box_launch)
+    core::ui_revision::bump(core::ui_revision::Source::Game);
+    box_shown_character_ = box.character;
+    box_shown_world_ = box.world;
+    box_shown_taken_ = false;
+    box_look_yaw_ = 0.0f;
+    box_copies_->attach(epoch);
+    // The loading screen until the copy comes (update_box_shown), then the zone's load as after a login.
+    loading_since_ = Clock::now();
+    zone_loaded_ms_ = zone_in_ms_ = -1;
+    loading_view_ = {"Attaching", "Showing " + box.character, 0.05f};
+    screen_ = Screen::Loading;
+}
+
+void ClientApp::hide_box() {
+    if (!showing_box()) return;
+    log::info("box: no longer showing {}", box_shown_character_);
+    if (box_shown_taken_) {
+        // As back_to_login lets go of a connection, but nothing of the box's character is written: its files are the
+        // box's (the chat history; the hot buttons are read only while a box is shown). The zone stays loaded: the
+        // next box shown is most likely in it (reuse_zone_for_box).
+        if (ui_api_) ui_api_->save_layout(); // (the window's layout is the display's own)
+        game_view_.chat.lines.clear();
+        ++game_view_.chat.revision;
+        core::ui_revision::bump(core::ui_revision::Source::Chat);
+        let_go_of_box_connection(); // (before the copy goes back to the worker: BoxCopies::attach)
+        leave_character();
+        if (actions_ui_) actions_ui_->set_read_only(false);
+        player_ready_ = false;
+        window_.set_mouse_captured(false);
+        files_profile_.clear();
+        char_view_.server_name.clear();
+    }
+    box_shown_.reset();
+    box_shown_taken_ = false;
+    box_poll_at_ = {}; // (the launch's rows say Show at once)
+    core::ui_revision::bump(core::ui_revision::Source::Game);
+    if (box_copies_) box_copies_->attach(std::nullopt);
+    screen_ = Screen::Login;
+}
+
+void ClientApp::update_box_shown() {
+    if (!box_copies_) return;
+    const auto u = box_copies_->update(Clock::now());
+    if (!showing_box()) return;
+    if (u.box_gone) {
+        log::info("box: {}'s box is gone", box_shown_character_);
+        hide_box();
+        return;
+    }
+    if (!u.handed_over && !u.rebuilt) return;
+    auto shown = box_copies_->shown();
+    if (!shown) return;
+    if (box_shown_taken_) {
+        // A resync built the copy again: another connection, entered again (its zone kept, when it is the same).
+        let_go_of_box_connection();
+        player_ready_ = false;
+    }
+    conn_ = std::move(shown);
+    ui_host_.conn = conn_.get();
+    box_shown_taken_ = true;
+    if (actions_ui_) actions_ui_->set_read_only(true); // (the character's hot buttons are its box's to write)
+    // The character's folder is found as for a login: the set's server's profile, the box's world.
+    files_profile_ = box_server_id_;
+    char_view_.server_name = box_shown_world_;
+    asset_rules_serial_ = 0;
+    pre_game_failed_ = false;
+    apply_connection_settings();
+    // From here the usual path: update_connection sees the zone to load (BoxCopy::set_drawn armed it), loads it on the
+    // loading screen and enters it.
+}
+
+void ClientApp::let_go_of_box_connection() {
+    if (stats_ui_) stats_ui_->forget();
+    ui_host_.character = nullptr;
+    retire_world_geometry();
+    zone_settle_.cancel();
+    if (conn_) {
+        // What load_zone, enter_zone and update_player give a window's connection (a box's gets only the first two,
+        // the rest cleared all the same): nothing of this window's may run on the worker's thread.
+        conn_->set_door_particles(nullptr);
+        conn_->set_door_riders(nullptr);
+        conn_->set_mount_queries(nullptr);
+        conn_->set_character_ini({}, {});
+        conn_->set_line_of_sight({});
+        conn_->set_shadow_step_world({});
+        conn_->set_teleport_handler({});
+        conn_->set_app_commands({});
+        conn_->set_path_floor({});
+        conn_->set_trader_stall_probe({});
+    }
+    conn_.reset();
+    ui_host_.conn = nullptr;
+    // What the window keeps per spawn of the connection (unload_zone's own, but the zone stays): another box's
+    // spawns may take the same ids.
+    vehicles_.clear();
+    vehicles_spare_.clear();
+    vehicle_models_.clear();
+    npc_bodies_.clear();
+    cancel_iso_clicks();
+    missiles_.clear();
+    missile_particle_cues_.clear();
+    if (spell_particles_) spell_particles_->clear();
+    if (spell_bolts_) spell_bolts_->clear();
+    if (actor_emitters_) actor_emitters_->clear();
+    if (actor_glows_) actor_glows_->clear();
+    if (audio_) audio_->set_zone(""); // (its sounds stop with it, as on a zone's unload)
+}
+
+void ClientApp::reuse_zone_for_box() {
+    log::info("box: zone {} kept from the last box shown, not loaded again", loaded_zone_name_);
+    if (audio_) {
+        audio_->set_zone(loaded_zone_name_);
+        sound_events_->reset();
+    }
+    // load_zone's for a connection: its doors' particles, its spawns on this zone's floor, the world scene it answers
+    // for.
+    conn_->set_door_particles(&door_particles_);
+    conn_->reground();
+    if (loading_since_)
+        zone_loaded_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - *loading_since_).count();
+    if (zone_ && collision_ && loaded_zone_name_ == conn_->world().zone_short_name)
+        world_scene_ = {conn_.get(), world_epoch_, conn_->zone_id(), conn_->zone_instance(), loaded_zone_name_};
+}
+
+void ClientApp::refuse_box_input() {
+    const auto now = Clock::now();
+    if (now - box_refused_said_ < std::chrono::seconds(1)) return;
+    box_refused_said_ = now;
+    game_view_.chat.add(ui::ChatChannel::System, "This character is played by its box.");
 }
 
 void ClientApp::close_box_display() {
     box_display_failed_ = false;
     if (!box_copies_) return;
+    hide_box(); // (its connection let go of, before the copies go)
+    if (!conn_ && zone_) unload_zone(); // (the zone kept for the next box shown: no box any more)
     box_copies_.reset();
     remove_display_stream_later(box_display_dir_);
     box_display_lock_.release();
@@ -496,8 +662,17 @@ void ClientApp::box_launch_action(ui::BoxLaunchAction action, int index) {
     switch (action) {
     case A::Focus:
         if (!row) break;
-        if (ws[i].self) window_.raise_focused();
+        if (ws[i].entry.headless) {
+            // A headless box has no window to bring to the front: this window shows it (step 3d).
+            const auto b = std::ranges::find(box_display_boxes_, ws[i].entry.username, &BoxCopies::Box::account);
+            if (b == box_display_boxes_.end()) log::info("box: {}'s box has no stream link yet", ws[i].entry.username);
+            else if (const auto why = cannot_show_box()) log::info("box: not shown: {}", *why);
+            else show_box(b->epoch);
+        } else if (ws[i].self) window_.raise_focused();
         else if (ws[i].process >= 0) send_box_command_later(box_dir_, ws[i].entry.username, "focus");
+        break;
+    case A::Hide:
+        hide_box();
         break;
     case A::Relaunch:
         if (row) box_launcher_.relaunch(i);
@@ -729,6 +904,9 @@ void ClientApp::box_save_passwords() {
         if (a == login_view_.accounts.end()) continue;
         if (login_view_.credentials->save(server, a->username, b.password)) {
             a->save_password = true;
+            // The login fields' account takes its Save password from the fields (store_login_settings below): ticked
+            // too, or storing them would drop the password just saved from the keyring again.
+            if (iequals(login_view_.username, a->username)) login_view_.save_password = true;
             ++saved;
         } else {
             failed.push_back(a->username);

@@ -1012,8 +1012,10 @@ int run_box(const BoxOptions& options) {
             s.stream_port = link->port();
             s.epoch = net::box::epoch_hex(link->epoch());
             s.build = build_version();
+            if (box.connection()) s.world = box.connection()->ticket().server_name;
         }
-        if (!status_written || s.state != written.state || s.character != written.character || s.note != written.note) {
+        if (!status_written || s.state != written.state || s.character != written.character || s.note != written.note ||
+            s.world != written.world) {
             status_written = true;
             save_box_status_later(box_dir, account->username, s);
             // The console (and the run's log) says what the launcher's panel shows from the status file.

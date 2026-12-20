@@ -49,11 +49,13 @@ TEST_CASE("Box link: a box's status says its stream port and epoch; the display'
     s.stream_port = 51234;
     s.epoch = "00112233445566778899aabbccddeeff";
     s.build = "0.6.1-beta (f6a07d7)";
+    s.world = "Mock EQEmu";
     const auto back = parse_box_status(box_status_text(s));
     REQUIRE(back);
     CHECK(back->stream_port == 51234);
     CHECK(back->epoch == s.epoch);
     CHECK(back->build == s.build);
+    CHECK(back->world == s.world);
     for (const char* bad : {"0", "65536", "12x", "-1", ""}) {
         auto text = box_status_text(s);
         text.replace(text.find("51234"), 5, bad);

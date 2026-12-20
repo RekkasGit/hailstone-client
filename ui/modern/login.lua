@@ -1265,6 +1265,19 @@ local function boxCharacters(view, set, s, bh)
     end
   end
 
+  -- every entry as a box (hailstone_box: no window) or as a window; each entry keeps its own (boxsets.ini's flag)
+  if #set.entries > 0 then
+    local all = {}
+    for i = 1, #set.entries do all[#all + 1] = i end
+    ui.BeginDisabled(view.boxLaunching)
+    if ui.SmallButton("All as boxes") then API.pregame.LoginDo("boxEntriesSet", all, "headless", true) end
+    P.Tip("Every character starts as a box: no window, shown in this window from the launch's Show")
+    ui.SameLine()
+    if ui.SmallButton("All as windows") then API.pregame.LoginDo("boxEntriesSet", all, "headless", false) end
+    P.Tip("Every character starts in a window of its own")
+    ui.EndDisabled()
+  end
+
   -- what the selection gets
   local sel = selectedList(set)
   if #sel > 0 then
@@ -1279,6 +1292,10 @@ local function boxCharacters(view, set, s, bh)
     if ui.SmallButton("Minimized") then API.pregame.LoginDo("boxEntriesSet", sel, "minimized", true) end
     ui.SameLine()
     if ui.SmallButton("Not minimized") then API.pregame.LoginDo("boxEntriesSet", sel, "minimized", false) end
+    ui.SameLine()
+    if ui.SmallButton("As boxes") then API.pregame.LoginDo("boxEntriesSet", sel, "headless", true) end
+    ui.SameLine()
+    if ui.SmallButton("As windows") then API.pregame.LoginDo("boxEntriesSet", sel, "headless", false) end
     ui.SameLine()
     ui.SetNextItemWidth(90 * s)
     box.newTag = ui.InputTextWithHint("##newtag", "Tag", box.newTag, 32)
@@ -1302,10 +1319,11 @@ local function boxCharacters(view, set, s, bh)
   if #set.entries == 0 then
     ui.Dummy(0, 6 * s)
     wrapped("No characters yet: add the accounts that play together.", C.muted)
-  elseif ui.BeginTable("##boxentries", 5, flags, 0, height) then
+  elseif ui.BeginTable("##boxentries", 6, flags, 0, height) then
     ui.TableSetupScrollFreeze(0, 1)
     ui.TableSetupColumn("##sel", ui.TableColumnFlags.WidthFixed, 22 * s)
     ui.TableSetupColumn("Plays", ui.TableColumnFlags.WidthStretch)
+    ui.TableSetupColumn("Box", ui.TableColumnFlags.WidthFixed, 34 * s)
     ui.TableSetupColumn("Account", ui.TableColumnFlags.WidthFixed, 120 * s)
     ui.TableSetupColumn("Tag", ui.TableColumnFlags.WidthFixed, 80 * s)
     ui.TableSetupColumn("##state", ui.TableColumnFlags.WidthFixed, 150 * s)
@@ -1327,6 +1345,11 @@ local function boxCharacters(view, set, s, bh)
         P.Tip(e.on and "Logs in when the set plays" or "Left out: stays in the set, does not log in")
         ui.SameLine()
         playsPicker(view, i, e, -1)
+        ui.TableNextColumn()
+        local headless, headlessChanged = ui.Checkbox("##box", e.headless)
+        if headlessChanged then API.pregame.LoginDo("boxEntrySet", i, "headless", headless) end
+        P.Tip(e.headless and "Starts as a box: no window; Show (in the launch) shows it in this window"
+          or "Starts in a window of its own. Tick: as a box, with no window")
         ui.TableNextColumn()
         ui.Text(e.username)
         if ui.BeginPopupContextItem("##row") then

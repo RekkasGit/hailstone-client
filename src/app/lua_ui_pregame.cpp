@@ -1272,7 +1272,7 @@ int LoginDo(lua_State* L) {
 // view: revision, set (its name), queued (windows still wait: Stop can go), waiting, loading, inWorld, failed,
 //   rows {username, character, world, tag, state ("waiting", "starting", "loggingIn", "retrying", "serverSelect",
 //   "characterSelect", "entering", "inWorld", "atLogin", "exited", "crashed"), note, self (this window), running,
-//   launches}.
+//   headless (a headless box: "focus" shows it here), shown (this window shows it), launches}.
 int BoxLaunch(lua_State* L) {
     UiHost& h = host_of(L);
     if (!h.box_launch || plugin_window() || !h.trusted_ui) {
@@ -1299,6 +1299,8 @@ int BoxLaunch(lua_State* L) {
             o.str("note", r.note);
             o.boolean("self", r.self);
             o.boolean("running", r.running);
+            o.boolean("headless", r.headless);
+            o.boolean("shown", r.shown);
             o.integer("launches", r.launches);
             o.close(i);
         }
@@ -1306,7 +1308,8 @@ int BoxLaunch(lua_State* L) {
     });
 }
 
-// ok = hs.BoxLaunchDo(action [, i]): the launch's buttons. "focus", i brings window i to the front; "relaunch", i
+// ok = hs.BoxLaunchDo(action [, i]): the launch's buttons. "focus", i brings window i to the front (a headless box's
+// row: this window shows it, step 3d; "hide" shows it no more); "relaunch", i
 // starts a window that ended (or was left out) again; "skip", i leaves a waiting one out; "close", i closes one (in
 // the world it camps to the desktop); "stop" starts no more; "closeAll" closes every window but this one; "clear"
 // puts away a launch that has ended. False when there is no launch or no such row.
@@ -1327,6 +1330,7 @@ int BoxLaunchDo(lua_State* L) {
     else if (what == "stop") action = A::Stop;
     else if (what == "closeAll") action = A::CloseAll;
     else if (what == "clear") action = A::Clear;
+    else if (what == "hide") action = A::Hide;
     else return luaL_error(L, "hs.BoxLaunchDo: no action %s", lua_tostring(L, 1));
     const bool needs_row = *action == A::Focus || *action == A::Relaunch || *action == A::Skip || *action == A::Close;
     const bool ok = !needs_row || i >= 0;

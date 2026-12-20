@@ -268,6 +268,7 @@ int ClientApp::run() {
         // model is built in the spawns' smoothing (CreatePlayerActor's model choice).
         core::frame_sections::Lap update_lap;
         update_box_launch();
+        update_box_shown(); // (before update_connection: an attached box's copy goes into conn_ here)
         update_box_child();
         update_updater();
         update_addons();

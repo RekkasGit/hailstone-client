@@ -736,7 +736,9 @@ void ClientApp::enter_zone() {
     // the chat log is (GameConnection::open_chat_log: the server's short name, sanitize_file_name), so each client of
     // a box set is plain to see. The start's lines are copied in; at the same character's next zone-in nothing
     // happens.
-    if (const std::string server = conn_->mail_server(); !conn_->character_name().empty() && !server.empty()) {
+    // (Not for a box shown, step 3d: its log is the box's; this window's stays its own.)
+    if (const std::string server = conn_->mail_server();
+        !showing_box() && !conn_->character_name().empty() && !server.empty()) {
         const std::string log_name = sanitize_file_name(conn_->character_name() + "_" + server);
         const std::filesystem::path log_was = log::file_path();
         if (!log::switch_run_log(log_name))
@@ -749,7 +751,8 @@ void ClientApp::enter_zone() {
     use_character_settings(files.dir); // (taken over at the entry into the world: the same, unless the name differs)
     actions_ui_->enter_zone(files.hot_buttons());
     // The character's autorun scripts (the Scripts window; the same file at each zone-in starts nothing again).
-    if (automation_) automation_->set_zone_autorun_file(files.scripts_ini());
+    // (Not for a box shown: its scripts run in the box.)
+    if (automation_ && !showing_box()) automation_->set_zone_autorun_file(files.scripts_ini());
     // The UI's window layout is the character's (ui-<pack>.txt), its other settings shared.
     ui_character_dir_ = files.dir;
     const auto& ticket = conn_->ticket();

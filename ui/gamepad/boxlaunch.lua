@@ -130,7 +130,7 @@ ui.window("Box Set", function()
   else
     local rows = v and v.rows or {}
     subtitle = v and string.format("%s: %d of %d in the world", v.set, v.inWorld, #rows) or "Nothing playing"
-    hints = { { "a", "Focus / start again" }, { "x", "Close it" }, { "b", "Close" } }
+    hints = { { "a", "Focus or show / start again" }, { "x", "Close it" }, { "b", "Close" } }
     if v and v.queued then table.insert(hints, 3, { "y", "Stop starting" }) end
     if p then table.insert(hints, 3, { "lb", "Sets" }) end
   end

@@ -1483,6 +1483,30 @@ private:
     void update_box_launch();
     void update_box_display();
     void close_box_display();
+    // Showing a headless box (step 3d, docs/research/headless-boxes.md "Attaching"; client_app_box.cpp): a launcher
+    // window (one that plays no character of its own) draws the attached box's copy as its own game, view only.
+    // show_box asks for the copy (the loading screen until it comes); once a frame update_box_shown takes it into
+    // conn_ when it arrives or is built again, and leaves when its box goes; hide_box lets go of it and returns to the
+    // login screen. cannot_show_box says why this window cannot show one (nullopt: it can).
+    void show_box(const net::box::Epoch& epoch);
+    void hide_box();
+    void update_box_shown();
+    std::optional<std::string> cannot_show_box() const;
+    bool showing_box() const { return box_shown_.has_value(); }
+    // The box's character follows its own state: the window's body is not stepped, the camera placed behind it.
+    void follow_box_player(float dt);
+    // update_player's end: the camera from feet_, yaw_ and pitch_ (shared with follow_box_player); the body drawn at
+    // `body_yaw` when given (a box's own heading), else at the camera's.
+    void place_camera(float dt, std::optional<float> body_yaw = std::nullopt);
+    // "This character is played by its box." in the chat, once a second at most (step 4 routes input to the box).
+    void refuse_box_input();
+    // The shown box's connection let go of (before its copy goes back to the display's worker, which would otherwise
+    // call this window's callbacks from its own thread): every callback the window gave it cleared, and what the
+    // window keeps per spawn of it (boats, NPC walls, missiles, effects). The zone stays loaded for the next box.
+    void let_go_of_box_connection();
+    // A shown box's zone is the one loaded already (the last box's): the new connection takes it as it is, with what
+    // load_zone gives a connection, instead of a load.
+    void reuse_zone_for_box();
     void start_box_window(std::size_t i, Clock::time_point now);
     void box_launch_action(ui::BoxLaunchAction action, int index);
     // The in-game Box Set window's sets (ui::BoxPickView): the picked set's characters, ticked for this run only, and
@@ -2247,6 +2271,12 @@ private:
     std::vector<BoxCopies::Box> box_display_boxes_;
     bool box_display_failed_ = false; // (said once in the log, not tried again until the set ends)
     std::set<std::string> box_display_refused_; // the box runs (epochs) whose other build was said
+    // The box shown (show_box), its character and world (its status's), and whether its copy is in conn_ yet.
+    std::optional<net::box::Epoch> box_shown_;
+    std::string box_shown_character_, box_shown_world_;
+    bool box_shown_taken_ = false;
+    float box_look_yaw_ = 0.0f; // the mouse's turn of the camera from the box's heading
+    Clock::time_point box_refused_said_{};
     ui::BoxPickView box_pick_view_;
     std::string box_pick_set_; // the set the in-game window shows ("" not picked yet)
     // The in-game window's ticks that differ from the set's own, by "<set>\n<account>" (lower case); this run only.

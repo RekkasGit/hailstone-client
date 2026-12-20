@@ -1,6 +1,7 @@
 // ClientApp: The player each frame: input, movement, camera.
 
 #include "app/client_app_internal.h"
+#include "app/box_view_input.h"
 
 #include "game/boats.h"
 #include "game/hit_landing.h"
@@ -266,6 +267,38 @@ void ClientApp::update_riding() {
     player_step_.update_riding(*conn_, mount_answers_);
 }
 
+void ClientApp::follow_box_player(float dt) {
+    // A box shown (step 3d): view only. The body is the box's: where its own state puts the player's spawn and facing
+    // its heading, never stepped here. The camera and the mouse's look are this window's (docs/research/
+    // headless-boxes.md, "Commands"): the camera turns with the box and the mouse turns it further round. The keys
+    // that touch only this window act (box_view_command: its windows, the chat input, the camera); any other press,
+    // the pad's and the scripts' too, is refused until step 4 sends it to the box.
+    script_keys_.clear();
+    script_key_release_.clear();
+    pad_events_.clear();
+    const game::Spawn* me = conn_->world().player();
+    if (!me) return;
+    floor_offset_ = me->heights.avatar_height;
+    feet_ = me->position - glm::vec3(0.0f, 0.0f, floor_offset_);
+    const float box_yaw = game::heading_to_yaw(me->heading);
+    yaw_ = box_yaw + box_look_yaw_;
+    update_mouse_look();
+    box_look_yaw_ = yaw_ - box_yaw;
+    step_move_ = glm::vec3(0.0f);
+    step_turn_ = step_pitch_ = 0.0f;
+    const bool keys = !ui_.wants_keyboard() && !zone_settling();
+    key_events_ = actions_ui_->process_keys(window_.input(), keys);
+    bool refused = false;
+    for (const auto& e : key_events_) {
+        if (!e.down) continue;
+        if (box_view_command(e.command)) key_command(e);
+        else refused = true;
+    }
+    key_events_.clear();
+    if (refused) refuse_box_input();
+    place_camera(dt, box_yaw);
+}
+
 void ClientApp::update_player(float dt) {
     using platform::Key;
     // SendTeleportIndexRequestAndWait @0x506560: the original sleeps in a loop that only delivers the network's
@@ -281,6 +314,10 @@ void ClientApp::update_player(float dt) {
         released.insert(released.end(), pad_events_.begin(), pad_events_.end());
         pad_events_.clear();
         movement_.apply_releases(released);
+        return;
+    }
+    if (conn_ && showing_box()) {
+        follow_box_player(dt);
         return;
     }
     if (conn_ && driven_eye_ != conn_->eye_id()) {
@@ -908,6 +945,10 @@ void ClientApp::update_player(float dt) {
         apply_camera_selection({distance > 0.0f ? game::kCameraWheelFollow : game::kCameraFirstPerson,
                                 distance, pad_camera_distance_});
     }
+    place_camera(dt);
+}
+
+void ClientApp::place_camera(float dt, std::optional<float> body_yaw) {
     // Drawn between the last two steps (core/step_clock.h): the camera is where the player was a share of a step ago
     // (1 - alpha of what the last step moved and turned); the mouse's turn since then is in yaw_ already. In
     // per-frame mode alpha is 1: where the step left it.
@@ -916,7 +957,7 @@ void ClientApp::update_player(float dt) {
     // The body (and the mount it rides) is drawn there too, not eased toward it as other spawns are: eased, it trailed
     // the camera by a twelfth of a second, which showed most when strafing in the camera behind the player.
     conn_->set_player_drawn(feet_ + glm::vec3(0.0f, 0.0f, floor_offset_) - behind * step_move_,
-                            game::yaw_to_heading(yaw_ - behind * step_turn_));
+                            game::yaw_to_heading(body_yaw.value_or(yaw_ - behind * step_turn_)));
     const bool wheel_follow = camera_type_ == game::kCameraWheelFollow;
     camera_.yaw = yaw_ - behind * step_turn_ + (wheel_follow ? chase_heading_ : 0.0f);
     const float orbit_pitch = wheel_follow ? wheel_follow_pitch_offset_ : 0.0f;

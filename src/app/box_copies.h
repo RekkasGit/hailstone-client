@@ -112,6 +112,8 @@ public:
         net::box::Epoch epoch{};
         std::uint16_t port = 0;
         std::string character;
+        std::string world{};   // its status's (a window showing it finds the character's folder by it)
+        std::string account{}; // the set's entry it plays (the caller's: box_from_status leaves it empty)
         bool operator==(const Box&) const = default;
     };
     // The box a status names, when the display may reach it: it says where its link listens, under an epoch, and runs

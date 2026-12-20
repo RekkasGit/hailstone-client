@@ -91,7 +91,15 @@ function BL.Table(v, s, height)
     end
     ui.TableNextColumn()
     if r.running then
-      if ui.SmallButton("Focus") then do_("focus", i) end
+      -- A headless box has no window of its own: this window shows it (view only), and Hide stops.
+      if r.headless and r.shown then
+        if ui.SmallButton("Hide") then do_("hide") end
+      elseif ui.SmallButton(r.headless and "Show" or "Focus") then
+        do_("focus", i)
+      end
+      if r.headless and ui.IsItemHovered() then
+        ui.SetTooltip(r.shown and "Stop showing this box here" or "Show this box in this window (view only)")
+      end
       if not r.self then
         ui.SameLine()
         if ui.SmallButton("Close") then do_("close", i) end

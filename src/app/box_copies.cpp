@@ -467,7 +467,7 @@ std::optional<BoxCopies::Box> BoxCopies::box_from_status(const BoxStatus& status
                                 ", the display " + std::string(build);
         return std::nullopt;
     }
-    return Box{*epoch, status.stream_port, status.character};
+    return Box{*epoch, status.stream_port, status.character, status.world};
 }
 
 std::optional<BoxCopies::CopyState> BoxCopies::copy_state() const {

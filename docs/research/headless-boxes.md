@@ -1026,10 +1026,42 @@ Measurements are made in the step whose decision they inform, not before any cod
      - Tested against the mock over the link: the shown connection is the copy's, with its zone to load once; let go
        of, the copy goes back unbuilt; held, it is dropped, the held connection is fed no more, and the kept copy is
        built again equal to the box's; the box gone is said once.
-   - 3d-2, the window. A launcher window attaches (from the launch panel's row, and by `/foreground`): `conn_` from
-     `shown()`, the server's overlay, the zone loaded, the UI and the sheet built again, the box's lines to the chat
-     (not the copy's `poll_chat`), the body not stepped, input refused, a camp or lost link detaching; `enter_zone`'s
-     character side effects (the log file, autorun scripts, writes to the box's files) skipped. Checked live.
+   - 3d-2, the window (client_app_box.cpp `show_box` / `hide_box` / `update_box_shown`). Checked live on Windows
+     against `hailstone_mock_server` (2026-12-19): a launcher window shows a box (Plane of Knowledge, the NPCs moving,
+     the chat lines), opens its windows, turns the camera, and attaches and detaches again and again; moving and
+     commands are refused (step 4):
+     - A launcher window (`cannot_show_box`: no character of its own) shows a box from its row's Show (the launch
+       panel's Focus on a headless row; Hide stops) and on its `/foreground`, which raises the window too. Another
+       box shown first lets go of the last.
+     - The launcher's set applies its server's profile (the asset overlay) before the copies read the game files.
+     - The box's status gains `world`; `BoxCopies::Box` its `world` and the set's `account`. The character's folder
+       is found as for a login (the set's server's profile, the box's world).
+     - Once a frame (`update_box_shown`, before `update_connection`): the copy into `conn_` when it comes or is built
+       again (the zone loaded again then), the box gone said and left. From there the usual path loads the zone,
+       enters it and builds the UI.
+     - The chat windows take the box's lines (`BoxCopies::take_chat`), the copy's own let go of.
+     - `follow_box_player`: the body is the box's (its spawn's position and heading), never stepped. The camera and
+       mouse look are the window's: it turns with the box, and the mouse turns it further round (`place_camera`,
+       split out of `update_player`, draws the body at the box's heading). The keys that touch only the window act
+       (`app/box_view_input.h` `box_view_command`: its windows, the chat input, the cameras, hot bar pages, a
+       screenshot; not the spell book, which sits the player); any other press, the pad's and scripts' too, is
+       refused.
+     - Typed lines refused ("This character is played by its box.", once a second at most).
+     - Nothing of the character written: the log stays the window's, no autorun scripts, hot buttons and socials read
+       only (`ActionsUi::set_read_only`). The window's layout is its own and saved.
+     - Leaving (Hide, another box, the box gone, a camp or a return to the login screen, the window closed): the
+       connection let go of before the copy goes back, with every callback the window gave it cleared (the worker
+       would otherwise run them on its thread) and what the window keeps per spawn of it; the login screen.
+     - The zone stays loaded on leaving (the next box shown is most likely in it): a box shown in the zone loaded is
+       entered without a load (`reuse_zone_for_box`: its door particles, its spawns on the floor, the world scene),
+       any other zone loads as usual, and the zone goes when the set's boxes do (`close_box_display`) or a login
+       loads its own. Found live: showing a box again after Hide waited for the whole zone's load.
+     - Not refused yet: the UI windows' own actions (a click in the inventory acts on the copy alone, until the box's
+       possessions next change), clicks in the world (a target the box's own state replaces).
+     - A set's entries are marked as boxes by a Box checkbox on each row (Modern; All as boxes / All as windows for
+       the set, and As boxes / As windows for a selection), kept per entry in boxsets.ini as before.
+     - To streamline (the user, after the live check): setting up a launcher set of boxes and finding Show takes
+       too many steps.
    - 3e, measured: the wait from attach to the first frame drawn, in the same zone and in another; the frame time with
      the attached copy's stream applied on the frame.
 4. **Commands:** management commands (switch character, camp, quit) to any box over the mesh; slash commands and

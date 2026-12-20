@@ -93,6 +93,7 @@ std::string box_status_text(const BoxStatus& status) {
         ini.set("Box", "stream_port", std::to_string(status.stream_port));
         ini.set("Box", "epoch", one_line(status.epoch));
         ini.set("Box", "build", one_line(status.build));
+        ini.set("Box", "world", one_line(status.world));
     }
     return ini.to_string();
 }
@@ -116,6 +117,7 @@ std::optional<BoxStatus> parse_box_status(std::string_view text) {
         s.stream_port = *port;
         s.epoch = ini.get_string("Box", "epoch");
         s.build = ini.get_string("Box", "build");
+        s.world = ini.get_string("Box", "world");
     }
     return s;
 }

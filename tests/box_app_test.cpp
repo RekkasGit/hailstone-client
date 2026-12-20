@@ -25,6 +25,8 @@
 #include "app/box_copies.h"
 #include "app/box_launcher.h"
 #include "app/box_stream_link.h"
+#include "app/box_view_input.h"
+#include "game/mechanics/controls.h"
 #include "app/login_launch.h"
 #include "core/ui_revision.h"
 #include "game/coords.h"
@@ -229,6 +231,22 @@ struct CopyRig {
 };
 
 } // namespace
+
+TEST_CASE("box: a window showing a box takes the keys that touch only itself, and refuses the rest") {
+    using C = game::KeyCommand;
+    const auto ok = [](C c) { return app::box_view_command(static_cast<int>(c)); };
+    // This window's: its windows, the chat input, the camera, the hot bars' pages, a screenshot.
+    for (const C c : {C::INVENTORY, C::TOGGLE_OPTIONSWIN, C::CLOSE_TOP_WINDOW, C::FULLSCREEN, C::CHASE_CAMERA,
+                      C::TOGGLECAM, C::MOUSELOOK, C::HOTPAGE1_1, C::HOTPAGE10_10, C::SCREENCAP, C::REPLY})
+        CHECK(ok(c));
+    CHECK(app::box_view_command(game::kChatKeyFirst));
+    CHECK(app::box_view_command(app::kInventoryManagerCommand));
+    // The box's (step 4 sends them): moving, targeting, attacking, a hot button, sitting, the spell book (it sits).
+    for (const C c : {C::TARGETME, C::CLEAR_TARGET, C::AUTOPRIM, C::HOT1_1, C::SIT_STAND, C::CAMP, C::SPELLBOOK,
+                      C::CONSIDER, C::USE})
+        CHECK_FALSE(ok(c));
+    CHECK_FALSE(app::box_view_command(game::mechanics::kCmdForward));
+}
 
 TEST_CASE("box: arguments are a box window's") {
     auto o = parse({"--server", "mock", "--account", "tester", "--character", "Gennro", "--world", "Mock EQEmu",

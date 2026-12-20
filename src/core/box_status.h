@@ -59,6 +59,9 @@ struct BoxStatus {
     // The build it runs (core/build_info.h build_version), with the port: a display attaches only to a box of its own
     // build, since both decode the same packets.
     std::string build;
+    // The world it plays (its login's), with the port: a display showing the box finds the character's folder by it
+    // (core/character_files.h).
+    std::string world;
 };
 
 std::int64_t box_now_seconds(); // the time a status is written with

@@ -1144,6 +1144,11 @@ if(HAILSTONE_CLANG_TIDY)
   set_target_properties(hailstone PROPERTIES CXX_CLANG_TIDY "${HAILSTONE_TIDY_COMMAND}")
 endif()
 target_link_libraries(hailstone PRIVATE hailstone_engine)
+# The window's own sources (ClientApp's members and their inline code in client_app_internal.h) outgrow MSVC's default
+# object file in a Debug build (C1128, too many sections).
+if(MSVC)
+  target_compile_options(hailstone PRIVATE /bigobj)
+endif()
 set_target_properties(hailstone PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}$<0:>)
 hailstone_separate_symbols(hailstone)
 # A box: one character played without a window or GPU (docs/research/headless-boxes.md), beside the client.

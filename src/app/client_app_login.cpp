@@ -646,6 +646,7 @@ void ClientApp::make_effect_renderers() {
 }
 
 void ClientApp::back_to_login(std::string message, bool is_error) {
+    if (showing_box()) hide_box(); // (the box's copy let go of as a box's, nothing of its character written)
     if (!is_error && screen_ == Screen::Characters && conn_) conn_->quit_character_select();
     // A new login's character list cannot confirm a creation that timed out on the previous connection.
     creating_ = false;
@@ -1005,6 +1006,11 @@ void ClientApp::start_game(const net::WorldTicket& ticket) {
 }
 
 void ClientApp::camp_finished(std::uint32_t kind) {
+    if (showing_box()) {
+        // (a shown box's copy sends nothing: a camp that finished in it is no camp of the box's; step 4 sends /camp on)
+        hide_box();
+        return;
+    }
     if (kind == 1) {
         // /camp desk: exit reason 0x1e5 with the quit flag at 0xdd2664 1, and WinMain leaves its front-end loop.
         log::info("camped out to the desktop: quitting");
@@ -1061,6 +1067,14 @@ void ClientApp::window_close_request() {
     // disconnected one run no window procedure in the original (their loops wait or Sleep), so the request waits in
     // the message queue until the next screen handles it: in game a /camp desktop, at character select a quit. A
     // second request while still loading quits at once (the original's window would only be killed as hung).
+    if (showing_box()) {
+        // A box shown (step 3d): the character is its box's, which plays on. The window stops showing it and quits,
+        // as a launcher window at the login screen does.
+        log::info("window close request while showing a box: quitting (the box plays on)");
+        hide_box();
+        quit_ = true;
+        return;
+    }
     if (screen_ == Screen::Loading) {
         if (close_pending_) {
             log::info("window close request again on a loading screen: quitting");
@@ -1334,8 +1348,25 @@ void ClientApp::update_connection() {
     case S::Idle:
         break;
     }
-    if (auto z = conn_->take_zone_to_load()) load_zone(*z);
-    while (auto c = conn_->poll_chat()) {
+    if (auto z = conn_->take_zone_to_load()) {
+        // A box shown in the zone the last box's left loaded: kept (step 3d), not loaded again.
+        if (showing_box() && zone_ && *z == loaded_zone_name_) reuse_zone_for_box();
+        else load_zone(*z);
+    }
+    // A box shown (step 3d): its own lines, the copy's let go of (docs/research/headless-boxes.md, "Chat").
+    std::vector<net::ChatEvent> box_lines;
+    std::size_t box_line = 0;
+    if (showing_box()) {
+        while (conn_->poll_chat()) {
+        }
+        if (box_copies_) box_lines = box_copies_->take_chat();
+    }
+    const auto next_line = [&]() -> std::optional<net::ChatEvent> {
+        if (!showing_box()) return conn_->poll_chat();
+        if (box_line < box_lines.size()) return std::move(box_lines[box_line++]);
+        return std::nullopt;
+    };
+    while (auto c = next_line()) {
         // Hailstone: MacroQuest's /filter name hides a game line by its text (not a plugin's or script's, which MQ's
         // dsp_chat detour never sees). Hidden from the chat windows only, a deliberate difference: MQ drops it before
         // plugins' OnIncomingChat and the EQ log too, so a filter could silently stop a plugin; here they had it.
