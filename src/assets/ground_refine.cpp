@@ -4,6 +4,8 @@
 #include <cmath>
 #include <unordered_map>
 
+#include "core/ascii_case.h"
+
 namespace hailstone::assets {
 
 namespace {
@@ -43,6 +45,7 @@ WeldKey weld_key(const glm::vec3& p) {
 struct Face {
     std::uint32_t mesh = 0, first = 0; // the triangle's first index in terrain[mesh]
     std::uint32_t w[3] = {};           // welded corners
+    bool trunk = false;
     glm::vec3 n{0.0f};                 // the lit side's unit normal
 };
 
@@ -99,6 +102,8 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
         face_of[mi].assign(mesh.indices.size() / 3, -1);
         for (const MeshPart& part : mesh.parts) {
             if (!is_ground(mesh, part)) continue;
+            const auto& frames = mesh.materials[part.material].frames;
+            const bool bark = options.round_trunks && frames.size() == 1 && iglob("*bark*", frames.front());
             const std::size_t end = std::min<std::size_t>(std::size_t{part.first_index} + part.index_count, mesh.indices.size());
             for (std::size_t i = part.first_index; i + 3 <= end; i += 3) {
                 const Vertex* v[3];
@@ -121,6 +126,7 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                 f.mesh = static_cast<std::uint32_t>(mi);
                 f.first = static_cast<std::uint32_t>(i);
                 f.n = n;
+                f.trunk = bark && std::abs(n.z) < 0.35f;
                 for (int k = 0; k < 3; ++k) {
                     auto [it, added] = weld.try_emplace(weld_key(v[k]->position), static_cast<std::uint32_t>(welded.size()));
                     if (added) welded.push_back(v[k]->position);
@@ -154,6 +160,9 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
         return std::acos(std::clamp(glm::dot(a, b), -1.0f, 1.0f));
     };
     const float crease_cos = std::cos(glm::radians(std::clamp(options.crease_degrees, 0.0f, 180.0f)));
+    // Five-sided trunks turn 72 degrees between facets. Keep caps, platforms and other materials
+    // at the usual crease threshold. Shared edge subdivision still requires matching normals.
+    const float trunk_cos = std::min(crease_cos, std::cos(glm::radians(78.0f)));
     std::vector<glm::vec3> corner_n(faces.size() * 3);
     for (std::size_t fi = 0; fi < faces.size(); ++fi)
         for (int k = 0; k < 3; ++k) {
@@ -161,7 +170,8 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
             glm::vec3 sum(0.0f);
             for (std::uint32_t j = start[w]; j < start[w + 1]; ++j) {
                 const Face& g = faces[around[j]];
-                if (glm::dot(g.n, faces[fi].n) >= crease_cos) sum += corner_angle(g, w) * g.n;
+                const float threshold = faces[fi].trunk && g.trunk ? trunk_cos : crease_cos;
+                if (glm::dot(g.n, faces[fi].n) >= threshold) sum += corner_angle(g, w) * g.n;
             }
             const float len = glm::length(sum);
             corner_n[fi * 3 + static_cast<std::size_t>(k)] = len > 1e-6f ? sum / len : faces[fi].n;
@@ -229,7 +239,7 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
     struct WallBevel {
         int k;
         glm::vec3 normal;
-        float rail_weight, apex_t;
+        float rail_weight, apex_t, inset;
     };
     std::unordered_map<std::uint32_t, WallBevel> bevels;
     constexpr float rail_width = 0.18f, end_fraction = 0.1f, inset = 0.065f;
@@ -245,6 +255,14 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
             if (std::abs(first.n.z) > 0.001f || std::abs(second.n.z) > 0.001f) continue;
             const glm::vec3 normal = glm::normalize(first.n + second.n);
             WallBevel pair[2]{};
+            // Use the narrower face to size both sides of a post. Leave very thin trim alone.
+            float width = rail_width;
+            for (int side = 0; side < 2; ++side) {
+                const auto& face = faces[u.face[side]];
+                const auto opposite = face.w[(u.k[side] + 2) % 3];
+                width = std::min(width, 0.09f * glm::length(glm::vec2(welded[opposite] - welded[lo])));
+            }
+            if (width < 0.05f) continue;
             bool fits = true;
             for (int side = 0; side < 2; ++side) {
                 const auto index = u.face[side];
@@ -257,16 +275,16 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                 const glm::vec3 ac = welded[face.w[(k + 2) % 3]] - welded[face.w[k]];
                 // The opposite vertex must be behind the other wall. Reject inside corners and thin slivers.
                 const glm::vec3 along = welded[face.w[(k + 1) % 3]] - welded[face.w[k]];
-                if (glm::dot(ac, faces[u.face[1 - side]].n) >= -rail_width ||
+                if (glm::dot(ac, faces[u.face[1 - side]].n) >= -width ||
                     glm::dot(glm::cross(along, ac), face.n) >= 0.0f) {
                     fits = false;
                     break;
                 }
-                const float fraction = rail_width / glm::length(glm::vec2(ac));
+                const float fraction = width / glm::length(glm::vec2(ac));
                 const float apex = ac.z / along.z;
                 // Both rail samples must lie strictly inside ABC (positive barycentric weights).
                 if (!(fraction * std::max(apex, 1.0f - apex) < end_fraction * 0.95f)) fits = false;
-                pair[side] = {k, normal, fraction, apex};
+                pair[side] = {k, normal, fraction, apex, inset * (width / rail_width)};
             }
             if (!fits) continue;
             for (int side = 0; side < 2; ++side) bevels.emplace(u.face[side], pair[side]);
@@ -381,7 +399,7 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                         w[b] = t;
                         // Both faces evaluate the seam in the same order, even with fused multiply-add.
                         const int lo = f.w[a] < f.w[b] ? a : b, hi = lo == a ? b : a;
-                        const glm::vec3 pos = w[lo] * P[lo] + w[hi] * P[hi] - inset * bevel.normal;
+                        const glm::vec3 pos = w[lo] * P[lo] + w[hi] * P[hi] - bevel.inset * bevel.normal;
                         seam[j] = make_vertex(w[0], w[1], w[2], pos);
                         out.vertices[seam[j]].normal = bevel.normal;
                         w[apex] = bevel.rail_weight;

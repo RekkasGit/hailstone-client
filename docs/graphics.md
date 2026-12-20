@@ -3350,6 +3350,18 @@ as joints and dark lines on other masonry as joints. Painted highlights and shad
 mislead it. Relief fades with distance, at grazing angles and as the detail becomes too
 small to resolve. Silhouettes, depth buffer values and collision stay unchanged.
 
+#### Experimental rounded trunks
+
+With smoothed ground on, set `display.round_trunks=1` before loading a classic zone or use
+`--round-trunks` in the viewer. Try `--zone gfaydark --pos -496 -158 1 --look 90 8 --lighting modern --time 8`.
+The option defaults off. It applies to steep, solid, opaque terrain faces whose single texture name
+contains `bark`. This catches Greater Faydark's large trees built into the zone. Placed tree models
+and their replacements keep their own shapes.
+
+Between those faces the smoothing angle increases from 45 to 78 degrees so five- and six-sided
+trunks can curve. The usual shared-edge and displacement limits still apply. Caps and platforms
+keep the ordinary crease threshold. Collision and movement use the original triangles.
+
 #### Experimental wall bevels
 
 Set `display.wall_bevels=1` in hailstone.ini before loading a zone, or use `--wall-bevels` in the viewer.
@@ -3357,10 +3369,11 @@ The option defaults off and requires smoothed ground. In North Qeynos, try
 `--zone qeynos2 --pos 0 0 300 --stand --look 35 3 --lighting modern --time 16`.
 
 On classic zone geometry the two flat, opaque, solid faces at an exposed vertical corner can share a
-narrow rounded edge. Both must fit the cut. The strip reaches 0.18 units along each wall, meets 0.065
-units inside the old edge and tapers to the original endpoints. This preserves the surrounding triangles
+narrow rounded edge. Both must fit the cut. The strip reaches up to 0.18 units along each wall and tapers to
+the original endpoints. Its width is limited to 9% of the narrower face, so Kelethin's railing posts
+get a smaller bevel. The inset scales with the width up to 0.065 units. This preserves the surrounding triangles
 and each side's own texture coordinates and baked light. Each eligible pair becomes fourteen triangles.
-Inside corners, short or narrow faces, curved terrain, placed models and EQG geometry keep their existing
+Inside corners, strips below 0.05 units wide, short edges, curved terrain, placed models and EQG geometry keep their existing
 shape. Movement and line of sight still use the original geometry.
 
 #### Smoothed ground: curved edges
@@ -3991,6 +4004,7 @@ labels.
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
 | `display.classic_relief` | 0, 1 | 0 | inferred relief on classic timber and stone in modern lighting, zone load, viewer `--classic-relief` |
 | `display.classic_detail` | 0, 1 | 0 | extra grain on original classic textures in modern lighting, zone load, viewer `--classic-detail` |
+| `display.round_trunks` | 0, 1 | 0 | experimental rounding of classic bark geometry with smoothed ground, zone load, viewer `--round-trunks` |
 | `display.wall_bevels` | 0, 1 | 0 | experimental vertical corner bevels with smoothed ground, applied on zone load, viewer `--wall-bevels` |
 | `display.smooth_ground` | 0, 1 | 1 | classic zone's ground drawn smooth and curved (Smoothed ground); zone load; viewer `--no-smooth-ground` |
 | `display.tree_detail` | 50 to 200 | 100 | how far replacement models (generated trees) keep nearer levels of detail, % of their own distances (Tree Detail Distance); viewer `--tree-detail` |

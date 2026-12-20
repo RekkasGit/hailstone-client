@@ -356,6 +356,46 @@ TEST_CASE("qeytoqrg's smoothed ground has no cracks" * doctest::skip(!hailstone:
     CHECK(once <= flat_once);
 }
 
+TEST_CASE("round trunks curves bark between facets and keeps both ends of the trunk fixed") {
+    Zone z;
+    auto& m = z.terrain.emplace_back();
+    m.materials = {material("KBark")};
+    for (int i = 0; i < 6; ++i) {
+        const float angle = glm::radians(60.0f * static_cast<float>(i));
+        for (float h : {0.f, 10.f}) {
+            Vertex v;
+            v.normal = {std::cos(angle), std::sin(angle), 0};
+            v.position = 4.0f * v.normal + glm::vec3(0, 0, h);
+            m.vertices.push_back(v);
+        }
+    }
+    for (std::uint32_t a = 0; a < 12; a += 2) {
+        const auto b = (a + 2) % 12;
+        m.indices.insert(m.indices.end(), {a, a + 1, b, b, a + 1, b + 1});
+    }
+    m.parts.emplace_back().index_count = 36;
+    bool rounded = false;
+    SUBCASE("wooden walls keep their sharp corners") { m.materials[0] = material("wood"); }
+    SUBCASE("animated bark stays flat") { m.materials[0].frames.push_back("bark2.bmp"); }
+    SUBCASE("single frame bark") { rounded = true; }
+    CHECK(refine_ground(z).triangles == 12);
+    const auto before = drawn_edges(z);
+    const auto stats = refine_ground(z, {.round_trunks = true});
+    if (!rounded) {
+        CHECK(stats.triangles == 12);
+        return;
+    }
+    CHECK(stats.curved_edges == 6);
+    CHECK(stats.max_offset > 0.1f);
+    CHECK(stats.max_offset <= 1.f);
+    CHECK(m.vertices.size() == 12);
+    const auto after = drawn_edges(z);
+    for (const auto& [edge, count] : before)
+        if (count == 1) CHECK(after.contains(edge));
+    for (const auto& [edge, count] : after)
+        if (count == 1) CHECK(before.contains(edge));
+}
+
 TEST_CASE("wall bevels share their seam across meshes and leave collision and the outer boundary intact") {
     Zone z;
     const glm::vec3 a(0, 0, 0), b(0, 0, 10);
@@ -382,14 +422,22 @@ TEST_CASE("wall bevels share their seam across meshes and leave collision and th
             for (auto& v : m.vertices) v.normal = -v.normal;
         }
         CHECK(refine_ground(z, options).beveled_edges == 0);
-        return;
     }
     SUBCASE("thin wall, masked wall or third incident face") {
         SUBCASE("thin") { z.terrain[1].vertices[2].position.y = -0.5f; }
         SUBCASE("masked") { z.terrain[1].materials[0].blend = BlendMode::Masked; }
         SUBCASE("non-manifold") { wall(a, b, {-3, 0, 0}, {0, 1, 0}); }
         CHECK(refine_ground(z, options).beveled_edges == 0);
-        return;
+    }
+    SUBCASE("a narrow post gets the same smaller inset on both faces") {
+        z.terrain[1].vertices[2].position.y = -1.f;
+        const auto stats = refine_ground(z, options);
+        REQUIRE(stats.beveled_edges == 1);
+        CHECK(stats.max_offset == doctest::Approx(0.0325).epsilon(0.0001));
+        std::size_t boundary = 0;
+        for (const auto& [edge, count] : drawn_edges(z))
+            if (count == 1) ++boundary;
+        CHECK(boundary == 4);
     }
     SUBCASE("convex corner") {
         CHECK(refine_ground(z).triangles == 2);
@@ -440,4 +488,20 @@ TEST_CASE("North Qeynos wall bevels preserve mesh boundaries" * doctest::skip(!h
     for (const auto& [edge, count] : beveled)
         if (count == 1 && !original.contains(edge)) ++gaps;
     CHECK(gaps == 0);
+}
+
+TEST_CASE("Greater Faydark trunk curves and post bevels keep the existing mesh boundaries" *
+          doctest::skip(!hailstone::test::game_dir())) {
+    if (!test::game_file("gfaydark.s3d")) return;
+    Zone z = load_classic_zone(*test::game_dir(), "gfaydark");
+    const auto base = refine_ground(z);
+    auto original = drawn_edges(z);
+    std::erase_if(original, [](const auto& entry) { return entry.second != 1; });
+    const auto revised = refine_ground(z, {.wall_bevels = true, .round_trunks = true});
+    CHECK(revised.beveled_edges > 0);
+    CHECK(revised.curved_edges > base.curved_edges);
+    CHECK(revised.max_offset <= 1.001f);
+    auto updated = drawn_edges(z);
+    std::erase_if(updated, [](const auto& entry) { return entry.second != 1; });
+    CHECK((updated == original));
 }

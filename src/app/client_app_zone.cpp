@@ -66,7 +66,8 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         // which stands on it.
         if (config_.get_bool("display.smooth_ground", true)) {
             const bool bevels = config_.get_bool("display.wall_bevels", false);
-            const auto r = assets::refine_ground(*zone_, {.wall_bevels = bevels});
+            const bool trunks = config_.get_bool("display.round_trunks", false);
+            const auto r = assets::refine_ground(*zone_, {.wall_bevels = bevels, .round_trunks = trunks});
             if (bevels) log::info("wall bevels: {} edges", r.beveled_edges);
             log::info("smoothed ground: {} triangles drawn as {}, {} curved edges, at most {:.2f} units off",
                       r.ground_triangles, r.triangles, r.curved_edges, r.max_offset);

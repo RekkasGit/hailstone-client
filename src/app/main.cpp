@@ -129,6 +129,7 @@ struct Options {
     std::vector<hailstone::render::FireSource> fires; // --fire X Y Z H W: flames placed by hand (modern)
     bool no_fire = false;                         // --no-fire: the modern lighting without its flames (timing)
     bool no_grass = false;                        // --no-grass: the viewer without the zone's flora
+    bool round_trunks = false;
     bool wall_bevels = false;
     bool classic_detail = false;
     bool classic_relief = false;
@@ -357,6 +358,7 @@ void usage() {
         "                     viewer draws flora with --lighting modern only\n"
         "  --classic-relief   viewer: infer relief on classic timber and stone in modern lighting (experimental)\n"
         "  --classic-detail   viewer: add surface grain to original zone textures in modern lighting (experimental)\n"
+        "  --round-trunks     viewer: curve classic bark surfaces with smoothed ground (experimental)\n"
         "  --wall-bevels      viewer: bevel exposed classic wall corners with smoothed ground (experimental)\n"
         "  --no-smooth-ground viewer: draw the zone's ground as the file's flat triangles (display.smooth_ground off)\n"
         "  --flora-distance U viewer: draw the flora U units round the camera (400 .. 1200; default 400)\n"
@@ -584,6 +586,8 @@ Options parse_args(int argc, char** argv) {
             o.classic_relief = true;
         } else if (arg("--classic-detail")) {
             o.classic_detail = true;
+        } else if (arg("--round-trunks")) {
+            o.round_trunks = true;
         } else if (arg("--wall-bevels")) {
             o.wall_bevels = true;
         } else if (arg("--no-smooth-ground")) {
@@ -1371,7 +1375,8 @@ int main(int argc, char** argv) {
             auto t0 = std::chrono::steady_clock::now();
             zone = assets::load_zone(game, opts.zone);
             if (!opts.no_smooth_ground) {
-                const auto r = assets::refine_ground(*zone, {.wall_bevels = opts.wall_bevels});
+                const auto r = assets::refine_ground(*zone, {.wall_bevels = opts.wall_bevels,
+                                                               .round_trunks = opts.round_trunks});
                 if (opts.wall_bevels) log::info("wall bevels: {} edges", r.beveled_edges);
                 log::info("smoothed ground: {} triangles drawn as {}, {} curved edges, at most {:.2f} units off",
                           r.ground_triangles, r.triangles, r.curved_edges, r.max_offset);
