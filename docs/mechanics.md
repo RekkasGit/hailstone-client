@@ -829,6 +829,11 @@ A stack split from inventory needs the original stack and a free cursor.
 `can_use_item`: class, then deity 6857, level 136, race 6856 (skipped for type 20), prestige; refusals print for a
 player. Auto-inventory equips only what passes it.
 
+For two-handed weapons (1/4/35), shields (8) and augments (54), the item display checks class directly when
+colouring the name (RoF2 BuildItemInfo @0x6a9d82 calls CanUseItem @0x44c430). A match with any class in the
+server-supplied multiclass mask passes the class check. The name is green if usable, purple if only prestige
+blocks use and red otherwise. A server extension can bypass these checks with `items_any_class`.
+
 Auto-inventory (`GameConnection::auto_inventory`, AutoInventoryCursorItem @004fe090; `/autoinventory`, the doll, the
 Auto button):
 
