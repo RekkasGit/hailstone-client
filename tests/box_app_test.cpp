@@ -23,6 +23,7 @@
 
 #include "app/box_app.h"
 #include "app/box_copies.h"
+#include "app/box_frame_cost.h"
 #include "app/box_launcher.h"
 #include "app/box_stream_link.h"
 #include "app/box_view_input.h"
@@ -1846,4 +1847,147 @@ TEST_CASE("box: a synthetic busy zone through the box's log and into a copy (sma
 TEST_CASE("box: step 2f's measurements of a synthetic busy zone (HAILSTONE_BOX_BENCH)") {
     if (!std::getenv("HAILSTONE_BOX_BENCH")) return;
     run_busy_zone(BusyZone{}, true);
+}
+
+namespace {
+
+// Step 3e's measurements (docs/research/headless-boxes.md): the busy zone of 2f, through the link to the display's
+// BoxCopies, attached. How long Show takes to hand the copy to the frame (none kept yet, and kept), and what applying
+// the stream costs the frame: BoxCopies::update timed once a frame. `print`: frames 60 a second and each tick a real
+// 100 ms, with EQ_GAME_DIR's game files when set; otherwise a frame each pass, as fast as it goes.
+void run_attached_busy_zone(const BusyZone& z, bool print) {
+    using Clock = std::chrono::steady_clock;
+    const auto ms_since = [](Clock::time_point t0) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    };
+    const GameDir* files = print ? game_dir() : nullptr;
+    BoxRig rig("Gennro", MockConfig::standard(), files);
+    const GameDir& game = files ? *files : rig.game;
+    std::string error;
+    auto copies = app::BoxCopies::open(game, quick_options(), error);
+    REQUIRE_MESSAGE(copies, error);
+    auto link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    const net::box::Epoch epoch = link->epoch();
+    link->set_display(copies->port());
+    copies->set_boxes({{epoch, link->port(), "Gennro"}});
+
+    app::BoxFrameCost cost;
+    const auto frame_interval = std::chrono::microseconds(print ? 16667 : 0);
+    Clock::time_point next_frame{};
+    // The window's frame: BoxCopies::update, timed (as ClientApp::update_box_shown times it) while attached.
+    const auto frame = [&] {
+        const auto now = Clock::now();
+        if (now < next_frame) return;
+        next_frame = now + frame_interval;
+        const auto t0 = Clock::now();
+        const auto u = copies->update(t0);
+        if (copies->attached_box()) cost.add(ms_since(t0), u.messages);
+    };
+    const auto pass = [&] {
+        link->update();
+        rig.step();
+        link->wait(1);
+        frame();
+    };
+    const auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    const auto frame_same = [&] {
+        const app::BoxCopy* c = copies->attached();
+        return c && c->valid() && c->connection() &&
+               copy_differences(*rig.box.connection(), *c->connection()).empty();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    REQUIRE(until([&] { return copies->own_states().contains(epoch); }));
+    for (int i = 0; i < z.spawns; ++i)
+        rig.server.zone.send_reliable(net::encode(make_spawn("Orc_pawn" + std::to_string(i),
+                                                             kBusyFirstSpawn + static_cast<std::uint32_t>(i), 1, 54,
+                                                             2.0f * static_cast<float>(i), 0.0f, 0.0f)));
+    REQUIRE(until([&] {
+        return rig.box.connection()->world().spawns.count(kBusyFirstSpawn + static_cast<std::uint32_t>(z.spawns) - 1) > 0;
+    }));
+
+    // 1. Show with no copy kept: the watch, the catch-up built on the worker, the hand-over to the frame.
+    auto t0 = Clock::now();
+    copies->attach(epoch);
+    REQUIRE(until([&] { return copies->attached() != nullptr; }));
+    const double cold_ms = ms_since(t0);
+    REQUIRE(until(frame_same));
+
+    // 2. Attached in the busy zone: the stream applied on the frame.
+    cost = {};
+    for (int t = 0; t < z.ticks; ++t) {
+        const auto tick_start = Clock::now();
+        for (const auto& p : busy_tick(z, t)) rig.server.zone.send_reliable(p);
+        REQUIRE(until([&] {
+            const app::BoxCopy* c = copies->attached();
+            if (!c || !c->connection()) return false;
+            const auto& spawns = c->connection()->world().spawns;
+            const auto it = spawns.find(kBusyFirstSpawn);
+            return it != spawns.end() && it->second.hp_percent == busy_marker(t);
+        }));
+        if (print)
+            while (Clock::now() < tick_start + std::chrono::milliseconds(100)) pass(); // (the frames go on)
+    }
+    REQUIRE(until(frame_same));
+    CHECK(cost.messages > 0);
+    CHECK(cost.frames > 0);
+    CHECK(cost.max_ms >= cost.busy_average_ms());
+    if (print)
+        std::printf("BOX_BENCH,phase=attached_frames,frames=%zu,idle_frames=%zu,messages=%zu,"
+                    "busy_frame_avg_ms=%.4f,frame_max_ms=%.4f,total_ms=%.3f\n",
+                    cost.frames, cost.idle, cost.messages, cost.busy_average_ms(), cost.max_ms, cost.total_ms);
+
+    // 3. Hidden, then shown again: the kept copy handed back to the frame, not built again.
+    copies->attach(std::nullopt);
+    REQUIRE(until([&] {
+        const auto st = copies->copy_state();
+        return st && st->valid && !st->lent;
+    }));
+    t0 = Clock::now();
+    copies->attach(epoch);
+    REQUIRE(until([&] { return copies->attached() != nullptr; }));
+    const double kept_ms = ms_since(t0);
+    REQUIRE(until(frame_same));
+    CHECK(copies->attached()->builds() == 1);
+    if (print)
+        std::printf("BOX_BENCH,game_files=%s,attach_to_handover_cold_ms=%.3f,attach_to_handover_kept_ms=%.3f\n",
+                    files ? "EQ_GAME_DIR" : "none", cold_ms, kept_ms);
+}
+
+} // namespace
+
+TEST_CASE("box: the frame cost of a shown box's stream: busy frames averaged, idle ones counted apart") {
+    app::BoxFrameCost c;
+    CHECK(c.busy_average_ms() == 0.0);
+    c.add(0.5, 3);
+    c.add(0.01, 0);
+    c.add(1.5, 1);
+    CHECK(c.frames == 2);
+    CHECK(c.idle == 1);
+    CHECK(c.messages == 4);
+    CHECK(c.max_ms == 1.5);
+    CHECK(c.busy_average_ms() == doctest::Approx(1.0));
+    CHECK(c.total_ms == doctest::Approx(2.01));
+}
+
+TEST_CASE("box: a synthetic busy zone attached, the stream applied on the frame (small)") {
+    if (!platform::ZmqPubSub::available()) {
+        MESSAGE("built without ZeroMQ: the stream link is not tested");
+        return;
+    }
+    BusyZone z;
+    z.spawns = 20;
+    z.moving = 10;
+    z.health_per_tick = 5;
+    z.appearance_per_tick = 2;
+    z.ticks = 3;
+    run_attached_busy_zone(z, false);
+}
+
+TEST_CASE("box: step 3e's measurements of a synthetic busy zone attached (HAILSTONE_BOX_BENCH)") {
+    if (!std::getenv("HAILSTONE_BOX_BENCH") || !platform::ZmqPubSub::available()) return;
+    run_attached_busy_zone(BusyZone{}, true);
 }

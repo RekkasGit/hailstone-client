@@ -1063,7 +1063,31 @@ Measurements are made in the step whose decision they inform, not before any cod
      - To streamline (the user, after the live check): setting up a launcher set of boxes and finding Show takes
        too many steps.
    - 3e, measured: the wait from attach to the first frame drawn, in the same zone and in another; the frame time with
-     the attached copy's stream applied on the frame.
+     the attached copy's stream applied on the frame. The timers are in; the bench's numbers are taken, the window's
+     (Show to the world drawn, in the zone kept and in another) are still to take live:
+     - The window (live): Show to the loading screen gone (the world drawn whole) is logged as `box: <name> drawn <n>
+       ms after Show (copy handed over at ..., zone <zone> kept|loaded at ..., zone-in done at ...)`, beside the usual
+       `zone-in:` line. Each frame's `BoxCopies::update` while a box is shown is the performance window's "box stream
+       applied" section (timed before the update's laps, so not counted twice), and `box: <name>'s stream applied on
+       the frame: ...` is logged when it is hidden (`app/box_frame_cost.h`: the frames that applied a message
+       averaged, the idle ones counted apart, the most).
+     - The bench (`run_attached_busy_zone` in tests/box_app_test.cpp): 2f's busy zone through the link into
+       `BoxCopies`, attached, `update` timed once a frame at 60 a second; Show to the hand-over with no copy kept and
+       with one kept. Run with `EQ_GAME_DIR=<game folder> HAILSTONE_BOX_BENCH=1 build/hailstone_tests -tc='box: step
+       3e*'`; a small run checks the same path on every test run.
+     - Results (2026-12-19, Linux, RelWithDebInfo, the Project Lazarus game folder, 2f's 300-spawn zone; two runs):
+
+       | What | Measured |
+       |---|---|
+       | Show to the hand-over, no copy kept (the worker's first copy: its game files loaded, the catch-up built) | about 373 ms |
+       | Show to the hand-over, the copy kept | 2-13 ms (the link's and the worker's wake) |
+       | A frame that applied the stream (one message a 100 ms tick, about 136 packets) | 0.20-0.23 ms on average, 0.28-0.45 ms at most |
+       | A frame with nothing to apply | about 1 us |
+       | Frames that applied a message | 50 of about 287 (one in six at 60 a second) |
+
+     - What they say: the stream costs the frame a fifth of a millisecond in one frame of six, nothing to move off it.
+       Show's own wait is the copy's first build (the game files, as 2f found); with a copy kept it is a few
+       milliseconds, so what a player waits for after Show is the zone: none when it is kept (3d-2), its load when not.
 4. **Commands:** management commands (switch character, camp, quit) to any box over the mesh; slash commands and
    keys; then lockstep movement, input and UI actions. Not started.
 5. **Remote script and plugin windows.** Not started.

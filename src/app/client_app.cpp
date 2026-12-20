@@ -264,11 +264,12 @@ int ClientApp::run() {
             conn_->set_game_steps(std::move(steps));
         }
 
+        // Before the update's laps: it times itself as its own section ("box stream applied", step 3e).
+        update_box_shown(); // (before update_connection: an attached box's copy goes into conn_ here)
         // The Update phase's sections, for the hitch log: a zone's load runs in update_connection, a new race's
         // model is built in the spawns' smoothing (CreatePlayerActor's model choice).
         core::frame_sections::Lap update_lap;
         update_box_launch();
-        update_box_shown(); // (before update_connection: an attached box's copy goes into conn_ here)
         update_box_child();
         update_updater();
         update_addons();

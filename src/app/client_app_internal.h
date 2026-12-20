@@ -30,6 +30,7 @@
 #include "app/ability_bulk.h"
 #include "app/window_icon.h"
 #include "app/box_copies.h"
+#include "app/box_frame_cost.h"
 #include "app/box_launcher.h"
 #include "app/window_desc.h"
 #include "app/automation.h"
@@ -1500,6 +1501,8 @@ private:
     void place_camera(float dt, std::optional<float> body_yaw = std::nullopt);
     // "This character is played by its box." in the chat, once a second at most (step 4 routes input to the box).
     void refuse_box_input();
+    void log_box_shown_time(std::int64_t total_ms); // step 3e, when the loading screen goes
+    void log_box_frame_cost();                      // step 3e, when the box is hidden
     // The shown box's connection let go of (before its copy goes back to the display's worker, which would otherwise
     // call this window's callbacks from its own thread): every callback the window gave it cleared, and what the
     // window keeps per spawn of it (boats, NPC walls, missiles, effects). The zone stays loaded for the next box.
@@ -2277,6 +2280,13 @@ private:
     bool box_shown_taken_ = false;
     float box_look_yaw_ = 0.0f; // the mouse's turn of the camera from the box's heading
     Clock::time_point box_refused_said_{};
+    // Step 3e's measurements (docs/research/headless-boxes.md): when Show was asked, when the copy came (ms after it,
+    // -1 not yet), whether the zone loaded was kept for it (reuse_zone_for_box), logged when the loading screen
+    // goes; and what applying its stream cost the frame, logged when it is hidden.
+    Clock::time_point box_show_at_{};
+    std::int64_t box_handed_ms_ = -1;
+    bool box_zone_kept_ = false;
+    BoxFrameCost box_frame_cost_;
     ui::BoxPickView box_pick_view_;
     std::string box_pick_set_; // the set the in-game window shows ("" not picked yet)
     // The in-game window's ticks that differ from the set's own, by "<set>\n<account>" (lower case); this run only.

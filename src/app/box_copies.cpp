@@ -416,6 +416,7 @@ BoxCopies::Update BoxCopies::update(Clock::time_point now) {
     if (!attached_) return u;
     if (u.handed_over) attached_->set_drawn(true);
     const int builds = attached_->builds();
+    u.messages = messages.size();
     std::vector<std::vector<std::byte>> asked;
     for (auto& m : messages)
         if (auto r = attached_->receive(m, now)) asked.push_back(std::move(*r));

@@ -28,6 +28,7 @@
 // yet applied first.
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -167,6 +168,7 @@ public:
         // The attached box went (set_boxes no longer has it): detached, its copy dropped. The window lets go of the
         // connection it showed and returns to the login screen.
         bool box_gone = false;
+        std::size_t messages = 0; // the box's messages applied on this update (step 3e's frame cost)
         // shown() is another connection than at the last update (arrived, built again, or none): the window takes it.
         bool connection_changed() const { return handed_over || rebuilt || box_gone; }
     };

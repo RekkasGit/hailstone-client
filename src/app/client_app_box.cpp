@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <format>
 #include <utility>
 
@@ -12,6 +13,7 @@
 #include "core/ascii_case.h"
 #include "core/build_info.h"
 #include "core/character_copy.h"
+#include "core/frame_sections.h"
 #include "core/path_utf8.h"
 #include "core/ui_revision.h"
 #include "core/wipe.h"
@@ -305,6 +307,10 @@ void ClientApp::show_box(const net::box::Epoch& epoch) {
     box_shown_world_ = box.world;
     box_shown_taken_ = false;
     box_look_yaw_ = 0.0f;
+    box_show_at_ = Clock::now();
+    box_handed_ms_ = -1;
+    box_zone_kept_ = false;
+    box_frame_cost_ = {};
     box_copies_->attach(epoch);
     // The loading screen until the copy comes (update_box_shown), then the zone's load as after a login.
     loading_since_ = Clock::now();
@@ -316,6 +322,7 @@ void ClientApp::show_box(const net::box::Epoch& epoch) {
 void ClientApp::hide_box() {
     if (!showing_box()) return;
     log::info("box: no longer showing {}", box_shown_character_);
+    log_box_frame_cost();
     if (box_shown_taken_) {
         // As back_to_login lets go of a connection, but nothing of the box's character is written: its files are the
         // box's (the chat history; the hot buttons are read only while a box is shown). The zone stays loaded: the
@@ -342,8 +349,13 @@ void ClientApp::hide_box() {
 
 void ClientApp::update_box_shown() {
     if (!box_copies_) return;
-    const auto u = box_copies_->update(Clock::now());
+    const auto t0 = Clock::now();
+    const auto u = box_copies_->update(t0);
     if (!showing_box()) return;
+    // Step 3e: the stream applied on the frame (or an idle frame's lock and check).
+    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    box_frame_cost_.add(ms, u.messages);
+    core::frame_sections::add("box stream applied", static_cast<float>(ms));
     if (u.box_gone) {
         log::info("box: {}'s box is gone", box_shown_character_);
         hide_box();
@@ -359,6 +371,8 @@ void ClientApp::update_box_shown() {
     }
     conn_ = std::move(shown);
     ui_host_.conn = conn_.get();
+    if (!box_shown_taken_ && box_handed_ms_ < 0)
+        box_handed_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - box_show_at_).count();
     box_shown_taken_ = true;
     if (actions_ui_) actions_ui_->set_read_only(true); // (the character's hot buttons are its box's to write)
     // The character's folder is found as for a login: the set's server's profile, the box's world.
@@ -410,6 +424,7 @@ void ClientApp::let_go_of_box_connection() {
 
 void ClientApp::reuse_zone_for_box() {
     log::info("box: zone {} kept from the last box shown, not loaded again", loaded_zone_name_);
+    box_zone_kept_ = true;
     if (audio_) {
         audio_->set_zone(loaded_zone_name_);
         sound_events_->reset();
@@ -422,6 +437,21 @@ void ClientApp::reuse_zone_for_box() {
         zone_loaded_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - *loading_since_).count();
     if (zone_ && collision_ && loaded_zone_name_ == conn_->world().zone_short_name)
         world_scene_ = {conn_.get(), world_epoch_, conn_->zone_id(), conn_->zone_instance(), loaded_zone_name_};
+}
+
+void ClientApp::log_box_shown_time(std::int64_t total_ms) {
+    // Step 3e: Show to the loading screen gone (the world drawn whole), the copy's part and the zone's.
+    log::info("box: {} drawn {} ms after Show (copy handed over at {} ms, zone {} {} at {} ms, zone-in done at {} ms)",
+              box_shown_character_, total_ms, box_handed_ms_, loaded_zone_name_,
+              box_zone_kept_ ? "kept" : "loaded", zone_loaded_ms_, zone_in_ms_);
+}
+
+void ClientApp::log_box_frame_cost() {
+    const BoxFrameCost& c = box_frame_cost_;
+    if (c.frames + c.idle == 0) return;
+    log::info("box: {}'s stream applied on the frame: {} messages in {} frames (and {} idle), {:.3f} ms a frame "
+              "applying, {:.3f} ms at most",
+              box_shown_character_, c.messages, c.frames, c.idle, c.busy_average_ms(), c.max_ms);
 }
 
 void ClientApp::refuse_box_input() {
