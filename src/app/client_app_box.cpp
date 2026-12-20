@@ -204,6 +204,8 @@ void ClientApp::update_box_launch() {
             r.state = box_state_name(w.state);
             r.note = w.note;
             if (w.skipped && w.state == BoxWindowState::Waiting) r.note = "Left out";
+            if (const auto refusal = box_display_refusals_.find(w.entry.username); refusal != box_display_refusals_.end())
+                r.note = refusal->second;
             r.self = w.self;
             r.running = w.self || w.process >= 0;
             r.launches = w.launches;
@@ -243,6 +245,7 @@ void ClientApp::update_box_display() {
     // The set's headless boxes that run, and those of them whose status says where their stream link is.
     bool any = false;
     std::vector<BoxCopies::Box> boxes;
+    std::map<std::string, std::string> refusals;
     for (const auto& w : box_launcher_.windows()) {
         if (w.self || w.process < 0 || !w.entry.headless) continue;
         any = true;
@@ -252,11 +255,15 @@ void ClientApp::update_box_display() {
         if (auto box = BoxCopies::box_from_status(*st, build_version(), &refused)) {
             box->account = w.entry.username;
             boxes.push_back(std::move(*box));
-        } else if (!refused.empty() && box_display_refused_.insert(st->epoch).second) {
-            // (said once per box run)
-            log::warn("box: {}'s box is not shown: {}", w.entry.username, refused);
+        } else if (!refused.empty()) {
+            // On its row in the launch panel (found live: a box left over from an older build was refused, and only
+            // the log said so), and in the log once per box run.
+            refusals[w.entry.username] = "Not shown: " + refused + ". Build both from the same source.";
+            if (box_display_refused_.insert(st->epoch).second)
+                log::warn("box: {}'s box is not shown: {}", w.entry.username, refused);
         }
     }
+    box_display_refusals_ = std::move(refusals);
     if (!any || (box_copies_ && box_display_dir_ != box_dir_)) close_box_display();
     if (!any || box_display_failed_) return;
     if (!box_copies_) {
@@ -852,6 +859,9 @@ void ClientApp::box_launch_action(ui::BoxLaunchAction action, int index) {
             const auto b = std::ranges::find(box_display_boxes_, ws[i].entry.username, &BoxCopies::Box::account);
             if (ws[i].state != BoxWindowState::InWorld && ws[i].state != BoxWindowState::Camping)
                 log::info("box: {}'s box is not in the world: nothing to attach to", ws[i].entry.username);
+            else if (const auto refusal = box_display_refusals_.find(ws[i].entry.username);
+                     refusal != box_display_refusals_.end())
+                log::info("box: {}: {}", ws[i].entry.username, refusal->second);
             else if (b == box_display_boxes_.end()) log::info("box: {}'s box has no stream link yet", ws[i].entry.username);
             else if (const auto why = cannot_show_box()) log::info("box: not shown: {}", *why);
             else show_box(b->epoch);

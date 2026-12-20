@@ -2296,6 +2296,8 @@ private:
     std::vector<BoxCopies::Box> box_display_boxes_;
     bool box_display_failed_ = false; // (said once in the log, not tried again until the set ends)
     std::set<std::string> box_display_refused_; // the box runs (epochs) whose other build was said
+    // Why a running box cannot be shown, by account (another build): the launch panel's row says it (its note).
+    std::map<std::string, std::string> box_display_refusals_;
     // The box shown (show_box), its character and world (its status's), and whether its copy is in conn_ yet.
     std::optional<net::box::Epoch> box_shown_;
     std::string box_shown_character_, box_shown_world_;

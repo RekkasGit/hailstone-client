@@ -546,6 +546,9 @@ state's place does not overwrite the copy's (`GameConnection::set_display_moves`
 E3's windows, Lua ImGui scripts' windows and plugins' windows are built by code running in the box, which has no
 window. For the character being played, losing them (E3's above all) is not acceptable.
 
+Decided 2026-12-20: the game's own windows where the player acts on the character's things go the same way, which
+replaces most of 4e's per-action forwarding ("Which windows are the box's" below).
+
 - The box builds its windows' ImGui frame as today and sends the draw data (vertices, indices, draw commands, the
   textures they use) to the display while attached.
 - The display draws them over its own UI and sends mouse and keyboard input for them back to the box.
@@ -568,6 +571,46 @@ The cached HUD's rules (docs/dev-ui.md "UI Refresh Rate", "Kept windows") carry 
   they match.
 - **Input at once.** A click or key on a remote window goes to the box at once and repaints, as local input does;
   only routine refreshes wait for the rate.
+
+#### Which windows are the box's (decided 2026-12-20)
+
+In place of forwarding each window action to the box (4e as first planned: a typed call per connection method the
+windows use, measured at about 60 Lua UI binding files, several with over 250 connection calls each), the windows
+where the player acts on the character's things run in the box and are drawn on the display:
+
+- **In the box, drawn remotely:** the inventory, bags and equipment, the bank, merchant, loot, trade, tradeskill,
+  the spell book, the Actions and AA windows, tasks, the hot bars, and every script's and plugin's window (E3's).
+  Their clicks run against the box's own state, so selections, a merchant's row, a quantity typed and the client's
+  own confirmations stay consistent with no forwarding. Dragging between them (an item or a gem to a hot bar, an item
+  between bags, equipping from a bag, the cursor item between windows) stays inside the box's one ImGui.
+- **On the display:** views of the world that read what its copy already has, changing every frame: the minimap
+  and the map, the compass, the nameplates and the 3D picking (the HUD gauges such as target, group and buffs may
+  stay too: they are reads). Their few actions go to the box as small commands: a click on the map targets (4c's
+  Target), a walk there is a /nav to a point. Map overlays a script in the box registers (`hs.MapOverlayRegister`)
+  come to the display as data (points, labels), not as draw lists. The display's own settings windows (graphics,
+  sound, camera), the box launch panel and the login screen stay its own.
+- **What crosses** is the line between the box's windows and what only the display has: the 3D world under the
+  cursor (the cursor item dropped on the ground, given to a spawn by clicking it, a door, object or corpse clicked
+  with an item held, a spawn's left and right click: the display picks and sends a typed action, as 4c's Target),
+  and the keyboard's focus (while a box window has it, keys go to the box as text, not as key commands).
+- **The box keeps its Lua UI alive** from its login, with the windows' and the stock windows' state, and runs UI
+  frames only while a display is attached and watching: unattached it costs memory (to be measured, about 50 MB
+  thought acceptable against today's about 200 MB a box, which step 7 lowers) and close to no CPU; an attach shows
+  everything as it was (bags open, a merchant's row selected).
+- **Bandwidth is not a concern** (loopback ZeroMQ: well over a million small messages a second).
+
+Still to settle in the spike:
+
+- **Textures:** the box draws with ids the display resolves. The UI skin, item and spell icons map to the
+  display's own; custom-drawn content in a box window needs its own handling.
+- The box lays out for the display's viewport and font scale, which it must be told; the remote windows' places
+  are saved with the character in the box, the display's local windows with the display.
+- The Gamepad interface's navigation across local and remote windows.
+- The cached HUD does not apply to remote windows (they follow the rules above instead).
+
+The spike (pulled ahead of 4e): the box keeps its Lua UI pack alive and runs frames only while attached; the
+inventory and bag windows drawn on the display from the box's draw data, with item icons; mouse and keyboard input
+back; measured: memory per box, a click's latency, a frame's size, on the mock server.
 
 The previous work builds a remote frame up to about 30 times a second while a viewer is attached and only coalesces
 queued frames. How often E3's windows are kept in play (skipping is off by default, `ui.skip_unchanged_refreshes`)
@@ -1229,8 +1272,10 @@ Measurements are made in the step whose decision they inform, not before any cod
        server's placements (respawn, motion correction), which the box did not take before.
      - Not checked: the box's movers keeping the body (the mock has no group to /follow), mounts and boats while the
        display moves the body.
-   - 4e, the UI windows' actions: what the client decides (inventory, loot, merchant, trade, doors) as typed actions;
-     what the server decides (AA, tasks, guild, tradeskills) as packets through the deny list ("Prior work").
+   - 4e, the UI windows' actions. Decided 2026-12-20: most of it goes to step 5 instead (the windows where the
+     player acts on the character's things run in the box and are drawn remotely: "Which windows are the box's").
+     What stays in 4e is what crosses from the display's world to the box: the cursor item dropped or given, clicks
+     on spawns, doors, objects and corpses, and the map's target and walk commands, as typed actions.
    - A typed line's home (decided 2026-12-19): the display's own commands (its windows, the display, sound and mouse
      settings, camera, UI skin, the `/debug_*` ones: what `ClientApp::client_command` and the window's handlers
      answer) run on the display; every other line (chat, the game's commands, plugin and script commands) goes to the
@@ -1246,7 +1291,8 @@ Measurements are made in the step whose decision they inform, not before any cod
      changes. Until that command is built (with 4e), the Options window shows those options read only while a box
      is shown, as the hot buttons are (3d-2); the slash commands that set them (`/lootnodrop`, `/fastdrop`, `/anon`)
      are the game's and reach the box with 4a.
-5. **Remote script and plugin windows.** Not started.
+5. **Remote windows** (script and plugin windows, and the game's windows where the player acts: "Which windows are
+   the box's"). Pulled ahead of 4e (2026-12-20). Not started: next is the spike described there.
 6. **The display as launcher,** the played character a box, character select drawn from a box. Not started.
 7. **Data shared between boxes:** flat collision, and the game files (the spell table first) in the shared cache:
    about 62 MB per box process today (2f). First measure each table's share; needs 1a's `smaps` for collision. Not
