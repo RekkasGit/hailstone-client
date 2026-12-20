@@ -40,6 +40,7 @@
 #include "net/game_connection.h"
 #include "net/login.h"
 #include "ui/imgui_layer.h"
+#include "ui/item_windows.h"
 #include "ui/texture_names.h"
 
 namespace hailstone { class GameDir; }
@@ -299,6 +300,7 @@ private:
     void finish(int code, std::string note);
     void start_automation();
     void update_ui_host();
+    void set_ui_host_hooks(); // (once: what the box's windows call on the client)
     void frame_ui(); // one frame of the box's UI, in its ImGui context
     // The frame just built to the display (attached): the new texture names, ImGui's textures made, changed or let
     // go, then the frame, a change from the one the display holds (ui_have_) or whole.
@@ -325,6 +327,7 @@ private:
     ui::TextureNames texture_names_;
     std::unique_ptr<ui::UiTextures> textures_;
     UiHost ui_host_;
+    ui::ItemWindowsState item_windows_; // the item displays' items (UiHost::item_displays)
     std::unique_ptr<UiApi> ui_api_;
     std::optional<BoxUi> ui_setup_;
     std::unique_ptr<ui::lua::LuaUi> lua_ui_; // (after ui_api_: its hs functions call it)

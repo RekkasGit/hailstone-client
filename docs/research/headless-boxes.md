@@ -718,10 +718,17 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
 - What the box wears shows on the display's model: the zone-in's own spawn carries it, and since a server tells no
   client of its own gear, the copy changes its model's look from each possessions record the box sends
   (`GameConnection::apply_own_possessions`), as the box does after its own moves.
-- The windows the box's windows open (an item's or a spell's display on a right click, a stack's quantity:
-  `box_also_window`) are drawn by the box too; unlike its own windows, the display's of those names are not hidden
-  (a chat link's item display is the display's). The box says on its console when one of its windows opens or
-  closes.
+- Every window is the box's by default (changed 2026-12-20, after a live test found the item display missing):
+  `app/box_windows.h` lists the display's instead (`kDisplayPackWindows`: its views of the world and the HUD, the
+  hot bars, buffs and chat, and its own settings and screens; a name stands for its numbered copies, "Chat 3"), and
+  the windows both draw (`kBoxAlsoWindows`: the item and spell displays, the quantity, confirmation and text dialogs,
+  which the box's windows open in the box and the display's on the display). The lists are the modern pack's; with
+  another pack no box windows are drawn remotely.
+- A window only works in the box if the box's `UiHost` gives what it calls: `BoxLogin::set_ui_host_hooks` gives the
+  item displays (and the server's item replies, a link's), the hot buttons, the key commands (`run_command`), a
+  line's submit, a walk to a point. Left unset: the options (a box window reads its defaults), the chat view, the
+  spell book's open state, the drop confirmation and the screens before the world. The box says on its console when
+  one of its windows opens or closes.
 Open: the pack's settings file is the display's, so both may write it; the Gamepad pack's window names, and the pad's
 pointer and keys across the display's and the box's windows (not routed); the MQ scripts' ImGui windows (drawn during
 the automation's frame, outside a UI frame in a box); the box's mouse cursor shape (a text beam over its field) is not

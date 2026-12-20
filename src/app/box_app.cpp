@@ -1348,6 +1348,84 @@ void BoxLogin::update_ui_host() {
     h.heading = game::yaw_to_heading(body_.step().yaw);
     h.feet_valid = h.in_game;
     for (int i = 0; i < 3; ++i) h.feet[i] = body_.step().feet[i];
+    // The items the server sent to show (a link clicked in a box window, an item preview), as the window's ItemUi
+    // takes them each frame.
+    if (conn_) {
+        while (auto item = conn_->take_item_display()) ui::show_item_info(item_windows_, std::move(*item));
+        while (auto item = conn_->take_item_refresh()) ui::refresh_item_info(item_windows_, *item);
+    }
+    if (!h.inspect_item) set_ui_host_hooks();
+}
+
+void BoxLogin::set_ui_host_hooks() {
+    // What the box's windows call on the client, as ClientApp::update_ui_host sets them for a window's, against the
+    // box's own connection, hot buttons and navigator (docs/research/headless-boxes.md "Which windows are the box's").
+    // Left unset (the window's own, or not a box's): the screens before the world, the previews, the browser, the
+    // camera, the options and the chat view (the display's), the spell book's open state (its key is refused while a
+    // box is shown), the drop confirmation (a drop on the ground is the display's world click).
+    UiHost& h = ui_host_;
+    h.game = &game_;
+    // The item displays (a right button held on an item, Alt + left click: inspect_held), the box's own as the
+    // window's ItemUi keeps them; the display draws them from the box's frames (box_also_window).
+    h.inspect_item = [this](const net::Item& item) { ui::show_item_info(item_windows_, item); };
+    h.item_displays = &item_windows_.info;
+    h.item_display_ids = &item_windows_.info_ids;
+    h.close_item_display = [this](int index) {
+        if (index < 0 || index >= static_cast<int>(item_windows_.info.size())) return;
+        item_windows_.info.erase(item_windows_.info.begin() + index);
+        item_windows_.info_ids.erase(item_windows_.info_ids.begin() + index);
+    };
+    h.click_link = [this](const game::ItemLink& link) {
+        if (conn_) conn_->request_item(link); // (the reply is shown above)
+    };
+    h.preview_item = [this](std::uint32_t item_id) {
+        if (conn_) conn_->preview_item_id(item_id);
+    };
+    // The hot buttons: the box's own (the Actions window, the Hotbar Manager).
+    h.press_hot_button = [this](int bar, int button, bool mouse) {
+        if (conn_) body_.actions().hot_button(*conn_, body_.character(), body_.ability_view(*conn_), bar, button, mouse);
+    };
+    h.hot_button_menu = [this](int bar, int button) {
+        if (conn_) body_.actions().hot_button_right_click(*conn_, bar, button);
+    };
+    h.hot_button_label = [this](int bar, int button) {
+        if (!conn_) return std::string();
+        return body_.actions().button_label(*conn_, body_.actions().hot_buttons().current(bar, button));
+    };
+    h.set_hot_button = [this](int bar, int button, const game::HotButton& b) {
+        body_.actions().set_hot_button(bar, button, b);
+    };
+    h.button_label = [this](const game::HotButton& b) { return conn_ ? body_.actions().button_label(*conn_, b) : b.label; };
+    h.run_button = [this](const game::HotButton& b) {
+        if (conn_) body_.actions().run_button(*conn_, body_.character(), body_.ability_view(*conn_), b);
+    };
+    h.skill_name = [this](std::uint32_t skill) {
+        if (!conn_) return std::string();
+        game::HotButton b;
+        b.type = game::HotButtonType::Skill;
+        b.slot = static_cast<std::int32_t>(skill);
+        return body_.actions().button_label(*conn_, b);
+    };
+    h.target_in_melee_range = [this] {
+        const auto* ch = body_.character();
+        return conn_ && ch && body_.actions().target_in_melee_range(*conn_, *ch, body_.ability_view(*conn_));
+    };
+    h.autoskill_held = [this] { return automation_ && automation_->autoskill_held(); };
+    h.plugin_caps = [this](std::string_view name) { return automation_ ? automation_->plugin_caps(name) : 0u; };
+    // A line a box window submits (a social's, a script window's): run here, as a line the display sends (4a).
+    h.submit_chat = [this](const std::string& line) {
+        if (conn_) conn_->send_command(line);
+    };
+    // The EQ menu's and the windows' key commands: a box window's key on its windows, a character's as its key.
+    h.run_command = [this](int command) {
+        if (ui_api_ && window_key_command(*ui_api_, command)) return;
+        if (conn_) (void)character_key_command(*conn_, body_.actions(), command);
+    };
+    // A walk a window asks for (a task's or a map point's), the box's navigator's.
+    h.walk_to_point = [this](const glm::vec3& world) -> std::string {
+        if (!nav_) return "walking is not available";
+        return nav_->go_to_point(world, 4.0f, "the spot on the map", false, true);
+    };
 }
 
 void BoxLogin::update_login() {

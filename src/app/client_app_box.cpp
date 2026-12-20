@@ -466,7 +466,8 @@ void ClientApp::update_box_windows(Clock::time_point now) {
     // The display's UI, told again when the pack, the fonts or the screen changed (the box draws for it).
     const ImVec2 size = ImGui::GetIO().DisplaySize;
     BoxUiKey key{ui_name_, ui::ui_font_revision(), size.x, size.y};
-    if (box_ui_key_ != key) {
+    // (Only the pack whose window names app/box_windows.h lists: with another, the display's own windows stay.)
+    if (box_ui_key_ != key && ui_name_ == kBoxWindowsPack) {
         box_ui_key_ = std::move(key);
         box_copies_->set_ui_setup(box_ui_setup());
     }

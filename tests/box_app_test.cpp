@@ -1106,6 +1106,13 @@ TEST_CASE("box: the windows it draws for the display are the character's, never 
         CHECK(app::box_also_window(name));
         CHECK_FALSE(app::box_window(name, ""));
     }
+    // Every other window is the box's; the display's are its views of the world and the HUD, and its own screens, and
+    // a listed name's numbered copies ("Chat 3"), not another window that starts with it ("Group Invite").
+    for (const char* name : {"Trade", "Merchant", "Group Invite", "Respawn", "Lua Scripts", "Skills"})
+        CHECK_MESSAGE(app::box_window(name, ""), name);
+    for (const char* name : {"Chat 3", "Hotbuttons 2", "Group", "Target of Target", "Options", "Box Set", "EQ Menu"})
+        CHECK_MESSAGE((app::display_window(name) && !app::box_window(name, "")), name);
+    CHECK_FALSE(app::display_window("Chat x"));
     CHECK_FALSE(app::box_also_window("Item Displays"));
     CHECK_FALSE(app::box_also_window("Item Display "));
     CHECK_FALSE(app::box_also_window("Inventory"));
@@ -1231,10 +1238,41 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
     CHECK(ui.shown("AAWindow"));
     press(game::KeyCommand::CMD_TOGGLETASKWIN);
     CHECK(ui.shown("TaskWnd"));
+    // An item inspected in the box (a right button held on it, Alt + left click) opens its item display there.
+    REQUIRE(rig.box.ui_host().inspect_item);
+    const net::Item* sword = rig.box.connection()->inventory().at(net::ItemSlot::possessions(net::kSlotPrimary));
+    REQUIRE(sword);
+    rig.box.ui_host().inspect_item(*sword);
+    REQUIRE(rig.box.ui_host().item_displays);
+    CHECK(rig.box.ui_host().item_displays->size() == 1);
+    frames();
+    CHECK(logged("box: window Short Sword opened")); // (an item display's window is titled with its item)
+    rig.box.ui_host().close_item_display(0);
+    CHECK(rig.box.ui_host().item_displays->empty());
+    // What the box's windows call on the client is the box's: its hot buttons, its key commands, its lines.
+    auto& h = rig.box.ui_host();
+    for (const bool set : {static_cast<bool>(h.press_hot_button), static_cast<bool>(h.hot_button_menu),
+                           static_cast<bool>(h.hot_button_label), static_cast<bool>(h.set_hot_button),
+                           static_cast<bool>(h.button_label), static_cast<bool>(h.run_button),
+                           static_cast<bool>(h.skill_name), static_cast<bool>(h.target_in_melee_range),
+                           static_cast<bool>(h.submit_chat), static_cast<bool>(h.run_command),
+                           static_cast<bool>(h.click_link), static_cast<bool>(h.preview_item),
+                           static_cast<bool>(h.walk_to_point), h.game != nullptr})
+        CHECK(set);
+    game::HotButton social;
+    social.type = game::HotButtonType::Skill;
+    social.slot = 0; // (1H blunt: a skill's name from the game's strings, or empty without them)
+    h.set_hot_button(0, 3, social);
+    CHECK(rig.box.body().actions().hot_buttons().current(0, 3).type == game::HotButtonType::Skill);
+    (void)h.hot_button_label(0, 3);
+    const bool was = ui.shown("InventoryWindow");
+    h.run_command(static_cast<int>(game::KeyCommand::INVENTORY)); // (the EQ menu's Inventory, in a box window)
+    CHECK(ui.shown("InventoryWindow") != was);
     // Without the display's UI (no windows of its in the box) a window key does nothing.
     rig.box.set_ui(std::nullopt);
+    const bool before = ui.shown("InventoryWindow");
     press(game::KeyCommand::INVENTORY);
-    CHECK_FALSE(ui.shown("InventoryWindow"));
+    CHECK(ui.shown("InventoryWindow") == before);
 }
 
 TEST_CASE("box: a display that asks gets the box's windows: textures, then frames, each a change from the last") {
