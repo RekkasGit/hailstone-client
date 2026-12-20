@@ -146,6 +146,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         probe_task = start([&] { built_probe.emplace(built_from); });
         {
             auto options = render::zone_render_options(game_);
+            options.classic_ground = config_.get_bool("display.classic_ground", false);
             options.classic_canopy = config_.get_bool("display.classic_canopy", false);
             options.classic_relief = config_.get_bool("display.classic_relief", false);
             options.classic_detail = config_.get_bool("display.classic_detail", false);

@@ -792,6 +792,74 @@ vec3 terrain_detail(uint slot, vec2 uv) {
     return mix(base, texture(textures[nonuniformEXT(slot)], rotated, far_mix).rgb, w * mix(0.65, 0.32, far_mix));
 }
 
+// Classic paths are painted into the grass. Preserve their centre lines and break
+// up only the transition where a wider footprint picks up the opposite colour.
+const uint kClassicGround = 1u << 28;
+const uint kPaintedPath = 1u << 29;
+
+float ground_contact(vec3 p) {
+    if (pc.tex.w == 0u) return 0.0;
+    // render::ground_contacts stores centre within cell, height and reach.
+    vec2 grid = (p.xy - pc.extra4.xy) / 16.0;
+    ivec2 origin = ivec2(floor(grid - 0.5));
+    ivec2 size = textureSize(textures[nonuniformEXT(pc.tex.w)], 0);
+    float result = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 cell = origin + ivec2(i & 1, i >> 1);
+        if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, size))) continue;
+        vec4 base = texelFetch(textures[nonuniformEXT(pc.tex.w)], cell, 0);
+        if (base.w == 0.0) continue;
+        float r = length(grid - vec2(cell) - base.xy) * 2.0 / base.w;
+        float dz = abs(p.z - (pc.extra4.z + pc.extra4.w * base.z));
+        result = max(result, (1.0 - smoothstep(0.25, 1.0, r)) * (1.0 - smoothstep(3.0, 8.0, dz)));
+    }
+    return result;
+}
+
+float grass_weight(vec3 c) {
+    return smoothstep(-0.015, 0.055, c.g - max(c.r, c.b * 1.12));
+}
+
+vec3 classic_ground(vec3 base, vec3 n, uint flags) {
+    vec2 p = v_world.xy;
+    vec2 dx = dFdx(p), dy = dFdy(p);
+    float facing = smoothstep(0.48, 0.88, n.z);
+    float near_weight = 1.0 - smoothstep(85.0, 240.0, distance(v_world, scene.camera_pos.xyz));
+    if (facing <= 0.0) return base;
+    float patchiness = fbm2(p * 0.043);
+    float tuft = value_noise(p * 0.39 + patchiness * 2.0);
+    vec3 soil = base;
+    float green = grass_weight(base);
+    if ((flags & kPaintedPath) != 0u) {
+        // A local average spanning several source texels softens sharp painted edges.
+        // Stop before the footprint grows across the whole trail in the distance.
+        vec3 local = textureLod(textures[nonuniformEXT(pc.tex.x)], v_uv_in, 2.8).rgb;
+        float border = smoothstep(0.04, 0.48, abs(green - grass_weight(local)));
+        soil = mix(base, local, near_weight * border * (0.35 + 0.5 * tuft));
+    } else {
+        // A second scale on plain grass, masked out of stone and soil on mixed tiles.
+        const mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
+        vec3 other = textureGrad(textures[nonuniformEXT(pc.tex.x)], turn * p * 0.073,
+                                 turn * dx * 0.073, turn * dy * 0.073).rgb;
+        soil = mix(base, other, green * grass_weight(other) * smoothstep(0.22, 0.78, patchiness) * 0.68);
+    }
+    float mottling = patchiness - 0.5;
+    soil *= 1.0 + vec3(0.52, 0.29, 0.14) * mottling + (tuft - 0.5) * 0.15 * near_weight;
+    if (near_weight > 0.0) {
+        // Retain only the fine luminance of a smaller repeat. Remove its broad colour so
+        // painted paths cannot reappear as little stripes across the original trail.
+        vec2 fine = p * 0.18 + patchiness * 0.23;
+        vec3 sample_rgb = textureGrad(textures[nonuniformEXT(pc.tex.x)], fine, dx * 0.18, dy * 0.18).rgb;
+        vec3 mean = textureLod(textures[nonuniformEXT(pc.tex.x)], fine, 2.6).rgb;
+        float grit = dot(sample_rgb - mean, vec3(0.3, 0.59, 0.11));
+        float pixels = max(length(dx), length(dy)) * 0.18 * float(textureSize(textures[nonuniformEXT(pc.tex.x)], 0).x);
+        soil *= 1.0 + near_weight * (1.0 - smoothstep(1.0, 4.0, pixels)) * clamp(1.35 * grit, -0.17, 0.17);
+        float roots = near_weight * ground_contact(v_world) * (0.8 + 0.4 * tuft);
+        soil *= 1.0 - roots * vec3(0.16, 0.36, 0.32);
+    }
+    return mix(base, soil, facing);
+}
+
 // No height map on these WLD materials. Measure the painted stone against its neighbourhood
 // so that broad baked shadows do not become holes. The pale joints in cobbled paving sit low.
 const uint kClassicRelief = 1u << 26;
@@ -1160,6 +1228,7 @@ void main() {
                 }
             }
         }
+        if (mapped && (flags & kClassicGround) != 0u) t.rgb = classic_ground(t.rgb, n, flags);
         uint grain_kind = (flags >> 24) & 3u; // render/zone_surface.h
         if (g_modern && grain_kind != 0u) t.rgb = classic_detail(t.rgb, grain_kind, pc.tex.x, v_uv);
         if (ground_fx && (flags & kNaturalGround) != 0u) {

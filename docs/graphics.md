@@ -3350,6 +3350,28 @@ as joints and dark lines on other masonry as joints. Painted highlights and shad
 mislead it. Relief fades with distance, at grazing angles and as the detail becomes too
 small to resolve. Silhouettes, depth buffer values and collision stay unchanged.
 
+#### Experimental classic ground
+
+Set `display.classic_ground=1` before loading a zone or pass `--classic-ground` to the viewer.
+It defaults off. Try the trail in Greater Faydark with
+`--zone gfaydark --pos -2228 -1838 35 --look 45 -62 --lighting modern --textures off`.
+Use `--no-grass` to inspect the ground under the vegetation.
+
+In modern lighting the renderer varies the colour and scale of grass across the world and
+adds fine detail from the original texture near the camera. On painted paths and grass mixed
+with dirt or mud it softens the colour change at the verge. It leaves the trail in its original
+location. It uses texture names and colour to recognise these surfaces, so it can miss a path.
+It skips steep faces, placed models, liquids, animated and transparent materials, EQG zones and
+zones with a loaded texture pack. The ground mesh, collision and vegetation placement stay intact.
+
+An optional grid darkens and warms the ground near placed trunks and rocks. It estimates the
+footprint from low bark vertices or a rock model's width and uses the placement origin as the
+base. Each 16-unit cell keeps the largest reach, up to 7.9 units. The shader checks the nearest
+four cells and fades contacts with height difference and distance. Off-centre models can leave
+a misplaced patch. Animated or replaced objects and very large bases are skipped. The grid uses
+one spare data texture after the zone's own textures, at most 1024 by 1024 RGBA8 texels. Without
+a free slot or with zone extents beyond 16384 by 16384 by 2048 units only the surface effects run.
+
 #### Experimental layered tree crowns
 
 Set `display.classic_canopy=1` before loading a classic zone, or use `--classic-canopy` in the
@@ -4019,6 +4041,7 @@ labels.
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
+| `display.classic_ground` | 0, 1 | 0 | grass variation, painted trail edges and ground contacts in modern lighting, zone load, viewer `--classic-ground` |
 | `display.classic_canopy` | 0, 1 | 0 | layered foliage on original classic trees, zone load, viewer `--classic-canopy` |
 | `display.classic_relief` | 0, 1 | 0 | inferred relief on classic timber and stone in modern lighting, zone load, viewer `--classic-relief` |
 | `display.classic_detail` | 0, 1 | 0 | extra grain on original classic textures in modern lighting, zone load, viewer `--classic-detail` |

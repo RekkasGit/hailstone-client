@@ -5,17 +5,74 @@
 #include <cassert>
 #include <cmath>
 #include <limits>
+#include <unordered_map>
 #include <utility>
 
 #include <meshoptimizer.h>
 
 #include "assets/texture.h"
+#include "assets/zone.h"
 #include "core/ascii_case.h"
 
 namespace hailstone::render {
 namespace {
 constexpr auto kUnused = std::numeric_limits<unsigned int>::max();
 } // namespace
+
+// One object per 16-unit cell. Keep the widest base on a tie, so a sapling never
+// displaces a large trunk. A radius below half a cell needs just four lookups.
+assets::Image ground_contacts(const assets::Zone& zone) {
+    assets::Image image;
+    const auto span = zone.bounds_max - zone.bounds_min;
+    if (!glm::all(glm::greaterThan(span, glm::vec3(0))) ||
+        !glm::all(glm::lessThanEqual(span, glm::vec3(16384.f, 16384.f, 2048.f)))) return image;
+    const auto width = static_cast<std::uint32_t>(std::ceil(span.x / 16.f));
+    const auto height = static_cast<std::uint32_t>(std::ceil(span.y / 16.f));
+    auto pack = [](float f) { return static_cast<std::byte>(std::lround(255.f * glm::clamp(f, 0.f, 1.f))); };
+    std::unordered_map<const assets::Mesh*, float> radii;
+    for (const auto& p : zone.placements) {
+        const auto it = zone.objects.find(p.actor);
+        if (it == zone.objects.end() || zone.object_animations.contains(p.actor) || zone.draw_objects.contains(p.actor))
+            continue;
+        const auto& mesh = it->second;
+        auto [entry, fresh] = radii.try_emplace(&mesh, 0.f);
+        if (fresh) {
+            const bool rock = iglob("*rock*", p.actor) || iglob("*boulder*", p.actor);
+            for (const auto& part : mesh.parts) {
+                if (part.material >= mesh.materials.size() ||
+                    std::size_t{part.first_index} + part.index_count > mesh.indices.size()) continue;
+                const auto& m = mesh.materials[part.material];
+                if (m.blend != assets::BlendMode::Opaque || m.frames.size() != 1 ||
+                    (!rock && !iglob("*bark*", m.frames.front()))) continue;
+                for (std::uint32_t j = 0; j < part.index_count; ++j) {
+                    const auto i = mesh.indices[part.first_index + j];
+                    if (i >= mesh.vertices.size()) continue;
+                    const auto v = mesh.vertices[i].position;
+                    if (rock || v.z <= 5.f) entry->second = std::max(entry->second, glm::length(glm::vec2(v)));
+                }
+            }
+        }
+        const float radius = entry->second * glm::length(glm::vec2(p.transform[0]));
+        const auto local = glm::vec3(p.transform[3]) - zone.bounds_min;
+        if (!(radius > 0.2f && radius < 7.f) || !glm::all(glm::greaterThanEqual(local, glm::vec3(0))) ||
+            !glm::all(glm::lessThan(local, span))) continue;
+        if (image.mips.empty()) {
+            image.width = width;
+            image.height = height;
+            image.mips.emplace_back(width * height * 4u);
+        }
+        const auto grid = glm::vec2(local) / 16.f;
+        const auto cell = glm::uvec2(grid);
+        auto* pixel = image.mips[0].data() + 4 * (cell.y * width + cell.x);
+        const auto reach = pack(std::min(7.9f, radius * 1.6f + 2.f) / 8.f);
+        if (pixel[3] >= reach) continue;
+        pixel[0] = pack(glm::fract(grid.x));
+        pixel[1] = pack(glm::fract(grid.y));
+        pixel[2] = pack(local.z / span.z);
+        pixel[3] = reach;
+    }
+    return image;
+}
 
 // Original crossed leaf cards have normals pointing in opposite directions even along the
 // same edge. Light them as a crown, with a smaller, drooping layer between the outer cards.

@@ -10,7 +10,11 @@
 
 #include "assets/model.h"
 
+namespace hailstone::assets { struct Image; struct Zone; }
+
 namespace hailstone::render {
+
+assets::Image ground_contacts(const assets::Zone& zone);
 
 // Empty for unsupported models. Each added vertex inherits the placement colour of its source.
 struct ClassicCanopy {

@@ -7,6 +7,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "assets/texture.h"
 #include "assets/zone.h"
 #include "core/byte_io.h"
 #include "render/zone_geometry.h"
@@ -490,4 +491,95 @@ TEST_CASE("classic canopy layers only masked leaves and preserves their placemen
         SUBCASE("no bark") { tree.materials.front().frames = {"pot.bmp"}; }
         CHECK(render::classic_canopy(tree).sources.empty());
     }
+}
+
+TEST_CASE("classic ground preserves painted paths and skips unrelated surfaces") {
+    using namespace render::zone_surface;
+    CHECK(ground_flags("SGRASS.BMP") == kClassicGround);
+    CHECK(ground_flags("drymud1.bmp") == kClassicGround);
+    CHECK(ground_flags("SPATH45.bmp") == (kClassicGround | kPaintedPath));
+    CHECK(ground_flags("XGrassDirt2.bmp") == (kClassicGround | kPaintedPath));
+    CHECK(ground_flags("dirtfloor.bmp") == 0);
+    CHECK(ground_flags("grasswall.bmp") == 0);
+    CHECK(ground_flags("coble3.bmp") == 0);
+}
+
+TEST_CASE("classic ground contacts encode placed feet and keep the largest contact per cell") {
+    auto zone = zone_with(1, 1);
+    zone.draw_objects.clear();
+    zone.bounds_min = {-16, -16, -10};
+    zone.bounds_max = {16, 16, 30};
+    zone.placements.front().transform[3] = {4, 8, 0, 1};
+    SUBCASE("tree contact with cell offset, height and reach") {
+        const auto image = render::ground_contacts(zone);
+        REQUIRE(image.width == 2);
+        REQUIRE(image.height == 2);
+        REQUIRE(image.mips.size() == 1);
+        const auto& data = image.mips.front();
+        REQUIRE(data.size() == 16);
+        CHECK(data[3] == std::byte{0});
+        CHECK(data[12] == std::byte{64});
+        CHECK(data[13] == std::byte{128});
+        CHECK(data[14] == std::byte{64});
+        CHECK(data[15] == std::byte{115});
+    }
+    SUBCASE("a larger rock wins in either order") {
+        auto rock = zone.placements.front();
+        rock.actor = "ROCK1";
+        rock.transform[0].x = 2.f;
+        zone.objects[rock.actor] = quad_model(1);
+        zone.objects[rock.actor].materials.front().frames = {"stone.bmp"};
+        zone.placements.push_back(rock);
+        const auto image = render::ground_contacts(zone);
+        REQUIRE(image.mips.size() == 1);
+        CHECK(image.mips[0][15] == std::byte{166});
+        std::reverse(zone.placements.begin(), zone.placements.end());
+        CHECK(image.mips == render::ground_contacts(zone).mips);
+    }
+    SUBCASE("no allocation for unsupported placements or extents") {
+        SUBCASE("oversize") { zone.bounds_max.x = 50000; }
+        SUBCASE("outside") { zone.placements.front().transform[3].x = 16.f; }
+        SUBCASE("animated") { zone.object_animations["TREE_ACTORDEF"] = {}; }
+        SUBCASE("replacement") { zone.draw_objects["TREE_ACTORDEF"] = quad_model(1); }
+        SUBCASE("other prop") { zone.objects["TREE_ACTORDEF"].materials.front().frames = {"chair.bmp"}; }
+        CHECK(render::ground_contacts(zone).mips.empty());
+    }
+}
+
+TEST_CASE("classic ground uses a spare data slot only after the original zone textures") {
+    auto zone = zone_with(1, 1);
+    zone.draw_objects.clear();
+    zone.bounds_min = {-16, -16, -10};
+    zone.bounds_max = {16, 16, 30};
+    zone.terrain.push_back(quad_model(1));
+    zone.terrain[0].materials[0].frames = {"grass.tga"};
+    zone.objects.at("TREE_ACTORDEF").materials[0].frames = {"bark.tga"};
+    ByteWriter image;
+    image.zeros(2);
+    image.le<std::uint8_t>(2);
+    image.zeros(9);
+    image.le<std::uint16_t>(2);
+    image.le<std::uint16_t>(2);
+    image.le<std::uint8_t>(24);
+    image.le<std::uint8_t>(0);
+    image.zeros(12);
+    zone.generated_files["grass.tga"] = image.take();
+    zone.generated_files["bark.tga"] = zone.generated_files.at("grass.tga");
+    auto counts = [&](bool enabled, std::uint32_t slots) {
+        render::ZoneRenderOptions options;
+        options.classic_ground = enabled;
+        const auto built = render::ZoneRenderer::prepare(zone, options, slots);
+        REQUIRE(built);
+        return render::ZoneRenderer::prepared_counts(*built);
+    };
+    const auto base = counts(false, 16);
+    CHECK(base.data_textures == 0);
+    const auto full = counts(true, 16);
+    CHECK(full.data_textures == 1);
+    CHECK(full.triangles == base.triangles);
+    const auto tight = counts(true, static_cast<std::uint32_t>(base.textures));
+    CHECK(tight.data_textures == 0);
+    CHECK(tight.out_of_slots == 0);
+    zone.from_eqg = true;
+    CHECK(counts(true, 16).data_textures == 0);
 }

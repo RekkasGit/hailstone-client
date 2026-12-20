@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Try `display.classic_ground=1` with modern lighting and original textures for more varied grass, softer trail edges and shading around trees and rocks.
 - Try `display.classic_canopy=1` with texture packs off for fuller foliage on classic trees in Greater Faydark and Qeynos Hills.
 - Try `display.round_trunks=1` with Smoothed ground for rounder trees in Greater Faydark. Experimental wall bevels now also fit narrow railing posts.
 - With modern lighting and original textures, try `display.classic_relief=1` for recessed mortar and wood grain that catches the light in classic zones.

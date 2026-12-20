@@ -369,11 +369,12 @@ struct MaterialKey {
     std::uint32_t instanced = 0; // an instanced model's number + 1 (ZoneRenderer::Draw::instanced)
     bool distant = false;        // the land round the zone (render/horizon.h)
     bool land_splat = false;     // ZoneRenderer::Draw::land_splat
+    std::uint32_t ground = 0; // separate terrain from objects sharing its material
     bool operator<(const MaterialKey& o) const {
         return std::tie(blend, eqg, two_sided, front_ccw, frames, delay, multipass, effect, liquid, flame, lod,
-                        instanced, distant, land_splat) <
+                        instanced, distant, land_splat, ground) <
                std::tie(o.blend, o.eqg, o.two_sided, o.front_ccw, o.frames, o.delay, o.multipass, o.effect, o.liquid,
-                        o.flame, o.lod, o.instanced, o.distant, o.land_splat);
+                        o.flame, o.lod, o.instanced, o.distant, o.land_splat, o.ground);
     }
 };
 
@@ -1016,6 +1017,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     };
     std::vector<LandTri> land_tris;
     const auto& pack = assets::texture_overrides();
+    const bool classic_ground = options.classic_ground && !zone.from_eqg && pack.size() == 0;
     const bool layer_trees = options.classic_canopy && !zone.from_eqg && pack.size() == 0;
     std::unordered_map<const assets::Mesh*, ClassicCanopy> canopies;
     std::size_t layered = 0;
@@ -1125,6 +1127,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             if (m.eqg_shader == assets::EqgShader::Water) key.liquid = static_cast<std::uint8_t>(Liquid::Water);
             key.flame = !region && assets::flame_material_hue(m) != assets::FlameHue::None;
             key.instanced = instanced;
+            if (classic_ground && region && part.solid && m.eqg_shader == assets::EqgShader::None &&
+                m.blend == assets::BlendMode::Opaque && m.frames.size() == 1 && m.effect.textures.empty())
+                key.ground = zone_surface::ground_flags(m.frames.front());
             if (part.lod_far > 0.0f) {
                 key.lod.near = part.lod_near;
                 key.lod.far = part.lod_far;
@@ -2245,6 +2250,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             d.maps == 0 && look.detail_layers.empty() && (d.surface & ~zone_surface::kNaturalGround) == 0)
             d.surface |= zone_surface::classic_surface_flags(key.frames.front(), options.classic_detail,
                                                              options.classic_relief);
+        if (key.ground && !d.distant && d.lit && d.liquid == Liquid::None && d.alpha_ref <= 0 &&
+            d.pass == Pass::Opaque && d.frame_slots.front() != 0) d.surface |= key.ground;
         if (d.pass == Pass::Opaque && !d.flame && !d.distant && !d.land_trees && d.alpha_ref > 0.0f &&
             d.frame_delay_ms && d.frame_slots.size() > 1) {
             const auto first = d.frame_slots.front();
@@ -2254,6 +2261,23 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         }
         indices.insert(indices.end(), list.begin(), list.end());
         prep.draws.push_back(std::move(d));
+    }
+    // Reserve the optional contact grid only after every authored texture has a slot.
+    if (classic_ground && prep.images.size() < max_images &&
+        std::any_of(prep.draws.begin(), prep.draws.end(), [](const Draw& d) {
+            return (d.surface & zone_surface::kClassicGround) != 0;
+        })) {
+        auto contacts = ground_contacts(zone);
+        if (!contacts.mips.empty()) {
+            const auto slot = static_cast<std::uint32_t>(prep.images.size());
+            for (auto& d : prep.draws) {
+                if (!(d.surface & zone_surface::kClassicGround)) continue;
+                d.extra_slots[2] = slot;
+                d.extra4 = glm::vec4(zone.bounds_min, zone.bounds_max.z - zone.bounds_min.z);
+            }
+            log::info("classic ground: {} x {} contact grid", contacts.width, contacts.height);
+            keep_image(std::move(contacts), TextureUse::Data);
+        }
     }
     if (prep.streaming) {
         auto& stream = *prep.streaming;

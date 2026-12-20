@@ -129,6 +129,7 @@ struct Options {
     std::vector<hailstone::render::FireSource> fires; // --fire X Y Z H W: flames placed by hand (modern)
     bool no_fire = false;                         // --no-fire: the modern lighting without its flames (timing)
     bool no_grass = false;                        // --no-grass: the viewer without the zone's flora
+    bool classic_ground = false;
     bool classic_canopy = false;
     bool round_trunks = false;
     bool wall_bevels = false;
@@ -359,6 +360,7 @@ void usage() {
         "                     viewer draws flora with --lighting modern only\n"
         "  --classic-relief   viewer: infer relief on classic timber and stone in modern lighting (experimental)\n"
         "  --classic-detail   viewer: add surface grain to original zone textures in modern lighting (experimental)\n"
+        "  --classic-ground   viewer: vary classic grass and soften painted paths in modern lighting (experimental)\n"
         "  --classic-canopy   viewer: layer the foliage of original classic trees (experimental)\n"
         "  --round-trunks     viewer: curve classic bark surfaces with smoothed ground (experimental)\n"
         "  --wall-bevels      viewer: bevel exposed classic wall corners with smoothed ground (experimental)\n"
@@ -588,6 +590,8 @@ Options parse_args(int argc, char** argv) {
             o.classic_relief = true;
         } else if (arg("--classic-detail")) {
             o.classic_detail = true;
+        } else if (arg("--classic-ground")) {
+            o.classic_ground = true;
         } else if (arg("--classic-canopy")) {
             o.classic_canopy = true;
         } else if (arg("--round-trunks")) {
@@ -1442,6 +1446,7 @@ int main(int argc, char** argv) {
             const GameDir game = open_game_dir(opts.game_dir, opts.classic_dir);
             auto options = render::zone_render_options(game);
             options.land_trees = !opts.no_land_trees;
+            options.classic_ground = opts.classic_ground;
             options.classic_canopy = opts.classic_canopy;
             options.classic_detail = opts.classic_detail;
             options.classic_relief = opts.classic_relief;
