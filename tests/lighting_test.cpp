@@ -505,6 +505,8 @@ TEST_CASE("automatic_tonemap: AgX modern, soft for the smooth classic lighting, 
 }
 
 namespace zone_surface_test {
+using glm::min;
+using glm::max;
 using glm::abs;
 using glm::smoothstep;
 using glm::vec3;
@@ -512,6 +514,25 @@ using glm::vec4;
 using glm::clamp;
 using glm::mix;
 #include "../shaders/zone_surface.glsl"
+}
+
+TEST_CASE("masonry detail sharpens transitions without overshooting the local brightness range") {
+    using zone_surface_test::masonry_gain;
+    CHECK(masonry_gain(0, glm::vec4(0)) == 0);
+    CHECK(masonry_gain(0.3f, glm::vec4(0.3f)) == 0);
+    CHECK(masonry_gain(0.7f, glm::vec4(0.4f)) == 0);
+    CHECK(masonry_gain(0.1f, glm::vec4(0.4f)) == 0);
+    CHECK(masonry_gain(0.2f, {0, 1, 0, 0}) == 0);
+    const glm::vec4 ring(0.1f, 0.2f, 0.3f, 0.4f);
+    CHECK(masonry_gain(0.15f, ring) < 0);
+    CHECK(masonry_gain(0.35f, ring) > 0);
+    for (int i = 10; i <= 40; ++i) {
+        const float y = static_cast<float>(i) / 100.0f;
+        const float gain = masonry_gain(y, ring);
+        CHECK(std::abs(gain) <= 0.21f);
+        CHECK(y * (1 + gain) >= 0.1f);
+        CHECK(y * (1 + gain) <= 0.4f);
+    }
 }
 
 TEST_CASE("timber detail keeps flat colours and strong painted edges intact") {

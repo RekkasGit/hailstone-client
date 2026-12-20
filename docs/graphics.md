@@ -3350,6 +3350,15 @@ pixel footprint and limits local contrast at painted edges. The effect changes o
 diffuse colour. It skips liquids, cutouts, animated textures and EQG zones, and a loaded
 texture pack disables it for the whole zone.
 
+Close brick, stone and cobbles use four neighbouring samples of the original texture
+to sharpen the transition between blocks and mortar. The filter limits its correction
+to the local brightness range, backs off at strong painted edges and reduces the extra
+grain up close. It fades with distance. The same filter runs with classic relief alone
+on these materials. Some brick textures contain painted windows or trim, which receive
+the same treatment. For a dungeon view try
+`--zone najena --pos 228.066 270.562 1.138 --look 44 0 --lighting modern --textures off --classic-detail --exposure 3`.
+The extra exposure is for inspection only.
+
 Close timber also picks up fine light and dark variation from a smaller repeat of the
 same texture. The shader removes the local average, limits contrast at painted edges
 and fades this layer as the texels shrink. This cannot recover missing artwork.

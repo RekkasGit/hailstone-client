@@ -975,6 +975,17 @@ vec3 classic_detail(vec3 base, uint kind, uint slot, vec2 uv) {
                + 0.30 * grain_band(p * 1.7, footprint * 1.7)
                + 0.23 * grain_band(r * 3.3, footprint * 3.3);
         if (kind == 3u) detail *= 0.68;
+        if (kind == 2u && footprint < 0.65) {
+            // Follow the relief hit, but fade using the original mesh footprint.
+            vec2 du = vec2(1.35 / size.x, 0.0), dv = vec2(0.0, 1.35 / size.y);
+            vec4 ring = vec4(dot(textureLod(textures[nonuniformEXT(slot)], uv - du, 0.0).rgb, luma),
+                             dot(textureLod(textures[nonuniformEXT(slot)], uv + du, 0.0).rgb, luma),
+                             dot(textureLod(textures[nonuniformEXT(slot)], uv - dv, 0.0).rgb, luma),
+                             dot(textureLod(textures[nonuniformEXT(slot)], uv + dv, 0.0).rgb, luma));
+            float close = 1.0 - smoothstep(0.18, 0.65, footprint);
+            lift = mix(lift, masonry_gain(dot(base, luma), ring), 0.62 * close);
+            detail *= 1.0 - 0.20 * close;
+        }
     }
     return clamp(base * (1.0 + amount * (lift + detail)), 0.0, 1.0);
 }
