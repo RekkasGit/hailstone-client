@@ -3318,6 +3318,22 @@ flora.
 `display.smooth_ground` (on by default, read as each zone loads) turns it off; the viewer takes
 `--no-smooth-ground`. The log says how many triangles were refined into how many.
 
+#### Experimental classic texture detail
+
+Set `display.classic_detail=1` in hailstone.ini before loading a classic zone, or pass
+`--classic-detail` to the viewer. Use modern lighting and turn texture packs off. The setting
+defaults off and works independently of wall bevels. For a close comparison, try
+`--zone qeynos2 --pos 35 31 5 --look -15 0 --lighting modern --time 16 --textures off`.
+
+The renderer uses texture names to choose a grain for opaque surfaces. Timber and bark get
+long fibres, masonry gets a rougher finish and mixed walls and ground get finer grain.
+These are heuristics. A name can miss a material, and the direction follows the texture's
+axes even if its painted grain runs another way. Unknown names get no extra detail.
+The shader anchors the pattern in texture coordinates, fades fine frequencies with the
+pixel footprint and limits local contrast at painted edges. The effect changes only
+diffuse colour. It skips liquids, cutouts, animated textures and EQG zones, and a loaded
+texture pack disables it for the whole zone.
+
 #### Experimental wall bevels
 
 Set `display.wall_bevels=1` in hailstone.ini before loading a zone, or use `--wall-bevels` in the viewer.
@@ -3957,6 +3973,7 @@ labels.
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
+| `display.classic_detail` | 0, 1 | 0 | extra grain on original classic textures in modern lighting, zone load, viewer `--classic-detail` |
 | `display.wall_bevels` | 0, 1 | 0 | experimental vertical corner bevels with smoothed ground, applied on zone load, viewer `--wall-bevels` |
 | `display.smooth_ground` | 0, 1 | 1 | classic zone's ground drawn smooth and curved (Smoothed ground); zone load; viewer `--no-smooth-ground` |
 | `display.tree_detail` | 50 to 200 | 100 | how far replacement models (generated trees) keep nearer levels of detail, % of their own distances (Tree Detail Distance); viewer `--tree-detail` |

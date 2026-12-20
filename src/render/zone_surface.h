@@ -23,6 +23,23 @@ inline bool natural_ground(std::string_view name) {
     return false;
 }
 
+// Bits 24 and 25 of tex2.z select the grain in zone.frag. Mixed walls can have both plaster
+// and painted timbers. Use a fine, isotropic finish there instead of running wood grain across both.
+inline constexpr std::uint32_t kTimber = 1u << 24;
+inline constexpr std::uint32_t kStone = 2u << 24;
+inline constexpr std::uint32_t kFine = 3u << 24;
+inline std::uint32_t classic_grain(std::string_view name) {
+    for (const auto pattern : {"*sign*", "*glass*", "*window*", "*banner*", "*door*", "*light*"})
+        if (iglob(pattern, name)) return 0;
+    for (const auto pattern : {"*wood*", "*plank*", "*deck*", "*wdfloor*", "*bark*", "*timber*"})
+        if (iglob(pattern, name)) return kTimber;
+    if (iglob("*gras*", name)) return kFine;
+    for (const auto pattern : {"*stone*", "*coble*", "*cobble*", "*rock*", "*brick*", "*gravel*"})
+        if (iglob(pattern, name)) return kStone;
+    if (iglob("*wall*", name) || natural_ground(name)) return kFine;
+    return 0;
+}
+
 inline constexpr std::uint32_t kMplCoverage = 4194304; // slot 4, separate from the native normal map
 
 // The surface bits of an opaque, Alpha or Chroma EQG material in the classic effect mode. `normal_map_loaded`: its

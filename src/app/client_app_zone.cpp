@@ -145,6 +145,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         probe_task = start([&] { built_probe.emplace(built_from); });
         {
             auto options = render::zone_render_options(game_);
+            options.classic_detail = config_.get_bool("display.classic_detail", false);
             options.terrain_cache = terrain_cache_path(server_profile_.id, zone_->name);
             options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
             if (!render::build_for_device(vk_, "ZoneRenderer", [&] {

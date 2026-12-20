@@ -2237,6 +2237,20 @@ TEST_CASE("GTAO integrates both sides of a horizon and clips at the normal's hem
     CHECK(ao_arc(1.0f, 0.4f) == doctest::Approx(ao_arc(-1.0f, -0.4f)));
 }
 
+TEST_CASE("classic grain distinguishes wood, masonry and mixed surfaces and leaves artwork alone") {
+    using namespace render::zone_surface;
+    CHECK(classic_grain("16wood1.BMP") == kTimber);
+    CHECK(classic_grain("16deck.BMP") == kTimber);
+    CHECK(classic_grain("KBaRkD.bmp") == kTimber);
+    CHECK(classic_grain("Coble3.BMP") == kStone);
+    CHECK(classic_grain("citystone.bmp") == kStone);
+    CHECK(classic_grain("grassrock.bmp") == kFine);
+    CHECK(classic_grain("16jwall4.BMP") == kFine);
+    CHECK(classic_grain("woodsign.bmp") == 0);
+    CHECK(classic_grain("wallwindow.bmp") == 0);
+    CHECK(classic_grain("unknown.bmp") == 0);
+}
+
 TEST_CASE("Terrain variation preserves layer sums and pure texels") {
     using zone_surface_test::terrain_transfer;
     CHECK(render::zone_surface::natural_ground("KAR_GRASS01.bmp"));

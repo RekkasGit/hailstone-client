@@ -792,6 +792,42 @@ vec3 terrain_detail(uint slot, vec2 uv) {
     return mix(base, texture(textures[nonuniformEXT(slot)], rotated, far_mix).rgb, w * mix(0.65, 0.32, far_mix));
 }
 
+// Original WLD diffuse maps only. Work in source texels so the finish follows a rotated beam
+// and stays fixed on a model. Suppress each octave before it shrinks below two screen pixels.
+float grain_band(vec2 p, float footprint) {
+    return (value_noise(p) - 0.5) * (1.0 - smoothstep(0.20, 0.50, footprint));
+}
+
+vec3 classic_detail(vec3 base, uint kind, uint slot, vec2 uv) {
+    vec2 size = vec2(textureSize(textures[nonuniformEXT(slot)], 0));
+    vec2 p = uv * size;
+    float footprint = max(length(dFdx(p)), length(dFdy(p)));
+    float amount = 1.0 - smoothstep(0.35, 0.95, footprint);
+    if (amount <= 0.0) return base;
+
+    // A wider mip supplies only local contrast. Bound the correction at painted edges
+    // and scale all channels together to keep coloured stone and timber in the same palette.
+    vec3 broad = textureLod(textures[nonuniformEXT(slot)], uv, 1.75).rgb;
+    const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+    float contrast = dot(base - broad, luma);
+    float lift = clamp(contrast * 0.82, -0.075, 0.075) * (1.0 - smoothstep(0.10, 0.32, abs(contrast)));
+    float detail;
+    if (kind == 1u) {
+        // Bend long fibres together, with finer pores between them.
+        p.x += 2.4 * value_noise(p * vec2(0.09, 0.032));
+        detail = 0.24 * grain_band(p * vec2(1.0, 0.082), footprint)
+               + 0.26 * grain_band(p * vec2(2.7, 0.26), footprint * 2.7)
+               + 0.13 * grain_band(p * 3.6, footprint * 3.6);
+    } else {
+        vec2 r = mat2(0.8, 0.6, -0.6, 0.8) * p;
+        detail = 0.20 * grain_band(r * 0.67, footprint * 0.67)
+               + 0.30 * grain_band(p * 1.7, footprint * 1.7)
+               + 0.23 * grain_band(r * 3.3, footprint * 3.3);
+        if (kind == 3u) detail *= 0.68;
+    }
+    return clamp(base * (1.0 + amount * (lift + detail)), 0.0, 1.0);
+}
+
 void main() {
     // The isometric camera's cut (game/iso_occlusion.h). The depth pre-pass (zone_depth.frag) must discard every pixel
     // this shader discards, here and at the alpha test below: the colour pass over it tests depth equal and writes
@@ -1044,6 +1080,8 @@ void main() {
                 }
             }
         }
+        uint grain_kind = (flags >> 24) & 3u; // render/zone_surface.h
+        if (g_modern && grain_kind != 0u) t.rgb = classic_detail(t.rgb, grain_kind, pc.tex.x, v_uv);
         if (ground_fx && (flags & kNaturalGround) != 0u) {
             float cover = smoothstep(0.55, 0.9, n.z);
             float broad = fbm2(v_world.xy * 0.027) - 0.5;

@@ -117,6 +117,7 @@ struct ZoneRenderOptions {
     // The classic regions' detail passes, and a texture pack's normal and roughness maps.
     bool details = true;
     bool material_maps = true;
+    bool classic_detail = false; // procedural grain on original WLD textures in modern lighting
     // Asked between meshes and materials while preparing: true stops it, and prepare() returns null. Unset: never.
     std::function<bool()> cancelled;
     // The current zone: trees on its land's woods (render::horizon_trees), the zone's own drawn far.
