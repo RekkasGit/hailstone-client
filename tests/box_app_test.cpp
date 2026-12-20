@@ -490,9 +490,15 @@ TEST_CASE("box: a spell gem key from the display casts in the box, and the serve
     CHECK(std::abs(copied.casting.eta_ms - conn.spell_state().casting.eta_ms) <= 5);
     CHECK(std::abs(static_cast<std::int32_t>(copied.gems[0].ready - conn.spell_state().gems[0].ready)) <= 5);
     CHECK(std::abs(static_cast<std::int32_t>(copied.recovery_ready - conn.spell_state().recovery_ready)) <= 5);
-    // The server's answer ends the cast in the box, and so in the copy.
+    // The server's answer ends the cast in the box, and so in the copy; the spell's landing (its first OP_Action)
+    // plays the casting animation on the caster, in the box and, forwarded, in the copy.
+    const std::uint32_t box_seq = conn.world().player()->action_seq;
+    const std::uint32_t copy_seq = display.copy->world().player()->action_seq;
     CHECK(rig.until([&] { return !conn.spell_state().casting.casting(); }, 10s));
+    CHECK(rig.server.spell_landings == 1);
+    CHECK(conn.world().player()->action_seq != box_seq);
     CHECK(shown([](const net::GameConnection& c) { return !c.spell_state().casting.casting(); }));
+    CHECK(shown([&](const net::GameConnection& c) { return c.world().player()->action_seq != copy_seq; }));
 }
 
 TEST_CASE("box: a line typed while a box is shown: the display's own commands stay, the rest go to the box") {

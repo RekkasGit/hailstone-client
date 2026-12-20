@@ -242,6 +242,20 @@ void MockEqServer::poll() {
         const CastReply r = cast_replies_.front();
         cast_replies_.erase(cast_replies_.begin());
         const MockCharacter* c = character(zone_char_);
+        // SpellOnTarget's two actions: the casting animation and particles (flag 0), then the success (flag 4).
+        Action a;
+        a.source = static_cast<std::uint16_t>(config.own_spawn_id);
+        a.target = static_cast<std::uint16_t>(r.target ? r.target : config.own_spawn_id);
+        const std::uint8_t level = c ? c->level : std::uint8_t{1};
+        a.level = level;
+        a.spell_level = level;
+        a.type = 231;
+        a.spell_id = r.spell;
+        for (const std::uint8_t flag : {std::uint8_t{0}, std::uint8_t{4}}) {
+            a.effect_flag = flag;
+            zone.send_reliable(encode(a));
+        }
+        ++spell_landings;
         ManaChange m;
         m.mana = c ? c->mana : 0;
         m.endurance = c ? c->endurance : 0;
@@ -618,7 +632,7 @@ void MockEqServer::on_zone_packet(const AppPacket& p) {
             if (auto c = decode_cast_spell(p))
                 if (auto after = config.cast_reply(c->spell_id)) {
                     cast_replies_.push_back({std::chrono::steady_clock::now() + *after, c->spell_id,
-                                             static_cast<std::int32_t>(c->slot)});
+                                             static_cast<std::int32_t>(c->slot), c->target_id});
                     std::stable_sort(cast_replies_.begin(), cast_replies_.end(),
                                      [](const CastReply& a, const CastReply& b) { return a.due < b.due; });
                 }

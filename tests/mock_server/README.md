@@ -43,8 +43,10 @@ build/hailstone_mock_server --zone poknowledge --character Mockbox,Mockalt
 - A few NPCs wander near it (`--npcs`), and a chat line comes every `--chat-every` seconds: say, ooc, shout, auction,
   a tell and group in turn. The NPCs are targetable by hotkey, as EQEmu sends ordinary NPCs, so Tab cycles them.
 - The characters are of `--class` (default 2, a cleric: the profile memorizes Minor Healing in the first gem and has it
-  in the book). A cast is answered with OP_ManaChange, the end of the cast, after the spell's cast time from the game
-  folder's spells_us.txt (3 s without one; `MockConfig::cast_reply`, which the tests leave unset: no answer). Minor Healing wants a target: F1 first.
+  in the book). A cast is answered after the spell's cast time from the game folder's spells_us.txt (3 s without one;
+  `MockConfig::cast_reply`, which the tests leave unset: no answer) as EQEmu answers it: the spell lands (two
+  OP_Actions from the caster to its target, flag 0 then 4: the first plays the casting animation), then
+  OP_ManaChange ends the cast. Minor Healing wants a target: F1 first.
 - A zone `/who` (OP_WhoAllRequest) is answered with the character alone.
 - An OP_Animation (an emote's, /wave) is echoed back to the client, as EQEmu's `Mob::DoAnim` sends it to the clients
   close by, the sender too: a client plays its own emotes from the echo.

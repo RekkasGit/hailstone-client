@@ -98,9 +98,11 @@ struct MockConfig {
     std::uint16_t world_port = 0; // the client connects to world at net::kWorldPort (9000), whatever the login says
     bool any_login = false;
     bool keep_logs = true;
-    // A cast (OP_CastSpell) of a spell is answered this long after with OP_ManaChange, the end of the cast as
-    // EQEmu's Mob::CastedSpellFinished sends it (the program: the spell's cast time); unset, or nullopt for the
-    // spell: never (the client lets the cast go after its own wait).
+    // A cast (OP_CastSpell) of a spell is answered this long after as EQEmu's Mob::CastedSpellFinished answers it
+    // (the program: the spell's cast time): the spell lands (SpellOnTarget: OP_Action, type 231, from the caster to
+    // its target, once with effect flag 0, which plays the casting animation, and again with 4, its success), then
+    // OP_ManaChange ends the cast (SendSpellBarEnable). Unset, or nullopt for the spell: never (the client lets the
+    // cast go after its own wait).
     std::function<std::optional<std::chrono::milliseconds>(std::uint32_t spell)> cast_reply;
 
     // One character (Gennro, a human warrior in qeynos2 with two NPCs, a guard and a zone line into qeynos) and
@@ -140,6 +142,7 @@ public:
     int logouts = 0;                         // OP_Logout received
     int kick_requests = 0;                   // the login server's kick request (0x16) received
     int own_delete_spawns = 0;               // OP_DeleteSpawn received (the zone then drops the link)
+    int spell_landings = 0;                  // casts answered with their landing's OP_Actions (cast_reply)
     int animations = 0;                      // OP_Animation received (echoed back, as EQEmu's DoAnim does)
     int who_requests = 0;                    // OP_WhoAllRequest received (answered with the character alone)
     bool drop_on_logout = true;              // EQEmu drops the link on OP_Logout
@@ -194,6 +197,7 @@ private:
         std::chrono::steady_clock::time_point due;
         std::uint32_t spell = 0;
         std::int32_t slot = -1;
+        std::uint32_t target = 0; // the cast's (the caster when none)
     };
     std::vector<CastReply> cast_replies_; // config.cast_reply's, due in order
     bool zoning_ = false;
