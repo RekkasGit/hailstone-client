@@ -612,6 +612,40 @@ The spike (pulled ahead of 4e): the box keeps its Lua UI pack alive and runs fra
 inventory and bag windows drawn on the display from the box's draw data, with item icons; mouse and keyboard input
 back; measured: memory per box, a click's latency, a frame's size, on the mock server.
 
+netImgui (github.com/sammyfreg/netImgui, MIT, reviewed 2026-12-20 at 264e5f4ad1230384adbdec44d9604c9ad673f823,
+v1.13) is used as code (decided 2026-12-20): its commands are packed structs put on the wire as they are
+(`alignas(8)` headers and offset pointers), which the portability rules otherwise forbid; AGENTS.md notes the
+exception (both ends are this client's own build on one machine; netImgui handles the 32/64-bit layout itself).
+How its commands reach the display (its own sockets, or its encoded frames over the box's link) and how the display
+draws a client's frame among its own windows (netImgui's server draws a client's whole frame as one picture) are
+settled in piece 2. What it gives:
+
+- **Per window, by a stable id** (its `ImguiDrawGroup`): each ImGui draw list goes as a group keyed by its window;
+  a group unchanged since the last frame is not sent again, only named (its delta compression).
+- **Compact vertices:** positions as 16-bit offsets from the group's first vertex, UVs in 0..1 as 16 bits, the
+  colour as 32 (its `ImguiVert`).
+- **ImGui's managed textures (1.92+) streamed:** the font atlas is created on the display from its pixels and then
+  only the regions ImGui rasterized since (`ImTextureStatus_WantCreate` / `WantUpdates`); the box plays the
+  renderer's part for its context and marks them done, with no GPU.
+- **Input as ImGui's own keys** (its key enum copied so both ends agree), the mouse and the text, applied to the
+  box's ImGui IO before its frame.
+
+Different here (built first, 2026-12-20): the game's pictures are not sent. A box window's texture id names what it shows (a UI file, an item
+or spell icon cell, a game file), which the display loads from its own game folder (`ui::UiTextures`, by the same
+name); only ImGui's own textures (the fonts) carry pixels.
+
+The spike's pieces, in order:
+1. The box runs the Lua UI pack (`ui::lua::LuaUi` over its `UiApi`, which it has) in its own ImGui context, frames
+   only while a display is attached, the textures named rather than loaded (a `ui::UiTextures` that names: no
+   renderer). Measured: memory per box with it.
+2. The draw data to the display: the groups above as a new message kind over the link, the managed textures, the
+   texture names.
+3. The display draws the box's groups with its own ImGui renderer (between the 3D view and its own windows to
+   start), resolving the named textures.
+4. Input back: over a box window's rectangle (sent with its group) the display's mouse and keys go to the box;
+   elsewhere they stay the display's.
+5. Measured on the mock: a click's latency, a frame's size, with the inventory and a bag open.
+
 The previous work builds a remote frame up to about 30 times a second while a viewer is attached and only coalesces
 queued frames. How often E3's windows are kept in play (skipping is off by default, `ui.skip_unchanged_refreshes`)
 decides how much this saves; to be measured.
