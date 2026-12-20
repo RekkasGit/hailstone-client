@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Modern: the Combat Abilities list (the "S" on the combat ability window) is now a table with column heads: name, level, duration, reuse and reuse timer. Click a head to sort by it. Abilities on the same timer as the selected one (they share a reuse) have their timer marked.
 
 ## 0.7.8-beta (2026-12-19)
 - On supporting servers, the Modern Server Management window can submit a quest text change or NPC rename for web review.
