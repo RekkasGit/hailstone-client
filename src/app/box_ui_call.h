@@ -39,17 +39,10 @@ inline constexpr std::array<std::string_view, 14> kCharacterScreens = {
     "PotionBeltWnd", "AuraWindow",          "CastSpellWnd", "TrackingWnd",    "SpellDisplayWindow",
 };
 
-// The box's windows the display's EQ menu opens by a row of its own, not a key command (the managers, the scripts,
-// the layout profiles; a key command's row goes as the key: route_box_key): while a box is shown the display counts
-// them as drawn (UiHost::box_presents) and opens the box's ("ShowWindow", screen).
-inline constexpr std::array<std::string_view, 6> kBoxManagerScreens = {
-    "ChatWindowManagerWindow", "HotbarManagerWindow", "UnitFrameManagerWindow", "BuffSongBarManagerWindow",
-    "ScriptsWnd", "LayoutProfilesWindow"};
-
 // Whether the display's call `name` (its hs binding name) with these arguments acts on the character, so goes to a
 // shown box: a click, list click or combo choice in one of kCharacterScreens; a spell gem's click; a spell set or a
 // book spell memorized; a walk (WalkTo a spawn, WalkToPoint x, y, z: the map's and the find window's, worked out on
-// the display); one of kBoxManagerScreens shown ("ShowWindow", screen); one of the character's UI settings set on the
+// the display); one of the character's UI settings set on the
 // display ("SetSetting", key, value: a HUD window moved, ui::lua::LuaUi::character_setting). The box runs only these.
 bool box_forwarded_call(std::string_view name, std::span<const UiCallArg> args);
 

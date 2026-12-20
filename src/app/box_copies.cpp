@@ -68,6 +68,8 @@ std::optional<std::vector<std::byte>> BoxCopy::receive(std::span<const std::byte
         }
         for (auto& e : *r.ui_settings) ui_settings_.push_back(std::move(e));
     }
+    // (a few at most each frame, taken each frame while attached; kept to a bound should nobody take them)
+    if (r.display_request && display_requests_.size() < 64) display_requests_.push_back(std::move(*r.display_request));
     for (auto& line : r.chat) chat_.push_back(std::move(line));
     if (chat_.size() > kChatKept) chat_.erase(chat_.begin(), chat_.end() - static_cast<std::ptrdiff_t>(kChatKept));
     return std::move(r.resync);
@@ -507,6 +509,17 @@ bool BoxCopies::send_ui_input(std::span<const net::box::UiInputEvent> events) {
     for (std::size_t at = 0; at < events.size(); at += net::box::kMaxUiInputEvents) {
         const std::size_t n = std::min(net::box::kMaxUiInputEvents, events.size() - at);
         send_to_attached(net::box::encode_ui_input(h, events.subspan(at, n)));
+    }
+    return true;
+}
+
+bool BoxCopies::send_display_options(std::span<const net::box::DisplayOption> options) {
+    if (!attached_box_ || !attached_) return false;
+    net::box::Header h;
+    h.epoch = *attached_box_;
+    for (std::size_t at = 0; at < options.size(); at += net::box::kMaxDisplayOptions) {
+        const std::size_t n = std::min(net::box::kMaxDisplayOptions, options.size() - at);
+        send_to_attached(net::box::encode_display_options(h, options.subspan(at, n)));
     }
     return true;
 }

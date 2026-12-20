@@ -30,6 +30,7 @@
 #include "app/ability_bulk.h"
 #include "app/window_icon.h"
 #include "app/box_copies.h"
+#include "app/box_options.h"
 #include "app/box_remote_draw.h"
 #include "app/box_remote_input.h"
 #include "app/box_frame_cost.h"
@@ -2246,6 +2247,9 @@ private:
     BoxInputRouter box_input_; // the display's mouse and keys for the shown box's windows (step 4)
     // A call of the display's own windows that acts on the character, sent to the shown box (app/box_ui_call.h); false
     // when it is not one, or the box's windows have not come yet (it runs here).
+    DisplayOptionsFeed box_options_feed_; // the shown box's windows' options (app/box_options.h)
+    Clock::time_point box_option_choices_at_{};
+    void run_display_request(const net::box::DisplayRequest& request); // the box's windows ask this display
     bool send_box_call(const UiCall& call);
     std::uint64_t box_chat_layouts_ = 0; // the box's chat layouts taken (BoxCopy::chat_layouts)
     ui::ImGuiLayer ui_;

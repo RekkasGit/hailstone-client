@@ -38,6 +38,7 @@
 #include "app/box_stream_link.h"
 #include "app/box_view_input.h"
 #include "app/box_windows.h"
+#include "game/client_options.h"
 #include "game/mechanics/controls.h"
 #include "app/login_launch.h"
 #include "core/ui_revision.h"
@@ -301,11 +302,11 @@ TEST_CASE("box: where a key acts while a box is shown: the display's own, the ch
     // The keys of the box's windows are the display's keys (sent on only while it draws the box's windows), never a
     // character's or refused.
     for (const C c : {C::INVENTORY, C::TOGGLE_INV_BAGS, C::MAIN, C::TOGGLE_ALTADVWIN, C::CMD_TOGGLETASKWIN,
-                      C::TOGGLE_PLAYERWIN, C::TOGGLE_TARGETWIN, C::TOGGLE_BUFFWIN, C::TOGGLE_HOTBOX2WIN, C::NETSTAT,
+                      C::TOGGLE_PLAYERWIN, C::TOGGLE_TARGETWIN, C::TOGGLE_BUFFWIN, C::TOGGLE_HOTBOX2WIN, C::NETSTAT, C::TOGGLE_OPTIONSWIN,
                       C::HOTPAGE1_1, C::HOTPAGE10_10}) // (the HUD and the hot bars' pages are the box's too)
         CHECK_MESSAGE(app::box_window_key(static_cast<int>(c)), static_cast<int>(c));
-    // The display's few windows' keys stay its own: the map, the compass, the options.
-    for (const C c : {C::TOGGLE_MAPWIN, C::TOGGLE_COMPASSWIN, C::TOGGLE_OPTIONSWIN, C::TOGGLE_VIDEOMODEWIN})
+    // The display's few windows' keys stay its own: the map, the compass, the video modes.
+    for (const C c : {C::TOGGLE_MAPWIN, C::TOGGLE_COMPASSWIN, C::TOGGLE_VIDEOMODEWIN})
         CHECK_FALSE_MESSAGE(app::box_window_key(static_cast<int>(c)), static_cast<int>(c));
     for (int k = 0; k < game::kKeyCommands; ++k)
         if (app::box_window_key(k)) CHECK_MESSAGE(app::box_key_home(k) == H::Display, k);
@@ -1119,9 +1120,10 @@ TEST_CASE("box: the windows it draws for the display are all but the views of th
     // Every other window is the box's; the display's are its views of the world, chat, its own settings and screens,
     // and a listed name's numbered copies ("Chat 3"), not another window that starts with it ("Group Invite").
     for (const char* name : {"Trade", "Merchant", "Group Invite", "Respawn", "Lua Scripts", "Skills", "Hotbuttons 2",
-                             "Group", "Target of Target", "Player"})
+                             "Group", "Target of Target", "Player", "EQ Menu", "EQ Button", "Options",
+                             "Nameplate Manager"})
         CHECK_MESSAGE(app::box_window(name, ""), name);
-    for (const char* name : {"Chat 3", "Map", "Minimap", "Compass", "Options", "Box Set", "EQ Menu"})
+    for (const char* name : {"Chat 3", "Map", "Minimap", "Compass", "Video Modes", "Box Set"})
         CHECK_MESSAGE((app::display_window(name) && !app::box_window(name, "")), name);
     CHECK_FALSE(app::display_window("Chat x"));
     CHECK_FALSE(app::box_also_window("Item Displays"));
@@ -1209,8 +1211,10 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
     std::vector<std::pair<std::string, std::string>> settings_changes;
     std::vector<net::box::UiWindow> frame_windows; // (the last frame's)
     std::uint64_t frame_held = 0;                  // (its number: what a display that holds it asks with)
+    std::vector<net::box::DisplayRequest> asked;   // (what the box's windows asked of the display)
     rig.box.set_stream_sink([&](std::vector<std::byte> bytes) {
         const auto m = net::box::parse_box_message(bytes);
+        if (m && m->display_request) asked.push_back(*m->display_request);
         if (m && m->ui_frame) {
             frame_windows = m->ui_frame->windows;
             frame_held = m->ui_frame->number;
@@ -1381,12 +1385,39 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
         CHECK(std::string_view(lua_tostring(L, -2) ? lua_tostring(L, -2) : "") == "CSPW_Spell3");
         CHECK(lua_toboolean(L, -1) == 1);
         lua_pop(L, 3);
-        // The chat manager the display's EQ menu opens: the box's.
-        hd.sequence = ++sequence;
-        const app::UiCall manager{"ShowWindow", {{app::UiCallArg::Kind::String, 0.0, "ChatWindowManagerWindow"}}};
-        rig.box.stream_request(
-            net::box::encode_command(hd, {net::box::CommandKind::UiCall, app::encode_ui_call(manager), {0, 0, 0}}));
+        // The EQ menu is the box's: its managers open here; the display's own windows (the map, the box set) are
+        // counted as drawn, so the menu offers them, and asked of the display, by its key or by name.
+        ui.show("ChatWindowManagerWindow", true);
         CHECK(ui.shown("ChatWindowManagerWindow"));
+        CHECK(ui.replaces("BoxLaunchWnd"));
+        CHECK(ui.replaces("MapViewWnd"));
+        asked.clear();
+        ui.show("BoxLaunchWnd", true);
+        CHECK_FALSE(ui.shown("BoxLaunchWnd")); // (not opened here)
+        rig.box.ui_host().run_command(static_cast<int>(game::KeyCommand::TOGGLE_MAPWIN));
+        rig.box.ui_host().run_command(static_cast<int>(game::KeyCommand::INVENTORY)); // (the box's own: not asked)
+        REQUIRE(asked.size() == 2);
+        CHECK(asked[0] == net::box::DisplayRequest{net::box::DisplayRequestKind::ShowWindow, 0, "BoxLaunchWnd"});
+        CHECK(asked[1] == net::box::DisplayRequest{net::box::DisplayRequestKind::Key,
+                                                   static_cast<int>(game::KeyCommand::TOGGLE_MAPWIN), {}});
+        // The machine's options its windows read are the display's: asked once, shown as the display sends them,
+        // changed there; the character's are its own, never asked (app/box_options.h).
+        auto& host = rig.box.ui_host();
+        asked.clear();
+        CHECK_FALSE(host.find_option("ui_scale"));
+        CHECK_FALSE(host.find_option("ui_scale"));
+        REQUIRE(asked.size() == 1);
+        CHECK(asked[0] == net::box::DisplayRequest{net::box::DisplayRequestKind::WatchOption, 0, "ui_scale"});
+        const std::vector<net::box::DisplayOption> came = {{"ui_scale", 125, std::nullopt}};
+        rig.box.stream_request(net::box::encode_display_options({}, came));
+        CHECK(host.find_option("ui_scale") == 125);
+        host.set_option("ui_scale", 150);
+        CHECK(asked.back() == net::box::DisplayRequest{net::box::DisplayRequestKind::SetOption, 150, "ui_scale"});
+        CHECK(host.get_option("ui_scale") == 150);
+        asked.clear();
+        const std::string_view game_option = game::kClientOptions[0].name;
+        CHECK(host.find_option(game_option).has_value());
+        CHECK(asked.empty());
         frames();
         CHECK(logged("box: window Chat Window Manager opened")); // (drawn, not only shown)
         // One the box does not run (not an action on the character): dropped.

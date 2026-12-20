@@ -62,6 +62,11 @@ enum class Kind : std::uint16_t {
     // ui::lua::LuaUi::character_setting keys), which the box keeps (UiSettings below): all of them to a display that
     // holds none, then what changed.
     UiSettings = 13,
+    // Box to display, while attached, in the stream: something of the display's the box's windows asked for
+    // (DisplayRequest below): one of the display's windows opened (the box's EQ menu's Map or Options row), a key of
+    // the display's run. The box owns every window but the display's few (app/box_windows.h); these are how its
+    // windows reach those.
+    DisplayRequest = 14,
     // Display to box: build my copy again (the header's epoch is the copy's, its sequence the last good one).
     Resync = 16,
     // Display to box: what the display wants of this box (Watch below). The header's epoch and sequence are unused.
@@ -82,6 +87,11 @@ enum class Kind : std::uint16_t {
     // Display to box: the display's mouse and keys for the box's windows (UiInput below), in the order they came; the
     // header's sequence and zone generation unused.
     UiInput = 22,
+    // Display to box: the display's options the box's windows read (DisplayOptions below: values and choices of the
+    // names the box asked to watch, DisplayRequest WatchOption), each when it changes; the header's sequence and zone
+    // generation unused. The machine's options are the display's (it applies and saves them); the box's Options
+    // window shows and changes them (DisplayRequest SetOption).
+    DisplayOptions = 23,
 };
 
 // What the display wants of a box (docs/research/headless-boxes.md, "The stream").
@@ -93,7 +103,7 @@ enum class Watch : std::uint8_t {
 // Display-to-box kinds, which the display's receiver never takes as part of a stream.
 inline bool from_display(Kind k) {
     return k == Kind::Resync || k == Kind::Watch || k == Kind::Command || k == Kind::Motion || k == Kind::UiSetup ||
-           k == Kind::UiFrameRequest || k == Kind::UiInput;
+           k == Kind::UiFrameRequest || k == Kind::UiInput || k == Kind::DisplayOptions;
 }
 // Box-to-display requests, which are not part of the stream either: a receiver leaves them alone (no gap).
 inline bool box_request(Kind k) { return k == Kind::AttachRequest; }
@@ -343,6 +353,32 @@ struct ChatLine {
 };
 inline constexpr std::size_t kMaxChatText = 64 * 1024; // a line's text, or one of its strings, at most
 
+// What a box asks of the display it draws for (Kind::DisplayRequest).
+enum class DisplayRequestKind : std::uint8_t {
+    Key = 1,         // run the display's key command `value` (a display window's toggle, the map's, a camera's)
+    ShowWindow = 2,  // show the display's window whose stock screen is `text` (app/box_windows.h kDisplayScreens)
+    SetOption = 3,   // set the display's option `text` to `value` (one of the machine's, not the character's)
+    WatchOption = 4, // send option `text`'s value, and its choices when `value` is 1, now and when they change
+    SoundTest = 5,   // play the Individual Sounds option `text` once on the display (its speakers)
+    ChatFaces = 6,   // the chat windows' font families, one a line in `text` (the display draws chat)
+};
+inline constexpr std::size_t kMaxRequestText = 16 * 1024;
+// The display's options for the box's windows (Kind::DisplayOptions): each a name with its value (none: not an option
+// the display has) and, when watched with them, its choices.
+struct DisplayOption {
+    std::string name;
+    std::optional<std::int32_t> value;
+    std::optional<std::vector<std::string>> choices;
+    bool operator==(const DisplayOption&) const = default;
+};
+inline constexpr std::size_t kMaxDisplayOptions = 1024, kMaxOptionChoices = 4096;
+struct DisplayRequest {
+    DisplayRequestKind kind = DisplayRequestKind::Key;
+    std::int32_t value = 0;
+    std::string text; // at most kMaxChatText
+    bool operator==(const DisplayRequest&) const = default;
+};
+
 struct Message {
     Header header;
     std::vector<StreamPacket> packets; // Kind::Packets, Kind::CatchupPart
@@ -362,6 +398,8 @@ struct Message {
     std::vector<UiInputEvent> ui_input; // Kind::UiInput
     std::vector<std::pair<std::string, std::string>> chat_layout; // Kind::ChatLayout, Kind::UiSettings
     bool ui_settings_whole = false;                              // Kind::UiSettings: every setting, not changes
+    std::optional<DisplayRequest> display_request;               // Kind::DisplayRequest
+    std::vector<DisplayOption> display_options;                  // Kind::DisplayOptions
 };
 
 // header.kind is set by each. A batch whose encoding would pass kMaxMessage is the caller's to split
@@ -401,6 +439,9 @@ std::vector<std::byte> encode_chat_layout(Header header, std::span<const std::pa
 // kMaxChatLayoutEntries are the caller's to send in another message (as changes).
 std::vector<std::byte> encode_ui_settings(Header header, bool whole,
                                           std::span<const std::pair<std::string, std::string>> entries);
+std::vector<std::byte> encode_display_request(Header header, const DisplayRequest& request);
+// Options past kMaxDisplayOptions, and choices past kMaxOptionChoices, are left out.
+std::vector<std::byte> encode_display_options(Header header, std::span<const DisplayOption> options);
 // Events past kMaxUiInputEvents are left out.
 std::vector<std::byte> encode_ui_input(Header header, std::span<const UiInputEvent> events);
 // A texture's whole pixels (Create, or an Update of rectangle x, y, w, h) as parts of whole rows of at most

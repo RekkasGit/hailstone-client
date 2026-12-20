@@ -29,9 +29,6 @@ bool box_forwarded_call(std::string_view name, std::span<const UiCallArg> args) 
     if (name == "SetSetting") // (one of the character's: a HUD window's place set on the display)
         return args.size() == 2 && args[0].kind == UiCallArg::Kind::String &&
                args[1].kind == UiCallArg::Kind::String && ui::lua::LuaUi::character_setting(args[0].text);
-    if (name == "ShowWindow")
-        return args.size() == 1 && args[0].kind == UiCallArg::Kind::String &&
-               std::ranges::find(kBoxManagerScreens, std::string_view(args[0].text)) != kBoxManagerScreens.end();
     if (name == "WalkTo") return args.size() == 1 && args[0].kind == UiCallArg::Kind::Number;
     if (name == "WalkToPoint")
         return args.size() == 3 && std::ranges::all_of(args, [](const UiCallArg& a) {

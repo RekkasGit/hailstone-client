@@ -41,7 +41,6 @@ display server_management          the server management window
 display server_management_addon_tlos the server management window
 display server_management_available the server management window
 display collect_upscaler_ui_contributions the video options
-display play_sound_test            the sound options
 display real_fps                   the frame rate readout (the display's frames)
 display real_frame_ms              the frame rate readout (the display's frames)
 display model_for                  the display's 3D models (no UI reader)
@@ -60,18 +59,12 @@ display box_call                   the display's calls sent to a shown box
 display box_chat_link              the display's chat links sent to a shown box
 display box_chat_menu              the display's chat tab menus opened in a shown box
 display box_key                    the display's window keys sent to a shown box
-display box_presents               the display's EQ menu offering a shown box's managers
 display box_target                 the display's map and find targets sent to a shown box
 
 # Gaps: box windows read these and the box does not set them.
-gap get_option                     item display, spell book, dialogs read client options
-gap set_option                     dialogs set client options
-gap find_option                    item display, dialogs, plugin windows look up client options
-gap option_choices                 Chat Window Manager's font faces (empty on the box)
-gap chat_font_faces                Chat Window Manager's per-tab fonts
 gap layout_setting                 Hotbar Manager, chat settings read layout settings
 gap set_layout_setting             Hotbar Manager, chat settings set layout settings
-gap slot_colors                    spell book, item display slot colours
+display slot_colors                the display's QoL struct; the box reads the qol_color_* options it stands for (nullptr)
 gap spell_book_open                the spell book's open state on the box
 gap toggle_spell_book              the spell gems' book button, forwarded to the box (CastSpellWnd)
 gap trusted_ui                     Hotbar Manager, Inventory Manager, dialogs gate on the pack being trusted

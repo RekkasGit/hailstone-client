@@ -79,6 +79,7 @@ StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes,
     case Kind::UiNames:
     case Kind::ChatLayout:
     case Kind::UiSettings:
+    case Kind::DisplayRequest:
         if (state_ != State::Live) {
             // Waiting for a catch-up: nothing live applies to no copy. (Asked for already, or asked now.)
             if (!resync_at_) r.resync = resync_message(now);
@@ -104,7 +105,7 @@ StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes,
         else if (h.kind == Kind::UiSettings) {
             r.ui_settings = std::move(m->chat_layout);
             r.ui_settings_whole = m->ui_settings_whole;
-        }
+        } else if (h.kind == Kind::DisplayRequest) r.display_request = std::move(m->display_request);
         else r.possessions = std::move(m->possessions);
         return r;
     case Kind::Resync:
@@ -114,6 +115,7 @@ StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes,
     case Kind::UiSetup:
     case Kind::UiFrameRequest:
     case Kind::UiInput:
+    case Kind::DisplayOptions:
     case Kind::AttachRequest: break; // (none reaches here: the requests and the display's kinds return above)
     }
     return r;

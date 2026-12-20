@@ -28,10 +28,8 @@ TEST_CASE("Box UI call: the character's clicks go to the box, the display's own 
     CHECK(app::box_forwarded_call("WalkToPoint", std::vector{number(1), number(2), number(3)}));
     CHECK_FALSE(app::box_forwarded_call("WalkToPoint", std::vector{number(1), number(2)}));
     CHECK_FALSE(app::box_forwarded_call("ChatSubmit", std::vector{text("/camp")})); // (not one: a line goes as 4a's)
-    // The box's managers opened from the display's EQ menu, and no other window.
-    CHECK(app::box_forwarded_call("ShowWindow", std::vector{text("ChatWindowManagerWindow")}));
-    CHECK(app::box_forwarded_call("ShowWindow", std::vector{text("HotbarManagerWindow")}));
-    CHECK_FALSE(app::box_forwarded_call("ShowWindow", std::vector{text("OptionsWindow")}));
+    // A window shown is not one: the EQ menu is the box's, and asks the display for its own (DisplayRequest).
+    CHECK_FALSE(app::box_forwarded_call("ShowWindow", std::vector{text("ChatWindowManagerWindow")}));
     // A character's UI setting set on the display (a HUD window moved), not a shared one.
     CHECK(app::box_forwarded_call("SetSetting", std::vector{text("hud.pos.GroupWindow"), text("10,10")}));
     CHECK_FALSE(app::box_forwarded_call("SetSetting", std::vector{text("palette"), text("Ember")}));

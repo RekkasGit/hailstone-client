@@ -22,6 +22,7 @@
 #include "app/actions_ui.h"
 #include "app/automation.h"
 #include "app/box_console.h"
+#include "app/box_options.h"
 #include "app/box_streamer.h"
 #include "net/box_catchup.h"
 #include "app/lua_ui.h"
@@ -308,6 +309,7 @@ private:
     // go, then the frame, a change from the one the display holds (ui_have_) or whole.
     void send_ui_frame();
     void forget_display_ui(); // a display that holds none of it: everything whole at the next frame
+    bool send_display_request(const net::box::DisplayRequest& request); // (to the attached display)
     void send_chat_layout();  // the chat windows' layout to the attached display, when it changed
     void send_ui_settings();  // the character's UI settings to it: whole, then what changed
     void load_ui_layout(); // the character's window places and UI settings, once a character's files are known
@@ -342,6 +344,7 @@ private:
     ui::ItemWindowsState item_windows_; // the item displays' items (UiHost::item_displays)
     std::unique_ptr<UiApi> ui_api_;
     std::optional<BoxUi> ui_setup_;
+    BoxDisplayOptions display_options_; // the display's options its windows read (app/box_options.h)
     std::unique_ptr<ui::lua::LuaUi> lua_ui_; // (after ui_api_: its hs functions call it)
     bool ui_frame_wanted_ = false;
     std::uint64_t ui_frames_ = 0;

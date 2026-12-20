@@ -564,9 +564,11 @@ merge.
 
 While a headless box is shown (docs/research/headless-boxes.md, "Which windows are the box's"), the box owns every
 window of the modern pack but the display's few: the map and minimap with their parts, the compass and the zone
-guide, chat, the EQ menu (a launcher whose rows open the box's windows), the display's own settings windows, the
-windows that need its renderer or screen, and the screens before the world (`kDisplayPackWindows` in
-`src/app/box_windows.h`). The box runs its windows against the character's real state with the same `hs.*` API, and
+guide, chat, Video Modes and Load Skin, the windows that need its renderer or screen, and the screens before the
+world (`kDisplayPackWindows` in `src/app/box_windows.h`). A box window opens one of those by asking the display
+(`net::box::DisplayRequest`: the box's EQ menu's Map or Box Set row): the box counts the display's windows
+(`kDisplayScreens`) as drawn, so its menus offer them, and `UiApi::show`, `hs.ShowWindow` and a display key run from
+the box go to the display. The box runs its windows against the character's real state with the same `hs.*` API, and
 the display draws them from the box's frames. Most window work needs nothing for this: a new window is the box's and
 just works. What does need a thought:
 
@@ -576,13 +578,17 @@ just works. What does need a thought:
   docs/todo.md item). A box window reading an unset field does nothing, without an error (the Chat Window Manager drew
   nothing for want of `chat`). `tools/check_box_ui.py` (CI) fails on an unlisted one.
 - **A window that should be the display's** (rare: a view of the world, or one that needs the renderer): list its
-  `ui.window` name, not its title, in `kDisplayPackWindows`, and the screen its key toggles in `kDisplayScreens`. Every
+  `ui.window` name, not its title, in `kDisplayPackWindows`, and its stock screen in `kDisplayScreens`. Every
   name listed must be a window of the pack (`tests/box_windows_test.cpp`: the network bar was once listed by its title
   and so ran in the box). An action of such a window on the character reaches the box through a UiHost hook the
   display sets while a box is shown (`run_command`, `submit_chat`, `box_target`, `walk_to`).
 - **A menu built as a plain window.** ImGui's popups, menus and tooltips from a box window are drawn over the
   display's windows. A pack menu that is a plain window (Game Menus' `##gamemenu<n>`) is named in `box_top_window`, or
   it is drawn under the display's windows it opens over.
+- **Options.** `hs.Option`, `hs.SetOption` and `hs.OptionChoices` work in a box window: the character's options
+  are the box's, the machine's the display's, mirrored for the box (`app/box_options.h`). A new option needs nothing
+  more; a new hook that plays, draws or saves something on the display (as the sound test does) is a request
+  (`DisplayRequestKind`).
 - **Settings.** The character's settings (`LuaUi::character_setting`: window places, item marks, tracked tasks) are
   the box's. A pack-wide setting a box window sets is kept for the run only (the display owns the pack's file), and
   the box says so once per key on its console (`box: a window set the pack-wide setting ...`).

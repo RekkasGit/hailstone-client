@@ -190,9 +190,13 @@ struct UiHost {
     // forward_ui_call), and a target the map or the find window picked is the box's. True when sent there.
     std::function<bool(const UiCall& call)> box_call;
     std::function<bool(std::uint32_t spawn)> box_target;
-    // A box shown: whether one of its manager windows (app/box_ui_call.h kBoxManagerScreens) counts as drawn here, so
-    // the EQ menu offers it and opens the box's.
-    std::function<bool(std::string_view screen)> box_presents;
+    // A box drawing for a display: whether `screen` is one of the display's windows (app/box_windows.h
+    // kDisplayScreens), counted as drawn so the box's menus offer it; showing one there; and running a key of the
+    // display's (a display window's toggle, the EQ menu's Map row). Asked of the display (net::box::DisplayRequest).
+    // Unset: the window's own.
+    std::function<bool(std::string_view screen)> display_presents;
+    std::function<void(std::string_view screen)> display_show;
+    std::function<void(int command)> display_key;
     float heading = 0.0f;                   // the player's heading, 0..512 (the compass and the map)
     // The map (app/lua_ui_map.cpp): the zone the player is in, the player's feet in world coordinates
     // (game/coords.h) and the zone's box, the terrain's min / max (pinstSceneGraph +0x50, game/collision.h

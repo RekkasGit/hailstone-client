@@ -526,6 +526,36 @@ std::vector<std::byte> encode_ui_settings(Header header, bool whole,
     return w.take();
 }
 
+std::vector<std::byte> encode_display_request(Header header, const DisplayRequest& request) {
+    header.kind = Kind::DisplayRequest;
+    ByteWriter w;
+    put_header(w, header);
+    w.le(static_cast<std::uint8_t>(request.kind));
+    w.le(request.value);
+    put_text(w, request.text);
+    return w.take();
+}
+
+std::vector<std::byte> encode_display_options(Header header, std::span<const DisplayOption> options) {
+    header.kind = Kind::DisplayOptions;
+    ByteWriter w;
+    put_header(w, header);
+    const std::size_t n = std::min(options.size(), kMaxDisplayOptions);
+    w.le(static_cast<std::uint16_t>(n));
+    for (std::size_t i = 0; i < n; ++i) {
+        const DisplayOption& o = options[i];
+        put_text(w, o.name);
+        w.le(static_cast<std::uint8_t>((o.value ? 1 : 0) | (o.choices ? 2 : 0)));
+        if (o.value) w.le(*o.value);
+        if (o.choices) {
+            const std::size_t c = std::min(o.choices->size(), kMaxOptionChoices);
+            w.le(static_cast<std::uint16_t>(c));
+            for (std::size_t k = 0; k < c; ++k) put_text(w, (*o.choices)[k]);
+        }
+    }
+    return w.take();
+}
+
 std::vector<std::byte> encode_ui_input(Header header, std::span<const UiInputEvent> events) {
     header.kind = Kind::UiInput;
     ByteWriter w;
@@ -853,6 +883,36 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
                 e.x = r.f32();
                 e.y = r.f32();
                 m.ui_input.push_back(e);
+            }
+        } else if (kind == static_cast<std::uint16_t>(Kind::DisplayRequest)) {
+            h.kind = Kind::DisplayRequest;
+            DisplayRequest d;
+            const auto what = r.le<std::uint8_t>();
+            if (what < static_cast<std::uint8_t>(DisplayRequestKind::Key) ||
+                what > static_cast<std::uint8_t>(DisplayRequestKind::ChatFaces))
+                return std::nullopt;
+            d.kind = static_cast<DisplayRequestKind>(what);
+            d.value = r.le<std::int32_t>();
+            d.text = get_text(r);
+            if (d.text.size() > kMaxRequestText) return std::nullopt;
+            m.display_request = std::move(d);
+        } else if (kind == static_cast<std::uint16_t>(Kind::DisplayOptions)) {
+            h.kind = Kind::DisplayOptions;
+            const auto n = r.le<std::uint16_t>();
+            if (n > kMaxDisplayOptions) return std::nullopt;
+            for (std::uint16_t i = 0; i < n; ++i) {
+                DisplayOption o;
+                o.name = get_text(r);
+                const auto flags = r.le<std::uint8_t>();
+                if (flags > 3) return std::nullopt;
+                if (flags & 1) o.value = r.le<std::int32_t>();
+                if (flags & 2) {
+                    const auto c = r.le<std::uint16_t>();
+                    if (c > kMaxOptionChoices) return std::nullopt;
+                    o.choices.emplace();
+                    for (std::uint16_t k = 0; k < c; ++k) o.choices->push_back(get_text(r));
+                }
+                m.display_options.push_back(std::move(o));
             }
         } else if (kind == static_cast<std::uint16_t>(Kind::UiNames)) {
             h.kind = Kind::UiNames;

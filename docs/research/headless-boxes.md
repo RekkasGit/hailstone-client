@@ -753,11 +753,24 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   minimap with their parts, the compass and zone guide, chat, the EQ menu (a launcher), the display's settings windows
   (until the box's Options edits them for it), the windows that need the display's renderer or screen, and the
   screens before the world (`kDisplayPackWindows`). The HUD is the box's: player, target, group, pet, raid, buffs,
-  songs, the cast bar, spell gems, the hot bars. A window key goes to the box unless it toggles one of the display's
-  windows (`kDisplayScreens`); the hot bars' page keys turn the box's pages, and a hot key presses the box's own page's
+  songs, the cast bar, spell gems, the hot bars, and the EQ menu. A window key goes to the box unless it toggles one
+  of the display's windows (`kDisplayScreens`). The box's windows reach the display's few by asking it
+  (`DisplayRequest`, kind 14, box to display in the stream: a display key run, one of its windows shown by stock
+  screen; the display runs only its own keys and screens): the box counts those screens as drawn, so its EQ menu
+  offers Map and Box Set, and `UiApi::show`, `hs.ShowWindow` and its `run_command` send them; the hot bars' page keys turn the box's pages, and a hot key presses the box's own page's
   button (`HotButton` page -1, the display's copy of the button not sent). Measured on the mock (unit test, the box
   and display on one thread): the HUD's whole frame 85 KB, a change about 600 bytes, the box's step with its frame
   1.6 to 1.8 ms on average over two runs, under 4 ms at most. Not measured: a click's latency live.
+- The box's Options window edits the display's settings (2026-12-20; app/box_options.h). The character's options
+  (the game options, the boxes of its own state, the pet window's pop-up) are the box's, from its own connection. The
+  machine's (video, display, sound, nameplates, quality of life: everything the display keeps in hailstone.ini) are
+  the display's: the box asks the display to watch each name its windows read (`DisplayRequest` WatchOption), the
+  display sends its value, and its choices when asked, at once and whenever they change (`DisplayOptions`, kind 23,
+  display to box; choices looked at every 2 s), and a change goes back (`DisplayRequest` SetOption: applied and saved
+  by the display, which refuses a character's option). The Individual Sounds' test plays on the display
+  (SoundTest), the Chat Window Manager's fonts are the display's chat (ChatFaces). Options, Individual Sounds and the
+  Nameplate Manager are the box's windows now; Video Modes and Load Skin stay the display's (C++ windows over its
+  screen modes and interfaces), opened by the box's request.
 - Keeping the split right while windows change without the box in mind: docs/dev-ui.md "Windows and headless boxes".
   `tests/box_windows_test.cpp` checks every name on the display's lists is a window of the pack (it found the network
   bar listed by its title, "Network Bar"); `tools/check_box_ui.py` (CI) checks every UiHost field the window sets is

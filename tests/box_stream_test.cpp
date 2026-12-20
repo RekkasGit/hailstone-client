@@ -362,6 +362,41 @@ TEST_CASE("Box stream: a box's chat layout and the display's chat commands round
     }
 }
 
+TEST_CASE("Box stream: a box's request of its display, and the display's options, round trip; others are refused") {
+    for (const box::DisplayRequest& d : {box::DisplayRequest{box::DisplayRequestKind::Key, 254, {}},
+                                         box::DisplayRequest{box::DisplayRequestKind::ShowWindow, 0, "MapViewWnd"},
+                                         box::DisplayRequest{box::DisplayRequestKind::SetOption, -3, "ui_scale"},
+                                         box::DisplayRequest{box::DisplayRequestKind::WatchOption, 1, "font_face"},
+                                         box::DisplayRequest{box::DisplayRequestKind::SoundTest, 0, "thunder"},
+                                         box::DisplayRequest{box::DisplayRequestKind::ChatFaces, 0, "Arial\nVerdana\n"}}) {
+        const auto bytes = box::encode_display_request(header(), d);
+        const auto m = box::parse_box_message(bytes);
+        REQUIRE(m);
+        CHECK(m->header.kind == box::Kind::DisplayRequest);
+        CHECK_FALSE(box::from_display(box::Kind::DisplayRequest));
+        REQUIRE(m->display_request);
+        CHECK(*m->display_request == d);
+        for (std::size_t n = box::kHeaderSize; n < bytes.size(); ++n)
+            CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
+        auto bad = bytes;
+        bad[box::kHeaderSize] = std::byte{9}; // (no such kind of request)
+        CHECK_FALSE(box::parse_box_message(bad));
+    }
+    // The display's options for the box's windows: values, none, choices.
+    const std::vector<box::DisplayOption> options = {{"ui_scale", 125, std::nullopt},
+                                                     {"nonsense", std::nullopt, std::nullopt},
+                                                     {"font_face", 0, std::vector<std::string>{"Default", "Arial"}},
+                                                     {"texture_pack", 1, std::vector<std::string>{}}};
+    const auto bytes = box::encode_display_options(header(), options);
+    const auto m = box::parse_box_message(bytes);
+    REQUIRE(m);
+    CHECK(m->header.kind == box::Kind::DisplayOptions);
+    CHECK(box::from_display(box::Kind::DisplayOptions));
+    CHECK(m->display_options == options);
+    for (std::size_t n = box::kHeaderSize; n < bytes.size(); ++n)
+        CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
+}
+
 TEST_CASE("Box stream: a large texture goes in parts of whole rows, the first making it") {
     box::UiTexture t;
     t.id = 1;

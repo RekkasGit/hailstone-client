@@ -82,10 +82,12 @@ void open_chat_menu(UiHost& host, int tab, bool modern, float x, float y);      
 void chat_link(UiHost& host, int kind, const std::string& data);                                    // lua_ui_chat
 
 namespace {
-// One of a shown box's manager windows (app/box_ui_call.h kBoxManagerScreens) opened in the box: true when sent there.
-bool box_shows(UiHost& host, std::string_view screen) {
-    if (!host.box_call || !host.box_presents || !host.box_presents(screen)) return false;
-    return host.box_call(UiCall{"ShowWindow", {UiCallArg{UiCallArg::Kind::String, 0.0, std::string(screen)}}});
+// On a box: one of the display's windows (app/box_windows.h kDisplayScreens) shown there, asked of the display. True
+// when asked (nothing opens here).
+bool display_shows(UiHost& host, std::string_view screen) {
+    if (!host.display_presents || !host.display_show || !host.display_presents(screen)) return false;
+    host.display_show(screen);
+    return true;
 }
 } // namespace
 void capture_chat_layout(const ui::UiIni& active, ui::UiIni& snapshot);
@@ -454,7 +456,7 @@ struct UiApi::Impl {
     }
 
     bool presents_window(std::string_view name) const {
-        if (host.box_presents && host.box_presents(name)) return true; // (a shown box's manager: drawn by the box)
+        if (host.display_presents && host.display_presents(name)) return true; // (a box: the display draws it)
         auto it = replaced_at.find(name);
         return it != replaced_at.end() && ui_frame - it->second <= 2;
     }
@@ -1328,7 +1330,10 @@ bool script_destroy_yes(lua_State* L, const UiHost& host, std::string_view windo
 // hs.ShowWindow(name, show)   -- shows or hides the game window (and with it the replacement)
 int ShowWindow(lua_State* L) {
     auto& m = Impl::of(L);
-    if (StockWindow* w = m.window(luaL_checkstring(L, 1))) w->set_shown(m.host, lua_toboolean(L, 2) != 0);
+    const char* screen = luaL_checkstring(L, 1);
+    const bool show = lua_toboolean(L, 2) != 0;
+    if (show && display_shows(m.host, screen)) return 0; // (a box: one of the display's windows, opened there)
+    if (StockWindow* w = m.window(screen)) w->set_shown(m.host, show);
     return 0;
 }
 
@@ -3266,33 +3271,31 @@ int CascadeMenus(lua_State* L) {
 int CascadeClick(lua_State* L) {
     auto& m = Impl::of(L);
     auto cmd = m.cascade.click(held_index(luaL_checkinteger(L, 1)), held_index(luaL_checkinteger(L, 2)));
+    // A row's own window: on a box, one of the display's is shown there (display_shows); the rest here.
+    const auto open = [&m](std::string_view screen) {
+        if (display_shows(m.host, screen)) return;
+        if (StockWindow* w = m.window(screen)) w->set_shown(m.host, true);
+    };
     if (cmd && *cmd == kMenuReportBug) {
-        if (m.host.conn) m.host.conn->set_bug_report_open(true);
+        if (!display_shows(m.host, "BugReportWindow") && m.host.conn) m.host.conn->set_bug_report_open(true);
     } else if (cmd && *cmd == kMenuScripts) {
-        if (!box_shows(m.host, "ScriptsWnd"))
-            if (StockWindow* w = m.window("ScriptsWnd")) w->set_shown(m.host, true);
+        open("ScriptsWnd");
     } else if (cmd && *cmd == kMenuBoxSet) {
-        if (StockWindow* w = m.window("BoxLaunchWnd")) w->set_shown(m.host, true);
+        open("BoxLaunchWnd");
     } else if (cmd && *cmd == kMenuWebBrowser) {
-        if (StockWindow* w = m.window("BrowserWnd")) w->set_shown(m.host, true);
+        open("BrowserWnd");
     } else if (cmd && *cmd == kMenuLayoutProfiles) {
-        if (!box_shows(m.host, "LayoutProfilesWindow") && m.layout_profiles_ready())
-            if (StockWindow* w = m.window("LayoutProfilesWindow")) w->set_shown(m.host, true);
+        if (m.layout_profiles_ready()) open("LayoutProfilesWindow");
     } else if (cmd && *cmd == kMenuHotbarManager) {
-        if (m.host.trusted_ui && !box_shows(m.host, "HotbarManagerWindow"))
-            if (StockWindow* w = m.window("HotbarManagerWindow")) w->set_shown(m.host, true);
+        if (m.host.trusted_ui) open("HotbarManagerWindow");
     } else if (cmd && *cmd == kMenuBuffSongBarManager) {
-        if (m.host.trusted_ui && !box_shows(m.host, "BuffSongBarManagerWindow"))
-            if (StockWindow* w = m.window("BuffSongBarManagerWindow")) w->set_shown(m.host, true);
+        if (m.host.trusted_ui) open("BuffSongBarManagerWindow");
     } else if (cmd && *cmd == kMenuUnitFrameManager) {
-        if (!box_shows(m.host, "UnitFrameManagerWindow"))
-            if (StockWindow* w = m.window("UnitFrameManagerWindow")) w->set_shown(m.host, true);
+        open("UnitFrameManagerWindow");
     } else if (cmd && *cmd == kMenuChatWindowManager) {
-        if (!box_shows(m.host, "ChatWindowManagerWindow"))
-            if (StockWindow* w = m.window("ChatWindowManagerWindow")) w->set_shown(m.host, true);
+        open("ChatWindowManagerWindow");
     } else if (cmd && *cmd == kMenuNameplateManager) {
-        if (m.host.trusted_ui)
-            if (StockWindow* w = m.window("NameplateManagerWindow")) w->set_shown(m.host, true);
+        if (m.host.trusted_ui) open("NameplateManagerWindow");
     } else if (cmd && *cmd >= kMenuPluginFirst) { // a plugin's entry: its command line, as the plugin
         run_plugin_menu(m.host, static_cast<std::size_t>(*cmd - kMenuPluginFirst));
     } else if (cmd && m.host.run_command) m.host.run_command(*cmd);
@@ -4076,7 +4079,7 @@ bool UiApi::shown(std::string_view screen) const {
 }
 
 void UiApi::show(std::string_view screen, bool show) {
-    if (show && box_shows(impl_->host, screen)) return; // (a shown box's manager: the box's opens)
+    if (show && display_shows(impl_->host, screen)) return; // (a box: one of the display's windows, opened there)
     impl_->lists_changed();
     if (StockWindow* w = impl_->window(screen)) w->set_shown(impl_->host, show);
 }

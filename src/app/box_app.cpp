@@ -39,6 +39,7 @@
 #include "core/log.h"
 #include "core/path_utf8.h"
 #include "core/wipe.h"
+#include "game/client_options.h"
 #include "game/bank.h"
 #include "game/cameras.h"
 #include "game/coords.h"
@@ -941,6 +942,15 @@ void BoxLogin::frame_ui() {
     ++ui_frames_;
 }
 
+bool BoxLogin::send_display_request(const net::box::DisplayRequest& request) {
+    // Only to an attached display that draws the box's windows (they asked); else nobody shows it.
+    if (!streamer_ || !streamer_->attached() || !ui_setup_) return false;
+    if (streamer_->send_ui([&](net::box::Header h) { return net::box::encode_display_request(h, request); }))
+        return true;
+    log::info("box: a request to the display not sent (the stream is full)");
+    return false;
+}
+
 void BoxLogin::send_chat_layout() {
     // The chat windows' layout, the box's to keep (it saves the character's): to the attached display when it changes,
     // and whole to one that holds none (forget_display_ui). Only once the character's layout is loaded.
@@ -983,6 +993,7 @@ void BoxLogin::send_ui_settings() {
 }
 
 void BoxLogin::forget_display_ui() {
+    display_options_.reset(); // (the display's options asked again: another display, or this one again)
     ui_settings_whole_ = true;
     chat_layout_sent_ = 0;
     ui_whole_ = true;
@@ -1138,6 +1149,11 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
         if (m->ui_request->have == 0) forget_display_ui();
         else ui_have_ = m->ui_request->have;
         request_ui_frame();
+    } else if (m->header.kind == net::box::Kind::DisplayOptions) {
+        // The display's options its windows read (app/box_options.h): attached only.
+        if (!attached()) return;
+        display_options_.take(m->display_options);
+        core::ui_revision::bump(core::ui_revision::Source::Ui);
     } else if (m->header.kind == net::box::Kind::UiInput) {
         // The display's mouse and keys on the box's windows (step 4), for the next frame: attached only.
         if (!attached() || !lua_ui_ || !imgui_) return;
@@ -1283,10 +1299,6 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
         if (call->name == "SetSetting") {
             // One of the character's settings set on the display (a HUD window moved): kept here, and sent back.
             if (lua_ui_) (void)lua_ui_->set_setting(call->args[0].text, call->args[1].text);
-            break;
-        }
-        if (call->name == "ShowWindow") {
-            if (ui_api_) ui_api_->show(call->args[0].text, true); // (the box's manager: its chat or hot buttons)
             break;
         }
         if (call->name == "WalkTo" || call->name == "WalkToPoint") {
@@ -1533,8 +1545,59 @@ void BoxLogin::set_ui_host_hooks() {
     };
     // The EQ menu's and the windows' key commands: a box window's key on its windows, a character's as its key.
     h.run_command = [this](int command) {
+        // A key of the display's (its windows' toggles, the map's, a camera's: the EQ menu's Map or Options row):
+        // asked of the display it draws for.
+        if (box_view_command(command) && !box_window_key(command)) {
+            if (ui_host_.display_key) ui_host_.display_key(command);
+            return;
+        }
         if (ui_api_ && window_key_command(*ui_api_, command)) return;
         if (conn_) (void)character_key_command(*conn_, body_.actions(), command);
+    };
+    // The display's few windows (app/box_windows.h kDisplayScreens): counted as drawn, so the box's menus offer them
+    // (the EQ menu's Map, Options, Box Set rows), and shown there, asked of the display, as its keys are.
+    h.display_presents = [this](std::string_view screen) { return ui_setup_.has_value() && display_screen(screen); };
+    h.display_show = [this](std::string_view screen) {
+        send_display_request({net::box::DisplayRequestKind::ShowWindow, 0, std::string(screen)});
+    };
+    h.display_key = [this](int command) {
+        send_display_request({net::box::DisplayRequestKind::Key, command, {}});
+    };
+    // The options its windows read and set (app/box_options.h): the character's from its own connection, as the
+    // window's ClientApp::option_value answers them; the machine's the display's, as it last sent them.
+    const auto send = [this](const net::box::DisplayRequest& r) { return send_display_request(r); };
+    h.find_option = [this, send](std::string_view o) -> std::optional<int> {
+        if (auto id = game::find_client_option(o))
+            return conn_ ? std::optional<int>(conn_->client_options().get(*id)) : std::nullopt;
+        if (o == "pet_window_popup") return ui_api_ ? ui_api_->window_setting("PetInfoWindow", "popup") : std::nullopt;
+        if (conn_)
+            if (auto v = conn_->character_setting(o)) return v;
+        return display_options_.value(o, send);
+    };
+    h.get_option = [this](std::string_view o) {
+        return ui_host_.find_option ? ui_host_.find_option(o).value_or(0) : 0;
+    };
+    h.set_option = [this, send](std::string_view o, int v) {
+        if (auto id = game::find_client_option(o)) {
+            if (conn_) conn_->change_client_option(*id, v);
+            return;
+        }
+        if (conn_ && conn_->set_character_setting(o, v)) return;
+        if (o == "pet_window_popup") {
+            if (ui_api_) ui_api_->set_window_setting("PetInfoWindow", "popup", v);
+            return;
+        }
+        display_options_.set(o, v, send);
+    };
+    h.option_choices = [this, send](std::string_view o) { return display_options_.choices(o, send); };
+    // The Individual Sounds' test, the chat windows' fonts: the display's speakers and chat.
+    h.play_sound_test = [this](std::string_view o) {
+        return send_display_request({net::box::DisplayRequestKind::SoundTest, 0, std::string(o)});
+    };
+    h.chat_font_faces = [this](const std::vector<std::string>& families) {
+        std::string text;
+        for (const std::string& f : families) text += f + '\n';
+        send_display_request({net::box::DisplayRequestKind::ChatFaces, 0, std::move(text)});
     };
     // A walk a window asks for (a task's, the map's or the find window's), the box's navigator's.
     h.walk_to = [this](std::uint32_t id) -> std::string {

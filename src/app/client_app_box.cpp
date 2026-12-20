@@ -360,10 +360,6 @@ void ClientApp::show_box(const net::box::Epoch& epoch) {
     // The display's own windows acting on the character (a frame's click, a buff's, a gem's, their menus): run in the
     // box (app/box_ui_call.h), once its windows come. A target the map or find window picked: the box's.
     ui_host_.box_call = [this](const UiCall& call) { return send_box_call(call); };
-    ui_host_.box_presents = [this](std::string_view screen) {
-        return box_windows_hidden_in_ &&
-               std::ranges::find(kBoxManagerScreens, screen) != kBoxManagerScreens.end();
-    };
     ui_host_.box_target = [this](std::uint32_t spawn) {
         if (!box_copies_) return false;
         if (!send_box_key({net::box::CommandKind::Target, {}, {static_cast<std::int32_t>(spawn), 0, 0}}))
@@ -410,7 +406,7 @@ void ClientApp::hide_box() {
     ui_host_.box_chat_link = nullptr;
     ui_host_.box_call = nullptr;
     ui_host_.box_target = nullptr;
-    ui_host_.box_presents = nullptr;
+    box_options_feed_.reset(); // (the next box shown asks for its own)
     box_remote_draw_.clear();
     show_own_box_windows();
     box_ui_key_.reset();
@@ -537,10 +533,76 @@ void ClientApp::update_box_windows(Clock::time_point now) {
             auto settings = copy->take_ui_settings();
             if (settings.whole || !settings.entries.empty())
                 lua_ui_->take_character_settings(settings.entries, settings.whole);
+            for (const auto& request : copy->take_display_requests()) run_display_request(request);
+            // The options its windows watch, each when it changes (app/box_options.h); the choices every 2 s.
+            const Clock::time_point at = Clock::now();
+            const bool with_choices = at - box_option_choices_at_ >= std::chrono::seconds(2);
+            if (with_choices) box_option_choices_at_ = at;
+            auto changes = box_options_feed_.changes([this](std::string_view o) { return option_value(o); },
+                                                     [this](std::string_view o) { return option_choices(o); },
+                                                     with_choices);
+            if (!changes.empty()) (void)box_copies_->send_display_options(changes);
         }
     } else {
         show_own_box_windows();
     }
+}
+
+void ClientApp::run_display_request(const net::box::DisplayRequest& request) {
+    // What the box's windows asked of this display (its few windows: app/box_windows.h). Only what is the display's:
+    // a key the display runs itself (never a character's, which the box runs), one of its windows shown.
+    using K = net::box::DisplayRequestKind;
+    switch (request.kind) {
+    case K::Key:
+        if (box_view_command(request.value) && !box_window_key(request.value)) {
+            key_command({request.value, true});
+            core::ui_revision::bump(core::ui_revision::Source::Ui);
+        } else {
+            log::info("box: the box asked for key {}, not the display's: dropped", request.value);
+        }
+        return;
+    case K::SetOption:
+        // One of the machine's options (the box's Options window): applied and saved here, as the window's own.
+        // The character's are the box's (app/box_options.h): never set on this copy.
+        if (character_option(conn_.get(), request.text)) {
+            log::info("box: the box asked to set {}, the character's: dropped", request.text);
+            return;
+        }
+        set_option_value(request.text, request.value);
+        core::ui_revision::bump(core::ui_revision::Source::Ui);
+        return;
+    case K::WatchOption:
+        if (!box_options_feed_.watch(request.text, request.value == 1))
+            log::info("box: the box watches more than {} options: {} left out", DisplayOptionsFeed::kMaxWatched,
+                      request.text);
+        return;
+    case K::SoundTest:
+        (void)play_sound_test(request.text);
+        return;
+    case K::ChatFaces: {
+        std::vector<std::string> families;
+        std::string_view rest = request.text;
+        while (!rest.empty()) {
+            const std::size_t end = rest.find('\n');
+            if (end != 0) families.emplace_back(rest.substr(0, end));
+            if (end == std::string_view::npos) break;
+            rest.remove_prefix(end + 1);
+        }
+        if (ui_host_.chat_font_faces) ui_host_.chat_font_faces(families);
+        return;
+    }
+    case K::ShowWindow: break;
+    }
+    if (!display_screen(request.text)) {
+        log::info("box: the box asked to show {}, not one of the display's windows: dropped", request.text);
+        return;
+    }
+    if (request.text == "BugReportWindow") {
+        if (conn_) conn_->set_bug_report_open(true);
+    } else if (ui_api_) {
+        ui_api_->show(request.text, true);
+    }
+    core::ui_revision::bump(core::ui_revision::Source::Ui);
 }
 
 bool ClientApp::send_box_call(const UiCall& call) {

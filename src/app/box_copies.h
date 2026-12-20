@@ -106,6 +106,8 @@ public:
         ui_settings_.clear();
         return out;
     }
+    // What the box's windows asked of the display since the last call (net/box_stream.h DisplayRequest), in order.
+    std::vector<net::box::DisplayRequest> take_display_requests() { return std::exchange(display_requests_, {}); }
 
 private:
     const GameDir& game_;
@@ -122,6 +124,7 @@ private:
     std::uint64_t chat_layouts_ = 0;
     std::vector<std::pair<std::string, std::string>> ui_settings_;
     bool ui_settings_whole_ = false;
+    std::vector<net::box::DisplayRequest> display_requests_;
 
     void drop_requests();
 };
@@ -221,6 +224,8 @@ public:
     // The display's input for the attached box's windows (step 4, app/box_remote_input.h); false (nothing sent) with
     // no copy the frame's.
     bool send_ui_input(std::span<const net::box::UiInputEvent> events);
+    // The display's options the attached box's windows watch (net/box_stream.h DisplayOptions).
+    bool send_display_options(std::span<const net::box::DisplayOption> options);
 
     // Every box's latest own state, by epoch.
     std::map<net::box::Epoch, net::box::OwnState> own_states() const;
