@@ -1039,8 +1039,9 @@ Measurements are made in the step whose decision they inform, not before any cod
      against `hailstone_mock_server` (2026-12-19): a launcher window shows a box (Plane of Knowledge, the NPCs moving,
      the chat lines), opens its windows, turns the camera, and attaches and detaches again and again; moving and
      commands are refused (step 4):
-     - A launcher window (`cannot_show_box`: no character of its own) shows a box from its row's Show (the launch
-       panel's Focus on a headless row; Hide stops) and on its `/foreground`, which raises the window too. Another
+     - A launcher window (`cannot_show_box`: no character of its own) shows a box from its row's Attach (the launch
+       panel's Focus on a headless row, greyed out and refused while the box is not in the world; Detach stops;
+       named Show and Hide until 2026-12-19) and on its `/foreground`, which raises the window too. Another
        box shown first lets go of the last.
      - The launcher's set applies its server's profile (the asset overlay) before the copies read the game files.
      - The box's status gains `world`; `BoxCopies::Box` its `world` and the set's `account`. The character's folder
@@ -1070,6 +1071,10 @@ Measurements are made in the step whose decision they inform, not before any cod
        possessions next change), clicks in the world (a target the box's own state replaces).
      - A set's entries are marked as boxes by a Box checkbox on each row (Modern; All as boxes / All as windows for
        the set, and As boxes / As windows for a selection), kept per entry in boxsets.ini as before.
+     - Back at the login screen (Detach, the box gone) while a box set plays, the screen opens on the launch (Modern:
+       the Box sets panel's Playing tab; Gamepad: its launch page), not the login. A character whose account a
+       running box plays is attached to there (Attach to, its row's "Box" pill), never logged in: a login would take
+       the account from its box (asked for 2026-12-19).
      - To streamline (the user, after the live check): setting up a launcher set of boxes and finding Show takes
        too many steps.
    - 3e, measured: the wait from attach to the first frame drawn, in the same zone and in another; the frame time with
@@ -1113,7 +1118,26 @@ Measurements are made in the step whose decision they inform, not before any cod
        hooks, then `client_command`, which the copy is given while shown), its replies kept apart for the chat
        windows (the copy's own chat is let go of); a box line is sent, or refused until the copy is the frame's.
      - Hot buttons and socials run their lines on the actions window's own path (pauses, Lua socials): with 4c.
-   - 4b, management commands over the link, attached or not: quit (in the world, /exit), camp to
+   - 4b, management commands over the link, attached or not. The first part built, not yet checked live:
+     - `CommandKind` Quit, Camp (to character select, and it stays), EnterCharacter (the text names it: entered at
+       character select, or camped out first when another plays; nothing when it plays that one). The box runs them
+       attached or not and in any zone (`BoxLogin::run_management_command`), each once by the same sequence as lines;
+       the display sends them to any box it added (`BoxCopies::send_management`; a line stays `send_command`'s).
+     - A camp to character select ends in a new connection on the same ticket, as the window's `camp_finished`
+       (`BoxLogin::start_connection`); it enters only a character waiting from EnterCharacter, so a typed /camp
+       stays at character select. What was built over the last connection goes with it: the body's hooks and player
+       (`BoxBody::reset`), the session's dialogs, and the stock windows' state, made anew (found live: entering again
+       after a camp crashed in the stock windows' frame; the test now runs with the box's automation). The stream's zone generation goes on rising across it (`generation_base_`), so a
+       display's copy never takes the new connection's for old ones.
+     - The box's status says `camping` while it camps (a window's too), counted as in the world by the launch.
+     - The launch (Modern): Close and Close all reach a linked box at once over the link (the command file stays for
+       one the window does not reach); a linked box in the world has Camp, one at character select whose entry names
+       a character has Enter world (`hs.BoxLaunchDo("camp" | "enter", i)`; the rows' `linked` and `setCharacter`). Not yet
+       in the Gamepad pack's launch.
+     - A shown box that leaves the world, or whose status names another character, is let go of by the window.
+     - Left: choosing the character per entry in the launch and switching many at once; character select drawn from
+       a box.
+   - 4b as proposed: quit (in the world, /exit), camp to
      character select, enter character X. The launcher's Quit for a headless row goes over the link (the command file
      stays for a box the display has not added). Then switching characters ("Character select and switching
      characters").

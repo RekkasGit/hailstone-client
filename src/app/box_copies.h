@@ -182,6 +182,9 @@ public:
     // A command to the attached box (step 4), numbered for it and stamped with the zone its copy is in: the box runs
     // it once, and only in that zone. False (nothing sent) until the copy is handed over.
     bool send_command(net::box::Command command);
+    // A management command (4b: quit, camp, enter a character) to any box added, attached or not. False (nothing
+    // sent) for a box not in the last set_boxes(), or a gameplay command (a Line: send_command's).
+    bool send_management(const net::box::Epoch& epoch, net::box::Command command);
 
     // Every box's latest own state, by epoch.
     std::map<net::box::Epoch, net::box::OwnState> own_states() const;
@@ -196,12 +199,14 @@ public:
 
 private:
     explicit BoxCopies(std::unique_ptr<detail::BoxCopiesWorker> worker);
+    void queue_command(const net::box::Epoch& epoch, std::uint32_t zone_generation, const net::box::Command& command);
     std::unique_ptr<detail::BoxCopiesWorker> worker_;
     // The frame's own.
     std::optional<net::box::Epoch> attached_box_;
     std::unique_ptr<BoxCopy> attached_;
     std::map<net::box::Epoch, std::uint64_t> chat_shown_; // the last line's number given to the frame, per box
     std::map<net::box::Epoch, std::uint64_t> commands_sent_; // the last command's sequence, per box
+    std::vector<net::box::Epoch> boxes_;                     // the last set_boxes()'s
     bool box_gone_ = false; // (said at the next update)
     std::vector<net::ChatEvent> chat_;
 };

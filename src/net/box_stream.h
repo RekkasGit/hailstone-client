@@ -71,7 +71,12 @@ inline bool box_request(Kind k) { return k == Kind::AttachRequest; }
 // What a Kind::Command asks of a box.
 enum class CommandKind : std::uint8_t {
     Line = 1, // a line typed on the display while the box is attached: run as typed in a window (4a)
+    // Management commands (4b): to any box, attached or not, in any zone (the header's zone generation unused).
+    Quit = 2,           // in the world /exit, anywhere else at once (BoxLogin::quit)
+    Camp = 3,           // camp to character select, and stay there
+    EnterCharacter = 4, // the text names the character: entered from character select, or camped to it first
 };
+inline bool management_command(CommandKind k) { return k != CommandKind::Line; }
 inline constexpr std::size_t kMaxCommandText = 2048; // a command's text at most (the previous work's limit)
 struct Command {
     CommandKind kind = CommandKind::Line;

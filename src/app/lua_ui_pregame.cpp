@@ -1271,8 +1271,9 @@ int LoginDo(lua_State* L) {
 // nil when there is none. revision: as hs.LoginScreen's.
 // view: revision, set (its name), queued (windows still wait: Stop can go), waiting, loading, inWorld, failed,
 //   rows {username, character, world, tag, state ("waiting", "starting", "loggingIn", "retrying", "serverSelect",
-//   "characterSelect", "entering", "inWorld", "atLogin", "exited", "crashed"), note, self (this window), running,
-//   headless (a headless box: "focus" shows it here), shown (this window shows it), launches}.
+//   "characterSelect", "entering", "inWorld", "camping", "atLogin", "exited", "crashed"), note, self (this window), running,
+//   headless (a headless box: "focus" shows it here), shown (this window shows it), linked (a headless box this
+//   window reaches: "camp" and "enter" work), setCharacter (the set's entry's character, "" none), launches}.
 int BoxLaunch(lua_State* L) {
     UiHost& h = host_of(L);
     if (!h.box_launch || plugin_window() || !h.trusted_ui) {
@@ -1301,6 +1302,8 @@ int BoxLaunch(lua_State* L) {
             o.boolean("running", r.running);
             o.boolean("headless", r.headless);
             o.boolean("shown", r.shown);
+            o.boolean("linked", r.linked);
+            o.str("setCharacter", r.set_character);
             o.integer("launches", r.launches);
             o.close(i);
         }
@@ -1312,7 +1315,8 @@ int BoxLaunch(lua_State* L) {
 // row: this window shows it, step 3d; "hide" shows it no more); "relaunch", i
 // starts a window that ended (or was left out) again; "skip", i leaves a waiting one out; "close", i closes one (in
 // the world a window camps to the desktop, a box exits); "stop" starts no more; "closeAll" closes every window but this one; "clear"
-// puts away a launch that has ended. False when there is no launch or no such row.
+// puts away a launch that has ended; "camp", i camps a linked box to character select; "enter", i has a linked box
+// enter its set's character (camping out first when it plays another). False when there is no launch or no such row.
 int BoxLaunchDo(lua_State* L) {
     UiHost& h = host_of(L);
     if (!h.box_launch || plugin_window() || !h.trusted_ui) {
@@ -1331,8 +1335,11 @@ int BoxLaunchDo(lua_State* L) {
     else if (what == "closeAll") action = A::CloseAll;
     else if (what == "clear") action = A::Clear;
     else if (what == "hide") action = A::Hide;
+    else if (what == "camp") action = A::Camp;
+    else if (what == "enter") action = A::Enter;
     else return luaL_error(L, "hs.BoxLaunchDo: no action %s", lua_tostring(L, 1));
-    const bool needs_row = *action == A::Focus || *action == A::Relaunch || *action == A::Skip || *action == A::Close;
+    const bool needs_row = *action == A::Focus || *action == A::Relaunch || *action == A::Skip || *action == A::Close ||
+                           *action == A::Camp || *action == A::Enter;
     const bool ok = !needs_row || i >= 0;
     if (ok) h.box_launch_action = {static_cast<int>(*action), i};
     lua_pushboolean(L, ok);

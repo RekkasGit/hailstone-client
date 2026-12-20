@@ -372,6 +372,8 @@ void BoxCopies::set_boxes(std::vector<Box> boxes) {
     };
     std::erase_if(chat_shown_, gone);
     std::erase_if(commands_sent_, gone);
+    boxes_.clear();
+    for (const Box& b : boxes) boxes_.push_back(b.epoch);
     {
         std::lock_guard g(worker_->mutex);
         worker_->boxes_in = std::move(boxes);
@@ -443,17 +445,28 @@ BoxCopies::Update BoxCopies::update(Clock::time_point now) {
 }
 
 bool BoxCopies::send_command(net::box::Command command) {
-    if (!attached_box_ || !attached_) return false;
+    if (!attached_box_ || !attached_ || net::box::management_command(command.kind)) return false;
+    queue_command(*attached_box_, attached_->receiver().zone_generation(), command);
+    return true;
+}
+
+bool BoxCopies::send_management(const net::box::Epoch& epoch, net::box::Command command) {
+    if (!net::box::management_command(command.kind) || std::ranges::find(boxes_, epoch) == boxes_.end()) return false;
+    queue_command(epoch, 0, command); // (a management command's zone generation is not read)
+    return true;
+}
+
+void BoxCopies::queue_command(const net::box::Epoch& epoch, std::uint32_t zone_generation,
+                              const net::box::Command& command) {
     net::box::Header h;
-    h.epoch = *attached_box_;
-    h.sequence = ++commands_sent_[*attached_box_];
-    h.zone_generation = attached_->receiver().zone_generation();
+    h.epoch = epoch;
+    h.sequence = ++commands_sent_[epoch]; // (one sequence per box for both kinds: the box runs each once)
+    h.zone_generation = zone_generation;
     {
         std::lock_guard g(worker_->mutex);
-        worker_->from_frame.emplace_back(*attached_box_, net::box::encode_command(h, command));
+        worker_->from_frame.emplace_back(epoch, net::box::encode_command(h, command));
     }
     worker_->wake.notify();
-    return true;
 }
 
 void BoxCopies::keep(std::optional<net::box::Epoch> epoch) {

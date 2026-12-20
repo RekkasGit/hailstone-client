@@ -194,6 +194,7 @@ void ClientApp::update_box_launch() {
         ui::BoxLaunchView v;
         v.set = box_launcher_.set().name;
         v.queued = box_launcher_.queued();
+        bool shown_left_world = false;
         for (const auto& w : box_launcher_.windows()) {
             ui::BoxLaunchRow r;
             r.username = w.entry.username;
@@ -207,17 +208,31 @@ void ClientApp::update_box_launch() {
             r.running = w.self || w.process >= 0;
             r.launches = w.launches;
             r.headless = w.entry.headless;
+            r.set_character = w.entry.character;
+            r.linked = w.entry.headless && w.process >= 0 && box_copies_ &&
+                       std::ranges::find(box_display_boxes_, w.entry.username, &BoxCopies::Box::account) !=
+                           box_display_boxes_.end();
             if (box_shown_)
                 for (const auto& b : box_display_boxes_)
                     r.shown |= b.epoch == *box_shown_ && b.account == w.entry.username;
+            // A shown box that camped to character select, or is entering another character (step 4b), has no world
+            // of this copy's to show: this window lets it go. (Entering alone is also a zone change: kept.)
+            if (r.shown && ((w.state != BoxWindowState::InWorld && w.state != BoxWindowState::Camping &&
+                             w.state != BoxWindowState::Entering) ||
+                            (!w.character.empty() && !iequals(w.character, box_shown_character_))))
+                shown_left_world = true;
             if (w.state == BoxWindowState::Waiting && !w.skipped) ++v.waiting;
             else if (box_state_loading(w.state)) ++v.loading;
-            else if (w.state == BoxWindowState::InWorld) ++v.in_world;
+            else if (w.state == BoxWindowState::InWorld || w.state == BoxWindowState::Camping) ++v.in_world;
             else if (w.state == BoxWindowState::Crashed || w.state == BoxWindowState::AtLogin) ++v.failed;
             v.rows.push_back(std::move(r));
         }
         if (!(v == box_launch_view_)) core::ui_revision::bump(core::ui_revision::Source::Game);
         box_launch_view_ = std::move(v);
+        if (shown_left_world) {
+            log::info("box: {} left the world: no longer shown", box_shown_character_);
+            hide_box();
+        }
     }
     if (auto i = box_launcher_.due(now)) start_box_window(*i, now);
     // another set can play once this one has nothing queued and none of its windows runs (this one aside)
@@ -457,6 +472,13 @@ void ClientApp::log_box_frame_cost() {
     log::info("box: {}'s stream applied on the frame: {} messages in {} frames (and {} idle), {:.3f} ms a frame "
               "applying, {:.3f} ms at most",
               box_shown_character_, c.messages, c.frames, c.idle, c.busy_average_ms(), c.max_ms);
+}
+
+bool ClientApp::box_management(std::string_view account, net::box::Command command) {
+    if (!box_copies_) return false;
+    const auto b = std::ranges::find(box_display_boxes_, account, &BoxCopies::Box::account);
+    if (b == box_display_boxes_.end()) return false;
+    return box_copies_->send_management(b->epoch, std::move(command));
 }
 
 void ClientApp::submit_box_line(const std::string& line) {
@@ -712,9 +734,12 @@ void ClientApp::box_launch_action(ui::BoxLaunchAction action, int index) {
     case A::Focus:
         if (!row) break;
         if (ws[i].entry.headless) {
-            // A headless box has no window to bring to the front: this window shows it (step 3d).
+            // A headless box has no window to bring to the front: this window attaches to it (step 3d), when it is in
+            // the world (at character select there is nothing to show).
             const auto b = std::ranges::find(box_display_boxes_, ws[i].entry.username, &BoxCopies::Box::account);
-            if (b == box_display_boxes_.end()) log::info("box: {}'s box has no stream link yet", ws[i].entry.username);
+            if (ws[i].state != BoxWindowState::InWorld && ws[i].state != BoxWindowState::Camping)
+                log::info("box: {}'s box is not in the world: nothing to attach to", ws[i].entry.username);
+            else if (b == box_display_boxes_.end()) log::info("box: {}'s box has no stream link yet", ws[i].entry.username);
             else if (const auto why = cannot_show_box()) log::info("box: not shown: {}", *why);
             else show_box(b->epoch);
         } else if (ws[i].self) window_.raise_focused();
@@ -731,9 +756,18 @@ void ClientApp::box_launch_action(ui::BoxLaunchAction action, int index) {
         break;
     case A::Close:
         if (row && !ws[i].self && ws[i].process >= 0) {
-            send_box_command_later(box_dir_, ws[i].entry.username, "quit");
+            // A box this window reaches hears it at once over the link (step 4b); any other reads its command file.
+            if (!box_management(ws[i].entry.username, {net::box::CommandKind::Quit, {}}))
+                send_box_command_later(box_dir_, ws[i].entry.username, "quit");
             box_launcher_.note_quit(i);
         }
+        break;
+    case A::Camp:
+        if (row) box_management(ws[i].entry.username, {net::box::CommandKind::Camp, {}});
+        break;
+    case A::Enter:
+        if (row && !ws[i].entry.character.empty())
+            box_management(ws[i].entry.username, {net::box::CommandKind::EnterCharacter, ws[i].entry.character});
         break;
     case A::Stop:
         box_launcher_.stop();
@@ -742,7 +776,8 @@ void ClientApp::box_launch_action(ui::BoxLaunchAction action, int index) {
         box_launcher_.stop();
         for (std::size_t k = 0; k < ws.size(); ++k)
             if (!ws[k].self && ws[k].process >= 0) {
-                send_box_command_later(box_dir_, ws[k].entry.username, "quit");
+                if (!box_management(ws[k].entry.username, {net::box::CommandKind::Quit, {}}))
+                    send_box_command_later(box_dir_, ws[k].entry.username, "quit");
                 box_launcher_.note_quit(k);
             }
         break;
@@ -801,7 +836,8 @@ BoxStatus ClientApp::own_box_status() const {
         s.state = BoxWindowState::Entering;
         break;
     case Screen::InGame:
-        s.state = BoxWindowState::InWorld;
+        s.state = conn_ && conn_->state() == net::ConnectionState::Camping ? BoxWindowState::Camping
+                                                                            : BoxWindowState::InWorld;
         break;
     }
     return s;

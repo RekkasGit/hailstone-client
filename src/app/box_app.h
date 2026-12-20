@@ -222,6 +222,10 @@ private:
     void update_login();
     void update_connection();
     void run_display_command(const net::box::Header& h, const net::box::Command& c);
+    void run_management_command(const net::box::Command& c);
+    // A connection on `ticket` to character select (the login's, or the last one's after a camp to it).
+    void start_connection(const net::WorldTicket& ticket);
+    std::uint32_t zone_generation() const { return generation_base_ + (conn_ ? conn_->xtargets().zone : 0); }
     void finish(int code, std::string note);
     void start_automation();
     void update_ui_host();
@@ -266,6 +270,12 @@ private:
     std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
     bool play_sent_ = false;
     bool enter_sent_ = false;
+    // A character to enter once a camp to character select ends (EnterCharacter while in the world); otherwise a camp
+    // to character select stays there.
+    std::string next_character_;
+    // Added to the connection's zone generation for the stream: a camp to character select makes a new connection,
+    // whose generations start again, and a display's copy must see them go on rising (a lower one is dropped as old).
+    std::uint32_t generation_base_ = 0;
     bool quitting_ = false;
     bool exit_pending_ = false; // quit()'s /exit taken: the connection closes at the next update
     bool done_ = false;

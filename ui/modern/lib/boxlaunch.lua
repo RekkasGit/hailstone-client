@@ -14,11 +14,11 @@ local BL = {}
 BL.STATE = {
   waiting = "Waiting", starting = "Starting", loggingIn = "Logging in", retrying = "Trying again",
   serverSelect = "Picking the world", characterSelect = "Character select", entering = "Entering the world",
-  inWorld = "In the world", atLogin = "At the login screen", exited = "Closed", crashed = "Crashed",
+  inWorld = "In the world", camping = "Camping", atLogin = "At the login screen", exited = "Closed", crashed = "Crashed",
 }
 local STATE_COLOR = {
   waiting = "faint", starting = "muted", loggingIn = "accent", retrying = "gold", serverSelect = "accent",
-  characterSelect = "good", entering = "accent", inWorld = "good", atLogin = "gold", exited = "faint", crashed = "danger",
+  characterSelect = "good", entering = "accent", inWorld = "good", camping = "gold", atLogin = "gold", exited = "faint", crashed = "danger",
 }
 
 local function do_(action, i) return hs.UI.pregame.BoxLaunchDo(action, i) end
@@ -51,7 +51,7 @@ function BL.Buttons(v, s)
   ui.BeginDisabled(not anyRunning(v))
   if ui.Button("Close all") then do_("closeAll") end
   ui.EndDisabled()
-  if ui.IsItemHovered() then ui.SetTooltip("Close every other window: in the world they camp to the desktop") end
+  if ui.IsItemHovered() then ui.SetTooltip("Close every other window: in the world a window camps to the desktop, a box exits") end
   if not v.queued and not anyRunning(v) then
     ui.SameLine()
     if ui.Button("Clear") then do_("clear") end
@@ -68,7 +68,7 @@ function BL.Table(v, s, height)
   ui.TableSetupColumn("Character", ui.TableColumnFlags.WidthStretch)
   ui.TableSetupColumn("State", ui.TableColumnFlags.WidthFixed, 130 * s)
   ui.TableSetupColumn("##note", ui.TableColumnFlags.WidthStretch)
-  ui.TableSetupColumn("##buttons", ui.TableColumnFlags.WidthFixed, 150 * s)
+  ui.TableSetupColumn("##buttons", ui.TableColumnFlags.WidthFixed, 250 * s)
   ui.TableHeadersRow()
   for i, r in ipairs(v.rows) do
     ui.PushID(i)
@@ -91,18 +91,37 @@ function BL.Table(v, s, height)
     end
     ui.TableNextColumn()
     if r.running then
-      -- A headless box has no window of its own: this window shows it (view only), and Hide stops.
+      -- A headless box has no window of its own: this window attaches to it (shows it), and Detach stops. Only one
+      -- in the world has a world to show.
       if r.headless and r.shown then
-        if ui.SmallButton("Hide") then do_("hide") end
-      elseif ui.SmallButton(r.headless and "Show" or "Focus") then
+        if ui.SmallButton("Detach") then do_("hide") end
+        if ui.IsItemHovered() then ui.SetTooltip("Stop showing this box here (it plays on)") end
+      elseif r.headless then
+        local inWorld = r.state == "inWorld" or r.state == "camping"
+        ui.BeginDisabled(not inWorld)
+        if ui.SmallButton("Attach") then do_("focus", i) end
+        ui.EndDisabled()
+        if ui.IsItemHovered(ui.HoveredFlags.AllowWhenDisabled) then
+          ui.SetTooltip(inWorld and "Show this box in this window" or "Not in the world: nothing to show")
+        end
+      elseif ui.SmallButton("Focus") then
         do_("focus", i)
       end
-      if r.headless and ui.IsItemHovered() then
-        ui.SetTooltip(r.shown and "Stop showing this box here" or "Show this box in this window (view only)")
+      -- A box this window reaches takes management commands at once (step 4b): camp it to character select, or
+      -- have it enter its set's character.
+      if r.headless and r.linked and r.state == "inWorld" then
+        ui.SameLine()
+        if ui.SmallButton("Camp") then do_("camp", i) end
+        if ui.IsItemHovered() then ui.SetTooltip("Camp to character select (it stays there)") end
+      elseif r.headless and r.linked and r.state == "characterSelect" and r.setCharacter ~= "" then
+        ui.SameLine()
+        if ui.SmallButton("Enter world") then do_("enter", i) end
+        if ui.IsItemHovered() then ui.SetTooltip("Enter " .. r.setCharacter) end
       end
       if not r.self then
         ui.SameLine()
         if ui.SmallButton("Close") then do_("close", i) end
+        if r.headless and ui.IsItemHovered() then ui.SetTooltip("End this box (in the world it exits at once)") end
       end
     elseif r.state == "waiting" and r.note == "" then
       if ui.SmallButton("Skip") then do_("skip", i) end

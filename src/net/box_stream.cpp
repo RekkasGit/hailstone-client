@@ -446,7 +446,9 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             h.kind = Kind::Command;
             Command c;
             const auto what = r.le<std::uint8_t>();
-            if (what != static_cast<std::uint8_t>(CommandKind::Line)) return std::nullopt;
+            if (what < static_cast<std::uint8_t>(CommandKind::Line) ||
+                what > static_cast<std::uint8_t>(CommandKind::EnterCharacter))
+                return std::nullopt;
             c.kind = static_cast<CommandKind>(what);
             const auto size = r.le<std::uint16_t>();
             if (size > kMaxCommandText || size > r.remaining()) return std::nullopt;

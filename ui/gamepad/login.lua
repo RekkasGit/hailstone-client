@@ -293,8 +293,25 @@ end
 -- The characters as a row of tiles, three at a time; the D-pad past the last shown one moves the row on.
 local TILE_H = 104
 
+-- The launch's row that plays this character's account as a headless box (step 3d): its index and row, else nil. Such
+-- a character is attached to, not played: a login here would take the account from its box.
+local function boxRowFor(q)
+  local launch = API.pregame.BoxLaunch()
+  if not (launch and q) then return nil end
+  for i, r in ipairs(launch.rows) do
+    if r.headless and r.running and r.username:lower() == q.account:lower() then return i, r end
+  end
+  return nil
+end
+
 local function playTile(v, i)
   local q = v.characters[i]
+  -- A character its box plays is attached to (the launch's Attach), never logged in here; only one in the world.
+  local boxI, boxR = boxRowFor(q)
+  if boxI then
+    if boxR.state == "inWorld" or boxR.state == "camping" then API.pregame.BoxLaunchDo("focus", boxI) end
+    return
+  end
   if q.passwordSaved then
     API.pregame.LoginDo("play", i)
     return
@@ -332,7 +349,8 @@ local function drawTiles(v, x0, y, x1)
     local ix0, ix1 = tx0 + px(20), tx1 - px(16)
     -- the badge: the password to type wins over "Last played"
     local badgeW = 0
-    if not q.passwordSaved then badgeW = P.pill(ix1, ty0 + px(26), "Needs password", C.endurance, 1)
+    if boxRowFor(q) then badgeW = P.pill(ix1, ty0 + px(26), "Box: attach", C.accent, 1)
+    elseif not q.passwordSaved then badgeW = P.pill(ix1, ty0 + px(26), "Needs password", C.endurance, 1)
     elseif q.last then badgeW = P.pill(ix1, ty0 + px(26), "Last played", C.accent, 1) end
     T.font(27)
     local _, nh = ui.CalcTextSize("Ag")
@@ -1126,7 +1144,7 @@ local BOX_ROWS = 4
 local BOX_STATE = {
   waiting = "Waiting", starting = "Starting", loggingIn = "Logging in", retrying = "Trying again",
   serverSelect = "Picking the world", characterSelect = "Character select", entering = "Entering the world",
-  inWorld = "In the world", atLogin = "At the login screen", exited = "Closed", crashed = "Crashed",
+  inWorld = "In the world", camping = "Camping", atLogin = "At the login screen", exited = "Closed", crashed = "Crashed",
 }
 
 -- The entries picked on Several at once (st.boxSel, by account in lower case, Modern's selection): their indexes.
@@ -2394,6 +2412,8 @@ ui.window(NAME, function()
   if appearing then
     st.page, st.edit, st.pick, st.confirm = "main", nil, nil, nil
     firstFocus(v)
+    -- A box set playing (back from a box shown, or after a launch from this window): its launch page, not the login.
+    if API.pregame.BoxLaunch() and canBox(v) and not v.firstStart then st.page = "boxlaunch" end
     if v.firstStart then
       st.page, st.setupStep = "setup", 1
       F:want("##setupnext")

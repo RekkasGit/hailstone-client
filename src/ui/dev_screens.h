@@ -260,6 +260,8 @@ struct BoxLaunchRow {
     bool headless = false; // a headless box (hailstone_box): Focus shows it in this window
     bool shown = false;    // this window shows it now
     int launches = 0;
+    std::string set_character; // the set's entry's ("" stops at character select): what Enter enters
+    bool linked = false;   // a headless box this window reaches over the stream's link (Camp, Enter; Close at once)
     bool operator==(const BoxLaunchRow&) const = default;
 };
 
@@ -276,7 +278,7 @@ struct BoxLaunchView {
 
 // What the launch's buttons ask (hs.BoxLaunchDo); the row is UiHost::box_launch_index.
 // Focus on a headless box's row shows it in this window (step 3d); Hide stops showing it.
-enum class BoxLaunchAction { None, Focus, Relaunch, Skip, Close, Stop, CloseAll, Clear, Hide };
+enum class BoxLaunchAction { None, Focus, Relaunch, Skip, Close, Stop, CloseAll, Clear, Hide, Camp, Enter };
 
 // The in-game Box Set window's sets (Hailstone's own, hs.BoxSets): the server's sets, the one picked, and its
 // characters, each ticked for the next Start or not. The ticks start from the set's own (BoxEntry::on, as the login

@@ -18,9 +18,9 @@ local page = nil -- 1 sets, 2 playing (nil: chosen when the window opens)
 local STATE = {
   waiting = "Waiting", starting = "Starting", loggingIn = "Logging in", retrying = "Trying again",
   serverSelect = "Picking the world", characterSelect = "Character select", entering = "Entering the world",
-  inWorld = "In the world", atLogin = "At the login screen", exited = "Closed", crashed = "Crashed",
+  inWorld = "In the world", camping = "Camping", atLogin = "At the login screen", exited = "Closed", crashed = "Crashed",
 }
-local STATE_COLOR = { inWorld = "good", characterSelect = "good", crashed = "bad", atLogin = "bad", retrying = "bad" }
+local STATE_COLOR = { inWorld = "good", camping = "good", characterSelect = "good", crashed = "bad", atLogin = "bad", retrying = "bad" }
 
 local function drawSets(p, x0, y0, y1, cw)
   local rowH = 64
@@ -130,7 +130,7 @@ ui.window("Box Set", function()
   else
     local rows = v and v.rows or {}
     subtitle = v and string.format("%s: %d of %d in the world", v.set, v.inWorld, #rows) or "Nothing playing"
-    hints = { { "a", "Focus or show / start again" }, { "x", "Close it" }, { "b", "Close" } }
+    hints = { { "a", "Focus or attach / start again" }, { "x", "Close it" }, { "b", "Close" } }
     if v and v.queued then table.insert(hints, 3, { "y", "Stop starting" }) end
     if p then table.insert(hints, 3, { "lb", "Sets" }) end
   end

@@ -328,8 +328,82 @@ TEST_CASE("box: the server's tells and shouts reach the box's console; its OOC d
     REQUIRE(rig.until([&] { return has("a tell for you") && has("a shout for all"); }));
     for (int i = 0; i < 10; ++i) rig.step();
     CHECK_FALSE(has("an ooc line"));
-    INFO(console.front());
-    CHECK(console.front().starts_with("[tell] "));
+    // (the MOTD and the zone's name come first, as system lines)
+    CHECK(std::any_of(console.begin(), console.end(), [](const std::string& l) {
+        return l.starts_with("[tell] ") && l.find("a tell for you") != std::string::npos;
+    }));
+}
+
+TEST_CASE("box: the display's management commands, attached or not: camp, enter a character, switch, quit") {
+    // With the game's files: without its tables the character sheet is empty, and the HP it gives the connection
+    // stands the camper up, which ends the camp (as in a window; the quit test above says so).
+    const GameDir* files = test::game_dir();
+    if (!files) return; // EQ_GAME_DIR unset
+    MockConfig config = MockConfig::standard();
+    auto other = config.characters.front();
+    other.name = "Amalia";
+    config.characters.push_back(other);
+    // With its automation, as a box runs (its scripts' host and the stock windows read the connection).
+    test::ScratchDir scratch("hailstone_box_management");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", config, files, &data);
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    // In the world with the zone-in done (the server's stand state of the zone-in comes after its last packets, and
+    // stands a camper up, as a real zone's would).
+    // (OP_ClientReady can come before the client's OP_WorldObjectsSent, which that stand state answers: some passes
+    // more let the exchange end.)
+    const auto settled = [&] {
+        if (rig.box.status().state != BoxWindowState::InWorld || !rig.box.body().ready() || !rig.server.client_ready)
+            return false;
+        for (int i = 0; i < 50; ++i) rig.step();
+        return true;
+    };
+    REQUIRE(rig.until(settled));
+    CHECK_FALSE(rig.box.attached()); // (none of these needs the display attached)
+    std::uint64_t sequence = 0;
+    const auto send = [&](net::box::CommandKind kind, std::string text = {}) {
+        net::box::Header h;
+        h.sequence = ++sequence;
+        h.zone_generation = 12345; // (not read for these)
+        rig.box.stream_request(net::box::encode_command(h, {kind, std::move(text)}));
+    };
+    const auto in_world_as = [&](std::string_view name) {
+        const BoxStatus s = rig.box.status();
+        return s.state == BoxWindowState::InWorld && s.character == name;
+    };
+    // (the camp's logout at once: the mock's zone does not run the 29 s)
+    const auto fast_camp = [&] { rig.box.connection()->set_fast_camp(true); };
+
+    // Camp: to character select, and it stays there.
+    fast_camp();
+    send(net::box::CommandKind::Camp);
+    REQUIRE(rig.until_status(BoxWindowState::CharacterSelect));
+    for (int i = 0; i < 20; ++i) rig.step();
+    CHECK(rig.box.status().state == BoxWindowState::CharacterSelect);
+    CHECK(rig.box.status().character.empty());
+    CHECK_FALSE(rig.box.done());
+
+    // Enter from character select.
+    send(net::box::CommandKind::EnterCharacter, "Gennro");
+    REQUIRE(rig.until([&] { return in_world_as("Gennro") && settled(); }));
+
+    // Enter another while in the world: camped out first, then entered.
+    fast_camp();
+    send(net::box::CommandKind::EnterCharacter, "Amalia");
+    REQUIRE(rig.until([&] { return in_world_as("Amalia") && settled(); }));
+    const int camps = rig.server.camp_requests;
+    send(net::box::CommandKind::EnterCharacter, "amalia"); // (the one it plays: nothing)
+    for (int i = 0; i < 20; ++i) rig.step();
+    CHECK(rig.server.camp_requests == camps);
+    CHECK(in_world_as("Amalia"));
+
+    // Quit: in the world, /exit at once.
+    send(net::box::CommandKind::Quit);
+    REQUIRE(rig.until([&] { return rig.box.done(); }));
+    CHECK(rig.box.exit_code() == 0);
 }
 
 TEST_CASE("box: a display's command runs once, attached, in the zone it was typed in; a new display counts again") {
@@ -1467,6 +1541,16 @@ TEST_CASE("box: attached, the display has the box's chat: its ring, then each li
     for (int i = 0; i < 10; ++i) pass();
     CHECK(rig.box.streamer()->chat_ring().size() > made);
     CHECK(got.size() - shown == rig.box.streamer()->chat_ring().size() - made);
+
+    // A management command (4b) goes to any box added, attached or not; a line is send_command's alone, and a box not
+    // added is sent nothing.
+    CHECK_FALSE(copies->send_management(epoch, {net::box::CommandKind::Line, "/echo x"}));
+    CHECK_FALSE(copies->send_management(net::box::new_epoch(), {net::box::CommandKind::Quit, {}}));
+    CHECK_FALSE(copies->send_command({net::box::CommandKind::Quit, {}}));
+    copies->attach(std::nullopt);
+    REQUIRE(copies->send_management(epoch, {net::box::CommandKind::Quit, {}}));
+    REQUIRE(pump([&] { pass(); }, [&] { return rig.box.done(); }, 10s));
+    CHECK(rig.box.exit_code() == 0);
 }
 
 TEST_CASE("box: /foreground in a box asks the display to attach; ${EverQuest.Foreground} is whether it is") {

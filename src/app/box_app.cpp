@@ -355,13 +355,13 @@ BoxLogin::BoxLogin(const GameDir& game, Setup setup)
     // builds its copy from it.
     setup_.options.world_packet_tap = [this](const net::AppPacket& p) {
         if (!conn_) return;
-        if (streamer_) streamer_->packet(net::box::Stream::World, p, conn_->xtargets().zone);
-        catchup_.record(net::box::Stream::World, p, conn_->xtargets().zone);
+        if (streamer_) streamer_->packet(net::box::Stream::World, p, zone_generation());
+        catchup_.record(net::box::Stream::World, p, zone_generation());
     };
     setup_.options.zone_packet_tap = [this](const net::AppPacket& p) {
         if (!conn_) return;
-        if (streamer_) streamer_->packet(net::box::Stream::Zone, p, conn_->xtargets().zone);
-        catchup_.record(net::box::Stream::Zone, p, conn_->xtargets().zone);
+        if (streamer_) streamer_->packet(net::box::Stream::Zone, p, zone_generation());
+        catchup_.record(net::box::Stream::Zone, p, zone_generation());
     };
     // Its sessions wait on their sockets: a packet is read and the loop woken as it arrives, and a send leaves at once.
     setup_.options.session.wake = &wake_;
@@ -579,7 +579,7 @@ void BoxLogin::update() {
                 for (auto& p : live_catchup_packets(*conn_, unix_now, net::GameConnection::now_ms()))
                     packets.push_back(std::move(p));
             }
-            streamer_->send_catchup(now, own, packets, conn_ ? conn_->xtargets().zone : 0);
+            streamer_->send_catchup(now, own, packets, conn_ ? zone_generation() : 0);
         }
         // The possessions, built again when they changed (the encoding of a whole inventory is not for every pass).
         if (conn_) {
@@ -616,17 +616,53 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
     }
 }
 
+void BoxLogin::run_management_command(const net::box::Command& c) {
+    using S = net::ConnectionState;
+    const S state = conn_ ? conn_->state() : S::Disconnected;
+    switch (c.kind) {
+    case net::box::CommandKind::Quit:
+        log::info("box: the display asks it to quit");
+        quit();
+        break;
+    case net::box::CommandKind::Camp:
+        log::info("box: the display asks it to camp to character select");
+        next_character_.clear();
+        if (state == S::InZone) conn_->camp_command(""); // (character select's kind)
+        break;
+    case net::box::CommandKind::EnterCharacter:
+        if (c.text.empty() || quitting_) break;
+        log::info("box: the display asks it to enter {}", c.text);
+        if (state == S::CharacterSelect) {
+            character_ = c.text;
+            note_.clear();
+            enter_sent_ = false; // (entered at the next update)
+        } else if (state == S::InZone || state == S::Camping) {
+            if (state == S::InZone && iequals(c.text, conn_->character_name())) break; // (played already)
+            next_character_ = c.text;
+            if (state == S::InZone) conn_->camp_command("");
+        }
+        break;
+    case net::box::CommandKind::Line:
+        break;
+    }
+}
+
 void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Command& c) {
     // A repeat (the link resends nothing today, but a command must never run twice) or one older than the last.
     if (h.sequence <= last_command_) return;
     last_command_ = h.sequence;
+    // Management commands (4b): attached or not, in any zone.
+    if (net::box::management_command(c.kind)) {
+        run_management_command(c);
+        return;
+    }
     // Gameplay commands go to the attached box only (docs/research/headless-boxes.md "Commands"), and only in the
     // zone they were typed in: a line typed against the last zone's spawns may name what is gone.
     if (!attached()) {
         log::info("box: a command from the display dropped: not attached");
         return;
     }
-    if (!conn_ || h.zone_generation != conn_->xtargets().zone) {
+    if (!conn_ || h.zone_generation != zone_generation()) {
         log::info("box: a command from the display dropped: typed in another zone");
         return;
     }
@@ -636,6 +672,10 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
         // then the game's. What it says comes back as the box's chat lines (3c).
         conn_->send_command(c.text);
         break;
+    case net::box::CommandKind::Quit:
+    case net::box::CommandKind::Camp:
+    case net::box::CommandKind::EnterCharacter:
+        break; // (run_management_command's, above)
     }
 }
 
@@ -803,12 +843,7 @@ void BoxLogin::update_login() {
         login_->close();
         login_.reset();
         if (setup_.adjust_ticket) setup_.adjust_ticket(ticket);
-        conn_ = std::make_unique<net::GameConnection>(game_, setup_.options);
-        catchup_.clear(); // a new login: nothing of the last one's
-        possessions_key_.reset();
-        // As the window's (ClientApp::apply_options): hailstone.ini's game.send_stop_at_once.
-        conn_->set_send_stop_at_once(body_.config().get_bool("game.send_stop_at_once", true));
-        conn_->start(ticket);
+        start_connection(ticket);
         break;
     }
     case net::LoginState::Failed:
@@ -817,6 +852,32 @@ void BoxLogin::update_login() {
     default:
         break;
     }
+}
+
+void BoxLogin::start_connection(const net::WorldTicket& ticket) {
+    if (conn_) {
+        // A camp to character select (as the window's camp_finished): what was built over the last connection goes
+        // with it. Found live: entering again after a camp crashed in the stock windows' frame, which still held the
+        // last session's state.
+        generation_base_ = zone_generation() + 1; // (the stream's generations go on rising)
+        body_.reset(); // its hooks and its player (which reads the connection's spell table)
+        ui_host_.drop_session_dialogs();
+        ui_host_.character = nullptr;
+        ui_host_.conn = nullptr;
+        if (ui_api_) {
+            // The stock windows' state is a session's (the window reloads its UI at character select): made anew.
+            const BoxImGui scope(imgui_);
+            ui_api_ = std::make_unique<UiApi>(ui_host_);
+        }
+        zone_announced_ = false;
+    }
+    conn_ = std::make_unique<net::GameConnection>(game_, setup_.options);
+    catchup_.clear(); // a new connection: nothing of the last one's
+    possessions_key_.reset();
+    enter_sent_ = false;
+    // As the window's (ClientApp::apply_options): hailstone.ini's game.send_stop_at_once.
+    conn_->set_send_stop_at_once(body_.config().get_bool("game.send_stop_at_once", true));
+    conn_->start(ticket);
 }
 
 void BoxLogin::update_connection() {
@@ -868,8 +929,20 @@ void BoxLogin::update_connection() {
         }
         break;
     case S::Disconnected:
-        if (conn_->camped_out()) finish(0, {});
-        else finish(quitting_ ? 0 : 3, conn_->error());
+        if (const auto kind = conn_->camped_out(); kind && *kind == 0 && !quitting_) {
+            // Camped to character select (a Camp or EnterCharacter from the display, or /camp typed): a new
+            // connection on the same ticket, as the window's camp_finished. It stays there unless a character waits
+            // to be entered; the one it played is not entered again by itself.
+            log::info("box: camped out: back to character select{}",
+                      next_character_.empty() ? std::string() : ", to enter " + next_character_);
+            character_ = std::exchange(next_character_, {});
+            const net::WorldTicket ticket = conn_->ticket();
+            start_connection(ticket);
+        } else if (conn_->camped_out()) {
+            finish(0, {});
+        } else {
+            finish(quitting_ ? 0 : 3, conn_->error());
+        }
         break;
     default:
         break;
@@ -913,8 +986,10 @@ BoxStatus BoxLogin::status() const {
         s.state = !character_.empty() && note_.empty() ? BoxWindowState::Entering : BoxWindowState::CharacterSelect;
         break;
     case S::InZone:
-    case S::Camping:
         s.state = BoxWindowState::InWorld;
+        break;
+    case S::Camping:
+        s.state = BoxWindowState::Camping;
         break;
     case S::Disconnected:
         s.state = BoxWindowState::AtLogin;

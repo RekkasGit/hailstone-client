@@ -15,9 +15,9 @@ namespace hailstone {
 
 namespace {
 
-constexpr std::array<const char*, 11> kNames{"waiting",    "starting", "loggingIn", "retrying", "serverSelect",
-                                             "characterSelect", "entering", "inWorld", "atLogin", "exited",
-                                             "crashed"};
+constexpr std::array<const char*, 12> kNames{"waiting",    "starting", "loggingIn", "retrying", "serverSelect",
+                                             "characterSelect", "entering", "inWorld", "camping", "atLogin",
+                                             "exited", "crashed"};
 
 // An account's file name: the username made safe, lower case (accounts compare without case).
 std::filesystem::path file_for(const std::filesystem::path& dir, std::string_view username, const char* ext) {

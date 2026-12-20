@@ -304,6 +304,17 @@ local function characterLine(c)
   return who
 end
 
+-- The launch's row that plays this character's account as a headless box (step 3d): its index and row, else nil. Such
+-- a character is attached to, not played: a login here would take the account from its box.
+local function boxRowFor(q)
+  local launch = API.pregame.BoxLaunch()
+  if not (launch and q) then return nil end
+  for i, r in ipairs(launch.rows) do
+    if r.headless and r.running and r.username:lower() == q.account:lower() then return i, r end
+  end
+  return nil
+end
+
 local function characterList(view, s)
   local _, lh = ui.CalcTextSize("Ag")
   local rowH = lh * 2 + 14 * s
@@ -317,8 +328,13 @@ local function characterList(view, s)
       API.pregame.LoginSet("quick", i)
       st.focusPass = not c.passwordSaved
     end
-    if double and c.passwordSaved then API.pregame.LoginDo("play", i) end
-    if ui.IsItemHovered() then
+    local boxI = boxRowFor(c)
+    if double and boxI then API.pregame.BoxLaunchDo("focus", boxI)
+    elseif double and c.passwordSaved then API.pregame.LoginDo("play", i) end
+    if ui.IsItemHovered() and boxI then
+      ui.SetTooltip(string.format("%s on %s\nAccount %s\nPlayed by a box: double-click to attach", c.name, c.world,
+        c.account))
+    elseif ui.IsItemHovered() then
       ui.SetTooltip(string.format("%s on %s\nAccount %s%s", c.name, c.world, c.account,
         c.passwordSaved and "\nDouble-click to play" or "\nNo saved password: type it below, then Play."))
     end
@@ -326,7 +342,7 @@ local function characterList(view, s)
     T.Text(tx, y0 + 6 * s, c.name, C.text)
     T.Text(tx, y0 + 7 * s + lh, characterLine(c), C.muted, T.font.small)
     local right = x1 - 10 * s
-    local pill = not c.passwordSaved and "needs password" or c.last and "last played" or nil
+    local pill = boxI and "box" or not c.passwordSaved and "needs password" or c.last and "last played" or nil
     if pill then
       ui.PushFont(T.font.tiny)
       local pw = ui.CalcTextSize(pill) + 12 * s
@@ -346,7 +362,10 @@ local function charactersCard(view, s, bh)
   characterList(view, s)
   local q = view.characters[view.quick]
   local submit = false
-  if q and not q.passwordSaved then
+  -- A character its box plays is attached to (the launch's Attach), never logged in here: no password, and the button
+  -- (and Enter) attaches, while the box is in the world.
+  local boxI, boxR = boxRowFor(q)
+  if not boxI and q and not q.passwordSaved then
     ui.Dummy(0, 2 * s)
     P.Muted("Password for " .. q.account)
     if st.focusPass then
@@ -357,8 +376,16 @@ local function charactersCard(view, s, bh)
     submit = field(view, "##pass", "password", "Password", ui.InputTextFlags.Password)
   end
   ui.Dummy(0, 4 * s)
-  local canPlay = q ~= nil and not view.busy and (q.passwordSaved or view.password ~= "")
-  if P.Primary(q and ("Play " .. q.name) or "Pick a character", -1, bh * 1.2, canPlay) then submit = true end
+  local canPlay, label
+  if boxI then
+    canPlay = not view.busy and (boxR.state == "inWorld" or boxR.state == "camping")
+    label = "Attach to " .. (boxR.character ~= "" and boxR.character or q.name)
+  else
+    canPlay = q ~= nil and not view.busy and (q.passwordSaved or view.password ~= "")
+    label = q and ("Play " .. q.name) or "Pick a character"
+  end
+  if P.Primary(label .. "###play", -1, bh * 1.2, canPlay) then submit = true end
+  if boxI and not canPlay then P.Tip("Its box is not in the world: Enter world from the Box sets panel first") end
   -- Enter plays the picked character (the arrows pick another) while nothing is typed in
   local io = ui.GetIO()
   if not io.typing and ui.IsWindowFocused() then
@@ -367,7 +394,9 @@ local function charactersCard(view, s, bh)
     if n > 0 and ui.IsKeyPressed(ui.Key.DownArrow) then API.pregame.LoginSet("quick", view.quick % n + 1) end
     if n > 0 and ui.IsKeyPressed(ui.Key.UpArrow) then API.pregame.LoginSet("quick", (view.quick - 2) % n + 1) end
   end
-  if submit and canPlay then API.pregame.LoginDo("play") end
+  if submit and canPlay then
+    if boxI then API.pregame.BoxLaunchDo("focus", boxI) else API.pregame.LoginDo("play") end
+  end
   ui.EndDisabled()
   statusLine(view, s)
   sessionButton(view, bh)
@@ -2269,6 +2298,11 @@ local function appear(view)
   st.panel = nil
   st.setup = view.firstStart and { step = 1 } or nil
   st.mode = #view.characters > 0 and "characters" or "account"
+  -- A box set playing (back from a box shown, or after a launch from this window): its Playing tab, not the login.
+  if API.pregame.BoxLaunch() and canBox(view) and not view.firstStart then
+    st.panel = "boxset"
+    box.tab = "launch"
+  end
   -- testing: test.login = addons, boxset (boxoptions, boxcopy: its tabs; boxplay plays the set; boxcopygo copies
   -- the first character's settings to the rest, test.boxcopyparts the parts, 63 all; boxundo undoes the last copy), servers,
   -- find (the servers card's Find servers tab), settings, notes, account or setup (and setup2, setup3) in

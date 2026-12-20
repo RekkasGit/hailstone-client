@@ -37,6 +37,7 @@ enum class BoxWindowState {
     CharacterSelect, // at character select (its character not entered, or none set)
     Entering,        // entering the world or zoning
     InWorld,
+    Camping,         // in the world, camping out (to character select or the desktop)
     AtLogin,         // back at the login screen (disconnected, camped to it, or the login failed: note says why)
     Exited,          // the window closed itself (the launcher saw its process end; never written by a window)
     Crashed,         // its process ended with an error (never written by a window)

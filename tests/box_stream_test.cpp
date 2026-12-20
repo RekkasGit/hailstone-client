@@ -288,6 +288,15 @@ TEST_CASE("Box stream: a display's command round trips, cut at its limit; anothe
     REQUIRE(cut);
     CHECK(cut->command->text.size() == box::kMaxCommandText);
 
+    // The management kinds (4b) round trip; a line is the one gameplay kind.
+    for (const auto k : {box::CommandKind::Quit, box::CommandKind::Camp, box::CommandKind::EnterCharacter}) {
+        const auto mm = box::parse_box_message(box::encode_command(header(), {k, "Gennro"}));
+        REQUIRE(mm);
+        CHECK(mm->command->kind == k);
+        CHECK(box::management_command(k));
+    }
+    CHECK_FALSE(box::management_command(box::CommandKind::Line));
+
     auto bad = box::encode_command(header(), line);
     bad[box::kHeaderSize] = std::byte{9}; // (no such command)
     CHECK_FALSE(box::parse_box_message(bad));

@@ -1505,6 +1505,9 @@ private:
     // here, on the shown copy (their replies kept in box_local_chat_: the copy's own chat is let go of); any other
     // line goes to the box, whose chat lines say what came of it.
     void submit_box_line(const std::string& line);
+    // A management command (step 4b) to the set's headless box of `account` over the stream's link: false when this
+    // window does not reach it (no display, or its status names no link yet).
+    bool box_management(std::string_view account, net::box::Command command);
     void log_box_shown_time(std::int64_t total_ms); // step 3e, when the loading screen goes
     void log_box_frame_cost();                      // step 3e, when the box is hidden
     // The shown box's connection let go of (before its copy goes back to the display's worker, which would otherwise
