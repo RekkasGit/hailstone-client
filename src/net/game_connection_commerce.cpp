@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <format>
 #include <glm/geometric.hpp>
 
@@ -196,7 +197,23 @@ void GameConnection::send_merchant_transaction(const AppPacket& packet) {
     const auto current = [this, serial = merchant_->serial] {
         return in_zone_before_exit() && merchant_ && merchant_->open && merchant_->serial == serial && !merchant_->pending;
     };
-    if (send_zone(packet, true, current)) ++merchant_->pending;
+    if (send_zone(packet, true, current)) {
+        ++merchant_->pending;
+        // Hailstone: a buy's or sell's round trip in the log (a box's merchant chat came late on a live server).
+        merchant_->sent_ms = merchant_now_ms();
+        log::info("merchant: {} request sent", from_wire(packet.opcode) == Op::ShopPlayerSell ? "sell" : "buy");
+    }
+}
+
+std::int64_t GameConnection::merchant_now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+void GameConnection::log_merchant_answer(const char* what) {
+    if (!merchant_ || !merchant_->sent_ms) return;
+    log::info("merchant: {} answered after {} ms (its chat line made now)", what, merchant_now_ms() - merchant_->sent_ms);
+    merchant_->sent_ms = 0;
 }
 
 void GameConnection::merchant_buy(std::uint32_t merchant_slot, std::uint32_t quantity) {
@@ -721,6 +738,7 @@ void GameConnection::handle_commerce(Op op, const AppPacket& p) {
         // FinishBuyingItem @0x6ef220: on success (the 64-bit slot field > 0)
         // take the price (TakeMoney; all coin zeroed if it fails) and print 1437.
         if (auto b = decode_merchant_buy(p)) {
+            log_merchant_answer("buy");
             if (merchant_ && merchant_->pending > 0) --merchant_->pending;
             std::int64_t ok = static_cast<std::int64_t>(b->item_slot) | (static_cast<std::int64_t>(b->unknown12) << 32);
             if (ok <= 0) break;
@@ -742,6 +760,7 @@ void GameConnection::handle_commerce(Op op, const AppPacket& p) {
         // else 1361, the price is credited (CreditCopper @0x4488c0) and the
         // sold count leaves the stack (a whole item goes).
         if (auto s = decode_merchant_sell(p)) {
+            log_merchant_answer("sell");
             if (merchant_ && merchant_->pending > 0) --merchant_->pending;
             std::string who = merchant_ ? merchant_->name : files_->strings.format(1365, std::vector<std::string>{});
             if (s->slot == -1) {

@@ -10,6 +10,7 @@
 #include "app/addon_install.h"
 #include "core/asset_folder.h"
 #include "game/chat_windows.h"
+#include "game/mq_colors.h"
 #include "mq/chat_text_filter.h"
 #include "net/server_files.h"
 #include "render/device_build.h"
@@ -1380,6 +1381,14 @@ void ClientApp::update_connection() {
         while (conn_->poll_chat()) {
         }
         if (box_copies_) box_lines = box_copies_->take_chat();
+        // The merchant timing: the box's first chat line after a click on its windows, within 10 s, and when it came.
+        if (box_click_at_ && !box_lines.empty()) {
+            const auto after = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - *box_click_at_);
+            if (after < std::chrono::seconds(10))
+                log::info("box: chat {} ms after the last click on its windows: {}", after.count(),
+                          game::strip_mq_colors(box_lines.front().text));
+            box_click_at_.reset();
+        }
         // What the display's own commands said (submit_box_line), after the box's lines of this frame.
         for (auto& c : box_local_chat_) box_lines.push_back(std::move(c));
         box_local_chat_.clear();

@@ -2328,6 +2328,9 @@ private:
     bool box_zone_kept_ = false;
     BoxFrameCost box_frame_cost_;
     std::vector<net::ChatEvent> box_local_chat_; // what the display's own commands said, for the chat windows
+    // When the mouse was last pressed on a shown box's windows (a merchant's Buy): the box's next chat line after it
+    // is logged with the time between (the merchant timing; the box's own log has the request and the answer).
+    std::optional<Clock::time_point> box_click_at_;
     ui::BoxPickView box_pick_view_;
     std::string box_pick_set_; // the set the in-game window shows ("" not picked yet)
     // The in-game window's ticks that differ from the set's own, by "<set>\n<account>" (lower case); this run only.

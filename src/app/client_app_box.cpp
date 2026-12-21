@@ -528,6 +528,10 @@ void ClientApp::update_box_windows(Clock::time_point now) {
     const bool display_holds = !ui_.visible() || mouse_look_.active || ImGui::GetTopMostPopupModal() != nullptr;
     const auto input = box_input_.route(frame, display_holds);
     if (!input.empty()) (void)box_copies_->send_ui_input(input);
+    if (box_input_.mouse() && std::ranges::any_of(input, [](const net::box::UiInputEvent& e) {
+            return e.type == net::box::UiInputType::MouseButton && e.down;
+        }))
+        box_click_at_ = now;
     ui_.set_box_input(box_input_.mouse(), box_input_.keyboard());
     if (box_input_.keyboard()) window_.set_text_input(true); // (SDL's characters for a box's field; off at a repaint)
     // While the box's windows come, the display's own of the same names are hidden (app/box_windows.h), and the

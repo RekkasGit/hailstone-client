@@ -4855,6 +4855,8 @@ private:
     std::chrono::steady_clock::time_point last_eye_position_send_{};
     bool eye_motion_dirty_ = false;
     std::optional<MerchantSession> merchant_;
+    static std::int64_t merchant_now_ms();
+    void log_merchant_answer(const char* what); // the answer's wait since merchant_->sent_ms, logged
     std::uint64_t npc_session_serial_ = 0;
     std::int64_t merchant_check_ms_ = 0; // CMerchantWnd::NextRefreshTime: the range check every 500 ms
     // The other service windows' range checks (update_npc_interactions), each on its window's own 500 ms timer:
