@@ -697,6 +697,7 @@ void ClientApp::let_go_of_box_connection() {
     if (stats_ui_) stats_ui_->forget();
     ui_host_.character = nullptr;
     retire_world_geometry();
+    if (zone_settling()) log::info("zone-in: the loading screen's wait cancelled (the box's connection let go)");
     zone_settle_.cancel();
     if (conn_) {
         // What load_zone, enter_zone and update_player give a window's connection (a box's gets only the first two,

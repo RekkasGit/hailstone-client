@@ -364,6 +364,7 @@ void ClientApp::begin_zone_settle() {
     if (loading_since_)
         zone_in_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(now - *loading_since_).count();
     zone_settle_.begin(std::chrono::duration<double>(now - start_time_).count());
+    log::info("zone-in: the loading screen waits for the appearances{}", showing_box() ? " (a box shown)" : "");
     settle_frame_ = {};
     if (actor_renderer_) actor_renderer_->set_build_budget_ms(kSettleBuildBudgetMs);
     loading_view_.detail = zone_settle_.detail();
@@ -374,6 +375,9 @@ void ClientApp::begin_zone_settle() {
 void ClientApp::update_zone_settle() {
     if (!zone_settling()) return;
     if (screen_ != Screen::InGame || !player_ready_) { // gone meanwhile (the link died, zoning again)
+        // Said, as a zone-in drawn before its appearances are built shows placeholder boxes for the spawns.
+        log::info("zone-in: the loading screen's wait cancelled ({})",
+                  screen_ != Screen::InGame ? "the game screen went" : "the player is not ready");
         zone_settle_.cancel();
         if (actor_renderer_) actor_renderer_->set_build_budget_ms(render::ActorRenderer::kBuildBudgetMs);
         return;
@@ -442,6 +446,7 @@ void ClientApp::unload_zone(bool gpu_reload) {
     }
     close_character_import();
     retire_world_geometry();
+    if (zone_settling()) log::info("zone-in: the loading screen's wait cancelled (the zone unloaded)");
     zone_settle_.cancel();
     target_view_projection_.reset();
     if (pre_game_loaded_) {
