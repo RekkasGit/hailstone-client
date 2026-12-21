@@ -33,6 +33,7 @@
 #include "app/close_camp.h"
 #include "app/lua_ui_windows.h"
 #include "app/navigator_env.h"
+#include "app/player_commands.h"
 #include "app/spell_ui.h"
 #include "app/vehicle_hulls.h"
 #include "app/zone_move_world.h"
@@ -794,6 +795,18 @@ void BoxLogin::start_automation() {
     // It takes no arguments and needs no permission, as the window's.
     automation_->hooks().add_command(plugin::Hooks::kClient, "/foreground",
                                      [this](std::string_view) { request_foreground(); });
+    // MacroQuest's commands that act for the player (/removebuff, /memspell, /itemnotify, /nomodkey ...), the window's
+    // own (app/player_commands.h). A box holds no keys of its own: only /shiftkey and /ctrlkey force them.
+    player_commands_ = std::make_unique<PlayerCommands>(PlayerCommandEnv{
+        [this] { return conn_.get(); }, [this] { return ui_api_.get(); }, &ui_host_, {},
+        [this](std::uint32_t id) {
+            if (conn_) left_click_spawn(*conn_, ui_api_.get(), id, nullptr);
+        },
+        [this](std::uint32_t id) {
+            if (conn_) (void)right_click_spawn(*conn_, id, false);
+        },
+        [this] { return &body_.actions(); }});
+    player_commands_->add_to(automation_->hooks());
     // The connection takes their hooks and server extensions, as the window's (ClientApp::start_game).
     setup_.options.hooks = &automation_->hooks();
     setup_.options.waiting_for_consent = [this] { return automation_ && automation_->plugin_consent().has_value(); };

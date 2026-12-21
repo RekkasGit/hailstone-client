@@ -913,7 +913,12 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
 - Every line runs in the box (2026-12-20): a line typed on the display goes to the box (`Line`), which runs it as
   the window runs a typed line. The windows' own commands (`/finditem` and `/advi` with their search, `/chatmanager`,
   `/layoutprofiles`, `/abilitybook`, `/filter`, `/note`, `/copylayout`, `/chattabs`) run on the box's windows
-  (app/window_commands.h, the window's and the box's one code). A line that is the display's (the map, the camera,
+  (app/window_commands.h, the window's and the box's one code), and so do MacroQuest's player commands (`/removebuff`,
+  `/memspell`, `/itemnotify`, `/notify`, `/nomodkey`, `/click`, the popups ...) and `/luasocial`
+  (app/player_commands.h, 2026-12-21: before, the window registered them alone, and a box answered E3's /removebuff
+  "That is not a valid command"). `tools/check_box_commands.py` fails when the window registers a client command the
+  box does not, unless it is the display's or a gap listed in `tools/data/box_commands.txt` (`/servermanagement`). A
+  plain `/popup` on a box shows nowhere yet: its centre-screen text is not sent to the display. A line that is the display's (the map, the camera,
   video, sound and mouse settings, the chat windows' look, the skin, `/screenshot`, `/perf`, `/debug_*`:
   `box_line_home`) goes back (`DisplayRequest` RunLine); one the box's connection meets from a script (its client
   handler, `display_client_handler`) goes as ClientCommand. The display runs only its own of either. A display-only

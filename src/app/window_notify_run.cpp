@@ -1,5 +1,5 @@
 // /notify and MQ's window methods (MQ's WindowNotify and SendWndClick2): what a script, a plugin or the player
-// presses, run from the client's state with or without a UI. ClientApp::notify_command and window_act call these.
+// presses, run from the client's state with or without a UI. PlayerCommands::notify (app/player_commands.h) and window_act call these.
 
 #include <format>
 #include <string>

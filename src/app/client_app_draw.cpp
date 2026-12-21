@@ -948,27 +948,4 @@ void ClientApp::update_ui_host() {
     wire_bug_reports(h);
 }
 
-// /luasocial [n | new]: opens the Lua social editor (the UI pack's window takes UiHost::lua_social_edit).
-void ClientApp::lua_social_command(std::string_view args) {
-    while (!args.empty() && args.front() == ' ') args.remove_prefix(1);
-    auto say = [this](const std::string& text) {
-        if (conn_) conn_->ui_message(text);
-    };
-    if (!actions_ui_) return;
-    game::HotButtonStore& store = actions_ui_->hot_buttons();
-    constexpr int kSocials = game::kSocialPages * game::kSocialButtons;
-    int social = -1;
-    if (args.empty() || args == "new") {
-        for (int i = 0; i < kSocials && social < 0; ++i)
-            if (store.social(i).empty()) social = i;
-        if (social < 0) return say("[Lua] every social is in use");
-    } else {
-        int n = 0;
-        auto [p, ec] = std::from_chars(args.data(), args.data() + args.size(), n);
-        if (ec != std::errc() || n < 1 || n > kSocials) return say("[Lua] usage: /luasocial [1..120 | new]");
-        social = n - 1;
-    }
-    ui_host_.lua_social_edit = social;
-}
-
 } // namespace hailstone::app::client_internal

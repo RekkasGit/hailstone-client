@@ -432,6 +432,7 @@ add_library(hailstone_engine STATIC
   src/app/box_ui_call.cpp
   src/app/box_options.cpp
   src/app/window_commands.cpp
+  src/app/player_commands.cpp
   src/app/box_console_stats.cpp
   src/app/connection_settings.cpp
   src/app/world_click.cpp

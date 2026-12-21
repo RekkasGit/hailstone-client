@@ -1105,6 +1105,28 @@ TEST_CASE("box: the character's blocked buffs are sent at each zone-in and kept 
     CHECK(rig.box.connection()->blocked_buffs(false) == std::vector<std::int32_t>{13});
 }
 
+TEST_CASE("box: MacroQuest's player commands run in the box, as in a window (E3's /removebuff, /nomodkey /itemnotify)") {
+    test::ScratchDir scratch("hailstone_box_player_commands");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data);
+    rig.box.start();
+    REQUIRE(rig.box.automation());
+    // The window's (app/player_commands.h): each the client's in the box too, so the box's interpreter takes it.
+    for (const char* name : {"/makemevisible", "/removelev", "/removeaura", "/removebuff", "/removepetbuff", "/popup",
+                             "/popcustom", "/popupecho", "/memspell", "/itemnotify", "/notify", "/nomodkey",
+                             "/shiftkey", "/ctrlkey", "/click", "/luasocial"})
+        CHECK_MESSAGE(rig.box.automation()->hooks().reserved_command(name), name);
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    auto& conn = *rig.box.connection();
+    REQUIRE(conn.inventory().at(net::ItemSlot::possessions(net::kSlotPrimary)));
+    // /nomodkey /itemnotify: the primary slot's left click picks its item up, told to the server.
+    const int moves = MockEqServer::count(rig.server.zone_log, net::Op::MoveItem);
+    conn.send_command("/nomodkey /itemnotify 13 leftmouseup");
+    CHECK(rig.until([&] { return MockEqServer::count(rig.server.zone_log, net::Op::MoveItem) > moves; }));
+}
+
 TEST_CASE("box: a server move to another zone takes the body there") {
     BoxRig rig("Gennro");
     rig.box.start();

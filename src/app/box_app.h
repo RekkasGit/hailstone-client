@@ -37,6 +37,7 @@
 #include "core/box_status.h"
 #include "core/character_files.h"
 #include "core/loop_wake.h"
+#include "app/player_commands.h"
 #include "core/step_clock.h"
 #include "game/collision.h"
 #include "core/server_profile.h"
@@ -347,6 +348,8 @@ private:
     // until the display draws a box's windows, step 5).
     void* imgui_ = nullptr;
     std::unique_ptr<Navigator> nav_;
+    // MacroQuest's player commands (app/player_commands.h): before automation_, so they outlive its hooks.
+    std::unique_ptr<PlayerCommands> player_commands_;
     std::unique_ptr<Automation> automation_;
     // The window's UiHost and stock windows without a Lua UI or renderer (docs/todo.md "A headless client's UiHost"):
     // /notify's and the scripts' Window reads, the cursor and the Ability Book, from the connection and the body.
