@@ -1151,7 +1151,7 @@ void ClientApp::apply_particle_densities() {
 
 std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (const int limit = render::quality_limit(name); limit >= 0)
-        return std::clamp(config_.get_int("display." + std::string(name), 0), 0, limit);
+        return render::shown_quality_choice(name, std::clamp(config_.get_int("display." + std::string(name), 0), 0, limit));
     // The advanced display window's shadow clip plane slider (0..100) and Radial Flora box (ShowGrass).
     if (name == "shadow_clip_plane") return shadow_clip_plane_;
     if (name == "grass") return grass_ ? 1 : 0;

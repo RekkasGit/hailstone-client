@@ -152,15 +152,16 @@ Both UI packs offer a rendering preset and individual overrides in Display. Rest
 The original preset keeps the experiments off. Presets leave the existing lighting mode, MSAA, depth prepass,
 ambient occlusion, clouds and upscaler choices alone.
 
-| Preset | Culling | Character detail | Modern lighting additions |
-| --- | --- | --- | --- |
-| Original | CPU | Full | None |
-| Economy | Adaptive | Stream textures, reduce distant animation rate | None |
-| Balanced | Adaptive | As Economy | Horizon AO and surface detail |
-| Cinematic | CPU | Stream textures, full animation rate | All except ray lighting |
+| Preset | Character detail | Modern lighting additions |
+| --- | --- | --- |
+| Original | Full | None |
+| Economy | Stream textures, reduce distant animation rate | None |
+| Balanced | As Economy | Horizon AO and surface detail |
+| Cinematic | Stream textures, full animation rate | All except ray lighting |
 
-In the configuration, `display.render_preset` accepts 0 through 3 in that order. `display.gpu_culling` takes
-0 for preset, 1 for CPU, 2 for adaptive and 3 for GPU. The other `display.` keys take 0 for preset, 1 for off
+In the configuration, `display.render_preset` accepts 0 through 3 in that order. No preset changes GPU culling:
+`display.gpu_culling` takes 1 for CPU, 2 for Adaptive (the default; 0 also means it) and 3 for GPU. It needs modern
+lighting, the depth prepass and single-sample depth; without one of them the CPU path runs. The other `display.` keys take 0 for preset, 1 for off
 and 2 for on. They are `actor_stream`, `animation_lod`, `horizon_ao`, `indirect_light`, `planar_water`,
 `light_shafts` (including cloud shadows), `surface_detail` (including plants and characters), `world_light`
 and `world_fx`. Only Cinematic enables the last two by default.
