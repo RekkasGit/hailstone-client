@@ -1,6 +1,8 @@
 #include "app/box_console_stats.h"
 
+#include <algorithm>
 #include <format>
+#include <string_view>
 
 #include "net/box_link.h"
 #include "net/box_stream.h"
@@ -34,15 +36,19 @@ void BoxConsoleStats::pass(Clock::duration took) {
 }
 
 std::optional<BoxConsoleStats::Lines> BoxConsoleStats::lines(Clock::time_point now, const Now& state) {
-    if (!at_) {
+    const auto keep = [&] {
         at_ = now;
         sent_at_ = sent_;
         sent_ui_at_ = sent_ui_;
         received_at_ = received_;
+        catchups_at_ = catchups_;
         ui_frames_at_ = state.ui_frames;
         zone_at_ = state.zone;
         pass_total_ = pass_worst_ = {};
         passes_ = 0;
+    };
+    if (!at_) {
+        keep();
         return std::nullopt;
     }
     if (now - *at_ < kEvery) return std::nullopt;
@@ -51,43 +57,70 @@ std::optional<BoxConsoleStats::Lines> BoxConsoleStats::lines(Clock::time_point n
         return static_cast<double>(now_count >= then ? now_count - then : 0) / seconds;
     };
     const auto kb_s = [&](std::uint64_t now_bytes, std::uint64_t then) { return per_s(now_bytes, then) / 1024.0; };
+    // The colours (SGR): a connection's name, a label, a number, and a number that wants a look.
+    enum class Tone { Title, Label, Value, Good, Warn, Bad, Dim };
+    const auto paint = [&](Tone t, std::string text) {
+        if (!colors_) return text;
+        const char* code = "";
+        switch (t) {
+        case Tone::Title: code = "\033[1;36m"; break;
+        case Tone::Label: code = "\033[2;37m"; break;
+        case Tone::Value: code = "\033[1;37m"; break;
+        case Tone::Good: code = "\033[1;32m"; break;
+        case Tone::Warn: code = "\033[1;33m"; break;
+        case Tone::Bad: code = "\033[1;31m"; break;
+        case Tone::Dim: code = "\033[2m"; break;
+        }
+        return code + text + "\033[0m";
+    };
+    const auto label = [&](std::string_view l) { return paint(Tone::Label, std::string(l)); };
+    const auto value = [&](std::string v) { return paint(Tone::Value, std::move(v)); };
+    const auto rate = [&](double messages, double kb) {
+        return value(std::format("{:.0f}", messages)) + label(" msg/s  ") + value(std::format("{:.1f}", kb)) + label(" KB/s");
+    };
+    const std::string bar = label(" | ");
     Lines out;
     std::string& link = out[0];
     std::string& game = out[1];
+    std::string& box = out[2];
+    link = paint(Tone::Title, "display connection") + "  ";
     if (!state.linked) {
-        link = "link: no display";
+        link += paint(Tone::Dim, "none");
     } else {
-        link = std::format("link out {:.0f} msg/s {:.1f} KB/s (ui {:.1f}) in {:.0f} msg/s {:.1f} KB/s",
-                           per_s(sent_.messages, sent_at_.messages), kb_s(sent_.bytes, sent_at_.bytes),
-                           kb_s(sent_ui_.bytes, sent_ui_at_.bytes), per_s(received_.messages, received_at_.messages),
-                           kb_s(received_.bytes, received_at_.bytes));
-        link += state.attached ? std::format(" | shown, ui {:.0f} fps", per_s(state.ui_frames, ui_frames_at_))
-                               : std::string(" | not shown");
-        link += std::format(" | catch-ups {}", catchups_);
+        link += label("out: ") + rate(per_s(sent_.messages, sent_at_.messages), kb_s(sent_.bytes, sent_at_.bytes)) +
+                label(" (ui ") + value(std::format("{:.1f}", kb_s(sent_ui_.bytes, sent_ui_at_.bytes))) + label(" KB/s)") +
+                label("   in: ") +
+                rate(per_s(received_.messages, received_at_.messages), kb_s(received_.bytes, received_at_.bytes));
     }
+    game = paint(Tone::Title, "eq/zone connection") + "  ";
     if (state.zone) {
         const net::SessionStats& z = *state.zone;
         const net::SessionStats was = zone_at_.value_or(net::SessionStats{});
-        const auto resends = (z.timeout_resends + z.fast_resends) - (was.timeout_resends + was.fast_resends);
-        game = std::format("zone out {:.0f}/s {:.1f} KB/s in {:.0f}/s {:.1f} KB/s rtt {} ms resends {}",
-                           per_s(z.datagrams_sent, was.datagrams_sent), kb_s(z.bytes_sent, was.bytes_sent),
-                           per_s(z.datagrams_received, was.datagrams_received),
-                           kb_s(z.bytes_received, was.bytes_received), z.rtt_ms, resends > 0 ? resends : 0);
+        const auto resends = std::max<std::int64_t>(0, (z.timeout_resends + z.fast_resends) -
+                                                           (was.timeout_resends + was.fast_resends));
+        game += label("out: ") + rate(per_s(z.datagrams_sent, was.datagrams_sent), kb_s(z.bytes_sent, was.bytes_sent)) +
+                label("   in: ") +
+                rate(per_s(z.datagrams_received, was.datagrams_received), kb_s(z.bytes_received, was.bytes_received));
+        const Tone rtt = z.rtt_ms < 150 ? Tone::Good : z.rtt_ms < 400 ? Tone::Warn : Tone::Bad;
+        game += bar + label("rtt: ") + paint(rtt, std::to_string(z.rtt_ms)) + label(" ms");
+        game += bar + label("resends: ") + paint(resends > 0 ? Tone::Bad : Tone::Value, std::to_string(resends));
     } else {
-        game = "zone: none";
+        game += paint(Tone::Dim, "none");
     }
+    box = paint(Tone::Title, "box") + "  " + label("shown: ") +
+          (state.attached ? value("yes") + label(", ui ") +
+                                value(std::format("{:.0f}", per_s(state.ui_frames, ui_frames_at_))) + label(" fps")
+                          : paint(Tone::Dim, "no"));
+    // A resync this second wants a look (the display lost messages); the count since the start alone does not.
+    box += bar + label("resyncs: ") + paint(catchups_ > catchups_at_ ? Tone::Bad : Tone::Value, std::to_string(catchups_));
     if (passes_ > 0) {
         const auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
-        game += std::format(" | pass {:.1f}/{:.1f} ms", ms(pass_total_) / static_cast<double>(passes_), ms(pass_worst_));
+        const double worst = ms(pass_worst_);
+        const Tone w = worst < 33.0 ? Tone::Value : worst < 100.0 ? Tone::Warn : Tone::Bad;
+        box += bar + label("pass: ") + value(std::format("{:.1f}", ms(pass_total_) / static_cast<double>(passes_))) +
+               label(" ms avg, ") + paint(w, std::format("{:.1f}", worst)) + label(" ms worst");
     }
-    at_ = now;
-    sent_at_ = sent_;
-    sent_ui_at_ = sent_ui_;
-    received_at_ = received_;
-    ui_frames_at_ = state.ui_frames;
-    zone_at_ = state.zone;
-    pass_total_ = pass_worst_ = {};
-    passes_ = 0;
+    keep();
     return out;
 }
 

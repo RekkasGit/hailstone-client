@@ -420,13 +420,28 @@ std::string console_status_text(std::span<const std::string> lines, int columns,
     }
     out += "\0337";
     for (int i = 0; i < n; ++i) {
+        // Colour codes (SGR, ESC [ digits and ; ... m) are kept and take no column; any other control character is left
+        // out. The colour is reset at the end, so a line cut short leaves none behind.
+        const std::string_view text = lines[static_cast<std::size_t>(i)];
         std::string line;
-        for (const char c : lines[static_cast<std::size_t>(i)]) {
+        int width = 0;
+        for (std::size_t at = 0; at < text.size(); ++at) {
+            const char c = text[at];
+            if (c == '\033' && at + 1 < text.size() && text[at + 1] == '[') {
+                std::size_t end = at + 2;
+                while (end < text.size() && ((text[end] >= '0' && text[end] <= '9') || text[end] == ';')) ++end;
+                if (end < text.size() && text[end] == 'm') {
+                    line.append(text.substr(at, end - at + 1));
+                    at = end;
+                    continue;
+                }
+            }
             if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) continue;
-            if (static_cast<int>(line.size()) >= columns - 1) break;
+            if (width >= columns - 1) break;
             line += c;
+            ++width;
         }
-        out += std::format("\033[{};1H\033[2K{}", rows - n + 1 + i, line);
+        out += std::format("\033[{};1H\033[2K{}\033[0m", rows - n + 1 + i, line);
     }
     out += "\0338";
     return out;

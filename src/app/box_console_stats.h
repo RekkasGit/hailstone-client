@@ -35,16 +35,20 @@ public:
         std::optional<net::SessionStats> zone; // the zone session's counters so far (none outside a zone)
     };
     // The status lines once kEvery has passed since the last (the rates over that time), else nothing: the display
-    // link's, then the game server's and the box's own. The first call only starts the clock.
-    using Lines = std::array<std::string, 2>;
+    // connection's, the game server's, then the box's own (shown, resyncs, pass time). The first call only starts the
+    // clock.
+    using Lines = std::array<std::string, 3>;
     std::optional<Lines> lines(Clock::time_point now, const Now& state);
+    // Colours (VT SGR codes, which log::console_status keeps): on by default; off, plain text (tests).
+    void set_colors(bool on) { colors_ = on; }
 
 private:
     struct Count {
         std::uint64_t messages = 0, bytes = 0;
     };
     Count sent_, sent_ui_, received_;
-    std::uint64_t catchups_ = 0;
+    std::uint64_t catchups_ = 0, catchups_at_ = 0;
+    bool colors_ = true;
     Clock::duration pass_total_{}, pass_worst_{};
     std::uint64_t passes_ = 0;
     // At the last line.

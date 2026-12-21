@@ -32,7 +32,7 @@ void console_line(std::string_view message);
 // Lines kept on the console's last rows while the log scrolls above them (a headless box's status, app/
 // box_console_stats.h), in a console of `columns` x `rows` characters (platform::console_size: VT sequences on). The
 // scrolling region is every row above them (DECSTBM), set again when `rows` or their count changes; each is cut to
-// the width, control characters left out. None takes them and the region away (at exit). Nothing while the console
+// the width, its colour codes (SGR) kept and other control characters left out. None takes them and the region away (at exit). Nothing while the console
 // is off (set_console).
 void console_status(std::span<const std::string> lines, int columns, int rows);
 // What console_status writes (tests): `region` is what the region was last set for (rows 0: none), updated.
