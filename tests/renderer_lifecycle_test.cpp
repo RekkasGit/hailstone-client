@@ -66,23 +66,6 @@ TEST_CASE("Ray lighting is a separate opt-in at device creation") {
     CHECK(render::quality_limit("ray_light") == -1);
 }
 
-TEST_CASE("Adaptive culling ignores warmup and needs a sustained GPU win") {
-    auto winner = [](double gpu) {
-        render::CullTrial trial;
-        bool active = false;
-        for (int i = 0; i < 240; ++i)
-            active = trial.sample(i % 60 < 12 ? 80.0 : active ? gpu : 2.0);
-        CHECK(trial.decided());
-        for (int i = 0; i < 1800; ++i) CHECK(trial.sample(4) == active);
-        CHECK_FALSE(trial.sample(2));
-        return active;
-    };
-    CHECK(winner(1.8));
-    CHECK_FALSE(winner(1.96));
-    CHECK_FALSE(winner(2.1));
-    CHECK_FALSE(winner(120));
-}
-
 TEST_CASE("Character and zone texture detail share heap headroom") {
     using namespace render::zone_stream;
     constexpr std::uint64_t mib = 1 << 20;

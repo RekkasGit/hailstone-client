@@ -55,36 +55,4 @@ inline RenderQuality quality_from_environment(RenderQuality q = {}) {
     return q;
 }
 
-// Compare alternating CPU/GPU windows, dropping pipeline warmup and frames still in flight.
-// A marginal win cannot pay for a split on a different view. Periodically sample again.
-class CullTrial {
-public:
-    bool sample(double ms) {
-        if (hold_) { --hold_; return best_; }
-        if (frame_ >= 12 && ms > 0 && ms < 100) {
-            sums_[phase_ & 1] += ms;
-            ++counts_[phase_ & 1];
-        }
-        if (++frame_ == 60) {
-            frame_ = 0;
-            if (++phase_ == 4) {
-                best_ = counts_[0] >= 80 && counts_[1] >= 80 &&
-                        sums_[1] * counts_[0] < 0.97 * sums_[0] * counts_[1];
-                sums_ = {};
-                counts_ = {};
-                phase_ = 0;
-                hold_ = 1800;
-                return best_;
-            }
-        }
-        return (phase_ & 1) != 0;
-    }
-    bool decided() const { return hold_ == 1800; }
-private:
-    unsigned frame_ = 0, phase_ = 0, hold_ = 0;
-    bool best_ = false;
-    std::array<double, 2> sums_{};
-    std::array<unsigned, 2> counts_{};
-};
-
 } // namespace hailstone::render

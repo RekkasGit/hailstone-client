@@ -24,6 +24,7 @@
 
 #include "assets/object_animation.h"
 #include "assets/zone_flora.h"
+#include "render/cull_choice.h"
 #include "render/culling.h"
 #include "render/detail_reach.h"
 #include "render/gpu.h"
@@ -564,9 +565,9 @@ private:
     Draw solid_;
     // Records draw `d`'s chunks that `keep` (a predicate on a Chunk) passes, a run of neighbouring chunks in one
     // vkCmdDrawIndexed; `first` runs once before the first, so a draw with nothing to show sets up nothing.
-    // `counted`: where its triangles and calls go in drawn_. The depth pre-pass counts none: the colour pass draws
-    // the same triangles.
-    enum class Counted : std::uint8_t { Scene, Shadow, None };
+    // `counted`: where its triangles and calls go in drawn_. The depth pre-pass's triangles go in depth_sum_ only: the
+    // colour pass draws the same ones.
+    enum class Counted : std::uint8_t { Scene, Shadow, Depth, None };
     // `lod`: which level of a banded draw (lod_shows).
     template <class Keep, class First>
     void draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted counted, Keep&& keep, First&& first, LodPick lod = {});
@@ -655,8 +656,13 @@ private:
     bool depth_prepass_on_ = false; // set_depth_prepass
     std::unique_ptr<class RayLighting> ray_light_;
     std::unique_ptr<class ZoneVisibility> visibility_;
-    CullTrial trial_;
-    std::chrono::steady_clock::time_point last_trial_{};
+    // The Adaptive setting's choice and what it weighs: the last pre-pass's load, the last finished selection, and the
+    // frame the light pass last drew the selection in.
+    CullChoice choice_;
+    CullLoad depth_load_;
+    std::uint64_t depth_sum_ = 0;
+    std::optional<CullResult> cull_result_;
+    std::uint64_t light_frame_ = 0;
     bool visibility_frame_reported_ = false;
     std::uint64_t visibility_frame_ = 0;
     bool depth_drawn_ = false; // draw_depth wrote this frame's depth: the next opaque draw may test equal

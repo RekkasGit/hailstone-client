@@ -133,17 +133,22 @@ void ZoneVisibility::create(std::span<const VisibilityChunk> chunks, const std::
     upload.submit();
 }
 
-VisibilityCounts ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorImageInfo depth, const glm::mat4& vp,
-                                          glm::vec3 eye, float scale, unsigned flags) {
+VisibilityResult ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorImageInfo depth, const glm::mat4& vp,
+                                          glm::vec3 eye, float scale, unsigned flags, std::uint64_t sent,
+                                          std::uint64_t stamp) {
     auto& s = slots_[frame.frame_slot];
     auto a = vk_.allocator();
-    VisibilityCounts last{};
+    VisibilityResult last{};
     // The frame fence already covered this slot. Never wait for this frame's counts.
     if (s.written) {
         vk_check(vmaInvalidateAllocation(a, s.counts.allocation, 0, VK_WHOLE_SIZE), "visibility counters");
-        std::memcpy(&last, s.mapped, sizeof(last));
+        std::memcpy(&last.counts, s.mapped, sizeof(last.counts));
+        last.sent = s.sent;
+        last.frame = s.frame;
     }
-    std::memset(s.mapped, 0, sizeof(last));
+    std::memset(s.mapped, 0, sizeof(last.counts));
+    s.sent = sent;
+    s.frame = stamp;
     vk_check(vmaFlushAllocation(a, s.counts.allocation, 0, VK_WHOLE_SIZE), "reset visibility counters");
     s.written = true;
     const auto w = frame.extent.width, h = frame.extent.height;

@@ -736,7 +736,16 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
     create_underwater_pipeline(shader_dir);
     create_lamp_pipeline(shader_dir);
     stats_.pipelines_ms = lap();
-    if (vk_.scene_options().quality.culling != CullMode::Cpu && depth_prepass_built_ &&
+    const CullMode culling = vk_.scene_options().quality.culling;
+    // The pre-pass's triangles over the whole zone.
+    std::uint64_t solid = 0;
+    for (const Draw& d : draws_) {
+        if (!in_depth_prepass(d)) continue;
+        for (unsigned i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i)
+            solid += std::uint64_t{chunks_[i].index_count / 3} * chunks_[i].instance_count;
+    }
+    if (culling != CullMode::Cpu && depth_prepass_built_ &&
+        (culling == CullMode::Gpu || cull_can_pay(solid, stats_.chunks)) &&
         zone_visibility_supported(vk_.caps(), vk_.scene_samples(), stats_.chunks)) {
         std::vector<VisibilityChunk> bounds(stats_.chunks);
         std::vector<glm::uvec2> ranges;
@@ -3067,6 +3076,8 @@ void ZoneRenderer::draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted count
         } else if (counted == Counted::Shadow) {
             drawn_.shadow_triangles += std::size_t{run_count / 3} * run_instances;
             ++drawn_.shadow_calls;
+        } else if (counted == Counted::Depth) {
+            depth_sum_ += std::uint64_t{run_count / 3} * run_instances;
         }
         run_count = 0;
     };
@@ -3462,17 +3473,24 @@ bool ZoneRenderer::draw_light(const FrameInfo& frame, const glm::mat4& view_proj
             }
         }
     });
+    if (light_drawn_) light_frame_ = vk_.frames_begun();
     return light_drawn_;
 }
 
 bool ZoneRenderer::gpu_visibility() {
     if (!visibility_ || !depth_prepass_on_) return false;
     if (vk_.scene_options().quality.culling == CullMode::Gpu) return true;
-    const auto now = std::chrono::steady_clock::now();
-    const auto elapsed = std::chrono::duration<double, std::milli>(now - last_trial_).count();
-    last_trial_ = now;
-    const bool gpu = trial_.sample(elapsed);
-    if (trial_.decided()) log::debug("adaptive zone visibility chose {}", gpu ? "GPU" : "CPU");
+    // The frame's passes that draw the selection: the colour pass, and the light pass where it ran last frame.
+    const unsigned passes = light_frame_ && light_frame_ + 1 >= vk_.frames_begun() ? kCullPasses : 1u;
+    const std::chrono::duration<double> now = std::chrono::steady_clock::now().time_since_epoch();
+    const bool gpu = choice_.next(depth_load_, stats_.chunks, passes, cull_result_, vk_.frames_begun(), now.count());
+    const CullResult& judged = choice_.judged();
+    if (choice_.event() == CullChoice::Event::On)
+        log::info("zone GPU culling on: {} triangles sent, {} kept", judged.sent, judged.kept);
+    else if (choice_.event() == CullChoice::Event::Off)
+        log::info("zone GPU culling off: {} triangles sent, {} kept", judged.sent, judged.kept);
+    else if (choice_.event() == CullChoice::Event::Failed)
+        log::debug("zone GPU culling does not pay: {} triangles sent, {} kept", judged.sent, judged.kept);
     return gpu;
 }
 
@@ -3480,10 +3498,15 @@ void ZoneRenderer::cull_opaque(const FrameInfo& frame) {
     if (!visibility_ || !depth_drawn_ || vk_.scene_samples() != VK_SAMPLE_COUNT_1_BIT) return;
     vk_.after_zone_depth(frame, [&](VkDescriptorImageInfo depth) {
         const unsigned flags = (show_distant_ ? 0u : 1u) | (hide_flames_ ? 2u : 0u);
-        auto last = visibility_->dispatch(frame, depth, scene_.view_proj, lod_eye_, lod_scale_, flags);
-        drawn_.triangles += last.triangles;
-        if (last.visible && !visibility_frame_reported_) {
-            log::debug("GPU visibility: {} visible chunks, {} hidden by depth", last.visible, last.hidden);
+        const auto last = visibility_->dispatch(frame, depth, scene_.view_proj, lod_eye_, lod_scale_, flags,
+                                                depth_load_.triangles, vk_.frames_begun());
+        if (last.frame) {
+            cull_result_ = CullResult{last.frame, last.sent, last.counts.triangles};
+            // An older one is from before a pause of the GPU selection.
+            if (vk_.frames_begun() - last.frame <= VkContext::kFramesInFlight) drawn_.triangles += last.counts.triangles;
+        }
+        if (last.counts.visible && !visibility_frame_reported_) {
+            log::debug("GPU visibility: {} visible chunks, {} hidden by depth", last.counts.visible, last.counts.hidden);
             visibility_frame_reported_ = true;
         }
         visibility_frame_ = vk_.frames_begun();
@@ -3498,6 +3521,7 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
     const std::uint64_t time_ms = begin_draw(frame, view_proj, camera_pos, view, time_seconds);
     const Frustum frustum = frustum_from(view_proj);
     bool bound = false;
+    depth_sum_ = 0;
     for (auto& d : draws_) {
         d.wrote_depth = false;
         if (d.flame && hide_flames_) continue;
@@ -3505,13 +3529,14 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
         // The colour pass tests equal: it must draw the same.
         if ((d.distant || d.land_trees) && !show_distant_) continue;
         auto seen = [&](const Chunk& c) { return box_in_frustum(frustum, Box{c.box_min, c.box_max}); };
-        draw_chunks(cmd, d, Counted::None, seen, [&] {
+        draw_chunks(cmd, d, Counted::Depth, seen, [&] {
             if (!bound) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depth_pipeline_);
             bound = true;
             d.wrote_depth = true;
             bind_draw(cmd, d, kDepthOnlyFlags, time_ms);
         }, kSceneLod);
     }
+    depth_load_ = {depth_sum_, std::uint64_t{frame.extent.width} * frame.extent.height};
     depth_drawn_ = true;
 }
 
