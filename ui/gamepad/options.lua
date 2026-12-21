@@ -967,7 +967,9 @@ local PAGES = {
       optionRow("Local lighting and soft shadows (Apply)", "world_light", { "Preset", "Off", "On" }),
       optionRow("Mist and world interactions (Apply)", "world_fx", { "Preset", "Off", "On" }),
       optionRow("Rendering preset (Apply)", "render_preset", { "Original", "Economy", "Balanced", "Cinematic" }),
-      optionRow("GPU culling (Apply)", "gpu_culling", { "Preset", "CPU", "Adaptive", "GPU" }),
+      optionRow("GPU culling (Apply)", "gpu_culling", { "Adaptive", "CPU", "GPU" }, { 2, 1, 3 }),
+      { note = "Adaptive skips hidden scenery where that saves time. GPU culling needs modern lighting, the depth "
+          .. "pre-pass and no MSAA; else the CPU draws." },
       optionRow("Character streaming (Apply)", "actor_stream", { "Preset", "Off", "On" }),
       optionRow("Distant animation LOD (Apply)", "animation_lod", { "Preset", "Off", "On" }),
       optionRow("Horizon AO (Apply)", "horizon_ao", { "Preset", "Off", "On" }),

@@ -31,7 +31,7 @@ using namespace hailstone;
 TEST_CASE("Quality presets preserve defaults, allow overrides and bound the UI keys") {
     using namespace render;
     const auto original = render_quality({});
-    CHECK(original.culling == CullMode::Cpu);
+    CHECK(original.culling == CullMode::Adaptive);
     CHECK_FALSE(original.streaming);
     CHECK_FALSE(original.indirect);
     const auto economy = render_quality({1});
@@ -59,6 +59,25 @@ TEST_CASE("Quality presets preserve defaults, allow overrides and bound the UI k
     CHECK(quality_limit("animation_lod") == 2);
     CHECK(quality_limit("render_preset") == 3);
     CHECK(quality_limit("unknown") == -1);
+}
+
+TEST_CASE("No rendering preset changes GPU culling") {
+    using namespace render;
+    for (int preset = 0; preset <= quality_limit("render_preset"); ++preset) {
+        CHECK(render_quality({preset}).culling == CullMode::Adaptive);
+        CHECK(render_quality({preset, 1}).culling == CullMode::Cpu);
+        CHECK(render_quality({preset, 2}).culling == CullMode::Adaptive);
+        CHECK(render_quality({preset, 3}).culling == CullMode::Gpu);
+    }
+    CHECK(shown_quality_choice("gpu_culling", 0) == 2);
+    CHECK(shown_quality_choice("gpu_culling", 1) == 1);
+    CHECK(shown_quality_choice("gpu_culling", 3) == 3);
+    CHECK(shown_quality_choice("render_preset", 0) == 0);
+    // A lost device still falls back to the CPU's path.
+    SceneOptions options;
+    options.quality.culling = CullMode::Gpu;
+    options.limit_after_device_loss();
+    CHECK(options.quality.culling == CullMode::Cpu);
 }
 
 TEST_CASE("Ray lighting is a separate opt-in at device creation") {
