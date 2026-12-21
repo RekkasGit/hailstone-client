@@ -230,8 +230,13 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
     using S = net::ConnectionState;
     if (auto z = conn.take_zone_to_load()) {
         ready_ = false;
+        // A zone change, by any path (a zone line, a gate, the server's request): the body is the box's until it
+        // stands in the next zone (own_state's box_moves), whoever moved it in the last.
+        body_reset();
         load(*z);
     }
+    // From the request on (OP_ZoneChange sent, the answer awaited), as well: the display's motions stop counting.
+    if (display_drives_ && conn.zone_change_pending()) body_reset();
     const bool in_zone = conn.state() == S::InZone || conn.state() == S::Camping;
     if (!in_zone) {
         ready_ = false;
@@ -405,7 +410,7 @@ void BoxBody::apply_motion(net::GameConnection& conn, const net::box::Motion& m,
         if (conn.follow_target()) conn.stop_follow(true);
     }
     // The box's movers still on (a script's, given after the keys): the body stays theirs, and the own state says so.
-    if (!display_drives_ && box_moves(conn)) return;
+    if (!display_drives_ && (box_moves(conn) || conn.zone_change_pending())) return;
     if (!display_drives_) log::info("box: the display moves the body");
     display_drives_ = true;
     ladder_hold_ = m.colliding_type == 6; // (CollidingType 6: on a ladder, PlayerMovement's on_ladder)
@@ -1751,7 +1756,9 @@ net::box::OwnState BoxLogin::own_state() const {
     o.cast_eta_ms = spells.casting.eta_ms;
     for (std::size_t g = 0; g < o.gem_ready.size(); ++g) o.gem_ready[g] = spells.gems[g].ready;
     o.recovery_ready = spells.recovery_ready;
-    o.box_moves = body_.box_moves(*conn_);
+    // A zone change is the box's too: from the request (a zone line, a gate) until its body stands in the next zone,
+    // the display does not take the body, or it went on from where it was in the last zone and put the box there.
+    o.box_moves = body_.box_moves(*conn_) || conn_->zone_change_pending() || !body_.ready() || !conn_->in_zone();
     o.body_resets = body_.body_resets();
     const PlayerStep& step = body_.step();
     o.speed_run = step.last_speed_run;

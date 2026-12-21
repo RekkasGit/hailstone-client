@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Boxes shown in a window: changing zones puts the box where the server places it. Before, the window took the body back at once and, after the zone loaded, moved it on from where it was in the last zone.
 - Boxes shown in a window: clicking an item link opens one item window, the box's. Before, the window opened its own as well, so two appeared.
 - Boxes: a moving box (`/afollow`, `/nav`, `/moveto`, or moved from a window showing it) now tells the server its walk or run, so other players see it animate. Before, every update said it was standing still, and it was drawn sliding forward, stopping, and sliding again.
 - Boxes shown in a window: switching between boxes whose characters use different texture packs no longer reloads a pack each time. The last two packs stay loaded, with their M2 tables and archives or CASC install, so going back to one is as quick as to a box without a pack (before, about 2.5 s with a CASC install).

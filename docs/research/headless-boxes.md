@@ -628,7 +628,9 @@ the box takes the result as its own and tells the server. One of them moves the 
   or click says it moved the body (`Motion::player_moved`): a take by default leaves the box's movers alone.
 - **The box** while it has a reason: its own movers (/nav, /stick, /moveto, /afollow, /follow), the server's
   placements (a summon, a #goto, a respawn, a motion correction: `BoxBody::place_by_server`), a `/face` (a script's or
-  a plugin's, as E3's: `BoxBody::face`, so the display starts again from the new heading), and whenever the display
+  a plugin's, as E3's: `BoxBody::face`, so the display starts again from the new heading), a zone change from its
+  request until the body stands in the next zone (`box_moves` says so meanwhile, and the display lets go when its copy
+  loads the zone: it went on from where it was in the last zone and put the box there), and whenever the display
   detaches or goes quiet for 250 ms (`BoxBody::kDisplayQuiet`). The player's own keys end the box's movers
   (`Motion::player_moved`), as a window's keys end its own; a mover a script starts again takes the body back. The
   own state says which (`box_moves`, `body_resets`): when `body_resets` changes, the display gives the body up, and

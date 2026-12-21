@@ -210,7 +210,8 @@ struct OwnState {
     std::array<std::uint32_t, kOwnGems> gem_ready{}; // ready at (eq_time), 0 ready
     std::uint32_t recovery_ready = 0;
     // Who moves the body (4d, docs/research/headless-boxes.md "Who moves the body"): the box's own movers are on
-    // (/nav, /stick, /moveto, /follow: the display leaves the body to them), and how many times the box took the
+    // (/nav, /stick, /moveto, /follow: the display leaves the body to them) or it is changing zones (the server
+    // places it in the next zone: the display takes it again from there), and how many times the box took the
     // body back or the server placed it (a summon, a #goto, a respawn): the display, on a change, gives the body up
     // and takes the box's place.
     bool box_moves = false;

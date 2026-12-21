@@ -1370,6 +1370,9 @@ void ClientApp::update_connection() {
         break;
     }
     if (auto z = conn_->take_zone_to_load()) {
+        // A box shown that changes zones: its body is the box's until it stands in the next one (its own state's
+        // box_moves); this window takes it again from there, not from where it was in the last zone.
+        if (showing_box()) end_box_drive(false);
         // A box shown in the zone the last box's left loaded: kept (step 3d), not loaded again.
         if (showing_box() && zone_ && *z == loaded_zone_name_) reuse_zone_for_box();
         else load_zone(*z);

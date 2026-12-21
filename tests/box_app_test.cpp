@@ -1141,6 +1141,52 @@ TEST_CASE("box: MacroQuest's player commands run in the box, as in a window (E3'
     CHECK(rig.until([&] { return MockEqServer::count(rig.server.zone_log, net::Op::MoveItem) > moves; }));
 }
 
+TEST_CASE("box: a zone change while the display moves the body is the box's until it stands in the next zone") {
+    // The display took the body straight back at the zone line and went on from where it was in the last zone after
+    // its own zone-in, putting the box there. The box takes it at the request, says so (box_moves) until its body is
+    // ready in the next zone, and a motion of the last zone's is dropped.
+    BoxRig rig("Gennro");
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    auto& conn = *rig.box.connection();
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    const glm::vec3 start = conn.player_position();
+    const std::uint32_t old_zone = conn.xtargets().zone;
+    std::uint64_t sequence = 0;
+    const auto motion = [&](std::uint32_t zone) {
+        net::box::Motion m;
+        m.x = start.x + 3.0f;
+        m.y = start.y;
+        m.z = start.z;
+        net::box::Header h;
+        h.sequence = ++sequence;
+        h.zone_generation = zone;
+        rig.box.stream_request(net::box::encode_motion(h, m));
+        rig.step();
+    };
+    motion(old_zone);
+    REQUIRE(rig.box.body().display_drives());
+    CHECK_FALSE(rig.box.own_state().box_moves);
+    const std::string first = rig.box.body().zone();
+    rig.server.request_zone_change(1, 20.0f, 10.0f, 3.0f);
+    // On the way: the box's.
+    REQUIRE(rig.until([&] { return rig.box.own_state().box_moves; }));
+    CHECK_FALSE(rig.box.body().display_drives());
+    motion(old_zone); // (the display's, sent before it knew: another zone's)
+    CHECK_FALSE(rig.box.body().display_drives());
+    // In the next zone, where the server put it: the display may take it again.
+    REQUIRE(rig.until([&] { return rig.box.body().ready() && rig.box.body().zone() != first; }));
+    CHECK(rig.until([&] { return !rig.box.own_state().box_moves; }));
+    const glm::vec3 there = game::server_to_world({20.0f, 10.0f, 3.0f});
+    CHECK(conn.player_position().x == doctest::Approx(there.x));
+    CHECK(conn.player_position().y == doctest::Approx(there.y));
+    motion(old_zone);
+    CHECK_FALSE(rig.box.body().display_drives());
+    CHECK(conn.player_position().x == doctest::Approx(there.x));
+}
+
 TEST_CASE("box: a server move to another zone takes the body there") {
     BoxRig rig("Gennro");
     rig.box.start();
