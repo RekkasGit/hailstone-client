@@ -955,7 +955,9 @@ private:
     bool overlay_open_ = false;    // begin_overlay rendered into overlay_ this frame
     bool fg_temporal_ = false;     // this frame ran the temporal upscaler
     bool fg_history_kept_ = false; // and its history went on from the last frame's
-    bool fg_camera_steady_ = true; // and the camera moved less than kFrameGenMaxStep since the last frame
+    bool fg_camera_steady_ = true; // and the camera moved less than kFrameGenMaxStep and turned less than
+                                   // kFrameGenMaxTurn since the last frame
+    glm::mat4 fg_reproject_{1.0f}; // this frame's reprojection to the last (render/temporal.h), for frame generation
     bool frame_gen_fallback_logged_ = false;
     bool frame_gen_requested_ = false; // SceneOptions::frame_gen as asked (scene_options_ drops it under FSR 1)
     FrameGenStats fg_stats_;           // counters and the last measurements (frame_gen_stats fills in the rest)

@@ -3245,9 +3245,10 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     if (taa) {
         const bool keep = history_valid_ && !camera_cut(prev_view_.view, view->view);
         kept_history = keep;
-        fg_camera_steady_ = !history_valid_ || !camera_cut(prev_view_.view, view->view, kFrameGenMaxStep, kHistoryMaxTurn);
+        fg_camera_steady_ = !history_valid_ || !camera_cut(prev_view_.view, view->view, kFrameGenMaxStep, kFrameGenMaxTurn);
         PrepPush prep;
         if (history_valid_) prep.reproject = reprojection(prev_view_.view, prev_view_.proj, view->view, view->proj);
+        fg_reproject_ = prep.reproject;
         prep.depth = glm::vec4(depth_x, depth_y, scene_options_.ao_strength, ao ? (ao_half_ ? 2.0f : 1.0f) : 0.0f);
         // z: the draws' own motion and the reactive mask were drawn (scene_motion()); else those bindings hold float_stand_in_.
         if (taken && scene_options_.quality.indirect) {
@@ -4016,7 +4017,7 @@ std::optional<std::uint32_t> VkContext::finish_frame_gen(const FrameInfo& frame,
         if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) {
             if (r == VK_SUBOPTIMAL_KHR) resize_pending_ |= suboptimal_.observe();
             if (ready) {
-                frame_gen_->record_motion(cmd, kFrameGenTime);
+                frame_gen_->record_motion(cmd, kFrameGenTime, fg_reproject_, jitter_ndc_);
                 FrameGen::SynthPush push;
                 push.view_w = static_cast<float>(view_extent_.width);
                 push.view_h = static_cast<float>(view_extent_.height);
