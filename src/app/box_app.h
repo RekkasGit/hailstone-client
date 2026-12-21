@@ -415,6 +415,7 @@ private:
     net::box::Possessions possession_coins() const; // the coins alone
     std::string world_name_;   // the world played, as the login server's list names it (${EverQuest.Server})
     bool zone_announced_ = false; // the zone-in's hot buttons and autorun file set for this zone
+    bool log_named_ = false;      // the log moved to the character's file (or tried) for this connection
     // The character's files (core/character_files.h) under Setup::servers_dir; nullopt before the world names itself
     // or without a saved server.
     std::optional<CharacterFiles> character_files_now() const;

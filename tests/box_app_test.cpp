@@ -74,6 +74,8 @@
 #include "scratch_dir.h"
 #include "core/file_writer.h"
 #include "core/log.h"
+#include "core/path_utf8.h"
+#include "core/log.h"
 #include "core/atomic_file.h"
 #include "core/path_utf8.h"
 #include "ui/lua/lua_host.h"
@@ -925,6 +927,27 @@ TEST_CASE("box: logs in, plays the world and enters its character") {
     CHECK(rig.until([&] { return rig.box.done(); }));
     CHECK(rig.box.exit_code() == 0);
     CHECK(rig.server.camp_requests == 0);
+}
+
+TEST_CASE("box: its log goes on in the character's file at the zone-in, as a window's") {
+    test::ScratchDir tmp("box_run_log");
+    REQUIRE(log::open_run_log(tmp.path(), "box"));
+    const std::filesystem::path startup = log::file_path();
+    log::info("box run log test: before the zone-in");
+    BoxRig rig("Gennro");
+    rig.box.start();
+    // (the zone-in's pass, once the chat server has named the server)
+    REQUIRE(rig.until([&] { return path_utf8(log::file_path().filename()).find("_Gennro_") != std::string::npos; }));
+    const std::filesystem::path now = log::file_path();
+    log::close_file();
+    const std::string start_name = path_utf8(startup.filename()), name = path_utf8(now.filename());
+    REQUIRE(start_name.ends_with("-box.log"));
+    const std::string prefix = start_name.substr(0, start_name.size() - std::string_view("-box.log").size());
+    CHECK(name.starts_with(prefix + "_Gennro_"));
+    CHECK(name.ends_with(".log"));
+    std::ifstream in(now);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(text.find("box run log test: before the zone-in") != std::string::npos); // (the start-up file's, copied in)
 }
 
 TEST_CASE("box: /quit or /exit typed in a box ends it, as in a window") {

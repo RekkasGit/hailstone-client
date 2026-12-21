@@ -78,7 +78,7 @@ bool all_digits(std::string_view s) {
 }
 
 // A run log's name taken apart: <prefix><name>.log, the prefix being <YYYYMMDD-HHMMSS>-<pid> and the name starting
-// with '-' (the run's start-up file: -hailstone, -viewer) or '_' (a character's: _Bob_server). '-' sorts before '_',
+// with '-' (the run's start-up file: -hailstone, -viewer, -box) or '_' (a character's: _Bob_server). '-' sorts before '_',
 // so each run's start-up file comes first among its files.
 struct RunLogName {
     std::string prefix; // "20261217-140322-12345"
@@ -99,7 +99,7 @@ std::optional<RunLogName> parse_run_log(const std::filesystem::path& file) {
         return std::nullopt;
     // Cleanup and report collection must leave other timestamped files alone.
     const auto suffix = s.substr(pid_end);
-    if (suffix != "-hailstone" && suffix != "-viewer") {
+    if (suffix != "-hailstone" && suffix != "-viewer" && suffix != "-box") {
         const auto character = suffix.substr(1);
         const auto separator = character.find('_', 1);
         if (suffix.front() != '_' || separator == std::string_view::npos || separator + 1 == character.size() ||
@@ -131,7 +131,7 @@ std::vector<RunLog> list_run_logs(const std::filesystem::path& dir) {
     return logs;
 }
 
-// Of each name (the start-up's, each character's, the viewer's), the newest few stay, and so does any written in the
+// Of each name (the start-up's, each character's, the viewer's, a headless box's), the newest few stay, and so does any written in the
 // last day (its client may still be running; on Linux and macOS a removed file it writes would vanish with its
 // lines). A file still open on Windows stays, and goes at a later start.
 void remove_old_run_logs(const std::filesystem::path& dir) {

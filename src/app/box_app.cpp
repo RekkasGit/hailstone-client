@@ -53,6 +53,7 @@
 #include "core/game_dir.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
+#include "core/server_profile.h"
 #include "core/wipe.h"
 #include "game/client_options.h"
 #include "game/bank.h"
@@ -851,6 +852,22 @@ void BoxLogin::update() {
         }
     }
     if (!body_.ready()) zone_announced_ = false;
+    // The log goes on in the character's own file, <YYYYMMDD-HHMMSS>-<pid>_<character>_<server>.log, as the window's
+    // at its zone-in (ClientApp's enter_zone): the box's start-up lines copied in, so a box's log is named as a
+    // window's for the same character. Once the chat server names the server, which may come after the body is ready.
+    if (!log_named_ && conn_ && body_.ready()) {
+        if (const std::string server = conn_->mail_server(); !conn_->character_name().empty() && !server.empty()) {
+            log_named_ = true;
+            const std::string log_name = sanitize_file_name(conn_->character_name() + "_" + server);
+            const std::filesystem::path log_was = log::file_path();
+            if (!log::switch_run_log(log_name))
+                log::warn("could not create the log file for {}: the log stays in {}", log_name, path_utf8(log_was));
+            else if (log::file_path() != log_was) {
+                platform::update_crash_log_path();
+                log::info("log: {} from now on (was {})", path_utf8(log::file_path()), path_utf8(log_was));
+            }
+        }
+    }
     // Once a pass after the connection's update, in the box's ImGui context: UiHost's state and the stock windows'
     // frame (UiApi::begin_frame with no UI frame: nothing reads the mouse), then the server's rules, OnPulse and the
     // scripts, as the window's frame.
@@ -1961,6 +1978,7 @@ void BoxLogin::start_connection(const net::WorldTicket& ticket) {
             ui_api_ = std::make_unique<UiApi>(ui_host_);
         }
         zone_announced_ = false;
+        log_named_ = false; // (another character may be entered: its own file)
     }
     conn_ = std::make_unique<net::GameConnection>(game_, setup_.options);
     catchup_.clear(); // a new connection: nothing of the last one's

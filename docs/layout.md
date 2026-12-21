@@ -136,7 +136,8 @@ hailstone/
                              YYYYMMDD-HHMMSS in the player's time zone, and <pid> its process id, so a run's files
                              sit together (this one first: '-' sorts before '_') and the runs come in the order they
                              started. Two runs of one process id in the same second are not told apart. The viewers
-                             write <start>-<pid>-viewer.log
+                             write <start>-<pid>-viewer.log, and a headless box (hailstone_box) starts in
+                             <start>-<pid>-box.log and moves to its character's file below, as a window does
   logs/<start>-<pid>_<character>_<server>.log
                              the run's log from its character's first zone-in on: the character's name and the
                              server's short name as the chat log's (eqlog_<character>_<server>.txt), made safe for a
@@ -144,9 +145,9 @@ hailstone/
                              of the start-up file are copied in, so it holds the whole run; the start-up file gets
                              a last line naming it. A second character or server in the same run gets a file of its
                              own (nothing copied: each file names the other); back to the first, its file is
-                             written on. Of each name (hailstone, viewer, each character's) a start keeps the newest
+                             written on. Of each name (hailstone, viewer, box, each character's) a start keeps the newest
                              5 and any written in the last day, and removes the rest. Cleanup and reports only
-                             match the run prefix with -hailstone, -viewer or _<character>_<server> before .log.
+                             match the run prefix with -hailstone, -viewer, -box or _<character>_<server> before .log.
                              Each file stops at 100 MiB with a last line saying so. Switching back preserves that
                              limit, including the lines naming the other files. The console still gets every line. Each line
                              starts with its time in the player's time zone, to the millisecond, then the level:

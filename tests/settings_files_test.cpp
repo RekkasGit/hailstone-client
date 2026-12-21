@@ -828,7 +828,7 @@ TEST_CASE("Settings files: of each log name the newest runs stay, and the recent
     make("20261210-100000-200_Ann_srv.log", 1);
     for (int i = 0; i < 7; ++i) {
         const auto prefix = "20261201-100000-" + std::to_string(400 + i);
-        for (const char* suffix : {"-backup.log", "_Ann.log", "_Ann_.log", "-viewer.log"})
+        for (const char* suffix : {"-backup.log", "_Ann.log", "_Ann_.log", "-viewer.log", "-box.log"})
             make(prefix + suffix, 24 * (2 + i));
     }
     for (int i = 0; i < 7; ++i) make("20261201-100000-" + std::to_string(300 + i) + "-hailstone.log", 24 * (2 + i));
@@ -844,6 +844,7 @@ TEST_CASE("Settings files: of each log name the newest runs stay, and the recent
         for (const char* suffix : {"-backup.log", "_Ann.log", "_Ann_.log"})
             CHECK(fs::exists(logs / (prefix + suffix)));
         CHECK(fs::exists(logs / (prefix + "-viewer.log")) == (i < 5));
+        CHECK(fs::exists(logs / (prefix + "-box.log")) == (i < 5));
     }
     for (int i = 0; i < 8; ++i)
         CHECK_MESSAGE(fs::exists(logs / ("20261201-100000-" + std::to_string(100 + i) + "_Ann_srv.log")) == (i < 4), i);
