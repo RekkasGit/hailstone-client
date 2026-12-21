@@ -6,7 +6,7 @@ those boxes' packets. Of every other box it has only the box's own state (vitals
 can attach to any box: it builds that box's copy from the box's catch-up if it has none, loads its zone if needed,
 draws from the copy and sends the box commands. The box stays the record of source.
 In the end every character is a box, the one being played too, and the display has no connection or game state of
-its own (step 6). Until then the display is a box set's launcher window, which plays no character itself.
+its own (step 7). Until then the display is a box set's launcher window, which plays no character itself.
 
 A mostly working version by another contributor may exist; see "Prior work".
 
@@ -114,6 +114,84 @@ What it needs:
   for box sets, built from the same code.
 - Movement as described in "The box's loop".
 - Script and plugin windows as described in "Script and plugin windows".
+
+### A window that plays shows a box (step 7)
+
+Discussed 2026-12-20. Playing in a window stays the ordinary way, and a box must feel first class: attaching to one
+looks as if you tabbed to its window. A window that plays its own character should show a box and come back to its
+own character without logging out. The own character is paused for the screen (nothing of it drawn) but keeps
+running: its connection, timers, scripts and plugins, `/follow` and `/nav`. This is not "Several sessions in one
+process" (Appendix): the window's character is still the process's one game with plugins; a box shown has none
+(they run in the box's process).
+
+How display mode works today. There is no display object: a window showing a box is the same `ClientApp` with its
+one `conn_` swapped for the box copy's `GameConnection` (`ClientApp::show_box`, `update_box_shown`:
+`conn_ = shown`), which every renderer, the zone's load and the Lua UI read as they read a server's. Hiding it lets
+go of the connection (`let_go_of_box_connection`) and of the character (`leave_character`), back to the login screen.
+Display mode is about 40 `showing_box()` branches in the window's code and about 60 `box_*` members. A window that
+plays its own character refuses to show a box (`cannot_show_box`).
+
+The split proposed: by session, not by display. The window keeps what draws and what the process owns; the
+character's state moves to a session the window shows, of which there are two kinds:
+
+```
+ClientApp (the window)      renderer, zone shown, camera, UI, audio, login and launcher
+   shows one session:
+     LocalSession           a server connection; the body stepped here; plugins; hot buttons; chat
+     BoxViewSession         the box copy's connection; input sent to the box; the body followed
+```
+
+Normal play is the window and a LocalSession; display mode the window and a BoxViewSession; step 7 parks the
+LocalSession (ticking, not drawn) while the window shows a BoxViewSession, and swaps it back.
+
+`ClientApp`'s state (2026-12-20: about 20,000 lines in 26 files, about 600 member declarations, references into
+`PlayerStep` among them), sorted:
+
+| Group | Members (the main ones) | Goes to |
+|---|---|---|
+| Process | `opts_`, `config_`, `game_`, `window_`, `vk_`, `workers_`, `login_`, `servers_`, the login, server, character select and creation views, `addons_*`, `updater_`, `tools_`, crash and bug reports, `pictures_`, `browser_`, `web_service_` | window |
+| Box set and launcher | `box_launcher_`, `box_clients_`, `box_launch_*`, `box_pick_*`, `box_self_*`, `box_child_*` (this window as a member of a set) | window |
+| Renderer and the zone shown | `zone_`, `zone_renderer_`, sky, `spawn_renderer_`, `actor_renderer_`, world geometry and decals, particles, fire, flora, weather renderer, shadows, cover and water maps, nameplates (`plate_*`), chat bubbles, target ring, `world_epoch_` | window |
+| Camera and view | `cameras_`, `camera_`, `iso_*`, `pick_camera_`, `view_area_`, `viewport_`, `mouse_look_`, the display options (`lighting_mode_`, `grass_`, `ring_*` and the like), pre-game screens | window |
+| UI | `ui_` (ImGui), `lua_ui_`, `ui_api_`, `ui_host_`, `ui_textures_`, packs, HUD caching (`hud_*`), `perf_ui_` | window (`ui_host_` pointed at the shown session, as now) |
+| Audio | `audio_`, `sound_events_`, music flags | window |
+| The character | `conn_`; `player_step_` (body, movement, `/follow`, vehicles, door riders, NPC bodies) and the references into it (`feet_`, `movement_`, `yaw_` ...); `nav_`, `guide_`; `target_manager_`, `frame_target_`; `actions_ui_` (key map, hot buttons, timers); `stats_ui_` (the character sheet); spell, item, group, social, progress and market window state; `recent_spells_`; `mount_answers_`; `drop_confirm_`; `zone_settle_`, `link_death_since_`; the character's files and UI settings (`ui_character_dir_`, `layout_for_`, `files_profile_`); `server_links_`, `forced_keys_` | LocalSession; a BoxViewSession has a view of each (read-only actions, the copy's state) |
+| Plugins | `automation_` | LocalSession (one per process) |
+| Display mode | the `box_*` members of the shown box: `box_copies_`, `box_shown_*`, `box_remote_draw_`, `box_input_`, `box_options_feed_`, `box_drive_*`, `box_motion_*`, `box_local_chat_`, `box_frame_cost_` | BoxViewSession |
+| Both sides | `collision_`, `world_objects_`, `animated_objects_`, `zone_ladders_` (the camera and picking of the zone shown; the body's movement and door clicks); `game_view_` (`InGameView`: chat history beside view state); `weather_`, `sky_clock_`, `missiles_` (from the connection, drawn by the window) | split: the zone shown's in the window, a parked session's own headless copy (as `BoxBody`'s); `game_view_`'s chat to the session |
+
+What helps:
+
+- `BoxBody` (app/box_app.h) is most of a parked LocalSession already: `PlayerStep`, `ActionsUi`, `StatsUi`, a
+  `Navigator`, the zone's collision, regions and door objects, stepped without a renderer, as the box's executable
+  runs it.
+- `PlayerStep` is already out of `ClientApp`; the members that look like the body's are references into it.
+- The window classes take the connection per call (`SpellUi::draw(conn)`, `ItemUi`, `GroupUi`, `SocialUi`,
+  `StatsUi::update(conn)`): they keep window state and caches, not the connection. `SpellUi` and `ItemUi` hold GPU
+  icon caches (window) beside window state (the book's page, open bags: session).
+
+What is hard:
+
+- `collision_` and `world_objects_` serve the zone shown and the body. A parked character in another zone needs its
+  own, headless (`BoxBody`'s).
+- Chat: `game_view_` holds the chat history with view state; a parked character's chat has to keep collecting
+  (today hiding a box clears the lines).
+- Plugins keep pulsing against the parked character, their ImGui windows run hidden (as a box's with no display) and
+  come back with it.
+- Coming back to a character in another zone than the box shown loads its zone's visuals again (seconds); the same
+  zone keeps them (`reuse_zone_for_box` today).
+- The connection's hooks the window sets (`set_line_of_sight`, `set_door_riders`, `set_teleport_handler` and the
+  rest, cleared by `let_go_of_box_connection`) are the session's: set by whichever steps the body.
+
+Steps, each usable on its own:
+
+1. `BoxViewSession`: the `box_*` members and the `showing_box()` branches move out of `ClientApp`. No change in
+   behaviour; display mode in one place, and a first look at where the session's edge falls.
+2. `LocalSession`: the character's state out of `ClientApp`, the mixed classes split (window caches from the
+   character's state). The large step.
+3. Parking: a LocalSession not shown keeps ticking (its connection, its body through `BoxBody`'s code, plugins with
+   their windows hidden) while the window shows a BoxViewSession.
+4. Coming back: the window shows the LocalSession again (its zone's visuals loaded again when the zones differ).
 
 ### The stream (box to display)
 
@@ -319,7 +397,7 @@ nothing until step 4 routes commands to the box. Proposed, to agree before it is
 
 **Which window is the display (proposed).** A box set's launcher window (`BoxSet::launcher`: it plays no character
 and stays at the login screen while its set runs). A window that plays a character of its own would hold two game
-states at once, its own and the copy, and every system that reads `conn_` would have to choose between them; step 6
+states at once, its own and the copy, and every system that reads `conn_` would have to choose between them; step 7
 removes that case by making the played character a box too. Until then a window in the world does not attach.
 
 **Who owns the attached copy (proposed): the frame.** The copy is built and kept on the `BoxCopies` worker (2e). On
@@ -605,7 +683,7 @@ where the player acts on the character's things run in the box and are drawn on 
   and the keyboard's focus (while a box window has it, keys go to the box as text, not as key commands).
 - **The box keeps its Lua UI alive** from its login, with the windows' and the stock windows' state, and runs UI
   frames only while a display is attached and watching: unattached it costs memory (to be measured, about 50 MB
-  thought acceptable against today's about 200 MB a box, which step 7 lowers) and close to no CPU; an attach shows
+  thought acceptable against today's about 200 MB a box, which step 6 lowers) and close to no CPU; an attach shows
   everything as it was (bags open, a merchant's row selected).
 - **Bandwidth is not a concern** (loopback ZeroMQ: well over a million small messages a second).
 
@@ -1009,7 +1087,7 @@ Measurements are made in the step whose decision they inform, not before any cod
      zone's collision and regions; `Automation` behind an `AutomationEnv` and a CPU-only ImGui context (Prior work);
      the UiHost without the Lua UI (docs/todo.md "A headless client's UiHost"); the arguments, status and command
      files of "Starting a box"; a box set's entry may start as a box. Tested: a box logs in to the mock server, zones
-     in, runs a script and zones again. Measured: a box's `smaps` in a zone, the base for step 7.
+     in, runs a script and zones again. Measured: a box's `smaps` in a zone, the base for step 6.
    - **1b. The event-driven loop.** Planned as a wait in `src/platform/` on the UDP socket, the mesh's sockets and a
      deadline. Built differently, because neither socket is the loop's: the session (`net/session.cpp`) and the mesh
      (`net/actor_mesh.cpp`) each read their socket on a thread of their own and queue what came for the loop to read.
@@ -1280,7 +1358,7 @@ Measurements are made in the step whose decision they inform, not before any cod
        it (a connection keeps its files; a copy follows with `observe_zone_change`); a copy pays it when it is made,
        and so on a watch and on every resync, which builds its connection again.
      - Decided (2026-12-19): the memory, not the third of a second, is what matters. Within one process the files are
-       shared now (`net::GameFiles` in `net/game_connection.h`, below); across the boxes' processes they need a flat form, which is step 7's.
+       shared now (`net::GameFiles` in `net/game_connection.h`, below); across the boxes' processes they need a flat form, which is step 6's.
      - `net::GameFiles` (`net/game_connection.h`): the string tables, the spell table as the file has it, SkillCaps and BaseData, the race
        heights, the property sets, npct's tint count and UseLuclinElementals, loaded once and read-only. A connection
        given one (`ConnectionOptions::files`) reads it; one given none loads its own, as before;
@@ -1530,12 +1608,16 @@ Measurements are made in the step whose decision they inform, not before any cod
    previews and Lua Social's web (a named picture the display renders); E3's windows tried live (the scripts' and
    plugins' ImGui windows are in the box's frames since 2026-12-20, checked with a script's mq.imgui window); the
    gamepad pack's windows; a pack-wide setting a box window sets kept; the gaps in docs/todo.md.
-6. **The display as launcher,** the played character a box, character select drawn from a box. Not started. It is
+6. **Data shared between boxes:** flat collision, and the game files (the spell table first) in the shared cache:
+   about 62 MB per box process today (2f). First measure each table's share; needs 1a's `smaps` for collision.
+   Independent of step 7. Not started.
+7. **The display as launcher,** the played character a box, character select drawn from a box. Not started. It is
    what lets a window that played its own character show a box and come back to it: today such a window refuses to
-   show one (`ClientApp::cannot_show_box`), and hiding a box returns to the login screen.
-7. **Data shared between boxes:** flat collision, and the game files (the spell table first) in the shared cache:
-   about 62 MB per box process today (2f). First measure each table's share; needs 1a's `smaps` for collision. Not
-   step 6. Not started.
+   show one (`ClientApp::cannot_show_box`), and hiding a box returns to the login screen. Discussed 2026-12-20: the
+   window's own character parked (not drawn, still running) while a box is shown, by splitting `ClientApp` into the
+   window and the sessions it shows ("A window that plays shows a box (step 7)", with the inventory of its state and
+   the steps). Last, as a project of its own: the rest of the box work is finished, tested on a live server and
+   merged to `main` first, then verified there; the split starts from `main` after that.
 
 ## Prior work
 

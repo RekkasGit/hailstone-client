@@ -314,7 +314,7 @@ void ClientApp::update_box_display() {
 std::optional<std::string> ClientApp::cannot_show_box() const {
     if (!box_copies_) return "no headless box of this window's set runs";
     // A window that plays a character of its own would hold two games at once (docs/research/headless-boxes.md,
-    // "Which window is the display"): only a launcher window shows a box, until step 6.
+    // "Which window is the display"): only a launcher window shows a box, until step 7.
     if (conn_ && !showing_box()) return "this window plays a character of its own (a launcher window shows boxes)";
     return std::nullopt;
 }
