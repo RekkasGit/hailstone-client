@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 
+#include "core/ascii_case.h"
 #include "core/capped_map.h"
 #include "core/log.h"
 #include "game/appearance.h"
@@ -1507,6 +1508,20 @@ bool GameConnection::handle_spell_updates(const AppPacket& p) {
 void GameConnection::handle_spell(Op op, const AppPacket& p) {
     const std::uint32_t me = world_.player_id;
     const auto now = now_ms();
+    // OP_Buff supplies an id and OP_BuffCreate a name. A recast of the same spell can
+    // change owners before both updates arrive. Never combine conflicting identities.
+    auto different_owner = [&](std::uint32_t id, std::string_view name) {
+        if (!id || name.empty()) return false;
+        if (me && !character_.empty()) {
+            if (id == me) return !iequals(name, character_);
+            if (iequals(name, character_)) return true;
+        }
+        // NPCs can have a display name different from their spawn name. Keep the known
+        // field when we cannot distinguish a refresh from a recast.
+        const auto it = world_.spawns.find(id);
+        return it != world_.spawns.end() && !it->second.is_npc && !it->second.is_corpse &&
+               !it->second.name.empty() && !iequals(it->second.name, name);
+    };
     auto set_buff = [&](game::BuffSlot& b, std::uint32_t spell, std::int32_t tics, std::uint32_t num_hits) {
         if (b.spell != spell) { // another spell in the slot: its caster details are not known yet
             b.level = 0;
@@ -1701,7 +1716,10 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
                                                 [](std::int32_t v) { return v == 0; });
                 set_buff(slot, b->buff.spell_id, b->buff.duration, b->buff.num_hits);
                 slot.level = b->buff.level;
-                slot.caster_id = b->buff.caster_id;
+                const auto caster = b->buff.caster_id;
+                if ((caster && slot.caster_id && caster != slot.caster_id) || different_owner(caster, slot.caster_name))
+                    slot.caster_name.clear();
+                slot.caster_id = caster;
                 slot.modifier = b->buff.bard_modifier;
                 if (b->buff.effect_type != 0) slot.effect_type = b->buff.effect_type;
                 if (!(b->fade == 2 && same_spell && zeroed)) {
@@ -1733,6 +1751,9 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
                         if (bi->all_buffs) slot = {};
                     }
                     set_buff(slot, e.spell_id, e.tics, e.num_hits);
+                    if ((!slot.caster_name.empty() && !e.caster.empty() && !iequals(slot.caster_name, e.caster)) ||
+                        different_owner(slot.caster_id, e.caster))
+                        slot.caster_id = 0;
                     slot.caster_name = e.caster;
                 }
                 if (bi->all_buffs)
