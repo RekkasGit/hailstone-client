@@ -46,6 +46,7 @@
 #include "game/hit_landing.h"
 #include "game/interact.h"
 #include "mq/chat_text_filter.h"
+#include "mq/lua_mq.h"
 #include "core/build_info.h"
 #include "core/character_files.h"
 #include "core/asset_folder.h"
@@ -1812,6 +1813,66 @@ void BoxLogin::set_ui_host_hooks() {
     // camera, the options and the chat view (the display's), the spell book's open state (its key is refused while a
     // box is shown), the drop confirmation (a drop on the ground is the display's world click).
     UiHost& h = ui_host_;
+    // DoHotButton's reach outside the actions code (game/hot_button_press.h), as the window's (ClientApp::
+    // update_ui_host): an item button's click (use_item: it did nothing on a box, its socials alone worked), the
+    // windows a button opens, the keys it runs, the pet's buttons, the AA window, a gem's right click and the Lua
+    // socials. Not CDisplay::ToggleView: the camera is the display's.
+    {
+        HotButtonHooks hooks;
+        auto screen = [](game::HotButtonWindow w) {
+            return w == game::HotButtonWindow::Options ? "OptionsWindow"
+                   : w == game::HotButtonWindow::Inventory ? "InventoryWindow" : "SpellBookWnd";
+        };
+        hooks.window_active = [this, screen](game::HotButtonWindow w) { return ui_api_ && ui_api_->shown(screen(w)); };
+        hooks.window_show = [this, screen](game::HotButtonWindow w, bool show) {
+            if (ui_api_) ui_api_->show(screen(w), show);
+        };
+        hooks.execute_cmd = [this](std::uint32_t command) {
+            // As a key from the display: one of the box's windows, else a character key; a view key is the display's.
+            const int key = static_cast<int>(command);
+            if (box_window_key(key)) {
+                if (ui_api_) (void)window_key_command(*ui_api_, key);
+            } else if (conn_ && !character_key_command(*conn_, body_.actions(), key)) {
+                log::info("box: a hot button's key {} is not the box's to run", key);
+            }
+        };
+        hooks.pet_button = [this](int button) {
+            return ui_api_ && ui_api_->click_child("PetInfoWindow", "Pet" + std::to_string(button) + "_Button");
+        };
+        hooks.use_item = [this](std::int32_t slot, std::int32_t bag) {
+            if (ui_api_)
+                ui_api_->right_click_item(
+                    net::ItemSlot::possessions(static_cast<std::int16_t>(slot), static_cast<std::int16_t>(bag)));
+        };
+        hooks.open_social_editor = [this](std::int32_t social) {
+            if (ui_host_.open_social_editor) ui_host_.open_social_editor(social);
+        };
+        hooks.show_aa_ability = [this](std::int32_t group) {
+            if (ui_api_) ui_api_->activate_window("AAWindow", group);
+        };
+        hooks.spell_gem_right_click = [this](std::int32_t gem) {
+            if (ui_api_) ui_api_->click_gem(gem, true);
+        };
+        hooks.press_lua_social = [this](std::int32_t social, int bar, int button) {
+            if (!automation_) return;
+            const game::Social& s = body_.actions().hot_buttons().social(social);
+            mq::ButtonPress p;
+            p.social = social;
+            p.name = s.name;
+            p.lua = s.lua;
+            p.bar = bar;
+            p.button = button; // (no keys held: a box has none of its own)
+            automation_->scripts().press_button(p);
+        };
+        hooks.stop_lua_social = [this](std::int32_t social) {
+            return automation_ && automation_->scripts().stop_button(social);
+        };
+        hooks.edit_lua_social = [this](std::int32_t social) { ui_host_.lua_social_edit = social; };
+        hooks.forget_lua_social = [this](std::int32_t social) {
+            if (automation_) automation_->scripts().forget_button(social);
+        };
+        body_.actions().set_hooks(std::move(hooks));
+    }
     h.game = &game_;
     // The item displays (a right button held on an item, Alt + left click: inspect_held), the box's own as the
     // window's ItemUi keeps them; the display draws them from the box's frames (box_also_window).

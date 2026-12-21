@@ -1187,6 +1187,55 @@ TEST_CASE("box: a zone change while the display moves the body is the box's unti
     CHECK(conn.player_position().x == doctest::Approx(there.x));
 }
 
+TEST_CASE("box: an item on a hot button acts in the box, as in a window") {
+    // The hot buttons' reach outside the actions code (HotButtonHooks) was the window's alone: an item's button did
+    // nothing in a box (its socials worked). A right click on one is the item's right click: a bag opens.
+    test::ScratchDir scratch("hailstone_box_item_button");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    MockConfig config = MockConfig::standard();
+    net::Item bag = make_item(1003, "Backpack", 27);
+    bag.item_class = 1;
+    bag.bag_slots = 8;
+    config.characters[0].inventory.push_back(bag);
+    BoxRig rig("Gennro", std::move(config), nullptr, &data);
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    REQUIRE(rig.box.ui_api());
+    auto& conn = *rig.box.connection();
+    REQUIRE(rig.until([&] { return conn.inventory().at(net::ItemSlot::possessions(27)) != nullptr; }));
+    game::HotButton button;
+    button.type = game::HotButtonType::InventorySlot;
+    button.slot = 27;
+    button.label = "Backpack";
+    rig.box.body().actions().set_hot_button(0, 0, button);
+    const auto& host = rig.box.ui_host();
+    REQUIRE(host.hot_button_menu);
+    // What a bag's right click plays (its window opening), as a right click on its slot.
+    const auto cues = [&] {
+        std::vector<std::pair<int, std::uint32_t>> out;
+        for (const net::SoundCue& cue : conn.take_sound_cues())
+            out.emplace_back(static_cast<int>(cue.kind), static_cast<std::uint32_t>(cue.spell));
+        return out;
+    };
+    (void)cues();
+    rig.box.ui_api()->right_click_item(net::ItemSlot::possessions(27)); // opened by hand
+    const auto by_hand = cues();
+    REQUIRE_FALSE(by_hand.empty());
+    rig.box.ui_api()->right_click_item(net::ItemSlot::possessions(27)); // and closed
+    (void)cues();
+    host.hot_button_menu(0, 0); // the button's right click: the same
+    CHECK(cues() == by_hand);
+    rig.box.ui_api()->right_click_item(net::ItemSlot::possessions(27)); // (closed again)
+    (void)cues();
+    REQUIRE(host.press_hot_button);
+    // Its key (DoHotButton, mouse 0: the slot's right click). A mouse press of an item button runs nothing there
+    // (DoHotButton returns for types 5 and 13), in a window too.
+    host.press_hot_button(0, 0, false);
+    CHECK(cues() == by_hand);
+}
+
 TEST_CASE("box: a server move to another zone takes the body there") {
     BoxRig rig("Gennro");
     rig.box.start();

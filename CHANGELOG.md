@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Boxes shown in a window: an item on a hot button works (its right click or key uses it, a bag opens), as do a button's window, key, pet, AA, spell gem and Lua social actions. Before, only socials worked.
 - Boxes shown in a window: changing zones puts the box where the server places it. Before, the window took the body back at once and, after the zone loaded, moved it on from where it was in the last zone.
 - Boxes shown in a window: clicking an item link opens one item window, the box's. Before, the window opened its own as well, so two appeared.
 - Boxes: a moving box (`/afollow`, `/nav`, `/moveto`, or moved from a window showing it) now tells the server its walk or run, so other players see it animate. Before, every update said it was standing still, and it was drawn sliding forward, stopping, and sliding again.
