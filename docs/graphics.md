@@ -988,6 +988,9 @@ free.
 - a cut, reset or resize, or the first frame after one;
 - a camera snap over 8 units (`kFrameGenMaxStep`: the chase camera pushed in by a tree, or zoomed); running moves it a
   unit or two a frame;
+- a camera turn over 12 degrees a frame (`kFrameGenMaxTurn`): fast normal pans (about 5 degrees a frame) still
+  generate; this backstops extreme spins where a generated frame's holes and edges are not worth showing.
+
 The real frame is then shown twice (`frame_gen_repeat`), keeping two images a frame, so the cut adds no hitch.
 
 #### Frame generation: cost and limits

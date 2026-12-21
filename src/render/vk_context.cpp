@@ -3245,7 +3245,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     if (taa) {
         const bool keep = history_valid_ && !camera_cut(prev_view_.view, view->view);
         kept_history = keep;
-        fg_camera_steady_ = !history_valid_ || !camera_cut(prev_view_.view, view->view, kFrameGenMaxStep, kHistoryMaxTurn);
+        fg_camera_steady_ = !history_valid_ || !camera_cut(prev_view_.view, view->view, kFrameGenMaxStep, kFrameGenMaxTurn);
         PrepPush prep;
         if (history_valid_) prep.reproject = reprojection(prev_view_.view, prev_view_.proj, view->view, view->proj);
         fg_reproject_ = prep.reproject;
