@@ -570,6 +570,52 @@ TEST_CASE("box: the display moves the body: the box takes its motion, reports it
     CHECK_FALSE(rig.box.own_state().box_moves); // (no /nav, /stick or /follow on)
 }
 
+TEST_CASE("box: /face while the display moves the body turns it, and the display takes the new heading") {
+    test::ScratchDir scratch("hailstone_box_face");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data);
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    REQUIRE(rig.box.automation());
+    auto& conn = *rig.box.connection();
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    REQUIRE(rig.box.attached());
+    net::box::Motion m;
+    const glm::vec3 at = conn.player_position();
+    m.x = at.x;
+    m.y = at.y;
+    m.z = at.z;
+    m.heading = 64.0f;
+    net::box::Header h;
+    h.sequence = 1;
+    h.zone_generation = conn.xtargets().zone;
+    rig.box.stream_request(net::box::encode_motion(h, m));
+    rig.step();
+    REQUIRE(rig.box.body().display_drives());
+    const std::uint32_t resets = rig.box.own_state().body_resets;
+
+    // MQ's /face heading is degrees clockwise from north: 90 is east, 384 of the 512 units (game/coords.h).
+    const auto expected = game::mq_degrees_to_heading(90.0);
+    REQUIRE(expected);
+    conn.send_command("/face fast heading 90");
+    CHECK(conn.player_heading() == doctest::Approx(*expected));
+    CHECK(rig.box.body().step().yaw == doctest::Approx(game::heading_to_yaw(*expected)));
+    // The box takes the body back, so the display starts again from the heading the own state now carries.
+    CHECK_FALSE(rig.box.body().display_drives());
+    CHECK(rig.box.own_state().body_resets == resets + 1);
+    CHECK(rig.box.own_state().heading == doctest::Approx(*expected));
+    // And the server is told.
+    CHECK(rig.until([&] {
+        if (rig.server.client_updates.empty()) return false;
+        const float d = std::fmod(std::abs(rig.server.client_updates.back().motion.heading - *expected), 512.0f);
+        return std::min(d, 512.0f - d) < 2.0f; // (a heading read back is signed)
+    }));
+}
+
 TEST_CASE("box: a spell gem key from the display casts in the box, and the server's reply ends the cast") {
     const GameDir* files = test::game_dir();
     if (!files) return; // EQ_GAME_DIR unset (the spell table is the game's)

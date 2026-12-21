@@ -343,6 +343,12 @@ void BoxBody::body_reset() {
     }
 }
 
+void BoxBody::face(net::GameConnection& conn, float heading) {
+    step_.yaw = game::heading_to_yaw(heading);
+    conn.set_player_motion(conn.player_position(), heading, conn.player_velocity(), conn.player_moving());
+    if (display_drives_) body_reset();
+}
+
 void BoxBody::place_by_server(net::GameConnection& conn) {
     // The server's placements within the zone, as the window's update_player takes them: a respawn's new spawn
     // (a hover recovery) and a motion correction (EQEmu's position correction, a #goto's or summon's settle).
@@ -719,7 +725,7 @@ void BoxLogin::start_automation() {
     };
     aenv.face = [this](double degrees, bool) {
         // MQ's degrees are clockwise from north (game/coords.h); NaN or an infinity leaves the facing as it is.
-        if (auto h = game::mq_degrees_to_heading(degrees)) body_.step_for_automation().yaw = game::heading_to_yaw(*h);
+        if (auto h = game::mq_degrees_to_heading(degrees); h && conn_) body_.face(*conn_, *h);
     };
     // CameraAngle's units are 256 to a half turn; the body's look pitch takes it (the window's look too).
     // The plugins' and scripts' drawing (in the box's UI frame, for its display): EverQuest's fonts are the chat

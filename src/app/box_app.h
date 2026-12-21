@@ -109,7 +109,11 @@ public:
     // The player's line of sight to a spawn over the zone's collision (Spawn.LineOfSight); nullopt without either.
     std::optional<bool> can_see(const net::GameConnection& conn, std::uint32_t id) const;
     Config& config() { return config_; }
-    PlayerStep& step_for_automation() { return step_; } // /face and /look turn the body
+    PlayerStep& step_for_automation() { return step_; } // /look tilts the body
+    // /face (MQ's, a script's or a plugin's): the body turns to `heading` (0..512), told to the connection at once so
+    // the own state carries it. While the display moves the body the box takes it back (body_reset), so the display
+    // starts again from the new heading instead of going on with its own.
+    void face(net::GameConnection& conn, float heading);
     // A new connection (after a camp to character select, say): its hooks are set again at the next zone-in.
     void reset();
 
@@ -134,9 +138,9 @@ public:
 
     // Who moves the body (step 4d, docs/research/headless-boxes.md "Who moves the body"). The display, while it is
     // shown and its player moves: each display step's result (Motion) is the body's, reported to the server here,
-    // and the box's own steps leave it alone. The box, when its own movers run (/nav, /stick, /moveto, /follow) or
-    // the server places the body (a summon, a #goto, a respawn), and when the display gives the body back, detaches
-    // or goes quiet for kDisplayQuiet. The player's own keys end the box's movers, as a window's keys end its own.
+    // and the box's own steps leave it alone. The box, when its own movers run (/nav, /stick, /moveto, /follow), the
+    // server places the body (a summon, a #goto, a respawn) or a /face turns it, and when the display gives the body
+    // back, detaches or goes quiet for kDisplayQuiet. The player's own keys end the box's movers, as a window's keys end its own.
     void apply_motion(net::GameConnection& conn, const net::box::Motion& m, std::chrono::steady_clock::time_point now);
     bool display_drives() const { return display_drives_; }
     // The duck key (__ExecuteCmd case 12, as the window's key_command): standing crouches, crouching stands where
