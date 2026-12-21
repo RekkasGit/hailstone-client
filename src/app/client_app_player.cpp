@@ -317,6 +317,9 @@ void ClientApp::follow_box_player(float dt) {
     // windows draw again. Found live: without it the inventory came up late, or a second press hid it unseen.
     if (acted) core::ui_revision::bump(core::ui_revision::Source::Ui);
     if (refused) refuse_box_input();
+    // A left click in the world (a spawn targeted, the ground's drop) goes to the box here too: it was taken only once
+    // this window moved the body (update_player's own branch), so most clicks did nothing (found live).
+    box_world_click();
     wheel_zoom(window_.input().wheel); // (the camera is this window's: its zoom too)
     place_camera(dt, box_drive_ ? std::nullopt : std::optional(box_yaw));
 }
