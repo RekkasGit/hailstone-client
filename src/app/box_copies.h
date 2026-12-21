@@ -70,6 +70,10 @@ public:
     // The box's chat lines as they came, since the last call; dropped when it stops being drawn.
     std::vector<net::box::ChatLine> take_chat() { return std::exchange(chat_, {}); }
     static constexpr std::size_t kChatKept = 2000;
+    // The box's requests kept until the display takes them (each frame while attached). An Options page asks to watch
+    // every option it shows at once (net::box::DisplayRequest WatchOption): well past a frame's few. The display
+    // watches at most DisplayOptionsFeed::kMaxWatched (1024), each with its choices too.
+    static constexpr std::size_t kDisplayRequestsKept = 4096;
 
     // Drawn (the attached box's, on the frame): its connection keeps the presentation cues and what the window takes
     // (chat, the server's requests, the zone to load), and applying the stream bumps UI revisions; turning it on
@@ -125,6 +129,7 @@ private:
     std::vector<std::pair<std::string, std::string>> ui_settings_;
     bool ui_settings_whole_ = false;
     std::vector<net::box::DisplayRequest> display_requests_;
+    std::uint64_t display_requests_dropped_ = 0;
 
     void drop_requests();
 };

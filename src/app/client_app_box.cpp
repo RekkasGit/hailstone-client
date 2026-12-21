@@ -580,11 +580,22 @@ void ClientApp::run_display_request(const net::box::DisplayRequest& request) {
         set_option_value(request.text, request.value);
         core::ui_revision::bump(core::ui_revision::Source::Ui);
         return;
-    case K::WatchOption:
-        if (!box_options_feed_.watch(request.text, request.value == 1))
+    case K::WatchOption: {
+        // The options the box's windows read in a frame, a line each (BoxDisplayOptions::ask).
+        std::string_view rest = request.text;
+        std::size_t refused = 0;
+        while (!rest.empty()) {
+            const std::size_t end = rest.find('\n');
+            const std::string_view name = rest.substr(0, end);
+            if (!name.empty() && !box_options_feed_.watch(name, request.value == 1)) ++refused;
+            if (end == std::string_view::npos) break;
+            rest.remove_prefix(end + 1);
+        }
+        if (refused)
             log::info("box: the box watches more than {} options: {} left out", DisplayOptionsFeed::kMaxWatched,
-                      request.text);
+                      refused);
         return;
+    }
     case K::SoundTest:
         (void)play_sound_test(request.text);
         return;
@@ -618,6 +629,15 @@ void ClientApp::run_display_request(const net::box::DisplayRequest& request) {
         }
         (void)client_command(handler, request.text.substr(cut + 1));
         while (auto line = conn_->poll_chat()) box_local_chat_.push_back(std::move(*line));
+        return;
+    }
+    case K::SetPackSetting: {
+        // A box window's pack-wide setting: this display's pack file keeps it (the same pack's: app/box_windows.h).
+        const std::size_t cut = request.text.find('\n');
+        if (cut == std::string::npos || !lua_ui_ ||
+            !lua_ui_->set_shared_setting(std::string_view(request.text).substr(0, cut),
+                                         std::string_view(request.text).substr(cut + 1)))
+            log::info("box: the box's pack-wide setting not kept here (a character's, or not storable)");
         return;
     }
     case K::ShowWindow: break;

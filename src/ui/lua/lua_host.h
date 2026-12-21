@@ -323,9 +323,13 @@ public:
     std::vector<std::pair<std::string, std::string>> character_settings() const;
     void feed_character_settings(std::function<void(std::string_view key, std::string_view value)> sink);
     void take_character_settings(std::span<const std::pair<std::string, std::string>> entries, bool whole);
-    // A box's Lua UI: the shared settings file (the pack's, the display's) is read but never written (its keys are
-    // the display's; what a box window sets of them lasts until the box's UI is made again).
-    void keep_shared_settings_unsaved();
+    // A box's Lua UI: the shared settings file (the pack's, the display's) is read but never written. What a box
+    // window sets of it goes to `sink` (the box sends it to its display, which saves it: set_shared_setting); a sink
+    // that returns false (no display) keeps it for this run only, said once a key on the console.
+    void send_shared_settings(std::function<bool(std::string_view key, std::string_view value)> sink);
+    // A display: a box window's pack-wide setting, set and saved as one of this UI's own windows sets it. False for a
+    // key that is the character's (those come from the box: take_character_settings) or one that cannot be stored.
+    bool set_shared_setting(std::string_view key, std::string_view value);
 
     struct Impl; // lua_host.cpp
 

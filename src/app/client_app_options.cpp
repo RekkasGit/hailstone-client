@@ -4,6 +4,7 @@
 #include "app/client_app_internal.h"
 #include <algorithm>
 #include <limits>
+#include "app/connection_settings.h"
 #include "app/fast_camp_option.h"
 #include "app/qol_policy.h"
 #include "app/frame_pace.h"
@@ -1147,22 +1148,7 @@ void ClientApp::apply_settings() {
 }
 
 void ClientApp::apply_connection_settings() {
-    conn_->set_combat_report_range(config_.get_float("combat.report_range", 0.0f)); // unset: RoF2's ranges
-    conn_->set_attack_until_xtarget_clear(config_.get_bool("combat.attack_until_xtarget_clear", false));
-    conn_->set_auto_target_xtarget(config_.get_bool("combat.auto_target_xtarget", true));
-    conn_->set_face_on_attack(config_.get_bool("combat.face_on_attack", true));
-    conn_->set_fast_camp(config_.get_bool("game.fast_camp", false));
-    conn_->set_send_stop_at_once(config_.get_bool("game.send_stop_at_once", true));
-    conn_->set_ground_npcs(config_.get_bool("display.ground_npcs", true));
-    conn_->set_illusion_mounts(config_.get_bool("game.illusion_mounts", true));
-    conn_->set_emu_stacking(config_.get_bool("game.emu_stacking", true));
-    conn_->set_cast_animation_fallback(config_.get_bool("game.cast_animation_fallback", true));
-    conn_->set_fall_reaction_by_damage(config_.get_bool("game.fall_reaction_by_damage", true));
-    conn_->set_environment_damage_amounts(config_.get_bool("game.environment_damage_amounts", false));
-    conn_->set_pack_stacks_first(config_.get_bool("game.pack_stacks_first", true));
-    conn_->set_cast_put_down(config_.get_bool("game.cast_put_down", true));
-    conn_->set_buttons_while_casting(config_.get_bool("game.buttons_while_casting", true));
-    conn_->set_cast_reply_timeout(config_.get_bool("game.cast_reply_timeout", true));
+    app::apply_connection_settings(config_, *conn_); // (app/connection_settings.h: a headless box's too)
 }
 
 void ClientApp::use_character_settings(const std::filesystem::path& character_dir) {

@@ -590,8 +590,9 @@ just works. What does need a thought:
   more; a new hook that plays, draws or saves something on the display (as the sound test does) is a request
   (`DisplayRequestKind`).
 - **Settings.** The character's settings (`LuaUi::character_setting`: window places, item marks, tracked tasks) are
-  the box's. A pack-wide setting a box window sets is kept for the run only (the display owns the pack's file), and
-  the box says so once per key on its console (`box: a window set the pack-wide setting ...`).
+  the box's. A pack-wide setting a box window sets goes to the display, which owns the pack's file and saves it
+  (`LuaUi::send_shared_settings`, `DisplayRequestKind::SetPackSetting`). With no display to send it to, it is kept
+  for the run only, and the box says so once per key on its console (`box: a window set the pack-wide setting ...`).
 - **Pictures and the renderer.** A box names the pictures it draws and the display loads them (`ui/texture_names.h`):
   game files, UI files and picture paths. A new kind of picture source needs a name the display can resolve.
 - **Other packs.** The lists are the modern pack's. With another pack the display draws all of its own windows while

@@ -7,9 +7,11 @@
 // pop-up) are the box's, answered and set from its own connection as the window does.
 //
 // The box keeps what the display sent of the machine's options its windows read (BoxDisplayOptions): the first read
-// of a name asks the display to watch it (net::box::DisplayRequest WatchOption), which sends its value, and its
-// choices when asked, now and whenever they change (DisplayOptionsFeed, net::box::DisplayOptions). A change goes to
-// the display (DisplayRequest SetOption), shown at once and corrected by what the display sends back.
+// of a name marks it, and after the frame every name marked goes to the display in one request (net::box::
+// DisplayRequest WatchOption, the names a line each: an Options page reads about a hundred at once). The display
+// sends each one's value, and its choices when asked, now and whenever they change (DisplayOptionsFeed,
+// net::box::DisplayOptions). A change goes to the display (DisplayRequest SetOption), shown at once and corrected by
+// what the display sends back.
 
 #include <cstddef>
 #include <functional>
@@ -35,10 +37,15 @@ bool character_option(const net::GameConnection* conn, std::string_view name);
 class BoxDisplayOptions {
 public:
     using Send = std::function<bool(const net::box::DisplayRequest&)>;
-    // The display's value of `name` (nullopt: not sent yet, or not an option it has); the first read asks for it.
-    std::optional<int> value(std::string_view name, const Send& send);
-    // Its choices (empty: not sent yet, or none); the first read asks for them.
-    const std::vector<std::string>& choices(std::string_view name, const Send& send);
+    // The display's value of `name` (nullopt: not sent yet, or not an option it has); the first read marks it, asked
+    // for at the next ask().
+    std::optional<int> value(std::string_view name);
+    // Its choices (empty: not sent yet, or none); the same.
+    const std::vector<std::string>& choices(std::string_view name);
+    // Every name read and not yet asked for, sent in as few requests as fit (one for the values, one for the values
+    // with their choices; more only past net::box::kMaxRequestText). Those not sent (no display) are asked again at
+    // the next call. Called after each frame of the box's windows.
+    void ask(const Send& send);
     // Set on the display; shown here at once.
     void set(std::string_view name, int value, const Send& send);
     // What the display sent.
@@ -50,6 +57,7 @@ private:
     struct Entry {
         bool known = false, choices_known = false; // sent by the display
         bool asked = false, asked_choices = false; // watched
+        bool wanted = false, wanted_choices = false; // read, not asked for yet (ask)
         std::optional<int> value;
         std::vector<std::string> choices;
     };

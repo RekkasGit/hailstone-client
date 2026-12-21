@@ -366,11 +366,14 @@ enum class DisplayRequestKind : std::uint8_t {
     Key = 1,         // run the display's key command `value` (a display window's toggle, the map's, a camera's)
     ShowWindow = 2,  // show the display's window whose stock screen is `text` (app/box_windows.h kDisplayScreens)
     SetOption = 3,   // set the display's option `text` to `value` (one of the machine's, not the character's)
-    WatchOption = 4, // send option `text`'s value, and its choices when `value` is 1, now and when they change
+    WatchOption = 4, // send the values of options `text` (a name a line: those a frame's windows read), and their
+                     // choices when `value` is 1, now and when they change
     SoundTest = 5,   // play the Individual Sounds option `text` once on the display (its speakers)
     ChatFaces = 6,   // the chat windows' font families, one a line in `text` (the display draws chat)
     RunLine = 7,     // run line `text` on the display: one of its own commands (app/box_view_input.h box_line_home)
     ClientCommand = 8, // run the display's client command: `text` its handler, a line break, its arguments
+    SetPackSetting = 9, // a box window set the UI pack's shared setting: `text` its key, a line break, its value (the
+                        // display owns and saves the pack's file; a character's settings go the other way)
 };
 inline constexpr std::size_t kMaxRequestText = 16 * 1024;
 // The display's options for the box's windows (Kind::DisplayOptions): each a name with its value (none: not an option

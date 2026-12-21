@@ -152,6 +152,11 @@ public:
     int animations = 0;                      // OP_Animation received (echoed back, as EQEmu's DoAnim does)
     int who_requests = 0;                    // OP_WhoAllRequest received (answered with the character alone)
     std::vector<net::ClickDoor> door_clicks; // OP_ClickDoor received (a known door answered with OP_MoveDoor)
+    int ground_drops = 0;                    // the cursor's item dropped (an empty OP_GroundSpawn), put on the ground
+    int ground_pickups = 0;                  // a dropped item clicked (OP_ClickObject) and given back on the cursor
+    // The zone character's items as the client moved them since its zone-in (OP_MoveItem): what a drop takes from the
+    // cursor. Possessions only (worn, general, the cursor and the bags in them).
+    const std::vector<net::Item>& held_items() const { return held_; }
     bool drop_on_logout = true;              // EQEmu drops the link on OP_Logout
     // The names of the opcodes in a log, for assertions on order.
     static std::vector<net::Op> ops(const std::vector<net::AppPacket>& log);
@@ -199,6 +204,12 @@ private:
 
     std::uint16_t current_zone_ = 0;
     std::map<std::uint8_t, bool> door_open_; // the zone's doors opened by a click (ClickDoor)
+    std::vector<net::Item> held_;               // held_items()
+    std::map<std::uint32_t, net::Item> ground_; // the items dropped on the ground, by drop id
+    std::uint32_t next_drop_id_ = 5000;
+    std::optional<net::Item> take_held(const net::ItemSlot& at);
+    void put_held(const net::ItemSlot& at, net::Item item);
+    void move_held(const net::MoveItem& m);
     std::string entering_;      // the character the world is sending into a zone
     std::string zone_char_;     // the character in the zone session
     struct CastReply {

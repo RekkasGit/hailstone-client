@@ -3,6 +3,7 @@
 // changes; the character's options are never the display's.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <string>
@@ -23,7 +24,7 @@ TEST_CASE("Box options: the character's options are told from the machine's") {
     CHECK_FALSE(app::character_option(nullptr, "font_face"));
 }
 
-TEST_CASE("Box options: the box asks for an option once, shows what came, and sends a change") {
+TEST_CASE("Box options: the box asks for the options a frame read in one request, shows what came, sends a change") {
     app::BoxDisplayOptions options;
     std::vector<DisplayRequest> sent;
     bool link = true;
@@ -31,38 +32,62 @@ TEST_CASE("Box options: the box asks for an option once, shows what came, and se
         if (link) sent.push_back(r);
         return link;
     };
-    // Not sent yet: nothing, asked once.
-    CHECK_FALSE(options.value("ui_scale", send));
-    CHECK_FALSE(options.value("ui_scale", send));
-    REQUIRE(sent.size() == 1);
-    CHECK(sent[0] == DisplayRequest{DisplayRequestKind::WatchOption, 0, "ui_scale"});
-    CHECK(options.choices("font_face", send).empty());
+    // A frame's reads: nothing known yet, nothing sent until ask(); then one request for the values, one for those
+    // read with their choices, each name once.
+    CHECK_FALSE(options.value("ui_scale"));
+    CHECK_FALSE(options.value("ui_scale"));
+    CHECK_FALSE(options.value("fps_limit"));
+    CHECK(options.choices("font_face").empty());
+    CHECK(sent.empty());
+    options.ask(send);
     REQUIRE(sent.size() == 2);
+    CHECK(sent[0] == DisplayRequest{DisplayRequestKind::WatchOption, 0, "fps_limit\nui_scale"});
     CHECK(sent[1] == DisplayRequest{DisplayRequestKind::WatchOption, 1, "font_face"});
+    options.ask(send);
+    CHECK(sent.size() == 2); // (asked: not again)
     // What came: a value, and choices with theirs; an option the display does not have is known as none.
     const std::vector<net::box::DisplayOption> came = {{"ui_scale", 125, std::nullopt},
                                                        {"font_face", 2, std::vector<std::string>{"Default", "Arial"}},
                                                        {"nonsense", std::nullopt, std::nullopt}};
     options.take(came);
-    CHECK(options.value("ui_scale", send) == 125);
-    CHECK(options.choices("font_face", send) == std::vector<std::string>{"Default", "Arial"});
-    CHECK_FALSE(options.value("nonsense", send));
+    CHECK(options.value("ui_scale") == 125);
+    CHECK(options.choices("font_face") == std::vector<std::string>{"Default", "Arial"});
+    CHECK_FALSE(options.value("nonsense"));
+    options.ask(send);
     CHECK(sent.size() == 2); // (none asked again)
-    // A change: to the display, shown at once.
+    // A change: to the display at once, shown at once.
     options.set("ui_scale", 150, send);
     REQUIRE(sent.size() == 3);
     CHECK(sent[2] == DisplayRequest{DisplayRequestKind::SetOption, 150, "ui_scale"});
-    CHECK(options.value("ui_scale", send) == 150);
-    // Not sent (no display): asked again at the next read.
+    CHECK(options.value("ui_scale") == 150);
+    // Not sent (no display): asked at the next ask().
     link = false;
-    CHECK_FALSE(options.value("fps_limit", send));
+    CHECK_FALSE(options.value("vsync"));
+    options.ask(send);
     link = true;
-    CHECK_FALSE(options.value("fps_limit", send));
-    CHECK(sent.back() == DisplayRequest{DisplayRequestKind::WatchOption, 0, "fps_limit"});
+    options.ask(send);
+    CHECK(sent.back() == DisplayRequest{DisplayRequestKind::WatchOption, 0, "vsync"});
+    // A page's worth in one request; past the request's text limit, split.
+    sent.clear();
+    for (int i = 0; i < 100; ++i) (void)options.value("page_" + std::to_string(i));
+    options.ask(send);
+    CHECK(sent.size() == 1);
+    sent.clear();
+    const std::string long_part(200, 'x');
+    for (int i = 0; i < 200; ++i) (void)options.value(long_part + std::to_string(i));
+    options.ask(send);
+    REQUIRE(sent.size() > 1);
+    std::size_t names = 0;
+    for (const auto& r : sent) {
+        CHECK(r.text.size() <= net::box::kMaxRequestText);
+        names += static_cast<std::size_t>(std::count(r.text.begin(), r.text.end(), '\n')) + 1;
+    }
+    CHECK(names == 200);
     // Another display: everything asked again.
     options.reset();
     sent.clear();
-    CHECK_FALSE(options.value("ui_scale", send));
+    CHECK_FALSE(options.value("ui_scale"));
+    options.ask(send);
     CHECK(sent.size() == 1);
 }
 

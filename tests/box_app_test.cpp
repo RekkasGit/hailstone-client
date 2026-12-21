@@ -26,6 +26,7 @@
 #include <imgui_internal.h>
 #include <lua.hpp>
 
+#include "app/lua_ui_plugins.h"
 #include "app/world_click.h"
 #include "app/box_app.h"
 #include "app/box_console.h"
@@ -51,6 +52,7 @@
 #include "net/box_stream.h"
 #include "game/doors.h"
 #include "net/door_packets.h"
+#include "plugin/ui_bridge.h"
 #include "net/item_packets.h"
 #include "net/notice_packets.h"
 #include "net/mirror_session.h"
@@ -1081,6 +1083,49 @@ TEST_CASE("box: a door the display clicked is used in the box, and the mock open
     CHECK(rig.until([&] { return conn.door(1)->state == game::kSwitchClosed; }, 10s));
 }
 
+TEST_CASE("box: an item dropped from the display lands on the ground, and a click on it picks it up again") {
+    BoxRig rig("Gennro");
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    auto& conn = *rig.box.connection();
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    REQUIRE(rig.box.attached());
+    std::uint64_t sequence = 0;
+    const auto send = [&](net::box::Command c) {
+        net::box::Header h;
+        h.sequence = ++sequence;
+        h.zone_generation = conn.xtargets().zone;
+        rig.box.stream_request(net::box::encode_command(h, c));
+        for (int i = 0; i < 5; ++i) rig.step();
+    };
+    // The sword picked up (the mock follows the move), the ground clicked: the box asks, and its yes drops it.
+    const auto sword = net::ItemSlot::possessions(net::kSlotPrimary);
+    REQUIRE(conn.inventory().at(sword));
+    const std::uint32_t id = conn.inventory().at(sword)->id;
+    conn.click_slot(sword);
+    REQUIRE(conn.inventory().cursor());
+    REQUIRE(rig.until([&] {
+        return std::ranges::any_of(rig.server.held_items(), [](const net::Item& i) { return i.slot.slot == net::kSlotCursor; });
+    }));
+    send({net::box::CommandKind::WorldClick, {}, {net::box::kWorldClickGround, 0, 0}});
+    REQUIRE(rig.box.drop_confirm());
+    rig.box.drop_confirm() = false;
+    REQUIRE(conn.drop_cursor_on_ground(true)); // (the confirmation's yes)
+    CHECK_FALSE(conn.inventory().cursor());
+    // The mock puts it at the character's feet, as EQEmu's DropItem.
+    REQUIRE(rig.until([&] { return conn.ground_objects().size() == 1; }));
+    CHECK(rig.server.ground_drops == 1);
+    const std::uint32_t drop = conn.ground_objects()[0].drop_id;
+    // A click on it from the display: the box picks it up; it leaves the ground and is on the cursor again.
+    send({net::box::CommandKind::WorldClick, {}, {net::box::kWorldClickObject, static_cast<std::int32_t>(drop), 0}});
+    REQUIRE(rig.until([&] { return rig.server.ground_pickups == 1; }));
+    CHECK(rig.until([&] { return conn.ground_objects().empty() && conn.inventory().cursor() != nullptr; }));
+    REQUIRE(conn.inventory().cursor());
+    CHECK(conn.inventory().cursor()->id == id);
+}
+
 TEST_CASE("box: a world click's point goes as text and back, exactly") {
     const glm::vec3 p{-285.125f, 1e-7f, 3.5f};
     CHECK(app::world_click_point(app::world_click_point_text(p)) == p);
@@ -1400,7 +1445,22 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
         h.toggle_spell_book();
         CHECK_FALSE(h.spell_book_open());
     }
-    CHECK(h.plugin_ui != nullptr);
+    // The EQ menu's plugin entries are the box's plugins' (UiHost::plugin_ui is the box's Automation's): one chosen
+    // runs its command here, as the window runs a menu entry (run_plugin_menu: the box's own line handling).
+    REQUIRE(h.plugin_ui != nullptr);
+    REQUIRE(rig.box.automation());
+    CHECK(h.plugin_ui == &rig.box.automation()->plugin_ui());
+    REQUIRE(h.plugin_ui->add_menu({"menutest", "Who's here", "/who", plugin::UiBridge::Kind::Script, 0}));
+    {
+        // (the line the box's own handling is given; the command runs under its owner's capabilities, which a
+        // made-up owner has none of)
+        const auto submit = h.submit_chat;
+        std::string ran;
+        h.submit_chat = [&](const std::string& l) { ran = l; };
+        REQUIRE(app::run_plugin_menu(h, h.plugin_ui->menu().size() - 1));
+        h.submit_chat = submit;
+        CHECK(ran == "/who");
+    }
     // Escape from the display: the box's top window closed (UiHost::close_top_window, for one UI frame).
     {
         const bool shown = ui.shown("InventoryWindow");
@@ -1533,6 +1593,8 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
         asked.clear();
         CHECK_FALSE(host.find_option("ui_scale"));
         CHECK_FALSE(host.find_option("ui_scale"));
+        CHECK(asked.empty()); // (asked after the box's frame, with the others its windows read)
+        rig.step();
         REQUIRE(asked.size() == 1);
         CHECK(asked[0] == net::box::DisplayRequest{net::box::DisplayRequestKind::WatchOption, 0, "ui_scale"});
         const std::vector<net::box::DisplayOption> came = {{"ui_scale", 125, std::nullopt}};
@@ -1541,6 +1603,13 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
         host.set_option("ui_scale", 150);
         CHECK(asked.back() == net::box::DisplayRequest{net::box::DisplayRequestKind::SetOption, 150, "ui_scale"});
         CHECK(host.get_option("ui_scale") == 150);
+        // One of the connection's own switches (app/connection_settings.h), as the display sends it once the
+        // Options window set it there: the box's connection plays by it, and so would one it makes later this run.
+        REQUIRE(rig.box.connection()->emu_stacking());
+        const std::vector<net::box::DisplayOption> stacking = {{"emu_stacking", 0, std::nullopt}};
+        rig.box.stream_request(net::box::encode_display_options({}, stacking));
+        CHECK_FALSE(rig.box.connection()->emu_stacking());
+        CHECK_FALSE(rig.box.body().config().get_bool("game.emu_stacking", true));
         asked.clear();
         const std::string_view game_option = game::kClientOptions[0].name;
         CHECK(host.find_option(game_option).has_value());
@@ -2295,6 +2364,54 @@ TEST_CASE("box: a copy not drawn bumps no UI revision") {
     CHECK(copy.builds() == 1);
     CHECK(applied > 3); // (the catch-up's begin, parts and end, and the stream after it)
     CHECK(bumped == 0);
+}
+
+TEST_CASE("box: an Options page's worth of watched options reaches the display's copy in one request") {
+    // An Options page reads every machine option it shows at once (box_options.h): the Game page about a hundred.
+    // They were a request each, and the copy kept 64 between the display's frames: one dropped was never asked again
+    // (its row left out of the box's Options window). Now the frame's reads go as one request.
+    test::ScratchDir scratch("hailstone_box_watch_many");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, {}, {}, true);
+    std::vector<std::vector<std::byte>> queued;
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) { queued.push_back(std::move(b)); });
+    app::BoxCopy copy(rig.game, quick_options(), "Gennro");
+    const auto pass = [&] {
+        rig.step();
+        for (auto& m : std::exchange(queued, {}))
+            if (auto r = copy.receive(m, app::BoxCopy::Clock::now())) rig.box.stream_request(*r);
+    };
+    const auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    REQUIRE(until([&] { return copy.valid() && rig.box.attached(); }));
+    app::BoxUi ui;
+    ui.pack_id = "modern";
+    ui.pack_dir = std::filesystem::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    ui.settings_file = data / "modern.txt";
+    ui.data_root = data / "ui-data";
+    ui.width = 1280.0f;
+    ui.height = 800.0f;
+    rig.box.set_ui(ui);
+    REQUIRE(rig.box.lua_ui());
+    (void)copy.take_display_requests();
+    // 200 options the box does not answer itself, asked in one frame.
+    for (int i = 0; i < 200; ++i) CHECK_FALSE(rig.box.ui_host().find_option("watch_test_" + std::to_string(i)));
+    pass();
+    const auto requests = copy.take_display_requests();
+    std::size_t watches = 0, messages = 0;
+    for (const auto& r : requests) {
+        if (r.kind != net::box::DisplayRequestKind::WatchOption) continue;
+        ++messages;
+        for (std::size_t at = 0; (at = r.text.find("watch_test_", at)) != std::string::npos; ++at) ++watches;
+    }
+    CHECK(watches == 200);
+    CHECK(messages == 1); // (the frame's reads asked together: BoxDisplayOptions::ask)
 }
 
 TEST_CASE("box: the display's worker keeps every box's own state and one copy; dropping it stops its stream") {

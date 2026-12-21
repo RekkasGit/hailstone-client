@@ -68,8 +68,15 @@ std::optional<std::vector<std::byte>> BoxCopy::receive(std::span<const std::byte
         }
         for (auto& e : *r.ui_settings) ui_settings_.push_back(std::move(e));
     }
-    // (a few at most each frame, taken each frame while attached; kept to a bound should nobody take them)
-    if (r.display_request && display_requests_.size() < 64) display_requests_.push_back(std::move(*r.display_request));
+    // (taken each frame while attached; kept to a bound should nobody take them. One dropped is never asked again by
+    // the box, which sent it: a 64 limit lost most of the Options window's Game page, its rows left out)
+    if (r.display_request) {
+        if (display_requests_.size() < kDisplayRequestsKept) {
+            display_requests_.push_back(std::move(*r.display_request));
+        } else if (display_requests_dropped_++ == 0) {
+            log::warn("box: more than {} of its requests waiting for the display: dropped", kDisplayRequestsKept);
+        }
+    }
     for (auto& line : r.chat) chat_.push_back(std::move(line));
     if (chat_.size() > kChatKept) chat_.erase(chat_.begin(), chat_.end() - static_cast<std::ptrdiff_t>(kChatKept));
     return std::move(r.resync);

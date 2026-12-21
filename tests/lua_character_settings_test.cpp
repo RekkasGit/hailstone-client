@@ -6,11 +6,14 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <imgui.h>
 #include <lua.hpp>
 
 #include "app/lua_ui.h"
+#include "core/file_writer.h"
 #include "core/log.h"
 #include "game/eq_names.h"
 #include "ui/lua/lua_host.h"
@@ -330,7 +333,7 @@ TEST_CASE("Lua UI: a box's display is fed the character's settings, sends its ow
     CHECK(read(character) == "hud.pos.GroupWindow=10,10\n");
 }
 
-TEST_CASE("Lua UI: a box keeps a pack-wide setting its windows set for the run only, and says so once") {
+TEST_CASE("Lua UI: a box sends a pack-wide setting its windows set to its display, which saves it") {
     using hailstone::ui::lua::LuaUi;
     hailstone::test::ScratchDir scratch("lua_box_shared_settings");
     const auto shared = scratch.path() / "pack.txt";
@@ -345,15 +348,41 @@ TEST_CASE("Lua UI: a box keeps a pack-wide setting its windows set for the run o
         return n;
     };
     const std::size_t before = told();
+    std::vector<std::pair<std::string, std::string>> sent;
+    bool display = true;
     auto* ctx = ImGui::CreateContext();
     {
         LuaUi lua(scratch.path(), shared);
-        lua.keep_shared_settings_unsaved();
+        lua.send_shared_settings([&](std::string_view key, std::string_view value) {
+            if (display) sent.emplace_back(key, value);
+            return display;
+        });
         REQUIRE(lua.set_setting("aa.test.columns", "3"));
+        CHECK(lua.setting("aa.test.columns") == "3");
+        REQUIRE(sent.size() == 1);
+        CHECK(sent[0] == std::pair<std::string, std::string>{"aa.test.columns", "3"});
+        CHECK(told() == before); // (sent: nothing to say)
+        // No display to keep it: for this run only, said once.
+        display = false;
         REQUIRE(lua.set_setting("aa.test.columns", "4"));
-        CHECK(lua.setting("aa.test.columns") == "4"); // (kept for the run)
-        CHECK(told() == before + 1);                   // (said once)
+        REQUIRE(lua.set_setting("aa.test.columns", "5"));
+        CHECK(lua.setting("aa.test.columns") == "5");
+        CHECK(told() == before + 1);
+        // A character's setting is not the pack's: never sent (it is the box's own).
+        REQUIRE(lua.set_setting("hud.pos.GroupWindow", "10,10"));
+        CHECK(sent.size() == 1);
     }
     ImGui::DestroyContext(ctx);
-    CHECK(read(shared) == "palette=Midnight\n"); // (the display's file, never written by the box)
+    CHECK(read(shared) == "palette=Midnight\n"); // (the box never writes the display's file)
+    // The display's side: set and saved as its own windows set it; a character's key refused.
+    ctx = ImGui::CreateContext();
+    {
+        LuaUi display_ui(scratch.path(), shared);
+        CHECK(display_ui.set_shared_setting("aa.test.columns", "3"));
+        CHECK(display_ui.setting("aa.test.columns") == "3");
+        CHECK_FALSE(display_ui.set_shared_setting("hud.pos.GroupWindow", "10,10"));
+    }
+    ImGui::DestroyContext(ctx);
+    hailstone::core::file_writer().flush();
+    CHECK(read(shared).find("aa.test.columns=3") != std::string::npos);
 }

@@ -842,8 +842,9 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
 - The box's Options window edits the display's settings (2026-12-20; app/box_options.h). The character's options
   (the game options, the boxes of its own state, the pet window's pop-up) are the box's, from its own connection. The
   machine's (video, display, sound, nameplates, quality of life: everything the display keeps in hailstone.ini) are
-  the display's: the box asks the display to watch each name its windows read (`DisplayRequest` WatchOption), the
-  display sends its value, and its choices when asked, at once and whenever they change (`DisplayOptions`, kind 23,
+  the display's: the box asks the display to watch the names its windows read, a frame's together
+  (`DisplayRequest` WatchOption, a name a line: an Options page reads about a hundred at once; a request each lost
+  most of the Game page to the display's queue of 64, 2026-12-21, now 4096), the display sends its value, and its choices when asked, at once and whenever they change (`DisplayOptions`, kind 23,
   display to box; choices looked at every 2 s), and a change goes back (`DisplayRequest` SetOption: applied and saved
   by the display, which refuses a character's option). The Individual Sounds' test plays on the display
   (SoundTest), the Chat Window Manager's fonts are the display's chat (ChatFaces). Options, Individual Sounds and the
@@ -880,6 +881,15 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   windows, so no window list applies). The box's plugins get the chat windows' fonts (`ui_font`), the stock icons
   and a script's pictures as names the display loads (`ui_icon`, `script_texture`). Those callbacks run only while a
   display asks for frames: a script that does more than draw in one does it only then, as in a hidden window.
+- Settings that cross (2026-12-20): the connection's own switches (`emu_stacking`, `cast_put_down` and the rest of
+  `app/connection_settings.h`) are applied to the box's connection from hailstone.ini as it is made, as the window
+  does, and again as the display reports one its Options window set (the box keeps it for the run with
+  `Config::set_run_override`: the display owns the file). A pack-wide setting a box window sets goes to the display,
+  which saves it in the pack's file (`DisplayRequestKind::SetPackSetting`, `LuaUi::send_shared_settings`); with no
+  display, the box keeps it for the run. The EQ menu's plugin entries are the box's plugins' (`UiHost::plugin_ui`).
+  A hot button picked up from a display window is no longer a case: every window that has hot buttons is the box's.
+- The mock server answers a ground drop as EQEmu does (the cursor's item at the character's feet, from the items it
+  follows by OP_MoveItem) and a click on it (back on the cursor), so a box's drop and object clicks are tested.
 - Keeping the split right while windows change without the box in mind: docs/dev-ui.md "Windows and headless boxes".
   `tests/box_windows_test.cpp` checks every name on the display's lists is a window of the pack (it found the network
   bar listed by its title, "Network Bar"); `tools/check_box_ui.py` (CI) checks every UiHost field the window sets is

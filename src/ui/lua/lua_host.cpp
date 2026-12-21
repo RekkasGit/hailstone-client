@@ -240,11 +240,12 @@ struct LuaUi::Impl {
     Settings character_settings;
     bool character_dirty = false;
     // A box's display: the character's settings are the box's (feed_character_settings), what is set of them goes
-    // here; a box: the shared file is never written (keep_shared_settings_unsaved).
+    // here; a box: the shared file is never written (send_shared_settings).
     std::function<void(std::string_view, std::string_view)> character_sink;
     bool shared_unsaved = false;
-    // A box: the pack-wide keys its windows set, said once each on its console: kept for this run only (the display
-    // owns the pack's file; docs/dev-ui.md "Windows and headless boxes").
+    // A box: where the pack-wide keys its windows set go (its display, which owns the pack's file; docs/dev-ui.md
+    // "Windows and headless boxes"). Those it cannot send are said once each on its console: kept for this run only.
+    std::function<bool(std::string_view, std::string_view)> shared_sink;
     std::set<std::string, std::less<>> shared_unsaved_told;
     std::map<std::string, std::size_t, std::less<>> plugin_settings; // each plugin's count of keys (plugin_keys)
     std::size_t plugin_sections = 0; // plugin windows' timed sections kept by name (kPluginSections)
@@ -554,8 +555,9 @@ struct LuaUi::Impl {
         } else {
             if (!store(settings, key, value)) return false;
             settings_dirty = true;
-            if (shared_unsaved && shared_unsaved_told.emplace(key).second)
-                log::info("box: a window set the pack-wide setting {}: the display's, so kept for this run only", key);
+            if (shared_unsaved && !(shared_sink && shared_sink(key, value)) && shared_unsaved_told.emplace(key).second)
+                log::info("box: a window set the pack-wide setting {} with no display to keep it: for this run only",
+                          key);
         }
         settings_changed = Clock::now();
         bump_settings_revision();
@@ -2574,7 +2576,15 @@ void LuaUi::take_character_settings(std::span<const std::pair<std::string, std::
     bump_settings_revision();
 }
 
-void LuaUi::keep_shared_settings_unsaved() { impl_->shared_unsaved = true; }
+void LuaUi::send_shared_settings(std::function<bool(std::string_view, std::string_view)> sink) {
+    impl_->shared_unsaved = true;
+    impl_->shared_sink = std::move(sink);
+}
+
+bool LuaUi::set_shared_setting(std::string_view key, std::string_view value) {
+    if (impl_->per_character(key) || LuaUi::character_setting(key)) return false;
+    return impl_->set_setting(key, value);
+}
 
 bool LuaUi::character_setting(std::string_view key) {
     return layout_setting(key) || layout_profile_setting(key) || key.starts_with("items.") ||

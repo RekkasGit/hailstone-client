@@ -16,18 +16,47 @@ BoxDisplayOptions::Entry& BoxDisplayOptions::entry(std::string_view name) {
     return it->second;
 }
 
-std::optional<int> BoxDisplayOptions::value(std::string_view name, const Send& send) {
+std::optional<int> BoxDisplayOptions::value(std::string_view name) {
     Entry& e = entry(name);
-    if (!e.known && !e.asked && send)
-        e.asked = send({net::box::DisplayRequestKind::WatchOption, 0, std::string(name)});
+    if (!e.known && !e.asked) e.wanted = true;
     return e.value;
 }
 
-const std::vector<std::string>& BoxDisplayOptions::choices(std::string_view name, const Send& send) {
+const std::vector<std::string>& BoxDisplayOptions::choices(std::string_view name) {
     Entry& e = entry(name);
-    if (!e.choices_known && !e.asked_choices && send)
-        e.asked_choices = send({net::box::DisplayRequestKind::WatchOption, 1, std::string(name)});
+    if (!e.choices_known && !e.asked_choices) e.wanted_choices = true;
     return e.choices;
+}
+
+void BoxDisplayOptions::ask(const Send& send) {
+    if (!send) return;
+    // value 0: watch the names' values; 1: with their choices.
+    for (const int with_choices : {0, 1}) {
+        std::string text;
+        std::vector<Entry*> in_text;
+        const auto flush = [&] {
+            if (text.empty()) return;
+            if (send({net::box::DisplayRequestKind::WatchOption, with_choices, std::move(text)}))
+                for (Entry* e : in_text) {
+                    (with_choices ? e->asked_choices : e->asked) = true;
+                    (with_choices ? e->wanted_choices : e->wanted) = false;
+                }
+            text.clear();
+            in_text.clear();
+        };
+        for (auto& [name, e] : entries_) {
+            if (!(with_choices ? e.wanted_choices : e.wanted)) continue;
+            if (name.empty() || name.size() > net::box::kMaxRequestText / 4 || name.find('\n') != std::string::npos) {
+                (with_choices ? e.wanted_choices : e.wanted) = false; // (no option's name: never asked)
+                continue;
+            }
+            if (!text.empty() && text.size() + 1 + name.size() > net::box::kMaxRequestText) flush();
+            if (!text.empty()) text += '\n';
+            text += name;
+            in_text.push_back(&e);
+        }
+        flush();
+    }
 }
 
 void BoxDisplayOptions::set(std::string_view name, int value, const Send& send) {

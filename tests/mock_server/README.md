@@ -52,7 +52,9 @@ build/hailstone_mock_server --zone poknowledge --character Mockbox,Mockalt
 - Every character carries the same made-up things: leather starter gear and a short sword worn (its model shows them:
   the own spawn's equipment is filled from the worn items, as a server fills it), a backpack and a small bag with a
   few things in each (stacks among them, to split), and rations and water in the general slots, each with the stock item's icon and model. Item moves are not
-  answered, as EQEmu does not answer one that works.
+  answered, as EQEmu does not answer one that works, but followed: a drop (the empty OP_GroundSpawn) puts the
+  cursor's item on the ground at the character's feet (EQEmu's `Client::DropItem`), and a click on it
+  (OP_ClickObject) takes it away and back onto the cursor (`Object::HandleClick`: an item packet of type 0x67).
 - Doors: `--door MODEL`, once per door, places a door of that model of the zone's own objects in a row 12 north of the
   character (North Qeynos has DOOR1 and DOOR2: `--zone qeynos2 --door DOOR1 --door DOOR2`; PoK has none). Each is a
   plain door (no lock, key or script): a click (OP_ClickDoor) opens it, the next closes it (OP_MoveDoor 2 / 3, as
@@ -99,4 +101,4 @@ Not covered offline:
 
 ## Not scripted
 
-OP_SendMembership(+Details), tributes, OP_XTargetResponse at zone-in, ground objects, character creation, mail, and the chat server's own protocol (the `ucs` socket only records what arrives).
+OP_SendMembership(+Details), tributes, OP_XTargetResponse at zone-in, tradeskill containers and other ground objects, character creation, mail, and the chat server's own protocol (the `ucs` socket only records what arrives).

@@ -19,6 +19,7 @@
 #include "app/box_view_input.h"
 #include "app/guide_path.h"
 #include "app/box_ui_call.h"
+#include "app/connection_settings.h"
 #include "app/world_click.h"
 #include "app/window_commands.h"
 #include "app/box_windows.h"
@@ -813,6 +814,8 @@ void BoxLogin::update() {
         } else {
             ui_api_->begin_frame(false);
         }
+        // The display's options the windows read this frame and never had: asked for together (app/box_options.h).
+        display_options_.ask([this](const net::box::DisplayRequest& r) { return send_display_request(r); });
         send_chat_layout();
         send_ui_settings();
     }
@@ -873,7 +876,14 @@ void BoxLogin::set_ui(std::optional<BoxUi> ui) {
     });
     lua_ui_->set_window_filter(
         [](std::string_view name, std::string_view tag) { return box_window(name, tag) || box_also_window(name); });
-    lua_ui_->keep_shared_settings_unsaved(); // (the pack's settings are the display's; the character's the box's)
+    // The pack's settings are the display's (it saves them): what a window here sets of them goes to it; the
+    // character's are the box's.
+    lua_ui_->send_shared_settings([this](std::string_view key, std::string_view value) {
+        std::string text(key);
+        text += '\n';
+        text += value;
+        return send_display_request({net::box::DisplayRequestKind::SetPackSetting, 0, std::move(text)});
+    });
     // As the window's: a plugin folder's code runs under its plugin's capabilities; the clipboard is only for one
     // with all of them.
     lua_ui_->set_caller_scope([this](std::string_view tag) -> std::shared_ptr<void> {
@@ -1198,6 +1208,10 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
         // The display's options its windows read (app/box_options.h): attached only.
         if (!attached()) return;
         display_options_.take(m->display_options);
+        // The connection's own switches among them (emu_stacking, cast_put_down ...): this box's connection plays by
+        // them too, as the window's does once its Options window sets one (app/connection_settings.h).
+        for (const auto& o : m->display_options)
+            if (o.value) (void)take_connection_option(body_.config(), conn_.get(), o.name, *o.value);
         core::ui_revision::bump(core::ui_revision::Source::Ui);
     } else if (m->header.kind == net::box::Kind::UiInput) {
         // The display's mouse and keys on the box's windows (step 4), for the next frame: attached only.
@@ -1667,13 +1681,13 @@ void BoxLogin::set_ui_host_hooks() {
     // The options its windows read and set (app/box_options.h): the character's from its own connection, as the
     // window's ClientApp::option_value answers them; the machine's the display's, as it last sent them.
     const auto send = [this](const net::box::DisplayRequest& r) { return send_display_request(r); };
-    h.find_option = [this, send](std::string_view o) -> std::optional<int> {
+    h.find_option = [this](std::string_view o) -> std::optional<int> {
         if (auto id = game::find_client_option(o))
             return conn_ ? std::optional<int>(conn_->client_options().get(*id)) : std::nullopt;
         if (o == "pet_window_popup") return ui_api_ ? ui_api_->window_setting("PetInfoWindow", "popup") : std::nullopt;
         if (conn_)
             if (auto v = conn_->character_setting(o)) return v;
-        return display_options_.value(o, send);
+        return display_options_.value(o);
     };
     h.get_option = [this](std::string_view o) {
         return ui_host_.find_option ? ui_host_.find_option(o).value_or(0) : 0;
@@ -1690,7 +1704,7 @@ void BoxLogin::set_ui_host_hooks() {
         }
         display_options_.set(o, v, send);
     };
-    h.option_choices = [this, send](std::string_view o) { return display_options_.choices(o, send); };
+    h.option_choices = [this](std::string_view o) { return display_options_.choices(o); };
     // The Individual Sounds' test, the chat windows' fonts: the display's speakers and chat.
     h.play_sound_test = [this](std::string_view o) {
         return send_display_request({net::box::DisplayRequestKind::SoundTest, 0, std::string(o)});
@@ -1785,8 +1799,9 @@ void BoxLogin::start_connection(const net::WorldTicket& ticket) {
     catchup_.clear(); // a new connection: nothing of the last one's
     possessions_key_.reset();
     enter_sent_ = false;
-    // As the window's (ClientApp::apply_options): hailstone.ini's game.send_stop_at_once.
-    conn_->set_send_stop_at_once(body_.config().get_bool("game.send_stop_at_once", true));
+    // As the window's (ClientApp::apply_connection_settings): hailstone.ini's switches, with those the display has
+    // told it since this run started (take_connection_option).
+    apply_connection_settings(body_.config(), *conn_);
     // The client's own commands (the window's ClientApp::client_command): the windows' here (app/window_commands.h),
     // the display's asked of the display it draws for.
     conn_->set_client_commands([this](std::string_view h, const std::string& args) { return client_command(h, args); });

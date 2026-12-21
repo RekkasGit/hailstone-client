@@ -565,6 +565,8 @@ void MockEqServer::send_zone_in(const MockCharacter& c, const MockZone& z) {
     for (const auto& s : z.spawns) zone.send_reliable(encode(s));
     zone.send_reliable(encode(TimeOfDay{12, 30, 5, 6, 3200}));
     zone.send_reliable(encode_char_inventory(c.inventory));
+    held_ = c.inventory;
+    ground_.clear();
     zone.send_reliable(encode(Weather{0xff, 0, 0}));
     zone.send_reliable(build_new_zone(z, c.name));
 }
@@ -696,6 +698,44 @@ void MockEqServer::on_zone_packet(const AppPacket& p) {
         zone.send_reliable(net::encode(net::MoveDoor{click->door_id, static_cast<std::uint8_t>(open ? 2 : 3)}));
         break;
     }
+    case Op::MoveItem:
+        if (const auto m = decode_move_item(p)) move_held(*m);
+        break;
+    case Op::GroundSpawn: {
+        // Client::DropItem for the empty OP_GroundSpawn: the cursor's item, at the character's feet, as a temporary
+        // object (type 1) everyone sees (an Object's CreateSpawnPacket). Nothing on the cursor: nothing.
+        auto item = take_held(ItemSlot::possessions(kSlotCursor));
+        if (!item) break;
+        const MockZone& z = config.zones.at(current_zone_);
+        GroundObject g;
+        g.drop_id = g.drop_id2 = next_drop_id_++;
+        g.name = (item->id_file.empty() ? std::string("IT63") : item->id_file) + "_ACTORDEF";
+        g.zone_id = z.id;
+        g.x = last_client_update ? last_client_update->motion.x : z.start_x;
+        g.y = last_client_update ? last_client_update->motion.y : z.start_y;
+        g.z = last_client_update ? last_client_update->motion.z : z.start_z;
+        g.object_type = 1;
+        ground_[g.drop_id] = std::move(*item);
+        ++ground_drops;
+        zone.send_reliable(encode(g));
+        break;
+    }
+    case Op::ClickObject: {
+        // Object::HandleClick for a dropped item: gone for everyone (OP_ClickObject back), and on the clicker's cursor
+        // (an item packet of type 0x67, as EQEmu sends a ground item picked up).
+        const auto click = decode_click_object(p);
+        if (!click) break;
+        const auto it = ground_.find(click->drop_id);
+        if (it == ground_.end()) break;
+        Item item = std::move(it->second);
+        ground_.erase(it);
+        ++ground_pickups;
+        zone.send_reliable(encode(ClickObject{click->drop_id, 0}));
+        item.slot = ItemSlot::possessions(kSlotCursor);
+        put_held(item.slot, item);
+        zone.send_reliable(encode_item_packet(false, ItemPacket{kItemPacketTrade, std::move(item), 0, {}, {}}));
+        break;
+    }
     case Op::DeleteSpawn:
         ++own_delete_spawns;
         zone.send_disconnect(); // Handle_OP_DeleteSpawn: Disconnect()
@@ -703,6 +743,64 @@ void MockEqServer::on_zone_packet(const AppPacket& p) {
     default:
         break;
     }
+}
+
+// ---------------------------------------------------------------- the character's items
+
+std::optional<Item> MockEqServer::take_held(const ItemSlot& at) {
+    if (at.type != kInvPossessions) return std::nullopt;
+    for (auto it = held_.begin(); it != held_.end(); ++it) {
+        if (it->slot.type != kInvPossessions || it->slot.slot != at.slot) continue;
+        if (at.sub < 0) {
+            Item out = std::move(*it);
+            held_.erase(it);
+            return out;
+        }
+        for (auto b = it->contents.begin(); b != it->contents.end(); ++b) {
+            if (static_cast<std::int16_t>(b->index) != at.sub) continue;
+            Item out = std::move(b->item);
+            it->contents.erase(b);
+            return out;
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+void MockEqServer::put_held(const ItemSlot& at, Item item) {
+    if (at.type != kInvPossessions) return;
+    item.slot = at;
+    if (at.sub < 0) {
+        held_.push_back(std::move(item));
+        return;
+    }
+    for (auto& bag : held_)
+        if (bag.slot.type == kInvPossessions && bag.slot.slot == at.slot && bag.slot.sub < 0) {
+            bag.contents.push_back({static_cast<std::uint32_t>(at.sub), std::move(item)});
+            return;
+        }
+}
+
+void MockEqServer::move_held(const MoveItem& m) {
+    // Client::SwapItem, enough for the mock: a whole item moved (swapped with what was there), part of a stack split
+    // off, a stack put on the same item merged, an item moved to nowhere destroyed. EQEmu answers none of it.
+    auto item = take_held(m.from);
+    if (!item) return;
+    if (!m.to.valid()) return; // destroyed
+    if (m.count > 0 && item->stackable() && m.count < item->stack_count) {
+        Item rest = *item;
+        rest.stack_count -= m.count;
+        item->stack_count = m.count;
+        put_held(m.from, std::move(rest));
+    }
+    auto there = take_held(m.to);
+    if (there && there->id == item->id && item->stackable()) {
+        there->stack_count += item->stack_count;
+        put_held(m.to, std::move(*there));
+        return;
+    }
+    put_held(m.to, std::move(*item));
+    if (there) put_held(m.from, std::move(*there));
 }
 
 // ---------------------------------------------------------------- gameplay

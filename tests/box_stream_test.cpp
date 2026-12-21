@@ -369,7 +369,10 @@ TEST_CASE("Box stream: a box's request of its display, and the display's options
                                          box::DisplayRequest{box::DisplayRequestKind::SetOption, -3, "ui_scale"},
                                          box::DisplayRequest{box::DisplayRequestKind::WatchOption, 1, "font_face"},
                                          box::DisplayRequest{box::DisplayRequestKind::SoundTest, 0, "thunder"},
-                                         box::DisplayRequest{box::DisplayRequestKind::ChatFaces, 0, "Arial\nVerdana\n"}}) {
+                                         box::DisplayRequest{box::DisplayRequestKind::ChatFaces, 0, "Arial\nVerdana\n"},
+                                         box::DisplayRequest{box::DisplayRequestKind::RunLine, 0, "/viewport"},
+                                         box::DisplayRequest{box::DisplayRequestKind::ClientCommand, 0, "Cmd_x\n1"},
+                                         box::DisplayRequest{box::DisplayRequestKind::SetPackSetting, 0, "aa.cols\n3"}}) {
         const auto bytes = box::encode_display_request(header(), d);
         const auto m = box::parse_box_message(bytes);
         REQUIRE(m);
@@ -380,7 +383,7 @@ TEST_CASE("Box stream: a box's request of its display, and the display's options
         for (std::size_t n = box::kHeaderSize; n < bytes.size(); ++n)
             CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
         auto bad = bytes;
-        bad[box::kHeaderSize] = std::byte{9}; // (no such kind of request)
+        bad[box::kHeaderSize] = std::byte{10}; // (no such kind of request)
         CHECK_FALSE(box::parse_box_message(bad));
     }
     // The display's options for the box's windows: values, none, choices.
