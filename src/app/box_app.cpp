@@ -18,6 +18,7 @@
 #include "app/box_stream_link.h"
 #include "app/box_view_input.h"
 #include "app/guide_path.h"
+#include "app/box_console_stats.h"
 #include "app/box_ui_call.h"
 #include "app/connection_settings.h"
 #include "app/world_click.h"
@@ -1171,6 +1172,7 @@ const ImDrawData* BoxLogin::ui_draw_data() const {
 }
 
 void BoxLogin::stream_request(std::span<const std::byte> bytes) {
+    console_stats_.received(bytes);
     const auto m = net::box::parse_box_message(bytes);
     if (!m || !streamer_) return;
     const net::box::Watch was = streamer_->watch();
@@ -1437,7 +1439,11 @@ void BoxLogin::set_stream_sink(std::function<void(std::vector<std::byte>)> send,
     BoxStreamer::Options o;
     // The epoch: this run's, so a display tells a restarted box's stream from the last one's.
     o.epoch = epoch.value_or(net::box::new_epoch());
-    o.send = std::move(send);
+    // (each message counted for the console's status line, app/box_console_stats.h)
+    o.send = [this, send = std::move(send)](std::vector<std::byte> bytes) {
+        console_stats_.sent(bytes);
+        send(std::move(bytes));
+    };
     streamer_ = std::make_unique<BoxStreamer>(std::move(o));
 }
 
@@ -2050,6 +2056,12 @@ int run_box(const BoxOptions& options) {
     const auto moving_tick = std::chrono::duration_cast<Clock::duration>(std::chrono::seconds(1)) / kBoxMovingFps;
     log::info("box: {} passes a second at the least", fps);
 
+    // The console's last two rows: the link's and the game's traffic, once a second (app/box_console_stats.h); off with
+    // box.console_stats = false, and where stdout is no console (a file, a pipe).
+    const bool console_stats = config.get_bool("box.console_stats", true);
+    std::optional<platform::ConsoleSize> status_size;
+    bool status_told = false; // (whether the line is shown, said once in the log)
+
     BoxStatus written;
     written.state = BoxWindowState::Starting;
     std::future<std::optional<std::string>> command;
@@ -2058,8 +2070,27 @@ int run_box(const BoxOptions& options) {
     auto next = Clock::now();
     bool status_written = false;
     while (!box.done()) {
+        const auto pass_start = std::chrono::steady_clock::now();
         if (link) link->update();
         box.update();
+        box.console_stats().pass(std::chrono::steady_clock::now() - pass_start);
+        if (console_stats) {
+            BoxConsoleStats::Now state;
+            state.linked = link && link->display().has_value();
+            state.attached = box.attached();
+            state.ui_frames = box.ui_frames();
+            if (box.connection()) state.zone = box.connection()->zone_session_stats();
+            if (auto lines = box.console_stats().lines(std::chrono::steady_clock::now(), state)) {
+                status_size = platform::console_size();
+                if (status_size) log::console_status(*lines, status_size->columns, status_size->rows);
+                if (!std::exchange(status_told, true)) {
+                    if (status_size)
+                        log::info("box: the console's status lines on ({}x{})", status_size->columns, status_size->rows);
+                    else
+                        log::info("box: no console status lines (the output is no console, or it takes no VT)");
+                }
+            }
+        }
         BoxStatus s = box.status();
         if (link) {
             s.stream_port = link->port();
@@ -2104,6 +2135,7 @@ int run_box(const BoxOptions& options) {
         const auto deadline = command.valid() ? next : std::min(next, command_at);
         if (box.wake().wait_until(deadline)) next = Clock::now(); // (a woken pass restarts the tick)
     }
+    if (status_size) log::console_status({}, status_size->columns, status_size->rows); // (the console as it was)
     if (const BoxStatus s = box.status(); !s.note.empty()) log::info("box: ended: {}", s.note);
     if (command.valid()) command.wait();
     if (display.valid()) display.wait();

@@ -7,6 +7,7 @@
 #include <ctime>
 #include <mutex>
 #include <optional>
+#include <format>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -392,6 +393,52 @@ std::string_view escape_controls(std::string_view message, std::string& scratch)
         }
     }
     return scratch;
+}
+
+namespace {
+// The console's rows and the status lines the region was set for (0: none); under g_mutex.
+ConsoleStatusRegion g_status_region;
+} // namespace
+
+std::string console_status_text(std::span<const std::string> lines, int columns, int rows, ConsoleStatusRegion& region) {
+    std::string out;
+    const int n = static_cast<int>(lines.size());
+    if (n == 0 || rows < n + 2 || columns < 10) {
+        if (region.rows == 0) return out;
+        // The region back to the whole console (DECSTBM homes the cursor: saved and restored), the lines cleared.
+        out = "\0337\033[r";
+        for (int i = 0; i < region.lines; ++i) out += std::format("\033[{};1H\033[2K", region.rows - region.lines + 1 + i);
+        out += "\0338";
+        region = {};
+        return out;
+    }
+    if (rows != region.rows || n != region.lines) {
+        // Rows made free below the cursor (line feeds, then back up: at the bottom they scroll), then the region:
+        // every row above the status lines.
+        out = std::string(static_cast<std::size_t>(n), '\n') + std::format("\033[{}A\0337\033[1;{}r\0338", n, rows - n);
+        region = {rows, n};
+    }
+    out += "\0337";
+    for (int i = 0; i < n; ++i) {
+        std::string line;
+        for (const char c : lines[static_cast<std::size_t>(i)]) {
+            if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) continue;
+            if (static_cast<int>(line.size()) >= columns - 1) break;
+            line += c;
+        }
+        out += std::format("\033[{};1H\033[2K{}", rows - n + 1 + i, line);
+    }
+    out += "\0338";
+    return out;
+}
+
+void console_status(std::span<const std::string> lines, int columns, int rows) {
+    if (!g_console.load()) return;
+    std::lock_guard lock(g_mutex);
+    const std::string out = console_status_text(lines, columns, rows, g_status_region);
+    if (out.empty()) return;
+    std::fputs(out.c_str(), stdout);
+    std::fflush(stdout);
 }
 
 void console_line(std::string_view message) {

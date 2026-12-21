@@ -359,6 +359,16 @@ lines too, because the launcher starts every program with its output sent to NUL
 a window started from Explorer can start others); the box now sends its output to its own console window when it has
 one and its output goes nowhere (`platform::use_own_console_for_output`).
 
+The console's last two rows are status lines (asked for 2026-12-21, `app/box_console_stats.h`), refreshed once a
+second while the log and the chat scroll above them (two, as one did not fit a 120-column console): the stream link's messages and KB per second both ways (to the display,
+with the remote windows' share; from it), whether the box is shown and its windows' frames per second, the
+catch-ups sent (each a resync: a sign of lost messages), the zone session's datagrams and KB per second both ways,
+its round trip and resends (`net::SessionStats`), and the box's pass time (average and worst) on the second. VT
+sequences keep them there (`log::console_status`: the scrolling region is every row above them), with VT switched on
+for the box's console on Windows (`platform::console_size`: through a handle of its own, as the box's stdout is a
+write-only one when the launcher started it). Seen live: about 2 KB a UI frame, 300 KB/s at 144 frames a second. `box.console_stats = false` in hailstone.ini turns it off; a box whose
+output is not a console (a file, a pipe) has none.
+
 Management commands move to the stream's link in step 4. A box set's entry says whether it starts as a box or a window, so the
 two can be mixed while this is built. As in the previous work, every password is checked in the keyring before any
 box starts.

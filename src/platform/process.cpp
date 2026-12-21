@@ -19,9 +19,11 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#include <io.h>
 #else
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 #if defined(__APPLE__)
@@ -291,6 +293,34 @@ void set_console_title(std::string_view title) {
     out += '\a';
     std::fputs(out.c_str(), stdout);
     std::fflush(stdout);
+#endif
+}
+
+std::optional<ConsoleSize> console_size() {
+#if defined(_WIN32)
+    if (!GetConsoleWindow()) return std::nullopt;
+    // stdout must reach the console: a character device (a file or a pipe is not; NUL was reopened onto the console
+    // by use_own_console_for_output). Its handle may be write-only (that reopen's "w"), and GetConsoleMode needs read
+    // access, so the mode and size go through a handle of our own to the console's screen buffer, whose modes are
+    // the buffer's: VT switched on there is on for stdout's writes too.
+    const intptr_t os = _get_osfhandle(_fileno(stdout));
+    if (os == -1 || GetFileType(reinterpret_cast<HANDLE>(os)) != FILE_TYPE_CHAR) return std::nullopt;
+    static const HANDLE console = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE,
+                                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (console == INVALID_HANDLE_VALUE) return std::nullopt;
+    DWORD mode = 0;
+    if (!GetConsoleMode(console, &mode)) return std::nullopt;
+    if (!(mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) &&
+        !SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
+        return std::nullopt;
+    CONSOLE_SCREEN_BUFFER_INFO info{};
+    if (!GetConsoleScreenBufferInfo(console, &info)) return std::nullopt;
+    return ConsoleSize{info.srWindow.Right - info.srWindow.Left + 1, info.srWindow.Bottom - info.srWindow.Top + 1};
+#else
+    if (!isatty(STDOUT_FILENO)) return std::nullopt;
+    winsize w{};
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) != 0 || w.ws_col == 0 || w.ws_row == 0) return std::nullopt;
+    return ConsoleSize{w.ws_col, w.ws_row};
 #endif
 }
 

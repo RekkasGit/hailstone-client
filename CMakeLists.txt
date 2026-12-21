@@ -432,6 +432,7 @@ add_library(hailstone_engine STATIC
   src/app/box_ui_call.cpp
   src/app/box_options.cpp
   src/app/window_commands.cpp
+  src/app/box_console_stats.cpp
   src/app/connection_settings.cpp
   src/app/world_click.cpp
   src/app/box_remote_ui.cpp
@@ -1464,6 +1465,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/loop_wake_test.cpp
     tests/forwarding_test.cpp
     tests/box_chat_layout_test.cpp
+    tests/box_console_stats_test.cpp
     tests/box_remote_input_test.cpp
     tests/box_ui_call_test.cpp
     tests/box_windows_test.cpp

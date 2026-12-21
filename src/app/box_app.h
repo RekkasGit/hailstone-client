@@ -22,6 +22,7 @@
 #include "app/actions_ui.h"
 #include "app/automation.h"
 #include "app/box_console.h"
+#include "app/box_console_stats.h"
 #include "app/box_options.h"
 #include "app/box_streamer.h"
 #include "net/box_catchup.h"
@@ -280,6 +281,10 @@ public:
     void set_stream_sink(std::function<void(std::vector<std::byte>)> send,
                          std::optional<net::box::Epoch> epoch = std::nullopt);
     BoxStreamer* streamer() { return streamer_.get(); }
+    // The console's status line's counts (the stream link's messages both ways, the passes: app/box_console_stats.h).
+    BoxConsoleStats& console_stats() { return console_stats_; }
+    // Whether a display runs (set_display_present).
+    bool display_present() const { return display_present_; }
     // A message from the display (net/box_stream.h). A Watch sets what the stream carries (BoxStreamer::set_watch);
     // one that asks for a copy where there was none, and any Resync, is answered with the catch-up at the next pass.
     // A Resync with no watch also starts the kept copy's stream. A Command (step 4a) runs while the display is
@@ -378,6 +383,7 @@ private:
         std::vector<std::array<std::uint32_t, 4>> rects; // Update: x, y, w, h
     };
     std::vector<UiTextureChange> ui_texture_changes_;
+    BoxConsoleStats console_stats_;
     std::unique_ptr<BoxStreamer> streamer_;
     net::box::CatchupLog catchup_; // kept from the login, a display or not
     bool resync_pending_ = false;

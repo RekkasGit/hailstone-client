@@ -80,6 +80,14 @@ void use_own_console_for_output();
 // Windows; elsewhere the terminal's title escape, written only when stdout is a terminal. Nothing without a console.
 void set_console_title(std::string_view title);
 
+// The console stdout writes to, in characters (its window, not its scrollback), with VT sequences on (Windows:
+// ENABLE_VIRTUAL_TERMINAL_PROCESSING, Windows 10 1809 and later): for a line kept on its last row (log::
+// console_status). Nullopt when stdout is no console (redirected to a file or a pipe) or VT cannot be switched on.
+struct ConsoleSize {
+    int columns = 0, rows = 0;
+};
+std::optional<ConsoleSize> console_size();
+
 // Reads the environment variable `name` and removes it from this process's environment, so that the processes it
 // starts afterwards do not inherit it (a launcher's ticket: --ticket-env). Nullopt when it is not set. The copy is the
 // caller's to wipe (core/wipe.h). Not thread-safe, like the environment itself: call it before threads start.
