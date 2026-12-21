@@ -205,7 +205,7 @@ the clean name.
 | `BuffsPopulated` | bool | its buffs are known: always for the player, and for the target once the server sent OP_TargetBuffs |
 | `BuffCount` | int | |
 | `Buff[n\|name]` | `buff` | the nth buff, or one by name (exact first, else a part of it; `=name` exact only). With no index, the count |
-| `MyBuff[n\|name]` | `buff` | the same, counting only buffs the player cast |
+| `MyBuff[n\|name]` | `buff` | the same, counting only buffs the player cast: by the caster's spawn id when known, or by the caster's name (ignoring case) as the target and pet buff windows give it; a buff with no caster is not the player's |
 | `BuffDuration[n\|name]`, `MyBuffDuration[n\|name]` | `timestamp` | time left on that buff |
 | `Mezzed`, `Charmed`, `Feared`, `Rooted`, `Snared`, `Slowed`, `Silenced`, `Poisoned`, `Diseased`, `Cursed`, `Corrupted` | `buff` | the buff that puts it in that state; NULL when none does (below) |
 | `Aggressive` | bool | its PlayerState has 4 or 8, as MQ tests it |

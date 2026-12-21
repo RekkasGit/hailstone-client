@@ -1,7 +1,6 @@
 #include "app/spell_particles.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -880,15 +879,7 @@ void SpellParticles::update_states(const net::GameConnection& conn) {
     const auto& world = conn.world();
     const game::SpellState& spells = conn.spell_state();
     const std::string& my_name = conn.character_name();
-    auto same_name = [](std::string_view a, std::string_view b) {
-        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-                   return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
-               });
-    };
-    auto mine = [&](const game::BuffSlot& b) {
-        return (b.caster_id != 0 && b.caster_id == world.player_id) ||
-               (!b.caster_name.empty() && !my_name.empty() && same_name(b.caster_name, my_name));
-    };
+    auto mine = [&](const game::BuffSlot& b) { return game::buff_is_mine(b, world.player_id, my_name); };
     std::set<std::pair<std::uint32_t, std::uint32_t>> want;
     // The Options window's density for the player's spells on that spawn: none at 0.
     auto debuff = [&](const game::BuffSlot& b) {
