@@ -550,6 +550,20 @@ TEST_CASE("box: the display moves the body: the box takes its motion, reports it
     m.events.clear();
     m.player_moved = false;
     motion(m);
+    // Its walk goes to the server too (SpeedRun x 40, the update's animation field), so other clients animate it:
+    // the display's motions kept coming (as a display moving it sends them) until the next update.
+    {
+        const std::size_t sent = rig.server.client_updates.size();
+        const auto until = std::chrono::steady_clock::now() + 3s;
+        while (rig.server.client_updates.size() == sent && std::chrono::steady_clock::now() < until) {
+            m.x += 0.05f;
+            motion(m);
+        }
+        REQUIRE(rig.server.client_updates.size() > sent);
+        CHECK(rig.server.client_updates.back().motion.animation == 28);
+        m.x = start.x + 5.0f;
+        motion(m);
+    }
     for (int i = 0; i < 5; ++i) rig.step();
     CHECK(conn.player_position().x == doctest::Approx(start.x + 5.0f));
     // Given back: the box steps it again from there.
@@ -3904,4 +3918,35 @@ TEST_CASE("box: a synthetic busy zone attached, the stream applied on the frame 
 TEST_CASE("box: step 3e's measurements of a synthetic busy zone attached (HAILSTONE_BOX_BENCH)") {
     if (!std::getenv("HAILSTONE_BOX_BENCH") || !platform::ZmqPubSub::available()) return;
     run_attached_busy_zone(BusyZone{}, true);
+}
+
+TEST_CASE("box: with the game's files a box's mover sends its walk or run, so others see it animate") {
+    // Its SpeedRun goes out as the update's animation field (PackPlayerPositionUpdate); a box sent 0 while /afollow
+    // moved it, and other clients drew it sliding from one update to the next.
+    const GameDir* files = test::game_dir();
+    if (!files) return; // EQ_GAME_DIR unset
+    test::ScratchDir scratch("hailstone_box_mover_animation");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), files, &data);
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.body().ready(); }, 60s));
+    (void)rig.until([] { return false; }, 1s); // (standing on the floor)
+    auto& conn = *rig.box.connection();
+    const glm::vec3 me = game::world_to_server(conn.player_position());
+    conn.send_command(std::format("/moveto loc {:.0f} {:.0f}", me.y, me.x + 60.0f));
+    // Moving: each update says so, as a window's.
+    REQUIRE(rig.until([&] {
+        for (const auto& u : rig.server.client_updates)
+            if (u.motion.delta_x != 0.0f && u.motion.animation > 0) return true;
+        return false;
+    }, 5s));
+    for (const auto& u : rig.server.client_updates)
+        if (std::abs(u.motion.delta_x) > 1.0f) CHECK(u.motion.animation > 0);
+    // Arrived: the stop goes out as one.
+    CHECK(rig.until([&] {
+        return !rig.box.own_state().box_moves && !rig.server.client_updates.empty() &&
+               rig.server.client_updates.back().motion.animation == 0;
+    }, 10s));
 }

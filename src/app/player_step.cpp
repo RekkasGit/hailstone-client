@@ -511,6 +511,10 @@ void PlayerStep::report(net::GameConnection& conn, const PlayerMovement::Frame& 
     feet_wet = frame.feet_wet;
     colliding_type = frame.colliding_type;
     conn.set_player_environment(frame.feet_wet, frame.body_wet, frame.fly_mode);
+    // SpeedRun, which the position update sends as its animation field: other clients play the walk or run from it.
+    // Without it a box moved (its /afollow, /nav, or the display's steps) went out as standing, and was drawn sliding
+    // from one update to the next. (The spell book also refuses to open while it is above 0.)
+    conn.set_speed_run(frame.speed_run);
     yaw = frame.yaw;
     // Riding: the body is the mount (pinstControlledPlayer), and the rider sits where it is (PhysicsObject::vf8);
     // DoMainLoop sends the mount's physics under the rider's id (@0x53e28b), which set_player_motion does.
