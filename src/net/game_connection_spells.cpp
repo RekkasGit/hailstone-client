@@ -1514,6 +1514,7 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
             b.effect_type = 2;
             b.slot_data = {};
             b.counters_known = false;
+            b.caster_id = 0;
             b.caster_name.clear();
         }
         b.spell = spell;
