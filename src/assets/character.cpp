@@ -1481,7 +1481,11 @@ CharacterModel CharacterLibrary::build_actor(const std::string& code, const wld:
         m.bone_names.push_back(f ? f->name : std::string());
         const auto* ref = f ? f->get<wld::TrackRef>() : nullptr;
         const auto* def = ref ? w.get<wld::TrackDef>(ref->track) : nullptr;
-        rest.tracks[i].push_back(def && !def->frames.empty() ? to_pose(def->frames.front()) : BonePose{});
+        // RoF2 uses identity for the torch's root (EQGraphicsDX9 @0x1003ee70). Its stored scale
+        // would shrink both the torch and its clouds. An unnamed track takes the node's name.
+        const auto& name = f && !f->name.empty() ? f->name : sk->nodes[i].name;
+        const bool use_key = def && !def->frames.empty() && name != "IT36_TRACK";
+        rest.tracks[i].push_back(use_key ? to_pose(def->frames.front()) : BonePose{});
     }
     std::unordered_map<const wld::Fragment*, std::shared_ptr<const EmitterDefinition>> clouds;
     for (std::size_t i = 0; i < n; ++i) {
