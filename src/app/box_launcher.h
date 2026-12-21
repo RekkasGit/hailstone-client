@@ -52,9 +52,10 @@ public:
         Clock::time_point started{};
     };
 
-    // A new launch of `set`'s entries that are on. With `self_plays`, the first is this window's (already logging
-    // in: the caller does it).
-    void start(const BoxSet& set, bool self_plays, Clock::time_point now);
+    // A new launch of `set`'s entries that are on. With `self_plays`, the first that is not a box (headless) is this
+    // window's, first in windows() (already logging in: the caller does it); the others keep the set's order. True
+    // when this window plays one: a set of boxes alone leaves this window the launcher (it shows them).
+    bool start(const BoxSet& set, bool self_plays, Clock::time_point now);
     // Adds the entries of `set` at `entries` (indices into set.entries) from a window already playing (the in-game
     // Box Set window). The entry whose account is `self_account` is this window's: shown, never started. With no
     // launch yet this becomes one of `set`; an entry already in the launch waits to start again (as relaunch()). The

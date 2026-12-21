@@ -3027,6 +3027,9 @@ void GameConnection::handle_world_social(Op op, const AppPacket& p) {
     case Op::SetChatServer2: {
         // Handle_OP_SetChatServer2 @0x4b82b0.
         if (auto info = decode_chat_server(p)) {
+            // An observer (a headless box's copy on its display) connects nowhere: the box keeps the character's one
+            // chat session (the server allows one a character, and two dropped each other every few seconds).
+            if (observing_) break;
             if (character_.empty() || iequals(info->character, character_)) chat_server_info_ = std::move(*info);
         } else {
             log::warn("could not read OP_SetChatServer2 ({} bytes)", p.data.size());

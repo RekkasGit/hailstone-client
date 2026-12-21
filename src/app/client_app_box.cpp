@@ -84,8 +84,9 @@ void ClientApp::start_box_set() {
     box_dir_ = box_status_dir(saved->id);
     std::size_t count = 0;
     for (const auto& e : set.entries) count += e.on ? 1 : 0;
-    const bool self = !set.launcher;
-    box_launcher_.start(set, self, Clock::now());
+    // This window plays the first entry that is not a box, unless the set keeps it the launcher; a set of boxes alone
+    // leaves it the launcher too (it shows them).
+    const bool self = box_launcher_.start(set, !set.launcher, Clock::now());
     // an earlier run's status files and commands are not this launch's
     for (const auto& w : box_launcher_.windows()) {
         remove_box_status(box_dir_, w.entry.username);
@@ -875,6 +876,7 @@ void ClientApp::box_world_click() {
     // cursor's item (app/world_click.h) is decided here from the copy, and again in the box from its own. A ladder is
     // climbed here: this window moves the body (display_moves_body), as the window's click_world climbs it. Placed
     // items are not sent yet (docs/todo.md).
+    box_world_right_click();
     const auto at = std::exchange(left_click_, std::nullopt);
     if (!at || !conn_ || !box_copies_) return;
     PickTarget hit = pick_at(at->x, at->y, game::kClickRequired, game::kClickSkip, "left click");
@@ -916,6 +918,27 @@ void ClientApp::box_world_click() {
         return;
     }
     if (!send_box_key({net::box::CommandKind::WorldClick, std::move(text), values})) refuse_box_input();
+}
+
+void ClientApp::box_world_right_click() {
+    // A right click in the world while a box is shown (update_item_input's, CEverQuest::RMouseUp): the spawn picked
+    // here, from this window's view; the box does the window's right click on it (a merchant, banker or trainer
+    // opened, a corpse looted, a consider, Hailstone's player menu), with this window's mouse options. Not sent yet:
+    // placed items and a real estate NPC's item menu (docs/todo.md), click to move's walk there first.
+    if (!std::exchange(right_click_, false) || !conn_ || !box_copies_) return;
+    const PickTarget picked =
+        pick_at(right_down_pos_.x, right_down_pos_.y, game::kClickRequired, game::kClickSkip, "right click");
+    if (picked.kind != PickTarget::Kind::Spawn) {
+        if (picked.kind == PickTarget::Kind::Placed) log::debug("box: a right click on a placed item is not sent yet");
+        return;
+    }
+    const std::int32_t options = (right_click_consider_ ? net::box::kRightClickConsiderNpc : 0) |
+                                 (right_click_corpse_consider_ ? net::box::kRightClickConsiderCorpse : 0) |
+                                 (player_menu_ ? net::box::kRightClickPlayerMenu : 0);
+    const std::string where = std::format("{} {}", static_cast<int>(right_down_pos_.x), static_cast<int>(right_down_pos_.y));
+    if (!send_box_key({net::box::CommandKind::WorldClick, where,
+                       {net::box::kWorldClickSpawnRight, static_cast<std::int32_t>(picked.id), options}}))
+        refuse_box_input();
 }
 
 void ClientApp::submit_box_line(const std::string& line) {

@@ -265,6 +265,7 @@ public:
     ui::lua::LuaUi* lua_ui() { return lua_ui_.get(); }
     // The box's own ImGui context (an ImGuiContext; null before the automation starts): what its windows draw in.
     void* imgui_context() const { return imgui_; }
+    const std::string& imgui_ini() const { return imgui_ini_; } // its ImGui settings file ("" none yet)
     // The last UI frame's draw data (null before one), its textures named (ui/texture_names.h) or ImGui's own
     // (TextureNames::font_id); valid until the next frame. How many frames were built.
     const ImDrawData* ui_draw_data() const;
@@ -368,6 +369,11 @@ private:
     std::uint64_t ui_frames_ = 0;
     std::chrono::steady_clock::time_point last_ui_frame_{};
     std::string layout_for_; // the UI.ini the layout was loaded from
+    // Dear ImGui's settings file in the box's context (its io.IniFilename points here): the character's
+    // hailstone-windows.ini once known, as the window's (the plugins' and scripts' ImGui windows: E3's places).
+    std::string imgui_ini_;
+    void use_imgui_places();
+    void right_click_spawn_from_display(std::uint32_t id, std::int32_t options, const std::string& where);
     std::unique_ptr<ui::RemoteFrameEncoder> ui_encoder_;
     std::uint64_t ui_number_ = 0; // the last frame sent's
     std::uint64_t ui_have_ = 0;   // the frame the display says it holds (UiFrameRequest::have)

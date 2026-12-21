@@ -423,6 +423,10 @@ void BoxCopies::attach(std::optional<net::box::Epoch> epoch) {
     }
     if (back) back->set_drawn(false);
     attached_box_ = epoch;
+    // The display's chat starts empty for the box it shows (ClientApp::hide_box clears it): the box's ring, which it
+    // sends on attaching, is all given again, not skipped as lines given before (a hide and show emptied the chat).
+    if (epoch) chat_shown_.erase(*epoch);
+    chat_.clear();
     ui_setup_sent_ = false; // (the next attached box hears the display's UI when its copy comes)
     ui_asked_.reset();
     {

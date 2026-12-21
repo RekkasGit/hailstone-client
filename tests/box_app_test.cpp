@@ -1152,6 +1152,37 @@ TEST_CASE("box: a door the display clicked is used in the box, and the mock open
     CHECK(rig.until([&] { return conn.door(1)->state == game::kSwitchClosed; }, 10s));
 }
 
+TEST_CASE("box: a right click on a spawn from the display does the window's right click in the box") {
+    BoxRig rig("Gennro");
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    auto& conn = *rig.box.connection();
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    REQUIRE(rig.box.attached());
+    std::uint64_t sequence = 0;
+    const auto send = [&](net::box::Command c) {
+        net::box::Header h;
+        h.sequence = ++sequence;
+        h.zone_generation = conn.xtargets().zone;
+        rig.box.stream_request(net::box::encode_command(h, c));
+        for (int i = 0; i < 5; ++i) rig.step();
+    };
+    // Guard_Bob (an NPC, not a merchant) with the display's "right click considers" on: a consider, as the window's.
+    const auto considers = MockEqServer::count(rig.server.zone_log, net::Op::Consider);
+    send({net::box::CommandKind::WorldClick, "640 360",
+          {net::box::kWorldClickSpawnRight, 102, net::box::kRightClickConsiderNpc}});
+    CHECK(rig.until([&] { return MockEqServer::count(rig.server.zone_log, net::Op::Consider) == considers + 1; }));
+    // With it off: nothing sent (the original's right click on an NPC that offers nothing).
+    send({net::box::CommandKind::WorldClick, "640 360", {net::box::kWorldClickSpawnRight, 102, 0}});
+    CHECK(MockEqServer::count(rig.server.zone_log, net::Op::Consider) == considers + 1);
+    // A spawn not here: nothing.
+    send({net::box::CommandKind::WorldClick, "640 360",
+          {net::box::kWorldClickSpawnRight, 9999, net::box::kRightClickConsiderNpc}});
+    CHECK(MockEqServer::count(rig.server.zone_log, net::Op::Consider) == considers + 1);
+}
+
 TEST_CASE("box: an item dropped from the display lands on the ground, and a click on it picks it up again") {
     BoxRig rig("Gennro");
     rig.box.set_stream_sink([](std::vector<std::byte>) {});
@@ -1315,6 +1346,21 @@ TEST_CASE("box: the stock windows' state answers without a UI") {
     CHECK(rig.until([&] { return rig.box.connection()->world().target_id == 102; }));
 }
 
+TEST_CASE("box: its ImGui windows keep their places in the character's hailstone-windows.ini, as a window's") {
+    test::ScratchDir scratch("hailstone_box_imgui_places");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, {}, {}, true);
+    rig.box.start();
+    CHECK(rig.box.imgui_ini().empty()); // (no character yet)
+    REQUIRE(rig.until_status(BoxWindowState::InWorld));
+    REQUIRE(rig.until([&] { return !rig.box.imgui_ini().empty(); }));
+    const std::filesystem::path ini(std::u8string(rig.box.imgui_ini().begin(), rig.box.imgui_ini().end()));
+    CHECK(ini.filename() == "hailstone-windows.ini");
+    CHECK(ini.parent_path().filename() == "Gennro");
+}
+
 TEST_CASE("box: the slash commands a window's app runs, in the box: /bodytint, /facepick, /xtarget, /hotbutton") {
     test::ScratchDir scratch("hailstone_box_app_commands");
     const std::filesystem::path data = scratch.path();
@@ -1323,6 +1369,11 @@ TEST_CASE("box: the slash commands a window's app runs, in the box: /bodytint, /
     BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data);
     rig.box.start();
     REQUIRE(rig.box.ui_api());
+    // The plugins' ImGui context is the box's own, outside its frames too (none is current here): a plugin keeping a
+    // copy of ImGui (HSMono) has it before any frame, as E3 asks ImGui for colours at its start.
+    REQUIRE(rig.box.automation());
+    CHECK(rig.box.automation()->plugin_imgui_context() == rig.box.imgui_context());
+    CHECK(rig.box.imgui_context() != nullptr);
     REQUIRE(rig.until_status(BoxWindowState::InWorld));
     REQUIRE(rig.until([&] { return rig.box.connection()->world().player() != nullptr; }));
     auto& ui = *rig.box.ui_api();
@@ -2920,6 +2971,42 @@ TEST_CASE("box: attaching elsewhere before the copy is taken leaves it with the 
     CHECK_FALSE(copies->attached());
 }
 
+TEST_CASE("box: the character's one chat server session is the box's; the display's copy connects nowhere") {
+    if (!platform::ZmqPubSub::available()) {
+        MESSAGE("built without ZeroMQ: the stream link is not tested");
+        return;
+    }
+    MockConfig config = MockConfig::standard();
+    config.send_chat_server = true;
+    BoxRig rig("Gennro", std::move(config));
+    std::string error;
+    auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
+    REQUIRE_MESSAGE(copies, error);
+    auto link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    const net::box::Epoch epoch = link->epoch();
+    link->set_display(copies->port());
+    copies->set_boxes({{epoch, link->port(), "Gennro"}});
+    auto pass = [&] {
+        link->update();
+        rig.step();
+        link->wait(1);
+        (void)copies->update(app::BoxCopies::Clock::now());
+    };
+    rig.box.start();
+    REQUIRE(pump([&] { pass(); }, [&] { return !rig.server.ucs_log.empty(); }, 10s));
+    CHECK(rig.server.ucs.sessions() == 1);
+    // Shown: the copy has the box's packets (OP_SetChatServer2 among them, in its catch-up) and is in the zone, but
+    // logs in to the chat server never (two sessions for one character drop each other on a real server).
+    copies->attach(epoch);
+    REQUIRE(pump([&] { pass(); }, [&] { return copies->attached() != nullptr && copies->attached()->connection() &&
+                                               copies->attached()->connection()->state() == net::ConnectionState::InZone; },
+                 10s));
+    for (int i = 0; i < 50; ++i) pass();
+    CHECK(rig.server.ucs.sessions() == 1);
+    CHECK(rig.server.ucs_log.size() == 1);
+}
+
 TEST_CASE("box: attached, the display has the box's chat: its ring, then each line, none twice; a script's echo too") {
     if (!platform::ZmqPubSub::available()) {
         MESSAGE("built without ZeroMQ: the stream link is not tested");
@@ -2978,7 +3065,8 @@ TEST_CASE("box: attached, the display has the box's chat: its ring, then each li
     REQUIRE(copies->send_command({net::box::CommandKind::Line, "/echo sent from the display"}));
     REQUIRE(until([&] { return times("sent from the display") == 1; }));
 
-    // Detached, a line meanwhile; attached again, the ring brings it, and nothing shown already comes twice.
+    // Detached, a line meanwhile; attached again, the ring brings it and the lines before it again, once each: the
+    // display's chat was emptied when it stopped showing the box (ClientApp::hide_box), so they are not skipped.
     copies->attach(std::nullopt);
     CHECK_FALSE(copies->send_command({net::box::CommandKind::Line, "/echo detached"}));
     for (int i = 0; i < 10; ++i) pass();
@@ -2988,8 +3076,9 @@ TEST_CASE("box: attached, the display has the box's chat: its ring, then each li
     copies->attach(epoch);
     REQUIRE(until([&] { return times("while away") == 1; }));
     for (int i = 0; i < 10; ++i) pass();
-    CHECK(times("before the attach") == 1);
-    CHECK(times("while attached") == 1);
+    CHECK(times("before the attach") == 2);
+    CHECK(times("while attached") == 2);
+    CHECK(times("while away") == 1);
     CHECK(at("while attached") < at("while away"));
 
     // The copy's own chat (made from the packets it decodes, forwarded to it attached) is never the display's: a

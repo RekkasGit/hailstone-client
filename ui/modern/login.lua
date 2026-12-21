@@ -1382,10 +1382,12 @@ local function boxCharacters(view, set, s, bh)
     ui.TableSetupColumn("Tag", ui.TableColumnFlags.WidthFixed, 80 * s)
     ui.TableSetupColumn("##state", ui.TableColumnFlags.WidthFixed, 150 * s)
     ui.TableHeadersRow()
-    local first = true -- the first entry that is on plays in this window (unless this window is the launcher)
+    -- the first entry that is on and not a box plays in this window (unless this window is the launcher; a set of
+    -- boxes alone leaves it the launcher: BoxLauncher::start)
+    local first = true
     for i, e in ipairs(set.entries) do
-      local plays = e.on and first and not set.launcher
-      if e.on then first = false end
+      local plays = e.on and not e.headless and first and not set.launcher
+      if plays then first = false end
       if matches(e) then
         ui.PushID(i)
         ui.TableNextRow()
@@ -1494,6 +1496,8 @@ local function boxOptions(view, set, s)
       if ui.Selectable("Plays the first character", not set.launcher) then
         API.pregame.LoginDo("boxSetOption", "launcher", false)
       end
+      P.Tip("This window plays the first ticked character not ticked Box; the others start on their own. "
+        .. "With only boxes ticked, it stays here and shows them")
       if ui.Selectable("Stays here and starts the others", set.launcher) then
         API.pregame.LoginDo("boxSetOption", "launcher", true)
       end
@@ -1682,7 +1686,14 @@ local function boxSetCard(view, s, bh)
       or string.format("Play %s (%d)", set.name, view.boxCount)
     if P.Primary(playLabel .. "###loginbox", -1, bh * 1.2, view.boxReady and not view.busy) then
       API.pregame.LoginDo("boxPlay")
-      if not set.launcher then st.panel = nil else box.tab = "launch" end
+      -- this window plays the first ticked entry that is not a box; none (or the set keeps it the launcher): the launch
+      local plays = false
+      if not set.launcher then
+        for _, e in ipairs(set.entries) do
+          if e.on and not e.headless then plays = true break end
+        end
+      end
+      if plays then st.panel = nil else box.tab = "launch" end
     end
     if not view.boxReady and not view.boxLaunching and #view.boxMissing > 0 then
       P.Tip("Save the passwords above first")

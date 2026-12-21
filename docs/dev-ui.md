@@ -1629,7 +1629,8 @@ when they arrive. The player can type a name while waiting. Create requires 4 to
       characters out. The Gamepad pack has it as a page under the Box set page.
     - *Options*: start spacing, either *Wait until ready* (start the next window once fewer than `max_loading` are
       still logging in or entering the world; a window slower than three minutes stops holding the queue) or a fixed
-      delay in seconds; whether this window plays the first account;
+      delay in seconds; whether this window plays the first account that is not a box (an entry ticked Box always
+      starts as one; with only boxes ticked this window stays the launcher and shows them);
       the started windows' background frame rate; start a crashed window again (three times at most); and open the
       in-game Box Set window.
     - *Copy settings*: one character's window layout, hot buttons and socials, chat, options, client settings and Lua

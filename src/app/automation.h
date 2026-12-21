@@ -51,6 +51,11 @@ struct AutomationEnv {
     std::string script_autoload;      // scripts.autoload: the player's scripts started when the rules allow them
     std::function<net::GameConnection*()> connection;
     std::function<std::optional<plugin::WorldPlacementScene>()> world_placement_scene;
+    // The plugins' Dear ImGui context (the SDK's imgui_context). Unset: the current one, the window's (it has one
+    // for the whole run). A headless box makes its own current only for its frames, so it names it here: a plugin
+    // that keeps a copy of ImGui (HSMono) has it from its load on, frame or not (E3 asks ImGui for colours from its
+    // own thread before any frame).
+    std::function<void*()> imgui_context;
     std::function<bool()> world_placement_input_allowed;
     std::function<std::string()> server_name;
     // The actors (require('actors'), docs/plugins.md "Actors"): whether scripts reach the other clients on this
@@ -112,6 +117,9 @@ struct AutomationEnv {
 class Automation {
 public:
     explicit Automation(AutomationEnv env);
+    // The Dear ImGui context the plugins are given (the SDK's imgui_context): AutomationEnv::imgui_context, else the
+    // current one.
+    void* plugin_imgui_context() const;
     ~Automation();
     Automation(const Automation&) = delete;
     Automation& operator=(const Automation&) = delete;

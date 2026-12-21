@@ -4171,6 +4171,18 @@ void take_chat_layout(UiHost& host, const std::vector<std::pair<std::string, std
     for (const auto& [key, value] : entries) fed.put("ChatManager", key, value);
     state().host = &host;
     load_manager(fed, host, true, nullptr);
+    // The lines held already (the box's backlog, sent as it attached, before its layout came) were routed by the
+    // display's own windows: routed again by the box's, so each is in the tab the box's layout gives it (a tab that
+    // takes only the plugins' and scripts' output among them).
+    if (host.chat && !host.chat->lines.empty()) {
+        std::vector<ui::ChatLine> held(host.chat->lines.begin(), host.chat->lines.end());
+        host.chat->lines.clear();
+        for (auto& line : held) {
+            line.window = 0;
+            host.chat->lines.append(std::move(line), host.chat->max_lines);
+        }
+        sync_lines(*host.chat);
+    }
     core::ui_revision::bump(core::ui_revision::Source::Chat);
 }
 

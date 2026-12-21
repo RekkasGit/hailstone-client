@@ -1340,7 +1340,8 @@ local function boxPage(v, x0, y, x1, w)
   end
   ui.SameLine(0, gap)
   if P.toggle(F, "##boxlauncher", "This window plays too", not set.launcher, hw, rh,
-        { disabled = busy, note = set.launcher and "It stays here and starts the others" or "It plays the first" }) then
+        { disabled = busy, note = set.launcher and "It stays here and starts the others"
+            or "It plays the first that is not a box" }) then
     API.pregame.LoginDo("boxSetOption", "launcher", not set.launcher)
   end
   y = y + rh + gap

@@ -132,10 +132,16 @@ enum class CommandKind : std::uint8_t {
     // cursor's item dropped, CEverQuest::LMouseUp: the box asks first, as the window does), 2 a spawn (targeted, or
     // the cursor's item or coin given to it: app/world_click.h), 3 a door (used, with the cursor's key or the lock's
     // skill; the text is where the pick met it, "x y z", when has point is 1: its reach is measured from there), 4 a
-    // ground object (picked up, or the tradeskill container opened)
+    // ground object (picked up, or the tradeskill container opened); 5 a right click on a spawn (CEverQuest::RMouseUp:
+    // a merchant or banker opened, a corpse looted, a consider, a player's menu), the third value the display's mouse
+    // options (kRightClick*) and the text where the mouse was, "x y" (the player's menu opens there)
     WorldClick = 11,
 };
-inline constexpr std::int32_t kWorldClickGround = 1, kWorldClickSpawn = 2, kWorldClickDoor = 3, kWorldClickObject = 4;
+inline constexpr std::int32_t kWorldClickGround = 1, kWorldClickSpawn = 2, kWorldClickDoor = 3, kWorldClickObject = 4,
+                               kWorldClickSpawnRight = 5;
+// A right click's options, the display's (mouse.right_click_consider, mouse.right_click_corpse_consider,
+// mouse.player_menu): WorldClick's third value.
+inline constexpr std::int32_t kRightClickConsiderNpc = 1, kRightClickConsiderCorpse = 2, kRightClickPlayerMenu = 4;
 inline bool management_command(CommandKind k) {
     return k == CommandKind::Quit || k == CommandKind::Camp || k == CommandKind::EnterCharacter;
 }

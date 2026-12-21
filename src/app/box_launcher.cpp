@@ -23,7 +23,7 @@ std::vector<std::string> box_start_args(const BoxEntry& e, const BoxSet& set, co
     return args;
 }
 
-void BoxLauncher::start(const BoxSet& set, bool self_plays, Clock::time_point now) {
+bool BoxLauncher::start(const BoxSet& set, bool self_plays, Clock::time_point now) {
     set_ = set;
     windows_.clear();
     any_started_ = false;
@@ -33,7 +33,11 @@ void BoxLauncher::start(const BoxSet& set, bool self_plays, Clock::time_point no
         w.entry = e;
         windows_.push_back(std::move(w));
     }
-    if (self_plays && !windows_.empty()) {
+    // This window plays the first entry that is not a box (an entry ticked Box always starts as one), moved to the
+    // front; none: it stays the launcher.
+    const auto mine = std::find_if(windows_.begin(), windows_.end(), [](const Window& w) { return !w.entry.headless; });
+    if (self_plays && mine != windows_.end()) {
+        std::rotate(windows_.begin(), mine, mine + 1);
         Window& w = windows_.front();
         w.self = true;
         w.state = BoxWindowState::LoggingIn;
@@ -41,7 +45,9 @@ void BoxLauncher::start(const BoxSet& set, bool self_plays, Clock::time_point no
         w.started = now;
         last_start_ = now;
         any_started_ = true;
+        return true;
     }
+    return false;
 }
 
 std::size_t BoxLauncher::add(const BoxSet& set, const std::vector<std::size_t>& entries,

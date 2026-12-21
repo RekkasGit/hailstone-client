@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Boxes shown in a window: the box's chat server connection (tells, channels) stays up. Before, the window showing a box also logged that character in to the chat server, and the two connections dropped each other every few seconds.
+- Boxes shown in a window: showing a box again after hiding it brings back its recent chat (before, the chat stayed empty until new lines came), and its recent lines land in the box's own chat tabs, such as a tab for plugin output.
+- Boxes shown in a window: a right click on an NPC, corpse or player works as in a window (a merchant or banker opens, a corpse is looted, a consider, the player menu). Plugin and script windows (E3's) keep their places and sizes, as in a window.
+- Box sets: an entry ticked Box now always starts as a box. This window plays the first ticked character that is not a box; with only boxes ticked, it stays at the launch and shows them. Before, the first character played in this window even when ticked Box.
 - Boxes shown in a window: `/doability`, `/stopsocial`, `/xtarget`, `/hotbutton`, `/bodytint` and `/facepick` now work there (before, they said they were not supported). Set Appearance, Body Tint and the item preview (Alt + right click) open on the window, on the box's character, and their Accept is sent by the box. A hot button or spell picked up in the box's windows shows on the cursor. What hot buttons and abilities say shows in chat.
 - Boxes: spells and socials check the line of sight to their target, Shadow Step moves the body through the zone, `/trader` checks for a stall, and `/report` sends your chat windows' recent lines, as in a window. Before, a box passed every sight check.
 - The position update sent when you stop moving (`game.send_stop_at_once`) now leaves at once instead of up to 150 ms later, so other players see you stop where you did.

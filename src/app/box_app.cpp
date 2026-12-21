@@ -1,6 +1,7 @@
 #include "app/box_app.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <future>
@@ -22,6 +23,7 @@
 #include "app/box_console_stats.h"
 #include "app/box_ui_call.h"
 #include "app/connection_settings.h"
+#include "app/spawn_interaction.h"
 #include "app/world_click.h"
 #include "app/world_geometry_queries.h"
 #include "app/window_commands.h"
@@ -41,6 +43,7 @@
 #include "game/boats.h"
 #include "game/chat_windows.h"
 #include "game/hit_landing.h"
+#include "game/interact.h"
 #include "mq/chat_text_filter.h"
 #include "core/build_info.h"
 #include "core/character_files.h"
@@ -650,7 +653,7 @@ void BoxLogin::start_automation() {
     imgui_ = ImGui::CreateContext();
     ImGui::SetCurrentContext(static_cast<ImGuiContext*>(imgui_));
     ImGui::GetIO().DisplaySize = ImVec2(1920.0f, 1080.0f);
-    ImGui::GetIO().IniFilename = nullptr; // (the box saves no window layout)
+    ImGui::GetIO().IniFilename = nullptr; // (none until its character is known: use_imgui_places)
     if (previous) ImGui::SetCurrentContext(previous);
 
     // The navigator, as the window builds it (app/navigator_env.h).
@@ -690,6 +693,7 @@ void BoxLogin::start_automation() {
     // commands and TLOs answer "unavailable": the camera, the UI's icons and fonts (the display's, step 5).
     AutomationEnv aenv;
     aenv.nav = [this]() -> nav::NavControl* { return nav_.get(); };
+    aenv.imgui_context = [this] { return imgui_; }; // (its own, current only for its frames: BoxImGui)
     aenv.install_dir = setup_.install_dir.empty() ? platform::install_dir() : setup_.install_dir;
     aenv.data_dir = setup_.data_dir.empty() ? platform::data_dir() : setup_.data_dir;
     aenv.config = &config;
@@ -854,6 +858,7 @@ void BoxLogin::update() {
     if (ui_api_) {
         update_ui_host();
         load_ui_layout();
+        use_imgui_places();
         // A UI frame only when the display asked for one and is attached; else the stock windows' state alone.
         if (lua_ui_ && std::exchange(ui_frame_wanted_, false) && attached()) {
             frame_ui();
@@ -962,6 +967,39 @@ void BoxLogin::load_ui_layout() {
     const auto defaults = game_.find("defaults.ini");
     ui_api_->load_layout(defaults ? *defaults : std::filesystem::path(), files->ui_ini(), {});
     lua_ui_->set_character_settings(files->ui_settings(ui_setup_->pack_id));
+}
+
+void BoxLogin::right_click_spawn_from_display(std::uint32_t id, std::int32_t options, const std::string& where) {
+    // As the window's right click (ClientApp::update_item_input) with the display's mouse options: Hailstone's menu over
+    // another player where it opens one (game::opens_player_menu; at the display's mouse, in the box's windows), else
+    // the original's right click (app::right_click_spawn: a merchant, banker or trainer, a corpse's loot, a consider).
+    const auto& spawns = conn_->world().spawns;
+    const auto it = spawns.find(id);
+    if (it == spawns.end()) return;
+    if ((options & net::box::kRightClickPlayerMenu) && ui_api_ &&
+        game::opens_player_menu(it->second, id == conn_->world().player_id)) {
+        int x = 0, y = 0;
+        const auto space = where.find(' ');
+        const bool placed = space != std::string::npos &&
+                            std::from_chars(where.data(), where.data() + space, x).ec == std::errc{} &&
+                            std::from_chars(where.data() + space + 1, where.data() + where.size(), y).ec == std::errc{};
+        if (placed && ui_api_->open_player_menu(id, static_cast<float>(x), static_cast<float>(y))) {
+            conn_->set_target(id);
+            return;
+        }
+    }
+    (void)right_click_spawn(*conn_, id, (options & net::box::kRightClickConsiderNpc) != 0,
+                            (options & net::box::kRightClickConsiderCorpse) != 0);
+}
+
+void BoxLogin::use_imgui_places() {
+    // (in the box's ImGui context) As the window's (ClientApp::use_character_settings): the plugins' and scripts' ImGui
+    // windows keep their places and sizes in the character's hailstone-windows.ini, read at the next frame (the box
+    // draws them only for a display) and saved by ImGui as they change and when the context goes (the box's end).
+    // Another character: the last one's saved first (detail::switch_ini_settings).
+    const auto files = character_files_now();
+    if (!files || files->empty()) return;
+    ui::detail::switch_ini_settings(imgui_ini_, generic_path_utf8(files->imgui_ini()));
 }
 
 void BoxLogin::frame_ui() {
@@ -1523,6 +1561,8 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
             if (conn_->request_drop_cursor()) drop_confirm_ = true;
         } else if (c.values[0] == net::box::kWorldClickSpawn) {
             left_click_spawn(*conn_, ui_api_.get(), static_cast<std::uint32_t>(c.values[1]), nullptr);
+        } else if (c.values[0] == net::box::kWorldClickSpawnRight) {
+            right_click_spawn_from_display(static_cast<std::uint32_t>(c.values[1]), c.values[2], c.text);
         } else if (c.values[0] == net::box::kWorldClickDoor || c.values[0] == net::box::kWorldClickObject) {
             // A door or ground object, as the window's click_world: what the box's cursor holds decides (a key used
             // on the door, another item dropped on the ground after asking, as the window's click).

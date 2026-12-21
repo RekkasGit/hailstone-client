@@ -182,3 +182,34 @@ TEST_CASE("Box launcher: an entry starts as a window, or with headless as a box 
     CHECK(std::filesystem::path(select[0]).filename() == "hailstone_box");
     CHECK(std::find(select.begin(), select.end(), "--no-enter") != select.end());
 }
+
+TEST_CASE("Box launcher: this window plays the first entry that is not a box; a set of boxes alone leaves it the launcher") {
+    // acct0 a box, acct1 a window, acct2 a box: this window plays acct1, first in the launch; the boxes start on their
+    // own, in the set's order.
+    BoxSet set = set_of(3, BoxPacing::Delay, 5);
+    set.entries[0].headless = true;
+    set.entries[2].headless = true;
+    BoxLauncher l;
+    CHECK(l.start(set, true, t0));
+    REQUIRE(l.windows().size() == 3);
+    CHECK(l.windows()[0].self);
+    CHECK(l.windows()[0].entry.username == "acct1");
+    CHECK(l.windows()[1].entry.username == "acct0");
+    CHECK(l.windows()[2].entry.username == "acct2");
+    CHECK_FALSE(l.windows()[1].self);
+    CHECK_FALSE(l.windows()[2].self);
+
+    // Boxes alone: nobody is this window's (it shows them), whatever the set says.
+    set.entries[1].headless = true;
+    BoxLauncher boxes;
+    CHECK_FALSE(boxes.start(set, true, t0));
+    REQUIRE(boxes.windows().size() == 3);
+    CHECK(std::ranges::none_of(boxes.windows(), [](const BoxLauncher::Window& w) { return w.self; }));
+    CHECK(boxes.windows()[0].entry.username == "acct0");
+
+    // A set kept as the launcher: nobody plays here, a window entry included.
+    set.entries[1].headless = false;
+    BoxLauncher kept;
+    CHECK_FALSE(kept.start(set, false, t0));
+    CHECK(std::ranges::none_of(kept.windows(), [](const BoxLauncher::Window& w) { return w.self; }));
+}

@@ -462,7 +462,10 @@ today and drops), and the copy's own lines are dropped:
 2. On the pass it switches to attached: the ring, then every new line in the stream after that pass's packets. After a
    catch-up while attached (a resync) the ring goes again. The ring's lines carry no bubble speech.
 3. The display gives each line to its chat windows once, by its number (`BoxCopies::take_chat`), as the window's own
-   connection's lines (`poll_chat`); a line it had already (the ring again) is skipped.
+   connection's lines (`poll_chat`); a line it had already (the ring again) is skipped. Its chat starts empty for each
+   showing (`hide_box` clears it), so a new attach forgets the numbers given (2026-12-21: before, a hide and show left
+   the chat empty until new lines came). The box's chat layout comes after the ring: the lines held then are routed
+   again by it (`take_chat_layout`), so each is in the box's own tab (a plugin output tab among them).
 4. A detached box's lines go nowhere, but stay in its ring for the next attach.
 
 The alternative is the copy's decoded chat plus a snapshot of the box's: simpler, but it misses every line the box's
@@ -892,6 +895,14 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   and a social's sight checks) and Shadow Step's world on its zone, doors and boats (no animated objects), and the
   trader stall probe (`/trader`). `/report` reads the box's chat windows: its UI host's view keeps the last 1000
   lines, routed as the window's (`chat_visible_text`), less what `/filter` hides.
+- A right click on a spawn (2026-12-21): picked on the display, sent with its mouse options (consider, corpse
+  consider, the player menu) as WorldClick 5; the box does the window's right click (a merchant, banker or trainer,
+  a corpse's loot, a consider, Hailstone's player menu at the display's mouse). Not yet: placed items, a real estate
+  NPC's item menu, click to move's walk first. The box's ImGui windows (the plugins' and scripts': E3's) keep their
+  places in the character's hailstone-windows.ini, as the window's; a box never shown writes nothing there.
+- The chat server (2026-12-21): the character's one UCS session is the box's. The display's copy is an observer and
+  connects nowhere: it took the chat server's address from the forwarded OP_SetChatServer2 and logged in too, and the
+  server, which allows one session a character, dropped one and then the other every five seconds.
 - The cursor is the display's (2026-12-21): it draws the item or money held (its copy's cursor), and what the box's
   windows put on the box's cursor that the copy never has (a hot button: `/hotbutton`'s social, a drag from the
   Actions window; a book spell) from the box's frame (`net::box::UiFrame::cursor`: its icon by number and its label),
