@@ -78,8 +78,8 @@ bool all_digits(std::string_view s) {
 }
 
 // A run log's name taken apart: <prefix><name>.log, the prefix being <YYYYMMDD-HHMMSS>-<pid> and the name starting
-// with '-' (the run's start-up file: -hailstone, -viewer, -box) or '_' (a character's: _Bob_server). '-' sorts before '_',
-// so each run's start-up file comes first among its files.
+// with '-' (the run's start-up file: -hailstone, -viewer, -box) or '_' (a character's: _Bob_server). '-' sorts
+// before '_', so each run's start-up file comes first among its files.
 struct RunLogName {
     std::string prefix; // "20261217-140322-12345"
     std::string name;   // "-hailstone", "_Bob_server"
@@ -131,9 +131,9 @@ std::vector<RunLog> list_run_logs(const std::filesystem::path& dir) {
     return logs;
 }
 
-// Of each name (the start-up's, each character's, the viewer's, a headless box's), the newest few stay, and so does any written in the
-// last day (its client may still be running; on Linux and macOS a removed file it writes would vanish with its
-// lines). A file still open on Windows stays, and goes at a later start.
+// Of each name (the start-up's, each character's, the viewer's, a headless box's), the newest few stay, and so does
+// any written in the last day (its client may still be running; on Linux and macOS a removed file it writes would
+// vanish with its lines). A file still open on Windows stays, and goes at a later start.
 void remove_old_run_logs(const std::filesystem::path& dir) {
     constexpr std::size_t kKeptPerName = 5;
     const auto day_ago = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
@@ -406,19 +406,20 @@ std::string console_status_text(std::span<const std::string> lines, int columns,
     if (n == 0 || rows < n + 2 || columns < 10) {
         if (region.rows == 0) return out;
         // The region back to the whole console (DECSTBM homes the cursor: saved and restored), the lines cleared.
-        out = "\0337\033[r";
+        out = "\033" "7\033[r";
         for (int i = 0; i < region.lines; ++i) out += std::format("\033[{};1H\033[2K", region.rows - region.lines + 1 + i);
-        out += "\0338";
+        out += "\033" "8";
         region = {};
         return out;
     }
     if (rows != region.rows || n != region.lines) {
         // Rows made free below the cursor (line feeds, then back up: at the bottom they scroll), then the region:
         // every row above the status lines.
-        out = std::string(static_cast<std::size_t>(n), '\n') + std::format("\033[{}A\0337\033[1;{}r\0338", n, rows - n);
+        out = std::string(static_cast<std::size_t>(n), '\n') +
+              std::format("\033[{}A\033" "7\033[1;{}r\033" "8", n, rows - n);
         region = {rows, n};
     }
-    out += "\0337";
+    out += "\033" "7";
     for (int i = 0; i < n; ++i) {
         // Colour codes (SGR, ESC [ digits and ; ... m) are kept and take no column; any other control character is left
         // out. The colour is reset at the end, so a line cut short leaves none behind.
@@ -443,7 +444,7 @@ std::string console_status_text(std::span<const std::string> lines, int columns,
         }
         out += std::format("\033[{};1H\033[2K{}\033[0m", rows - n + 1 + i, line);
     }
-    out += "\0338";
+    out += "\033" "8";
     return out;
 }
 

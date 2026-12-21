@@ -84,21 +84,21 @@ TEST_CASE("Box console stats: the status lines' VT text keeps them on the last r
     const std::vector<std::string> two = {"link", "zone"};
     // First: two rows made free, the region every row above them, then each line on its row.
     CHECK(log::console_status_text(two, 80, 25, region) ==
-          "\n\n\033[2A\0337\033[1;23r\0338\0337\033[24;1H\033[2Klink\033[0m\033[25;1H\033[2Kzone\033[0m\0338");
+          "\n\n\033[2A\033" "7\033[1;23r\033" "8\033" "7\033[24;1H\033[2Klink\033[0m\033[25;1H\033[2Kzone\033[0m\033" "8");
     CHECK(region.rows == 25);
     CHECK(region.lines == 2);
     // Again at the same size: the lines alone, cut to the width, control characters left out.
     const std::vector<std::string> odd = {"a\tb\nc", std::string(100, 'x')};
     CHECK(log::console_status_text(odd, 20, 25, region) ==
-          "\0337\033[24;1H\033[2Kabc\033[0m\033[25;1H\033[2K" + std::string(19, 'x') + "\033[0m\0338");
+          "\033" "7\033[24;1H\033[2Kabc\033[0m\033[25;1H\033[2K" + std::string(19, 'x') + "\033[0m\033" "8");
     // Colour codes kept, taking no column; another escape left out.
     const std::vector<std::string> colored = {"\033[1;36mab\033[0m\033]0;x", "z"};
     CHECK(log::console_status_text(colored, 12, 25, region) ==
-          "\0337\033[24;1H\033[2K\033[1;36mab\033[0m]0;x\033[0m\033[25;1H\033[2Kz\033[0m\0338");
+          "\033" "7\033[24;1H\033[2K\033[1;36mab\033[0m]0;x\033[0m\033[25;1H\033[2Kz\033[0m\033" "8");
     // Resized: the region set again.
-    CHECK(log::console_status_text(two, 80, 30, region).starts_with("\n\n\033[2A\0337\033[1;28r\0338"));
+    CHECK(log::console_status_text(two, 80, 30, region).starts_with("\n\n\033[2A\033" "7\033[1;28r\033" "8"));
     // Taken away: the region reset, both rows cleared; once only.
-    CHECK(log::console_status_text({}, 80, 30, region) == "\0337\033[r\033[29;1H\033[2K\033[30;1H\033[2K\0338");
+    CHECK(log::console_status_text({}, 80, 30, region) == "\033" "7\033[r\033[29;1H\033[2K\033[30;1H\033[2K\033" "8");
     CHECK(region.rows == 0);
     CHECK(log::console_status_text({}, 80, 30, region).empty());
 }
