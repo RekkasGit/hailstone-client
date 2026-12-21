@@ -25,6 +25,7 @@
 #include "assets/object_animation.h"
 #include "assets/zone_flora.h"
 #include "render/culling.h"
+#include "render/detail_reach.h"
 #include "render/gpu.h"
 #include "render/horizon.h"
 #include "render/light_grid.h"
@@ -235,6 +236,9 @@ public:
     static PreparedLand prepared_land(const Prepared& prepared);
     // Opaque cover-map triangles before culling, counting every placement.
     static std::size_t prepared_cover_triangles(const Prepared& prepared);
+    // The detail layers' triangles that draw() would not leave out as too far from `eye` (detail_shows), before the
+    // frustum.
+    static std::size_t prepared_detail_triangles(const Prepared& prepared, glm::vec2 eye, float fog_end);
 
     ZoneRenderer(VkContext& vk, const assets::Zone& zone, const std::filesystem::path& shader_dir,
                  const ZoneRenderOptions& options = {});
@@ -519,6 +523,7 @@ private:
         bool sways = false; // some of its vertices sway in the wind
         std::uint32_t instance = 0; // in the instance buffer (0: the identity, the zone's own geometry)
         std::uint32_t instance_count = 1; // neighbouring identical static props may share a culling box
+        DetailBox detail; // a detail layer's chunk: round its batches' boxes
     };
     static void collect_point_reach(const Draw& solid, std::span<const Draw> draws, std::span<const Chunk> chunks,
                                     const glm::vec3& light, float radius, PointReach& out, bool cached);

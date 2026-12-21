@@ -525,6 +525,16 @@ std::size_t ZoneRenderer::prepared_cover_triangles(const Prepared& p) {
     return total;
 }
 
+std::size_t ZoneRenderer::prepared_detail_triangles(const Prepared& p, glm::vec2 eye, float fog_end) {
+    std::size_t total = 0;
+    for (const Draw& d : p.draws) {
+        if (d.mode != kWldDetail) continue;
+        for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i)
+            if (detail_shows(p.chunks[i].detail, eye, fog_end)) total += p.chunks[i].index_count / 3;
+    }
+    return total;
+}
+
 std::size_t ZoneRenderer::prepared_bytes(const Prepared& p) {
     std::size_t n = p.vertices.size() * sizeof(ZoneGpuVertex) + p.indices.size() * sizeof(std::uint32_t) +
                     p.instances.size() * sizeof(GpuInstance);
@@ -2271,6 +2281,13 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 lo = glm::min(lo, v.position - r);
                 hi = glm::max(hi, v.position + r);
             }
+            DetailBox detail; // never far but for a detail layer
+            if (d.mode == kWldDetail) {
+                // append_details: the batch's box in uv2 (min) and light_or_sway (max).
+                detail = {vertices[idx[0]].uv2, glm::vec2(vertices[idx[0]].light_or_sway)};
+                for (int k = 1; k < 3; ++k)
+                    detail = join_detail(detail, {vertices[idx[k]].uv2, glm::vec2(vertices[idx[k]].light_or_sway)});
+            }
             bool fresh = t == 0;
             if (separate && idx[0] >= next_base) {
                 fresh = true;
@@ -2289,6 +2306,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 c.first_index = d.first_index + t * 3;
                 c.box_min = lo;
                 c.box_max = hi;
+                c.detail = detail;
                 prep.chunks.push_back(c);
                 chunk_cells.push_back(sorted ? keys[t] : 0);
             }
@@ -2297,6 +2315,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             c.sways |= sways;
             c.box_min = glm::min(c.box_min, lo);
             c.box_max = glm::max(c.box_max, hi);
+            if (d.mode == kWldDetail) c.detail = join_detail(c.detail, detail);
         }
         d.chunk_count = static_cast<std::uint32_t>(prep.chunks.size()) - d.first_chunk;
         for (std::uint32_t i = 0; i < d.chunk_count; ++i) {
@@ -3285,6 +3304,10 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
         bind_draw(cmd, d, draw_flags(d, copies), time_ms);
     };
     const auto seen = [&](const Chunk& c) { return box_in_frustum(frustum, Box{c.box_min, c.box_max}); };
+    // A detail layer past its reach has alpha 0 at every vertex (zone.vert): not drawn. The eye and the fog are
+    // begin_draw's, the shader's own.
+    const glm::vec2 eye(scene_.camera_pos);
+    const auto detail_seen = [&](const Chunk& c) { return seen(c) && detail_shows(c.detail, eye, scene_.fog.y); };
     const auto ordinary_draw = [&](const Draw& d) {
         if ((d.distant || d.land_trees) && !show_distant_) return;
         if (prepassed && visibility_ && visibility_frame_ == vk_.frames_begun() && in_depth_prepass(d)) {
@@ -3294,7 +3317,10 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
             }
             return;
         }
-        draw_chunks(cmd, d, Counted::Scene, seen, [&] { bind(d); }, kSceneLod);
+        if (d.mode == kWldDetail)
+            draw_chunks(cmd, d, Counted::Scene, detail_seen, [&] { bind(d); }, kSceneLod);
+        else
+            draw_chunks(cmd, d, Counted::Scene, seen, [&] { bind(d); }, kSceneLod);
     };
 
     // Leave water and the layered ground to their own passes. Collect only visible alpha geometry,
