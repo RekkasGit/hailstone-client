@@ -932,9 +932,16 @@ its depth, so step 4 can tell a last-frame sample that was hidden behind somethi
 
 #### Frame generation: holes and cracks
 
-A place nothing landed on is being covered. It takes the motion and depth of the farthest mark bordering it, searched
-in eight directions out to 32 pixels, and is flagged, so the synthesis takes it from the last frame alone; with no mark
-near, it is flagged with no motion.
+A place nothing landed on is being covered. A small search in eight directions out to 32 pixels finds the farthest
+mark bordering it, only to choose the hole's depth (the background's, not whatever covers it). The hole's motion is
+worked out analytically from the camera's turn between the two frames (`render::reprojection`, the same matrix the
+temporal upscaler's motion comes from) at that depth, by fixed-point steps back from the hole's midpoint to the
+current-frame source point the synthesis samples (`uc = uv - 0.5 * motion(uc, d)`); a camera turn moves nearly every
+depth alike, where copying a border pixel's constant motion across the hole stretched it. The hole is flagged so the synthesis takes it from the last frame alone. With no mark near, it
+uses far depth 0 (sky) and the same analytic motion, flagged separately from a marked hole so depth 0 stays a real
+depth rather than "no mark". If that analytic reprojection fails there (the point lands behind the previous camera
+or is non-finite), the no-mark hole is flagged on its own (z = 3, no analytic motion) and the synthesis uses the
+neutral previous-picture-at-`uv` fallback directly, skipping the hidden check and search.
 
 A crack is not a hole: same-surface marks (depths within 5 %) up to four pixels away on two opposite sides mean a
 surface whose pixels spread apart (a character turning or nearing the camera). A crack takes the nearer side's motion
@@ -945,22 +952,29 @@ thin figure, a hole after all. Treating cracks as holes sprinkles characters wit
 
 Each pixel samples this frame (back along the motion) and the last one (forward). Of the 3 x 3 motion texels round the
 pixel it takes the one along which the frames agree best, nearer ones favoured (the background's motion would cut out
-a thin figure such as a sword). Then:
+a thin figure such as a sword). Each neighbour's crack flag is checked against this frame's depth before its motion is
+used, so a neighbour that is really background behind a thin figure is treated as a hole and skipped. Then:
 
 - **Frames agree:** blend by the time.
-- **Flagged:** the last frame; where the last frame had something nearer there, this frame along the motion when
-  nothing nearer covers it.
+- **Flagged hole:** the last frame; where the last frame had something nearer there, this frame along the motion when
+  nothing nearer covers it. Depth 0 is sky or far, a real depth; the previous frame's keys alone say whether there was
+  anything there.
 - **In neither frame** (background between a character's legs; behind a thin sword): the nearest background sample of
-  either frame, out to 64 pixels in eight directions. A smaller, one-frame search draws a second leg.
+  either frame, searched in eight directions out to a radius scaled by the full motion length (next power of two from
+  64 up to 512 pixels). A "clear" sample must have no nearer current-depth neighbour in its 3 x 3 texels, so an
+  upscaled character's outline is not taken as background. If no clear sample is found, the last picture at the
+  output pixel is used, never a sample known to be hidden or a known coverer. A smaller, one-frame search draws a
+  second leg.
 - **Seen through a glass shield:** counts as covered, or a second shield appears beside it.
 - **Came out from behind:** a last-frame sample landing where something nearer was then takes this frame, however
   alike the colours.
-- **At an edge:** a this-frame sample at the edge of something nearer takes the last frame, or the anti-aliased
-  outline draws a second one beside it.
+- **At an edge:** a this-frame sample at the edge of something nearer (including in the 3 x 3 current depth round
+  it) takes the last frame, or the anti-aliased outline draws a second one beside it.
 - **Other disagreement** was uncovered: this frame.
 - **Off screen:** the other frame.
-- **Reactive mask** (particles, spells, rain: no motion of their own): this frame along the motion, not two copies. Its
-  pull is left out in a hole, where this frame shows what covers the place.
+- **Reactive mask** (particles, spells, rain: no motion of their own): this frame along the motion, not two copies. The
+  mask is read at the current frame's source point (`uc`, where this frame is sampled), and its pull is left out in a
+  hole, where this frame shows what covers the place.
 
 #### Frame generation: presenting
 
@@ -973,8 +987,7 @@ free.
 
 - a cut, reset or resize, or the first frame after one;
 - a camera snap over 8 units (`kFrameGenMaxStep`: the chase camera pushed in by a tree, or zoomed); running moves it a
-  unit or two a frame.
-
+  unit or two a frame;
 The real frame is then shown twice (`frame_gen_repeat`), keeping two images a frame, so the cut adds no hitch.
 
 #### Frame generation: cost and limits
