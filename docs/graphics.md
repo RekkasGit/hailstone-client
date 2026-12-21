@@ -2788,6 +2788,40 @@ stand out bright against the walls.
 One probe serves every character and door in view (the player's place). At character select and creation it is the
 model's place.
 
+#### Modern lighting: armor minimum brightness and dye boost
+
+Hailstone's own, both off by default (Options → Graphics, Lighting: Armor Minimum Brightness, Dye
+Boost).
+
+- **Why:** the original lit characters with their own ambient, sun and up to three lights, clamped to 1, without the
+  zone's vertex colours (`RenderEffects/SPL/SkinMesh*.fxo`). The source of the ambient is unknown. Hailstone lights
+  them with the baked light where they stand (the ambient probe, above), a quarter of full light in the Bazaar's
+  market hall. In linear light that leaves bright skin readable, but a dark dye (50, 25, 25) falls nearly to black,
+  and the haze's faint grey then outweighs it.
+- **Armor Minimum Brightness** (`display.armor_min_brightness`, 0 .. 50 % of white): how dark worn armour may be
+  shown. The shader blurs the armour's colour (a mip three levels above the smallest, 4 x 4 texels across the texture,
+  times the dye) and multiplies it by the light; where that is darker in luminance than the level, the light grows
+  just enough to reach it (`armor_brightness_gain` in `shaders/actor.frag`, `render::armor_brightness_gain`), at most
+  32 times. The blur keeps the piece's pattern and lets its darkest lines stay darker; a dark piece next to a light one
+  gets more help. Modern lighting compares in linear light, before haze and tone mapping, the level converted from
+  sRGB; classic in its own sRGB values. Where light already shows the armour brighter, as in daylight, nothing
+  changes; in shade under the level the armour sits at it, so its shading flattens there.
+  `assets::Material::armor` marks the pieces: a classic model's armour-slot material with an armour variant on, its
+  helm and robe. On a Luclin model (`assets::luclin_armor_piece`, set as each material is swapped in): a piece with an
+  armour variant on, whole when it has no tint layer (plate and Velious armour on a Luclin body are one texture), a
+  helm included; and a variant-00 body piece with a tint layer, whose alpha says how much of each texel is clothing.
+  At partially transparent edges only the clothing contributes extra light, in proportion to its coverage.
+  Attached armour models are marked whole (`assets::armor_attachment`: the `IT<number>` pieces, such as a Luclin body's
+  plate and chain breastplate, shoulder pads and bracers, and helms; hero's forge pieces too), and so is a classic
+  model's helm item. The classic Luclin hair and beards are `IT<number>` models too, but come through
+  `game::ActorEnv::attach_feature`, which never marks armour. Bare skin, faces, hair, beards, facial attachments and
+  held weapons are left as they are. EQG body models' own materials are not marked.
+- **Dye Boost** (`display.dye_boost`, `render::boosted_dye`): an armour tint darker than this share of mid grey
+  (128) in luminance is scaled up to it, its hue kept, at most four times and no channel past 255.
+- The push block's `material.w` carries the part's flags (`render::actor_part_flags`): bit 0 the fog range, bit 1
+  armour. The level travels in `SceneLighting::to_light.w`. The model viewer takes both options in its default
+  classic lighting and with `--lighting modern`.
+
 #### Modern lighting: indoor follow-up
 
 Open, from the Forgotten Halls comparison:
@@ -3973,6 +4007,8 @@ labels.
 | `display.carried_light` | 0 .. 300 | 100 | how bright carried lights are, the player's and every carrier's, percent (Carried Light); 0 none; modern only |
 | `display.carried_light_reach` | 25 .. 200 | 100 | how far carried lights reach, percent of their radius (Carried Light Reach); modern only |
 | `display.carried_light_stacking` | 0 .. 100 | 0 | where carried lights overlap, how much the others add to the brightest, percent (Carried Light Stacking); 0 the brightest alone, 100 they all add; modern only |
+| `display.armor_min_brightness` | 0 .. 50 | 0 | how dark worn armour may be shown, percent of white: its blurred colour times its light (Armor Minimum Brightness; Modern lighting: armor minimum brightness and dye boost); skin and faces as they are; 0 off; every lighting mode; viewer `--armor-min-brightness` |
+| `display.dye_boost` | 0 .. 100 | 0 | the darkest armour tints raised to this percent of mid grey in luminance, hue kept (Dye Boost); 0 off; viewer `--dye-boost` |
 | `display.character_effect_lights` | 0 .. 32 | 32 | how many lights the effects on characters and their held items give, each of the EDD's and the WLD clouds', the strongest near the camera (Character Effect Lights); 0 none; modern only |
 | `display.lamp_light_distance` | 100 .. 1500 | 600 | Lamp Light Distance in units from the camera to a light's sphere for characters, objects and plants. Modern terrain uses the grid at any distance. |
 | `display.baked_lamp_light` | 0 .. 300 | 100 | how strong the zone's lamps are, percent (Baked Lamp Light): the baked colour's lamps' part indoors and by night, and their real light on characters and in their pools; modern only |

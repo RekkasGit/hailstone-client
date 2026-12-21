@@ -889,6 +889,7 @@ int ClientApp::run() {
                 if (actor_renderer_) {
                     // The actor clip uses the original Yon even with the modern lighting's longer view.
                     actor_renderer_->set_actor_clip(game::actor_clip_distance(actor_clip_plane_, view_.far_plane));
+                    actor_renderer_->set_dye_boost(dye_boost_);
                     update_market_hidden(in_game);
                     actor_renderer_->set_hidden_spawns(&market_hidden_);
                     actor_renderer_->set_shadow_reach(camera_.position, game::shadow_clip_distance(shadow_clip_plane_));

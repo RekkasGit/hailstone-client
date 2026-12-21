@@ -2618,6 +2618,11 @@ private:
     // How many lights the characters' own effects give, each of the EDD's and the clouds' (display.character_effect_lights,
     // 0..game::kMaxCharacterEffectLights; scene_lighting).
     int character_effect_lights_ = game::kDefaultCharacterEffectLights;
+    // Hailstone's own, for dark dyes (docs/graphics.md "Armor minimum brightness and dye boost"), percent, 0 off: how
+    // dark worn armour may be shown, a share of white (display.armor_min_brightness, 0..50; SceneLighting::to_light.w),
+    // and how far the darkest armour tints are raised (display.dye_boost; render::boosted_dye).
+    int armor_min_brightness_ = 0;
+    int dye_boost_ = 0;
     // The fog bank past an outdoor zone's edge (render/zone_fog.h); display.zone_fog. The land's build its field was
     // last made from (the zone renderer's; a new one, or none, uploads it again).
     bool edge_fog_ = true;
