@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Boxes shown in a window: switching between boxes whose characters use different texture packs no longer reloads a pack each time. The last two packs stay loaded, with their M2 tables and archives or CASC install, so going back to one is as quick as to a box without a pack (before, about 2.5 s with a CASC install).
 - Boxes: MacroQuest's player commands now work in a box, as in a window: `/removebuff`, `/removepetbuff`, `/removeaura`, `/removelev`, `/makemevisible`, `/memspell`, `/itemnotify`, `/notify`, `/nomodkey`, `/shiftkey`, `/ctrlkey`, `/click`, `/popupecho` and `/luasocial`. Before, a box answered them (E3's `/removebuff` among them) with "That is not a valid command".
 - Chat: "That is not a valid command" now names the line that was refused (`That is not a valid command [/foo]. Please use /help.`), so a script's or plugin's bad command can be found.
 - Boxes: a box now sends its character's blocked buffs to the server at each zone-in and saves changes to them, as a window does. Before, its list was empty (shown on the window too), so the server blocked nothing for it.

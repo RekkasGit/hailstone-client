@@ -1052,7 +1052,10 @@ void ClientApp::apply_settings() {
     // display.texture_folder: replacement textures (assets/texture_overrides.h), read as each zone loads.
     std::filesystem::path textures =
         assets::texture_folder_setting(config_.get_string("display.texture_folder", ""), platform::textures_dir());
-    if (textures != assets::texture_overrides().folder() || !settings_applied_) assets::texture_overrides().set_folder(textures);
+    // A character's own pack, as a box shown takes its character's: the pack before kept (use_folder), so going back
+    // and forth between two boxes reads neither again.
+    if (!settings_applied_) assets::texture_overrides().set_folder(textures);
+    else assets::texture_overrides().use_folder(textures);
     assets::texture_overrides().set_material_maps(config_.get_bool("display.material_maps", true));
     // display.animation_packs: the player's animation packs (assets/animation_packs.h), first wins; models built
     // from now on take their clips (a zone's models are built as it loads).
