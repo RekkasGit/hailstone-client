@@ -4407,3 +4407,71 @@ TEST_CASE("mock server: /time reports the advancing game hour and the local time
     CHECK(lines[1].text.starts_with("LOCAL "));
     CHECK(lines[1].text.size() > std::strlen("LOCAL "));
 }
+
+TEST_CASE("mock server: an item preview request is answered with the held item; an unknown id gets nothing") {
+    Rig rig;
+    REQUIRE(rig.to_zone());
+    const net::Item* sword = rig.conn.inventory().at(net::ItemSlot::possessions(net::kSlotPrimary));
+    REQUIRE(sword);
+    // Alt + right click (Send_OP_ItemPreviewRequest): the mock answers on the same opcode, as EQEmu's
+    // Handle_OP_ItemPreview, and the preview has the item.
+    rig.conn.preview_item(sword);
+    CHECK(rig.conn.item_preview().open);
+    REQUIRE(rig.until([&] { return rig.server.item_previews == 1; }));
+    REQUIRE(rig.until([&] { return rig.conn.item_preview().item.has_value(); }));
+    CHECK(rig.conn.item_preview().item->id == 1001);
+    CHECK(rig.conn.item_preview().item->name == "Short Sword");
+
+    // An id the character does not hold: no answer, the count stays.
+    rig.conn.preview_item_id(999999);
+    CHECK_FALSE(rig.until([&] { return rig.server.item_previews != 1; }, std::chrono::milliseconds(300)));
+}
+
+TEST_CASE("mock server: a character's spells fill its book and gems in order; a report's text is kept") {
+    MockConfig config = MockConfig::standard();
+    config.characters[0].spells = {200, 14};
+    std::vector<std::string> said;
+    config.on_report = [&](const std::string& text) { said.push_back(text); };
+    Rig rig(std::move(config));
+    REQUIRE(rig.to_zone());
+    REQUIRE(rig.conn.profile());
+    const auto& p = *rig.conn.profile();
+    REQUIRE(p.mem_spells.size() >= 3);
+    CHECK(p.mem_spells[0] == 200);
+    CHECK(p.mem_spells[1] == 14); // (Strike: a nuke, which needs its target in sight)
+    CHECK(p.mem_spells[2] == 0xffffffffu);
+    REQUIRE(p.spell_book.size() >= 3);
+    CHECK(p.spell_book[0] == 200);
+    CHECK(p.spell_book[1] == 14);
+    CHECK(p.spell_book[2] == 0xffffffffu);
+
+    rig.conn.send_command("/report Guard_Bob");
+    REQUIRE(rig.until([&] { return rig.server.reports.size() == 1; }));
+    CHECK(rig.server.reports[0].starts_with("Guard_Bob|Gennro|"));
+    REQUIRE(said.size() == 1);
+    CHECK(said[0] == rig.server.reports[0]);
+}
+
+TEST_CASE("mock server: with xtarget_slots the extended target list is sent at zone-in and a slot request answered") {
+    MockConfig config = MockConfig::standard();
+    config.xtarget_slots = 5;
+    Rig rig(std::move(config));
+    REQUIRE(rig.to_zone());
+    REQUIRE(rig.until([&] { return rig.conn.xtargets().slots.size() == 5; }));
+    CHECK(rig.conn.xtargets().slots[0].spawn_id == 0);
+    // A specific NPC by name (as /xtarget set 1 Guard_Bob, or the window's "set current target"): its spawn.
+    std::uint32_t bob = 0;
+    for (const auto& [id, s] : rig.conn.world().spawns)
+        if (s.name == "Guard_Bob") bob = id;
+    REQUIRE(bob != 0);
+    rig.conn.xtarget_request(0, 3, "Guard_Bob");
+    REQUIRE(rig.until([&] { return rig.conn.xtargets().slots[0].spawn_id == bob; }));
+    CHECK(rig.conn.xtargets().slots[0].name == "Guard_Bob");
+    CHECK(rig.conn.xtargets().slots[0].status != 0);
+    // A name not in the zone: the slot comes back empty (and a specific NPC slot turns back into an auto hater).
+    const int before = rig.server.xtarget_requests;
+    rig.conn.xtarget_request(1, 3, "Nobody_Here");
+    REQUIRE(rig.until([&] { return rig.server.xtarget_requests == before + 1; }));
+    REQUIRE(rig.until([&] { return rig.conn.xtargets().slots[1].type == 1; }));
+    CHECK(rig.conn.xtargets().slots[1].spawn_id == 0);
+}

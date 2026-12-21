@@ -49,6 +49,9 @@ struct Options {
     int class_ = 2; // a cleric: the profile memorizes Minor Healing in the first gem
     float wander = 40.0f; // how far an NPC goes from where it stands
     std::vector<std::string> doors; // --door: models of the zone's own objects placed as doors near the character
+    // --spell: the book's spells and gems after Minor Healing (200) and Strike (14, a nuke: it needs its target in
+    // sight, which a heal does not)
+    std::vector<std::uint32_t> spells{200, 14};
 };
 
 void usage() {
@@ -63,6 +66,8 @@ void usage() {
         "  --chat-every S     a chat line every S seconds (default 5; 0 none)\n"
         "  --npcs N           NPCs wandering near the character (default 6)\n"
         "  --class N          the characters' class (default 2, cleric: the first gem's Minor Healing casts)\n"
+        "  --spell ID         a spell for the book and the next gem, after Minor Healing (200) and Strike (14, which\n"
+        "                     needs its target in sight); again for more, 12 gems at most\n"
         "  --door MODEL       a door of that model of the zone's objects, in a row 12 north of the character; again\n"
         "                     for more (North Qeynos has DOOR1 and DOOR2: --zone qeynos2 --door DOOR1 --door DOOR2).\n"
         "                     A click opens it, the next closes it\n"
@@ -281,6 +286,8 @@ public:
             return std::optional(std::chrono::milliseconds(s ? s->cast_time : 3000u));
         };
         c.server_name = "Mock EQEmu";
+        c.xtarget_slots = 5; // (the extended target window's slots: a list of five, answered by name)
+        c.on_report = [](const std::string& text) { std::printf("mock: report: %s\n", text.c_str()); };
         const std::uint16_t zone_id = zone_id_of(opt_.zone);
         if (!zone_id) {
             std::printf("mock: %s is no zone the client knows\n", opt_.zone.c_str());
@@ -292,6 +299,7 @@ public:
             ch.zone_id = zone_id;
             ch.class_ = static_cast<std::uint8_t>(opt_.class_);
             ch.inventory = starter_inventory();
+            ch.spells = opt_.spells; // (the first 12 memorized; the book holds them all)
             c.characters.push_back(ch);
         }
         c.zones[zone_id] = make_zone(zone_id, place.value_or(std::array<float, 3>{0, 0, 0}));
@@ -545,6 +553,7 @@ int main(int argc, char** argv) {
             else if (a == "--npcs") o.npcs = std::stoi(std::string(value()));
             else if (a == "--class") o.class_ = std::clamp(std::stoi(std::string(value())), 1, 16);
             else if (a == "--door") o.doors.emplace_back(value());
+            else if (a == "--spell") o.spells.push_back(static_cast<std::uint32_t>(std::stoul(std::string(value()))));
             else {
                 usage();
                 return a == "--help" || a == "-h" ? 0 : 2;

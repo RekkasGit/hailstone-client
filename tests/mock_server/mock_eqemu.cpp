@@ -544,6 +544,7 @@ void MockEqServer::send_zone_in(const MockCharacter& c, const MockZone& z) {
     spec.z = z.start_z;
     spec.heading = z.start_heading;
     spec.crystals = c.crystals;
+    spec.spells = c.spells;
     zone.send_reliable(build_player_profile(spec));
 
     Spawn own = make_spawn(c.name, config.own_spawn_id, 0, c.race, z.start_x, z.start_y, z.start_z, z.start_heading);
@@ -565,6 +566,12 @@ void MockEqServer::send_zone_in(const MockCharacter& c, const MockZone& z) {
     for (const auto& s : z.spawns) zone.send_reliable(encode(s));
     zone.send_reliable(encode(TimeOfDay{12, 30, 5, 6, 3200}));
     zone.send_reliable(encode_char_inventory(c.inventory));
+    if (config.xtarget_slots) {
+        // Every slot empty, as a list a zone-in starts with.
+        std::vector<XTargetEntry> slots(config.xtarget_slots);
+        for (std::size_t i = 0; i < slots.size(); ++i) slots[i].slot = static_cast<std::int32_t>(i);
+        zone.send_reliable(xtarget_response(config.xtarget_slots, slots));
+    }
     held_ = c.inventory;
     ground_.clear();
     zone.send_reliable(encode(Weather{0xff, 0, 0}));
@@ -736,6 +743,64 @@ void MockEqServer::on_zone_packet(const AppPacket& p) {
         zone.send_reliable(encode_item_packet(false, ItemPacket{kItemPacketTrade, std::move(item), 0, {}, {}}));
         break;
     }
+    case Op::ItemPreviewRequest: {
+        // Client::Handle_OP_ItemPreview: the item looked up by its id (the request's first u32; EQEmu reads nothing
+        // else) and sent back serialized on the same opcode. EQEmu takes it from its item table; the mock has none,
+        // so the items the character holds stand in for it. An id it does not know gets no answer, as EQEmu's.
+        if (p.data.size() < 4) break;
+        ByteReader r(p.data);
+        const auto* item = find_held(r.le<std::uint32_t>());
+        if (!item) break;
+        ItemPreviewReply reply;
+        reply.item = *item;
+        reply.item.slot = {};
+        ++item_previews;
+        zone.send_reliable(encode(reply));
+        break;
+    }
+    case Op::XTargetRequest: {
+        // EQEmu's Client::Handle_OP_XTargetRequest, enough for the mock: {u32 1, u32 slot, u32 type, name}. A player
+        // or NPC slot (2, 3) by name takes that spawn of the zone; any other answer is the slot empty. Answered with
+        // the one slot (OP_XTargetResponse: the list's size, then the slot).
+        if (!config.xtarget_slots || p.data.size() < 12) break;
+        ByteReader r(p.data);
+        (void)r.le<std::uint32_t>();
+        const auto slot = r.le<std::uint32_t>();
+        const auto type = r.le<std::uint32_t>();
+        std::string name;
+        while (!r.empty()) {
+            const auto ch = r.le<std::uint8_t>();
+            if (ch == 0) break;
+            name.push_back(static_cast<char>(ch));
+        }
+        ++xtarget_requests;
+        if (slot >= config.xtarget_slots) break;
+        XTargetEntry e;
+        e.slot = static_cast<std::int32_t>(slot);
+        if (type == 2 || type == 3) {
+            const MockZone& z = config.zones.at(current_zone_);
+            for (const auto& sp : z.spawns)
+                if (sp.name == name) {
+                    e.spawn_id = sp.spawn_id;
+                    e.status = 1;
+                    e.name = name;
+                    break;
+                }
+        }
+        zone.send_reliable(xtarget_response(config.xtarget_slots, {e}));
+        break;
+    }
+    case Op::Report: {
+        // EQEmu's Client::Handle_OP_Report keeps the report (a GM reads it); the mock keeps its text, and says it.
+        std::string text;
+        for (const std::byte b : p.data) {
+            if (b == std::byte{0}) break;
+            text.push_back(static_cast<char>(b));
+        }
+        if (config.on_report) config.on_report(text);
+        reports.push_back(std::move(text));
+        break;
+    }
     case Op::DeleteSpawn:
         ++own_delete_spawns;
         zone.send_disconnect(); // Handle_OP_DeleteSpawn: Disconnect()
@@ -743,6 +808,22 @@ void MockEqServer::on_zone_packet(const AppPacket& p) {
     default:
         break;
     }
+}
+
+// OP_XTargetResponse as the client reads it (net::decode_xtarget_response): u32 the list's size, u32 count, then per
+// slot i32 slot, u8 status, u32 spawn id, the name NUL-terminated.
+AppPacket MockEqServer::xtarget_response(std::uint32_t max, const std::vector<XTargetEntry>& slots) {
+    ByteWriter w;
+    w.le(max);
+    w.le(static_cast<std::uint32_t>(slots.size()));
+    for (const auto& e : slots) {
+        w.le(e.slot);
+        w.le(e.status);
+        w.le(e.spawn_id);
+        for (const char ch : e.name) w.le(static_cast<std::uint8_t>(ch));
+        w.le(std::uint8_t{0});
+    }
+    return AppPacket(to_wire(Op::XTargetResponse), w.take());
 }
 
 // ---------------------------------------------------------------- the character's items
@@ -779,6 +860,17 @@ void MockEqServer::put_held(const ItemSlot& at, Item item) {
             bag.contents.push_back({static_cast<std::uint32_t>(at.sub), std::move(item)});
             return;
         }
+}
+
+const Item* MockEqServer::find_held(std::uint32_t item_id) const {
+    for (const auto& it : held_) {
+        if (it.id == item_id) return &it;
+        for (const auto& b : it.contents)
+            if (b.item.id == item_id) return &b.item;
+    }
+    for (const auto& [drop, it] : ground_)
+        if (it.id == item_id) return &it;
+    return nullptr;
 }
 
 void MockEqServer::move_held(const MoveItem& m) {

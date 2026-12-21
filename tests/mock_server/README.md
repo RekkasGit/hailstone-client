@@ -48,18 +48,32 @@ build/hailstone_mock_server --zone poknowledge --character Mockbox,Mockalt
   in the book). A cast is answered after the spell's cast time from the game folder's spells_us.txt (3 s without one;
   `MockConfig::cast_reply`, which the tests leave unset: no answer) as EQEmu answers it: the spell lands (two
   OP_Actions from the caster to its target, flag 0 then 4: the first plays the casting animation), then
-  OP_ManaChange ends the cast. Minor Healing wants a target: F1 first.
+  OP_ManaChange ends the cast. Minor Healing wants a target: F1 first. Gem 2 holds Strike (14), a nuke: unlike a
+  heal it needs its target in sight, so a cast at an NPC behind a wall is refused ("You cannot see your target").
+  `--spell ID` adds more to the book and the next gems (`MockCharacter::spells`; the tests' default is Minor Healing
+  alone).
 - Every character carries the same made-up things: leather starter gear and a short sword worn (its model shows them:
   the own spawn's equipment is filled from the worn items, as a server fills it), a backpack and a small bag with a
   few things in each (stacks among them, to split), and rations and water in the general slots, each with the stock item's icon and model. Item moves are not
   answered, as EQEmu does not answer one that works, but followed: a drop (the empty OP_GroundSpawn) puts the
   cursor's item on the ground at the character's feet (EQEmu's `Client::DropItem`), and a click on it
   (OP_ClickObject) takes it away and back onto the cursor (`Object::HandleClick`: an item packet of type 0x67).
+- Item previews: Alt + right click on an item (OP_ItemPreviewRequest) is answered on the same opcode with the item, as
+  EQEmu's `Client::Handle_OP_ItemPreview`, so the object preview window shows it. EQEmu looks the id up in its item
+  table; the mock has none and answers only for an item the character holds (or one on the ground). Other preview
+  windows need nothing from the server: `/bodytint` (the armour dye preview), and `/facepick` (Set Appearance: the
+  profile's expansions include Luclin and Planes of Power, and the race needs a Luclin model in the game folder).
 - Doors: `--door MODEL`, once per door, places a door of that model of the zone's own objects in a row 12 north of the
   character (North Qeynos has DOOR1 and DOOR2: `--zone qeynos2 --door DOOR1 --door DOOR2`; PoK has none). Each is a
   plain door (no lock, key or script): a click (OP_ClickDoor) opens it, the next closes it (OP_MoveDoor 2 / 3, as
   EQEmu's `Doors::HandleClick` answers a plain door). `MockZone::doors` is the tests' way to the same.
 - A zone `/who` (OP_WhoAllRequest) is answered with the character alone.
+- The extended target window has five slots (`MockConfig::xtarget_slots`: an empty list sent at zone-in). A slot set to a
+  player or NPC by name (`/xtarget set 1 Mock_Guard1`, the window's "set current target") takes that spawn; any
+  other request, a role or a name not in the zone, comes back empty. The mock picks no haters: auto hater slots stay
+  empty.
+- `/report` (OP_Report) is kept (`MockEqServer::reports`) and printed on the console: `mock: report: player|reporter|`
+  then the chat windows' last lines.
 - An OP_Animation (an emote's, /wave) is echoed back to the client, as EQEmu's `Mob::DoAnim` sends it to the clients
   close by, the sender too: a client plays its own emotes from the echo.
 - Its console takes `goto X Y Z` (a move in the zone, as a GM's `#goto`: OP_RequestClientZoneChange for the zone the

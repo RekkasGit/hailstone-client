@@ -10,7 +10,7 @@
 // triggers (chat, spawns, HP, items, zone changes) for the test to fire. The test drives it with poll().
 //
 // Not scripted, because the layout is not documented or the client does not use it (docs/unknowns.md): the
-// membership packets, tributes, OP_XTargetResponse, objects, the NMS character sets, character creation, and the
+// membership packets, tributes, objects, the NMS character sets, character creation, and the
 // chat server's own protocol (the UCS socket only records what arrives).
 
 #include <array>
@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "mock_server/soe_endpoint.h"
+#include "net/group_packets.h"
 #include "net/door_packets.h"
 #include "net/item_packets.h"
 #include "net/login.h"
@@ -53,6 +54,7 @@ struct MockCharacter {
     std::uint32_t hp = 4321, max_hp = 5000, mana = 1234, endurance = 777;
     std::vector<net::Item> inventory; // sent as OP_CharInventory
     std::array<std::uint32_t, 4> crystals{}; // current and career counts for radiant, then ebon
+    std::vector<std::uint32_t> spells{200};  // the book's first spells and the gems, in order (ProfileSpec::spells)
 };
 
 struct MockZone {
@@ -110,6 +112,13 @@ struct MockConfig {
     // OP_ManaChange ends the cast (SendSpellBarEnable). Unset, or nullopt for the spell: never (the client lets the
     // cast go after its own wait).
     std::function<std::optional<std::chrono::milliseconds>(std::uint32_t spell)> cast_reply;
+    // The extended target list's size, sent at zone-in (OP_XTargetResponse with every slot empty, after the inventory,
+    // as the zone-in order lists it); a slot request (OP_XTargetRequest) is then answered with the slot: a player or
+    // NPC named in the zone with its spawn id, anything else (a role, an auto hater slot, a name not here) empty. 0:
+    // no list sent and requests not answered (the tests' default).
+    std::uint32_t xtarget_slots = 0;
+    // Each OP_Report's text as it comes (the program prints it); MockEqServer::reports keeps them too.
+    std::function<void(const std::string& text)> on_report;
 
     // One character (Gennro, a human warrior in qeynos2 with two NPCs, a guard and a zone line into qeynos) and
     // two zones.
@@ -154,6 +163,9 @@ public:
     std::vector<net::ClickDoor> door_clicks; // OP_ClickDoor received (a known door answered with OP_MoveDoor)
     int ground_drops = 0;                    // the cursor's item dropped (an empty OP_GroundSpawn), put on the ground
     int ground_pickups = 0;                  // a dropped item clicked (OP_ClickObject) and given back on the cursor
+    int item_previews = 0;                   // OP_ItemPreviewRequest answered with the item (one the character holds)
+    int xtarget_requests = 0;                // OP_XTargetRequest received (answered when MockConfig::xtarget_slots)
+    std::vector<std::string> reports;        // OP_Report's text received ("player|reporter|the chat windows' lines")
     // The zone character's items as the client moved them since its zone-in (OP_MoveItem): what a drop takes from the
     // cursor. Possessions only (worn, general, the cursor and the bags in them).
     const std::vector<net::Item>& held_items() const { return held_; }
@@ -209,6 +221,8 @@ private:
     std::uint32_t next_drop_id_ = 5000;
     std::optional<net::Item> take_held(const net::ItemSlot& at);
     void put_held(const net::ItemSlot& at, net::Item item);
+    const net::Item* find_held(std::uint32_t item_id) const;
+    static net::AppPacket xtarget_response(std::uint32_t max, const std::vector<net::XTargetEntry>& slots);
     void move_held(const net::MoveItem& m);
     std::string entering_;      // the character the world is sending into a zone
     std::string zone_char_;     // the character in the zone session
