@@ -275,7 +275,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] `AltAttack` and the attack lock match the original; the rank swap's limit and GM check ported (never swaps on EQEmu's gold membership).
 - [x] Ranged attacks do not turn the player in the original either.
 - [x] Held buffs seen live (a SPA 436 buff freezes Courage's countdown). Melee checked by hand.
-- [ ] Distance-scaled spell effects live (needs a spell with a distance modifier cast at range). Buff caster ids are in unknowns.md.
+- [ ] Distance-scaled spell effects live (needs a spell with a distance modifier cast at range). Check same-spell recasts from absent casters against packet recordings (buff caster ids in unknowns.md).
 - [x] Commands: `/discipline`, `/doability`, `/stopdisc`, `/memspellset`, `/spellscribe`, `/targetgroupbuff` / `/tgb`, `/autofire`, `/melody`, `/dismount`, `/aggrometer`, `/buyer`, `/claim` (f3c5c5d).
 - [x] Leave `/gems` to the optional Gemfall plugin.
 - [x] **`/discipline` after `/stopdisc`** (358bf04, checked live).

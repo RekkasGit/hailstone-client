@@ -822,6 +822,11 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Settle (what -2 marks and how the buff window shows each): tracing the original's buff duration function and its callers.
 - **Buff caster ids** `player` (DoT stacking, the distance modifier of effect values) are taken from the server's buff
   packets. The original keeps only the ones its own landing prediction wrote.
+  - For the same spell in the same slot Hailstone discards conflicting caster fields. With no
+    previous name and no matching player spawn, two other casters can be indistinguishable from
+    a refresh. NPC display names can also differ from their spawn names. Keep the known field
+    until contradictory evidence arrives. A recording of a recast and its packet order with
+    the caster out of zone would help settle this.
 - **`/pet attack <spawn id>`.** `player`
   - Unknown: whether RoF2's cmd_pet (0x4e2150) takes a spawn id after an attack word; it is only known to take a name.
   - Now: Hailstone's extension: words that are all digits and the id of a spawn in the zone, other than you, are
