@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -80,6 +81,32 @@ TEST_CASE("armor light: the minimum brightness gain lifts dark armour just to th
     const std::string frag = read_shader("actor.frag");
     CHECK(frag.find("dot(shown, vec3(0.2126, 0.7152, 0.0722)), 1e-4), 1.0, 32.0)") != std::string::npos);
     CHECK(kArmorBrightnessMaxGain == 32.0f);
+}
+
+TEST_CASE("armor light: a translucent clothing edge leaves the underlying skin at its original light") {
+    // Classic lighting. Half coverage, 0.05 cloth raised to 0.2 over 0.5 skin. Scaling the mixed pixel by the
+    // interpolated gain instead gives 0.6875, brighter than either surface.
+    const float gain = armor_brightness_gain(glm::vec3(0.05f), 0.2f);
+    const auto edge = [gain](float skin, float coverage) {
+        return glm::mix(skin, 0.05f, coverage) + 0.05f * (coverage * (gain - 1.0f));
+    };
+    CHECK(edge(0.5f, 0.0f) == doctest::Approx(0.5f));
+    CHECK(edge(0.5f, 0.5f) == doctest::Approx(0.35f));
+    CHECK(edge(0.5f, 1.0f) == doctest::Approx(0.2f));
+
+    // Modern mixes the textures in sRGB before converting to linear. With 0.1 clothing over
+    // 0.5 skin, the extra light is half the linear difference between 0.2 and 0.1.
+    const auto linear = [](float c) { return std::pow((c + 0.055f) / 1.055f, 2.4f); };
+    const float modern_gain = armor_brightness_gain(glm::vec3(linear(0.1f)), linear(0.2f));
+    const float shaded = linear(glm::mix(0.5f, 0.1f, 0.5f)) + linear(0.1f) * (0.5f * (modern_gain - 1.0f));
+    CHECK(shaded == doctest::Approx(0.08477993f));
+
+    const auto frag = read_shader("actor.frag");
+    CHECK(frag.find("armor_extra = to_linear(armor_color) * light * (armor_share * (gain - 1.0))") != std::string::npos);
+    CHECK(frag.find("shaded = to_linear(base) * light + armor_extra") != std::string::npos);
+    CHECK(frag.find("surface_lava_color(to_linear(base) * (light + bump * lighting.light.rgb) + armor_extra,") !=
+          std::string::npos);
+    CHECK(frag.find("color += armor_color * light * v_light * (armor_share * (gain - 1.0))") != std::string::npos);
 }
 
 TEST_CASE("dye boost: off, untinted and already bright tints are left as they are") {

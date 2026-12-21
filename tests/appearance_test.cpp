@@ -532,8 +532,14 @@ TEST_CASE("dressing classic, Luclin and EQG models from the game files" * doctes
     // ... tinted, while the bare head stays untinted.
     for (std::size_t i = 0; i < m->materials.size(); ++i) {
         const auto& fr = m->materials[i].frames.front();
-        if (fr.starts_with("HUMCH03")) CHECK(m->tints[i] == 0xffff0000u);
-        if (fr.starts_with("HUMHE00")) CHECK(m->tints[i] == 0u);
+        if (fr.starts_with("HUMCH03")) {
+            CHECK(m->tints[i] == 0xffff0000u);
+            CHECK(m->materials[i].armor);
+        }
+        if (fr.starts_with("HUMHE00")) {
+            CHECK(m->tints[i] == 0u);
+            CHECK_FALSE(m->materials[i].armor);
+        }
     }
     // The same appearance is cached.
     CHECK(lib.dress(*hum, plate) == m);
@@ -557,6 +563,9 @@ TEST_CASE("dressing classic, Luclin and EQG models from the game files" * doctes
     REQUIRE(w);
     auto plain = lib.dress(*hum, game::Appearance{});
     CHECK(w->vertices.size() > plain->vertices.size());
+    REQUIRE(w->materials.size() > plain->materials.size());
+    for (std::size_t i = plain->materials.size(); i < w->materials.size(); ++i)
+        CHECK_FALSE(w->materials[i].armor);
     int hand = hum->find_bone("R_POINT_TRACK");
     CHECK(hand >= 0);
     CHECK(w->vertices.back().bones[0] == hand);
@@ -594,6 +603,7 @@ TEST_CASE("dressing classic, Luclin and EQG models from the game files" * doctes
         if (ld->materials[i].name == "HUMCH0301_MDF") {
             chest = true;
             CHECK_FALSE(ld->materials[i].tint_layer.empty());
+            CHECK(ld->materials[i].armor);
             CHECK(ld->tints[i] == 0xffff0000u);
         }
     CHECK(chest);

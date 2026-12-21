@@ -2778,7 +2778,7 @@ Hailstone's own, both off by default (Options → Graphics, Lighting: Armor Mini
 Boost).
 
 - **Why:** the original lit characters with their own ambient, sun and up to three lights, clamped to 1, without the
-  zone's baked light (`RenderEffects/SPL/SkinMesh*.fxo`: the vertex shaders take no vertex colour). Hailstone lights
+  zone's vertex colours (`RenderEffects/SPL/SkinMesh*.fxo`). The source of the ambient is unknown. Hailstone lights
   them with the baked light where they stand (the ambient probe, above), a quarter of full light in the Bazaar's
   market hall. In linear light that leaves bright skin readable, but a dark dye (50, 25, 25) falls nearly to black,
   and the haze's faint grey then outweighs it.
@@ -2794,6 +2794,7 @@ Boost).
   helm and robe. On a Luclin model (`assets::luclin_armor_piece`, set as each material is swapped in): a piece with an
   armour variant on, whole when it has no tint layer (plate and Velious armour on a Luclin body are one texture), a
   helm included; and a variant-00 body piece with a tint layer, whose alpha says how much of each texel is clothing.
+  At partially transparent edges only the clothing contributes extra light, in proportion to its coverage.
   Attached armour models are marked whole (`assets::armor_attachment`: the `IT<number>` pieces, such as a Luclin body's
   plate and chain breastplate, shoulder pads and bracers, and helms; hero's forge pieces too), and so is a classic
   model's helm item. The classic Luclin hair and beards are `IT<number>` models too, but come through
@@ -2802,7 +2803,8 @@ Boost).
 - **Dye Boost** (`display.dye_boost`, `render::boosted_dye`): an armour tint darker than this share of mid grey
   (128) in luminance is scaled up to it, its hue kept, at most four times and no channel past 255.
 - The push block's `material.w` carries the part's flags (`render::actor_part_flags`): bit 0 the fog range, bit 1
-  armour. The level travels in `SceneLighting::to_light.w`.
+  armour. The level travels in `SceneLighting::to_light.w`. The model viewer takes both options in its default
+  classic lighting and with `--lighting modern`.
 
 #### Modern lighting: indoor follow-up
 

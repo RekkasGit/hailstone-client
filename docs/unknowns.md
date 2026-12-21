@@ -1428,7 +1428,7 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     player stands as their vertex colour, never below 0.25 (docs/graphics.md).
   - Read: the skinned-model vertex shaders (`SkinMeshOld`, `SkinMeshLuclin`) compute `lit` as an ambient constant plus
     up to three point lights with a distance falloff and a two-sided directional light, clamped to 0..1; they take no
-    vertex colour, so the original never lit characters with the zone's baked light. Unknown: what `CRender` binds to
+    vertex colour. Unknown: whether the ambient includes baked light and what `CRender` binds to
     those constants (the ambient's value indoors and out). Settle: tracing the constant uploads in EQGraphicsDX9.
   - Forgotten Halls' missing TER sidecar lighting is corrected separately.
   - Need controlled visual comparison: the modern indoor baked-light balance and additive crystal's HDR intensity,

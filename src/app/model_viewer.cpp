@@ -188,6 +188,7 @@ int run_model_viewer(const ModelViewerOptions& opts) {
     if (zone) zone_renderer = std::make_unique<render::ZoneRenderer>(vk, *zone, shader_dir);
     render::ActorRenderer actors(vk, library, shader_dir);
     actors.set_dye_boost(opts.dye_boost);
+    if (!opts.modern) actors.set_lighting(opts.classic_lighting());
     render::Daylight sky = render::daylight(opts.hour, true);
     // The zone's baked light where the models stand (render/ambient_probe.h), as the client lights its characters.
     render::WorldDetail world_detail;

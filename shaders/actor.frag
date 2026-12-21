@@ -143,7 +143,7 @@ void main() {
     vec3 base;
     // Armor Minimum Brightness (display.armor_min_brightness, Hailstone's own; SceneLighting::to_light.w): worn armour
     // is never shown darker than this share of white, its blurred colour times its light; the skin as it is.
-    // The original lit characters by their own ambient and lights, clamped to 1, without the zone's baked light
+    // The original lit characters by their own ambient and lights, clamped to 1, without a vertex colour input
     // (RenderEffects/SPL/SkinMesh*.fxo), so dark dyes stayed readable.
     // How much of this texel is armour (render::actor_part_flags bit 1), for Armor Minimum Brightness: a Luclin
     // piece's armour layer where its alpha covers the skin, a classic armour piece whole. armor_blur: the armour's
@@ -151,6 +151,7 @@ void main() {
     // colour and leaves its pattern; its darkest lines stay darker.
     bool armor_part = (uint(pc.material.w) & 2u) != 0u;
     float armor_share = 0.0;
+    vec3 armor_color = vec3(0.0);
     vec3 armor_blur = vec3(0.0);
     float armor_level = lighting.to_light.w;
     if ((surface.slots.z & 128u) != 0u) {
@@ -162,12 +163,14 @@ void main() {
     } else if (second_slot != 0xffffu) {
         // SkinMeshLuclin (ps_1_1): lerp(t1.a, t1.rgb * Tint.rgb, t0.rgb), lit after.
         vec4 t1 = texture(textures[second_slot], v_uv);
-        base = mix(tex.rgb, t1.rgb * tint, t1.a);
+        armor_color = t1.rgb * tint;
+        base = mix(tex.rgb, armor_color, t1.a);
         armor_share = armor_part ? t1.a : 0.0;
         if (armor_part && armor_level > 0.0)
             armor_blur = armor_blurred(textures[second_slot], v_uv) * tint;
     } else {
         base = tex.rgb * tint; // SkinMeshOld: lit * Tint.rgb
+        armor_color = base;
         armor_share = armor_part ? 1.0 : 0.0;
         if (armor_part && armor_level > 0.0) armor_blur = armor_blurred(textures[colour_slot], color_uv) * tint;
     }
@@ -247,15 +250,16 @@ void main() {
         light += ray_bounce(v_world, sn);
         light += carried_light_total(carried_sum, carried_top, lighting.carried);
         light = max(light, vec3(lighting.params.w));
-        // Skipped whole when off, so 0 % draws exactly as without it. Linear: the level as the screen shows it, before
-        // haze and tone mapping.
-        if (armor_share > 0.0 && armor_level > 0.0)
-            light *= mix(1.0, armor_brightness_gain(to_linear(armor_blur) * light, to_linear(vec3(armor_level)).x),
-                         armor_share);
-        vec3 shaded = to_linear(base) * light;
+        vec3 armor_extra = vec3(0.0);
+        // The skin is already in base. Add only the clothing's extra light at a filtered edge.
+        if (armor_share > 0.0 && armor_level > 0.0) {
+            float gain = armor_brightness_gain(to_linear(armor_blur) * light, to_linear(vec3(armor_level)).x);
+            armor_extra = to_linear(armor_color) * light * (armor_share * (gain - 1.0));
+        }
+        vec3 shaded = to_linear(base) * light + armor_extra;
         if (lava) {
             float bump = clamp(dot(armor_normal_vector(n, lava_normal), lighting.to_light.xyz), 0.0, 1.0);
-            shaded = surface_lava_color(to_linear(base) * (light + bump * lighting.light.rgb),
+            shaded = surface_lava_color(to_linear(base) * (light + bump * lighting.light.rgb) + armor_extra,
                                          to_linear(lava_secondary), lava_alpha, bump);
         }
         vec3 view_delta = lighting.camera.xyz - v_world;
@@ -320,9 +324,12 @@ void main() {
                      share * (lighting.ambient.rgb + lighting.bounce.rgb * max(dot(sn, dn), 0.0) +
                               lighting.directional.rgb * max(dot(sn, -dn), 0.0));
         light = clamp(light, vec3(0.25), vec3(1.0)); // render::kClassicActorFloor
-        if (armor_share > 0.0 && armor_level > 0.0) // skipped whole when off
-            light *= mix(1.0, armor_brightness_gain(armor_blur * light * v_light, armor_level), armor_share);
-        color = min(base * light * v_light, vec3(1.0));
+        color = base * light * v_light;
+        if (armor_share > 0.0 && armor_level > 0.0) {
+            float gain = armor_brightness_gain(armor_blur * light * v_light, armor_level);
+            color += armor_color * light * v_light * (armor_share * (gain - 1.0));
+        }
+        color = min(color, vec3(1.0));
         if (lava) {
             float bump = clamp(dot(armor_normal_vector(n, lava_normal), -dn), 0.0, 1.0);
             color = surface_lava_color(color + base * bump * lighting.directional.rgb,
