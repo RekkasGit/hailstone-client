@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Boxes shown in a window: after a box changes zones, the loading screen waits for the characters' models as on any zone-in, and the window enters the new zone (its settings, hot buttons and nameplates). Before, it skipped both, and characters showed as coloured boxes until their models were built.
 - Boxes shown in a window: a teleport within the zone (an item, a spell, a summon or a respawn) leaves the box where the server put it. Before, the window could start again from the old place and move the box back there.
 - Boxes shown in a window: an item on a hot button works (its right click or key uses it, a bag opens), as do a button's window, key, pet, AA, spell gem and Lua social actions. Before, only socials worked.
 - Boxes shown in a window: changing zones puts the box where the server places it. Before, the window took the body back at once and, after the zone loaded, moved it on from where it was in the last zone.

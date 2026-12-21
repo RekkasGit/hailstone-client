@@ -1372,7 +1372,13 @@ void ClientApp::update_connection() {
     if (auto z = conn_->take_zone_to_load()) {
         // A box shown that changes zones: its body is the box's until it stands in the next one (its own state's
         // box_moves); this window takes it again from there, not from where it was in the last zone.
-        if (showing_box()) end_box_drive(false);
+        // Its copy goes from InZone to ZoneEntering (observe_zone_change), never through Zoning, which is where a
+        // window's own zone change sets player_ready_ false: the next zone is entered here (enter_zone, and the
+        // loading screen's wait for the appearances, without which the spawns showed as placeholder boxes).
+        if (showing_box()) {
+            end_box_drive(false);
+            player_ready_ = false;
+        }
         // A box shown in the zone the last box's left loaded: kept (step 3d), not loaded again.
         if (showing_box() && zone_ && *z == loaded_zone_name_) reuse_zone_for_box();
         else load_zone(*z);
