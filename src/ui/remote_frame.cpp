@@ -181,6 +181,7 @@ std::optional<RemoteFrame> RemoteFrameDecoder::decode(const net::box::UiFrame& f
     std::copy_n(head.mDisplayArea, 4, out.display);
     out.windows = frame.windows;
     out.keyboard = frame.keyboard;
+    out.cursor = frame.cursor;
     std::vector<RawGroup> raw(head.mDrawGroupCount);
     for (std::uint32_t i = 0; i < head.mDrawGroupCount; ++i) {
         const std::size_t at = *groups_at + i * sizeof(ni::ImguiDrawGroup);

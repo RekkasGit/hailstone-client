@@ -38,6 +38,7 @@
 #include "game/pet_buttons.h"
 #include "game/spell_slot_colors.h"
 #include "mq/tlo.h"
+#include "net/box_stream.h"
 #include "net/market_packets.h"
 #include "plugin/consent.h"
 #include "ui/ui_packs.h"
@@ -128,6 +129,9 @@ struct UiHost {
     // A spell picked up in the spell book (CCursorAttachment type 1, its index the book slot): a click on a gem
     // memorizes it there. It goes when the memorize is sent or the book closes.
     std::optional<int> cursor_spell;
+    // A shown headless box's cursor (net::box::UiFrame::cursor: a hot button or book spell picked up in its windows),
+    // which the display draws at its mouse (hs.CursorAttachment); set while a box is shown, else none.
+    std::optional<net::box::UiCursor> box_cursor;
     int cursor_serial = 0; // counts what is put on the cursor
     std::function<void(int bar, int button, const game::HotButton& b)> set_hot_button;
     std::function<std::string(const game::HotButton& b)> button_label;

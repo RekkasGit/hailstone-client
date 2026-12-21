@@ -10,7 +10,8 @@
 // (ImGuiLayer::set_key_takers), so the display's windows and the game never see what went to the box:
 // - The mouse's place goes to the box while the pointer is over one of its windows that takes the mouse and none of
 //   the display's windows covers it there (they are drawn over the box's), or while a press the box took is held (a
-//   drag); otherwise the box is told the mouse is nowhere, once. The display keeps every place: over a box window it
+//   drag); otherwise the box is told the mouse is nowhere, once. (What the box holds on its cursor the display draws
+//   at its own mouse: net::box::UiFrame::cursor.) The display keeps every place: over a box window it
 //   hovers nothing of its own.
 // - The box's menus, popups and tooltips (net::box::UiWindow::top) are drawn over the display's windows: over one the
 //   box has the mouse even where a display window lies beneath, and the display is told the mouse is nowhere (its

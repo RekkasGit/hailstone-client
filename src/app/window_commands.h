@@ -1,7 +1,7 @@
 #pragma once
 
 // The client's commands that work its windows (/layoutprofiles, /chatmanager, /abilitybook, /finditem and /advi,
-// /filter, /note, /copylayout, /chattabs): run where the windows are, the window's ClientApp or a headless box's
+// /filter, /note, /copylayout, /chattabs, /xtarget, /hotbutton): run where the windows are, the window's ClientApp or a headless box's
 // BoxLogin (docs/research/headless-boxes.md "Commands": every line runs in the box while one is shown).
 
 #include <string>
@@ -12,6 +12,7 @@ namespace hailstone::net { class GameConnection; }
 
 namespace hailstone::app {
 
+class ActionsUi;
 class UiApi;
 struct UiHost;
 
@@ -21,6 +22,7 @@ struct WindowCommandContext {
     UiHost& host;
     mq::ChatTextFilters* text_filters = nullptr; // the scripts' chat text filters (/filter name), none: not there
     std::string server_name;                     // the server's, as the layout files name it (/copylayout)
+    ActionsUi* actions = nullptr;                // the hot buttons' socials (/hotbutton), none: not made
 };
 
 // The command of handler `h` (GameConnection's client handlers: "Hailstone_finditem", "Cmd_note" ...) run on the

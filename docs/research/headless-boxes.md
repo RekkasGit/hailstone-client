@@ -878,6 +878,26 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   display's setup says (`UiSetup::trusted`), and Escape: CLOSE_TOP_WINDOW goes to the box while its windows are
   drawn (`box_window_key`), which sets `close_top_window` for its next UI frame. Still the display's or open: the
   3D previews, Lua Social's web, `/finditem`'s search, the drop confirmation, forced modifier keys (docs/todo.md).
+- The slash commands a window's app runs (2026-12-21): `/bodytint`, `/facepick`, `/stopsocial` and `/doability`
+  run on the box's ActionsUi and stock windows (`BoxLogin::app_command`, the window's `set_app_commands`); without
+  them a box answered "not supported by this client yet". `/xtarget` and `/hotbutton` moved into the windows'
+  commands (app/window_commands.h), the window's and the box's one code.
+- Set Appearance and Body Tint are the display's (2026-12-21, decided: they try a change on the character's model,
+  which only the display loads; a box loading models would cost each box its archives). `/facepick`, `/bodytint` and
+  the inventory's Face and Tint buttons in the box ask the display to show them (kDisplayScreens); there they work on
+  the copy, so the features and colours show on the box's character as drawn, and their Accept and Save go to the
+  box as a call (app/box_ui_call.h `FaceChange`, `DyeArmor`), which sends OP_FaceChange or the dye from its
+  connection. The box checks `/facepick`'s expansions; the model's check (12377) is the display's window's own. `/petitionqueue` (staff) is a C++ window of the display's: a box says it is
+  not available. The window's world hooks are the box's connection's too (BoxBody::update): the sight line (a cast's
+  and a social's sight checks) and Shadow Step's world on its zone, doors and boats (no animated objects), and the
+  trader stall probe (`/trader`). `/report` reads the box's chat windows: its UI host's view keeps the last 1000
+  lines, routed as the window's (`chat_visible_text`), less what `/filter` hides.
+- The cursor is the display's (2026-12-21): it draws the item or money held (its copy's cursor), and what the box's
+  windows put on the box's cursor that the copy never has (a hot button: `/hotbutton`'s social, a drag from the
+  Actions window; a book spell) from the box's frame (`net::box::UiFrame::cursor`: its icon by number and its label),
+  at the display's own mouse. Drawn by the box it trailed the pointer by its round trip (two or three of the
+  display's frames); clicks still go to the box as before, so a drop on a hot bar or a click away works there. What the box's hot buttons and abilities say (ActionsUi's messages) goes to its chat, as the
+  window's, so the display shows it; it went to the box's log alone.
 - Every line runs in the box (2026-12-20): a line typed on the display goes to the box (`Line`), which runs it as
   the window runs a typed line. The windows' own commands (`/finditem` and `/advi` with their search, `/chatmanager`,
   `/layoutprofiles`, `/abilitybook`, `/filter`, `/note`, `/copylayout`, `/chattabs`) run on the box's windows

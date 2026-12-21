@@ -14,6 +14,9 @@
 #include <string_view>
 #include <vector>
 
+#include "game/appearance.h"
+#include "game/player_customization.h"
+
 namespace hailstone::app {
 
 // One argument of a forwarded call, as Lua passed it (only these kinds are forwarded).
@@ -45,6 +48,16 @@ inline constexpr std::array<std::string_view, 14> kCharacterScreens = {
 // the display); one of the character's UI settings set on the
 // display ("SetSetting", key, value: a HUD window moved, ui::lua::LuaUi::character_setting). The box runs only these.
 bool box_forwarded_call(std::string_view name, std::span<const UiCallArg> args);
+
+// The display's own windows that try a change on the box's character as the display draws it (its model: Set
+// Appearance, Body Tint; app/box_windows.h kDisplayScreens) send their Accept as a call the box runs on its connection:
+// "FaceChange" (the ten features: GameConnection::accept_face_change with them) and "DyeArmor" (a colour or nil per
+// slot, head to feet: GameConnection::dye_armor).
+using DyeColors = std::array<std::optional<std::uint32_t>, game::kSlotFeet + 1>;
+UiCall face_change_call(const game::FacialFeatures& f);
+std::optional<game::FacialFeatures> face_change_of(const UiCall& call);
+UiCall dye_armor_call(const DyeColors& colors);
+std::optional<DyeColors> dye_armor_of(const UiCall& call);
 
 // A call as a command's text, and back (nullopt: not one; a forwarded call fits kMaxCommandText).
 std::string encode_ui_call(const UiCall& call);

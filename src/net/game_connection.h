@@ -2927,6 +2927,7 @@ public:
         std::optional<Item> item;   // the reply's item
         std::uint32_t serial = 0;   // counts the replies (and the requests without an item)
         std::uint32_t requested = 0;
+        std::uint32_t requests = 0; // counts the requests (a headless box asks its display to show each)
         std::optional<game::Spawn> actor;
         std::uint32_t effect = 0;
     };

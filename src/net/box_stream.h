@@ -309,10 +309,26 @@ struct UiWindow {
     bool operator==(const UiWindow&) const = default;
 };
 inline constexpr std::size_t kMaxUiWindows = 1024;
+// The box's cursor attachment (UiFrame::cursor): a hot button (its face: icon and label) or a book spell (its icon,
+// and its name in `label`). The icon by number, as the display's UiTextures names it: a spell gem's icon
+// (gem_icon), an item's (item_icon) or a spell's (spell_icon), or none (a social's face is its label).
+enum class UiCursorKind : std::uint8_t { HotButton = 1, BookSpell = 2 };
+enum class UiCursorIcon : std::uint8_t { None = 0, Gem = 1, Item = 2, Spell = 3 };
+struct UiCursor {
+    UiCursorKind kind = UiCursorKind::HotButton;
+    UiCursorIcon icon = UiCursorIcon::None;
+    std::uint32_t icon_number = 0;
+    std::string label;
+    bool operator==(const UiCursor&) const = default;
+};
 struct UiFrame {
     std::uint64_t number = 0; // from 1, per box run
     std::uint64_t base = 0;   // the frame `draw` is a change from (0: whole)
     bool keyboard = false;    // the box's windows take the keys (a field typed in, ui::keyboard_for_ui)
+    // What the box holds on its cursor that the display does not know (UiHost cursor_button, cursor_spell: a hot
+    // button or a book spell picked up in its windows), for the display to draw at its own mouse, as it draws the item
+    // or money held (hs.CursorAttachment): no round trip behind the pointer.
+    std::optional<UiCursor> cursor;
     std::vector<UiWindow> windows;
     // netImgui's draw frame command (CmdDrawFrame, offsets form), as it is: ui/remote_frame.h checks and reads it.
     std::vector<std::byte> draw;

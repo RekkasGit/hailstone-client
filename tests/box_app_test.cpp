@@ -15,6 +15,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1314,6 +1315,57 @@ TEST_CASE("box: the stock windows' state answers without a UI") {
     CHECK(rig.until([&] { return rig.box.connection()->world().target_id == 102; }));
 }
 
+TEST_CASE("box: the slash commands a window's app runs, in the box: /bodytint, /facepick, /xtarget, /hotbutton") {
+    test::ScratchDir scratch("hailstone_box_app_commands");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data);
+    rig.box.start();
+    REQUIRE(rig.box.ui_api());
+    REQUIRE(rig.until_status(BoxWindowState::InWorld));
+    REQUIRE(rig.until([&] { return rig.box.connection()->world().player() != nullptr; }));
+    auto& ui = *rig.box.ui_api();
+    auto& conn = *rig.box.connection();
+    // The window's world hooks are the box's too (its zone, doors and boats): the spells' sight line among them.
+    REQUIRE(rig.until([&] { return rig.box.body().ready(); }));
+    CHECK(conn.has_line_of_sight());
+    // Cmd_bodytint toggles the dye window, as in a window (not "not supported by this client").
+    CHECK_FALSE(ui.window_shown("BodyTintWnd"));
+    conn.send_command("/bodytint");
+    CHECK(ui.window_shown("BodyTintWnd"));
+    conn.send_command("/bodytint");
+    CHECK_FALSE(ui.window_shown("BodyTintWnd"));
+    // Cmd_facepick: the mock's profile has Luclin and Planes of Power (0x4 / 0x8), so Set Appearance shows.
+    REQUIRE(conn.profile());
+    REQUIRE((conn.profile()->expansions & 0xc) != 0);
+    conn.send_command("/facepick");
+    CHECK(ui.window_shown("PlayerCustomizationWnd"));
+    // Without them, nothing.
+    ui.show("PlayerCustomizationWnd", false);
+    auto none = *conn.profile();
+    none.expansions = 0;
+    conn.set_profile_for_test(none);
+    conn.send_command("/facepick");
+    CHECK_FALSE(ui.window_shown("PlayerCustomizationWnd"));
+
+    // Cmd_xtarget (app/window_commands.h, the window's code): "show off" and "show on" on the box's window.
+    auto under = none;
+    under.expansions = 0x8000; // Underfoot
+    conn.set_profile_for_test(under);
+    conn.send_command("/xtarget show on");
+    CHECK(ui.window_shown("ExtendedTargetWnd"));
+    conn.send_command("/xtarget show off");
+    CHECK_FALSE(ui.window_shown("ExtendedTargetWnd"));
+
+    // Cmd_hotbutton: a social made in the box's hot buttons and put on its cursor.
+    const int serial = rig.box.ui_host().cursor_serial;
+    conn.send_command("/hotbutton Pull 1 /say hi");
+    CHECK(rig.box.ui_host().cursor_serial == serial + 1);
+    REQUIRE(rig.box.ui_host().cursor_button);
+    CHECK(rig.box.ui_host().cursor_button->type == game::HotButtonType::Social);
+}
+
 TEST_CASE("box: the windows it draws for the display are all but the views of the world, chat and the display's own") {
     CHECK(app::box_window("Inventory", ""));
     CHECK(app::box_window("Bags", ""));
@@ -1655,6 +1707,49 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
         CHECK(asked[0] == net::box::DisplayRequest{net::box::DisplayRequestKind::ShowWindow, 0, "BoxLaunchWnd"});
         CHECK(asked[1] == net::box::DisplayRequest{net::box::DisplayRequestKind::Key,
                                                    static_cast<int>(game::KeyCommand::TOGGLE_MAPWIN), {}});
+        // Set Appearance and Body Tint try a change on the character's model, which only the display loads: /facepick,
+        // /bodytint and the inventory's buttons ask the display, and its Accept comes back as a call the box sends.
+        asked.clear();
+        rig.box.connection()->send_command("/facepick");
+        rig.box.connection()->send_command("/bodytint");
+        rig.box.ui_host().show_window("BodyTintWnd"); // (the inventory's Tint button)
+        REQUIRE(asked.size() == 3);
+        CHECK(asked[0] == net::box::DisplayRequest{net::box::DisplayRequestKind::ShowWindow, 0, "PlayerCustomizationWnd"});
+        CHECK(asked[1] == net::box::DisplayRequest{net::box::DisplayRequestKind::ShowWindow, 0, "BodyTintWnd"});
+        CHECK(asked[2] == asked[1]);
+        CHECK_FALSE(ui.shown("PlayerCustomizationWnd"));
+        {
+            game::FacialFeatures f = rig.box.connection()->player_features();
+            f.face = static_cast<std::uint8_t>((f.face + 1) % 8);
+            f.hair_style = 2;
+            const auto faces = MockEqServer::count(rig.server.zone_log, net::Op::FaceChange);
+            net::box::Header hf;
+            hf.sequence = ++sequence;
+            hf.zone_generation = rig.box.connection()->xtargets().zone;
+            rig.box.stream_request(net::box::encode_command(
+                hf, {net::box::CommandKind::UiCall, app::encode_ui_call(app::face_change_call(f)), {0, 0, 0}}));
+            CHECK(rig.box.connection()->player_features() == f);
+            REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, net::Op::FaceChange) == faces + 1; }));
+        }
+        // An item preview asked in the box (Alt + right click): the display shows its window, once per request.
+        asked.clear();
+        rig.box.connection()->preview_item_id(1001);
+        rig.step();
+        rig.step();
+        const net::box::DisplayRequest preview{net::box::DisplayRequestKind::ShowWindow, 0, "ObjectPreviewWnd"};
+        CHECK(std::ranges::count(asked, preview) == 1);
+        // /report: the box's chat windows' last lines (its view keeps them, routed as the window's), as OP_Report.
+        rig.box.connection()->show_chat("a line for the report", 15);
+        rig.step();
+        const auto reports = MockEqServer::count(rig.server.zone_log, net::Op::Report);
+        rig.box.connection()->send_command("/report Guard_Bob");
+        REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, net::Op::Report) == reports + 1; }));
+        const auto sent_report = std::ranges::find_if(rig.server.zone_log | std::views::reverse, [](const net::AppPacket& p) {
+            return net::from_wire(p.opcode) == net::Op::Report;
+        });
+        const std::string report_text(reinterpret_cast<const char*>(sent_report->data.data()), sent_report->data.size());
+        CHECK(report_text.starts_with("Guard_Bob|Gennro|"));
+        CHECK(report_text.find("a line for the report") != std::string::npos);
         // The machine's options its windows read are the display's: asked once, shown as the display sends them,
         // changed there; the character's are its own, never asked (app/box_options.h).
         auto& host = rig.box.ui_host();

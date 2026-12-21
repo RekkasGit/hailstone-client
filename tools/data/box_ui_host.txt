@@ -56,6 +56,7 @@ display guide_line                 the zone guide
 display guide_to                   the zone guide
 # The display's hooks for a shown box (the box's own are its connection's).
 display box_call                   the display's calls sent to a shown box
+display box_cursor                 the cursor the display draws for a shown box (its hot button or book spell)
 display box_chat_link              the display's chat links sent to a shown box
 display box_chat_menu              the display's chat tab menus opened in a shown box
 display box_key                    the display's window keys sent to a shown box

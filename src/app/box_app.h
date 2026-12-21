@@ -324,6 +324,8 @@ private:
     void forget_display_ui(); // a display that holds none of it: everything whole at the next frame
     bool send_display_request(const net::box::DisplayRequest& request); // (to the attached display)
     bool client_command(std::string_view h, const std::string& args); // the connection's client handlers
+    bool app_command(std::string_view h, const std::string& args);
+    std::optional<net::box::UiCursor> cursor_attachment(); // a hot button or book spell held, for the display to draw    // the slash commands a window's app runs
     void send_chat_layout();  // the chat windows' layout to the attached display, when it changed
     void send_ui_settings();  // the character's UI settings to it: whole, then what changed
     void load_ui_layout(); // the character's window places and UI settings, once a character's files are known
@@ -346,12 +348,13 @@ private:
     // Its textures name the pictures instead of loading them (ui/texture_names.h); kept for the run, as the names are.
     ui::TextureNames texture_names_;
     std::unique_ptr<ui::UiTextures> textures_;
-    // The UI host's chat: no lines of its own (max_lines 0: the box's lines are the display's, ChatLines), there so
-    // the chat code counts the box's chat windows as live (the Chat Window Manager lists them) on a box that never
-    // draws them. The box saves no chat history (the window's ClientApp does), so the empty view writes nothing.
+    // The UI host's chat: the chat code counts the box's chat windows as live through it (the Chat Window Manager
+    // lists them) on a box that never draws them, and it keeps the last lines, routed to those windows, for /report
+    // (chat_visible_text reads each window's last 20). Few: the lines shown are the display's (ChatLines). The box
+    // saves no chat history (the window's ClientApp does).
     ui::ChatView chat_view_ = [] {
         ui::ChatView v;
-        v.max_lines = 0;
+        v.max_lines = 1000;
         return v;
     }();
     UiHost ui_host_; // (after chat_view_, which it points to)
@@ -372,6 +375,7 @@ private:
     bool ui_keyboard_ = false;    // the last frame's windows take the keys (net::box::UiFrame::keyboard)
     std::vector<std::string> ui_windows_up_; // the last frame's windows, sorted (their opening and closing logged)
     std::uint64_t chat_layout_sent_ = 0;     // the chat layout's revision the display holds (0: none)
+    std::uint32_t preview_requests_ = 0;     // the connection's item preview requests the display was asked to show
     bool ui_settings_whole_ = true;          // the display holds none of the character's UI settings
     std::uint64_t ui_settings_revision_ = 0; // ui::settings_revision() when last looked at
     std::map<std::string, std::string, std::less<>> ui_settings_sent_; // what the display holds

@@ -77,6 +77,9 @@ TEST_CASE("Box windows: the box draws its own windows and those both draw; the d
     CHECK(app::box_window("Bank", ""));
     CHECK_FALSE(app::box_window("Map", ""));
     CHECK_FALSE(app::box_window("Minimap", ""));
+    // The cursor is the display's: what the box holds of its own comes in its frame (net::box::UiFrame::cursor).
+    CHECK_FALSE(app::box_window("Cursor Item", ""));
+    CHECK(app::display_window("Cursor Item"));
     CHECK(app::box_window("NetworkBarWindow", "")); // (the HUD is the box's)
     CHECK_FALSE(app::box_window("Chat 3", ""));         // (a numbered copy of a listed window)
     CHECK(app::box_window("Chat Window Manager", ""));   // (not a copy of "Chat")

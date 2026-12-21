@@ -254,6 +254,7 @@ TEST_CASE("Box stream: the remote windows' messages round trip; a texture rectan
     f.number = 42;
     f.base = 41;
     f.keyboard = true;
+    f.cursor = box::UiCursor{box::UiCursorKind::HotButton, box::UiCursorIcon::Gem, 1234, "Pull"};
     f.windows = {{0x1234, "Inventory##modern", 10.0f, 20.0f, 300.0f, 400.0f, true},
                  {0x5678, "##Tooltip_00", 40.0f, 50.0f, 80.0f, 20.0f, false, true},
                  {0x9abc, "##gamemenu1", 60.0f, 70.0f, 90.0f, 120.0f, true, true}}; // (top: over the display's)

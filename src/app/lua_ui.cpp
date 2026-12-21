@@ -580,6 +580,7 @@ struct UiApi::Impl {
         };
         host.activate_tip = [this](int tip) { activate_context_tip(tip, false); };
         host.show_window = [this](std::string_view name) {
+            if (display_shows(this->host, name)) return; // (a box: one of the display's windows, opened there)
             if (StockWindow* w = window(name)) w->set_shown(this->host, true);
         };
         host.window_presented = [this](std::string_view name) { return presents_window(name); };
@@ -3152,12 +3153,24 @@ int CursorAttachment(lua_State* L) {
     // (CDisplay +0x11), and its count (+0x244), drawn as a stack's quantity is.
     int coin = -1;
     std::uint32_t coin_count = 0;
-    if (!held && !button && !spell && m.host.in_game && m.host.conn) {
+    // A shown box's hot button or book spell (UiHost::box_cursor, from its frame): drawn here at this mouse, as the
+    // item it holds is (the copy's cursor), with no round trip behind the pointer.
+    const net::box::UiCursor* boxed = !held && !button && !spell && m.host.in_game && m.host.box_cursor
+                                          ? &*m.host.box_cursor
+                                          : nullptr;
+    if (boxed && m.host.textures) {
+        using I = net::box::UiCursorIcon;
+        if (boxed->icon == I::Gem) icon = m.host.textures->gem_icon(boxed->icon_number);
+        else if (boxed->icon == I::Item) icon = m.host.textures->item_icon(boxed->icon_number);
+        else if (boxed->icon == I::Spell) icon = m.host.textures->spell_icon(boxed->icon_number);
+    }
+    const bool boxed_button = boxed && boxed->kind == net::box::UiCursorKind::HotButton;
+    if (!held && !button && !spell && !boxed && m.host.in_game && m.host.conn) {
         const auto& cc = m.host.conn->cursor_coins(); // by wire type, 0 copper .. 3 platinum
         for (int t = 3; t >= 0 && coin < 0; --t)
             if (cc[static_cast<std::size_t>(t)]) coin = 3 - t, coin_count = cc[static_cast<std::size_t>(t)];
     }
-    if (!held && !button && !spell && coin < 0) {
+    if (!held && !button && !spell && !boxed && coin < 0) {
         lua_pushnil(L);
         return 1;
     }
@@ -3172,11 +3185,18 @@ int CursorAttachment(lua_State* L) {
         }
     };
     lua_createtable(L, 0, 6);
-    if (button) {
+    if (button || boxed_button) {
         // A hotbutton (CCursorAttachment type 2): the button's face, 40 x 40 at the mouse, its icon and text.
-        HotButtonInfo info = hot_button_info(m.host, *button, m.host.button_label ? m.host.button_label(*button) : button->label);
-        icon = info.icon;
-        lua_pushstring(L, info.label.c_str());
+        std::string label;
+        if (button) {
+            HotButtonInfo info =
+                hot_button_info(m.host, *button, m.host.button_label ? m.host.button_label(*button) : button->label);
+            icon = info.icon;
+            label = std::move(info.label);
+        } else {
+            label = boxed->label;
+        }
+        lua_pushstring(L, label.c_str());
         lua_setfield(L, -2, "text");
         lua_pushboolean(L, 1);
         lua_setfield(L, -2, "button");
@@ -3207,8 +3227,8 @@ int CursorAttachment(lua_State* L) {
     }
     lua_pushinteger(L, 2);
     lua_setfield(L, -2, "font");
-    if (spell) { // (a spell from the book: its name, for the windows that say what is held)
-        lua_pushstring(L, spell->name.c_str());
+    if (spell || (boxed && !boxed_button)) { // (a spell from the book: its name, for the windows that say what is held)
+        lua_pushstring(L, spell ? spell->name.c_str() : boxed->label.c_str());
         lua_setfield(L, -2, "spell");
     }
     return 1;

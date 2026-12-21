@@ -412,6 +412,7 @@ void ClientApp::hide_box() {
     ui_host_.box_chat_menu = nullptr;
     ui_host_.box_chat_link = nullptr;
     ui_host_.box_call = nullptr;
+    ui_host_.box_cursor.reset();
     ui_host_.box_target = nullptr;
     ui_host_.box_presents = nullptr;
     box_options_feed_.reset(); // (the next box shown asks for its own)
@@ -521,6 +522,8 @@ void ClientApp::update_box_windows(Clock::time_point now) {
     // input before the HUD decides on a repaint or the game reads them. Mouse look, a modal of the display's own or
     // the UI hidden keep them all the display's.
     const ui::RemoteFrame* frame = remote && remote->last() ? &*remote->last() : nullptr;
+    // What the box's cursor holds of its own (a hot button, a book spell): drawn here, at this mouse.
+    ui_host_.box_cursor = frame ? frame->cursor : std::nullopt;
     const bool display_holds = !ui_.visible() || mouse_look_.active || ImGui::GetTopMostPopupModal() != nullptr;
     const auto input = box_input_.route(frame, display_holds);
     if (!input.empty()) (void)box_copies_->send_ui_input(input);
@@ -648,6 +651,10 @@ void ClientApp::run_display_request(const net::box::DisplayRequest& request) {
     }
     if (request.text == "BugReportWindow") {
         if (conn_) conn_->set_bug_report_open(true);
+    } else if (request.text == "ObjectPreviewWnd") {
+        // The box asked the server for an item's preview: the window open on the copy, cleared of the last item (its
+        // request goes nowhere); the server's reply, forwarded, fills it.
+        if (conn_) conn_->preview_item(nullptr);
     } else if (ui_api_) {
         ui_api_->show(request.text, true);
     }

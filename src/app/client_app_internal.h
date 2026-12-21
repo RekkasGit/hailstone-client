@@ -7,6 +7,7 @@
 #include <future>
 #include <exception>
 
+#include "app/chat_channel.h"
 #include "app/updater.h"
 #include "app/frame_pace.h"
 #include "app/config_save_debounce.h"
@@ -258,25 +259,6 @@ inline std::unique_ptr<render::UpscalerProvider> start_upscaler_provider(const C
     for (const auto& [key, value] : o.display_settings)
         if (key == "display.upscaler") setting = value;
     return render::load_upscaler_setting(setting, platform::upscalers_dir(), platform::cache_dir() / "upscalers");
-}
-
-inline ui::ChatChannel chat_channel(net::ChatEvent::Kind k) {
-    using K = net::ChatEvent::Kind;
-    using C = ui::ChatChannel;
-    switch (k) {
-    case K::Say: return C::Say;
-    case K::Tell: return C::Tell;
-    case K::Group: return C::Group;
-    case K::Guild: return C::Guild;
-    case K::Raid: return C::Raid;
-    case K::Shout: return C::Shout;
-    case K::Auction: return C::Auction;
-    case K::OOC: return C::OOC;
-    case K::Emote: return C::Emote;
-    case K::Combat: return C::Combat;
-    case K::Spell: return C::Spell;
-    default: return C::System;
-    }
 }
 
 enum class Screen { Login, Servers, Characters, Create, Loading, InGame };
@@ -1678,7 +1660,6 @@ private:
     bool has_character_import_restore() const;
     void refresh_imported_settings(std::span<const std::string> ids);
     std::string character_import_market_error(std::string_view id) const;
-    void xtarget_command(const std::string& args); // /xtarget (client_app_commands.cpp)
     // /channel, /url, /www and /outputfile (app/client_app_info.cpp).
     bool client_info_command(std::string_view handler, const std::string& args);
     void outputfile_command(const std::string& args);

@@ -1164,6 +1164,8 @@ HotButtonInfo hot_button_info(UiHost& host, const game::HotButton& b, std::strin
         if (b.slot >= 0 && b.slot < static_cast<int>(gems.size())) {
             if (const auto* s = host.conn->spell_table().get(gems[static_cast<std::size_t>(b.slot)].spell)) {
                 if (host.textures) info.icon = host.textures->gem_icon(s->spell_icon);
+                info.icon_kind = 1;
+                info.icon_number = static_cast<std::uint32_t>(s->spell_icon);
                 if (host.hot_range_check) info.out_of_range = hot_spell_out_of_range(*host.conn, *s);
             }
         }
@@ -1195,6 +1197,8 @@ HotButtonInfo hot_button_info(UiHost& host, const game::HotButton& b, std::strin
         if (const auto at = hot_button_item_slots().find(inv, b)) {
             if (const auto* it = inv.at(*at)) {
                 if (host.textures) info.icon = host.textures->item_icon(game::item_icon(*it));
+                info.icon_kind = 2;
+                info.icon_number = static_cast<std::uint32_t>(game::item_icon(*it));
                 info.stack_count = game::hot_button_stack_count(inv, b.type, *it);
             }
         }

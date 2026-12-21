@@ -27,162 +27,6 @@ namespace hailstone::app {
 
 namespace client_internal {
 
-// Cmd_xtarget @0x4e4780 (the usage: Cmd_xtarget_PrintUsage @0x4e3530). Up to three
-// words (GetNextCmdArg). A first word starting with a digit targets that slot (1-based); "show" (any prefix of it)
-// shows the window with "on", hides it with "off", else toggles it; "target <n>" targets slot n; "add" puts the
-// target (a player 2, an NPC 3, by name) in the first auto hater slot; "remove" turns the last specific slot back
-// into an auto hater, "remove target" every specific slot holding the target; "set <n> <type or name>" sets slot n
-// to a type (XTarget_ParseTargetType; CurrentTarget takes the target) or to an existing player or NPC by that
-// name; "auto" (any prefix) sets the auto add flag ("on", "off", else toggled), which the window stores.
-void ClientApp::xtarget_command(const std::string& args) {
-    net::GameConnection& c = *conn_;
-    const std::uint32_t expansions = c.profile() ? c.profile()->expansions : 0;
-    if (!(expansions & 0x8000)) {
-        c.show_chat("In order to gain access to this feature, you must purchase the EverQuest expansion: Underfoot.");
-        return;
-    }
-    auto usage = [&] {
-        static constexpr std::pair<const char*, int> kUsage[] = {
-            {"/xtarget USAGE:", 15},
-            {"/xtarget show <on/off>", 15},
-            {" /xtarget show is used to toggle the visiblity of the window", 15},
-            {"\t---example: /xtarget show on", 15},
-            {"", -1},
-            {"/xtarget set <slot> <role>", 15},
-            {"OR: /xtarget set <slot> <player_name>", 15},
-            {" /xtarget set is used to assign a role, player, or NPC to a specific slot", 15},
-            {"\t---example: /xtarget set 3 grouptank ", 15},
-            {"\t---example: /xtarget set 3 Lorudan ", 15},
-            {"", -1},
-            {"/xtarget target <slot>", 15},
-            {" /xtarget target is used to select a target at a specific slot", 15},
-            {"\t---example: /xtarget target 7", 15},
-            {"\t---shortcut example: /xtarget 7", 15},
-            {"", -1},
-            {"/xtarget auto <on/off>", 15},
-            {" /xtarget auto is used to toggle auto-hater-targeting", 15},
-            {"\t---example: /xtarget auto on", 15},
-            {"", -1},
-            {"/xtarget add", 15},
-            {" /xtarget add will add current target to your next available slot", 15},
-            {"", -1},
-            {"/xtarget remove", 15},
-            {" /xtarget remove will remove the last added target", 15},
-            {"\t---example: /xtarget remove", 15},
-            {" /xtarget remove target will remove targeted player from slots not using rolls (specific PC/NPC slots)", 15},
-            {"\t---example: /xtarget remove target", 15},
-        };
-        for (auto [text, color] : kUsage) c.show_chat(text, color < 0 ? 0u : static_cast<std::uint32_t>(color));
-    };
-    if (args.empty()) {
-        c.show_chat("You must enter a valid Extended Target command.", 0xd);
-        usage();
-        return;
-    }
-    std::string word[3];
-    std::string_view rest = args;
-    for (auto& w : word) {
-        w = game::next_cmd_arg(rest).substr(0, 0x7f);
-        if (w.empty()) break;
-    }
-    auto prefix = [](const std::string& w, std::string_view of, std::size_t n) { // strnicmp(w, of, n) == 0
-        for (std::size_t i = 0; i < n; ++i) {
-            char a = i < w.size() ? w[i] : 0, b = i < of.size() ? of[i] : 0;
-            if (std::tolower(static_cast<unsigned char>(a)) != std::tolower(static_cast<unsigned char>(b))) return false;
-            if (!a) break;
-        }
-        return true;
-    };
-    auto digit = [](const std::string& w) { return !w.empty() && w[0] >= '0' && w[0] <= '9'; }; // Utf8IsDigit
-    const game::XTargetState& list = c.xtargets();
-    const int count = static_cast<int>(list.slots.size());
-    auto range = [&] {
-        c.show_chat(std::format("Slot_number must be between 1 and {} (your current maximum number of slots).", count));
-    };
-    auto target_slot = [&](const std::string& w) {
-        // In 64 bits: "2147483648" is INT_MIN, and INT_MIN - 1 overflowed.
-        const std::int64_t n = std::int64_t{core::msvc_atoi(w)} - 1;
-        if (n < 0 || n >= count) return range();
-        c.target_xtarget(static_cast<int>(n));
-    };
-    auto incorrect = [&] { c.show_chat("Incorrect Usage. Type /xtarget for correct usage.", 0xd); };
-    const game::Spawn* target = nullptr;
-    if (auto it = c.world().spawns.find(c.world().target_id); it != c.world().spawns.end()) target = &it->second;
-    // A player 2, an NPC 3; corpses none.
-    auto specific = [](const game::Spawn& s) -> std::optional<std::uint32_t> {
-        if (s.is_corpse) return std::nullopt;
-        return s.is_npc ? game::kXTargetSpecificNpc : game::kXTargetSpecificPc;
-    };
-    if (digit(word[0])) return target_slot(word[0]);
-    if (prefix(word[0], "show", word[0].size())) {
-        if (!ui_api_) return;
-        if (prefix(word[1], "off", 3)) ui_api_->show("ExtendedTargetWnd", false);
-        else if (prefix(word[1], "on", 2)) ui_api_->show("ExtendedTargetWnd", true);
-        else ui_api_->toggle("ExtendedTargetWnd");
-        return;
-    }
-    if (prefix(word[0], "target", 6)) {
-        if (!digit(word[1])) return incorrect();
-        return target_slot(word[1]);
-    }
-    if (prefix(word[0], "add", 3)) {
-        if (!target || target->name.empty()) return;
-        int slot = game::xtarget_first_auto_hater_slot(list, [&c](int i) { return c.xtarget_slot_hidden(i); });
-        auto type = specific(*target);
-        if (slot < 0 || !type) return;
-        c.xtarget_request(slot, *type, target->name);
-        return;
-    }
-    if (prefix(word[0], "remove", 6)) {
-        if (prefix(word[1], "target", 6)) c.remove_target_xtargets();
-        else c.remove_last_xtarget();
-        return;
-    }
-    if (prefix(word[0], "set", 3)) {
-        if (!digit(word[1])) return incorrect();
-        const std::int64_t wide = std::int64_t{core::msvc_atoi(word[1])} - 1;
-        if (wide < 0) return incorrect();
-        const int slot = static_cast<int>(wide);
-        std::uint32_t type = 0;
-        std::string name;
-        if (auto parsed = game::parse_xtarget_type(word[2])) {
-            type = *parsed;
-            if (type == game::kXTargetSpecificPc) { // CurrentTarget
-                if (!target || target->name.empty()) return;
-                auto t = specific(*target);
-                if (!t) return;
-                type = *t;
-                name = target->name;
-            }
-        } else {
-            // PlayerManagerClient::GetSpawnByName: the name as typed is sent.
-            const game::Spawn* who = nullptr;
-            for (const auto& [id, s] : c.world().spawns)
-                if (game::same_no_case(s.name, word[2])) {
-                    who = &s;
-                    break;
-                }
-            if (!who) {
-                c.show_chat("That is neither a valid slot type nor an existing player or NPC name.", 0xd);
-                return incorrect();
-            }
-            auto t = specific(*who);
-            if (!t) return;
-            type = *t;
-            name = word[2];
-        }
-        if (slot >= count) return range();
-        c.xtarget_request(slot, type, name);
-        return;
-    }
-    if (prefix(word[0], "auto", word[0].size())) {
-        bool on = prefix(word[1], "off", 3) ? false : prefix(word[1], "on", 2) ? true : !list.auto_haters;
-        c.set_xtarget_auto_haters(on); // the window stores its settings (StoreIniInfo) when it sees the change
-        return;
-    }
-    incorrect();
-}
-
 bool ClientApp::client_command(std::string_view h, const std::string& args) {
     if (h == "Hailstone_petitionqueue") {
         staff_petition_open_ = true;
@@ -198,7 +42,7 @@ bool ClientApp::client_command(std::string_view h, const std::string& args) {
     // The windows' own commands, the box's as well (app/window_commands.h).
     {
         WindowCommandContext ctx{c, ui_api_.get(), ui_host_, automation_ ? &automation_->chat_text_filters() : nullptr,
-                                 char_view_.server_name};
+                                 char_view_.server_name, actions_ui_.get()};
         if (run_window_command(ctx, h, args)) return true;
     }
     if (h == "Hailstone_import") {
@@ -208,10 +52,6 @@ bool ClientApp::client_command(std::string_view h, const std::string& args) {
     }
     if (h == "Hailstone_camera") {
         camera_command(args);
-        return true;
-    }
-    if (h == "Cmd_xtarget") {
-        xtarget_command(args);
         return true;
     }
     if (h == "Cmd_map") {
@@ -279,25 +119,6 @@ bool ClientApp::client_command(std::string_view h, const std::string& args) {
         std::uint32_t rgb = u.reset ? default_user_color_rgb(u.index - 1)
                                     : static_cast<std::uint32_t>(u.red << 16 | u.green << 8 | u.blue);
         set_user_color(ui_host_, u.index - 1, rgb);
-        return true;
-    }
-    if (h == "Cmd_hotbutton") {
-        // Cmd_hotbutton @0x4f79b0: a social made from the line (game::hotbutton_command), put on the cursor (the
-        // original's 0x4ea9f0 with start -1); 13282 made, 13283 not; no name the usage.
-        game::HotButtonCommand hb = game::hotbutton_command(args);
-        if (hb.usage) {
-            for (std::uint32_t id = game::kStrHotButtonUsage; id <= game::kStrHotButtonUsage + 3; ++id) c.show_eqstr(id);
-            return true;
-        }
-        int index = actions_ui_ ? actions_ui_->store_social(hb.name, hb.line, hb.color) : -1;
-        if (index >= 0) {
-            game::HotButton b;
-            b.type = game::HotButtonType::Social;
-            b.slot = index;
-            ui_host_.cursor_button = b;
-            ++ui_host_.cursor_serial;
-        }
-        c.show_eqstr(index >= 0 ? game::kStrHotButtonMade : game::kStrHotButtonFailed);
         return true;
     }
 

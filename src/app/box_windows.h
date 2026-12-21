@@ -34,19 +34,21 @@ inline bool window_named(std::string_view name, std::string_view base) {
 } // namespace detail
 
 // The display's own windows, never the box's (decided 2026-12-20: the box owns everything but these). The views of
-// the world: the map and its parts, the compass, the zone guide's path, the cursor's item over the world; chat, its
+// the world: the map and its parts, the compass, the zone guide's path, the cursor; chat, its
 // lines streamed from the box. Its screen's modes and its interfaces (C++ windows over the display's own); the
 // windows that need the display's renderer or screen; and the screens before the world. The box's windows open these
 // by asking the display (net::box::DisplayRequest: the box's EQ menu's Map, Box Set). The Options window, the
 // sounds and the Nameplate Manager are the box's: they read and set the display's options through it
 // (app/box_options.h).
-inline constexpr std::array<std::string_view, 24> kDisplayPackWindows = {
-    // the world, chat
+inline constexpr std::array<std::string_view, 26> kDisplayPackWindows = {
+    // the world, chat; the cursor (the item or money held, its copy's; a hot button or book spell the box's frame
+    // names, net::box::UiFrame::cursor, drawn here at the mouse with no round trip)
     "Map", "Minimap", "Map Toolbar", "Edit Map Label", "Compass", "Zone Path", "Zone Guide", "Cursor Item", "Chat",
     // the display's screen modes and interfaces
     "Video Modes", "Load Skin",
-    // the display's renderer and screen
-    "Item Preview", "Web Browser", "Bug Report", "Send Feedback", "Crash Report",
+    // the display's renderer and screen; Set Appearance and Body Tint try a change on the character's model, which only
+    // the display loads, and send their Accept to the box (app/box_ui_call.h face_change_call, dye_armor_call)
+    "Item Preview", "Web Browser", "Bug Report", "Send Feedback", "Crash Report", "Set Appearance", "Body Tint",
     // before the world
     "Box Set", "Login", "Server Select", "Character Select", "Character Creation", "Server add-ons", "Server Plugins",
     "Server Management",
@@ -55,9 +57,10 @@ inline constexpr std::array<std::string_view, 24> kDisplayPackWindows = {
 // The stock screens of the display's windows a box's window may open: a key toggling one stays the display's
 // (box_window_key: every other window key goes to a shown box), and the box asks the display to show one
 // (net::box::DisplayRequest), counting it as drawn so its menus offer it (UiHost::display_presents).
-inline constexpr std::array<std::string_view, 10> kDisplayScreens = {
+inline constexpr std::array<std::string_view, 13> kDisplayScreens = {
     "MapViewWnd", "CompassWindow", "ZoneGuideWnd",    "ZonePathWnd",       "VideoModesWindow",
     "LoadskinWnd", "BoxLaunchWnd", "BrowserWnd", "BugReportWindow", "CrashReportWindow",
+    "PlayerCustomizationWnd", "BodyTintWnd", "ObjectPreviewWnd",
 };
 inline bool display_screen(std::string_view screen) {
     for (std::string_view s : kDisplayScreens)

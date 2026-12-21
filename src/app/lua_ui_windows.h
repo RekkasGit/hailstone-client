@@ -129,6 +129,10 @@ struct HotButtonInfo {
     std::string kind = "empty"; // "spell", "item", "button", "empty"
     std::string label;
     std::optional<ui::UiTextures::Cell> icon;
+    // Where the icon came from, by number (a headless box names it to its display: net::box::UiCursor): 1 a spell
+    // gem's (gem_icon), 2 an item's (item_icon); 0 none.
+    int icon_kind = 0;
+    std::uint32_t icon_number = 0;
     std::uint64_t stack_count = 0;
     // A social's: its text colour (CHotButtonWnd_UpdateButtonStates: GetSocialTextColor), and for a Lua social its
     // face (mq::ButtonFace; the label is the face's when it gives one) and whether its Lua runs.

@@ -67,6 +67,7 @@ struct RemoteFrame {
     std::uint64_t number = 0;
     float display[4] = {}; // the box's screen: left, top, right, bottom
     bool keyboard = false;  // the box's windows take the keys (net::box::UiFrame::keyboard)
+    std::optional<net::box::UiCursor> cursor; // what the box's cursor holds, the display draws (net::box::UiFrame::cursor)
     std::vector<RemoteGroup> groups;
     std::vector<net::box::UiWindow> windows;
 };

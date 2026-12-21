@@ -473,7 +473,13 @@ std::vector<std::byte> encode_ui_frame(Header header, const UiFrame& f) {
     put_header(w, header);
     w.le(f.number);
     w.le(f.base);
-    w.le(static_cast<std::uint8_t>(f.keyboard ? 1 : 0));
+    w.le(static_cast<std::uint8_t>((f.keyboard ? 1 : 0) | (f.cursor ? 2 : 0)));
+    if (f.cursor) {
+        w.le(static_cast<std::uint8_t>(f.cursor->kind));
+        w.le(static_cast<std::uint8_t>(f.cursor->icon));
+        w.le(f.cursor->icon_number);
+        put_text(w, f.cursor->label);
+    }
     const std::size_t n = std::min(f.windows.size(), kMaxUiWindows);
     w.le(static_cast<std::uint16_t>(n));
     for (std::size_t i = 0; i < n; ++i) {
@@ -810,8 +816,19 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             f.number = r.le<std::uint64_t>();
             f.base = r.le<std::uint64_t>();
             const auto flags = r.le<std::uint8_t>();
-            if (flags > 1) return std::nullopt;
-            f.keyboard = flags != 0;
+            if (flags > 3) return std::nullopt;
+            f.keyboard = (flags & 1) != 0;
+            if (flags & 2) {
+                UiCursor c;
+                const auto cursor_kind = r.le<std::uint8_t>();
+                const auto icon = r.le<std::uint8_t>();
+                if (cursor_kind < 1 || cursor_kind > 2 || icon > 3) return std::nullopt;
+                c.kind = static_cast<UiCursorKind>(cursor_kind);
+                c.icon = static_cast<UiCursorIcon>(icon);
+                c.icon_number = r.le<std::uint32_t>();
+                c.label = get_text(r);
+                f.cursor = std::move(c);
+            }
             const auto n = r.le<std::uint16_t>();
             if (n > kMaxUiWindows) return std::nullopt;
             for (std::uint16_t i = 0; i < n; ++i) {

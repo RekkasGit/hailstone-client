@@ -1,6 +1,7 @@
 #include "app/box_app.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <future>
 #include <map>
@@ -22,10 +23,13 @@
 #include "app/box_ui_call.h"
 #include "app/connection_settings.h"
 #include "app/world_click.h"
+#include "app/world_geometry_queries.h"
 #include "app/window_commands.h"
 #include "app/box_windows.h"
 #include "app/character_keys.h"
+#include "app/chat_channel.h"
 #include "app/close_camp.h"
+#include "app/lua_ui_windows.h"
 #include "app/navigator_env.h"
 #include "app/spell_ui.h"
 #include "app/vehicle_hulls.h"
@@ -34,6 +38,10 @@
 #include "assets/zone.h"
 #include "app/login_launch.h"
 #include "core/ascii_case.h"
+#include "game/boats.h"
+#include "game/chat_windows.h"
+#include "game/hit_landing.h"
+#include "mq/chat_text_filter.h"
 #include "core/build_info.h"
 #include "core/character_files.h"
 #include "core/asset_folder.h"
@@ -238,6 +246,39 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
             conn.set_path_floor([this](const glm::vec3& p, float step_up) -> std::optional<float> {
                 return collision_ ? collision_->floor_below(p, step_up) : std::nullopt;
             });
+            // The rest of the window's (ClientApp::update_player): the spells' and socials' sight line, Shadow Step's
+            // world and the trader stall check, on the box's zone, doors and boats (it has no animated objects).
+            conn.set_line_of_sight([this](const glm::vec3& a, const glm::vec3& b) {
+                return world_geometry_line_of_sight(
+                    collision(), nullptr,
+                    [this](const glm::vec3& from, const glm::vec3& to, const auto& ignore_hit) {
+                        return !objects_ || objects_->line_of_sight(from, to, ignore_hit);
+                    },
+                    a, b);
+            });
+            conn.set_shadow_step_world([this, &conn](game::ShadowStepWorld& world) {
+                if (!ready_ || !collision_) return;
+                world.mesh = &*collision_;
+                world.regions = &regions_;
+                world.sweep_actors = [this, &conn](game::SphereSweep& sweep) {
+                    if (objects_) {
+                        if (sweep.floor_only) objects_->sweep_floor_switches(sweep);
+                        else objects_->sweep_sphere(sweep);
+                    }
+                    if (!sweep.floor_only) game::sweep_hulls(sweep, step_.vehicles.placed, sweep.radius, conn.standing_on());
+                };
+            });
+            conn.set_trader_stall_probe([this, &conn] {
+                // As the window's: standing still on the ground, on a stall's floor (WorldObjects::trader_stall_at).
+                if (!ready_ || !collision_ || !objects_ || conn.eye_id() || step_.riding_id ||
+                    step_.movement.standing_on())
+                    return false;
+                const auto& body = step_.movement.controller().body;
+                const auto floor = step_.movement.floor_height();
+                return floor && body.fly_mode == game::mechanics::FlyMode::Ground && body.body_wet == 0 &&
+                       body.velocity.z == 0.0f && std::abs(body.feet.z - *floor) <= 0.125f &&
+                       objects_->trader_stall_at(body.feet);
+            });
         }
         zone_entered_ = std::chrono::steady_clock::now();
         log::info("box: in {} at ({:.1f}, {:.1f}, {:.1f})", zone_, step_.feet.x, step_.feet.y, step_.feet.z);
@@ -257,7 +298,9 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
     }
     stats_.update(conn);
     actions_->update(conn, stats_.character(), step_.ability_view(conn, collision_ ? &*collision_ : nullptr));
-    for (auto& [text, color] : actions_->take_messages()) log::info("box: {}", text);
+    // What the hot buttons and abilities say (ActionsUi::take_messages): to the chat, as the window's (its chat view),
+    // so the display shows it.
+    for (auto& [text, color] : actions_->take_messages()) conn.show_chat(text, color);
     for (const auto& st : steps) run_step(conn, st, origin_s);
 }
 
@@ -822,6 +865,11 @@ void BoxLogin::update() {
         display_options_.ask([this](const net::box::DisplayRequest& r) { return send_display_request(r); });
         send_chat_layout();
         send_ui_settings();
+        // An item preview asked here (Alt + right click, the bazaar's, a link's): the window is the display's (it
+        // renders the item), the server's reply forwarded to its copy fills it.
+        if (conn_ && std::exchange(preview_requests_, conn_->item_preview().requests) != conn_->item_preview().requests &&
+            conn_->item_preview().open)
+            (void)send_display_request({net::box::DisplayRequestKind::ShowWindow, 0, "ObjectPreviewWnd"});
     }
     if (automation_) automation_->frame();
     if (streamer_) {
@@ -987,9 +1035,15 @@ void BoxLogin::frame_ui() {
 
 bool BoxLogin::client_command(std::string_view h, const std::string& args) {
     if (!conn_) return false;
+    if (h == "Hailstone_petitionqueue") {
+        // The staff's petition queue is a C++ window of the display's, over its own connection: not a box's yet
+        // (docs/research/headless-boxes.md).
+        conn_->show_chat("The petition queue is not available on a box yet.", 0xd);
+        return true;
+    }
     // The windows' commands: its own (/finditem, /chatmanager, /note, /copylayout ...).
     WindowCommandContext ctx{*conn_, ui_api_.get(), ui_host_,
-                             automation_ ? &automation_->chat_text_filters() : nullptr, world_name_};
+                             automation_ ? &automation_->chat_text_filters() : nullptr, world_name_, &body_.actions()};
     if (run_window_command(ctx, h, args)) return true;
     // The display's (a script's /viewport, /loadskin, /camera ...): asked of it; with no display, nothing to do.
     if (display_client_handler(h)) {
@@ -998,6 +1052,32 @@ bool BoxLogin::client_command(std::string_view h, const std::string& args) {
         return true;
     }
     return false;
+}
+
+bool BoxLogin::app_command(std::string_view h, const std::string& args) {
+    // The slash commands whose original works on the Actions window's or a window's own state (the window's
+    // set_app_commands in ClientApp::update_player): here on the box's ActionsUi and its stock windows.
+    if (!conn_) return false;
+    if (h == "Cmd_stopsocial") { // Cmd_stopsocial @0x4e8a80: Social_Stop(-1, 0)
+        body_.actions().stop_social();
+        return true;
+    }
+    if (h == "Cmd_bodytint") { // Cmd_bodytint @0x4ebca0: toggles CBodyTintWnd
+        if (ui_api_) ui_api_->toggle("BodyTintWnd");
+        return true;
+    }
+    if (h == "Cmd_facepick") { // Cmd_facepick @0x4ebc80: __ExecuteCmd(0x1ec, 1, 0), as ClientApp::player_customization_key
+        // With Luclin or Planes of Power (bits 0x4 / 0x8). The window's further check, a model neither Luclin nor
+        // new-style refused with 12377, needs the loaded model, which only the display has: not made here
+        // (docs/research/headless-boxes.md, the previews).
+        const std::uint32_t expansions = conn_->profile() ? conn_->profile()->expansions : 0;
+        if (ui_api_ && conn_->world().player() && (expansions & 0xc)) ui_api_->show("PlayerCustomizationWnd", true);
+        return true;
+    }
+    if (h != "Cmd_doability") return false;
+    body_.actions().doability_command(*conn_, body_.character(), body_.ability_view(*conn_), args,
+                                      [this](std::string_view name) { return use_ability_named(ui_host_, name); });
+    return true;
 }
 
 bool BoxLogin::send_display_request(const net::box::DisplayRequest& request) {
@@ -1133,7 +1213,34 @@ void BoxLogin::send_ui_frame() {
         return;
     }
     frame.keyboard = ui_keyboard_;
+    frame.cursor = cursor_attachment();
     streamer_->send_ui([&](net::box::Header h) { return net::box::encode_ui_frame(h, frame); });
+}
+
+std::optional<net::box::UiCursor> BoxLogin::cursor_attachment() {
+    // What its windows put on the cursor that the display does not know (an item or money it knows: its copy's
+    // cursor), named for the display to draw at its mouse (hs.CursorAttachment there): a hot button's face, else a
+    // book spell's icon and name.
+    if (!ui_host_.in_game || !conn_) return std::nullopt;
+    using I = net::box::UiCursorIcon;
+    if (const auto& b = ui_host_.cursor_button) {
+        const HotButtonInfo info =
+            hot_button_info(ui_host_, *b, ui_host_.button_label ? ui_host_.button_label(*b) : b->label);
+        net::box::UiCursor c;
+        c.kind = net::box::UiCursorKind::HotButton;
+        c.icon = info.icon_kind == 1 ? I::Gem : info.icon_kind == 2 ? I::Item : I::None;
+        c.icon_number = info.icon_number;
+        c.label = info.label;
+        return c;
+    }
+    if (const auto& slot = ui_host_.cursor_spell; slot && *slot >= 0 && *slot < game::kSpellBookSize) {
+        const std::uint32_t id = conn_->spell_state().book[static_cast<std::size_t>(*slot)];
+        const game::SpellData* spell = id == game::kNoSpell ? nullptr : conn_->spell_table().get(id);
+        if (!spell) return std::nullopt;
+        return net::box::UiCursor{net::box::UiCursorKind::BookSpell, I::Spell,
+                                  static_cast<std::uint32_t>(spell->spell_icon), spell->name};
+    }
+    return std::nullopt;
 }
 
 BoxUi BoxLogin::box_ui(const net::box::UiSetup& u) {
@@ -1377,6 +1484,17 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
         if (call->name == "SetSetting") {
             // One of the character's settings set on the display (a HUD window moved): kept here, and sent back.
             if (lua_ui_) (void)lua_ui_->set_setting(call->args[0].text, call->args[1].text);
+            break;
+        }
+        if (const auto f = face_change_of(*call)) {
+            // Set Appearance's Accept on the display (its model tried the features): OP_FaceChange from here.
+            conn_->set_player_features(*f);
+            conn_->accept_face_change();
+            break;
+        }
+        if (const auto colors = dye_armor_of(*call)) {
+            // Body Tint's Save on the display: the dye, with this character's vials.
+            if (!conn_->dye_armor(*colors)) log::info("box: the display's dye not made (no vials, or one pending)");
             break;
         }
         if (call->name == "WalkTo" || call->name == "WalkToPoint") {
@@ -1814,6 +1932,8 @@ void BoxLogin::start_connection(const net::WorldTicket& ticket) {
     // The client's own commands (the window's ClientApp::client_command): the windows' here (app/window_commands.h),
     // the display's asked of the display it draws for.
     conn_->set_client_commands([this](std::string_view h, const std::string& args) { return client_command(h, args); });
+    conn_->set_app_commands([this](std::string_view h, const std::string& args) { return app_command(h, args); });
+    conn_->set_visible_chat_text([] { return chat_visible_text(); }); // (/report: the box's chat windows' lines)
     conn_->start(ticket);
 }
 
@@ -1846,6 +1966,17 @@ void BoxLogin::update_connection() {
     while (auto c = conn_->poll_chat()) {
         // The lines worth a glance in the console too (box.console_chat): tells, yells, the camp's countdown ...
         if (setup_.console && setup_.console_chat.shows(*c)) setup_.console(box_console_line(*c));
+        // The UI host's view keeps the last lines, routed by the box's chat windows, for /report (chat_visible_text),
+        // as the window's view has them: those its /filter names hide left out.
+        if (!(automation_ &&
+              automation_->chat_text_filters().hides_game_line(c->text, c->from_code, c->unfiltered, !c->group.empty()))) {
+            if (c->group.empty())
+                chat_view_.add(chat_channel(c->kind), c->text, c->rgb, c->color, c->peer, c->from_code,
+                               game::chat_channel_of_message(static_cast<std::int32_t>(c->color), c->string_id),
+                               c->presentation);
+            else
+                chat_view_.add_chat_group(c->text, c->group, c->from_code);
+        }
         if (streamer_) streamer_->chat(std::move(*c));
     }
     body_.update(*conn_, steps,

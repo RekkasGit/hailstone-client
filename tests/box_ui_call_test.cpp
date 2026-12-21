@@ -51,3 +51,39 @@ TEST_CASE("Box UI call: a call round trips; a damaged one is refused, never misr
         (void)app::decode_ui_call(damaged); // (refused, or read inside its bounds)
     }
 }
+
+TEST_CASE("Box UI call: Set Appearance's and Body Tint's Accept go to the box as calls, checked on the way in") {
+    game::FacialFeatures f;
+    f.face = 3, f.hair_color = 4, f.beard_color = 5, f.eye1 = 6, f.eye2 = 7, f.hair_style = 8, f.beard = 9;
+    f.heritage = 2, f.tattoo = 11, f.details = 12;
+    const UiCall face = app::face_change_call(f);
+    CHECK(app::box_forwarded_call(face.name, face.args));
+    const auto back = app::decode_ui_call(app::encode_ui_call(face));
+    REQUIRE(back);
+    REQUIRE(app::face_change_of(*back));
+    CHECK(*app::face_change_of(*back) == f);
+    // A feature out of its byte, a fraction, a missing one: refused.
+    UiCall bad = face;
+    bad.args[0] = number(256);
+    CHECK_FALSE(app::box_forwarded_call(bad.name, bad.args));
+    bad.args[0] = number(1.5);
+    CHECK_FALSE(app::face_change_of(bad));
+    bad = face;
+    bad.args.pop_back();
+    CHECK_FALSE(app::box_forwarded_call(bad.name, bad.args));
+
+    app::DyeColors colors{};
+    colors[0] = 0xff0000;
+    colors[6] = 0x00ff00;
+    const UiCall dye = app::dye_armor_call(colors);
+    CHECK(app::box_forwarded_call(dye.name, dye.args));
+    const auto dye_back = app::decode_ui_call(app::encode_ui_call(dye));
+    REQUIRE(dye_back);
+    REQUIRE(app::dye_armor_of(*dye_back));
+    CHECK(*app::dye_armor_of(*dye_back) == colors);
+    UiCall bad_dye = dye;
+    bad_dye.args[1] = number(0x1000000); // (past 24 bits)
+    CHECK_FALSE(app::box_forwarded_call(bad_dye.name, bad_dye.args));
+    bad_dye.args[1] = text("red");
+    CHECK_FALSE(app::box_forwarded_call(bad_dye.name, bad_dye.args));
+}
