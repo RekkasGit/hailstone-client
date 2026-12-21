@@ -249,6 +249,7 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
     place_by_server(conn);
     // The display's hold (step 4d): gone quiet, or the box's own movers started again (a script's /nav): the box
     // steps the body again.
+    if (ladder_hold_ && box_moves(conn)) ladder_hold_ = false; // (a mover takes it off the ladder)
     if (display_drives_ && (std::chrono::steady_clock::now() - last_motion_ > kDisplayQuiet || box_moves(conn))) {
         if (box_moves(conn)) body_reset();
         else hand_back();
@@ -287,6 +288,7 @@ void BoxBody::hand_back() {
 
 void BoxBody::body_reset() {
     ++body_resets_;
+    ladder_hold_ = false;
     if (display_drives_) {
         display_drives_ = false;
         log::info("box: the body taken back from the display");
@@ -351,6 +353,7 @@ void BoxBody::apply_motion(net::GameConnection& conn, const net::box::Motion& m,
     if (!display_drives_ && box_moves(conn)) return;
     if (!display_drives_) log::info("box: the display moves the body");
     display_drives_ = true;
+    ladder_hold_ = m.colliding_type == 6; // (CollidingType 6: on a ladder, PlayerMovement's on_ladder)
     step_.feet = glm::vec3(m.x, m.y, m.z) - glm::vec3(0, 0, step_.floor_offset);
     step_.yaw = game::heading_to_yaw(m.heading);
     step_.movement.place(step_.feet); // (where the box's own steps go on from when the body comes back)
@@ -404,7 +407,7 @@ void BoxBody::apply_motion(net::GameConnection& conn, const net::box::Motion& m,
 void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& st, double origin_s) {
     // While the display moves the body its steps are the body's (apply_motion): only what lands on it is let go,
     // as the display's copy takes it too (a spell's push, its turn).
-    if (display_drives_) {
+    if (display_drives_ || (ladder_hold_ && !box_moves(conn))) {
         (void)conn.take_landing_effects();
         return;
     }

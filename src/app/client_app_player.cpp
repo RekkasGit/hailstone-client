@@ -292,7 +292,7 @@ void ClientApp::follow_box_player(float dt) {
     if (mouse_look_.active && yaw_ != yaw_before && conn_->player_status().stand_state != net::kStandFreeze &&
         !conn_->interface_locked()) {
         const float turned = yaw_;
-        begin_box_drive();
+        begin_box_drive(true);
         if (box_drive_) {
             yaw_ = turned;
             movement_.reset(feet_, yaw_);
@@ -346,7 +346,7 @@ void ClientApp::route_box_key(const game::KeyMap::Event& e, bool take_body, bool
         if (!take_body) return;
         if (!e.down) return;
         if (conn_->player_status().stand_state == net::kStandFreeze || conn_->interface_locked()) return;
-        begin_box_drive();
+        begin_box_drive(true);
         movement_command(e.command, true, true);
         return;
     }
@@ -411,6 +411,10 @@ void ClientApp::update_player(float dt) {
         (void)conn_->take_server_motion_correction();
         if (box_drive_ && conn_->box_body_resets() != box_resets_seen_) end_box_drive(false); // (the box took it)
         box_resets_seen_ = conn_->box_body_resets();
+        // This window moves the body unless the box has a reason to (app/box_view_input.h display_moves_body).
+        if (!box_drive_ && display_moves_body({player_ready_ && conn_->world().player() != nullptr, zone_settling(),
+                                               conn_->player_status().dead, conn_->box_moves()}))
+            begin_box_drive(false);
         if (!box_drive_) {
             follow_box_player(dt);
             return;

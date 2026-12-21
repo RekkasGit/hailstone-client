@@ -426,6 +426,74 @@ TEST_CASE("box: a key, a target and a hot button from the display run in the box
     CHECK(conn.last_who()->entries[0].name == "Gennro");
 }
 
+TEST_CASE("box: the display moves the shown box's body by default, the box only for a reason") {
+    // app/box_view_input.h display_moves_body: the display moves it unless a box mover runs, the copy has no body to
+    // step yet, the zone is still loading or the character is dead.
+    using app::BoxBodyState;
+    CHECK(app::display_moves_body({true, false, false, false}));
+    CHECK_FALSE(app::display_moves_body({true, false, false, true}));  // (a mover runs: /nav, /follow, a script's)
+    CHECK_FALSE(app::display_moves_body({false, false, false, false})); // (no player in the copy yet)
+    CHECK_FALSE(app::display_moves_body({true, true, false, false}));  // (behind the loading screen)
+    CHECK_FALSE(app::display_moves_body({true, false, true, false}));  // (dead: the server places the corpse)
+}
+
+TEST_CASE("box: a body the display left on a ladder is held there, until a mover or the display moves it") {
+    test::ScratchDir scratch("hailstone_box_ladder_hold");
+    const std::filesystem::path data = scratch.path(); // (the box's scripts and /moveto)
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data);
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    auto& conn = *rig.box.connection();
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    REQUIRE(rig.box.attached());
+    std::uint64_t sequence = 0;
+    const auto motion = [&](net::box::Motion m) {
+        net::box::Header h;
+        h.sequence = ++sequence;
+        h.zone_generation = conn.xtargets().zone;
+        rig.box.stream_request(net::box::encode_motion(h, m));
+        rig.step();
+    };
+    const glm::vec3 start = conn.player_position();
+    net::box::Motion m;
+    m.x = start.x;
+    m.y = start.y;
+    m.z = start.z + 10.0f; // (up the ladder)
+    m.colliding_type = 6;  // (CollidingType 6: on a ladder)
+    motion(m);
+    REQUIRE(rig.box.body().display_drives());
+    CHECK(rig.box.body().ladder_hold());
+    // The display goes quiet: the box takes the body, and holds it on the ladder.
+    REQUIRE(rig.until([&] { return !rig.box.body().display_drives(); }, 2s));
+    CHECK(rig.box.body().ladder_hold());
+    for (int i = 0; i < 10; ++i) rig.step();
+    CHECK(rig.box.body().step().feet.z + rig.box.body().step().floor_offset == doctest::Approx(start.z + 10.0f));
+    // The display moves it again, off the ladder: no hold.
+    m.colliding_type = 0;
+    motion(m);
+    CHECK(rig.box.body().display_drives());
+    CHECK_FALSE(rig.box.body().ladder_hold());
+    // On the ladder again, then a box mover (/follow): the mover takes it, and the hold is over for good.
+    m.colliding_type = 6;
+    motion(m);
+    REQUIRE(rig.box.body().ladder_hold());
+    {
+        net::box::Header h;
+        h.sequence = ++sequence;
+        h.zone_generation = conn.xtargets().zone;
+        const std::string to = std::format("/moveto loc {:.0f} {:.0f}", start.y + 30.0f, start.x + 30.0f);
+        rig.box.stream_request(net::box::encode_command(h, {net::box::CommandKind::Line, to}));
+    }
+    REQUIRE(rig.until([&] { return rig.box.own_state().box_moves; }));
+    rig.step();
+    CHECK_FALSE(rig.box.body().display_drives());
+    CHECK_FALSE(rig.box.body().ladder_hold());
+}
+
 TEST_CASE("box: the display moves the body: the box takes its motion, reports it, and takes the body back") {
     BoxRig rig("Gennro");
     rig.box.set_stream_sink([](std::vector<std::byte>) {});

@@ -672,9 +672,10 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   - [ ] What a box window reads and the box does not set (`gap` rows of `tools/data/box_ui_host.txt`): the forced modifier keys of a
     script's clicks, Lua Social's web, the item and appearance 3D previews (the display's renderer); the Options
     window's interface page (`interface_list`, `interface_status`: the pack list's details).
-  - [ ] World clicks while a box is shown on a placed item or a ladder are not sent to the box yet
-    (`ClientApp::box_world_click`: spawns, doors, ground objects and the ground's drop are). A placeable item on the
-    cursor dropped on the ground is asked to drop, not to be placed (the window's `re_place_cursor_item`).
+  - [ ] World clicks while a box is shown on a placed item are not sent to the box yet (`ClientApp::box_world_click`:
+    spawns, doors, ground objects and the ground's drop are, and a ladder is climbed by the display, which moves the
+    body by default). A placeable item on the cursor dropped on the ground is asked to drop, not to be placed (the
+    window's `re_place_cursor_item`). Ladders not tried live (the mock has none).
   - [x] The connection's own switches (`cast_put_down`, `emu_stacking`, `pack_stacks_first` and the rest,
     `app/connection_settings.h`) apply to the box's connection: from hailstone.ini as it is made, and as the display
     reports one its Options window set (kept for the run). The plugins' EQ menu entries in the box's menu are the box's

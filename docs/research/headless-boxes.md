@@ -597,19 +597,25 @@ waiting for its reply): the display has the zone's collision, its doors and movi
 the copy's state (a snare, a levitation), so it steps the body itself while its player moves it, with no wait, and
 the box takes the result as its own and tells the server. One of them moves the body at a time:
 
-- **The display**, from its player's first movement key or mouse look while a box is shown (`ClientApp::
-  begin_box_drive`): from the box's place and heading, at rest. Its steps are the window's own (`update_player`);
-  each step's result goes to the box (`Kind::Motion`: the place, heading, speed, wetness, the vehicle stood on, the
-  switch touched, the air supply). A motion goes out only when it differs from the last one sent or carries events,
-  and otherwise every 100 ms to keep the hold (and the loopback link warm: Windows' TCP loopback is said to slow
-  after about 150 ms idle, not measured here). It gives the body back once no movement key is held, there is no
-  mouse look and the body is at rest for 300 ms (`drives` false).
-- **The box** otherwise: its own movers (/nav, /stick, /moveto, /afollow, /follow), the server's placements (a
-  summon, a #goto, a respawn, a motion correction: `BoxBody::place_by_server`), and whenever the display gives the
-  body back, detaches, or goes quiet for 250 ms (`BoxBody::kDisplayQuiet`). The player's own keys end the box's
-  movers (`Motion::player_moved`), as a window's keys end its own; a mover a script starts again takes the body back.
-  The own state says which (`box_moves`, `body_resets`): when `body_resets` changes, the display gives the body up
-  and takes the box's place.
+- **The display**, by default while a box is shown (decided 2026-12-21, `app/box_view_input.h display_moves_body`;
+  until then only from its player's first movement key or mouse look, given back after 300 ms at rest, which dropped
+  a body resting on a ladder): from the box's last place and heading (`ClientApp::begin_box_drive`). Its steps are
+  the window's own (`update_player`); each step's result goes to the box (`Kind::Motion`: the place, heading, speed,
+  wetness, the vehicle stood on, the switch touched, the air supply, CollidingType). A motion goes out only when it
+  differs from the last one sent or carries events, and otherwise every 100 ms to keep the hold (and the loopback
+  link warm: Windows' TCP loopback is said to slow after about 150 ms idle, not measured here). Not while the copy has
+  no body to step (zoning, before the player is in) or the character is dead. Only the player's own key, mouse look
+  or click says it moved the body (`Motion::player_moved`): a take by default leaves the box's movers alone.
+- **The box** while it has a reason: its own movers (/nav, /stick, /moveto, /afollow, /follow), the server's
+  placements (a summon, a #goto, a respawn, a motion correction: `BoxBody::place_by_server`), and whenever the display
+  detaches or goes quiet for 250 ms (`BoxBody::kDisplayQuiet`). The player's own keys end the box's movers
+  (`Motion::player_moved`), as a window's keys end its own; a mover a script starts again takes the body back. The
+  own state says which (`box_moves`, `body_resets`): when `body_resets` changes, the display gives the body up, and
+  takes it again from the box's place once no mover runs (`GameConnection::set_display_moves` puts the copy at the
+  box's last place). A body the display left on a ladder (its last motion's CollidingType 6) is held there by the box
+  until a mover or the server moves it or the display takes it again (`BoxBody::ladder_hold`).
+- **Ladders**: a click on one while a box is shown is climbed by the display, as the window's `click_world` climbs it
+  (the zone's ladders, a scene's, a ground object's; not with an item on the cursor).
 
 What a step does beyond moving, the display's copy cannot tell the server; the box does, from the motion's events in
 the step's order (`MotionEventKind`): a jump (its endurance), a mount's jump, fall, drowning and region damage, a

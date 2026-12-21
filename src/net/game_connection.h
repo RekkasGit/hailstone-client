@@ -499,7 +499,8 @@ public:
     void apply_own_state(const box::OwnState& own);
     // While the display moves the body of the box it shows (step 4d): the own state's position, heading and velocity
     // are left alone (the display's steps set them). Only while observing.
-    void set_display_moves(bool on) { display_moves_ = observing_ && on; }
+    // Off again: the box's last place (its own state's, held back while the display moved the body) is the copy's.
+    void set_display_moves(bool on);
     bool display_moves() const { return display_moves_; }
     // Around the display's movement update (PlayerMovement::update) while it moves the body: what the step would tell
     // the server (a jump, fall damage, drowning, a position sample ...) is kept as motion events for the display to

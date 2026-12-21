@@ -94,6 +94,19 @@ inline BoxKeyHome box_key_home(int command) {
 // box asks the display to run those (net::box::DisplayRequest RunLine, ClientCommand), which runs only these. The
 // windows' commands (/finditem, /chatmanager, /note, /copylayout ...) are the box's, as its windows are
 // (app/window_commands.h).
+// Whether the display moves the shown box's body (docs/research/headless-boxes.md "Who moves the body"). It does
+// by default, so the body steps with no round trip and nothing is handed back mid-climb or mid-fall: the box moves it
+// only while one of its movers runs (/nav, /stick, /moveto, /follow, a script's), after the server placed it (it
+// takes the body; the display takes it again from there), and when the display goes quiet. Not while the copy has no
+// body to step (zoning, before the player is in) or the character is dead (the server places the corpse).
+struct BoxBodyState {
+    bool ready = false;     // the copy's player is in and its zone loaded
+    bool settling = false;  // behind the loading screen
+    bool dead = false;
+    bool box_moves = false; // the box's own state: one of its movers runs
+};
+inline bool display_moves_body(const BoxBodyState& s) { return s.ready && !s.settling && !s.dead && !s.box_moves; }
+
 enum class BoxLineHome : std::uint8_t { Display, Box };
 
 // The handlers of the original's table that ClientApp::client_command answers on the display (client_app_commands.cpp),

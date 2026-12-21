@@ -758,16 +758,16 @@ bool ClientApp::box_management(std::string_view account, net::box::Command comma
     return box_copies_->send_management(b->epoch, std::move(command));
 }
 
-void ClientApp::begin_box_drive() {
+void ClientApp::begin_box_drive(bool by_player) {
     if (box_drive_ || !conn_ || !box_copies_) return;
     const game::Spawn* me = conn_->world().player();
     if (!me) return;
     // From the box's place and heading, at rest; the camera turns back behind the body (its look offset is the
-    // body's turn now).
+    // body's turn now). Only the player's own take ends the box's movers: taken by default, a mover the box started
+    // meanwhile (its own state not here yet) is left to take the body back.
     box_drive_ = true;
-    box_drive_announce_ = true;
+    box_drive_announce_ = by_player;
     box_motion_sent_.reset();
-    box_drive_rest_since_.reset();
     box_resets_seen_ = conn_->box_body_resets();
     conn_->set_display_moves(true);
     floor_offset_ = me->heights.avatar_height;
@@ -783,7 +783,6 @@ void ClientApp::begin_box_drive() {
 void ClientApp::end_box_drive(bool tell_box) {
     if (!box_drive_) return;
     box_drive_ = false;
-    box_drive_rest_since_.reset();
     if (conn_) {
         conn_->set_display_moves(false);
         (void)conn_->take_motion_events(); // (nothing more of this window's steps goes to the box)
@@ -840,17 +839,7 @@ void ClientApp::send_box_motion(bool player_moved) {
         box_motion_sent_ = std::move(bare);
         box_motion_sent_at_ = now;
     }
-    // Given back once nothing moves it: no movement key, no turn, no mouse look, the body at rest, for a moment (so
-    // a key let go and pressed again keeps it).
-    const bool rest = !movement_.moving_keys() && !mouse_look_.active && !m.moving &&
-                      last_velocity_ == glm::vec3(0.0f) && last_speed_run_ == 0.0f &&
-                      box_drive_frame_.speed_heading == 0.0f;
-    if (!rest) {
-        box_drive_rest_since_.reset();
-        return;
-    }
-    if (!box_drive_rest_since_) box_drive_rest_since_ = now;
-    else if (now - *box_drive_rest_since_ >= kBoxDriveRest) end_box_drive(true);
+    // (kept at rest too: the display moves the body until the box takes it, display_moves_body)
 }
 
 bool ClientApp::send_box_key(net::box::Command command) {
@@ -876,13 +865,27 @@ void ClientApp::box_world_click() {
     // A left click in the world while a box is shown (4e): picked here, from this window's view, as update_combat_input
     // picks; the box acts on it (WorldClick: a spawn targeted or given the cursor's item, a door used, a ground object
     // picked up, the ground's drop asked first in the box's own confirmation). What the window would do with the
-    // cursor's item (app/world_click.h) is decided here from the copy, and again in the box from its own. Ladders and
-    // placed items are not sent yet (docs/todo.md).
+    // cursor's item (app/world_click.h) is decided here from the copy, and again in the box from its own. A ladder is
+    // climbed here: this window moves the body (display_moves_body), as the window's click_world climbs it. Placed
+    // items are not sent yet (docs/todo.md).
     const auto at = std::exchange(left_click_, std::nullopt);
     if (!at || !conn_ || !box_copies_) return;
     PickTarget hit = pick_at(at->x, at->y, game::kClickRequired, game::kClickSkip, "left click");
     const net::Item* held = conn_->inventory().cursor();
     const bool held_key = held && game::cursor_item_is_switch_key(held->item_type);
+    // The ladder under the click (the zone's own, a scene's, a ground object's), as click_world finds it; with an
+    // item on the cursor it is not climbed (a key's click is its own, another item goes to the ground).
+    std::optional<game::mechanics::LadderSwitch> ladder;
+    if (!held) {
+        if (hit.kind == PickTarget::Kind::Ladder && hit.id < zone_ladders_.size()) ladder = zone_ladders_[hit.id].ladder;
+        else if (hit.kind == PickTarget::Kind::SceneLadder && world_objects_) ladder = world_objects_->scene_ladder(hit.id);
+        else if (hit.kind == PickTarget::Kind::Object && world_objects_) ladder = world_objects_->ladder(*conn_, hit.id);
+    }
+    if (ladder) {
+        begin_box_drive(true); // (the player's own act: it ends the box's movers, as a window's click would)
+        if (box_drive_) climb_ladder(*ladder);
+        return;
+    }
     std::array<std::int32_t, 3> values{};
     std::string text;
     if (hit.kind == PickTarget::Kind::Spawn) {
@@ -895,18 +898,14 @@ void ClientApp::box_world_click() {
     } else if (hit.kind == PickTarget::Kind::Door && (!held || held_key)) {
         values = {net::box::kWorldClickDoor, static_cast<std::int32_t>(hit.id), 1};
         text = world_click_point_text(hit.point);
-    } else if (hit.kind == PickTarget::Kind::Object && world_objects_ && world_objects_->ladder(*conn_, hit.id)) {
-        log::debug("box: a world click on a ladder is not sent yet");
-        return;
     } else if (hit.kind == PickTarget::Kind::Object && !held) {
         values = {net::box::kWorldClickObject, static_cast<std::int32_t>(hit.id), 0};
     } else if (held && held_key) {
         return; // (a key or lockpick: the click is its own, never a drop)
-    } else if (held && (hit.kind == PickTarget::Kind::None || hit.kind == PickTarget::Kind::Door ||
-                        hit.kind == PickTarget::Kind::Object)) {
-        values = {net::box::kWorldClickGround, 0, 0};
+    } else if (held && hit.kind != PickTarget::Kind::Spawn && hit.kind != PickTarget::Kind::Placed) {
+        values = {net::box::kWorldClickGround, 0, 0}; // (the ground, a door, an object or a ladder: as click_world)
     } else {
-        if (hit.kind != PickTarget::Kind::None) log::debug("box: a world click on a ladder or placed item is not sent yet");
+        if (hit.kind == PickTarget::Kind::Placed) log::debug("box: a world click on a placed item is not sent yet");
         return;
     }
     if (!send_box_key({net::box::CommandKind::WorldClick, std::move(text), values})) refuse_box_input();

@@ -147,6 +147,7 @@ public:
     std::uint32_t body_resets() const { return body_resets_; }
     // The display's hold ends (a detach): the box steps the body again from where the display left it.
     void release_display() { hand_back(); }
+    bool ladder_hold() const { return ladder_hold_; }
     static constexpr std::chrono::milliseconds kDisplayQuiet{250};
 
 private:
@@ -181,6 +182,9 @@ private:
     bool ready_ = false;
     const net::GameConnection* hooked_ = nullptr; // the connection given the teleport and floor hooks
     bool display_drives_ = false;
+    // The display let go (quiet, or detached) of a body on a ladder (its last motion's CollidingType 6): held there,
+    // as a window left alone on a ladder, until the box's movers or the server move it or the display takes it again.
+    bool ladder_hold_ = false;
     std::chrono::steady_clock::time_point last_motion_{};
     std::uint32_t body_resets_ = 0;
 };

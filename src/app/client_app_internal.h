@@ -1510,7 +1510,8 @@ private:
     // was the movement's already. `refused` / `acted` gather what the frame did.
     void route_box_key(const game::KeyMap::Event& e, bool take_body, bool& refused, bool& acted);
     // Step 4d: this window takes the shown box's body (the box's place and heading, at rest), and gives it back.
-    void begin_box_drive();
+    // `by_player`: the player's own key, mouse look or click took it (the box's movers end: Motion::player_moved).
+    void begin_box_drive(bool by_player);
     void end_box_drive(bool tell_box);
     // After this frame's steps while it moves the body: their result to the box (Motion), then the give-back check.
     void send_box_motion(bool player_moved);
@@ -2319,14 +2320,12 @@ private:
     std::optional<BoxUiKey> box_ui_key_;
     const void* box_windows_hidden_in_ = nullptr; // the Lua UI whose box windows are hidden (none: shown)
     float box_look_yaw_ = 0.0f; // the mouse's turn of the camera from the box's heading
-    // Step 4d: this window moves the shown box's body (docs/research/headless-boxes.md "Who moves the body"): taken
-    // on a movement key, given back once the keys are up and the body at rest for kBoxDriveRest, or when the box
-    // takes it (its body_resets change).
+    // Step 4d: this window moves the shown box's body (docs/research/headless-boxes.md "Who moves the body"): by
+    // default (display_moves_body), let go when the box takes it (its body_resets change: a mover started, the
+    // server placed it) and while its movers run.
     bool box_drive_ = false;
     bool box_drive_announce_ = false; // the first motion says the player's keys moved it (they end the box's movers)
     std::uint32_t box_resets_seen_ = 0;
-    std::optional<Clock::time_point> box_drive_rest_since_;
-    static constexpr std::chrono::milliseconds kBoxDriveRest{300};
     // A motion goes out when it differs from the last sent (or carries events); unchanged, only every
     // kBoxDriveKeepAlive, which keeps the box's hold (BoxBody::kDisplayQuiet).
     std::optional<net::box::Motion> box_motion_sent_;

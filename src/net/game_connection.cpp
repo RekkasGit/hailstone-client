@@ -1645,6 +1645,20 @@ void GameConnection::observe_show() {
     zone_to_load_ = world_.zone_short_name;
 }
 
+void GameConnection::set_display_moves(bool on) {
+    const bool was = display_moves_;
+    display_moves_ = observing_ && on;
+    if (!was || display_moves_ || pstatus_.dead) return;
+    position_ = {last_own_.x, last_own_.y, last_own_.z};
+    heading_ = last_own_.heading;
+    velocity_ = {last_own_.velocity_x, last_own_.velocity_y, last_own_.velocity_z};
+    moving_ = last_own_.moving;
+    if (auto it = world_.spawns.find(world_.player_id); it != world_.spawns.end()) {
+        it->second.position = position_;
+        it->second.heading = heading_;
+    }
+}
+
 void GameConnection::apply_own_state(const box::OwnState& own) {
     if (!observing_) return;
     invalidate_character(); // (the MQ TLOs' cached character reads what changes here)
