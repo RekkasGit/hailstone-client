@@ -3428,14 +3428,22 @@ bool ZoneRenderer::light_pass_ready(const glm::mat4& view_proj) {
     // last frame's choice is what the thresholds hold to.
     frame.light_pays = true;
     if (!zone_light_pass_runs(frame)) return cannot();
+    // Before a zone's first pre-pass its triangles are not known: no choice yet, which the hold would keep.
+    if (depth_load_.pixels == 0) return cannot();
     if (light_pays_frame_ != vk_.frames_begun()) {
         light_pays_frame_ = vk_.frames_begun();
         light_work_ = light_work(view_proj);
         const auto now = std::chrono::steady_clock::now();
         const float since = std::chrono::duration<float>(now - light_switched_).count();
-        const bool pays = zone_light_pays(light_work_, light_pays_, since);
+        // The triangles the pass would draw: what the GPU kept where it chose this frame's chunks, else the pre-pass's.
+        const bool culled = visibility_frame_ == vk_.frames_begun() && cull_result_ &&
+                            vk_.frames_begun() - cull_result_->frame <= VkContext::kFramesInFlight;
+        const std::uint64_t triangles = culled ? cull_result_->kept : depth_load_.triangles;
+        const float per_pixel = static_cast<float>(triangles) / static_cast<float>(depth_load_.pixels);
+        const bool pays = zone_light_pays(light_work_, light_pays_, per_pixel, since);
         if (pays != light_pays_) {
-            log::info("zone light pass {}: {:.2f} lamps a pixel in view", pays ? "on" : "off", light_work_);
+            log::info("zone light pass {}: {:.2f} lamps a pixel in view, {:.2f} needed", pays ? "on" : "off",
+                      light_work_, zone_light_needed(per_pixel, light_pays_));
             light_switched_ = now;
         }
         light_pays_ = pays;
