@@ -741,7 +741,8 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         render::ZoneVisibility visibility(vk);
         const std::array ranges{glm::uvec2{0, 3}, glm::uvec2{3, 1027}};
         visibility.create(chunks, shaders, ranges);
-        render::VisibilityCounts counts{};
+        render::VisibilityResult last{};
+        std::uint64_t first_frame = 0;
         for (unsigned i = 0; i <= render::VkContext::kFramesInFlight; ++i) {
             REQUIRE(window.poll_events());
             auto frame = vk.begin_frame_commands();
@@ -753,13 +754,18 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             const VkClearRect rect{{{0, 0}, frame->extent}, 0, 1};
             vkCmdClearAttachments(frame->cmd, 1, &attachment, 1, &rect);
             REQUIRE(vk.after_zone_depth(*frame, [&](VkDescriptorImageInfo depth) {
-                counts = visibility.dispatch(*frame, depth, glm::mat4(1), glm::vec3(0), 1.0f, 1);
+                if (i == 0) first_frame = vk.frames_begun();
+                last = visibility.dispatch(*frame, depth, glm::mat4(1), glm::vec3(0), 1.0f, 1, 100 + i,
+                                           vk.frames_begun());
             }));
             REQUIRE(vk.end_frame(*frame).submitted);
         }
-        CHECK(counts.visible == 2);
-        CHECK(counts.hidden == 1);
-        CHECK(counts.triangles == 4);
+        CHECK(last.counts.visible == 2);
+        CHECK(last.counts.hidden == 1);
+        CHECK(last.counts.triangles == 4);
+        // The counts come with what the slot's previous use was made with.
+        CHECK(last.sent == 100);
+        CHECK(last.frame == first_frame);
     }
     SUBCASE("Zone glass follows the camera across materials and repeated placements") {
         options.dither = false;

@@ -189,9 +189,20 @@ consecutive runs of at most 1,024 chunks or the device's indirect draw limit, wh
 packs each run in order. Submitting the runs in that order preserves depth ties. Without indirect counts or with
 more than 65,535 runs, rejected draws have zero instances and calls split at the device's limit. The CPU skips materials that drew nothing in the prepass.
 
-With `HAILSTONE_GPU_CULL=auto`, four alternating 60-frame CPU and GPU windows skip the first 12 frames each.
-GPU selection must beat CPU selection by over 3% in mean frame time with at least 80 valid samples per path.
-The renderer holds the result for 1,800 frames before sampling again. VSync and frame caps can mask a speedup.
+**Adaptive** (`HAILSTONE_GPU_CULL=auto`, `render/cull_choice.h`) picks the CPU or the GPU each frame from triangle
+counts, not frame times, so it works at a frame cap and with VSync. The selection's cost, in triangles of one pass, is
+`0.046 x pixels + 7.3 x chunks` (0.13 ms at 4K with 22,502 chunks on an RX 7900 GRE, 0.25 ns a triangle; on other
+cards the constants are a guess). The triangles saved are the hidden ones times the passes that draw them: 2 where the
+zone's light pass ran, else 1.
+
+- While off, nothing is tried until the pre-pass's triangles times the passes reach twice the cost.
+- A try uses the GPU until its first counts arrive, about 3 frames. It stays on if what was hidden reaches twice the
+  cost. A try with no counts after 8 frames has failed.
+- After a failed try or turning off, the next try waits 2 seconds, or 0.25 seconds once the load is 1.25 times that of the failed one.
+- While on, 30 results in a row under 1.25 times the cost turn it off.
+- A zone too small to ever pay (its whole pre-pass at 1280 x 720) makes no visibility buffers.
+
+Switching changes no pixel. The log names each change at info level, with the triangles sent and kept.
 The triangle counter comes from the previous use of the same frame slot, so it lags a moving camera.
 
 ### Character detail
