@@ -229,8 +229,7 @@ void GameConnection::handle_item(Op op, const AppPacket& p) {
         }
         Item& item = ip->item;
         if (op == Op::ItemLinkResponse || ip->type == kItemPacketViewLink) {
-            item_displays_.push_back(std::move(item));
-            if (item_displays_.size() > 16) item_displays_.pop_front();
+            queue_item_display(std::move(item));
             break;
         }
         // CEverQuest_HandleItemPacket @004c2570.
@@ -1610,10 +1609,15 @@ void GameConnection::request_item_link(std::uint32_t item_id, const std::string&
 }
 
 void GameConnection::inspect_received_item(const Item& item) {
-    if (in_zone_before_exit() && item.id) {
-        item_displays_.push_back(item);
-        if (item_displays_.size() > 16) item_displays_.pop_front();
-    }
+    if (in_zone_before_exit() && item.id) queue_item_display(item);
+}
+
+void GameConnection::queue_item_display(Item item) {
+    // A box's copy shows none: the box shows it in its own item windows, which the display draws (the display's
+    // own would have opened a second window), and a catch-up's replayed answer opens nothing again.
+    if (observing_) return;
+    item_displays_.push_back(std::move(item));
+    if (item_displays_.size() > 16) item_displays_.pop_front();
 }
 
 std::optional<Item> GameConnection::take_item_display() {

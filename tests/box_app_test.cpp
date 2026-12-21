@@ -3490,6 +3490,30 @@ TEST_CASE("box: own state applies only to a copy") {
     CHECK(conn.own_files().empty());
 }
 
+TEST_CASE("box: a box's copy opens no item display of its own: the box's item windows show it") {
+    // An item link clicked on the display goes to the box, which asks the server; the answer reaches the box and,
+    // forwarded, the copy. The box shows it in its item windows (drawn on the display): the copy showing it too
+    // opened a second window, and a catch-up replaying it would open one again.
+    BoxRig rig("Gennro");
+    net::Item item;
+    item.id = 1001;
+    item.name = "Rusty Short Sword";
+    const net::AppPacket answer = net::encode_item_packet(true, {net::kItemPacketViewLink, item});
+    net::GameConnection plain(rig.game, quick_options());
+    plain.receive_zone_packet_for_test(answer);
+    const auto shown = plain.take_item_display();
+    REQUIRE(shown);
+    CHECK(shown->id == 1001);
+
+    net::GameConnection copy(rig.game, quick_options());
+    auto feed = std::make_shared<net::MirrorSession::Feed>();
+    copy.start_observe(std::make_unique<net::MirrorSession>(feed), std::make_unique<net::MirrorSession>(feed),
+                       "Gennro");
+    REQUIRE(copy.observing());
+    copy.receive_zone_packet_for_test(answer);
+    CHECK_FALSE(copy.take_item_display());
+}
+
 TEST_CASE("box: a mirror session gives what was queued, in order, and sends nowhere") {
     auto feed = std::make_shared<net::MirrorSession::Feed>();
     net::MirrorSession s(feed);

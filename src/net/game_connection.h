@@ -4732,6 +4732,8 @@ private:
     bool loot_asks_no_drop(const Item& item) const;
     bool can_use_item_class(const Item& item) const; // CanUseItem(item, 0, 0)
     std::deque<Item> item_displays_;
+    // An item for the display windows (take_item_display), the last 16 kept; none on a box's copy (the box shows it).
+    void queue_item_display(Item item);
     std::deque<Item> item_refreshes_;                     // for take_item_refresh()
     std::map<std::uint32_t, std::string> augment_info_;   // SolventText by display window (OP_AugmentInfo)
     EvolvingTransfer evolving_transfer_;

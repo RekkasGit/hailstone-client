@@ -274,7 +274,7 @@ bool GameConnection::handle_real_estate(const AppPacket& p) {
         // ItemClient::CreateItemClient then CItemDisplayManager::ShowItem.
         auto v = decode_re_inspect(p);
         if (!v) return bad();
-        item_displays_.push_back(std::move(*v));
+        queue_item_display(std::move(*v));
         return true;
     }
     case kOpReOffer: {
