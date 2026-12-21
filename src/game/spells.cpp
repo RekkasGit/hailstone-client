@@ -954,8 +954,8 @@ std::uint64_t buff_ms_left(const BuffSlot& b, const SpellData* spell, bool timer
 }
 
 bool buff_is_mine(const BuffSlot& buff, std::uint32_t player_id, std::string_view player_name) {
-    return (buff.caster_id != 0 && buff.caster_id == player_id) ||
-           (!buff.caster_name.empty() && !player_name.empty() && iequals(buff.caster_name, player_name));
+    if (buff.caster_id != 0) return buff.caster_id == player_id;
+    return !player_name.empty() && iequals(buff.caster_name, player_name);
 }
 
 bool scribe_countdown(Scribing& scribing, std::uint32_t& last, std::uint32_t now) {

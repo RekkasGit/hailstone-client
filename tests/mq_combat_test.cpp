@@ -282,6 +282,11 @@ TEST_CASE("TLO: Target.Buff and the rest from OP_TargetBuffs, the states by spel
     CHECK(p("${Me.Poisoned}") == "NULL");
     CHECK(p("${Me.Silenced}") == "NULL");
     CHECK(p("${Me.MyBuff[Holy Armor]}") == "NULL"); // no caster recorded
+    sp.buffs[0].caster_name = "Tester";
+    CHECK(p("${Me.MyBuff[Holy Armor]}") == "Holy Armor");
+    sp.buffs[0].caster_id = 12; // a known foreign id takes precedence over a stale name
+    CHECK(p("${Me.MyBuff[Holy Armor]}") == "NULL");
+    CHECK(p("${Me.MyBuffDuration[Holy Armor]}") == "NULL");
 }
 
 TEST_CASE("TLO: MyBuff and MyBuffDuration match OP_TargetBuffs by caster name, where caster_id is 0") {
