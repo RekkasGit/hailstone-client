@@ -290,7 +290,9 @@ the map.
 
 **Map** (stands in for MapViewWnd): the zone fitted to a large window (`hs.DrawZoneMap`), north up, with labels,
 group, the /find path and the player. It follows the player until panned (stick or drag). LB / RB zoom, Y recentres,
-X toggles labels, RT toggles Auto Z (`hs.MapAutoZ`). Use the D-pad to focus **Map Pack**, A to open it or select a
+X toggles labels, RT toggles Auto Z (`hs.MapAutoZ`). With Auto Z on, use the D-pad and A to check **Hide outside
+Auto Z range** beside Map Pack. This hides other floors on both maps. Uncheck it to fade them again.
+Use the D-pad to focus **Map Pack**, A to open it or select a
 pack, and B to dismiss the dropdown.
 Reopening the map keeps its zoom and centre until zoning or logging out. A row under the map (D-pad down) has Mark
 the centre and Markers (your own markers, per zone, as Modern's: centre on one, a find path to it, rename, remove),

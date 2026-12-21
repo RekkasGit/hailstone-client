@@ -1501,10 +1501,12 @@ Clicking empty map space clears the selection. Dragging still pans the map.
 
 **Auto Z** is a client extension beside the original's height filter (which hides).
 
-- Lines, labels and plugin marks more than `AutoZAbove` above or `AutoZBelow` below the feet (each 1..1000, default 30) fade, to 15% at three times that range. A line spanning the feet stays whole.
+- Lines, labels and marks more than `AutoZAbove` above or `AutoZBelow` below the feet (each 1..1000, default 30) fade to 15% at three times that range by default.
+- **Hide outside range** hides them as soon as they leave the range, including their hover and click targets. Lines that touch or cross the range stay whole. Changing floors keeps the same map scale.
 - It applies to MapViewWnd, `hs.DrawMinimap` and `hs.DrawZoneMap`.
 - `on, above, below = hs.MapAutoZ([on [, above [, below]]])` (`above` alone sets both). Kept as `AutoZ` / `AutoZAbove` / `AutoZBelow` in `[MapViewWnd]`; an older single `AutoZRange` is read as both.
-- The stock layout has no button for it; the modern map (arrow beside Auto Z) and minimap (frame menu) have range sliders.
+- `hide = hs.MapAutoZHide([hide])` saves the choice as `AutoZHide` in the same section. Turning Auto Z off shows every height allowed by the original filter and keeps the choice for next time.
+- Modern has the checkbox and range sliders under the arrow beside Auto Z and in the minimap's Alt+right-click menu. Gamepad has the checkbox beside Map Pack. The stock layout has no Auto Z button.
 
 **Map overlays.** `hs.UI.map.RegisterOverlay` (`app/lua_ui_map_overlay.cpp`) is the client-owned drawing layer of
 `hs.DrawZoneMap` and `hs.DrawMinimap`: the callbacks run at the end of each drawn view, after the client's own lines,

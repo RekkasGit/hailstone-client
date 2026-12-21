@@ -732,6 +732,7 @@ struct MapState {
         put_int("HeightHigh", view.max_z);
         // Not the original's: Auto Z (MapView::auto_z).
         put_bool("AutoZ", view.auto_z);
+        put_bool("AutoZHide", view.auto_z_hide);
         put_int("AutoZAbove", view.auto_z_above);
         put_int("AutoZBelow", view.auto_z_below);
     }
@@ -763,6 +764,7 @@ struct MapState {
         view.min_z = parse_int(ini->get(s, "HeightLow"), view.min_z);
         view.max_z = parse_int(ini->get(s, "HeightHigh"), view.max_z);
         view.auto_z = parse_bool(ini->get(s, "AutoZ"), view.auto_z);
+        view.auto_z_hide = parse_bool(ini->get(s, "AutoZHide"), false);
         // AutoZRange: the single range of earlier versions, the default for both sides.
         const int range = parse_int(ini->get(s, "AutoZRange"), view.auto_z_above);
         view.auto_z_above = std::clamp(parse_int(ini->get(s, "AutoZAbove"), range), 1, game::MapView::kAutoZMaxRange);
@@ -1144,6 +1146,12 @@ public:
         if (s.toolbar_open) s.editing = true;
         auto me = s.player_map(h);
         s.forget_hover(); // a button below may remove, join or clear lines and labels
+        // A selection can outlive a change of floor. Never edit invisible marks on the previous floor.
+        if (v.current_zone && v.auto_z && v.auto_z_hide && me) {
+            const float feet = me->z;
+            if (v.marked_label && !v.label_shown(*v.marked_label, feet)) v.marked_label = nullptr;
+            std::erase_if(v.marked_lines, [&](const game::MapLine* line) { return !v.line_shown(*line, feet); });
+        }
         if (id == "MTW_StartLineButton") { if (me) v.start_line(*me); }
         else if (id == "MTW_EndLineButton") { if (me) v.end_line(*me); }
         else if (id == "MTW_AddPointButton") { if (me) v.add_point(*me); }
@@ -1720,9 +1728,7 @@ MapMarkers map_markers(UiHost& h, mq::MapFilters* filters, int active_layer, boo
 // A mark as the view shows its labels: on a shown layer and, with the height filter, near the player's feet.
 template <typename T>
 bool mark_shown(const game::MapView& v, const T& m, std::optional<float> feet) {
-    if (!v.layer_shown(m.mark.layer)) return false;
-    if (!v.z_filter || !feet) return true;
-    return *feet - static_cast<float>(v.min_z) <= m.at.z && m.at.z <= *feet + static_cast<float>(v.max_z);
+    return v.layer_shown(m.mark.layer) && v.z_shown(m.at.z, m.at.z, feet);
 }
 
 // A screen rectangle's four numbers from argument i on, as floats (true), or false when one is not a number or lies
@@ -1925,17 +1931,12 @@ int DrawMap(lua_State* L) {
     // /mapfilter's vectors, markers and target line, then its radius circles.
     if (v.layer_shown(markers.layer)) {
         for (const auto& overlay : markers.lines) {
-            if (v.z_filter && feet) {
-                const float low = *feet - static_cast<float>(v.min_z), high = *feet + static_cast<float>(v.max_z);
-                if (std::max(overlay.start.z, overlay.end.z) < low || std::min(overlay.start.z, overlay.end.z) > high) continue;
-            }
+            if (!v.z_shown(overlay.start.z, overlay.end.z, feet)) continue;
             glm::vec2 a = T(overlay.start.x, overlay.start.y), b = T(overlay.end.x, overlay.end.y);
             line(a.x, a.y, b.x, b.y, faded(color(overlay.rgb, 0xff), v.z_fade(overlay.start.z, overlay.end.z, feet)));
         }
         for (const auto& circle : markers.circles) {
-            if (v.z_filter && feet &&
-                (circle.center.z < *feet - static_cast<float>(v.min_z) || circle.center.z > *feet + static_cast<float>(v.max_z)))
-                continue;
+            if (!v.z_shown(circle.center.z, circle.center.z, feet)) continue;
             const ImU32 col = faded(color(circle.rgb, 0xff), v.z_fade(circle.center.z, feet));
             for (int i = 0; i < kMapCircleSegments; ++i) {
                 const float a = static_cast<float>(i) * kMapCircleStep * kMapDegreesToRadians;
@@ -2234,10 +2235,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
     if (v.layer_shown(markers.layer)) {
         for (const auto& overlay : markers.lines) {
             if (out_of_reach(overlay.start, overlay.end)) continue;
-            if (v.z_filter && feet) {
-                const float low = *feet - static_cast<float>(v.min_z), high = *feet + static_cast<float>(v.max_z);
-                if (std::max(overlay.start.z, overlay.end.z) < low || std::min(overlay.start.z, overlay.end.z) > high) continue;
-            }
+            if (!v.z_shown(overlay.start.z, overlay.end.z, feet)) continue;
             seg(zv.P(overlay.start.x, overlay.start.y), zv.P(overlay.end.x, overlay.end.y),
                 faded(color(overlay.rgb, 255), v.z_fade(overlay.start.z, overlay.end.z, feet)), w);
         }
@@ -2245,9 +2243,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
             const glm::vec3 lo = circle.center - glm::vec3(circle.radius, circle.radius, 0.0f);
             const glm::vec3 hi = circle.center + glm::vec3(circle.radius, circle.radius, 0.0f);
             if (out_of_reach(lo, hi)) continue;
-            if (v.z_filter && feet &&
-                (circle.center.z < *feet - static_cast<float>(v.min_z) || circle.center.z > *feet + static_cast<float>(v.max_z)))
-                continue;
+            if (!v.z_shown(circle.center.z, circle.center.z, feet)) continue;
             const ImU32 col = faded(color(circle.rgb, 255), v.z_fade(circle.center.z, feet));
             for (int i = 0; i < kMapCircleSegments; ++i) {
                 const float a = static_cast<float>(i) * kMapCircleStep * kMapDegreesToRadians;
@@ -2492,8 +2488,9 @@ int DrawZoneMap(lua_State* L) {
     if (!h.in_game || x1 <= x0 || y1 <= y0) return 0;
     auto feet = s.feet_z(h);
     glm::vec2 lo(FLT_MAX), hi(-FLT_MAX);
+    // Keep the same centre and scale as the player changes floors with Auto Z.
     for (const auto& l : v.lines) {
-        if (!v.line_shown(l, feet)) continue;
+        if (!v.layer_shown(l.layer) || !v.passes_height_filter(l.start.z, l.end.z, feet)) continue;
         lo = glm::min(lo, glm::min(glm::vec2(l.start), glm::vec2(l.end)));
         hi = glm::max(hi, glm::max(glm::vec2(l.start), glm::vec2(l.end)));
     }
@@ -2848,6 +2845,17 @@ int MapAutoZ(lua_State* L) {
     lua_pushinteger(L, s.view.auto_z_above);
     lua_pushinteger(L, s.view.auto_z_below);
     return 3;
+}
+
+// hide = hs.MapAutoZHide([hide])   -- true hides anything Auto Z would fade. The choice is kept while Auto Z is off.
+int MapAutoZHide(lua_State* L) {
+    MapState& s = *state_of(L);
+    if (!lua_isnoneornil(L, 1)) {
+        s.view.auto_z_hide = lua_toboolean(L, 1) != 0;
+        s.store_ini();
+    }
+    lua_pushboolean(L, s.view.auto_z_hide);
+    return 1;
 }
 
 bool drawn_now(const MapState& s) { return s.drawn; }
@@ -3449,7 +3457,8 @@ void register_map_api(lua_State* L, UiHost& host, std::vector<std::unique_ptr<St
     static const luaL_Reg fns[] = {{"DrawMap", DrawMap},         {"MapZoom", MapZoom},         {"MapMouseDown", MapMouseDown},
                                    {"MapMouseUp", MapMouseUp},   {"MapPanReset", MapPanReset}, {"MapRightClick", MapRightClick},
                                    {"DrawMinimap", DrawMinimap}, {"DrawZoneMap", DrawZoneMap},
-                                   {"FindMapLocation", FindMapLocation}, {"DrawAtlas", DrawAtlas}, {"FindPathShown", FindPathShown}, {"EndFind", EndFind}, {"ZoneName", ZoneName}, {"MapAutoZ", MapAutoZ}, {"MapPolicy", MapPolicy}, {"MapVanilla", MapVanilla}, {"GameTime", GameTime},
+                                   {"FindMapLocation", FindMapLocation}, {"DrawAtlas", DrawAtlas}, {"FindPathShown", FindPathShown}, {"EndFind", EndFind}, {"ZoneName", ZoneName},
+                                   {"MapAutoZ", MapAutoZ}, {"MapAutoZHide", MapAutoZHide}, {"MapPolicy", MapPolicy}, {"MapVanilla", MapVanilla}, {"GameTime", GameTime},
                                    {"AtlasIndex", AtlasIndex}, {"AtlasPageData", AtlasPageData}, {"AtlasTexture", AtlasTexture},
                                    {"ZoneLinks", ZoneLinks}, {"ZoneRoute", ZoneRoute}, {"ZoneExits", ZoneExits},
                                    {"ZoneExitWalk", ZoneExitWalk}, {"ShowZoneMap", ShowZoneMap}, {"MapZoneShown", MapZoneShown},
