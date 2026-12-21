@@ -182,10 +182,21 @@ std::optional<std::array<float, 3>> floor_point(const std::string& game_dir, con
             const int around = r == 0.0f ? 1 : static_cast<int>(2.0f * 3.14159265f * r / step);
             for (int i = 0; i < around; ++i) {
                 const float a = 2.0f * 3.14159265f * static_cast<float>(i) / static_cast<float>(around);
-                const glm::vec3 p{mid.x + r * std::cos(a), mid.y + r * std::sin(a), hi.z + 10.0f};
-                if (const auto floor = mesh.floor_below(p, 0.0f)) {
-                    // World x, y are the server's y, x.
-                    return std::array<float, 3>{p.y, p.x, *floor + 3.0f};
+                // Down through the column's floors: the first inside the world (the zone's own in-world test, which
+                // a roof, a wall's top or a collision-only surface above the town is not), with room to stand, out of
+                // water, lava and zone lines (a harbour's floor, under the water); else the next column.
+                glm::vec3 p{mid.x + r * std::cos(a), mid.y + r * std::sin(a), hi.z + 10.0f};
+                for (int floors = 0; floors < 64; ++floors) {
+                    const auto floor = mesh.floor_below(p, 0.0f);
+                    if (!floor) break;
+                    const glm::vec3 feet{p.x, p.y, *floor};
+                    const auto ceiling = mesh.ceiling_above(feet + glm::vec3(0.0f, 0.0f, 0.5f));
+                    const glm::vec3 body = feet + glm::vec3(0.0f, 0.0f, 3.0f);
+                    const assets::RegionInfo region = z.regions.lookup(body);
+                    if (z.regions.in_world(body) && !region.is_water() && !region.is_lava() && !region.is_zone_line() &&
+                        (!ceiling || *ceiling - *floor >= 8.0f))
+                        return std::array<float, 3>{p.y, p.x, *floor + 3.0f}; // (world x, y are the server's y, x)
+                    p.z = *floor - 0.5f;
                 }
             }
         }

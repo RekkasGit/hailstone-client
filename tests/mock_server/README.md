@@ -38,7 +38,9 @@ build/hailstone_mock_server --zone poknowledge --character Mockbox,Mockalt
 - Add a server at `127.0.0.1:15998` (`--port`) on the login screen; every account and password is let in, and each
   lists the `--character` names.
 - The character stands in `--zone` at `--at X,Y,Z` (the server's x, y, z; `/loc` prints y, x, z). Without it, at a floor
-  near the zone's middle found in the game folder's collision (`--game-dir`, else `EQ_GAME_DIR`), or at 0, 0, 0. The
+  near the zone's middle found in the game folder's collision (`--game-dir`, else `EQ_GAME_DIR`): the highest one
+  inside the world (the zone's own in-world test, which a roof or a wall's top is not) with room to stand and out of
+  water, lava and zone lines; or at 0, 0, 0. The
   safe point a real server sends is its database's (EQEmu's zone table); no client file has it.
 - A few NPCs wander near it (`--npcs`), and a chat line comes every `--chat-every` seconds: say, ooc, shout, auction,
   a tell and group in turn. The NPCs are targetable by hotkey, as EQEmu sends ordinary NPCs, so Tab cycles them.
