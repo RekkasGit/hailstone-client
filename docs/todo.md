@@ -669,8 +669,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   - [ ] What a box window reads and the box does not set (`gap` rows of `tools/data/box_ui_host.txt`): the forced modifier keys of a
     script's clicks, Lua Social's web, the item and appearance 3D previews (the display's renderer); the Options
     window's interface page (`interface_list`, `interface_status`: the pack list's details).
-  - [ ] World clicks while a box is shown on a door, a ground object, a placed item or a ladder are not sent to the
-    box yet (`ClientApp::box_world_click`: spawns and the ground's drop are).
+  - [ ] World clicks while a box is shown on a placed item or a ladder are not sent to the box yet
+    (`ClientApp::box_world_click`: spawns, doors, ground objects and the ground's drop are). A placeable item on the
+    cursor dropped on the ground is asked to drop, not to be placed (the window's `re_place_cursor_item`).
   - [ ] A machine option that changes how a connection behaves (`cast_put_down`, `emu_stacking`, `pack_stacks_first`
     and the like), set from the box's Options window, is applied to the display's copy, not the box's own connection,
     until the box starts again.

@@ -585,8 +585,10 @@ void MockEqServer::on_zone_packet(const AppPacket& p) {
     }
     case Op::ReqClientSpawn: {
         // Handle_Connect_OP_ReqClientSpawn: doors, objects, zone points, OP_SendAAStats, OP_SendExpZonein,
-        // OP_ClientReady, OP_WorldObjectsSent (the last four empty).
+        // OP_ClientReady, OP_WorldObjectsSent (the last four empty). The zone's doors, all closed (no objects).
         const MockZone& z = config.zones.at(current_zone_);
+        door_open_.clear();
+        if (!z.doors.empty()) zone.send_reliable(net::encode_spawn_doors(z.doors));
         zone.send_reliable(build_zone_points(z.zone_points));
         zone.send_reliable(empty(Op::SendAAStats));
         zone.send_reliable(empty(Op::SendExpZonein));
@@ -678,6 +680,19 @@ void MockEqServer::on_zone_packet(const AppPacket& p) {
         e.race = c->race;
         r.entries = {e};
         zone.send_reliable(encode(r));
+        break;
+    }
+    case Op::ClickDoor: {
+        // Handle_OP_ClickDoor -> Doors::HandleClick, for a plain door (no lock, key or script): it opens, or closes
+        // when open, for everyone (OP_MoveDoor: 2 open, 3 close; doors.cpp OPEN_DOOR / CLOSE_DOOR).
+        const auto click = net::decode_click_door(p);
+        if (!click) break;
+        door_clicks.push_back(*click);
+        const auto& doors = config.zones.at(current_zone_).doors;
+        if (std::ranges::none_of(doors, [&](const net::DoorRecord& d) { return d.door_id == click->door_id; })) break;
+        bool& open = door_open_[click->door_id];
+        open = !open;
+        zone.send_reliable(net::encode(net::MoveDoor{click->door_id, static_cast<std::uint8_t>(open ? 2 : 3)}));
         break;
     }
     case Op::DeleteSpawn:

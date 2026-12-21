@@ -26,6 +26,7 @@
 #include <imgui_internal.h>
 #include <lua.hpp>
 
+#include "app/world_click.h"
 #include "app/box_app.h"
 #include "app/box_console.h"
 #include "app/box_copies.h"
@@ -48,6 +49,7 @@
 #include "net/box_link.h"
 #include "net/box_receiver.h"
 #include "net/box_stream.h"
+#include "game/doors.h"
 #include "net/door_packets.h"
 #include "net/item_packets.h"
 #include "net/notice_packets.h"
@@ -1016,6 +1018,76 @@ TEST_CASE("box: with the game's files a door gets its model's collision") {
     // Its model read as geometry alone (no renderer), so the door collides and has its reach.
     CHECK(rig.until([&] { return rig.box.body().objects()->modelled_doors() == 1; }));
     CHECK(rig.box.body().objects()->door_radius(38) > 0.0f);
+}
+
+TEST_CASE("box: a door the display clicked is used in the box, and the mock opens and closes it") {
+    // A door of the zone's (the mock's --door): beside where the character stands, closed, plain.
+    MockConfig config = MockConfig::standard();
+    MockZone& zone = config.zones.at(2);
+    net::DoorRecord record;
+    record.door_id = 1;
+    record.name = "DOOR1";
+    record.x = zone.start_x + 5.0f;
+    record.y = zone.start_y;
+    record.z = zone.start_z;
+    zone.doors = {record};
+    const GameDir* files = test::game_dir(); // (the door's model, for its reach: North Qeynos's DOOR1)
+    BoxRig rig("Gennro", config, files);
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); },
+                      60s));
+    auto& conn = *rig.box.connection();
+    REQUIRE(rig.until([&] { return conn.door(1) != nullptr; })); // (sent at the zone-in)
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    REQUIRE(rig.box.attached());
+    std::uint64_t sequence = 0;
+    const auto send = [&](net::box::Command c) {
+        net::box::Header h;
+        h.sequence = ++sequence;
+        h.zone_generation = conn.xtargets().zone;
+        rig.box.stream_request(net::box::encode_command(h, c));
+        for (int i = 0; i < 5; ++i) rig.step();
+    };
+    const glm::vec3 point = conn.door(1)->world_position();
+    const net::box::Command click{net::box::CommandKind::WorldClick, app::world_click_point_text(point),
+                                  {net::box::kWorldClickDoor, 1, 1}};
+    // An item on the cursor that is no key: not used on the door; to the ground, asked first, as the window's click.
+    REQUIRE(conn.inventory().at(net::ItemSlot::possessions(net::kSlotPrimary)));
+    conn.click_slot(net::ItemSlot::possessions(net::kSlotPrimary));
+    REQUIRE(conn.inventory().cursor());
+    send(click);
+    CHECK(rig.server.door_clicks.empty());
+    CHECK(rig.box.drop_confirm());
+    rig.box.drop_confirm() = false;
+    conn.click_slot(net::ItemSlot::possessions(net::kSlotPrimary)); // (put back)
+    REQUIRE_FALSE(conn.inventory().cursor());
+    // An empty cursor: the box uses the door (OP_ClickDoor, no key), and the server's answer opens it; the next
+    // click closes it. Without the game's files the box has no door model (no reach): nothing is sent.
+    if (!rig.box.body().objects() || !rig.until([&] { return rig.box.body().objects()->modelled_doors() == 1; }, 10s)) {
+        send(click);
+        CHECK(rig.server.door_clicks.empty());
+        return;
+    }
+    send(click);
+    REQUIRE(rig.until([&] { return rig.server.door_clicks.size() == 1; }));
+    CHECK(rig.server.door_clicks[0].door_id == 1);
+    CHECK(rig.server.door_clicks[0].item_id == 0xffffffffu);
+    CHECK(rig.until([&] { return conn.door(1)->state != game::kSwitchClosed; }));
+    CHECK(rig.until([&] { return conn.door(1)->state == game::kSwitchOpen; }, 10s));
+    send(click);
+    REQUIRE(rig.until([&] { return rig.server.door_clicks.size() == 2; }));
+    CHECK(rig.until([&] { return conn.door(1)->state == game::kSwitchClosed; }, 10s));
+}
+
+TEST_CASE("box: a world click's point goes as text and back, exactly") {
+    const glm::vec3 p{-285.125f, 1e-7f, 3.5f};
+    CHECK(app::world_click_point(app::world_click_point_text(p)) == p);
+    CHECK_FALSE(app::world_click_point(""));
+    CHECK_FALSE(app::world_click_point("1 2"));
+    CHECK_FALSE(app::world_click_point("1 nan 3"));
+    CHECK_FALSE(app::world_click_point("1 2 x"));
 }
 
 TEST_CASE("box: a boat near the body becomes collision at its pose") {

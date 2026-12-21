@@ -125,13 +125,12 @@ bool ClientApp::click_world(const PickTarget& hit) {
     // CEverQuest::LMouseUp without a spawn: an item on the cursor is a key for ClickedSwitch when it is a key
     // or a lockpick (game/clicks.h cursor_item_is_switch_key), else it goes to the ground; with an empty cursor, a
     // ground item under the cursor is picked up (within 20), anything else goes to ClickedSwitch (doors).
-    if (const net::Item* held = conn_->inventory().cursor()) {
-        if (!game::cursor_item_is_switch_key(held->item_type)) return false;
-        // The click is the key's whether or not a switch is under it, or uses it: it is never dropped.
-        if (hit.kind == PickTarget::Kind::Door) use_door(static_cast<std::uint8_t>(hit.id), hit.point);
-        return true;
-    }
-    if (hit.kind == PickTarget::Kind::Door) return use_door(static_cast<std::uint8_t>(hit.id), hit.point);
+    // (app/world_click.h: a headless box clicks a door or object its display picked the same way)
+    if (hit.kind == PickTarget::Kind::Door)
+        return app::left_click_door(*conn_, *world_objects_, stats_ui_ ? stats_ui_->character() : nullptr,
+                                    static_cast<std::uint8_t>(hit.id), hit.point);
+    // A key or lockpick on the cursor is the click's whether or not a switch is under it: it is never dropped.
+    if (const net::Item* held = conn_->inventory().cursor()) return game::cursor_item_is_switch_key(held->item_type);
     // CDisplay::GetClickedActor with climb: a ladder (actor type 6) is climbed (Ladder_MountClickedLadder).
     if (hit.kind == PickTarget::Kind::Ladder) {
         if (hit.id >= zone_ladders_.size()) return false;
@@ -150,7 +149,7 @@ bool ClientApp::click_world(const PickTarget& hit) {
         climb_ladder(*ladder);
         return true;
     }
-    return conn_->click_object(hit.id);
+    return app::left_click_object(*conn_, hit.id);
 }
 
 void ClientApp::climb_ladder(const game::mechanics::LadderSwitch& ladder) {

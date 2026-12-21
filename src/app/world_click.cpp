@@ -1,9 +1,12 @@
 #include "app/world_click.h"
 
+#include <format>
 #include <string>
 #include <vector>
 
 #include "app/lua_ui.h"
+#include "app/navigator_env.h"
+#include "core/float_chars.h"
 #include "game/clicks.h"
 #include "game/race_models.h"
 #include "game/targeting.h"
@@ -49,6 +52,38 @@ void left_click_spawn(net::GameConnection& conn, UiApi* ui, std::uint32_t id, st
         conn.ui_message(strings.format(r.what, kind));
     }
     if (r.drop) conn.give_to(id); // CEverQuest::DropItemOrMoneyOnPlayer
+}
+
+bool left_click_door(net::GameConnection& conn, const WorldObjects& objects, const game::mechanics::Character* ch,
+                     std::uint8_t id, std::optional<glm::vec3> hit) {
+    if (const net::Item* held = conn.inventory().cursor()) {
+        if (!game::cursor_item_is_switch_key(held->item_type)) return false;
+        use_door(conn, objects, ch, id, hit); // (the click is the key's whether or not it opens: never dropped)
+        return true;
+    }
+    return use_door(conn, objects, ch, id, hit);
+}
+
+bool left_click_object(net::GameConnection& conn, std::uint32_t id) {
+    if (const net::Item* held = conn.inventory().cursor()) return game::cursor_item_is_switch_key(held->item_type);
+    return conn.click_object(id);
+}
+
+std::string world_click_point_text(const glm::vec3& point) {
+    return std::format("{} {} {}", point.x, point.y, point.z); // (shortest exact, whatever the locale)
+}
+
+std::optional<glm::vec3> world_click_point(std::string_view text) {
+    glm::vec3 out{0.0f};
+    for (int i = 0; i < 3; ++i) {
+        const std::size_t end = i < 2 ? text.find(' ') : text.size();
+        if (end == std::string_view::npos) return std::nullopt;
+        const auto v = finite_float_from_text<float>(text.substr(0, end));
+        if (!v) return std::nullopt;
+        out[i] = *v;
+        text.remove_prefix(i < 2 ? end + 1 : end);
+    }
+    return out;
 }
 
 } // namespace hailstone::app

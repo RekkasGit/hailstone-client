@@ -51,6 +51,10 @@ build/hailstone_mock_server --zone poknowledge --character Mockbox,Mockalt
   the own spawn's equipment is filled from the worn items, as a server fills it), a backpack and a small bag with a
   few things in each (stacks among them, to split), and rations and water in the general slots, each with the stock item's icon and model. Item moves are not
   answered, as EQEmu does not answer one that works.
+- Doors: `--door MODEL`, once per door, places a door of that model of the zone's own objects in a row 12 north of the
+  character (North Qeynos has DOOR1 and DOOR2: `--zone qeynos2 --door DOOR1 --door DOOR2`; PoK has none). Each is a
+  plain door (no lock, key or script): a click (OP_ClickDoor) opens it, the next closes it (OP_MoveDoor 2 / 3, as
+  EQEmu's `Doors::HandleClick` answers a plain door). `MockZone::doors` is the tests' way to the same.
 - A zone `/who` (OP_WhoAllRequest) is answered with the character alone.
 - An OP_Animation (an emote's, /wave) is echoed back to the client, as EQEmu's `Mob::DoAnim` sends it to the clients
   close by, the sender too: a client plays its own emotes from the echo.
@@ -59,8 +63,8 @@ build/hailstone_mock_server --zone poknowledge --character Mockbox,Mockalt
 - One client at a time (each server holds one session), and one mock per machine: the client always looks for the
   world server at port 9000 (`net::kWorldPort`, as RoF2 does), so the mock's world listens there, and a real server's
   world on the same machine is in its way. So one box at a time for now.
-- What the tests' scripts do not answer, it does not either ("Not scripted" below): no merchants, doors, combat or
-  chat server. The NPCs move in steps (positions alone, no velocity).
+- What the tests' scripts do not answer, it does not either ("Not scripted" below): no merchants, locked or scripted
+  doors, combat or chat server. The NPCs move in steps (positions alone, no velocity).
 
 ## Faults are scripted, not random
 
@@ -93,4 +97,4 @@ Not covered offline:
 
 ## Not scripted
 
-OP_SendMembership(+Details), tributes, OP_XTargetResponse at zone-in, doors and objects, character creation, mail, and the chat server's own protocol (the `ucs` socket only records what arrives).
+OP_SendMembership(+Details), tributes, OP_XTargetResponse at zone-in, ground objects, character creation, mail, and the chat server's own protocol (the `ucs` socket only records what arrives).

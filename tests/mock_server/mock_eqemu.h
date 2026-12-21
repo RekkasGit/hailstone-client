@@ -10,8 +10,8 @@
 // triggers (chat, spawns, HP, items, zone changes) for the test to fire. The test drives it with poll().
 //
 // Not scripted, because the layout is not documented or the client does not use it (docs/unknowns.md): the
-// membership packets, tributes, OP_XTargetResponse, doors and objects, the NMS character sets, character creation,
-// and the chat server's own protocol (the UCS socket only records what arrives).
+// membership packets, tributes, OP_XTargetResponse, objects, the NMS character sets, character creation, and the
+// chat server's own protocol (the UCS socket only records what arrives).
 
 #include <array>
 #include <chrono>
@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "mock_server/soe_endpoint.h"
+#include "net/door_packets.h"
 #include "net/item_packets.h"
 #include "net/login.h"
 #include "net/opcodes.h"
@@ -60,6 +61,7 @@ struct MockZone {
     float start_x = -285.0f, start_y = -148.0f, start_z = 3.5f, start_heading = 128.0f; // server coordinates
     std::vector<net::Spawn> spawns;          // everyone else; sent during zone-in
     std::vector<net::ZonePoint> zone_points; // OP_SendZonepoints
+    std::vector<net::DoorRecord> doors;       // OP_SpawnDoor at OP_ReqClientSpawn; a click opens or closes one
 };
 
 struct MockConfig {
@@ -145,6 +147,7 @@ public:
     int spell_landings = 0;                  // casts answered with their landing's OP_Actions (cast_reply)
     int animations = 0;                      // OP_Animation received (echoed back, as EQEmu's DoAnim does)
     int who_requests = 0;                    // OP_WhoAllRequest received (answered with the character alone)
+    std::vector<net::ClickDoor> door_clicks; // OP_ClickDoor received (a known door answered with OP_MoveDoor)
     bool drop_on_logout = true;              // EQEmu drops the link on OP_Logout
     // The names of the opcodes in a log, for assertions on order.
     static std::vector<net::Op> ops(const std::vector<net::AppPacket>& log);
@@ -191,6 +194,7 @@ private:
     void enter_world(const std::string& name);
 
     std::uint16_t current_zone_ = 0;
+    std::map<std::uint8_t, bool> door_open_; // the zone's doors opened by a click (ClickDoor)
     std::string entering_;      // the character the world is sending into a zone
     std::string zone_char_;     // the character in the zone session
     struct CastReply {

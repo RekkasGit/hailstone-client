@@ -790,7 +790,12 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   item or coin given) or the ground's with an item on the cursor (the box's `request_drop_cursor`: a no-drop item
   refused, /fastdrop dropping at once, else its confirmation window, drawn on the display, whose yes drops it). The
   ground drop has no place to send: RoF2's is an empty OP_GroundSpawn, the server putting the item at the
-  character's feet. Doors, ground objects, placed items and ladders are not sent yet.
+  character's feet. A door's (kind 3, with the point the pick met as text, its reach measured from there) and a
+  ground object's (kind 4) run in the box through the window's own code (`left_click_door`, `left_click_object`):
+  a key or lockpick on the cursor is used on the door, another item goes to the ground (asked first), an empty
+  cursor uses the door or picks the object up (2026-12-20). The mock places doors with `--door MODEL` and opens and
+  closes them (tests/mock_server/README.md). Placed items and ladders are not sent yet; nor is a placeable item on
+  the cursor asked to be placed rather than dropped.
 - The scripts' and plugins' own ImGui windows (2026-12-20): the box's UI frame runs `Automation::imgui` after its
   pack's windows, as the window does (mq.imgui windows, plugins' OnUpdateImGui: E3's through HSMono, the ImGui
   hooks), so they are in its frames and the display draws and works them as any box window (they are not Lua UI
@@ -1496,7 +1501,7 @@ Measurements are made in the step whose decision they inform, not before any cod
      - Not checked: the box's movers keeping the body (the mock has no group to /follow), mounts and boats while the
        display moves the body.
    - 4e, the UI windows' actions. In part: spawn clicks and the ground's drop are built (`WorldClick`, "World
-     clicks while a box is shown" above); doors, ground objects, placed items and ladders are not.
+     clicks while a box is shown" above), and doors and ground objects; placed items and ladders are not.
      Decided 2026-12-20: most of it goes to step 5 instead (the windows where the
      player acts on the character's things run in the box and are drawn remotely: "Which windows are the box's").
      What stays in 4e is what crosses from the display's world to the box: the cursor item dropped or given, clicks

@@ -1386,6 +1386,18 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
             if (conn_->request_drop_cursor()) drop_confirm_ = true;
         } else if (c.values[0] == net::box::kWorldClickSpawn) {
             left_click_spawn(*conn_, ui_api_.get(), static_cast<std::uint32_t>(c.values[1]), nullptr);
+        } else if (c.values[0] == net::box::kWorldClickDoor || c.values[0] == net::box::kWorldClickObject) {
+            // A door or ground object, as the window's click_world: what the box's cursor holds decides (a key used
+            // on the door, another item dropped on the ground after asking, as the window's click).
+            bool taken = false;
+            if (c.values[0] == net::box::kWorldClickObject) {
+                taken = left_click_object(*conn_, static_cast<std::uint32_t>(c.values[1]));
+            } else if (body_.objects() && c.values[1] >= 0 && c.values[1] <= 255) {
+                taken = left_click_door(*conn_, *body_.objects(), body_.character(),
+                                        static_cast<std::uint8_t>(c.values[1]),
+                                        c.values[2] == 1 ? world_click_point(c.text) : std::nullopt);
+            }
+            if (!taken && conn_->inventory().cursor() && conn_->request_drop_cursor()) drop_confirm_ = true;
         }
         break;
     case net::box::CommandKind::ChatLink:

@@ -48,6 +48,7 @@ struct Options {
     int npcs = 6;
     int class_ = 2; // a cleric: the profile memorizes Minor Healing in the first gem
     float wander = 40.0f; // how far an NPC goes from where it stands
+    std::vector<std::string> doors; // --door: models of the zone's own objects placed as doors near the character
 };
 
 void usage() {
@@ -62,6 +63,9 @@ void usage() {
         "  --chat-every S     a chat line every S seconds (default 5; 0 none)\n"
         "  --npcs N           NPCs wandering near the character (default 6)\n"
         "  --class N          the characters' class (default 2, cleric: the first gem's Minor Healing casts)\n"
+        "  --door MODEL       a door of that model of the zone's objects, in a row 12 north of the character; again\n"
+        "                     for more (North Qeynos has DOOR1 and DOOR2: --zone qeynos2 --door DOOR1 --door DOOR2).\n"
+        "                     A click opens it, the next closes it\n"
         "Every account and password is let in. Commands while it runs: help.\n");
 }
 
@@ -376,6 +380,16 @@ private:
             z.spawns.push_back(test::make_spawn(n.name, n.id, 1, 1, n.x, n.y, n.z, 0.0f));
             npcs_.push_back(n);
         }
+        // The doors (--door): a row across the character's north, 8 apart, closed, plain (no lock, key or script).
+        for (std::size_t i = 0; i < opt_.doors.size() && i < 255; ++i) {
+            net::DoorRecord d;
+            d.name = opt_.doors[i];
+            d.door_id = static_cast<std::uint8_t>(i + 1);
+            d.x = at[0] + 8.0f * (static_cast<float>(i) - static_cast<float>(opt_.doors.size() - 1) / 2.0f);
+            d.y = at[1] + 12.0f;
+            d.z = at[2];
+            z.doors.push_back(d);
+        }
         return z;
     }
 
@@ -519,6 +533,7 @@ int main(int argc, char** argv) {
             else if (a == "--chat-every") o.chat_every = std::stod(std::string(value()));
             else if (a == "--npcs") o.npcs = std::stoi(std::string(value()));
             else if (a == "--class") o.class_ = std::clamp(std::stoi(std::string(value())), 1, 16);
+            else if (a == "--door") o.doors.emplace_back(value());
             else {
                 usage();
                 return a == "--help" || a == "-h" ? 0 : 2;
