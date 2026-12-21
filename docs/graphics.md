@@ -1313,9 +1313,12 @@ Lamp Light (either UI pack) switches it at once (the scene targets are made agai
   (`sphere_screen_share`, the rectangle its points can project to), a dynamic light at 0.15 of a lamp
   (`zone_light_work`): in the single pass a lamp costs the zone row 0.05 to 0.08 ms for each screen it covers (the
   light grid's loop and its shadow look-ups), a carried or spell light 0.005 to 0.01 ms. The sum is about the lamps an
-  average pixel loops over. The pass starts at 2 and stops below 1.5; between them it keeps the last frame's choice, so
-  a view on the edge does not switch back and forth, and a choice holds for at least a second (the sum can jump by a
-  whole lamp when a lamp's sphere reaches the camera's plane). Where it is skipped the light is exactly the single
+  average pixel loops over. The pass draws the zone's lit triangles once more (about 0.25 ns each), so the sum it
+  needs grows with them: 2.5 plus 60 for each triangle a pixel, the triangles being what the GPU kept where it chose
+  the frame's chunks, else the pre-pass's. Running, it stays down to three quarters of that; between the two it keeps
+  the last frame's choice, so a view on the edge does not switch back and forth, and a choice holds for at least a
+  second (the sum can jump by a whole lamp when a lamp's sphere reaches the camera's plane). A zone's first frame,
+  before any pre-pass, leaves it off. Where it is skipped the light is exactly the single
   pass's; the frame it switches, the picture steps by what the coarse rate changes (below). The log says when it
   switches, with the sum, and the viewer's `--frames` run ends with how many timed frames ran it. Coarse Lamp Light is
   the switch for the whole of it: there is no setting of its own.
@@ -1323,8 +1326,9 @@ Lamp Light (either UI pack) switches it at once (the scene targets are made agai
   it, RX 7900 GRE): Umbral Plains' forest weighs 0.56 (1.16 with 4 carried lights) and the pass costs 0.51 to 0.55 ms
   more than it saves; West Commonlands 5.6, 0.03 ms more; the Bazaar without its crowd 3.5, 0.20 ms less, with 40
   carried lights 9.5, 0.43 ms less; East Freeport at night 10, 0.37 ms less (with a crowd of 60, 0.19 ms); the Plane
-  of Knowledge at night 17.6, 0.05 ms less; Greater Faydark at night 25.9, 0.21 ms less. The sum does not say how much
-  the pass costs, which grows with the zone's triangles (0.09 ms in the Bazaar, 0.55 ms in the forest).
+  of Knowledge at night 17.6, 0.05 ms less; Greater Faydark at night 25.9, 0.21 ms less. What the pass costs grows with
+  the zone's triangles (0.09 ms in the Bazaar, 0.55 ms in the forest): in Jaggedpine's village, 8.6 lamps a pixel over
+  3.3 million triangles, it loses 0.71 ms, and there the sum it needs is 27.5.
 - The upscaler does not matter. Under FSR 1, TAA, FSR 3.1 or an add-on upscaler the pass runs at the render size
   (the target is made again with the scene targets when the render scale or the window changes), with the frame's
   jittered projection, so the colour pass reads light shaded under its own jitter. The motion vectors and the reactive
