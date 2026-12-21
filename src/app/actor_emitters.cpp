@@ -40,15 +40,14 @@ ActorEmitters::ActorEmitters(render::VkContext& vk, const GameDir& game, const s
     } catch (const std::exception& e) {
         log::warn("actor emitters: {}", e.what());
     }
-    IniFile ini;
-    if (auto path = game.find("eqclient.ini")) ini.load(*path);
+    const auto& ini = game.client_defaults();
     auto value = [&](std::string_view key) -> std::optional<float> {
         auto v = ini.get("Defaults", key);
         if (!v || v->empty()) return std::nullopt;
         return std::strtof(v->c_str(), nullptr);
     };
     settings_ = game::spell_particle_settings(value("ActorParticleDensity"), value("ActorParticleOpacity"));
-    eqclient_density_ = settings_.density;
+    initial_density_ = settings_.density;
     if (auto moddat = game.read("Resources/moddat.ini"))
         heights_ = game::parse_height_tables({}, std::string_view(reinterpret_cast<const char*>(moddat->data()), moddat->size()));
     // The scene's renderer is made now, so the first emitter in the world costs no hitch; an item preview's only when
@@ -416,7 +415,6 @@ void ActorEmitters::prepare() {
     if (cloud_renderer_) cloud_renderer_->upload_textures();
     else if (!clouds_.emitters().empty() && vk_ && game_) {
         cloud_renderer_ = std::make_unique<render::ParticleRenderer>(*vk_, *game_, shader_dir_, scene_);
-        cloud_renderer_->set_rows_bottom_up(true);
         cloud_renderer_->set_texture_reader(texture_reader_, texture_reader_any_thread_);
         cloud_renderer_->request_textures(clouds_);
     }

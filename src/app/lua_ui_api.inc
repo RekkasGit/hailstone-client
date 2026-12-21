@@ -153,6 +153,7 @@ UI_METHOD("ItemExpTransfer", "evolving", "State", 0)
 
 // extensions
 UI_METHOD("ExtensionDrawSection", "extensions", "DrawSection", 0)
+UI_METHOD("ExtensionHasContent", "extensions", "HasContent", 0)
 UI_METHOD("ExtensionInvokeAction", "extensions", "InvokeAction", 0)
 UI_METHOD("ExtensionIsRegistered", "extensions", "IsRegistered", 0)
 UI_METHOD("ExtensionListActions", "extensions", "ListActions", 0)
@@ -352,6 +353,7 @@ UI_METHOD("NameplateRegister", "nameplates", "Register", plugin::kCapRead | plug
 UI_METHOD("NameplateManagerRenameProfile", "nameplates", "RenameProfile", kCapUi | kCapCommands)
 UI_METHOD("NameplateManagerRevision", "nameplates", "Revision", kCapUi)
 UI_METHOD("NameplateManagerSaveProfile", "nameplates", "SaveProfile", kCapUi | kCapCommands)
+UI_METHOD("NameplateManagerServerIndicators", "nameplates", "ServerIndicators", kCapUi)
 UI_METHOD("NameplateUnregister", "nameplates", "Unregister", plugin::kCapRead | plugin::kCapUi | plugin::kCapExtend)
 UI_CONSTANT("NameplateCanvasVersion", "nameplates", "Version")
 

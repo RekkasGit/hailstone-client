@@ -34,6 +34,7 @@
 //   strings and effect lines after each
 //   /probecommand <name>  command_exists with the rest of the line as it is, when the host table has it
 //   /probescriptsdir  get_scripts_config_dir, when the host table has it
+//   /probegetservice  discover versioned spawn and UCS tables and read one spawn through the service
 //   /probeaddon <name>  addon_version for that name into 4 bytes and into 64, when the host table has it
 //   /probehosted <slot> <name>  hosted_addon_status into a 64-byte reason, and with a null slot
 //   /probehostedrun <slot> <name> <0|1>  hosted_addon_running
@@ -136,13 +137,83 @@ static_assert(offsetof(PluginHostApi, ucs_status) == offsetof(PluginHostApi, get
 static_assert(offsetof(PluginHostApi, ucs_subscribe) == offsetof(PluginHostApi, ucs_status) + sizeof(PluginHostApi::caps));
 static_assert(offsetof(PluginHostApi, ucs_send) == offsetof(PluginHostApi, ucs_subscribe) + sizeof(PluginHostApi::caps));
 static_assert(offsetof(PluginHostApi, ucs_channel) == offsetof(PluginHostApi, ucs_send) + sizeof(PluginHostApi::caps));
+static_assert(offsetof(PluginHostApi, set_addon_ucs_per_minute) ==
+              offsetof(PluginHostApi, ucs_channel) + sizeof(PluginHostApi::caps));
+static_assert(offsetof(PluginHostApi, get_service) ==
+              offsetof(PluginHostApi, set_addon_ucs_per_minute) + sizeof(PluginHostApi::caps));
 static_assert(sizeof(void*) != 8 || offsetof(PluginHostApi, arg_node) == 1136);
+static_assert(offsetof(HailstoneHooks, nameplate_status) == offsetof(HailstoneHooks, aa_string) + sizeof(HailstoneHooks::aa_string));
+static_assert(offsetof(HailstoneHooks, replaces_plugin) ==
+              offsetof(HailstoneHooks, nameplate_status) + sizeof(HailstoneHooks::nameplate_status));
 
 namespace {
 
 std::vector<unsigned char> received_item_bytes;
 
 void nothing(void*, const char*) {}
+
+void probe_settings(void*, const char*) {
+    if (!HAILSTONE_HOST_HAS(host, get_service)) return;
+    auto* service = static_cast<const HailstoneSettingsV1*>(host->get_service(host->host, HAILSTONE_SERVICE_SETTINGS, 1));
+    if (!service || service->size < sizeof(*service)) return;
+    void* h = host->host;
+    int value = -1;
+    const int added = service->declare(h, "distance", "Distance", "Map", 0, 100, 30);
+    const int changed = service->set(h, "distance", 44);
+    const int got = service->get(h, "distance", &value);
+    const int reset = service->reset(h, "distance");
+    WriteChatf("[Probe] settings %d %d %d %d %d", added, changed, got, value, reset);
+}
+
+void probe_bus(void*, const char* args) {
+    auto* h = host->host;
+    const auto* e = static_cast<const HailstoneEventsV1*>(host->get_service(h, "events", 1));
+    const auto* api = static_cast<const HailstoneServicesV1*>(host->get_service(h, "services", 1));
+    if (!e || !api || e->size != sizeof(*e) || api->size != sizeof(*api)) return;
+    static std::uint64_t token = 0;
+    if (args && std::string_view(args) == "start") {
+        token = e->subscribe(h, "spawn.remove", 44);
+        const auto fn = [](void*, const char* text, char* out, std::size_t n) {
+            return std::snprintf(out, n, "reply-%s", text) > 0 ? 1 : 0;
+        };
+        const int ok = api->publish(h, "probe.echo", 1, fn, nullptr);
+        WriteChatf("[Probe] bus %d %d", token ? 1 : 0, ok);
+    } else {
+        HailstoneEventV1 event{};
+        char owner[128]{}, reply[128]{};
+        if (e->poll(h, token, &event) && e->unsubscribe(h, token) &&
+            api->provider(h, "external", 1, owner, sizeof(owner)) &&
+            api->call(h, "external", 1, "abc", reply, sizeof(reply)))
+            WriteChatf("[Probe] bus %d %s %s", static_cast<int>(event.value), owner, reply);
+    }
+}
+
+void probe_get_service(void*, const char*) {
+    if (!HAILSTONE_HOST_HAS(host, get_service)) return;
+    const auto lookup = [](const char* name, std::uint32_t version) {
+        return host->get_service(host->host, name, version);
+    };
+    constexpr auto unsupported = std::numeric_limits<std::uint32_t>::max();
+    if (lookup(nullptr, 1) || lookup("", 1) || lookup("missing.test", 1) ||
+        lookup("spawns", 0) || lookup("spawns", unsupported) || lookup("ucs", 0) || lookup("ucs", unsupported)) {
+        WriteChatf("[Probe] unexpected service");
+        return;
+    }
+    const auto* spawns = static_cast<const HailstoneSpawnsV1*>(lookup("spawns", 1));
+    const auto* ucs = static_cast<const HailstoneUcsV1*>(lookup("ucs", 1));
+    if (!spawns || spawns->size < sizeof(*spawns) || !spawns->get || !spawns->next || !spawns->page ||
+        spawns->get != host->get_spawn || spawns->next != host->next_spawn || spawns->page != host->get_spawn_page ||
+        !ucs || ucs->size < sizeof(*ucs) || !ucs->status || !ucs->send || !ucs->subscribe || !ucs->channel ||
+        ucs->status != host->ucs_status || ucs->send != host->ucs_send ||
+        ucs->subscribe != host->ucs_subscribe || ucs->channel != host->ucs_channel) {
+        WriteChatf("[Probe] service table mismatch");
+        return;
+    }
+    HailstoneSpawnPosition row{};
+    std::size_t count = 99, total = 99;
+    const auto generation = spawns->page(host->host, 0, 0, &row, sizeof(row), 1, &count, &total);
+    WriteChatf("[Probe] service page %d %zu/%zu id %u", generation ? 1 : 0, count, total, row.id);
+}
 
 void probe_page(void*, const char* args) {
     if (!HAILSTONE_HOST_HAS(host, get_spawn_page)) return;
@@ -322,6 +393,12 @@ void probe_ucs(void*, const char* args) {
         const int manual = *args == 'j' ? 1 : 0;
         const int ok = host->ucs_channel(host->host, args + (manual ? 7 : 8), manual);
         WriteChatf("[Probe] ucs channel %d", ok);
+    } else if (std::strncmp(args, "limit=", 6) == 0) {
+        if (!HAILSTONE_HOST_HAS(host, set_addon_ucs_per_minute)) return;
+        const auto value = static_cast<std::uint32_t>(std::strtoul(args + 6, nullptr, 10));
+        WriteChatf("[Probe] ucs limit %d", host->set_addon_ucs_per_minute(host->host, value));
+    } else if (std::strncmp(args, "active=", 7) == 0) {
+        host->set_active(host->host, args[7] == '1');
     } else if (std::strcmp(args, "status") == 0) {
         host->ucs_status(host->host, result, sizeof result);
         WriteChatf("[Probe] ucs state %s", result);
@@ -884,6 +961,15 @@ int old_map_policy(void* destination, bool with_revision) {
     std::memcpy(destination,&old,old.prefix.size);
     return 1;
 }
+std::uint32_t probe_nameplate_status(std::uint32_t id, std::uint64_t incarnation) {
+    // An unknown future state and an actor flag outside the advertised set must both be ignored.
+    constexpr auto supported = HAILSTONE_NAMEPLATE_DETECTS_INVIS | HAILSTONE_NAMEPLATE_MEZZED | 0x80000000u;
+    if (!id && !incarnation) return supported;
+    if (incarnation != 4294967297ull) return 0;
+    if (id == 42) host->set_active(host->host, 0);
+    if (id == 43) host->do_command(host->host, "/plugin HostProbe unload");
+    return id >= 41 && id <= 43 ? supported | HAILSTONE_NAMEPLATE_PACIFIED : 0;
+}
 int map_policy(HailstoneMapPolicy* out) {
     if (!map_flags && !map_format) return 0;
     if (map_format==7 || map_format==8) return old_map_policy(out,map_format==8);
@@ -1044,6 +1130,7 @@ void probe_map_thread(void*, const char*) {
 
 bool unregister_in_nameplate = false;
 bool nameplate_strides = false; // /probenameplate stride: also claim the second candidate with other command strides
+bool nameplate_overlay = false;
 
 void probe_nameplate_frame(void* userdata, const HailstoneNameplateFrame* frame) {
     if (!frame || frame->size < sizeof(*frame) || !frame->candidate_count) return;
@@ -1083,6 +1170,20 @@ void probe_nameplate_frame(void* userdata, const HailstoneNameplateFrame* frame)
     model.commands = commands;
     model.command_count = 2;
     model.command_size = sizeof(commands[0]);
+    if (nameplate_overlay) {
+        if (!HAILSTONE_HOST_HAS(host, world_capabilities) ||
+            !(host->world_capabilities(host->host) & HAILSTONE_WORLD_NAMEPLATE_OVERLAYS)) return;
+        model.command_count = 1;
+        for (const auto flag : {HAILSTONE_NAMEPLATE_HIDE, HAILSTONE_NAMEPLATE_CLICKABLE, HAILSTONE_NAMEPLATE_THROUGH_WALLS}) {
+            model.flags = HAILSTONE_NAMEPLATE_OVERLAY | flag;
+            if (host->nameplate_submit(host->host, &model)) return;
+        }
+        model.flags = HAILSTONE_NAMEPLATE_OVERLAY;
+        const int accepted = host->nameplate_submit(host->host, &model);
+        const int duplicate = host->nameplate_submit(host->host, &model);
+        WriteChatf("[Probe] nameplate overlay %d duplicate %d", accepted, duplicate);
+        return;
+    }
     const int no_image = host->nameplate_submit(host->host, &model);
     const int icon = host->nameplate_spell_icon(host->host, 37, &image);
     commands[1].texture = image.texture;
@@ -1157,6 +1258,7 @@ void probe_nameplate(void*, const char* args) {
     }
     unregister_in_nameplate = std::strcmp(args, "self-retire") == 0;
     nameplate_strides = std::strcmp(args, "stride") == 0;
+    nameplate_overlay = std::strcmp(args, "overlay") == 0;
     const int registered = host->nameplate_register(host->host, probe_nameplate_frame, &unregister_in_nameplate);
     WriteChatf("[Probe] nameplate register %d", registered);
 }
@@ -1591,6 +1693,9 @@ int probe_tlo(void*, const char*, const char* member, const char*, HailstoneValu
 } // namespace
 
 HAILSTONE_API void InitializePlugin(void) {
+    AddCommand("/probesettings", probe_settings, nullptr);
+    AddCommand("/probebus", probe_bus, nullptr);
+    AddCommand("/probegetservice", probe_get_service, nullptr);
     AddCommand("/probepage", probe_page, nullptr);
     AddCommand("/proberecords", probe_record_sizes, nullptr);
     AddCommand("/probethread", probe_thread, nullptr);
@@ -1657,6 +1762,9 @@ HAILSTONE_API void InitializePlugin(void) {
 #endif
 }
 HAILSTONE_API void ShutdownPlugin(void) {
+    RemoveCommand("/probesettings");
+    RemoveCommand("/probebus");
+    RemoveCommand("/probegetservice");
     RemoveCommand("/probepage");
     RemoveCommand("/proberecords");
     RemoveCommand("/probethread");
@@ -1725,6 +1833,10 @@ HAILSTONE_API const HailstoneHooks* hailstone_plugin_hooks(void) {
     hooks.size = sizeof(hooks);
     hooks.map_spawn = map_spawn;
     hooks.map_policy = map_policy;
+    hooks.nameplate_status = probe_nameplate_status;
+    hooks.replaces_plugin = []() -> const char* {
+        return own_name() == "ReplacementProbe" ? "MQ2Example" : nullptr;
+    };
     hooks.item_description_append = probe_item_description;
     hooks.world_frame = probe_world_frame;
     return &hooks;

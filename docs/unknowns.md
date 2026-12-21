@@ -100,6 +100,7 @@ Short entries stay on one line.
   - EQEmu's spawn record and SpawnAppearance carry regular invisibility only, and the server decides whose buffs it sends; a server would have to send more to mark other spawns.
 - **Native canvas providers.** `player` Same caption visibility and physical input checks.
   - Open: live interoperability with a compiled nameplate add-on, and dense-scene performance.
+    Check overlays on standard and stacked custom plates while targeting, moving behind walls and changing zones.
   - Stock spawn appearance combines invisibility and Hide; exact invisibility types are known only from received self
     or current-target spell effects.
 
@@ -588,8 +589,9 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - The original rebuilds its effect cache, recomputing levitation, whenever something clears the cache flag
     (+0x1a4): OP_Buff in every form, `HitBySpell`, `RemoveAffect`, the buff tick for tick-varying effects, possibly
     worn item changes.
-  - Now: a change of a buff slot's spell (or of the SPA 57 values) counts as a rebuild. An OP_Buff refreshing a slot
-    with the same spell, the tick and an item change do not put a server-set mode back.
+  - Hailstone rebuilds on the player's OP_Buff packets, buff placements by `HitBySpell`, changes to the
+    slots' spells (including replacements by OP_BuffCreate between steps) and changes to the SPA 57 values.
+    A local tick or an item change alone still leaves a server-set mode in place.
   - A slot losing or gaining a levitate spell stands for `RemoveAffect`'s and `HitBySpell`'s SPA 57 cases, though
     OP_Buff's copy (bufffade 3) calls neither.
   - The "no levitation left" test reads the buff cache's SPA 57; `PlayerZoneClient::Levitating` also counts worn items and AAs.

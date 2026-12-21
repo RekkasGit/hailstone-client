@@ -7,6 +7,23 @@ This client keeps the game's assets and world data (zones, models, the day clock
 hints) and draws them with a modern renderer. The procedural sky's colour maps, the EQG material classes and the
 multi-pass light details are not planned unless a feature needs them. The classic path stays as the `classic` look.
 
+## Windows overlays and capture tools
+
+Before the first frame, Hailstone checks its own process for known 64-bit DLLs from AMD Radeon, Discord,
+OBS-compatible capture tools, RivaTuner Statistics Server and Steam Overlay. It logs the names it recognizes.
+A loaded component can be idle. The check cannot tell whether an overlay is drawing, whether a capture is
+running or what caused a crash. It misses tools that attach later and tools with unrecognized DLL names.
+
+When Vulkan selects an AMD GPU, a normal interactive launch also shows the list. **Continue** leaves the
+warning on. **Don't warn again for this list** remembers the latest dismissed combination in
+`display.dismissed_overlays` in `hailstone.ini`. Remove that line with the client closed to reset it.
+Minimized, automated and box child launches skip the popup. If Vulkan initialization throws an error before
+the GPU is known, the existing error dialog can still list components that remain loaded on any GPU.
+
+If you see flicker, freezes or crashes, disable one overlay or capture feature at a time in its own application,
+restart Hailstone and repeat the same steps. Include the log and which change helped when reporting the issue.
+Hailstone does not disable overlays or change driver settings.
+
 ## Experimental rendering options
 
 Both UI packs offer a rendering preset and individual overrides in Display. Restart to apply changes.
@@ -1465,6 +1482,14 @@ unset).
 Yours are those you cast or that land on you; others go by the caster's kind (pets and mercenaries included), or the
 struck spawn's when the caster is unknown.
 
+#### Shared graphics settings
+
+Under Options > Graphics & Display > Advanced rendering, choose **New Models** or **Old Models** for players and
+elementals independently. **New Models** lets you choose by race and sex. Switching to **Old Models** keeps those
+choices for later. Gamepad puts these choices under Models and the lighting and opacity settings under Display.
+Multi-pass lighting, model choices and spell and actor particle opacity apply to all characters after a restart.
+Opacity ranges from 0 to 100 percent and is independent of the particle density sets below.
+
 #### Particles: particle sets
 
 Hailstone's own (the original has one value for each setting): the six particle settings (spell, environment and actor
@@ -2778,8 +2803,14 @@ and baked strengths are zero. This leaves the zone's baked colour calculation an
   as its position. WLD animations use the current bitmap of each particle. EDD flipbooks share one atlas colour.
   A black or fully transparent bitmap gives off no light.
 - **Strength and reach:** follows how much of the effect is alive; 40 to 100 units as the particles spread.
-- **Actor effects** use the same calculation, with up to four EDD lights and four WLD cloud lights before the shared
-  scene budget is selected. They follow the posed model or item and obey `/dynamiclights`.
+- **Actor effects** use the same calculation, with up to **Character Effect Lights** (`display.character_effect_lights`,
+  0 to 32, 32) EDD lights and as many WLD cloud lights before the shared scene budget is selected. They follow the
+  posed model or item and obey `/dynamiclights`. A crowd's weapons can give more, so `game::EffectLightPicker` keeps
+  the set steady from frame to frame: a light picked last frame keeps its place over a newcomer up to 1.5 times as
+  strong, and a light that joins or leaves fades over a quarter second (up to eight that leave are drawn while they
+  fade, beside the picked ones). Without that a weapon's glow at the edge of the set flickered in and out as the
+  scores jittered. The cap was four until a busy Bazaar showed a red weapon's glow lit only from a step away; 32 with
+  the fading lights, the spells', bolts' and moving fires' stays inside the 128 scene lights.
 
 #### Modern lighting: shadows
 
@@ -3748,6 +3779,8 @@ rendering rule.
   show through geometry.
 - **Show plates through walls** in the Nameplate Manager's shared Visibility settings lets all custom plates
   drawn by the Manager show through scene geometry, including closed doors.
+- An add-on's [nameplate overlay](plugins.md#decorating-a-visible-caption) follows the caption's depth and
+  fading settings. It sits above the standard or custom nameplate and leaves the clickable area unchanged.
 - Hidden pixels are dropped. The viewer's `--plate-test-ghost A` can still draw the test names behind the scene with
   an alpha A.
 
@@ -3924,6 +3957,7 @@ labels.
 | `display.carried_light` | 0 .. 300 | 100 | how bright carried lights are, the player's and every carrier's, percent (Carried Light); 0 none; modern only |
 | `display.carried_light_reach` | 25 .. 200 | 100 | how far carried lights reach, percent of their radius (Carried Light Reach); modern only |
 | `display.carried_light_stacking` | 0 .. 100 | 0 | where carried lights overlap, how much the others add to the brightest, percent (Carried Light Stacking); 0 the brightest alone, 100 they all add; modern only |
+| `display.character_effect_lights` | 0 .. 32 | 32 | how many lights the effects on characters and their held items give, each of the EDD's and the WLD clouds', the strongest near the camera (Character Effect Lights); 0 none; modern only |
 | `display.lamp_light_distance` | 100 .. 1500 | 600 | Lamp Light Distance in units from the camera to a light's sphere for characters, objects and plants. Modern terrain uses the grid at any distance. |
 | `display.baked_lamp_light` | 0 .. 300 | 100 | how strong the zone's lamps are, percent (Baked Lamp Light): the baked colour's lamps' part indoors and by night, and their real light on characters and in their pools; modern only |
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |

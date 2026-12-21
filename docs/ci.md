@@ -8,7 +8,7 @@ into `tools/checks.sh`, not into the workflow alone.
 - `core-names`: `tools/check_core_names.py` checks that the client's sources name no server outside comments. Lua
   long strings and C++ raw strings count as code, and Objective-C++ and the ini, JSON and text files under those
   folders are scanned too.
-  - The old names pass only in their own spellings (`nmsc`, `nmsc_`, `nmsc::`, `NMSC_`, the SDK's `Nmsc<Word>`,
+  - The old names pass only in their own spellings (`nmsc`, `NMSC_`,
     `nms-client`), so `NMSChat`, `kNmsCombatOp`, `HSNMS_OP` or `kHSNMSFlag` fails (tests/server_tools_test.cpp).
   - A digit separator (`1'000`) opens no character literal, so a comment after it is still one.
   - The build files and `tools/` are not scanned: `CMakeLists.txt` names the NMS plugin's clone on purpose
@@ -38,13 +38,20 @@ into `tools/checks.sh`, not into the workflow alone.
   - `tools/gen_ui_api_docs.py --check` (`docs/ui-api-reference.md`; it links each binding's file, not a line, so
     unrelated edits do not make it stale).
   - `tools/check_public_api.py` compares the plugin SDK and UI catalog with `tools/data/public_api.json`.
-    New names and table tails are allowed. It checks the main and included SDK declarations, the upscaler,
-    enum values, exports, packing, widget registrations, UI aliases, constants, outer gates and hook policies.
+    It checks the main and included SDK declarations, the upscaler, enum values, exports, packing,
+    native loader callback names and signatures, widget registrations, UI aliases, constants, outer gates
+    and hook policies. It records script module `hailstone` registrations, including their kinds, the
+    mapping of raid flags to SDK constants and the `nameplates` table members and version.
+    It checks the `mq` completion lists and versioned Lua service methods too.
     It also records documented call parameters and direct Lua stack operations as change signals. This check
     cannot prove compiler-specific offsets, callback behavior or all return paths. Keep the compiled older
-    plugin fixtures, widget value checks and both pack tests. The MQ Lua test loads the actual module and
-    checks member kinds. Compare `python3 tools/check_public_api.py --snapshot` with the saved file.
-    Review the API and any migration before accepting a changed baseline.
+    plugin fixtures, widget value checks and both pack tests. The MQ Lua test loads both `mq` and
+    `hailstone` and checks member kinds.
+  - Add new names and append table entries with a matching snapshot in the same change. Run
+    `python3 tools/check_public_api.py --update` and review the diff. This accepts compatible additions
+    only. CI fails on a stale snapshot so every addition gets checked from then on. Use
+    `python3 tools/check_public_api.py --snapshot` to inspect the current declarations without writing.
+    Review any incompatible change and its migration under the [plugin compatibility rules](plugins.md#compatibility-baseline).
   - The Python tests of those tools and of `tools/make_addon.py`'s UI, animation and autoload packages
     (`tests/test_public_api.py`, `test_migrate_ui_api.py`, `test_gen_ui_api_docs.py`, `test_make_addon_ui.py`,
     `test_make_animation_addon.py`, `test_make_addon_simple.py`, `test_make_addon_autoload.py`).
@@ -60,6 +67,54 @@ started by hand or by a push to a `macos/**` branch.
 
 Everything else is built and tested on the developer's machine, to save Actions minutes (the old build legs are in
 the workflow's history), or on a maintainer's machine registered as a runner ("Self-hosted build" below).
+
+## Add-on developer tools
+
+### Look up an interface and check requirements
+
+Run `tools/addon_api.py` with Python 3 from the client checkout. It reads the reviewed
+`tools/data/public_api.json` offline, without running an add-on. Use `find` for a case-insensitive
+substring of a name and `check` for exact names. To test an older client, save its snapshot and
+give it to `--snapshot`. An optional `--against` compares the selected entries to a reference
+snapshot, for example the release you built against.
+
+```sh
+python3 tools/addon_api.py find spawn
+python3 tools/addon_api.py check mq.delay hailstone.service service.spawns.1.page
+python3 tools/addon_api.py --json check sdk.PluginHostApi.get_service sdk.HailstoneSpawnsV1.page
+python3 tools/addon_api.py --snapshot target.json check --against reference.json sdk.PluginHostApi.get_spawn
+```
+
+| Prefix | What to search |
+|---|---|
+| `sdk.` | C records, fields, callback signatures, exports and constants |
+| `loader.` | Plugin entry points the client looks up |
+| `mq.`, `hailstone.` | Lua module members |
+| `service.` | Lua methods qualified by service name, version and method |
+| `hs.UI.`, `ui.` | UI pack calls with documented parameter names when available, widgets and flags |
+
+The exit code is 0 for a match, 1 for missing or changed entries, and 2 for an invalid command
+or unreadable snapshot. `--json` returns `entries` and `errors` for add-on CI. A missing name may also
+mean an older snapshot did not record that interface. The comparison uses recorded declarations.
+Checking a whole C record includes all fields, so an appended optional function changes the result.
+Check individual methods to allow unrelated additions. A field number identifies its declaration
+order in the record. To check binary compatibility, still build and load the plugin.
+Lua checks cover names and recorded metadata. Test permissions, callback results and argument
+handling at runtime.
+
+### Profile callbacks in the client
+
+In the world, press **Ctrl+Shift+D** to show **Plugins & Lua**. Select **Profile callbacks**,
+exercise the add-on, then clear the checkbox to hold the totals. Capture continues while the window
+is hidden. **Reset timings** clears the samples for every loaded plugin and script. Each instance starts
+fresh on reload. Sampling starts off and needs no timer reads while off.
+
+Every row shows the count, average and peak in microseconds and total in milliseconds after the first
+sample. Scripts also show current Lua allocator usage in KiB, even with capture off. The timer covers
+an outermost native callback or a protected Lua call or resume. Time spent yielded between resumes
+is excluded. Elapsed time includes synchronous work by the host and any other add-on called within
+the sample. Nested calls to the same instance count once. Adding rows can double-count time.
+Use the [performance window](dev-ui.md#the-performance-window) to separate pulse, drawing and plugin-defined frame sections.
 
 ## Before a merge
 
@@ -252,6 +307,185 @@ command line. A run camps out to the desktop when its steps are done, so the cha
 nightly run plays them when a test server is set ("Nightly run" below); they are the scripted part of the 0.10 live
 checklist (docs/todo.md).
 A failure is a lead, not proof of a client bug: check the server's log and state too.
+
+### Step 4 steps
+
+`tests/live/step4/` holds scripts for a Hailstorm server's step 4 work (Hailstorm's `step4-plan.md`, slice N0), not
+for stock servers, so the runner plays them only when named:
+`tools/live_smoke.sh HOST USER PASS CHARACTER tests/live/step4/verbs.quest`. `verbs.quest` runs each step of
+`tools/quest_probe_step4.inc` once against what a Hailstorm server answers before the step 4 slices land (settings,
+quest NPCs, zone links, the kit catalog in a fellowship it makes and ends, the feed, items, NPC names, a money give). `group_a.quest` and
+`group_b.quest` are played at once by two playprobes on two accounts, with the characters' names put in for
+`ProbeA` and `ProbeB`. `logout_now.quest` ends its run with `logout-now`; a second probe's `expect-spawn NAME hold 10` checks
+that the character stayed (a plain `expect-spawn` passes before a despawn reaches it). `kit_categories.quest` is `verbs.quest`'s kit category step alone, for a stock server as well: there the labels come from
+`EQ_GAME_DIR`'s `Resources/campsitecategories.txt` (`kit_categories_file.quest` also requires that source). On a
+Hailstorm server with feed domain 7, `verbs.quest`'s step requires the feed's labels (`fs-kit-categories feed`), and
+`kit_categories_live.quest` with `kit_categories_relabel.sql` and `kit_categories_restore.sql` checks a relabel
+applied with `#content apply` reaching the window without a relog (slice N7c; the steps are in its header). `aa_reset.quest` and
+`aa_reset_back.quest` check that an AA disabled with `#content apply` leaves the client's AA table at once and comes
+back when enabled (the live AA table, capability bit 2; played inside Hailstorm's `utils/content_registry/smoke/aa.sh`
+flow, as their headers say), and `aa_reset_zone.quest` that a reset whose refill a zone change cuts short ends with the whole table in the new zone, and `aa_stock.quest` that a stock server's AA table is as before. `policy_live.quest` and `policy_live_restore.quest`
+check that a client policy applied with `#content apply` reaches the rules the client plays by without zoning, and that
+OP_HailstoneSession's account status holds past 90 s (capability bit 1; played inside Hailstorm's
+`utils/hailstone_native/smoke/policy.sh` flow, as their headers say), and `policy_file.quest` that the `hailstone.cfg`
+among the server's files is the policy without bit 1, on Hailstorm with its feed off and on a stock server alike.
+playprobe's `--build TEXT` names another build in the world login's hello, for a server's minimum build, and
+`--server-files DIR` fetches the server's files into DIR and reads its policy as a saved server profile does.
+
+### Step 5 steps
+
+`tests/live/step5/` holds scripts for Hailstorm's step 5 resume work (its `client-resume.md`, slices C5-0 and CR1-CR6), played only
+when named, like step 4's. The steps (`tools/quest_probe_resume.inc`, listed in `tools/quest_probe.h`) report what the
+probe knows of resume (`resume status`), put faults on the zone session through `GameConnection`'s testing calls
+(`rebind`, `silence`, `blackout`, `stall`), send a raw resume hello on a session of their own (`hello`), and check the
+outcome (`expect-link-death`, `expect-no-zone-load`, `spawn-dump`, `spawn-mark` and `expect-spawns-kept`). Without
+an offer held (a stock server, the rule off, `--nocap resume`) the client's resume engine (CR3) never runs, so every
+fault that outlasts a timer ends in the stock link death; with one it resumes instead (see CR3's checks below):
+`verbs.quest` runs each step once with short faults (the probe stays in the zone; the hellos that need an offer report
+"not offered", and a hello with a zero token gets no answer from the zone or the world), and `rebind_death.quest`,
+`silence_death.quest` and `blackout_death.quest` end their run in the link death at the expected time (within 40 s
+for a rebind, at about 180 s for `silence 200` and `blackout 200`). `not_granted.quest` checks that bit 3 is not
+granted. playprobe's `--cap NAME` and `--nocap NAME` add a capability bit to the world login's hello or take one out.
+A hello the zone attaches (case A2, or A1 through a zone host's resume endpoint) makes the hello's session the
+player's, and the zone closes the probe's game session as it answers, so the close can arrive before the accept. When
+the game session ends while a `hello` step waits for its answer, the probe says so ("the game session closed during
+hello N") and keeps that step's own session going until the answer, or none, judges it (within the step's 70 s); a
+following `expect-link-death` then measures to when the game session closed. Any other step still ends the run there.
+Since CR1 the client asks for bit 3 (resume) itself, so against a world with `World:HailstoneResume` on
+`not_granted.quest` and `verbs.quest` are played with `--nocap resume`, and `granted.quest` needs no `--cap`.
+C5-0's check that `not_granted.quest` passes without `--cap` with the rule on holds only for a build before CR1
+(`c621886fc`); a CR1 build asks for the bit and is granted. A build that asks for bit 3 must also carry the CR slice
+that matches each server slice it meets with the rule on (CR2 for the resync of C5-2, CR3 for the held link death of
+C5-4b, CR4 for the planned move of C5-5); against a newer server slice without it, play with `--nocap resume`
+(docs/todo.md).
+
+CR2's own checks (the resync merge): `resume status merged` waits for a resync bracket of the zone's that closed after
+the last `spawn-mark`, `resume inject-resync` or `merged` step (an older or injected one is not judged) to close by
+its end with the zone's record count and id hash equal to the client's (`resume status` prints the merge: records in
+place, replaced, new, deleted, swept), and `resume inject-resync swept|ignored` hands the client an empty bracket as if
+the zone sent it (swept with bit 3: every spawn but the own goes until the zone resends them; ignored without, the
+table unchanged). `cr2_merge.quest` is played without `--cap` by a GM (status 100 or more, for Hailstorm's `#resync`)
+against a world with `World:HailstoneResume` on: after a GM resync every spawn keeps its incarnation
+(`expect-spawns-kept`). `cr2_stock.quest` is the stock check (a GM character: it zones with `#zone`), against the stock
+test server and against a Hailstorm world with the rule off or with `--nocap resume`. Hailstorm's own
+`utils/hailstone_resume/smoke/resync.sh`, run with `CR2=1` and this build's playprobe, is the full check (it adds
+`expect-spawns-kept` to its resync).
+
+```sh
+build/playprobe HOST USER PASS --char GM --quest tests/live/step5/cr2_merge.quest
+build/playprobe HOST USER PASS --char GM --quest tests/live/step5/cr2_stock.quest
+```
+
+For Hailstorm's character-select message (W5-4n, the client's W5-4nc), `select-message granted|not-granted` checks
+capability bit 4 as the probe reads world's handshake and as the client holds it. `w5_4nc_granted.quest` is played
+without `--cap` against a Hailstorm world (every Hailstorm world offers bit 4); `w5_4nc_stock.quest` against the
+stock test server, or with `--nocap select-message` against a Hailstorm world. The refused login itself is Hailstorm's
+`utils/world_ha/smoke/w5_4b_warm.sh` part `refuse`, run with `SELECT_MESSAGE=1` and `PLAYPROBE` set to this build's
+playprobe: the second probe's output has `error: This character is still logged in elsewhere. Try again in a few
+seconds.` at character select, and no "That zone is not available".
+
+```sh
+build/playprobe HOST USER PASS --char NAME --quest tests/live/step5/w5_4nc_granted.quest
+build/playprobe HOST USER PASS --char NAME --quest tests/live/step5/w5_4nc_stock.quest
+```
+
+For Hailstorm's zone hosts (H5-5b), `find NAME [MIN_POINTS]` sends the `/find` path request (OP_FindPersonRequest)
+for the nearest living spawn named NAME without moving, waits for the zone's OP_FindPersonReply and prints its points
+(none: no path; two: the straight line of a zone without a path map or with `Pathing:Find` off); it passes on any
+answer with at least MIN_POINTS points. playprobe's `--trader PRICE` walks onto the nearest bazaar trader stall first
+(the client begins trader mode only on one, and the headless probe has no floor sweep to find it), and `--shop any`
+considers the nearest merchants and goes to the nearest whose faction lets it deal (one that does not open is followed
+by the next, three in all); both are used by Hailstorm's `utils/world_ha/w5_0_scenario.sh`.
+
+CR5's own checks (the client-asked resync): `resume status asks N` checks the client sent exactly N resync requests
+(OP_HailstoneResumeRequest kind 3) this connection, and `resume status` prints the count and the last reason. The
+probe's `stall` drives the frame trigger (10 s or more, not in the first 5 s after the zone-in); the minimized trigger
+cannot be driven by the probe. `cr5_ask.quest` is played without `--cap` against a world with `World:HailstoneResume`
+on (a stall asks, the zone's reason-5 resync merges with every spawn kept, a second stall asks again, a 5 s one does
+not); `cr5_stock.quest` against the stock test server (a GM character: it zones with `#zone`), and against a Hailstorm
+world with the rule off or with `--nocap resume`: a 12 s stall asks nothing. Hailstorm's
+`utils/hailstone_resume/smoke/afk_stall.sh`, run with `CR5=1 CR2=1` and this build's playprobe, is the full check.
+
+```sh
+build/playprobe HOST USER PASS --char GM --quest tests/live/step5/cr5_ask.quest
+build/playprobe HOST USER PASS --char GM --quest tests/live/step5/cr5_stock.quest
+```
+
+CR3's own checks (the resume engine and its banner): `resume status resumed N` waits for the client's engine to have
+been accepted exactly N times this connection, `resume status banner` checks its "Reconnecting to the zone..." banner
+showed since the last fault step, and `resume status` prints the engine's state (armed, resuming, the attempt in
+flight) and its last resume (how it ended, the silence, the attempts, the host that accepted and the accepted's
+flags). `hello engine` sends the token of the engine's last hello again from a session of the probe's own. A
+`blackout` also covers the engine's attempts. `cr3_resume.quest` and `cr3_replay.quest` are played without `--cap`
+against a world with `World:HailstoneResume` on and Hailstorm's C5-4b built: 5 s of silence and a rebind are each
+resumed with no zone load, the spawns kept, the silence with the banner (2 s after the zone was last heard; a rebind
+usually resumes sooner and its banner is not checked); the engine's token replayed is refused 6 (superseded).
+`cr3_stock.quest` is the stock check, against the stock test server and against a Hailstorm world with the rule off or
+with `--nocap resume`: an injected offer is ignored, a 5 s silence is ridden out with no resume, and a rebind ends in the
+stock link death (the run ends there). Hailstorm's `utils/hailstone_resume/smoke/reconnect.sh`, run with `ENGINE=1`
+and this build's playprobe, is the full check (rebind, silence 5, blackouts of 65 and 85 s resumed in order A1, A1, A2,
+A2 in a group; a 95 s blackout the stock link death). Since CR3, `rebind_death.quest`, `silence_death.quest` and
+`blackout_death.quest` end in the link death only without an offer: against a world with the rule on play them with
+`--nocap resume`.
+
+```sh
+build/playprobe HOST USER PASS --char NAME --quest tests/live/step5/cr3_resume.quest
+build/playprobe HOST USER PASS --char NAME --quest tests/live/step5/cr3_replay.quest
+build/playprobe HOST USER PASS --char NAME --quest tests/live/step5/cr3_stock.quest
+```
+
+CR4's own checks (the planned move): `resume inject-move followed|ignored` hands the client a move the zone never sent,
+as if it came on the zone stream. With bit 3 and an offer held the move names the offer's own hosts and token, so a
+world without planned moves (before Hailstorm's C5-5) takes the hello as a same-host resume: the client sends the fence
+(the zone drops it and logs "a resume fence with no move under way") and resumes at once, without waiting for a
+silence. `resume status` prints the engine as "moving" during it and counts the moves followed; the last resume reads
+"... ms since move N". `cr4_move.quest` is played without `--cap` against a world with `World:HailstoneResume` on: the
+injected move is followed and resumed with no zone load, the spawns kept, and the zone's fresh offer arrives.
+`cr4_stock.quest` is the stock check, against the stock test server and against a Hailstorm world with the rule off or
+with `--nocap resume`: the injected move is ignored (no fence, no resume), the client idles past 60 s, and a rebind ends
+in the stock link death (the run ends there). The real move between two zone hosts is Hailstorm's C5-5 `move.sh`.
+
+```sh
+build/playprobe HOST USER PASS --char NAME --quest tests/live/step5/cr4_move.quest
+build/playprobe HOST USER PASS --char NAME --quest tests/live/step5/cr4_stock.quest
+```
+
+CR6's own checks (a crash takeover's clean-up): `resume status takeovers N` waits for exactly N resumes this connection
+accepted with the failover flag (up to 60 s: the crash is brought on from outside), `resume status cleared cast|nothing`
+checks what the newest one cleared (a cast ended and none runs now, or nothing), and `resume status` prints the last
+takeover's clean-up. `resume begin-cast GEM` casts gem GEM on the current target without waiting for it to land and
+prints "RESUME: casting ... (cast time N ms)", the moment for the harness to kill the zone's host. `cr6_takeover.quest`
+is played without `--cap` against a world with `World:HailstoneResume` on with Hailstorm's C5-6 (wave 17), gem 1
+holding a spell of 5 s cast time or more: the harness kills the zone's primary host (`kill -9`) while the cast runs, and
+the client is taken back by the backup with the failover flag, its cast cleared, the resync merged, no zone load.
+Before C5-6 no server sends the failover flag, so only the unit tests cover the clean-up. `cr6_stock.quest` is the
+stock check, against the stock test server and against a Hailstorm world with the rule off or with `--nocap resume`:
+no takeover, no resume, and a rebind ends in the stock link death (the run ends there).
+
+```sh
+build/playprobe HOST USER PASS --char NAME --quest tests/live/step5/cr6_takeover.quest
+build/playprobe HOST USER PASS --char NAME --quest tests/live/step5/cr6_stock.quest
+```
+
+CR1's own checks: `resume status granted` and `not-granted` also check the client's own reading
+(`GameConnection::resume_granted()`, from the caps its hello left with), `offered` and `not-offered` the offer it holds,
+and `resume inject-offer held|ignored` hands the client an offer the zone never sent (one owner at 192.0.2.1:7000).
+`cr1_granted.quest` is played without `--cap` against a world with the rule on; `cr1_stock.quest` against the stock
+test server (a GM character: it zones with `#zone`), and against a Hailstorm world with the rule off or with
+`--nocap resume`:
+
+```sh
+build/playprobe HOST USER PASS --char NAME --quest tests/live/step5/cr1_granted.quest
+build/playprobe HOST USER PASS --char NAME --quest tests/live/step5/cr1_stock.quest
+build/playprobe HOST USER PASS --char NAME --nocap resume --quest tests/live/step5/not_granted.quest
+```
+
+`spawn-dump`'s id hash is the one resync end carries (`tools/resume_probe_checks.h`, `spawn_id_hash`): 32-bit FNV-1a
+over the ids of every spawn in the client's table, the own spawn and corpses included, sorted ascending, each as its 4
+little-endian bytes. `resume status max-gap` reads the zone session's own measure of the gap between the server's
+datagrams (`SessionStats::rx_gap_since_mark_ms`), so a slow frame of the probe is not counted as one. The faults and that
+measure are testing calls on `net::Session` and `GameConnection` (`src/net`); a session that is not tested runs the same
+code as before but for the gap bookkeeping where a datagram of the server's is taken.
 
 ## Nightly run
 

@@ -26,6 +26,8 @@
 #include "mq/parse.h"
 #include "platform/tcp_socket.h"
 #include "platform/websocket.h"
+#include "plugin/addon_bus.h"
+#include "plugin/imgui_compatibility.h"
 #include "plugin/native_nameplates.h"
 #include "plugin/native_plugins.h"
 #include "plugin/ui_bridge.h"
@@ -234,6 +236,46 @@ void nameplate_test_metrics(game::NameplateCanvasRegistry& canvas) {
 
 } // namespace
 
+TEST_CASE("native plugins: a replacement applies only to optional plugins and only with permission") {
+    Host h;
+    const fs::path probe(HAILSTONE_PROBE_PLUGIN);
+    fs::copy_file(probe, h.plugin_dir / ("ReplacementProbe" + probe.extension().string()));
+    h.approve(plugin::kCapAll);
+    REQUIRE(h.plugins->load("MQ2Example"));
+    SUBCASE("replacement wins in both orders and unloading releases the name") {
+        REQUIRE(h.plugins->load("ReplacementProbe"));
+        CHECK_FALSE(h.plugins->loaded("MQ2Example"));
+        std::string reason;
+        CHECK_FALSE(h.plugins->load("mq2example", &reason));
+        CHECK(reason.find("ReplacementProbe") != std::string::npos);
+        h.plugins->policy_changed({"*"});
+        CHECK_FALSE(h.plugins->loaded("MQ2Example"));
+        REQUIRE(h.plugins->unload("ReplacementProbe"));
+        CHECK(h.plugins->load("MQ2Example"));
+    }
+    SUBCASE("without extend the existing plugin stays") {
+        h.approve(plugin::kCapAll & ~plugin::kCapExtend);
+        REQUIRE(h.plugins->load("ReplacementProbe"));
+        CHECK(h.plugins->loaded("MQ2Example"));
+    }
+    SUBCASE("revoking extend releases the name") {
+        REQUIRE(h.plugins->load("ReplacementProbe"));
+        REQUIRE_FALSE(h.plugins->loaded("MQ2Example"));
+        h.approve(plugin::kCapAll & ~plugin::kCapExtend);
+        h.plugins->policy_changed({"*"});
+        CHECK(h.plugins->loaded("MQ2Example"));
+    }
+    SUBCASE("a server-owned plugin stays") {
+        plugin::Rules rules;
+        rules.configured = true;
+        rules.player_plugin_caps = plugin::kCapAll;
+        rules.server_files.push_back({plugin::FileKind::Plugin, "plugins/MQ2Example", h.hash()});
+        h.policy.set(rules);
+        REQUIRE(h.plugins->load("ReplacementProbe"));
+        CHECK(h.plugins->loaded("MQ2Example"));
+    }
+}
+
 TEST_CASE("native plugins: placement is advertised without a render frame and remains owner scoped") {
     Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
     h.approve(plugin::kCapAll);
@@ -250,7 +292,8 @@ TEST_CASE("native plugins: placement is advertised without a render frame and re
     h.printed.clear();
 
     const auto prefix = "[Probe] placement: " +
-        std::to_string(HAILSTONE_WORLD_PLACEMENT | HAILSTONE_WORLD_NATIVE_NAMEPLATE_MANAGER);
+        std::to_string(HAILSTONE_WORLD_PLACEMENT | HAILSTONE_WORLD_NATIVE_NAMEPLATE_MANAGER |
+                       HAILSTONE_WORLD_NAMEPLATE_OVERLAYS);
     h.run("/probeworldplacement status");
     CHECK(h.printed_line(prefix + " 0 0 0 0"));
     h.placement_scene = plugin::WorldPlacementScene{1, 85, 2};
@@ -355,7 +398,58 @@ TEST_CASE("native plugins: placement stays on the actual client thread during a 
     CHECK_FALSE(h.plugins->world_placement_aiming());
     h.run("/probeworldplacement status");
     CHECK(h.printed_line("[Probe] placement: " +
-        std::to_string(HAILSTONE_WORLD_PLACEMENT | HAILSTONE_WORLD_NATIVE_NAMEPLATE_MANAGER) + " 1 4 85 2"));
+        std::to_string(HAILSTONE_WORLD_PLACEMENT | HAILSTONE_WORLD_NATIVE_NAMEPLATE_MANAGER |
+                       HAILSTONE_WORLD_NAMEPLATE_OVERLAYS) + " 1 4 85 2"));
+}
+
+TEST_CASE("native plugins: nameplate status belongs to the active provider and spawn incarnation") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapAll);
+    const auto status = [&](std::uint32_t id, std::uint64_t incarnation) {
+        return h.world.conn->server_ext().nameplate_status(*h.world.conn, id, incarnation);
+    };
+    constexpr auto supported = game::kNameplateDetectsInvis | game::kNameplateMezzed;
+    constexpr std::uint64_t incarnation = 4294967297ull;
+    CHECK(status(0, 0) == 0);
+    REQUIRE(h.plugins->load("HostProbe"));
+    CHECK(status(0, 0) == supported);
+    CHECK(status(41, incarnation) == supported);
+    CHECK(status(41, 1) == 0);
+    CHECK(status(41, 0) == 0);
+    CHECK(status(0, incarnation) == 0);
+    CHECK(status(40, incarnation) == 0);
+    CHECK(h.canvas.empty());
+
+    struct Pacify final : game::ServerExtension {
+        std::uint32_t nameplate_status(const net::GameConnection&, std::uint32_t id, std::uint64_t) const override {
+            return id == 0 || id == 40 ? game::kNameplatePacified : 0;
+        }
+    };
+    const int other = h.extensions->add(std::make_shared<Pacify>());
+    CHECK(status(0, 0) == (supported | game::kNameplatePacified));
+    CHECK(status(40, incarnation) == game::kNameplatePacified);
+    CHECK(status(41, incarnation) == supported); // HostProbe cannot borrow the other provider's permission
+    h.extensions->remove(other);
+
+    CHECK(status(42, incarnation) == 0); // deactivates inside the hook
+    CHECK(status(0, 0) == 0);
+    h.run("/probemapcycle");
+    REQUIRE(status(0, 0) == supported);
+    for (const auto cap : {plugin::kCapRead, plugin::kCapUi, plugin::kCapExtend}) {
+        h.approve(plugin::kCapAll & ~cap);
+        h.plugins->policy_changed({});
+        CHECK(status(0, 0) == 0);
+        CHECK(status(41, incarnation) == 0);
+        h.approve(plugin::kCapAll);
+        h.plugins->policy_changed({});
+        // Losing EXTEND removes the extension until the next load.
+        if (cap != plugin::kCapExtend) CHECK(status(41, incarnation) == supported);
+    }
+    REQUIRE(h.plugins->unload("HostProbe"));
+    REQUIRE(h.plugins->load("HostProbe"));
+    REQUIRE(status(0, 0) == supported);
+    CHECK(status(43, incarnation) == 0); // requests unload inside the hook
+    CHECK(status(0, 0) == 0);
 }
 
 TEST_CASE("native plugins: nameplate frame lease and canvas ownership") {
@@ -499,6 +593,52 @@ TEST_CASE("native plugins: nameplate frame view steps candidates by its stride")
     old_view.candidate_size = offsetof(HailstoneNameplateCandidate, secondary_caption);
     CHECK(HAILSTONE_NAMEPLATE_CANDIDATE_HAS(&old_view, cast_name));
     CHECK_FALSE(HAILSTONE_NAMEPLATE_CANDIDATE_HAS(&old_view, secondary_caption));
+}
+
+TEST_CASE("native plugins: a nameplate overlay leaves the caption and its controls with the original provider") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapAll);
+    nameplate_test_metrics(h.canvas);
+    REQUIRE(h.plugins->load("HostProbe"));
+    h.run("/probenameplate overlay");
+    auto frame = sample_nameplate_frame();
+    const auto stock = h.canvas.frame(frame);
+    REQUIRE(h.printed_line("[Probe] nameplate overlay 1 duplicate 0"));
+    REQUIRE(stock.size() == 1);
+    CHECK(stock.front().model.overlay);
+    CHECK_FALSE(stock.front().model.clickable);
+    CHECK_FALSE(stock.front().model.through_walls);
+    CHECK_FALSE(stock.front().model.hide);
+
+    bool hidden = false;
+    const auto fallback = h.canvas.add("caption", [&](const auto& current) {
+        CHECK(current.already_claimed.none());
+        game::NameplateCanvasModel caption;
+        caption.token = current.candidates[0].token;
+        caption.bounds = {-30, -20, 60, 20};
+        caption.commands.emplace_back();
+        caption.through_walls = true;
+        caption.hide = hidden;
+        return std::vector{std::move(caption)};
+    }, {}, true);
+    const auto custom = h.canvas.frame(frame);
+    REQUIRE(custom.size() == 2);
+    CHECK(custom[0].owner == fallback);
+    CHECK(custom[0].model.clickable);
+    CHECK(custom[0].model.through_walls);
+    CHECK(custom[0].model.bounds.w == 60);
+    CHECK(custom[1].owner == stock.front().owner);
+    CHECK(custom[1].model.overlay);
+    CHECK(custom[1].candidate_index == custom[0].candidate_index);
+    hidden = true;
+    const auto suppressed = h.canvas.frame(frame);
+    REQUIRE(suppressed.size() == 1);
+    CHECK(suppressed[0].model.hide);
+    REQUIRE(h.plugins->unload("HostProbe"));
+    hidden = false;
+    const auto remaining = h.canvas.frame(frame);
+    REQUIRE(remaining.size() == 1);
+    CHECK(remaining[0].owner == fallback);
 }
 
 TEST_CASE("native plugins: native and Lua nameplates share candidate claims") {
@@ -880,6 +1020,22 @@ TEST_CASE("native plugins: a plugin built against the 0.7.1 SDK loads and finds 
     CHECK(h.printed_line("[Sdk071] abi 4 table 1 name Sdk071Plugin xtarget 0")); // the host table's ABI, not its own
 }
 
+TEST_CASE("native plugins: the ImGui fallback is limited to the released ABI 4 layout") {
+    constexpr plugin::ImGuiLayout released{19300, 3016, 1328, 20, 2, 2};
+    CHECK(released.accepts_legacy_plugin(4) == (sizeof(void*) == 8));
+    CHECK_FALSE(released.accepts_legacy_plugin(3));
+    CHECK_FALSE(released.accepts_legacy_plugin(5));
+    auto newer = released;
+    ++newer.version;
+    CHECK_FALSE(newer.accepts_legacy_plugin(4));
+    using Layout = plugin::ImGuiLayout;
+    for (auto field : {&Layout::io, &Layout::style, &Layout::vertex, &Layout::index, &Layout::character}) {
+        auto changed = released;
+        ++(changed.*field);
+        CHECK_FALSE(changed.accepts_legacy_plugin(4));
+    }
+}
+
 TEST_CASE("native plugins: frozen ABI 4 keeps its host prefix when the ImGui build differs") {
     Host h(false, nullptr, HAILSTONE_SDK4_PLUGIN);
     h.approve(plugin::kCapAll);
@@ -946,6 +1102,88 @@ TEST_CASE("native plugins: caller-sized output preserves prefix size and unknown
     REQUIRE(h.plugins->load("HostProbe"));
     h.run("/proberecords");
     CHECK(h.printed_line("[Probe] old 1 larger 1 short 1"));
+}
+
+TEST_CASE("native plugins: the settings service checks ui permission on every call") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapCommands | plugin::kCapUi);
+    REQUIRE(h.plugins->load("HostProbe"));
+    h.run("/probesettings");
+    CHECK(h.printed_line("[Probe] settings 1 1 1 44 1"));
+    auto* option = h.bridge.find_option("plugin:HostProbe", "distance");
+    REQUIRE(option);
+    CHECK(option->get() == 30);
+    CHECK(option->section == "Map");
+    h.approve(plugin::kCapCommands);
+    h.plugins->policy_changed({"*"});
+    h.run("/probesettings");
+    CHECK(h.printed_line("[Probe] settings 0 0 0 -1 0"));
+}
+
+TEST_CASE("native plugins: versioned event polling and service calls retire with the provider") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    plugin::Rules rules;
+    rules.configured = true;
+    rules.player_script_caps = rules.player_plugin_caps = plugin::kCapAll;
+    h.policy.set(rules);
+    REQUIRE(h.plugins->load("HostProbe"));
+    auto& bus = h.hooks.addons();
+    h.run("/probebus start");
+    REQUIRE(h.printed_line("[Probe] bus 1 1"));
+    {
+        plugin::CallerScope restricted(plugin::kCapRead | plugin::kCapEvents, "limited");
+        CHECK_FALSE(bus.call("probe.echo", 1, "abc"));
+    }
+    const auto dir = h.world.dir / "scripts";
+    fs::create_directories(dir);
+    std::ofstream(dir / "consumer.lua") << R"lua(
+local api = require('hailstone').service('services', 1)
+assert(api.call('probe.echo', 1, 'abc') == 'reply-abc')
+assert(api.publish('external', 1, function(q)
+    assert(api.call('probe.echo', 1, 'recursive') == nil)
+    return q .. '.ok'
+end))
+)lua";
+    mq::ScriptEnv env;
+    env.hooks = &h.hooks;
+    env.policy = &h.policy;
+    env.registry = &h.reg;
+    env.context = [&]() -> const mq::Context& { return h.ctx; };
+    env.dirs = {dir};
+    env.config_dir = h.world.dir / "config";
+    mq::ScriptHost scripts(std::move(env));
+    REQUIRE(scripts.run("consumer", {}));
+    scripts.pulse();
+    REQUIRE(bus.provider("external", 1));
+    h.hooks.spawn(45, false);
+    h.hooks.spawn(44, false);
+    h.run("/probebus poll");
+    CHECK(h.printed_line("[Probe] bus 44 lua:consumer abc.ok"));
+    REQUIRE(h.plugins->unload("HostProbe"));
+    CHECK_FALSE(bus.provider("probe.echo", 1));
+    REQUIRE(h.plugins->load("HostProbe"));
+    h.run("/probebus start");
+    REQUIRE(bus.provider("probe.echo", 1));
+    h.approve(plugin::kCapCommands);
+    h.plugins->policy_changed({"*"});
+    CHECK_FALSE(bus.provider("probe.echo", 1));
+    h.run("/probebus start");
+    CHECK(h.printed_line("[Probe] bus 0 0"));
+}
+
+TEST_CASE("native plugins: versioned services stay discoverable when read permission changes") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapCommands | plugin::kCapRead);
+    REQUIRE(h.plugins->load("HostProbe"));
+    h.run("/probegetservice");
+    CHECK(h.printed_line("[Probe] service page 1 1/5 id 1"));
+
+    h.approve(plugin::kCapCommands);
+    h.plugins->policy_changed({"*"});
+    REQUIRE(h.plugins->loaded("HostProbe"));
+    h.printed.clear();
+    h.run("/probegetservice");
+    CHECK(h.printed_line("[Probe] service page 0 0/0 id 0"));
 }
 
 TEST_CASE("native plugins: projected spawn pages pin membership but sample live positions") {
@@ -1918,6 +2156,44 @@ TEST_CASE("native plugins: lend_thread lets the plugin's own thread call the hos
     bool other = true;
     std::thread([&] { other = plugin::on_main_thread(); }).join();
     CHECK_FALSE(other);
+}
+
+TEST_CASE("native plugins: UCS default requires an active extension and its caller's permission") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapAll);
+    REQUIRE(h.plugins->load("HostProbe"));
+    const auto& c = *h.world.conn;
+    const auto request = [&](int value, int expected) {
+        h.printed.clear();
+        h.run("/probeucs limit=" + std::to_string(value));
+        CHECK(h.printed_line("[Probe] ucs limit " + std::to_string(expected)));
+    };
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 0);
+    request(1000, 1);
+    request(1001, 0);
+    {
+        plugin::CallerScope caller(plugin::kCapAll & ~plugin::kCapExtend, "script");
+        request(10, 0);
+    }
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 1000);
+    h.run("/probeucs active=0");
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 0);
+    h.run("/probeucs active=1");
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 1000);
+    request(0, 1);
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 0);
+    request(1, 1);
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 1);
+    SUBCASE("unload removes the request") {
+        REQUIRE(h.plugins->unload("HostProbe"));
+    }
+    SUBCASE("the server takes extend away") {
+        h.approve(plugin::kCapAll & ~plugin::kCapExtend);
+        h.plugins->policy_changed({});
+        REQUIRE(h.plugins->loaded("HostProbe"));
+        request(50, 0);
+    }
+    CHECK(c.server_ext().addon_ucs_per_minute(c) == 0);
 }
 
 TEST_CASE("native plugins: UCS subscription routes only its topics, releases on callback, policy change and unload") {
@@ -3380,6 +3656,28 @@ TEST_CASE("native plugins: get_scripts_config_dir gives the scripts' settings fo
     CHECK(fs::is_directory(dir));
 }
 
+TEST_CASE("native plugins: unloading one C++ wrapper keeps the other plugin's commands and TLOs") {
+    Host h(false, nullptr, HAILSTONE_CPP_PLUGIN);
+    h.approve(plugin::kCapAll);
+    fs::path peer = h.plugin_dir / "CppPeer";
+    peer.replace_extension(h.file.extension());
+    fs::copy_file(h.file, peer);
+    REQUIRE(h.plugins->load("CppWrapper"));
+    for (int pass = 0; pass < 2; ++pass) {
+        REQUIRE(h.plugins->load("CppPeer"));
+        CHECK(h.p("${PeerValue}") == "42");
+        CHECK(h.hooks.has_command("/peerhello"));
+        REQUIRE(h.plugins->unload("CppPeer"));
+        CHECK_FALSE(h.reg.has_tlo("PeerValue"));
+        CHECK_FALSE(h.hooks.has_command("/peerhello"));
+    }
+    // Check ownership through a plain C callback before invoking wrapper callbacks.
+    h.run("/cppcheckowner");
+    REQUIRE(h.printed_line("[Cpp] retained 1 1"));
+    h.run("/cpphello");
+    CHECK(h.printed_line("[Cpp] hi /cpphello '' 1"));
+}
+
 TEST_CASE("native plugins: the SDK's C++ wrapper, capturing lambdas as commands and TLOs") {
     Host h(false, nullptr, HAILSTONE_CPP_PLUGIN);
     h.approve(plugin::kCapAll);
@@ -3576,4 +3874,23 @@ TEST_CASE("native plugins: addon_version says which add-on runs, and its version
     CHECK(h.printed_line("[Probe] addon 0 '' 0 '' null 0"));
     h.run("/probeaddon " + std::string(40, 'a')); // longer than any add-on's name
     CHECK(h.printed_line("[Probe] addon 0 '' 0 '' null 0"));
+}
+
+TEST_CASE("native plugins: callback timings belong to the loaded instance") {
+    Host h;
+    h.approve(plugin::kCapAll);
+    REQUIRE(h.plugins->load("MQ2Example"));
+    h.hooks.pulse();
+    CHECK(h.plugins->callback_profile("MQ2Example").calls == 0);
+    h.plugins->profile_callbacks(true);
+    h.hooks.pulse();
+    const auto stats = h.plugins->callback_profile("MQ2Example");
+    REQUIRE(stats.calls > 0);
+    CHECK(stats.total_us >= stats.peak_us);
+    h.plugins->profile_callbacks(false);
+    h.hooks.pulse();
+    CHECK(h.plugins->callback_profile("MQ2Example").calls == stats.calls);
+    REQUIRE(h.plugins->unload("MQ2Example"));
+    REQUIRE(h.plugins->load("MQ2Example"));
+    CHECK(h.plugins->callback_profile("MQ2Example").calls == 0);
 }

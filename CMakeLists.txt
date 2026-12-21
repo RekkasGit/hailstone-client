@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 # The oldest macOS a build runs on (set before project()). 13.3 is the first whose libc++ formats floating-point
 # numbers (std::format of a float, std::to_chars), which the client uses; the bundled MoltenVK needs 12.0.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "The oldest macOS the build runs on")
-project(hailstone VERSION 0.7.7 LANGUAGES C CXX)
+project(hailstone VERSION 0.7.8 LANGUAGES C CXX)
 # The release's pre-release label (SemVer: "0.1.0-alpha"); empty for a final release. With the version it is what the
 # updater compares against a release's manifest (core/version.h, docs/updater.md), so change both with each release.
 set(HAILSTONE_VERSION_LABEL "beta")
@@ -146,6 +146,7 @@ add_library(hailstone_engine STATIC
     src/core/binary_measurement.cpp
   src/core/shared_file_cache.cpp
   src/core/worker_pool.cpp
+  src/plugin/addon_bus.cpp
   src/plugin/hooks.cpp
   src/plugin/consent.cpp
   src/plugin/policy.cpp
@@ -153,6 +154,14 @@ add_library(hailstone_engine STATIC
   src/net/addon_message_packets.cpp
   src/net/sell_items.cpp
   src/net/handshake_packets.cpp
+  src/net/content_feed_packets.cpp
+  src/net/content_feed.cpp
+  src/net/session_packets.cpp
+  src/net/resume_engine.cpp
+  src/net/resume_packets.cpp
+  src/net/select_message_packets.cpp
+  src/net/resync_state.cpp
+  src/net/resync_ask.cpp
   src/net/settings_packets.cpp
   src/net/server_management_packets.cpp
   src/net/quest_npc_packets.cpp
@@ -266,6 +275,8 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_social.cpp
   src/net/game_connection_options.cpp
   src/net/game_connection_client.cpp
+  src/net/game_connection_content.cpp
+  src/net/game_connection_resume.cpp
   src/net/game_connection_petitions.cpp
   src/net/game_connection_soulmarks.cpp
   src/net/game_connection_staff_actions.cpp
@@ -1412,6 +1423,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/addon_manager_test.cpp
     tests/bug_report_test.cpp
     tests/bug_report_window_test.cpp
+    tests/overlay_warning_test.cpp
     tests/startup_error_test.cpp
     tests/login_launch_test.cpp
     tests/box_app_test.cpp
@@ -1432,6 +1444,15 @@ if(HAILSTONE_BUILD_TESTS)
     tests/plugin_hooks_test.cpp
     tests/plugin_policy_test.cpp
     tests/server_files_test.cpp
+    tests/content_feed_test.cpp
+    tests/quest_probe_checks_test.cpp
+    tests/resume_packets_test.cpp
+    tests/select_message_test.cpp
+    tests/resync_merge_test.cpp
+    tests/resync_ask_test.cpp
+    tests/resume_engine_test.cpp
+    tests/resume_probe_checks_test.cpp
+    tests/market_probe_checks_test.cpp
     tests/mq_tlo_test.cpp
     tests/mq_calc_test.cpp
     tests/mq_combat_test.cpp
@@ -1573,6 +1594,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/net_login_test.cpp
     tests/net_packets_test.cpp
     tests/server_management_packets_test.cpp
+    tests/session_packets_test.cpp
     tests/shroud_packets_test.cpp
     tests/pfs_test.cpp
     tests/pfs_mapped_test.cpp
@@ -1971,8 +1993,11 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_options(hailstone_tests PRIVATE ${HAILSTONE_WARNINGS})
   add_dependencies(hailstone_tests hailstone_probe_shaders)
   target_link_libraries(hailstone_tests PRIVATE hailstone_engine hailstone_gpu_lab hailstone_texpack doctest::doctest)
-  # The server extension test plugin (tests/plugins/ExtendTest.c), the same as an ABI 1 plugin, and the same with its
-  # hook table under the export name after 0.6.
+  # Full and short tables, ABI 1, and a library with only retired entry points.
+  add_library(ExtendRetired MODULE tests/plugins/ExtendTest.c)
+  target_compile_definitions(ExtendRetired PRIVATE HAILSTONE_TEST_RETIRED)
+  set_property(SOURCE tests/native_extension_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+               HAILSTONE_RETIRED_PLUGIN="$<TARGET_FILE:ExtendRetired>")
   add_library(ExtendTest MODULE tests/plugins/ExtendTest.c)
   add_library(ExtendTestV1 MODULE tests/plugins/ExtendTest.c)
   target_compile_definitions(ExtendTestV1 PRIVATE HAILSTONE_TEST_ABI1)
@@ -1999,7 +2024,7 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_options(Sdk4Plugin PRIVATE ${HAILSTONE_WARNINGS})
   set_target_properties(Sdk4Plugin PROPERTIES PREFIX "")
   add_dependencies(hailstone_tests Sdk4Plugin)
-  foreach(p ExtendTest ExtendTestV1 ExtendTestNew HostProbe HostProbeThrow CppWrapper)
+  foreach(p ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow CppWrapper)
     target_include_directories(${p} PRIVATE sdk)
     set_target_properties(${p} PROPERTIES PREFIX "")
   endforeach()
@@ -2039,7 +2064,7 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_definitions(TestUpscaler_newer PRIVATE EXAMPLE_ABI=99)
   target_compile_definitions(TestUpscaler_nodevice PRIVATE EXAMPLE_REFUSE_DEVICE)
   target_compile_definitions(TestUpscaler_failing PRIVATE EXAMPLE_FAIL_EVALUATE)
-  add_dependencies(hailstone_tests MQ2Example ExtendTest ExtendTestV1 ExtendTestNew HostProbe HostProbeThrow CppWrapper
+  add_dependencies(hailstone_tests MQ2Example ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow CppWrapper
                    hailstone_mock_web_helper)
     
   target_compile_definitions(hailstone_tests PRIVATE 

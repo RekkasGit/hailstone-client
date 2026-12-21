@@ -15,6 +15,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "seed_defaults.h"
 #include "assets/character.h"
 #include "assets/eqg.h"
 #include "assets/eqg_character.h"
@@ -146,11 +147,16 @@ TEST_CASE("UseLuclinElementals gates the implicit global NPC archive, not listed
     auto write_ini = [&](const char* value) {
         std::ofstream(dir.path() / "eqclient.ini") << "[Defaults]\nUseLuclinElementals=" << value << '\n';
     };
+    auto seeded = [&] {
+        GameDir game(dir.path());
+        test::seed_defaults(game);
+        return game;
+    };
     // No GlobalLoad entry names global5_chr: only the implicit load brings it in.
     std::ofstream(dir.path() / "Resources" / "GlobalLoad.txt") << "2,0,AAAAC,other_chr.s3d,x\n";
     for (const char* value : {"0", "FALSE", "", "1", "TRUE", "true"}) {
         write_ini(value);
-        const auto list = global_character_archives(GameDir(dir.path()), true);
+        const auto list = global_character_archives(seeded(), true);
         const bool enabled = value[0] == '1' || value[0] == 'T' || value[0] == 't';
         CHECK(has(list, "global5_chr.s3d") == enabled);
         CHECK(has(list, "other_chr.s3d"));
@@ -161,7 +167,7 @@ TEST_CASE("UseLuclinElementals gates the implicit global NPC archive, not listed
     std::ofstream(dir.path() / "Resources" / "GlobalLoad.txt")
         << "2,0,AAAAC,global5_chr.s3d,x\n2,0,AAAAC,global5_chr2.s3d,x\n2,0,AAAAC,frog_mount_chr.s3d,x\n";
     write_ini("FALSE");
-    const auto listed = global_character_archives(GameDir(dir.path()), true);
+    const auto listed = global_character_archives(seeded(), true);
     CHECK(has(listed, "global5_chr.s3d"));
     CHECK(has(listed, "global5_chr2.s3d"));
     CHECK(has(listed, "frog_mount_chr.s3d"));
@@ -286,6 +292,35 @@ TEST_CASE("the female froglok takes the male's clips: she sits instead of holdin
         REQUIRE(c);
         CHECK(c->borrowed);
     }
+}
+
+TEST_CASE("The Grey's Iksar skeleton teeth have the same gaps as the classic bitmap" *
+          doctest::skip(!test::game_dir())) {
+    if (!test::game_file("thegrey_chr.s3d") || !test::game_file("global4_chr.s3d")) return;
+    CharacterLibrary lib(CharacterLibrary::open_archives(*test::game_dir(), {"thegrey_chr.s3d", "global4_chr.s3d"}));
+    if (!lib.has_file("ikshe0004.dds") || !lib.has_file("ikshe0004.bmp")) {
+        MESSAGE("The two Iksar skeleton tooth textures are not both installed");
+        return;
+    }
+    auto model = lib.model("IKS");
+    REQUIRE(model);
+    const auto teeth = std::find_if(model->materials.begin(), model->materials.end(), [](const Material& m) {
+        return m.name == "IKSHE0004_MDF";
+    });
+    REQUIRE(teeth != model->materials.end());
+    REQUIRE(teeth->blend == BlendMode::Masked);
+    REQUIRE(teeth->frames == std::vector<std::string>{"IKSHE0004.DDS"});
+    auto dds = lib.texture(teeth->frames.front(), true);
+    auto bmp = lib.texture("IKSHE0004.BMP", true);
+    REQUIRE(dds);
+    REQUIRE(bmp);
+    const auto rgba = to_rgba8(*dds);
+    REQUIRE(rgba.width == bmp->width);
+    REQUIRE(rgba.height == bmp->height);
+    REQUIRE(bmp->format == PixelFormat::RGBA8);
+    CHECK_FALSE(is_opaque(*bmp));
+    for (std::size_t i = 3; i < rgba.mips.front().size(); i += 4)
+        CHECK(rgba.mips.front()[i] == bmp->mips.front()[i]);
 }
 
 TEST_CASE("classic human model from global_chr.s3d" * doctest::skip(!hailstone::test::game_dir())) {

@@ -496,7 +496,8 @@ void GameConnection::memspell_command(std::string_view args) {
         }
     }
     if (!found) return; // not in the book (MQ says nothing)
-    if (found->level_needed(rules_class()) > pstatus_.level) return; // the level it needs not met
+    // The level it needs, as memorizing from the book asks it (can_memorize): the server extension's answer first.
+    if (spell_level_needed(*found, profile_->class_) > pstatus_.level) return;
     std::array<std::int32_t, game::kLoadoutGems> set;
     set.fill(-1);
     set[static_cast<std::size_t>(gem - 1)] = static_cast<std::int32_t>(found->id);
@@ -1472,6 +1473,7 @@ bool GameConnection::handle_spell_updates(const AppPacket& p) {
         auto table = std::make_shared<game::SpellTable>(*spell_table_);
         if (table->apply_definitions(batch->records)) {
             spell_table_ = std::move(table);
+            ++content_revision_;
             invalidate_character();
         }
         return true;
@@ -1679,6 +1681,8 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
         break;
     case Op::Buff:
         if (auto b = decode_buff(p); b && b->entity_id == me && b->slot < static_cast<std::uint32_t>(game::kBuffSlots)) {
+            // Every form of OP_Buff clears the effect cache (+0x1a4), including an in-place refresh.
+            ++spells_.buff_effect_revision;
             auto& slot = spells_.buffs[b->slot];
             log::debug("OP_Buff: slot {} held {}, now spell {} (fade {})", b->slot,
                        slot.empty() ? std::int64_t{-1} : std::int64_t{slot.spell}, b->buff.spell_id, b->fade);
@@ -1723,6 +1727,7 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
                     }
                     listed[e.slot] = true;
                     if (slot.spell != e.spell_id) {
+                        ++spells_.buff_effect_revision;
                         note_counter_spa_fade(faded_counter_spas_, *spell_table_, slot.spell);
                         if (bi->all_buffs) slot = {};
                     }
@@ -1887,6 +1892,7 @@ void GameConnection::land_spell_on_me(const Action& a, std::int64_t now) {
     if (r.buff_timers_on_hold) spells_.buff_timers_on_hold = true;
     for (const game::PlacedBuff& pb : r.placed_buffs) {
         // The EQ_Affect HitBySpell filled in FindAffectSlot's slot; the server's OP_Buff refreshes it.
+        ++spells_.buff_effect_revision;
         game::BuffSlot& b = spells_.buffs[static_cast<std::size_t>(pb.slot)];
         b = {};
         b.spell = pb.spell;

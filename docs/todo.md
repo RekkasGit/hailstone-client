@@ -18,19 +18,19 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
 - [x] Review `hs.*` across both packs and the `mq` module. Keep existing names and add checked calls in
   UI API 1.27. See [UI compatibility](ui-api.md#compatibility), [plugins](plugins.md) and the
   [script reference](scripting-reference.md) for the published surfaces and their limits.
-- [ ] **Plugin ABI: declare `HAILSTONE_PLUGIN_ABI` stable.**
+- [x] **Plugin ABI: declare `HAILSTONE_PLUGIN_ABI` stable.**
   - Make the last breaking change, if any, first.
   - Write down how it grows after 1.0: new functions at the end of the tables, no changed layouts.
 - [ ] **Remove the `nmsc` compatibility layer.**
-  - `sdk/nmsc_*.h` and the `nmsc_*` exports.
+  - [x] Remove the old plugin headers, exports and loader fallback (docs/plugins.md).
   - The `NMSC_*` environment variables (`core/env.h`) and CMake settings.
   - The saved window names renamed at start (`core/old_ui_settings`).
   - The rule about them in AGENTS.md.
 - [x] Remove the client UI's old `eq` global. [Migrate existing files to `hs`](ui-api.md#data-and-actions).
 - [ ] **Remove the older builds' fallbacks.**
-  - Chat filters and colours read from the asset folder's `eqclient.ini` under `chat.ini`.
+  - [x] Capture chat filters and colours once and read `chat.ini` over Hailstone's saved defaults.
   - Unsorted character folders adopted per world (docs/layout.md).
-- [ ] **Add-on safety** ("Add-ons" and "Code health").
+- [x] **Add-on safety** ("Add-ons" and "Code health").
   - Wrap the plugin functions and tables passed to pack functions.
   - The arming delay on the client's own consent prompt.
   - The pack's consent window guarded from before its first draw.
@@ -175,6 +175,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 
 - [x] Generic owner-scoped world nameplate canvas, bounded drawing and measurements, whole-caption claims, guarded physical clicks, automatic Lua addon activation and color widgets.
 - [x] Native SDK registration for the shared world-caption canvas (scoped measurements, drawing, observed concealment fields).
+- [x] Compiled add-ons can draw an overlay above a visible caption while preserving its layout and click area.
 - [ ] Live acceptance of custom nameplate callbacks, scene depth, dense layouts, click/drag/focus handling, reloads and zoning.
 
 - [x] Shared versioned UI data/action API, module discovery, preserved guarded closures and a central method/capability catalog; Modern and Gamepad call the same contract.
@@ -288,6 +289,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 
 ### Movement
 - [x] **Server flymodes.** The local player takes the spawn record's flymode and `SpawnAppearance` 19 (all six modes) and keeps them until the effect cache is rebuilt, when `UpdateLevitationState`'s rules apply again (docs/mechanics.md "fly mode"). Seen live 2026-11-18.
+- [x] **Levitation refresh.** Keep levitating when a recast replaces the same buff between movement steps. Covered by the mock connection in `tests/fly_mode_test.cpp`.
 - [x] **The game rules on a 60 Hz game clock** (`game.fixed_step`, docs/mechanics.md "Frame rate"): movement, other spawns, missiles, weather and fog steps, the frame-gated timers; the camera drawn between steps.
 - [ ] **Collision radius too wide for doorways.**
   - The static reading gives the model's bounding radius (6.2 for a human); the stand-in stays until settled.
@@ -403,6 +405,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] Guild Bank keeps the selected item visible across filters and invalidates questions on slot replacement.
 - [x] **UCS authentication gates chat/mail commands and login-time events:** bounded queues, denial (an explicit refusal or the stock UCS closing the link before replying), timeout and backed-off reconnect.
 - [x] **UCS: a silent chat link ends and is retried.** It ends after 60 s with nothing received; a socket closed under it ends it at once.
+- [x] Keep manually joined channels and their numbers when world rotates the UCS key during zoning. Use the new key if the link drops (mock server).
 - [ ] UCS: check reconnection after a lost chat link, and a wrong chat key, against a live stock EQEmu server (the 60 s silence limit not yet seen live).
 - [x] Mail's From seen live after a mail login: "SOE.EQ.nmsdev.Nmscmistwo" (2026-10-29).
 - [x] **Bazaar: the PC and NPC target keys skip hidden traders and buyers.** The NMS bazaar's porch stalls (type 153) lie outside the zone geometry, so only the FRUGS302 rugs work as stalls (server data).
@@ -695,6 +698,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] **A feed that went back:** a signed manifest older than the newest one the feed showed before (`update/feed-seen.txt`) is reported, not called up to date (tests/updater_test.cpp). A feed frozen on one manifest is not detected, by choice: no re-signing schedule (docs/updater.md "A feed that went back").
 
 ### Add-ons (docs/addons.md)
+- [x] Per-server add-on UCS controls in Modern and Gamepad. A server extension can suggest a shared default of up to 1,000 sends per rolling minute. Off, fixed limits and the player's override lock take priority.
 - [x] UCS messaging between players for Lua scripts and compiled add-ons, with per-add-on channel choices, quiet automatic membership, topic filtering and bounded sends. Covered by the in-process UCS peer without a server configuration file.
 - [x] The manifest and GitHub link parsers, the library header reader; `tools/make_addon.py`, and `hailstone_sign` for add-on manifests.
 - [x] **Install and uninstall from a GitHub link on the login screen**, scripts and plugins: content rules, the Lua and library checks, `addons/installed.txt`, a journaled install undone when cut off. The server's own listed and not removable. The Modern pack's card, the Gamepad pack's page and the client's own window.
@@ -1082,6 +1086,37 @@ The lists below name only what is still missing (checked against the registered 
 
 ## 4. Check live (implemented, not confirmed)
 
+- [ ] **The content feed, check live on a Hailstorm server** (docs/protocol/content-feed.md).
+  - Tested so far against a server in memory and the mock server (tests/content_feed_test.cpp); never against a real world or zone.
+  - Check: a first login's whole copy (its size and time, the loading screen's text), a second login from the cache, `#content apply` while in a zone, a change applied during a zone change, and a login to a stock EQEmu server with the same build. playprobe's `expect-content-version`, `expect-spell-name`, `expect-dbstr`, `expect-zone-name`, `expect-base-hp` and `expect-skill-cap` steps are for this.
+  - Not checked: whether a window keeps text made from a zone's name or a dbstr row past a live change (nothing was rekeyed on `zone_names_revision()`; the spell display window follows `content_revision()`).
+- [ ] **The live AA table's reset, check live on a Hailstorm server** (docs/protocol/content-feed.md, "The live AA table").
+  - Tested against the mock server only (tests/content_feed_test.cpp, "live tables: ..."). Check: an ability disabled with `#content apply` leaves the open AA window and comes back when enabled again (playprobe `expect-no-aa`, `expect-aa-cost`), a zone change straight after `#content apply` ends with the whole table in the new zone (the client asks it for OP_SendAATable again), and a login to a stock EQEmu server with the same build keeps its AA table as before.
+- [ ] **Zone resume's capability bit 3 and its offers (CR1), check live on a Hailstorm server** (docs/protocol/rof2-packets.md, "Hailstone zone resume").
+  - Tested against the mock server only (tests/resume_packets_test.cpp) and the server's shared fixtures. Check, with playprobe's `tests/live/step5/cr1_granted.quest` and `cr1_stock.quest` (docs/ci.md "Step 5 steps"): bit 3 granted without `--cap` by a world with `World:HailstoneResume` on and not with it off or with `--nocap resume`, an injected offer held only with the bit, the zone's own offers held once it sends them (Hailstorm's slice C5-3), and a stock EQEmu server unchanged.
+  - The resync merge (CR2), the client-asked resync (CR5), the resume engine with its banner (CR3), the planned move (CR4) and a crash takeover's clean-up (CR6) are built: see the next items.
+  - A build that asks for bit 3 must carry the CR slice that matches each server slice it is played against with the rule on: the resync bracket and the idle resync (Hailstorm's C5-2) need CR2, else every spawn record goes down the stock path and NPCs pop; the held link death (C5-4b) needs CR3; the planned `move` (C5-5) needs CR4, else the old host goes quiet and the player gets a stock link death. Do not ship or merge to `main` a build with CR1 but without CR2-CR4, and play such a build against those server slices only with `--nocap resume`.
+- [ ] **Zone resume's resync merge (CR2), check live on a Hailstorm server** (docs/protocol/rof2-packets.md, "Hailstone zone resume", "The resync bracket").
+  - Tested against the mock server only (tests/resync_merge_test.cpp: the same identity in place keeping incarnation, actor, target and cast; another identity replaced; an unknown added; the unsent spawn, door and ground object swept at the end; a delete inside; a mismatched count or hash only logged; a bracket open 30 s, a nested begin and a zone change end it without a sweep; no bracket without bit 3). Check with playprobe: `tests/live/step5/cr2_merge.quest` (rule on, a GM), Hailstorm's `resync.sh` with `CR2=1` (the untouched spawns keep their incarnation, the table's hash is end's), and `cr2_stock.quest` against the stock test server (docs/ci.md "Step 5 steps").
+
+- [ ] **Zone resume's engine and banner (CR3), check live on a Hailstorm server** (docs/protocol/rof2-packets.md, "Hailstone zone resume", "The resume engine").
+  - Tested against the mock server only (tests/resume_engine_test.cpp: the engine's order, backoff, answers and window; the session's end causes, last receive and KeepAlive; the connection resuming on silence and on OP_OutOfSession, the gap's chat queue, held /camp and refused actions, the switch with no zone load and spawns kept, the old session heard again with and without a hello out, the window into the stock link death, and nothing on a stock server or without an offer). Check with playprobe: Hailstorm's `utils/hailstone_resume/smoke/reconnect.sh` with `ENGINE=1` (rebind, silence 5, blackout 65 and 85 resumed as A1, A1, A2, A2; blackout 95 the stock link death), `tests/live/step5/cr3_resume.quest` and `cr3_replay.quest` (rule on), and `cr3_stock.quest` against the stock test server (docs/ci.md "Step 5 steps").
+  - Check by hand at the client: the banner over the HUD after 2 s of a pulled cable or a Wi-Fi change, chat typed during the gap arriving after it, an item move refused with the line, /camp during the gap going ahead after it.
+  - Not done: a gap's refused action is refused where it is sent (`GameConnection::send_zone`), after the window that asked for it may have changed its own view; `move_item` and auto attack refuse before (the client's view stays the zone's), the other paths (bank, merchant and trade moves, loot) do not. After accepted the resync (every scope for a same-host resume, inventory included) puts that right. After a gap that ends with the old session going on, the client asks for a resync (reason 3), but Hailstorm's client-asked scope (`ResyncScopeFor`: spawns, objects, extended target) has no inventory: a server change (inventory in reason 3's scope) would cover those paths too. Refusing in the windows themselves would be cleaner.
+- [ ] **Zone resume's planned move (CR4), check live on a Hailstorm server** (docs/protocol/rof2-packets.md, "Hailstone zone resume", "The planned move").
+  - Tested against the mock server only (tests/resume_engine_test.cpp: the engine's move, its target first and backup after, the move's token, the window from the move, a resume under way replaced, the old session's keepalives ignored; the connection fencing the old session as the last thing sent there, the hello with the move bit and id at the target, the banner at 1.5 s, the gap's chat to the target, the switch with no zone load and spawns kept, a silent target giving way to the backup, a refused move into the stock link death, a second move ignored, a target that holds the hello 2.9 s waited for with no second attempt, a move that comes while a silence resume's hello is out at the backup, and nothing on a stock server, without bit 3 or without an offer). Check with playprobe: `tests/live/step5/cr4_move.quest` against a world with `World:HailstoneResume` on (an injected move to the zone's own owner: the client's side alone, before Hailstorm's C5-5), `cr4_stock.quest` against the stock test server (docs/ci.md "Step 5 steps"), then Hailstorm's C5-5 `move.sh` with this build when the server's moves exist (wave 15).
+  - Not done: the move's flags (hot patch, rebalance, maintenance) and deadline are logged, not shown; the old host's 3 s fence wait is the server's (the client waits 4 s for a move's hello answer; Hailstorm's client-resume.md 3.4 lists 2 s for every hello). A move that came while the old session's own resume had a hello out drops that attempt (the old host no longer owns the zone).
+- [ ] **Zone resume's crash takeover clean-up (CR6), check live on a Hailstorm server** (docs/protocol/rof2-packets.md, "Hailstone zone resume", "A crash takeover").
+  - Tested on Hailstorm with an interrupted cast and against the mock server (tests/resume_engine_test.cpp: on an accepted with the failover flag the cast ends with its gem and recovery locks lifted and nothing pending, the loot window closes keeping the target, the trade closes, a quantity window and a sort job are dropped, a merchant stays open with its buy and parcel requests let go, a combine, auto-combine, memorise, training request, bazaar purchases and guild bank deposit are let go, and nothing is sent for them; an instant cast's unanswered gem and recovery locks are lifted, a timer the server set since is kept; a bard's song ends with "Your song ends."; a takeover with nothing under way clears nothing; an accepted without the flag clears nothing; an accepted on the zone session, or from a stock server, is no takeover). Check with playprobe: `tests/live/step5/cr6_takeover.quest` with Hailstorm's C5-6 `kill -9` of the zone's primary while the probe's cast runs (wave 17), and `cr6_stock.quest` against the stock test server (docs/ci.md "Step 5 steps").
+  - Case D takes the accepted player id and placement from the matching own spawn in the resync. The mock tests exercise reused and changed ids.
+  - Not done: coin held on the cursor is left as it is (the resync's money brings the totals back). A memorise the dead host never answered is let go, but the gem keeps the spell it had: memorise it again.
+- [ ] **Zone resume's client-asked resync (CR5), check live on a Hailstorm server** (docs/protocol/rof2-packets.md, "Hailstone zone resume", "The client-asked resync").
+  - Tested against the mock server only (tests/resync_ask_test.cpp: the thresholds, reasons 1 and 2, the 5 s settle after the zone-in, a stall while minimized asked once back, every stall sent, nothing without bit 3 or out of a zone). Check with playprobe: `tests/live/step5/cr5_ask.quest` (rule on), Hailstorm's `afk_stall.sh` with `CR5=1 CR2=1`, and `cr5_stock.quest` against the stock test server (docs/ci.md "Step 5 steps"). The minimized trigger cannot be driven by the probe: check it by hand in the client (minimize 5 min, restore: the log's "asked the zone for a resync (reason 1").
+- [ ] **The character select's message (capability bit 4, OP_HailstoneSelectMessage 0x1446), check live on a Hailstorm server** (docs/protocol/rof2-packets.md, "Hailstone character-select message").
+  - Tested against the mock server only (tests/select_message_test.cpp: the wire as Hailstorm's encoder writes it, the reading rules, the text made safe, the sentence in place of OP_ZoneUnavail's line, nothing without bit 4). Check with playprobe: `tests/live/step5/w5_4nc_granted.quest` against a Hailstorm world, Hailstorm's `w5_4b_warm.sh` part `refuse` with `SELECT_MESSAGE=1` and this build's playprobe (the probe prints the sentence), part `hsrefuse` at the Hailstone client (the sentence at character select, and the next entry gets in), and `w5_4nc_stock.quest` against the stock test server (docs/ci.md "Step 5 steps").
+- [ ] **The server policy (capability bit 1), check live on a Hailstorm server** (docs/protocol/content-feed.md, "The server policy").
+  - Tested against the mock server only (tests/content_feed_test.cpp "server policy: ...", tests/session_packets_test.cpp). Check: a policy changed with `#content apply` while in a zone reaches the rules without a zone change (`expect-rule`), a GM keeps `expect-account-status 255` after 90 s idle, the server's `hailstone.cfg` decides with the feed off, and a login to a stock EQEmu server with the same build still asks for the settings (0x1432) and reads the `hailstone.cfg`.
+
 - [ ] Check staff actions, petition checkout and follow-up, and Soulmark changes with Guide and GM roles on a server that supports them.
 
 - [ ] **Weather fog band and lightning frame (classic lighting)**: rain started with the GM `#weather` command outdoors on the test server; the fog closes over about a second and returns once the rain fades; a mode-2 particle switch comes on once it is in (docs/graphics.md "Weather").
@@ -1197,13 +1232,13 @@ The lists below name only what is still missing (checked against the registered 
 - [ ] Session-long model caches (`ModelArchiveStore` libraries' models, `EqgCharacterStore`) never evict.
 - [ ] `tlo_index` makes a finalized userdata holding a `std::string` and a `Value` for every `.Member` step; it could keep the name as a Lua string.
 - [ ] Other `hs.*` functions still build `std::string` temporaries inside push expressions; move them to `plugin/lua_keep.h` as they are touched.
-- [ ] **The pack's consent window is guarded from its first draw only:** a script drawing before it on that first frame can still add to it once. Pre-register it as guarded.
-- [ ] The client's own plugin consent prompt (app/automation.cpp) has no arming delay; the packs' wait a second before Allow and Don't allow work.
+- [x] Reserve the built-in packs' consent windows before their first draw.
+- [x] The native prompt and both packs wait one second before accepting a plugin consent answer.
 - [ ] Plugin windows' memory: plugin code may use 3/4 of the UI state's limit (a reserve for the pack), not a budget per folder.
 - [ ] The Lua review fixes (vendored lstrlib match check, longjmp paths in lua_host/lua_imgui/lua_mq) have not been built with MSVC under Wine.
 - [ ] Windows: 279 `path::string()` and `generic_string()` calls (in 65 files) rely on `cmake/utf8.manifest` making UTF-8 the ANSI code page. Sweep them to `core/path_utf8.h`, or record that the manifest is required. `tools/check_path_strings.py` (CI's `layers` job) keeps each file's count from growing (`tools/data/path_string_counts.txt`).
 - [ ] Tests for /camera, /mousespeed and /copylayout through ClientApp itself (their helpers are tested), and for the gamepad pack's browser change.
-- [ ] `net::server_file_destination` still accepts versioned shared libraries (`.so.N`) in scripts and plugins as data, while `tools/make_addon.py` refuses them.
+- [x] Refuse versioned shared libraries (`.so.N`) as server data, as `tools/make_addon.py` does.
 - [ ] Updates: `kept-<time>/` folders left by a rollback are never cleaned up; offer to remove them.
 - [ ] Conversation journal texts over 0xffe characters still split on reload (the fgets limit), as in the original.
 

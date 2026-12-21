@@ -990,6 +990,68 @@ TEST_CASE("particle lights: the glowing emitters, merged when close, by their ti
     CHECK(game::particle_lights(ps, tint, 0).empty());
 }
 
+TEST_CASE("effect light picker: a picked light keeps its place and lights fade in and out") {
+    const glm::vec3 camera(0.0f);
+    const game::LightSource a{{100, 0, 0}, {1, 0, 0}, 40.0f};
+    auto stronger = [&](float times, glm::vec3 at) { return game::LightSource{at, glm::vec3(0, 0, times), 40.0f}; };
+    auto red = [](const std::vector<game::LightSource>& ls) {
+        float r = 0.0f;
+        for (const auto& l : ls) r += l.color.r;
+        return r;
+    };
+    game::EffectLightPicker picker;
+    const std::vector<game::LightSource> alone{a};
+    // Fades in over kEffectLightFadeSeconds from its first frame; the same time again fades nothing further.
+    CHECK(picker.pick(alone, 1, camera, 0.0).empty());
+    CHECK(red(picker.pick(alone, 1, camera, 0.125)) == doctest::Approx(0.5f));
+    CHECK(red(picker.pick(alone, 1, camera, 0.125)) == doctest::Approx(0.5f));
+    CHECK(red(picker.pick(alone, 1, camera, 0.25)) == doctest::Approx(1.0f));
+    // A newcomer 1.4 times as strong (blue, by luma) does not take the one slot; moved 5 units, `a` is still itself.
+    const float luma_ratio = 0.2126f / 0.0722f;
+    const game::LightSource moved{a.position + glm::vec3(0, 5, 0), a.color, a.radius};
+    auto both = std::vector<game::LightSource>{stronger(1.4f * luma_ratio, {0, 100, 0}), moved};
+    auto out = picker.pick(both, 1, camera, 0.3);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].position == moved.position);
+    CHECK(out[0].color.r == doctest::Approx(1.0f));
+    // Twice as strong it does: it fades in while `a` fades out where it was, both drawn meanwhile.
+    both[0] = stronger(2.0f * luma_ratio, {0, 100, 0});
+    out = picker.pick(both, 1, camera, 0.4);
+    REQUIRE(out.size() == 2);
+    CHECK(out[0].color.b == doctest::Approx(0.4f * 2.0f * luma_ratio));
+    CHECK(out[1].color.r == doctest::Approx(0.6f));
+    out = picker.pick(both, 1, camera, 0.65);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].color.r == 0.0f);
+    // A light that is gone fades out where it was last.
+    out = picker.pick({}, 1, camera, 0.75);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].position == glm::vec3(0, 100, 0));
+    CHECK(picker.pick({}, 1, camera, 2.0).empty());
+}
+
+TEST_CASE("effect light picker: at most kEffectLightLeavingMax fading lights beside the picked ones") {
+    const glm::vec3 camera(0.0f);
+    constexpr std::size_t kMax = game::kEffectLightLeavingMax + 4;
+    auto row = [&](float y, float strength) {
+        std::vector<game::LightSource> out;
+        for (std::size_t i = 0; i < kMax; ++i)
+            out.push_back({{100.0f + 30.0f * static_cast<float>(i), y, 0.0f}, glm::vec3(strength), 40.0f});
+        return out;
+    };
+    game::EffectLightPicker picker;
+    const auto first = row(0.0f, 1.0f);
+    picker.pick(first, kMax, camera, 0.0);
+    CHECK(picker.pick(first, kMax, camera, 1.0).size() == kMax);
+    // A brighter row elsewhere takes every place; the first row fades out, only kEffectLightLeavingMax of it drawn.
+    const auto second = row(500.0f, 50.0f);
+    std::vector<game::LightSource> both = first;
+    both.insert(both.end(), second.begin(), second.end());
+    CHECK(picker.pick(both, kMax, camera, 1.1).size() == kMax + game::kEffectLightLeavingMax);
+    // With no places at all, nothing is drawn, fading or not.
+    CHECK(picker.pick(both, 0, camera, 1.2).empty());
+}
+
 TEST_CASE("particle lights: hidden and collapsed sprites contribute no tint, centre, spread or light slot") {
     assets::EmitterDefinition d;
     d.additive = 1;
@@ -2188,4 +2250,19 @@ TEST_CASE("Terrain variation preserves layer sums and pure texels") {
         CHECK((0.1f + shift) + (0.5f - shift) == doctest::Approx(0.6f));
         if (noise != 0) CHECK(shift * noise > 0);
     }
+}
+
+TEST_CASE("carried light: invalid arguments preserve the previous mode and percentage") {
+    auto mode = app::DebugCarriedLight::Old;
+    int share = 25;
+    for (auto args : {"above bogus", "above 101", "above -1", "above 20x", "even 40", "above 30 extra"}) {
+        CHECK_FALSE(app::parse_carried_light(args, mode, share));
+        CHECK(mode == app::DebugCarriedLight::Old);
+        CHECK(share == 25);
+    }
+    CHECK(app::parse_carried_light("above 0", mode, share));
+    CHECK(mode == app::DebugCarriedLight::Above);
+    CHECK(share == 0);
+    CHECK(app::parse_carried_light("above 100", mode, share));
+    CHECK(share == 100);
 }

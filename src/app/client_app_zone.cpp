@@ -176,6 +176,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         debug_spell_landings_.clear();
         if (spell_bolts_) spell_bolts_->clear();
         if (actor_emitters_) actor_emitters_->clear();
+        for (auto& picker : actor_light_pickers_) picker.clear();
         if (actor_glows_) actor_glows_->clear();
         collision_task.wait();
         collision_ = tested_collision ? std::move(*tested_collision) : std::move(*built_collision);
@@ -257,7 +258,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
             })) return;
         ui_host_.char_library = &actor_renderer_->library();
         actor_library_ = library;
-        apply_hero_forge_filter(); // the Options window's setting, over the library's eqclient.ini filter
+        apply_hero_forge_filter(); // the Options window's setting, over the library's initial filter
     } catch (const std::exception& e) {
         log::warn("character models unavailable in {}: {}", short_name, e.what());
     }
@@ -818,7 +819,6 @@ void ClientApp::enter_zone() {
 namespace {
 constexpr std::size_t kSpellLights = 8; // of render::kMaxSceneLights
 constexpr std::size_t kBoltLights = 6;
-constexpr std::size_t kActorLights = 4; // each of the EDD and WLD actor effects
 constexpr std::size_t kMovingFireLights = 8; // door and ground fires draw on the dynamic scene budget
 } // namespace
 
@@ -890,12 +890,17 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
                 if (moving) moving->spells.push_back(l);
             }
         if (actor_emitters_ && dynamic_lights_) {
-            // The same modern glow as spell particles, following the model's posed effect nodes.
+            // The same modern glow as spell particles, following the model's posed effect nodes. A crowd's weapons
+            // can give more than Character Effect Lights allows: the picker keeps the set steady
+            // (game::EffectLightPicker).
+            const double now = std::chrono::duration<double>(Clock::now() - start_time_).count();
             auto add_actor_lights = [&](const game::ParticleSystem& particles, bool cloud) {
-                for (const auto& l : game::particle_lights(
-                         particles, [this, cloud](const std::string& texture) {
-                             return actor_emitters_->texture_color(texture, cloud);
-                         }, kActorLights, camera_.position)) {
+                const auto glows = game::particle_lights(
+                    particles, [this, cloud](const std::string& texture) {
+                        return actor_emitters_->texture_color(texture, cloud);
+                    }, render::kMaxSceneLights, camera_.position);
+                const auto max = static_cast<std::size_t>(character_effect_lights_);
+                for (const auto& l : actor_light_pickers_[cloud ? 1 : 0].pick(glows, max, camera_.position, now)) {
                     dynamic.push_back(l);
                     if (moving) moving->spells.push_back(l);
                 }
@@ -1014,7 +1019,7 @@ void ClientApp::set_particle_density(std::string_view kind, float density) {
 void ClientApp::set_solo_particle_value(std::size_t option, float value) {
     value = std::clamp(value, 0.0f, 1.0f);
     particle_solo_[option] = value;
-    // The densities keep their value (an eqclient.ini one such as 0.7 too); the per-source ones a choice 0..3.
+    // The densities keep their value (an initial one such as 0.7 too); the per-source ones a choice 0..3.
     const std::string key = std::format("display.{}", game::kParticleSetOptions[option]);
     if (is_source_option(option))
         config_.set_int(key, game::particle_density_choice(value));
@@ -1066,16 +1071,15 @@ void ClientApp::update_particle_set(bool in_world) {
 }
 
 void ClientApp::apply_particle_densities() {
-    // eqclient.ini [Defaults] EnvironmentParticleDensity (CEverQuest's constructor, default 1); the spell and actor
+    // hailstone.ini initial.Defaults.EnvironmentParticleDensity (CEverQuest's constructor, default 1); the spell and actor
     // ones were read by their emitters.
-    IniFile eqclient;
-    if (auto path = game_.find("eqclient.ini")) eqclient.load(*path);
+    const auto& defaults = game_.client_defaults();
     std::optional<float> environment;
-    if (auto v = eqclient.get("Defaults", "EnvironmentParticleDensity"); v && !v->empty())
+    if (auto v = defaults.get("Defaults", "EnvironmentParticleDensity"); v && !v->empty())
         environment = std::strtof(v->c_str(), nullptr);
-    particle_solo_[kSpellDensityOption] = spell_particles_ ? spell_particles_->eqclient_density() : 1.0f;
+    particle_solo_[kSpellDensityOption] = spell_particles_ ? spell_particles_->initial_density() : 1.0f;
     particle_solo_[kEnvironmentDensityOption] = game::spell_particle_settings(environment, std::nullopt).density;
-    particle_solo_[kActorDensityOption] = actor_emitters_ ? actor_emitters_->eqclient_density() : 1.0f;
+    particle_solo_[kActorDensityOption] = actor_emitters_ ? actor_emitters_->initial_density() : 1.0f;
     for (std::size_t option : {kSpellDensityOption, kEnvironmentDensityOption, kActorDensityOption}) {
         std::string key = std::format("display.{}", game::kParticleSetOptions[option]);
         if (config_.get(key)) particle_solo_[option] = std::clamp(config_float(key, 1.0f), 0.0f, 1.0f);
@@ -1170,6 +1174,8 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "carried_light") return carried_light_;
     if (name == "carried_light_reach") return carried_light_reach_;
     if (name == "carried_light_stacking") return carried_light_stacking_;
+    // How many lights the characters' own effects give (game::kMaxCharacterEffectLights).
+    if (name == "character_effect_lights") return character_effect_lights_;
     // Hailstone: the Light Tweaks preset the sliders match (option_choices "light_tweaks"), its size Custom.
     if (name == "light_tweaks") return static_cast<int>(light_tweak_preset(light_tweaks()));
     // Hailstone: how strong infravision and ultravision are, percent (game::SkyWeatherInput's strengths).
@@ -1298,6 +1304,12 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         // A preset sets every slider it covers; Custom (or anything past the presets) leaves them.
         if (value >= 0 && static_cast<std::size_t>(value) < kLightTweakPresets.size())
             apply_light_tweaks(kLightTweakPresets[static_cast<std::size_t>(value)].values);
+        return true;
+    }
+    if (name == "character_effect_lights") {
+        character_effect_lights_ = std::clamp(value, 0, game::kMaxCharacterEffectLights);
+        config_.set_int("display.character_effect_lights", character_effect_lights_);
+        save_config_soon();
         return true;
     }
     if (name == "carried_light" || name == "carried_light_reach") {

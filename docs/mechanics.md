@@ -209,13 +209,16 @@ a frame:
 4. The effect cache rebuild gives 2 or 5 from the levitate buffs, else 0. It keeps mode 1, a rider takes its mount's
    mode, and a no-levitation zone forces 0. Checked: `ReCacheSpellEffects` @0x438910, `UpdateLevitationState` @0x433480.
 
-The rebuild runs only when the cache is cleared, so a server-set mode lasts until the buffs next change: after GM
-`#set flymode 3` or `#set flymode 0`, the next buff landing or fading resets it; `#set flymode 1` survives buff
-changes except a levitate buff landing or fading, and a no-levitation zone grounds it at the next rebuild.
+The next rebuild resets a server-set mode such as GM `#set flymode 3` or `#set flymode 0`. Mode 1 survives a
+rebuild unless the zone forbids levitation. A levitate spell landing or fading can still replace it as above.
 
-Hailstone sees the buff slots, not the packets that clear the cache: a slot whose spell changes is a rebuild, one that
-loses a levitate spell a fade, one that gains one a landing (docs/unknowns.md). Zoning applies the spawn record, then
-rebuilds.
+When a player refreshes levitation, EQEmu can fade the old buff, send the player mode 0 and put the same spell
+back in the same slot before the next movement step. The new levitation mode goes only to other players
+(`Mob::BuffFadeBySlot` and `Mob::SpellEffect`). Hailstone tracks the player's OP_Buff updates, spells added
+or replaced by OP_BuffCreate and buffs placed by `HitBySpell`. The next step rebuilds from the final buffs
+even when the slot looks unchanged. An unchanged icon list alone leaves the server's mode in place.
+Slot changes still identify levitation gains and losses (docs/unknowns.md). Zoning applies the spawn record,
+then rebuilds.
 
 Tests: `tests/movement_test.cpp`, `tests/fly_mode_test.cpp`, `tests/movement_inputs_test.cpp`.
 
@@ -321,6 +324,10 @@ radius (`model_sweep_radius`, 6.68 for a human) cannot pass South Qeynos' doorwa
   (`PlayerMovement::floor_test`) starts at the sphere's bottom when that is higher (a deliberate difference,
   `floor_probe_lift`). Without it a step slightly taller than AvatarHeight (the Bazaar arena's tiers) leaves the player
   hanging inside it.
+- A dry, grounded player can still have the bottom of the sphere inside solid ground, as on the ledge past the
+  water in Dragon Necropolis. If the BSP rejects the floor probe but accepts the sphere centre, Hailstone sweeps
+  down from the centre to the rejected point. Only a surface within that interval can supply the missing floor.
+  This recovery uses the zone mesh alone and leaves the normal landing check to place the feet.
 
 Two things in eqgame point away from the type 1 reading: the centre's 1.9 fallback fits the player value, and
 ChangeHeight keeps the volume's sphere radius (vf48) in step with size although only a type 2 volume reads it. The
@@ -822,6 +829,11 @@ A stack split from inventory needs the original stack and a free cursor.
 `can_use_item`: class, then deity 6857, level 136, race 6856 (skipped for type 20), prestige; refusals print for a
 player. Auto-inventory equips only what passes it.
 
+For two-handed weapons (1/4/35), shields (8) and augments (54), the item display checks class directly when
+colouring the name (RoF2 BuildItemInfo @0x6a9d82 calls CanUseItem @0x44c430). A match with any class in the
+server-supplied multiclass mask passes the class check. The name is green if usable, purple if only prestige
+blocks use and red otherwise. A server extension can bypass these checks with `items_any_class`.
+
 Auto-inventory (`GameConnection::auto_inventory`, AutoInventoryCursorItem @004fe090; `/autoinventory`, the doll, the
 Auto button):
 
@@ -919,6 +931,12 @@ A deliberate difference: on open Hailstone uses "All Items" as the current categ
 caused by a category click (a sort, a find) shows only Player Studio items. Checked: ResetView (@0x6e1df0),
 SyncShelfToSelection (@0x6d8030). NavigateToEntry (@0x6dca60) has no such fallback: it takes the entry's own
 category, or "New and Featured" for a new or featured entry in game, as this client does.
+
+A second deliberate difference: the original ignores a state feed (0x77a7) while a catalog that came with the window
+hidden waits for the next show, and counts on the server answering that show's Ready. A server that answers only the
+Ready sent at the window's build (seen live: the first zone after character select showed an empty window, the next
+zone a full one) left every row in state 2. Hailstone holds the last such feed and applies it when the show populates
+the catalog; a new catalog, or the window built again, drops it. A feed answering the show's Ready still applies over it.
 
 ## Tradeskill window: Hailstone's combine batch
 
@@ -1617,7 +1635,7 @@ In the original a trader opens its shop, a buyer its barter window, and any othe
 /toggleinspect on. Checked: CEverQuest::RightClickedOnPlayer @0x536d80.
 
 `/toggleinspect on` or `off` saves the character's choice in `options.ini` under `[Defaults] InspectOthers`.
-The asset folder's `eqclient.ini` supplies the choice until the character sets it. Hailstone defaults to on when
+The shared `initial.Defaults.InspectOthers` in `hailstone.ini` applies until the character changes it in Options or by command. Hailstone defaults to on when
 neither file sets it. Automatic inspection applies when a right-click bypasses the player menu.
 
 A deliberate difference (`game::opens_player_menu`, `app::player_menu_rows`): right-clicking another player who is
@@ -3311,7 +3329,16 @@ vitality pools and caps, camp kits and the active camp's location and time left.
 through native gauge types 147/148 (AA from level 51), the truncated pool/cap ratio as in the original; zero caps draw
 empty.
 
-Campsite categories come from the layered `Resources/campsitecategories.txt`; selecting one sends its category bit.
+Campsite categories come from the layered `Resources/campsitecategories.txt` (`id^label`, a live install's lines
+closed by one more `^`); selecting one sends its category bit. A server with the content feed may send its own
+(domain 7, docs/protocol/content-feed.md): while it does, those replace the file's, and a change applied on the server
+shows at once, the window open or not. A chosen category that goes falls back to all categories and the list is asked
+for again. An extension past RoF2: a stock server sends none, and the file is read as before.
+The two files number kits differently: the reference (RoF2) file has seven types (`6 Illusions`, `7 Buffs`), a live
+install's only `1 General` and `2 Illusions`. A server that keeps RoF2's ids (stock EQEmu, and Hailstorm without
+content feed domain 7) puts no kit in category 2, so with a live install's file "Type: Illusions" lists nothing and the
+buff kits have no entry; "All categories" still lists every kit. This is known, not a parser bug: the client does not
+remap ids, and only Hailstorm's feed domain 7 sends labels that match the server's ids (with it, the file is not used).
 Kit descriptions use DBString type 0. Missing resources keep an all-category filter and the server's kit name.
 
 The server enforces admission, XP, supplies, placement, cooldown and expiry; the camp countdown is presentation only.

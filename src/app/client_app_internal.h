@@ -346,10 +346,12 @@ public:
         if (opts_.clip_plane != 15) clip_plane_arg_ = opts_.clip_plane;
         if (opts_.max_fps_given) max_fps_arg_ = opts_.max_fps; // --max-fps 0 too: no cap over display.max_fps
         // The asset folder: --game-dir or EQ_GAME_DIR, else hailstone.ini assets.path, else the picker asks.
+        const bool new_profile = config_.entries().empty();
         if (!choose_asset_folder()) {
             quit_ = true;
             return;
         }
+        if (game::seed_client_defaults(game_, config_, new_profile)) config_.save(config_path_);
         apply_classic_folder();
         // The clear the Options window's Advanced tab asked for, before anything maps the cache (and whether it is on
         // this run or not).
@@ -751,27 +753,8 @@ public:
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_light_carriedlight", [this](std::string_view args) {
             if (!conn_) return;
             constexpr std::string_view kUsage = "Usage: /debug_light_carriedlight [even | above [0-100] | old]";
-            auto next = [&args]() {
-                const auto first = args.find_first_not_of(" \t");
-                if (first == std::string_view::npos) return std::string_view{};
-                args.remove_prefix(first);
-                const std::string_view w = args.substr(0, args.find_first_of(" \t"));
-                args.remove_prefix(w.size());
-                return w;
-            };
-            const std::string_view word = next(), share = next();
-            if (!next().empty() || (!share.empty() && word != "above")) return conn_->ui_message(std::string(kUsage));
-            if (word == "even") debug_carried_light_ = DebugCarriedLight::Even;
-            else if (word == "above") debug_carried_light_ = DebugCarriedLight::Above;
-            else if (word == "old") debug_carried_light_ = DebugCarriedLight::Old;
-            else if (!word.empty()) return conn_->ui_message(std::string(kUsage));
-            if (!share.empty()) {
-                int value = -1;
-                const auto r = std::from_chars(share.data(), share.data() + share.size(), value);
-                if (r.ec != std::errc{} || r.ptr != share.data() + share.size() || value < 0 || value > 100)
-                    return conn_->ui_message(std::string(kUsage));
-                debug_carried_light_even_ = value;
-            }
+            if (!parse_carried_light(args, debug_carried_light_, debug_carried_light_even_))
+                return conn_->ui_message(std::string(kUsage));
             const std::string now = debug_carried_light_ == DebugCarriedLight::Even
                                         ? "even: inside the body, lighting its carrier evenly"
                                     : debug_carried_light_ == DebugCarriedLight::Above
@@ -1450,6 +1433,7 @@ public:
                 login_view_.selected = -1;
                 login_view_.host = opts_.auto_host.empty() ? fresh.host : opts_.auto_host;
                 login_view_.port = opts_.auto_port > 0 ? opts_.auto_port : fresh.port;
+                login_view_.addon_ucs = fresh.addon_ucs;
             } else if (!opts_.auto_host.empty() || opts_.auto_port > 0) {
                 // --server with --host / --port: the address typed is the one the test password goes to; the
                 // profile gives the assets folder and the characters' files. A test login saves nothing.
@@ -1640,7 +1624,7 @@ private:
     void reload_server_files(bool at_login = true);
     // The server's [assets] rule (net::server_asset_only) on the overlay, from what its folder holds now; true when
     // what counts changed.
-    bool apply_asset_rules(const std::filesystem::path& profile_dir);
+    bool apply_asset_rules(const std::filesystem::path& profile_dir, const plugin::Rules* rules = nullptr);
     std::optional<std::set<std::string>> asset_only_; // the overlay files that count (nullopt: all)
     std::uint32_t asset_rules_serial_ = 0;             // the connection's server_rules_serial() last seen
     // Makes the user interface `id` (a folder of ui/; empty: hailstone.ini ui.name) the running one, when it is not
@@ -1822,6 +1806,7 @@ private:
     std::optional<int> ring_option(std::string_view name) const;
     bool set_ring_option(std::string_view name, int value);
     void draw_text_overlay();
+    void draw_resume_banner(); // the zone resume's "Reconnecting to the zone..." (CR3)
     void update_combat_input();
     // The gamepad (app/client_app_gamepad.cpp; docs/gamepad.md, a client extension), once a frame before the UI
     // frame: its mode, and in game mode its key commands (pad_events_, run with the keys' in update_player), its own
@@ -1930,7 +1915,7 @@ private:
     // Vertical sync, the frame caps and the field of view (apply_settings).
     void apply_frame_options();
     // The hero's forge filter in force (hailstone.ini display.hero_forge_filter once the Options window has
-    // set it, else the character library's, from the game folder's eqclient.ini), and putting the saved one
+    // set it, else the character library's, from the shared defaults), and putting the saved one
     // on the zone's character library (client_app_zone.cpp, and as the option changes).
     std::uint32_t hero_forge_filter() const;
     void apply_hero_forge_filter();
@@ -2294,6 +2279,7 @@ private:
     // characters_serial() and the login's servers_serial() last built from, and when the server select's add-on
     // hint (which reads the server's folder) was last made.
     std::uint32_t characters_listed_serial_ = 0;
+    std::uint32_t select_message_shown_serial_ = 0; // GameConnection::select_message_serial() last put in the status
     std::uint32_t servers_listed_serial_ = 0;
     Clock::time_point server_hint_at_{};
     std::vector<std::string> worlds_noted_; // the worlds the login server listed, as set_listed_worlds() last had them
@@ -2595,7 +2581,7 @@ private:
     Clock::time_point scribe_at_{};
     void auto_scribe(Clock::time_point now);
     // Global character archives, kept between zones; the Luclin player
-    // models load as eqclient.ini [Defaults] UseLuclin* enables them.
+    // models load according to the shared UseLuclin* settings.
     assets::CharacterArchiveCache characters_{true};
     std::unique_ptr<render::ActorRenderer> actor_renderer_; // character models; boxes for the rest
     // /debug_anipack_play: an animation being read from the packs for your model (assets::read_pack_animation),
@@ -2634,7 +2620,6 @@ private:
     // way to even near the carrier, so the face is not left in shadow (render::kCarriedLightEven). Even: inside the
     // body, lighting the carrier evenly (shaders/carried_even.glsl). Old: inside the body by its facing, as before
     // (the hair flickered as the character ran). Not saved.
-    enum class DebugCarriedLight { Above, Even, Old };
     DebugCarriedLight debug_carried_light_ = DebugCarriedLight::Above;
     int debug_carried_light_even_ = static_cast<int>(render::kCarriedLightEven * 100.0f + 0.5f);
     void poll_debug_animtrace();
@@ -2693,6 +2678,9 @@ private:
     // game::SkyWeatherInput's): 100 the original's, 0 none.
     int infravision_strength_ = 100;
     int ultravision_strength_ = 100;
+    // How many lights the characters' own effects give, each of the EDD's and the clouds' (display.character_effect_lights,
+    // 0..game::kMaxCharacterEffectLights; scene_lighting).
+    int character_effect_lights_ = game::kDefaultCharacterEffectLights;
     // The fog bank past an outdoor zone's edge (render/zone_fog.h); display.zone_fog. The land's build its field was
     // last made from (the zone renderer's; a new one, or none, uploads it again).
     bool edge_fog_ = true;
@@ -2755,6 +2743,8 @@ private:
     std::unique_ptr<SpellBolts> spell_bolts_;               // the modern lighting's bolts and comets (app/spell_bolts.h)
     std::unique_ptr<render::TargetRingRenderer> target_ring_renderer_; // target, raid and isometric markers
     std::unique_ptr<ActorEmitters> actor_emitters_;         // the models' and held items' own (app/actor_emitters.h)
+    // The lights actor_emitters_' glows give, kept steady from frame to frame (scene_lighting): the EDD's and the clouds'.
+    mutable std::array<game::EffectLightPicker, 2> actor_light_pickers_;
     std::vector<ActorEmitters::Actor> actor_emitter_list_;  // this frame's actors that have some
     std::unique_ptr<ActorGlows> actor_glows_;               // held items' glows, an extension's (app/actor_glows.h)
     std::vector<ActorEmitters::Actor> actor_glow_list_;     // this frame's actors that have some
@@ -2834,7 +2824,7 @@ private:
     };
     std::vector<DebugSpellLanding> debug_spell_landings_;
     // EnvironmentParticleDensity (/particledensity and the Options window's combo; display.environment_particle_density,
-    // else eqclient.ini's): what the zone's particle clouds emit, 0 none .. 1 all.
+    // else the shared defaults): what the zone's particle clouds emit, 0 none .. 1 all.
     float environment_particle_density_ = 1.0f;
     // ShowDynamicLights (/dynamiclights, display.dynamic_lights) as the zone was entered: the carried light and the
     // spells' lights.
@@ -2862,7 +2852,7 @@ private:
     // solo's display.<kind>_particle_density (0..1), or the group or raid set's entry (game/particle_sets.h).
     void set_particle_density(std::string_view kind, float density);
     // At the start and when the settings change hands (a character's): the solo values (hailstone.ini's over
-    // eqclient.ini's), then the set in force applied.
+    // the shared defaults), then the set in force applied.
     void apply_particle_densities();
     // Hailstone: particle sets (game/particle_sets.h, docs/graphics.md "Particle sets"). The set in force follows the
     // player's grouping (update_particle_set, each frame); particle_solo_ holds the normal settings' values, in
@@ -2877,7 +2867,7 @@ private:
     // ActorClipPlane (display.actor_clip_plane, default 50): how far spawns are drawn (game::actor_clip_distance).
     int actor_clip_plane_ = game::kDefaultActorClipPlane;
     std::optional<std::string> pending_ui_pack_; // /loadskin: the UI pack loaded before the next frame
-    // The options window's Mouse page (hailstone.ini mouse.*; eqclient.ini's keys are not read): the look's
+    // The options window's Mouse page (hailstone.ini mouse.*): the look's
     // vertical direction, its speed (0..20, 10 the stock 0.0025 radians a pixel) and the wheel's camera zoom.
     bool mouse_invert_y_ = false, mouse_wheel_zoom_ = true;
     int mouse_sensitivity_ = 10;
