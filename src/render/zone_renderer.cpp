@@ -790,7 +790,7 @@ ZoneRenderer::~ZoneRenderer() {
         std::vector<VkSampler> mip_samplers;
         std::vector<Texture> textures;
     } o{{shadow_pipeline_, point_shadow_pipeline_, underwater_pipeline_, depth_pipeline_, opaque_equal_pipeline_,
-         light_pipeline_, opaque_light_pipeline_},
+         depth_solid_pipeline_, light_pipeline_, opaque_light_pipeline_},
         {layout_},
         pool_,
         {set_layout_, shade_layout_},
@@ -2962,6 +2962,12 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         dss.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
         vk_check(make_pipeline(d, vk_.pipeline_cache(), info, &depth_pipeline_, "zone depth"),
                  "vkCreateGraphicsPipelines (depth)");
+        // For solid ground the pixel shader decides nothing (depth_is_solid): the vertex shader alone, the same
+        // module, so the depth is the same to the bit.
+        info.stageCount = 1;
+        vk_check(make_pipeline(d, vk_.pipeline_cache(), info, &depth_solid_pipeline_, "zone depth (solid)"),
+                 "vkCreateGraphicsPipelines (solid depth)");
+        info.stageCount = 2;
 
         // The colour pass over it: the depth is already the nearest, so test equal and write none.
         stages[1].module = fs;
@@ -3528,22 +3534,29 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
     VkCommandBuffer cmd = frame.cmd;
     const std::uint64_t time_ms = begin_draw(frame, view_proj, camera_pos, view, time_seconds);
     const Frustum frustum = frustum_from(view_proj);
-    bool bound = false;
+    // reveal_discard's test (lighting.glsl): whether the isometric camera cuts this frame.
+    const bool cut = scene_.lighting.reveal_origin.w > 0.0f || scene_.lighting.reveal_roof.w > 0.0f;
     depth_sum_ = 0;
-    for (auto& d : draws_) {
-        d.wrote_depth = false;
-        if (d.flame && hide_flames_) continue;
-        if (!in_depth_prepass(d)) continue;
-        // The colour pass tests equal: it must draw the same.
-        if ((d.distant || d.land_trees) && !show_distant_) continue;
-        auto seen = [&](const Chunk& c) { return box_in_frustum(frustum, Box{c.box_min, c.box_max}); };
-        draw_chunks(cmd, d, Counted::Depth, seen, [&] {
-            if (!bound) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depth_pipeline_);
-            bound = true;
-            d.wrote_depth = true;
-            bind_draw(cmd, d, kDepthOnlyFlags, time_ms);
-        }, kSceneLod);
-    }
+    for (auto& d : draws_) d.wrote_depth = false;
+    // The solid draws first, so more of the cut-outs behind them fail the depth test before they are shaded.
+    const auto draw_pass = [&](bool solid, VkPipeline pipeline) {
+        bool bound = false;
+        for (auto& d : draws_) {
+            if (d.flame && hide_flames_) continue;
+            if (!in_depth_prepass(d) || depth_is_solid(d.alpha_ref, d.lod.banded(), cut) != solid) continue;
+            // The colour pass tests equal: it must draw the same.
+            if ((d.distant || d.land_trees) && !show_distant_) continue;
+            auto seen = [&](const Chunk& c) { return box_in_frustum(frustum, Box{c.box_min, c.box_max}); };
+            draw_chunks(cmd, d, Counted::Depth, seen, [&] {
+                if (!bound) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                bound = true;
+                d.wrote_depth = true;
+                bind_draw(cmd, d, kDepthOnlyFlags, time_ms);
+            }, kSceneLod);
+        }
+    };
+    draw_pass(true, depth_solid_pipeline_);
+    draw_pass(false, depth_pipeline_);
     depth_load_ = {depth_sum_, std::uint64_t{frame.extent.width} * frame.extent.height};
     depth_drawn_ = true;
 }

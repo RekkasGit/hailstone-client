@@ -1272,6 +1272,8 @@ pixel is shaded once.
 
 - The pre-pass uses the colour pass's alpha test and discards every pixel `zone.frag` does (the isometric cut-away
   included); `zone.vert`'s position is `invariant`. Otherwise depths and edges would disagree between passes.
+- A draw for which that shader would decide nothing (no alpha test, no fading level of detail, no isometric cut this
+  frame; `ZoneRenderer::depth_is_solid`) is drawn with no pixel shader, and all such draws go first.
 - Zone geometry only: water stays out; objects, flora and characters keep their single pass.
 - The colour pass comes after the opaque objects, characters and spawn boxes (`ZoneRenderer::colour_after_opaque`):
   where they cover the zone, its equal test fails and the zone is not shaded there. Not where WLD details blend over
