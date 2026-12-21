@@ -2076,7 +2076,10 @@ effects still see every placement.
 Each pass draws only chunks whose box can reach its view (`render/culling.h`); a run of kept chunks is one
 `vkCmdDrawIndexed`. Draw order and push constants are unchanged.
 
-- **The scene:** the camera's frustum.
+- **The scene:** the camera's frustum. A classic region's detail layer is also left out past its reach
+  (`render/detail_reach.h`): `zone.vert` gives it alpha 0 at every vertex once the camera is 600 units, or
+  `FogEnd x 1.414` where that is less, outside its batch's box (x plus y). The CPU makes the same test on the box
+  round a chunk's batches, with 1 unit of margin.
 - **The sun's cascades:** each cascade's clip volume (its box already reaches `kShadowCasterReach` towards the light,
   and there is no depth clamp, so the volume is exactly what can land in the layer).
 - **The cover and water maps**: their square of the zone round the camera, through their depth range.
