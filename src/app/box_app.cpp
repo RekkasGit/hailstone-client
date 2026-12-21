@@ -252,6 +252,10 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
             hooked_ = &conn;
             conn.set_teleport_handler([this, &conn](const game::TeleportBArgs& a) {
                 step_.teleport_b(conn, collision_ ? &*collision_ : nullptr, a, "zone change request");
+                // The new place on the connection at once, so the own state that tells the display the box took the
+                // body carries it: the display starts again from there, not from where it was (and moved it back).
+                conn.set_player_motion(step_.feet + glm::vec3(0, 0, step_.floor_offset),
+                                       game::yaw_to_heading(step_.yaw), glm::vec3(0.0f), false);
                 body_reset(); // (the server placed it: the display takes the box's place)
             });
             conn.set_path_floor([this](const glm::vec3& p, float step_up) -> std::optional<float> {
@@ -366,6 +370,7 @@ void BoxBody::place_by_server(net::GameConnection& conn) {
             step_.yaw = game::heading_to_yaw(respawn->heading);
             step_.pitch = 0.0f;
             step_.movement.reset(step_.feet, step_.yaw);
+            conn.set_player_motion(respawn->position, respawn->heading, glm::vec3(0.0f), false); // (as a teleport's)
             conn.set_standing_on(0);
             conn.set_touching_switch(std::nullopt);
             if (nav_) nav_->stop("");

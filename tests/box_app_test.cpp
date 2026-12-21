@@ -1236,6 +1236,40 @@ TEST_CASE("box: an item on a hot button acts in the box, as in a window") {
     CHECK(cues() == by_hand);
 }
 
+TEST_CASE("box: a teleport in the zone while the display moves the body: the display takes the new place") {
+    // A teleport item or spell (the server's request for the zone the box is in: DoTeleportB). The box takes the body
+    // back, and its own state must carry the new place with that: the display started again from the place in it,
+    // which was still the old one, and its next motion moved the box back.
+    BoxRig rig("Gennro");
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    auto& conn = *rig.box.connection();
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    const glm::vec3 start = conn.player_position();
+    net::box::Motion m;
+    m.x = start.x;
+    m.y = start.y;
+    m.z = start.z;
+    net::box::Header h;
+    h.sequence = 1;
+    h.zone_generation = conn.xtargets().zone;
+    rig.box.stream_request(net::box::encode_motion(h, m));
+    rig.step();
+    REQUIRE(rig.box.body().display_drives());
+    const std::uint32_t resets = rig.box.own_state().body_resets;
+    const std::string zone = rig.box.body().zone();
+    rig.server.request_zone_change(rig.server.current_zone(), 40.0f, 30.0f, 3.0f); // (server y, x, z)
+    REQUIRE(rig.until([&] { return rig.box.own_state().body_resets != resets; }));
+    CHECK(rig.box.body().zone() == zone); // (no zone change)
+    const net::box::OwnState own = rig.box.own_state();
+    const glm::vec3 there = game::server_to_world({40.0f, 30.0f, 3.0f});
+    CHECK(own.x == doctest::Approx(there.x).epsilon(0.01));
+    CHECK(own.y == doctest::Approx(there.y).epsilon(0.01));
+    CHECK_FALSE(rig.box.body().display_drives());
+}
+
 TEST_CASE("box: a server move to another zone takes the body there") {
     BoxRig rig("Gennro");
     rig.box.start();
