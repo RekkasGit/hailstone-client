@@ -849,6 +849,7 @@ void BoxLogin::finish(int code, std::string note) {
     exit_code_ = code;
     note_ = std::move(note);
     body_.actions().save_character(); // the hot buttons' last changes (ActionsUi::save_if_due's wait)
+    save_ui_layout();
     if (login_) login_->close();
     login_.reset();
 }
@@ -967,6 +968,7 @@ void BoxLogin::update() {
 
 void BoxLogin::set_ui(std::optional<BoxUi> ui) {
     if (ui == ui_setup_) return;
+    save_ui_layout(); // (the last UI's windows, before they go)
     const BoxImGui scope(imgui_);
     lua_ui_.reset(); // its settings saved
     ui_setup_ = std::move(ui);
@@ -1029,6 +1031,15 @@ void BoxLogin::load_ui_layout() {
     const auto defaults = game_.find("defaults.ini");
     ui_api_->load_layout(defaults ? *defaults : std::filesystem::path(), files->ui_ini(), {});
     lua_ui_->set_character_settings(files->ui_settings(ui_setup_->pack_id));
+}
+
+void BoxLogin::save_ui_layout() {
+    // As the window's when it leaves the world or exits (ClientApp::back_to_login, its exit): the character's
+    // UI.ini, the windows shown or hidden and their places. A box never saved it, so a window closed in a box (the
+    // group window) was open again at its next login.
+    if (!ui_api_ || layout_for_.empty()) return;
+    const BoxImGui scope(imgui_);
+    if (!ui_api_->save_layout()) log::warn("box: the character's window layout not saved ({})", layout_for_);
 }
 
 void BoxLogin::right_click_spawn_from_display(std::uint32_t id, std::int32_t options, const std::string& where) {
@@ -2079,11 +2090,13 @@ void BoxLogin::start_connection(const net::WorldTicket& ticket) {
         ui_host_.drop_session_dialogs();
         ui_host_.character = nullptr;
         ui_host_.conn = nullptr;
+        save_ui_layout(); // (the windows shown and their places, before they go)
         if (ui_api_) {
             // The stock windows' state is a session's (the window reloads its UI at character select): made anew.
             const BoxImGui scope(imgui_);
             ui_api_ = std::make_unique<UiApi>(ui_host_);
         }
+        layout_for_.clear(); // (the new windows take the character's layout at the next zone-in, the same one too)
         zone_announced_ = false;
         log_named_ = false; // (another character may be entered: its own file)
     }

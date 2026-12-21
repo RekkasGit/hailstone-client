@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Boxes shown in a window: a place the box sets (a teleport, a group teleport, a summon, a respawn, a zone change, `/face`) holds. The box takes no movement from the window until the window has seen it and starts again from there. Before, a movement the window sent just before could put the box back where it was.
+- Boxes: the windows a box shows or hides (the group window among them) and their places are saved to the character's UI.ini when the box exits or camps, as a window does. Before, a box never saved them, so a window closed in a box was open again at its next login.
 - Boxes shown in a window: after a box changes zones, the loading screen waits for the characters' models as on any zone-in, and the window enters the new zone (its settings, hot buttons and nameplates). Before, it skipped both, and characters showed as coloured boxes until their models were built.
 - Boxes shown in a window: a teleport within the zone (an item, a spell, a summon or a respawn) leaves the box where the server put it. Before, the window could start again from the old place and move the box back there.
 - Boxes shown in a window: an item on a hot button works (its right click or key uses it, a bag opens), as do a button's window, key, pet, AA, spell gem and Lua social actions. Before, only socials worked.

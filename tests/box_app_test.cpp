@@ -1290,6 +1290,44 @@ TEST_CASE("box: a teleport in the zone while the display moves the body: the dis
     CHECK(rig.box.body().display_drives());
 }
 
+TEST_CASE("box: the windows a box shows or hides are kept in its character's UI.ini, at its exit") {
+    // A box loaded the character's UI.ini and never saved it: the group window closed in a box was open again at its
+    // next login. It saves as a window does, at an exit (and a camp, and a new UI).
+    test::ScratchDir scratch("hailstone_box_layout_save");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, {}, {}, true);
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    app::BoxUi ui;
+    ui.pack_id = "modern";
+    ui.pack_dir = std::filesystem::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    ui.settings_file = data / "modern.txt";
+    ui.data_root = data / "ui-data";
+    ui.width = 1280.0f;
+    ui.height = 800.0f;
+    rig.box.set_ui(ui);
+    REQUIRE(rig.box.lua_ui());
+    rig.step(); // (the character's layout loaded)
+    REQUIRE(rig.box.ui_api());
+    rig.box.ui_api()->show("GroupWindow", true);
+    rig.step();
+    rig.box.ui_api()->show("GroupWindow", false);
+    rig.step();
+    rig.box.quit();
+    REQUIRE(rig.until([&] { return rig.box.done(); }));
+    core::file_writer().flush();
+    std::optional<std::string> text;
+    for (const auto& f : std::filesystem::recursive_directory_iterator(rig.servers.path()))
+        if (f.path().filename() == "UI.ini") text = read_text_file(f.path());
+    REQUIRE(text);
+    const auto section = text->find("[GroupWindow]");
+    REQUIRE(section != std::string::npos);
+    const auto next = text->find('[', section + 1);
+    const std::string group = text->substr(section, next == std::string::npos ? std::string::npos : next - section);
+    CHECK(group.find("Show=0") != std::string::npos);
 }
 
 TEST_CASE("box: a server move to another zone takes the body there") {
