@@ -855,6 +855,19 @@ void BoxLogin::update() {
         if (const auto files = character_files_now()) {
             body_.actions().enter_zone(files->hot_buttons());
             if (automation_) automation_->set_zone_autorun_file(files->scripts_ini());
+            // The character ini (its hotbuttons.ini) for what the connection keeps there, as the window's zone-in:
+            // the name change reminders, and the blocked buff lists, read and sent to the server (EQEmu keeps them
+            // for the session only; ProcessLocalPCIni sends them at each zone-in) and saved at each change.
+            ActionsUi& actions = body_.actions();
+            conn_->set_character_ini(
+                [&actions](std::string_view section, std::string_view key, int fallback) {
+                    return actions.char_ini_int(section, key, fallback);
+                },
+                [&actions](std::string_view section, std::string_view key, const std::string& value) {
+                    actions.write_char_ini(section, key, value);
+                });
+            conn_->load_name_change_flags();
+            conn_->restore_blocked_buffs();
         }
     }
     if (!body_.ready()) zone_announced_ = false;

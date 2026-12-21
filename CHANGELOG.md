@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Chat: "That is not a valid command" now names the line that was refused (`That is not a valid command [/foo]. Please use /help.`), so a script's or plugin's bad command can be found.
+- Boxes: a box now sends its character's blocked buffs to the server at each zone-in and saves changes to them, as a window does. Before, its list was empty (shown on the window too), so the server blocked nothing for it.
 - Boxes shown in a window: `/face` in the box (typed, or from a script or plugin such as E3) now turns the character in the window too. Before, the window kept moving it with its old heading, and the turn was lost.
 - Boxes: a box's log now goes on in its character's file from the zone-in (`logs/<start>-<pid>_<character>_<server>.log`), as a window's does, so it is easy to find. Before, it stayed in `<start>-<pid>-box.log`, and old ones of those were never removed.
 - Boxes shown in a window: the box's chat server connection (tells, channels) stays up. Before, the window showing a box also logged that character in to the chat server, and the two connections dropped each other every few seconds.

@@ -58,6 +58,7 @@
 #include "net/notice_packets.h"
 #include "net/mirror_session.h"
 #include "net/opcodes.h"
+#include "net/packet_io.h"
 #include "net/spell_packets.h"
 #include "net/trade_packets.h"
 #include "net/tribute_packets.h"
@@ -1071,6 +1072,37 @@ TEST_CASE("box: NPCs near the player are walls to its body") {
     CHECK(rig.box.body().step().npc_bodies.size() == 1);
     CHECK(rig.box.body().step().npc_bodies.front().id == 160);
     CHECK(rig.box.body().step().riding_id == 0);
+}
+
+TEST_CASE("box: the character's blocked buffs are sent at each zone-in and kept in its ini, as a window's") {
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, nullptr, {}, {}, true);
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.body().ready() && !rig.box.body().actions().char_ini_path().empty(); }));
+    auto& conn = *rig.box.connection();
+    // The connection has the character's ini: what the server's answer sets is saved there (Handle_OP_BlockedBuffs
+    // writes all 30 slots), as the window's.
+    net::BlockedBuffs answer;
+    answer.spells = {13};
+    answer.initialise = true;
+    rig.server.zone.send_reliable(net::encode(answer));
+    REQUIRE(rig.until([&] { return conn.blocked_buffs(false) == std::vector<std::int32_t>{13}; }));
+    CHECK(rig.box.body().actions().char_ini_int("BlockedSpells", "BlockedSpellID0", -1) == 13);
+    CHECK(rig.box.body().actions().char_ini_int("BlockedSpells", "BlockedSpellID1", 0) == -1);
+    // The next zone-in sends the list from the ini (EQEmu keeps it for the session only).
+    const auto sent = [&] {
+        for (const auto& packet : rig.server.zone_log)
+            if (net::is_op(packet, net::Op::BlockedBuffs))
+                if (auto b = net::decode_blocked_buffs(packet); b && b->initialise && !b->pet &&
+                                                                 b->spells == std::vector<std::int32_t>{13})
+                    return true;
+        return false;
+    };
+    CHECK_FALSE(sent());
+    const std::string first = rig.box.body().zone();
+    rig.server.request_zone_change(1, 20.0f, 10.0f, 3.0f);
+    REQUIRE(rig.until([&] { return rig.box.body().ready() && rig.box.body().zone() != first; }));
+    CHECK(rig.until([&] { return sent(); }));
+    CHECK(rig.box.connection()->blocked_buffs(false) == std::vector<std::int32_t>{13});
 }
 
 TEST_CASE("box: a server move to another zone takes the body there") {
