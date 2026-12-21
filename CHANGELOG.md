@@ -10,7 +10,7 @@
 - Missing Lua `hailstone` lookups now pass exactly one `nil` to callers, including when forwarded as function arguments.
 - The native plugin prompt waits one second before taking an answer. Both built-in packs reserve their prompt windows before the first draw. The client refuses versioned shared libraries in server file transfers.
 - On Windows with AMD graphics, Hailstone names recognized overlay and capture components loaded at startup. You can dismiss the warning for that combination.
-- Auto Z can now hide other floors on the map and minimap. Enable **Hide outside range** from the arrow beside Auto Z in Modern or **Hide outside Auto Z range** beside Map Pack in Gamepad. Fading remains the default.
+- Auto Z can now hide other floors on the map and minimap. Enable **Hide outside range** from the arrow beside Auto Z in Modern or **Hide outside Auto Z range** beside Map Pack in Gamepad. Fading remains the default. Pending label and line colour edits skip hidden floors.
 - The item window now shows the names of two-handed weapons, shields and augments in red when your class cannot use them.
 - Add-ons can draw icons above standard and custom nameplates while keeping the player's chosen layout and click area.
 - `/nav` walks (and add-ons that use them, such as Auto Combat) open a door every time they pass it. Before, a door passed more than twice in 2 minutes stayed shut and the walk ran into it. Only shutting a door to make way is still limited, to once in 2 minutes; a shut held back is now logged.

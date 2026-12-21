@@ -1502,7 +1502,7 @@ Clicking empty map space clears the selection. Dragging still pans the map.
 **Auto Z** is a client extension beside the original's height filter (which hides).
 
 - Lines, labels and marks more than `AutoZAbove` above or `AutoZBelow` below the feet (each 1..1000, default 30) fade to 15% at three times that range by default.
-- **Hide outside range** hides them as soon as they leave the range, including their hover and click targets. Lines that touch or cross the range stay whole. Changing floors keeps the same map scale.
+- **Hide outside range** hides them as soon as they leave the range, including their hover and click targets. Lines that touch or cross the range stay whole. Changing floors keeps the same map scale. A label edit or line colour change skips marks that became hidden while the dialog was open.
 - It applies to MapViewWnd, `hs.DrawMinimap` and `hs.DrawZoneMap`.
 - `on, above, below = hs.MapAutoZ([on [, above [, below]]])` (`above` alone sets both). Kept as `AutoZ` / `AutoZAbove` / `AutoZBelow` in `[MapViewWnd]`; an older single `AutoZRange` is read as both.
 - `hide = hs.MapAutoZHide([hide])` saves the choice as `AutoZHide` in the same section. Turning Auto Z off shows every height allowed by the original filter and keeps the choice for next time.

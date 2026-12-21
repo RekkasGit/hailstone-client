@@ -1280,6 +1280,34 @@ TEST_CASE("Map Auto Z: changing floors protects a hidden selection from the edit
     }
 }
 
+TEST_CASE("Map Auto Z: accepting an open editor cannot change a floor that became hidden") {
+    MarkerRig r({}, true, true);
+    REQUIRE(r.api->click_child("MapViewWnd", "MVW_ToolbarButton"));
+    REQUIRE(r.api->click_child("MapViewWnd", "MVW_Layer0ActiveButton"));
+    REQUIRE(luaL_dostring(r.L, "hs.MapAutoZ(true, 30); hs.MapAutoZHide(true)") == LUA_OK);
+    for (const bool hidden : {true, false}) {
+        CAPTURE(hidden);
+        r.host.feet[2] = 0;
+        map_frame(r.L, "hs.DrawZoneMap(0,0,600,500,1,0,0,true,false,false,true)");
+        REQUIRE(r.api->click_child("MapToolbarWnd", "MTW_EditLabelButton"));
+        REQUIRE(r.api->shown("EditLabelWnd"));
+        REQUIRE(r.api->set_child_text("EditLabelWnd", "ELW_LabelTextEditbox", ""));
+        r.host.feet[2] = hidden ? 50.0f : 0.0f;
+        REQUIRE(r.api->click_child("EditLabelWnd", "ELW_DoneButton"));
+        r.host.feet[2] = 0;
+        CHECK((marked_vertices(r.L, kMapDraws[1], IM_COL32(255, 255, 0, 0)) > 0) == hidden);
+
+        map_frame(r.L, "hs.DrawZoneMap(0,0,600,500,1,0,0,false,false,false,true)");
+        REQUIRE(r.api->click_child("MapToolbarWnd", "MTW_ChangeLineColorButton"));
+        REQUIRE(r.host.color_pick.has_value());
+        r.host.feet[2] = hidden ? 50.0f : 0.0f;
+        r.host.color_pick->done(0xffcc3311u);
+        r.host.color_pick.reset();
+        r.host.feet[2] = 0;
+        CHECK((marked_vertices(r.L, kMapDraws[1], IM_COL32(0, 255, 0, 0)) > 0) == hidden);
+    }
+}
+
 TEST_CASE("Map clicks: the QoL tab's click targets the NPC under it, Shift + click walks there") {
     MarkerRig r;
     r.filters.set_enabled(mq::MapFilter::Npc, true);

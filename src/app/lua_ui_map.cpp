@@ -382,6 +382,14 @@ struct MapState {
     std::optional<float> feet_z(const UiHost& h) const {
         return h.feet_valid ? std::optional<float>(h.feet[2]) : std::nullopt;
     }
+    // The player can move while a toolbar selection or a colour picker is open.
+    bool hiding_floors() const { return view.current_zone && view.auto_z && view.auto_z_hide; }
+    void discard_hidden_marks(const UiHost& h) {
+        if (!hiding_floors()) return;
+        const auto feet = feet_z(h);
+        if (view.marked_label && !view.label_shown(*view.marked_label, feet)) view.marked_label = nullptr;
+        std::erase_if(view.marked_lines, [&](const game::MapLine* line) { return !view.line_shown(*line, feet); });
+    }
     bool edit_mode() const { return toolbar_open; }
 
     // 0x6cbfa0: the player's and the selected label's box (the original's minY, maxY, minX, maxX).
@@ -1146,12 +1154,7 @@ public:
         if (s.toolbar_open) s.editing = true;
         auto me = s.player_map(h);
         s.forget_hover(); // a button below may remove, join or clear lines and labels
-        // A selection can outlive a change of floor. Never edit invisible marks on the previous floor.
-        if (v.current_zone && v.auto_z && v.auto_z_hide && me) {
-            const float feet = me->z;
-            if (v.marked_label && !v.label_shown(*v.marked_label, feet)) v.marked_label = nullptr;
-            std::erase_if(v.marked_lines, [&](const game::MapLine* line) { return !v.line_shown(*line, feet); });
-        }
+        s.discard_hidden_marks(h);
         if (id == "MTW_StartLineButton") { if (me) v.start_line(*me); }
         else if (id == "MTW_EndLineButton") { if (me) v.end_line(*me); }
         else if (id == "MTW_AddPointButton") { if (me) v.add_point(*me); }
@@ -1206,8 +1209,9 @@ public:
             // marked lines (0x6c8bf0) and clears the marks (0x6c8b80(0)).
             if (!v.marked_lines.empty() && v.marked_lines.front()) {
                 auto st = s_;
-                h.pick_color(v.marked_lines.front()->color, [st, generation = s.layer_generation](std::uint32_t c) {
+                h.pick_color(v.marked_lines.front()->color, [st, &h, generation = s.layer_generation](std::uint32_t c) {
                     if (generation != st->layer_generation || !st->can_edit()) return;
+                    st->discard_hidden_marks(h);
                     st->view.set_marked_lines_color(c);
                     st->view.mark_line(nullptr);
                 });
@@ -1292,6 +1296,7 @@ private:
         if (s.label_new) {
             if (auto me = s.player_map(h)) s.view.add_label(*me, s.label_color, s.label_size, s.label_text, measure_label);
         } else if (auto* l = s.view.label_by_id(s.label_id)) {
+            if (s.hiding_floors() && !s.view.label_shown(*l, s.feet_z(h))) return;
             l->size = s.label_size;
             l->color = (l->color & 0xff000000u) | (s.label_color & 0xffffff);
             l->text = s.label_text;
