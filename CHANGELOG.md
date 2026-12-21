@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Chat: "That is not a valid command" now names the line that was refused (`That is not a valid command [/foo]. Please use /help.`), so a script's or plugin's bad command can be found.
 - Boxes: a box's log now goes on in its character's file from the zone-in (`logs/<start>-<pid>_<character>_<server>.log`), as a window's does, so it is easy to find. Before, it stayed in `<start>-<pid>-box.log`, and old ones of those were never removed.
 - Boxes shown in a window: the box's chat server connection (tells, channels) stays up. Before, the window showing a box also logged that character in to the chat server, and the two connections dropped each other every few seconds.
 - Boxes shown in a window: showing a box again after hiding it brings back its recent chat (before, the chat stayed empty until new lines came), and its recent lines land in the box's own chat tabs, such as a tab for plugin output.

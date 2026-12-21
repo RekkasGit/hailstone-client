@@ -450,7 +450,8 @@ void GameConnection::send_command(const std::string& typed) {
         if ((word == "/finditem" || word == "/advi") && client_commands_ &&
             client_commands_("Hailstone_finditem", std::string(rest)))
             return;
-        system(12380); // That is not a valid command.  Please use /help.
+        // That is not a valid command.  Please use /help. (Hailstone: with the line typed in it, to tell which.)
+        chat(ChatEvent::Kind::System, game::invalid_command_text(fmt_eq(files_->strings, 12380, {}), line), 0, 0);
         return;
     }
     case game::CommandLine::Kind::Text:
