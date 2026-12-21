@@ -1826,6 +1826,7 @@ achievement and reward-selection APIs.
 | ZoneName | ([with_entry]) → long, short [, entry] | Current zone. Pass `true` for the zone entry counter, which is nil outside the world. | — |
 | GameTime | () → hour, minute \| nothing | Game clock | — |
 | MapAutoZ | ([on [, above [, below]]]) → on, above, below | Auto Z setting (get or set) | commands |
+| MapAutoZHide | ([hide]) → hide | Hide what Auto Z would fade (get or set, default false) | commands |
 | AtlasIndex | () → {pages={{file,title,parent}}, zones={{zone,name,page,x0,y0,x1,y1,id,expansion,allowed}}} | Atlas index | — |
 | AtlasPageData | (file) → {width, height, background, bgw, bgh, images, labels, links, errors} \| nil | One atlas page | — |
 | AtlasTexture | (file) → tex, w, h \| nil | Atlas picture | — |

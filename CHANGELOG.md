@@ -11,6 +11,7 @@
 - Missing Lua `hailstone` lookups now pass exactly one `nil` to callers, including when forwarded as function arguments.
 - The native plugin prompt waits one second before taking an answer. Both built-in packs reserve their prompt windows before the first draw. The client refuses versioned shared libraries in server file transfers.
 - On Windows with AMD graphics, Hailstone names recognized overlay and capture components loaded at startup. You can dismiss the warning for that combination.
+- Auto Z can now hide other floors on the map and minimap. Enable **Hide outside range** from the arrow beside Auto Z in Modern or **Hide outside Auto Z range** beside Map Pack in Gamepad. Fading remains the default. Pending label and line colour edits skip hidden floors.
 - The item window now shows the names of two-handed weapons, shields and augments in red when your class cannot use them.
 - Smoldering Brand and other items that share its torch model now appear at full size, with the flame and smoke at the tip.
 - Add-ons can draw icons above standard and custom nameplates while keeping the player's chosen layout and click area.
