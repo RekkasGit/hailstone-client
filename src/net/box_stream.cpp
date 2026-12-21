@@ -380,6 +380,7 @@ std::vector<std::byte> encode_motion(Header header, const Motion& m) {
     w.le(m.standing_on);
     w.le(m.touching_switch);
     w.le(m.air_supply);
+    w.le(m.body_resets);
     const std::size_t events = std::min(m.events.size(), kMaxMotionEvents);
     w.le(static_cast<std::uint16_t>(events));
     for (std::size_t i = 0; i < events; ++i) {
@@ -768,6 +769,7 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             mo.standing_on = r.le<std::uint32_t>();
             mo.touching_switch = r.le<std::int32_t>();
             mo.air_supply = r.le<std::int32_t>();
+            mo.body_resets = r.le<std::uint32_t>();
             const auto events = r.le<std::uint16_t>();
             if (events > kMaxMotionEvents) return std::nullopt;
             for (std::uint16_t i = 0; i < events; ++i) {

@@ -263,6 +263,10 @@ struct Motion {
     std::uint32_t standing_on = 0;     // the vehicle the floor test stood on
     std::int32_t touching_switch = -1; // pTouchingSwitch, -1 none
     std::int32_t air_supply = 0;
+    // The box's take-backs (OwnState::body_resets) the display had seen when it sent this: a motion sent before the
+    // box took the body back (a teleport, a summon, a zone change: the display's, in flight) is of the place before,
+    // and the box drops it, or it moved the body back there.
+    std::uint32_t body_resets = 0;
     std::vector<MotionEvent> events;
     bool operator==(const Motion&) const = default;
 };

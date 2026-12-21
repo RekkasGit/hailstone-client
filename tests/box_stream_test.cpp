@@ -194,6 +194,7 @@ TEST_CASE("Box stream: the display's motion round trips with its events; a bad e
     m.standing_on = 77;
     m.touching_switch = 12;
     m.air_supply = 30;
+    m.body_resets = 9; // (the box's take-backs the display had seen)
     m.events = {{box::MotionEventKind::Jump, 15},
                 {box::MotionEventKind::EnvDamage, 120, 252},
                 {box::MotionEventKind::PositionSample, 3, 0, 1.0f, 2.0f, 3.0f},

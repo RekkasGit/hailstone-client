@@ -809,6 +809,7 @@ void ClientApp::end_box_drive(bool tell_box) {
         m.y = c.y;
         m.z = c.z;
         m.heading = game::yaw_to_heading(yaw_);
+        m.body_resets = box_resets_seen_;
         (void)box_copies_->send_motion(m);
     }
     log::info("box: {}'s body is its box's again", box_shown_character_);
@@ -837,6 +838,7 @@ void ClientApp::send_box_motion(bool player_moved) {
     m.standing_on = movement_.standing_on();
     m.touching_switch = movement_.touching_switch();
     m.air_supply = movement_.air_supply();
+    m.body_resets = box_resets_seen_; // (the box drops a motion sent before a take-back this window has not seen)
     m.events = conn_->take_motion_events();
     // Sent when something changed (the user's rule: an unchanged place is not sent again), or to keep the hold.
     const auto now = Clock::now();

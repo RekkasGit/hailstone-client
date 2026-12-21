@@ -459,6 +459,7 @@ TEST_CASE("box: a body the display left on a ladder is held there, until a mover
         net::box::Header h;
         h.sequence = ++sequence;
         h.zone_generation = conn.xtargets().zone;
+        m.body_resets = rig.box.own_state().body_resets; // (the take-backs the display has seen)
         rig.box.stream_request(net::box::encode_motion(h, m));
         rig.step();
     };
@@ -509,6 +510,7 @@ TEST_CASE("box: the display moves the body: the box takes its motion, reports it
         net::box::Header h;
         h.sequence = ++sequence;
         h.zone_generation = conn.xtargets().zone + static_cast<std::uint32_t>(zone_offset);
+        m.body_resets = rig.box.own_state().body_resets; // (the take-backs the display has seen)
         rig.box.stream_request(net::box::encode_motion(h, m));
         rig.step();
     };
@@ -608,6 +610,7 @@ TEST_CASE("box: /face while the display moves the body turns it, and the display
     net::box::Header h;
     h.sequence = 1;
     h.zone_generation = conn.xtargets().zone;
+    m.body_resets = rig.box.own_state().body_resets; // (the take-backs the display has seen)
     rig.box.stream_request(net::box::encode_motion(h, m));
     rig.step();
     REQUIRE(rig.box.body().display_drives());
@@ -1163,6 +1166,7 @@ TEST_CASE("box: a zone change while the display moves the body is the box's unti
         net::box::Header h;
         h.sequence = ++sequence;
         h.zone_generation = zone;
+        m.body_resets = rig.box.own_state().body_resets; // (the take-backs the display has seen)
         rig.box.stream_request(net::box::encode_motion(h, m));
         rig.step();
     };
@@ -1255,6 +1259,7 @@ TEST_CASE("box: a teleport in the zone while the display moves the body: the dis
     net::box::Header h;
     h.sequence = 1;
     h.zone_generation = conn.xtargets().zone;
+    m.body_resets = rig.box.own_state().body_resets; // (the take-backs the display has seen)
     rig.box.stream_request(net::box::encode_motion(h, m));
     rig.step();
     REQUIRE(rig.box.body().display_drives());
@@ -1268,6 +1273,23 @@ TEST_CASE("box: a teleport in the zone while the display moves the body: the dis
     CHECK(own.x == doctest::Approx(there.x).epsilon(0.01));
     CHECK(own.y == doctest::Approx(there.y).epsilon(0.01));
     CHECK_FALSE(rig.box.body().display_drives());
+    // The display's motion sent before it saw the take-back, of the old place (in flight): dropped, or it moved the
+    // box back there.
+    h.sequence = 2;
+    rig.box.stream_request(net::box::encode_motion(h, m));
+    rig.step();
+    CHECK_FALSE(rig.box.body().display_drives());
+    CHECK(conn.player_position().x == doctest::Approx(there.x).epsilon(0.01));
+    // Once it has seen it, it takes the body again from the new place.
+    m.x = there.x;
+    m.y = there.y;
+    m.body_resets = own.body_resets;
+    h.sequence = 3;
+    rig.box.stream_request(net::box::encode_motion(h, m));
+    rig.step();
+    CHECK(rig.box.body().display_drives());
+}
+
 }
 
 TEST_CASE("box: a server move to another zone takes the body there") {

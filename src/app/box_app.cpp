@@ -405,6 +405,8 @@ void BoxBody::place_by_server(net::GameConnection& conn) {
 void BoxBody::apply_motion(net::GameConnection& conn, const net::box::Motion& m,
                            std::chrono::steady_clock::time_point now) {
     if (!ready_) return;
+    // Sent before the box last took the body back: of the place before (the display had not seen the take-back).
+    if (m.body_resets != body_resets_) return;
     last_motion_ = now;
     if (!m.drives) {
         hand_back();
