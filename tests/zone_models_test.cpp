@@ -201,6 +201,18 @@ TEST_CASE("first_equal_vertex: the lowest vertex with the same bytes, apart in a
     CHECK(render::first_equal_vertex({}).empty());
 }
 
+TEST_CASE("first_equal_vertex: many vertices over every share keep the lowest of each") {
+    using namespace hailstone::render;
+    constexpr std::uint32_t kDistinct = 70001, kCount = kDistinct * 3;
+    std::vector<ZoneGpuVertex> vertices(kCount);
+    for (std::uint32_t i = 0; i < kCount; ++i) vertices[i].color = i % kDistinct;
+    const auto first = first_equal_vertex(vertices);
+    REQUIRE(first.size() == kCount);
+    std::size_t wrong = 0;
+    for (std::uint32_t i = 0; i < kCount; ++i) wrong += first[i] != i % kDistinct;
+    CHECK(wrong == 0);
+}
+
 TEST_CASE("first_equal_vertex: welded and reordered, every triangle keeps its three vertices' data") {
     using namespace hailstone::render;
     // A strip of 64 quads with a vertex of its own at every triangle corner.
