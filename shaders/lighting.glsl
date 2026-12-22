@@ -3,6 +3,16 @@
 
 #include "shadow_filter.glsl"
 
+// A comparison in a shadow map: hardware filtered, as texture() gives it. With HAILSTONE_SHADOW_LEVEL_ZERO (the Direct3D
+// 12 module's characters, cmake/D3D12Shaders.cmake) at level zero (GL_EXT_texture_shadow_lod): FXC refuses a comparison
+// that takes derivatives (SampleCmp) in a loop of varying length, such as the lamps', and the maps have one level, so
+// the result is the same. The includer enables the extension.
+#ifdef HAILSTONE_SHADOW_LEVEL_ZERO
+#define SHADOW_COMPARE(map, coord) textureLod(map, coord, 0.0)
+#else
+#define SHADOW_COMPARE(map, coord) texture(map, coord)
+#endif
+
 // render::kMaxSceneLights: the scene's lights (SCENE_LIGHTING_FIELDS lights[]).
 const int kMaxSceneLights = 128;
 
@@ -310,10 +320,10 @@ vec3 point_light_modern(PointLightGpu l, vec3 p, vec3 n, float wrap) {
 // `inv_size` across, against `ref`: in four lookups (shaders/shadow_filter.glsl).
 float shadow_pcf(sampler2DArrayShadow map, vec2 uv, float layer, float ref, float inv_size) {
     ShadowTaps t = shadow_taps(uv, inv_size);
-    return (t.near_w.x * t.near_w.y * texture(map, vec4(t.near_uv, layer, ref)) +
-            t.far_w.x * t.near_w.y * texture(map, vec4(t.far_uv.x, t.near_uv.y, layer, ref)) +
-            t.near_w.x * t.far_w.y * texture(map, vec4(t.near_uv.x, t.far_uv.y, layer, ref)) +
-            t.far_w.x * t.far_w.y * texture(map, vec4(t.far_uv, layer, ref))) /
+    return (t.near_w.x * t.near_w.y * SHADOW_COMPARE(map, vec4(t.near_uv, layer, ref)) +
+            t.far_w.x * t.near_w.y * SHADOW_COMPARE(map, vec4(t.far_uv.x, t.near_uv.y, layer, ref)) +
+            t.near_w.x * t.far_w.y * SHADOW_COMPARE(map, vec4(t.near_uv.x, t.far_uv.y, layer, ref)) +
+            t.far_w.x * t.far_w.y * SHADOW_COMPARE(map, vec4(t.far_uv, layer, ref))) /
            9.0;
 }
 
@@ -474,7 +484,7 @@ float sky_open(sampler2DArrayShadow map, vec4 cover, vec4 params, float texel, v
     for (int y = 0; y < 2; ++y)
         for (int x = 0; x < 2; ++x) {
             vec2 at = uv + (vec2(x, y) - 0.5) * texel;
-            sum += min(texture(map, vec4(at, 4.0, z)) + 1.0 - texture(map, vec4(at, 4.0, reach)), 1.0);
+            sum += min(SHADOW_COMPARE(map, vec4(at, 4.0, z)) + 1.0 - SHADOW_COMPARE(map, vec4(at, 4.0, reach)), 1.0);
         }
     return sum * 0.25;
 }

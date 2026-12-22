@@ -80,8 +80,66 @@ function(hailstone_dx12_shaders target)
       COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
       COMMAND "${cross}" "${input}" --hlsl --shader-model ${model} --force-zero-initialized-variables --output "${source}"
       ${flatten}
+      COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${source}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Warnings.cmake"
       COMMAND "${HAILSTONE_FXC}" /nologo /T ${profile} /E main /O3 /Vn dxbc_${pass} /Fh "${output}" "${source}"
-      DEPENDS "${input}" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Space.cmake" ${cross_dependency} "${HAILSTONE_FXC}"
+      DEPENDS "${input}" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Space.cmake"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Warnings.cmake" ${cross_dependency} "${HAILSTONE_FXC}"
+      COMMENT "Converting ${pass} to Direct3D bytecode"
+      VERBATIM)
+    target_sources(${target} PRIVATE "${output}")
+  endforeach()
+  # The characters (render/d3d12/actor_pipelines.inc): the Vulkan renderer's actor shaders with their textures as an
+  # array of images (HAILSTONE_ACTOR_IMAGES, rhi::Actors::kMaxTextures) and one sampler and the classic scene's display
+  # values, at shader model 5.1 (register
+  # spaces, the images' array). One translation each; actor.frag's specialisation constants (SPIRV-Cross's
+  # SPIRV_CROSS_CONSTANT_ID_n) are set per variant with FXC's /D, as ActorRenderer::create_pipelines sets them: 0 the
+  # opaque pass's coverage, 1 the scene's samples, 2 the additive pass, 4 Character Lamp Light's records (kLampSum).
+  # Each entry: the bytecode's name, the translation, the profile, then the defines.
+  # HAILSTONE_SHADOW_LEVEL_ZERO: its shadow comparisons at level zero, which FXC takes in the lamps' loops.
+  hailstone_compile_shader(actor_portable.frag shaders/actor.frag -DHAILSTONE_ACTOR_IMAGES=4096
+                           -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1)
+  hailstone_compile_shader(actor_shadow_portable.frag shaders/actor_shadow.frag -DHAILSTONE_ACTOR_IMAGES=4096)
+  hailstone_compile_shader(actor_mirror_portable.frag shaders/actor_mirror.frag -DHAILSTONE_ACTOR_IMAGES=4096)
+  set(actor_entries
+    "actor_vs actor.vert vs_5_1" "actor_shadow_vs actor_shadow.vert vs_5_1" "actor_mirror_vs actor_mirror.vert vs_5_1"
+    "actor_shadow_ps actor_shadow_portable.frag ps_5_1" "actor_mirror_ps actor_mirror_portable.frag ps_5_1")
+  foreach(lamps 0 1)
+    set(suffix)
+    set(lamp_define)
+    if(lamps)
+      set(suffix _lamps)
+      set(lamp_define /DSPIRV_CROSS_CONSTANT_ID_4=true)
+    endif()
+    list(APPEND actor_entries
+      "actor_opaque1${suffix} actor_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_1=1 ${lamp_define}"
+      "actor_opaque2${suffix} actor_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_0=true /DSPIRV_CROSS_CONSTANT_ID_1=2 ${lamp_define}"
+      "actor_opaque4${suffix} actor_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_0=true /DSPIRV_CROSS_CONSTANT_ID_1=4 ${lamp_define}"
+      "actor_blended${suffix} actor_portable.frag ps_5_1 ${lamp_define}"
+      "actor_additive${suffix} actor_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_2=true ${lamp_define}")
+  endforeach()
+  set(translated)
+  foreach(entry IN LISTS actor_entries)
+    string(STRIP "${entry}" entry)
+    string(REPLACE " " ";" entry "${entry}")
+    list(POP_FRONT entry pass stage profile)
+    string(REPLACE "." "_" translation "${stage}")
+    set(source "${dir}/${translation}.hlsl")
+    if(NOT translation IN_LIST translated)
+      list(APPEND translated "${translation}")
+      add_custom_command(OUTPUT "${source}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
+        COMMAND "${cross}" "${HAILSTONE_SHADER_OUT}/${stage}.spv" --hlsl --shader-model 51
+                --force-zero-initialized-variables --output "${source}"
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${source}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Warnings.cmake"
+        DEPENDS "${HAILSTONE_SHADER_OUT}/${stage}.spv" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Warnings.cmake"
+                ${cross_dependency}
+        COMMENT "Translating ${stage} for Direct3D"
+        VERBATIM)
+    endif()
+    set(output "${dir}/${pass}.h")
+    add_custom_command(OUTPUT "${output}"
+      COMMAND "${HAILSTONE_FXC}" /nologo /T ${profile} /E main /O3 ${entry} /Vn dxbc_${pass} /Fh "${output}" "${source}"
+      DEPENDS "${source}" "${HAILSTONE_FXC}"
       COMMENT "Converting ${pass} to Direct3D bytecode"
       VERBATIM)
     target_sources(${target} PRIVATE "${output}")

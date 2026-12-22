@@ -1,6 +1,9 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_GOOGLE_include_directive : require
+#ifdef HAILSTONE_SHADOW_LEVEL_ZERO
+#extension GL_EXT_texture_shadow_lod : require
+#endif
 
 #include "texture_indexing.glsl"
 
@@ -345,6 +348,10 @@ void main() {
     }
     // An M2 add with alpha (blend 4): the additive pass adds whole, so its alpha scales it here.
     if ((surface.slots.z & 512u) != 0u) color *= out_alpha;
+#ifdef HAILSTONE_DISPLAY_CLASSIC
+    // The Direct3D 12 module's classic scene holds display values (lighting.glsl classic_output).
+    if (lighting.params.x <= 0.5) color = classic_output(color);
+#endif
     o_color = vec4(color, kPreview && kAdditive ? preview_additive_alpha(color) : out_alpha);
 #ifdef HAILSTONE_SCENE_MOTION
     // Additive, a fragment adds its colour as it is: one that adds little (a glow's faint spread) leaves the motion of
