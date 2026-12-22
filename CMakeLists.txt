@@ -175,6 +175,7 @@ add_library(hailstone_runtime SHARED
   src/core/config.cpp
   src/core/ed25519.cpp
   src/core/file_writer.cpp
+  src/core/program_thread.cpp
   src/core/frame_sections.cpp
   src/core/game_dir.cpp
   src/core/ini_file.cpp

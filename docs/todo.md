@@ -1017,8 +1017,9 @@ The lists below name only what is still missing (checked against the registered 
 
 ## Browser build (docs/web.md)
 - [x] The client compiled to WebAssembly, its zone viewer in Chromium on WebGL 2, reading the player's own folder.
-- [ ] A gateway between the browser and a server's UDP, and `platform::UdpSocket` over it; then login and play.
-- [ ] Sound, the mouse (capture, wheel), text entry and gamepads in a browser: not checked.
+- [x] A gateway between the browser and a server's UDP (`web/serve.py`), and `platform::UdpSocket` over it; login and play.
+- [ ] Gamepads, resizing the page, a hidden tab, the clipboard and long sessions in a browser: not checked.
+- [ ] The gateway in front of players on other computers (HTTPS through a proxy, `--allow`): not tried.
 - [ ] Remember the picked folder between visits where the browser can (Chromium's directory picker).
 - [ ] Memory: `render::Renderer` keeps a copy of every texture for a lost device. Measure the largest zones and raids.
 - [ ] Firefox, Safari and Windows: not tried.

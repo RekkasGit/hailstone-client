@@ -4,7 +4,8 @@ set(emscripten_wasmfs "${EMSCRIPTEN_ROOT_PATH}/system/lib/wasmfs")
 if(NOT EXISTS "${emscripten_wasmfs}/backend.h")
   message(FATAL_ERROR "This Emscripten has no system/lib/wasmfs/backend.h, which the game folder needs (tested with 7.0.5)")
 endif()
-target_sources(hailstone PRIVATE src/platform/web/picked_folder.cpp src/platform/web/web_canvas.cpp)
+target_sources(hailstone PRIVATE src/platform/web/picked_folder.cpp src/platform/web/web_canvas.cpp
+  src/platform/web/web_udp.cpp)
 set_property(SOURCE src/platform/web/picked_folder.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${emscripten_wasmfs}")
 
 set_target_properties(hailstone PROPERTIES OUTPUT_NAME hailstone-client SUFFIX ".mjs"
@@ -14,7 +15,7 @@ target_link_options(hailstone PRIVATE -pthread -fwasm-exceptions
   -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2
   -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=256MB -sMAXIMUM_MEMORY=4GB -sMALLOC=mimalloc
   -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=2MB
-  -sEXPORTED_RUNTIME_METHODS=callMain,HEAP32,wasmMemory -sINVOKE_RUN=0
+  -sEXPORTED_RUNTIME_METHODS=callMain,HEAP32,wasmMemory -sINVOKE_RUN=0 -sEXIT_RUNTIME
   -Wno-pthreads-mem-growth)
 foreach(folder ui icons pictures flora fonts)
   target_link_options(hailstone PRIVATE "SHELL:--preload-file ${PROJECT_SOURCE_DIR}/${folder}@/hailstone/${folder}")

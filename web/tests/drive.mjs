@@ -14,11 +14,12 @@ function hasFlag(name) { return argv.includes('--' + name); }
 
 const siteDir = resolve(getArg('site') ?? '.');
 const gameDir = resolve(getArg('game') ?? '.');
-const zone = getArg('zone') ?? 'qeynos2';
+const zone = getArg('zone'); // none: the login screen
 const seconds = +(getArg('seconds') ?? 25);
 const shotPath = getArg('shot');
 const extraArgs = getAllArgs('arg');
 const keys = getArg('keys') ?? '';
+const steps = getAllArgs('do');
 const chromiumBin = getArg('chromium') ?? '/usr/bin/chromium';
 const useGpu = hasFlag('gpu');
 
@@ -80,7 +81,7 @@ const watchdog = setTimeout(async () => {
     console.log(JSON.stringify({ ok: false, error: 'timed out', errors }));
     await cleanUp();
     process.exit(1);
-}, (seconds + 45) * 1000);
+}, (seconds + 45 + steps.reduce((sum, s) => sum + (+(s.match(/^(?:wait|fps|sound):(.*)/)?.[1] ?? 2)), 0)) * 1000);
 
 try {
     // 1. Start HTTP server
@@ -192,12 +193,13 @@ try {
 
     // Navigate to the page
     const url = new URL(`http://127.0.0.1:${port}/`);
-    url.searchParams.set('zone', zone);
-    for (const a of extraArgs) url.searchParams.append('arg', a);
+    if (zone) url.searchParams.set('zone', zone);
     await cdp.send('Page.navigate', { url: url.href });
 
     // Wait for page load
     await sleep(2000);
+
+    await cdp.send('Runtime.evaluate', { expression: `window.hailstoneArgs = ${JSON.stringify(extraArgs)}` });
 
     // 3. Set file input files on #folder
     const { root } = await cdp.send('DOM.getDocument');
@@ -242,20 +244,104 @@ try {
         }
     }
 
-    // 6. Screenshot
-    if (shotPath) {
+    // 6. Steps
+    const stepRates = [];
+    const sound = [];
+    const evals = [];
+    const shoot = async path => {
         const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
-        await writeFile(shotPath, Buffer.from(data, 'base64'));
+        await writeFile(path, Buffer.from(data, 'base64'));
+    };
+    const keyCodes = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39 };
+    for (const step of steps) {
+        const colon = step.indexOf(':');
+        const [what, value] = [step.slice(0, colon), step.slice(colon + 1)];
+        if (what === 'wait') await sleep(+value * 1000);
+        else if (what === 'shot') await shoot(value);
+        else if (what === 'eval') evals.push((await cdp.send('Runtime.evaluate', { expression: value, awaitPromise: true, returnByValue: true })).result.value);
+        else if (what === 'gateway') serverProc.kill(value === 'stop' ? 'SIGKILL' : value); // the network goes
+        else if (what === 'sound') { // the loudest sample SDL hands the browser (0 to 1), and whether it plays
+            const { result } = await cdp.send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => {
+                const { audioContext, audio_playback } = window.hailstone.SDL3;
+                const analyser = audioContext.createAnalyser();
+                audio_playback.scriptProcessorNode.connect(analyser);
+                const samples = new Float32Array(analyser.fftSize);
+                let peak = 0;
+                for (const end = Date.now() + ${+value * 1000}; Date.now() < end; await new Promise(r => setTimeout(r, 30))) {
+                    analyser.getFloatTimeDomainData(samples);
+                    for (const s of samples) peak = Math.max(peak, Math.abs(s));
+                }
+                return { state: audioContext.state, peak: +peak.toFixed(4) };
+            })()` });
+            sound.push(result.value ?? result.description);
+        } else if (what === 'fps') {
+            const count = async () => (await cdp.send('Runtime.evaluate', { expression: 'window.hailstoneFrames || 0' })).result.value;
+            const [before, t0] = [await count(), Date.now()];
+            await sleep(+value * 1000);
+            stepRates.push(+((await count() - before) / ((Date.now() - t0) / 1000)).toFixed(1));
+        }
+        else if (what === 'click' || what === 'rclick') {
+            const [x, y] = value.split(',').map(Number);
+            const button = what === 'click' ? 'left' : 'right';
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+            await sleep(150); // a frame has to see the pointer there first
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: 1 });
+            await sleep(100);
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: 1 });
+            await sleep(150);
+        } else if (what === 'drag') { // with the right button, which turns the camera
+            const [x, y, toX, toY] = value.split(',').map(Number);
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'right', buttons: 2, clickCount: 1 });
+            await sleep(200);
+            for (let i = 1; i <= 20; i++) {
+                await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (toX - x) * i / 20, y: y + (toY - y) * i / 20, button: 'right', buttons: 2 });
+                await sleep(30);
+            }
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: toX, y: toY, button: 'right', clickCount: 1 });
+            await sleep(200);
+        } else if (what === 'wheel') {
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 640, y: 250, deltaX: 0, deltaY: +value });
+            await sleep(300);
+        } else if (what === 'text') {
+            for (const c of value) {
+                const code = /[a-z]/i.test(c) ? `Key${c.toUpperCase()}` : /[0-9]/.test(c) ? `Digit${c}` : c === ' ' ? 'Space' : c === '/' ? 'Slash' : c === '.' ? 'Period' : '';
+                const windowsVirtualKeyCode = c === '/' ? 191 : c === '.' ? 190 : c.toUpperCase().charCodeAt(0);
+                await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code, key: c, text: c, windowsVirtualKeyCode });
+                await sleep(40);
+                await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: c, windowsVirtualKeyCode });
+                await sleep(40);
+            }
+        } else if (what === 'key' || what === 'hold') {
+            const [key, held] = value.split(',');
+            const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
+            const windowsVirtualKeyCode = keyCodes[key] ?? key.toUpperCase().charCodeAt(0);
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code, key, windowsVirtualKeyCode, ...(key === 'Enter' ? { text: '\r' } : {}) });
+            await sleep(held ? +held * 1000 : 60);
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key, windowsVirtualKeyCode });
+            await sleep(100);
+        } else if (what === 'ctrl') {
+            const press = { code: `Key${value.toUpperCase()}`, key: value, windowsVirtualKeyCode: value.toUpperCase().charCodeAt(0), modifiers: 2 };
+            const control = { code: 'ControlLeft', key: 'Control', windowsVirtualKeyCode: 17 };
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...control, modifiers: 2 });
+            await sleep(60);
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...press });
+            await sleep(60);
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...press });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...control });
+            await sleep(100);
+        } else throw new Error(`unknown step ${step}`);
     }
+    if (shotPath) await shoot(shotPath);
 
     // 7. Output
     const lastLogResult = await cdp.send('Runtime.evaluate', {
-        expression: '(window.hailstoneLog ?? []).slice(-25)', returnByValue: true
+        expression: `(window.hailstoneLog ?? []).slice(-${+(getArg('log') ?? 25)})`, returnByValue: true
     });
     const lastLog = lastLogResult.result.value ?? [];
 
     const ok = firstFrameSeconds !== null && exceptions.length === 0;
-    console.log(JSON.stringify({ ok, framesPerSecond, wasmMB: +wasmMB, firstFrameSeconds, errors, lastLog }, null, 1));
+    console.log(JSON.stringify({ ok, framesPerSecond, stepRates, sound, evals, wasmMB: +wasmMB, firstFrameSeconds, errors, lastLog }, null, 1));
     clearTimeout(watchdog);
     process.exitCode = ok ? 0 : 1;
 } catch (err) {

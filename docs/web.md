@@ -1,19 +1,23 @@
 # Browser build
 
-This is an experiment on a branch. Only the zone viewer (`--zone`) has been run in a browser, in Chromium. Tested
-with Emscripten 7.0.5. The whole client compiles to 32-bit WebAssembly with at most 4 GB of memory.
+This is an experiment. It logs in and plays in Chromium on Linux, against a stock EQEmu server; no other browser or
+system has been tried. Tested with Emscripten 7.0.5. The whole client compiles to 32-bit WebAssembly with at most 4 GB of memory.
 
-Not there yet: login and play (a browser has no UDP; a gateway that relays it is planned), sound was not checked,
-compiled plugins, the in-game browser window, updates.
+Not there: compiled plugins, the in-game browser window, headless boxes, updates and add-on downloads (they need
+libcurl; the site serves the version it has), and saved passwords (there is no system keyring).
 
 ## What works
 
+- Login, world and character select, entering the world, zoning, chat, the keyboard and the mouse (turning the camera
+  with the right button, the wheel), through [the gateway](#the-gateway).
+- Sound. A browser plays none until the player has clicked or pressed a key on the page.
 - The zone viewer, classic and modern lighting, with its test characters (`--crowd`) and keyboard movement. It
   renders through WebGL 2 on an `OffscreenCanvas` in a worker thread.
 - Game files are read in slices on demand from the folder the player picks. They are never uploaded or written
   back.
 - Settings and logs go to the browser's private storage (OPFS) mounted at `/data`. In a private window the browser
-  gives no OPFS, so the folder is in memory and gone with the page.
+  gives no OPFS, so the folder is in memory and gone with the page. One tab at a time runs the client, since the
+  storage takes one writer.
 
 ## Building
 
@@ -30,26 +34,44 @@ emcmake cmake -S . -B build-web -G Ninja \
 
 cmake --build build-web --target hailstone
 python3 web/serve.py build-web/web
-# open http://127.0.0.1:8767/
+# open http://127.0.0.1:8767/ for the login screen
 ```
 
 The build produces `hailstone-client.mjs` and copies the page files into `build-web/web`. The CMake step checks
 that Emscripten has `system/lib/wasmfs/backend.h`; without it the configure fails.
 
-## Page address options
+## The page's address
 
-| Parameter | Meaning |
-|-----------|---------|
-| `?zone=<name>` | Overrides the zone text field on the page. Letters, digits and underscores only. |
-| `&arg=<word>` (repeated) | Each occurrence appends one word to the command-line arguments passed to `callMain`. |
+`?zone=<name>` (letters, digits and underscores) opens the zone viewer in that zone. Without it the page starts at the
+login screen. No other option is taken from the address: a link could otherwise name another login server.
 
-Example:
+## The gateway
 
-```
-http://127.0.0.1:8767/?zone=gfaydark&arg=--lighting&arg=modern
-```
+A browser has no UDP, and an EQEmu server speaks nothing else. `web/serve.py` serves the page and relays: the page
+opens a WebSocket to `/udp` for each `platform::UdpSocket` (`src/platform/web/web_udp.cpp`), and the gateway opens the
+real UDP socket. The server sees the gateway's address as the player's. The game's packets go through unchanged, so the
+server needs nothing for it.
 
-This calls `main` with `--renderer opengl --game-dir /game --zone gfaydark --lighting modern`.
+One binary message is one datagram or one name lookup, integers big endian:
+
+| First byte | Page to gateway | Gateway to page |
+|---|---|---|
+| 1 | A datagram: family (`4` or `6`, a byte), address (4 or 16 bytes), port (2 bytes), payload | The same, with the sender's address |
+| 2 | A lookup: the host name | Its addresses: family and address, repeated, IPv4 first |
+| 3 | | A lookup's error, as text |
+
+Who may use it, and for what:
+
+- It listens on this computer alone (`127.0.0.1`) unless `--bind` names another address. Then `--allow` is required:
+  the login, world and zone servers UDP may go to, as `HOST` or `NETWORK`, with `:PORT` or `:LOW-HIGH` when wanted.
+  Without it, anyone who reaches the port could send UDP anywhere through this computer.
+- Only the page it served itself may open the WebSocket (the `Origin` header), and only under a host name it knows
+  (`--host-name` adds one). Another site the player visits cannot use it.
+- Only an address the page has sent to may answer.
+- A page on another computer needs HTTPS (the browser starts the client only in a secure context), so put a proxy that
+  has a certificate in front of it. The login packet's encryption is the protocol's own and is weak.
+
+When the gateway goes away, the session ends as on a lost network.
 
 ## How it fits together
 
@@ -84,7 +106,7 @@ memory of their own.
 
 ## Checking it
 
-`web/tests/drive.mjs` drives the browser build in headless Chromium via CDP. It starts a local HTTP server,
+`web/tests/drive.mjs` drives the browser build in headless Chromium via CDP. It starts `web/serve.py`,
 launches Chromium, navigates to the page, sets the file input, waits for frames, measures FPS, optionally sends key
 events and takes a screenshot, then prints a JSON summary.
 
@@ -94,11 +116,13 @@ Options:
 |--------|---------|---------|
 | `--site <dir>` | `.` | Directory to serve (the built web output). |
 | `--game <dir>` | `.` | Game folder to pick on the page. |
-| `--zone <name>` | `qeynos2` | Zone to load. |
+| `--zone <name>` | (none) | The zone viewer's zone; without it, the login screen. |
 | `--seconds <n>` | `25` | Maximum seconds to wait for frames before timing out. |
 | `--shot <path>` | (none) | Write a PNG screenshot to this path. |
-| `--arg <word>` (repeated) | (none) | Extra command-line words, same as the page's `&arg=` parameter. |
+| `--arg <word>` (repeated) | (none) | Extra command-line words for the client. |
 | `--keys <string>` | (none) | Characters; each is pressed and released with a 2 s gap. |
+| `--do <step>` (repeated) | (none) | After the frame rate: `wait:<seconds>`, `fps:<seconds>` (the frame rate meanwhile, in `stepRates`), `sound:<seconds>` (the loudest sample meanwhile, in `sound`), `gateway:stop` (ends the gateway), `eval:<JavaScript>` (its value, in `evals`), `click:<x>,<y>`, `rclick:<x>,<y>`, `drag:<x>,<y>,<x>,<y>` (right button), `wheel:<pixels>`, `text:<characters>`, `key:<name>`, `hold:<name>,<seconds>`, `ctrl:<letter>`, `shot:<path>`. |
+| `--log <n>` | `25` | How many of the client's last log lines to print. |
 | `--chromium <path>` | `/usr/bin/chromium` | Path to the Chromium binary. |
 | `--gpu` | off | Use ANGLE/Vulkan instead of SwiftShader. |
 

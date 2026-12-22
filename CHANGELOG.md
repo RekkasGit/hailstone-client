@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Browser build (experimental, built from source): the client runs in Chromium. It logs in to a stock EQEmu server and plays, with the game files read from the folder you pick and never uploaded. `web/serve.py` serves the page and carries its network traffic (docs/web.md).
 - Direct3D 12 (experimental): the grass, flowers and lawn are now drawn as with Vulkan, by the same shaders: blades with their rib and fold, bending away from whoever walks through them, pressed down by steps with Mist and world interactions, the same density and distance, and the sun's shadow on them. They also show with classic lighting, where Direct3D 12 drew no grass before.
 - Direct3D 12 (experimental): the target ring now shows, as with Vulkan: under your target and the raid's assist targets, the isometric camera's move and hover markers, lying on slopes and steps and hidden behind characters and walls (**Target Ring Through Models** shows the hidden part). Before, Direct3D 12 drew no ring.
 - Direct3D 12 (experimental): nameplates and chat bubbles now sit at a character's height and on a rider's head, as with Vulkan; arrows and thrown weapons leave the hand at the shot's time and from the character; the camera rides at the mount's saddle and follows you sitting down in first person; `/facepick` opens the customization window; and the hover and target rings take the model's size. Before, these fell back to rough heights or did nothing.
