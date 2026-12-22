@@ -79,7 +79,9 @@ When the gateway goes away, the session ends as on a lost network.
 an `OffscreenCanvas` (WebGL 2). Each finished frame is transferred to the page via `postMessage`; the page shows it
 at the next `requestAnimationFrame`. A shared atomic counter tracks how many frames are in flight. The worker waits
 up to 50 ms when two or more frames are pending, then proceeds regardless so a hidden page does not stall the
-client.
+client. After each frame the worker lets the browser run its waiting tasks (JSPI, `-sJSPI`): that is how a shown
+frame's graphics memory comes back, and without it every frame stays there until the computer has none left. The
+program's own memory does not show such a leak, so watch the graphics card's when this part changes.
 
 **`picked_folder`.** The player picks a folder on the page. The browser's `File` objects stay on the main thread.
 On the worker side they become read-only files in a custom wasmfs backend (`PickedFolder`). Reads are proxied back
@@ -124,6 +126,8 @@ Options:
 | `--do <step>` (repeated) | (none) | After the frame rate: `wait:<seconds>`, `fps:<seconds>` (the frame rate meanwhile, in `stepRates`), `sound:<seconds>` (the loudest sample meanwhile, in `sound`), `gateway:stop` (ends the gateway), `eval:<JavaScript>` (its value, in `evals`), `click:<x>,<y>`, `rclick:<x>,<y>`, `drag:<x>,<y>,<x>,<y>` (right button), `wheel:<pixels>`, `text:<characters>`, `key:<name>`, `hold:<name>,<seconds>`, `ctrl:<letter>`, `shot:<path>`. |
 | `--log <n>` | `25` | How many of the client's last log lines to print. |
 | `--chromium <path>` | `/usr/bin/chromium` | Path to the Chromium binary. |
+| `--size <w>,<h>` | `1280,720` | The browser window's size. |
+| `--window` | off | A window on the desktop with Chromium's own graphics settings, not headless. |
 | `--gpu` | off | Use ANGLE/Vulkan instead of SwiftShader. |
 
 The script prints a JSON object. `"ok": true` means at least one frame was rendered and no uncaught exceptions

@@ -25,6 +25,14 @@ EM_JS(void, hailstone_canvas_present, (int context, void* waiting), {
     const frame = GL.contexts[context].GLctx.canvas.transferToImageBitmap();
     postMessage({frame, waiting}, [frame]); // not one of Emscripten's own messages, which have a cmd
 });
+// Lets the browser run what waits for this thread. A message rather than a timer, which it would hold to 4 ms.
+EM_ASYNC_JS(void, hailstone_canvas_yield, (), {
+    const channel = Module['yieldChannel'] ||= new MessageChannel();
+    await new Promise(resolve => {
+        channel.port1.onmessage = resolve;
+        channel.port2.postMessage(0);
+    });
+});
 EM_JS_DEPS(hailstone_canvas, "$GL,$PThread");
 
 namespace hailstone::platform {
@@ -66,6 +74,9 @@ void present_web_frame(int context) {
     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
     while (g_waiting.load() >= 2 && std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::microseconds(250));
+    // A frame's memory comes back to this thread as a browser task once the page is done with it. The program's loop
+    // never returns to the browser, so without this every frame ever drawn stays in the graphics card's memory.
+    hailstone_canvas_yield();
     // The page's events for this thread arrive as queued calls, which a thread that never returns has to run itself.
     emscripten_current_thread_process_queued_calls();
 }

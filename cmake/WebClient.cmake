@@ -15,7 +15,7 @@ target_link_options(hailstone PRIVATE -pthread -fwasm-exceptions
   -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2
   -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=256MB -sMAXIMUM_MEMORY=4GB -sMALLOC=mimalloc
   -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=2MB
-  -sEXPORTED_RUNTIME_METHODS=callMain,HEAP32,wasmMemory -sINVOKE_RUN=0 -sEXIT_RUNTIME
+  -sEXPORTED_RUNTIME_METHODS=callMain,HEAP32,wasmMemory -sINVOKE_RUN=0 -sEXIT_RUNTIME -sJSPI
   -Wno-pthreads-mem-growth)
 foreach(folder ui icons pictures flora fonts)
   target_link_options(hailstone PRIVATE "SHELL:--preload-file ${PROJECT_SOURCE_DIR}/${folder}@/hailstone/${folder}")

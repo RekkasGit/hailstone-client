@@ -92,13 +92,15 @@ try {
     // Start Chromium
     tmpDir = await mkdtemp(join(tmpdir(), 'hailstone-'));
     const chromeArgs = [
-        '--headless=new',
+        ...(hasFlag('window') ? [] : ['--headless=new']),
         '--remote-debugging-port=0',
         `--user-data-dir=${tmpDir}`,
-        '--window-size=1280,720',
+        `--window-size=${getArg('size') ?? '1280,720'}`,
         '--no-first-run',
     ];
-    if (useGpu) {
+    if (hasFlag('window')) {
+        // as a player starts it
+    } else if (useGpu) {
         chromeArgs.push('--use-angle=vulkan', '--enable-gpu', '--ignore-gpu-blocklist');
     } else {
         chromeArgs.push('--use-angle=swiftshader', '--enable-unsafe-swiftshader');
