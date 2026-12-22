@@ -257,6 +257,8 @@ add_library(hailstone_runtime SHARED
   src/render/horizon.cpp
   src/render/horizon_scenery.cpp
   src/render/light_grid.cpp
+  src/render/object_build.cpp
+  src/render/object_plan.cpp
   src/render/particle_geometry.cpp
   src/render/particle_textures.cpp
   src/render/point_shadows.cpp
@@ -2169,6 +2171,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/use_skill_vectors_test.cpp
     tests/picking_vectors_test.cpp
     tests/zoning_vectors_test.cpp
+    tests/object_plan_test.cpp
     tests/zone_draw_plan_test.cpp
     tests/zone_liquid_test.cpp
     tests/depth_prepass_test.cpp

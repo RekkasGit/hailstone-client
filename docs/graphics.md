@@ -163,7 +163,11 @@ cascades' runs, whose matrices place the casters in their quarters of the atlas 
 The reflection goes into a slot of the zone's textures the module fills with its mirror (`rhi::Zone::mirror_slot`).
 The land round the zone stays PortableHorizon's, and the lamp constants are worked out on the CPU
 (`actor_lamp_constants`, its `zone` half with `lamp_flicker`). The zone viewer and the model viewer still give the
-module the zone as draws. The scene's own shaders are in
+module the zone as draws. The world's objects (doors, ground objects) are on their way too: each model's build
+(`render/object_build.h`: the packed vertices, the textures it needs and their slots, the parts by pass) and each
+frame's plan (`render/object_plan.h`: the instances kept past the limit and their motion, those in view and the
+blended ones back to front, the push blocks, the casters of a shadow layer or the reflection) are `ObjectRenderer`'s
+own; the module still has them as draws (`PortableObjects`). The scene's own shaders are in
 `src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
 machine but the driver's own pipelines.
 
