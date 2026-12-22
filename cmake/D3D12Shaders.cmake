@@ -117,6 +117,27 @@ function(hailstone_dx12_shaders target)
       "actor_blended${suffix} actor_portable.frag ps_5_1 ${lamp_define}"
       "actor_additive${suffix} actor_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_2=true ${lamp_define}")
   endforeach()
+  # The zone (render/d3d12/zone_pipelines.inc), the same way: zone.frag's textures as an array of images
+  # (HAILSTONE_ZONE_IMAGES) and one sampler, the classic scene's display values, its shadow comparisons at level zero.
+  # Its constants as ZoneRenderer::create_pipelines sets them: 0 the opaque pass's coverage, 1 the scene's samples (a
+  # level of detail's fade shares them out in every pass); 2 and 3 (the light pass) stay off.
+  hailstone_compile_shader(zone_portable.frag shaders/zone.frag -DHAILSTONE_ZONE_IMAGES=4096
+                           -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1)
+  hailstone_compile_shader(zone_shadow_portable.frag shaders/zone_shadow.frag -DHAILSTONE_ZONE_IMAGES=4096)
+  hailstone_compile_shader(zone_mirror_portable.frag shaders/zone_mirror.frag -DHAILSTONE_ZONE_IMAGES=4096)
+  list(APPEND actor_entries
+    "zone_vs zone.vert vs_5_1" "zone_shadow_vs zone_shadow.vert vs_5_1" "zone_mirror_vs zone_mirror.vert vs_5_1"
+    "zone_shadow_ps zone_shadow_portable.frag ps_5_1" "zone_mirror_ps zone_mirror_portable.frag ps_5_1")
+  foreach(samples 1 2 4)
+    set(coverage)
+    if(samples GREATER 1)
+      set(coverage /DSPIRV_CROSS_CONSTANT_ID_0=true)
+    endif()
+    list(APPEND actor_entries
+      "zone_opaque${samples} zone_portable.frag ps_5_1 ${coverage} /DSPIRV_CROSS_CONSTANT_ID_1=${samples}"
+      "zone_blended${samples} zone_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_1=${samples}"
+      "zone_additive${samples} zone_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_1=${samples}")
+  endforeach()
   set(translated)
   foreach(entry IN LISTS actor_entries)
     string(STRIP "${entry}" entry)

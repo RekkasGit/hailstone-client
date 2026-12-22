@@ -520,12 +520,13 @@ float caustic_noise(vec2 p) {
 
 // Caustics: the sunlight the waves focus on what lies under them, a web of bright lines drifting and changing, at
 // world point `p` (xy) and time `t`. Two ridged noise fields over a slowly warped plane, their crests where the noise
-// crosses its middle; 0 .. about 2.
+// crosses its middle; 0 .. about 2. The ridges lie in 0 .. 1; max says so to FXC, which warns of a pow of a negative
+// value (X3571) where it cannot prove the base is not one.
 float caustics(vec2 p, float t) {
     vec2 q = p * 0.07;
     q += 0.8 * vec2(caustic_noise(q * 0.6 + vec2(t * 0.05, 0.0)), caustic_noise(q * 0.6 + vec2(5.2, -t * 0.04)));
-    float a = 1.0 - abs(caustic_noise(q + vec2(t * 0.13, t * 0.07)) * 2.0 - 1.0);
-    float b = 1.0 - abs(caustic_noise(q * 1.43 + vec2(3.7 - t * 0.09, t * 0.11)) * 2.0 - 1.0);
+    float a = max(1.0 - abs(caustic_noise(q + vec2(t * 0.13, t * 0.07)) * 2.0 - 1.0), 0.0);
+    float b = max(1.0 - abs(caustic_noise(q * 1.43 + vec2(3.7 - t * 0.09, t * 0.11)) * 2.0 - 1.0), 0.0);
     return pow(a, 7.0) + pow(b, 7.0);
 }
 

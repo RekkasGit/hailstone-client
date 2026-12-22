@@ -29,7 +29,7 @@ void Renderer::prepare_rings(const Frame& frame, Slot& slot, UINT samples) {
         snapshot.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         snapshot.attachment = attachment(rtv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kFrames + 3 + RingDepth);
         device_->CreateRenderTargetView(snapshot.image.Get(), nullptr, snapshot.attachment);
-        snapshot.sample = sample(snapshot.image.Get(), DXGI_FORMAT_R32_FLOAT, kViewCount + RingDepth);
+        snapshot.sample = sample(snapshot.image.Get(), DXGI_FORMAT_R32_FLOAT, kViewCount + static_cast<UINT>(RingDepth));
     }
     if (!slot.rings.gpu) slot.rings = acquire_buffer(sizeof(Ring) * Rings::kMax, D3D12_HEAP_TYPE_UPLOAD);
     auto* out = static_cast<Ring*>(slot.rings.mapped);

@@ -46,8 +46,10 @@ layout(location = 7) out vec4 v_then;  // and the last frame's
 
 void main() {
     const vec2 corners[6] = vec2[6](vec2(-1, 0), vec2(1, 0), vec2(1, 1), vec2(-1, 0), vec2(1, 1), vec2(-1, 1));
-    int quad = gl_VertexIndex / 6;
-    vec2 c = corners[gl_VertexIndex % 6];
+    // Unsigned: the index is never negative, and Direct3D's compiler warns of a signed divide (X3556).
+    uint index = uint(gl_VertexIndex);
+    int quad = int(index / 6u);
+    vec2 c = corners[index % 6u];
     bool crossed = (i_flags & 0x800u) != 0u;
     if (quad == 1 && !crossed) c = vec2(0.0); // a single quad: the second collapses
     float turn = i_position_turn.w + float(quad) * 1.5707963;
