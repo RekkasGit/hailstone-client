@@ -171,7 +171,7 @@ The Gamepad UI draws its own pre-game screens (`ui/gamepad/login.lua`, `serverse
   renames, copies, exports or deletes (asked first) the picked one, and imports one. Export and import go through the
   clipboard as Modern's do (the set's text, no passwords); an import of something else says so under the set. Its
   accounts show four a page with Previous and Next (a toggle turns each on or off, its note the tag and Minimized;
-  its Plays field picks what it plays, then Tag (on the keys), Start minimized, Move up, Move to the top, Move down
+  its Plays field picks what it plays, then Tag (on the keys), Start minimized, Start as a box, Move up, Move to the top, Move down
   and Take out of the set). A row of four: Add an account (the saved accounts not in the set, all at once first), New
   account, Several at once and Copy settings. Start spacing (Wait until ready or a delay), Background (the frame rate
   of a window without the focus), "Start again after a crash", "This window plays too", and, while accounts in the

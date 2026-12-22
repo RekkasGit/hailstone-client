@@ -27,7 +27,8 @@ function(hailstone_dx12_shaders target)
     set(cross_dependency hailstone_spirv_cross)
   endif()
   set(dir "${PROJECT_BINARY_DIR}/generated/dx12")
-  set(passes rhi_reverse rhi_reverse_ms ao post temporal_camera clouds cloud_noise atmosphere atmosphere_vs bloom_down bloom_up smaa_blend fsr_easu fsr_rcas taa_camera)
+  set(passes rhi_reverse rhi_reverse_ms ao post temporal_camera clouds cloud_noise atmosphere atmosphere_vs bloom_down bloom_up smaa_blend fsr_easu fsr_rcas taa_camera target_ring_conventional target_ring_vs
+              flora_portable flora_vs lawn_portable lawn_vs)
   foreach(preset low medium high ultra)
     list(APPEND passes smaa_edges_${preset} smaa_weights_${preset})
   endforeach()
@@ -36,6 +37,13 @@ function(hailstone_dx12_shaders target)
   hailstone_compile_shader(rhi_reverse.frag shaders/rhi_reverse.frag)
   hailstone_compile_shader(rhi_reverse_ms.frag shaders/rhi_reverse.frag -DHAILSTONE_MSAA_DEPTH=1)
   hailstone_compile_shader(temporal_camera.frag shaders/temporal_prep.frag -DHAILSTONE_CAMERA_MOTION=1)
+  # The target ring writes the portable scene's conventional depth.
+  hailstone_compile_shader(target_ring_conventional.frag shaders/target_ring.frag -DHAILSTONE_CONVENTIONAL_DEPTH=1)
+  # The flora: its pictures as a fixed array with one sampler (shader model 5.1), and the classic scene's display
+  # values. The vertex shaders are the Vulkan renderer's own.
+  hailstone_compile_shader(flora_portable.frag shaders/flora.frag -DHAILSTONE_FLORA_TEXTURES=64
+                           -DHAILSTONE_DISPLAY_CLASSIC=1)
+  hailstone_compile_shader(lawn_portable.frag shaders/lawn.frag -DHAILSTONE_DISPLAY_CLASSIC=1)
   foreach(pass IN LISTS passes)
     set(model 50)
     set(flatten)
@@ -53,6 +61,18 @@ function(hailstone_dx12_shaders target)
     elseif(pass STREQUAL "atmosphere_vs")
       set(input "${HAILSTONE_SHADER_OUT}/atmosphere.vert.spv")
       set(profile vs_5_0)
+    elseif(pass STREQUAL "target_ring_vs")
+      set(input "${HAILSTONE_SHADER_OUT}/target_ring.vert.spv")
+      set(profile vs_5_0)
+    elseif(pass MATCHES "^(flora|lawn)_")
+      # Register spaces (the shadow map is set 1) and the pictures' array index need shader model 5.1.
+      set(model 51)
+      set(profile ps_5_1)
+      if(pass MATCHES "_vs$")
+        string(REGEX REPLACE "_vs$" "" stage "${pass}")
+        set(input "${HAILSTONE_SHADER_OUT}/${stage}.vert.spv")
+        set(profile vs_5_1)
+      endif()
     endif()
     set(source "${dir}/${pass}.hlsl")
     set(output "${dir}/${pass}.h")
@@ -87,7 +107,7 @@ function(hailstone_dx12_shaders target)
       COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
       COMMAND "${HAILSTONE_FXC}" /nologo /Ges /T ${profile} /E ${function} ${entry} /I "${PROJECT_SOURCE_DIR}/shaders"
               /Vn dxbc_${pass} /Fh "${output}" "${hlsl}"
-      DEPENDS "${hlsl}" shaders/rhi_shared.glsl shaders/rhi_atmosphere.glsl shaders/rhi_fx.glsl shaders/rhi_foliage.glsl
+      DEPENDS "${hlsl}" shaders/rhi_shared.glsl shaders/rhi_atmosphere.glsl shaders/rhi_fx.glsl
               "${HAILSTONE_FXC}"
       COMMENT "Compiling ${function} (${pass}) to Direct3D bytecode"
       VERBATIM)

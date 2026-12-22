@@ -7,6 +7,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "assets/m2/m2.h"
+#include "game/coords.h"
+#include "game/world_state.h"
 #include "game/sine_table.h"
 #include "game/spawn_heights.h"
 
@@ -51,30 +53,45 @@ glm::mat4 actor_draw_matrix(const ActorDraw& a) {
     return glm::scale(instance, glm::vec3(a.scale));
 }
 
-bool actor_standing(const ActorDraw& a) {
-    if (!a.model || !a.clip) return a.model != nullptr;
-    return a.clip == a.model->clip("P01", a.holding, a.pack) || a.clip == a.model->clip("O01", a.holding, a.pack) ||
-           a.clip == a.model->clip("");
+bool actor_standing(const assets::CharacterModel* model, const assets::AnimationClip* clip, bool holding,
+                    const assets::PackState& pack) {
+    if (!model || !clip) return model != nullptr;
+    return clip == model->clip("P01", holding, pack) || clip == model->clip("O01", holding, pack) ||
+           clip == model->clip("");
 }
 
-bool actor_playing(const ActorDraw& a, std::string_view code, float& time) {
-    if (!a.model) return false;
-    const assets::AnimationClip* clip = a.model->clip(code, a.holding, a.pack);
+bool actor_standing(const ActorDraw& a) { return actor_standing(a.model, a.clip, a.holding, a.pack); }
+
+bool actor_playing(const assets::CharacterModel* model, const PoseInput& pose, bool holding,
+                   const assets::PackState& pack, std::string_view code, float& time) {
+    if (!model) return false;
+    const assets::AnimationClip* clip = model->clip(code, holding, pack);
     if (!clip) return false;
     // The time into the clip's current play (a looping clip's time runs on past its length).
     auto into = [&](float t, bool loop) {
         const float length = clip->duration_seconds();
         return loop && length > 0.0f ? std::fmod(std::max(t, 0.0f), length) : t;
     };
-    if (a.clip == clip) {
-        time = into(a.time, a.loop);
+    if (pose.clip == clip) {
+        time = into(pose.time, pose.loop);
         return true;
     }
-    if (a.upper_clip == clip) {
-        time = into(a.upper_time, a.upper_loop);
+    if (pose.upper_clip == clip) {
+        time = into(pose.upper_time, pose.upper_loop);
         return true;
     }
     return false;
+}
+
+bool actor_playing(const ActorDraw& a, std::string_view code, float& time) {
+    PoseInput pose;
+    pose.clip = a.clip;
+    pose.time = a.time;
+    pose.loop = a.loop;
+    pose.upper_clip = a.upper_clip;
+    pose.upper_time = a.upper_time;
+    pose.upper_loop = a.upper_loop;
+    return actor_playing(a.model, pose, a.holding, a.pack, code, time);
 }
 
 bool actor_bone_world(const ActorDraw& a, int bone, glm::mat4& world) {
@@ -106,6 +123,17 @@ bool actor_seat_rider(const ActorDraw& mount, ActorDraw& rider, const game::Heig
     rider.attached = true;
     rider.position = glm::vec3(rider.parent[3]); // bounds and culling
     return true;
+}
+
+ActorDraw actor_spawn_draw(const game::Spawn& spawn, const assets::CharacterModel& model,
+                           const game::HeightTables* tables) {
+    ActorDraw actor;
+    actor.model = &model;
+    actor.scale = spawn.heights.model_scale;
+    const auto position = spawn.display_valid ? spawn.display_position : spawn.position;
+    actor.position = position + glm::vec3(0.0f, 0.0f, actor_model_z_offset(model, actor.scale, tables));
+    actor.yaw = game::heading_to_yaw(spawn.display_valid ? spawn.display_heading : spawn.heading);
+    return actor;
 }
 
 float actor_model_z_offset(const assets::CharacterModel& model, float scale, const game::HeightTables* tables) {

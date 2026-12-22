@@ -15,6 +15,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -389,6 +390,8 @@ struct Slot {
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12Resource> color;
     Allocation environment, skyline;
+    Allocation rings; // the target rings' instances (rhi::Rings), Rings::kMax of them
+    Allocation flora_lighting, flora_frame, flora_plants; // rhi::Flora's buffers, copied
     D3D12_CPU_DESCRIPTOR_HANDLE view{};
     std::vector<Upload> uploads;
     UINT64 fence = 0;
@@ -403,6 +406,7 @@ struct Batch {
     D3D12_RECT clip;
     UINT count;
     bool mipped;
+    UINT index; // in Frame::draws
 };
 
 struct Target {
@@ -413,11 +417,18 @@ struct Target {
 };
 
 #include "post_pipelines.inc"
+#include "ring_pipelines.inc"
+#include "flora_pipelines.inc"
 
 enum class Phase { Scene, Shadow, Water };
 
 enum SkyImage : UINT { Shape, Detail, Weather, CloudsA, CloudsB, Shade, SkyImages };
 constexpr UINT kSkyViews = kViewCount + static_cast<UINT>(ImageCount) + 1;
+// The flora's views (flora_passes.inc): each slot's lighting and frame buffers, the pictures, the shadow array.
+constexpr UINT kFloraViews = kSkyViews + 2 * SkyImages;
+constexpr UINT kFloraPictures = kFloraViews + 2 * kFrames;
+constexpr UINT kFloraShadow = kFloraPictures + Flora::kMaxTextures;
+constexpr UINT kAllViews = kFloraShadow + 1;
 struct SkyPass {
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> noise, march, atmosphere[3];
@@ -468,6 +479,38 @@ private:
     void prepare(const Frame& frame);
     void draw(const Frame& frame, const Slot& slot, UINT samples);
     void draw_batches(const std::vector<Batch>& batches, const Modes& modes, Phase phase = Phase::Scene);
+    // The target rings (rhi::Rings, ring_pipelines.inc): their snapshot target, pipelines and instances before the
+    // frame, then, in the scene's draws, the world's depth copied and the rings drawn at their indices.
+    void prepare_rings(const Frame& frame, Slot& slot, UINT samples);
+    bool scene_hooks(UINT index); // true when one ran (the scene's bindings were restored, its caches not)
+    bool hooks_due(UINT index) const;
+    // The flora (rhi::Flora, flora_pipelines.inc): its buffers, views and pipelines before the frame, drawn in the
+    // scene's draws at its index, after the rings there.
+    void prepare_flora(const Frame& frame, Slot& slot, UINT samples);
+    void draw_flora();
+    FloraPipelines flora_pipelines_;
+    const Flora* flora_ = nullptr; // this frame's, until drawn
+    bool flora_drawn_ = false;
+    std::array<UINT64, Flora::kMaxTextures> flora_pictures_{}; // the textures the picture views were made for
+    UINT flora_picture_count_ = UINT32_MAX;
+    ID3D12Resource* flora_shadow_ = nullptr; // the shadow view's image (none: a null view)
+    bool flora_shadow_made_ = false;
+    void snapshot_ring_depth();
+    void draw_rings();
+    void restore_scene();
+    RingPipelines ring_pipelines_;
+    const Rings* rings_ = nullptr; // this frame's, until both hooks ran
+    bool ring_snapshot_ = false, rings_drawn_ = false, ring_xray_ = false;
+    // What the scene pass binds, for restore_scene after a ring hook replaced it.
+    struct SceneBinding {
+        D3D12_CPU_DESCRIPTOR_HANDLE color{};
+        const Target* depth = nullptr;
+        UINT samples = 1;
+        bool modern = false;
+        D3D12_GPU_VIRTUAL_ADDRESS environment = 0;
+        Srv shadow{}, mirror{}, shade{};
+        const Slot* slot = nullptr;
+    } scene_bind_;
 
     ComPtr<ID3D12Device> device_;
     ComPtr<ID3D12InfoQueue> validation_;
@@ -508,6 +551,8 @@ private:
 };
 
 #include "post_passes.inc"
+#include "ring_passes.inc"
+#include "flora_passes.inc"
 #include "sky_passes.inc"
 
 Renderer::Renderer(const DeviceOptions& options) : vsync_(options.vsync != 0) {
@@ -575,7 +620,7 @@ Renderer::Renderer(const DeviceOptions& options) : vsync_(options.vsync != 0) {
     check(factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER), "set SDL fullscreen ownership");
     rtv_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kFrames + 3 + ImageCount);
     dsv_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 6);
-    views_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kSkyViews + 2 * SkyImages);
+    views_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kAllViews);
     stride_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     null_depth_ = sample(nullptr, DXGI_FORMAT_R32_FLOAT, kNullDepth);
     null_color_ = sample(nullptr, kHdr, kNullColor);
@@ -996,6 +1041,20 @@ void Renderer::prepare(const Frame& frame) {
     if (UINT64{shadows} + mirrors > frame.count ||
         (effects && ((shadows && !effects->shadow_size) || effects->shadow_size > 4096)))
         fail("invalid pass counts or shadow size");
+    if (const auto* r = frame.rings; r && (r->count > Rings::kMax || r->world_end > frame.count ||
+                                           r->draw_at > frame.count || r->world_end > r->draw_at))
+        fail("invalid target rings");
+    if (const auto* f = frame.flora; f && f->draw_count) {
+        if (f->draw_count > Flora::kMaxDraws || f->texture_count > Flora::kMaxTextures || f->draw_at > frame.count ||
+            !f->lighting || !f->lighting_bytes || f->lighting_bytes % 4 || !f->frame || f->frame_bytes < 24 ||
+            f->frame_bytes % 4 || !f->plants || !f->plant_count)
+            fail("invalid flora");
+        for (UINT i = 0; i < f->draw_count; ++i) {
+            const auto& d = f->draws[i];
+            if (d.lawn > 1 || !d.vertices || UINT64{d.first} + d.count > f->plant_count) fail("invalid flora draw");
+        }
+        for (UINT i = 0; i < f->texture_count; ++i) resolve(f->textures[i].id, Kind::Texture);
+    }
     batches_.clear();
     casters_.clear();
     reflected_.clear();
@@ -1072,7 +1131,7 @@ void Renderer::prepare(const Frame& frame) {
         }
         auto srv = base;
         srv.ptr += static_cast<UINT64>(texture.size) * stride_;
-        destination->push_back({&draw, &vb, &ib, srv, rect, draw.index_count, texture.mipped});
+        destination->push_back({&draw, &vb, &ib, srv, rect, draw.index_count, texture.mipped, i});
     }
     if (!water_.empty()) {
         // Match ZonePhase::Translucent. Resolve sky and solid geometry first,
@@ -1126,6 +1185,8 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     if (!frame.effects) {
         viewport(width_, height_);
         begin_color(samples > 1 ? ms_color_.attachment : slot.view, depth, frame.clear);
+        scene_bind_ = {samples > 1 ? ms_color_.attachment : slot.view, &depth, samples, false, 0, {}, {}, {}, &slot};
+        scene_bind_.shade = sky_.volume ? sky_.reads[Shade] : null_color_;
         draw_batches(batches_, pipelines_.classic.at(samples));
         if (samples > 1) resolve(slot.color.Get(), render, render);
         overlay();
@@ -1161,6 +1222,10 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     viewport(width_, height_);
     begin_color(samples > 1 ? ms_color_.attachment : scene_.attachment, depth, linear);
     if (sky_.enabled) draw_sky(slot, effects, samples);
+    scene_bind_ = {samples > 1 ? ms_color_.attachment : scene_.attachment, &depth, samples, true,
+                   slot.environment.gpu->GetGPUVirtualAddress(), effects.shadow_count ? shadow_.sample : null_depth_,
+                   effects.reflection_count ? mirror_.sample : null_color_,
+                   sky_.volume ? sky_.reads[Shade] : null_color_, &slot};
     draw_batches(batches_, pipelines_.surface.at(samples));
     if (!water_.empty()) {
         const auto& modes = pipelines_.surface.at(samples);
@@ -1209,8 +1274,13 @@ void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& mode
     const Batch* previous = nullptr;
     const Batch* material = nullptr;
     ID3D12PipelineState* bound = nullptr;
+    const bool scene = &batches == &batches_ && phase == Phase::Scene;
     for (const auto& batch : batches) {
         const auto& item = *batch.draw;
+        if (scene && hooks_due(batch.index) && scene_hooks(batch.index)) {
+            previous = material = nullptr; // the hook bound its own state
+            bound = nullptr;
+        }
         if (sky_.enabled && &batches == &batches_ &&
             (item.light[15] == 7.0f || (sky_.skyline && item.light[15] == 13.0f))) continue;
         auto* pipeline = modes[phase == Phase::Water ? kWater : static_cast<UINT>(item.blend)].Get();
@@ -1260,6 +1330,8 @@ void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& mode
         cmd->DrawIndexedInstanced(batch.count, 1, item.first_index, item.vertex_offset, 0);
         previous = &batch;
     }
+    // A hook past the last scene draw (no characters, or nothing blended after them) runs before water and the UI.
+    if (scene && hooks_due(UINT32_MAX)) scene_hooks(UINT32_MAX);
 }
 
 Status Renderer::submit(const Frame& frame) {
@@ -1276,6 +1348,8 @@ Status Renderer::submit(const Frame& frame) {
     const UINT samples = scene_samples(plan_.temporal ? 1u : frame.msaa, frame.effects != nullptr);
     prepare_sky(frame, slot, samples);
     prepare(frame); // All internal texture uploads must precede borrowing draw resources.
+    prepare_rings(frame, slot, samples);
+    prepare_flora(frame, slot, samples);
     if (frame.effects) {
         auto* constants = static_cast<float*>(slot.environment.mapped);
         constants[256] = sky_.volume && frame.effects->clouds.extent[2] > 0 ? 1.0f : 0.0f;

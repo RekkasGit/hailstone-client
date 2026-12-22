@@ -31,7 +31,8 @@ public:
     // The optional capture is synchronous. It receives the exact frame presented.
     bool present(std::uint32_t width, std::uint32_t height, std::span<const rhi::Draw> draws,
                  const float (&clear)[4], std::span<std::uint8_t> capture = {},
-                 const rhi::Effects* effects = nullptr);
+                 const rhi::Effects* effects = nullptr, const rhi::Rings* rings = nullptr,
+                 const rhi::Flora* flora = nullptr);
     void restart(bool vsync);
     // Live clients recover between frames. Standalone tools retry the submission once.
     void defer_recovery();

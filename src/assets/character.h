@@ -482,7 +482,7 @@ struct PackSet {
 };
 
 // Chooses which animation of a set a spawn's current play of a slot is: one per play, the same however often it
-// is asked during that play (render/actor_renderer.cpp keeps each spawn's counts).
+// is asked during that play (render/actor_packs.h SpawnPackPlays keeps each spawn's counts, for either renderer).
 class PackChooser {
 public:
     virtual ~PackChooser() = default;

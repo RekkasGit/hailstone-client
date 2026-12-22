@@ -28,6 +28,7 @@
 #include "ui/texture_ids.h"
 #include "ui/item_windows.h"
 #include "ui/spell_windows.h"
+#include "ui/texture_names.h"
 
 namespace hailstone::ui {
 
@@ -296,6 +297,8 @@ struct UiTextures::Entry {
     Texture info;
 };
 
+UiTextures::UiTextures(const GameDir& game, TextureNames& names) : names_(&names), game_(game) {}
+
 UiTextures::UiTextures(render::Renderer& renderer, const GameDir& game) : renderer_(&renderer), game_(game) {}
 
 UiTextures::UiTextures(render::VkContext& vk, const GameDir& game) : vk_(&vk), game_(game) {
@@ -305,7 +308,7 @@ UiTextures::UiTextures(render::VkContext& vk, const GameDir& game) : vk_(&vk), g
 void UiTextures::collect() { retired_.clear(); }
 
 UiTextures::~UiTextures() {
-    if (!vk_) return;
+    if (!vk_) return; // (a box's: nothing was uploaded; another renderer's go with their entries)
     vk_->wait_idle();
     auto destroy = [&](std::unique_ptr<Entry>& e) {
         if (!e) return;
@@ -347,10 +350,30 @@ const UiTextures::Texture* UiTextures::load(const std::string& key, const std::s
     }
     make_room();
     std::unique_ptr<Entry> e;
-    if (auto data = game_.read(path)) e = make(*data, path);
+    if (auto data = game_.read(path)) e = make(*data, file_name(key), path);
     else log::warn("ui art: {} is missing", path);
     File& slot = files_[key] = File{std::move(e), lookups_, std::nullopt};
     return slot.entry ? &slot.entry->info : nullptr;
+}
+
+std::string UiTextures::file_name(std::string_view key) {
+    // load's keys: ":" a game file, else a UI file; interface_file's "\x01ui:" and a path; content_key's a NUL first.
+    if (key.starts_with(':')) return "g:" + std::string(key.substr(1));
+    if (key.starts_with("\x01ui:")) return "u:" + std::string(key.substr(4));
+    if (!key.empty() && key.front() == '\0') return "c:" + std::string(key.substr(1));
+    return "f:" + std::string(key);
+}
+
+const UiTextures::Texture* UiTextures::resolve(std::string_view name) {
+    if (name.size() < 2 || name[1] != ':') return nullptr;
+    const std::string_view rest = name.substr(2);
+    switch (name[0]) {
+    case 'f': return file(rest);
+    case 'g': return game_file(rest);
+    case 'u': return interface_file(path_from_utf8(rest));
+    case 'p': return picture(path_from_utf8(rest));
+    default: return nullptr; // ("c:": a plugin's scoped content, only its own verified caller loads it)
+    }
 }
 
 void UiTextures::make_room() {
@@ -394,7 +417,7 @@ const UiTextures::Texture* UiTextures::interface_file(const std::filesystem::pat
             input.peek() == std::char_traits<char>::eof()) {
             const auto after_size = std::filesystem::file_size(file, ec);
             const auto after_written = ec ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(file, ec);
-            if (!ec && after_size == size && after_written == written) e = make(std::as_bytes(std::span(bytes)), key);
+            if (!ec && after_size == size && after_written == written) e = make(std::as_bytes(std::span(bytes)), file_name(key), key);
         }
     }
     File& slot = files_[key] = File{std::move(e), lookups_, version};
@@ -460,7 +483,7 @@ const UiTextures::Texture* UiTextures::load_interface_content(std::uint64_t scop
     const std::string_view name(key.data(), key.size());
     auto found = files_.find(name);
     if (found == files_.end()) {
-        auto entry = upload(std::move(*image), std::string(relative));
+        auto entry = upload(std::move(*image), file_name(name), std::string(relative));
         if (!entry) return nullptr;
         make_room();
         found = files_.emplace(std::string(name), File{std::move(entry), 0, std::nullopt}).first;
@@ -479,12 +502,14 @@ void UiTextures::retire(std::unique_ptr<Entry> e) {
         retired_.push_back(std::move(e));
         return;
     }
+    if (!vk_) return; // (a box's names stay: the display may still draw them)
     if (e->set) texture_id_removed(reinterpret_cast<const void*>(e->set));
     // A draw list of the frame being built may hold it: it goes after that frame too.
     vk_->services().ui().retire(*vk_, e->set, std::move(e->texture), 1);
 }
 
-std::unique_ptr<UiTextures::Entry> UiTextures::make(std::span<const std::byte> data, const std::string& what) {
+std::unique_ptr<UiTextures::Entry> UiTextures::make(std::span<const std::byte> data, const std::string& name,
+                                                   const std::string& what) {
     std::string error;
     std::optional<assets::Image> image = assets::is_jpeg(data) ? assets::decode_jpeg(data, &error)
                                                                : assets::decode_texture(data, {}, &error);
@@ -492,14 +517,24 @@ std::unique_ptr<UiTextures::Entry> UiTextures::make(std::span<const std::byte> d
         log::warn("ui art: {}: {}", what, error);
         return nullptr;
     }
-    return upload(assets::to_rgba8(*image), what);
+    if (names_) { // (a box's: the size alone, no pixels kept)
+        auto e = std::make_unique<Entry>();
+        e->info = {names_->id(name), static_cast<int>(image->width), static_cast<int>(image->height)};
+        return e;
+    }
+    return upload(assets::to_rgba8(*image), name, what);
 }
 
-std::unique_ptr<UiTextures::Entry> UiTextures::upload(assets::Image rgba, const std::string& what) {
+std::unique_ptr<UiTextures::Entry> UiTextures::upload(assets::Image rgba, const std::string& name,
+                                                     const std::string& what) {
     rgba.mips.resize(1);
     auto e = std::make_unique<Entry>();
     e->info.width = static_cast<int>(rgba.width);
     e->info.height = static_cast<int>(rgba.height);
+    if (names_) {
+        e->info.id = names_->id(name);
+        return e;
+    }
     if (renderer_) {
         try {
             e->portable.upload(*renderer_, rgba.width, rgba.height, rgba.mips.front());
@@ -510,7 +545,7 @@ std::unique_ptr<UiTextures::Entry> UiTextures::upload(assets::Image rgba, const 
             return nullptr;
         }
     }
-    e->set = vk_->services().ui().upload(*vk_, rgba, e->texture);
+    e->set = vk_->services().ui().upload(*vk_, rgba, e->texture); // (names_, renderer_ or vk_: one of them)
     if (!e->set) {
         log::warn("ui art: no descriptor left for {}", what);
         retire(std::move(e)); // its upload may still be on the GPU
@@ -537,7 +572,7 @@ const UiTextures::Texture* UiTextures::picture(const std::filesystem::path& file
     std::ifstream in(file, std::ios::binary);
     if (in) {
         std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        e = make(std::as_bytes(std::span(bytes)), key);
+        e = make(std::as_bytes(std::span(bytes)), "p:" + generic_path_utf8(file), key);
     } else {
         log::warn("ui art: cannot read {}", key);
     }

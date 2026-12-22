@@ -98,6 +98,8 @@ std::optional<assets::Mesh> mds_mesh(std::span<const std::byte> data, const std:
 WorldObjects::WorldObjects(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir)
     : game_(game), renderer_(render::make_scene_resource<render::ObjectRenderer>(vk, shader_dir)) {}
 
+WorldObjects::WorldObjects(const GameDir& game) : game_(game) {}
+
 WorldObjects::WorldObjects(render::Renderer& renderer, const GameDir& game, const std::filesystem::path&)
     : game_(game), portable_(std::make_unique<render::PortableObjects>(renderer)) {}
 
@@ -108,7 +110,7 @@ void WorldObjects::set_zone(const assets::Zone* zone, std::shared_ptr<const asse
     items_ = std::move(items);
     // Models read the old zone's archives. The object and shadow pipelines stay valid across zones.
     if (renderer_) renderer_->clear_models();
-    else portable_->clear_models();
+    else if (portable_) portable_->clear_models();
     models_.clear();
     pending_missile_emitters_.clear();
     pending_object_emitters_.clear();
@@ -297,7 +299,7 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
     if (base.ends_with("_ACTORDEF")) base.resize(base.size() - 9);
     if (auto it = models_.find(base); it != models_.end()) return it->second.get();
     ModelSource source;
-    resolve_model(base, source, false);
+    resolve_model(base, source, !renderer_ && !portable_); // (without a renderer, a box's: the geometry alone)
     const auto* mesh = source.mesh;
     const auto collision_hull = source.collision_hull;
     const auto& points = source.points;
@@ -325,7 +327,7 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
     }
     model->plant = assets::is_plant(base, *mesh);
     model->fire = !model->plant && assets::is_fire_object(base, *mesh);
-    if (!model->plant) {
+    if (!model->plant && renderer_) {
         // The grass's cover as the zone's own objects give it (assets::append_object_cover): its opaque surfaces,
         // and for a fire everything it draws, for its size.
         assets::cover_triangles(*mesh, nullptr, true, model->cover_surfaces);
@@ -337,9 +339,11 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
         resolve_model(base, retry, true);
         return retry.mesh ? retry.take() : assets::Mesh{};
     };
-    model->gpu = renderer_ ? renderer_->stream_model(source.take(), std::move(source.read), model->shape.radius,
-                                                      std::move(reload))
-                           : portable_->stream_model(source.take(), std::move(source.read), model->shape.radius);
+    // (a box has neither: its models are geometry only, nothing uploaded)
+    if (renderer_)
+        model->gpu = renderer_->stream_model(source.take(), std::move(source.read), model->shape.radius, std::move(reload));
+    else if (portable_)
+        model->gpu = portable_->stream_model(source.take(), std::move(source.read), model->shape.radius);
     if (!source.node_emitters.empty()) {
         model->emitters = std::make_unique<assets::CharacterMesh>();
         model->emitters->emitters = std::move(source.node_emitters);
@@ -728,6 +732,7 @@ void WorldObjects::add_object_emitters(Placed& placed) {
         placed.emitter_actor = ++next_object_actor_;
     }
     const MissileActor actor{placed.emitter_actor, placed.model->emitters.get(), instances_.size() - 1};
+    if (!renderer_ && !portable_) return; // (a box: no emitters)
     if (drawable(placed.model->gpu)) object_actors_.push_back(actor);
     else pending_object_emitters_.push_back({placed.model->gpu, actor});
     object_transforms_.emplace_back(placed.emitter_actor, placed.transform);
@@ -780,7 +785,7 @@ void WorldObjects::set_missiles(const std::vector<game::Missile>& missiles,
         t = glm::scale(t, glm::vec3(m.actor_scale));
         instances_.push_back({model->gpu, t, render::ObjectRenderer::make_motion_key(7, m.serial),
                               render::ObjectRenderer::PlacementPreview::None, true});
-        if (model->emitters) {
+        if (model->emitters && renderer_) {
             const std::uint32_t id = kMissileActorBit | m.serial;
             const MissileActor actor{id, model->emitters.get(), instances_.size() - 1};
             if (drawable(model->gpu)) missile_actors_.push_back(actor);
@@ -806,12 +811,14 @@ void WorldObjects::draw(const render::FrameInfo& frame, const glm::mat4& view_pr
     prepared_ = false;
 }
 
+// Without a renderer (a box), every model counts as drawn.
 bool WorldObjects::drawable(int handle) const {
-    return renderer_ ? renderer_->drawable(handle) : portable_->drawable(handle);
+    if (renderer_) return renderer_->drawable(handle);
+    return !portable_ || portable_->drawable(handle);
 }
 
 std::size_t WorldObjects::visible_pending() const {
-    return renderer_ ? renderer_->visible_pending() : portable_->visible_pending();
+    return renderer_ ? renderer_->visible_pending() : portable_ ? portable_->visible_pending() : 0;
 }
 
 void WorldObjects::append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_projection,
@@ -830,7 +837,7 @@ void WorldObjects::append(std::vector<render::rhi::Draw>& draws, const glm::mat4
 
 void WorldObjects::prepared_fires(std::vector<assets::ZoneFire>& out) const {
     if (renderer_) renderer_->prepared_fires(out);
-    else portable_->prepared_fires(out);
+    else if (portable_) portable_->prepared_fires(out);
 }
 
 void WorldObjects::publish_emitters() {

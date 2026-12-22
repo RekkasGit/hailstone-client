@@ -30,6 +30,7 @@
 #include "core/latest_jobs.h"
 #include "game/spawn_animation.h"
 #include "game/world_state.h"
+#include "render/actor_packs.h"
 #include "render/actor_constants.h"
 #include "render/actor_draw.h"
 #include "render/actor_dress_queue.h"
@@ -519,24 +520,6 @@ private:
         assets::CharacterLookups::Names lookups;
         bool capacity_blocked = false;
         std::shared_ptr<const assets::PackMipSource> source{};
-    };
-    // A spawn's plays of the slots an animation pack gives sets (docs/research/animation-packs.md "Variety"): one
-    // play per OP_Animation the spawn receives (Spawn::action_seq), the choice the same however often it is asked
-    // during that play. Each slot keeps its own count; a Hailstone extension, look-only.
-    class SpawnPackPlays final : public assets::PackChooser {
-    public:
-        explicit SpawnPackPlays(std::minstd_rand& rng) : rng_(&rng) {}
-        void set_play(std::uint32_t seq) { seq_ = seq; }
-        const std::string* choose(std::string_view slot, const assets::PackSet& set) const override;
-    private:
-        struct Slot {
-            bool started = false;
-            std::uint32_t seq = 0, singles = 0, next_combo = 0, sequence = 0;
-            std::string chosen;
-        };
-        std::minstd_rand* rng_;
-        std::uint32_t seq_ = 0;
-        mutable std::map<std::string, Slot, std::less<>> slots_;
     };
     struct DebugClip {
         std::shared_ptr<const assets::AnimationClip> clip;

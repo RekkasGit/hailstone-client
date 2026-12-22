@@ -8,6 +8,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -33,6 +34,7 @@
 #include "render/portable_zone.h"
 #include "render/post_settings.h"
 #include "render/renderer.h"
+#include "render/target_ring.h"
 #include "render/weather_look.h"
 #include "render/device_status.h"
 #include "ui/imgui_renderer.h"
@@ -64,6 +66,8 @@ struct Recorder {
     std::vector<std::uint64_t> freed_buffers, freed_textures;
     std::vector<Draw> commands;
     std::vector<Status> results;
+    std::optional<Rings> rings; // the last frame's target rings, as the module was given them
+    std::optional<Flora> flora; // and its flora
 
     bool reject_upload(Error& error) {
         ++uploads;
@@ -103,6 +107,8 @@ struct Recorder {
         r.msaa = frame.msaa;
         r.commands.clear();
         if (frame.count) r.commands.assign(frame.draws, frame.draws + frame.count);
+        r.rings = frame.rings ? std::optional<Rings>(*frame.rings) : std::nullopt;
+        r.flora = frame.flora ? std::optional<Flora>(*frame.flora) : std::nullopt;
         const auto result = index < r.results.size() ? r.results[index] : Status::Ok;
         if (result == Status::Ok && frame.capture) frame.capture[0] = 42;
         return result;
@@ -513,7 +519,7 @@ TEST_CASE("Portable renderer zone: post settings, reverse depth, transient zone 
     auto build = [&] {
         std::vector<Draw> draws;
         return passes.compose(draws, scene, 0, camera, projection, 640, 360, 0, options,
-                              {}, grade, day, 0.25f, {}, frame)->post;
+                              {}, grade, day, 0.25f, frame)->post;
     };
     passes.set_zone_post_effects({1.0f, 0.0f, 0.25f, 0.5f, 1.0f, 0.75f}, 0x123456u);
     auto p = build();
@@ -587,7 +593,7 @@ TEST_CASE("Portable renderer zone: atmosphere uses the native sky rays, star rot
         std::vector<Draw> draws(1);
         draws[0].light[15] = 7;
         return passes.compose(draws, scene, 0, camera, projection, 1280, 720, 1028.5, options, light,
-                              {}, day, storm, {}, frame);
+                              {}, day, storm, frame);
     };
     const auto* fx = compose();
     const auto& c = fx->clouds;
@@ -656,7 +662,7 @@ TEST_CASE("Portable renderer zone: cloud cover, scaled targets, wind and history
         std::vector<Draw> draws(1);
         draws[0].light[15] = 7;
         return passes.compose(draws, target, 0, camera, projection, 1281, 719, seconds, options, {},
-                              {}, day, storm, {}, frame)->clouds;
+                              {}, day, storm, frame)->clouds;
     };
     auto c = compose(scene, 4096.5);
     CHECK(c.extent[0] == 401); // 1281 * 0.625 rounds to 801, then half rounded up.
@@ -807,46 +813,52 @@ TEST_CASE("Portable renderer zone: independent water and shadow passes reset on 
     CHECK(build()->reset_history == 1);
 }
 
-TEST_CASE("Portable renderer zone: shadow cascades skip grass outside each tile's scissor") {
+TEST_CASE("Portable effects: the flora's shadow cascades land in the atlas quarters the module's lookup reads") {
     Recorder recorder;
     auto renderer = recorder.open();
     assets::Zone zone;
     render::PortableZone scene(renderer, zone);
     render::FlyCamera camera;
+    camera.position = {3, 4, 5};
     render::SceneOptions options;
     options.shadow_size = 2048;
     render::SceneLighting light;
     light.light = glm::vec4(1.0f);
-    // Straight down from the sun, looking along +X from the eye. Two small
-    // tiles are in separate slices, a third spans the gap between them.
-    const std::array<render::Box, 3> tiles{{
-        {{10, -1, 0}, {12, 1, 1}},
-        {{330, -1, 0}, {332, 1, 1}},
-        {{10, -1, 0}, {332, 1, 1}},
-    }};
-    std::vector<Draw> draws(4);
-    for (std::size_t i = 0; i < draws.size(); ++i) {
-        draws[i].light[15] = i < tiles.size() ? 5.0f : 4.0f;
-        draws[i].vertices.id = i + 1;
-        draws[i].blend = i == 1 ? Blend::Cutout : Blend::Opaque;
-    }
-    render::PortableEffects passes;
+    light.to_light = glm::vec4(glm::normalize(glm::vec3(0.3f, 0.2f, 1.0f)), 0.0f);
     const auto projection = render::scene_projection(camera, 640, 360, 1200);
-    const auto* fx = passes.compose(draws, scene, 0, camera, projection, 640, 360, 0,
-                                     options, light, {}, {}, 0, tiles);
-    REQUIRE(draws.size() == fx->shadow_count + 4);
-    std::array<unsigned, 4> masks{};
-    for (std::size_t i = 0; i < fx->shadow_count; ++i) {
-        const auto& d = draws[i];
-        const auto cascade = d.x / 2048 + 2 * (d.y / 2048);
-        REQUIRE(cascade < 4);
-        masks.at(static_cast<std::size_t>(d.vertices.id - 1)) |= 1u << cascade;
+    std::vector<Draw> draws(1);
+    draws[0].light[15] = 4; // an actor: a caster in every cascade
+    draws[0].vertices.id = 1;
+    render::PortableEffects passes;
+    const auto* fx = passes.compose(draws, scene, 0, camera, projection, 640, 360, 0, options, light, {}, {}, 0);
+    REQUIRE(fx->shadow_count > 0);
+    render::SceneLighting flora;
+    passes.atlas_shadows(flora);
+    CHECK(flora.shadow_params.x == 1.0f);
+    CHECK(flora.shadow_params.y == doctest::Approx(1.0f / 4096.0f));
+    CHECK(glm::vec3(flora.shadow_origin) == camera.position);
+    CHECK(flora.shadow_splits == glm::make_vec4(fx->data[10]));
+    for (int c = 0; c < 4; ++c) {
+        // rhi_shared.glsl's shadowAt: the cascade's rows, then its quarter of the atlas.
+        const glm::vec4 p(camera.position + camera.forward() * (5.0f + 40.0f * static_cast<float>(c)), 1.0f);
+        const int row = 52 + c * 3;
+        const glm::vec3 ndc(glm::dot(glm::make_vec4(fx->data[row]), p), glm::dot(glm::make_vec4(fx->data[row + 1]), p),
+                            glm::dot(glm::make_vec4(fx->data[row + 2]), p));
+        const glm::vec2 origin(static_cast<float>(c & 1) * 0.5f, static_cast<float>(c >> 1) * 0.5f);
+        const glm::vec2 atlas = origin + glm::vec2(ndc) * glm::vec2(0.25f, -0.25f) + 0.25f;
+        // flora.frag's and lawn.frag's blade_shadow: q.xy * 0.5 + 0.5 and q.z.
+        const glm::vec4 s = flora.shadow_view_proj[static_cast<std::size_t>(c)] * p;
+        const glm::vec3 q = glm::vec3(s) / s.w;
+        CHECK(q.x * 0.5f + 0.5f == doctest::Approx(atlas.x).epsilon(1e-4));
+        CHECK(q.y * 0.5f + 0.5f == doctest::Approx(atlas.y).epsilon(1e-4));
+        CHECK(q.z == doctest::Approx(ndc.z).epsilon(1e-4));
     }
-    CHECK(masks[0] == 0b0001u);
-    CHECK(masks[1] == 0b0100u);
-    CHECK(masks[2] == 0b0111u);
-    CHECK(masks[3] == 0b1111u); // No pose bounds. Never guess an actor's reach.
-    for (std::size_t i = 0; i < 4; ++i) CHECK(draws[fx->shadow_count + i].vertices.id == i + 1);
+    // No shadow drawn: none for the flora either.
+    options.shadow_size = 0;
+    draws.assign(1, draws.back());
+    passes.compose(draws, scene, 0, camera, projection, 640, 360, 0, options, light, {}, {}, 0);
+    passes.atlas_shadows(flora);
+    CHECK(flora.shadow_params.x == 0.0f);
 }
 
 TEST_CASE("Portable renderer zone: empty zones and invalid parts emit no draws or empty buffers") {
@@ -1112,4 +1124,154 @@ TEST_CASE("Portable renderer: a client recovers between frames and preserves sce
     renderer.set_msaa(1);
     CHECK(draw_frame());
     CHECK(r.msaa == 1);
+}
+
+TEST_CASE("Portable renderer: the target rings reach the module with their places in the draw list checked") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    std::array draws{upload(renderer), upload(renderer)};
+    Rings rings{};
+    rings.count = 1;
+    rings.world_end = 1;
+    rings.draw_at = 2; // after the last draw
+    rings.rings[0].feet[3] = 3.0f;
+    const auto submit = [&] { return renderer.present(64, 64, draws, clear, {}, nullptr, &rings); };
+    REQUIRE(submit());
+    REQUIRE(recorder.rings);
+    CHECK(recorder.rings->count == 1);
+    CHECK(recorder.rings->world_end == 1);
+    CHECK(recorder.rings->draw_at == 2);
+    CHECK(recorder.rings->rings[0].feet[3] == 3.0f);
+    // None to draw: the module is given none.
+    rings.count = 0;
+    REQUIRE(submit());
+    CHECK_FALSE(recorder.rings);
+    REQUIRE(renderer.present(64, 64, draws, clear));
+    CHECK_FALSE(recorder.rings);
+    rings.count = 1;
+    rings.world_end = 3; // past the list
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
+    rings.world_end = 2;
+    rings.draw_at = 1; // drawn before the depth they lie on is copied
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
+    rings.draw_at = 2;
+    rings.count = Rings::kMax + 1;
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
+}
+
+TEST_CASE("Target rings: either renderer's instance, and the module's block with its view and places") {
+    render::TargetRing ring;
+    ring.feet = {1, 2, 3};
+    ring.radius = 5.0f;
+    ring.color = {0.25f, 0.5f, 0.75f, 0.9f};
+    ring.width = 0.2f;
+    ring.spin = 1.5f;
+    ring.facing = -0.5f;
+    ring.pulse = 0.3f;
+    ring.flash = 0.4f;
+    ring.xray = 0.2f;
+    ring.glow = 0.6f;
+    const Ring packed = render::ring_instance(ring);
+    CHECK(glm::make_vec4(packed.feet) == glm::vec4(1, 2, 3, 5));
+    CHECK(glm::make_vec4(packed.color) == ring.color);
+    CHECK(glm::make_vec4(packed.shape) == glm::vec4(0.2f, 1.5f, -0.5f, 1.0f + 0.6f * 5.0f)); // the height range
+    CHECK(glm::make_vec4(packed.cues) == glm::vec4(0.3f, 0.4f, 0.2f, 0.6f));
+
+    render::TargetRingBatch batch;
+    batch.add(ring);
+    batch.add(ring);
+    render::TargetRingView view;
+    view.view_proj[3][0] = 7.0f;
+    view.camera = {10, 20, 30};
+    view.forward = {0, 1, 0};
+    view.near_plane = 0.5f;
+    view.far_plane = 900.0f;
+    view.haze = {0.1f, 0.2f, 1.0f, 0.4f};
+    Rings out{};
+    out.count = 7; // replaced
+    render::fill_rings(view, batch, 4, 9, out);
+    CHECK(out.count == 2);
+    CHECK(out.view_proj[12] == 7.0f); // column-major, as a draw's transform
+    CHECK(glm::make_vec3(out.camera) == view.camera);
+    CHECK(glm::make_vec3(out.forward) == view.forward);
+    CHECK(glm::make_vec4(out.haze) == view.haze);
+    CHECK(out.near_plane == 0.5f);
+    CHECK(out.far_plane == 900.0f);
+    CHECK(out.world_end == 4);
+    CHECK(out.draw_at == 9);
+    CHECK(std::memcmp(&out.rings[1], &packed, sizeof(Ring)) == 0);
+    // The rings never go before the depth they lie on is copied.
+    render::fill_rings(view, batch, 6, 2, out);
+    CHECK(out.draw_at == 6);
+}
+
+TEST_CASE("Portable effects: compose's map follows each draw to its new place, the blended after every solid one") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    assets::Zone zone;
+    render::PortableZone scene(renderer, zone);
+    render::FlyCamera camera;
+    render::PortableEffects passes;
+    render::SceneOptions options;
+    options.shadow_size = 0;
+    const auto projection = render::scene_projection(camera, 640, 360, 1000.0f);
+    std::vector<Draw> draws;
+    const Blend blends[]{Blend::Alpha, Blend::Opaque, Blend::Additive, Blend::Cutout, Blend::Opaque};
+    for (std::uint32_t i = 0; i < std::size(blends); ++i) {
+        auto& d = draws.emplace_back(upload(renderer));
+        d.blend = blends[i];
+        d.first_index = i; // which draw it was
+    }
+    const auto before = draws;
+    REQUIRE(passes.compose(draws, scene, 0, camera, projection, 640, 360, 0, options, {}, {}, {}, 0.0f));
+    REQUIRE(draws.size() == before.size()); // no shadow or reflection passes here
+    for (std::size_t i = 0; i < before.size(); ++i)
+        CHECK(draws[passes.composed_index(i)].first_index == before[i].first_index);
+    CHECK(passes.blended_begin() == 3);
+    for (std::uint32_t i = 0; i < draws.size(); ++i)
+        CHECK((draws[i].blend == Blend::Opaque || draws[i].blend == Blend::Cutout) == (i < passes.blended_begin()));
+    CHECK(passes.composed_index(before.size()) == draws.size()); // past the last
+}
+
+TEST_CASE("Portable renderer: the flora reaches the module with its pictures as the device names them") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    std::array draws{upload(renderer)};
+    const auto picture = renderer.texture(1, 1, pixel);
+    const auto native = recorder.image.id;
+    REQUIRE(native != picture.id);
+    std::array<float, 8> lighting{};
+    std::array<float, 40> frame{};
+    std::array<std::byte, 2 * Flora::kPlantBytes> plants{};
+    Flora flora{};
+    flora.lighting = lighting.data();
+    flora.lighting_bytes = sizeof(lighting);
+    flora.frame = frame.data();
+    flora.frame_bytes = sizeof(frame);
+    flora.plants = plants.data();
+    flora.plant_count = 2;
+    flora.textures[0] = picture;
+    flora.texture_count = 1;
+    flora.draws[0] = {0, 12, 0, 2, {}};
+    flora.draw_count = 1;
+    flora.draw_at = 1; // after the last draw
+    const auto submit = [&] { return renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, &flora); };
+    REQUIRE(submit());
+    REQUIRE(recorder.flora);
+    CHECK(recorder.flora->textures[0].id == native);
+    CHECK(recorder.flora->plant_count == 2);
+    CHECK(recorder.flora->draws[0].count == 2);
+    // None to draw: the module is given none.
+    flora.draw_count = 0;
+    REQUIRE(submit());
+    CHECK_FALSE(recorder.flora);
+    flora.draw_count = 1;
+    flora.draws[0].count = 3; // past the instances
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
+    flora.draws[0].count = 2;
+    flora.draw_at = 2; // past the list
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
+    flora.draw_at = 1;
+    flora.textures[0].id = 999999; // not a texture the renderer holds
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
 }

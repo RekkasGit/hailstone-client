@@ -279,6 +279,8 @@ int ClientApp::run() {
             conn_->set_game_steps(std::move(steps));
         }
 
+        // Before the update's laps: it times itself as its own section ("box stream applied", step 3e).
+        update_box_shown(); // (before update_connection: an attached box's copy goes into conn_ here)
         // The Update phase's sections, for the hitch log: a zone's load runs in update_connection, a new race's
         // model is built in the spawns' smoothing (CreatePlayerActor's model choice).
         core::frame_sections::Lap update_lap;
@@ -582,7 +584,8 @@ int ClientApp::run() {
         }
         if (draw_hud && ui_.visible() && screen_ == Screen::InGame && conn_) market_ui_.draw_confirmation_fallback(*conn_);
         if (draw_hud)
-            window_.set_text_input(std::exchange(web_text_input_, false) && ui_.visible()); // a page that has the keys
+            // a page that has the keys, or a shown box's field (app/box_remote_input.h)
+            window_.set_text_input((std::exchange(web_text_input_, false) || box_input_.keyboard()) && ui_.visible());
         settle_frame_.ui = true; // UI maintenance ran; loading/settling presentations are always visible
         if (draw_hud && screen_ == Screen::InGame && zone_settling() && !loading_under_question_)
             ui::loading_overlay(loading_view_);
@@ -745,7 +748,7 @@ int ClientApp::run() {
             update_guide();
             spell_particles_->prepare();
         }
-        if (actor_emitters_ && actor_renderer_ && ((in_world && conn_) || pre_game)) {
+        if (actor_emitters_ && (actor_renderer_ || portable_actors_) && ((in_world && conn_) || pre_game)) {
             // The reader is set when the zone's library changes, not every frame; it reads in the texture loader's job.
             if (emitter_reader_library_ != actor_library_) {
                 emitter_reader_library_ = actor_library_;
@@ -1223,12 +1226,26 @@ void ClientApp::report_world_geometry() {
     world_decals_recorded_.clear();
 }
 
+const DrawnActors* ClientApp::drawn_actors() const {
+    // Made again only when the renderer is another (a zone's load), so a view taken earlier in the frame stays good.
+    if (actor_renderer_) {
+        if (!vulkan_drawn_ || vulkan_drawn_->renderer() != actor_renderer_.get()) vulkan_drawn_.emplace(*actor_renderer_);
+        return &*vulkan_drawn_;
+    }
+    if (portable_actors_) {
+        if (!portable_drawn_ || portable_drawn_->renderer() != portable_actors_.get())
+            portable_drawn_.emplace(*portable_actors_);
+        return &*portable_drawn_;
+    }
+    return nullptr;
+}
+
 void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, const glm::vec3& eye) {
     update_particle_set(in_game); // Hailstone: the particle set that follows the player's grouping
-    if (actor_emitters_ && actor_renderer_ && ((in_game && conn_) || pre_game)) {
-        actor_emitter_list_.clear();
+    if (actor_emitters_ && (actor_renderer_ || portable_actors_) && ((in_game && conn_) || pre_game)) {
         const auto& world = pre_game ? *pre_game_world_ : conn_->world();
-        const auto* actors = actor_renderer_.get();
+        // Either renderer's actors as drawn this frame: Vulkan's, or Direct3D 12's (app/drawn_actors.h).
+        const DrawnActors* actors = drawn_actors();
         // Widen model bounds to keep particles in view beyond the actor. Missiles and objects always emit.
         constexpr float kEmitterViewMargin = 30.0f;
         const bool hold = particle_offscreen_hold_ && emitter_view_proj_.has_value();
@@ -1238,22 +1255,12 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
         auto in_view = [&](std::uint32_t id) {
             glm::vec3 center;
             float radius = 0.0f;
-            if (!hold || !actors->spawn_bounds(id, center, radius)) return true;
+            if (!hold || !actors->bounds(id, center, radius)) return true;
             radius += kEmitterViewMargin;
             if (!render::box_in_frustum(frustum, render::sphere_box(center, radius))) return false;
             return !classic_reach || glm::dot(center - eye, ahead) - radius <= 500.0f;
         };
-        actor_glow_list_.clear();
-        for (const auto& [id, spawn] : world.spawns) {
-            const auto* hands = actors->hand_pose(id);
-            const auto* mesh = hands ? hands->mesh : actors->drawn_mesh(id);
-            if (!mesh || (mesh->emitters.empty() && mesh->glows.empty())) continue;
-            ActorEmitters::Actor actor{id, mesh, hands ? actors->standing(*hands) : actors->drawn_standing(id),
-                                       hands ? 1.0f : actors->drawn_alpha(id), hands || in_view(id),
-                                       spawn.particle_radius, spawn.incarnation, hands != nullptr};
-            if (!mesh->emitters.empty()) actor_emitter_list_.push_back(actor);
-            if (!mesh->glows.empty()) actor_glow_list_.push_back(actor);
-        }
+        collect_effect_actors(world, *actors, in_view, actor_emitter_list_, actor_glow_list_);
 
         const WorldObjects* objects = in_game ? world_objects_.get() : nullptr;
         if (objects) {
@@ -1263,13 +1270,12 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
         ActorEmitters::BoneWorld bones = [actors, objects](std::uint32_t id, int bone, glm::mat4& w) {
             if (id & WorldObjects::kMissileActorBit) return objects && bone == 0 && objects->missile_transform(id, w);
             if (id & WorldObjects::kObjectActorBit) return objects && bone == 0 && objects->object_transform(id, w);
-            return actors->effect_bone(id, bone, w);
+            return actors->bone(id, bone, w);
         };
         if (in_game && conn_) update_level_effects(*conn_);
         actor_emitters_->update(dt, actor_emitter_list_, bones, eye,
                                 [actors](std::uint32_t id, std::string_view code, float& time) {
-                                    if (auto* hands = actors->hand_pose(id)) return actors->playing(*hands, code, time);
-                                    return actors->drawn_playing(id, code, time);
+                                    return actors->playing(id, code, time);
                                 });
         actor_emitters_->simulate_async(dt, bones);
         if (actor_glows_) {
@@ -1277,7 +1283,7 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
             actor_glows_->update(dt, actor_glow_list_, bones,
                                  [actors](std::uint32_t id, const assets::AnimationClip*& clip, float& time,
                                           bool& loop, float& scale, std::optional<assets::SequenceBlend>& from) {
-                                     return actors->drawn_clip(id, clip, time, loop, scale, from);
+                                     return actors->clip(id, clip, time, loop, scale, from);
                                  });
             actor_glows_->request_textures();
         }
@@ -1355,14 +1361,17 @@ void ClientApp::update_level_effects(net::GameConnection& conn) {
     // spell point (ActorEmitters::start_effect). A cue for a spawn not drawn, a slot its model lacks or an effect
     // not in the file starts nothing.
     const auto cues = conn.take_level_effect_cues();
-    if (!actor_emitters_ || !actor_renderer_ || !spell_particles_) return;
+    if (!actor_emitters_ || !(actor_renderer_ || portable_actors_) || !spell_particles_) return;
+    // Direct3D 12 (no actor_renderer_): SpellParticles reads the points from the portable actors it is given.
     const render::ActorRenderer* actors = actor_renderer_.get();
     SpellParticles* points = spell_particles_.get();
+    if (!actors) points->set_portable_actors(portable_actors_.get());
     // Set again only when what they reach is made again (a zone's load), not every frame.
-    if (level_effects_wired_ != std::tuple{actor_emitters_.get(), actors, points}) {
-        level_effects_wired_ = {actor_emitters_.get(), actors, points};
+    const void* drawn_by = actors ? static_cast<const void*>(actors) : portable_actors_.get();
+    if (level_effects_wired_ != std::tuple{actor_emitters_.get(), drawn_by, points}) {
+        level_effects_wired_ = {actor_emitters_.get(), drawn_by, points};
         actor_emitters_->set_point_world([actors, points](std::uint32_t id, int point, glm::mat4& world) {
-            const auto m = points->spell_point_world(*actors, id, point);
+            const auto m = actors ? points->spell_point_world(*actors, id, point) : points->spell_point_world(id, point);
             if (m) world = *m;
             return m.has_value();
         });

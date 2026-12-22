@@ -122,8 +122,9 @@ const rhi::Effects* PortableEffects::compose(
     std::vector<rhi::Draw>& scene, PortableZone& zone, std::size_t first_instance,
     const FlyCamera& camera, const glm::mat4& projection, int width, int height, double seconds,
     const SceneOptions& options, const SceneLighting& light, const ColorGrade& grade,
-    const Daylight& sky, float storm, std::span<const Box> foliage_bounds, PortableSkyFrame atmosphere) {
+    const Daylight& sky, float storm, PortableSkyFrame atmosphere) {
     effects_ = {};
+    atlas_shadows_.reset();
     passes_.clear();
     auto put = [&](int i, const glm::vec4& value) { std::copy_n(glm::value_ptr(value), 4, effects_.data[i]); };
     auto matrix = [&](int i, const glm::mat4& m) {
@@ -200,15 +201,6 @@ const rhi::Effects* PortableEffects::compose(
     auto instances = [&](const glm::mat4& view, const Frustum* shadow) {
         for (auto i = first_instance; i < scene.size(); ++i) {
             if (!solid(scene[i])) continue;
-            // Like FloraRenderer, the lawn and radial plants receive the
-            // scene's shadows but don't cast or appear in the water pass.
-            if (scene[i].light[15] == 5.0f && scene[i].light[5] != 0.0f) continue;
-            if (shadow && i - first_instance < foliage_bounds.size() && scene[i].light[15] == 5.0f) {
-                // The CPU-expanded mesh includes every blade and plant tip.
-                // Allow one world unit of slack at the clip planes.
-                const auto& b = foliage_bounds[i - first_instance];
-                if (!box_in_frustum(*shadow, {b.min - 1.0f, b.max + 1.0f})) continue;
-            }
             auto& d = passes_.emplace_back(scene[i]);
             glm::mat4 model(1.0f);
             if (d.light[15] == 10.0f) {
@@ -220,15 +212,8 @@ const rhi::Effects* PortableEffects::compose(
             if (!shadow) d.light[15] += 16.0f;
         }
     };
-    const auto wind = wind_at(seconds, storm);
-    const auto blade_time = static_cast<float>(std::fmod(seconds, 4096.0));
-    for (auto& d : scene) {
+    for (auto& d : scene)
         if (d.light[15] == 0.0f) d.light[15] = d.blend == rhi::Blend::Additive ? 6.0f : 1.0f;
-        if (d.light[15] == 5.0f && d.light[5] != 0.0f) {
-            std::copy_n(glm::value_ptr(wind), 4, d.light);
-            d.light[4] = blade_time;
-        }
-    }
     if (tile && glm::vec3(light.light) != glm::vec3(0.0f)) {
         // Match the full renderer's frustum splits and texel snapping. Pack its
         // four layers into a single D32 atlas, top row first on every device.
@@ -270,7 +255,10 @@ const rhi::Effects* PortableEffects::compose(
             }
         }
         effects_.shadow_count = static_cast<std::uint32_t>(passes_.size());
-        if (effects_.shadow_count) effects_.shadow_size = 2 * tile;
+        if (effects_.shadow_count) {
+            effects_.shadow_size = 2 * tile;
+            atlas_shadows_ = AtlasShadows{maps, tile, camera.position, view.forward};
+        }
     }
     if (plane && options.quality.reflections) {
         auto reflection = glm::mat4(1.0f);
@@ -331,10 +319,41 @@ const rhi::Effects* PortableEffects::compose(
     auto early = [](const rhi::Draw& d) {
         return solid(d) || d.light[15] == 7.0f || d.light[15] == 8.0f;
     };
-    for (const auto& d : scene) if (early(d)) passes_.push_back(d);
-    for (const auto& d : scene) if (!early(d)) passes_.push_back(d);
+    order_.assign(scene.size(), 0);
+    for (std::size_t i = 0; i < scene.size(); ++i)
+        if (early(scene[i])) {
+            order_[i] = static_cast<std::uint32_t>(passes_.size());
+            passes_.push_back(scene[i]);
+        }
+    blended_begin_ = static_cast<std::uint32_t>(passes_.size());
+    for (std::size_t i = 0; i < scene.size(); ++i)
+        if (!early(scene[i])) {
+            order_[i] = static_cast<std::uint32_t>(passes_.size());
+            passes_.push_back(scene[i]);
+        }
     scene.swap(passes_);
     return &effects_;
+}
+
+void PortableEffects::atlas_shadows(SceneLighting& lighting) const {
+    if (!atlas_shadows_) {
+        lighting.shadow_params = glm::vec4(0.0f);
+        return;
+    }
+    const auto& a = *atlas_shadows_;
+    ShadowCascades cascades = a.cascades;
+    for (std::uint32_t c = 0; c < kShadowCascades; ++c) {
+        // The quarter's corner (x right, y down), as compose packs the cascades and rhi_shared.glsl's shadowAt reads
+        // them: atlas = corner + (0.25, -0.25) * ndc + 0.25, which is (shader's q) * 0.5 + 0.5.
+        const glm::vec2 corner(static_cast<float>(c & 1u) * 0.5f, static_cast<float>(c >> 1) * 0.5f);
+        glm::mat4 to_atlas(1.0f);
+        to_atlas[0][0] = 0.5f;
+        to_atlas[1][1] = -0.5f;
+        to_atlas[3][0] = 2.0f * corner.x - 0.5f;
+        to_atlas[3][1] = 2.0f * corner.y - 0.5f;
+        cascades.view_proj[c] = to_atlas * a.cascades.view_proj[c];
+    }
+    set_shadows(lighting, cascades, 2 * a.tile, a.camera, a.forward);
 }
 
 } // namespace hailstone::render

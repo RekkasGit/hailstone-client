@@ -127,7 +127,6 @@ struct SurfacePixel {
     nointerpolation float kind : TEXCOORD3;
     float4 tint : COLOR;
 };
-#include "rhi_foliage.glsl"
 SurfacePixel surfaceVertex(float3 position : POSITION, float2 uv : TEXCOORD, float4 color : COLOR,
                            float4 normalSky : NORMAL) {
     SurfacePixel result;
@@ -136,10 +135,6 @@ SurfacePixel surfaceVertex(float3 position : POSITION, float2 uv : TEXCOORD, flo
     result.world = position;
     result.normalSky = normalSky;
     result.kind = directional.w;
-    if (result.kind == 5.0 && special.y != 0.0) {
-        moveFoliage(result.world, result.normalSky, uv, ambient, special);
-        result.position = mul(transform, float4(result.world, 1.0));
-    }
     if (result.kind == 10.0 || result.kind == 26.0) {
         float4 p = float4(position, 1.0);
         float3 n = result.normalSky.xyz;

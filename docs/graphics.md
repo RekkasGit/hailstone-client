@@ -72,7 +72,11 @@ The tests and the GPU lab link the module directly.
 Vulkan is what to compare it with. It never starts a Vulkan device.
 
 The client builds the frame as a list of `rhi::Draw` (`src/app/client_app_portable.cpp` and `src/render/portable_*`):
-textured zones and props, actors skinned on the CPU, particles, weather, foliage, the horizon and the UI. With modern
+textured zones and props, actors skinned on the CPU, particles, weather, the horizon and the UI. What the client
+reads of the characters as drawn (a model, a bone, where a name hangs, a rider's seat, the effects' meshes and clips) it
+asks through `app/drawn_actors.h`, which either renderer's actors answer: the portable actors or the Vulkan actor
+renderer. Nameplates, missiles, the camera on a mount or sitting, `/facepick`, the ring's size and the effects on
+characters work the same with both. With modern
 lighting, `portable_effects.cpp` puts the shadow and reflection draws first and fills in `rhi::Effects`. The module
 (`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades, planar
 reflections, water that refracts the scene, the Vulkan renderer's sky, volumetric clouds, ambient occlusion, bloom, SMAA,
@@ -85,7 +89,7 @@ What it leaves out or does more simply:
 | Light | The 13 nearest lamps. No shadows from lamps, no probe grid, no ray-traced light |
 | Surfaces | Simpler materials, wetness and reflections. The armour dye sliders have no effect |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
-| Effects | No actor glow, level-up emitter, target ring, marks on the ground or add-on geometry |
+| Effects | No marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No cached HUD, no 3D item previews. Nameplates are hidden by the cached line of sight, not by depth |
 | Cost | Characters are skinned on the CPU, so a crowd costs more. Textures are kept in memory for a lost device |
 
@@ -96,7 +100,17 @@ A lost device is replaced between frames: `render::Renderer` keeps every buffer 
 with SPIRV-Cross (built for the host when `HAILSTONE_SPIRV_CROSS` names none) and compiles that with the Windows SDK's
 `fxc` (`HAILSTONE_FXC`; `tools/docker/fxc.sh` runs it under Wine). The shaders end up inside the module. FXC takes less than
 glslang does, so a change to a shared shader can pass on Linux and fail there: build the module after one. The register
-layout in `src/render/d3d12/post_pipelines.inc` follows the GLSL bindings. The scene's own shaders are in
+layout in `src/render/d3d12/post_pipelines.inc` follows the GLSL bindings. The target ring is drawn the same way, from
+`shaders/target_ring.vert` and `target_ring.frag` (built again with `HAILSTONE_CONVENTIONAL_DEPTH`, since the module's
+depth is conventional, 1 far): the client hands the module the rings with the frame (`rhi::Rings`) and two places in the
+draw list, and the module copies the world's depth before the first character (with `rhi_reverse.frag`, as reverse Z from
+sample zero) and draws the rings after the opaque characters (`src/render/d3d12/ring_passes.inc`). The flora and the lawn are drawn the same
+way, from `shaders/flora.*` and `lawn.*` at shader model 5.1 (`HAILSTONE_FLORA_TEXTURES` gives the pictures a fixed
+array and one sampler, `HAILSTONE_DISPLAY_CLASSIC` writes the classic scene's display values): the client chooses the
+plants with the Vulkan renderer's own code (`render::FloraSelection`, `render/portable_flora.h`) and hands the module
+the instances, the frame's `SceneLighting` and the pictures (`rhi::Flora`); the module draws them after the rings. Its
+shadow atlas is read as a one-slice array, the cascade matrices the client gives landing in its quarters
+(`PortableEffects::atlas_shadows`), so `blade_shadow` needs no change (`src/render/d3d12/flora_passes.inc`). The scene's own shaders are in
 `src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
 machine but the driver's own pipelines.
 
@@ -120,6 +134,7 @@ everything in that table holds, and it leaves out more:
 | Scale | Always drawn at full size: no FSR |
 | Sky and clouds | The shared shader's simpler ones, without the cloud march |
 | Water | Reflections and waves, but nothing of the scene behind it |
+| Ground | No grass, flowers or lawn, and no ring under the target: the module does not draw `rhi::Flora` or `rhi::Rings` yet |
 | Post | A small bloom, and a simple darkening where surfaces meet in place of ambient occlusion. No dither |
 
 The module (`src/render/opengl/backend.cpp`) draws in a buffer of its own and copies that to the window. It links no
@@ -778,6 +793,10 @@ A loss during its rebuild, or within 20 seconds after, puts the settings back as
 `hailstone.ini` too, so the next start does not lose the device the same way) and is then counted as usual.
 An upscaler add-on is unloaded with the old device and loaded again for the new one, from its first call, so Apply
 can switch to, from or between add-ons. Apply checks the proposed upscaler against the current server rules first.
+The Advanced rendering quality set is the character's own (the sample count, the upscaler and ray-traced lighting are
+shared). The renderer is made at the login screen with `hailstone.ini`'s, so entering the world as a character whose
+set differs makes it again with the character's, as an Apply, behind the world entry's loading screen; leaving for
+the login screen makes it again with `hailstone.ini`'s. Apply is then left for the player's own changes.
 If creating the device exhausts its retries, the client retries with the previous settings. A driver reset on its
 own uses the last applied provider, even if the player has selected another one for later. The safe settings after
 a second lost device still wait for a restart. The texture pack, UI scale and shared memory are not the renderer's and
@@ -1647,6 +1666,9 @@ within `kFloraReach` (400 units) of the camera. Each is one quad or two crossed 
 - **Modern lighting**, as the zone around them, shadows included.
 - **Classic lighting**: the scene's ambient and half its sun.
 
+Direct3D 12 draws the same plants with the same shaders ("Direct3D 12" above). With no motion target there, the
+plants give the temporal resolve no motion of their own.
+
 They take the terrain's colour with `*INHERITVERTEXCOLOR`, write depth in the scene's opaque part, shrink into the
 ground over the reach's last fifth, and cast no shadows.
 
@@ -1893,7 +1915,9 @@ Hailstone's own (the original turns four UV-animated circles).
 #### Target ring: drawing on the ground
 
 The ring shares the world decals' depth snapshot (`VkContext::begin_depth_projectors`), taken after the zone
-depth and opaque objects, before characters and spawn boxes. A surface less than 60 degrees from level within
+depth and opaque objects, before characters and spawn boxes. Direct3D 12 takes its own copy at the same place and
+draws the ring with the same shaders ("Direct3D 12" above); there it goes after every solid draw, before anything
+blended. A surface less than 60 degrees from level within
 1 + 0.6 radii above or below the feet takes the ring, so it follows slopes and steps.
 
 After opaque characters and spawn boxes, the ring tests its projected depth against the live depth buffer.

@@ -48,6 +48,10 @@ class WorldObjects {
 public:
     WorldObjects(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir);
     WorldObjects(render::Renderer& renderer, const GameDir& game, const std::filesystem::path& shader_dir);
+    // Without a renderer (a box, app/box_app.h): the doors and objects collide, pick and stand as with one, but
+    // their models are read as geometry only (no textures, emitters or grass cover), nothing is uploaded, and the
+    // drawing calls do nothing. Every model counts as drawn.
+    explicit WorldObjects(const GameDir& game);
     ~WorldObjects();
 
     // A new zone: forgets every model (they come from the zone's archives).

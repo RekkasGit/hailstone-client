@@ -28,7 +28,7 @@
 #include "render/ambient_probe.h"
 #include "render/portable_effects.h"
 #include "app/spell_particles.h"
-#include "render/portable_foliage.h"
+#include "render/portable_flora.h"
 #include "render/portable_fx.h"
 #include "render/portable_horizon.h"
 #include "game/spells.h"
@@ -208,7 +208,7 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
     std::optional<GameDir> fx_game;
     std::unique_ptr<app::ZoneParticles> zone_particles;
     std::unique_ptr<app::SpellParticles> spells;
-    std::unique_ptr<render::PortableFoliage> foliage;
+    std::unique_ptr<render::PortableFlora> foliage;
     std::unique_ptr<render::PortableFx> flames;
     std::unique_ptr<app::SpellBolts> bolts;
     std::unique_ptr<render::PortableHorizon> horizon;
@@ -237,10 +237,9 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
         if (opts.modern && !opts.no_grass) {
             assets::add_zone_flora(*fx_game, *zone, platform::flora_dir(), outdoor, nullptr);
             if (!zone->flora.empty()) {
-                foliage = std::make_unique<render::PortableFoliage>(*renderer, *zone);
+                foliage = std::make_unique<render::PortableFlora>(*renderer, *zone);
                 foliage->set_reach(opts.flora_distance);
                 foliage->set_density(opts.grass_density / 100.0f);
-                foliage->set_meadow(scene_options.quality.world_fx);
             }
         }
         if (opts.modern && outdoor && !opts.no_horizon)
@@ -331,6 +330,7 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
         const auto background = fog_frame.view.fog_color;
         const float clear[4]{background.x, background.y, background.z, 1.0f};
         const render::rhi::Effects* passes = nullptr;
+        const render::rhi::Flora* flora = nullptr;
         if (scene) {
             const auto scene_light = viewer_light(viewer_fog, sky_hour, *zone, fog_frame);
             scene->set_scene_light(scene_light);
@@ -361,13 +361,8 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
                 skyline = horizon->skyline();
             }
             const auto instances = draws.size();
-            std::span<const render::Box> foliage_bounds;
-            if (foliage) {
-                if (!waiting && frame + 1 == limit && !opts.screenshot.empty())
-                    foliage->prewarm(vp, camera.position);
-                foliage->append(draws, vp, camera.position);
-                foliage_bounds = foliage->draw_bounds();
-            }
+            if (foliage && !waiting && frame + 1 == limit && !opts.screenshot.empty())
+                foliage->prewarm(vp, camera.position);
             if (crowd) {
                 crowd->actors->append(draws, vp, camera.position, crowd->world, 0, seconds, opts.modern);
                 if (waiting && crowd->actors->ready()) {
@@ -426,7 +421,17 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
                 atmosphere.far_plane = far_plane;
                 atmosphere.shafts = fog_frame.sky;
                 passes = effects.compose(draws, *scene, instances, camera, proj, w, h, seconds, scene_options,
-                                         lighting, grade, day, look.storm, foliage_bounds, atmosphere);
+                                         lighting, grade, day, look.storm, atmosphere);
+                if (foliage) {
+                    // The flora as the client draws it (render/portable_flora.h), after every solid draw.
+                    lighting.wind = render::wind_at(seconds, look.storm);
+                    render::set_screen(lighting, camera.near_plane, far_plane, static_cast<std::uint32_t>(w),
+                                       static_cast<std::uint32_t>(h), seconds);
+                    effects.atlas_shadows(lighting);
+                    flora = foliage->build(vp, camera.position, seconds, lighting, true,
+                                           scene_options.quality.materials);
+                    foliage->set_draw_at(effects.blended_begin());
+                }
             }
         }
         if (layer) {
@@ -439,7 +444,7 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
         }
         const bool capture = !waiting && frame + 1 == limit && !opts.screenshot.empty();
         if (capture) pixels.resize(std::size_t(width) * height * 4);
-        if (!renderer->present(width, height, draws, clear, pixels, passes) || waiting) continue;
+        if (!renderer->present(width, height, draws, clear, pixels, passes, nullptr, flora) || waiting) continue;
         presented = Clock::now();
         ++frame;
         if (capture) {
