@@ -9,6 +9,8 @@
 #include <stdexcept>
 #include <string>
 
+#include <SDL3/SDL_hints.h>
+
 #include "app/startup_error.h"
 #include "core/build_info.h"
 #include "platform/shared_library.h"
@@ -143,13 +145,28 @@ TEST_CASE("Renderer module: a saved renderer that cannot be used falls back to V
 }
 
 #ifdef HAILSTONE_OPENGL_MODULE
-TEST_CASE("Renderer module: OpenGL gets its own kind of window") {
+TEST_CASE("Renderer module: OpenGL gets its own kind of window, and no OpenGL is a start error the client can recover from") {
     const RendererChoice choice("opengl", HAILSTONE_RENDERER_TREE);
     REQUIRE(choice.portable());
     CHECK(choice.name() == "opengl");
     CHECK(choice.notice().empty());
     CHECK(choice.window({}).surface == platform::WindowSurface::OpenGL);
     CHECK(std::ranges::any_of(choice.menu(), [](const auto& option) { return option.key == "opengl"; }));
+
+    // No library: SDL has no window for OpenGL. A machine with no display fails in the same way, before that.
+    struct Hint {
+        Hint() { SDL_SetHint(SDL_HINT_OPENGL_LIBRARY, "hailstone-has-no-such-library"); }
+        ~Hint() { SDL_ResetHint(SDL_HINT_OPENGL_LIBRARY); }
+    } hint;
+    platform::WindowDesc desc;
+    desc.hidden = true;
+    std::string failed;
+    try {
+        const platform::Window window = choice.open(desc);
+    } catch (const RendererStartError& e) {
+        failed = e.name;
+    }
+    CHECK(failed == "opengl");
 }
 #endif
 

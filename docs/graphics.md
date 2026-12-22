@@ -37,7 +37,7 @@ services both sides use, so there is one copy of their state) and `imgui`, besid
 - **Choosing.** `--renderer NAME`, else `display.renderer` in `hailstone.ini` (shared by all characters), else `vulkan`.
   The setting is under Settings on the login screen (More options on the gamepad pack) and in the display options, and
   applies at the next start. It lists the modules that are installed, and is hidden while that is Vulkan alone.
-- **Falling back.** When another renderer is asked for and its module is missing or refused, or its device cannot start
+- **Falling back.** When another renderer is asked for and its module is missing or refused, or its window or device cannot start
   (`render::RendererStartError`), the client uses Vulkan, logs why and says so on the login screen. The setting is left
   as it is. When the Vulkan module cannot be used, the start
   fails with a message that says to unpack the whole download again.
@@ -124,7 +124,9 @@ everything in that table holds, and it leaves out more:
 
 The module (`src/render/opengl/backend.cpp`) draws in a buffer of its own and copies that to the window. It links no
 OpenGL library: `src/platform/opengl.h` makes the context on the host's window and looks every function up. That window
-has to be opened for OpenGL (`rhi::Surface`). The shared shaders are compiled by the player's driver: `cmake/OpenGLShaders.cmake` puts their text in the module.
+has to be opened for OpenGL (`rhi::Surface`), so `RendererChoice::open` makes it, and a machine without OpenGL gets
+Vulkan. The shared shaders are compiled by the player's driver: `cmake/OpenGLShaders.cmake` puts their text in the module.
+Where the driver can report a reset, a lost context is replaced as a lost Direct3D device is.
 
 **Building it.** `HAILSTONE_RENDER_OPENGL`, on except on macOS. **Testing it.** As above, with
 `HAILSTONE_TEST_RENDERER=opengl`; it runs on Linux as well.

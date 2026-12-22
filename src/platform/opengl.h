@@ -21,7 +21,13 @@ class OpenGLContext {
 public:
     OpenGLContext(void* window, bool vsync) : window_(static_cast<SDL_Window*>(window)) {
         if (!window_) throw std::runtime_error("OpenGL requires an SDL window");
+        // Without this a driver reset goes unreported, or ends the program. Not every driver has it.
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, SDL_GL_CONTEXT_RESET_LOSE_CONTEXT);
         context_ = SDL_GL_CreateContext(window_);
+        if (!context_) {
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, SDL_GL_CONTEXT_RESET_NO_NOTIFICATION);
+            context_ = SDL_GL_CreateContext(window_);
+        }
         if (!context_) throw std::runtime_error(SDL_GetError());
         // Some window systems control presentation themselves and reject interval changes.
         SDL_GL_SetSwapInterval(vsync ? 1 : 0);
@@ -41,6 +47,7 @@ public:
         return SDL_GetWindowSizeInPixels(window_, &width, &height);
     }
     bool present() const { return SDL_GL_SwapWindow(window_); }
+    static bool extension(const char* name) { return SDL_GL_ExtensionSupported(name); }
     static const char* error() { return SDL_GetError(); }
 
     template <typename Function>

@@ -49,6 +49,16 @@ platform::WindowDesc RendererChoice::window(platform::WindowDesc desc) const {
     return desc;
 }
 
+platform::Window RendererChoice::open(const platform::WindowDesc& desc) const {
+    if (!portable()) return platform::Window(window(desc));
+    try {
+        return platform::Window(window(desc));
+    } catch (const std::runtime_error& e) {
+        // A machine with no OpenGL driver has no window for it either.
+        throw RendererStartError(name(), std::format("The renderer \"{}\" has no window: {}", name(), e.what()));
+    }
+}
+
 std::unique_ptr<Renderer> RendererChoice::start(platform::Window& window, bool vsync, bool validation) const {
     rhi::DeviceOptions options{};
     options.log = [](std::uint32_t level, const char* bytes, std::uint64_t length) noexcept {

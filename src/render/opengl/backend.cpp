@@ -245,6 +245,7 @@ struct Renderer {
     std::unordered_map<std::uint64_t, GLuint> textures;
     std::uint64_t next_id = 1;
     bool lost = false;
+    PFNGLGETGRAPHICSRESETSTATUSARBPROC reset_status = nullptr; // null: the driver cannot tell
     Program classic, caster, surface, post;
     Target shadow, mirror, scene;
     GLuint geometry_vao = 0, fullscreen_vao = 0;
@@ -261,6 +262,9 @@ struct Renderer {
             throw std::runtime_error("Requires OpenGL 3.3 Core");
         gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &texture_limit);
         gl.GetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &target_limit);
+
+        if (platform::OpenGLContext::extension("GL_ARB_robustness"))
+            reset_status = platform::OpenGLContext::procedure<PFNGLGETGRAPHICSRESETSTATUSARBPROC>("glGetGraphicsResetStatusARB");
 
         classic = link(kVertex, kFragment);
         caster = link(kShadowVertex, kShadowFragment);
@@ -329,7 +333,7 @@ struct Renderer {
 
     Status check(Error& error) {
         const GLenum code = gl.GetError();
-        lost = code == GL_CONTEXT_LOST;
+        lost = code == GL_CONTEXT_LOST || (reset_status && reset_status() != GL_NO_ERROR);
         if (code == GL_NO_ERROR && !lost) return Status::Ok;
         std::snprintf(error.text, sizeof(error.text), "OpenGL error 0x%04x", code);
         error.status = lost ? Status::DeviceLost : Status::Failed;
