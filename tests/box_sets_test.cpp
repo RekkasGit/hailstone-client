@@ -179,12 +179,16 @@ TEST_CASE("Box status: a window's status and the launcher's commands go through 
         BoxStatusWatch watch;
         const auto t0 = std::chrono::steady_clock::now();
         CHECK_FALSE(watch.live(folder, "tank1"));
+        CHECK_FALSE(watch.read(folder, "tank1")); // (not read yet: no answer either way)
         watch.update(folder, {"Tank1", "Healer1"}, t0, std::chrono::seconds(3));
         core::file_writer().flush();
         CHECK(watch.update(folder, {"Tank1", "Healer1"}, t0, std::chrono::seconds(3)));
         REQUIRE(watch.live(folder, "TANK1"));
         CHECK(watch.live(folder, "tank1")->state == BoxWindowState::InWorld);
         CHECK_FALSE(watch.live(folder, "healer1")); // no window
+        CHECK(watch.read(folder, "HEALER1"));           // ... as read, not merely unread
+        CHECK_FALSE(watch.read(folder, "dps1"));        // never asked for
+        CHECK_FALSE(watch.read(dir.path(), "tank1"));
         CHECK_FALSE(watch.live(dir.path(), "tank1")); // another folder
         lock.release();
         watch.update(folder, {"Tank1"}, t0 + std::chrono::seconds(3), std::chrono::seconds(3));

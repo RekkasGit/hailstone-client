@@ -417,6 +417,13 @@ and stays at the login screen while its set runs). A window that plays a charact
 states at once, its own and the copy, and every system that reads `conn_` would have to choose between them; step 7
 removes that case by making the played character a box too. Until then a window in the world does not attach.
 
+Such a window (a normal login, `ClientApp::plays_own_character`) does not hold the display lock either, so that
+another window, a display login, can take it: started on its own, that window's login screen finds the selected set's
+running headless boxes by their locks and stream links (`BoxLauncher::adopt`), lists them in its launch panel and
+attaches to them. A box found that way is no process of the window's: its end is its lock gone. The normal login's
+launch panel greys out Attach; its Camp, Enter world and Close reach its boxes through their command files
+(`BoxLogin::launcher_command`: `quit`, `camp`, `enter <character>`).
+
 **Who owns the attached copy (proposed): the frame.** The copy is built and kept on the `BoxCopies` worker (2e). On
 attach, once it is valid, the worker hands it to the frame, which then applies that box's stream itself, between frames,
 as it applies its own connection's packets today; on detach it goes back to the worker as the kept copy. No lock is held

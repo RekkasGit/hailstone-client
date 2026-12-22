@@ -97,23 +97,26 @@ function BL.Table(v, s, height)
         if ui.SmallButton("Detach") then do_("hide") end
         if ui.IsItemHovered() then ui.SetTooltip("Stop showing this box here (it plays on)") end
       elseif r.headless then
+        -- Only a display login (a window that plays no character of its own) shows a box.
         local inWorld = r.state == "inWorld" or r.state == "camping"
-        ui.BeginDisabled(not inWorld)
+        ui.BeginDisabled(not (inWorld and v.canAttach))
         if ui.SmallButton("Attach") then do_("focus", i) end
         ui.EndDisabled()
         if ui.IsItemHovered(ui.HoveredFlags.AllowWhenDisabled) then
-          ui.SetTooltip(inWorld and "Show this box in this window" or "Not in the world: nothing to show")
+          ui.SetTooltip(not v.canAttach and "Needs a display login: this window plays a character of its own.\n"
+            .. "Start another window and attach from its login screen."
+            or inWorld and "Show this box in this window" or "Not in the world: nothing to show")
         end
       elseif ui.SmallButton("Focus") then
         do_("focus", i)
       end
-      -- A box this window reaches takes management commands at once (step 4b): camp it to character select, or
-      -- have it enter its set's character.
-      if r.headless and r.linked and r.state == "inWorld" then
+      -- Camp a box to character select, or have it enter its set's character (step 4b): at once over the link when
+      -- this window reaches it (linked), else through its command file.
+      if r.headless and r.state == "inWorld" then
         ui.SameLine()
         if ui.SmallButton("Camp") then do_("camp", i) end
         if ui.IsItemHovered() then ui.SetTooltip("Camp to character select (it stays there)") end
-      elseif r.headless and r.linked and r.state == "characterSelect" and r.setCharacter ~= "" then
+      elseif r.headless and r.state == "characterSelect" and r.setCharacter ~= "" then
         ui.SameLine()
         if ui.SmallButton("Enter world") then do_("enter", i) end
         if ui.IsItemHovered() then ui.SetTooltip("Enter " .. r.setCharacter) end

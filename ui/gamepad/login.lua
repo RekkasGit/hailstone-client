@@ -314,7 +314,10 @@ local function playTile(v, i)
   -- A character its box plays is attached to (the launch's Attach), never logged in here; only one in the world.
   local boxI, boxR = boxRowFor(q)
   if boxI then
-    if boxR.state == "inWorld" or boxR.state == "camping" then API.pregame.BoxLaunchDo("focus", boxI) end
+    -- (only a display login shows a box: not a window playing a character of its own)
+    if API.pregame.BoxLaunch().canAttach and (boxR.state == "inWorld" or boxR.state == "camping") then
+      API.pregame.BoxLaunchDo("focus", boxI)
+    end
     return
   end
   if q.passwordSaved then
@@ -1764,7 +1767,7 @@ end
 -- RT's command on a launch row (step 4b): Camp on a box in the world, Enter world on one at character select whose
 -- entry names a character; nil when it has none (a window, a box this window does not reach).
 local function rowCommand(r)
-  if not (r and r.headless and r.linked) then return nil end
+  if not (r and r.headless and r.running) then return nil end
   if r.state == "inWorld" then return "camp", "Camp" end
   if r.state == "characterSelect" and r.setCharacter ~= "" then return "enter", "Enter world" end
   return nil
@@ -1789,10 +1792,15 @@ local function boxLaunchPage(v, x0, y, x1, w)
     local cmd, cmdLabel = rowCommand(r)
     local note = r.note ~= "" and r.note or nil
     if cmdLabel then note = (note and (note .. "  ·  ") or "") .. "RT: " .. cmdLabel end
+    if r.running and r.headless and not r.shown and not launch.canAttach then
+      note = (note and (note .. "  ·  ") or "") .. "Attach needs a display login"
+    end
     local clicked, focused = P.field(F, "##bl" .. k, r.character ~= "" and r.character or r.username,
       BOX_STATE[r.state] or r.state, w, rh, { labelW = 300, note = note })
     if clicked then
-      if r.running then API.pregame.BoxLaunchDo("focus", i)
+      if r.running and r.headless and not launch.canAttach then
+        -- (attaching needs a display login: this window plays a character of its own)
+      elseif r.running then API.pregame.BoxLaunchDo("focus", i)
       elseif not r.self then API.pregame.BoxLaunchDo("relaunch", i) end
     end
     if focused and cmd and P.press("rt") then API.pregame.BoxLaunchDo(cmd, i) end

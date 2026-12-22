@@ -316,6 +316,16 @@ TEST_CASE("UI packs: the Box Set window shows the server's sets with their ticks
         s.host.box_launch = &launch;
         s.frames(3);
         CHECK(no_errors());
+        // a box in the world, from a normal login: its Attach greyed out
+        ui::BoxLaunchRow box{"alt2", "Alttwo", "World", "", "inWorld", "", false, true};
+        box.headless = true;
+        launch.rows.push_back(box);
+        launch.can_show = false;
+        s.frames(3);
+        CHECK(no_errors());
+        launch.can_show = true;
+        s.frames(3);
+        CHECK(no_errors());
         pick.rows.clear();
         pick.blocked = "This server has no box sets: make one on the login screen's Box set.";
         s.frames(3);

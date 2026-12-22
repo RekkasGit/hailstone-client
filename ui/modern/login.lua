@@ -377,15 +377,18 @@ local function charactersCard(view, s, bh)
   end
   ui.Dummy(0, 4 * s)
   local canPlay, label
+  local attachable = true
   if boxI then
-    canPlay = not view.busy and (boxR.state == "inWorld" or boxR.state == "camping")
+    attachable = API.pregame.BoxLaunch().canAttach
+    canPlay = not view.busy and attachable and (boxR.state == "inWorld" or boxR.state == "camping")
     label = "Attach to " .. (boxR.character ~= "" and boxR.character or q.name)
   else
     canPlay = q ~= nil and not view.busy and (q.passwordSaved or view.password ~= "")
     label = q and ("Play " .. q.name) or "Pick a character"
   end
   if P.Primary(label .. "###play", -1, bh * 1.2, canPlay) then submit = true end
-  if boxI and not canPlay then P.Tip("Its box is not in the world: Enter world from the Box sets panel first") end
+  if boxI and not attachable then P.Tip("Needs a display login: this window plays a character of its own")
+  elseif boxI and not canPlay then P.Tip("Its box is not in the world: Enter world from the Box sets panel first") end
   -- Enter plays the picked character (the arrows pick another) while nothing is typed in
   local io = ui.GetIO()
   if not io.typing and ui.IsWindowFocused() then

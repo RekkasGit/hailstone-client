@@ -1454,6 +1454,22 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
     }
 }
 
+bool BoxLogin::launcher_command(std::string_view command) {
+    if (command == "quit") {
+        quit();
+        return true;
+    }
+    if (command == "camp") {
+        run_management_command({net::box::CommandKind::Camp, {}});
+        return true;
+    }
+    if (command.starts_with("enter ") && command.size() > 6) {
+        run_management_command({net::box::CommandKind::EnterCharacter, std::string(command.substr(6))});
+        return true;
+    }
+    return false; // ("focus" raises a window: a box has none)
+}
+
 void BoxLogin::run_management_command(const net::box::Command& c) {
     using S = net::ConnectionState;
     const S state = conn_ ? conn_->state() : S::Disconnected;
@@ -2424,8 +2440,7 @@ int run_box(const BoxOptions& options) {
         if (command.valid() && command.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             if (auto cmd = command.get()) {
                 log::info("box: the launcher asks: {}", *cmd);
-                if (*cmd == "quit") box.quit();
-                // ("focus" raises a window: a box has none)
+                box.launcher_command(*cmd);
             }
         }
         if (display.valid() && display.wait_for(std::chrono::seconds(0)) == std::future_status::ready)

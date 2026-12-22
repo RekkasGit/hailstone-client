@@ -273,6 +273,7 @@ struct BoxLaunchView {
     int in_world = 0;
     int failed = 0;   // crashed or back at the login screen
     bool queued = false; // something still waits to start (Stop can go)
+    bool can_show = true; // this window can show (attach to) a box: a display login, not one playing its own character
     bool operator==(const BoxLaunchView&) const = default;
 };
 

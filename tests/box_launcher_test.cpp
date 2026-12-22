@@ -213,3 +213,46 @@ TEST_CASE("Box launcher: this window plays the first entry that is not a box; a 
     CHECK_FALSE(kept.start(set, false, t0));
     CHECK(std::ranges::none_of(kept.windows(), [](const BoxLauncher::Window& w) { return w.self; }));
 }
+
+TEST_CASE("Box launcher: a display login takes in the boxes another window started, and sees them end") {
+    BoxSet set = set_of(3, BoxPacing::Delay, 5);
+    BoxLauncher l;
+    // acct0 and acct2 run as boxes another window started (their names in any case); acct1 does not run.
+    CHECK(l.adopt(set, {"ACCT0", "acct2"}) == 2);
+    REQUIRE(l.windows().size() == 2);
+    CHECK(l.set().name == "Test");
+    for (const auto& w : l.windows()) {
+        CHECK(w.found);
+        CHECK(w.running());
+        CHECK(w.process == -1); // no process of this window's
+        CHECK(w.entry.headless); // (a box: it was found by its stream link)
+        CHECK_FALSE(w.self);
+    }
+    CHECK(l.windows()[0].entry.username == "acct0");
+    CHECK(l.windows()[1].entry.username == "acct2");
+    // Nothing of theirs is started: they run already.
+    CHECK_FALSE(l.queued());
+    CHECK_FALSE(l.due(t0));
+    CHECK_FALSE(l.relaunch(0));
+    l.report(0, status(BoxWindowState::InWorld));
+    CHECK(l.windows()[0].state == BoxWindowState::InWorld);
+
+    // Found again: no second row. A box of another set is not this launch's.
+    CHECK(l.adopt(set, {"acct0", "acct2"}) == 0);
+    BoxSet other = set;
+    other.name = "Other";
+    CHECK(l.adopt(other, {"acct1"}) == 0);
+    CHECK(l.windows().size() == 2);
+
+    // Its lock gone: ended, and it can be started again from here.
+    l.lost(1);
+    CHECK_FALSE(l.windows()[1].running());
+    CHECK(l.windows()[1].state == BoxWindowState::Exited);
+    CHECK(l.relaunch(1));
+    CHECK(l.due(t0) == std::size_t{1});
+
+    // lost() leaves this window's own processes alone (their exit code says how they ended).
+    l.started(1, 42, t0);
+    l.lost(1);
+    CHECK(l.windows()[1].running());
+}

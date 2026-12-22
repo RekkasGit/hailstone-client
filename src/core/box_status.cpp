@@ -1,5 +1,6 @@
 #include "core/box_status.h"
 
+#include <algorithm>
 #include <array>
 #include <system_error>
 
@@ -257,6 +258,10 @@ std::optional<BoxStatus> BoxStatusWatch::live(const std::filesystem::path& dir, 
     for (const Entry& e : last_)
         if (e.dir == dir && iequals(e.username, username)) return e.status;
     return std::nullopt;
+}
+
+bool BoxStatusWatch::read(const std::filesystem::path& dir, std::string_view username) const {
+    return std::ranges::any_of(last_, [&](const Entry& e) { return e.dir == dir && iequals(e.username, username); });
 }
 
 } // namespace hailstone

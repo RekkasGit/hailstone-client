@@ -772,7 +772,7 @@ TEST_CASE("box: the server's tells and shouts reach the box's console; its OOC d
     }));
 }
 
-TEST_CASE("box: the display's management commands, attached or not: camp, enter a character, switch, quit") {
+TEST_CASE("box: the display's management commands, attached or not: camp, enter a character, switch, quit; and a launcher's") {
     // With the game's files: without its tables the character sheet is empty, and the HP it gives the connection
     // stands the camper up, which ends the camp (as in a window; the quit test above says so).
     const GameDir* files = test::game_dir();
@@ -837,6 +837,16 @@ TEST_CASE("box: the display's management commands, attached or not: camp, enter 
     for (int i = 0; i < 20; ++i) rig.step();
     CHECK(rig.server.camp_requests == camps);
     CHECK(in_world_as("Amalia"));
+
+    // The same from a launcher's command file, for a window that does not reach the box over the link (a normal
+    // login's launch panel): camp, then enter.
+    CHECK_FALSE(rig.box.launcher_command("focus")); // (a window's: a box has none)
+    CHECK_FALSE(rig.box.launcher_command("enter ")); // (no character)
+    fast_camp();
+    CHECK(rig.box.launcher_command("camp"));
+    REQUIRE(rig.until_status(BoxWindowState::CharacterSelect));
+    CHECK(rig.box.launcher_command("enter Amalia"));
+    REQUIRE(rig.until([&] { return in_world_as("Amalia") && settled(); }));
 
     // Quit: in the world, /exit at once.
     send(net::box::CommandKind::Quit);

@@ -238,6 +238,10 @@ public:
     void update();
     // Asked to close: in the world a /camp desktop, then done once camped out; elsewhere done at once.
     void quit();
+    // A command from its launcher's command file (core/box_status.h take_box_command), for a window that does not
+    // reach it over the stream link: "quit", "camp" (to character select) or "enter <character>", as the display's
+    // management commands. False: not one of them.
+    bool launcher_command(std::string_view command);
 
     // The box status the launcher reads (written by the caller when it changes).
     BoxStatus status() const;

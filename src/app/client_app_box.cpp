@@ -171,9 +171,31 @@ void ClientApp::update_box_launch() {
             for (const auto& e : set->entries) users.push_back(e.username);
             if (box_online_watch_.update(dir, std::move(users), now, kBoxOnline)) {
                 std::vector<std::string> online;
-                for (const auto& e : set->entries)
-                    if (box_online_watch_.live(dir, e.username)) online.push_back(lower(e.username));
+                std::vector<std::string> boxes;
+                for (const auto& e : set->entries) {
+                    const auto st = box_online_watch_.live(dir, e.username);
+                    if (!st) continue;
+                    online.push_back(lower(e.username));
+                    if (!st->epoch.empty()) boxes.push_back(e.username); // (a headless box: it has a stream link)
+                }
                 login_view_.box.online = std::move(online);
+                // A display login takes in the set's headless boxes that run, whichever window started them (the
+                // window that did may play a character of its own, and cannot show them): they can be attached to
+                // from here. A launch of another set from this window is left as it is.
+                if (!boxes.empty() && !plays_own_character() &&
+                    (box_launcher_.empty() || iequals(box_launcher_.set().name, set->name))) {
+                    if (box_launcher_.empty()) {
+                        box_server_id_ = id;
+                        box_dir_ = dir;
+                    }
+                    if (box_dir_ == dir) {
+                        if (const std::size_t n = box_launcher_.adopt(*set, boxes)) {
+                            log::info("box: found {} running box{} of the set {} to show", n, n == 1 ? "" : "es",
+                                      set->name);
+                            box_poll_at_ = {};
+                        }
+                    }
+                }
             }
         }
     }
@@ -188,14 +210,19 @@ void ClientApp::update_box_launch() {
         // (the windows' status files read on the reader thread: what the last read found)
         std::vector<std::string> users;
         for (const auto& w : box_launcher_.windows())
-            if (!w.self && w.process >= 0) users.push_back(w.entry.username);
+            if (!w.self && w.running()) users.push_back(w.entry.username);
         box_launch_watch_.update(box_dir_, std::move(users), now, {});
         for (std::size_t i = 0; i < box_launcher_.windows().size(); ++i) {
             const auto& w = box_launcher_.windows()[i];
             if (w.self) {
                 box_launcher_.report(i, own_box_status());
-            } else if (w.process >= 0) {
+            } else if (w.running()) {
                 if (auto st = box_launch_watch_.live(box_dir_, w.entry.username)) box_launcher_.report(i, *st);
+                // A box another window started has no process here: its lock gone (as read) is its end.
+                else if (w.found && box_launch_watch_.read(box_dir_, w.entry.username)) {
+                    log::info("box: {}'s box (started by another window) ended", w.entry.username);
+                    box_launcher_.lost(i);
+                }
             }
         }
         update_box_display();
@@ -203,6 +230,7 @@ void ClientApp::update_box_launch() {
         ui::BoxLaunchView v;
         v.set = box_launcher_.set().name;
         v.queued = box_launcher_.queued();
+        v.can_show = !plays_own_character();
         bool shown_left_world = false;
         for (const auto& w : box_launcher_.windows()) {
             ui::BoxLaunchRow r;
@@ -216,11 +244,11 @@ void ClientApp::update_box_launch() {
             if (const auto refusal = box_display_refusals_.find(w.entry.username); refusal != box_display_refusals_.end())
                 r.note = refusal->second;
             r.self = w.self;
-            r.running = w.self || w.process >= 0;
+            r.running = w.self || w.running();
             r.launches = w.launches;
             r.headless = w.entry.headless;
             r.set_character = w.entry.character;
-            r.linked = w.entry.headless && w.process >= 0 && box_copies_ &&
+            r.linked = w.entry.headless && w.running() && box_copies_ &&
                        std::ranges::find(box_display_boxes_, w.entry.username, &BoxCopies::Box::account) !=
                            box_display_boxes_.end();
             if (box_shown_)
@@ -251,12 +279,19 @@ void ClientApp::update_box_launch() {
 }
 
 void ClientApp::update_box_display() {
+    // A window that plays its own character does not hold the display: another window, a display login, can then
+    // take it and show the boxes.
+    if (plays_own_character()) {
+        close_box_display();
+        box_display_refusals_.clear();
+        return;
+    }
     // The set's headless boxes that run, and those of them whose status says where their stream link is.
     bool any = false;
     std::vector<BoxCopies::Box> boxes;
     std::map<std::string, std::string> refusals;
     for (const auto& w : box_launcher_.windows()) {
-        if (w.self || w.process < 0 || !w.entry.headless) continue;
+        if (w.self || !w.running() || !w.entry.headless) continue;
         any = true;
         const auto st = box_launch_watch_.live(box_dir_, w.entry.username);
         if (!st) continue;
@@ -312,11 +347,21 @@ void ClientApp::update_box_display() {
     }
 }
 
-std::optional<std::string> ClientApp::cannot_show_box() const {
-    if (!box_copies_) return "no headless box of this window's set runs";
+bool ClientApp::plays_own_character() const {
     // A window that plays a character of its own would hold two games at once (docs/research/headless-boxes.md,
-    // "Which window is the display"): only a launcher window shows a box, until step 7.
-    if (conn_ && !showing_box()) return "this window plays a character of its own (a launcher window shows boxes)";
+    // "Which window is the display"): only a display login (a window that plays none) shows a box, until step 7.
+    if (conn_ && !showing_box()) return true;
+    // (logging in as its set's character, before its connection: already its own)
+    for (const auto& w : box_launcher_.windows())
+        if (w.self && w.state != BoxWindowState::AtLogin && w.state != BoxWindowState::Exited &&
+            w.state != BoxWindowState::Crashed)
+            return true;
+    return false;
+}
+
+std::optional<std::string> ClientApp::cannot_show_box() const {
+    if (plays_own_character()) return "this window plays a character of its own (a display login shows boxes)";
+    if (!box_copies_) return "no headless box of this window's set runs";
     return std::nullopt;
 }
 
@@ -1233,7 +1278,7 @@ void ClientApp::box_launch_action(ui::BoxLaunchAction action, int index) {
         if (row) box_launcher_.skip(i);
         break;
     case A::Close:
-        if (row && !ws[i].self && ws[i].process >= 0) {
+        if (row && !ws[i].self && ws[i].running()) {
             // A box this window reaches hears it at once over the link (step 4b); any other reads its command file.
             if (!box_management(ws[i].entry.username, {net::box::CommandKind::Quit, {}}))
                 send_box_command_later(box_dir_, ws[i].entry.username, "quit");
@@ -1241,11 +1286,14 @@ void ClientApp::box_launch_action(ui::BoxLaunchAction action, int index) {
         }
         break;
     case A::Camp:
-        if (row) box_management(ws[i].entry.username, {net::box::CommandKind::Camp, {}});
+        // At once over the link when this window reaches the box, else through its command file (as Close).
+        if (row && !box_management(ws[i].entry.username, {net::box::CommandKind::Camp, {}}))
+            send_box_command_later(box_dir_, ws[i].entry.username, "camp");
         break;
     case A::Enter:
-        if (row && !ws[i].entry.character.empty())
-            box_management(ws[i].entry.username, {net::box::CommandKind::EnterCharacter, ws[i].entry.character});
+        if (row && !ws[i].entry.character.empty() &&
+            !box_management(ws[i].entry.username, {net::box::CommandKind::EnterCharacter, ws[i].entry.character}))
+            send_box_command_later(box_dir_, ws[i].entry.username, "enter " + ws[i].entry.character);
         break;
     case A::Stop:
         box_launcher_.stop();
@@ -1253,7 +1301,7 @@ void ClientApp::box_launch_action(ui::BoxLaunchAction action, int index) {
     case A::CloseAll:
         box_launcher_.stop();
         for (std::size_t k = 0; k < ws.size(); ++k)
-            if (!ws[k].self && ws[k].process >= 0) {
+            if (!ws[k].self && ws[k].running()) {
                 if (!box_management(ws[k].entry.username, {net::box::CommandKind::Quit, {}}))
                     send_box_command_later(box_dir_, ws[k].entry.username, "quit");
                 box_launcher_.note_quit(k);

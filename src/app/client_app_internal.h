@@ -1393,6 +1393,8 @@ private:
     void show_own_box_windows();
     net::box::UiSetup box_ui_setup() const;
     std::optional<std::string> cannot_show_box() const;
+    // This window plays a character of its own (a normal login): it neither shows a box nor holds the display.
+    bool plays_own_character() const;
     bool showing_box() const { return box_shown_.has_value(); }
     // The box's character follows its own state: the window's body is not stepped, the camera placed behind it.
     void follow_box_player(float dt);
