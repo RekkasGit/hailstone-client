@@ -13,7 +13,9 @@
 #include <glm/glm.hpp>
 
 #include "render/scene_lighting.h"
-#include "render/vk_context.h"
+#include "render/scene_options.h"
+
+namespace hailstone::render { class RendererChoice; }
 
 namespace hailstone::app {
 
@@ -71,6 +73,6 @@ inline std::optional<std::filesystem::path> record_frame_path(const std::filesys
     return dir / name;
 }
 
-int run_model_viewer(const ModelViewerOptions& options);
+int run_model_viewer(const ModelViewerOptions& options, render::RendererChoice& renderer);
 
 } // namespace hailstone::app

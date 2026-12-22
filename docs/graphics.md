@@ -24,6 +24,32 @@ If you see flicker, freezes or crashes, disable one overlay or capture feature a
 restart Hailstone and repeat the same steps. Include the log and which change helped when reporting the issue.
 Hailstone does not disable overlays or change driver settings.
 
+## Renderer module
+
+The Vulkan renderer is a shared library, `renderers/hailstone_vulkan`, which the client loads before it opens its window.
+The client itself links no Vulkan code. Three more libraries go with it: `hailstone_runtime` (the asset readers and other
+services both sides use, so there is one copy of their state) and `imgui`, beside the program, and SDL3.
+
+- **One build.** The client and the module share C++ classes, so they must come from the same build.
+- **Choosing.** `--renderer NAME`, else `display.renderer` in `hailstone.ini` (shared by all characters), else `vulkan`,
+  the only one shipped. There is no setting for it in the game while there is nothing to choose.
+- **Staying loaded.** An accepted module is never unloaded: an exception it threw can still be on its way to `main`.
+
+The parts:
+
+- `src/render/scene_abi.h`: the table the module exports as `hailstone_scene`. Raise `kSceneVersion` when it changes.
+- `src/render/renderer_module.*` and `renderer_choice.*`: loading and the checks.
+- `src/render/scene_services.h` and `src/ui/scene_services.h`: the module's factories. The client makes GPU objects with
+  `render::make_scene_resource<T>` or `Display::make_resource<T>`, never with `new` or `make_unique`: their constructors
+  are in the module, and the client does not link without the factory.
+- `src/render/display.*`: the device for the window's lifetime, and each frame's acquire, record and submit.
+- `src/app/*_vulkan.cpp`: what the client and the viewers record each frame, as jobs. `src/render/vulkan/module.cpp` runs
+  them in order: the sky, the depth pre-pass, colour, water's copy of the scene, blended draws.
+- `HAILSTONE_VULKAN_SOURCES` in `CMakeLists.txt`: what goes in the module. A new `.cpp` that calls Vulkan goes there. A
+  CPU source that both sides need goes in `hailstone_runtime`.
+
+The tests and the GPU lab link the module directly.
+
 ## Experimental rendering options
 
 Both UI packs offer a rendering preset and individual overrides in Display. Restart to apply changes.
