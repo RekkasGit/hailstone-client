@@ -1474,6 +1474,9 @@ void GameConnection::reset_for_zone_change(bool hand_off) {
     command_account_status_received_at_ = {};
     if (!server_management_waiting_for_zone_) close_server_management();
     if (hand_off) {
+        // Hailstone's: the world link's last packet goes at its next service pass, not after the multi-buffer's 150 ms
+        // hold, which every zone change waited out.
+        if (world_session_) world_session_->set_no_hold(true);
         send_world(make_empty(Op::WorldComplete));
         world_drop_pending_ = true;
         world_drop_deadline_ = Clock::now() + kWorldDropWait;
