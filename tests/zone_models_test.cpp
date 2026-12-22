@@ -271,6 +271,68 @@ TEST_CASE("first_equal_vertex: welded and reordered, every triangle keeps its th
     CHECK(triangles() == before);
 }
 
+TEST_CASE("ground levels: each level of a block holds that block's triangles, one level end to end") {
+    // Two quads of terrain in two blocks, with coarser levels of the same triangles, beside a placed object.
+    auto zone = zone_with(1, 1);
+    assets::Mesh ground;
+    assets::Material grass;
+    grass.name = "grass";
+    grass.frames = {"grass.dds"};
+    ground.materials.push_back(grass);
+    for (const float x : {0.0f, 130.0f}) {
+        const auto base = static_cast<std::uint32_t>(ground.vertices.size());
+        for (glm::vec3 p : {glm::vec3(x, 0, 0), glm::vec3(x + 10, 0, 0), glm::vec3(x + 10, 10, 0), glm::vec3(x, 10, 0)}) {
+            assets::Vertex v;
+            v.position = p;
+            v.normal = {0, 0, 1};
+            ground.vertices.push_back(v);
+        }
+        for (std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) ground.indices.push_back(base + i);
+    }
+    assets::MeshPart part;
+    part.index_count = static_cast<std::uint32_t>(ground.indices.size());
+    ground.parts.push_back(part);
+    zone.terrain = {ground};
+    zone.draw_terrain = {ground};
+    zone.draw_terrain_source = {{0, 1, 2, 3}};
+    zone.draw_terrain_levels.resize(1);
+    for (auto& level : zone.draw_terrain_levels[0]) level = {ground.indices, {0, 1, 2, 3}, ground.parts};
+    zone.draw_terrain_error = {std::vector<std::array<float, 2>>(4, {0.2f, 0.9f})};
+
+    const auto prepared = render::ZoneRenderer::prepare(zone, {}, 16);
+    REQUIRE(prepared);
+    const auto built = render::ZoneRenderer::prepared_ground(*prepared);
+    CHECK(built.blocks == 2);
+    REQUIRE(built.block.size() == built.ranges.size());
+    std::vector<std::size_t> ground_chunks;
+    std::size_t others = 0;
+    for (std::size_t i = 0; i < built.block.size(); ++i) {
+        const auto& ranges = built.ranges[i];
+        if (built.block[i] == render::kNoGroundCell) {
+            ++others;
+            for (const auto& range : ranges) {
+                CHECK(range.first == ranges[0].first);
+                CHECK(range.count == ranges[0].count);
+            }
+            continue;
+        }
+        ground_chunks.push_back(i);
+        const bool far = built.positions.at(built.indices.at(ranges[0].first)).x >= 128.0f;
+        for (const auto& range : ranges) {
+            CHECK(range.count == 6);
+            for (std::uint32_t k = 0; k < range.count; ++k)
+                CHECK((built.positions.at(built.indices.at(range.first + k)).x >= 128.0f) == far);
+        }
+    }
+    CHECK(others > 0);
+    REQUIRE(ground_chunks.size() == 2);
+    for (std::size_t level = 0; level < 3; ++level) {
+        const auto& a = built.ranges[ground_chunks[0]][level];
+        CHECK(built.ranges[ground_chunks[1]][level].first == a.first + a.count);
+    }
+    CHECK(built.ranges[ground_chunks[0]][1].first != built.ranges[ground_chunks[0]][0].first);
+}
+
 TEST_CASE("heightmap duplicate scenery only drops exact static opaque copies from rendering") {
     assets::Zone zone;
     zone.from_eqg = true;

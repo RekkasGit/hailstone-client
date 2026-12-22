@@ -16,6 +16,7 @@ struct Push {
     glm::uvec4 pass;
 };
 static_assert(sizeof(Push) == 112);
+constexpr unsigned kBindings = 6; // the depth, then the chunks, tiles, commands, counts and ground levels
 
 Buffer storage(VmaAllocator allocator, VkDeviceSize bytes, VkBufferUsageFlags extra, void** mapped = nullptr) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -58,13 +59,15 @@ ZoneVisibility::~ZoneVisibility() {
             s.tiles.destroy(a);
             s.commands.destroy(a);
             s.counts.destroy(a);
+            s.levels.destroy(a);
         }
     });
 }
 
 void ZoneVisibility::create(std::span<const VisibilityChunk> chunks, const std::filesystem::path& shaders,
-                            std::span<const glm::uvec2> ranges) {
+                            std::span<const glm::uvec2> ranges, std::size_t cells) {
     count_ = static_cast<unsigned>(chunks.size());
+    cells_ = cells;
     std::vector<VisibilityChunk> packed;
     const auto limit = visibility_batch_limit(vk_.caps().indirect_count);
     const auto batches = visibility_batches(ranges, count_, limit);
@@ -92,15 +95,15 @@ void ZoneVisibility::create(std::span<const VisibilityChunk> chunks, const std::
     }
     VkDevice d = vk_.device();
     constexpr unsigned frames = VkContext::kFramesInFlight;
-    VkDescriptorSetLayoutBinding bindings[5]{};
-    for (unsigned i = 0; i < 5; ++i)
+    VkDescriptorSetLayoutBinding bindings[kBindings]{};
+    for (unsigned i = 0; i < kBindings; ++i)
         bindings[i] = {i, i ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                        1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo si{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    si.bindingCount = 5;
+    si.bindingCount = kBindings;
     si.pBindings = bindings;
     check_created(vkCreateDescriptorSetLayout(d, &si, nullptr, &set_layout_), set_layout_, "visibility set");
-    const VkDescriptorPoolSize sizes[] = {{bindings[0].descriptorType, frames}, {bindings[1].descriptorType, 4 * frames}};
+    const VkDescriptorPoolSize sizes[] = {{bindings[0].descriptorType, frames}, {bindings[1].descriptorType, (kBindings - 1) * frames}};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pi.maxSets = frames;
     pi.poolSizeCount = 2;
@@ -127,6 +130,10 @@ void ZoneVisibility::create(std::span<const VisibilityChunk> chunks, const std::
         s.commands = storage(vk_.allocator(), chunks.size() * sizeof(VkDrawIndexedIndirectCommand),
                              VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
         s.counts = storage(vk_.allocator(), sizeof(VisibilityCounts), 0, &s.mapped);
+        void* levels = nullptr;
+        s.levels = storage(vk_.allocator(), std::max<std::size_t>(cells, 1) * sizeof(std::uint32_t), 0, &levels);
+        s.mapped_levels = static_cast<std::uint32_t*>(levels);
+        std::memset(s.mapped_levels, 0, static_cast<std::size_t>(s.levels.size));
     }
     UploadBatch upload(vk_);
     chunks_ = upload.buffer(std::as_bytes(chunks), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -135,7 +142,7 @@ void ZoneVisibility::create(std::span<const VisibilityChunk> chunks, const std::
 
 VisibilityResult ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorImageInfo depth, const glm::mat4& vp,
                                           glm::vec3 eye, float scale, unsigned flags, std::uint64_t sent,
-                                          std::uint64_t stamp) {
+                                          std::uint64_t stamp, std::span<const std::uint8_t> levels) {
     auto& s = slots_[frame.frame_slot];
     auto a = vk_.allocator();
     VisibilityResult last{};
@@ -151,6 +158,9 @@ VisibilityResult ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorIm
     s.frame = stamp;
     vk_check(vmaFlushAllocation(a, s.counts.allocation, 0, VK_WHOLE_SIZE), "reset visibility counters");
     s.written = true;
+    // Written before the submit, so the queue sees it without a barrier. A block not named stays at level 0.
+    for (std::size_t i = 0; i < cells_; ++i) s.mapped_levels[i] = i < levels.size() ? levels[i] : 0u;
+    vk_check(vmaFlushAllocation(a, s.levels.allocation, 0, VK_WHOLE_SIZE), "ground levels");
     const auto w = frame.extent.width, h = frame.extent.height;
     const auto x = (w + 7) / 8, y = (h + 7) / 8;
     const auto cx = (x + 7) / 8, cy = (y + 7) / 8;
@@ -160,9 +170,10 @@ VisibilityResult ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorIm
         s.tiles = storage(a, bytes, 0);
     }
     VkDescriptorBufferInfo buffers[] = {{chunks_.buffer, 0, chunks_.size}, {s.tiles.buffer, 0, bytes},
-                                        {s.commands.buffer, 0, s.commands.size}, {s.counts.buffer, 0, s.counts.size}};
-    VkWriteDescriptorSet writes[5]{};
-    for (unsigned i = 0; i < 5; ++i) {
+                                        {s.commands.buffer, 0, s.commands.size}, {s.counts.buffer, 0, s.counts.size},
+                                        {s.levels.buffer, 0, s.levels.size}};
+    VkWriteDescriptorSet writes[kBindings]{};
+    for (unsigned i = 0; i < kBindings; ++i) {
         auto& write = writes[i];
         write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         write.dstSet = s.set;
@@ -172,7 +183,7 @@ VisibilityResult ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorIm
         if (i) write.pBufferInfo = &buffers[i - 1];
         else write.pImageInfo = &depth;
     }
-    vkUpdateDescriptorSets(vk_.device(), 5, writes, 0, nullptr);
+    vkUpdateDescriptorSets(vk_.device(), kBindings, writes, 0, nullptr);
     const auto cmd = frame.cmd;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &s.set, 0, nullptr);

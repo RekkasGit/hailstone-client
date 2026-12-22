@@ -9,6 +9,7 @@
 #include "render/lighting_plus.h"
 #include "render/zone_texture_stream.h"
 #include "render/zone_surface.h"
+#include "assets/zone_cell.h"
 
 #include <algorithm>
 #include <atomic>
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <future>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -421,6 +423,7 @@ struct ZoneRenderer::Prepared {
     std::size_t draw_chunks = 0;
     std::size_t triangles = 0; // as drawn, each instance's counted
     Draw solid; // ZoneRenderer::solid_
+    std::vector<GroundCell> ground_cells; // ZoneRenderer::cells_
     struct Image {
         assets::Image image;
         TextureUse use = TextureUse::Data;
@@ -512,6 +515,19 @@ ZoneRenderer::PreparedLand ZoneRenderer::prepared_land(const Prepared& p) {
         out.triangles += d.index_count / 3;
     }
     out.tree_kinds = tree_models.size();
+    return out;
+}
+
+ZoneRenderer::PreparedGround ZoneRenderer::prepared_ground(const Prepared& prepared) {
+    PreparedGround out;
+    out.blocks = prepared.ground_cells.size();
+    for (std::size_t i = 0; i < prepared.draw_chunks; ++i) {
+        const Chunk& c = prepared.chunks[i];
+        out.block.push_back(c.cell);
+        out.ranges.push_back({IndexRange{c.first_index, c.index_count}, c.coarse[0], c.coarse[1]});
+    }
+    out.indices = prepared.indices;
+    for (const ZoneGpuVertex& v : prepared.vertices) out.positions.push_back(v.position);
     return out;
 }
 
@@ -636,6 +652,9 @@ void ZoneRenderer::upload(Prepared& p) {
     }
     opaque_blends_background_ = std::any_of(draws_.begin(), draws_.end(), blends_background);
     chunks_ = std::move(p.chunks);
+    cells_ = std::move(p.ground_cells);
+    cell_levels_.assign(cells_.size(), 0);
+    if (const char* limit = std::getenv("HAILSTONE_GROUND_PIXELS")) ground_limit_ = static_cast<float>(std::atof(limit));
     instance_origins_.clear();
     for (const GpuInstance& i : p.instances) instance_origins_.emplace_back(i.row[0].w, i.row[1].w, i.row[2].w);
     solid_ = p.solid;
@@ -760,12 +779,14 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
                 bounds[i] = {{c.box_min, d.lod.near * (1.0f - 0.5f * kLodFade)},
                              {c.box_max, d.lod.far * (1.0f + 0.5f * kLodFade)},
                              {origin, static_cast<float>(flags)},
-                             {c.index_count, c.instance_count, c.first_index, c.instance}};
+                             {c.index_count, c.instance_count, c.first_index, c.instance},
+                             {c.coarse[0].first, c.coarse[0].count, c.coarse[1].first, c.coarse[1].count},
+                             {c.cell, 0, 0, 0}};
             }
         }
         try {
             visibility_ = std::make_unique<ZoneVisibility>(vk_);
-            visibility_->create(bounds, shader_dir, ranges);
+            visibility_->create(bounds, shader_dir, ranges, cells_.size());
         } catch (const DeviceLost&) {
             throw;
         } catch (const std::exception& e) {
@@ -873,7 +894,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     // colour's; a palette layer's 0xff where the map gives the vertex the layer and 0 where it does not.
     std::map<std::string, std::optional<assets::wld::PaletteMap>> palette_maps;
     std::size_t detail_triangles = 0;
-    auto append_details = [&](const assets::Mesh& mesh, std::uint32_t base) {
+    auto append_details = [&](const assets::Mesh& mesh, std::uint32_t base,
+                              const std::vector<std::vector<std::uint32_t>>& material_blocks) {
         for (std::uint32_t mi = 0; mi < mesh.materials.size(); ++mi) {
             const auto& m = mesh.materials[mi];
             if (m.detail_layers.empty() || m.blend == assets::BlendMode::Invisible || m.frames.empty() ||
@@ -889,7 +911,17 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 if (!it->second) continue;
                 map = &*it->second;
             }
-            for (const auto& batch : assets::wld::detail_batches(mesh, mi, map)) {
+            const auto batches = assets::wld::detail_batches(mesh, mi, map);
+            // A detail layer repeats level 0's triangles: their ground stays at level 0 as long as the layer shows.
+            float largest = 0.0f;
+            for (const auto& batch : batches)
+                largest = std::max(largest, glm::length(glm::vec2(batch.box.y - batch.box.x, batch.box.w - batch.box.z)));
+            if (mi < material_blocks.size())
+                for (const std::uint32_t block : material_blocks[mi]) {
+                    float& least = prep.ground_cells[block].min_coarse;
+                    least = std::max(least, kDetailReach + largest);
+                }
+            for (const auto& batch : batches) {
                 const auto& l = m.detail_layers[batch.layer];
                 if (l.texture.empty()) continue;
                 std::unordered_map<std::uint32_t, std::uint32_t> copy; // mesh vertex -> its vertex in this batch
@@ -988,10 +1020,45 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     // Expanded meshes occupy disjoint vertex ranges in append order. Mark where a new mesh can start
     // so nearby placements sharing an alpha material can still sort on opposite sides of another surface.
     std::vector<std::uint32_t> alpha_bases;
+    // The refined ground's coarser levels (assets::Zone::draw_terrain_levels): the materials that have them, and the
+    // blocks, numbered by their cell key.
+    struct TerrainLevels {
+        const assets::Mesh& flat; // zone.terrain[m]: a source triangle's cell is that of its corners there
+        const std::vector<std::uint32_t>& source;
+        const std::array<assets::Zone::GroundLevel, assets::Zone::kCoarseGround>& levels;
+        const std::vector<std::array<float, assets::Zone::kCoarseGround>>& error;
+        const std::vector<std::uint8_t>& liquid; // by source triangle
+    };
+    struct GroundList {
+        std::vector<std::uint32_t> cells; // the block of each leading triangle of the material's list: the ground's
+        std::array<std::vector<std::uint32_t>, 2> indices, level_cells; // levels 1 and 2, a block per triangle
+    };
+    std::map<MaterialKey, GroundList> ground_lists;
+    std::unordered_map<std::int64_t, std::uint32_t> cell_numbers;
+    std::vector<std::int64_t> cell_keys; // by block number
+    std::uint32_t last_block = 0;
+    const auto ground_block = [&](const TerrainLevels& t, std::uint32_t source) {
+        const auto corner = [&](int k) { return t.flat.vertices[t.flat.indices[source * 3 + k]].position; };
+        const auto cell = assets::zone_cell(corner(0), corner(1), corner(2));
+        const auto key = cell_key(cell.x, cell.y);
+        // Millions of triangles ask, neighbours mostly for the same block: look up only where it changes.
+        if (cell_keys.empty() || cell_keys[last_block] != key) {
+            const auto [it, fresh] = cell_numbers.try_emplace(key, static_cast<std::uint32_t>(cell_keys.size()));
+            if (fresh) {
+                cell_keys.push_back(key);
+                prep.ground_cells.emplace_back();
+            }
+            last_block = it->second;
+        }
+        GroundCell& block = prep.ground_cells[last_block];
+        if (source < t.error.size())
+            for (std::size_t l = 0; l < block.error.size(); ++l) block.error[l] = std::max(block.error[l], t.error[source][l]);
+        return last_block;
+    };
     // `instanced`: an instanced model's number + 1, its mesh appended to model_vertices untransformed.
     auto append = [&](const assets::Mesh& mesh, const glm::mat4& transform, const std::vector<std::uint32_t>& colors,
                       bool region, bool plant, const std::vector<std::uint8_t>* liquid = nullptr,
-                      std::uint32_t instanced = 0) {
+                      std::uint32_t instanced = 0, const TerrainLevels* terrain = nullptr) {
         std::vector<ZoneGpuVertex>& out = instanced ? model_vertices : vertices;
         auto& out_by_material = instanced ? model_by_material : by_material;
         auto base = static_cast<std::uint32_t>(out.size());
@@ -1040,7 +1107,10 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             if (part.lod_far > 0.0f) bands.push_back(part.lod_near);
         std::sort(bands.begin(), bands.end());
         bands.erase(std::unique(bands.begin(), bands.end()), bands.end());
-        for (const auto& part : mesh.parts) {
+        // The blocks each material's ground stands in, for its detail layers' least distance.
+        std::vector<std::vector<std::uint32_t>> material_blocks(terrain ? mesh.materials.size() : 0);
+        for (std::size_t part_index = 0; part_index < mesh.parts.size(); ++part_index) {
+            const auto& part = mesh.parts[part_index];
             if (part.material >= mesh.materials.size()) continue;
             const auto& m = mesh.materials[part.material];
             if (m.blend == assets::BlendMode::Invisible || m.frames.empty()) continue;
@@ -1067,6 +1137,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             const bool classify = region && liquid != nullptr;
             const auto default_liquid = key.liquid;
             std::vector<std::uint32_t>* batch = nullptr;
+            GroundList* ground_list = nullptr; // the batch's, looked up with it: the map compares whole materials
             HorizonUse* land_use = nullptr;
             for (std::uint32_t i = 0; i + 2 < part.index_count; i += 3) {
                 std::uint32_t t[3];
@@ -1088,6 +1159,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                     key.liquid = kind;
                     batch = &out_by_material[key];
                     looks.try_emplace(key, m);
+                    ground_list = terrain && kind == 0 && m.blend == assets::BlendMode::Opaque ? &ground_lists[key] : nullptr;
                     land_use = region && (kind != 0 || m.blend == assets::BlendMode::Opaque)
                                    ? &horizon_uses[key] : nullptr;
                 }
@@ -1124,9 +1196,38 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                     }
                 }
                 for (std::uint32_t k : t) batch->push_back(base + k);
+                // Solid ground alone has levels: water and cut-outs are drawn as they are.
+                if (ground_list) {
+                    const std::size_t at = (part.first_index + i) / 3;
+                    if (at < terrain->source.size()) {
+                        const auto block = ground_block(*terrain, terrain->source[at]);
+                        ground_list->cells.push_back(block);
+                        auto& blocks = material_blocks[part.material];
+                        if (blocks.empty() || blocks.back() != block) blocks.push_back(block);
+                    }
+                }
+            }
+            if (!terrain || default_liquid != 0 || m.blend != assets::BlendMode::Opaque) continue;
+            key.liquid = default_liquid;
+            // Looked up with the first coarse triangle: an entry without one would hand levels to a placed object that
+            // shares this material.
+            GroundList* list = nullptr;
+            for (std::size_t l = 0; l < terrain->levels.size(); ++l) {
+                const auto& level = terrain->levels[l];
+                if (part_index >= level.parts.size()) continue;
+                const auto& coarse = level.parts[part_index];
+                for (std::uint32_t i = 0; i + 2 < coarse.index_count; i += 3) {
+                    const std::size_t at = (coarse.first_index + i) / 3;
+                    if (at >= level.source.size()) continue;
+                    const std::uint32_t source = level.source[at];
+                    if (source < terrain->liquid.size() && terrain->liquid[source]) continue;
+                    if (!list) list = &ground_lists[key];
+                    for (int k = 0; k < 3; ++k) list->indices[l].push_back(base + level.indices[coarse.first_index + i + k]);
+                    list->level_cells[l].push_back(ground_block(*terrain, source));
+                }
             }
         }
-        if (region && options.details) append_details(mesh, base);
+        if (region && options.details) append_details(mesh, base, material_blocks);
     };
 
     // Vertex colours are the WLD's, unchanged: RGB is baked light, alpha how
@@ -1149,7 +1250,13 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         std::vector<std::uint8_t> liquid(source.size(), 0);
         for (std::size_t t = 0; t < source.size(); ++t)
             if (source[t] < terrain_liquid[mi].size()) liquid[t] = terrain_liquid[mi][source[t]];
-        append(zone.draw_terrain[mi], glm::mat4(1.0f), kNoColors, true, false, &liquid);
+        if (zone.draw_terrain_levels.size() != zone.terrain.size() || zone.draw_terrain_error.size() != zone.terrain.size()) {
+            append(zone.draw_terrain[mi], glm::mat4(1.0f), kNoColors, true, false, &liquid);
+            continue;
+        }
+        const TerrainLevels levels{zone.terrain[mi], source, zone.draw_terrain_levels[mi], zone.draw_terrain_error[mi],
+                                   terrain_liquid[mi]};
+        append(zone.draw_terrain[mi], glm::mat4(1.0f), kNoColors, true, false, &liquid, 0, &levels);
     }
     const auto duplicates = duplicate_props(zone);
     if (!duplicates.empty()) log::info("zone renderer: skipped {} duplicate static prop placements", duplicates.size());
@@ -2050,6 +2157,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     };
 
     std::vector<std::uint32_t> indices;
+    std::vector<GroundList*> ground_of; // Draw::ground
     for (auto& [key, list] : by_material) {
         if (cancelled()) return nullptr; // (each material may decode its textures)
         const assets::Material& look = looks.at(key);
@@ -2163,6 +2271,10 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 return slot != first && !same_shadow_alpha(prep.images[first].image, prep.images[slot].image);
             });
         }
+        if (const auto ground = ground_lists.find(key); ground != ground_lists.end() && d.pass == Pass::Opaque) {
+            d.ground = static_cast<std::int32_t>(ground_of.size());
+            ground_of.push_back(&ground->second);
+        }
         indices.insert(indices.end(), list.begin(), list.end());
         prep.draws.push_back(std::move(d));
     }
@@ -2194,6 +2306,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         for (const Draw& d : prep.draws)
             if (!sort_alpha(d))
                 for (std::uint32_t& i : std::span(indices).subspan(d.first_index, d.index_count)) i = first[i];
+        for (GroundList* ground : ground_of)
+            for (auto& level : ground->indices)
+                for (std::uint32_t& i : level) i = first[i];
     }
     mark("vertices welded", prep.started);
     if (cancelled()) return nullptr;
@@ -2264,6 +2379,23 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         }
         prep.triangles += count;
         const bool sorted = d.pass == Pass::Opaque;
+        const GroundList* ground = d.ground >= 0 ? ground_of[static_cast<std::size_t>(d.ground)] : nullptr;
+        // The levels hold the coarser ground and, after it, the material's other triangles as they are.
+        std::array<std::vector<std::uint32_t>, 2> level_indices;
+        std::array<std::vector<std::int64_t>, 2> level_keys;
+        if (ground)
+            for (std::size_t l = 0; l < level_indices.size(); ++l) {
+                level_indices[l] = ground->indices[l];
+                for (const std::uint32_t block : ground->level_cells[l]) level_keys[l].push_back(cell_keys[block]);
+                for (std::uint32_t t = static_cast<std::uint32_t>(ground->cells.size()); t < count; ++t) {
+                    const std::uint32_t* idx = &indices[d.first_index + t * 3];
+                    const glm::vec3 c =
+                        (vertices[idx[0]].position + vertices[idx[1]].position + vertices[idx[2]].position) / 3.0f;
+                    level_indices[l].insert(level_indices[l].end(), idx, idx + 3);
+                    level_keys[l].push_back(cell_key(static_cast<std::int64_t>(std::floor(c.x / kChunk)),
+                                                     static_cast<std::int64_t>(std::floor(c.y / kChunk))));
+                }
+            }
         std::vector<std::int64_t> keys;
         if (sorted) {
             struct Tri { std::int64_t key; std::uint32_t at; };
@@ -2275,6 +2407,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 const float cell = d.distant ? kDistantChunk : kChunk;
                 tris[t] = {cell_key(static_cast<std::int64_t>(std::floor(c.x / cell)),
                                     static_cast<std::int64_t>(std::floor(c.y / cell))), t};
+                // Refined ground stands in its source triangle's block.
+                if (ground && t < ground->cells.size()) tris[t].key = cell_keys[ground->cells[t]];
             }
             std::stable_sort(tris.begin(), tris.end(), [](const Tri& a, const Tri& b) { return a.key < b.key; });
             std::vector<std::uint32_t> old(indices.begin() + d.first_index,
@@ -2341,6 +2475,36 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             if (d.mode == kWldDetail) c.detail = join_detail(c.detail, detail);
         }
         d.chunk_count = static_cast<std::uint32_t>(prep.chunks.size()) - d.first_chunk;
+        // The coarser levels' indices follow, a level at a time in the blocks' order, so neighbouring blocks at one
+        // level still join into one call. A block a level says nothing of keeps level 0's.
+        for (std::size_t l = 0; ground && l < level_indices.size(); ++l) {
+            std::vector<std::uint32_t> at(level_keys[l].size());
+            for (std::uint32_t t = 0; t < at.size(); ++t) at[t] = t;
+            std::stable_sort(at.begin(), at.end(),
+                             [&](std::uint32_t a, std::uint32_t b) { return level_keys[l][a] < level_keys[l][b]; });
+            std::unordered_map<std::int64_t, IndexRange> ranges;
+            for (const std::uint32_t t : at) {
+                IndexRange& range = ranges[level_keys[l][t]];
+                if (range.count == 0) range.first = static_cast<std::uint32_t>(indices.size());
+                for (int k = 0; k < 3; ++k) indices.push_back(level_indices[l][t * 3 + static_cast<std::size_t>(k)]);
+                range.count += 3;
+            }
+            for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
+                Chunk& c = prep.chunks[i];
+                const auto block = cell_numbers.find(chunk_cells[i]);
+                if (block == cell_numbers.end()) continue;
+                c.cell = block->second;
+                const auto found = ranges.find(chunk_cells[i]);
+                c.coarse[l] = found != ranges.end() ? found->second : IndexRange{c.first_index, c.index_count};
+                for (std::uint32_t k = 0; k < c.coarse[l].count; ++k) {
+                    const glm::vec3& p = vertices[indices[c.coarse[l].first + k]].position;
+                    c.box_min = glm::min(c.box_min, p);
+                    c.box_max = glm::max(c.box_max, p);
+                }
+                // A block the level says nothing of points at level 0's range, which the chunk's own entry orders.
+                if (found != ranges.end()) cache_ranges.push_back(found->second);
+            }
+        }
         for (std::uint32_t i = 0; i < d.chunk_count; ++i) {
             const Chunk& c = prep.chunks[d.first_chunk + i];
             if (sorted) cache_ranges.push_back({c.first_index, c.index_count});
@@ -2364,10 +2528,36 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             }
         }
         prep.draw_chunks = prep.chunks.size();
+        for (const Chunk& c : prep.chunks) {
+            if (c.cell == kNoGroundCell) continue;
+            Box& box = prep.ground_cells[c.cell].box;
+            const bool first = box.min == box.max;
+            box = {first ? c.box_min : glm::min(box.min, c.box_min), first ? c.box_max : glm::max(box.max, c.box_max)};
+        }
+        // The casters once more at level 1; no shadow is read far enough for level 2.
+        std::vector<CellChunk> coarse;
+        if (!prep.ground_cells.empty())
+            for (const Draw& d : prep.draws) {
+                if (!casts_untextured(d)) continue;
+                for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
+                    const Chunk& c = prep.chunks[i];
+                    const IndexRange r = c.cell == kNoGroundCell ? IndexRange{c.first_index, c.index_count} : c.coarse[0];
+                    coarse.push_back({chunk_cells[i], r.first, r.count, Box{c.box_min, c.box_max}, c.sways});
+                }
+            }
         Draw& s = prep.solid;
         s.first_chunk = static_cast<std::uint32_t>(prep.chunks.size());
-        for (const CellChunk& m : merge_cell_chunks(solid, indices)) {
+        const auto merged = merge_cell_chunks(solid, indices);
+        // The same blocks in the same order: both lists hold every caster's cell.
+        const auto merged_coarse = merge_cell_chunks(coarse, indices);
+        for (std::size_t k = 0; k < merged.size(); ++k) {
+            const CellChunk& m = merged[k];
             Chunk c;
+            const auto block = cell_numbers.find(m.cell);
+            if (block != cell_numbers.end() && k < merged_coarse.size()) {
+                c.cell = block->second;
+                c.coarse.fill({merged_coarse[k].first_index, merged_coarse[k].index_count});
+            }
             c.draw = std::numeric_limits<std::uint32_t>::max();
             c.first_index = m.first_index;
             c.index_count = m.index_count;
@@ -2381,9 +2571,14 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             ++s.chunk_count;
             prep.chunks.push_back(c);
         }
+        // Without levels a chunk's coarser ranges are its own.
+        for (Chunk& c : prep.chunks)
+            if (c.cell == kNoGroundCell) c.coarse.fill({c.first_index, c.index_count});
     }
     if (std::size_t replaced = assets::texture_overrides().applied() - replaced_before)
         log::info("zone renderer: {} textures replaced from {}", replaced, assets::texture_overrides().folder().string());
+
+    if (!prep.ground_cells.empty()) log::debug("smoothed ground levels: {} blocks", prep.ground_cells.size());
 
     prepare_light_grid(prep, zone, options.light_shadow_keys);
     // Remap once, including the copied indices of the merged shadow casters.
@@ -2465,7 +2660,17 @@ ZoneRenderOptions zone_render_options(const GameDir& game) {
     return o;
 }
 
+void ZoneRenderer::choose_ground_levels(const glm::vec3& eye, std::uint32_t height) {
+    // Before the first frame the view is not known.
+    if (scene_.view_proj == glm::mat4(1.0f)) return;
+    const float pixels = pixels_per_unit(scene_.view_proj, static_cast<float>(height));
+    for (std::size_t i = 0; i < cells_.size(); ++i)
+        cell_levels_[i] = ground_level(cells_[i], eye, pixels, ground_limit_, cell_levels_[i]);
+}
+
 void ZoneRenderer::stream_textures(const FrameInfo& frame, glm::vec3 eye) {
+    // The first thing of a frame that runs before any recording, in the client and both viewers.
+    choose_ground_levels(eye, frame.extent.height);
     if (!streaming_ || vk_.device_lost()) return;
     auto& s = *streaming_;
     if (vk_.frames_begun() >= s.next_plan) {
@@ -3075,7 +3280,7 @@ void ZoneRenderer::create_light_pipelines(const std::filesystem::path& shader_di
 
 template <class Keep, class First>
 void ZoneRenderer::draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted counted, Keep&& keep, First&& first,
-                               LodPick lod) {
+                               LodPick lod, bool ground_levels) {
     // The draw's box first: a draw wholly out of view tests none of its chunks. Neighbouring chunks lie end to end in
     // the index buffer (build), so a run of kept ones is one draw. Skipping chunks keeps the order of the rest, which
     // the blended draws need.
@@ -3106,8 +3311,15 @@ void ZoneRenderer::draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted count
         run_count = 0;
     };
     for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
-        const Chunk& c = chunks_[i];
-        if (!lod_shows(d, c, lod) || !keep(c)) continue;
+        const Chunk& block = chunks_[i];
+        if (!lod_shows(d, block, lod) || !keep(block)) continue;
+        // A ground block at a coarser level draws that level's indices.
+        Chunk c = block;
+        const std::uint8_t level = ground_levels && c.cell != kNoGroundCell ? cell_levels_[c.cell] : std::uint8_t{0};
+        if (level > 0) {
+            c.first_index = c.coarse[level - 1].first;
+            c.index_count = c.coarse[level - 1].count;
+        }
         if (run_count > 0 && extends_run(c, run_first, run_count, run_instance, run_instances)) continue;
         flush();
         run_first = c.first_index;
@@ -3531,7 +3743,7 @@ void ZoneRenderer::cull_opaque(const FrameInfo& frame) {
     vk_.after_zone_depth(frame, [&](VkDescriptorImageInfo depth) {
         const unsigned flags = (show_distant_ ? 0u : 1u) | (hide_flames_ ? 2u : 0u);
         const auto last = visibility_->dispatch(frame, depth, scene_.view_proj, lod_eye_, lod_scale_, flags,
-                                                depth_load_.triangles, vk_.frames_begun());
+                                                depth_load_.triangles, vk_.frames_begun(), cell_levels_);
         if (last.frame > choices_from_) {
             cull_result_ = CullResult{last.frame, last.sent, last.counts.triangles};
             // An older one is from before a pause of the GPU selection.
@@ -3860,7 +4072,7 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
         draw_chunks(cmd, solid_, Counted::Shadow, seen, [&] {
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
-        });
+        }, LodPick{}, cascade < kShadowCascades);
     for (const auto& d : draws_) {
         if (d.distant || d.land_trees) continue; // far past the shadows' reach and the maps' square
         // The water map: the water surfaces alone.
@@ -3879,7 +4091,7 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
             pc.params = glm::vec4(d.alpha_ref, 1.0f, 0.0f, 0.0f);
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
-        }, LodPick{min_level, cascade == kCoverLayer});
+        }, LodPick{min_level, cascade == kCoverLayer}, cascade < kShadowCascades);
     }
 }
 

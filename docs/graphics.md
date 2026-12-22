@@ -1843,9 +1843,10 @@ The lawn costs about 0.4 ms a frame at the default reach (South Karana, a mid-ra
 **Large zones.** A grower keeps at most `kMaxFloraPieces` (2 million) triangles or parts of them, and holds up to
 `kLandFloraPieces` of those for the land past the edge. Smooth Ground can make more than that of a zone's grass
 textures, so the pieces are then taken from the finest of its coarser levels that fits (`Zone::draw_terrain_levels`;
-the log says the level). Every plant still stands on the ground as drawn: on a coarser level it takes the height and
-slope of the drawn ground under it, no farther up or down than the level's measured error there. A plant that finds no
-ground within that is dropped (counted at debug). Where even the coarsest level is too large, every mesh gives its
+the log says the level). Every plant still stands on the full ground (level 0): on a coarser level it takes the height
+and slope of the level 0 ground under it, no farther up or down than the level's measured error there. A plant that
+finds no ground within that is dropped (counted at debug). Far ground may be drawn up to about a rendered pixel off
+level 0 ("Far Smooth Ground is drawn coarser"). Where even the coarsest level is too large, every mesh gives its
 share of triangles and the log warns: the grass is thinner all over rather than missing from part of the zone.
 
 It grows on level ground (45 degrees by default) of a drawn, opaque or cut-out surface, not in or on water or lava.
@@ -2144,6 +2145,20 @@ Each pass draws only chunks whose box can reach its view (`render/culling.h`); a
   and there is no depth clamp, so the volume is exactly what can land in the layer).
 - **The cover and water maps**: their square of the zone round the camera, through their depth range.
 - **The lights' cubes:** the opaque chunks in the light's sphere, on the face's side of it.
+
+#### Far Smooth Ground is drawn coarser
+
+`render/ground_levels.h`. Vulkan only: the Direct3D 12 and OpenGL renderers draw level 0. Each 128-unit block with
+refined ground carries its indices three times: Smooth Ground's full mesh (level 0) and two coarser levels of it
+(`assets::Zone::draw_terrain_levels`). Each frame a block takes the coarsest level that lies off level 0 by at most
+one rendered pixel (`HAILSTONE_GROUND_PIXELS`; 0 draws level 0 everywhere), going coarser only at 0.9 of that. With
+the eye in the block's box it is level 0, and a block under a detail layer stays at level 0 as long as the layer can
+show (by the distance over the ground, as the layer fades), as the layer repeats level 0's triangles.
+
+The pre-pass, light, colour and mirror passes and the sun's cascades take the block's level, on the CPU
+(`draw_chunks`) and in the GPU culling (`zone_visibility.comp`, a level a block in binding 5). The cover map and the
+lights' cubes take level 0, as they outlive the frame. A far cascade kept from earlier frames can hold a level up to
+4 frames old. Water, cut-outs, detail layers and placed models have no levels.
 
 #### Culling: cover and water map redraws
 
@@ -3593,7 +3608,7 @@ flora.
 #### Smoothed ground: levels
 
 The same ground is also kept in two coarser index lists over the same vertices (`Zone::draw_terrain_levels`), for
-drawing it far away. Nothing draws them yet.
+drawing it far away ("Far Smooth Ground is drawn coarser" above).
 
 | Level | What |
 |---|---|

@@ -1725,6 +1725,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/shadows_test.cpp
     tests/bone_history_test.cpp
     tests/culling_test.cpp
+    tests/ground_levels_test.cpp
     tests/shadow_chunks_test.cpp
     tests/wrap_math_test.cpp
     tests/wipe_test.cpp
