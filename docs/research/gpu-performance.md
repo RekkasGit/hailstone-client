@@ -12,7 +12,7 @@ cards and the Windows drivers were not measured. Take the ideas from here and me
 - "ms" is GPU time a frame, summed over the passes of `--gpu-timing`, unless a line says otherwise.
 - Jaggedpine (14.2 million triangles) and Umbral Plains stand for heavy outdoor zones, the Bazaar for a crowded
   indoor one. "Village" and "forest" are two views in Jaggedpine.
-- The Jaggedpine figures, "In review" and the per-pass table were made with Coarse Lamp Light at 2 x 2
+- The Jaggedpine figures, "Merged together, December 2026" and the per-pass table were made with Coarse Lamp Light at 2 x 2
   (`--zone-light 2x2`), which is off by default. Without it there is no `zone light` pass. Where all eight changes are
   taken together, only the row "This page's" has it.
 
@@ -139,7 +139,7 @@ light work repeated at every pixel.
 | Ambient occlusion reads smaller depth from 32 pixels on | everywhere | the pass 0.315 → 0.117 (Bazaar) | #486 |
 | `--bench` times from present to present; more images without a window | measuring only | p99 frame time 14.18 → 8.50: frames no longer wait for a repeated image | #487 |
 
-### In review
+### Merged together, December 2026
 
 Each row is measured against its own "before", some of them on an older main. **Do not add them up.** In the rows
 marked *, the viewer before the change culls on the CPU.
@@ -236,11 +236,11 @@ Gains are **estimates**, unless the row says measured. On this card a view alrea
 | **Leaf sheets** cut closer to the leaves | 0.02 to 0.04 ms in the village, 0.09 to 0.18 in the forest, 0.08 to 0.16 in Umbral Plains | In Jaggedpine 28 % of the leaf triangles hold no leaf at all (counted). A trial is unfinished |
 | **SMAA on edge pixels only** | 0.04 to 0.06 ms in the village, 0.07 to 0.10 in woods | The weights pass is half of SMAA: 0.112 of 0.221 ms, and 0.192 in Umbral Plains (measured) |
 | **Vertex streams**: depth and shadow passes read 28 bytes, not 60 | 0.08 ms in three views (measured, in a trial) | Only solid ground was tried. Probably less once hidden scenery is left out of the pre-pass |
-| **Shadows of swaying plants** drawn in finer steps, not every frame | 0.4 to 0.55 ms in Umbral Plains, nothing in Jaggedpine | Needs the kept sun shadows (in review). The far shadows would move in small steps |
+| **Shadows of swaying plants** drawn in finer steps, not every frame | 0.4 to 0.55 ms in Umbral Plains, nothing in Jaggedpine | Needs the kept sun shadows (#524). The far shadows would move in small steps |
 | **Smooth Ground's set-up** | 0.05 to 0.15 ms; about 4 s less of 6.2 s load work; about 350 MB less video memory | 4.32 million triangles come closer to the curve than today's 9.22 million: at worst 0.22 units off, not 0.41 (measured, on the CPU). The picture changes a little |
 | **Grass on the CPU** | not known | The grass that is back costs about 0.8 ms of the main thread a frame (measured). Profile it first |
-| **Depth pre-pass without `discard`** on solid ground | not known | The lawn did gain from this. Partly covered by the change in review |
-| **GPU culling in Umbral Plains** | 0.19 ms (measured) | With the changes in review, but the automatic choice stays on the CPU there. Its cost constants fit other views |
+| **Depth pre-pass without `discard`** on solid ground | not known | The lawn did gain from this. Partly covered by #518 |
+| **GPU culling in Umbral Plains** | 0.19 ms (measured) | With #518 and #520, but the automatic choice stays on the CPU there. Its cost constants fit other views |
 | **FSR 3.1 in strips**, so its data stays in the cache | 0.1 to 0.25 ms, at most 0.39 | Only designed, never tried. Try one pass first |
 | **Lamp shadows on grass** | none: it costs time, not known how much | A picture fault: grass takes a lamp's light without its shadow, so a shadow by a fire disappears in tall grass |
 | **Hitches after a weather message** | one hitch of about 133 ms each time | Seen on four occasions, on old and new builds, 1 to 5 s after the server's weather message. That it is the cause is a guess |
