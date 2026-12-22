@@ -1124,11 +1124,11 @@ local function graphicsTab()
     combo("surface_detail", "Material and foliage detail", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Individual choices override the preset.")
     check("depth_prepass", "Depth Pre-pass",
       "Draws the zone's shapes once without lighting first, then lights only what is in front, so surfaces hidden behind others are not lit (modern lighting). Applies at once, so you can compare.")
-    combo("zone_light", "Coarse Lamp Light", { "Off", "2 x 1", "2 x 2" },
-      "Works out the light of lamps, torches and spells on the zone once per 2 or 4 pixels; sunlight and " ..
-      "textures stay sharp. Saves GPU time and power in lit cities, with a difference that is hard to see. " ..
-      "Needs modern lighting, the depth pre-pass, MSAA off and a GPU with variable-rate shading; " ..
-      "works with SMAA and every upscaler. Applies at once.")
+    combo("zone_light", "Coarse Lamp Light", { "Off", "Automatic, fine (2 x 1)", "Automatic (2 x 2)" },
+      "Works out the light of lamps, torches and spells on the zone at a coarser rate where many lamps shine, " ..
+      "and leaves views with few lamps as they are; sunlight and textures stay sharp, so it saves GPU time in lit " ..
+      "cities with a difference that is hard to see. Needs modern lighting, the depth pre-pass, MSAA off and a GPU " ..
+      "with variable-rate shading; works with SMAA and every upscaler. Applies at once.")
     combo("actor_lamps", "Character Lamp Light", { "Exact", "Fast" },
       "Exact: every zone lamp lit at every pixel of a character. Fast: lamps far from a character and without " ..
       "a shadow are worked out once per character; slightly faster, a small change to the picture " ..

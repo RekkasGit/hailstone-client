@@ -1216,10 +1216,11 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "graphics_reverted") return graphics_reverted_ ? 1 : 0;
     // The zone's depth pre-pass (render/zone_renderer.h set_depth_prepass), on by default; switched at once.
     if (name == "depth_prepass") return config_.get_bool("display.depth_prepass", true) ? 1 : 0;
-    // Hailstone: the zone's light in a pass of its own (render/zone_light_pass.h), off by default; applied at once.
+    // Hailstone: the zone's light in a pass of its own (render/zone_light_pass.h), 2x2 by default; applied at once.
     if (name == "zone_light")
-        return render::zone_light_choice(render::parse_zone_light_rate(config_.get_string("display.zone_light", "off"))
-                                             .value_or(render::ZoneLightRate::Off));
+        return render::zone_light_choice(
+            render::parse_zone_light_rate(config_.get_string("display.zone_light", render::kZoneLightDefaultName))
+                .value_or(render::ZoneLightRate::Off));
     // Hailstone: Character Lamp Light (render/actor_lamps.h), Fast by default; applied at once.
     if (name == "actor_lamps")
         return render::actor_lamp_choice(

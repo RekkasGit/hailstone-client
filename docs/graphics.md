@@ -1467,11 +1467,14 @@ window's Depth Pre-pass (either UI pack) switches it from the next frame. The vi
 
 #### The zone's light pass
 
-`display.zone_light` is `off` by default. Over the depth pre-pass, the zone's own light (its lamps, torches, carried
-and spell lights, sky, ambient and baked light: all but the sun's or moon's direct light) can be worked out in a pass
-of its own, at a coarser shading rate: once per 2 x 1 (`2x1`) or 2 x 2 (`2x2`) pixels. The Options window's Coarse
-Lamp Light (either UI pack) switches it at once (the scene targets are made again); the viewer and client have
-`--zone-light RATE`. `1x1`, the split at full rate, is for comparing and not in the Options window.
+`display.zone_light` is `2x2` by default in the client; the zone viewer's own default is `off`, and a saved value,
+`off` too, is kept. Over the depth pre-pass, the zone's own light (its lamps, torches, carried and spell lights, sky,
+ambient and baked light: all but the sun's or moon's direct light) can be worked out in a pass of its own, at a
+coarser shading rate: once per 2 x 1 (`2x1`) or 2 x 2 (`2x2`) pixels. The Options window's Coarse Lamp Light (either
+UI pack) offers Off, Automatic, fine (2 x 1) and Automatic (2 x 2). The Automatic rates run the pass only where
+enough lamp light is in view to pay for it (below); a choice in Options applies at once (the scene targets are made
+again). The viewer and client have `--zone-light RATE`. `1x1`, the split at full rate, is for comparing and not in the
+Options window.
 
 - The light pass (`ZoneRenderer::draw_light`, `VkContext::zone_light_pass`) draws into a float target (RGBA16F at
   the scene's size, about 63 MB at 4K) at the pipeline's own fragment shading rate (`VK_KHR_fragment_shading_rate`,
@@ -1503,8 +1506,8 @@ Lamp Light (either UI pack) switches it at once (the scene targets are made agai
   second (the sum can jump by a whole lamp when a lamp's sphere reaches the camera's plane). A zone's first frame,
   before any pre-pass, leaves it off. Where it is skipped the light is exactly the single
   pass's; the frame it switches, the picture steps by what the coarse rate changes (below). The log says when it
-  switches, with the sum, and the viewer's `--frames` run ends with how many timed frames ran it. Coarse Lamp Light is
-  the switch for the whole of it: there is no setting of its own.
+  switches, with the sum, and the viewer's `--frames` run ends with how many timed frames ran it. Coarse Lamp Light's
+  Automatic rates are the switch for the whole of it: there is no setting of its own.
 - The thresholds come from these viewer scenes (4K, `2x2`, the zone light and zone rows with the pass against without
   it, RX 7900 GRE): Umbral Plains' forest weighs 0.56 (1.16 with 4 carried lights) and the pass costs 0.51 to 0.55 ms
   more than it saves; West Commonlands 5.6, 0.03 ms more; the Bazaar without its crowd 3.5, 0.20 ms less, with 40
@@ -4509,7 +4512,7 @@ labels.
 | `display.ao` | 0, 1 | 1 | screen-space ambient occlusion; modern only; viewer `--no-ao` |
 | `display.ao_half` | 0, 1 | 1 | that AO worked out for one pixel of every 2 x 2 block and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; 0 the sharper full-size AO; with `display.ao` on; modern only; viewer `--no-ao-half` (`--ao-half` sets it on) |
 | `display.depth_prepass` | 0, 1 | 1 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
-| `display.zone_light` | off, 1x1, 2x1, 2x2 | off | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off and a GPU with fragment shading rate; any upscaler; modern only; viewer `--zone-light` |
+| `display.zone_light` | off, 1x1, 2x1, 2x2 | 2x2 | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light: Off, Automatic, fine (2 x 1), Automatic (2 x 2); client 2x2 by default, viewer off, a saved value kept; automatic rates run it only where it pays; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off and a GPU with fragment shading rate; any upscaler; modern only; viewer `--zone-light` |
 | `display.actor_lamps` | exact, fast | fast | zone lamps on characters: every lamp at every pixel, or the far lamps without a shadow summed once per character and frame, the near and shadowed ones per pixel (Character Lamp Light); applied at once; modern only; viewer `--actor-lamps` |
 | `display.shadow_keep` | 0, 1 | 1 | the sun cascades kept between frames, drawn when their picture changes ("Culling: kept sun cascades"; Keep Sun Shadows); from the next frame; viewer `--no-shadow-keep` |
 | `display.distance_blur` | 0, 1 | 1 | far distance's slight blur; modern only |
