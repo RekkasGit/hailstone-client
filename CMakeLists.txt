@@ -1323,8 +1323,8 @@ endif()
 if(APPLE)
   option(HAILSTONE_RENDER_METAL "Build the Metal renderer module (needs Xcode's Metal toolchain)" OFF)
   if(HAILSTONE_RENDER_METAL)
-    enable_language(OBJCXX)
     include(cmake/MetalShaders.cmake)
+    # Objective-C++ under CMake's C++, as clang tells by the .mm. Enabling OBJCXX here breaks the dependencies' .mm files.
     add_library(hailstone_metal MODULE src/render/metal/backend.mm)
     target_compile_options(hailstone_metal PRIVATE ${HAILSTONE_WARNINGS} -fobjc-arc)
     target_include_directories(hailstone_metal PRIVATE src ${PROJECT_BINARY_DIR}/generated)
@@ -1332,7 +1332,6 @@ if(APPLE)
       "-framework Metal" "-framework QuartzCore")
     # CMake's suffix for a module is .so here; the client looks for the system's .dylib.
     set_target_properties(hailstone_metal PROPERTIES PREFIX "" SUFFIX ".dylib" INSTALL_RPATH "@loader_path/.."
-      OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
       LIBRARY_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}/renderers$<0:>)
     hailstone_metal_shaders(hailstone_metal)
     add_dependencies(hailstone hailstone_metal)
