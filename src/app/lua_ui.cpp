@@ -3852,6 +3852,8 @@ void UiApi::load_layout(const std::filesystem::path& defaults, const std::filesy
     log::info("ui: window places from {} (defaults {})", file.string(), defaults.string());
 }
 
+void UiApi::set_layout_read_only(bool on) { impl_->layout.set_read_only(on); }
+
 bool UiApi::save_layout() {
     impl_->store_visibility();
     return impl_->layout.save_now();

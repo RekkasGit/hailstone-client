@@ -391,7 +391,7 @@ void ClientApp::hide_box() {
         // As back_to_login lets go of a connection, but nothing of the box's character is written: its files are the
         // box's (the chat history; the hot buttons are read only while a box is shown). The zone stays loaded: the
         // next box shown is most likely in it (reuse_zone_for_box).
-        if (ui_api_) ui_api_->save_layout(); // (the window's layout is the display's own)
+        if (ui_api_) ui_api_->save_layout(); // (nothing of the box's: its character's UI.ini is read only here)
         game_view_.chat.lines.clear();
         box_local_chat_.clear();
         ++game_view_.chat.revision;
@@ -399,6 +399,7 @@ void ClientApp::hide_box() {
         let_go_of_box_connection(); // (before the copy goes back to the worker: BoxCopies::attach)
         leave_character();
         if (actions_ui_) actions_ui_->set_read_only(false);
+        core::file_writer().set_read_only_folder({}); // (its character's folder: what it wrote is in the box's files)
         player_ready_ = false;
         window_.set_mouse_captured(false);
         files_profile_.clear();
@@ -456,6 +457,12 @@ void ClientApp::update_box_shown() {
         box_handed_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - box_show_at_).count();
     box_shown_taken_ = true;
     if (actions_ui_) actions_ui_->set_read_only(true); // (the character's hot buttons are its box's to write)
+    // Every file of the character's is the box's (its hailstone.ini, UI.ini, hot buttons, chat.ini, its UI pack's and
+    // ImGui's settings ...): this window reads them and writes none, whatever writes, while it shows the box. Its
+    // copies wrote over the box's saves (a window closed in the box was open again at its next login).
+    if (!box_server_id_.empty() && !box_shown_world_.empty() && !box_shown_character_.empty())
+        core::file_writer().set_read_only_folder(
+            character_files(box_server_id_, box_shown_world_, box_shown_character_).dir);
     // The character's folder is found as for a login: the set's server's profile, the box's world.
     files_profile_ = box_server_id_;
     char_view_.server_name = box_shown_world_;

@@ -678,6 +678,8 @@ public:
                      const std::filesystem::path& seed);
     // Writes the character's file when a window moved or was shown or hidden.
     bool save_layout();
+    // The character's UI.ini not written (ui::UiIni::set_read_only): a window showing a box, whose file it is.
+    void set_layout_read_only(bool on);
     std::string character_layout_settings() const;
     void reload_imported_layout();
     void reload_chat_colors();

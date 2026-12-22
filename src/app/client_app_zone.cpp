@@ -795,8 +795,13 @@ void ClientApp::enter_zone() {
             auto seed = game_.find("UI_" + game::display_name(me->name) + "_" + char_view_.server_name + ".ini");
             std::error_code ui_ec;
             bool first_entry = !files.empty() && !seed && !std::filesystem::exists(files.ui_ini(), ui_ec);
+            // A box shown: its character's UI.ini is the box's to write (it saves it at its exit and camp), so this
+            // window's copy is read only from here until it loads a character of its own; written, it put the
+            // window's idea of the box's windows (the group window shown) over what the box had saved.
+            if (!showing_box()) ui_api_->set_layout_read_only(false); // (a box's changes dropped, not written)
             ui_api_->load_layout(defaults ? *defaults : std::filesystem::path(), files.ui_ini(),
                                  seed ? *seed : std::filesystem::path());
+            if (showing_box()) ui_api_->set_layout_read_only(true);
             // CDisplay::InitGameUI: the story window when there is a new story and Automatic is on, above level 1.
             if (conn_->player_status().level > 1) ui_api_->activate_window("StoryWnd", 0);
             // Hailstone: a character with no layout of its own yet is offered another character's (the layout copy
