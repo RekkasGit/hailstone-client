@@ -2,12 +2,11 @@
 
 #include <cstring>
 
-#include <imgui_impl_vulkan.h>
-
 #include "core/log.h"
+#include "render/scene_services.h"
 #include "render/vk_context.h"
 #include "render/vk_util.h"
-#include "ui/imgui_vk_textures.h"
+#include "ui/scene_services.h"
 #include "web/browser_host.h"
 
 namespace hailstone::ui {
@@ -20,20 +19,15 @@ constexpr std::uint64_t kRetireFrames = render::VkContext::kFramesInFlight + 1;
 } // namespace
 
 WebTextures::WebTextures(render::VkContext& vk) : vk_(vk), staging_(render::VkContext::kFramesInFlight) {
-    VkSamplerCreateInfo s{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    s.magFilter = s.minFilter = VK_FILTER_LINEAR;
-    s.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    s.addressModeU = s.addressModeV = s.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    s.maxLod = 0.0f;
-    render::vk_check(vkCreateSampler(vk_.device(), &s, nullptr, &sampler_), "vkCreateSampler");
+    sampler_ = vk.services().ui().create_sampler(vk, nullptr);
 }
 
 WebTextures::~WebTextures() {
     vk_.wait_idle();
     for (auto& [key, e] : entries_) destroy(e);
     for (auto& [frame, e] : retired_) destroy(e);
-    for (Staging& s : staging_) s.buffer.destroy(vk_.allocator());
-    vkDestroySampler(vk_.device(), sampler_, nullptr);
+    for (Staging& s : staging_) vk_.services().ui().destroy_web_staging(vk_, s.buffer);
+    vk_.services().ui().destroy_sampler(vk_, sampler_);
 }
 
 WebTextures::View WebTextures::texture(std::uint32_t tab, web::Layer layer) const {
@@ -47,32 +41,13 @@ WebTextures::Entry WebTextures::make(std::uint16_t width, std::uint16_t height) 
     Entry e;
     e.width = width;
     e.height = height;
-    VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = VK_FORMAT_B8G8R8A8_UNORM; // CEF's pixels as they come; a format every device samples
-    info.extent = {width, height, 1};
-    info.mipLevels = 1;
-    info.arrayLayers = 1;
-    info.samples = VK_SAMPLE_COUNT_1_BIT;
-    info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VmaAllocationCreateInfo ai{};
-    ai.usage = VMA_MEMORY_USAGE_AUTO;
-    render::vk_check(vmaCreateImage(vk_.allocator(), &info, &ai, &e.image, &e.allocation, nullptr), "create web image");
-    try {
-        e.view = render::create_image_view(vk_.device(), e.image, VK_FORMAT_B8G8R8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, 1);
-    } catch (...) {
-        destroy(e);
-        throw;
-    }
+    vk_.services().ui().create_web_image(vk_, width, height, e.image, e.allocation, e.view);
     return e;
 }
 
 void WebTextures::destroy(Entry& e) {
-    if (e.set) ui::remove_imgui_texture(e.set);
-    if (e.view) vkDestroyImageView(vk_.device(), e.view, nullptr);
-    if (e.image) vmaDestroyImage(vk_.allocator(), e.image, e.allocation);
+    if (e.set) vk_.services().ui().remove_texture(e.set);
+    vk_.services().ui().destroy_web_image(vk_, e.image, e.allocation, e.view);
     e = Entry{};
 }
 
@@ -145,7 +120,7 @@ void WebTextures::record(const render::FrameInfo& frame, web::BrowserHost& host)
                 }
             }
             // add_imgui_texture found no descriptor set (out of memory for a pool): tried again until one is made.
-            if (e.image && !e.set) e.set = ui::add_imgui_texture(e.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (e.image && !e.set) e.set = vk_.services().ui().add_texture(e.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             if (!e.ready || e.refresh) dirty = {{0, 0, img.width, img.height}};
             if (dirty.empty()) continue;
             Job job{&e, &img, {}};
@@ -176,22 +151,8 @@ void WebTextures::record(const render::FrameInfo& frame, web::BrowserHost& host)
     };
 
     Staging& s = staging_[frame.frame_slot]; // this slot's last frame is done (begin_frame_commands waited for it)
-    if (s.buffer.size < total) {
-        VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        info.size = std::max<VkDeviceSize>(total, VkDeviceSize{4} << 20);
-        info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-        VmaAllocationCreateInfo ai{};
-        ai.usage = VMA_MEMORY_USAGE_AUTO;
-        ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-        VmaAllocationInfo out{};
-        render::Buffer next;
-        VkResult result = vmaCreateBuffer(vk_.allocator(), &info, &ai, &next.buffer, &next.allocation, &out);
-        if (result != VK_SUCCESS) return defer(result, "create web staging buffer");
-        s.buffer.destroy(vk_.allocator());
-        s.buffer = next;
-        s.buffer.size = info.size;
-        s.mapped = out.pMappedData;
-    }
+    if (VkResult result = vk_.services().ui().ensure_web_staging(vk_, total, s.buffer, s.mapped); result != VK_SUCCESS)
+        return defer(result, "create web staging buffer");
     auto* dst = static_cast<std::byte*>(s.mapped);
     for (const Job& job : jobs) {
         const std::size_t stride = std::size_t{job.image->width} * 4;
@@ -204,24 +165,12 @@ void WebTextures::record(const render::FrameInfo& frame, web::BrowserHost& host)
                             row);
         }
     }
-    if (VkResult result = vmaFlushAllocation(vk_.allocator(), s.buffer.allocation, 0, total); result != VK_SUCCESS)
+    if (VkResult result = vk_.services().ui().flush_web_staging(vk_, s.buffer, total); result != VK_SUCCESS)
         return defer(result, "flush browser pixels");
 
-    using render::image_barrier;
     for (Job& job : jobs) {
         Entry& e = *job.entry;
-        // The frames before may still sample it: their reads come first (a write-after-read: no access to make
-        // visible).
-        image_barrier(frame.cmd, e.image, VK_IMAGE_ASPECT_COLOR_BIT,
-                      e.ready ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE,
-                      VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        vkCmdCopyBufferToImage(frame.cmd, s.buffer.buffer, e.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               static_cast<std::uint32_t>(job.regions.size()), job.regions.data());
-        image_barrier(frame.cmd, e.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                      VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                      VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        vk_.services().ui().copy_web_pixels(frame.cmd, s.buffer.buffer, e.image, e.ready, job.regions);
         e.ready = true;
         e.refresh = false;
     }

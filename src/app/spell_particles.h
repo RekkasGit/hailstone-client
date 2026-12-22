@@ -33,11 +33,11 @@
 #include "game/path_trail.h"
 #include "game/spawn_heights.h"
 #include "game/spell_effect_timers.h"
-#include "render/particle_renderer.h"
 
 namespace hailstone { class GameDir; }
 namespace hailstone::assets { struct CharacterModel; }
 namespace hailstone::render { class ActorRenderer; struct ActorDraw; }
+namespace hailstone::render { class VkContext; class ParticleRenderer; struct FrameInfo; struct SceneLighting; }
 namespace hailstone::game { class CollisionMesh; struct Missile; class SpellProjectiles; }
 namespace hailstone::net { class GameConnection; struct SpellEffectCue; struct EffectPacketCue; }
 
@@ -49,9 +49,11 @@ public:
     using CollisionSource = std::function<const game::CollisionMesh*()>;
     SpellParticles(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir,
                    CollisionSource collision, bool scene = true);
+    void update_viewer(int effect, const glm::vec3& position, double seconds, float dt);
     // The same gameplay-to-emitter runtime without a GPU; useful to offline tools and protocol integration tests.
     SpellParticles(std::vector<assets::EmitterDefinition> definitions, std::vector<assets::SpellEffect> effects,
                    CollisionSource collision = {});
+    ~SpellParticles();
     const game::ParticleSystem& simulation() const { return particles_; }
     // Offline tools may supply the same named blood-point pose that the actor renderer normally resolves.
     using BloodPoint = std::function<std::optional<glm::mat4>(std::uint32_t)>;
@@ -124,6 +126,8 @@ public:
     game::FindTrailStyle find_trail_style() const { return find_trail_style_; }
 
 private:
+    using TextureReader = std::function<std::optional<std::vector<std::byte>>(const std::string&)>;
+    TextureReader load_effects(const GameDir& game, bool scene);
     void bind_collision(CollisionSource collision);
     // The find path's look in the world (game/player_path.h, PlayerPath_Update's drawing half): its line as glowing
     // still navigation ribbons or rainbow strands and the supported FinishEmitterN at the end.
@@ -152,6 +156,7 @@ private:
     float initial_density_ = 1.0f;
     std::array<float, game::kSpellFxSourceCount> source_density_{1.0f, 1.0f, 1.0f};
     std::unique_ptr<render::ParticleRenderer> renderer_;
+    double viewer_next_ = 0.0;
     std::optional<std::size_t> path_definition_; // the thin rainbow segments' definition
     std::optional<std::size_t> navigation_definition_;
     game::FindTrailStyle find_trail_style_ = game::FindTrailStyle::Navigation;

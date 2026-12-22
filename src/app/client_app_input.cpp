@@ -455,7 +455,7 @@ void ClientApp::set_view(bool behind) {
 void ClientApp::take_screenshot() {
     if (screenshot_this_frame_) return;
     screenshot_this_frame_ = true;
-    if (!vk_.request_screenshot(platform::screenshots_dir(), 0, render::VkContext::ScreenshotMode::Automatic) && conn_)
+    if (!display_.request_screenshot(platform::screenshots_dir(), 0, render::ScreenshotMode::Automatic) && conn_)
         conn_->ui_message("Screenshots are not available: the graphics driver does not let the screen be copied.");
 }
 
@@ -588,7 +588,7 @@ std::optional<glm::vec3> ClientApp::first_person_sit_position(float dt) {
     const auto time = sit_camera_animation_.sample_time(clip ? clip->duration_seconds() : 0.0f);
     if (!clip || !time) return std::nullopt;
 
-    auto pose = render::ActorRenderer::render_pose(*actor, *model, conn_->world().height_tables.get());
+    auto pose = choice_.scene().services().render_pose(*actor, *model, conn_->world().height_tables.get());
     pose.clip = clip;
     pose.time = *time;
     pose.loop = false;

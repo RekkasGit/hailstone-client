@@ -39,7 +39,7 @@ game::Spawn* ClientApp::model_player() {
 void ClientApp::load_pre_game_scene() {
     log::info("character select: loading the scene ({})", kCharSelectZone);
     load_zone(kCharSelectZone);
-    if (vk_.device_lost()) {
+    if (display_.device_lost()) {
         loaded_zone_name_.clear(); // update_pre_game recreates the whole selection scene after recovery
         return;
     }
@@ -63,7 +63,7 @@ void ClientApp::load_pre_game_scene() {
     time_type_ = 1;
     pre_game_saved_fov_ = camera_.fov_units;
     set_zone_sky_model(1);
-    if (vk_.device_lost()) return;
+    if (display_.device_lost()) return;
     pre_game_world_.emplace();
     if (conn_) pre_game_world_->height_tables = conn_->world().height_tables;
     pre_game_world_->old_model_scale = true; // 0xddfba4 stays 1 until the first OP_NewZone
@@ -256,7 +256,7 @@ void ClientApp::update_pre_game(float dt) {
         // start_game, a new connection, tries again.
         if (pre_game_failed_) return;
         load_pre_game_scene();
-        if (vk_.device_lost()) return;
+        if (display_.device_lost()) return;
         if (!pre_game_loaded_) {
             pre_game_failed_ = true;
             return;

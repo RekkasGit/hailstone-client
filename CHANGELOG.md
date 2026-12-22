@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The Vulkan renderer is now a file of its own, `renderers/hailstone_vulkan`, which Hailstone loads when it starts. Nothing changes in the game. When you unpack a download by hand, replace every file: a renderer left over from another version is refused, and the message says what to do.
 - Fixed: `Target.MyBuff`, `Target.MyBuffDuration` and their `Spawn` and pet forms now find the player's buffs when the server sends the caster's name without a caster id (as the target and pet buff windows do), ignoring case. A known caster id takes priority over a name.
 - Fixed: buffs no longer keep the previous caster’s identity when a slot changes spells or a refresh identifies a different caster.
 - Options → Graphics (Lighting) has two new sliders for dark armour dyes, both off by default. Armor Minimum Brightness sets how dark worn armour may look, keeping its colour and pattern, so a dark red dye no longer reads black in dim places; skin and faces stay as they are. Dye Boost brightens the darkest dyes, keeping their colour.

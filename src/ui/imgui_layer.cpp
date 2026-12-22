@@ -14,26 +14,18 @@
 #include <imgui.h>
 #include <imgui_internal.h> // FindWindowByName and the focused window, for the gamepad's focus requests
 #include <imgui_impl_sdl3.h>
-#include <imgui_impl_vulkan.h>
 
 #include "core/log.h"
 #include "platform/window.h"
+#include "render/scene_services.h"
 #include "render/vk_context.h"
-#include "ui/imgui_vk_textures.h"
+#include "ui/scene_services.h"
 #include "ui/lua/lua_host.h"
 #include "ui/text_floor.h"
 
 namespace hailstone::ui {
 
 namespace {
-
-thread_local bool vulkan_backend_failed = false;
-
-void check_vk(VkResult r) {
-    if (r == VK_SUCCESS) return;
-    vulkan_backend_failed = true;
-    log::error("imgui vulkan backend: VkResult {}", static_cast<int>(r));
-}
 
 // EQ UI fonts 1..6 (the <Font> numbers in the stock XML): Arial at these pixel sizes,
 // here the Arial-class font found below.
@@ -294,7 +286,7 @@ struct ImGuiLayer::LiveOverlays {
         }
     }
 
-    void draw(ImDrawList& list, const render::FrameInfo& frame) {
+    void draw(SceneImGui& backend, ImDrawList& list, const render::FrameInfo& frame) {
         if (list.VtxBuffer.empty()) return;
         const auto& viewport = *ImGui::GetMainViewport();
         data.Clear();
@@ -306,12 +298,12 @@ struct ImGuiLayer::LiveOverlays {
         // Use the live atlas list so the backend sees both newly grown pages and pages removed by NewFrame.
         data.Textures = &ImGui::GetIO().Fonts->TexList;
         data.AddDrawList(&list);
-        ImGui_ImplVulkan_RenderDrawData(&data, frame.cmd);
+        backend.draw(data, frame);
     }
 };
 
 ImGuiLayer::ImGuiLayer(platform::Window& window, render::VkContext& vk, const ImGuiLayerDesc& desc)
-    : window_(window), vk_(vk) {
+    : window_(window), vk_(vk), backend_(vk.services().ui().imgui()) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -364,45 +356,13 @@ ImGuiLayer::ImGuiLayer(platform::Window& window, render::VkContext& vk, const Im
 
 void ImGuiLayer::attach_device() {
     if (backend_ready_) return;
-    // The backend's own textures (the font atlas, made again as it grows). The client's (item icon sheets, spell
-    // icons, the stock UI art the Lua windows draw, browser tabs) come from pools of their own that grow as they fill
-    // (ui/imgui_vk_textures.h).
-    constexpr std::uint32_t kBackendSets = 32;
-
-    // The UI draws in the frame's overlay pass (render::VkContext::begin_overlay):
-    // the swapchain image, one sample, no depth.
-    color_format_ = vk_.color_format(); // the backend keeps a pointer to it
-    min_image_count_ = vk_.min_image_count();
-    ImGui_ImplVulkan_InitInfo info{};
-    info.ApiVersion = VK_API_VERSION_1_3;
-    info.Instance = vk_.instance();
-    info.PhysicalDevice = vk_.physical_device();
-    info.Device = vk_.device();
-    info.QueueFamily = vk_.queue_family();
-    info.Queue = vk_.queue();
-    info.DescriptorPoolSize = kBackendSets; // the backend makes its own pool (image and sampler descriptors, split in 1.92)
-    info.PipelineCache = vk_.pipeline_cache();
-    info.MinImageCount = min_image_count_;
-    // RenderDrawData rotates its buffers once per call. A cached frame can submit the HUD and both live lists.
-    info.ImageCount = std::max({vk_.image_count(), 3 * render::VkContext::kFramesInFlight, min_image_count_});
-    info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
-    info.UseDynamicRendering = true;
-    info.PipelineInfoMain.PipelineRenderingCreateInfo = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
-    info.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
-    info.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &color_format_;
-    info.CheckVkResultFn = check_vk;
-    if (!ImGui_ImplVulkan_Init(&info)) throw std::runtime_error("ImGui_ImplVulkan_Init failed");
-    init_imgui_textures(vk_.device());
+    backend_->attach(vk_);
     backend_ready_ = true;
 }
 
 void ImGuiLayer::release_device() {
     if (!backend_ready_) return;
-    vk_.wait_idle();
-    shutdown_imgui_textures();
-    // Its textures (the font atlas) are marked destroyed; ImGui asks for them again once a backend is up
-    // (ImFontAtlasUpdateNewFrame: a texture the backend destroyed is created again).
-    ImGui_ImplVulkan_Shutdown();
+    backend_->release(vk_);
     backend_ready_ = false;
 }
 
@@ -674,12 +634,7 @@ void ImGuiLayer::new_frame() {
         vk_.wait_idle();
         build_fonts();
     }
-    std::uint32_t min_images = vk_.min_image_count();
-    if (min_images != min_image_count_) {
-        min_image_count_ = min_images;
-        ImGui_ImplVulkan_SetMinImageCount(min_images);
-    }
-    ImGui_ImplVulkan_NewFrame();
+    backend_->new_frame(vk_);
     apply_pad_navigation();
     ImGui_ImplSDL3_NewFrame();
     feed_pad_pointer();
@@ -865,24 +820,23 @@ void ImGuiLayer::render(const render::FrameInfo& frame, bool cached) {
     frame_open_ = false;
     ImDrawData* data = draw ? ImGui::GetDrawData() : nullptr;
     if (!cached) {
-        if (data) ImGui_ImplVulkan_RenderDrawData(data, frame.cmd);
+        if (data) backend_->draw(*data, frame);
         return;
     }
 
     if (data && vk_.begin_hud_cache(frame)) {
-        vulkan_backend_failed = false;
-        ImGui_ImplVulkan_RenderDrawData(data, frame.cmd);
+        const bool captured = backend_->draw(*data, frame);
         vk_.end_hud_cache(frame);
-        if (vulkan_backend_failed) {
+        if (!captured) {
             vk_.invalidate_hud_cache(); // the next frame must repaint the HUD instead of reusing the empty capture
             return;
         }
         data = nullptr;
     }
-    live_overlays_->draw(live_overlays_->world, frame);
-    if (data) ImGui_ImplVulkan_RenderDrawData(data, frame.cmd); // allocation failure falls back to direct drawing
+    live_overlays_->draw(*backend_, live_overlays_->world, frame);
+    if (data) backend_->draw(*data, frame); // allocation failure falls back to direct drawing
     else if (vk_.hud_cache_valid()) vk_.composite_hud_cache(frame);
-    live_overlays_->draw(live_overlays_->foreground, frame);
+    live_overlays_->draw(*backend_, live_overlays_->foreground, frame);
 }
 
 void ImGuiLayer::end_frame_without_render() {
