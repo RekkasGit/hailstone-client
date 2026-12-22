@@ -11,6 +11,7 @@
 #include "render/zone_surface.h"
 #include "assets/zone_cell.h"
 
+#include <bit>
 #include <algorithm>
 #include <atomic>
 #include <charconv>
@@ -3722,13 +3723,29 @@ bool ZoneRenderer::draw_light(const FrameInfo& frame, const glm::mat4& view_proj
     return light_drawn_;
 }
 
+void ZoneRenderer::restart_choices() {
+    choice_ = {};
+    depth_load_ = {};
+    cull_result_.reset();
+    light_frame_ = visibility_frame_ = 0;
+    choices_from_ = vk_.frames_begun();
+    late_pending_ = false;
+    if (!early_stale()) std::fill(last_seen_.begin(), last_seen_.end(), std::uint64_t{0});
+    light_pays_ = false;
+    light_work_ = 0.0f;
+    light_switched_ = {};
+    light_pays_frame_ = std::numeric_limits<std::uint64_t>::max();
+    std::fill(cell_levels_.begin(), cell_levels_.end(), std::uint8_t{0});
+}
+
 bool ZoneRenderer::gpu_visibility() {
     if (!visibility_ || !depth_prepass_on_) return false;
     if (vk_.scene_options().quality.culling == CullMode::Gpu) return true;
     // The frame's passes that draw the selection: the colour pass, and the light pass where it ran last frame.
     const unsigned passes = light_frame_ && light_frame_ + 1 >= vk_.frames_begun() ? kCullPasses : 1u;
     const std::chrono::duration<double> now = std::chrono::steady_clock::now().time_since_epoch();
-    const bool gpu = choice_.next(depth_load_, stats_.chunks, passes, cull_result_, vk_.frames_begun(), now.count());
+    const bool gpu = choice_.next(depth_load_, stats_.chunks, passes, cull_result_, vk_.frames_begun(), now.count(),
+                                  visibility_->can_draw_late());
     const CullResult& judged = choice_.judged();
     if (choice_.event() == CullChoice::Event::On)
         log::info("zone GPU culling on: {} triangles sent, {} kept", judged.sent, judged.kept);
@@ -3744,7 +3761,9 @@ void ZoneRenderer::cull_opaque(const FrameInfo& frame) {
     vk_.after_zone_depth(frame, [&](VkDescriptorImageInfo depth) {
         const unsigned flags = (show_distant_ ? 0u : 1u) | (hide_flames_ ? 2u : 0u);
         const auto last = visibility_->dispatch(frame, depth, scene_.view_proj, lod_eye_, lod_scale_, flags,
-                                                depth_load_.triangles, vk_.frames_begun(), cell_levels_);
+                                                depth_load_.triangles, vk_.frames_begun(), cell_levels_,
+                                                early_ ? std::span<const std::uint32_t>(early_bits_)
+                                                       : std::span<const std::uint32_t>{});
         if (last.frame > choices_from_) {
             cull_result_ = CullResult{last.frame, last.sent, last.counts.triangles};
             // An older one is from before a pause of the GPU selection.
@@ -3758,6 +3777,48 @@ void ZoneRenderer::cull_opaque(const FrameInfo& frame) {
     });
 }
 
+bool ZoneRenderer::early_stale() {
+    static const bool on = [] {
+        const char* value = core::env("EARLY_CULL");
+        return value && std::string_view(value) == "stale";
+    }();
+    return on;
+}
+
+bool ZoneRenderer::start_early(const FrameInfo& frame) {
+    static const bool off = [] {
+        const char* value = core::env("EARLY_CULL");
+        return value && std::string_view(value) == "off";
+    }();
+    if (off || !gpu_visibility() || !visibility_->can_draw_late() || vk_.scene_samples() != VK_SAMPLE_COUNT_1_BIT)
+        return false;
+    const VisibilityResult last = visibility_->collect(frame);
+    // A result of the last frames, made since the last restart. Without one the whole pre-pass is drawn, as at a zone's
+    // and a try's start.
+    const bool fresh = last.frame > choices_from_ &&
+                       vk_.frames_begun() - last.frame <= VkContext::kFramesInFlight + 1;
+    if (!fresh && !(early_stale() && stale_result_)) return false;
+    last_seen_.resize(chunks_.size(), 0);
+    if (!early_stale() || !stale_result_) {
+        const auto words = visibility_->seen();
+        for (std::size_t w = 0; w < words.size(); ++w)
+            for (std::uint32_t bits = words[w]; bits != 0; bits &= bits - 1) {
+                const std::size_t chunk = w * 32 + static_cast<std::size_t>(std::countr_zero(bits));
+                if (chunk < last_seen_.size()) last_seen_[chunk] = last.frame;
+            }
+        stale_result_ = last.frame;
+    }
+    early_bits_.assign(visibility_->bit_words(), 0);
+    return true;
+}
+
+bool ZoneRenderer::in_prepass_round(const Draw& d, bool solid, bool cut) const {
+    if (d.flame && hide_flames_) return false;
+    if (!in_depth_prepass(d) || depth_is_solid(d.alpha_ref, d.lod.banded(), cut) != solid) return false;
+    // The colour pass tests equal: it must draw the same.
+    return show_distant_ || !(d.distant || d.land_trees);
+}
+
 void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                               const game::ViewDistance& view, double time_seconds) {
     // The modern lighting's: the classic one has no per-pixel shading to save.
@@ -3768,16 +3829,31 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
     // reveal_discard's test (lighting.glsl): whether the isometric camera cuts this frame.
     const bool cut = scene_.lighting.reveal_origin.w > 0.0f || scene_.lighting.reveal_roof.w > 0.0f;
     depth_sum_ = 0;
-    for (auto& d : draws_) d.wrote_depth = false;
+    early_ = start_early(frame);
+    late_pending_ = false;
+    for (auto& d : draws_) d.wrote_depth = d.skipped = false;
+    const std::uint64_t result = early_stale() ? stale_result_ : visibility_ ? visibility_->collect(frame).frame : 0;
     // The solid draws first, so more of the cut-outs behind them fail the depth test before they are shaded.
     const auto draw_pass = [&](bool solid, VkPipeline pipeline) {
         bool bound = false;
         for (auto& d : draws_) {
-            if (d.flame && hide_flames_) continue;
-            if (!in_depth_prepass(d) || depth_is_solid(d.alpha_ref, d.lod.banded(), cut) != solid) continue;
-            // The colour pass tests equal: it must draw the same.
-            if ((d.distant || d.land_trees) && !show_distant_) continue;
-            auto seen = [&](const Chunk& c) { return box_in_frustum(frustum, Box{c.box_min, c.box_max}); };
+            if (!in_prepass_round(d, solid, cut)) continue;
+            const auto seen = [&](const Chunk& c) {
+                if (!box_in_frustum(frustum, Box{c.box_min, c.box_max})) return false;
+                // index_count 0: draw_chunks' test of the whole draw, not a block.
+                if (!early_ || c.index_count == 0) return true;
+                const auto chunk = static_cast<std::size_t>(&c - chunks_.data());
+                if (early_block(last_seen_[chunk], result)) {
+                    early_bits_[chunk / 32] |= 1u << (chunk % 32);
+                    return true;
+                }
+                // Left out, but sent: the culling choice weighs all in view. The colour pass issues this draw's list.
+                const std::uint8_t level = c.cell != kNoGroundCell ? cell_levels_[c.cell] : std::uint8_t{0};
+                const std::uint32_t indices = level > 0 ? c.coarse[level - 1].count : c.index_count;
+                depth_sum_ += std::uint64_t{indices / 3} * c.instance_count;
+                d.wrote_depth = d.skipped = late_pending_ = true;
+                return false;
+            };
             draw_chunks(cmd, d, Counted::Depth, seen, [&] {
                 if (!bound) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
                 bound = true;
@@ -3790,6 +3866,41 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
     draw_pass(false, depth_pipeline_);
     depth_load_ = {depth_sum_, std::uint64_t{frame.extent.width} * frame.extent.height};
     depth_drawn_ = true;
+}
+
+void ZoneRenderer::draw_depth_late(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
+                                   const game::ViewDistance& view, double time_seconds) {
+    if (!late_pending_) return;
+    late_pending_ = false;
+    VkCommandBuffer cmd = frame.cmd;
+    const std::uint64_t time_ms = begin_draw(frame, view_proj, camera_pos, view, time_seconds);
+    const Frustum frustum = frustum_from(view_proj);
+    const bool cut = scene_.lighting.reveal_origin.w > 0.0f || scene_.lighting.reveal_roof.w > 0.0f;
+    // Without this frame's test (cull_opaque could not run) every block left out is drawn.
+    const bool tested = visibility_frame_ == vk_.frames_begun();
+    const auto draw_pass = [&](bool solid, VkPipeline pipeline) {
+        bool bound = false;
+        for (const Draw& d : draws_) {
+            if (!d.skipped || !in_prepass_round(d, solid, cut)) continue;
+            const auto bind = [&] {
+                if (!bound) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                bound = true;
+                bind_draw(cmd, d, kDepthOnlyFlags, time_ms);
+            };
+            if (tested) {
+                bind();
+                drawn_.calls += visibility_->draw_late(frame, d.first_chunk, d.chunk_count);
+                continue;
+            }
+            const auto left_out = [&](const Chunk& c) {
+                return box_in_frustum(frustum, Box{c.box_min, c.box_max}) &&
+                       (c.index_count == 0 || !early_drawn(static_cast<std::size_t>(&c - chunks_.data())));
+            };
+            draw_chunks(cmd, d, Counted::None, left_out, bind, kSceneLod);
+        }
+    };
+    draw_pass(true, depth_solid_pipeline_);
+    draw_pass(false, depth_pipeline_);
 }
 
 void ZoneRenderer::share_light_grid(FrameInfo& frame) {

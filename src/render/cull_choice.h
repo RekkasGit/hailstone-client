@@ -15,6 +15,10 @@ struct CullResult { std::uint64_t frame = 0, sent = 0, kept = 0; }; // a finishe
 // the 0.32 ns a hidden triangle saved there.
 inline constexpr double kCullPerPixel = 0.018, kCullPerChunk = 5.8;
 inline constexpr double kCullStart = 2.0, kCullStop = 1.25; // times the cost that the hidden triangles must reach
+// Where the pre-pass leaves hidden blocks out too (the second round, render/zone_renderer.h): a triangle saved there
+// weighs this much of one saved in the light or colour pass, and the second round costs this many triangles a chunk
+// (0.04 ms at the umbral figures above).
+inline constexpr double kCullPrepassWeight = 0.6, kCullLatePerChunk = 3.1;
 inline constexpr std::uint64_t kCullSmallestPixels = 1280ull * 720;
 inline constexpr unsigned kCullPasses = 2;                    // the light and the colour pass
 inline constexpr double kCullRetry = 2.0, kCullRetryGrown = 0.25; // seconds after a failed try
@@ -37,13 +41,31 @@ public:
     // What the last call of next() settled.
     enum class Event : std::uint8_t { None, On, Off, Failed };
 
-    // Once a frame: whether this frame uses the GPU. `passes`: how many draw the selection; `frame`: this frame's
-    // number, counting from 1; `seconds`: a steady clock.
+    // Whether this frame uses the GPU; asked again in the same frame, the same answer and no event. `passes`: how many
+    // draw the selection; `frame`: this frame's number, counting from 1; `seconds`: a steady clock. `second_round`: the
+    // pre-pass leaves hidden blocks out too.
     bool next(CullLoad load, std::size_t chunks, unsigned passes, const std::optional<CullResult>& result,
-              std::uint64_t frame, double seconds) {
+              std::uint64_t frame, double seconds, bool second_round = false) {
         event_ = Event::None;
-        const double cost = cull_cost(load.pixels, chunks);
-        const double drawn = static_cast<double>(load.triangles) * passes;
+        if (frame == asked_) return answer_;
+        asked_ = frame;
+        answer_ = choose(load, chunks, passes, result, frame, seconds, second_round);
+        return answer_;
+    }
+
+    Event event() const { return event_; }
+    // The result that settled event(); all zero for a try that got none.
+    const CullResult& judged() const { return judged_; }
+
+private:
+    enum class State : std::uint8_t { Off, Try, On };
+
+    bool choose(CullLoad load, std::size_t chunks, unsigned passes, const std::optional<CullResult>& result,
+                std::uint64_t frame, double seconds, bool second_round) {
+        const double cost = cull_cost(load.pixels, chunks) +
+                            (second_round ? kCullLatePerChunk * static_cast<double>(chunks) : 0.0);
+        const double weight = passes + (second_round ? kCullPrepassWeight : 0.0);
+        const double drawn = static_cast<double>(load.triangles) * weight;
         if (state_ == State::Off) {
             if (drawn < kCullStart * cost || !may_try(drawn, seconds)) return false;
             state_ = State::Try;
@@ -54,7 +76,7 @@ public:
             if (result && result->frame >= since_) {
                 judged_ = *result;
                 since_ = result->frame;
-                if (hidden(*result, passes) >= kCullStart * cost) {
+                if (hidden(*result, weight) >= kCullStart * cost) {
                     state_ = State::On;
                     poor_ = 0;
                     event_ = Event::On;
@@ -70,7 +92,7 @@ public:
         }
         if (result && result->frame > since_) {
             since_ = result->frame;
-            poor_ = hidden(*result, passes) < kCullStop * cost ? poor_ + 1 : 0;
+            poor_ = hidden(*result, weight) < kCullStop * cost ? poor_ + 1 : 0;
             if (poor_ >= kCullPoorResults) {
                 judged_ = *result;
                 stop(Event::Off, drawn, seconds);
@@ -80,15 +102,8 @@ public:
         return true;
     }
 
-    Event event() const { return event_; }
-    // The result that settled event(); all zero for a try that got none.
-    const CullResult& judged() const { return judged_; }
-
-private:
-    enum class State : std::uint8_t { Off, Try, On };
-
-    static double hidden(const CullResult& r, unsigned passes) {
-        return r.sent > r.kept ? static_cast<double>(r.sent - r.kept) * passes : 0.0;
+    static double hidden(const CullResult& r, double weight) {
+        return r.sent > r.kept ? static_cast<double>(r.sent - r.kept) * weight : 0.0;
     }
     bool may_try(double drawn, double seconds) const {
         if (!stopped_) return true;
@@ -103,6 +118,8 @@ private:
     }
 
     State state_ = State::Off;
+    std::uint64_t asked_ = 0;
+    bool answer_ = false;
     Event event_ = Event::None;
     CullResult judged_;
     std::uint64_t since_ = 0; // the try's first frame, then the last result counted

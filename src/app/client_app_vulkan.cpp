@@ -499,6 +499,15 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                 if (prepass && zone_renderer_->gpu_visibility()) {
                     rec.flush(*f);
                     zone_renderer_->cull_opaque(*f);
+                    // Before anything else reads the depth. Queued: the resumed rendering may hold only secondary
+                    // buffers.
+                    if (zone_renderer_->depth_late_pending()) {
+                        scene_pass(*f, "zone depth late");
+                        rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
+                            zone_renderer_->draw_depth_late(fr, vp, camera_.position, lit, t);
+                        });
+                        scene_mark(*f, "zone depth late");
+                    }
                 }
             }
         };

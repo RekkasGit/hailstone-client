@@ -954,6 +954,11 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
                 zone_renderer->draw_depth(*f, vp, camera.position, draw_view, t);
                 vk.gpu_mark(*f, "zone depth prepass");
                 if (zone_renderer->gpu_visibility()) zone_renderer->cull_opaque(*f);
+                if (zone_renderer->depth_late_pending()) {
+                    vk.gpu_pass(*f, "zone depth late");
+                    zone_renderer->draw_depth_late(*f, vp, camera.position, draw_view, t);
+                    vk.gpu_mark(*f, "zone depth late");
+                }
             };
             const auto draw_zone = [&] {
                 if (!opts.modern) {
