@@ -808,12 +808,23 @@ void Window::raise_focused() {
     if (!SDL_RaiseWindow(window_)) log::warn("window: could not raise it: {}", SDL_GetError());
 }
 
+bool fullscreen_at_desktop_mode(std::string_view video_driver, float desktop_density, DisplayMode size) {
+    const bool chosen = size.width > 0 && size.height > 0;
+    return !chosen && video_driver == "wayland" && desktop_density > 1.0f;
+}
+
+WindowMode window_mode_of(bool fills_screen, bool named_mode, bool asked_fullscreen) {
+    if (!fills_screen) return WindowMode::Windowed;
+    return named_mode || asked_fullscreen ? WindowMode::Fullscreen : WindowMode::Borderless;
+}
+
 WindowMode Window::mode() const {
-    if (!(SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN)) return WindowMode::Windowed;
-    return SDL_GetWindowFullscreenMode(window_) ? WindowMode::Fullscreen : WindowMode::Borderless;
+    return window_mode_of((SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0,
+                          SDL_GetWindowFullscreenMode(window_) != nullptr, asked_fullscreen_);
 }
 
 void Window::set_mode(WindowMode mode, DisplayMode size) {
+    asked_fullscreen_ = mode == WindowMode::Fullscreen;
     if (mode == WindowMode::Windowed) {
         SDL_SetWindowFullscreen(window_, false);
         if (size.width > 0 && size.height > 0) {
@@ -827,12 +838,17 @@ void Window::set_mode(WindowMode mode, DisplayMode size) {
         SDL_SetWindowFullscreenMode(window_, nullptr); // the desktop's mode
     } else {
         SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
+        const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(display);
+        const char* driver = SDL_GetCurrentVideoDriver();
+        const bool at_desktop =
+            fullscreen_at_desktop_mode(driver ? driver : "", desktop ? desktop->pixel_density : 1.0f, size);
         if (size.width <= 0 || size.height <= 0) {
             DisplayMode d = desktop_mode();
             size = d;
         }
         SDL_DisplayMode closest;
-        if (SDL_GetClosestFullscreenDisplayMode(display, size.width, size.height, size.refresh, true, &closest))
+        if (!at_desktop &&
+            SDL_GetClosestFullscreenDisplayMode(display, size.width, size.height, size.refresh, true, &closest))
             SDL_SetWindowFullscreenMode(window_, &closest);
         else
             SDL_SetWindowFullscreenMode(window_, nullptr);

@@ -7,6 +7,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -53,6 +54,16 @@ struct DisplayMode {
     int width = 0, height = 0;
     float refresh = 0.0f; // Hz, 0 unknown
 };
+
+// Whether Fullscreen at `size` names no display mode and takes the desktop's, as Borderless does: no size chosen
+// (0 x 0) on a scaled Wayland desktop (`desktop_density`, its pixels per point, above 1). A mode's size there is in
+// points, and SDL draws a named mode at one pixel per point: the desktop's own came out small and blurred. Elsewhere
+// (`video_driver` is SDL's name for it) naming the desktop's mode gives all its pixels.
+bool fullscreen_at_desktop_mode(std::string_view video_driver, float desktop_density, DisplayMode size);
+
+// The mode a window is in: `named_mode`, it has a display mode of its own; `asked_fullscreen`, Fullscreen was asked for
+// and named none (else a window over the whole screen without one is Borderless).
+WindowMode window_mode_of(bool fills_screen, bool named_mode, bool asked_fullscreen);
 
 // The window on the desktop: its normal (not maximized) place and size, and whether it is maximized.
 struct WindowGeometry {
@@ -164,7 +175,8 @@ public:
     void raise_focused();
 
     // Fullscreen: the window's mode, and switching it (Fullscreen uses the display mode closest to `size`, or the
-    // desktop's when it is 0 x 0). In Windowed mode a non-zero size resizes the window (and un-maximizes it).
+    // desktop's when it is 0 x 0; see fullscreen_at_desktop_mode). In Windowed mode a non-zero size resizes the window
+    // (and un-maximizes it).
     WindowMode mode() const;
     void set_mode(WindowMode mode, DisplayMode size = {});
     // The fullscreen resolutions of the window's display, largest first, each once (at its highest refresh rate).
@@ -248,6 +260,7 @@ private:
     void read_gamepad();
     SDL_Window* window_ = nullptr;
     bool bundled_vulkan_ = false; // SDL was pointed at bundled_vulkan_library()
+    bool asked_fullscreen_ = false; // set_mode's last mode was Fullscreen, which may name no display mode
     bool text_input_ = false; // set_text_input turned it on
     mutable WindowGeometry normal_; // the last normal place and size (kept while it is maximized)
     InputState input_;

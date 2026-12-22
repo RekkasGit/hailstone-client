@@ -1635,6 +1635,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/file_time_test.cpp
     tests/screen_pictures_test.cpp
     tests/window_icon_test.cpp
+    tests/window_mode_test.cpp
     tests/jpeg_write_test.cpp
     tests/vp8_encode_test.cpp
     tests/webm_write_test.cpp
