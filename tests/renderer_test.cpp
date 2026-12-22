@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -69,6 +70,11 @@ struct Recorder {
     std::vector<Status> results;
     std::optional<Rings> rings; // the last frame's target rings, as the module was given them
     std::optional<Flora> flora; // and its flora
+    std::optional<Actors> actors; // and its characters, with their parts and textures copied
+    std::vector<ActorPart> actor_parts;
+    std::vector<Texture> actor_textures;
+    std::vector<std::byte> raw; // the last raw buffer's bytes
+    Buffer raw_buffer{};
 
     bool reject_upload(Error& error) {
         ++uploads;
@@ -82,6 +88,12 @@ struct Recorder {
         auto& r = *static_cast<Recorder*>(self);
         if (r.reject_upload(error)) return {};
         const auto size = static_cast<std::size_t>(bytes);
+        if (kind == BufferKind::Raw) {
+            const auto* from = static_cast<const std::byte*>(data);
+            r.raw.assign(from, from + size);
+            r.raw_buffer = {r.next++};
+            return r.raw_buffer;
+        }
         if (kind == BufferKind::Vertex || kind == BufferKind::FrameVertex) {
             r.vertices.resize(size / sizeof(Vertex));
             std::memcpy(r.vertices.data(), data, size);
@@ -112,6 +124,13 @@ struct Recorder {
         if (frame.count) r.commands.assign(frame.draws, frame.draws + frame.count);
         r.rings = frame.rings ? std::optional<Rings>(*frame.rings) : std::nullopt;
         r.flora = frame.flora ? std::optional<Flora>(*frame.flora) : std::nullopt;
+        r.actors = frame.actors ? std::optional<Actors>(*frame.actors) : std::nullopt;
+        r.actor_parts.clear();
+        r.actor_textures.clear();
+        if (frame.actors) {
+            r.actor_parts.assign(frame.actors->parts, frame.actors->parts + frame.actors->part_count);
+            r.actor_textures.assign(frame.actors->textures, frame.actors->textures + frame.actors->texture_count);
+        }
         const auto result = index < r.results.size() ? r.results[index] : Status::Ok;
         if (result == Status::Ok && frame.capture) frame.capture[0] = 42;
         return result;
@@ -136,7 +155,7 @@ struct Recorder {
     static void destroy(Device* d) { ++static_cast<Recorder*>(d->self)->destroys; }
 
     render::Renderer open() {
-        constexpr Backend api{kVersion, "test", "record", create, destroy};
+        constexpr Backend api{kVersion, "test", "record", create, destroy, Surface::Native, kDrawsActors};
         return render::Renderer(api,
                                 {.sdl_window = this});
     }
@@ -1269,6 +1288,52 @@ TEST_CASE("Portable effects: compose's map follows each draw to its new place, t
     for (std::uint32_t i = 0; i < draws.size(); ++i)
         CHECK((draws[i].blend == Blend::Opaque || draws[i].blend == Blend::Cutout) == (i < passes.blended_begin()));
     CHECK(passes.composed_index(before.size()) == draws.size()); // past the last
+    // What goes before a draw goes after the solid draws before it: the characters' opaque parts.
+    CHECK(passes.composed_before(0) == 0);
+    CHECK(passes.composed_before(2) == 1);
+    CHECK(passes.composed_before(4) == 2);
+    CHECK(passes.composed_before(before.size()) == 3);
+}
+
+TEST_CASE("Portable effects: the characters' cascades are the zone casters' matrices and scissors") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    assets::Zone zone;
+    render::PortableZone scene(renderer, zone);
+    render::FlyCamera camera;
+    camera.position = {3, 4, 5};
+    render::SceneOptions options;
+    options.shadow_size = 2048;
+    render::SceneLighting light;
+    light.light = glm::vec4(1.0f);
+    light.to_light = glm::vec4(glm::normalize(glm::vec3(0.3f, 0.2f, 1.0f)), 0.0f);
+    const auto projection = render::scene_projection(camera, 640, 360, 1200);
+    std::vector<Draw> draws(1);
+    draws[0].light[15] = 4; // a posed instance: a caster in every cascade
+    draws[0].vertices.id = 1;
+    render::PortableEffects passes;
+    const auto* fx = passes.compose(draws, scene, 0, camera, projection, 640, 360, 0, options, light, {}, {}, 0);
+    REQUIRE(fx->shadow_count > 0);
+    const auto views = passes.shadow_views();
+    REQUIRE(views.size() == 4);
+    for (const auto& d : std::span(draws).first(fx->shadow_count)) {
+        // The zone's caster in its cascade: the same scissor and matrix as one of the characters' cascades.
+        const bool matched = std::any_of(views.begin(), views.end(), [&](const auto& v) {
+            return v.x == d.x && v.y == d.y && v.width == d.width && v.height == d.height &&
+                   std::equal(d.transform, d.transform + 16, glm::value_ptr(v.view_proj));
+        });
+        CHECK(matched);
+    }
+    CHECK_FALSE(passes.mirror_view()); // no water
+    // No zone caster but the characters': the atlas is still drawn for them when asked.
+    draws.clear();
+    fx = passes.compose(draws, scene, 0, camera, projection, 640, 360, 0, options, light, {}, {}, 0);
+    CHECK(fx->shadow_size == 0);
+    CHECK(passes.shadow_views().empty());
+    fx = passes.compose(draws, scene, 0, camera, projection, 640, 360, 0, options, light, {}, {}, 0, {}, true);
+    CHECK(fx->shadow_count == 0);
+    CHECK(fx->shadow_size == 4096);
+    CHECK(passes.shadow_views().size() == 4);
 }
 
 TEST_CASE("Portable renderer: the flora reaches the module with its pictures as the device names them") {
@@ -1312,4 +1377,127 @@ TEST_CASE("Portable renderer: the flora reaches the module with its pictures as 
     flora.draw_at = 1;
     flora.textures[0].id = 999999; // not a texture the renderer holds
     CHECK_THROWS_AS(submit(), std::invalid_argument);
+}
+
+TEST_CASE("Portable renderer: the characters reach the module as the device names them, their parts checked") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    std::array draws{upload(renderer)};
+    // Three vertices (render::ActorVertex) and a triangle of them.
+    std::array<std::byte, 3 * Actors::kVertexBytes> vertex_bytes{};
+    const auto vertices = renderer.raw(vertex_bytes);
+    const auto raw_native = recorder.raw_buffer.id;
+    CHECK(recorder.raw.size() == vertex_bytes.size());
+    const auto indices = renderer.indices(triangle);
+    const auto index_native = recorder.ib.id;
+    const auto image = renderer.texture(1, 1, pixel);
+    const auto image_native = recorder.image.id;
+    CHECK_THROWS_AS(renderer.raw(std::array<std::byte, 3>{}), std::invalid_argument); // not whole words
+
+    std::array<float, 16> bones{};
+    std::array<float, 4> lighting{};
+    std::array<std::byte, Actors::kViewBytes> view{};
+    std::array textures{image};
+    ActorPart part{};
+    part.vertices = vertices;
+    part.indices = indices;
+    part.index_count = 3;
+    part.push[1] = 7; // the bone offset, passed as it is
+    Actors actors{};
+    actors.bones = bones.data();
+    actors.bone_bytes = sizeof(bones);
+    actors.lighting = lighting.data();
+    actors.lighting_bytes = sizeof(lighting);
+    actors.views = view.data();
+    actors.view_count = 1;
+    actors.textures = textures.data();
+    actors.texture_count = 1;
+    actors.parts = &part;
+    actors.part_count = 1;
+    actors.opaque = {0, 1};
+    actors.opaque_at = actors.translucent_at = 1; // after the last draw
+    const auto submit = [&](const Effects* effects = nullptr) {
+        return renderer.present(64, 64, draws, clear, {}, effects, nullptr, nullptr, &actors);
+    };
+    REQUIRE(submit());
+    REQUIRE(recorder.actors);
+    REQUIRE(recorder.actor_parts.size() == 1);
+    CHECK(recorder.actor_parts[0].vertices.id == raw_native);
+    CHECK(recorder.actor_parts[0].indices.id == index_native);
+    CHECK(recorder.actor_parts[0].push[1] == 7);
+    REQUIRE(recorder.actor_textures.size() == 1);
+    CHECK(recorder.actor_textures[0].id == image_native);
+    CHECK(recorder.actors->opaque.count == 1);
+
+    const auto refused = [&](auto&& change, const Effects* effects = nullptr) {
+        const auto kept = actors;
+        const auto kept_part = part;
+        change();
+        CHECK_THROWS_AS(submit(effects), std::invalid_argument);
+        actors = kept;
+        part = kept_part;
+    };
+    refused([&] { part.view = 1; });                      // past the views
+    refused([&] { part.pass = 3; });                      // no such pipeline
+    refused([&] { part.index_count = 6; });               // past its indices
+    refused([&] { part.vertices = indices; });            // not a raw buffer
+    refused([&] { part.indices = vertices; });            // not an index buffer
+    refused([&] { actors.opaque = {0, 2}; });             // past the parts
+    refused([&] { actors.opaque_at = 2; });               // past the draws
+    refused([&] { actors.bone_bytes = 8; });              // not whole matrices
+    refused([&] { textures[0].id = 999999; });            // not a texture the renderer holds
+    textures[0] = image;
+    refused([&] { actors.view_count = Actors::kMaxViews + 1; });
+    refused([&] { actors.cascade_count = 1; actors.cascades[0].parts = {0, 1}; }); // no shadow atlas
+    refused([&] { actors.mirror = {0, 1}; });             // no reflection
+    refused([&] { actors.grid[0] = vertices; });          // a grid needs all three buffers and the frame's entries
+    // A vertex buffer too short for the triangle's indices.
+    const auto short_vertices = renderer.raw(std::array<std::byte, 2 * Actors::kVertexBytes>{});
+    refused([&] { part.vertices = short_vertices; });
+    // A grid with its entries and constants.
+    std::array<std::int32_t, 1> shadows{-1};
+    std::array<float, 4> constants{};
+    actors.grid[0] = actors.grid[1] = actors.grid[2] = vertices;
+    actors.lamp_shadows = shadows.data();
+    actors.lamp_shadow_bytes = sizeof(shadows);
+    actors.lamp_constants = constants.data();
+    actors.lamp_constant_bytes = sizeof(constants);
+    REQUIRE(submit());
+    CHECK(recorder.actors->grid[2].id == raw_native);
+    // None to draw: the module is given none.
+    actors.part_count = 0;
+    REQUIRE(submit());
+    CHECK_FALSE(recorder.actors);
+}
+
+TEST_CASE("Portable renderer: a module without rhi::kDrawsActors is never given characters") {
+    Recorder recorder;
+    constexpr Backend api{kVersion, "test", "record", Recorder::create, Recorder::destroy};
+    render::Renderer renderer(api, {.sdl_window = &recorder});
+    CHECK_FALSE(renderer.draws_actors());
+    std::array draws{upload(renderer)};
+    std::array<std::byte, 3 * Actors::kVertexBytes> vertex_bytes{};
+    std::array<float, 16> bones{};
+    std::array<float, 4> lighting{};
+    std::array<std::byte, Actors::kViewBytes> view{};
+    std::array textures{renderer.texture(1, 1, pixel)};
+    ActorPart part{};
+    part.vertices = renderer.raw(vertex_bytes);
+    part.indices = renderer.indices(triangle);
+    part.index_count = 3;
+    Actors actors{};
+    actors.bones = bones.data();
+    actors.bone_bytes = sizeof(bones);
+    actors.lighting = lighting.data();
+    actors.lighting_bytes = sizeof(lighting);
+    actors.views = view.data();
+    actors.view_count = 1;
+    actors.textures = textures.data();
+    actors.texture_count = 1;
+    actors.parts = &part;
+    actors.part_count = 1;
+    actors.opaque = {0, 1};
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, &actors),
+                    std::invalid_argument);
+    CHECK(renderer.present(64, 64, draws, clear));
 }

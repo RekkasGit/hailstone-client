@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 9; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 10; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -20,10 +20,11 @@ struct Error {
     Status status = Status::Failed;
 };
 static_assert(sizeof(Error) == 512);
-// FrameVertex and FrameIndex are made again each frame (a crowd's skinned vertices, particles, the UI): the module may
-// draw them from the memory it copied them to, with no copy of its own on the GPU. Like any buffer they stay valid
-// until released.
-enum class BufferKind : std::uint32_t { Vertex, Index, FrameVertex, FrameIndex };
+// FrameVertex and FrameIndex are made again each frame (particles, the UI): the module may draw them from the memory it
+// copied them to, with no copy of its own on the GPU. Like any buffer they stay valid until released. Raw is bytes the
+// module's shaders read as they are (a multiple of four): a character mesh's vertices (render::ActorVertex,
+// Actors::kVertexBytes each), the zone's light grid (Actors::grid).
+enum class BufferKind : std::uint32_t { Vertex, Index, FrameVertex, FrameIndex, Raw };
 enum class Blend : std::uint32_t { Opaque, Cutout, Alpha, Additive, Overlay };
 
 struct DeviceOptions {
@@ -161,6 +162,66 @@ struct Flora {
 };
 static_assert(std::is_trivially_copyable_v<Flora>);
 
+// The characters (render/actor_parts.h, render/portable_actors.h), skinned on the GPU and drawn by the module with the
+// Vulkan renderer's actor shaders (actor.vert / actor.frag, actor_shadow.*, actor_mirror.*), as its ActorRenderer draws
+// them: each part one draw with its push block, of a view's record. The host poses the bones and picks the parts and
+// their order; the module draws. Everything is borrowed until submit returns.
+struct ActorPart {
+    Buffer vertices;            // BufferKind::Raw: render::ActorVertex, Actors::kVertexBytes each
+    Buffer indices;             // BufferKind::Index
+    std::uint32_t first_index = 0, index_count = 0;
+    std::uint32_t push[8]{};    // render::ActorPush (actor_view.glsl's push block)
+    std::uint32_t view = 0;     // its record in Actors::views
+    // The pipeline: 0 opaque (depth written), 1 blended, 2 additive. The shadow and mirror ranges draw theirs.
+    std::uint32_t pass = 0;
+};
+struct ActorRange {
+    std::uint32_t first = 0, count = 0; // into Actors::parts
+};
+// A sun cascade's casters, drawn with its view into the shadow atlas within its scissor (top-left atlas pixels), as the
+// host draws the zone's casters there (Effects::shadow_size).
+struct ActorCascade {
+    ActorRange parts;
+    std::uint32_t x = 0, y = 0, width = 0, height = 0;
+};
+struct Actors {
+    static constexpr std::uint32_t kVertexBytes = 68, kViewBytes = 112, kBoneBytes = 64;
+    static constexpr std::uint32_t kMaxViews = 128, kMaxTextures = 4096, kMaxCascades = 4, kMaxBones = 65536;
+    const void* bones = nullptr;     // the frame's bone matrices (render::ActorPalette), kBoneBytes each
+    std::uint32_t bone_bytes = 0;
+    const void* lighting = nullptr;  // render::SceneLighting and the frame's surface table (render::ActorSurfaceTable)
+    std::uint32_t lighting_bytes = 0;
+    // Character Lamp Light's records (render/actor_lamps.h, kActorLampBufferBytes at most); null: none, the exact
+    // pipelines (every lamp at every pixel).
+    const void* lamps = nullptr;
+    std::uint32_t lamp_bytes = 0;
+    // The zone's light grid (render/light_grid.h, shaders/light_grid.glsl): its lights, cells and light numbers as
+    // BufferKind::Raw, and this frame's shadow entry of each light (int32, -1 none) and lamp constants
+    // (render::actor_lamp_constants). grid[0] 0: no grid (the shader then reads no lamps).
+    Buffer grid[3]{};
+    const void* lamp_shadows = nullptr;
+    std::uint32_t lamp_shadow_bytes = 0;
+    const void* lamp_constants = nullptr;
+    std::uint32_t lamp_constant_bytes = 0;
+    const void* views = nullptr;     // render::ActorView, kViewBytes each
+    std::uint32_t view_count = 0;
+    const Texture* textures = nullptr; // by slot (actor.frag's images); slot 0 drawn for a missing texture
+    std::uint32_t texture_count = 0;
+    const ActorPart* parts = nullptr;
+    std::uint32_t part_count = 0;
+    // The scene's parts: the opaque ones before Frame::draws[opaque_at], the blended and additive ones in their order
+    // before draws[translucent_at] (Frame::count: after the last; the module draws them before water and the first
+    // Overlay in any case). At one index: the rings' depth copy, the opaque parts, the rings, the flora, then the rest.
+    ActorRange opaque, translucent;
+    std::uint32_t opaque_at = 0, translucent_at = 0;
+    // The sun's shadow (with Effects::shadow_size) and the reflection (with Frame::effects), drawn with the shadow and
+    // mirror pipelines.
+    ActorCascade cascades[kMaxCascades]{};
+    std::uint32_t cascade_count = 0;
+    ActorRange mirror;
+};
+static_assert(sizeof(ActorPart) == 64 && std::is_trivially_copyable_v<Actors>);
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -172,6 +233,7 @@ struct Frame {
     std::uint32_t msaa = 1; // Requested scene samples. Backends may reduce to a supported count.
     const Rings* rings = nullptr; // optional, borrowed until submit returns; count 0 draws none
     const Flora* flora = nullptr; // optional, its buffers borrowed until submit returns; draw_count 0 draws none
+    const Actors* actors = nullptr; // optional, borrowed until submit returns; part_count 0 draws none
 };
 
 // Uploads copy the supplied bytes before returning. A zero handle reports failure.
@@ -205,7 +267,11 @@ struct Backend {
     Device* (*create)(const DeviceOptions&, Error&);
     void (*destroy)(Device*);
     Surface surface;
+    // What the module draws besides Frame::draws. Without kDrawsActors the host gives it the characters as draws,
+    // skinned on the CPU (render/portable_actors.h), and never an rhi::Actors.
+    std::uint32_t features = 0;
 };
+inline constexpr std::uint32_t kDrawsActors = 1;
 using Entry = const Backend* (*)() noexcept;
 static_assert(std::is_standard_layout_v<Backend> && std::is_standard_layout_v<Device>);
 static_assert(std::is_trivially_copyable_v<Frame> && std::is_trivially_copyable_v<Draw>);

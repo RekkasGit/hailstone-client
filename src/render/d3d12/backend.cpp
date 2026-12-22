@@ -317,7 +317,7 @@ void transition(ID3D12GraphicsCommandList* cmd, ID3D12Resource* resource, D3D12_
     cmd->ResourceBarrier(1, &barrier);
 }
 
-enum class Kind { Vertices, Indices, Texture };
+enum class Kind { Vertices, Indices, Texture, Raw };
 
 struct Allocation {
     ComPtr<ID3D12Resource> gpu;
@@ -393,6 +393,8 @@ struct Slot {
     Allocation environment, skyline;
     Allocation rings; // the target rings' instances (rhi::Rings), Rings::kMax of them
     Allocation flora_lighting, flora_frame, flora_plants; // rhi::Flora's buffers, copied
+    // rhi::Actors' buffers, copied: the bones, lighting, lamp records, view records, lamp shadows and constants.
+    Allocation actor_bones, actor_lighting, actor_lamps, actor_views, actor_lamp_shadows, actor_lamp_constants;
     D3D12_CPU_DESCRIPTOR_HANDLE view{};
     std::vector<Upload> uploads;
     UINT64 fence = 0;
@@ -420,6 +422,7 @@ struct Target {
 #include "post_pipelines.inc"
 #include "ring_pipelines.inc"
 #include "flora_pipelines.inc"
+#include "actor_pipelines.inc"
 
 enum class Phase { Scene, Shadow, Water };
 
@@ -429,7 +432,12 @@ constexpr UINT kSkyViews = kViewCount + static_cast<UINT>(ImageCount) + 1;
 constexpr UINT kFloraViews = kSkyViews + 2 * SkyImages;
 constexpr UINT kFloraPictures = kFloraViews + 2 * kFrames;
 constexpr UINT kFloraShadow = kFloraPictures + Flora::kMaxTextures;
-constexpr UINT kAllViews = kFloraShadow + 1;
+// The characters' views (actor_passes.inc): each slot's buffers and light grid, the shadow maps, each slot's textures.
+constexpr UINT kActorSlotViews = ActorPipelines::kBuffers + ActorPipelines::kGridViews;
+constexpr UINT kActorViews = kFloraShadow + 1;
+constexpr UINT kActorShadow = kActorViews + kActorSlotViews * kFrames;
+constexpr UINT kActorImages = kActorShadow + ActorPipelines::kShadowViews;
+constexpr UINT kAllViews = kActorImages + Actors::kMaxTextures * kFrames;
 struct SkyPass {
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> noise, march, atmosphere[3];
@@ -471,7 +479,7 @@ private:
     Srv null_ao_{};
     void finish_scene(const Frame& frame, const Slot& slot, UINT samples, Srv depth);
     UINT scene_samples(UINT request, bool modern);
-    void modern_targets(const Effects& effects, Slot& slot);
+    void modern_targets(const Effects& effects, Slot& slot, bool actor_shadows);
     void wait(UINT64 value);
     void recycle(UINT index) noexcept;
     void retire(Slot& slot);
@@ -497,6 +505,27 @@ private:
     UINT flora_picture_count_ = UINT32_MAX;
     ID3D12Resource* flora_shadow_ = nullptr; // the shadow view's image (none: a null view)
     bool flora_shadow_made_ = false;
+    // The characters (rhi::Actors, actor_pipelines.inc): their buffers, views and pipelines before the frame (after
+    // the jitter is known), then drawn at their places in the scene's draws, into the sun's cascades and the mirror.
+    void prepare_actors(const Frame& frame, Slot& slot, UINT samples);
+    void bind_actors(const Slot& slot, bool lit);
+    void draw_actor_parts(const Slot& slot, const ActorRange& range, ID3D12PipelineState* pipeline, bool jittered,
+                          bool modern, UINT samples);
+    void draw_actors(const ActorRange& range);
+    void draw_actor_shadows(const Slot& slot);
+    void draw_actor_mirror(const Slot& slot);
+    void restore_root(const Slot& slot, Srv shade);
+    ActorPipelines actor_pipelines_;
+    const Actors* actors_ = nullptr; // this frame's, until drawn
+    bool actors_opaque_drawn_ = false, actors_translucent_drawn_ = false;
+    bool actor_lamps_ = false; // this frame's parts read Character Lamp Light's records (kLampSum)
+    // The textures' range (Actors::kMaxTextures images in one table) needs resource binding tier 2.
+    bool actor_supported_ = false, actor_refusal_logged_ = false;
+    std::array<std::array<UINT64, Actors::kMaxTextures>, kFrames> actor_images_{}; // each slot's textures' views
+    std::array<UINT, kFrames> actor_image_counts_{};
+    ID3D12Resource* actor_shadow_ = nullptr; // the actors' shadow view's image (none: a null view)
+    bool actor_shadow_made_ = false;
+    void (*log_)(std::uint32_t, const char*, std::uint64_t) = nullptr;
     void snapshot_ring_depth();
     void draw_rings();
     void restore_scene();
@@ -555,9 +584,10 @@ private:
 #include "post_passes.inc"
 #include "ring_passes.inc"
 #include "flora_passes.inc"
+#include "actor_passes.inc"
 #include "sky_passes.inc"
 
-Renderer::Renderer(const DeviceOptions& options) : vsync_(options.vsync != 0) {
+Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(options.vsync != 0) {
     const auto window = platform::d3d12_window(options.sdl_window);
     if (!window) fail("a native SDL window is required");
     if (!valid_size(options.width, options.height)) fail("invalid initial dimensions");
@@ -600,6 +630,10 @@ Renderer::Renderer(const DeviceOptions& options) : vsync_(options.vsync != 0) {
           "create command list");
     check(commands_->Close(), "finish initial command list");
     pipelines_.create(device_.Get());
+    D3D12_FEATURE_DATA_D3D12_OPTIONS binding{};
+    actor_supported_ =
+        SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &binding, sizeof(binding))) &&
+        binding.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2;
 
     ComPtr<IDXGIFactory5> factory5;
     BOOL tearing = FALSE;
@@ -859,7 +893,7 @@ UINT Renderer::scene_samples(UINT request, bool modern) {
     return 1;
 }
 
-void Renderer::modern_targets(const Effects& effects, Slot& slot) {
+void Renderer::modern_targets(const Effects& effects, Slot& slot, bool actor_shadows) {
     pipelines_.create_modern(device_.Get());
     // A slot's upload memory is safe to rewrite after retire(). The targets are single-copy:
     // one direct queue owns them, ordered by the write/read barriers in each command list.
@@ -874,7 +908,7 @@ void Renderer::modern_targets(const Effects& effects, Slot& slot) {
         mirror_depth_ = depth_target(w, h, 1, false);
         mirror_ = color_target(w, h, kFrames + 1, kMirrorView);
     }
-    if (effects.shadow_count && shadow_size_ != effects.shadow_size) {
+    if ((effects.shadow_count || actor_shadows) && shadow_size_ != effects.shadow_size) {
         if (shadow_.image) {
             // A resolution change replaces both the resource and its shader-visible descriptor.
             wait(sequence_);
@@ -924,7 +958,7 @@ UINT64 Renderer::place(Resource resource) {
 }
 
 Buffer Renderer::buffer(BufferKind kind, const void* data, UINT64 bytes) {
-    if (kind > BufferKind::FrameIndex) fail("invalid buffer kind");
+    if (kind > BufferKind::Raw) fail("invalid buffer kind");
     const bool vertex = kind == BufferKind::Vertex || kind == BufferKind::FrameVertex;
     if (!data || !bytes || bytes > UINT32_MAX || bytes % (vertex ? sizeof(Vertex) : sizeof(UINT)))
         fail("invalid buffer data");
@@ -942,7 +976,8 @@ Buffer Renderer::buffer(BufferKind kind, const void* data, UINT64 bytes) {
     Upload job{};
     job.staging = acquire_buffer(bytes, D3D12_HEAP_TYPE_UPLOAD);
     std::memcpy(job.staging.mapped, data, static_cast<std::size_t>(bytes));
-    return {upload(vertex ? Kind::Vertices : Kind::Indices, buffer_desc(bytes), std::move(job))};
+    const Kind stored = kind == BufferKind::Raw ? Kind::Raw : vertex ? Kind::Vertices : Kind::Indices;
+    return {upload(stored, buffer_desc(bytes), std::move(job))};
 }
 
 Texture Renderer::texture(UINT width, UINT height, const std::uint8_t* const* levels, UINT count) {
@@ -1038,7 +1073,11 @@ void Renderer::copy_uploads() {
             // Buffers decay to COMMON after ExecuteCommandLists completes, even after an
             // explicit transition. The first copy promotes both new and recycled buffers.
             commands_->CopyBufferRegion(gpu, 0, job.staging.gpu.Get(), 0, resource.size);
+            // A raw buffer is drawn from (a character's vertices) and read by the shaders (the light grid).
             state = resource.kind == Kind::Vertices ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+                    : resource.kind == Kind::Raw    ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
+                                                          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+                                                          D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
                                                     : D3D12_RESOURCE_STATE_INDEX_BUFFER;
         }
         transition(commands_.Get(), gpu, D3D12_RESOURCE_STATE_COPY_DEST, state);
@@ -1213,15 +1252,22 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
 
     const auto& effects = *frame.effects;
     cmd->SetGraphicsRootConstantBufferView(2, slot.environment.gpu->GetGPUVirtualAddress());
-    if (effects.shadow_count) {
+    const Srv shade = sky_.volume ? sky_.reads[Shade] : null_color_;
+    const bool actor_casters = actors_ && actors_->cascade_count;
+    const bool shadows = effects.shadow_count || actor_casters;
+    if (shadows) {
         transition(cmd, shadow_.image.Get(), sampled, depth_write);
         viewport(shadow_size_, shadow_size_);
         cmd->OMSetRenderTargets(0, nullptr, FALSE, &shadow_.attachment);
         cmd->ClearDepthStencilView(shadow_.attachment, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         draw_batches(casters_, pipelines_.shadow, Phase::Shadow);
+        if (actor_casters) {
+            draw_actor_shadows(slot);
+            restore_root(slot, shade);
+        }
         transition(cmd, shadow_.image.Get(), depth_write, sampled);
     }
-    cmd->SetGraphicsRootDescriptorTable(3, effects.shadow_count ? shadow_.sample : null_depth_);
+    cmd->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
     // The mirror uses the same surface shader as the scene. Never bind its colour output
     // as an input, including for a material that happens not to sample it.
     cmd->SetGraphicsRootDescriptorTable(4, null_color_);
@@ -1232,6 +1278,12 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
         viewport(std::max(1u, width_ / 2), std::max(1u, height_ / 2));
         begin_color(mirror_.attachment, mirror_depth_, linear);
         draw_batches(reflected_, pipelines_.surface.at(1));
+        if (actors_ && actors_->mirror.count) {
+            draw_actor_mirror(slot);
+            restore_root(slot, shade);
+            cmd->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
+            cmd->SetGraphicsRootDescriptorTable(4, null_color_);
+        }
         transition(cmd, mirror_.image.Get(), render, sampled);
         cmd->SetGraphicsRootDescriptorTable(4, mirror_.sample);
     }
@@ -1241,7 +1293,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     begin_color(samples > 1 ? ms_color_.attachment : scene_.attachment, depth, linear);
     if (sky_.enabled) draw_sky(slot, effects, samples);
     scene_bind_ = {samples > 1 ? ms_color_.attachment : scene_.attachment, &depth, samples, true,
-                   slot.environment.gpu->GetGPUVirtualAddress(), effects.shadow_count ? shadow_.sample : null_depth_,
+                   slot.environment.gpu->GetGPUVirtualAddress(), shadows ? shadow_.sample : null_depth_,
                    effects.reflection_count ? mirror_.sample : null_color_,
                    sky_.volume ? sky_.reads[Shade] : null_color_, &slot};
     draw_batches(batches_, pipelines_.surface.at(samples));
@@ -1362,7 +1414,10 @@ Status Renderer::submit(const Frame& frame) {
     const UINT index = swapchain_->GetCurrentBackBufferIndex();
     auto& slot = slots_[index];
     retire(slot);
-    if (frame.effects) modern_targets(*frame.effects, slot);
+    // The characters' casters need the atlas too (a frame whose zone casts none).
+    const bool actor_shadows =
+        actor_supported_ && frame.actors && frame.actors->part_count && frame.actors->cascade_count;
+    if (frame.effects) modern_targets(*frame.effects, slot, actor_shadows);
     const UINT samples = scene_samples(plan_.temporal ? 1u : frame.msaa, frame.effects != nullptr);
     prepare_sky(frame, slot, samples);
     prepare(frame); // All internal texture uploads must precede borrowing draw resources.
@@ -1383,6 +1438,7 @@ Status Renderer::submit(const Frame& frame) {
         jitter_x_ = 2.0f * frame.effects->jitter[0] / static_cast<float>(width_);
         jitter_y_ = -2.0f * frame.effects->jitter[1] / static_cast<float>(height_);
     }
+    prepare_actors(frame, slot, samples); // after the jitter: the scene's views are jittered as its draws
     if (!water_.empty() && samples == 1 && !water_copy_.image && !water_copy_failed_) {
         const auto desc = image_desc(width_, height_, kHdr);
         water_copy_.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -1491,7 +1547,7 @@ void destroy(Device* device) {
     if (device) delete static_cast<Renderer*>(device->self);
 }
 
-constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy, Surface::Native};
+constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy, Surface::Native, kDrawsActors};
 
 } // namespace
 } // namespace hailstone::render::d3d12

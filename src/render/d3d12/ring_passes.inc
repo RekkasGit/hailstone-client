@@ -43,16 +43,23 @@ void Renderer::prepare_rings(const Frame& frame, Slot& slot, UINT samples) {
 
 bool Renderer::hooks_due(UINT index) const {
     return (rings_ && ((!ring_snapshot_ && index >= rings_->world_end) || (!rings_drawn_ && index >= rings_->draw_at))) ||
-           (flora_ && !flora_drawn_ && index >= flora_->draw_at);
+           (flora_ && !flora_drawn_ && index >= flora_->draw_at) ||
+           (actors_ && ((!actors_opaque_drawn_ && index >= actors_->opaque_at) ||
+                        (!actors_translucent_drawn_ && index >= actors_->translucent_at)));
 }
 
-// What runs at a place in the scene's draws: the world's depth copied, the rings drawn, then the flora (Vulkan's
-// order: the rings before begin_translucent, the flora just after it).
+// What runs at a place in the scene's draws: the world's depth copied, the opaque characters, the rings, the flora,
+// then the blended and additive characters (Vulkan's order: the characters after the world, the rings before
+// begin_translucent, the flora just after it).
 bool Renderer::scene_hooks(UINT index) {
     bool ran = false;
     if (rings_ && !ring_snapshot_ && index >= rings_->world_end) {
         snapshot_ring_depth();
         ring_snapshot_ = ran = true;
+    }
+    if (actors_ && !actors_opaque_drawn_ && index >= actors_->opaque_at) {
+        if (actors_->opaque.count) draw_actors(actors_->opaque);
+        actors_opaque_drawn_ = ran = true;
     }
     if (rings_ && !rings_drawn_ && index >= rings_->draw_at) {
         draw_rings();
@@ -61,6 +68,10 @@ bool Renderer::scene_hooks(UINT index) {
     if (flora_ && !flora_drawn_ && index >= flora_->draw_at) {
         draw_flora();
         flora_drawn_ = ran = true;
+    }
+    if (actors_ && !actors_translucent_drawn_ && index >= actors_->translucent_at) {
+        if (actors_->translucent.count) draw_actors(actors_->translucent);
+        actors_translucent_drawn_ = ran = true;
     }
     if (ran) restore_scene();
     return ran;
