@@ -547,7 +547,7 @@ TEST_CASE("Portable renderer GPU: depth, clips, blending, lighting, ImGui, resiz
         capture.check(7 * w / 8, h / 2, {255, 0, 0, 255});
     };
     modern();
-    if (name == "dx12") {
+    if (name == "dx12" || name == "opengl") {
         const auto w = capture.w, h = capture.h;
         Effects fx{};
         auto& env = fx.data;
@@ -591,13 +591,14 @@ TEST_CASE("Portable renderer GPU: depth, clips, blending, lighting, ImGui, resiz
         capture.check(3 * w / 4, h / 2, {255, 0, 0, 255});
 
         // Full bloom spreads some red beyond the four-tap filter's reach.
+        // OpenGL has it only with the native post pass, below.
         fx.temporal = 0;
         fx.render_scale = 1.0f;
         env[7][3] = 1.0f;
         device->set_msaa(4);
         capture.present(window, *device, draws, &fx);
         const auto i = (std::size_t{h / 2} * w + w / 2 - 10) * 4;
-        CHECK(capture.pixels[i] > 4);
+        if (name == "dx12") CHECK(capture.pixels[i] > 4);
         CHECK(capture.pixels[i + 2] > 235);
         device->set_msaa(1);
 
@@ -623,6 +624,17 @@ TEST_CASE("Portable renderer GPU: depth, clips, blending, lighting, ImGui, resiz
             }
         }
         device->set_msaa(1);
+        pp.flags = 2;
+        pp.grade[3] = 1;
+        capture.present(window, *device, draws, &fx);
+        // The fields are the other way round by now: blue spreads into the red. The shares add up to one.
+        const auto linear = [&](std::size_t channel) {
+            return std::pow((static_cast<float>(capture.pixels[i + channel]) / 255.0f + 0.055f) / 1.055f, 2.4f);
+        };
+        CHECK(linear(2) > 0.05f);
+        CHECK(linear(0) > 0.5f);
+        CHECK(linear(0) + linear(2) == doctest::Approx(1.0f).epsilon(0.02));
+        pp.grade[3] = 0;
         pp.flags = 138; // AO term only. Unoccluded surfaces are white.
         capture.present(window, *device, draws, &fx);
         capture.check(w / 4, h / 2, {255, 255, 255, 255});
@@ -671,7 +683,7 @@ TEST_CASE("Portable renderer GPU: depth, clips, blending, lighting, ImGui, resiz
         capture.present(window, *device, {}, &fx);
         CHECK(capture.pixels == clear_sky);
     }
-    if (name == "dx12") {
+    if (name == "dx12" || name == "opengl") {
         const auto w = capture.w, h = capture.h, x = (w / 2) & ~1u, y = h / 2;
         Effects fx{};
         auto& env = fx.data;

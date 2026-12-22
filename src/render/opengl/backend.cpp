@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <stdexcept>
@@ -14,13 +15,26 @@
 #include <unordered_map>
 #include <vector>
 
+#include "opengl/ao_shader.h"
+#include "opengl/atmosphere_frag_shader.h"
+#include "opengl/atmosphere_vert_shader.h"
+#include "opengl/bloom_down_shader.h"
+#include "opengl/bloom_up_shader.h"
+#include "opengl/cloud_noise_shader.h"
+#include "opengl/clouds_shader.h"
 #include "opengl/flora_frag_shader.h"
 #include "opengl/flora_vert_shader.h"
 #include "opengl/lawn_frag_shader.h"
 #include "opengl/lawn_vert_shader.h"
 #include "opengl/lighting_shader.h"
+#include "opengl/post_shader.h"
+#include "opengl/reverse_shader.h"
 #include "opengl/ring_frag_shader.h"
 #include "opengl/ring_vert_shader.h"
+#include "opengl/smaa_blend_shader.h"
+#include "opengl/smaa_common_shader.h"
+#include "opengl/smaa_edges_shader.h"
+#include "opengl/smaa_weights_shader.h"
 #include "opengl/surface_shader.h"
 
 #include "build_info.inc" // generated: this module's own stamp
@@ -60,6 +74,7 @@ struct Functions {
     GL_ENTRY(CreateProgram);
     GL_ENTRY(AttachShader);
     GL_ENTRY(LinkProgram);
+    GL_ENTRY(DeleteProgram);
     GL_ENTRY(GetProgramiv);
     GL_ENTRY(GetProgramInfoLog);
     GL_ENTRY(UseProgram);
@@ -81,6 +96,8 @@ struct Functions {
     GL_ENTRY(BindTexture);
     GL_ENTRY(TexParameteri);
     GL_ENTRY(TexImage2D);
+    GL_ENTRY(TexImage3D);
+    GL_ENTRY(FramebufferTextureLayer);
     GL_ENTRY(DeleteTextures);
     GL_ENTRY(GenFramebuffers);
     GL_ENTRY(BindFramebuffer);
@@ -125,6 +142,8 @@ struct Functions {
 };
 
 // RHI uses clip-space depth [0, w]. OpenGL 3.3 clips against [-w, w].
+// Every pass draws upside down for OpenGL, whose first row is the bottom one. So each target holds its top row first,
+// as with the other renderers, and the shared shaders need no flips. render() turns the picture over at the end.
 constexpr char kVertex[] = R"(#version 330 core
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec2 uv;
@@ -141,7 +160,7 @@ flat out float surfaceKind;
 
 void main() {
     vec4 clip = transform * vec4(position, 1.0);
-    gl_Position = vec4(clip.xy, 2.0 * clip.z - clip.w, clip.w);
+    gl_Position = vec4(clip.x, -clip.y, 2.0 * clip.z - clip.w, clip.w);
     coordinates = uv;
     worldPosition = position;
     normalAndSky = normalSky;
@@ -183,7 +202,7 @@ out vec2 coordinates;
 out float opacity;
 void main() {
     vec4 clip = transform * vec4(position, 1.0);
-    gl_Position = vec4(clip.xy, 2.0 * clip.z - clip.w, clip.w);
+    gl_Position = vec4(clip.x, -clip.y, 2.0 * clip.z - clip.w, clip.w);
     coordinates = uv;
     opacity = tint.a;
 }
@@ -199,38 +218,60 @@ void main() {
 }
 )";
 
-// A framebuffer texture's first row is the bottom of the image in GL. Uploaded
-// material images already use the RHI's row order, so only pass reads flip Y.
-constexpr char kSurfaceFragment[] = R"(#version 330 core
+#define HAILSTONE_SURFACE_FRAGMENT R"(
 in vec2 coordinates;
 in vec4 colour;
 in vec3 worldPosition;
 in vec4 normalAndSky;
 flat in float surfaceKind;
 uniform sampler2D image, shadowMap, mirrorMap;
+uniform sampler2D cloudShade;
 uniform bvec2 available;
 uniform bool cutout;
 uniform vec4 env[64];
+uniform vec4 postSettings; // x: 1 with a cloud shade
 out vec4 result;
-float readShadow(vec2 uv) { return available.x ? texture(shadowMap, vec2(uv.x, 1.0 - uv.y)).r : 1.0; }
-vec3 readMirror(vec2 uv) { return available.y ? texture(mirrorMap, vec2(uv.x, 1.0 - uv.y)).rgb : vec3(0.0); }
+#define HAILSTONE_CLOUD_SHADE
+float readCloudShade(vec2 uv) { return textureLod(cloudShade, uv, 0.0).r; }
+float readShadow(vec2 uv) { return available.x ? textureLod(shadowMap, uv, 0.0).r : 1.0; }
+#define HAILSTONE_MIRROR_COVERAGE
+vec4 readCoveredMirror(vec2 uv) { return available.y ? textureLod(mirrorMap, uv, 0.0) : vec4(0.0); }
 vec3 readWaterAverage() { return textureLod(image, vec2(0.5), 14.0).rgb; }
+#ifdef HAILSTONE_WATER_CAPTURE
+// The water draws over a copy of the scene behind it (its colour and depth).
+uniform sampler2D sceneMap, sceneDepth;
+uniform mat4 transform;
+vec3 readScene(vec2 uv) { return textureLod(sceneMap, uv, 0.0).rgb; }
+float readOpaqueDepth(vec2 uv) { return textureLod(sceneDepth, uv, 0.0).r; }
+vec4 waterClip(vec4 p) { return transform * p; }
+#define dFdxFine dFdx
+#define dFdyFine dFdy
+#else
 vec3 readScene(vec2 uv) { return vec3(0.0); }
+#endif
 )" HAILSTONE_SURFACE_SHADER R"(
 void main() {
+    // Open air in the mirror stays clear: the water shader supplies the reflected sky.
+    if (surfaceKind == 23.0) {
+        result = vec4(0.0);
+        return;
+    }
     vec4 sampled = texture(image, coordinates);
     if (cutout && sampled.a * colour.a < 0.5) discard;
     result = surfaceKind > 0.0 ? shadeSurface(sampled, colour, worldPosition, normalAndSky, surfaceKind)
                                : sampled * colour;
+    if (surfaceKind > 16.0) result.a = 1.0;
 }
-)";
+)"
+constexpr char kSurfaceFragment[] = "#version 330 core\n" HAILSTONE_SURFACE_FRAGMENT;
+constexpr char kWaterFragment[] = "#version 330 core\n#define HAILSTONE_WATER_CAPTURE\n" HAILSTONE_SURFACE_FRAGMENT;
 
 constexpr char kPostVertex[] = R"(#version 330 core
 out vec2 coordinates;
 void main() {
     vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-    coordinates = vec2(p.x, 1.0 - p.y);
+    coordinates = p;
 }
 )";
 
@@ -239,10 +280,10 @@ in vec2 coordinates;
 uniform sampler2D sceneMap, depthMap;
 uniform vec4 env[64];
 out vec4 result;
-float readShadow(vec2 uv) { return texture(depthMap, vec2(uv.x, 1.0 - uv.y)).r; }
+float readShadow(vec2 uv) { return texture(depthMap, uv).r; }
 vec3 readMirror(vec2 uv) { return vec3(0.0); }
 vec3 readWaterAverage() { return vec3(0.0); }
-vec3 readScene(vec2 uv) { return texture(sceneMap, vec2(uv.x, 1.0 - uv.y)).rgb; }
+vec3 readScene(vec2 uv) { return texture(sceneMap, uv).rgb; }
 )" HAILSTONE_SURFACE_SHADER R"(
 void main() {
     result = vec4(finishScene(coordinates), 1.0);
@@ -251,7 +292,7 @@ void main() {
 
 // The Vulkan renderer's own shaders for the flora, the lawn and the target ring (cmake/OpenGLShaders.cmake writes them
 // for GLSL 3.30 and GLSL ES 3.00). Their clip space is the RHI's, so each vertex shader's main is called by one that
-// turns the depth round to OpenGL's.
+// turns it to this module's.
 #define HAILSTONE_SHARED_SHADER                                                                                        \
     "#version 330 core\n#define HAILSTONE_OPENGL\n#define HAILSTONE_CONVENTIONAL_DEPTH\n"                              \
     "#define HAILSTONE_DISPLAY_CLASSIC\n"
@@ -259,8 +300,19 @@ void main() {
     "vec4 unpack_unorm4x8(uint v) {\n"                                                                                 \
     "    return vec4(v & 255u, (v >> 8) & 255u, (v >> 16) & 255u, v >> 24) / 255.0;\n"                                 \
     "}\n#define main shared_main\n"
+// A pass over the whole target. textureGather and findMSB came after GLSL 3.30: the four texels that meet at `uv`, and
+// the highest set bit.
+#define HAILSTONE_SHARED_FILTER HAILSTONE_SHARED_SHADER                                                                \
+    "uvec4 gather_corner(usampler2D map, vec2 uv) {\n"                                                                 \
+    "    ivec2 size = textureSize(map, 0);\n"                                                                          \
+    "    ivec2 high = ivec2(floor(uv * vec2(size) + 0.5)), low = max(high - 1, 0);\n"                                  \
+    "    high = min(high, size - 1);\n"                                                                                \
+    "    return uvec4(texelFetch(map, ivec2(low.x, high.y), 0).r, texelFetch(map, high, 0).r,\n"                       \
+    "                 texelFetch(map, ivec2(high.x, low.y), 0).r, texelFetch(map, low, 0).r);\n"                       \
+    "}\n"                                                                                                              \
+    "int find_msb(int v) {\n    int bit = -1;\n    for (; v > 0; v >>= 1) ++bit;\n    return bit;\n}\n"
 #define HAILSTONE_SHARED_VERTEX_END                                                                                    \
-    "\n#undef main\nvoid main() {\n    shared_main();\n"                                                               \
+    "\n#undef main\nvoid main() {\n    shared_main();\n    gl_Position.y = -gl_Position.y;\n"                            \
     "    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n"
 
 void report(Error& error, const char* message) {
@@ -275,12 +327,20 @@ struct Storage {
 
 struct Program {
     GLuint id = 0;
-    GLint transform = -1, light = -1, cutout = -1, env = -1, available = -1;
+    GLint transform = -1, light = -1, cutout = -1, env = -1, available = -1, settings = -1;
 };
 
 // A shared shader's program: its uniform blocks are bound to the points below.
-enum Block : GLuint { PushBlock, LightingBlock, FrameBlock, kBlocks };
+enum Block : GLuint { PushBlock, LightingBlock, FrameBlock, SkylineBlock, CloudsBlock, kBlocks };
 constexpr GLuint kFloraShadowUnit = 3; // after the image, shadow and mirror units
+constexpr GLuint kSceneUnit = 3, kSceneDepthUnit = 4, kCloudShadeUnit = 5; // the surface shaders' others
+
+// Which of a range's draws draw() draws, when there is water: it goes between the solid scene and what is blended.
+enum class Pick { All, Solid, Water, Blended };
+
+// The whole-target passes after the scene (post_passes.inc) and the targets they draw.
+enum Filter : unsigned { DepthCopy, Ambient, BloomDown, BloomUp, Finish, Edges, Weights, Mix, kFilters };
+enum Image : unsigned { ReverseZ, Occlusion, Bloom0, Graded = Bloom0 + 6, EdgeMap, WeightMap, kImages };
 
 struct Target {
     GLuint fbo = 0, texture = 0, depth = 0;
@@ -298,8 +358,10 @@ struct Renderer {
     std::uint64_t next_id = 1;
     bool lost = false;
     GLenum (GL_APIENTRY* reset_status)() = nullptr; // null: the driver cannot tell
-    Program classic, caster, surface, post;
-    Target shadow, mirror, scene;
+    Program classic, caster, surface, water, post;
+    Target shadow, mirror, scene, capture;
+    Pick pick = Pick::All;
+    bool sky_drawn = false, skyline_drawn = false; // the atmosphere stands in for the host's sky draws
     GLuint geometry_vao = 0, fullscreen_vao = 0;
     GLint texture_limit = 0, target_limit = 0;
     GLuint framebuffer = 0, colour = 0, depth = 0;
@@ -312,6 +374,18 @@ struct Renderer {
     Target ring_depth; // the world's depth before its characters: only fbo and depth
     GLenum ring_depth_format = 0;
     std::vector<std::byte> sorted_plants;
+    std::array<GLuint, kFilters> filters{};
+    std::uint32_t smaa_preset = 0; // the one Edges and Weights are built for
+    std::array<Target, kImages> images;
+    GLuint area_map = 0, search_map = 0, blank = 0, blank_counts = 0, clear_sky = 0;
+    std::uint32_t frames = 0;
+    // The sky (sky_passes.inc).
+    GLuint atmosphere = 0, cloud_march = 0, cloud_shade = 0;
+    GLuint cloud_shape = 0, cloud_detail = 0;
+    Target cloud_weather, cloud_shadow;
+    std::array<Target, 2> cloud_views;
+    unsigned cloud_view = 0; // the last one drawn
+    bool cloud_history = false;
     GLsizei width = 0, height = 0;
 
     explicit Renderer(const DeviceOptions& options) : context(options.sdl_window, options.vsync != 0) {
@@ -343,6 +417,7 @@ struct Renderer {
         gl.Uniform1i(gl.GetUniformLocation(surface.id, "modern"), 1);
         gl.Uniform1i(gl.GetUniformLocation(surface.id, "shadowMap"), 1);
         gl.Uniform1i(gl.GetUniformLocation(surface.id, "mirrorMap"), 2);
+        gl.Uniform1i(gl.GetUniformLocation(surface.id, "cloudShade"), kCloudShadeUnit);
         post = link(kPostVertex, kPostFragment);
         gl.Uniform1i(gl.GetUniformLocation(post.id, "depthMap"), 1);
 
@@ -374,7 +449,7 @@ struct Renderer {
         // Image and sceneMap use the default sampler unit zero.
         return {program, gl.GetUniformLocation(program, "transform"), gl.GetUniformLocation(program, "light"),
                 gl.GetUniformLocation(program, "cutout"), gl.GetUniformLocation(program, "env[0]"),
-                gl.GetUniformLocation(program, "available")};
+                gl.GetUniformLocation(program, "available"), gl.GetUniformLocation(program, "postSettings")};
     }
 
     void attach(GLuint program, GLenum stage, const char* source) {
@@ -382,7 +457,8 @@ struct Renderer {
         std::string text = source;
         if constexpr (kWeb) // the same shaders pass as GLSL ES 3.00, which wants its precisions named
             text.replace(0, text.find('\n'), "#version 300 es\nprecision highp float;\nprecision highp int;\n"
-                                             "precision highp sampler2D;\nprecision highp sampler2DShadow;\n"
+                                             "precision highp sampler2D;\nprecision highp sampler3D;\n"
+                                             "precision highp usampler2D;\nprecision highp sampler2DShadow;\n"
                                              "precision highp sampler2DArray;\nprecision highp sampler2DArrayShadow;");
         source = text.c_str();
         gl.ShaderSource(shader, 1, &source, nullptr);
@@ -625,6 +701,15 @@ struct Renderer {
         gl.VertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), at(offsetof(Vertex, nx)));
     }
 
+    bool left_out(const Draw& d) const {
+        const float kind = d.light[15];
+        if ((sky_drawn && kind == 7.0f) || (skyline_drawn && kind == 13.0f)) return true;
+        if (pick == Pick::All) return false;
+        if (kind == 3.0f) return pick != Pick::Water;
+        const bool solid = d.blend == Blend::Opaque || d.blend == Blend::Cutout || kind == 7.0f || kind == 8.0f;
+        return pick != (solid ? Pick::Solid : Pick::Blended);
+    }
+
     Status draw(const Program& program, const Frame& frame, std::uint32_t begin, std::uint32_t end,
                 GLsizei pass_width, GLsizei pass_height, Error& error) {
         if (begin == end) return Status::Ok;
@@ -637,7 +722,7 @@ struct Renderer {
         bool clipped = false;
         for (std::uint32_t i = begin; i < end; ++i) {
             const Draw& d = frame.draws[i];
-            if (!d.index_count) continue;
+            if (!d.index_count || left_out(d)) continue;
             const auto vb = buffers.find(d.vertices.id), ib = buffers.find(d.indices.id);
             const auto tex = textures.find(d.texture.id);
             if (vb == buffers.end() || vb->second.kind != BufferKind::Vertex ||
@@ -654,13 +739,15 @@ struct Renderer {
                 const auto h = std::min(d.height, extent_y - d.y);
                 if (!clipped) gl.Enable(GL_SCISSOR_TEST);
                 clipped = true;
-                gl.Scissor(static_cast<GLint>(d.x), static_cast<GLint>(extent_y - d.y - h),
+                gl.Scissor(static_cast<GLint>(d.x), static_cast<GLint>(d.y),
                            static_cast<GLsizei>(w), static_cast<GLsizei>(h));
             } else if (clipped) {
                 gl.Disable(GL_SCISSOR_TEST);
                 clipped = false;
             }
             if (!previous || d.blend != previous->blend) set_blend(d.blend, program.cutout);
+            // The water composites its own background, and leaves the depth to what is blended after it.
+            if (pick == Pick::Water) gl.Disable(GL_BLEND), gl.DepthMask(GL_FALSE);
             // WebGL has no base vertex: the attributes start there instead.
             const std::int32_t first = kWeb ? d.vertex_offset : 0;
             if (vertices != vb->second.object || first != first_vertex)
@@ -700,6 +787,16 @@ struct Renderer {
         return begin;
     }
 
+    GLuint filter_program(const char* fragment, std::initializer_list<const char*> maps);
+    void image(Target& target, GLsizei w, GLsizei h, GLenum format);
+    void release_images();
+    void run_filter(GLuint program, const Target& to, const void* push, std::size_t bytes,
+                    std::initializer_list<GLuint> maps, GLenum kind = GL_TEXTURE_2D);
+    void draw_clouds(const Effects& fx);
+    void draw_sky(const Effects& fx);
+    void finish_scene(const Frame& frame, std::uint32_t smaa);
+    void bind_map(GLuint unit, GLuint texture);
+
     void sample_auxiliary(GLuint shadow_depth, GLuint reflection) {
         gl.ActiveTexture(GL_TEXTURE1);
         gl.BindTexture(GL_TEXTURE_2D, shadow_depth);
@@ -728,22 +825,88 @@ struct Renderer {
             if (auto s = begin_pass(shadow, size, size, true, error); s != Status::Ok) return s;
             if (auto s = draw(caster, frame, 0, fx.shadow_count, size, size, error); s != Status::Ok) return s;
         }
-        gl.UseProgram(surface.id);
         const auto vectors = static_cast<GLsizei>(std::size(fx.data));
-        gl.Uniform4fv(surface.env, vectors, fx.data[0]);
+        // The projection terms the water and the full post passes rebuild depth from: previews can omit them.
+        const bool full_post = fx.post.depth[3] > 0.0f;
+        const bool wet = fx.data[48][1] < 0.0f && std::any_of(frame.draws + scene_start, frame.draws + overlay_start,
+                                                              [](const Draw& d) { return d.light[15] == 3.0f; });
+        // SMAA stands in for the MSAA and TAA this module does not have.
+        const bool smooth = fx.data[9][1] > 0.0f || fx.temporal;
+        const std::uint32_t smaa = !full_post ? 0u : fx.smaa ? std::min(fx.smaa, 4u) : smooth ? 3u : 0u;
+        if (fx.clouds.atmosphere[0][3] > 0.0f && fx.clouds.extent[0] > 0 && fx.clouds.extent[1] > 0) draw_clouds(fx);
+        else cloud_history = false;
+        const bool shaded = cloud_history && fx.clouds.extent[2] > 0;
+        const auto begin_surface = [&](const Program& program, bool shadowed, bool mirrored) {
+            gl.UseProgram(program.id);
+            gl.Uniform4fv(program.env, vectors, fx.data[0]);
+            const float settings[4]{shaded ? 1.0f : 0.0f, 0, 0, 0};
+            gl.Uniform4fv(program.settings, 1, settings);
+            gl.Uniform2i(program.available, shadowed, mirrored);
+        };
+        bind_map(kCloudShadeUnit, shaded ? cloud_shadow.texture : 0);
         const GLuint shadow_depth = fx.shadow_count ? shadow.texture : 0;
+        begin_surface(surface, shadow_depth != 0, false);
         if (fx.reflection_count) {
             const auto w = std::max(1, width / 2), h = std::max(1, height / 2);
             if (auto s = begin_pass(mirror, w, h, false, error); s != Status::Ok) return s;
             sample_auxiliary(shadow_depth, 0);
-            gl.Uniform2i(surface.available, shadow_depth != 0, 0);
             if (auto s = draw(surface, frame, fx.shadow_count, scene_start, w, h, error); s != Status::Ok) return s;
         }
         if (auto s = begin_pass(scene, width, height, false, error); s != Status::Ok) return s;
-        sample_auxiliary(shadow_depth, fx.reflection_count ? mirror.texture : 0);
-        gl.Uniform2i(surface.available, shadow_depth != 0, fx.reflection_count != 0);
-        if (auto s = draw_scene(surface, frame, scene_start, overlay_start, scene.fbo, GL_DEPTH_COMPONENT32F,
-                                shadow_depth, error); s != Status::Ok) return s;
+        if (fx.clouds.atmosphere[0][3] > 0.0f) {
+            draw_sky(fx);
+            sky_drawn = true;
+            skyline_drawn = fx.skyline != nullptr;
+        }
+        const GLuint reflection = fx.reflection_count ? mirror.texture : 0;
+        sample_auxiliary(shadow_depth, reflection);
+        begin_surface(surface, shadow_depth != 0, reflection != 0);
+        const auto scene_pass = [&](Pick part) {
+            pick = part;
+            return draw_scene(surface, frame, scene_start, overlay_start, scene.fbo, GL_DEPTH_COMPONENT32F, shadow_depth,
+                              error);
+        };
+        auto drawn = scene_pass(wet ? Pick::Solid : Pick::All);
+        if (drawn == Status::Ok && wet) {
+            if (!water.id) {
+                water = link(kVertex, kWaterFragment);
+                const auto unit = [&](const char* name, GLuint n) {
+                    gl.Uniform1i(gl.GetUniformLocation(water.id, name), static_cast<GLint>(n));
+                };
+                unit("modern", 1);
+                unit("shadowMap", 1);
+                unit("mirrorMap", 2);
+                unit("sceneMap", kSceneUnit);
+                unit("sceneDepth", kSceneDepthUnit);
+                unit("cloudShade", kCloudShadeUnit);
+            }
+            if (auto s = begin_pass(capture, width, height, false, error); s != Status::Ok) return s;
+            gl.BindFramebuffer(GL_READ_FRAMEBUFFER, scene.fbo);
+            gl.BlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT,
+                               GL_NEAREST);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, scene.fbo);
+            sample_auxiliary(shadow_depth, reflection);
+            bind_map(kSceneUnit, capture.texture);
+            bind_map(kSceneDepthUnit, capture.depth);
+            begin_surface(water, shadow_depth != 0, reflection != 0);
+            pick = Pick::Water;
+            drawn = draw(water, frame, scene_start, overlay_start, width, height, error);
+            bind_map(kSceneUnit, 0);
+            bind_map(kSceneDepthUnit, 0);
+            pick = Pick::Blended;
+            if (drawn == Status::Ok) drawn = draw(surface, frame, scene_start, overlay_start, width, height, error);
+        }
+        pick = Pick::All;
+        sky_drawn = skyline_drawn = false;
+        if (drawn != Status::Ok) return drawn;
+        bind_map(kCloudShadeUnit, 0);
+        if (full_post) {
+            sample_auxiliary(0, 0);
+            finish_scene(frame, smaa);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+            gl.Viewport(0, 0, width, height);
+            return draw(classic, frame, overlay_start, frame.count, width, height, error);
+        }
         sample_auxiliary(0, 0);
         gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
         gl.Viewport(0, 0, width, height);
@@ -782,6 +945,8 @@ struct Renderer {
         } else {
             release(scene);
             release(mirror);
+            release(capture);
+            release_images();
             release(shadow);
             gl.Viewport(0, 0, width, height);
             gl.Disable(GL_SCISSOR_TEST);
@@ -796,14 +961,9 @@ struct Renderer {
         if (frame.capture) {
             gl.ReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, frame.capture);
             if (const auto status = check(error); status != Status::Ok) return status;
-            const auto row = std::size_t{frame.width} * 4;
-            for (std::size_t y = 0; y < frame.height / 2; ++y) {
-                auto* top = frame.capture + y * row;
-                std::swap_ranges(top, top + row, frame.capture + (frame.height - 1 - y) * row);
-            }
         }
         gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-        gl.BlitFramebuffer(0, 0, width, height, 0, 0, window_w, window_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        gl.BlitFramebuffer(0, 0, width, height, 0, window_h, window_w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
         gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
         if (const auto status = check(error); status != Status::Ok) return status;
         if (!context.present()) {
@@ -815,12 +975,19 @@ struct Renderer {
     }
 
     static Status submit(void* self, const Frame& frame, Error& error) {
-        return static_cast<Renderer*>(self)->render(frame, error);
+        try {
+            return static_cast<Renderer*>(self)->render(frame, error);
+        } catch (const std::exception& e) { // a pass's shaders or targets, made when it first runs
+            report(error, e.what());
+        }
+        return error.status = Status::Failed;
     }
 };
 
 #include "ring_passes.inc"
 #include "flora_passes.inc"
+#include "sky_passes.inc"
+#include "post_passes.inc"
 
 Device* create(const DeviceOptions& options, Error& error) {
     error = {};

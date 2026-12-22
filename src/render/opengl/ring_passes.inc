@@ -4,7 +4,7 @@
 
 GLuint Renderer::shared_program(const char* vertex, const char* fragment) {
     const GLuint program = link(vertex, fragment).id;
-    constexpr const char* names[kBlocks] = {"Push", "Lighting", "Frame"};
+    constexpr const char* names[kBlocks] = {"Push", "Lighting", "Frame", "Skyline", "Clouds"};
     for (GLuint i = 0; i < kBlocks; ++i) {
         const GLuint index = gl.GetUniformBlockIndex(program, names[i]);
         if (index != GL_INVALID_INDEX) gl.UniformBlockBinding(program, index, i);

@@ -308,7 +308,7 @@ try {
         } else if (what === 'text') {
             for (const c of value) {
                 const code = /[a-z]/i.test(c) ? `Key${c.toUpperCase()}` : /[0-9]/.test(c) ? `Digit${c}` : c === ' ' ? 'Space' : c === '/' ? 'Slash' : c === '.' ? 'Period' : '';
-                const windowsVirtualKeyCode = c === '/' ? 191 : c === '.' ? 190 : c.toUpperCase().charCodeAt(0);
+                const windowsVirtualKeyCode = c === '/' ? 191 : c === '.' ? 190 : c === '#' ? 51 : c.toUpperCase().charCodeAt(0);
                 await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', code, key: c, text: c, windowsVirtualKeyCode });
                 await sleep(40);
                 await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: c, windowsVirtualKeyCode });

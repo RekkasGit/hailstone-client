@@ -1374,6 +1374,7 @@ if(NOT APPLE)
     endif()
     target_compile_options(hailstone_opengl PRIVATE ${HAILSTONE_WARNINGS})
     target_include_directories(hailstone_opengl PRIVATE src ${PROJECT_BINARY_DIR}/generated)
+    target_include_directories(hailstone_opengl SYSTEM PRIVATE third_party/smaa)
     target_link_libraries(hailstone_opengl PRIVATE SDL3::SDL3)
     set_target_properties(hailstone_opengl PROPERTIES PREFIX "" INSTALL_RPATH "$ORIGIN/.."
       LIBRARY_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}/renderers$<0:>)

@@ -126,24 +126,25 @@ A new `rhi` field or call raises `rhi::kVersion`.
 
 `renderers/hailstone_opengl` (Windows and Linux) needs OpenGL 3.3 Core only, so it is the one to try on an old graphics
 card with neither a usable Vulkan nor Direct3D 12 driver. It is experimental. It draws the same list as Direct3D 12, so
-everything in that table holds, and it leaves out more:
+everything in that table holds, except for these:
 
 | Area | With OpenGL |
 | --- | --- |
-| Edges | One sample and an edge filter, on when MSAA or SMAA is chosen. No MSAA, SMAA or TAA |
+| Edges | SMAA. It also stands in for MSAA and TAA, at its High preset. It mixes display values, not linear light |
 | Scale | Always drawn at full size: no FSR |
-| Sky and clouds | The shared shader's simpler ones, without the cloud march |
-| Water | Reflections and waves, but nothing of the scene behind it |
-| Post | A small bloom, and a simple darkening where surfaces meet in place of ambient occlusion. No dither |
 
 The module (`src/render/opengl/backend.cpp`) draws in a buffer of its own and copies that to the window. It links no
 OpenGL library: `src/platform/opengl.h` makes the context on the host's window and looks every function up. That window
 has to be opened for OpenGL (`rhi::Surface`), so `RendererChoice::open` makes it, and a machine without OpenGL gets
 Vulkan. The shared shaders are compiled by the player's driver: `cmake/OpenGLShaders.cmake` puts their text in the module.
-The grass, the lawn and the target ring use the Vulkan renderer's own shaders. That CMake file rewrites their text for
+Every target holds its top row first, as with the other renderers: the vertex shaders draw upside down for OpenGL, and the
+copy to the window turns the picture over.
+The grass, the lawn, the target ring, the sky, its clouds, ambient occlusion, bloom, the final pass and SMAA use the Vulkan
+renderer's own shaders. That CMake file rewrites their text for
 GLSL 3.30 and WebGL's GLSL ES 3.00: storage buffers and push constants become uniform blocks (`SceneLighting` is about
 13 KB of the 16 KB every driver allows). `HAILSTONE_OPENGL` marks what differs in a shader. One such difference is that a
-draw has one picture, so the module sorts the plants by picture and draws each picture's in turn.
+draw has one picture, so the module sorts the plants by picture and draws each picture's in turn. Another is that there are
+no compute shaders, so the clouds' noise and march are drawn as images.
 Where the driver can report a reset, a lost context is replaced as a lost Direct3D device is.
 
 **Building it.** `HAILSTONE_RENDER_OPENGL`, on except on macOS. **Testing it.** As above, with

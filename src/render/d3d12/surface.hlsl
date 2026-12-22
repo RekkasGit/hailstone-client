@@ -92,6 +92,7 @@ SamplerState linearClamp : register(s2);
 float3 readMirror(float2 uv) { return mirrorTarget.SampleLevel(linearClamp, uv, 0).rgb; }
 #define HAILSTONE_MIRROR_COVERAGE
 float4 readCoveredMirror(float2 uv) { return mirrorTarget.SampleLevel(linearClamp, uv, 0); }
+float readCloudShade(float2 uv) { return cloudShade.SampleLevel(linearClamp, uv, 0).r; }
 float3 readScene(float2 uv) { return sceneTarget.SampleLevel(linearClamp, uv, 0).rgb; }
 float3 readWaterAverage() { return tex.SampleLevel(repeatSampler, float2(0.5, 0.5), 14.0).rgb; }
 #ifdef HAILSTONE_WATER_CAPTURE
