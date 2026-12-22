@@ -11,8 +11,9 @@ namespace hailstone::render {
 struct CullLoad { std::uint64_t triangles = 0, pixels = 0; };     // the last depth pre-pass drawn
 struct CullResult { std::uint64_t frame = 0, sent = 0, kept = 0; }; // a finished GPU selection's triangles
 
-// The selection's cost in triangles of one pass (0.25 ns each on an RX 7900 GRE): 0.13 ms at 4K with 22,502 chunks.
-inline constexpr double kCullPerPixel = 0.046, kCullPerChunk = 7.3;
+// The selection's cost in triangles of one pass, from Umbral at 4K on an RX 7900 GRE: 0.122 ms with 40,803 chunks, at
+// the 0.32 ns a hidden triangle saved there.
+inline constexpr double kCullPerPixel = 0.018, kCullPerChunk = 5.8;
 inline constexpr double kCullStart = 2.0, kCullStop = 1.25; // times the cost that the hidden triangles must reach
 inline constexpr std::uint64_t kCullSmallestPixels = 1280ull * 720;
 inline constexpr unsigned kCullPasses = 2;                    // the light and the colour pass

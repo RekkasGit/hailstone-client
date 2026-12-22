@@ -192,9 +192,9 @@ more than 65,535 runs, rejected draws have zero instances and calls split at the
 
 **Adaptive** (`HAILSTONE_GPU_CULL=auto`, `render/cull_choice.h`) picks the CPU or the GPU each frame from triangle
 counts, not frame times, so it works at a frame cap and with VSync. The selection's cost, in triangles of one pass, is
-`0.046 x pixels + 7.3 x chunks` (0.13 ms at 4K with 22,502 chunks on an RX 7900 GRE, 0.25 ns a triangle; on other
-cards the constants are a guess). The triangles saved are the hidden ones times the passes that draw them: 2 where the
-zone's light pass ran, else 1.
+`0.018 x pixels + 5.8 x chunks`, from Umbral at 4K on an RX 7900 GRE (0.122 ms with 40,803 chunks, 0.32 ns a hidden
+triangle; on other cards the constants are a guess). The triangles saved are the hidden ones times the passes that draw
+them: 2 where the zone's light pass ran, else 1.
 
 - While off, nothing is tried until the pre-pass's triangles times the passes reach twice the cost.
 - A try uses the GPU until its first counts arrive, about 3 frames. It stays on if what was hidden reaches twice the
