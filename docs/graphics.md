@@ -2165,7 +2165,7 @@ map and the view it was drawn with, and the shaders read it with that view. A ma
   cut-out of the zone shows its next frame (all four). A frame without shadows draws them all next time.
 - When what stands in it changes: the placed objects in the view the map was drawn with (their models, places and
   cut-out frames). From a change on, the cascade counts as busy for 60 frames (`kShadowSettleFrames`).
-- While something in it moves (busy: a character, an object that changed, a plant swaying in the wind, a part of an
+- While something in it moves (busy: a character where they are not drawn apart, an object that changed, a plant swaying in the wind, a part of an
   animated object): cascades 0 and 1 every frame, cascade 2 every second and cascade 3 every fourth, never both far ones
   on their turn in one frame; and once more when it has stopped or left. A busy cascade 0 or 1 has no room in its
   scissor. Moving casters far off so move in steps (at 144 frames a second, the farthest 36 times a second).
@@ -2178,7 +2178,25 @@ map and the view it was drawn with, and the shaders read it with that view. A ma
   more when several wait. It waits a frame more while cascade 3 is drawn for the sun.
 - Any cascade after `kShadowKeepFrames` (240), in that same one-a-frame turn.
 
-The viewer logs at its end how often each cascade was drawn and why ("sun shadows: cascade ...").
+The viewer logs at its end how often each cascade was drawn and why ("sun shadows: cascade ..."), and what the
+characters cost: passes a frame by kind and texels saved and put back.
+
+#### Culling: characters over the kept maps
+
+A character moves every frame, so it would keep its cascade busy. Instead the world is kept in the map and the
+characters are drawn over it (`render::ShadowMovers`, render/shadows.h):
+
+- Each character's sphere (the one it is culled by, `kPointShadowOccluderPad` added) gives a rectangle of the map on a
+  16 texel grid (`shadow_touch_rect`). Its draws are scissored to it, so nothing is written that is not saved.
+- Under each rectangle the world's depth is saved in one more layer of the shadow map (`kUnderLayer`, a quarter a
+  cascade) and put back before the characters are drawn again: every frame in cascades 0 and 1, every second in cascade
+  2, every fourth in cascade 3, and after each drawing of the world. Characters that stand still are not saved again.
+- A frame's order: put back, draw the worlds that are due (without characters), save, draw the characters over them.
+- When the rectangles of a cascade do not fit its quarter or cover more than a sixteenth of the map (a crowd at the
+  camera), it counts as busy and is drawn whole, for 30 frames on. Maps under 512 texels a side always do.
+
+`HAILSTONE_SHADOW_MOVERS` in the environment, to compare pictures against: `0` makes characters busy again; `redraw`
+draws the world again on each turn instead of putting it back, so a still camera must give the same picture.
 
 #### Culling: merged shadow chunks
 

@@ -226,7 +226,6 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
     render::CoverMapState cover_state, water_state; // what the cover and water maps last showed
     // The sun cascades kept between frames.
     auto sun_shadows = render::make_scene_resource<render::SunShadows>(vk);
-    std::uint32_t shadow_cascades_drawn = 0;
     render::FlyCamera camera;
     const auto make_flora = [&] {
         flora_renderer = render::make_scene_resource<render::FloraRenderer>(vk, *zone, shader_dir);
@@ -469,7 +468,6 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
             if (flora_renderer) make_flora();
         }
         sun_shadows = render::make_scene_resource<render::SunShadows>(vk);
-        shadow_cascades_drawn = 0;
         point_shadows = render::PointShadows{};
         cover_state = water_state = render::CoverMapState{};
         vk.reset_history();
@@ -814,7 +812,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
                         // Below the crowd's posing: a character in a cascade has it drawn (render/sun_shadow_pass.h).
                         render::ShadowCamera shadow_view = camera.shadow_camera(width, height);
                         shadow_view.jitter_ndc = vk.projection_jitter();
-                        shadow_cascades_drawn = sun_shadows->plan(
+                        sun_shadows->plan(
                             vk, shadow_view, sky.to_light, std::min(render::kShadowDistance, draw_view.far_plane),
                             *zone_renderer, crowd ? crowd->actors.get() : nullptr, nullptr, lighting.wind, lighting);
                     }
@@ -846,7 +844,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
                         watering && zone_renderer->map_moves(render::kWaterLayer));
                     pipeline.services().record_shadow_maps(vk, *f, nullptr, false, zone_renderer.get(),
                                                crowd ? crowd->actors.get() : nullptr, nullptr,
-                                               shadows ? shadow_cascades_drawn : 0, draw_cover, draw_water, nullptr);
+                                               shadows ? &sun_shadows->work() : nullptr, draw_cover, draw_water, nullptr);
                 }
             }
         };

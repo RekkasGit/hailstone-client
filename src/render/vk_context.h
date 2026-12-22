@@ -242,7 +242,11 @@ public:
     // the cover map when it is used.
     // `secondary`: its draws come from secondary command buffers (render/scene_recorder.h), which set the layer's
     // dynamic state themselves (set_shadow_state); the rendering then holds nothing but vkCmdExecuteCommands.
-    void begin_shadow_cascade(const FrameInfo& frame, std::uint32_t cascade, bool secondary = false);
+    // `load`: drawn over what the layer holds instead of cleared.
+    void begin_shadow_cascade(const FrameInfo& frame, std::uint32_t cascade, bool secondary = false, bool load = false);
+    // Copies rectangles between layers of the shadow map, outside rendering (render::ShadowMovers). No layer is both
+    // read and written in one call.
+    void copy_shadow_rects(const FrameInfo& frame, std::span<const ShadowCopy> copies);
     // A secondary command buffer's inheritance for a shadow layer's rendering, and the dynamic state
     // begin_shadow_cascade sets for `cascade` (the viewport, the scissor, the depth bias), into `cmd`.
     VkCommandBufferInheritanceRenderingInfo shadow_inheritance() const;

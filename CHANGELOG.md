@@ -42,6 +42,8 @@
 - Fixed: `Target.MyBuff`, `Target.MyBuffDuration` and their `Spawn` and pet forms now find the player's buffs when the server sends the caster's name without a caster id (as the target and pet buff windows do), ignoring case. A known caster id takes priority over a name.
 - Fixed: buffs no longer keep the previous caster’s identity when a slot changes spells or a refresh identifies a different caster.
 - Options → Graphics (Lighting) has two new sliders for dark armour dyes, both off by default. Armor Minimum Brightness sets how dark worn armour may look, keeping its colour and pattern, so a dark red dye no longer reads black in dim places; skin and faces stay as they are. Dye Boost brightens the darkest dyes, keeping their colour.
+- The sun's shadows are redrawn only when something in them changes, or the sun has moved them enough to see; before, the near ranges were redrawn every frame. Less graphics card work, most where nothing moves. The option is now called Keep Sun Shadows.
+- Characters' sun shadows are drawn over the kept shadow of the scenery, so people standing about no longer make the game draw the scenery's shadows again every frame.
 - Old-format zones use less video memory with Smooth Ground on.
 - Sun shadows of solid scenery are drawn faster. The picture is the same.
 - Sun shadows are a little faster: scenery, characters and objects that cannot reach the part of the shadow map in use are no longer drawn into it.
@@ -50,7 +52,6 @@
 - Adaptive GPU culling is now the default, whatever the rendering preset. Options offers Adaptive, CPU and GPU; a choice you made earlier is kept.
 - Adaptive GPU culling now decides from how much scenery is hidden instead of from frame times, so it also works with a frame limit or VSync, and follows you as you move.
 - Old-format zones draw faster: ground detail textures too far away to show are no longer drawn. The picture is the same; with TAA or FSR 3.1 far ground also keeps its history and is steadier.
-- The sun's shadows are redrawn only when something in them changes, or the sun has moved them enough to see; before, the near ranges were redrawn every frame. Less graphics card work, most where nothing moves. The option is now called Keep Sun Shadows.
 - Lua and compiled add-ons can subscribe to filtered game events, publish versioned local services and declare controls under Options → Addons. Both packs support panels, menu actions and tooltips in item displays.
 - Ctrl+Shift+D → Plugins & Lua shows optional callback timings and Lua memory use. Authors can search the API and check requirements with `tools/addon_api.py`.
 - Lua and compiled add-ons can discover versioned spawn and UCS services. Lua scripts can read positions a page at a time and detect when a spawn ID was reused.

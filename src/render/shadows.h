@@ -7,7 +7,9 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
+#include <vector>
 
 #include <glm/glm.hpp>
 
@@ -18,7 +20,9 @@ inline constexpr std::uint32_t kShadowCascades = 4;
 // geometry and its water surfaces seen from straight above.
 inline constexpr std::uint32_t kCoverLayer = kShadowCascades;
 inline constexpr std::uint32_t kWaterLayer = kShadowCascades + 1;
-inline constexpr std::uint32_t kShadowLayers = kShadowCascades + 2;
+// Last, what lies under the characters drawn over the kept cascades (ShadowMovers): each cascade has a quarter of it.
+inline constexpr std::uint32_t kUnderLayer = kShadowCascades + 2;
+inline constexpr std::uint32_t kShadowLayers = kShadowCascades + 3;
 
 struct ShadowCamera {
     glm::vec3 position{0.0f};
@@ -160,6 +164,8 @@ public:
     // Whether the maps hold anything; kept_view, the view of cascade `c`'s map cut to its scissor, only then means
     // something.
     bool valid() const { return valid_; }
+    const glm::mat4& view_proj(std::uint32_t c) const { return view_proj_[c]; }
+    const ShadowRect& scissor(std::uint32_t c) const { return scissor_[c]; }
     glm::mat4 kept_view(std::uint32_t c) const { return shadow_rect_view(view_proj_[c], scissor_[c], map_size_); }
 
     // Given this frame's fitted cascades (fitted with padding() and room()), the cascades to draw, a bit each; the
@@ -187,6 +193,91 @@ private:
     std::array<std::uint64_t, kShadowCascades> drawn_{};
     std::array<ShadowCasters, kShadowCascades> held_{}; // what each map was drawn with
     ShadowRedrawCounts redraws_;
+};
+
+// Characters are drawn over the kept maps: the texels they cover are saved first and put back before they are drawn
+// anew, so the world under them is not drawn again (docs/graphics.md "Culling: characters over the kept maps").
+inline constexpr std::uint32_t kShadowTouchGrid = 16;  // rectangles start and end on this many texels
+inline constexpr std::uint32_t kShadowTouchShare = 16; // at most this share of the map (1/16) saved a cascade
+inline constexpr std::uint32_t kShadowMoverHold = 30;  // frames a cascade stays busy after its rectangles did not fit
+inline constexpr std::uint32_t kShadowMoverMapMin = 512; // smaller maps draw their characters with the world
+
+// The texels a sphere can be drawn on: its square in the map, a texel more, out to the grid, inside `scissor` and the
+// map. Empty (no width or height) when the sphere misses them. `view_proj`: a cascade's (orthographic).
+ShadowRect shadow_touch_rect(const glm::mat4& view_proj, const glm::vec3& center, float radius,
+                             const ShadowRect& scissor, std::uint32_t map_size);
+
+// A rectangle of a cascade and its place in the under layer.
+struct ShadowSave {
+    ShadowRect rect;
+    std::uint32_t x = 0, y = 0;
+    bool operator==(const ShadowSave&) const = default;
+};
+// Places for `rects` in cascade `c`'s quarter of the under layer, in rows by height. Empty rectangles and those inside
+// another are left out. Nothing when they do not fit, or cover more than 1/kShadowTouchShare of the map.
+std::optional<std::vector<ShadowSave>> place_shadow_saves(std::uint32_t c, std::span<const ShadowRect> rects,
+                                                          std::uint32_t map_size);
+
+// A copy between two layers of the shadow map: `from`'s texels in `rect` to (x, y) of layer `to`.
+struct ShadowCopy {
+    std::uint32_t from = 0, to = 0;
+    ShadowRect rect;
+    std::uint32_t x = 0, y = 0;
+};
+
+enum class ShadowPassKind : std::uint8_t {
+    Whole,  // cleared, everything drawn
+    World,  // cleared, everything but the characters drawn
+    Movers, // the characters drawn over what the layer holds, each inside its own rectangle
+};
+struct ShadowPass {
+    std::uint32_t layer = 0;
+    ShadowPassKind kind = ShadowPassKind::Whole;
+    bool operator==(const ShadowPass&) const = default;
+};
+
+// A frame's work on the sun cascades: `restore` is copied, the passes before `first_movers` are drawn, `save` is
+// copied, then the rest.
+struct ShadowMoverPlan {
+    std::vector<ShadowCopy> restore, save;
+    std::vector<ShadowPass> passes;
+    std::size_t first_movers = 0;
+};
+
+struct ShadowMoverCounts {
+    std::uint64_t frames = 0, saved_texels = 0, restored_texels = 0, overflows = 0;
+    std::array<std::uint64_t, 3> passes{}; // by ShadowPassKind
+};
+
+// Which cascades hold characters over a clean world, and each frame's copies and passes.
+class ShadowMovers {
+public:
+    // Before the cache plans, each frame a cascade: whether it is to count as busy because `rects`, the characters in
+    // its kept view, do not fit (and for kShadowMoverHold frames on).
+    bool hold(std::uint32_t c, std::span<const ShadowRect> rects, std::uint32_t map_size);
+    // `draw`: the cascades the cache draws, a bit each; `busy`: those drawn whole as they are (something in the world
+    // moves, or hold()); `rects`: the characters in each cascade's view as it is now.
+    void plan(std::uint32_t draw, const std::array<bool, kShadowCascades>& busy,
+              const std::array<std::vector<ShadowRect>, kShadowCascades>& rects, std::uint32_t map_size,
+              ShadowMoverPlan& out);
+    // Every cascade is drawn whole, with no copies (kept movers off), and nothing saved is remembered.
+    void plan_whole(std::uint32_t draw, ShadowMoverPlan& out);
+    // The maps and the under layer hold nothing that counts: forgets the saves.
+    void reset();
+    // For pictures to compare against: the world is drawn again on each of a cascade's turns instead of being put back.
+    void set_redraw_worlds(bool on) { redraw_worlds_ = on; }
+    const ShadowMoverCounts& counts() const { return counts_; }
+
+private:
+    struct Cascade {
+        std::vector<ShadowSave> saves; // the characters now in the map, and where the world under them lies
+        bool clean = false;            // the map is the world plus those characters
+        std::uint32_t hold = 0;
+    };
+    std::array<Cascade, kShadowCascades> cascades_{};
+    std::uint64_t frame_ = 0;
+    bool redraw_worlds_ = false;
+    ShadowMoverCounts counts_;
 };
 
 // How far from the camera the modern lighting draws shadows, and how far a caster may stand outside a slice.

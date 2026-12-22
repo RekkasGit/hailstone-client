@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -147,6 +148,148 @@ ShadowCascades fit_shadow_cascades(const ShadowCamera& camera, const glm::vec3& 
         out.scissor[c] = shadow_rect(out.view_proj[c], out.reach[c], kShadowReadMargin + spare, map_size);
     }
     return out;
+}
+
+ShadowRect shadow_touch_rect(const glm::mat4& view_proj, const glm::vec3& center, float radius,
+                             const ShadowRect& scissor, std::uint32_t map_size) {
+    const glm::vec3 at = map_texel(view_proj, center, map_size);
+    // Texels per world unit along each map axis (an orthographic view).
+    const float half = static_cast<float>(map_size) * 0.5f;
+    const glm::vec2 per_unit(glm::length(glm::vec3(view_proj[0][0], view_proj[1][0], view_proj[2][0])) * half,
+                             glm::length(glm::vec3(view_proj[0][1], view_proj[1][1], view_proj[2][1])) * half);
+    const glm::vec2 reach = per_unit * radius + 1.0f;
+    constexpr float kGrid = static_cast<float>(kShadowTouchGrid);
+    const glm::vec2 first = glm::floor((glm::vec2(at) - reach) / kGrid) * kGrid;
+    const glm::vec2 last = glm::ceil((glm::vec2(at) + reach) / kGrid) * kGrid;
+    const std::uint32_t left = std::min(scissor.x, map_size), top = std::min(scissor.y, map_size);
+    const glm::vec2 lo(static_cast<float>(left), static_cast<float>(top));
+    const glm::vec2 hi(static_cast<float>(left + std::min(scissor.width, map_size - left)),
+                       static_cast<float>(top + std::min(scissor.height, map_size - top)));
+    const glm::vec2 a = glm::clamp(first, lo, hi), b = glm::clamp(last, a, hi);
+    if (!(b.x > a.x && b.y > a.y)) return {0, 0, 0, 0}; // a sphere that is not a number too
+    return {static_cast<std::uint32_t>(a.x), static_cast<std::uint32_t>(a.y), static_cast<std::uint32_t>(b.x - a.x),
+            static_cast<std::uint32_t>(b.y - a.y)};
+}
+
+std::optional<std::vector<ShadowSave>> place_shadow_saves(std::uint32_t c, std::span<const ShadowRect> rects,
+                                                          std::uint32_t map_size) {
+    std::vector<ShadowRect> sorted;
+    sorted.reserve(rects.size());
+    for (const ShadowRect& r : rects)
+        if (r.width && r.height) sorted.push_back(r);
+    // Tallest first (rows by height), in an order of its own: the same characters give the same list.
+    std::sort(sorted.begin(), sorted.end(), [](const ShadowRect& a, const ShadowRect& b) {
+        return std::tie(b.height, b.width, a.y, a.x) < std::tie(a.height, a.width, b.y, b.x);
+    });
+    const auto inside = [](const ShadowRect& a, const ShadowRect& b) {
+        return a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height;
+    };
+    const std::uint32_t quarter = map_size / 2;
+    const std::uint32_t left = (c & 1u) * quarter, top = ((c >> 1) & 1u) * quarter;
+    const std::uint64_t most = std::uint64_t{map_size} * map_size / kShadowTouchShare;
+    std::uint64_t area = 0;
+    std::uint32_t x = 0, y = 0, row = 0;
+    std::vector<ShadowSave> out;
+    out.reserve(sorted.size());
+    for (const ShadowRect& r : sorted) {
+        if (std::any_of(out.begin(), out.end(), [&](const ShadowSave& s) { return inside(r, s.rect); })) continue;
+        area += std::uint64_t{r.width} * r.height;
+        if (area > most || r.width > quarter) return std::nullopt;
+        if (x + r.width > quarter) {
+            y += row;
+            x = row = 0;
+        }
+        if (y + r.height > quarter) return std::nullopt;
+        out.push_back({r, left + x, top + y});
+        x += r.width;
+        row = std::max(row, r.height);
+    }
+    return out;
+}
+
+bool ShadowMovers::hold(std::uint32_t c, std::span<const ShadowRect> rects, std::uint32_t map_size) {
+    Cascade& k = cascades_[c];
+    if (!place_shadow_saves(c, rects, map_size)) k.hold = kShadowMoverHold;
+    else if (k.hold > 0) --k.hold;
+    return k.hold > 0;
+}
+
+void ShadowMovers::plan(std::uint32_t draw, const std::array<bool, kShadowCascades>& busy,
+                        const std::array<std::vector<ShadowRect>, kShadowCascades>& rects, std::uint32_t map_size,
+                        ShadowMoverPlan& out) {
+    const std::uint64_t frame = frame_++;
+    ++counts_.frames;
+    out.restore.clear();
+    out.save.clear();
+    out.passes.clear();
+    std::array<bool, kShadowCascades> movers{};
+    const auto pass = [&](std::uint32_t c, ShadowPassKind kind) {
+        out.passes.push_back({c, kind});
+        ++counts_.passes[static_cast<std::size_t>(kind)];
+    };
+    const auto texels = [](const ShadowRect& r) { return std::uint64_t{r.width} * r.height; };
+    for (std::uint32_t c = 0; c < kShadowCascades; ++c) {
+        Cascade& k = cascades_[c];
+        const bool drawn = (draw & (1u << c)) != 0;
+        const auto placed = place_shadow_saves(c, rects[c], map_size);
+        if (!placed) {
+            ++counts_.overflows;
+            k.hold = std::max(k.hold, kShadowMoverHold);
+        }
+        if (busy[c] || !placed) {
+            // Drawn as without kept movers, on the cache's turns. Between them the map and its saves stay as they
+            // are. Rectangles that stopped fitting with this frame's view have it drawn now.
+            if (drawn || (!placed && !busy[c])) {
+                pass(c, ShadowPassKind::Whole);
+                k.saves.clear();
+                k.clean = false;
+            }
+            continue;
+        }
+        const std::uint32_t interval = kShadowCascadeInterval[c];
+        const bool turn = interval <= 1 || (frame + c) % interval == 0;
+        const bool world = drawn || !k.clean || (redraw_worlds_ && turn);
+        if (world) {
+            pass(c, ShadowPassKind::World);
+            k.saves.clear();
+            k.clean = true;
+        }
+        if (!world && !turn) continue;
+        if (!world)
+            for (const ShadowSave& s : k.saves) {
+                out.restore.push_back({kUnderLayer, c, {s.x, s.y, s.rect.width, s.rect.height}, s.rect.x, s.rect.y});
+                counts_.restored_texels += texels(s.rect);
+            }
+        // The under layer still holds the world under characters that have not moved off their rectangles.
+        if (world || *placed != k.saves)
+            for (const ShadowSave& s : *placed) {
+                out.save.push_back({c, kUnderLayer, s.rect, s.x, s.y});
+                counts_.saved_texels += texels(s.rect);
+            }
+        movers[c] = !placed->empty();
+        k.saves = *placed;
+    }
+    out.first_movers = out.passes.size();
+    for (std::uint32_t c = 0; c < kShadowCascades; ++c)
+        if (movers[c]) pass(c, ShadowPassKind::Movers);
+}
+
+void ShadowMovers::plan_whole(std::uint32_t draw, ShadowMoverPlan& out) {
+    reset();
+    ++counts_.frames;
+    out.restore.clear();
+    out.save.clear();
+    out.passes.clear();
+    for (std::uint32_t c = 0; c < kShadowCascades; ++c)
+        if (draw & (1u << c)) {
+            out.passes.push_back({c, ShadowPassKind::Whole});
+            ++counts_.passes[static_cast<std::size_t>(ShadowPassKind::Whole)];
+        }
+    out.first_movers = out.passes.size();
+}
+
+void ShadowMovers::reset() {
+    for (Cascade& k : cascades_) k = {};
 }
 
 float shadow_sun_step(float texel_world, const glm::vec3& to_light) {

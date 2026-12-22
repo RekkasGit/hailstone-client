@@ -2752,7 +2752,6 @@ private:
     bool cover_drawn_ = false;
     render::CoverMapState cover_state_, water_state_; // what the cover and water maps last showed
     std::unique_ptr<render::SunShadows> sun_shadows_;      // the sun cascades kept between frames (Vulkan)
-    std::uint32_t shadow_cascades_drawn_ = 0;              // this frame's cascades to draw, a bit each (sun_shadows_)
     render::PointShadows point_shadows_;                    // the zone lights' shadow cubes (render/point_shadows.h)
     float moon_phase_ = 0.5f;                               // game::SkyClock::moon_phase (or --moon)
     float blood_moon_ = 0.0f;                               // game::SkyClock::blood_moon (or --blood-moon)

@@ -1,4 +1,5 @@
 // render/shadows.h: the cascades' splits, coverage and texel snapping.
+#include <algorithm>
 #include <doctest/doctest.h>
 
 #include <bit>
@@ -581,4 +582,183 @@ TEST_CASE("shadow rect view: odd rectangles give finite views") {
         CHECK(m[0][0] >= 1.0f);
     }
     CHECK(shadow_rect_view(glm::mat4(1.0f), ShadowRect{}, 0) == glm::mat4(1.0f));
+}
+
+namespace {
+
+bool holds(const ShadowRect& r, float x, float y) {
+    return x >= static_cast<float>(r.x) && y >= static_cast<float>(r.y) && x < static_cast<float>(r.x + r.width) &&
+           y < static_cast<float>(r.y + r.height);
+}
+
+bool overlap(const ShadowRect& a, const ShadowRect& b) {
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+} // namespace
+
+TEST_CASE("shadow touch rect: holds a sphere's outline, on the grid, inside the scissor") {
+    constexpr std::uint32_t kSize = 2048;
+    const ShadowCascades cascades =
+        fit_shadow_cascades(ShadowCamera{}, glm::normalize(glm::vec3(0.4f, 0.3f, 0.8f)), 1200.0f, 2000.0f, kSize);
+    const glm::mat4& vp = cascades.view_proj[1];
+    const glm::mat4 back = glm::inverse(vp);
+    const ShadowRect whole;
+    for (int i = 0; i < 100; ++i) {
+        // A centre at a fixed scatter of places in the middle of the map, and a radius.
+        const glm::vec4 at = back * glm::vec4(static_cast<float>((i * 37) % 100) / 80.0f - 0.6f,
+                                              static_cast<float>((i * 61) % 100) / 80.0f - 0.6f, 0.5f, 1.0f);
+        const glm::vec3 center = glm::vec3(at) / at.w;
+        const float radius = 0.5f + static_cast<float>(i % 13);
+        const ShadowRect r = shadow_touch_rect(vp, center, radius, whole, kSize);
+        REQUIRE(r.width > 0);
+        CHECK(r.x % kShadowTouchGrid == 0);
+        CHECK(r.y % kShadowTouchGrid == 0);
+        CHECK(r.width % kShadowTouchGrid == 0);
+        CHECK(r.height % kShadowTouchGrid == 0);
+        for (int a = -3; a <= 3; ++a)
+            for (int b = -3; b <= 3; ++b)
+                for (int c = -3; c <= 3; ++c) {
+                    if (!a && !b && !c) continue;
+                    const glm::vec3 p = center + glm::normalize(glm::vec3(static_cast<float>(a), static_cast<float>(b),
+                                                                          static_cast<float>(c))) *
+                                                     radius;
+                    const glm::vec4 q = vp * glm::vec4(p, 1.0f);
+                    CHECK(holds(r, (q.x * 0.5f + 0.5f) * kSize, (q.y * 0.5f + 0.5f) * kSize));
+                }
+        const ShadowRect scissor{r.x + 8, r.y + 8, 20, 20};
+        const ShadowRect cut = shadow_touch_rect(vp, center, radius, scissor, kSize);
+        CHECK(cut.x >= scissor.x);
+        CHECK(cut.y >= scissor.y);
+        CHECK(cut.x + cut.width <= scissor.x + scissor.width);
+        CHECK(cut.y + cut.height <= scissor.y + scissor.height);
+        const ShadowRect none = shadow_touch_rect(vp, center, radius, {r.x + r.width, r.y, 64, 64}, kSize);
+        CHECK(none.width * none.height == 0);
+    }
+}
+
+TEST_CASE("shadow saves: in their quarter, apart; none when too much or too large") {
+    constexpr std::uint32_t kSize = 2048;
+    std::vector<ShadowRect> rects;
+    for (std::uint32_t i = 0; i < 60; ++i) rects.push_back({i * 16, i * 8, 32 + (i % 4) * 16, 48 + (i % 3) * 16});
+    rects.push_back({0, 0, 0, 0});
+    rects.push_back(rects[7]); // twice: saved once
+    for (std::uint32_t c = 0; c < kShadowCascades; ++c) {
+        const auto saves = place_shadow_saves(c, rects, kSize);
+        REQUIRE(saves);
+        CHECK(saves->size() <= 60);
+        const ShadowRect quarter{(c & 1u) * kSize / 2, (c >> 1) * kSize / 2, kSize / 2, kSize / 2};
+        for (std::size_t i = 0; i < saves->size(); ++i) {
+            const ShadowSave& s = (*saves)[i];
+            const ShadowRect place{s.x, s.y, s.rect.width, s.rect.height};
+            CHECK(s.x >= quarter.x);
+            CHECK(s.y >= quarter.y);
+            CHECK(s.x + s.rect.width <= quarter.x + quarter.width);
+            CHECK(s.y + s.rect.height <= quarter.y + quarter.height);
+            for (std::size_t j = 0; j < i; ++j)
+                CHECK_FALSE(overlap(place, {(*saves)[j].x, (*saves)[j].y, (*saves)[j].rect.width,
+                                            (*saves)[j].rect.height}));
+        }
+    }
+    CHECK(place_shadow_saves(0, {}, kSize)->empty());
+    CHECK_FALSE(place_shadow_saves(0, std::vector<ShadowRect>{{0, 0, kSize / 2 + 16, 16}}, kSize));
+    std::vector<ShadowRect> many;
+    for (std::uint32_t i = 0; i < 70; ++i) many.push_back({(i % 16) * 128, (i / 16) * 128, 128, 128});
+    CHECK_FALSE(place_shadow_saves(0, many, kSize)); // over a sixteenth of the map
+}
+
+// A cell per texel of one row of a small map: what each layer holds, run through a plan's copies and passes.
+TEST_CASE("shadow movers: after every frame the map is the world and this frame's characters") {
+    constexpr std::uint32_t kSize = 1024;
+    constexpr std::uint32_t kCells = 40; // rectangles of 16 x 16 along the top row
+    struct Cell {
+        int world = 0;
+        bool mover = false;
+    };
+    std::array<std::array<Cell, kCells>, kShadowCascades> map{};
+    std::array<std::array<Cell, 64 * 64>, 1> under{};
+    const auto rect = [](std::uint32_t i) { return ShadowRect{i * 16, 0, 16, 16}; };
+    const auto place = [](std::uint32_t x, std::uint32_t y) { return (y / 16) * 64 + x / 16; };
+
+    ShadowMovers movers;
+    ShadowMoverPlan plan;
+    int world = 0;
+    // Per cascade, what it must show: the world of its last clearing pass, the characters of its last one with any.
+    std::array<int, kShadowCascades> drawn_world{};
+    std::array<std::vector<std::uint32_t>, kShadowCascades> drawn_who;
+    for (std::uint32_t frame = 0; frame < 40; ++frame) {
+        std::vector<std::uint32_t> who{3};                        // one that stands
+        if (frame >= 5 && frame < 25) who.push_back(8 + frame / 2); // one that walks, then leaves
+        const bool crowd = frame >= 28 && frame < 31;             // too many to place
+        std::array<std::vector<ShadowRect>, kShadowCascades> rects;
+        for (auto& list : rects) {
+            for (std::uint32_t i : who) list.push_back(rect(i));
+            if (crowd) list.push_back({0, 0, kSize, kSize});
+        }
+        std::array<bool, kShadowCascades> busy{};
+        for (std::uint32_t c = 0; c < kShadowCascades; ++c) busy[c] = movers.hold(c, rects[c], kSize);
+        const std::uint32_t draw = frame == 0 ? 0xFu : frame % 7 == 0 ? 1u << (frame % 4) : 0u;
+        if (draw) ++world;
+        movers.plan(draw, busy, rects, kSize, plan);
+
+        const auto copy = [&](const std::vector<ShadowCopy>& copies) {
+            for (const ShadowCopy& s : copies) {
+                if (s.to == kUnderLayer) under[0][place(s.x, s.y)] = map[s.from][s.rect.x / 16];
+                else map[s.to][s.x / 16] = under[0][place(s.rect.x, s.rect.y)];
+            }
+        };
+        // On a cascade's turn the characters in it are this frame's: none left over, though no pass may be drawn.
+        for (std::uint32_t c = 0; c < kShadowCascades; ++c)
+            if (!busy[c] && !crowd && (frame + c) % kShadowCascadeInterval[c] == 0) drawn_who[c] = who;
+        copy(plan.restore);
+        for (std::size_t i = 0; i <= plan.passes.size(); ++i) {
+            if (i == plan.first_movers) copy(plan.save);
+            if (i == plan.passes.size()) break;
+            const ShadowPass pass = plan.passes[i];
+            if (pass.kind != ShadowPassKind::Movers)
+                for (Cell& cell : map[pass.layer]) cell = {world, false};
+            if (pass.kind != ShadowPassKind::World)
+                for (std::uint32_t m : who) map[pass.layer][m].mover = true;
+            if (pass.kind != ShadowPassKind::Movers) drawn_world[pass.layer] = world;
+            drawn_who[pass.layer] = pass.kind == ShadowPassKind::World ? std::vector<std::uint32_t>{} : who;
+        }
+        for (std::uint32_t c = 0; c < kShadowCascades; ++c)
+            for (std::uint32_t i = 0; i < kCells; ++i) {
+                CHECK(map[c][i].world == drawn_world[c]);
+                CHECK(map[c][i].mover ==
+                      (std::find(drawn_who[c].begin(), drawn_who[c].end(), i) != drawn_who[c].end()));
+            }
+    }
+    // The crowd left at frame 31; its hold ends kShadowMoverHold frames on.
+    std::array<std::vector<ShadowRect>, kShadowCascades> none;
+    std::array<bool, kShadowCascades> busy{};
+    for (std::uint32_t i = 0; i < kShadowMoverHold + 4; ++i) {
+        for (std::uint32_t c = 0; c < kShadowCascades; ++c) busy[c] = movers.hold(c, none[c], kSize);
+        movers.plan(0, busy, none, kSize, plan);
+        const auto copy = [&](const std::vector<ShadowCopy>& copies) {
+            for (const ShadowCopy& s : copies)
+                if (s.to != kUnderLayer) map[s.to][s.x / 16] = under[0][place(s.rect.x, s.rect.y)];
+        };
+        copy(plan.restore);
+        for (const ShadowPass& pass : plan.passes)
+            if (pass.kind != ShadowPassKind::Movers)
+                for (Cell& cell : map[pass.layer]) cell = {world, false};
+    }
+    for (const auto& cascade : map)
+        for (const Cell& cell : cascade) CHECK_FALSE(cell.mover);
+    // Drawn again instead of put back: the same character passes, no copy back.
+    ShadowMovers redraw;
+    redraw.set_redraw_worlds(true);
+    std::array<std::vector<ShadowRect>, kShadowCascades> one;
+    one.fill({rect(3)});
+    for (int i = 0; i < 6; ++i) {
+        redraw.plan(i ? 0u : 0xFu, {}, one, kSize, plan);
+        CHECK(plan.restore.empty());
+        for (const ShadowPass& pass : plan.passes) CHECK(pass.kind != ShadowPassKind::Whole);
+    }
+    // Nothing to do once they have all gone.
+    movers.plan(0, {}, none, kSize, plan);
+    CHECK(plan.passes.empty());
+    CHECK(plan.restore.empty());
+    CHECK(plan.save.empty());
 }
