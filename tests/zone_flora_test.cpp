@@ -971,6 +971,57 @@ TEST_CASE("lawn: Grass Density scales each draw's blades, which keep their width
     CHECK(render::grass_density_percent(1000) == 300);
 }
 
+TEST_CASE("lawn: each step draws every blade that stands in it, within its level") {
+    CHECK(render::lawn_step(0.0f) == 0);
+    for (std::size_t k = 0; k < render::kLawnSteps.size(); ++k) {
+        CHECK(render::lawn_step(std::nextafter(render::kLawnSteps[k], 0.0f)) == k);
+        CHECK(render::lawn_step(render::kLawnSteps[k]) == k + 1);
+    }
+    CHECK(render::lawn_step(5000.0f) == render::kLawnStepCount - 1);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(render::lawn_step(nan) == render::kLawnStepCount - 1);
+    CHECK(render::lawn_lod(nan) == render::lawn_lod(render::kLawnSteps.back()));
+    CHECK(render::lawn_step_blades(render::kLawnStepCount) == 0);
+    CHECK(render::lawn_draw_blades(render::kLawnStepCount, 1.0f, false) == 0);
+    for (float density : {0.25f, 1.0f, 3.0f}) {
+        for (int i = 0; i <= 800; ++i) {
+            const float d = 0.5f * static_cast<float>(i);
+            const std::size_t step = render::lawn_step(d);
+            const std::uint32_t drawn = render::lawn_step_blades(step, density);
+            const std::uint32_t level = render::lawn_lod_blades(render::lawn_lod(d), density);
+            CHECK(static_cast<float>(drawn) >= render::lawn_blades(d, density));
+            CHECK(drawn <= level);
+            CHECK(render::lawn_draw_blades(step, density, true) == drawn);
+            CHECK(render::lawn_draw_blades(step, density, false) == level);
+        }
+    }
+}
+
+TEST_CASE("lawn: the steps run fewer vertices than the levels over an even ring of patches") {
+    double levels = 0.0, steps = 0.0;
+    for (int i = 0; i < 800; ++i) {
+        const float d = 0.5f * static_cast<float>(i) + 0.25f; // a ring's patches grow with its radius
+        const std::size_t lod = render::lawn_lod(d);
+        const std::uint32_t per_blade = render::kLawnLods[lod].vertices() / render::kLawnLods[lod].blades;
+        levels += static_cast<double>(d) * render::lawn_lod_blades(lod) * per_blade;
+        steps += static_cast<double>(d) * render::lawn_step_blades(render::lawn_step(d)) * per_blade;
+    }
+    CHECK(steps < 0.86 * levels);
+}
+
+TEST_CASE("lawn: the vertex shader takes a patch's blades from its distance, not from the draw") {
+    std::ifstream in(HAILSTONE_SOURCE_DIR "/shaders/lawn.vert", std::ios::binary);
+    REQUIRE(in);
+    std::string line;
+    bool reads_segments = false;
+    while (std::getline(in, line)) {
+        const std::string code = line.substr(0, line.find("//"));
+        CHECK(code.find("lod.x") == std::string::npos);
+        if (code.find("pc.lod.y") != std::string::npos) reads_segments = true;
+    }
+    CHECK(reads_segments);
+}
+
 TEST_CASE("lawn: levels of detail and the far patches' stride") {
     CHECK(render::lawn_lod(0.0f) == 0);
     CHECK(render::lawn_lod(render::kLawnNear + 1.0f) == 1);

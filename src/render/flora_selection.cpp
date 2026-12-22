@@ -141,7 +141,7 @@ FloraSelection::Selected FloraSelection::select(const glm::mat4& view_proj, cons
     if (flora.empty()) return selected;
     const std::uint32_t capacity = static_cast<std::uint32_t>(std::min<std::size_t>(out_span.size(), kMaxPlants));
     FloraPlant* out = out_span.data();
-    for (auto& level : lawn_) level.clear();
+    for (auto& step : lawn_) step.clear();
     std::size_t lawn_count = 0;
     std::uint32_t count = 0;
     const float reach = reach_;
@@ -206,7 +206,7 @@ FloraSelection::Selected FloraSelection::select(const glm::mat4& view_proj, cons
                 g.size = glm::vec4(side, p.height * fade * thin, p.slope.x, p.slope.y);
                 g.color = p.color;
                 g.flags = static_cast<std::uint32_t>(std::lround(std::clamp(p.cover, 0.0f, 1.0f) * 255.0f));
-                lawn_[lawn_lod(dist)].push_back(g);
+                lawn_[lawn_step(dist)].push_back(g);
                 ++lawn_count;
                 continue;
             }
@@ -239,7 +239,7 @@ FloraSelection::Selected FloraSelection::select(const glm::mat4& view_proj, cons
             out[count++] = g;
         }
     }
-    // The lawn after the pictured plants, by level.
+    // The lawn after the pictured plants, by step.
     std::uint32_t total = count;
     for (std::size_t k = 0; k < lawn_.size(); ++k) {
         selected.lawn_first[k] = total;
@@ -276,8 +276,8 @@ FloraPush FloraSelection::push(const glm::mat4& view_proj, double seconds, doubl
                                static_cast<float>(lawn_lod_blades(2, density_)), 0.0f)};
 }
 
-LawnLod FloraSelection::lawn_lod_of(std::size_t level) const {
-    return {lawn_lod_blades(level, density_), kLawnLods[level].segments};
+LawnLod FloraSelection::lawn_draw_of(std::size_t step, bool same_eye) const {
+    return {lawn_draw_blades(step, density_, same_eye), kLawnLods[lawn_lod(lawn_step_start(step))].segments};
 }
 
 } // namespace hailstone::render

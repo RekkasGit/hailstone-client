@@ -11,8 +11,9 @@
 // Hailstone's lawn (assets/zone_flora.h, kLawnDefinition) is drawn by a pipeline of its own (shaders/lawn.vert,
 // lawn.frag): each patch's blades are built in the vertex shader, no texture, and nothing about it changes at a line
 // as the camera moves: a patch's blades come in a fixed order, any first few of them spread evenly over it, and with
-// distance the last of them shrink away one by one while the rest widen (lawn_blades, lawn_blade_width), so the three
-// draws by distance (lawn_lod, kLawnLods: each the first blades of the one before) switch only blades already gone.
+// distance the last of them shrink away one by one while the rest widen (lawn_blades, lawn_blade_width). It is drawn
+// in steps by distance (lawn_step), each with the first blades that can stand in it (lawn_step_blades) and the
+// segments of its level (lawn_lod, kLawnLods), so a draw switches only blades already gone.
 // Past kFloraReach every second patch each way fades out over kLawnStrideBand while the ones kept widen to take their
 // squares, past twice it every fourth (lawn_patch_fade, lawn_patch_side). A grown tile keeps its patches by the
 // coarsest stride that keeps them, so a far tile walks only those it draws.

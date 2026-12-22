@@ -199,9 +199,10 @@ std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_
     }
     if (total > count) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, lawn_pipeline_);
-        for (std::size_t k = 0; k < kLawnLods.size(); ++k) {
+        const bool same_eye = glm::vec3(lighting.camera) == camera;
+        for (std::size_t k = 0; k < kLawnStepCount; ++k) {
             if (!picked.lawn_count[k]) continue;
-            const LawnLod lod = selection_.lawn_lod_of(k); // at Grass Density
+            const LawnLod lod = selection_.lawn_draw_of(k, same_eye);
             pc.lod = glm::vec4(static_cast<float>(lod.blades), static_cast<float>(lod.segments), assets::kLawnCell,
                                kLawnBladeWidth);
             vkCmdPushConstants(cmd, layout_, kPushStages, 0, sizeof(pc), &pc);

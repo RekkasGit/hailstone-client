@@ -1727,7 +1727,7 @@ Both are Hailstone's, on the Options window's sliders and the gamepad pack's Gra
   share of plants is kept by the square of the distance (`render::flora_keep`: a quarter at 800, a ninth at 1,200),
   the same ones each frame, so the far ring costs about what the near circle does.
 - **Grass Density** (`display.grass_density`): 25 to 300 %, 100 by default. It scales the tufts each of the lawn's
-  three draws gives a patch (`render::lawn_lod_blades`: 49, 16 and 9 at 100 %, 147, 48 and 27 at 300 %; at least
+  three levels gives a patch (`render::lawn_lod_blades`: 49, 16 and 9 at 100 %, 147, 48 and 27 at 300 %; at least
   one). Blades keep their width: less is sparser and cheaper, more thicker and dearer. Other plants are not thinned.
 
 Blades are made in the vertex shader: memory is the same at any density; GPU time roughly doubles from 100 to 300 %.
@@ -1822,6 +1822,10 @@ No lawn change happens at a line as the camera moves (`render::kLawnLods`, `lawn
 
 - A patch's tufts come in a fixed low-discrepancy order, so any first few cover its square evenly. At 100% density
   all 49 stand within 40 units, thinning to 16 at 90 units and 9 at 250. The survivors widen to keep the cover.
+- The patches are drawn in nine steps by distance (`render::kLawnSteps`: ends at 40, 52, 64, 76, 90, 130, 180 and
+  250 units, and beyond). A step draws only the tufts that can stand at its near end (`lawn_step_blades`), so far less
+  vertex work goes to tufts that have already shrunk away. Under classic lighting with Vulkan the shader does not have
+  the camera for its distance, so each step draws all of its level's tufts.
 - The draw and the shader use the same distance to the patch centre. Only the last tuft shrinks as the count
   falls between whole numbers. At each switch the surviving tufts stand at full height, subject to the usual
   thinning at a path or the edge of the view.
