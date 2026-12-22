@@ -26,30 +26,46 @@ EM_JS(void, hailstone_udp_open, (int id), {
     const closed = () => {
         if (links.delete(id)) _hailstone_udp_closed(id);
     };
-    try {
-        link.socket = new WebSocket(location.origin.replace('http', 'ws') + '/udp');
-    } catch (error) {
-        closed();
-        return;
-    }
-    link.socket.binaryType = 'arraybuffer';
-    link.socket.onopen = () => {
-        for (const message of link.waiting) link.socket.send(message);
-        link.waiting = [];
+    // The gateway keeps the UDP socket under this name for a minute after a lost connection, so the server goes on
+    // knowing the player. Meanwhile datagrams are lost or late, as on any bad network.
+    const random = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0'));
+    const name = 'hailstone-' + random.join("");
+    let lostAt = null;
+    const connect = () => {
+        if (links.get(id) !== link) return;
+        try {
+            link.socket = new WebSocket(location.origin.replace('http', 'ws') + '/udp', name);
+        } catch (error) {
+            closed();
+            return;
+        }
+        link.socket.binaryType = 'arraybuffer';
+        link.socket.onopen = () => {
+            link.opened = true;
+            lostAt = null;
+            for (const message of link.waiting) link.socket.send(message);
+            link.waiting = [];
+        };
+        link.socket.onmessage = ({data}) => {
+            if (links.get(id) !== link || !(data instanceof ArrayBuffer)) return;
+            const to = _hailstone_udp_buffer(data.byteLength); // may grow the memory, so before HEAPU8 is looked at
+            HEAPU8.set(new Uint8Array(data), to >>> 0);
+            _hailstone_udp_received(id, data.byteLength);
+        };
+        link.socket.onclose = ({code}) => {
+            lostAt ??= Date.now();
+            // 1006: no goodbye. Any other code is the gateway's own refusal.
+            if (!link.opened || code !== 1006 || Date.now() - lostAt > 60000) closed();
+            else setTimeout(connect, 500);
+        };
     };
-    link.socket.onmessage = ({data}) => {
-        if (links.get(id) !== link || !(data instanceof ArrayBuffer)) return;
-        const to = _hailstone_udp_buffer(data.byteLength); // may grow the memory, so before HEAPU8 is looked at
-        HEAPU8.set(new Uint8Array(data), to >>> 0);
-        _hailstone_udp_received(id, data.byteLength);
-    };
-    link.socket.onclose = closed;
+    connect();
 });
 EM_JS(void, hailstone_udp_send, (int id, const std::byte* data, int size), {
     const link = Module['udpLinks']?.get(id);
     if (!link) return;
     const message = HEAPU8.slice(data >>> 0, (data >>> 0) + size); // send() refuses shared memory
-    if (link.socket.readyState === WebSocket.CONNECTING) {
+    if (link.socket.readyState !== WebSocket.OPEN) {
         if (link.waiting.length < 256) link.waiting.push(message);
     } else if (link.socket.bufferedAmount < 1 << 20) { // a full send buffer loses datagrams, as UDP's does
         link.socket.send(message);

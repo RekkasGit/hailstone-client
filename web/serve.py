@@ -23,6 +23,7 @@ PING_SECONDS = 20
 SILENT_SECONDS = 60
 WRITE_SECONDS = 10
 DATAGRAMS_PER_PASS = 256
+KEEP_SECONDS = 60  # a lost connection's UDP sockets, for the page to come back to
 
 CONTINUATION, TEXT, BINARY, CLOSE, PING, PONG = 0, 1, 2, 8, 9, 10
 DATAGRAM, ADDRESSES, LOOKUP, ERROR = 1, 2, 2, 3
@@ -158,36 +159,104 @@ def look_up(host):
     return sorted(addresses, key=lambda address: address.version)
 
 
+class Ports:
+    """The UDP sockets of one of the page's sockets. They outlive a lost WebSocket: the game server knows the player
+    by the address they send from."""
+
+    def __init__(self):
+        self.sockets = {}  # by address family
+        self.peers = set()  # who may answer: whoever was sent to
+        self.relay = None  # the one that has them now
+        self.expiry = None
+
+    def close(self):
+        for udp in self.sockets.values():
+            udp.close()
+
+
+class Links:
+    """The ports by the page's name for them, a random one no other page can guess."""
+
+    def __init__(self, limit):
+        self.limit = limit  # of ports waiting for their page
+        self.lock = threading.Lock()
+        self.by_name = {}
+
+    def take(self, name, relay):
+        with self.lock:
+            ports = self.by_name.get(name)
+            if ports is None:
+                ports = Ports()
+                if name:
+                    self.by_name[name] = ports
+            if ports.expiry:
+                ports.expiry.cancel()
+                ports.expiry = None
+            before, ports.relay = ports.relay, relay
+        if before:  # the page came back before its old connection was missed
+            try:
+                before.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        return ports
+
+    def leave(self, name, ports, relay, keep):
+        with self.lock:
+            if ports.relay is not relay:
+                return
+            ports.relay = None
+            waiting = sum(other.expiry is not None for other in self.by_name.values())
+            if keep and name and ports.sockets and waiting < self.limit:
+                ports.expiry = threading.Timer(KEEP_SECONDS, self._expire, (name, ports))
+                ports.expiry.daemon = True
+                ports.expiry.start()
+                return
+            self.by_name.pop(name, None)
+        ports.close()
+
+    def _expire(self, name, ports):
+        with self.lock:
+            if ports.relay or self.by_name.get(name) is not ports:
+                return
+            del self.by_name[name]
+        ports.close()
+
+
 class Relay:
     """One WebSocket and its UDP sockets, on the connection's own thread."""
 
-    def __init__(self, connection, destinations):
+    def __init__(self, connection, destinations, links, name):
         self.connection = connection
         self.destinations = destinations
         self.reader = FrameReader()
-        self.sockets = {}  # by address family
-        self.peers = set()  # who may answer: whoever was sent to
+        self.links = links
+        self.name = name
+        self.ports = links.take(name, self)
+        self.sockets = self.ports.sockets
+        self.peers = self.ports.peers
         self.refused = set()
 
     def run(self):
         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.connection.settimeout(WRITE_SECONDS)
+        lost = True
         try:
-            self._loop()
+            lost = self._loop()
         except ProtocolError as error:
+            lost = False
             self._close(error.code)
         except OSError:
             pass  # the page is gone, or takes nothing
         finally:
-            for udp in self.sockets.values():
-                udp.close()
+            self.links.leave(self.name, self.ports, self, lost)
 
     def _loop(self):
+        """True when the connection was lost, False when the page closed it."""
         heard = pinged = time.monotonic()
         while True:
             now = time.monotonic()
-            if now - heard > SILENT_SECONDS:
-                return
+            if now - heard > SILENT_SECONDS or self.ports.relay is not self:
+                return True
             if now - pinged >= PING_SECONDS:
                 self._send(PING, b'')
                 pinged = now
@@ -198,12 +267,12 @@ class Relay:
             if self.connection in readable:
                 data = self.connection.recv(65536)
                 if not data:
-                    return
+                    return True
                 heard = time.monotonic()
                 for opcode, payload in self.reader.feed(data):
                     if opcode == CLOSE:
                         self._send(CLOSE, payload[:2])
-                        return
+                        return False
                     if opcode == PING:
                         self._send(PONG, payload)
                     elif opcode == TEXT:
@@ -334,13 +403,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Any site's page may open a WebSocket to this computer; only the page served here may use this one.
         if self.headers.get('Origin', '').partition('://')[2].lower() != self.headers['Host'].lower():
             return self.send_error(403, 'Another site')
+        offered = self.headers.get('Sec-WebSocket-Protocol', '')
+        name = offered if re.fullmatch(r'hailstone-[0-9a-f]{32}', offered) else ''
         if not self.server.places.acquire(blocking=False):
             return self.send_error(503, 'Too many connections')
         try:
             accept = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest())
             self.connection.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-                                    b'Sec-WebSocket-Accept: ' + accept + b'\r\n\r\n')
-            Relay(self.connection, self.server.destinations).run()
+                                    b'Sec-WebSocket-Accept: ' + accept + b'\r\n' +
+                                    (f'Sec-WebSocket-Protocol: {name}\r\n' if name else '').encode() + b'\r\n')
+            Relay(self.connection, self.server.destinations, self.server.links, name).run()
         finally:
             self.server.places.release()
 
@@ -365,6 +437,7 @@ def make_server(directory, bind, port, *, allow, host_names, max_connections, ve
     own = bind if address.version == 4 else f'[{bind}]'
     server.host_names = {'localhost', '127.0.0.1', '[::1]', own, *(name.lower() for name in host_names)}
     server.destinations = destinations
+    server.links = Links(max_connections)
     server.places = threading.BoundedSemaphore(max_connections)
     server.verbose = verbose
     return server

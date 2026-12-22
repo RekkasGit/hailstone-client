@@ -81,7 +81,12 @@ Who may use it, and for what:
 - A page on another computer needs HTTPS (the browser starts the client only in a secure context), so put a proxy that
   has a certificate in front of it. The login packet's encryption is the protocol's own and is weak.
 
-When the gateway goes away, the session ends as on a lost network.
+**A lost connection.** The game server knows a player by the address the gateway sends from. So the page gives each
+WebSocket a random name (the subprotocol `hailstone-<32 hex digits>`), and the gateway keeps that name's UDP sockets
+for 60 seconds after a connection ends without a WebSocket close. The page connects again every half second under the
+same name and carries on. A closed page or socket is let go at once. When the gateway itself was restarted the sockets
+are new, the server answers that it does not know the session, and the client says it was disconnected. Whoever knew
+the name could take the connection over, so it is never logged.
 
 ## How it fits together
 
@@ -139,9 +144,11 @@ Options:
 | `--shot <path>` | (none) | Write a PNG screenshot to this path. |
 | `--arg <word>` (repeated) | (none) | Extra command-line words for the client. |
 | `--keys <string>` | (none) | Characters; each is pressed and released with a 2 s gap. |
-| `--do <step>` (repeated) | (none) | After the frame rate: `wait:<seconds>`, `fps:<seconds>` (the frame rate meanwhile, in `stepRates`), `sound:<seconds>` (the loudest sample meanwhile, in `sound`), `gateway:stop` (ends the gateway), `hide:<seconds>` (another tab in front; the frame rate meanwhile, in `evals`), `trace:<seconds>,<path>` (what Chromium's processes do, for ui.perfetto.dev), `resize:<w>,<h>`, `reload:<seconds>`, `button:<selector>` (on the page), `clipboard:<text>` (without one: its text, in `evals`), `eval:<JavaScript>` (its value, in `evals`), `click:<x>,<y>`, `rclick:<x>,<y>`, `drag:<x>,<y>,<x>,<y>` (right button), `wheel:<pixels>`, `text:<characters>`, `key:<name>`, `hold:<name>,<seconds>`, `ctrl:<letter>`, `shot:<path>`. |
+| `--do <step>` (repeated) | (none) | After the frame rate: `wait:<seconds>`, `fps:<seconds>` (the frame rate meanwhile, in `stepRates`), `sound:<seconds>` (the loudest sample meanwhile, in `sound`), `gateway:stop` (ends the gateway), `gateway:start` (starts it again), `hide:<seconds>` (another tab in front; the frame rate meanwhile, in `evals`), `trace:<seconds>,<path>` (what Chromium's processes do, for ui.perfetto.dev), `resize:<w>,<h>`, `reload:<seconds>`, `button:<selector>` (on the page), `clipboard:<text>` (without one: its text, in `evals`), `eval:<JavaScript>` (its value, in `evals`), `click:<x>,<y>`, `rclick:<x>,<y>`, `drag:<x>,<y>,<x>,<y>` (right button), `wheel:<pixels>`, `text:<characters>`, `key:<name>`, `hold:<name>,<seconds>`, `ctrl:<letter>`, `shot:<path>`. |
 | `--handle` | off | Pick the folder as Chromium's folder dialog does, not through the file input. Headless Chromium cannot show the permission question that comes after a reload. |
 | `--dialog <n>` | `0` | Seconds the "leave the page?" question stays open before it is agreed to. |
+| `--gateway-port <n>` | a free one | The gateway's port. |
+| `--through <n>` | (none) | Open the page through this port instead: a proxy that can cut the connection. |
 | `--log <n>` | `25` | How many of the client's last log lines to print. |
 | `--chromium <path>` | `/usr/bin/chromium` | Path to the Chromium binary. |
 | `--size <w>,<h>` | `1280,720` | The browser window's size. |

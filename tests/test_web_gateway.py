@@ -281,6 +281,72 @@ class GatewayTest(unittest.TestCase):
             page.send(b'\x02localhost')
             self.assertEqual(page.receive()[1][0], 3)
 
+    def named(self, port, name='0123456789abcdef' * 2):
+        page = Page(port, {'Sec-WebSocket-Protocol': f'hailstone-{name}'})
+        self.addCleanup(page.close)
+        return page
+
+    def sender(self, page, game, text=b'x'):
+        """Who the game server sees."""
+        page.send(datagram('127.0.0.1', game.getsockname()[1], text))
+        data, sender = game.recvfrom(100)
+        self.assertEqual(data, text)
+        return sender
+
+    def test_a_lost_connection_is_taken_up_again(self):
+        port, game = self.serve(), self.udp()
+        first = self.named(port)
+        self.assertEqual(first.headers['sec-websocket-protocol'], 'hailstone-' + '0123456789abcdef' * 2)
+        before = self.sender(first, game)
+        first.close()
+        time.sleep(0.2)
+        game.sendto(b'meanwhile', before)
+        second = self.named(port)
+        self.assertEqual(second.receive()[1][8:], b'meanwhile')
+        self.assertEqual(self.sender(second, game), before)
+
+    def test_a_page_back_before_its_old_connection_is_missed(self):
+        port, game = self.serve(), self.udp()
+        first = self.named(port)
+        before = self.sender(first, game)
+        second = self.named(port)
+        self.assertEqual(self.sender(second, game), before)
+        with self.assertRaises((EOFError, ConnectionError)):
+            while True:
+                first.receive()
+        game.sendto(b'still', before)  # the old one's end did not close the sockets
+        self.assertEqual(second.receive()[1][8:], b'still')
+
+    def test_only_the_same_name_takes_it_up(self):
+        port, game = self.serve(), self.udp()
+        first = self.named(port)
+        before = self.sender(first, game)
+        first.close()
+        self.assertNotEqual(self.sender(self.named(port, 'f' * 32), game), before)
+        with Page(port) as unnamed:
+            self.assertNotEqual(self.sender(unnamed, game), before)
+
+    def test_a_closed_one_is_not_kept(self):
+        port, game = self.serve(), self.udp()
+        first = self.named(port)
+        before = self.sender(first, game)
+        first.send(struct.pack('!H', 1001), opcode=8)
+        self.assertEqual(first.receive()[0], 8)
+        time.sleep(0.2)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
+            free.bind(('', before[1]))  # its port is free again
+
+    def test_a_kept_one_expires(self):
+        kept, serve.KEEP_SECONDS = serve.KEEP_SECONDS, 0.2
+        self.addCleanup(setattr, serve, 'KEEP_SECONDS', kept)
+        port, game = self.serve(), self.udp()
+        first = self.named(port)
+        before = self.sender(first, game)
+        first.close()
+        time.sleep(0.8)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
+            free.bind(('', before[1]))
+
     def test_an_open_relay_is_not_started(self):
         with self.assertRaises((SystemExit, ValueError)):
             serve.make_server('.', '0.0.0.0', 0, allow=[], host_names=[], max_connections=1, verbose=False)

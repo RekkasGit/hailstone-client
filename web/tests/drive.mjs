@@ -85,7 +85,7 @@ const watchdog = setTimeout(async () => {
 
 try {
     // 1. Start HTTP server
-    const port = await freePort();
+    const port = +(getArg('gateway-port') ?? await freePort());
     const servePy = join(dirname(fileURLToPath(import.meta.url)), '..', 'serve.py');
     serverProc = spawn('python3', [servePy, siteDir, '--port', String(port)], { stdio: 'ignore' });
 
@@ -201,7 +201,7 @@ try {
     });
 
     // Navigate to the page
-    const url = new URL(`http://127.0.0.1:${port}/`);
+    const url = new URL(`http://127.0.0.1:${getArg('through') ?? port}/`); // --through: a proxy of the test's own
     if (zone) url.searchParams.set('zone', zone);
     await cdp.send('Page.navigate', { url: url.href });
 
@@ -325,6 +325,10 @@ try {
             await cdp.send('Page.reload');
             await sleep(+value * 1000);
             await cdp.send('Runtime.evaluate', { expression: `window.hailstoneArgs = ${JSON.stringify(extraArgs)}` });
+        }
+        else if (what === 'gateway' && value === 'start') { // again, on the same port
+            serverProc = spawn('python3', [servePy, siteDir, '--port', String(port)], { stdio: 'ignore' });
+            await sleep(1000);
         }
         else if (what === 'gateway') serverProc.kill(value === 'stop' ? 'SIGKILL' : value); // the network goes
         else if (what === 'sound') { // the loudest sample SDL hands the browser (0 to 1), and whether it plays
