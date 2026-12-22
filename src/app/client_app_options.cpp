@@ -1198,6 +1198,17 @@ void ClientApp::use_character_settings(const std::filesystem::path& character_di
     else log::info("settings: hailstone.ini's");
     apply_settings();
     if (opts_.box_child && !file.empty()) apply_character_window();
+    // The rendering quality (render::quality_keys) is the character's, while the renderer took hailstone.ini's (or
+    // the last character's) when it was made: made again with these behind the loading screen of the world entry, as
+    // an Apply (a plain restart counts toward the device-loss limits: switching boxes would end in safe graphics), so
+    // Options' Apply is left for the player's own changes. What a lost device soon after puts back is these settings,
+    // not the last ones: nothing of another's is written into this character's file (revert_recent_graphics_apply).
+    if (graphics_at_start_ && !display_.device_lost() && graphics_apply_now() == GraphicsApply::Ready) {
+        graphics_keys_at_start_ = snapshot_graphics(config_);
+        if (request_graphics_apply())
+            log::info("Graphics settings: the renderer is made again with {}", file.empty() ? "hailstone.ini's"
+                                                                                            : "the character's");
+    }
 }
 
 void ClientApp::remember_window_geometry() {

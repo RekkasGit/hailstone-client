@@ -703,6 +703,10 @@ A loss during its rebuild, or within 20 seconds after, puts the settings back as
 `hailstone.ini` too, so the next start does not lose the device the same way) and is then counted as usual.
 An upscaler add-on is unloaded with the old device and loaded again for the new one, from its first call, so Apply
 can switch to, from or between add-ons. Apply checks the proposed upscaler against the current server rules first.
+The Advanced rendering quality set is the character's own (the sample count, the upscaler and ray-traced lighting are
+shared). The renderer is made at the login screen with `hailstone.ini`'s, so entering the world as a character whose
+set differs makes it again with the character's, as an Apply, behind the world entry's loading screen; leaving for
+the login screen makes it again with `hailstone.ini`'s. Apply is then left for the player's own changes.
 If creating the device exhausts its retries, the client retries with the previous settings. A driver reset on its
 own uses the last applied provider, even if the player has selected another one for later. The safe settings after
 a second lost device still wait for a restart. The texture pack, UI scale and shared memory are not the renderer's and
