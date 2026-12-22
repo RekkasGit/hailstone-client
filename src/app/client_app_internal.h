@@ -457,7 +457,8 @@ public:
                                                    ui_data_roots(pack));
         login_view_.ui_packs = ui_packs_; // the login screen picks one per server (use_ui_pack at the login)
         if (video_option("renderer")) login_view_.renderer_choices = option_choices("renderer");
-        if (!choice_.notice().empty()) login_view_.status = {choice_.notice(), true};
+        if (const auto& notice = opts_.renderer_notice.empty() ? choice_.notice() : opts_.renderer_notice; !notice.empty())
+            login_view_.status = {notice, true};
         refresh_game_folders();
         ui_textures_ = display_.make<ui::UiTextures>(game_);
         ui_textures_->set_all_art(pack && pack->game_art);

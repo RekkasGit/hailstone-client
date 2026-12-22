@@ -60,7 +60,11 @@ std::unique_ptr<Renderer> RendererChoice::start(platform::Window& window, bool v
     options.vsync = vsync ? 1 : 0;
     options.validation = validation ? 1 : 0;
     window.framebuffer_size(options.width, options.height);
-    return std::make_unique<Renderer>(*loaded_.backend, options);
+    try {
+        return std::make_unique<Renderer>(*loaded_.backend, options);
+    } catch (const std::runtime_error& e) {
+        throw RendererStartError(name(), std::format("The renderer \"{}\" did not start: {}", name(), e.what()));
+    }
 }
 
 } // namespace hailstone::render

@@ -559,7 +559,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] Avoid reloading the diffuse file for each pack map. Distinguish missing, invalid and capacity-limited textures.
 - [x] Move the Vulkan renderer into a module the client loads at start, with a build check and a fallback to it
   (docs/graphics.md "Renderer modules").
-- [x] An experimental Direct3D 12 renderer for Windows, chosen in the settings (docs/graphics.md "Direct3D 12").
+- [x] An experimental Direct3D 12 renderer for Windows, chosen in the settings, with a fallback to Vulkan when its device
+  cannot start (docs/graphics.md "Direct3D 12").
 - [ ] Direct3D 12: play it on real Windows machines, then close the gaps in its table that matter (docs/unknowns.md
   "Experimental rendering").
 - [ ] OpenGL and Metal renderers (pull request #513), if Direct3D 12 proves worth keeping.

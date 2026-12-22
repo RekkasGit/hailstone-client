@@ -1411,7 +1411,16 @@ int run_client(ClientOptions& options, std::optional<platform::ScopedFileLock> r
         // Without --game-dir or EQ_GAME_DIR the asset folder comes from hailstone.ini or the picker
         // (choose_asset_folder). On the heap: a Windows crash dump holds the threads' stacks, and the client's
         // members (the login fields, the session key) must not be in it.
-        auto app = std::make_unique<client_internal::ClientApp>(options);
+        std::unique_ptr<client_internal::ClientApp> app;
+        try {
+            app = std::make_unique<client_internal::ClientApp>(options);
+        } catch (const render::RendererStartError& e) {
+            // Another renderer's device did not start (its window is gone again): Vulkan, and the login screen says so.
+            log::warn("{}; using {}", e.what(), render::kDefaultRenderer);
+            options.renderer_notice = render::renderer_notice(e.name);
+            options.renderer = render::kDefaultRenderer;
+            app = std::make_unique<client_internal::ClientApp>(options);
+        }
         core::wipe(options.auto_password);
         core::wipe(options.login_launch.ticket);
         code = app->run();

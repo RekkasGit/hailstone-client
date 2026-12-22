@@ -12,6 +12,7 @@ namespace hailstone::app {
 
 struct ClientOptions {
     std::string renderer; // Empty uses display.renderer.
+    std::string renderer_notice; // for the login screen, when Vulkan took another renderer's place (run_client)
     std::string game_dir;
     std::string classic_dir; // --classic-dir: the classic folder, over hailstone.ini assets.classic
     bool validation = false;

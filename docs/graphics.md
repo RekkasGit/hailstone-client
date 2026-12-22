@@ -37,7 +37,8 @@ services both sides use, so there is one copy of their state) and `imgui`, besid
 - **Choosing.** `--renderer NAME`, else `display.renderer` in `hailstone.ini` (shared by all characters), else `vulkan`.
   The setting is under Settings on the login screen (More options on the gamepad pack) and in the display options, and
   applies at the next start. It lists the modules that are installed, and is hidden while that is Vulkan alone.
-- **Falling back.** When another renderer is asked for and its module is missing or refused, the client uses Vulkan, logs why and says so on the login screen. The setting is left
+- **Falling back.** When another renderer is asked for and its module is missing or refused, or its device cannot start
+  (`render::RendererStartError`), the client uses Vulkan, logs why and says so on the login screen. The setting is left
   as it is. When the Vulkan module cannot be used, the start
   fails with a message that says to unpack the whole download again.
 - **Staying loaded.** An accepted module is never unloaded: an exception it threw can still be on its way to `main`.
