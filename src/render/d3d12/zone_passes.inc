@@ -51,7 +51,7 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     const UINT64 instance_count = instances.size / Zone::kInstanceBytes;
     for (UINT i = 0; i < z->run_count; ++i) {
         const auto& run = z->runs[i];
-        if (run.pass > 2 || !run.instance_count || UINT64{run.first_index} + run.index_count > indices.size / sizeof(UINT) ||
+        if (run.pass > 2 || run.two_sided > 1 || run.front_ccw > 1 || !run.instance_count || UINT64{run.first_index} + run.index_count > indices.size / sizeof(UINT) ||
             UINT64{run.first_instance} + run.instance_count > instance_count)
             fail("invalid zone run");
     }
@@ -66,7 +66,7 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     const bool modern = frame.effects != nullptr;
     for (const auto* r : {&z->opaque, &z->translucent})
         for (UINT i = r->first; i < r->first + r->count; ++i)
-            zone_pipelines_.ensure(device_.Get(), z->runs[i].pass, modern, samples);
+            zone_pipelines_.ensure(device_.Get(), z->runs[i].pass, modern, samples, ZonePipelines::cull(z->runs[i]));
     if (z->cascade_count) zone_pipelines_.ensure_shadow(device_.Get());
     if (z->mirror.count) zone_pipelines_.ensure_mirror(device_.Get());
     if (z->water_copies && z->translucent.count) {
@@ -254,7 +254,10 @@ void Renderer::draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipel
     for (UINT i = range.first; i < range.first + range.count; ++i) {
         const auto& run = z.runs[i];
         if (!run.index_count) continue;
-        auto* program = pipeline ? pipeline : zone_pipelines_.programs[ZonePipelines::slot(run.pass, modern, samples)].Get();
+        auto* program = pipeline ? pipeline
+                                 : zone_pipelines_.programs[ZonePipelines::slot(run.pass, modern, samples,
+                                                                                ZonePipelines::cull(run))]
+                                       .Get();
         if (program != bound) {
             cmd->SetPipelineState(program);
             bound = program;

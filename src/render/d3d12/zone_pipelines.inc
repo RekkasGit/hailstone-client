@@ -36,9 +36,9 @@ struct ZonePipelines {
     enum : UINT { Push, Scene, Images, Grid, Copies, Shade, Parameters };
     static constexpr UINT kGridViews = 6, kCopyViews = 5, kShadeViews = 2;
     ComPtr<ID3D12RootSignature> root;
-    // The colour passes by pass (opaque, blended, additive), scene format (classic UNORM, modern HDR) and sample
-    // count (1, 2, 4).
-    std::array<ComPtr<ID3D12PipelineState>, 3 * 2 * 3> programs;
+    // The colour passes by pass (opaque, blended, additive), scene format (classic UNORM, modern HDR), sample count
+    // (1, 2, 4) and culling (cull()).
+    std::array<ComPtr<ID3D12PipelineState>, 3 * 2 * 3 * 3> programs;
     ComPtr<ID3D12PipelineState> shadow, mirror;
 
     void create(ID3D12Device* device) {
@@ -110,7 +110,14 @@ struct ZonePipelines {
               "create zone signature");
     }
 
-    static UINT slot(UINT pass, bool modern, UINT samples) { return (pass * 2 + (modern ? 1u : 0u)) * 3 + samples / 2; }
+    // A run's culling, as ZoneRenderer::bind_draw sets it per draw: 0 none (two-sided), 1 the back faces with the front
+    // clockwise (kEqFrontFace), 2 counter-clockwise (an EQG mesh's, ZoneRun::front_ccw). As the objects'
+    // (object_pipelines.inc ObjectPipelines::cull): Vulkan's flipped scene viewport and this module's clip space put a
+    // triangle on the target the same way.
+    static UINT cull(const ZoneRun& run) { return run.two_sided ? 0u : run.front_ccw ? 2u : 1u; }
+    static UINT slot(UINT pass, bool modern, UINT samples, UINT culling) {
+        return ((pass * 2 + (modern ? 1u : 0u)) * 3 + samples / 2) * 3 + culling;
+    }
 
     static D3D12_GRAPHICS_PIPELINE_STATE_DESC descriptor(ID3D12RootSignature* root, D3D12_SHADER_BYTECODE vs,
                                                          D3D12_SHADER_BYTECODE ps) {
@@ -142,9 +149,8 @@ struct ZonePipelines {
         desc.PS = ps;
         desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        // No culling, as this module draws the rest of the world (surface.hlsl's) and the characters: Vulkan culls the
-        // one-sided faces' backs by their winding (ZoneRun::two_sided, front_ccw), not settled here
-        // (docs/unknowns.md).
+        // No culling here: the shadow pipeline draws both sides as Vulkan's (thin walls and cards shadow from either
+        // side), and the mirror's too (Vulkan's culls by the mirrored winding); ensure sets the scene's per run.
         desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
         desc.RasterizerState.DepthClipEnable = TRUE;
         desc.DepthStencilState.DepthEnable = TRUE;
@@ -168,8 +174,8 @@ struct ZonePipelines {
         return table[pass][samples / 2];
     }
 
-    ID3D12PipelineState* ensure(ID3D12Device* device, UINT pass, bool modern, UINT samples) {
-        auto& program = programs[slot(pass, modern, samples)];
+    ID3D12PipelineState* ensure(ID3D12Device* device, UINT pass, bool modern, UINT samples, UINT culling) {
+        auto& program = programs[slot(pass, modern, samples, culling)];
         if (program) return program.Get();
         create(device);
         auto desc = descriptor(root.Get(), code(dxbc_zone_vs), pixel(pass, samples));
@@ -177,6 +183,8 @@ struct ZonePipelines {
         desc.RTVFormats[0] = modern ? kHdr : kColor;
         desc.SampleDesc.Count = samples;
         desc.RasterizerState.MultisampleEnable = samples > 1;
+        desc.RasterizerState.CullMode = culling ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
+        desc.RasterizerState.FrontCounterClockwise = culling == 2 ? TRUE : FALSE;
         auto& color = desc.BlendState.RenderTarget[0];
         if (pass != 0) {
             // ZoneRenderer::create_pipelines: blended straight alpha, additive one plus one; neither writes depth.

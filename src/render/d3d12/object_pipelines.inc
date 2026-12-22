@@ -27,9 +27,9 @@ struct ObjectPipelines {
     enum : UINT { Push, Buffers, Images, Shadows, Grid, Parameters };
     static constexpr UINT kBuffers = 2, kShadowViews = 5, kGridViews = 6;
     ComPtr<ID3D12RootSignature> root;
-    // The colour passes by pass (opaque, blended, additive), scene format (classic UNORM, modern HDR) and sample
-    // count (1, 2, 4).
-    std::array<ComPtr<ID3D12PipelineState>, 3 * 2 * 3> programs;
+    // The colour passes by pass (opaque, blended, additive), scene format (classic UNORM, modern HDR), sample count
+    // (1, 2, 4) and culling (cull()).
+    std::array<ComPtr<ID3D12PipelineState>, 3 * 2 * 3 * 3> programs;
     ComPtr<ID3D12PipelineState> shadow, mirror;
 
     void create(ID3D12Device* device) {
@@ -85,7 +85,15 @@ struct ObjectPipelines {
               "create object signature");
     }
 
-    static UINT slot(UINT pass, bool modern, UINT samples) { return (pass * 2 + (modern ? 1u : 0u)) * 3 + samples / 2; }
+    // A part's culling, as ObjectRenderer sets it per part (vkCmdSetCullMode, vkCmdSetFrontFace): 0 none (two-sided),
+    // 1 the back faces with the front clockwise (kEqFrontFace), 2 with the front counter-clockwise (an EQG mesh's,
+    // ObjectPart::front_ccw). Vulkan's scene viewport is flipped (VkContext::set_scene_state) so that clip +Y is up, as
+    // this module's clip space is with Direct3D's viewport: the triangles land on the target the same way, and both
+    // APIs read the winding as it shows there.
+    static UINT cull(const ObjectPart& part) { return part.two_sided ? 0u : part.front_ccw ? 2u : 1u; }
+    static UINT slot(UINT pass, bool modern, UINT samples, UINT culling) {
+        return ((pass * 2 + (modern ? 1u : 0u)) * 3 + samples / 2) * 3 + culling;
+    }
 
     static D3D12_GRAPHICS_PIPELINE_STATE_DESC descriptor(ID3D12RootSignature* root, D3D12_SHADER_BYTECODE vs,
                                                          D3D12_SHADER_BYTECODE ps) {
@@ -104,8 +112,8 @@ struct ObjectPipelines {
         desc.PS = ps;
         desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        // No culling, as this module draws the zone and the characters: Vulkan culls the one-sided parts' back faces
-        // by their winding (ObjectPart::two_sided, front_ccw), not settled here (docs/unknowns.md).
+        // No culling here: the shadow and mirror pipelines draw both sides, as Vulkan's (a door's back shadows as well
+        // as its front); ensure sets the scene's per part.
         desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
         desc.RasterizerState.DepthClipEnable = TRUE;
         desc.DepthStencilState.DepthEnable = TRUE;
@@ -128,8 +136,8 @@ struct ObjectPipelines {
         return code(dxbc_object_opaque1);
     }
 
-    ID3D12PipelineState* ensure(ID3D12Device* device, UINT pass, bool modern, UINT samples) {
-        auto& program = programs[slot(pass, modern, samples)];
+    ID3D12PipelineState* ensure(ID3D12Device* device, UINT pass, bool modern, UINT samples, UINT culling) {
+        auto& program = programs[slot(pass, modern, samples, culling)];
         if (program) return program.Get();
         create(device);
         auto desc = descriptor(root.Get(), code(dxbc_object_vs), pixel(pass, samples));
@@ -137,6 +145,8 @@ struct ObjectPipelines {
         desc.RTVFormats[0] = modern ? kHdr : kColor;
         desc.SampleDesc.Count = samples;
         desc.RasterizerState.MultisampleEnable = samples > 1;
+        desc.RasterizerState.CullMode = culling ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
+        desc.RasterizerState.FrontCounterClockwise = culling == 2 ? TRUE : FALSE;
         auto& color = desc.BlendState.RenderTarget[0];
         if (pass != 0) {
             // ObjectRenderer::create_pipelines: blended straight alpha, additive one plus one; neither writes depth.
@@ -153,13 +163,18 @@ struct ObjectPipelines {
         return program.Get();
     }
 
-    // The sun's cascades: depth alone into the atlas, as the characters' casters (no bias; Vulkan's object shadows
-    // take its cascades' slope bias).
+    // The sun's cascades: depth alone into the atlas, with the bias Vulkan's cascades take
+    // (VkContext::begin_shadow_cascade: constant 1.25, slope 1.75, no clamp; both atlases 32-bit float depth, where
+    // the constant counts the same units). Direct3D's constant is whole, so 1. Without it a door or a shelf's armour
+    // shadows itself in patches that move with the cascades.
     ID3D12PipelineState* ensure_shadow(ID3D12Device* device) {
         if (shadow) return shadow.Get();
         create(device);
         auto desc = descriptor(root.Get(), code(dxbc_object_shadow_vs), code(dxbc_object_shadow_ps));
         desc.NumRenderTargets = 0;
+        desc.RasterizerState.DepthBias = 1;
+        desc.RasterizerState.SlopeScaledDepthBias = 1.75f;
+        desc.RasterizerState.DepthBiasClamp = 0.0f;
         check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&shadow)), "create object shadow pipeline");
         return shadow.Get();
     }

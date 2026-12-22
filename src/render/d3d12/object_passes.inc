@@ -45,7 +45,7 @@ void Renderer::prepare_objects(const Frame& frame, Slot& slot, UINT samples) {
         const auto& part = o->parts[i];
         const auto& vertices = resolve(part.vertices.id, Kind::Raw);
         const auto& indices = resolve(part.indices.id, Kind::Indices);
-        if (part.pass > 2 || !vertices.size || vertices.size % Objects::kVertexBytes ||
+        if (part.pass > 2 || part.two_sided > 1 || part.front_ccw > 1 || !vertices.size || vertices.size % Objects::kVertexBytes ||
             part.push[Objects::kPushInstance] >= matrices ||
             UINT64{part.first_index} + part.index_count > indices.size / sizeof(UINT))
             fail("invalid object part");
@@ -61,7 +61,8 @@ void Renderer::prepare_objects(const Frame& frame, Slot& slot, UINT samples) {
     const bool modern = frame.effects != nullptr;
     for (const auto* r : {&o->opaque, &o->translucent})
         for (UINT i = r->first; i < r->first + r->count; ++i)
-            object_pipelines_.ensure(device_.Get(), o->parts[i].pass, modern, samples);
+            object_pipelines_.ensure(device_.Get(), o->parts[i].pass, modern, samples,
+                                     ObjectPipelines::cull(o->parts[i]));
     if (o->cascade_count) object_pipelines_.ensure_shadow(device_.Get());
     if (o->mirror.count) object_pipelines_.ensure_mirror(device_.Get());
 
@@ -194,7 +195,9 @@ void Renderer::draw_object_parts(const ObjectRange& range, ID3D12PipelineState* 
         const auto& part = o.parts[i];
         if (!part.index_count) continue;
         auto* program = pipeline ? pipeline
-                                 : object_pipelines_.programs[ObjectPipelines::slot(part.pass, modern, samples)].Get();
+                                 : object_pipelines_.programs[ObjectPipelines::slot(part.pass, modern, samples,
+                                                                                    ObjectPipelines::cull(part))]
+                                       .Get();
         if (program != bound) {
             cmd->SetPipelineState(program);
             bound = program;

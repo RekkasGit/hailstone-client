@@ -210,11 +210,15 @@ Short entries stay on one line.
     closed body's depth hides but a blended part (a cloak, hair) shows from behind.
   - Settle: on Windows, a translucent cloak and an EQG model seen from behind, beside Vulkan; then cull with the winding
     that matches.
-  - The zone's runs (`d3d12/zone_pipelines.inc`) are drawn both sides too: each `rhi::ZoneRun` carries Vulkan's
-    culling (`two_sided`, `front_ccw`), unused until the winding is settled the same way (a one-sided wall seen from
-    behind).
-  - The world's objects (`d3d12/object_pipelines.inc`) likewise: each `rhi::ObjectPart` carries Vulkan's culling,
-    unused until then (a door seen from behind).
+  - The zone's runs (`d3d12/zone_pipelines.inc`) now cull their scene draws by the same rule, per run
+    (`rhi::ZoneRun::two_sided`, `front_ccw`); their shadows and reflection still draw both sides. Drawn both sides,
+    an armour shelf's chest plate showed flaps and dark patches, moving with the camera, that Vulkan does not; culled,
+    it matches Vulkan on Windows (2026-12-22), which confirms the winding below.
+  - The world's objects (`d3d12/object_pipelines.inc`) now cull as Vulkan does, per part
+    (`rhi::ObjectPart::two_sided`, `front_ccw`), by the winding the zone's confirmed: Vulkan's scene
+    viewport is flipped so that clip +Y is up, as the module's clip space is with Direct3D's viewport, so a triangle
+    lands on the target the same way and both read its winding there (Vulkan's clockwise front is
+    `FrontCounterClockwise` false). The characters can take the same rule.
 
 - **OpenGL** `player`
   - Unknown: how the experimental renderer (docs/graphics.md "OpenGL") does on the old graphics cards it is for, and on
