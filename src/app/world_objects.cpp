@@ -31,6 +31,7 @@
 #include "game/zone_ladders.h"
 #include "net/game_connection.h"
 #include "render/device_build.h"
+#include "render/scene_services.h"
 
 namespace hailstone::app {
 
@@ -94,7 +95,7 @@ std::optional<assets::Mesh> mds_mesh(std::span<const std::byte> data, const std:
 } // namespace
 
 WorldObjects::WorldObjects(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir)
-    : game_(game), renderer_(std::make_unique<render::ObjectRenderer>(vk, shader_dir)) {}
+    : game_(game), renderer_(render::make_scene_resource<render::ObjectRenderer>(vk, shader_dir)) {}
 
 WorldObjects::WorldObjects(const GameDir& game) : game_(game) {}
 

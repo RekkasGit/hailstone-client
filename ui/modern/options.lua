@@ -1176,6 +1176,10 @@ local function graphicsTab()
       "Where several carried lights overlap, how much the others add to the brightest (modern lighting). At 0%, the default, a crowd of torches lights no more than the brightest one; at 100% they all add up.")
     slider("character_effect_lights", "Character Effect Lights", 0, 32, function(v) return string.format("%d", v) end,
       "How many glowing effects on characters and their weapons light the ground round them (modern lighting): the strongest near the camera. 32 is the default; fewer is faster in a crowd such as a busy Bazaar, and 0 turns their light off.")
+    slider("armor_min_brightness", "Armor Minimum Brightness", 0, 50, pct,
+      "How dark worn armour may look, as a share of white: a piece shown darker gets just enough extra light to reach it, keeping its colour and pattern; skin and faces stay as they are. Dark dyes read nearly black in dim places; 15% to 30% keeps them readable. 0% (the default) is off.")
+    slider("dye_boost", "Dye Boost", 0, 100, pct,
+      "Brightens the darkest armour dyes, keeping their colour, up to this share of mid grey. 0% (the default) shows every dye as the server sends it.")
     slider("infravision_strength", "Infravision Strength", 0, 100, pct,
       "How much infravision brightens the dark. 100% is the original game's; 0% is as without it.")
     slider("ultravision_strength", "Ultravision Strength", 0, 100, pct,

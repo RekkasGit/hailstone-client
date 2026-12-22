@@ -318,7 +318,6 @@ std::unique_ptr<ActorRenderer::Kept> ActorRenderer::release_kept() {
     looks_.clear();
     claims_.reset();
     pending_transforms_.clear();
-    by_look_.clear();
     by_spawn_.clear();
     item_swaps_.clear();
     prepared_.clear();
@@ -834,6 +833,7 @@ ActorRenderer::MeshPlan ActorRenderer::plan_mesh(const assets::CharacterMesh& mo
         part.first_index = p.first_index;
         part.index_count = p.index_count;
         part.tint = p.material < model.tints.size() ? model.tints[p.material] : 0;
+        part.armor = m.armor;
         part.two_sided = m.two_sided;
         MaterialState st = material_state(m);
         for (const auto& frame : m.frames)
@@ -1167,109 +1167,12 @@ std::optional<ActorRenderer::ModelChoice> ActorRenderer::lookup_model(const game
                                                                      core::JobPriority urgency) {
     if (!by_spawn_.empty())
         if (const auto it = by_spawn_.find(spawn.id); it != by_spawn_.end()) return it->second;
-    // An extension's model for the race, gender and texture (assets/actor_model_hooks.h: an M2 creature, or a new
-    // race's look) comes before the game's. Asked once a look; a look it has none for keeps the game's model.
-    const std::uint32_t look = (std::uint32_t{spawn.race} << 16) | (std::uint32_t{spawn.gender} << 8) |
-                               spawn.appearance.texture;
-    auto [extra, fresh] = by_look_.try_emplace(look);
-    if (fresh && assets::has_extra_actor_model(spawn.race)) {
-        extra->second.model = assets::find_extra_actor_model(spawn.race, spawn.gender, spawn.appearance.texture,
-                                                             game::height_model_code(spawn.race, spawn.gender));
-        extra->second.actor = extra->second.model != nullptr;
-        log::debug("race {} gender {} texture {}: {}", spawn.race, spawn.gender, spawn.appearance.texture,
-                   extra->second.model ? "an extension's model " + extra->second.model->code
-                                       : std::string("the extension has no model; the game's"));
-    }
-    if (extra->second.model) return extra->second;
-    return model_queue_.lookup(library_, height_tables_, spawn.race, spawn.gender, defer, urgency);
+    return model_queue_.lookup_spawn(library_, height_tables_, spawn, defer, urgency);
 }
 
 void ActorRenderer::poll_models(const std::shared_ptr<const game::HeightTables>& tables) {
     height_tables_ = tables;
     model_queue_.poll();
-}
-
-core::JobPriority ActorModelQueue::priority(const game::WorldState& world, std::uint32_t id, bool hidden,
-                                            float distance, float clip) {
-    if (id && (id == world.player_id || id == world.target_id)) return core::JobPriority::Highest;
-    if (!hidden && game::spawn_draw(true, true, distance, clip) == game::SpawnDraw::Model)
-        return core::JobPriority::High;
-    return core::JobPriority::Normal;
-}
-
-std::optional<ActorModelQueue::Choice> ActorModelQueue::lookup(
-    const std::shared_ptr<const assets::CharacterLibrary>& library,
-    const std::shared_ptr<const game::HeightTables>& tables, std::uint16_t race, std::uint8_t gender, bool defer,
-    core::JobPriority urgency) {
-    const std::uint32_t key = (std::uint32_t{race} << 8) | gender;
-    if (auto it = choices_.find(key); it != choices_.end()) return it->second;
-    if (defer && jobs_ && jobs_->prioritize_pending(key, urgency)) return std::nullopt;
-    auto build = [library, tables, race, gender] {
-        const auto start = std::chrono::steady_clock::now();
-        const std::string_view human = gender == 1 ? "HUF" : "HUM";
-        const auto* rm = game::find_race_model(race, gender);
-        std::string code(rm ? rm->code : std::string_view{});
-        // A live asset folder renamed many models (Kael's frost giants are FSG there, GAM in RoF2): when the
-        // client's code has no model, the live racedata.txt's codes for the race are tried, the spawn's gender first
-        // (race 233's male GSM has no model in live; its GSN, for both genders, has).
-        if (tables && (code.empty() || !library->has_model(code))) {
-            for (int g : {static_cast<int>(gender), 2, 0, 1}) {
-                std::string_view live = tables->racedata_code(race, static_cast<std::uint8_t>(g));
-                if (!live.empty() && library->has_model(live)) {
-                    code = live;
-                    break;
-                }
-            }
-        }
-        Choice c;
-        if (!code.empty()) {
-            c.model = library->model(code);
-            c.actor = c.model || library->has_model(code);
-        }
-        if (!c.actor) {
-            c.human_fallback = true;
-            c.model = library->model(human);
-            c.actor = c.model != nullptr;
-        }
-        log::debug("race {} gender {}: model {} {}", race, gender, code,
-                   c.human_fallback ? (c.model ? "not loaded, drawn as " + std::string(human) : std::string("not loaded"))
-                                    : (c.model ? "loaded" : "has nothing to draw"));
-        using Ms = std::chrono::duration<double, std::milli>;
-        return Result{std::move(c), Ms(std::chrono::steady_clock::now() - start).count()};
-    };
-    if (defer) {
-        if (!jobs_) jobs_ = std::make_unique<core::LatestJobs<std::uint32_t, Result>>();
-        jobs_->submit(key, std::move(build), urgency);
-        return std::nullopt;
-    }
-    // An immediate request may overtake a queued one. The library serializes builds and caches the result.
-    if (jobs_) jobs_->cancel(key);
-    auto result = build();
-    ++stats_.synchronous;
-    stats_.synchronous_ms += result.ms;
-    choices_.emplace(key, result.choice);
-    return result.choice;
-}
-
-void ActorModelQueue::poll() {
-    if (!jobs_) return;
-    for (auto& [key, result] : jobs_->take()) {
-        ++stats_.resolved;
-        stats_.worker_ms += result.ms;
-        choices_.emplace(key, std::move(result.choice));
-    }
-}
-
-ActorModelQueue::Stats ActorModelQueue::stats() const {
-    Stats out = stats_;
-    if (jobs_) out.pending = jobs_->pending_count();
-    return out;
-}
-
-void ActorModelQueue::stop() {
-    jobs_.reset(); // discard queued work and join before the library changes
-    choices_.clear();
-    stats_ = {};
 }
 
 void ActorRenderer::pose_bones(const ActorDraw& a, std::vector<assets::BonePose>& local,
@@ -1291,45 +1194,6 @@ std::string ActorRenderer::trace_animation(std::uint32_t id) const {
     for (const auto& part : describe_clips(*a.model, pose_input(a))) line += part + "; ";
     return line + std::format("at ({:.2f}, {:.2f}, {:.2f}) heading {:.3f}", a.position.x, a.position.y, a.position.z,
                               a.yaw);
-}
-
-PoseInput ActorRenderer::pose_input(const ActorDraw& a) {
-    PoseInput in;
-    in.clip = a.clip;
-    in.time = a.time;
-    in.loop = a.loop;
-    in.previous = a.previous_clip;
-    in.previous_time = a.previous_time;
-    in.previous_loop = a.previous_loop;
-    in.blend = a.blend;
-    in.upper_clip = a.upper_clip;
-    in.upper_time = a.upper_time;
-    in.upper_loop = a.upper_loop;
-    in.upper_previous = a.upper_previous_clip;
-    in.upper_previous_time = a.upper_previous_time;
-    in.upper_previous_loop = a.upper_previous_loop;
-    in.upper_blend = a.upper_blend;
-    in.bone_groups = a.bone_groups;
-    in.global_ms = a.global_ms;
-    if (a.camera_view && a.model && !a.model->live_bones.empty())
-        in.view = assets::m2_camera_frame(*a.camera_view, instance_matrix(a));
-    return in;
-}
-
-glm::mat4 ActorRenderer::instance_matrix(const ActorDraw& a) {
-    if (a.attached) return a.parent; // the mount's bone: its scale, not the rider's own (seat_rider)
-    // The actor's turn about +Z as CActorData::SetEulerRotation512
-    // @0x100c4200 builds it: the heading (512ths of a turn) through the
-    // math object's interpolating sin/cos tables (game/sine_table.h).
-    float heading = a.yaw * 256.0f / glm::pi<float>();
-    float sh = game::cmath_sin_interp(heading), ch = game::cmath_cos_interp(heading);
-    glm::mat4 turn(1.0f);
-    turn[0][0] = ch;
-    turn[0][1] = sh;
-    turn[1][0] = -sh;
-    turn[1][1] = ch;
-    glm::mat4 instance = glm::translate(glm::mat4(1.0f), a.position) * turn;
-    return glm::scale(instance, glm::vec3(a.scale));
 }
 
 static float rest_radius(const assets::CharacterModel& model) {
@@ -1456,12 +1320,6 @@ const assets::CharacterMesh* ActorRenderer::drawn_mesh(std::uint32_t id) const {
     return it == last_draws_.end() ? nullptr : it->second.mesh;
 }
 
-bool ActorRenderer::standing(const ActorDraw& a) {
-    if (!a.model || !a.clip) return a.model != nullptr;
-    return a.clip == a.model->clip("P01", a.holding, a.pack) || a.clip == a.model->clip("O01", a.holding, a.pack) ||
-           a.clip == a.model->clip("");
-}
-
 bool ActorRenderer::drawn_standing(std::uint32_t id) const {
     auto it = last_draws_.find(id);
     return it != last_draws_.end() && standing(it->second);
@@ -1496,26 +1354,6 @@ bool ActorRenderer::drawn_clip(std::uint32_t id, const assets::AnimationClip*& c
     scale = a.scale;
     from = assets::clip_blend_from(a.previous_clip, a.previous_time, a.previous_loop, a.blend);
     return true;
-}
-
-bool ActorRenderer::playing(const ActorDraw& a, std::string_view code, float& time) {
-    if (!a.model) return false;
-    const assets::AnimationClip* clip = a.model->clip(code, a.holding, a.pack);
-    if (!clip) return false;
-    // The time into the clip's current play (a looping clip's time runs on past its length).
-    auto into = [&](float t, bool loop) {
-        const float length = clip->duration_seconds();
-        return loop && length > 0.0f ? std::fmod(std::max(t, 0.0f), length) : t;
-    };
-    if (a.clip == clip) {
-        time = into(a.time, a.loop);
-        return true;
-    }
-    if (a.upper_clip == clip) {
-        time = into(a.upper_time, a.upper_loop);
-        return true;
-    }
-    return false;
 }
 
 bool ActorRenderer::effect_bone(std::uint32_t id, int bone, glm::mat4& world) const {
@@ -1636,16 +1474,6 @@ ActorDraw ActorRenderer::render_pose(const game::Spawn& spawn, const assets::Cha
     return actor;
 }
 
-bool ActorRenderer::bone_world(const ActorDraw& a, int bone, glm::mat4& world) {
-    if (!a.model || !a.clip || bone < 0) return false;
-    std::vector<assets::BonePose> local, previous;
-    std::vector<glm::mat4> bones;
-    pose_bones(a, local, previous, bones);
-    if (static_cast<std::size_t>(bone) >= bones.size()) return false;
-    world = instance_matrix(a) * bones[static_cast<std::size_t>(bone)];
-    return true;
-}
-
 bool ActorRenderer::name_position(const ActorDraw& actor, glm::vec3& position) {
     glm::mat4 world;
     if (!actor.model || !bone_world(actor, actor.model->name_bone, world)) return false;
@@ -1659,27 +1487,6 @@ bool ActorRenderer::drawn_name_position(std::uint32_t id, glm::vec3& position) c
     glm::mat4 world;
     if (!model || !drawn_bone(id, model->name_bone, world)) return false;
     position = glm::vec3(world[3]);
-    return true;
-}
-
-bool ActorRenderer::seat_rider(const ActorDraw& mount, ActorDraw& rider, const game::HeightTables* tables) {
-    if (!mount.model || !rider.model) return false;
-    int bone = mount.model->mount_point_bone(rider.model->code);
-    glm::mat4 at;
-    if (bone < 0 || !bone_world(mount, bone, at)) return false;
-    // EQGraphicsDX9: the bone's attach (CEQBone vf4 -> the actor's vtable +0x270, CHierarchicalActor @0x10041680,
-    // called from UpdateBoneMatrices at 0x10049dec with the bone's acc, bone + 0xa0) copies the bone's world matrix
-    // into the rider's model as its world matrix (model vf+0x10 @0x1004a6a0: a plain matrix copy to +0xc) before
-    // the rider's bones are composed from it. The rider is drawn in the mount bone's frame, the mount's scale
-    // included; its own actor scale and location are not used.
-    rider.parent = at;
-    // An EQG rider's ROOT_BONE keys are lowered by its moddat.ini ROffset in its model units (the animation loader,
-    // 0x1003cd55), so the drop is in the bone's frame too: model_z_offset gives it in the world for a standing actor.
-    if (rider.model->eqg)
-        rider.parent =
-            at * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, model_z_offset(*rider.model, 1.0f, tables)));
-    rider.attached = true;
-    rider.position = glm::vec3(rider.parent[3]); // bounds and culling
     return true;
 }
 
@@ -1706,47 +1513,7 @@ bool ActorRenderer::spawn_pose(std::uint32_t id, SpawnPose& out) const {
         if (d == default_meshes_.end() || !d->second) return false;
         mesh = d->second.get();
     }
-    std::vector<assets::BonePose> local, previous;
-    std::vector<glm::mat4> world;
-    pose_bones(a, local, previous, world);
-    glm::mat4 instance = instance_matrix(a);
-    for (std::size_t b = 0; b < world.size() && b < m.parents.size(); ++b) {
-        if (m.parents[b] < 0) continue;
-        glm::vec3 child(instance * world[b][3]);
-        glm::vec3 parent(instance * world[static_cast<std::size_t>(m.parents[b])][3]);
-        out.bones.emplace_back(parent, child);
-    }
-    m.skin(world);
-    if (!mesh->append_skin_bones(world)) return false;
-    for (auto& w : world) w = instance * w;
-    std::vector<glm::vec3> skinned(mesh->vertices.size());
-    for (std::size_t v = 0; v < mesh->vertices.size(); ++v) {
-        const auto& sv = mesh->vertices[v];
-        glm::mat4 bone(0.0f);
-        for (int k = 0; k < 4; ++k) {
-            if (k > 0 && !(sv.weights[k] > 0.0f)) continue;
-            std::size_t b = sv.bones[static_cast<std::size_t>(k)];
-            if (b < world.size()) bone += world[b] * sv.weights[k];
-        }
-        skinned[v] = glm::vec3(bone * glm::vec4(sv.position, 1.0f));
-    }
-    glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
-    out.triangles.reserve(mesh->indices.size());
-    for (std::size_t i = 0; i + 2 < mesh->indices.size(); i += 3) {
-        std::uint32_t ia = mesh->indices[i], ib = mesh->indices[i + 1], ic = mesh->indices[i + 2];
-        if (ia >= skinned.size() || ib >= skinned.size() || ic >= skinned.size()) continue;
-        // EQG models are drawn with the opposite front face (create_pipelines / draw).
-        if (m.eqg) std::swap(ib, ic);
-        for (auto k : {ia, ib, ic}) {
-            out.triangles.push_back(skinned[k]);
-            lo = glm::min(lo, skinned[k]);
-            hi = glm::max(hi, skinned[k]);
-        }
-    }
-    if (out.triangles.empty()) return false;
-    out.center = (lo + hi) * 0.5f;
-    for (const auto& p : out.triangles) out.radius = std::max(out.radius, glm::length(p - out.center));
-    return true;
+    return actor_spawn_pose(m, *mesh, pose_input(a), instance_matrix(a), out);
 }
 
 bool ActorRenderer::spawn_local_triangles(std::uint32_t id, std::vector<glm::vec3>& out) const {
@@ -1754,13 +1521,7 @@ bool ActorRenderer::spawn_local_triangles(std::uint32_t id, std::vector<glm::vec
     auto at = last_spawn_poses_.find(id);
     SpawnPose pose;
     if (at == last_spawn_poses_.end() || !spawn_pose(id, pose)) return false;
-    const auto [origin, heading] = at->second;
-    const float sh = game::cmath_sin_interp(heading), ch = game::cmath_cos_interp(heading);
-    out.reserve(pose.triangles.size());
-    for (const auto& p : pose.triangles) {
-        const glm::vec3 d = p - origin;
-        out.emplace_back(ch * d.x + sh * d.y, -sh * d.x + ch * d.y, d.z);
-    }
+    actor_local_triangles(pose, at->second.first, at->second.second, out);
     return true;
 }
 
@@ -2312,12 +2073,13 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
         }
         pc.texture = animated_texture_slot(part.frames, part.texture, texture_time_ms_, part.frame_delay_ms) |
                      part.rough_map << 16;
-        pc.tint = part.tint;
+        pc.tint = part.armor ? boosted_dye(part.tint, dye_boost_) : part.tint;
         pc.texture2 = (part.texture2 == 0xffffffffu ? 0xffffu : part.texture2) | part.normal_map << 16;
         const auto surface = p.surface_offset != 0 ? p.surface_offset + static_cast<std::uint32_t>(part_index) : 0u;
         pc.bone_offset = p.bone_offset;
         pc.material = glm::vec4(part.alpha_ref, part.opacity * p.alpha,
-                                actor_surface_token(surface, part.lit, part.fog), part.fog ? 1.0f : 0.0f);
+                                actor_surface_token(surface, part.lit, part.fog),
+                                actor_part_flags(part.fog, part.armor));
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                            &pc);
         vkCmdDrawIndexed(cmd, part.index_count, 1, part.first_index, 0, 0);
@@ -3030,14 +2792,6 @@ const std::vector<std::uint8_t>& ActorRenderer::bone_groups(const assets::Charac
             it->second.push_back(model.eqg ? game::new_style_bone_group(name) : game::classic_bone_group(name));
     }
     return it->second;
-}
-
-float ActorRenderer::model_z_offset(const assets::CharacterModel& model, float scale, const game::HeightTables* tables) {
-    // The actor's origin is the spawn's z. WLD models are authored with their origin there (ROffset x scale above
-    // the feet). EQG models have it at the feet, and the animation loader lowers their ROOT_BONE by moddat.ini's
-    // ROffset of the model code (model units): ROffset x scale in the world (game/spawn_heights.h eqg_root_drop).
-    if (!model.eqg) return 0.0f;
-    return -game::eqg_root_drop(tables, model.root_offset_code.empty() ? model.code : model.root_offset_code, scale);
 }
 
 void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {

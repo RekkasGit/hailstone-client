@@ -16,6 +16,10 @@ settings from the game folder again, use [character settings import](#character-
 ```
 hailstone/
   hailstone(.exe)            the binary
+  hailstone_runtime, imgui   shipped: the shared libraries the program and its renderer both use (.dll, or lib*.so and
+                             lib*.dylib), with SDL3's; replaced by an update
+  renderers/                 shipped: the renderer module, hailstone_vulkan (docs/graphics.md "Renderer module"); it only
+                             runs with the program of the same build; replaced by an update
   shaders/                   shipped; an update replaces it
   icons/                     shipped: hailstone.png, the window and taskbar icon (hailstone-crest.png, the full crest;
                              on Windows the icon is built into hailstone.exe instead, cmake/windows/hailstone.ico)
@@ -347,7 +351,7 @@ Some keys stay in `hailstone.ini` whoever plays (`Config::is_shared_key`):
   `ui.skip_unchanged_refreshes`;
 - the player's accessibility options: `accessibility.*` (colour vision, con labels, minimum text size, screen effects;
   docs/dev-ui.md "Accessibility");
-- what is taken only at start: `display.msaa`, `display.upscaler`, `display.ray_light`, `ui.name`, `ui.scale`, `ui.cpp_windows`,
+- what is taken only at start: `display.renderer`, `display.msaa`, `display.upscaler`, `display.ray_light`, `ui.name`, `ui.scale`, `ui.cpp_windows`,
   `ui.dev_windows`, `ui.perf_*`, `game.fixed_step`, `audio.enabled`, `audio.soundfont`, `audio.mix_ahead`,
   `nav.threads`, `nav.prebuild`.
 
@@ -956,8 +960,8 @@ social added to an imported slot) does not stop it. Changes made after the previ
 
 ## Builds and installs
 
-A build makes the same folder at `build/hailstone/`: the binary, `shaders/`, `ui/`, `icons/`, `pictures/`, `fonts/`,
-`CHANGELOG.md`, `browser/` (with `HAILSTONE_BROWSER`), the runtime DLLs on Windows, `libMoltenVK.dylib` on macOS, and
+A build makes the same folder at `build/hailstone/`: the binary, `renderers/`, `shaders/`, `ui/`, `icons/`, `pictures/`,
+`fonts/`, `CHANGELOG.md`, `browser/` (with `HAILSTONE_BROWSER`), the runtime DLLs on Windows, `libMoltenVK.dylib` on macOS, and
 the example plugin in `plugins/`. Run it as `build/hailstone/hailstone`; it keeps its `hailstone.ini`, logs and
 servers beside the binary. `hailstone_box` (a character played without a window; docs/research/headless-boxes.md, in
 progress) is built beside it and shares that folder. The tools (`pfsdump`, `hailstone_check` ...) and the tests stay
@@ -971,9 +975,9 @@ into `plugins/nms/` or `plugins/projecttriune/`, each builds into `build/hailsto
 
 `cmake --install build --prefix <dir>` writes the shipped parts only:
 
-- `<dir>/hailstone(.exe)`, `shaders/`, `ui/`, `icons/`, `pictures/`, `fonts/`, `CHANGELOG.md`;
+- `<dir>/hailstone(.exe)`, `renderers/`, `shaders/`, `ui/`, `icons/`, `pictures/`, `fonts/`, `CHANGELOG.md`;
 - `browser/` (about 390 MB on Linux with `libcef.so` stripped);
-- the shared libraries the build made (SDL3 when fetched), found through an rpath of the binary's folder;
+- the shared libraries the build made (`hailstone_runtime`, `imgui`, and SDL3 when fetched), found through an rpath of the binary's folder;
 - on macOS, `libMoltenVK.dylib` and its `MoltenVK-LICENSE.txt`, loaded from beside the binary
   (`platform::bundled_vulkan_library`).
 

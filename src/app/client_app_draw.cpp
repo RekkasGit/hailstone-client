@@ -1,6 +1,7 @@
 // ClientApp: Text overlay, nameplates and the Lua UI host glue.
 
 #include "app/client_app_internal.h"
+#include "ui/scene_services.h"
 #include "app/nameplate_layer.h"
 #include "app/nameplate_canvas_context.h"
 #include "app/nameplate_manager_observation.h"
@@ -8,7 +9,6 @@
 #include "core/ascii_case.h"
 #include "core/ini_file.h"
 #include "core/ui_revision.h"
-#include "render/vk_util.h"
 #include "ui/lua/lua_host.h"
 #include "ui/texture_ids.h"
 
@@ -108,7 +108,7 @@ glm::vec3 ClientApp::actor_nameplate_head(const game::Spawn& spawn, glm::vec3 ba
 }
 
 void ClientApp::draw_nameplates(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& scene_view_proj,
-                                VkExtent2D extent, float far_plane, float dt, double seconds) {
+                                render::Extent extent, float far_plane, float dt, double seconds) {
     plate_hits_.clear();
     if (!conn_) return;
     ImDrawList* dl = ui_.world_draw_list();
@@ -132,7 +132,10 @@ void ClientApp::draw_nameplates(const render::FrameInfo& frame, const glm::mat4&
     // Hailstone (docs/graphics.md "Name plates"), a deliberate difference: each plate's text is hidden wherever the
     // scene is nearer, pixel by pixel (app/nameplate_layer.h); without the pipeline (a missing shader) it is drawn
     // plain.
-    if (!plate_layer_) plate_layer_ = std::make_unique<NameplateLayer>(vk_, shader_dir_);
+    if (!plate_layer_) {
+        auto& ctx = render::SceneBindings::context(display_);
+        plate_layer_ = ctx.services().ui().nameplates(ctx, shader_dir_);
+    }
     plate_layer_->begin(frame, dl, glm::vec4(view_area_.x, view_area_.y, view_area_.w, view_area_.h), camera_.near_plane,
                         far_plane, seconds);
     auto* canvas_registry = automation_ ? &automation_->nameplates() : nullptr;
@@ -455,16 +458,16 @@ void ClientApp::sync_item_preview() {
 
 bool ClientApp::ensure_preview_view(PreviewSlot& slot) {
     if (slot.view) return true;
-    if (!actor_library_ || vk_.frames_begun() < slot.retry_frame) return false;
+    if (!actor_library_ || display_.frames_begun() < slot.retry_frame) return false;
     try {
-        slot.view = std::make_unique<ItemPreviewView>(vk_, game_, actor_library_, shader_dir_);
+        slot.view = display_.make_scene<ItemPreviewView>(game_, actor_library_, shader_dir_);
         slot.retry_frame = 0;
         return true;
     } catch (const render::DeviceLost& e) {
-        vk_.note_device_lost(e.what());
+        display_.note_device_lost(e.what());
         return false;
     } catch (const std::exception& e) {
-        slot.retry_frame = vk_.frames_begun() + 60;
+        slot.retry_frame = display_.frames_begun() + 60;
         log::warn("3D preview unavailable: {}", e.what());
         return false;
     }
@@ -555,11 +558,11 @@ void ClientApp::update_ui_host() {
     h.conn = conn_.get();
     h.real_fps = perf_ui_.real_fps();
     h.real_frame_ms = perf_ui_.real_frame_ms();
-    const bool active_upscaler = vk_.active_upscaler_provider() != nullptr;
+    const bool active_upscaler = display_.active_upscaler_provider() != nullptr;
     if (active_upscaler != static_cast<bool>(h.collect_upscaler_ui_contributions)) {
         if (active_upscaler) {
             h.collect_upscaler_ui_contributions = [this](plugin::UiBridge& snapshot) {
-                if (const auto* provider = vk_.active_upscaler_provider())
+                if (const auto* provider = display_.active_upscaler_provider())
                     for (const auto* entry : provider->ui_contributions())
                         snapshot.set_contribution_from_sdk(provider->name(), entry, plugin::UiBridge::Kind::Upscaler);
             };
@@ -724,10 +727,13 @@ void ClientApp::update_ui_host() {
                         : std::string();
     h.character = stats_ui_ ? stats_ui_->character() : nullptr;
     // The player customization window's model (app/lua_ui_customization.cpp).
-    h.char_library = actor_renderer_ ? &actor_renderer_->library() : nullptr;
+    h.char_library = actor_renderer_ ? &actor_renderer_->library() : actor_library_.get();
     h.player_model.reset();
-    if (actor_renderer_ && h.in_game)
-        if (const game::Spawn* me = conn_->world().player()) h.player_model = actor_renderer_->ready_model(*me);
+    if (h.in_game) {
+        if (const auto* me = conn_->world().player()) {
+            if (actor_renderer_) h.player_model = actor_renderer_->ready_model(*me);
+        }
+    }
     h.hot_buttons = actions_ui_ ? &actions_ui_->hot_buttons() : nullptr;
     h.actions = actions_ui_.get();
     h.layout_setting = [this](std::string_view key) { return lua_ui_ ? lua_ui_->setting(key) : std::string(); };

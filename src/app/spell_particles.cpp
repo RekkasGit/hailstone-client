@@ -1,7 +1,7 @@
+#include "render/scene_services.h"
 #include "app/spell_particles.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -27,8 +27,11 @@
 #include "game/missiles.h"
 #include "net/game_connection.h"
 #include "render/actor_renderer.h"
+#include "render/particle_renderer.h"
 
 namespace hailstone::app {
+
+SpellParticles::~SpellParticles() = default;
 
 namespace {
 // This is a separate named actor role, not one of the ten spell points.
@@ -102,6 +105,13 @@ SpellParticles::SpellParticles(std::vector<assets::EmitterDefinition> definition
 SpellParticles::SpellParticles(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir,
                                CollisionSource collision, bool scene) {
     bind_collision(std::move(collision));
+    auto reader = load_effects(game, scene);
+    if (particles_.empty()) return;
+    renderer_ = render::make_scene_resource<render::ParticleRenderer>(vk, game, shader_dir, scene);
+    if (reader) renderer_->set_texture_reader(std::move(reader), true);
+}
+
+SpellParticles::TextureReader SpellParticles::load_effects(const GameDir& game, bool scene) {
     try {
         if (auto data = game.read("spellsnew.edd")) particles_ = game::ParticleSystem(assets::parse_edd(*data));
         if (auto data = game.read("spellsnew.eff")) effects_ = assets::parse_spell_effects(*data);
@@ -125,31 +135,23 @@ SpellParticles::SpellParticles(render::VkContext& vk, const GameDir& game, const
         if (auto text = sp_offsets_.get(section, key)) v = std::strtof(text->c_str(), nullptr);
         return v;
     });
-    if (!scene) {
-        if (!particles_.empty()) renderer_ = std::make_unique<render::ParticleRenderer>(vk, game, shader_dir, false);
-        return;
-    }
+    if (!scene) return {};
     // The original resolves I_BLOODSPRITE from the global equipment resources; without a supported sprite chain
     // there is no blood.
     std::optional<BloodSprite> blood = load_blood_sprite(game);
     if (blood) set_blood_sprite(blood->definition);
-    if (!particles_.empty()) {
-        renderer_ = std::make_unique<render::ParticleRenderer>(vk, game, shader_dir);
-        // The extensions' effect textures first (game/effect_hooks.h; their readers are safe on any thread), then the
-        // blood sprite's own shared, immutable copy.
-        std::string blood_name = blood ? blood->texture : std::string();
-        auto blood_bytes = blood ? blood->bytes : nullptr;
-        renderer_->set_texture_reader(
-            [blood_name, blood_bytes](const std::string& wanted) -> std::optional<std::vector<std::byte>> {
-                if (game::effect_source_count() != 0)
-                    if (auto bytes = game::read_extra_effect_texture(wanted)) return bytes;
-                if (blood_bytes && GameDir::normalize(wanted) == blood_name) return *blood_bytes;
-                return std::nullopt;
-            },
-            true);
-        log::info("spell particles: {} emitter definitions, {} effects, density {:.2f}, opacity {:.2f}",
-                  particles_.definitions().size(), effects_.size(), settings_.density, settings_.opacity);
-    }
+    if (particles_.empty()) return {};
+    log::info("spell particles: {} emitter definitions, {} effects, density {:.2f}, opacity {:.2f}",
+              particles_.definitions().size(), effects_.size(), settings_.density, settings_.opacity);
+    // The extensions' readers are safe on the loader thread, as is this immutable blood sprite.
+    std::string blood_name = blood ? blood->texture : std::string();
+    auto blood_bytes = blood ? blood->bytes : nullptr;
+    return [blood_name, blood_bytes](const std::string& wanted) -> std::optional<std::vector<std::byte>> {
+        if (game::effect_source_count() != 0)
+            if (auto bytes = game::read_extra_effect_texture(wanted)) return bytes;
+        if (blood_bytes && GameDir::normalize(wanted) == blood_name) return *blood_bytes;
+        return std::nullopt;
+    };
 }
 
 void SpellParticles::bind_collision(CollisionSource collision) {
@@ -880,15 +882,7 @@ void SpellParticles::update_states(const net::GameConnection& conn) {
     const auto& world = conn.world();
     const game::SpellState& spells = conn.spell_state();
     const std::string& my_name = conn.character_name();
-    auto same_name = [](std::string_view a, std::string_view b) {
-        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-                   return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
-               });
-    };
-    auto mine = [&](const game::BuffSlot& b) {
-        return (b.caster_id != 0 && b.caster_id == world.player_id) ||
-               (!b.caster_name.empty() && !my_name.empty() && same_name(b.caster_name, my_name));
-    };
+    auto mine = [&](const game::BuffSlot& b) { return game::buff_is_mine(b, world.player_id, my_name); };
     std::set<std::pair<std::uint32_t, std::uint32_t>> want;
     // The Options window's density for the player's spells on that spawn: none at 0.
     auto debuff = [&](const game::BuffSlot& b) {
@@ -963,7 +957,24 @@ void SpellParticles::draw(const render::FrameInfo& frame, const glm::mat4& view_
     if (renderer_) renderer_->draw(frame, view_proj, view, particles_, glow, {}, modern);
 }
 
+void SpellParticles::update_viewer(int effect, const glm::vec3& position, double seconds, float dt) {
+    if (effect <= 0 || particles_.empty() || static_cast<std::size_t>(effect) >= effects_.size()) return;
+    if (seconds >= viewer_next_) {
+        viewer_next_ = seconds + 4.0;
+        const game::StageActor at{1, position, 100, 6.0f};
+        const auto& fx = effects_[static_cast<std::size_t>(effect)];
+        for (int stage : {0, 2})
+            for (const auto& request : game::spawn_stage_emitters(fx, stage, 1, &at, &at, position, 3000, settings_))
+                particles_.create(request);
+        log::info("spell effect {} ({}): {} emitters", effect, fx.name, particles_.emitters().size());
+    }
+    particles_.update(dt, {});
+    prepare();
+    request_textures();
+}
+
 void SpellParticles::clear() {
+    viewer_next_ = 0.0;
     particles_.clear();
     extra_.clear();
     asked_projectiles_.clear();

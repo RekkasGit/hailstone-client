@@ -25,9 +25,9 @@
 
 #include "assets/zone_fires.h"
 #include "game/particles.h"
-#include "render/particle_renderer.h"
 
 namespace hailstone { class GameDir; }
+namespace hailstone::render { class VkContext; class ParticleRenderer; struct FrameInfo; struct SceneLighting; }
 namespace hailstone::assets { struct Zone; }
 
 namespace hailstone::app {
@@ -48,6 +48,7 @@ public:
     // `zone` must outlive this (its archives supply the textures).
     ZoneParticles(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir,
                   const assets::Zone& zone);
+    ~ZoneParticles();
 
     bool empty() const { return particles_.emitters().empty(); }
     std::size_t emitters() const { return particles_.emitters().size(); }

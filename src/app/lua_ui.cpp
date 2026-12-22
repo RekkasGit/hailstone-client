@@ -4355,7 +4355,7 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
         "ExtensionInvokeAction", "ExtensionRegisterAction", "ExtensionRegisterSection", "ExtensionRemove",
         "FindMapLocation", "FindNpcPath", "FindNpcTarget", "FindNpcWalk", "HotBarMenu", "HotBarSetPaging",
         "HotBarSetSetting", "HotBarSwapActions", "ItemDisplayTransfer", "ItemExpTransferConfirm",
-        "ItemExpTransferSelect", "LoginDo", "LoginSet", "LuaSocialDryRun", "MapAutoZ", "MapClickTarget",
+        "ItemExpTransferSelect", "LoginDo", "LoginSet", "LuaSocialDryRun", "MapAutoZ", "MapAutoZHide", "MapClickTarget",
         "MapMouseDown", "MapMouseUp", "MapOverlayRegister", "MapOverlayUnregister", "MapPanReset", "MapRightClick",
         "MapWalkTo", "MapZoom", "MemorizeSpellSet", "NameplateRegister", "NameplateUnregister",
         "OpenLuaSocialEditor", "OpenSocialEditor", "OpenTask", "PluginMenuActivate", "PluginMenuClick",

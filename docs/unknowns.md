@@ -822,6 +822,11 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Settle (what -2 marks and how the buff window shows each): tracing the original's buff duration function and its callers.
 - **Buff caster ids** `player` (DoT stacking, the distance modifier of effect values) are taken from the server's buff
   packets. The original keeps only the ones its own landing prediction wrote.
+  - For the same spell in the same slot Hailstone discards conflicting caster fields. With no
+    previous name and no matching player spawn, two other casters can be indistinguishable from
+    a refresh. NPC display names can also differ from their spawn names. Keep the known field
+    until contradictory evidence arrives. A recording of a recast and its packet order with
+    the caster out of zone would help settle this.
 - **`/pet attack <spawn id>`.** `player`
   - Unknown: whether RoF2's cmd_pet (0x4e2150) takes a spawn id after an attack word; it is only known to take a name.
   - Now: Hailstone's extension: words that are all digits and the id of a spawn in the zone, other than you, are
@@ -1426,8 +1431,10 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Approximations: the player's light level; the lighting of EQG materials, doors and characters; placed objects without colours.
   - In the classic lighting characters take the region shaders' scene light, with the zone's baked light where the
     player stands as their vertex colour, never below 0.25 (docs/graphics.md).
-  - Unknown: how the original's skinned-model shaders (`SkinMeshOld` and the rest) compute their `lit`.
-    Settle: reading the vertex shaders' constant use in `RenderEffects/SPL/SkinMesh*.fxo`, and what `CRender` binds to them.
+  - Read: the skinned-model vertex shaders (`SkinMeshOld`, `SkinMeshLuclin`) compute `lit` as an ambient constant plus
+    up to three point lights with a distance falloff and a two-sided directional light, clamped to 0..1; they take no
+    vertex colour. Unknown: whether the ambient includes baked light and what `CRender` binds to
+    those constants (the ambient's value indoors and out). Settle: tracing the constant uploads in EQGraphicsDX9.
   - Forgotten Halls' missing TER sidecar lighting is corrected separately.
   - Need controlled visual comparison: the modern indoor baked-light balance and additive crystal's HDR intensity,
     matching the reference player's carried light and vision.

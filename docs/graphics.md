@@ -24,6 +24,38 @@ If you see flicker, freezes or crashes, disable one overlay or capture feature a
 restart Hailstone and repeat the same steps. Include the log and which change helped when reporting the issue.
 Hailstone does not disable overlays or change driver settings.
 
+## Renderer module
+
+The Vulkan renderer is a shared library, `renderers/hailstone_vulkan`, which the client loads before it opens its window.
+The client itself links no Vulkan code. Three more libraries go with it: `hailstone_runtime` (the asset readers and other
+services both sides use, so there is one copy of their state) and `imgui`, beside the program, and SDL3.
+
+- **One build.** The client and the module share C++ classes, so they must come from the same build. Each carries the
+  version line it was compiled with (`cmake/BuildInfo.cmake`: the version, the commit and `-dirty`), and
+  `render::load_renderer` refuses a module, or a runtime library, whose line differs. Two builds of one commit with
+  different uncommitted changes have the same line; a build always makes both, so mix nothing by hand.
+- **Choosing.** `--renderer NAME`, else `display.renderer` in `hailstone.ini` (shared by all characters), else `vulkan`,
+  the only one shipped. There is no setting for it in the game while there is nothing to choose.
+- **Falling back.** When another renderer is asked for and its module is missing or refused, the client uses Vulkan, logs
+  why and says so on the login screen. The setting is left as it is. When the Vulkan module cannot be used, the start
+  fails with a message that says to unpack the whole download again.
+- **Staying loaded.** An accepted module is never unloaded: an exception it threw can still be on its way to `main`.
+
+The parts:
+
+- `src/render/scene_abi.h`: the table the module exports as `hailstone_scene`. Raise `kSceneVersion` when it changes.
+- `src/render/renderer_module.*` and `renderer_choice.*`: loading, the checks and the fallback.
+- `src/render/scene_services.h` and `src/ui/scene_services.h`: the module's factories. The client makes GPU objects with
+  `render::make_scene_resource<T>` or `Display::make_resource<T>`, never with `new` or `make_unique`: their constructors
+  are in the module, and the client does not link without the factory.
+- `src/render/display.*`: the device for the window's lifetime, and each frame's acquire, record and submit.
+- `src/app/*_vulkan.cpp`: what the client and the viewers record each frame, as jobs. `src/render/vulkan/module.cpp` runs
+  them in order: the sky, the depth pre-pass, colour, water's copy of the scene, blended draws.
+- `HAILSTONE_VULKAN_SOURCES` in `CMakeLists.txt`: what goes in the module. A new `.cpp` that calls Vulkan goes there. A
+  CPU source that both sides need goes in `hailstone_runtime`.
+
+The tests and the GPU lab link the module directly.
+
 ## Experimental rendering options
 
 Both UI packs offer a rendering preset and individual overrides in Display. Restart to apply changes.
@@ -932,9 +964,16 @@ its depth, so step 4 can tell a last-frame sample that was hidden behind somethi
 
 #### Frame generation: holes and cracks
 
-A place nothing landed on is being covered. It takes the motion and depth of the farthest mark bordering it, searched
-in eight directions out to 32 pixels, and is flagged, so the synthesis takes it from the last frame alone; with no mark
-near, it is flagged with no motion.
+A place nothing landed on is being covered. A small search in eight directions out to 32 pixels finds the farthest
+mark bordering it, only to choose the hole's depth (the background's, not whatever covers it). The hole's motion is
+worked out analytically from the camera's turn between the two frames (`render::reprojection`, the same matrix the
+temporal upscaler's motion comes from) at that depth, by fixed-point steps back from the hole's midpoint to the
+current-frame source point the synthesis samples (`uc = uv - 0.5 * motion(uc, d)`); a camera turn moves nearly every
+depth alike, where copying a border pixel's constant motion across the hole stretched it. The hole is flagged so the synthesis takes it from the last frame alone. With no mark near, it
+uses far depth 0 (sky) and the same analytic motion, flagged separately from a marked hole so depth 0 stays a real
+depth rather than "no mark". If that analytic reprojection fails there (the point lands behind the previous camera
+or is non-finite), the no-mark hole is flagged on its own (z = 3, no analytic motion) and the synthesis uses the
+neutral previous-picture-at-`uv` fallback directly, skipping the hidden check and search.
 
 A crack is not a hole: same-surface marks (depths within 5 %) up to four pixels away on two opposite sides mean a
 surface whose pixels spread apart (a character turning or nearing the camera). A crack takes the nearer side's motion
@@ -945,22 +984,29 @@ thin figure, a hole after all. Treating cracks as holes sprinkles characters wit
 
 Each pixel samples this frame (back along the motion) and the last one (forward). Of the 3 x 3 motion texels round the
 pixel it takes the one along which the frames agree best, nearer ones favoured (the background's motion would cut out
-a thin figure such as a sword). Then:
+a thin figure such as a sword). Each neighbour's crack flag is checked against this frame's depth before its motion is
+used, so a neighbour that is really background behind a thin figure is treated as a hole and skipped. Then:
 
 - **Frames agree:** blend by the time.
-- **Flagged:** the last frame; where the last frame had something nearer there, this frame along the motion when
-  nothing nearer covers it.
+- **Flagged hole:** the last frame; where the last frame had something nearer there, this frame along the motion when
+  nothing nearer covers it. Depth 0 is sky or far, a real depth; the previous frame's keys alone say whether there was
+  anything there.
 - **In neither frame** (background between a character's legs; behind a thin sword): the nearest background sample of
-  either frame, out to 64 pixels in eight directions. A smaller, one-frame search draws a second leg.
+  either frame, searched in eight directions out to a radius scaled by the full motion length (next power of two from
+  64 up to 512 pixels). A "clear" sample must have no nearer current-depth neighbour in its 3 x 3 texels, so an
+  upscaled character's outline is not taken as background. If no clear sample is found, the last picture at the
+  output pixel is used, never a sample known to be hidden or a known coverer. A smaller, one-frame search draws a
+  second leg.
 - **Seen through a glass shield:** counts as covered, or a second shield appears beside it.
 - **Came out from behind:** a last-frame sample landing where something nearer was then takes this frame, however
   alike the colours.
-- **At an edge:** a this-frame sample at the edge of something nearer takes the last frame, or the anti-aliased
-  outline draws a second one beside it.
+- **At an edge:** a this-frame sample at the edge of something nearer (including in the 3 x 3 current depth round
+  it) takes the last frame, or the anti-aliased outline draws a second one beside it.
 - **Other disagreement** was uncovered: this frame.
 - **Off screen:** the other frame.
-- **Reactive mask** (particles, spells, rain: no motion of their own): this frame along the motion, not two copies. Its
-  pull is left out in a hole, where this frame shows what covers the place.
+- **Reactive mask** (particles, spells, rain: no motion of their own): this frame along the motion, not two copies. The
+  mask is read at the current frame's source point (`uc`, where this frame is sampled), and its pull is left out in a
+  hole, where this frame shows what covers the place.
 
 #### Frame generation: presenting
 
@@ -973,7 +1019,9 @@ free.
 
 - a cut, reset or resize, or the first frame after one;
 - a camera snap over 8 units (`kFrameGenMaxStep`: the chase camera pushed in by a tree, or zoomed); running moves it a
-  unit or two a frame.
+  unit or two a frame;
+- a camera turn over 12 degrees a frame (`kFrameGenMaxTurn`): fast normal pans (about 5 degrees a frame) still
+  generate; this backstops extreme spins where a generated frame's holes and edges are not worth showing.
 
 The real frame is then shown twice (`frame_gen_repeat`), keeping two images a frame, so the cut adds no hitch.
 
@@ -2772,6 +2820,40 @@ stand out bright against the walls.
 One probe serves every character and door in view (the player's place). At character select and creation it is the
 model's place.
 
+#### Modern lighting: armor minimum brightness and dye boost
+
+Hailstone's own, both off by default (Options → Graphics, Lighting: Armor Minimum Brightness, Dye
+Boost).
+
+- **Why:** the original lit characters with their own ambient, sun and up to three lights, clamped to 1, without the
+  zone's vertex colours (`RenderEffects/SPL/SkinMesh*.fxo`). The source of the ambient is unknown. Hailstone lights
+  them with the baked light where they stand (the ambient probe, above), a quarter of full light in the Bazaar's
+  market hall. In linear light that leaves bright skin readable, but a dark dye (50, 25, 25) falls nearly to black,
+  and the haze's faint grey then outweighs it.
+- **Armor Minimum Brightness** (`display.armor_min_brightness`, 0 .. 50 % of white): how dark worn armour may be
+  shown. The shader blurs the armour's colour (a mip three levels above the smallest, 4 x 4 texels across the texture,
+  times the dye) and multiplies it by the light; where that is darker in luminance than the level, the light grows
+  just enough to reach it (`armor_brightness_gain` in `shaders/actor.frag`, `render::armor_brightness_gain`), at most
+  32 times. The blur keeps the piece's pattern and lets its darkest lines stay darker; a dark piece next to a light one
+  gets more help. Modern lighting compares in linear light, before haze and tone mapping, the level converted from
+  sRGB; classic in its own sRGB values. Where light already shows the armour brighter, as in daylight, nothing
+  changes; in shade under the level the armour sits at it, so its shading flattens there.
+  `assets::Material::armor` marks the pieces: a classic model's armour-slot material with an armour variant on, its
+  helm and robe. On a Luclin model (`assets::luclin_armor_piece`, set as each material is swapped in): a piece with an
+  armour variant on, whole when it has no tint layer (plate and Velious armour on a Luclin body are one texture), a
+  helm included; and a variant-00 body piece with a tint layer, whose alpha says how much of each texel is clothing.
+  At partially transparent edges only the clothing contributes extra light, in proportion to its coverage.
+  Attached armour models are marked whole (`assets::armor_attachment`: the `IT<number>` pieces, such as a Luclin body's
+  plate and chain breastplate, shoulder pads and bracers, and helms; hero's forge pieces too), and so is a classic
+  model's helm item. The classic Luclin hair and beards are `IT<number>` models too, but come through
+  `game::ActorEnv::attach_feature`, which never marks armour. Bare skin, faces, hair, beards, facial attachments and
+  held weapons are left as they are. EQG body models' own materials are not marked.
+- **Dye Boost** (`display.dye_boost`, `render::boosted_dye`): an armour tint darker than this share of mid grey
+  (128) in luminance is scaled up to it, its hue kept, at most four times and no channel past 255.
+- The push block's `material.w` carries the part's flags (`render::actor_part_flags`): bit 0 the fog range, bit 1
+  armour. The level travels in `SceneLighting::to_light.w`. The model viewer takes both options in its default
+  classic lighting and with `--lighting modern`.
+
 #### Modern lighting: indoor follow-up
 
 Open, from the Forgotten Halls comparison:
@@ -3957,6 +4039,8 @@ labels.
 | `display.carried_light` | 0 .. 300 | 100 | how bright carried lights are, the player's and every carrier's, percent (Carried Light); 0 none; modern only |
 | `display.carried_light_reach` | 25 .. 200 | 100 | how far carried lights reach, percent of their radius (Carried Light Reach); modern only |
 | `display.carried_light_stacking` | 0 .. 100 | 0 | where carried lights overlap, how much the others add to the brightest, percent (Carried Light Stacking); 0 the brightest alone, 100 they all add; modern only |
+| `display.armor_min_brightness` | 0 .. 50 | 0 | how dark worn armour may be shown, percent of white: its blurred colour times its light (Armor Minimum Brightness; Modern lighting: armor minimum brightness and dye boost); skin and faces as they are; 0 off; every lighting mode; viewer `--armor-min-brightness` |
+| `display.dye_boost` | 0 .. 100 | 0 | the darkest armour tints raised to this percent of mid grey in luminance, hue kept (Dye Boost); 0 off; viewer `--dye-boost` |
 | `display.character_effect_lights` | 0 .. 32 | 32 | how many lights the effects on characters and their held items give, each of the EDD's and the WLD clouds', the strongest near the camera (Character Effect Lights); 0 none; modern only |
 | `display.lamp_light_distance` | 100 .. 1500 | 600 | Lamp Light Distance in units from the camera to a light's sphere for characters, objects and plants. Modern terrain uses the grid at any distance. |
 | `display.baked_lamp_light` | 0 .. 300 | 100 | how strong the zone's lamps are, percent (Baked Lamp Light): the baked colour's lamps' part indoors and by night, and their real light on characters and in their pools; modern only |

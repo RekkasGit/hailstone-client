@@ -18,6 +18,7 @@
 #include "game/appearance.h"
 #include "mq/calc.h"
 #include "mq/map_filter.h"
+#include "render/actor_surface.h"
 
 namespace hailstone::app {
 
@@ -74,7 +75,7 @@ std::optional<int> ClientApp::video_option(std::string_view name) const {
             if (modes[i].width == at.width && modes[i].height == at.height) return static_cast<int>(i);
         return -1;
     }
-    if (name == "vsync") return static_cast<int>(vk_.vsync());
+    if (name == "vsync") return static_cast<int>(display_.vsync());
     if (name == "max_fps") return opts_.max_fps;
     if (name == "background_fps") return background_fps_;
     if (name == "ui_refresh_fps") return ui_refresh_fps_;
@@ -144,7 +145,7 @@ bool ClientApp::set_video_option(std::string_view name, int value) {
     } else if (name == "vsync") {
         int v = std::clamp(value, 0, 2);
         config_.set("display.vsync", kVsyncModes[v]);
-        vk_.set_vsync(static_cast<render::VkContext::Vsync>(v));
+        display_.set_vsync(static_cast<render::Vsync>(v));
     } else if (name == "max_fps") {
         opts_.max_fps = max_fps_setting(value); // kMaxFpsAuto: just under the display's refresh rate
         config_.set_int("display.max_fps", opts_.max_fps);
@@ -176,7 +177,7 @@ bool ClientApp::set_video_option(std::string_view name, int value) {
 }
 
 void ClientApp::apply_frame_options() {
-    vk_.set_vsync(static_cast<render::VkContext::Vsync>(
+    display_.set_vsync(static_cast<render::Vsync>(
         index_of(kVsyncModes, 3, config_.get_string("display.vsync", "on"), 1)));
     // --max-fps first (0 included); -1 (kMaxFpsAuto) is auto.
     opts_.max_fps = max_fps_in_use(max_fps_arg_, config_.get_int("display.max_fps", 0));
@@ -243,7 +244,7 @@ bool ClientApp::choose_asset_folder() {
         view.recent = recent_asset_folders(config_);
         if (!r.path.empty()) ui::set_picker_folder(view, r.path.string());
         else if (!view.recent.empty()) ui::set_picker_folder(view, view.recent.front());
-        folder = ui::run_asset_picker(window_, vk_, ui_, view, opts_.frames, opts_.screenshot);
+        folder = ui::run_asset_picker(window_, render::SceneBindings::context(display_), ui_, view, opts_.frames, opts_.screenshot);
         if (view.recent != recent_asset_folders(config_)) config_.set("assets.recent", join_recent_folders(view.recent));
         if (folder) remember_asset_folder(config_, *folder);
         config_.save(config_path_);
@@ -276,7 +277,7 @@ void ClientApp::change_asset_folder_at_login() {
     view.recent = recent_asset_folders(config_);
     view.cancel = true;
     ui::set_picker_folder(view, game_.root().string());
-    std::optional<std::filesystem::path> folder = ui::run_asset_picker(window_, vk_, ui_, view);
+    std::optional<std::filesystem::path> folder = ui::run_asset_picker(window_, render::SceneBindings::context(display_), ui_, view);
     if (view.recent != recent_asset_folders(config_)) config_.set("assets.recent", join_recent_folders(view.recent));
     if (view.window_closed) {
         config_.save(config_path_); // assets.pick stays: the picker shows at the next start
@@ -452,7 +453,7 @@ std::vector<std::string> ClientApp::option_choices(std::string_view name) const 
     // The upscaler providers installed (render/upscaler_provider.h): the Upscaler choices after FSR 3.1
     // (display_option "upscaler" 4 on), each by its own name once it runs, else by its folder's.
     if (name == "upscaler_providers") {
-        const render::UpscalerProvider* running = vk_.upscaler_provider();
+        const render::UpscalerProvider* running = display_.upscaler_provider();
         for (const auto& p : upscaler_providers()) out.push_back(running && running->name() == p ? running->label() : p);
     }
     // The asset folder the game runs with (one entry; "asset_folder_pick" changes it on the login screen).
@@ -1025,7 +1026,7 @@ void ClientApp::set_option_value(std::string_view o, int v) {
 }
 
 render::GpuProfile ClientApp::graphics_profile() const {
-    render::GpuProfile gpu = vk_.gpu_profile();
+    render::GpuProfile gpu = display_.gpu_profile();
     gpu.cpu_threads = std::thread::hardware_concurrency();
     return gpu;
 }
@@ -1091,6 +1092,9 @@ void ClientApp::apply_settings() {
     relief_ = config_.get_bool("display.relief", true);
     volumetric_clouds_ = config_.get_bool("display.volumetric_clouds", true);
     ambient_light_ = std::clamp(config_.get_int("display.ambient_light", 100), 0, 100);
+    armor_min_brightness_ =
+        std::clamp(config_.get_int("display.armor_min_brightness", 0), 0, render::kMaxArmorMinBrightness);
+    dye_boost_ = std::clamp(config_.get_int("display.dye_boost", 0), 0, 100);
     baked_lamp_light_ = std::clamp(config_.get_int("display.baked_lamp_light", 100), 0,
                                    static_cast<int>(render::kMaxBakedLamps * 100.0f));
     carried_light_ = std::clamp(config_.get_int("display.carried_light", 100), 0,

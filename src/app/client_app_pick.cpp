@@ -556,7 +556,7 @@ void ClientApp::drive_pick_test(MovementKeys& mk) {
         if (k == 0 && !opts_.screenshot.empty()) {
             std::string shot = opts_.screenshot;
             auto dot = shot.rfind('.');
-            vk_.request_screenshot(dot == std::string::npos ? shot + "-first" : shot.substr(0, dot) + "-first" + shot.substr(dot));
+            display_.request_screenshot(dot == std::string::npos ? shot + "-first" : shot.substr(0, dot) + "-first" + shot.substr(dot));
         }
         log::info("pick-test: from ({:.1f} {:.1f} {:.1f}) yon {:.0f}", pick_camera_.position.x, pick_camera_.position.y,
                   pick_camera_.position.z, pick_camera_.yon);
@@ -567,7 +567,7 @@ void ClientApp::drive_pick_test(MovementKeys& mk) {
             pick_test_clicked_ = true;
             left_click_spawn(hit.id);
             log::info("pick-test: left click on {}: target now {}", hit.id, conn_->world().target_id);
-            if (!opts_.screenshot.empty()) vk_.request_screenshot(opts_.screenshot);
+            if (!opts_.screenshot.empty()) display_.request_screenshot(opts_.screenshot);
         }
         return;
     }
@@ -625,7 +625,7 @@ void ClientApp::drive_pick_test(MovementKeys& mk) {
         if (!opts_.screenshot.empty()) {
             std::string shot = opts_.screenshot;
             auto dot = shot.rfind('.');
-            vk_.request_screenshot(dot == std::string::npos ? shot + "-door" : shot.substr(0, dot) + "-door" + shot.substr(dot));
+            display_.request_screenshot(dot == std::string::npos ? shot + "-door" : shot.substr(0, dot) + "-door" + shot.substr(dot));
         }
         pick_test_step_ = 4;
     }

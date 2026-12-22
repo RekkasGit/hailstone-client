@@ -6,7 +6,6 @@
 #include <stdexcept>
 
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_vulkan.h>
 
 #include "core/build_info.h"
 #include "core/log.h"
@@ -849,25 +848,6 @@ DisplayMode Window::desktop_mode() const {
     const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window_));
     if (!m) return {1920, 1080, 60.0f};
     return {m->w, m->h, m->refresh_rate};
-}
-
-std::vector<const char*> Window::required_instance_extensions() const {
-    Uint32 count = 0;
-    const char* const* names = SDL_Vulkan_GetInstanceExtensions(&count);
-    if (!names) throw std::runtime_error(std::string("SDL_Vulkan_GetInstanceExtensions: ") + SDL_GetError());
-    return {names, names + count};
-}
-
-VkSurfaceKHR Window::create_surface(VkInstance instance) const {
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
-    if (!SDL_Vulkan_CreateSurface(window_, instance, nullptr, &surface))
-        throw std::runtime_error(std::string("SDL_Vulkan_CreateSurface: ") + SDL_GetError());
-    return surface;
-}
-
-PFN_vkGetInstanceProcAddr Window::bundled_vulkan_loader() const {
-    if (!bundled_vulkan_) return nullptr;
-    return reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
 }
 
 } // namespace hailstone::platform

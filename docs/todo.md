@@ -275,7 +275,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] `AltAttack` and the attack lock match the original; the rank swap's limit and GM check ported (never swaps on EQEmu's gold membership).
 - [x] Ranged attacks do not turn the player in the original either.
 - [x] Held buffs seen live (a SPA 436 buff freezes Courage's countdown). Melee checked by hand.
-- [ ] Distance-scaled spell effects live (needs a spell with a distance modifier cast at range). Buff caster ids are in unknowns.md.
+- [ ] Distance-scaled spell effects live (needs a spell with a distance modifier cast at range). Check same-spell recasts from absent casters against packet recordings (buff caster ids in unknowns.md).
 - [x] Commands: `/discipline`, `/doability`, `/stopdisc`, `/memspellset`, `/spellscribe`, `/targetgroupbuff` / `/tgb`, `/autofire`, `/melody`, `/dismount`, `/aggrometer`, `/buyer`, `/claim` (f3c5c5d).
 - [x] Leave `/gems` to the optional Gemfall plugin.
 - [x] **`/discipline` after `/stopdisc`** (358bf04, checked live).
@@ -557,6 +557,10 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   - Open: matching ground shadows to the sky density field and measuring the cost on an integrated GPU.
 - [x] **EQG surfaces** (look-surfaces): water reflects the drawn sky and noswap environment maps; modern lava (crust, LavaH walls), blood/coloured falls, foam only on rising floors; animated texture sidecars; the one unpainted heightmap tile (scorchedwoods).
 - [x] Avoid reloading the diffuse file for each pack map. Distinguish missing, invalid and capacity-limited textures.
+- [x] Move the Vulkan renderer into a module the client loads at start, with a build check and a fallback to it
+  (docs/graphics.md "Renderer module").
+- [ ] Further renderers (pull request #513: Direct3D 12, OpenGL, Metal), once the module has been played with. A renderer
+  whose module loads but whose device cannot start must then fall back to Vulkan too: today only loading does.
 - [ ] Compare the 21 recovered Dranik's Catacombs A banner placements and their lighting with a reference.
   - Open: heightmap lighting colour, glow maps in the classic look, moving-camera reflections with TAA.
 - [x] Experimental GPU zone colour draws, hierarchical depth culling and distance bands on single-sample prepass depth.
