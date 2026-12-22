@@ -48,6 +48,9 @@ std::filesystem::path config_dir_named(const char* kApp) {
 
 std::filesystem::path install_dir() {
     static const std::filesystem::path dir = [] {
+#if defined(__EMSCRIPTEN__)
+        return std::filesystem::path("/hailstone/"); // the page's data package (cmake/WebClient.cmake)
+#endif
         // SDL gives UTF-8, which a plain narrow path would read in the ANSI code page on Windows.
         if (const char* base = SDL_GetBasePath(); base && *base)
             return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(base)));

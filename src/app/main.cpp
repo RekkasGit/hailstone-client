@@ -48,6 +48,9 @@
 #include "core/wipe.h"
 #include "game/scene_fog.h"
 #include "game/option_commands.h"
+#if defined(__EMSCRIPTEN__)
+#include "platform/web/picked_folder.h"
+#endif
 #include "render/actor_surface.h"
 #include "render/scene_lighting.h"
 #include "core/old_ui_settings.h"
@@ -870,6 +873,12 @@ int main(int argc, char** argv) {
     using namespace hailstone;
     // Windows: no DLL from the current folder or PATH for what is loaded by name (platform/shared_library.h).
     platform::restrict_dll_search();
+#if defined(__EMSCRIPTEN__)
+    // The folder the player picked on the page (web/hailstone.js passes --game-dir /game).
+    platform::mount_picked_folder("/game");
+    const bool kept = platform::mount_browser_storage("/data");
+    platform::use_data_dir("/data", kept ? "the browser's storage" : "in memory: this browser keeps nothing");
+#endif
     // An error that ends the run is shown in a dialog too (app/startup_error.h), but not in the test drives that stop
     // after some frames, which nobody is there to close.
     bool error_dialog = true;

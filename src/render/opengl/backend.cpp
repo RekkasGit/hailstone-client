@@ -8,6 +8,7 @@
 #include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <unordered_map>
 
 #include "opengl/foliage_shader.h"
@@ -20,10 +21,23 @@ namespace hailstone::render::opengl {
 namespace {
 using namespace rhi;
 
+#if defined(__EMSCRIPTEN__)
+constexpr bool kWeb = true;
+constexpr GLenum kContextLost = 0x9242; // CONTEXT_LOST_WEBGL
+#else
+constexpr bool kWeb = false;
+constexpr GLenum kContextLost = GL_CONTEXT_LOST;
+#define GL_APIENTRY APIENTRY
+#endif
+
 // The host requests a core profile before creating the SDL window. No GL library
 // is linked into the client or module, including for GL 1.x entry points.
 struct Functions {
+#if defined(__EMSCRIPTEN__)
+#define GL_ENTRY(name) decltype(&gl##name) name = &gl##name // the browser's: part of the program
+#else
 #define GL_ENTRY(name) decltype(&gl##name) name = platform::OpenGLContext::procedure<decltype(&gl##name)>("gl" #name)
+#endif
     GL_ENTRY(GetIntegerv);
     GL_ENTRY(GetError);
     GL_ENTRY(CreateShader);
@@ -61,7 +75,13 @@ struct Functions {
     GL_ENTRY(BindFramebuffer);
     GL_ENTRY(DeleteFramebuffers);
     GL_ENTRY(FramebufferTexture2D);
+#if defined(__EMSCRIPTEN__)
+    GL_ENTRY(DrawBuffers);
+    GL_ENTRY(DrawElements);
+#else
     GL_ENTRY(DrawBuffer);
+    GL_ENTRY(DrawElementsBaseVertex);
+#endif
     GL_ENTRY(ReadBuffer);
     GL_ENTRY(CheckFramebufferStatus);
     GL_ENTRY(GenRenderbuffers);
@@ -79,7 +99,6 @@ struct Functions {
     GL_ENTRY(DepthMask);
     GL_ENTRY(DepthFunc);
     GL_ENTRY(BlendFuncSeparate);
-    GL_ENTRY(DrawElementsBaseVertex);
     GL_ENTRY(DrawArrays);
     GL_ENTRY(ReadPixels);
 #undef GL_ENTRY
@@ -245,7 +264,7 @@ struct Renderer {
     std::unordered_map<std::uint64_t, GLuint> textures;
     std::uint64_t next_id = 1;
     bool lost = false;
-    PFNGLGETGRAPHICSRESETSTATUSARBPROC reset_status = nullptr; // null: the driver cannot tell
+    GLenum (GL_APIENTRY* reset_status)() = nullptr; // null: the driver cannot tell
     Program classic, caster, surface, post;
     Target shadow, mirror, scene;
     GLuint geometry_vao = 0, fullscreen_vao = 0;
@@ -254,17 +273,23 @@ struct Renderer {
     GLsizei width = 0, height = 0;
 
     explicit Renderer(const DeviceOptions& options) : context(options.sdl_window, options.vsync != 0) {
+#if defined(__EMSCRIPTEN__)
+        GLint major = 0;
+        gl.GetIntegerv(GL_MAJOR_VERSION, &major);
+        if (major < 3) throw std::runtime_error("Requires WebGL 2");
+#else
         GLint major = 0, minor = 0, profile = 0;
         gl.GetIntegerv(GL_MAJOR_VERSION, &major);
         gl.GetIntegerv(GL_MINOR_VERSION, &minor);
         gl.GetIntegerv(GL_CONTEXT_PROFILE_MASK, &profile);
         if (major < 3 || (major == 3 && minor < 3) || !(profile & GL_CONTEXT_CORE_PROFILE_BIT))
             throw std::runtime_error("Requires OpenGL 3.3 Core");
-        gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &texture_limit);
-        gl.GetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &target_limit);
-
         if (platform::OpenGLContext::extension("GL_ARB_robustness"))
             reset_status = platform::OpenGLContext::procedure<PFNGLGETGRAPHICSRESETSTATUSARBPROC>("glGetGraphicsResetStatusARB");
+        gl.Disable(GL_FRAMEBUFFER_SRGB);
+#endif
+        gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &texture_limit);
+        gl.GetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &target_limit);
 
         classic = link(kVertex, kFragment);
         caster = link(kShadowVertex, kShadowFragment);
@@ -283,7 +308,6 @@ struct Renderer {
         gl.GenRenderbuffers(1, &colour);
         gl.GenRenderbuffers(1, &depth);
         gl.Disable(GL_DITHER);
-        gl.Disable(GL_FRAMEBUFFER_SRGB);
         gl.DepthFunc(GL_LEQUAL);
         if (gl.GetError() != GL_NO_ERROR) throw std::runtime_error("Could not initialise OpenGL render state");
     }
@@ -309,6 +333,11 @@ struct Renderer {
 
     void attach(GLuint program, GLenum stage, const char* source) {
         const auto shader = gl.CreateShader(stage);
+        std::string text = source;
+        if constexpr (kWeb) // the same shaders pass as GLSL ES 3.00, which wants its precisions named
+            text.replace(0, text.find('\n'), "#version 300 es\nprecision highp float;\nprecision highp int;\n"
+                                             "precision highp sampler2D;");
+        source = text.c_str();
         gl.ShaderSource(shader, 1, &source, nullptr);
         gl.CompileShader(shader);
         GLint compiled = GL_FALSE;
@@ -336,9 +365,9 @@ struct Renderer {
         // error for ever, so the reading stops there.
         const GLenum first = gl.GetError();
         GLenum last = first;
-        while (last != GL_NO_ERROR && last != GL_CONTEXT_LOST) last = gl.GetError();
+        while (last != GL_NO_ERROR && last != kContextLost) last = gl.GetError();
         const GLenum reset = reset_status ? reset_status() : GL_NO_ERROR;
-        lost = last == GL_CONTEXT_LOST || reset != GL_NO_ERROR;
+        lost = last == kContextLost || reset != GL_NO_ERROR;
         if (first == GL_NO_ERROR && !lost) return Status::Ok;
         if (first == GL_NO_ERROR) std::snprintf(error.text, sizeof(error.text), "OpenGL context reset 0x%04x", reset);
         else std::snprintf(error.text, sizeof(error.text), "OpenGL error 0x%04x", first);
@@ -361,8 +390,11 @@ struct Renderer {
             item.kind = kind;
             item.count = bytes / stride;
             r.gl.GenBuffers(1, &item.object);
-            r.gl.BindBuffer(GL_ARRAY_BUFFER, item.object);
-            r.gl.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(bytes), data, GL_STATIC_DRAW);
+            // WebGL keeps a buffer to the kind it was first bound as. An index binding belongs to the vertex array.
+            const GLenum slot = kWeb && kind == BufferKind::Index ? GL_ELEMENT_ARRAY_BUFFER : GL_ARRAY_BUFFER;
+            if (slot == GL_ELEMENT_ARRAY_BUFFER) r.gl.BindVertexArray(0);
+            r.gl.BindBuffer(slot, item.object);
+            r.gl.BufferData(slot, static_cast<GLsizeiptr>(bytes), data, GL_STATIC_DRAW);
             if (r.check(error) == Status::Ok) return {id};
             release_buffer(self, {id});
         } catch (...) {
@@ -480,7 +512,12 @@ struct Renderer {
             gl.FramebufferTexture2D(GL_FRAMEBUFFER, depth_only ? GL_DEPTH_ATTACHMENT : GL_COLOR_ATTACHMENT0,
                                     GL_TEXTURE_2D, pass.texture, 0);
             if (depth_only) {
+#if defined(__EMSCRIPTEN__)
+                const GLenum none = GL_NONE;
+                gl.DrawBuffers(1, &none);
+#else
                 gl.DrawBuffer(GL_NONE);
+#endif
                 gl.ReadBuffer(GL_NONE);
             } else {
                 gl.BindTexture(GL_TEXTURE_2D, pass.depth);
@@ -522,12 +559,16 @@ struct Renderer {
         }
     }
 
-    void bind_vertices(GLuint object) {
+    void bind_vertices(GLuint object, std::int32_t first = 0) {
         gl.BindBuffer(GL_ARRAY_BUFFER, object);
-        gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), nullptr);
-        gl.VertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void*>(offsetof(Vertex, u)));
-        gl.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vertex), reinterpret_cast<const void*>(offsetof(Vertex, r)));
-        gl.VertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void*>(offsetof(Vertex, nx)));
+        const auto at = [first](std::size_t field) {
+            return reinterpret_cast<const void*>(static_cast<std::intptr_t>(first) * static_cast<std::intptr_t>(sizeof(Vertex)) +
+                                                 static_cast<std::intptr_t>(field));
+        };
+        gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), at(0));
+        gl.VertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), at(offsetof(Vertex, u)));
+        gl.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vertex), at(offsetof(Vertex, r)));
+        gl.VertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), at(offsetof(Vertex, nx)));
     }
 
     Status draw(const Program& program, const Frame& frame, std::uint32_t begin, std::uint32_t end,
@@ -537,6 +578,7 @@ struct Renderer {
         gl.BindVertexArray(geometry_vao);
         const auto extent_x = static_cast<std::uint32_t>(pass_width), extent_y = static_cast<std::uint32_t>(pass_height);
         GLuint vertices = 0, indices = 0, texture = 0;
+        std::int32_t first_vertex = 0;
         const Draw* previous = nullptr;
         bool clipped = false;
         for (std::uint32_t i = begin; i < end; ++i) {
@@ -565,7 +607,10 @@ struct Renderer {
                 clipped = false;
             }
             if (!previous || d.blend != previous->blend) set_blend(d.blend, program.cutout);
-            if (vertices != vb->second.object) bind_vertices(vertices = vb->second.object);
+            // WebGL has no base vertex: the attributes start there instead.
+            const std::int32_t first = kWeb ? d.vertex_offset : 0;
+            if (vertices != vb->second.object || first != first_vertex)
+                bind_vertices(vertices = vb->second.object, first_vertex = first);
             if (indices != ib->second.object) gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices = ib->second.object);
             if (texture != tex->second) gl.BindTexture(GL_TEXTURE_2D, texture = tex->second);
             if (!previous || std::memcmp(previous->transform, d.transform, sizeof(d.transform)))
@@ -573,8 +618,13 @@ struct Renderer {
             if (program.light >= 0 && (!previous || std::memcmp(previous->light, d.light, sizeof(d.light))))
                 gl.UniformMatrix4fv(program.light, 1, GL_FALSE, d.light);
             const auto offset = static_cast<std::uintptr_t>(d.first_index) * sizeof(std::uint32_t);
+#if defined(__EMSCRIPTEN__)
+            gl.DrawElements(GL_TRIANGLES, static_cast<GLsizei>(d.index_count), GL_UNSIGNED_INT,
+                            reinterpret_cast<const void*>(offset));
+#else
             gl.DrawElementsBaseVertex(GL_TRIANGLES, static_cast<GLsizei>(d.index_count), GL_UNSIGNED_INT,
                                       reinterpret_cast<const void*>(offset), d.vertex_offset);
+#endif
             previous = &d;
         }
         if (clipped) gl.Disable(GL_SCISSOR_TEST);
@@ -714,7 +764,8 @@ void destroy(Device* device) {
     if (device) delete static_cast<Renderer*>(device->self);
 }
 
-constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "opengl", create, destroy, Surface::OpenGL};
+constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "opengl", create, destroy,
+                           kWeb ? Surface::Native : Surface::OpenGL}; // the web's canvas is not the window's
 } // namespace
 } // namespace hailstone::render::opengl
 
