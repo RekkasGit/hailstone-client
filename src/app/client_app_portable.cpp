@@ -15,6 +15,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
     auto& draws = *target.draws;
     target.rings = nullptr;
     target.flora = nullptr;
+    target.actors = nullptr;
     const auto size = target.size;
     // The level effects' cues are played by update_level_effects, on the actor emitters; without them, let them go.
     if (in_game && conn_ && !actor_emitters_) conn_->take_level_effect_cues();
@@ -36,7 +37,8 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         lap.mark("zone draw");
         const render::HorizonSkyline* skyline = nullptr;
         glm::vec4 ring_haze(0.0f); // the modern lighting's (Vulkan's draw_target_ring reads frame_lighting_'s)
-        render::SceneLighting flora_lighting{}; // the modern lighting's, for the flora's shaders
+        // The modern lighting's, for the shaders written for the Vulkan renderer (the flora's and the characters').
+        render::SceneLighting world_lighting{};
         const bool distant = in_game && input.modern && input.outdoor && horizon_hills_ && portable_horizon_;
         if (distant && !assets::is_water_type(camera_region_)) {
             portable_horizon_->append(draws, vp, camera_.position, input.haze.length, weather_look_.storm);
@@ -57,16 +59,24 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         if (input.modern && world_objects_) world_objects_->prepared_fires(moving_fires_);
         update_market_hidden(in_game);
         lap.mark("objects draw");
-        // Where the characters begin and their first blended part: the target rings' depth copy and their place.
+        // Where the characters go (rhi::Actors, drawn by the module): the target rings' depth copy and their place.
         const auto actors_begin = draws.size();
-        if (portable_actors_ && (in_game || pre_game_world_)) {
+        const bool actors = portable_actors_ && (in_game || pre_game_world_);
+        if (actors) {
             const auto& world = pre_game ? *pre_game_world_ : conn_->world();
             portable_actors_->set_actor_clip(game::actor_clip_distance(actor_clip_plane_, far_plane));
             portable_actors_->set_hidden_spawns(&market_hidden_);
             portable_actors_->set_camera_view(camera_.view());
-            portable_actors_->append(draws, vp, camera_.position, world,
-                                     pre_game ? pre_game_hidden_id() : hidden_spawn(), seconds, input.modern, &lap);
+            // As Vulkan's ActorRenderer: those within the shadow clip cast, and are posed for the sun out of view.
+            const bool sun = input.modern && display_.scene_options().shadow_size > 0;
+            portable_actors_->set_shadow_reach(camera_.position, game::shadow_clip_distance(shadow_clip_plane_), sun);
+            portable_actors_->set_zone_lights(zone_ ? std::span<const assets::PointLight>(zone_->lights)
+                                                    : std::span<const assets::PointLight>{});
+            portable_actors_->append(vp, camera_.position, world, pre_game ? pre_game_hidden_id() : hidden_spawn(),
+                                     seconds, &lap);
+            portable_actors_->draws(draws, input.modern); // a module without rhi::Actors: skinned on the CPU
         }
+        // Their first blended draw (the CPU path's; with rhi::Actors there are none): the rings' place.
         auto actors_blended = actors_begin;
         while (actors_blended < draws.size() && (draws[actors_blended].blend == render::rhi::Blend::Opaque ||
                                                   draws[actors_blended].blend == render::rhi::Blend::Cutout))
@@ -145,7 +155,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                 const auto mood = world_detail_.grade(glm::vec4(grade.tint, grade.saturation), fog);
                 grade = {glm::vec3(mood), mood.w};
             }
-            flora_lighting = lighting;
+            world_lighting = lighting;
             render::PortableSkyFrame atmosphere;
             if (show_sky && portable_sky_ && !(zone_ && render::horizon_open_below(zone_->name))) {
                 atmosphere = {portable_sky_->sky_index(), volumetric_clouds_, sky_hour,
@@ -158,7 +168,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             atmosphere.shafts = input.outdoor && show_sky;
             passes = portable_effects_.compose(draws, *portable_zone_, instances, camera_, projection, width, height, seconds,
                                                display_.scene_options(), lighting, grade, sky, weather_look_.storm,
-                                               atmosphere);
+                                               atmosphere, actors);
             lap.mark("lighting and effects");
         }
         // The module draws the rings as Vulkan does (render/target_ring.h). Modern lighting moved the draws: every
@@ -167,37 +177,59 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         std::uint32_t draw_at = static_cast<std::uint32_t>(actors_blended);
         if (passes) {
             draw_at = portable_effects_.blended_begin();
-            world_end = std::min(portable_effects_.composed_index(actors_begin), draw_at);
+            world_end = std::min(portable_effects_.composed_before(actors_begin), draw_at);
         }
         target.rings = portable_target_rings(in_game, vp, far_plane, ring_haze, seconds, world_end, draw_at);
         lap.mark("target rings");
-        if (grass_ && portable_flora_) {
-            // The flora's lighting block as the Vulkan frame fills it (client_app_vulkan.cpp): the modern lighting
-            // with its wind, clock, shadows and marks; in the classic lighting the scene's one light.
+        const bool flora = grass_ && portable_flora_;
+        if (flora || actors) {
+            // The flora's and the characters' lighting block as the Vulkan frame fills it (client_app_vulkan.cpp):
+            // the modern lighting with its wind, clock, shadows and marks; in the classic lighting the scene's one
+            // light.
             if (input.modern) {
-                flora_lighting.wind = render::wind_at(seconds, weather_look_.storm);
-                render::set_screen(flora_lighting, camera_.near_plane, far_plane, size.width, size.height, seconds);
-                portable_effects_.atlas_shadows(flora_lighting);
-                if (in_game && display_.scene_options().quality.world_fx) write_world_marks(flora_lighting);
+                world_lighting.wind = render::wind_at(seconds, weather_look_.storm);
+                render::set_screen(world_lighting, camera_.near_plane, far_plane, size.width, size.height, seconds);
+                portable_effects_.atlas_shadows(world_lighting);
+                if (in_game && display_.scene_options().quality.world_fx) write_world_marks(world_lighting);
             } else {
                 const float ambient = static_cast<float>(ambient_light_) / 100.0f;
                 auto scene_light = input.light;
                 scene_light.special_ambient *= ambient;
-                flora_lighting = scene_lighting(scene_light, render::daylight(sky_hour, input.outdoor, moon_phase_,
+                world_lighting = scene_lighting(scene_light, render::daylight(sky_hour, input.outdoor, moon_phase_,
                                                                               blood_moon_, ambient));
-                flora_lighting.camera = glm::vec4(camera_.position, 1.0f);
+                world_lighting.camera = glm::vec4(camera_.position, 1.0f);
             }
             const game::IsoReveal reveal = iso_reveal();
-            flora_lighting.reveal_origin = reveal.origin;
-            flora_lighting.reveal_axis = reveal.axis;
-            flora_lighting.reveal_shape = reveal.shape;
-            flora_lighting.reveal_roof = reveal.roof;
+            world_lighting.reveal_origin = reveal.origin;
+            world_lighting.reveal_axis = reveal.axis;
+            world_lighting.reveal_shape = reveal.shape;
+            world_lighting.reveal_roof = reveal.roof;
+        }
+        const bool materials = input.modern && display_.scene_options().quality.materials;
+        if (flora) {
             update_flora_pushers(in_game);
             portable_flora_->set_pushers(flora_pushers_);
-            const bool materials = input.modern && display_.scene_options().quality.materials;
-            target.flora = portable_flora_->build(vp, camera_.position, seconds, flora_lighting, input.modern, materials);
+            target.flora =
+                portable_flora_->build(vp, camera_.position, seconds, world_lighting, input.modern, materials);
             portable_flora_->set_draw_at(draw_at); // with the rings: after the opaque characters
             lap.mark("flora draw");
+        }
+        if (actors) {
+            // The characters (render/portable_actors.h): the opaque ones after the world, the rest after the flora.
+            render::ActorScene scene;
+            scene.lighting = &world_lighting;
+            scene.view = input.view;
+            scene.opaque_at = world_end;
+            scene.translucent_at = draw_at;
+            if (passes) {
+                scene.cascades = portable_effects_.shadow_views();
+                scene.mirror = portable_effects_.mirror_view();
+            }
+            scene.lamps = display_.scene_options().actor_lamps;
+            scene.dye_boost = dye_boost_;
+            scene.materials = materials;
+            target.actors = portable_actors_->finish(scene);
+            lap.mark("actors finish");
         }
     }
     target.effects = passes;

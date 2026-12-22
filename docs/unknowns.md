@@ -204,6 +204,13 @@ Short entries stay on one line.
   - Settle: play on Windows with AMD, Intel and NVIDIA: login, zoning, crowds, resizing, full screen, a driver reset,
     and frame times beside Vulkan's.
 
+- **Direct3D 12 characters' faces** `player`
+  - Unknown: which winding Direct3D 12 sees as front for the characters' one-sided parts. Vulkan culls their back faces
+    (its EQ winding, the opposite for EQG meshes); the module draws both sides (`d3d12/actor_pipelines.inc`), which a
+    closed body's depth hides but a blended part (a cloak, hair) shows from behind.
+  - Settle: on Windows, a translucent cloak and an EQG model seen from behind, beside Vulkan; then cull with the winding
+    that matches.
+
 - **OpenGL** `player`
   - Unknown: how the experimental renderer (docs/graphics.md "OpenGL") does on the old graphics cards it is for, and on
     Windows drivers.

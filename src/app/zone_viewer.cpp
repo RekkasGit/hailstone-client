@@ -331,6 +331,7 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
         const float clear[4]{background.x, background.y, background.z, 1.0f};
         const render::rhi::Effects* passes = nullptr;
         const render::rhi::Flora* flora = nullptr;
+        const render::rhi::Actors* actors = nullptr;
         if (scene) {
             const auto scene_light = viewer_light(viewer_fog, sky_hour, *zone, fog_frame);
             scene->set_scene_light(scene_light);
@@ -364,7 +365,11 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
             if (foliage && !waiting && frame + 1 == limit && !opts.screenshot.empty())
                 foliage->prewarm(vp, camera.position);
             if (crowd) {
-                crowd->actors->append(draws, vp, camera.position, crowd->world, 0, seconds, opts.modern);
+                // Every character casts (no shadow clip), posed for the sun out of view with modern lighting.
+                crowd->actors->set_shadow_reach(camera.position, 0.0f, opts.modern);
+                crowd->actors->set_zone_lights(zone->lights);
+                crowd->actors->append(vp, camera.position, crowd->world, 0, seconds);
+                crowd->actors->draws(draws, opts.modern); // a module without rhi::Actors: skinned on the CPU
                 if (waiting && crowd->actors->ready()) {
                     crowd->dressing = false;
                     log::info("Renderer crowd ready with {} instances", crowd->actors->instances());
@@ -421,17 +426,40 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
                 atmosphere.far_plane = far_plane;
                 atmosphere.shafts = fog_frame.sky;
                 passes = effects.compose(draws, *scene, instances, camera, proj, w, h, seconds, scene_options,
-                                         lighting, grade, day, look.storm, atmosphere);
+                                         lighting, grade, day, look.storm, atmosphere, crowd != nullptr);
+                // The flora's and the characters' lighting as the client's (client_app_portable.cpp).
+                lighting.wind = render::wind_at(seconds, look.storm);
+                render::set_screen(lighting, camera.near_plane, far_plane, static_cast<std::uint32_t>(w),
+                                   static_cast<std::uint32_t>(h), seconds);
+                effects.atlas_shadows(lighting);
                 if (foliage) {
                     // The flora as the client draws it (render/portable_flora.h), after every solid draw.
-                    lighting.wind = render::wind_at(seconds, look.storm);
-                    render::set_screen(lighting, camera.near_plane, far_plane, static_cast<std::uint32_t>(w),
-                                       static_cast<std::uint32_t>(h), seconds);
-                    effects.atlas_shadows(lighting);
                     flora = foliage->build(vp, camera.position, seconds, lighting, true,
                                            scene_options.quality.materials);
                     foliage->set_draw_at(effects.blended_begin());
                 }
+                if (crowd) {
+                    render::ActorScene actor_scene;
+                    actor_scene.lighting = &lighting;
+                    actor_scene.view = fog_frame.view;
+                    actor_scene.opaque_at = effects.composed_before(instances);
+                    actor_scene.translucent_at = effects.blended_begin();
+                    actor_scene.cascades = effects.shadow_views();
+                    actor_scene.mirror = effects.mirror_view();
+                    actor_scene.lamps = scene_options.actor_lamps;
+                    actor_scene.materials = scene_options.quality.materials;
+                    actors = crowd->actors->finish(actor_scene);
+                }
+            } else if (crowd) {
+                // The classic lighting: the scene's one light (as the client's classic flora and characters).
+                const auto classic = render::make_scene_lighting(scene_light, {}, 0, render::LightingMode::Classic,
+                                                                 render::daylight(sky_hour, outdoor, phase, blood));
+                render::ActorScene actor_scene;
+                actor_scene.lighting = &classic;
+                actor_scene.view = fog_frame.view;
+                actor_scene.opaque_at = static_cast<std::uint32_t>(instances);
+                actor_scene.translucent_at = actor_scene.opaque_at;
+                actors = crowd->actors->finish(actor_scene);
             }
         }
         if (layer) {
@@ -444,7 +472,8 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
         }
         const bool capture = !waiting && frame + 1 == limit && !opts.screenshot.empty();
         if (capture) pixels.resize(std::size_t(width) * height * 4);
-        if (!renderer->present(width, height, draws, clear, pixels, passes, nullptr, flora) || waiting) continue;
+        if (!renderer->present(width, height, draws, clear, pixels, passes, nullptr, flora, actors) || waiting)
+            continue;
         presented = Clock::now();
         ++frame;
         if (capture) {
