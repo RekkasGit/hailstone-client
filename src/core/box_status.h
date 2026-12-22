@@ -114,8 +114,6 @@ public:
                 Clock::duration interval);
     // The account's running window's status in `dir` as last read; nullopt when none runs (or not read yet).
     std::optional<BoxStatus> live(const std::filesystem::path& dir, std::string_view username) const;
-    // The last read looked for the account (live()'s nullopt then means none runs, not "not read yet").
-    bool read(const std::filesystem::path& dir, std::string_view username) const;
     // Forgets what was read (a window started again: its old status is not the new one's); the next update() reads.
     void clear() {
         last_.clear();

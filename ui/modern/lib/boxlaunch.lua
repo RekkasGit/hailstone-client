@@ -1,6 +1,6 @@
--- A box set's launch (hs.BoxLaunch, app/box_launcher.h): its windows, each one's state and its buttons. Drawn by the
--- login screen's Box set card (its Launch tab) and by the in-game Box Set window (boxlaunch.lua), from the window
--- that started the set.
+-- A box set's windows (hs.BoxLaunch, app/box_view.h): this window's launch's and the set's others that run, each
+-- one's state and its buttons. Drawn by the login screen's Box set card (its Launch tab) and by the in-game Box Set
+-- window (boxlaunch.lua), in any window.
 --
 --   local BL = dofile("lib/boxlaunch.lua")
 --   BL.Summary(view, s)         -- "12 in the world, 4 loading, 56 waiting"

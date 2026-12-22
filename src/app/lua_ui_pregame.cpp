@@ -1283,8 +1283,8 @@ int LoginDo(lua_State* L) {
 
 // ---------------------------------------------------------------- box set launch
 
-// view = hs.BoxLaunch([revision])   -- the box set launched from this window (app/box_launcher.h), on any screen;
-// nil when there is none. revision: as hs.LoginScreen's.
+// view = hs.BoxLaunch([revision])   -- the box set's windows (app/box_view.h): this window's launch's, then the
+// set's others that run, whichever window started them; on any screen; nil when there are none. revision: as hs.LoginScreen's.
 // view: revision, set (its name), queued (windows still wait: Stop can go), canAttach (this window can show a box:
 //   a display login, not a window playing a character of its own), waiting, loading, inWorld, failed,
 //   rows {username, character, world, tag, state ("waiting", "starting", "loggingIn", "retrying", "serverSelect",

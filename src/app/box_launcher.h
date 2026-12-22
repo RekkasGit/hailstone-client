@@ -46,12 +46,11 @@ public:
         std::string note;
         bool self = false;  // this window plays it
         int process = -1;   // the caller's id for its process (-1 none)
-        bool found = false; // a headless box another window started, found running (adopt()): no process of ours
         int launches = 0;
         bool quit_sent = false;
         bool skipped = false; // left out of this launch (Skip, Stop)
         Clock::time_point started{};
-        bool running() const { return process >= 0 || found; }
+        bool running() const { return process >= 0; }
     };
 
     // A new launch of `set`'s entries that are on. With `self_plays`, the first that is not a box (headless) is this
@@ -63,13 +62,6 @@ public:
     // launch yet this becomes one of `set`; an entry already in the launch waits to start again (as relaunch()). The
     // set's pacing, background_fps and relaunch apply from here on. Returns how many now wait to start.
     std::size_t add(const BoxSet& set, const std::vector<std::size_t>& entries, std::string_view self_account);
-    // Takes in `set`'s entries whose accounts are in `running`: headless boxes another window started (found by their
-    // locks), which this window can show. With no launch yet this becomes one of `set`; a launch of another set, or an
-    // account already in this one, is left as it is. Nothing of theirs is started or relaunched. Returns how many
-    // were added.
-    std::size_t adopt(const BoxSet& set, const std::vector<std::string>& running);
-    // A found box's lock is gone: it ended (no exit code to read).
-    void lost(std::size_t i);
     void clear() { windows_.clear(); }
 
     const std::vector<Window>& windows() const { return windows_; }

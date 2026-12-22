@@ -418,11 +418,19 @@ states at once, its own and the copy, and every system that reads `conn_` would 
 removes that case by making the played character a box too. Until then a window in the world does not attach.
 
 Such a window (a normal login, `ClientApp::plays_own_character`) does not hold the display lock either, so that
-another window, a display login, can take it: started on its own, that window's login screen finds the selected set's
-running headless boxes by their locks and stream links (`BoxLauncher::adopt`), lists them in its launch panel and
-attaches to them. A box found that way is no process of the window's: its end is its lock gone. The normal login's
-launch panel greys out Attach; its Camp, Enter world and Close reach its boxes through their command files
-(`BoxLogin::launcher_command`: `quit`, `camp`, `enter <character>`).
+another window, a display login, can take it and show the boxes.
+
+**Running boxes are a shared view** (`app/box_view.h`, decided 2026-12-22). Every window sees a set's windows the same
+way, whichever window started them: its own launch's first (`BoxLauncher`: what it started, its start queue and its
+crash restarts, the only things that need the processes' handles), then the set's other accounts that run, found by
+their status files and locks (`box_view_rows`). The set is the window's launch's, else its Box Set window's in the
+world, else the login screen's (`ClientApp::box_view_set`); its accounts' status files are read every few seconds.
+Listing, attaching, camping, entering the world and closing need nothing more than that: the status says the state,
+the lock that it runs, and the stream link or the command file (`BoxLogin::launcher_command`: `quit`, `camp`,
+`enter <character>`) takes the commands. A window that did not start a box lists it only while it runs, and cannot
+start it again after a crash (its process is not its own). The launch panel, the Box Set window's Logged in
+characters, `/hsbox`, the display's boxes and the attachable list all read the view. A normal login's Attach is
+greyed out.
 
 **Who owns the attached copy (proposed): the frame.** The copy is built and kept on the `BoxCopies` worker (2e). On
 attach, once it is valid, the worker hands it to the frame, which then applies that box's stream itself, between frames,

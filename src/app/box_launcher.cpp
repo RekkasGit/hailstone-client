@@ -85,35 +85,6 @@ std::size_t BoxLauncher::add(const BoxSet& set, const std::vector<std::size_t>& 
     return waiting;
 }
 
-std::size_t BoxLauncher::adopt(const BoxSet& set, const std::vector<std::string>& running) {
-    if (!windows_.empty() && !iequals(set_.name, set.name)) return 0;
-    if (windows_.empty()) {
-        set_ = set;
-        any_started_ = false;
-    }
-    std::size_t added = 0;
-    for (const auto& e : set.entries) {
-        if (find_account(e.username)) continue;
-        if (std::none_of(running.begin(), running.end(), [&](const std::string& u) { return iequals(u, e.username); }))
-            continue;
-        Window w;
-        w.entry = e;
-        w.entry.headless = true; // (found by its stream link: a box, whatever the set says now)
-        w.found = true;
-        w.state = BoxWindowState::Starting; // (its status follows, report())
-        windows_.push_back(std::move(w));
-        ++added;
-    }
-    return added;
-}
-
-void BoxLauncher::lost(std::size_t i) {
-    if (i >= windows_.size() || !windows_[i].found) return;
-    Window& w = windows_[i];
-    w.found = false;
-    w.state = BoxWindowState::Exited;
-}
-
 bool BoxLauncher::queued() const {
     return std::any_of(windows_.begin(), windows_.end(),
                        [](const Window& w) { return w.state == BoxWindowState::Waiting && !w.skipped; });

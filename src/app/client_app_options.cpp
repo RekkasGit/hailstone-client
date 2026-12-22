@@ -414,7 +414,7 @@ void ClientApp::apply_light_tweaks(const LightTweaks& v) {
 
 std::vector<std::string> ClientApp::option_choices(std::string_view name) const {
     std::vector<std::string> out;
-    if (name == "box_attachable") return box_launcher_.empty() ? out : ui::box_attachable_names(box_launch_view_);
+    if (name == "box_attachable") return ui::box_attachable_names(box_launch_view_);
     // Light Tweaks (app/light_tweaks.h): each preset, then Custom (the sliders matching none).
     if (name == "light_tweaks") {
         for (const auto& p : kLightTweakPresets) out.emplace_back(p.name);
@@ -488,8 +488,7 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     if (o == "box_attachable") {
         // (the value: how many can be attached to now; it changing sends the choices too)
         int n = 0;
-        if (!box_launcher_.empty())
-            for (const auto& name : ui::box_attachable_names(box_launch_view_)) n += name.empty() ? 0 : 1;
+        for (const auto& name : ui::box_attachable_names(box_launch_view_)) n += name.empty() ? 0 : 1;
         return n;
     }
     // Hailstone: the server's [qol] over the QoL tab's options (app/qol_policy.h): 0 while it turns one off.
@@ -680,7 +679,7 @@ void ClientApp::set_option_value(std::string_view o, int v) {
     if (o == "box_attachable") {
         // Attach to launch row v, when it can be attached to now (checked again here: a box's list may be a little
         // late), as the Box Set window's Attach: run at the next update_box_launch, never inside the call that asked.
-        if (box_launcher_.empty() || v < 0 || v >= static_cast<int>(box_launch_view_.rows.size())) return;
+        if (v < 0 || v >= static_cast<int>(box_launch_view_.rows.size())) return;
         if (ui::box_attach_row(box_launch_view_, box_launch_view_.rows[static_cast<std::size_t>(v)].character) != v) {
             log::info("box: {} cannot be attached to now",
                       box_launch_view_.rows[static_cast<std::size_t>(v)].character);

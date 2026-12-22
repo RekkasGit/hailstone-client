@@ -561,6 +561,7 @@ add_library(hailstone_engine STATIC
   src/app/startup_error.cpp
   src/app/login_launch.cpp
   src/app/box_launcher.cpp
+  src/app/box_view.cpp
   src/app/hsbox_command.cpp
   src/app/box_app.cpp
   src/app/box_streamer.cpp
@@ -1611,6 +1612,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/automation_test.cpp
     tests/autoexec_test.cpp
     tests/box_launcher_test.cpp
+    tests/box_view_test.cpp
     tests/hsbox_command_test.cpp
     tests/box_sets_test.cpp
     tests/loop_wake_test.cpp

@@ -35,14 +35,15 @@ TEST_CASE("/hsbox: its forms, ignoring case and spacing; anything else is its us
 }
 
 TEST_CASE("/hsbox: a name picks its character's window, else its account's; a character wins") {
-    std::vector<BoxLauncher::Window> ws(3);
+    // (a view row's character: as it plays, else its set's entry's: app/box_view.h)
+    std::vector<BoxViewRow> ws(3);
     ws[0].entry.username = "acct0";
-    ws[0].entry.character = "Setname"; // (not played yet: the set's)
+    ws[0].entry.character = ws[0].character = "Setname"; // (not played yet: the set's)
     ws[1].entry.username = "acct1";
     ws[1].entry.character = "Old";
     ws[1].character = "Toon01"; // as it plays now
     ws[2].entry.username = "toon01"; // an account named as another's character
-    ws[2].entry.character = "Other";
+    ws[2].entry.character = ws[2].character = "Other";
 
     CHECK(find_box_window(ws, "TOON01") == std::size_t{1}); // the character, before the account of that name
     CHECK(find_box_window(ws, "setname") == std::size_t{0});

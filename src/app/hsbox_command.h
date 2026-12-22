@@ -13,7 +13,7 @@
 #include <string_view>
 #include <vector>
 
-#include "app/box_launcher.h"
+#include "app/box_view.h"
 
 namespace hailstone::app {
 
@@ -29,8 +29,8 @@ struct HsboxCommand {
 // The words after /hsbox, ignoring case; Usage when they are not one of the forms above.
 HsboxCommand parse_hsbox(std::string_view args);
 
-// The launch's window `name` names: its character (as it plays, else its set's entry's) or else its account, ignoring
-// case. A character wins over an account of the same name.
-std::optional<std::size_t> find_box_window(const std::vector<BoxLauncher::Window>& windows, std::string_view name);
+// The set's window `name` names (a row of app/box_view.h's view): its character (as it plays, else its set's
+// entry's) or else its account, ignoring case. A character wins over an account of the same name.
+std::optional<std::size_t> find_box_window(const std::vector<BoxViewRow>& windows, std::string_view name);
 
 } // namespace hailstone::app

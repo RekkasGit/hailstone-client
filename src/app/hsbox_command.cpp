@@ -36,12 +36,10 @@ HsboxCommand parse_hsbox(std::string_view args) {
     return {};
 }
 
-std::optional<std::size_t> find_box_window(const std::vector<BoxLauncher::Window>& windows, std::string_view name) {
+std::optional<std::size_t> find_box_window(const std::vector<BoxViewRow>& windows, std::string_view name) {
     if (name.empty()) return std::nullopt;
-    for (std::size_t i = 0; i < windows.size(); ++i) {
-        const auto& w = windows[i];
-        if (iequals(!w.character.empty() ? w.character : w.entry.character, name)) return i;
-    }
+    for (std::size_t i = 0; i < windows.size(); ++i)
+        if (iequals(windows[i].character, name)) return i;
     for (std::size_t i = 0; i < windows.size(); ++i)
         if (iequals(windows[i].entry.username, name)) return i;
     return std::nullopt;

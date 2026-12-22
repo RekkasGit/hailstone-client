@@ -36,6 +36,7 @@
 #include "app/box_remote_input.h"
 #include "app/box_frame_cost.h"
 #include "app/box_launcher.h"
+#include "app/box_view.h"
 #include "app/window_desc.h"
 #include "app/automation.h"
 #include "app/progress_ui.h"
@@ -1397,6 +1398,9 @@ private:
     std::optional<std::string> cannot_show_box() const;
     // This window plays a character of its own (a normal login): it neither shows a box nor holds the display.
     bool plays_own_character() const;
+    // The set the windows' view shows (app/box_view.h), and its server's id: this window's launch's, else the Box Set
+    // window's in the world, else the login screen's. nullopt: none.
+    std::optional<BoxSet> box_view_set(std::string& server_id) const;
     bool showing_box() const { return box_shown_.has_value(); }
     // The box's character follows its own state: the window's body is not stepped, the camera placed behind it.
     void follow_box_player(float dt);
@@ -2213,6 +2217,7 @@ private:
     // screen's running accounts, and the in-game box set window's.
     BoxStatusWatch box_launch_watch_, box_online_watch_, box_pick_watch_;
     ui::BoxLaunchView box_launch_view_;
+    std::vector<BoxViewRow> box_view_; // its rows (app/box_view.h): box_launch_view_.rows and the actions index both
     // The display's end for the set's headless boxes (app/box_copies.h, docs/research/headless-boxes.md step 2e),
     // while one of them runs: display.lock held in its folder, display.stream written, and every box's own state and
     // the kept copy gathered on a worker. Which box's copy is kept is the attach's (step 3): none yet.

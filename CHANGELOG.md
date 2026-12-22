@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Box sets: every window now lists the set's running windows and boxes, whichever window started them: in the Box Set window's Logged in characters, the login screen's launch panel and `/hsbox`. A normal login can Camp, Enter world and Close them (its Attach stays greyed out). Only the window that started a box can start it again after a crash. Before, a window listed only what it had started itself, so a normal login that had not started the boxes showed none.
 - Login screen: Settings (More options on the Gamepad interface) now has Display mode and Resolution, as Options has in the world: windowed, borderless or fullscreen, and the window's size or the screen mode, applied at once.
 - Graphics: entering the world as a character whose Advanced rendering settings differ from the shared ones now uses the character's at once, behind the loading screen. Before, the game kept the login screen's until Apply, and Options showed Apply for a change you never made (noticed after switching the window to borderless).
 - Group and raid windows: a double click on a member a box plays attaches this window to that box, and the member's right-click menu has **Attach to** at the top. Both only for a running box in the world that this window can show (a display login, not a window playing its own character).
