@@ -8,6 +8,7 @@
 #include "core/atomic_file.h"
 #include "core/log.h"
 #include "platform/crash_log.h"
+#include "platform/thread_name.h"
 
 namespace hailstone::nav {
 
@@ -71,6 +72,7 @@ std::filesystem::path ZoneNav::cache_name(std::string_view zone) {
 }
 
 void ZoneNav::work() {
+    platform::name_thread("path finder");
     platform::CrashStack crash_stack;
     for (;;) {
         Job job;

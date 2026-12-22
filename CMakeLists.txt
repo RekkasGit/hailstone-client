@@ -245,6 +245,7 @@ add_library(hailstone_runtime SHARED
   src/platform/process.cpp
   src/platform/shared_file.cpp
   src/platform/shared_library.cpp
+  src/platform/thread_name.cpp
   src/render/actor_lamps.cpp
   src/render/actor_layers.cpp
   src/render/actor_packs.cpp
@@ -1824,6 +1825,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/work_budget_test.cpp
     tests/latest_jobs_test.cpp
     tests/worker_pool_test.cpp
+    tests/thread_name_test.cpp
     tests/precise_sleep_test.cpp
     tests/scene_lanes_test.cpp
     tests/animation_track_test.cpp

@@ -80,7 +80,7 @@ private:
     static void work_on(Batch& batch);
     static void run_task(Task::State& state);
     bool steal(const Task::State* state); // takes the task off the queue if no worker has started it
-    void loop();
+    void loop(unsigned index);
 
     std::mutex mutex_;
     std::condition_variable wake_;

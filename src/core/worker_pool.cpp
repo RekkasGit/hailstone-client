@@ -1,8 +1,10 @@
 #include "core/worker_pool.h"
 
 #include <algorithm>
+#include <string>
 
 #include "platform/crash_log.h"
+#include "platform/thread_name.h"
 
 namespace hailstone::core {
 
@@ -36,7 +38,7 @@ struct WorkerPool::Task::State {
 
 WorkerPool::WorkerPool(unsigned workers) {
     threads_.reserve(workers);
-    for (unsigned i = 0; i < workers; ++i) threads_.emplace_back([this] { loop(); });
+    for (unsigned i = 0; i < workers; ++i) threads_.emplace_back([this, i] { loop(i); });
 }
 
 WorkerPool::~WorkerPool() {
@@ -142,7 +144,8 @@ bool WorkerPool::steal(const Task::State* state) {
     return true;
 }
 
-void WorkerPool::loop() {
+void WorkerPool::loop(unsigned index) {
+    platform::name_thread(("worker " + std::to_string(index + 1)).c_str());
     platform::CrashStack crash_stack;
     tl_on_worker = true;
     std::unique_lock lock(mutex_);

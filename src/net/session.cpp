@@ -20,6 +20,7 @@
 #include "net/reliable_channel.h"
 #include "net/session_codec.h"
 #include "platform/crash_log.h"
+#include "platform/thread_name.h"
 #include "platform/udp_socket.h"
 
 // Client side of the SOE session protocol. Wire format and timings:
@@ -300,6 +301,7 @@ private:
 
     // UdpManagerThread: service the session every service_interval until it closes.
     void service_loop() {
+        platform::name_thread("network");
         platform::CrashStack crash_stack;
         std::unique_lock lock(mutex_);
         while (!stop_ && state_ != SessionState::Disconnected) {

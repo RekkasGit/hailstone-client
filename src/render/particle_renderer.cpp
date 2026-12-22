@@ -178,7 +178,7 @@ void ParticleRenderer::request_textures(const game::ParticleSystem& particles) {
         if (d.texture_frames.empty()) request(d.texture);
         else for (const auto& name : d.texture_frames) request(name);
     }
-    if (!wanted.empty() && !loader_) loader_ = std::make_unique<core::LatestJobs<std::string, LoadedParticleTexture>>();
+    if (!wanted.empty() && !loader_) loader_ = std::make_unique<core::LatestJobs<std::string, LoadedParticleTexture>>("particle images");
     for (const std::string& name : wanted) {
         std::optional<std::vector<std::byte>> zone_bytes;
         TextureReader late; // read in the job (reader_any_thread_)

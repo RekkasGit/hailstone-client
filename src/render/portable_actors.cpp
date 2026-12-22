@@ -584,7 +584,7 @@ struct PortableActors::State {
     };
     std::unique_ptr<Viewer> viewer;
     Loader loader;
-    core::LatestJobs<std::uint32_t, std::shared_ptr<Geometry>> jobs;
+    core::LatestJobs<std::uint32_t, std::shared_ptr<Geometry>> jobs{"actor models"};
 
     State(Renderer& r, std::shared_ptr<const Library> lib)
         : renderer(r), library(std::move(lib)), gpu(renderer.draws_actors()) {

@@ -10,6 +10,7 @@
 #include "core/path_utf8.h"
 #include "core/program_thread.h"
 #include "platform/process.h"
+#include "platform/thread_name.h"
 
 namespace hailstone::core {
 
@@ -327,6 +328,7 @@ std::optional<std::string> FileWriter::queued_text(const std::filesystem::path& 
 // ---------------------------------------------------------------- the thread
 
 void FileWriter::run_thread() {
+    platform::name_thread("file writer");
     std::unique_lock lock(mutex_);
     for (;;) {
         const auto now = Clock::now();
@@ -374,6 +376,7 @@ void FileWriter::run_thread() {
 // The reader: read jobs in the order handed over, apart from the writes. Drained at stop, so no future the frame
 // polls is left without its result.
 void FileWriter::run_reader() {
+    platform::name_thread("file reader");
     std::vector<std::function<void()>> batch;
     std::unique_lock lock(read_mutex_);
     for (;;) {

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "platform/crash_log.h"
+#include "platform/thread_name.h"
 
 namespace hailstone::core {
 
@@ -31,7 +32,8 @@ class LatestJobs {
 public:
     using Work = std::function<Result()>;
 
-    LatestJobs() : thread_([this] { run(); }) {}
+    // `name`: the thread's (platform/thread_name.h), static storage.
+    explicit LatestJobs(const char* name = "jobs") : name_(name), thread_([this] { run(); }) {}
     ~LatestJobs() { stop(); }
     LatestJobs(const LatestJobs&) = delete;
     LatestJobs& operator=(const LatestJobs&) = delete;
@@ -144,6 +146,7 @@ private:
     }
 
     void run() {
+        platform::name_thread(name_);
         platform::CrashStack crash_stack;
         std::unique_lock lock(mutex_);
         int burst = 0;
@@ -188,6 +191,7 @@ private:
         idle_.notify_all();
     }
 
+    const char* name_;
     mutable std::mutex mutex_; // guards everything below but thread_
     std::condition_variable wake_, idle_;
     std::deque<Job> queue_;

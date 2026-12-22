@@ -154,6 +154,7 @@
 #include "platform/child_processes.h"
 #include "platform/credentials.h"
 #include "platform/paths.h"
+#include "platform/thread_name.h"
 #include "platform/window.h"
 #include "render/ambient_probe.h"
 #include "render/atmosphere.h"
@@ -415,6 +416,7 @@ public:
         if (opts_.login_launch.token_requested) {
             start_token_login(named_server, eqhost);
             token_login_worker.thread = std::thread([pending = login_.get(), &token_login_worker] {
+                platform::name_thread("token login");
                 try {
                     while (!token_login_worker.stop.load(std::memory_order_relaxed)) {
                         pending->update();

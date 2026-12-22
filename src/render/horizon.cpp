@@ -14,6 +14,7 @@
 
 #include "core/ascii_case.h"
 #include "core/byte_io.h"
+#include "platform/thread_name.h"
 
 namespace hailstone::render {
 
@@ -735,7 +736,11 @@ HorizonTerrain horizon_terrain(const HorizonField& g) {
         const int threads = std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, 8);
         std::vector<std::thread> pool;
         const int per = (ny + threads - 1) / threads;
-        for (int k0 = per; k0 < ny; k0 += per) pool.emplace_back(rows, k0, std::min(ny, k0 + per));
+        for (int k0 = per; k0 < ny; k0 += per)
+            pool.emplace_back([&rows, k0, k1 = std::min(ny, k0 + per)] {
+                platform::name_thread("horizon");
+                rows(k0, k1);
+            });
         rows(0, std::min(ny, per));
         for (auto& th : pool) th.join();
     }

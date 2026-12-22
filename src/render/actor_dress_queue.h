@@ -116,7 +116,7 @@ private:
     Ready& ready_;
     std::unordered_map<const assets::CharacterModel*, std::vector<Job>> groups_;
     std::unordered_map<std::uint32_t, Job> requests_;
-    Worker worker_;
+    Worker worker_{"appearances"};
 };
 
 } // namespace hailstone::render
