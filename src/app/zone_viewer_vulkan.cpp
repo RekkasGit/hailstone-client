@@ -589,6 +589,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
         std::optional<glm::vec3> water_color; // under water (render::set_underwater)
         std::optional<render::ZoneFogView> zone_fog; // the fog past the zone's edge (render/zone_fog.h)
         render::SkyFrame sky_frame{};
+        bool clouds_after_depth = false; // as the client
         const auto prepare_lighting = [&] {
             if (zone_renderer) {
                 // The lighting and the shadow cascades come before the scene.
@@ -724,7 +725,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
             }
         };
         const auto prepare_clouds = [&] {
-            // The sky this frame; its volumetric clouds are marched before the scene begins (as the client).
+            // The sky this frame; its volumetric clouds are marched as in the client.
             sky_frame = render::SkyFrame{sky_hour, t, horizon_haze};
             vk.gpu_pass(*f, "sky prepare (clouds)");
             if (zone_renderer && opts.modern) {
@@ -749,9 +750,13 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
                 sky_frame.to_light = day.to_light;
                 sky_frame.light = day.light;
                 sky_frame.sky_light = day.sky;
-                if (sky_renderer && fog_frame.sky)
+                if (sky_renderer && fog_frame.sky) {
+                    clouds_after_depth = render::cloud_mask_usable(
+                        zone_renderer->colour_after_opaque() || zone_renderer->background_after_prepass(),
+                        static_cast<std::uint32_t>(vk.scene_samples()), vk.scene_options().quality.atmosphere);
                     sky_renderer->prepare(*f, camera.projection(width, height, draw_view.far_plane), camera.view(),
-                                          sky_frame);
+                                          sky_frame, clouds_after_depth);
+                }
             }
             vk.gpu_mark(*f, "sky prepare (clouds)");
         };
@@ -826,6 +831,9 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
                 zone_renderer->draw_depth(*f, vp, camera.position, draw_view, t);
                 vk.gpu_mark(*f, "zone depth prepass");
                 if (zone_renderer->gpu_visibility()) zone_renderer->cull_opaque(*f);
+                if (clouds_after_depth && sky_renderer->clouds_waiting())
+                    vk.after_zone_depth(
+                        *f, [&](VkDescriptorImageInfo scene_depth) { sky_renderer->march_clouds(*f, scene_depth); });
             };
             const auto draw_zone = [&] {
                 if (!opts.modern) {

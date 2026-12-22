@@ -2798,6 +2798,10 @@ VkCommandBufferInheritanceRenderingInfo VkContext::scene_inheritance() const {
     return info;
 }
 
+bool VkContext::after_zone_depth(const FrameInfo& frame, const DepthPass& pass) {
+    return copy_opaque_scene(frame, false, "zone visibility", false, pass);
+}
+
 void VkContext::begin_translucent(const FrameInfo& frame, bool copy_color) {
     copy_opaque_scene(frame, copy_color && scene_options_.modern_lighting, "opaque resolve, copies", true);
 }

@@ -3,8 +3,8 @@
 // The modern sky (render/sky_renderer.h SkyFrame::atmosphere): the scattering of shaders/sky_scatter.glsl, read from
 // this frame's table (shaders/sky_lut.comp; kMarch: marched at each pixel instead). By night a dark sky and stars
 // turning with the sun's path. Near and below the horizon it goes into the haze, as the classic layers do
-// (shaders/sky.frag). The volumetric clouds (shaders/clouds.comp, marched before the scene) are blended over it;
-// without them their image is clear.
+// (shaders/sky.frag). The volumetric clouds (shaders/clouds.comp, marched before the scene or after the zone's depth
+// pre-pass) are blended over it; without them their image is clear.
 
 #extension GL_GOOGLE_include_directive : require
 

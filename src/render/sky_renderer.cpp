@@ -15,7 +15,6 @@
 #include "assets/texture_overrides.h"
 #include "core/game_dir.h"
 #include "core/log.h"
-#include "render/cloud_renderer.h"
 #include "render/horizon.h"
 #include "render/sky_lut.h"
 #include "render/vk_util.h"
@@ -501,9 +500,10 @@ void SkyRenderer::reset_cloud_history() {
 }
 
 void SkyRenderer::prepare(const FrameInfo& frame, const glm::mat4& projection, const glm::mat4& view,
-                          const SkyFrame& sky) {
+                          const SkyFrame& sky, bool clouds_after_depth) {
     table_ready_ = false;
     volumetric_ready_ = false;
+    pending_clouds_.reset();
     if (!(sky.atmosphere && has_atmosphere())) return;
     prepare_table(frame, sky);
     if (!sky.volumetric_clouds || volumetric_failed_) return;
@@ -515,10 +515,25 @@ void SkyRenderer::prepare(const FrameInfo& frame, const glm::mat4& projection, c
     c.ambient = sky.sky_light;
     c.storm = sky.storm;
     c.seconds = sky.real_seconds;
+    if (clouds_after_depth && (!resources_->clouds || resources_->clouds->wants_mask(frame.frame_slot)))
+        pending_clouds_ = c;
+    else
+        record_clouds(frame, c, nullptr);
+}
+
+void SkyRenderer::march_clouds(const FrameInfo& frame, VkDescriptorImageInfo depth) {
+    if (!pending_clouds_) return;
+    vk_.gpu_pass(frame, "sky prepare (clouds)");
+    record_clouds(frame, *pending_clouds_, &depth);
+    vk_.gpu_mark(frame, "sky prepare (clouds)");
+    pending_clouds_.reset();
+}
+
+void SkyRenderer::record_clouds(const FrameInfo& frame, const CloudFrame& clouds, const VkDescriptorImageInfo* depth) {
     try {
         if (!resources_->clouds) resources_->clouds = std::make_unique<CloudRenderer>(vk_, shader_dir_);
         if (vk_.device_lost()) return;
-        resources_->clouds->record(frame, c);
+        resources_->clouds->record(frame, clouds, depth);
         volumetric_ready_ = true;
     } catch (const DeviceLost&) {
         throw;

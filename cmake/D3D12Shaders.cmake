@@ -44,9 +44,11 @@ function(hailstone_dx12_shaders target)
   hailstone_compile_shader(flora_portable.frag shaders/flora.frag -DHAILSTONE_FLORA_TEXTURES=64
                            -DHAILSTONE_DISPLAY_CLASSIC=1)
   hailstone_compile_shader(lawn_portable.frag shaders/lawn.frag -DHAILSTONE_DISPLAY_CLASSIC=1)
-  # The sky here marches the atmosphere at each pixel: no table, so the variants without one.
+  # The sky here marches the atmosphere at each pixel and its clouds over the whole image: no table and no sky mask,
+  # so the variants without them.
   hailstone_compile_shader(atmosphere_march.frag shaders/atmosphere.frag -DHAILSTONE_SKY_MARCH_ONLY=1)
   hailstone_compile_shader(atmosphere_march.vert shaders/atmosphere.vert -DHAILSTONE_SKY_MARCH_ONLY=1)
+  hailstone_compile_shader(clouds_unmasked.comp shaders/clouds.comp -DHAILSTONE_NO_CLOUD_MASK=1)
   foreach(pass IN LISTS passes)
     set(model 50)
     set(flatten)
@@ -58,6 +60,9 @@ function(hailstone_dx12_shaders target)
       set(model 67)
       set(flatten COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${dir}/${pass}.hlsl"
           -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Space.cmake")
+    elseif(pass STREQUAL "clouds")
+      set(input "${HAILSTONE_SHADER_OUT}/clouds_unmasked.comp.spv")
+      set(profile cs_5_0)
     elseif(pass MATCHES "^cloud")
       set(input "${HAILSTONE_SHADER_OUT}/${pass}.comp.spv")
       set(profile cs_5_0)

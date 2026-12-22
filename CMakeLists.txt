@@ -1140,6 +1140,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/ray_lighting.comp
   shaders/cloud_noise.comp
   shaders/clouds.comp
+  shaders/cloud_mask.comp
   shaders/fg_synth.frag
   shaders/fg_composite.frag
   shaders/hud_cache.frag

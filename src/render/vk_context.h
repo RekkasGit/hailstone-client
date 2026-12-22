@@ -208,9 +208,7 @@ public:
     virtual void begin_translucent(const FrameInfo& frame, bool copy_color = true);
     // Read single-sample scene depth in a compute pass between dynamic renderings.
     using DepthPass = std::function<void(VkDescriptorImageInfo)>;
-    bool after_zone_depth(const FrameInfo& frame, const DepthPass& pass) {
-        return copy_opaque_scene(frame, false, "zone visibility", false, pass);
-    }
+    virtual bool after_zone_depth(const FrameInfo& frame, const DepthPass& pass);
     // Snapshot opaque-world depth for projectors before actors are drawn. The
     // later translucent split can refresh both opaque color and depth.
     virtual bool begin_depth_projectors(const FrameInfo& frame);

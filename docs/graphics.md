@@ -78,9 +78,10 @@ asks through `app/drawn_actors.h`, which either renderer's actors answer: the po
 renderer. Nameplates, missiles, the camera on a mount or sitting, `/facepick`, the ring's size and the effects on
 characters work the same with both. With modern
 lighting, `portable_effects.cpp` puts the shadow and reflection draws first and fills in `rhi::Effects`. The module
-(`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades, planar
-reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere marched at each pixel, without the table), volumetric clouds, ambient occlusion, bloom, SMAA,
-FSR 1 and a temporal resolve that follows the camera, and hardware MSAA.
+(`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades,
+planar reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere marched at each pixel,
+without the table), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA, FSR 1 and a
+temporal resolve that follows the camera, and hardware MSAA.
 
 What it leaves out or does more simply:
 
@@ -2280,6 +2281,15 @@ planet, ray-marched (`render/cloud_renderer.h`, `shaders/clouds.comp`), replacin
     reprojected from last frame. A fresh pixel blends in at a fifth (jitter averages out over about a second).
   - The history is thrown away (`render::cloud_history_stale`) when the sun or moon jumps more than 0.02 radians, the
     storm by more than 0.1, or the wind by more than 0.5 km.
+- **Only where sky shows** (after Schneider, "The Real-time Volumetric Superstorms of Horizon Forbidden West", GDC
+  2022): the march waits for the zone's depth pre-pass, and `shaders/cloud_mask.comp` marks the 8x8 tiles of the cloud
+  image (16x16 scene pixels) under which any pixel is still sky, and the tiles round them. The others are not marched,
+  and a history read that would weigh a texel of a tile unmarked last frame is marched anew. Not with MSAA, without the
+  pre-pass, in the isometric camera or with the clouds' ground shadow (`RenderQuality::atmosphere`): there every tile
+  is marched, before the scene, as `render::cloud_mask_usable` says.
+  Where it would not pay it is left out too (`render::CloudMaskChoice`): the mask pass counts its marked tiles, read
+  back two frames later without a wait, and above 45 % of them the march goes back before the scene until a count under
+  40 %, masking every 32nd frame to count again.
 - **Into the sky:** `shaders/atmosphere.frag` puts the clouds in front of the sky, stars, sun and moon. Far clouds
   thin out (exp(-distance / 45 km)); lightning lights them twice as much as clear air.
 - **Measured:** about 0.5 ms a frame over the painted clouds at 1280x720 on a mid-range GPU. The viewer's `--pan D`
