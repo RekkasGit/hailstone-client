@@ -201,6 +201,31 @@ TEST_CASE("first_equal_vertex: the lowest vertex with the same bytes, apart in a
     CHECK(render::first_equal_vertex({}).empty());
 }
 
+TEST_CASE("optimize_opaque_ranges: the same order as one thread makes, and only inside the ranges") {
+    using namespace hailstone::render;
+    constexpr std::uint32_t kSide = 40, kGrids = 24;
+    std::vector<std::uint32_t> indices;
+    std::vector<IndexRange> ranges;
+    for (std::uint32_t g = 0; g < kGrids; ++g) {
+        // Grids of different sizes, triangles column after column, with a gap between them that no range holds.
+        const std::uint32_t side = 4 + g * (kSide - 4) / kGrids, base = g * kSide * kSide;
+        const auto first = static_cast<std::uint32_t>(indices.size());
+        for (std::uint32_t x = 0; x + 1 < side; ++x)
+            for (std::uint32_t y = 0; y + 1 < side; ++y) {
+                const std::uint32_t a = base + y * side + x;
+                for (std::uint32_t i : {a, a + 1, a + side, a + side, a + 1, a + side + 1}) indices.push_back(i);
+            }
+        ranges.push_back({first, static_cast<std::uint32_t>(indices.size()) - first});
+        for (std::uint32_t i : {base + 2u, base + 1u, base}) indices.push_back(i);
+    }
+    auto expected = indices;
+    ZoneVertexOrder order(kGrids * kSide * kSide);
+    for (const auto& r : ranges) order.optimize_opaque(std::span(expected).subspan(r.first, r.count));
+    REQUIRE(expected != indices);
+    optimize_opaque_ranges(indices, ranges, kGrids * kSide * kSide);
+    CHECK(indices == expected);
+}
+
 TEST_CASE("first_equal_vertex: many vertices over every share keep the lowest of each") {
     using namespace hailstone::render;
     constexpr std::uint32_t kDistinct = 70001, kCount = kDistinct * 3;
