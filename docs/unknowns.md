@@ -213,6 +213,8 @@ Short entries stay on one line.
   - The zone's runs (`d3d12/zone_pipelines.inc`) are drawn both sides too: each `rhi::ZoneRun` carries Vulkan's
     culling (`two_sided`, `front_ccw`), unused until the winding is settled the same way (a one-sided wall seen from
     behind).
+  - The world's objects (`d3d12/object_pipelines.inc`) likewise: each `rhi::ObjectPart` carries Vulkan's culling,
+    unused until then (a door seen from behind).
 
 - **OpenGL** `player`
   - Unknown: how the experimental renderer (docs/graphics.md "OpenGL") does on the old graphics cards it is for, and on

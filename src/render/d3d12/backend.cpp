@@ -411,6 +411,8 @@ struct Slot {
     Allocation actor_bones, actor_lighting, actor_lamps, actor_views, actor_lamp_shadows, actor_lamp_constants;
     // rhi::Zone's, copied: the Scene block, the motion rows, the lamp shadows and constants.
     Allocation zone_scene, zone_caster_scene, zone_motions, zone_lamp_shadows, zone_lamp_constants;
+    // rhi::Objects', copied: the matrices, the lighting, the lamp shadows and constants.
+    Allocation object_matrices, object_lighting, object_lamp_shadows, object_lamp_constants;
     D3D12_CPU_DESCRIPTOR_HANDLE view{};
     std::vector<Upload> uploads;
     UINT64 fence = 0;
@@ -440,6 +442,7 @@ struct Target {
 #include "flora_pipelines.inc"
 #include "actor_pipelines.inc"
 #include "zone_pipelines.inc"
+#include "object_pipelines.inc"
 
 enum class Phase { Scene, Shadow, Water };
 
@@ -458,7 +461,12 @@ constexpr UINT kActorImages = kActorShadow + ActorPipelines::kShadowViews;
 constexpr UINT kZoneSlotViews = ZonePipelines::kGridViews + ZonePipelines::kCopyViews + ZonePipelines::kShadeViews;
 constexpr UINT kZoneViews = kActorImages + Actors::kMaxTextures * kFrames;
 constexpr UINT kZoneImages = kZoneViews + kZoneSlotViews * kFrames;
-constexpr UINT kAllViews = kZoneImages + Zone::kMaxTextures * kFrames;
+// The objects' views (object_passes.inc): each slot's buffers and light grid, the shadow maps, each slot's textures.
+constexpr UINT kObjectSlotViews = ObjectPipelines::kBuffers + ObjectPipelines::kGridViews;
+constexpr UINT kObjectViews = kZoneImages + Zone::kMaxTextures * kFrames;
+constexpr UINT kObjectShadow = kObjectViews + kObjectSlotViews * kFrames;
+constexpr UINT kObjectImages = kObjectShadow + ObjectPipelines::kShadowViews;
+constexpr UINT kAllViews = kObjectImages + Objects::kMaxTextures * kFrames;
 struct SkyPass {
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> noise, march, atmosphere[3];
@@ -561,6 +569,24 @@ private:
     bool zone_refusal_logged_ = false;
     std::array<std::array<UINT64, Zone::kMaxTextures>, kFrames> zone_images_{}; // each slot's textures' views
     std::array<UINT, kFrames> zone_image_counts_{};
+    // The world's objects (rhi::Objects, object_pipelines.inc): their buffers, views and pipelines before the frame
+    // (after the jitter is known), then drawn at their places in the scene's draws, into the sun's cascades and the
+    // mirror.
+    void prepare_objects(const Frame& frame, Slot& slot, UINT samples);
+    void bind_objects(const Slot& slot, bool lit);
+    void draw_object_parts(const ObjectRange& range, ID3D12PipelineState* pipeline, bool jittered, bool modern,
+                           UINT samples);
+    void draw_objects(const ObjectRange& range);
+    void draw_object_shadows(const Slot& slot);
+    void draw_object_mirror(const Slot& slot);
+    ObjectPipelines object_pipelines_;
+    const Objects* objects_ = nullptr; // this frame's, until drawn
+    bool objects_opaque_drawn_ = false, objects_translucent_drawn_ = false;
+    bool object_refusal_logged_ = false;
+    std::array<std::array<UINT64, Objects::kMaxTextures>, kFrames> object_images_{}; // each slot's textures' views
+    std::array<UINT, kFrames> object_image_counts_{};
+    ID3D12Resource* object_shadow_ = nullptr; // the objects' shadow view's image (none: a null view)
+    bool object_shadow_made_ = false;
     void (*log_)(std::uint32_t, const char*, std::uint64_t) = nullptr;
     void snapshot_ring_depth();
     void draw_rings();
@@ -622,6 +648,7 @@ private:
 #include "flora_passes.inc"
 #include "actor_passes.inc"
 #include "zone_passes.inc"
+#include "object_passes.inc"
 #include "sky_passes.inc"
 
 Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(options.vsync != 0) {
@@ -1296,7 +1323,8 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     const Srv shade = sky_.volume ? sky_.reads[Shade] : null_color_;
     const bool actor_casters = actors_ && actors_->cascade_count;
     const bool zone_casters = zone_ && zone_->cascade_count;
-    const bool shadows = effects.shadow_count || actor_casters || zone_casters;
+    const bool object_casters = objects_ && objects_->cascade_count;
+    const bool shadows = effects.shadow_count || actor_casters || zone_casters || object_casters;
     if (shadows) {
         transition(cmd, shadow_.image.Get(), sampled, depth_write);
         viewport(shadow_size_, shadow_size_);
@@ -1305,6 +1333,10 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
         draw_batches(casters_, pipelines_.shadow, Phase::Shadow);
         if (zone_casters) {
             draw_zone_shadows(slot);
+            restore_root(slot, shade);
+        }
+        if (object_casters) {
+            draw_object_shadows(slot);
             restore_root(slot, shade);
         }
         if (actor_casters) {
@@ -1319,7 +1351,8 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     cmd->SetGraphicsRootDescriptorTable(4, null_color_);
     const auto* c = frame.clear;
     const float linear[4]{c[0] * c[0], c[1] * c[1], c[2] * c[2], c[3]};
-    const bool reflects = effects.reflection_count || (zone_ && zone_->mirror.count) || (actors_ && actors_->mirror.count);
+    const bool reflects = effects.reflection_count || (zone_ && zone_->mirror.count) ||
+                          (objects_ && objects_->mirror.count) || (actors_ && actors_->mirror.count);
     if (reflects) {
         transition(cmd, mirror_.image.Get(), sampled, render);
         viewport(std::max(1u, width_ / 2), std::max(1u, height_ / 2));
@@ -1327,6 +1360,12 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
         draw_batches(reflected_, pipelines_.surface.at(1));
         if (zone_ && zone_->mirror.count) {
             draw_zone_mirror(slot);
+            restore_root(slot, shade);
+            cmd->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
+            cmd->SetGraphicsRootDescriptorTable(4, null_color_);
+        }
+        if (objects_ && objects_->mirror.count) {
+            draw_object_mirror(slot);
             restore_root(slot, shade);
             cmd->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
             cmd->SetGraphicsRootDescriptorTable(4, null_color_);
@@ -1467,14 +1506,17 @@ Status Renderer::submit(const Frame& frame) {
     const UINT index = swapchain_->GetCurrentBackBufferIndex();
     auto& slot = slots_[index];
     retire(slot);
-    // The characters' casters need the atlas too (a frame whose zone casts none).
+    // The characters', the zone's and the objects' casters need the atlas too (a frame whose world casts none).
     const bool actor_shadows =
         actor_supported_ && ((frame.actors && frame.actors->part_count && frame.actors->cascade_count) ||
-                             (frame.zone && frame.zone->run_count && frame.zone->cascade_count));
-    // The reflection: the world's reflected draws, or the zone's or the characters' alone.
+                             (frame.zone && frame.zone->run_count && frame.zone->cascade_count) ||
+                             (frame.objects && frame.objects->part_count && frame.objects->cascade_count));
+    // The reflection: the world's reflected draws, or the zone's, the objects' or the characters' alone.
     const bool reflects = frame.effects &&
                           (frame.effects->reflection_count ||
                            (actor_supported_ && frame.zone && frame.zone->run_count && frame.zone->mirror.count) ||
+                           (actor_supported_ && frame.objects && frame.objects->part_count &&
+                            frame.objects->mirror.count) ||
                            (actor_supported_ && frame.actors && frame.actors->part_count && frame.actors->mirror.count));
     if (frame.effects) modern_targets(*frame.effects, slot, actor_shadows, reflects);
     const UINT samples = scene_samples(plan_.temporal ? 1u : frame.msaa, frame.effects != nullptr);
@@ -1499,6 +1541,7 @@ Status Renderer::submit(const Frame& frame) {
     }
     prepare_actors(frame, slot, samples); // after the jitter: the scene's views are jittered as its draws
     prepare_zone(frame, slot, samples);
+    prepare_objects(frame, slot, samples);
     if (!water_.empty() && samples == 1 && !water_copy_.image && !water_copy_failed_) {
         const auto desc = image_desc(width_, height_, kHdr);
         water_copy_.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -1615,7 +1658,8 @@ void destroy(Device* device) {
     if (device) delete static_cast<Renderer*>(device->self);
 }
 
-constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy, Surface::Native, kDrawsActors | kDrawsZone};
+constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy, Surface::Native,
+                           kDrawsActors | kDrawsZone | kDrawsObjects};
 
 } // namespace
 } // namespace hailstone::render::d3d12
