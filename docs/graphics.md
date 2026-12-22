@@ -2221,6 +2221,10 @@ are built before the zone-in ends (`load_zone`); some things only as the world i
 - the light shadow cubes, one a frame;
 - the UI pack's in-game windows, and the zone-in's data (buffs, stats, chat).
 
+Models and appearances share the character library's mutex, but a texture's file is unpacked without it
+(`CharacterLibrary::read_file` holds it only to find a file outside the library's own archives), so an appearance's
+textures go on while a model is built. A pack's normal and roughness maps are looked for only when there is a pack.
+
 The model worker prioritizes the player and target, then spawns within the actor clip that are not hidden. An
 existing request moves up when it becomes important, even if a different spawn asked for the same model. Hidden
 and distant actors still get models for geometry queries. After eight priority jobs the oldest queued request

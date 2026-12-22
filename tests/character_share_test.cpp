@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <future>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <thread>
 
 #include "assets/character.h"
@@ -611,6 +614,66 @@ TEST_CASE("character libraries: one zone's dressed on a worker thread while the 
     game::Appearance look;
     look.texture = 0;
     CHECK(zone->dress(*zone->model("AAA"), look) == first); // the library's own cache, not another zone's
+}
+
+TEST_CASE("character libraries: a file is read while another thread holds the library's mutex") {
+    test::ScratchDir dir("chr-read-unlocked");
+    auto write = [&](const std::string& name, const std::vector<std::byte>& bytes) {
+        std::ofstream(dir.path() / name, std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    write("global_chr.s3d", archive_bytes("global_chr.s3d", {"AAA"}, {"a.bmp", "both.bmp"}, std::byte{1}));
+    write("tst_chr.s3d", archive_bytes("tst_chr.s3d", {"BBB"}, {"b.bmp", "both.bmp"}, std::byte{3}));
+    const std::vector<std::byte> eqg_file(8, std::byte{5});
+    write("pma.eqg", make_pfs({{"c_pma_bd_s02_c.dds", eqg_file}, {"other.dds", eqg_file}}));
+    GameDir game(dir.path());
+    CharacterArchiveCache cache(false);
+    auto shared = cache.library_for_zone(game, "tst");
+    CharacterLibrary lib = *shared;
+    auto mutex = std::make_shared<std::recursive_mutex>();
+    lib.set_mutex(mutex);
+
+    // A global archive's, the zone's, and the first of the two for a name both have.
+    std::vector<std::optional<std::vector<std::byte>>> read;
+    std::unique_lock held(*mutex);
+    auto reader = std::async(std::launch::async, [&] {
+        for (const char* name : {"A.BMP", "b.bmp", "both.bmp"}) read.push_back(lib.read_file(name));
+    });
+    const bool done = reader.wait_for(std::chrono::seconds(20)) == std::future_status::ready;
+    held.unlock(); // before the check, so a reader that does wait can end
+    reader.get();
+    CHECK(done);
+    REQUIRE(read.size() == 3);
+    CHECK(read[0] == std::vector<std::byte>(8, std::byte{1}));
+    CHECK(read[1] == std::vector<std::byte>(8, std::byte{3}));
+    CHECK(read[2] == std::vector<std::byte>(8, std::byte{1}));
+
+    // An EQG archive's: its own model's texture opens it, then its other members are found, by the item's archive too.
+    CHECK_FALSE(lib.read_file("other.dds"));
+    CHECK(lib.read_file("C_PMA_bd_s02_c.dds") == eqg_file);
+    CHECK(lib.read_file("other.dds") == eqg_file);
+    CHECK(lib.read_file("Other.dds", "pma.eqg") == eqg_file);
+    CHECK_FALSE(lib.read_file("missing.dds", "pma.eqg"));
+    CHECK_FALSE(lib.read_file("missing.dds"));
+}
+
+TEST_CASE("character libraries: without a texture pack no map is looked for, and its name is still noted") {
+    REQUIRE(texture_overrides().size() == 0);
+    CHECK_FALSE(texture_maps_possible());
+    CharacterLibrary lib({archive("global_chr.s3d", {"a.bmp"})});
+    CharacterLookups rec;
+    CHECK_FALSE(lib.texture_map("A.bmp", TextureMap::Normal));
+    CHECK(has(rec.names(), "fa.bmp"));
+
+    test::ScratchDir pack("chr-no-maps");
+    std::ofstream(pack.path() / "a.n.png") << "x";
+    texture_overrides().set_folder(pack.path());
+    CHECK(texture_maps_possible());
+    texture_overrides().set_material_maps(false);
+    CHECK_FALSE(texture_maps_possible());
+    texture_overrides().set_material_maps(true);
+    texture_overrides().set_folder({});
+    CHECK_FALSE(texture_maps_possible());
 }
 
 TEST_CASE("Only items the rig can attach distinguish a shared appearance") {

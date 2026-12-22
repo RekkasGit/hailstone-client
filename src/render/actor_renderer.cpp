@@ -676,7 +676,7 @@ ActorRenderer::ReadTexture ActorRenderer::read_texture(const assets::CharacterLi
         if (ref.environment) {
             if (auto data = library.read_file(ref.name, archive)) t.image = assets::decode_environment_as_octahedral(*data);
             if (!t.image) t.error = "missing or invalid environment map";
-        } else if (stream && ref.map && !ref.name.starts_with("layers:")) {
+        } else if (stream && ref.map && !ref.name.starts_with("layers:") && assets::texture_maps_possible()) {
             assets::PackMipSource source;
             t.image = assets::decode_texture_map(ref.name, library.read_file(ref.name, archive), *ref.map, true, {}, &source);
             if (source.drop) t.source = std::make_shared<assets::PackMipSource>(std::move(source));

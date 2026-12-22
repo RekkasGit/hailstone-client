@@ -257,6 +257,8 @@ TextureOverrides& texture_overrides() {
     return overrides;
 }
 
+bool texture_maps_possible() { return texture_overrides().material_maps() && texture_overrides().size() != 0; }
+
 std::optional<Image> decode_game_texture(std::string_view name, const std::optional<std::span<const std::byte>>& original,
                                          const TextureOptions& options, std::string* error, std::string_view zone) {
     return decode_game_texture(name, original, options, error, zone, nullptr);
