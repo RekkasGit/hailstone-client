@@ -559,8 +559,9 @@ Physical collision and camera sweeps still use the full set.
      with `display.ao_half` ("Modern lighting: ambient occlusion", Half size);
    - the bloom (`draw_bloom`): six half-size RGBA16F levels, 13-tap `shaders/bloom_down.frag` down (Karis-weighted on
      the first), `shaders/bloom_up.frag`'s 3 x 3 tent back up;
-   - `shaders/post.frag` over the swapchain image: AO, bloom (at `display.bloom` x 8 %), exposure, tonemap, sRGB
-     encode, grade, dither; with SMAA into a picture of its own first, which SMAA's passes then smooth into the
+   - the sun shafts, when the frame has them ("Sky: god rays and the cloud layer" below);
+   - `shaders/post.frag` over the swapchain image: AO, bloom (at `display.bloom` x 8 %), shafts, exposure, tonemap,
+     sRGB encode, grade, dither; with SMAA into a picture of its own first, which SMAA's passes then smooth into the
      swapchain (SMAA, below).
 
    Rendering stays open on the swapchain image for the UI (`ui::ImGuiLayer::render`).
@@ -2230,8 +2231,17 @@ The atmosphere draws its own sun and moon instead of the sky's sprites:
 
 #### Sky: god rays and the cloud layer
 
-God rays: `VkContext::set_sun_shafts` lets `shaders/post.frag` march 40 steps from each pixel toward the sun over the
-depth. They fade over half a screen past the screen's edge and go with a storm.
+God rays: with `VkContext::set_sun_shafts`, two passes at a quarter of the scene's size on each side run before
+post, and only in frames whose shafts have some strength (GPU row "sun shafts"). `shaders/sky_cover.frag` keeps the
+share of sky in each 4 x 4 block of the depth; `shaders/sun_shafts.frag` marches 40 steps over that from each texel
+toward the sun, and `shaders/post.frag` adds the result in the sun's colour. They fade over half a screen past the
+screen's edge and go with a storm.
+
+The Direct3D 12 renderer has no such passes: its post pass is `post.frag` built with `HAILSTONE_SHAFT_MARCH`
+(`cmake/D3D12Shaders.cmake`), which marches over the full-size depth.
+
+Marching in post.frag over the full-size depth cost 0.7 to 0.96 ms at 3840 x 2053 on an RX 7900 GRE with the sun in
+view (scattered reads that miss the cache); the two passes' own row is 0.06 to 0.08 ms there.
 
 The painted cloud layer, keyed by its red channel, and the cloud patches are lit by `render::cloud_light`; the sun and
 moon sprites stay. The other skies (the planes', Luclin's, red, grey) keep their painted layers.

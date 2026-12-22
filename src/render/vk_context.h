@@ -97,6 +97,8 @@ struct DeviceCaps {
 // kMinRenderScale..1):
 // each side rounded, at least one pixel.
 VkExtent2D scaled_extent(VkExtent2D view, float scale);
+// The sun shafts' images: a quarter of the scene's size on each side, at least one texel.
+VkExtent2D shafts_extent(VkExtent2D scene);
 
 // One frame being recorded. Rendering into the scene target (colour + depth) is already begun.
 // What a scene pipeline's fragment shader writes besides the colour, under the temporal upscaler
@@ -254,8 +256,8 @@ public:
     bool shadows_enabled() const { return scene_options_.shadow_size > 0 && shadow_size_ > 1; }
     // Turns on the AO and the distance blur for this frame (the modern lighting's 3D view); call before begin_overlay.
     void set_ao_view(const AoView& view) { ao_view_ = view; }
-    // The sun's shafts for this frame (post.frag marches from each pixel toward the sun over the depth: the sky lets
-    // the light through, everything else blocks it); call before begin_overlay.
+    // The sun's shafts for this frame (shaders/sun_shafts.frag marches from each pixel toward the sun over the sky
+    // cover: the sky lets the light through, everything else blocks it); call before begin_overlay.
     void set_sun_shafts(const SunShafts& shafts) { shafts_ = shafts; }
     // The fog bank past the zone's edge (render/zone_fog.h): its field, uploaded (an invalid one clears it; the zone's,
     // at zone-in), and this frame's view, drawn over the scene as it ends in frames that also gave set_ao_view (the
@@ -606,6 +608,8 @@ private:
     void destroy_post_pipeline();
     void draw_zone_fog(const FrameInfo& frame, const AoView& view, float depth_x, float depth_y);
     void draw_bloom(VkCommandBuffer cmd);
+    // The sky cover, then the march over it (shaders/sky_cover.frag, sun_shafts.frag); the depth readable.
+    void draw_sun_shafts(VkCommandBuffer cmd, const SunShafts& shafts);
     // SMAA (SceneOptions::smaa, smaa_preset_): its textures, sets and pipelines for `preset` (made when it first runs,
     // the edge and weight pipelines again when the preset changes), its targets with the scene's, and its passes.
     void create_smaa(SmaaPreset preset, const std::filesystem::path& shader_dir);
@@ -876,6 +880,13 @@ private:
     VkSampler post_linear_sampler_ = VK_NULL_HANDLE;
     VkPipelineLayout post_layout_ = VK_NULL_HANDLE;
     VkPipeline post_pipeline_ = VK_NULL_HANDLE;
+    // The sun shafts, at a quarter of the scene's size (shafts_extent): the sky cover, then the march over it, which
+    // post.frag adds. Their pipelines take the depth mips' layout (one sampler, a vec4).
+    Image sky_cover_, shafts_image_;
+    VkExtent2D shafts_extent_{1, 1};
+    VkDescriptorSet shafts_set_ = VK_NULL_HANDLE; // sky_cover_
+    VkPipeline sky_cover_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline sun_shafts_pipeline_ = VK_NULL_HANDLE;
     // One sampler (also the bloom's, FSR 1's and the HUD cache's layout); ao_set_ holds the depth, which the depth
     // mips read (ao_mips_layout_, ao_mips_pipeline_).
     VkDescriptorSetLayout ao_set_layout_ = VK_NULL_HANDLE;

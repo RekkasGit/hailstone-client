@@ -1120,6 +1120,8 @@ hailstone_add_shaders(hailstone_shaders
   shaders/object_point_shadow.frag
   shaders/post.vert
   shaders/post.frag
+  shaders/sky_cover.frag
+  shaders/sun_shafts.frag
   shaders/item_preview.frag
   shaders/ao.frag
   shaders/ao_depth_mips.frag
