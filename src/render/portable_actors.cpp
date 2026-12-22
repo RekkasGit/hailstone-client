@@ -18,6 +18,7 @@
 #include "assets/character.h"
 #include "assets/m2/m2.h"
 #include "assets/texture.h"
+#include "core/frame_sections.h"
 #include "core/latest_jobs.h"
 #include "core/log.h"
 #include "core/worker_pool.h"
@@ -556,6 +557,7 @@ void skin(Instance& instance, rhi::Vertex* out, bool modern) {
 
 struct PortableActors::State {
     Renderer& renderer;
+    core::frame_sections::Lap* lap = nullptr; // during append only
     std::shared_ptr<const Library> library;
     std::shared_ptr<const game::HeightTables> tables;
     ActorModelQueue models;
@@ -758,6 +760,7 @@ struct PortableActors::State {
                                camera_view ? &*camera_view : nullptr});
             total += geometry.vertices.size();
         }
+        if (lap) lap->mark("actors animate_spawns");
         emit(draws, vp, ms, total, modern);
     }
 
@@ -816,6 +819,7 @@ struct PortableActors::State {
                 skin(visible[i], vertices.data() + visible[i].offset, modern);
         });
         positions = renderer.vertices(vertices);
+        if (lap) lap->mark("actors prepare_spawns");
 
         // Opaque and cutout write depth first. Composite translucent bodies back to front.
         std::sort(visible.begin(), visible.end(), [](const Instance& a, const Instance& b) {
@@ -994,8 +998,11 @@ bool PortableActors::spawn_local_triangles(std::uint32_t id, std::vector<glm::ve
 }
 
 void PortableActors::append(std::vector<rhi::Draw>& draws, const glm::mat4& view_proj, const glm::vec3& eye,
-                            const game::WorldState& world, std::uint32_t hidden_id, double seconds, bool modern) {
+                            const game::WorldState& world, std::uint32_t hidden_id, double seconds, bool modern,
+                            core::frame_sections::Lap* lap) {
+    state_->lap = lap;
     state_->append(draws, view_proj, eye, world, hidden_id, seconds, modern);
+    state_->lap = nullptr;
 }
 void PortableActors::append_models(std::vector<rhi::Draw>& draws, const glm::mat4& view_proj,
                                    std::span<const ActorDraw> models, double seconds, bool modern) {

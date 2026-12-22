@@ -15,6 +15,7 @@
 #include "render/rhi.h"
 
 namespace hailstone::assets { struct AnimationClip; struct SequenceBlend; }
+namespace hailstone::core::frame_sections { class Lap; }
 
 namespace hailstone::render {
 
@@ -66,9 +67,12 @@ public:
     bool spawn_local_triangles(std::uint32_t id, std::vector<glm::vec3>& out) const;
 
     // Absolute scene time. Submit the draws before the next append, which retires the
-    // previous frame's skinned vertex buffer.
+    // previous frame's skinned vertex buffer. `lap`, when given, is marked as Vulkan's ActorRenderer steps are
+    // (client_app_vulkan.cpp): "actors animate_spawns" after the animation, "actors prepare_spawns" after the
+    // skinning and its upload; the caller marks the draw list.
     void append(std::vector<rhi::Draw>& draws, const glm::mat4& view_proj, const glm::vec3& eye,
-                const game::WorldState& world, std::uint32_t hidden_id, double seconds, bool modern = false);
+                const game::WorldState& world, std::uint32_t hidden_id, double seconds, bool modern = false,
+                core::frame_sections::Lap* lap = nullptr);
     // Model tools only. Resolve explicit immutable meshes and materials synchronously, retaining
     // their uploads for this batch. As with append, submit the draws before the next call.
     void append_models(std::vector<rhi::Draw>& draws, const glm::mat4& view_proj,

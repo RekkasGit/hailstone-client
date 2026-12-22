@@ -96,6 +96,12 @@ What it leaves out or does more simply:
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
 (docs/research/device-loss.md).
 
+`/perf`'s frame sections split the client's half the way the Vulkan renderer's are split, under the same names where
+the work is the same: "actors animate_spawns" (the animation), "actors prepare_spawns" (the skinning and its upload,
+where Vulkan poses the bones), "actors draw", "attached particles step", "particles", "flora draw", "scene other".
+Recording the commands happens later in Direct3D 12 (in the module's submit), so the Vulkan sections that record
+("scene record", "translucent, weather, particles") have no Direct3D 12 twin.
+
 **Building it.** `HAILSTONE_RENDER_DX12` (on for Windows when `fxc` is found; `tools/docker/msvc_build.sh` insists on it). `cmake/D3D12Shaders.cmake` translates the compiled GLSL to HLSL
 with SPIRV-Cross (built for the host when `HAILSTONE_SPIRV_CROSS` names none) and compiles that with the Windows SDK's
 `fxc` (`HAILSTONE_FXC`; `tools/docker/fxc.sh` runs it under Wine). The shaders end up inside the module. FXC takes less than

@@ -2139,7 +2139,7 @@ private:
         render::HazeTarget haze;
         game::SceneLight light;
     };
-    void draw_portable(const SceneFrame& input, render::FrameTarget& target);
+    void draw_portable(const SceneFrame& input, render::FrameTarget& target, core::frame_sections::Lap& lap);
     void record_scene(const SceneFrame& input, render::FrameInfo& target, core::frame_sections::Lap& lap);
 
     // Declared after display_, so it is destroyed before the Vulkan device it holds objects of: draw_nameplates makes it at its
