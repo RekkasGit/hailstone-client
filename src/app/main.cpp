@@ -972,7 +972,7 @@ int main(int argc, char** argv) {
             b.heading = opts.model.heading;
             return app::run_model_batch(b, *viewer_renderer);
         }
-        opts.scene.quality = render::quality_from_environment();
+        opts.scene.quality = render::viewer_quality();
         if (!opts.model.codes.empty()) {
             auto m = opts.model;
             m.game_dir = opts.game_dir;
