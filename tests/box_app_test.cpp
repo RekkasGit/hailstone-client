@@ -647,6 +647,9 @@ TEST_CASE("box: a spell gem key from the display casts in the box, and the serve
     REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); },
                       60s));
     auto& conn = *rig.box.connection();
+    // The mock answers 3000 ms after the cast goes out, just when the client would give up on it (1500 ms of cast time
+    // and as much grace): only the answer may end the cast here.
+    conn.set_cast_reply_timeout(false);
     rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
     const auto pass = [&] {
         rig.step();
