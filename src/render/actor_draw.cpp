@@ -51,30 +51,45 @@ glm::mat4 actor_draw_matrix(const ActorDraw& a) {
     return glm::scale(instance, glm::vec3(a.scale));
 }
 
-bool actor_standing(const ActorDraw& a) {
-    if (!a.model || !a.clip) return a.model != nullptr;
-    return a.clip == a.model->clip("P01", a.holding, a.pack) || a.clip == a.model->clip("O01", a.holding, a.pack) ||
-           a.clip == a.model->clip("");
+bool actor_standing(const assets::CharacterModel* model, const assets::AnimationClip* clip, bool holding,
+                    const assets::PackState& pack) {
+    if (!model || !clip) return model != nullptr;
+    return clip == model->clip("P01", holding, pack) || clip == model->clip("O01", holding, pack) ||
+           clip == model->clip("");
 }
 
-bool actor_playing(const ActorDraw& a, std::string_view code, float& time) {
-    if (!a.model) return false;
-    const assets::AnimationClip* clip = a.model->clip(code, a.holding, a.pack);
+bool actor_standing(const ActorDraw& a) { return actor_standing(a.model, a.clip, a.holding, a.pack); }
+
+bool actor_playing(const assets::CharacterModel* model, const PoseInput& pose, bool holding,
+                   const assets::PackState& pack, std::string_view code, float& time) {
+    if (!model) return false;
+    const assets::AnimationClip* clip = model->clip(code, holding, pack);
     if (!clip) return false;
     // The time into the clip's current play (a looping clip's time runs on past its length).
     auto into = [&](float t, bool loop) {
         const float length = clip->duration_seconds();
         return loop && length > 0.0f ? std::fmod(std::max(t, 0.0f), length) : t;
     };
-    if (a.clip == clip) {
-        time = into(a.time, a.loop);
+    if (pose.clip == clip) {
+        time = into(pose.time, pose.loop);
         return true;
     }
-    if (a.upper_clip == clip) {
-        time = into(a.upper_time, a.upper_loop);
+    if (pose.upper_clip == clip) {
+        time = into(pose.upper_time, pose.upper_loop);
         return true;
     }
     return false;
+}
+
+bool actor_playing(const ActorDraw& a, std::string_view code, float& time) {
+    PoseInput pose;
+    pose.clip = a.clip;
+    pose.time = a.time;
+    pose.loop = a.loop;
+    pose.upper_clip = a.upper_clip;
+    pose.upper_time = a.upper_time;
+    pose.upper_loop = a.upper_loop;
+    return actor_playing(a.model, pose, a.holding, a.pack, code, time);
 }
 
 bool actor_bone_world(const ActorDraw& a, int bone, glm::mat4& world) {

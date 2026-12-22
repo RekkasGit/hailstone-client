@@ -642,11 +642,13 @@ void ClientApp::make_effect_renderers() {
     });
     if (auto* renderer = display_.portable()) {
         portable_fire_ = std::make_unique<render::PortableFx>(*renderer);
-        return;
+        actor_emitters_ = std::make_unique<ActorEmitters>(*renderer, game_);
+        actor_glows_ = std::make_unique<ActorGlows>(*renderer, game_);
+    } else {
+        actor_emitters_ = display_.make_scene<ActorEmitters>(game_, shader_dir_);
+        if (display_.device_lost()) return;
+        actor_glows_ = display_.make_scene<ActorGlows>(game_, shader_dir_);
     }
-    actor_emitters_ = display_.make_scene<ActorEmitters>(game_, shader_dir_);
-    if (display_.device_lost()) return;
-    actor_glows_ = display_.make_scene<ActorGlows>(game_, shader_dir_);
     emitter_reader_library_.reset(); // the new emitters have no reader yet
     level_effects_wired_ = {};       // nor callbacks (a new object can take an old one's address)
 }

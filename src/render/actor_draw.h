@@ -67,6 +67,12 @@ PoseInput actor_pose_input(const ActorDraw& a);
 glm::mat4 actor_draw_matrix(const ActorDraw& a);
 bool actor_standing(const ActorDraw& a);
 bool actor_playing(const ActorDraw& a, std::string_view code, float& time);
+// The same from a pose (render::PortableActors keeps no ActorDraw): `holding` and `pack` choose the model's clips as
+// the pose's own did (CharacterModel::clip).
+bool actor_standing(const assets::CharacterModel* model, const assets::AnimationClip* clip, bool holding,
+                    const assets::PackState& pack);
+bool actor_playing(const assets::CharacterModel* model, const PoseInput& pose, bool holding,
+                   const assets::PackState& pack, std::string_view code, float& time);
 bool actor_bone_world(const ActorDraw& a, int bone, glm::mat4& world);
 bool actor_seat_rider(const ActorDraw& mount, ActorDraw& rider, const game::HeightTables* tables);
 float actor_model_z_offset(const assets::CharacterModel& model, float scale, const game::HeightTables* tables);

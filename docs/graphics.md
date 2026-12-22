@@ -71,7 +71,9 @@ The tests and the GPU lab link the module directly.
 Vulkan is what to compare it with. It never starts a Vulkan device.
 
 The client builds the frame as a list of `rhi::Draw` (`src/app/client_app_portable.cpp` and `src/render/portable_*`):
-textured zones and props, actors skinned on the CPU, particles, weather, foliage, the horizon and the UI. With modern
+textured zones and props, actors skinned on the CPU, particles, weather, foliage, the horizon and the UI. The effects on
+characters (`app/actor_emitters.h`, `app/actor_glows.h`) hang from the bones the portable actors drew, through
+`app/actor_effects.h`, as they hang from the Vulkan actor renderer's. With modern
 lighting, `portable_effects.cpp` puts the shadow and reflection draws first and fills in `rhi::Effects`. The module
 (`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades, planar
 reflections, water that refracts the scene, the Vulkan renderer's sky, volumetric clouds, ambient occlusion, bloom, SMAA,
@@ -84,7 +86,7 @@ What it leaves out or does more simply:
 | Light | The 13 nearest lamps. No shadows from lamps, no probe grid, no ray-traced light |
 | Surfaces | Simpler materials, wetness and reflections. The armour dye sliders have no effect |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
-| Effects | No actor glow, level-up emitter, target ring, marks on the ground or add-on geometry |
+| Effects | No target ring, marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No cached HUD, no 3D item previews. Nameplates are hidden by the cached line of sight, not by depth |
 | Cost | Characters are skinned on the CPU, so a crowd costs more. Textures are kept in memory for a lost device |
 

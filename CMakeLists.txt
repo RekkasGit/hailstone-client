@@ -900,6 +900,7 @@ add_library(hailstone_engine STATIC
   src/app/sound_events.cpp
   src/app/actor_emitters.cpp
   src/app/actor_glows.cpp
+  src/app/actor_effects.cpp
   src/app/spell_particles.cpp
   src/app/spell_bolts.cpp
   src/app/zone_particles.cpp
@@ -1583,6 +1584,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/renderer_test.cpp
     tests/renderer_gpu_test.cpp
     tests/portable_actors_test.cpp
+    tests/portable_actor_looks_test.cpp
     tests/portable_foliage_test.cpp
     tests/portable_fx_test.cpp
     tests/portable_horizon_test.cpp
@@ -2187,6 +2189,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/animation_pack_install_test.cpp
     tests/gltf_mesh_test.cpp
     tests/actor_glows_test.cpp
+    tests/actor_effects_test.cpp
     tests/extension_hooks_test.cpp
     tests/texpack_trees_test.cpp
     tests/lod_bands_test.cpp

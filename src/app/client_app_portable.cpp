@@ -12,7 +12,8 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
     if (portable_zone_) portable_zone_->set_scene_light(input.light);
     auto& draws = *target.draws;
     const auto size = target.size;
-    if (in_game && conn_) conn_->take_level_effect_cues();
+    // The level effects' cues are played by update_level_effects, on the actor emitters; without them, let them go.
+    if (in_game && conn_ && !actor_emitters_) conn_->take_level_effect_cues();
     if (in_game) update_precipitation(dt, sky_hour);
     if (automation_) automation_->world_unavailable();
     const auto width = static_cast<int>(size.width), height = static_cast<int>(size.height);
@@ -53,6 +54,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             portable_actors_->append(draws, vp, camera_.position, world,
                                      pre_game ? pre_game_hidden_id() : hidden_spawn(), seconds, input.modern);
         }
+        emitter_view_proj_ = vp; // the actors' effects: whether each is in view
         update_scene_particles(dt, in_game, pre_game, camera_.position);
         if (zone_particles_) zone_particles_->append(draws, vp, camera_.view(), input.modern);
         if (in_game && switch_particles_) switch_particles_->append(draws, vp, camera_.view(), input.modern);
@@ -67,6 +69,9 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             portable_fire_->append_fires(draws, vp, camera_.position, fires, std::min(far_plane, 1500.0f));
         }
         if (input.modern && in_game && spell_bolts_) spell_bolts_->append(draws, vp, camera_.position);
+        // The actors' own emitters and their items' glows (an M2 item's fire), placed on the bones just drawn.
+        if (actor_emitters_) actor_emitters_->append(draws, vp, camera_.view(), input.modern);
+        if (actor_glows_) actor_glows_->append(draws, vp, camera_.view(), input.modern);
         if (in_game && spell_particles_) spell_particles_->append(draws, vp, camera_.view(), input.modern);
         if (in_game) {
             const auto proj = camera_.projection(width, height, far_plane);
