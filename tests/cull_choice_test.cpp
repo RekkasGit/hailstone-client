@@ -60,6 +60,15 @@ TEST_CASE("cull choice: the live view's figures turn it on, with one pass and wi
     }
 }
 
+TEST_CASE("cull choice: Umbral's figures turn it on with one pass") {
+    constexpr std::size_t chunks = 40803;
+    constexpr CullLoad load{1157371, kPixels};
+    CullChoice choice;
+    CHECK(choice.next(load, chunks, 1, std::nullopt, 10, 1.0));
+    CHECK(choice.next(load, chunks, 1, CullResult{10, load.triangles, 269868}, 13, 1.02));
+    CHECK(choice.event() == CullChoice::Event::On);
+}
+
 TEST_CASE("cull choice: the Bazaar's few triangles never start a try") {
     Run run;
     for (int i = 0; i < 600; ++i) CHECK_FALSE(run.step({56000, kPixels}, 1000, 2));
