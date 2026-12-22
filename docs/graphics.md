@@ -71,7 +71,7 @@ The tests and the GPU lab link the module directly.
 Vulkan is what to compare it with. It never starts a Vulkan device.
 
 The client builds the frame as a list of `rhi::Draw` (`src/app/client_app_portable.cpp` and `src/render/portable_*`):
-textured zones and props, actors skinned on the CPU, particles, weather, foliage, the horizon and the UI. What the client
+textured zones and props, actors skinned on the CPU, particles, weather, the horizon and the UI. What the client
 reads of the characters as drawn (a model, a bone, where a name hangs, a rider's seat, the effects' meshes and clips) it
 asks through `app/drawn_actors.h`, which either renderer's actors answer: the portable actors or the Vulkan actor
 renderer. Nameplates, missiles, the camera on a mount or sitting, `/facepick`, the ring's size and the effects on
@@ -103,7 +103,13 @@ layout in `src/render/d3d12/post_pipelines.inc` follows the GLSL bindings. The t
 `shaders/target_ring.vert` and `target_ring.frag` (built again with `HAILSTONE_CONVENTIONAL_DEPTH`, since the module's
 depth is conventional, 1 far): the client hands the module the rings with the frame (`rhi::Rings`) and two places in the
 draw list, and the module copies the world's depth before the first character (with `rhi_reverse.frag`, as reverse Z from
-sample zero) and draws the rings after the opaque characters (`src/render/d3d12/ring_passes.inc`). The scene's own shaders are in
+sample zero) and draws the rings after the opaque characters (`src/render/d3d12/ring_passes.inc`). The flora and the lawn are drawn the same
+way, from `shaders/flora.*` and `lawn.*` at shader model 5.1 (`HAILSTONE_FLORA_TEXTURES` gives the pictures a fixed
+array and one sampler, `HAILSTONE_DISPLAY_CLASSIC` writes the classic scene's display values): the client chooses the
+plants with the Vulkan renderer's own code (`render::FloraSelection`, `render/portable_flora.h`) and hands the module
+the instances, the frame's `SceneLighting` and the pictures (`rhi::Flora`); the module draws them after the rings. Its
+shadow atlas is read as a one-slice array, the cascade matrices the client gives landing in its quarters
+(`PortableEffects::atlas_shadows`), so `blade_shadow` needs no change (`src/render/d3d12/flora_passes.inc`). The scene's own shaders are in
 `src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
 machine but the driver's own pipelines.
 
@@ -1634,6 +1640,9 @@ within `kFloraReach` (400 units) of the camera. Each is one quad or two crossed 
 
 - **Modern lighting**, as the zone around them, shadows included.
 - **Classic lighting**: the scene's ambient and half its sun.
+
+Direct3D 12 draws the same plants with the same shaders ("Direct3D 12" above). With no motion target there, the
+plants give the temporal resolve no motion of their own.
 
 They take the terrain's colour with `*INHERITVERTEXCOLOR`, write depth in the scene's opaque part, shrink into the
 ground over the reach's last fifth, and cast no shadows.

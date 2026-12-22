@@ -133,6 +133,19 @@ struct Renderer::State {
         resources.erase(it);
     }
 
+    // The flora's pictures, as the device names them (as record does a draw's texture).
+    rhi::Flora flora_commands{};
+    const rhi::Flora* record(const rhi::Flora* flora) {
+        if (!flora || !flora->draw_count) return nullptr;
+        flora_commands = *flora;
+        for (std::uint32_t i = 0; i < flora->texture_count; ++i) {
+            const auto it = resources.find(flora->textures[i].id);
+            if (it == resources.end() || !it->second.width) throw std::invalid_argument("Invalid flora texture");
+            flora_commands.textures[i].id = it->second.native;
+        }
+        return &flora_commands;
+    }
+
     void record(std::span<const rhi::Draw> draws) {
         commands.assign(draws.begin(), draws.end());
         for (auto& d : commands) {
@@ -228,7 +241,7 @@ const std::string& Renderer::device_lost_reason() const { return state_->loss; }
 
 bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<const rhi::Draw> draws,
                        const float (&clear)[4], std::span<std::uint8_t> capture, const rhi::Effects* effects,
-                       const rhi::Rings* rings) {
+                       const rhi::Rings* rings, const rhi::Flora* flora) {
     if (!width || !height) return false;
     if (draws.size() > std::numeric_limits<std::uint32_t>::max() ||
         (!capture.empty() && capture.size() != image_bytes(width, height)))
@@ -253,6 +266,17 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
     if (rings && (rings->count > rhi::Rings::kMax || rings->world_end > draws.size() ||
                   rings->draw_at > draws.size() || rings->world_end > rings->draw_at))
         throw std::invalid_argument("Invalid renderer rings");
+    if (flora && flora->draw_count) {
+        bool valid = flora->draw_count <= rhi::Flora::kMaxDraws && flora->texture_count <= rhi::Flora::kMaxTextures &&
+                     flora->draw_at <= draws.size() && flora->lighting && flora->lighting_bytes &&
+                     flora->lighting_bytes % 4 == 0 && flora->frame && flora->frame_bytes >= 24 &&
+                     flora->frame_bytes % 4 == 0 && flora->plants && flora->plant_count;
+        for (std::uint32_t i = 0; valid && i < flora->draw_count; ++i) {
+            const auto& d = flora->draws[i];
+            valid = d.lawn <= 1 && d.vertices && std::uint64_t{d.first} + d.count <= flora->plant_count;
+        }
+        if (!valid) throw std::invalid_argument("Invalid renderer flora");
+    }
     frame.effects = effects;
     frame.rings = rings && rings->count ? rings : nullptr;
     frame.msaa = msaa_;
@@ -266,6 +290,7 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         if (!s.device) throw DeviceLost("Renderer device is unavailable");
         s.record(draws);
         frame.draws = s.commands.data();
+        frame.flora = s.record(flora);
         rhi::Error error{};
         const auto result = s.device->submit(s.device->self, frame, error);
         if (result == rhi::Status::Ok) return true;

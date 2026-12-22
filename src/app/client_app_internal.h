@@ -169,7 +169,7 @@
 #include "render/display.h"
 #include "render/scene_bindings.h"
 #include "render/portable_effects.h"
-#include "render/portable_foliage.h"
+#include "render/portable_flora.h"
 #include "render/portable_fx.h"
 #include "render/portable_horizon.h"
 #include "render/portable_zone.h"
@@ -2125,7 +2125,7 @@ private:
     mutable std::optional<VulkanDrawnActors> vulkan_drawn_;
     mutable std::optional<PortableDrawnActors> portable_drawn_;
     render::PortableEffects portable_effects_;
-    std::unique_ptr<render::PortableFoliage> portable_foliage_;
+    std::unique_ptr<render::PortableFlora> portable_flora_; // the flora for the renderer module (Direct3D 12)
     std::unique_ptr<render::PortableHorizon> portable_horizon_;
     std::unique_ptr<render::PortableFx> portable_fire_;
     void set_pick_camera(int width, int height, const glm::mat4& plain_proj, const game::IsoReveal& reveal);
@@ -2699,6 +2699,11 @@ private:
     std::vector<assets::ZoneFire> moving_fires_;             // the doors' and objects' this frame (capacity kept)
     std::vector<std::pair<float, glm::vec4>> flora_near_;    // the spawns standing in the grass (capacity kept)
     std::vector<glm::vec4> flora_pushers_;
+    // The grass bends away from the spawns standing in it: flora_pushers_ for this frame (either renderer's flora).
+    void update_flora_pushers(bool in_game);
+    // Mist and world interactions: the steps of the player and the spawns near the camera, into lighting's marks
+    // (the grass pressed down, ripples, impressions). In the game only.
+    void write_world_marks(render::SceneLighting& lighting);
     // What covers the grass besides the zone's files (FloraRenderer::set_cover): the doors and objects
     // (WorldObjects::flora_cover) and the campfire spawns standing now (assets::campfire_cover), kept by
     // update_flora_cover, which grows again the grass where any came or went.

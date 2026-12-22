@@ -199,16 +199,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                     render::set_weather(lighting, weather_look_);
                     const auto& quality = vk_.scene_options().quality;
                     world_detail_.update(lighting, ambient_probe_, camera_.position, quality, outdoor, dt);
-                    if (quality.world_fx && in_game) {
-                        world_detail_.track(0, feet_, 6.0f);
-                        for (const auto& [id, s] : conn_->world().spawns) {
-                            const auto p = s.display_valid ? s.display_position : s.position;
-                            if (id == conn_->world().player_id || s.is_corpse || id == conn_->standing_on() ||
-                                glm::distance(p, camera_.position) > 65.0f) continue;
-                            world_detail_.track(id, p - glm::vec3(0, 0, s.heights.avatar_height), s.size);
-                        }
-                        world_detail_.write_marks(lighting);
-                    }
+                    if (quality.world_fx && in_game) write_world_marks(lighting);
                     // A zone floating in the sky keeps its painted sky below the horizon (render::horizon_open_below).
                     if (!(zone_ && render::horizon_open_below(zone_->name)))
                         horizon_haze = glm::vec4(glm::vec3(lighting.haze_color), 1.0f);
@@ -537,26 +528,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
             if (flora_renderer_ && grass_) {
                 flora_renderer_->set_reach(flora_reach_);
                 flora_renderer_->set_density(static_cast<float>(grass_density_) / 100.0f);
-                // The grass bends away from the spawns standing in it (Hailstone's own): the nearest to the camera
-                // (in the isometric camera, which stands far off, to the player) within 150 units, by their feet,
-                // round them by their size.
-                auto& near = flora_near_;
-                near.clear();
-                const glm::vec3 near_to = iso() ? feet_ : camera_.position;
-                if (in_game)
-                    for (const auto& [id, s] : conn_->world().spawns) {
-                        const glm::vec3 at = s.display_valid ? s.display_position : s.position;
-                        const glm::vec2 off = glm::vec2(at) - glm::vec2(near_to);
-                        if (!(glm::dot(off, off) <= 150.0f * 150.0f)) continue;
-                        const glm::vec3 feet = at - glm::vec3(0.0f, 0.0f, s.heights.avatar_height);
-                        near.emplace_back(glm::length(off), glm::vec4(feet, std::clamp(s.size * 0.7f, 3.0f, 12.0f)));
-                    }
-                // The nearest kMaxPushers, nearest first.
-                const auto take = std::min(near.size(), render::FloraRenderer::kMaxPushers);
-                const auto nearer = [](const auto& a, const auto& b) { return a.first < b.first; };
-                std::partial_sort(near.begin(), near.begin() + static_cast<std::ptrdiff_t>(take), near.end(), nearer);
-                flora_pushers_.clear();
-                for (std::size_t i = 0; i < take; ++i) flora_pushers_.push_back(near[i].second);
+                update_flora_pushers(in_game);
                 flora_renderer_->set_pushers(flora_pushers_);
             }
         };

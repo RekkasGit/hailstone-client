@@ -32,8 +32,8 @@
 
 #include "assets/flora.h"
 #include "render/culling.h"
-#include "render/flora_growth.h"
 #include "render/flora_rules.h"
+#include "render/flora_selection.h"
 #include "render/gpu.h"
 #include "render/scene_lighting.h"
 #include "render/vk_context.h"
@@ -47,10 +47,10 @@ struct SceneLighting;
 
 class FloraRenderer {
 public:
-    static constexpr std::uint32_t kMaxPlants = 262144; // a frame's, nearest first (10 MB of instances a frame)
-    static constexpr std::size_t kMaxPushers = 8;
-    static constexpr std::uint32_t kNoTexture = 0xffffffffu; // a definition_slot_ for a plant left out
-    static constexpr std::uint32_t kMaxTextures = 64; // at most; fewer where the device allows fewer
+    // The plants are chosen by render::FloraSelection (render/flora_selection.h), as the Direct3D 12 module's are.
+    static constexpr std::uint32_t kMaxPlants = FloraSelection::kMaxPlants;
+    static constexpr std::size_t kMaxPushers = kMaxFloraPushers;
+    static constexpr std::uint32_t kMaxTextures = FloraSelection::kMaxTextures;
 
     // `zone` must outlive this (its archives give the textures and it holds the plants).
     FloraRenderer(VkContext& vk, const assets::Zone& zone, const std::filesystem::path& shader_dir);
@@ -60,12 +60,12 @@ public:
 
     // How far the plants are drawn: kFloraReach .. kMaxFloraReach (display.flora_distance).
     virtual void set_reach(float reach);
-    float reach() const { return reach_; }
+    float reach() const { return selection_.reach(); }
     // Grow plants on the extra ground only while the land round the zone is drawn.
     virtual void set_distant(bool show);
     // How thick the lawn is: kMinGrassDensity .. kMaxGrassDensity (display.grass_density).
     virtual void set_density(float density);
-    float density() const { return density_; }
+    float density() const { return selection_.density(); }
 
     // Cover the zone's files do not hold (the server's doors and objects, a campfire; assets::FloraCover), asked
     // for each tile as it grows with the tile's square and assets::kFloraCoverMargin round it: a test the tile's
@@ -73,7 +73,7 @@ public:
     // keep their plants until regrow.
     using CoverTest = std::function<bool(const glm::vec3& at)>;
     using CoverSource = std::function<CoverTest(glm::vec2 lo, glm::vec2 hi)>;
-    void set_cover(CoverSource source) { cover_ = std::move(source); }
+    void set_cover(CoverSource source) { selection_.set_cover(std::move(source)); }
     // Grows again the grown tiles whose square, with assets::kFloraCoverMargin round it, touches [lo, hi] (cover
     // there came or went). Each keeps its plants until its new ones have grown, nearest first.
     virtual void regrow(glm::vec2 lo, glm::vec2 hi);
@@ -92,12 +92,6 @@ private:
     void create_pipelines(const std::filesystem::path& shader_dir);
     VkPipeline create_pipeline(const std::filesystem::path& vert, const std::filesystem::path& frag);
 
-    // Hailstone's zone flora (assets::ZoneFloraGrower): drops the tiles out of reach, takes the tiles grown since the
-    // last frame and queues the missing and stale ones within reach on growth_, nearest first.
-    void grow_tiles(const glm::vec3& camera);
-    // How many tiles are queued or growing at once: few, so the next ones queued are the nearest as the camera moves.
-    static constexpr std::size_t kGrowInFlight = 3;
-
     // Delegate before allocating, so a failed build runs the renderer's normal cleanup.
     FloraRenderer(VkContext& vk, const assets::Zone& zone);
     VkContext& vk_;
@@ -105,41 +99,22 @@ private:
     // frame `seconds_frame_` (VkContext::frames_begun).
     double seconds_ = 0.0, seconds_before_ = 0.0;
     std::uint64_t seconds_frame_ = 0;
-    float reach_ = kFloraReach;
-    float density_ = 1.0f;
-    bool distant_ = false;
-    // A grown tile's plants: the lawn first, the patches that stride 4 keeps, then those stride 2 keeps, then the rest
-    // (lawn_end: where each part ends), then the other plants.
-    struct Grown {
-        std::vector<assets::FloraInstance> plants;
-        std::array<std::uint32_t, 3> lawn_end{};
-        bool stale = false; // drawn until grown again (regrow)
-    };
-    // A tile's plants, on growth_'s thread: touches only the grower (read-only, shared) and the cover test (its own).
-    static Grown grow_tile(const assets::ZoneFloraGrower& grower, std::uint32_t t, const CoverTest& extra, bool distant);
-    std::vector<std::pair<float, std::uint32_t>> near_tiles_; // per draw: tiles in reach by distance
     std::uint32_t max_textures_ = 0; // kMaxTextures, within DeviceCaps::max_sampled_images
     const assets::Zone& zone_;
     std::vector<Texture> textures_;             // slot 0: white
-    std::vector<std::uint32_t> definition_slot_; // per flora definition
     VkSampler sampler_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> sets_{};
     std::unique_ptr<FrameBuffers> lighting_buffers_; // SceneLighting, per frame in flight
     std::unique_ptr<FrameBuffers> frame_buffers_;    // FloraFrame
-    std::vector<glm::vec4> pushers_;
-    CoverSource cover_;
     std::array<Buffer, VkContext::kFramesInFlight> instances_{};
     std::array<void*, VkContext::kFramesInFlight> mapped_{};
-    struct GpuPlant; // flora_renderer.cpp
-    std::array<std::vector<GpuPlant>, kLawnLods.size()> lawn_; // per draw: the lawn's patches by level
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     VkPipeline lawn_pipeline_ = VK_NULL_HANDLE;
-    // The grown tiles (by index into ZoneFlora::tiles) and those growing off the frame (grow_tile), one thread.
-    // Last: stopped and joined first as this goes.
-    FloraGrowth<Grown> growth_{kGrowInFlight};
+    // The grown tiles and the frame's plants (its growth thread). Last: stopped and joined first as this goes.
+    FloraSelection selection_;
 };
 
 } // namespace hailstone::render

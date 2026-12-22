@@ -31,6 +31,7 @@ struct FrameTarget {
     std::vector<rhi::Draw>* draws = nullptr;
     const rhi::Effects* effects = nullptr;
     const rhi::Rings* rings = nullptr; // the target rings (render/target_ring.h), borrowed until presented
+    const rhi::Flora* flora = nullptr; // the flora (render/portable_flora.h), borrowed until presented
     float clear[4]{0, 0, 0, 1};
 };
 

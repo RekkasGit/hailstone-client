@@ -41,15 +41,26 @@ void Renderer::prepare_rings(const Frame& frame, Slot& slot, UINT samples) {
     rings_ = r;
 }
 
-bool Renderer::ring_hooks(UINT index) {
+bool Renderer::hooks_due(UINT index) const {
+    return (rings_ && ((!ring_snapshot_ && index >= rings_->world_end) || (!rings_drawn_ && index >= rings_->draw_at))) ||
+           (flora_ && !flora_drawn_ && index >= flora_->draw_at);
+}
+
+// What runs at a place in the scene's draws: the world's depth copied, the rings drawn, then the flora (Vulkan's
+// order: the rings before begin_translucent, the flora just after it).
+bool Renderer::scene_hooks(UINT index) {
     bool ran = false;
-    if (!ring_snapshot_ && index >= rings_->world_end) {
+    if (rings_ && !ring_snapshot_ && index >= rings_->world_end) {
         snapshot_ring_depth();
         ring_snapshot_ = ran = true;
     }
-    if (!rings_drawn_ && index >= rings_->draw_at) {
+    if (rings_ && !rings_drawn_ && index >= rings_->draw_at) {
         draw_rings();
         rings_drawn_ = ran = true;
+    }
+    if (flora_ && !flora_drawn_ && index >= flora_->draw_at) {
+        draw_flora();
+        flora_drawn_ = ran = true;
     }
     if (ran) restore_scene();
     return ran;

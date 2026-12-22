@@ -9,7 +9,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 6; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 7; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -129,6 +129,34 @@ struct Rings {
 };
 static_assert(sizeof(Ring) == 64 && std::is_trivially_copyable_v<Rings>);
 
+// The flora and the lawn (render/flora_selection.h), drawn by the module with flora.vert / flora.frag and lawn.vert /
+// lawn.frag, as the Vulkan renderer draws them (render/flora_renderer.h): opaque, writing depth, after the opaque
+// characters and the rings at the same place. The host chooses the plants (render::FloraSelection); the module draws.
+struct FloraDraw {
+    std::uint32_t lawn = 0;     // 0: the pictured plants (flora.vert); 1: a lawn level (lawn.vert)
+    std::uint32_t vertices = 0; // each instance's
+    std::uint32_t first = 0, count = 0; // instances
+    float lod[4]{};             // the push block's lod for a lawn level (render::FloraPush)
+};
+struct Flora {
+    static constexpr std::uint32_t kMaxTextures = 64, kMaxDraws = 4, kPlantBytes = 40;
+    const void* lighting = nullptr; // render::SceneLighting (shaders/lighting.glsl's std430 layout)
+    std::uint32_t lighting_bytes = 0;
+    const void* frame = nullptr;    // render::FloraFrame; with `coverage`, the module puts its scene's sample count
+    std::uint32_t frame_bytes = 0;  // in its params.y (bytes 20..23), for the cutout's coverage
+    std::uint32_t coverage = 0;
+    const void* plants = nullptr;   // render::FloraPlant, kPlantBytes each
+    std::uint32_t plant_count = 0;
+    float push[32]{};               // render::FloraPush; its lod is each draw's
+    Texture textures[kMaxTextures]{}; // the pictures by slot (flora.frag's), slot 0 white
+    std::uint32_t texture_count = 0;
+    FloraDraw draws[kMaxDraws]{};
+    std::uint32_t draw_count = 0;
+    // An index into Frame::draws: drawn before it (and after the rings at the same place); Frame::count after the last.
+    std::uint32_t draw_at = 0;
+};
+static_assert(std::is_trivially_copyable_v<Flora>);
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -139,6 +167,7 @@ struct Frame {
     const Effects* effects = nullptr; // null selects direct UNORM rendering
     std::uint32_t msaa = 1; // Requested scene samples. Backends may reduce to a supported count.
     const Rings* rings = nullptr; // optional, borrowed until submit returns; count 0 draws none
+    const Flora* flora = nullptr; // optional, its buffers borrowed until submit returns; draw_count 0 draws none
 };
 
 // Uploads copy the supplied bytes before returning. A zero handle reports failure.

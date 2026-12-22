@@ -245,6 +245,7 @@ add_library(hailstone_runtime SHARED
   src/render/cover_map.cpp
   src/render/culling.cpp
   src/render/flora_rules.cpp
+  src/render/flora_selection.cpp
   src/render/fx_geometry.cpp
   src/render/gpu_cache_protocol.cpp
   src/render/gpu_requirements.cpp
@@ -648,8 +649,8 @@ add_library(hailstone_engine STATIC
   src/render/display.cpp
   src/render/renderer_choice.cpp
   src/render/portable_actors.cpp
+  src/render/portable_flora.cpp
   src/render/portable_effects.cpp
-  src/render/portable_foliage.cpp
   src/render/portable_fx.cpp
   src/render/portable_horizon.cpp
   src/render/portable_objects.cpp
@@ -1586,7 +1587,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/renderer_gpu_test.cpp
     tests/portable_actors_test.cpp
     tests/portable_actor_looks_test.cpp
-    tests/portable_foliage_test.cpp
+    tests/portable_flora_test.cpp
     tests/portable_fx_test.cpp
     tests/portable_horizon_test.cpp
     tests/portable_objects_test.cpp

@@ -229,11 +229,11 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         }
         mark("flora");
         flora_renderer_.reset();
-        portable_foliage_.reset();
+        portable_flora_.reset();
         if (auto* renderer = display_.portable()) {
             if (!zone_->flora.empty()) {
-                portable_foliage_ = std::make_unique<render::PortableFoliage>(*renderer, *zone_);
-                portable_foliage_->set_cover([this](glm::vec2 lo, glm::vec2 hi) { return flora_cover(lo, hi); });
+                portable_flora_ = std::make_unique<render::PortableFlora>(*renderer, *zone_);
+                portable_flora_->set_cover([this](glm::vec2 lo, glm::vec2 hi) { return flora_cover(lo, hi); });
             }
         } else if (!zone_->flora.empty() && !render::build_for_device(display_, "FloraRenderer", [&] {
                 flora_renderer_ = display_.make_resource<render::FloraRenderer>(*zone_, shader_dir_);
@@ -510,7 +510,7 @@ void ClientApp::unload_zone(bool gpu_reload) {
     ui_host_.zone_exits_zone = 0;
     portable_sky_.reset();
     portable_horizon_.reset();
-    portable_foliage_.reset();
+    portable_flora_.reset();
     portable_zone_.reset();
     if (spell_particles_) spell_particles_->set_portable_actors(nullptr);
     portable_actors_.reset();
@@ -1718,10 +1718,44 @@ void ClientApp::apply_missile_particle_cues() {
 }
 
 
+void ClientApp::update_flora_pushers(bool in_game) {
+    // The grass bends away from the spawns standing in it (Hailstone's own): the nearest to the camera
+    // (in the isometric camera, which stands far off, to the player) within 150 units, by their feet,
+    // round them by their size.
+    auto& near = flora_near_;
+    near.clear();
+    const glm::vec3 near_to = iso() ? feet_ : camera_.position;
+    if (in_game)
+        for (const auto& [id, s] : conn_->world().spawns) {
+            const glm::vec3 at = s.display_valid ? s.display_position : s.position;
+            const glm::vec2 off = glm::vec2(at) - glm::vec2(near_to);
+            if (!(glm::dot(off, off) <= 150.0f * 150.0f)) continue;
+            const glm::vec3 feet = at - glm::vec3(0.0f, 0.0f, s.heights.avatar_height);
+            near.emplace_back(glm::length(off), glm::vec4(feet, std::clamp(s.size * 0.7f, 3.0f, 12.0f)));
+        }
+    // The nearest kMaxPushers, nearest first.
+    const auto take = std::min(near.size(), render::kMaxFloraPushers);
+    const auto nearer = [](const auto& a, const auto& b) { return a.first < b.first; };
+    std::partial_sort(near.begin(), near.begin() + static_cast<std::ptrdiff_t>(take), near.end(), nearer);
+    flora_pushers_.clear();
+    for (std::size_t i = 0; i < take; ++i) flora_pushers_.push_back(near[i].second);
+}
+
+void ClientApp::write_world_marks(render::SceneLighting& lighting) {
+    world_detail_.track(0, feet_, 6.0f);
+    for (const auto& [id, s] : conn_->world().spawns) {
+        const auto p = s.display_valid ? s.display_position : s.position;
+        if (id == conn_->world().player_id || s.is_corpse || id == conn_->standing_on() ||
+            glm::distance(p, camera_.position) > 65.0f) continue;
+        world_detail_.track(id, p - glm::vec3(0, 0, s.heights.avatar_height), s.size);
+    }
+    world_detail_.write_marks(lighting);
+}
+
 void ClientApp::update_flora_cover() {
-    if (!flora_renderer_ && !portable_foliage_) return;
+    if (!flora_renderer_ && !portable_flora_) return;
     auto regrow = [&](glm::vec2 lo, glm::vec2 hi) {
-        if (portable_foliage_) portable_foliage_->regrow(lo, hi);
+        if (portable_flora_) portable_flora_->regrow(lo, hi);
         else flora_renderer_->regrow(lo, hi);
     };
     // The doors and objects that came, went or moved: the grass round them grows again.
