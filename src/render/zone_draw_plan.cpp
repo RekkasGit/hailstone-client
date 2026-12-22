@@ -1,0 +1,113 @@
+#include "render/zone_draw_plan.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "render/material_state.h"
+#include "render/zone_surface.h"
+
+namespace hailstone::render {
+
+using namespace zone_flags;
+
+std::uint32_t zone_draw_flags(const ZoneDraw& d, bool unlit_view, std::uint32_t copies) {
+    return (unlit_view || !d.lit ? kUnlit : 0u) | (d.fog ? 0u : kNoFog) | (d.multipass && !unlit_view ? kMultiPass : 0u) |
+           (d.liquid == ZoneLiquid::Water ? kWaterSurface | copies : 0u) |
+           (d.liquid == ZoneLiquid::Lava ? kLavaSurface : 0u) | (d.land_splat ? kLandSplat : 0u) |
+           zone_surface::view_surface_flags(d.surface, unlit_view);
+}
+
+ZonePush zone_push(const ZoneDraw& d, std::uint32_t flags, std::uint64_t time_ms, float lod_scale, bool relief) {
+    ZonePush pc{};
+    pc.tex = {animated_texture_slot(d.frame_slots, 0, time_ms, d.frame_delay_ms), d.extra_slots[0], d.extra_slots[1],
+              d.extra_slots[2]};
+    // The heightmap tiles bind their third detail map in slot 4.
+    pc.tex2 = {d.extra_slots[3], d.mode, flags, d.maps};
+    pc.params = glm::vec4(d.alpha_ref, d.opacity, d.param_z, static_cast<float>(relief ? d.height_slot : 0u));
+    pc.slide = d.slide;
+    pc.extra = d.extra;
+    pc.extra2 = d.extra2;
+    pc.extra3 = d.extra3;
+    // A level of detail fades into its neighbours (render/lod_bands.h): its band as the scene sees it. Only the
+    // classic effect is banded (a replacement model's), which leaves extra3 to it.
+    if (d.lod.banded()) {
+        pc.tex2.z |= kLodFading;
+        pc.extra3 = glm::vec4(d.lod.near * lod_scale, d.lod.far * lod_scale, kLodFade, 0.0f);
+    }
+    pc.extra4 = d.extra4;
+    return pc;
+}
+
+void zone_phase_order(std::span<const ZoneDraw> draws, std::span<const ZoneDraw* const> water, ZonePhase phase,
+                      bool modern, bool hide_flames, std::vector<const ZoneDraw*>& out) {
+    out.clear();
+    out.reserve(draws.size());
+    if (phase == ZonePhase::Translucent && modern) out.insert(out.end(), water.begin(), water.end());
+    for (const auto& d : draws) {
+        if (d.flame && hide_flames) continue;
+        if (phase == ZonePhase::Opaque && zone_late(d, modern)) continue;
+        if (phase == ZonePhase::Translucent && (!zone_late(d, modern) || zone_modern_water(d, modern))) continue;
+        out.push_back(&d);
+    }
+}
+
+std::vector<glm::vec3> zone_instance_origins(std::span<const ZoneGpuInstance> instances) {
+    std::vector<glm::vec3> out;
+    out.reserve(instances.size());
+    for (const auto& i : instances) out.emplace_back(i.row[0].w, i.row[1].w, i.row[2].w);
+    return out;
+}
+
+void zone_alpha_chunks(const ZoneDraw& d, std::span<const ZoneChunk> chunks, const Frustum& frustum,
+                       const glm::mat4& view_proj, bool reversed_depth, const ZoneLod& lod,
+                       std::vector<ZoneAlphaChunk>& out) {
+    if (!box_in_frustum(frustum, Box{d.box_min, d.box_max})) return;
+    for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
+        const auto& c = chunks[i];
+        if (!box_in_frustum(frustum, Box{c.box_min, c.box_max}) || !lod.shows(d, c, kSceneLod)) continue;
+        const auto clip = view_proj * glm::vec4((c.box_min + c.box_max) * 0.5f, 1.0f);
+        // Reversed depth is 0 far and 1 near; conventional the other way round, so it is turned over.
+        const float z = clip.w > 0.0f ? clip.z / clip.w : (reversed_depth ? 1.0f : 0.0f);
+        const float depth = std::isfinite(z) ? (reversed_depth ? z : 1.0f - z) : 1.0f;
+        out.push_back({i, depth});
+    }
+}
+
+void zone_sort_alpha_chunks(std::vector<ZoneAlphaChunk>& chunks) {
+    std::sort(chunks.begin(), chunks.end(), [](const ZoneAlphaChunk& a, const ZoneAlphaChunk& b) {
+        return a.depth != b.depth ? a.depth < b.depth : a.index < b.index;
+    });
+}
+
+ZonePush zone_shadow_push(const ZoneDraw* d, std::uint32_t layer, std::uint64_t texture_ms) {
+    ZonePush pc{};
+    pc.tex2.w = layer;
+    if (d) {
+        pc.tex.x = animated_texture_slot(d->frame_slots, 0, texture_ms, d->frame_delay_ms);
+        pc.params = glm::vec4(d->alpha_ref, 1.0f, 0.0f, 0.0f);
+    }
+    return pc;
+}
+
+bool zone_mirror_height(std::span<const ZoneDraw* const> water, std::span<const ZoneChunk> chunks,
+                        const glm::mat4& view_proj, const glm::vec3& eye, bool show_distant, float& height) {
+    const auto visible = frustum_from(view_proj);
+    float best = 0.0f;
+    for (const auto* d : water) {
+        if (d->distant && !show_distant) continue;
+        for (unsigned i = d->first_chunk; i < d->first_chunk + d->chunk_count; ++i) {
+            const auto& c = chunks[i];
+            const auto size = c.box_max - c.box_min;
+            if (size.z > 0.3f || c.box_max.z > eye.z || !box_in_frustum(visible, {c.box_min, c.box_max})) continue;
+            const glm::vec3 delta = eye - glm::clamp(eye, c.box_min, c.box_max);
+            const float weight = size.x * size.y / (glm::dot(delta, delta) + 1.0f);
+            if (weight > best) {
+                best = weight;
+                height = (c.box_min.z + c.box_max.z) * 0.5f;
+            }
+        }
+    }
+    return best > 0.0f;
+}
+
+} // namespace hailstone::render

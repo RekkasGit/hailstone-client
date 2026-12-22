@@ -33,6 +33,7 @@
 #include "render/scene_lighting.h"
 #include "render/vk_context.h"
 #include "render/zone_build.h"
+#include "render/zone_draw_plan.h"
 
 namespace hailstone { class GameDir; }
 namespace hailstone::assets {
@@ -101,10 +102,7 @@ struct ZoneDrawn {
     std::size_t shadow_calls = 0;
 };
 
-// Which of the zone's draws a draw() call makes. The modern lighting splits the scene around
-// VkContext::begin_translucent: Opaque before it (without the water), Translucent after (the water first, reading
-// the copies, then the blended and additive draws). All draws everything in one go, the water without the copies.
-enum class ZonePhase : std::uint8_t { All, Opaque, Translucent };
+// ZonePhase: render/zone_draw_plan.h.
 
 // Draws a zone's static geometry: terrain plus every placed object, merged into
 // one vertex and index buffer and grouped into one draw per material. Each draw
@@ -371,25 +369,18 @@ private:
     bool opaque_blends_background_ = false; // opaque_blends_background, worked out once draws_ is set
     static void collect_point_reach(const Draw& solid, std::span<const Draw> draws, std::span<const Chunk> chunks,
                                     const glm::vec3& light, float radius, PointReach& out, bool cached);
-    // Whether chunk `c` continues the run drawn from `first` (`count` indices) as instances `instance` on (`instances`
-    // of them): the zone's own geometry end to end in the index buffer, or an instanced model's next placement. Grows
-    // the run.
+    // render/zone_draw_plan.h zone_extends_run, on a run held in its parts.
     static bool extends_run(const Chunk& c, std::uint32_t first, std::uint32_t& count, std::uint32_t instance,
                             std::uint32_t& instances) {
-        if (c.instance == 0 && instance == 0 && c.first_index == first + count) {
-            count += c.index_count;
-            return true;
-        }
-        if (c.instance != 0 && c.instance == instance + instances && c.first_index == first && c.index_count == count) {
-            instances += c.instance_count;
-            return true;
-        }
-        return false;
+        ZoneRun run{first, count, instance, instances};
+        const bool joined = zone_extends_run(c, run);
+        count = run.index_count;
+        instances = run.instance_count;
+        return joined;
     }
-    // Whether chunk `c` of `d` shows by `pick` at its distance from lod_eye_. A banded draw is an instanced model's,
-    // its chunks its placements: the distance to where the placement stands, the one zone.vert fades it by
-    // (v_lod_distance), so every level of a tree changes together.
-    bool lod_shows(const Draw& d, const Chunk& c, LodPick pick = {}) const;
+    // The levels of detail as the scene picks them: by lod_eye_ and the tree detail (render/zone_draw_plan.h ZoneLod).
+    ZoneLod lod() const { return {instance_origins_, lod_eye_, lod_scale_}; }
+    bool lod_shows(const Draw& d, const Chunk& c, LodPick pick = {}) const { return lod().shows(d, c, pick); }
     // Where each instance stands (GpuInstance's translation), for lod_shows.
     std::vector<glm::vec3> instance_origins_;
     // Binds the vertex, instance and index buffers.
@@ -398,11 +389,7 @@ private:
     // `frame_slot`'s motion buffer; once per frame (VkContext::frames_begun).
     void animate_instances(std::uint32_t frame_slot);
     std::vector<Chunk> chunks_;
-    struct AlphaChunk {
-        std::uint32_t index;
-        float depth;
-    };
-    std::vector<AlphaChunk> alpha_chunks_; // camera order, reused across frames
+    std::vector<ZoneAlphaChunk> alpha_chunks_; // camera order, reused across frames
     // The casts_untextured draws merged for the shadow passes, one chunk a cell (render/shadow_chunks.h): its chunks
     // follow the draws' in chunks_, its indices the draws' in the index buffer. Only its chunk fields are set.
     Draw solid_;

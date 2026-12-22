@@ -66,31 +66,10 @@ namespace {
 using namespace zone_mode;
 using GpuInstance = ZoneGpuInstance;
 
-// Matches the push_constant block in zone.vert / zone.frag.
-struct PushConstants {
-    glm::uvec4 tex;    // texture slots 0..3
-    glm::uvec4 tex2;   // slot 4, mode, flags
-    glm::vec4 params;  // alpha_ref, opacity, coverage scale, 0
-    glm::vec4 slide;
-    glm::vec4 extra;
-    glm::vec4 extra2;
-    glm::vec4 extra3;
-    glm::vec4 extra4; // water: the reflection colour (rgb) and amount
-};
-constexpr std::uint32_t kUnlit = 1; // texture only (full-bright view, or COLOROP SELECTARG1)
-constexpr std::uint32_t kNoFog = 2;
-constexpr std::uint32_t kMultiPass = 4; // add the point lights
-constexpr std::uint32_t kWaterSurface = 8; // a water surface (the modern lighting's water)
-constexpr std::uint32_t kLavaSurface = 16;  // a lava surface
-constexpr std::uint32_t kWaterCopies = 32;  // VkContext::begin_translucent's copies are readable
-constexpr std::uint32_t kLodFading = 4096;  // a level of detail: extra3 its band (coverage.glsl lod_fade_samples)
-// The current zone's land splatted with rock (slot 1) and sand (slot 2) by uv2 (render::HorizonMesh::splat).
-constexpr std::uint32_t kLandSplat = 2097152;
-// The depth pre-pass's flags: none of the shading's (bind_draw adds kLodFading, which decides discards, to both).
-constexpr std::uint32_t kDepthOnlyFlags = 0;
+using namespace zone_flags;
+using PushConstants = ZonePush; // zone.vert / zone.frag's push block (render/zone_draw_plan.h)
 constexpr VkColorComponentFlags kAllChannels =
     VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-static_assert(sizeof(PushConstants) <= 128);
 
 // The capture tools' names for the light grid's buffers (render/debug_labels.h).
 void name_light_grid(VkDevice device, const ZoneLightBuffers& buffers) {
@@ -303,8 +282,7 @@ void ZoneRenderer::upload(Prepared& p) {
     }
     opaque_blends_background_ = std::any_of(draws_.begin(), draws_.end(), blends_background);
     chunks_ = std::move(p.chunks);
-    instance_origins_.clear();
-    for (const GpuInstance& i : p.instances) instance_origins_.emplace_back(i.row[0].w, i.row[1].w, i.row[2].w);
+    instance_origins_ = zone_instance_origins(p.instances);
     solid_ = p.solid;
     stats_.triangles = p.triangles;
     stats_.draws = draws_.size();
@@ -1138,44 +1116,22 @@ void ZoneRenderer::create_light_pipelines(const std::filesystem::path& shader_di
 template <class Keep, class First>
 void ZoneRenderer::draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted counted, Keep&& keep, First&& first,
                                LodPick lod) {
-    // The draw's box first: a draw wholly out of view tests none of its chunks. Neighbouring chunks lie end to end in
-    // the index buffer (build), so a run of kept ones is one draw. Skipping chunks keeps the order of the rest, which
-    // the blended draws need.
-    Chunk whole;
-    whole.box_min = d.box_min;
-    whole.box_max = d.box_max;
-    if (d.chunk_count == 0 || !keep(whole)) return;
+    // The runs of render/zone_draw_plan.h: `first` before the first, so a draw with nothing to show sets up nothing.
     bool started = false;
-    // A run: neighbouring chunks of the zone's own geometry (end to end in the index buffer), or of an instanced
-    // model's placements (one range of indices, neighbouring instances).
-    std::uint32_t run_first = 0, run_count = 0, run_instance = 0, run_instances = 0;
-    auto flush = [&] {
-        if (run_count == 0) return;
+    zone_draw_runs(d, chunks_, this->lod(), lod, keep, [&](const ZoneRun& run) {
         if (!started) {
             first();
             started = true;
         }
-        vkCmdDrawIndexed(cmd, run_count, run_instances, run_first, 0, run_instance);
+        vkCmdDrawIndexed(cmd, run.index_count, run.instance_count, run.first_index, 0, run.instance);
         if (counted == Counted::Scene) {
-            drawn_.triangles += std::size_t{run_count / 3} * run_instances;
+            drawn_.triangles += run.triangles();
             ++drawn_.calls;
         } else if (counted == Counted::Shadow) {
-            drawn_.shadow_triangles += std::size_t{run_count / 3} * run_instances;
+            drawn_.shadow_triangles += run.triangles();
             ++drawn_.shadow_calls;
         }
-        run_count = 0;
-    };
-    for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
-        const Chunk& c = chunks_[i];
-        if (!lod_shows(d, c, lod) || !keep(c)) continue;
-        if (run_count > 0 && extends_run(c, run_first, run_count, run_instance, run_instances)) continue;
-        flush();
-        run_first = c.first_index;
-        run_count = c.index_count;
-        run_instance = c.instance;
-        run_instances = c.instance_count;
-    }
-    flush();
+    });
 }
 
 void ZoneRenderer::prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye,
@@ -1183,23 +1139,7 @@ void ZoneRenderer::prepare_reflection(const FrameInfo& frame, const glm::mat4& v
     update_shade(frame.frame_slot, clouds);
     cloud_shadows_ = clouds.imageView != VK_NULL_HANDLE;
     if (!mirror_pipeline_) return;
-    const auto visible = frustum_from(vp);
-    float best = 0.0f;
-    for (const auto* water : water_draws_) {
-        if (water->distant && !show_distant_) continue;
-        for (unsigned i = water->first_chunk; i < water->first_chunk + water->chunk_count; ++i) {
-            const auto& c = chunks_[i];
-            const auto size = c.box_max - c.box_min;
-            if (size.z > 0.3f || c.box_max.z > eye.z || !box_in_frustum(visible, {c.box_min, c.box_max})) continue;
-            const glm::vec3 delta = eye - glm::clamp(eye, c.box_min, c.box_max);
-            const float weight = size.x * size.y / (glm::dot(delta, delta) + 1.0f);
-            if (weight > best) {
-                best = weight;
-                mirror_z_ = (c.box_min.z + c.box_max.z) * 0.5f;
-            }
-        }
-    }
-    if (best == 0.0f) return;
+    if (!zone_mirror_height(water_draws_, chunks_, vp, eye, show_distant_, mirror_z_)) return;
     if (!mirror_frame_) log::debug("water mirror: capturing at height {}", mirror_z_);
     mirror_frame_ = vk_.frames_begun();
     const auto cmd = frame.cmd;
@@ -1238,14 +1178,11 @@ void ZoneRenderer::prepare_reflection(const FrameInfo& frame, const glm::mat4& v
     bind_geometry(cmd);
     const auto reflected = vp * water_reflection(mirror_z_);
     const auto frustum = frustum_from(reflected);
-    const auto keep = [&](const Chunk& c) {
-        return c.box_max.z >= mirror_z_ && box_in_frustum(frustum, {c.box_min, c.box_max});
-    };
+    const auto keep = [&](const Chunk& c) { return zone_mirror_chunk(c, mirror_z_, frustum); };
     struct MirrorPush { glm::mat4 vp; glm::vec4 plane_slot, daylight; };
     lod_eye_ = eye;
     for (const Draw& d : draws_) {
-        if (d.pass != Pass::Opaque || d.mode != kClassic || d.liquid != Liquid::None || d.moving || d.flame ||
-            d.alpha_ref > 0 || d.frame_slots.size() != 1 || d.land_trees || (d.distant && !show_distant_)) continue;
+        if (!zone_mirror_draw(d, show_distant_)) continue;
         draw_chunks(cmd, d, Counted::None, keep, [&] {
             vkCmdSetCullMode(cmd, d.two_sided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
             vkCmdSetFrontFace(cmd, d.front_ccw ? kEqFrontFace : opposite(kEqFrontFace));
@@ -1261,13 +1198,6 @@ void ZoneRenderer::prepare_reflection(const FrameInfo& frame, const glm::mat4& v
     image_barrier(cmd, target.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, output, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                   VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-}
-
-bool ZoneRenderer::lod_shows(const Draw& d, const Chunk& c, LodPick pick) const {
-    if (!d.lod.banded()) return true;
-    const glm::vec3 at = c.instance < instance_origins_.size() ? instance_origins_[c.instance]
-                                                               : (c.box_min + c.box_max) * 0.5f;
-    return render::lod_shows(d.lod, glm::distance(at, lod_eye_), pick, lod_scale_);
 }
 
 void ZoneRenderer::bind_geometry(VkCommandBuffer cmd) const {
@@ -1316,23 +1246,7 @@ std::uint64_t ZoneRenderer::begin_draw(const FrameInfo& frame, const glm::mat4& 
 void ZoneRenderer::bind_draw(VkCommandBuffer cmd, const Draw& d, std::uint32_t flags, std::uint64_t time_ms) {
     vkCmdSetCullMode(cmd, d.two_sided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
     vkCmdSetFrontFace(cmd, d.front_ccw ? opposite(kEqFrontFace) : kEqFrontFace);
-    PushConstants pc{};
-    pc.tex = {animated_texture_slot(d.frame_slots, 0, time_ms, d.frame_delay_ms),
-              d.extra_slots[0], d.extra_slots[1], d.extra_slots[2]};
-    // The heightmap tiles bind their third detail map in slot 4.
-    pc.tex2 = {d.extra_slots[3], d.mode, flags, d.maps};
-    pc.params = glm::vec4(d.alpha_ref, d.opacity, d.param_z, static_cast<float>(relief_ ? d.height_slot : 0u));
-    pc.slide = d.slide;
-    pc.extra = d.extra;
-    pc.extra2 = d.extra2;
-    pc.extra3 = d.extra3;
-    // A level of detail fades into its neighbours (render/lod_bands.h): its band as the scene sees it. Only the
-    // classic effect is banded (a replacement model's), which leaves extra3 to it.
-    if (d.lod.banded()) {
-        pc.tex2.z |= kLodFading;
-        pc.extra3 = glm::vec4(d.lod.near * lod_scale_, d.lod.far * lod_scale_, render::kLodFade, 0.0f);
-    }
-    pc.extra4 = d.extra4;
+    const PushConstants pc = zone_push(d, flags, time_ms, lod_scale_, relief_);
     vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
 }
 
@@ -1355,28 +1269,15 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
     if (light_read)
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, kShadeSet, 1,
                                 &light_shade_sets_[frame.frame_slot], 0, nullptr);
-    auto modern_water = [&](const Draw& d) { return modern && d.liquid == Liquid::Water; };
-    auto late = [&](const Draw& d) {
-        return (d.pass != Pass::Opaque && !blended_ground(d)) || modern_water(d);
-    };
     std::vector<const Draw*>& order = draw_order_; // kept from call to call (two or three a frame)
-    order.clear();
-    order.reserve(draws_.size());
-    if (phase == ZonePhase::Translucent && modern)
-        order.insert(order.end(), water_draws_.begin(), water_draws_.end());
-    for (const auto& d : draws_) {
-        if (d.flame && hide_flames_) continue;
-        if (phase == ZonePhase::Opaque && late(d)) continue;
-        if (phase == ZonePhase::Translucent && (!late(d) || modern_water(d))) continue;
-        order.push_back(&d);
-    }
+    zone_phase_order(draws_, water_draws_, phase, modern, hide_flames_, order);
     const std::uint32_t copies = phase == ZonePhase::Translucent ? kWaterCopies : 0u;
     // Only the chunks in the camera's view; a draw none of whose chunks shows sets up nothing.
     const Frustum frustum = frustum_from(view_proj);
 
     VkPipeline bound = VK_NULL_HANDLE;
     const auto bind = [&](const Draw& d) {
-        const int pass = modern_water(d) ? static_cast<int>(Pass::Blended) : static_cast<int>(d.pass);
+        const int pass = static_cast<int>(zone_pipeline_pass(d, modern));
         const VkPipeline equal = light_read && in_light_pass(d) ? opaque_light_pipeline_ : opaque_equal_pipeline_;
         const VkPipeline pipeline = prepassed && in_depth_prepass(d) ? equal : pipelines_[pass];
         if (pipeline != bound) {
@@ -1398,55 +1299,21 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
         draw_chunks(cmd, d, Counted::Scene, seen, [&] { bind(d); }, kSceneLod);
     };
 
-    // Leave water and the layered ground to their own passes. Collect only visible alpha geometry,
-    // in the LOD the shader will draw. The zone's material order is independent of the camera.
-    alpha_chunks_.clear();
-    auto it = order.begin();
-    for (; it != order.end() && ((*it)->pass != Pass::Additive || modern_water(**it)); ++it) {
-        const auto& d = **it;
-        if (!sort_alpha(d)) {
-            ordinary_draw(d);
-            continue;
-        }
-        if (!box_in_frustum(frustum, Box{d.box_min, d.box_max})) continue;
-        for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
-            const auto& c = chunks_[i];
-            if (!seen(c) || !lod_shows(d, c, kSceneLod)) continue;
-            const auto clip = view_proj * glm::vec4((c.box_min + c.box_max) * 0.5f, 1.0f);
-            // Reversed Z. As with world objects, put a box spanning the eye at the near end.
-            const float depth = clip.w > 0.0f ? clip.z / clip.w : 1.0f;
-            alpha_chunks_.push_back({i, std::isfinite(depth) ? depth : 1.0f});
-        }
-    }
-    std::sort(alpha_chunks_.begin(), alpha_chunks_.end(), [](const AlphaChunk& a, const AlphaChunk& b) {
-        return a.depth != b.depth ? a.depth < b.depth : a.index < b.index;
-    });
-    // Adjacent runs in camera order can still be submitted together when their index or instance ranges join.
+    // Leave water and the layered ground to their own passes. The blended classic draws' chunks in view go back to
+    // front, in the LOD the shader will draw (render/zone_draw_plan.h zone_phase_walk); reversed depth.
     const Draw* previous = nullptr;
-    for (std::size_t i = 0; i < alpha_chunks_.size();) {
-        const auto& c = chunks_[alpha_chunks_[i++].index];
-        const Draw& d = draws_[c.draw];
-        if (previous != &d) bind(d);
-        previous = &d;
-        auto count = c.index_count, instances = c.instance_count;
-        while (i < alpha_chunks_.size()) {
-            const auto& next = chunks_[alpha_chunks_[i].index];
-            if (next.draw != c.draw || !extends_run(next, c.first_index, count, c.instance, instances)) break;
-            ++i;
-        }
-        vkCmdDrawIndexed(cmd, count, instances, c.first_index, 0, c.instance);
-        drawn_.triangles += std::size_t{count / 3} * instances;
-        ++drawn_.calls;
-    }
-    for (; it != order.end(); ++it) ordinary_draw(**it);
+    zone_phase_walk(order, draws_, chunks_, frustum, view_proj, true, modern, lod(), alpha_chunks_, ordinary_draw,
+                    [&](const Draw& d, const ZoneRun& run) {
+                        if (previous != &d) bind(d);
+                        previous = &d;
+                        vkCmdDrawIndexed(cmd, run.index_count, run.instance_count, run.first_index, 0, run.instance);
+                        drawn_.triangles += run.triangles();
+                        ++drawn_.calls;
+                    });
 }
 
 std::uint32_t ZoneRenderer::draw_flags(const Draw& d, std::uint32_t copies) const {
-    return (lighting_ == VertexLighting::None || !d.lit ? kUnlit : 0u) | (d.fog ? 0u : kNoFog) |
-           (d.multipass && lighting_ != VertexLighting::None ? kMultiPass : 0u) |
-           (d.liquid == Liquid::Water ? kWaterSurface | copies : 0u) | (d.liquid == Liquid::Lava ? kLavaSurface : 0u) |
-           (d.land_splat ? kLandSplat : 0u) |
-           zone_surface::view_surface_flags(d.surface, lighting_ == VertexLighting::None);
+    return zone_draw_flags(d, lighting_ == VertexLighting::None, copies);
 }
 
 bool ZoneRenderer::in_light_pass(const Draw& d) const {
@@ -1862,35 +1729,20 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
         Box b{c.box_min, c.box_max};
         return map ? boxes_overlap(area, b) : box_in_frustum(frustum, b);
     };
-    PushConstants pc{};
-    pc.tex2.w = cascade;
-    static_assert(kShadowLodLevel.size() == kShadowCascades);
-    const std::uint8_t min_level = cascade < kShadowCascades ? kShadowLodLevel[cascade] : std::uint8_t{0};
     // The solid casters first, a cell at a time whatever their material: they need no texture.
-    if (cascade != kWaterLayer)
+    if (zone_shadow_solid(cascade))
         draw_chunks(cmd, solid_, Counted::Shadow, seen, [&] {
+            const PushConstants pc = zone_shadow_push(nullptr, cascade, shadow_texture_ms_);
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
         });
     for (const auto& d : draws_) {
-        if (d.distant || d.land_trees) continue; // far past the shadows' reach and the maps' square
-        // The water map: the water surfaces alone.
-        if (cascade == kWaterLayer) {
-            if (d.liquid != Liquid::Water) continue;
-        } else {
-            if (!casts_shadow(d)) continue;
-            if (casts_untextured(d)) continue;               // in solid_
-            // The cover map keeps to solid things: leaves and grass are crossed cards, which from above would
-            // shelter thin lines of ground.
-            // Instanced props and replacements have their own transforms outside solid_.
-            if (cascade == kCoverLayer && !casts_instanced_cover(d)) continue;
-        }
+        if (!zone_shadow_draw(d, cascade)) continue;
         draw_chunks(cmd, d, Counted::Shadow, seen, [&] {
-            pc.tex.x = animated_texture_slot(d.frame_slots, 0, shadow_texture_ms_, d.frame_delay_ms);
-            pc.params = glm::vec4(d.alpha_ref, 1.0f, 0.0f, 0.0f);
+            const PushConstants pc = zone_shadow_push(&d, cascade, shadow_texture_ms_);
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
-        }, LodPick{min_level, cascade == kCoverLayer});
+        }, zone_shadow_lod(cascade));
     }
 }
 

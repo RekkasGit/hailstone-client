@@ -273,6 +273,7 @@ add_library(hailstone_runtime SHARED
   src/render/weather_look.cpp
   src/render/zone_fog.cpp
   src/render/zone_build.cpp
+  src/render/zone_draw_plan.cpp
   src/render/zone_geometry.cpp
   src/render/zone_liquid.cpp
   src/ui/texture_ids.cpp
@@ -2167,6 +2168,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/use_skill_vectors_test.cpp
     tests/picking_vectors_test.cpp
     tests/zoning_vectors_test.cpp
+    tests/zone_draw_plan_test.cpp
     tests/zone_liquid_test.cpp
     tests/depth_prepass_test.cpp
     tests/actor_constants_test.cpp
