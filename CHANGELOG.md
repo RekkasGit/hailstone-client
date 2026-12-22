@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- The zone flora's lawn takes about a third less GPU time under modern lighting with Vulkan, except in the isometric camera. It looks the same.
+- Old-format zones draw faster with Smooth Ground and Vulkan: ground far off is drawn with fewer triangles, less than a pixel from its full shape.
+- Fixed: with Smooth Ground on, grass was missing in parts of very large zones. It costs the grass's usual GPU time there; Grass Density and Flora Distance set it.
+- The zone flora's lawn takes less GPU time under modern lighting: it skips most grass blades that have already shrunk away with distance. It looks the same.
 - Direct3D 12 (experimental): the grass, flowers and lawn are now drawn as with Vulkan, by the same shaders: blades with their rib and fold, bending away from whoever walks through them, pressed down by steps with Mist and world interactions, the same density and distance, and the sun's shadow on them. They also show with classic lighting, where Direct3D 12 drew no grass before.
 - Direct3D 12 (experimental): the target ring now shows, as with Vulkan: under your target and the raid's assist targets, the isometric camera's move and hover markers, lying on slopes and steps and hidden behind characters and walls (**Target Ring Through Models** shows the hidden part). Before, Direct3D 12 drew no ring.
 - Direct3D 12 (experimental): nameplates and chat bubbles now sit at a character's height and on a rider's head, as with Vulkan; arrows and thrown weapons leave the hand at the shot's time and from the character; the camera rides at the mount's saddle and follows you sitting down in first person; `/facepick` opens the customization window; and the hover and target rings take the model's size. Before, these fell back to rough heights or did nothing.
@@ -43,6 +47,7 @@
 - Fixed: buffs no longer keep the previous caster’s identity when a slot changes spells or a refresh identifies a different caster.
 - Options → Graphics (Lighting) has two new sliders for dark armour dyes, both off by default. Armor Minimum Brightness sets how dark worn armour may look, keeping its colour and pattern, so a dark red dye no longer reads black in dim places; skin and faces stay as they are. Dye Boost brightens the darkest dyes, keeping their colour.
 - Old-format zones use less video memory with Smooth Ground on.
+- Linux: old-format zones use less memory once loaded with Smooth Ground on: about 1.3 GB less in Jaggedpine, 0.2 GB in Umbral Plains.
 - With Depth Pre-pass on, solid zone geometry is drawn a little faster. The picture is the same.
 - Coarse Lamp Light now stays off in views where it would cost more than it saves, such as very detailed zones. Lamp light there is sharper.
 - Adaptive GPU culling is now the default, whatever the rendering preset. Options offers Adaptive, CPU and GPU; a choice you made earlier is kept.

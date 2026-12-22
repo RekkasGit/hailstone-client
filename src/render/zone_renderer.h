@@ -24,6 +24,7 @@
 
 #include "assets/object_animation.h"
 #include "assets/zone_flora.h"
+#include "render/ground_levels.h"
 #include "render/cull_choice.h"
 #include "render/culling.h"
 #include "render/detail_reach.h"
@@ -235,6 +236,16 @@ public:
         std::size_t tree_kinds = 0;       // of how many of the zone's trees
     };
     static PreparedLand prepared_land(const Prepared& prepared);
+    // The draws' chunks as built, for the ground levels: each one's block (or kNoGroundCell) and its index range at
+    // levels 0, 1 and 2, with the indices and the vertices' places they point into.
+    struct PreparedGround {
+        std::size_t blocks = 0;
+        std::vector<std::uint32_t> block;
+        std::vector<std::array<IndexRange, 3>> ranges;
+        std::vector<std::uint32_t> indices;
+        std::vector<glm::vec3> positions;
+    };
+    static PreparedGround prepared_ground(const Prepared& prepared);
     // Opaque cover-map triangles before culling, counting every placement.
     static std::size_t prepared_cover_triangles(const Prepared& prepared);
     // The detail layers' triangles that draw() would not leave out as too far from `eye` (detail_shows), before the
@@ -380,6 +391,20 @@ public:
     // How far the replacement models' levels of detail reach (render/lod_bands.h), times their own distances: the
     // tree detail setting (display.tree_detail). 0.25 to 4.
     void set_lod_scale(float scale) { lod_scale_ = std::clamp(scale, 0.25f, 4.0f); }
+    // Forgets what the Adaptive culling and the light pass chose and weighed, as in a new renderer (the viewer's
+    // --tour, between stops).
+    virtual void restart_choices() {
+        choice_ = {};
+        depth_load_ = {};
+        cull_result_.reset();
+        light_frame_ = visibility_frame_ = 0;
+        choices_from_ = vk_.frames_begun();
+        light_pays_ = false;
+        light_work_ = 0.0f;
+        light_switched_ = {};
+        light_pays_frame_ = std::numeric_limits<std::uint64_t>::max();
+        std::fill(cell_levels_.begin(), cell_levels_.end(), std::uint8_t{0});
+    }
     // Leaves the placed objects' flame meshes out of draw (the modern lighting draws its own: render/fire_renderer.h).
     void set_hide_flames(bool hide) { hide_flames_ = hide; }
     // A texture pack's height maps drawn in relief (zone.frag; display.relief), from the next draw.
@@ -433,6 +458,7 @@ private:
         // An instanced model's number + 1 (0: expanded geometry). A chunk uses all the draw's indices and
         // a consecutive range of placements starting at Chunk::instance.
         std::uint32_t instanced = 0;
+        std::int32_t ground = -1; // prepare's ground list of its material, or none
     };
 
     // Classic water can have an opaque source material. Like the depth prepass, shadow casters exclude it.
@@ -530,6 +556,9 @@ private:
         std::uint32_t instance = 0; // in the instance buffer (0: the identity, the zone's own geometry)
         std::uint32_t instance_count = 1; // neighbouring identical static props may share a culling box
         DetailBox detail; // a detail layer's chunk: round its batches' boxes
+        // The ground block it stands in (cells_), and its indices at levels 1 and 2 (render/ground_levels.h).
+        std::uint32_t cell = kNoGroundCell;
+        std::array<IndexRange, 2> coarse{};
     };
     static void collect_point_reach(const Draw& solid, std::span<const Draw> draws, std::span<const Chunk> chunks,
                                     const glm::vec3& light, float radius, PointReach& out, bool cached);
@@ -560,6 +589,12 @@ private:
     // `frame_slot`'s motion buffer; once per frame (VkContext::frames_begun).
     void animate_instances(std::uint32_t frame_slot);
     std::vector<Chunk> chunks_;
+    // The blocks with refined ground, the level each is drawn at this frame, and the limit in rendered pixels
+    // (HAILSTONE_GROUND_PIXELS; 0 draws level 0 everywhere).
+    std::vector<GroundCell> cells_;
+    std::vector<std::uint8_t> cell_levels_;
+    float ground_limit_ = kGroundPixelError;
+    void choose_ground_levels(const glm::vec3& eye, std::uint32_t height);
     struct AlphaChunk {
         std::uint32_t index;
         float depth;
@@ -575,7 +610,10 @@ private:
     enum class Counted : std::uint8_t { Scene, Shadow, Depth, None };
     // `lod`: which level of a banded draw (lod_shows).
     template <class Keep, class First>
-    void draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted counted, Keep&& keep, First&& first, LodPick lod = {});
+    // `ground_levels`: draw each ground block at its level this frame (cell_levels_); the maps that outlive the frame
+    // take level 0.
+    void draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted counted, Keep&& keep, First&& first, LodPick lod = {},
+                     bool ground_levels = true);
     ZoneDrawn drawn_;
     // The zone's lights for the modern lighting's per-pixel pass (render/light_grid.h): the lights with the grid's
     // header, the cells, the cells' light numbers (zone.frag's set 1, bindings 1 to 3).
@@ -670,6 +708,7 @@ private:
     std::uint64_t light_frame_ = 0;
     bool visibility_frame_reported_ = false;
     std::uint64_t visibility_frame_ = 0;
+    std::uint64_t choices_from_ = 0; // restart_choices: selections made up to this frame are not taken
     bool depth_drawn_ = false; // draw_depth wrote this frame's depth: the next opaque draw may test equal
     bool light_drawn_ = false; // draw_light wrote this frame's light: the next opaque draw reads it
     // draw_light's pipeline (zone.frag kLightOnly: into VkContext::zone_light_rendering, depth equal, the shading rate

@@ -8,12 +8,9 @@
 
 #include <glm/glm.hpp>
 
-namespace hailstone::render {
+#include "render/ground_levels.h"
 
-// A run of the zone's index buffer.
-struct IndexRange {
-    std::uint32_t first = 0, count = 0;
-};
+namespace hailstone::render {
 
 struct ZoneGpuVertex {
     glm::vec3 position;

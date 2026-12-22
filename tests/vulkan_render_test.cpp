@@ -730,7 +730,15 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             c.draw = {3, 2, 0, 1};
         }
         // Force multiple workgroups for one material. Keep just the first and last chunks visible.
-        for (std::size_t i = 5; i + 1 < chunks.size(); ++i) chunks[i].origin.w = 1.0f;
+        for (std::size_t i = 6; i + 1 < chunks.size(); ++i) chunks[i].origin.w = 1.0f;
+        // Three ground blocks at levels 1, 2 and 0: the chunks' own 3 indices count only at level 0.
+        chunks.front().coarse = {0, 6, 0, 9};
+        chunks.front().more.x = 0;
+        chunks.back().coarse = {0, 12, 0, 15};
+        chunks.back().more.x = 1;
+        chunks[5].coarse = {0, 18, 0, 21};
+        chunks[5].more.x = 2;
+        const std::array<std::uint8_t, 3> levels{1, 2, 0};
         chunks[1].lo.z = 0.1f;
         chunks[1].hi.z = 0.2f;
         chunks[2].lo.x = 2.0f;
@@ -740,7 +748,7 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         chunks[4].origin.x = 4.0f;
         render::ZoneVisibility visibility(vk);
         const std::array ranges{glm::uvec2{0, 3}, glm::uvec2{3, 1027}};
-        visibility.create(chunks, shaders, ranges);
+        visibility.create(chunks, shaders, ranges, levels.size());
         render::VisibilityResult last{};
         std::uint64_t first_frame = 0;
         for (unsigned i = 0; i <= render::VkContext::kFramesInFlight; ++i) {
@@ -756,13 +764,13 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             REQUIRE(vk.after_zone_depth(*frame, [&](VkDescriptorImageInfo depth) {
                 if (i == 0) first_frame = vk.frames_begun();
                 last = visibility.dispatch(*frame, depth, glm::mat4(1), glm::vec3(0), 1.0f, 1, 100 + i,
-                                           vk.frames_begun());
+                                           vk.frames_begun(), levels);
             }));
             REQUIRE(vk.end_frame(*frame).submitted);
         }
-        CHECK(last.counts.visible == 2);
+        CHECK(last.counts.visible == 3);
         CHECK(last.counts.hidden == 1);
-        CHECK(last.counts.triangles == 4);
+        CHECK(last.counts.triangles == (6 / 3 + 15 / 3 + 3 / 3) * 2);
         // The counts come with what the slot's previous use was made with.
         CHECK(last.sent == 100);
         CHECK(last.frame == first_frame);

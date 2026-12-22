@@ -5,6 +5,7 @@
 #include <span>
 
 #include "render/gpu.h"
+#include "render/ground_levels.h"
 #include "render/vk_context.h"
 
 namespace hailstone::render {
@@ -36,9 +37,11 @@ inline unsigned visibility_batches(std::span<const glm::uvec2> ranges, unsigned 
 
 struct VisibilityChunk {
     glm::vec4 lo, hi, origin;
-    glm::uvec4 draw;
+    glm::uvec4 draw;                              // index count, instances, first index, first instance
+    glm::uvec4 coarse{0};                         // levels 1 and 2: first index, count, first index, count
+    glm::uvec4 more{kNoGroundCell, 0, 0, 0};      // x: the ground block's number, or kNoGroundCell
 };
-static_assert(sizeof(VisibilityChunk) == 64);
+static_assert(sizeof(VisibilityChunk) == 96);
 
 struct VisibilityCounts {
     std::uint32_t triangles, hidden, visible;
@@ -55,23 +58,27 @@ class ZoneVisibility {
 public:
     explicit ZoneVisibility(VkContext& vk) : vk_(vk) {}
     ~ZoneVisibility();
+    // `cells`: how many ground blocks the chunks' numbers go up to.
     void create(std::span<const VisibilityChunk> chunks, const std::filesystem::path& shaders,
-                std::span<const glm::uvec2> ranges = {});
+                std::span<const glm::uvec2> ranges = {}, std::size_t cells = 0);
+    // `levels`: each ground block's level for this frame, at most `cells` of them.
     VisibilityResult dispatch(const FrameInfo& frame, VkDescriptorImageInfo depth, const glm::mat4& vp,
                               glm::vec3 eye, float scale, unsigned flags, std::uint64_t sent = 0,
-                              std::uint64_t stamp = 0);
+                              std::uint64_t stamp = 0, std::span<const std::uint8_t> levels = {});
     unsigned draw(const FrameInfo& frame, unsigned first, unsigned count) const;
 
 private:
     VkContext& vk_;
     Buffer chunks_;
     unsigned count_ = 0;
+    std::size_t cells_ = 0;
     unsigned groups_ = 0;
     std::vector<unsigned> group_for_first_;
     struct Slot {
-        Buffer tiles, commands, counts;
+        Buffer tiles, commands, counts, levels;
         VkDescriptorSet set{};
         void* mapped = nullptr;
+        std::uint32_t* mapped_levels = nullptr;
         std::uint64_t sent = 0, frame = 0;
         bool written = false;
     };

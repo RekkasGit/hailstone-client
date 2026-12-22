@@ -739,9 +739,10 @@ TAG  X Y Z  YAW PITCH  HOUR  FRAMES  MODE  [stand] [pan=D] [fly=X,Y,Z] [shots=20
 Each stop starts as a new run does: the viewer makes the sky, particle and flora renderers again, drops the kept
 shadows and every history, and holds the clock until the temporal jitter and the 8-frame patterns are at their start.
 Plants still grow on worker threads, so a picture with grass can differ by whole plants from run to run, a still one
-too among trees at 40 frames; a tour and a single run do not reach the same plants (compare with `--no-grass`). Three things carry
-from stop to stop or are missing: adaptive GPU culling keeps its trial, a texture pack's streamed detail mips stay, and
-`HAILSTONE_FSR3_TIMING` logs no FSR 3.1 passes. Time and picture such stops one a run. Ray lighting is refused.
+too among trees at 40 frames; a tour and a single run do not reach the same plants (compare with `--no-grass`). Adaptive
+GPU culling and the zone's light pass choose anew at each stop. Two things carry from stop to stop or are missing: a
+texture pack's streamed detail mips stay, and `HAILSTONE_FSR3_TIMING` logs no FSR 3.1 passes. Time and picture such
+stops one a run. Ray lighting is refused.
 
 ### Zone viewer: a crowd
 
@@ -1727,7 +1728,7 @@ Both are Hailstone's, on the Options window's sliders and the gamepad pack's Gra
   share of plants is kept by the square of the distance (`render::flora_keep`: a quarter at 800, a ninth at 1,200),
   the same ones each frame, so the far ring costs about what the near circle does.
 - **Grass Density** (`display.grass_density`): 25 to 300 %, 100 by default. It scales the tufts each of the lawn's
-  three draws gives a patch (`render::lawn_lod_blades`: 49, 16 and 9 at 100 %, 147, 48 and 27 at 300 %; at least
+  three levels gives a patch (`render::lawn_lod_blades`: 49, 16 and 9 at 100 %, 147, 48 and 27 at 300 %; at least
   one). Blades keep their width: less is sparser and cheaper, more thicker and dearer. Other plants are not thinned.
 
 Blades are made in the vertex shader: memory is the same at any density; GPU time roughly doubles from 100 to 300 %.
@@ -1816,12 +1817,20 @@ just beside it. This keeps the tufts visible even at 25% density. They sway with
 rib and lights the two sides of the fold differently. The rib and fold fade as the blade narrows on screen.
 Light comes through the blade against the sun. Blades cast no shadow.
 
+Only the isometric camera's cut throws blade pixels away, so the lawn has two pipelines (`render::lawn_needs_cut`):
+without the cut its shader has no `discard`, and the card can hide blades behind blades before shading them. The
+Direct3D 12 renderer keeps the one with the `discard`.
+
 #### Zone flora: the lawn's distance levels
 
 No lawn change happens at a line as the camera moves (`render::kLawnLods`, `lawn_blades`).
 
 - A patch's tufts come in a fixed low-discrepancy order, so any first few cover its square evenly. At 100% density
   all 49 stand within 40 units, thinning to 16 at 90 units and 9 at 250. The survivors widen to keep the cover.
+- The patches are drawn in nine steps by distance (`render::kLawnSteps`: ends at 40, 52, 64, 76, 90, 130, 180 and
+  250 units, and beyond). A step draws only the tufts that can stand at its near end (`lawn_step_blades`), so far less
+  vertex work goes to tufts that have already shrunk away. Under classic lighting with Vulkan the shader does not have
+  the camera for its distance, so each step draws all of its level's tufts.
 - The draw and the shader use the same distance to the patch centre. Only the last tuft shrinks as the count
   falls between whole numbers. At each switch the surviving tufts stand at full height, subject to the usual
   thinning at a path or the edge of the view.
@@ -1834,6 +1843,15 @@ No lawn change happens at a line as the camera moves (`render::kLawnLods`, `lawn
 The lawn costs about 0.4 ms a frame at the default reach (South Karana, a mid-range AMD card).
 
 #### Zone flora: where it grows
+
+**Large zones.** A grower keeps at most `kMaxFloraPieces` (2 million) triangles or parts of them, and holds up to
+`kLandFloraPieces` of those for the land past the edge. Smooth Ground can make more than that of a zone's grass
+textures, so the pieces are then taken from the finest of its coarser levels that fits (`Zone::draw_terrain_levels`;
+the log says the level). Every plant still stands on the full ground (level 0): on a coarser level it takes the height
+and slope of the level 0 ground under it, no farther up or down than the level's measured error there. A plant that
+finds no ground within that is dropped (counted at debug). Far ground may be drawn up to about a rendered pixel off
+level 0 ("Far Smooth Ground is drawn coarser"). Where even the coarsest level is too large, every mesh gives its
+share of triangles and the log warns: the grass is thinner all over rather than missing from part of the zone.
 
 It grows on level ground (45 degrees by default) of a drawn, opaque or cut-out surface, not in or on water or lava.
 
@@ -2131,6 +2149,20 @@ Each pass draws only chunks whose box can reach its view (`render/culling.h`); a
   and there is no depth clamp, so the volume is exactly what can land in the layer).
 - **The cover and water maps**: their square of the zone round the camera, through their depth range.
 - **The lights' cubes:** the opaque chunks in the light's sphere, on the face's side of it.
+
+#### Far Smooth Ground is drawn coarser
+
+`render/ground_levels.h`. Vulkan only: the Direct3D 12 and OpenGL renderers draw level 0. Each 128-unit block with
+refined ground carries its indices three times: Smooth Ground's full mesh (level 0) and two coarser levels of it
+(`assets::Zone::draw_terrain_levels`). Each frame a block takes the coarsest level that lies off level 0 by at most
+one rendered pixel (`HAILSTONE_GROUND_PIXELS`; 0 draws level 0 everywhere), going coarser only at 0.9 of that. With
+the eye in the block's box it is level 0, and a block under a detail layer stays at level 0 as long as the layer can
+show (by the distance over the ground, as the layer fades), as the layer repeats level 0's triangles.
+
+The pre-pass, light, colour and mirror passes and the sun's cascades take the block's level, on the CPU
+(`draw_chunks`) and in the GPU culling (`zone_visibility.comp`, a level a block in binding 5). The cover map and the
+lights' cubes take level 0, as they outlive the frame. A far cascade kept from earlier frames can hold a level up to
+4 frames old. Water, cut-outs, detail layers and placed models have no levels.
 
 #### Culling: cover and water map redraws
 
@@ -3546,8 +3578,9 @@ facets (`assets/ground_refine.h`): a deliberate difference from the original, th
 
 `Zone::terrain` stays as loaded for collision and everything else that must agree with the server's geometry. The
 refined copy goes into `Zone::draw_terrain` (with
-`draw_terrain_source`, the terrain triangle each drawn one was cut from), used by the zone renderer and the zone
-flora.
+`draw_terrain_source`, the terrain triangle each drawn one was cut from), used by the zone renderer, the visual
+collision mesh and the zone flora. Each keeps copies of its own, so the load frees the refined copy once they have
+read it (`release_drawn_ground`); a later reader fails rather than use the coarse ground.
 
 - **Ground:** the solid, opaque triangles of the classic (WLD) terrain meshes. Not cut-outs, translucent or invisible
   surfaces, passable ones (water), heightmap tiles or EQG meshes.
@@ -3576,6 +3609,24 @@ flora.
   least 1/S form a regular inner grid; each edge's samples are stitched to the grid's side along it.
 - An edge's samples are counted and evaluated from its lower welded corner, so both triangles on it make the same
   points bit for bit and no crack opens.
+
+#### Smoothed ground: levels
+
+The same ground is also kept in two coarser index lists over the same vertices (`Zone::draw_terrain_levels`), for
+drawing it far away ("Far Smooth Ground is drawn coarser" above).
+
+| Level | What |
+|---|---|
+| 0 | as above |
+| 1 | every edge in half as many segments |
+| 2 | the file's own triangles |
+
+- A source triangle belongs to the 128-unit cell of its flat centroid, from its corners as the file has them
+  (`assets/zone_cell.h`); a cell is drawn at one level.
+- An edge between two cells keeps level 0's segments at every level, so neighbours fit whatever their levels.
+- Vertex attributes are linear over the source triangle, so a coarser level moves the shape, not the shading.
+- `Zone::draw_terrain_error` holds how far level 0 lies off each level over each terrain triangle, measured as the
+  zone loads: the largest distance from a level 0 vertex to the level's surface there.
 
 ## Mesh tangents
 

@@ -1,12 +1,15 @@
 #version 450
 layout(local_size_x=8, local_size_y=8) in;
 layout(binding=0) uniform sampler2D depth_map;
-struct Chunk { vec4 lo; vec4 hi; vec4 origin; uvec4 draw; };
+// draw: level 0's indices, the instances, first index and instance. coarse: levels 1 and 2 as first index and count.
+// more.x: the block's number in Levels, or ~0 without levels (render/ground_levels.h).
+struct Chunk { vec4 lo; vec4 hi; vec4 origin; uvec4 draw; uvec4 coarse; uvec4 more; };
 layout(std430,binding=1) readonly buffer Chunks { Chunk chunks[]; };
 layout(std430,binding=2) buffer Tiles { float tiles[]; };
 struct Command { uint indices; uint instances; uint first; int base; uint instance; };
 layout(std430,binding=3) writeonly buffer Commands { Command commands[]; };
 layout(std430,binding=4) buffer Counters { uint triangles; uint hidden; uint visible; };
+layout(std430,binding=5) readonly buffer Levels { uint levels[]; };
 layout(push_constant) uniform Push { mat4 vp; vec4 eye; uvec4 grid; uvec4 control; } pc;
 shared float values[64];
 
@@ -75,6 +78,13 @@ bool shows(Chunk c) {
     return false;
 }
 
+// The command for `c` at its block's level this frame.
+Command command_of(Chunk c, uint instances) {
+    uint level = c.more.x == 0xffffffffu ? 0u : levels[c.more.x];
+    uvec2 range = level == 0u ? uvec2(c.draw.z, c.draw.x) : (level == 1u ? c.coarse.xy : c.coarse.zw);
+    return Command(range.y, instances, range.x, 0, c.draw.w);
+}
+
 shared uint masks[2];
 shared uint written;
 
@@ -100,8 +110,9 @@ void compact() {
         if (keep) {
             uint before = bitCount(masks[lane / 32] & (bit - 1u));
             if (lane >= 32) before += bitCount(masks[0]);
-            commands[range.x + written + before] = Command(c.draw.x, c.draw.y, c.draw.z, 0, c.draw.w);
-            atomicAdd(triangles, (c.draw.x / 3) * c.draw.y);
+            Command command = command_of(c, c.draw.y);
+            commands[range.x + written + before] = command;
+            atomicAdd(triangles, (command.indices / 3) * command.instances);
         }
         barrier();
         if (lane == 0) written += bitCount(masks[0]) + bitCount(masks[1]);
@@ -120,9 +131,10 @@ void main() {
     if (id >= pc.control.y) return;
     Chunk c = chunks[id];
     bool keep = c.draw.x > 0 && shows(c);
-    commands[id] = Command(c.draw.x, keep ? c.draw.y : 0, c.draw.z, 0, c.draw.w);
+    Command command = command_of(c, keep ? c.draw.y : 0);
+    commands[id] = command;
     if (keep) {
-        atomicAdd(triangles,(c.draw.x/3)*c.draw.y);
+        atomicAdd(triangles,(command.indices/3)*command.instances);
         atomicAdd(visible,1);
     }
 }
