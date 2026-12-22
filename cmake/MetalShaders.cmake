@@ -1,5 +1,6 @@
 # The Metal renderer's shaders: the shared GLSL, compiled to SPIR-V, translated to Metal's language and compiled with Xcode's
 # tools into one library, which goes into the module (generated/metal/library.h). Needs xcrun with metal and metallib.
+# Metal 3.0 is what macOS 13, the oldest the client runs on, has.
 include("${CMAKE_CURRENT_LIST_DIR}/SpirvCross.cmake")
 
 function(hailstone_metal_shaders target)
@@ -32,7 +33,7 @@ function(hailstone_metal_shaders target)
     set(source "${dir}/${entry}.metal")
     add_custom_command(OUTPUT "${source}"
       COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
-      COMMAND "${cross}" "${spirv}" --msl --msl-version 20300 --msl-decoration-binding
+      COMMAND "${cross}" "${spirv}" --msl --msl-version 30000 --msl-decoration-binding
               --rename-entry-point main ${entry} ${stage} --output "${source}"
       DEPENDS "${spirv}" ${cross_dependency}
       COMMENT "Translating ${file} to Metal"
@@ -46,7 +47,7 @@ function(hailstone_metal_shaders target)
     set(object "${dir}/${entry}.air")
     add_custom_command(OUTPUT "${object}"
       COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
-      COMMAND "${HAILSTONE_XCRUN}" --sdk macosx metal -std=metal2.3
+      COMMAND "${HAILSTONE_XCRUN}" --sdk macosx metal -std=metal3.0
               "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" -c "${source}" -o "${object}"
       DEPENDS "${source}"
       COMMENT "Compiling ${entry} for Metal"
