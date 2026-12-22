@@ -169,8 +169,15 @@ frame's plan (`render/object_plan.h`: the instances kept past the limit and thei
 blended ones back to front, the push blocks, the casters of a shadow layer or the reflection) are `ObjectRenderer`'s
 own, `cmake/D3D12Shaders.cmake` translates object.vert / object.frag (`HAILSTONE_OBJECT_IMAGES`), and `rhi::Objects`
 (with `rhi::kDrawsObjects`) carries each part's model buffers and push block, the frame's matrices, lighting, light
-grid and textures, checked by the host (the instance and texture slots a push block names among the frame's too); no
-module draws it yet, so the module still has them as draws (`PortableObjects`). The scene's own shaders are in
+grid and textures, checked by the host (the instance and texture slots a push block names among the frame's too). The
+Direct3D 12 module draws it (`d3d12/object_pipelines.inc`, `object_passes.inc`, `rhi::kDrawsObjects`): the opaque
+parts after the zone's opaque runs and before the characters', the blended (back to front) and additive ones after the
+flora and before the translucent characters, as Vulkan orders them, the casters into the sun's cascades and the
+reflection; the scene's parts take the frame's jitter in their push block's view. The client builds each model for it
+(`PortableObjects` with a module that has the flag, `render/portable_objects_gpu.cpp`): read and decoded on the file
+thread, the most urgent first, the textures uploaded with their slots, and each frame's parts planned as
+`ObjectRenderer` plans its passes, the casters by each cascade's own volume, with the zone's light grid for the lamps
+(no lamp shadows). `append` then adds none of their draws; it still streams them and collects their flames. The scene's own shaders are in
 `src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
 machine but the driver's own pipelines.
 

@@ -1,6 +1,7 @@
 // Scene submission through the renderer module API.
 #include "app/client_app_internal.h"
 #include "render/horizon.h"
+#include "render/portable_objects.h"
 
 namespace hailstone::app::client_internal {
 
@@ -17,6 +18,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
     target.flora = nullptr;
     target.actors = nullptr;
     target.zone = nullptr;
+    target.objects = nullptr;
     const auto size = target.size;
     // The level effects' cues are played by update_level_effects, on the actor emitters; without them, let them go.
     if (in_game && conn_ && !actor_emitters_) conn_->take_level_effect_cues();
@@ -57,6 +59,8 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             portable_flora_->set_density(static_cast<float>(grass_density_) / 100.0f);
             portable_flora_->set_distant(distant);
         }
+        // With a module that draws them (rhi::Objects, finished below) the objects add no draws here.
+        const bool object_parts = world_objects_ && world_objects_->portable_draws_itself();
         if (world_objects_) world_objects_->append(draws, vp, camera_.position, seconds, input.modern);
         moving_fires_.clear();
         if (input.modern && world_objects_) world_objects_->prepared_fires(moving_fires_);
@@ -171,7 +175,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             atmosphere.shafts = input.outdoor && show_sky;
             passes = portable_effects_.compose(draws, *portable_zone_, instances, camera_, projection, width, height, seconds,
                                                display_.scene_options(), lighting, grade, sky, weather_look_.storm,
-                                               atmosphere, actors || zone_runs);
+                                               atmosphere, actors || zone_runs || object_parts);
             lap.mark("lighting and effects");
         }
         // The module draws the rings as Vulkan does (render/target_ring.h). Modern lighting moved the draws: every
@@ -185,7 +189,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         target.rings = portable_target_rings(in_game, vp, far_plane, ring_haze, seconds, world_end, draw_at);
         lap.mark("target rings");
         const bool flora = grass_ && portable_flora_;
-        if (flora || actors || zone_runs) {
+        if (flora || actors || zone_runs || object_parts) {
             // The flora's and the characters' lighting block as the Vulkan frame fills it (client_app_vulkan.cpp):
             // the modern lighting with its wind, clock, shadows and marks; in the classic lighting the scene's one
             // light.
@@ -261,6 +265,28 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             scene.classic_smooth = lighting_mode_ == render::LightingMode::SmoothClassic;
             target.zone = portable_zone_->finish(scene);
             lap.mark("zone finish");
+        }
+        if (object_parts) {
+            // The world's objects (render/portable_objects.h): their opaque parts with the world's, after the zone's
+            // and before the characters'; their blended and additive ones after the flora, before the characters'.
+            render::PortableObjectsScene scene;
+            scene.lighting = &world_lighting;
+            scene.view_proj = vp;
+            scene.eye = camera_.position;
+            scene.seconds = seconds;
+            scene.view = input.view;
+            scene.brightness = input.brightness;
+            scene.hide_flames = input.modern && portable_fire_ != nullptr; // the fire renderer draws them
+            scene.reflections = input.modern && display_.scene_options().quality.reflections;
+            scene.opaque_at = world_end;
+            scene.translucent_at = draw_at;
+            if (passes) {
+                scene.cascades = portable_effects_.shadow_views();
+                scene.mirror = portable_effects_.mirror_view();
+            }
+            target.objects = world_objects_->finish_portable(
+                scene, zone_ ? std::span<const assets::PointLight>(zone_->lights) : std::span<const assets::PointLight>{});
+            lap.mark("objects finish");
         }
     }
     target.effects = passes;
