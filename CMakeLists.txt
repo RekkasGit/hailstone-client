@@ -239,6 +239,7 @@ add_library(hailstone_runtime SHARED
   src/render/actor_packs.cpp
   src/render/actor_model.cpp
   src/render/actor_draw.cpp
+  src/render/target_ring.cpp
   src/render/atmosphere.cpp
   src/render/clouds.cpp
   src/render/cover_map.cpp

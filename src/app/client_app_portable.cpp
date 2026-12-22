@@ -11,6 +11,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
     const bool show_sky = input.show_sky;
     if (portable_zone_) portable_zone_->set_scene_light(input.light);
     auto& draws = *target.draws;
+    target.rings = nullptr;
     const auto size = target.size;
     // The level effects' cues are played by update_level_effects, on the actor emitters; without them, let them go.
     if (in_game && conn_ && !actor_emitters_) conn_->take_level_effect_cues();
@@ -28,6 +29,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             portable_zone_->append(draws, vp, camera_.position, static_cast<std::uint64_t>(seconds * 1000.0),
                                    input.modern ? render::ScenePass::Lit : render::ScenePass::Classic);
         const render::HorizonSkyline* skyline = nullptr;
+        glm::vec4 ring_haze(0.0f); // the modern lighting's (Vulkan's draw_target_ring reads frame_lighting_'s)
         if (in_game && input.modern && input.outdoor && horizon_hills_ && portable_horizon_ &&
             !assets::is_water_type(camera_region_)) {
             portable_horizon_->append(draws, vp, camera_.position, input.haze.length, weather_look_.storm);
@@ -47,6 +49,8 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         moving_fires_.clear();
         if (input.modern && world_objects_) world_objects_->prepared_fires(moving_fires_);
         update_market_hidden(in_game);
+        // Where the characters begin and their first blended part: the target rings' depth copy and their place.
+        const auto actors_begin = draws.size();
         if (portable_actors_ && (in_game || pre_game_world_)) {
             const auto& world = pre_game ? *pre_game_world_ : conn_->world();
             portable_actors_->set_actor_clip(game::actor_clip_distance(actor_clip_plane_, far_plane));
@@ -55,6 +59,10 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             portable_actors_->append(draws, vp, camera_.position, world,
                                      pre_game ? pre_game_hidden_id() : hidden_spawn(), seconds, input.modern);
         }
+        auto actors_blended = actors_begin;
+        while (actors_blended < draws.size() && (draws[actors_blended].blend == render::rhi::Blend::Opaque ||
+                                                  draws[actors_blended].blend == render::rhi::Blend::Cutout))
+            ++actors_blended;
         emitter_view_proj_ = vp; // the actors' effects: whether each is in view
         update_scene_particles(dt, in_game, pre_game, camera_.position);
         if (zone_particles_) zone_particles_->append(draws, vp, camera_.view(), input.modern);
@@ -110,6 +118,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                 render::set_haze_linear(lighting, camera_.position, input.haze.length,
                     render::lightning_haze(input.haze.color * input.haze_scale, weather_look_.flash, weather_look_.storm));
             render::set_weather(lighting, weather_look_);
+            ring_haze = lighting.haze;
             const auto& options = display_.scene_options();
             if (options.quality.world_light && options.color_grade) {
                 auto probe_at = camera_.position;
@@ -137,6 +146,15 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                                                display_.scene_options(), lighting, grade, sky, weather_look_.storm,
                                                foliage_bounds, atmosphere);
         }
+        // The module draws the rings as Vulkan does (render/target_ring.h). Modern lighting moved the draws: every
+        // solid one first, so the rings go after them all, as Vulkan's go before its translucent pass.
+        std::uint32_t world_end = static_cast<std::uint32_t>(actors_begin);
+        std::uint32_t draw_at = static_cast<std::uint32_t>(actors_blended);
+        if (passes) {
+            draw_at = portable_effects_.blended_begin();
+            world_end = std::min(portable_effects_.composed_index(actors_begin), draw_at);
+        }
+        target.rings = portable_target_rings(in_game, vp, far_plane, ring_haze, seconds, world_end, draw_at);
     }
     target.effects = passes;
     if (in_game || pre_game) {

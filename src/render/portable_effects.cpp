@@ -331,8 +331,18 @@ const rhi::Effects* PortableEffects::compose(
     auto early = [](const rhi::Draw& d) {
         return solid(d) || d.light[15] == 7.0f || d.light[15] == 8.0f;
     };
-    for (const auto& d : scene) if (early(d)) passes_.push_back(d);
-    for (const auto& d : scene) if (!early(d)) passes_.push_back(d);
+    order_.assign(scene.size(), 0);
+    for (std::size_t i = 0; i < scene.size(); ++i)
+        if (early(scene[i])) {
+            order_[i] = static_cast<std::uint32_t>(passes_.size());
+            passes_.push_back(scene[i]);
+        }
+    blended_begin_ = static_cast<std::uint32_t>(passes_.size());
+    for (std::size_t i = 0; i < scene.size(); ++i)
+        if (!early(scene[i])) {
+            order_[i] = static_cast<std::uint32_t>(passes_.size());
+            passes_.push_back(scene[i]);
+        }
     scene.swap(passes_);
     return &effects_;
 }

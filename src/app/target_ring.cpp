@@ -117,6 +117,33 @@ void ClientApp::draw_target_ring(const render::FrameInfo& frame, const glm::mat4
     target_ring_renderer_->draw(frame, view, batch);
 }
 
+const render::rhi::Rings* ClientApp::portable_target_rings(bool in_game, const glm::mat4& view_proj, float far_plane,
+                                                          const glm::vec4& haze, double seconds,
+                                                          std::uint32_t world_end, std::uint32_t draw_at) {
+    // As the Vulkan frame decides (client_app_vulkan.cpp's `rings`), and draw_target_ring collects them.
+    if (!(in_game && ui_.visible() && (target_rings_shown() || iso_marker_shown() || (iso() && iso_hover_.shown)))) {
+        if (in_game && ui_.visible()) {
+            ring_target_ = 0;
+            ring_last_seconds_ = seconds;
+        }
+        return nullptr;
+    }
+    render::TargetRingBatch batch;
+    add_target_rings(batch, seconds);
+    add_iso_marker(batch, seconds);
+    add_iso_hover(batch, seconds);
+    if (batch.view().empty()) return nullptr;
+    render::TargetRingView view;
+    view.view_proj = view_proj;
+    view.camera = camera_.position;
+    view.forward = camera_.forward();
+    view.near_plane = camera_.near_plane;
+    view.far_plane = far_plane;
+    view.haze = haze;
+    render::fill_rings(view, batch, world_end, draw_at, portable_rings_);
+    return &portable_rings_;
+}
+
 const game::TargetIndicatorSettings& ClientApp::target_indicator() const {
     if (!target_indicator_) {
         // TargetIndicator_LoadIni on the first update: the skin's TargetIndicator.ini; this client's skin is its

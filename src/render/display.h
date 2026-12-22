@@ -30,6 +30,7 @@ struct FrameTarget {
     FrameInfo* recording = nullptr;
     std::vector<rhi::Draw>* draws = nullptr;
     const rhi::Effects* effects = nullptr;
+    const rhi::Rings* rings = nullptr; // the target rings (render/target_ring.h), borrowed until presented
     float clear[4]{0, 0, 0, 1};
 };
 

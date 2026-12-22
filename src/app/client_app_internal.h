@@ -1731,6 +1731,13 @@ private:
     void add_target_rings(render::TargetRingBatch& batch, double seconds);
     void draw_target_ring(const render::FrameInfo& frame, const glm::mat4& view_proj, float far_plane, bool modern,
                           double seconds);
+    // Direct3D 12's: this frame's rings for the module (rhi::Rings) into portable_rings_, or null when none show.
+    // The world's depth is copied before draw `world_end` and the rings drawn before draw `draw_at` (indices into the
+    // frame's draws as submitted).
+    const render::rhi::Rings* portable_target_rings(bool in_game, const glm::mat4& view_proj, float far_plane,
+                                                    const glm::vec4& haze, double seconds, std::uint32_t world_end,
+                                                    std::uint32_t draw_at);
+    render::rhi::Rings portable_rings_;
     bool target_rings_shown() const; // the option on and a personal or raid assist target in the world
     std::array<std::uint32_t, 3> raid_assist_ring_targets() const;
     mutable std::optional<game::TargetIndicatorSettings> target_indicator_; // TargetIndicator.ini, read on first use

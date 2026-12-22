@@ -88,7 +88,7 @@ What it leaves out or does more simply:
 | Light | The 13 nearest lamps. No shadows from lamps, no probe grid, no ray-traced light |
 | Surfaces | Simpler materials, wetness and reflections. The armour dye sliders have no effect |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
-| Effects | No target ring, marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
+| Effects | No marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No cached HUD, no 3D item previews. Nameplates are hidden by the cached line of sight, not by depth |
 | Cost | Characters are skinned on the CPU, so a crowd costs more. Textures are kept in memory for a lost device |
 
@@ -99,7 +99,11 @@ A lost device is replaced between frames: `render::Renderer` keeps every buffer 
 with SPIRV-Cross (built for the host when `HAILSTONE_SPIRV_CROSS` names none) and compiles that with the Windows SDK's
 `fxc` (`HAILSTONE_FXC`; `tools/docker/fxc.sh` runs it under Wine). The shaders end up inside the module. FXC takes less than
 glslang does, so a change to a shared shader can pass on Linux and fail there: build the module after one. The register
-layout in `src/render/d3d12/post_pipelines.inc` follows the GLSL bindings. The scene's own shaders are in
+layout in `src/render/d3d12/post_pipelines.inc` follows the GLSL bindings. The target ring is drawn the same way, from
+`shaders/target_ring.vert` and `target_ring.frag` (built again with `HAILSTONE_CONVENTIONAL_DEPTH`, since the module's
+depth is conventional, 1 far): the client hands the module the rings with the frame (`rhi::Rings`) and two places in the
+draw list, and the module copies the world's depth before the first character (with `rhi_reverse.frag`, as reverse Z from
+sample zero) and draws the rings after the opaque characters (`src/render/d3d12/ring_passes.inc`). The scene's own shaders are in
 `src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
 machine but the driver's own pipelines.
 
@@ -1877,7 +1881,9 @@ Hailstone's own (the original turns four UV-animated circles).
 #### Target ring: drawing on the ground
 
 The ring shares the world decals' depth snapshot (`VkContext::begin_depth_projectors`), taken after the zone
-depth and opaque objects, before characters and spawn boxes. A surface less than 60 degrees from level within
+depth and opaque objects, before characters and spawn boxes. Direct3D 12 takes its own copy at the same place and
+draws the ring with the same shaders ("Direct3D 12" above); there it goes after every solid draw, before anything
+blended. A surface less than 60 degrees from level within
 1 + 0.6 radii above or below the feet takes the ring, so it follows slopes and steps.
 
 After opaque characters and spawn boxes, the ring tests its projected depth against the live depth buffer.

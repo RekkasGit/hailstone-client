@@ -9,7 +9,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 5; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 6; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -103,6 +103,32 @@ struct Effects {
     PostParams post{};
 };
 
+// The rings on the ground under the target, the raid's assist targets and the isometric markers
+// (render/target_ring.h), drawn by the module with target_ring.vert and target_ring.frag. Like the Vulkan
+// renderer's, they lie on a copy of the world's depth taken before the characters (reverse Z, sample zero, as
+// rhi_reverse.frag makes it), and the live depth hides them behind characters and walls.
+struct Ring {
+    float feet[4];  // xyz the feet, w the radius
+    float color[4]; // display colour and alpha, 0..1
+    float shape[4]; // x the half width, y the spin, z the facing, w the height range round the feet
+    float cues[4];  // x the pulse, y the sweep, z the x-ray, w the glow
+};
+struct Rings {
+    static constexpr std::uint32_t kMax = 8;
+    float view_proj[16]{}; // as the scene draws' transform, unjittered
+    float camera[4]{};     // xyz the eye
+    float forward[4]{};    // xyz the eye's forward
+    float haze[4]{};       // SceneLighting::haze; z 0: none
+    float near_plane = 1.0f, far_plane = 1000.0f;
+    // Indices into Frame::draws: the world's depth is copied before draw `world_end` (the first character's), and
+    // the rings are drawn before draw `draw_at` (after the opaque characters, before what is blended). Either may be
+    // Frame::count (after the last); the module draws them before water and before the first Overlay in any case.
+    std::uint32_t world_end = 0, draw_at = 0;
+    std::uint32_t count = 0;
+    Ring rings[kMax]{};
+};
+static_assert(sizeof(Ring) == 64 && std::is_trivially_copyable_v<Rings>);
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -112,6 +138,7 @@ struct Frame {
     std::uint8_t* capture = nullptr;
     const Effects* effects = nullptr; // null selects direct UNORM rendering
     std::uint32_t msaa = 1; // Requested scene samples. Backends may reduce to a supported count.
+    const Rings* rings = nullptr; // optional, borrowed until submit returns; count 0 draws none
 };
 
 // Uploads copy the supplied bytes before returning. A zero handle reports failure.

@@ -227,7 +227,8 @@ void Renderer::defer_recovery() { state_->defer_recovery = true; }
 const std::string& Renderer::device_lost_reason() const { return state_->loss; }
 
 bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<const rhi::Draw> draws,
-                       const float (&clear)[4], std::span<std::uint8_t> capture, const rhi::Effects* effects) {
+                       const float (&clear)[4], std::span<std::uint8_t> capture, const rhi::Effects* effects,
+                       const rhi::Rings* rings) {
     if (!width || !height) return false;
     if (draws.size() > std::numeric_limits<std::uint32_t>::max() ||
         (!capture.empty() && capture.size() != image_bytes(width, height)))
@@ -249,7 +250,11 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
                 throw std::invalid_argument("Invalid renderer pass order");
         }
     }
+    if (rings && (rings->count > rhi::Rings::kMax || rings->world_end > draws.size() ||
+                  rings->draw_at > draws.size() || rings->world_end > rings->draw_at))
+        throw std::invalid_argument("Invalid renderer rings");
     frame.effects = effects;
+    frame.rings = rings && rings->count ? rings : nullptr;
     frame.msaa = msaa_;
     frame.width = width;
     frame.height = height;

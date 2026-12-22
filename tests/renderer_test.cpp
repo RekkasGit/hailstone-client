@@ -8,6 +8,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -33,6 +34,7 @@
 #include "render/portable_zone.h"
 #include "render/post_settings.h"
 #include "render/renderer.h"
+#include "render/target_ring.h"
 #include "render/weather_look.h"
 #include "render/device_status.h"
 #include "ui/imgui_renderer.h"
@@ -64,6 +66,7 @@ struct Recorder {
     std::vector<std::uint64_t> freed_buffers, freed_textures;
     std::vector<Draw> commands;
     std::vector<Status> results;
+    std::optional<Rings> rings; // the last frame's target rings, as the module was given them
 
     bool reject_upload(Error& error) {
         ++uploads;
@@ -103,6 +106,7 @@ struct Recorder {
         r.msaa = frame.msaa;
         r.commands.clear();
         if (frame.count) r.commands.assign(frame.draws, frame.draws + frame.count);
+        r.rings = frame.rings ? std::optional<Rings>(*frame.rings) : std::nullopt;
         const auto result = index < r.results.size() ? r.results[index] : Status::Ok;
         if (result == Status::Ok && frame.capture) frame.capture[0] = 42;
         return result;
@@ -1112,4 +1116,111 @@ TEST_CASE("Portable renderer: a client recovers between frames and preserves sce
     renderer.set_msaa(1);
     CHECK(draw_frame());
     CHECK(r.msaa == 1);
+}
+
+TEST_CASE("Portable renderer: the target rings reach the module with their places in the draw list checked") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    std::array draws{upload(renderer), upload(renderer)};
+    Rings rings{};
+    rings.count = 1;
+    rings.world_end = 1;
+    rings.draw_at = 2; // after the last draw
+    rings.rings[0].feet[3] = 3.0f;
+    const auto submit = [&] { return renderer.present(64, 64, draws, clear, {}, nullptr, &rings); };
+    REQUIRE(submit());
+    REQUIRE(recorder.rings);
+    CHECK(recorder.rings->count == 1);
+    CHECK(recorder.rings->world_end == 1);
+    CHECK(recorder.rings->draw_at == 2);
+    CHECK(recorder.rings->rings[0].feet[3] == 3.0f);
+    // None to draw: the module is given none.
+    rings.count = 0;
+    REQUIRE(submit());
+    CHECK_FALSE(recorder.rings);
+    REQUIRE(renderer.present(64, 64, draws, clear));
+    CHECK_FALSE(recorder.rings);
+    rings.count = 1;
+    rings.world_end = 3; // past the list
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
+    rings.world_end = 2;
+    rings.draw_at = 1; // drawn before the depth they lie on is copied
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
+    rings.draw_at = 2;
+    rings.count = Rings::kMax + 1;
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
+}
+
+TEST_CASE("Target rings: either renderer's instance, and the module's block with its view and places") {
+    render::TargetRing ring;
+    ring.feet = {1, 2, 3};
+    ring.radius = 5.0f;
+    ring.color = {0.25f, 0.5f, 0.75f, 0.9f};
+    ring.width = 0.2f;
+    ring.spin = 1.5f;
+    ring.facing = -0.5f;
+    ring.pulse = 0.3f;
+    ring.flash = 0.4f;
+    ring.xray = 0.2f;
+    ring.glow = 0.6f;
+    const Ring packed = render::ring_instance(ring);
+    CHECK(glm::make_vec4(packed.feet) == glm::vec4(1, 2, 3, 5));
+    CHECK(glm::make_vec4(packed.color) == ring.color);
+    CHECK(glm::make_vec4(packed.shape) == glm::vec4(0.2f, 1.5f, -0.5f, 1.0f + 0.6f * 5.0f)); // the height range
+    CHECK(glm::make_vec4(packed.cues) == glm::vec4(0.3f, 0.4f, 0.2f, 0.6f));
+
+    render::TargetRingBatch batch;
+    batch.add(ring);
+    batch.add(ring);
+    render::TargetRingView view;
+    view.view_proj[3][0] = 7.0f;
+    view.camera = {10, 20, 30};
+    view.forward = {0, 1, 0};
+    view.near_plane = 0.5f;
+    view.far_plane = 900.0f;
+    view.haze = {0.1f, 0.2f, 1.0f, 0.4f};
+    Rings out{};
+    out.count = 7; // replaced
+    render::fill_rings(view, batch, 4, 9, out);
+    CHECK(out.count == 2);
+    CHECK(out.view_proj[12] == 7.0f); // column-major, as a draw's transform
+    CHECK(glm::make_vec3(out.camera) == view.camera);
+    CHECK(glm::make_vec3(out.forward) == view.forward);
+    CHECK(glm::make_vec4(out.haze) == view.haze);
+    CHECK(out.near_plane == 0.5f);
+    CHECK(out.far_plane == 900.0f);
+    CHECK(out.world_end == 4);
+    CHECK(out.draw_at == 9);
+    CHECK(std::memcmp(&out.rings[1], &packed, sizeof(Ring)) == 0);
+    // The rings never go before the depth they lie on is copied.
+    render::fill_rings(view, batch, 6, 2, out);
+    CHECK(out.draw_at == 6);
+}
+
+TEST_CASE("Portable effects: compose's map follows each draw to its new place, the blended after every solid one") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    assets::Zone zone;
+    render::PortableZone scene(renderer, zone);
+    render::FlyCamera camera;
+    render::PortableEffects passes;
+    render::SceneOptions options;
+    options.shadow_size = 0;
+    const auto projection = render::scene_projection(camera, 640, 360, 1000.0f);
+    std::vector<Draw> draws;
+    const Blend blends[]{Blend::Alpha, Blend::Opaque, Blend::Additive, Blend::Cutout, Blend::Opaque};
+    for (std::uint32_t i = 0; i < std::size(blends); ++i) {
+        auto& d = draws.emplace_back(upload(renderer));
+        d.blend = blends[i];
+        d.first_index = i; // which draw it was
+    }
+    const auto before = draws;
+    REQUIRE(passes.compose(draws, scene, 0, camera, projection, 640, 360, 0, options, {}, {}, {}, 0.0f));
+    REQUIRE(draws.size() == before.size()); // no shadow or reflection passes here
+    for (std::size_t i = 0; i < before.size(); ++i)
+        CHECK(draws[passes.composed_index(i)].first_index == before[i].first_index);
+    CHECK(passes.blended_begin() == 3);
+    for (std::uint32_t i = 0; i < draws.size(); ++i)
+        CHECK((draws[i].blend == Blend::Opaque || draws[i].blend == Blend::Cutout) == (i < passes.blended_begin()));
+    CHECK(passes.composed_index(before.size()) == draws.size()); // past the last
 }
