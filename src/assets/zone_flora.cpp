@@ -83,6 +83,7 @@ bool sane_position(const glm::vec3& p) {
 
 // The terrain as drawn: the smoothed ground's (assets/ground_refine.h) when the zone has it.
 const std::vector<Mesh>& drawn_terrain(const Zone& zone) {
+    require_drawn_ground(zone);
     return zone.draw_terrain.size() == zone.terrain.size() ? zone.draw_terrain : zone.terrain;
 }
 

@@ -136,6 +136,7 @@ add_library(hailstone_runtime SHARED
   src/assets/eqg_zone.cpp
   src/assets/flora.cpp
   src/assets/gltf_mesh.cpp
+  src/assets/ground_refine.cpp
   src/assets/item_model_hooks.cpp
   src/assets/item_stand_in.cpp
   src/assets/mesh_tangents.cpp
@@ -633,7 +634,6 @@ add_library(hailstone_engine STATIC
   src/assets/jpeg_read.cpp
   src/assets/look_jobs.cpp
   src/assets/gltf_character.cpp
-  src/assets/ground_refine.cpp
   src/assets/legacy_particles.cpp
   src/platform/window.cpp
   src/platform/mouse_capture.cpp

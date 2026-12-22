@@ -1238,6 +1238,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     auto cancelled = [&] { return options.cancelled && options.cancelled(); };
     // The smoothed ground (assets/ground_refine.h) when the zone has it: its triangles take the liquid class of the
     // terrain triangles they were cut from.
+    assets::require_drawn_ground(zone);
     const bool refined = zone.draw_terrain.size() == zone.terrain.size() &&
                          zone.draw_terrain_source.size() == zone.terrain.size();
     for (std::size_t mi = 0; mi < zone.terrain.size(); ++mi) {

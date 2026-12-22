@@ -55,4 +55,12 @@ struct GroundRefineStats {
 // zone.terrain (all cleared first). Leaves them empty when the zone has no ground to refine.
 GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options = {});
 
+// Gives back the memory of the smoothed ground. Call once everything that reads it has: the zone renderer, the
+// visual collision mesh (game::CollisionMesh::build_visual) and the zone flora (add_zone_flora), which all keep
+// copies of their own. A zone loaded again is refined again.
+void release_drawn_ground(Zone& zone);
+
+// For those readers: throws std::logic_error after release_drawn_ground freed a smoothed ground.
+void require_drawn_ground(const Zone& zone);
+
 } // namespace hailstone::assets

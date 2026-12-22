@@ -6,6 +6,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "assets/ground_refine.h"
 #include "assets/zone.h"
 #include "assets/zone_cell.h"
+#include "assets/zone_flora.h"
 #include "game/collision.h"
 #include "game_files.h"
 
@@ -329,6 +331,41 @@ TEST_CASE("world geometry visual mesh matches default smoothed drawing while mov
     REQUIRE(physics.floor_below(query,0));
     REQUIRE(unsmoothed.visual_surface_below(query));
     CHECK(*unsmoothed.visual_surface_below(query)==*physics.floor_below(query,0));
+}
+
+TEST_CASE("the released smoothed ground frees its storage and a late reader fails instead of using the coarse ground") {
+    auto zone = hill_zone();
+    REQUIRE(refine_ground(zone).curved_edges > 0);
+    const auto rules = parse_zone_flora_rules("ground grass* 0 lawn\n");
+    const ZoneFloraGrower grower(zone, rules, {}, {});
+    REQUIRE_FALSE(grower.tiles().empty());
+    const auto grow_every_tile = [&] {
+        std::vector<FloraInstance> plants;
+        for (std::size_t t = 0; t < grower.tiles().size(); ++t) grower.grow(t, plants);
+        return plants.size();
+    };
+    const std::size_t before = grow_every_tile();
+    REQUIRE(before > 0);
+
+    release_drawn_ground(zone);
+    CHECK(zone.draw_terrain.capacity() == 0);
+    CHECK(zone.draw_terrain_source.capacity() == 0);
+    CHECK(zone.draw_terrain_levels.capacity() == 0);
+    CHECK(zone.draw_terrain_error.capacity() == 0);
+    CHECK_THROWS_AS(game::CollisionMesh::build_visual(zone), std::logic_error);
+    CHECK_THROWS_AS(ZoneFloraGrower(zone, rules, {}, {}), std::logic_error);
+    // Movement's mesh never used it, and what was grown from it keeps its own copy.
+    CHECK(game::CollisionMesh::build(zone).floor_below({53, 67, 100}, 0));
+    CHECK(grow_every_tile() == before);
+
+    REQUIRE(refine_ground(zone).curved_edges > 0);
+    CHECK_NOTHROW(game::CollisionMesh::build_visual(zone));
+}
+
+TEST_CASE("releasing a ground that was never smoothed leaves the zone readable") {
+    auto zone = hill_zone();
+    release_drawn_ground(zone);
+    CHECK_NOTHROW(game::CollisionMesh::build_visual(zone));
 }
 
 TEST_CASE("flat ground keeps its triangles and gets normals straight up") {

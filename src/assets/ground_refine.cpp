@@ -2,16 +2,19 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <mutex>
 #include <span>
+#include <stdexcept>
 #include <thread>
 #include <unordered_map>
 
 #include "assets/zone_cell.h"
 #include "core/log.h"
 #include "core/worker_pool.h"
+#include "platform/process.h"
 
 namespace hailstone::assets {
 
@@ -227,12 +230,34 @@ float level_distance(const std::vector<Vertex>& vertices, std::size_t first, std
 
 } // namespace
 
+void release_drawn_ground(Zone& zone) {
+    if (zone.draw_terrain.empty()) return;
+    const auto before = platform::resident_memory().value_or(0) >> 20;
+    const auto start = std::chrono::steady_clock::now();
+    // Swapped, not cleared: clear() and `= {}` keep the storage.
+    decltype(zone.draw_terrain){}.swap(zone.draw_terrain);
+    decltype(zone.draw_terrain_source){}.swap(zone.draw_terrain_source);
+    decltype(zone.draw_terrain_levels){}.swap(zone.draw_terrain_levels);
+    decltype(zone.draw_terrain_error){}.swap(zone.draw_terrain_error);
+    zone.draw_terrain_released = true;
+    platform::return_free_memory(); // the meshes are thousands of blocks too small to go back by themselves
+    const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
+    log::info("smoothed ground freed in {:.0f} ms: {} MiB resident, {} before", took.count(),
+              platform::resident_memory().value_or(0) >> 20, before);
+}
+
+void require_drawn_ground(const Zone& zone) {
+    if (!zone.draw_terrain_released) return;
+    throw std::logic_error(zone.name + ": the smoothed ground was read after its release");
+}
+
 GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) {
     GroundRefineStats stats;
     zone.draw_terrain.clear();
     zone.draw_terrain_source.clear();
     zone.draw_terrain_levels.clear();
     zone.draw_terrain_error.clear();
+    zone.draw_terrain_released = false;
     const std::uint32_t max_segments = pow2_at_least(static_cast<float>(std::max(1u, options.max_segments)), 64);
 
     // The ground's faces, and their corners welded by position.

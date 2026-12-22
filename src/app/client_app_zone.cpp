@@ -254,6 +254,9 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
                       b.tag, b.region, b.box_lo_z, b.box_hi_z, b.ground_lo, b.ground_hi, b.covered, b.samples, b.top_z);
         // --load-stall: a slow disk or a busy machine; the network must ride it out.
         if (opts_.load_stall_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(opts_.load_stall_ms));
+        // The renderer, the visual collision mesh and the flora have read the smoothed ground; nothing reads it
+        // after this. Here, at the end of the load, as handing its memory back takes some milliseconds.
+        assets::release_drawn_ground(*zone_);
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
         log::info("zone {} loaded from {}.{} in {} ms ({} triangles)", short_name, zone_->name,
                   zone_->from_eqg ? "eqg" : "s3d", ms, zone_renderer_ ? zone_renderer_->stats().triangles : 0);

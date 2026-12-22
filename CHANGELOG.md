@@ -47,6 +47,7 @@
 - Fixed: buffs no longer keep the previous caster’s identity when a slot changes spells or a refresh identifies a different caster.
 - Options → Graphics (Lighting) has two new sliders for dark armour dyes, both off by default. Armor Minimum Brightness sets how dark worn armour may look, keeping its colour and pattern, so a dark red dye no longer reads black in dim places; skin and faces stay as they are. Dye Boost brightens the darkest dyes, keeping their colour.
 - Old-format zones use less video memory with Smooth Ground on.
+- Linux: old-format zones use less memory once loaded with Smooth Ground on: about 1.3 GB less in Jaggedpine, 0.2 GB in Umbral Plains.
 - With Depth Pre-pass on, solid zone geometry is drawn a little faster. The picture is the same.
 - Coarse Lamp Light now stays off in views where it would cost more than it saves, such as very detailed zones. Lamp light there is sharper.
 - Adaptive GPU culling is now the default, whatever the rendering preset. Options offers Adaptive, CPU and GPU; a choice you made earlier is kept.

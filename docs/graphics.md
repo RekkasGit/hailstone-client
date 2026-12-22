@@ -3578,8 +3578,9 @@ facets (`assets/ground_refine.h`): a deliberate difference from the original, th
 
 `Zone::terrain` stays as loaded for collision and everything else that must agree with the server's geometry. The
 refined copy goes into `Zone::draw_terrain` (with
-`draw_terrain_source`, the terrain triangle each drawn one was cut from), used by the zone renderer and the zone
-flora.
+`draw_terrain_source`, the terrain triangle each drawn one was cut from), used by the zone renderer, the visual
+collision mesh and the zone flora. Each keeps copies of its own, so the load frees the refined copy once they have
+read it (`release_drawn_ground`); a later reader fails rather than use the coarse ground.
 
 - **Ground:** the solid, opaque triangles of the classic (WLD) terrain meshes. Not cut-outs, translucent or invisible
   surfaces, passable ones (water), heightmap tiles or EQG meshes.

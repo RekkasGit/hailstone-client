@@ -252,6 +252,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
                                    land ? &land->lawn : nullptr);
             if (!zone->flora.empty()) make_flora();
         }
+        assets::release_drawn_ground(*zone); // the renderer and the flora have read it
         const auto& s = zone_renderer->stats();
         log::info("zone renderer: {} triangles, {} draws in {} chunks, {} textures ({} missing)", s.triangles,
                   s.draws, s.chunks, s.textures, s.missing_textures);

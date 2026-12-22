@@ -243,6 +243,7 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
                 foliage->set_density(opts.grass_density / 100.0f);
             }
         }
+        assets::release_drawn_ground(*zone); // the scene and the flora have read it
         if (opts.modern && outdoor && !opts.no_horizon)
             horizon = std::make_unique<render::PortableHorizon>(*renderer, *zone, !opts.no_land_trees);
         if (opts.sky > 0) {
