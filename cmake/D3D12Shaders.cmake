@@ -128,6 +128,22 @@ function(hailstone_dx12_shaders target)
   list(APPEND actor_entries
     "zone_vs zone.vert vs_5_1" "zone_shadow_vs zone_shadow.vert vs_5_1" "zone_mirror_vs zone_mirror.vert vs_5_1"
     "zone_shadow_ps zone_shadow_portable.frag ps_5_1" "zone_mirror_ps zone_mirror_portable.frag ps_5_1")
+  # The world's objects (render/d3d12/object_pipelines.inc), the same way: object.frag's textures as an array of images
+  # (HAILSTONE_OBJECT_IMAGES) and one sampler, the classic scene's display values, its shadow comparisons at level zero;
+  # its constants as ObjectRenderer::create_pipelines sets them: 0 the opaque pass's coverage over 1, the scene's
+  # samples (read by the coverage alone). The reflection's pixels are dynamic_mirror.frag's.
+  hailstone_compile_shader(object_portable.frag shaders/object.frag -DHAILSTONE_OBJECT_IMAGES=4096
+                           -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1)
+  hailstone_compile_shader(object_shadow_portable.frag shaders/object_shadow.frag -DHAILSTONE_OBJECT_IMAGES=4096)
+  hailstone_compile_shader(object_mirror_portable.frag shaders/dynamic_mirror.frag -DHAILSTONE_OBJECT_IMAGES=4096)
+  list(APPEND actor_entries
+    "object_vs object.vert vs_5_1" "object_shadow_vs object_shadow.vert vs_5_1"
+    "object_mirror_vs object_mirror.vert vs_5_1" "object_shadow_ps object_shadow_portable.frag ps_5_1"
+    "object_mirror_ps object_mirror_portable.frag ps_5_1"
+    "object_opaque1 object_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_1=1"
+    "object_opaque2 object_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_0=true /DSPIRV_CROSS_CONSTANT_ID_1=2"
+    "object_opaque4 object_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_0=true /DSPIRV_CROSS_CONSTANT_ID_1=4"
+    "object_blended object_portable.frag ps_5_1" "object_additive object_portable.frag ps_5_1")
   foreach(samples 1 2 4)
     set(coverage)
     if(samples GREATER 1)
