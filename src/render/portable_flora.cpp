@@ -38,7 +38,7 @@ void PortableFlora::prewarm(const glm::mat4& view_proj, const glm::vec3& camera)
     if (plants_.size() != FloraSelection::kMaxPlants) plants_.resize(FloraSelection::kMaxPlants);
     // Each selection queues the next few tiles nearest first; take them until none is left growing.
     for (;;) {
-        selection_.select(view_proj, camera, false, true, plants_);
+        selection_.select(view_proj, camera, false, true, plants_, false);
         if (!selection_.growing()) break;
         selection_.wait_idle();
     }

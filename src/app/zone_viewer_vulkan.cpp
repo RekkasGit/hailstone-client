@@ -17,6 +17,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 #include "app/frame_bench.h"
 #include "app/frame_pace.h"
@@ -39,6 +40,7 @@
 #include "core/path_utf8.h"
 #include "core/config.h"
 #include "core/extensions.h"
+#include "core/frame_sections.h"
 #include "core/game_dir.h"
 #include "core/log.h"
 #include "game/scene_fog.h"
@@ -418,6 +420,8 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
     std::uint64_t gpu_serial = vk.gpu_sections_serial(), gpu_frames = 0;
     app::FrameBench bench(opts.bench_frames, opts.bench_settle < 0.0 ? 2.0 : opts.bench_settle);
     app::PresentInterval bench_present;
+    app::BenchSections bench_sections; // --bench: the timed frames' main-thread frame sections
+    std::vector<core::frame_sections::Entry> section_entries;
     bool crowd_waited = false; // the last frame was one of --crowd's wait
 
     // --tour (app/view_tour.h): the stop drawn or held for, and what the hold before it goes by.
@@ -601,8 +605,15 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
         double t = std::chrono::duration<double>(now - start).count();
         // The viewer's zone is loaded before the loop: ready from the first frame (whose time is the load's).
         const auto presented = vk.last_present();
-        if (bench.add(frame > 0, t, bench_present.update(presented.count, presented.at))) {
+        const std::size_t timed_before = bench.times().size();
+        const bool bench_done = bench.add(frame > 0, t, bench_present.update(presented.count, presented.at));
+        if (opts.bench_frames > 0) {
+            core::frame_sections::take_into(section_entries);
+            if (bench.times().size() > timed_before) bench_sections.add(section_entries);
+        }
+        if (bench_done) {
             log::info("{}", app::bench_line(opts.zone, app::bench_stats(bench.times()), app::bench_memory(vk.heap_use())));
+            for (const auto& line : bench_sections.lines()) log::info("{}", line);
             if (crowd) crowd->log_time();
             if (zone_renderer) sun_shadows->log_redraws();
             break;

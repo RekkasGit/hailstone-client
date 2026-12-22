@@ -86,8 +86,9 @@ public:
     // The plants within reach() of `camera`, nearest tiles first, opaque, just after VkContext::begin_translucent
     // (its depth copy holds the ground without them, for the target ring) and before the water. `lighting`: the frame's (modern: lit in the shaders with the sun's shadow, the
     // sky, the lamps and the haze; classic: the scene's ambient and sun). Returns how many were drawn.
+    // `sections`: time the parts in the main thread's frame sections (off where a recording worker calls it).
     virtual std::uint32_t draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera,
-                               double seconds, const SceneLighting& lighting, bool modern);
+                               double seconds, const SceneLighting& lighting, bool modern, bool sections = true);
 
 private:
     void create_pipelines(const std::filesystem::path& shader_dir);

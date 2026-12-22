@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #include "app/frame_bench.h"
 #include "app/frame_pace.h"
@@ -44,6 +45,7 @@
 #include "core/path_utf8.h"
 #include "core/config.h"
 #include "core/extensions.h"
+#include "core/frame_sections.h"
 #include "core/game_dir.h"
 #include "core/log.h"
 #include "game/scene_fog.h"
@@ -302,15 +304,24 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
     auto timed_start = start;
     app::FrameBench bench(opts.bench_frames, opts.bench_settle < 0.0 ? 2.0 : opts.bench_settle);
     app::PresentInterval bench_present;
+    app::BenchSections bench_sections; // --bench: the timed frames' main-thread frame sections
+    std::vector<core::frame_sections::Entry> section_entries;
     Clock::time_point presented{};
     while (window.poll_events() && (!limit || frame < limit)) {
         const auto now = Clock::now();
         const bool waiting = crowd && crowd->dressing;
         if (waiting) start = now;
         if (!waiting && frame == timed_from) timed_start = now;
-        if (bench.add(frame > 0, std::chrono::duration<double>(now - start).count(),
-                      bench_present.update(static_cast<std::uint64_t>(frame), presented))) {
+        const std::size_t timed_before = bench.times().size();
+        const bool bench_done = bench.add(frame > 0, std::chrono::duration<double>(now - start).count(),
+                                          bench_present.update(static_cast<std::uint64_t>(frame), presented));
+        if (opts.bench_frames > 0) {
+            core::frame_sections::take_into(section_entries);
+            if (bench.times().size() > timed_before) bench_sections.add(section_entries);
+        }
+        if (bench_done) {
             log::info("{}", app::bench_line(opts.zone, app::bench_stats(bench.times()), {}));
+            for (const auto& line : bench_sections.lines()) log::info("{}", line);
             break;
         }
         if (window.input().was_pressed(platform::Key::Escape) && (!layer || !layer->wants_keyboard())) break;
