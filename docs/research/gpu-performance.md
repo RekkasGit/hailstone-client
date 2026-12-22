@@ -18,6 +18,8 @@ cards and the Windows drivers were not measured. Take the ideas from here and me
 
 ## How to measure
 
+New to this? [Profiling a frame](gpu-profiling.md) goes through one real case, step by step.
+
 Use a Release build and your own game folder. The zone viewer needs no server:
 
 ```sh
