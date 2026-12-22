@@ -60,4 +60,8 @@ inline RenderQuality quality_from_environment(RenderQuality q = {}) {
     return q;
 }
 
+// The standalone viewer's choices: it takes none from the configuration, so what the game does unconfigured (GPU
+// culling Adaptive, the rest off), then the environment's.
+inline RenderQuality viewer_quality() { return quality_from_environment(render_quality({})); }
+
 } // namespace hailstone::render

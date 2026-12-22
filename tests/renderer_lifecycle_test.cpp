@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "app/item_preview_view.h"
@@ -78,6 +79,38 @@ TEST_CASE("No rendering preset changes GPU culling") {
     options.quality.culling = CullMode::Gpu;
     options.limit_after_device_loss();
     CHECK(options.quality.culling == CullMode::Cpu);
+}
+
+TEST_CASE("The viewer culls as the game does unless HAILSTONE_GPU_CULL says otherwise") {
+    using namespace render;
+    constexpr const char* kName = "HAILSTONE_GPU_CULL";
+    constexpr const char* kOldName = "NMSC_GPU_CULL"; // core::env still reads it
+    // An empty value is read as CPU, so unsetting has to remove the variable.
+    const auto set = [](const char* name, const char* value) {
+#ifdef _WIN32
+        _putenv_s(name, value ? value : "");
+#else
+        if (value) setenv(name, value, 1);
+        else unsetenv(name);
+#endif
+    };
+    const auto get = [](const char* name) -> std::optional<std::string> {
+        if (const char* value = std::getenv(name)) return value;
+        return std::nullopt;
+    };
+    const auto before = get(kName), old_before = get(kOldName);
+    set(kName, nullptr);
+    set(kOldName, nullptr);
+    CHECK(viewer_quality().culling == CullMode::Adaptive);
+    CHECK_FALSE(viewer_quality().streaming);
+    CHECK_FALSE(viewer_quality().materials);
+    for (const auto& [value, mode] : {std::pair{"0", CullMode::Cpu}, std::pair{"1", CullMode::Gpu},
+                                      std::pair{"auto", CullMode::Adaptive}}) {
+        set(kName, value);
+        CHECK(viewer_quality().culling == mode);
+    }
+    set(kName, before ? before->c_str() : nullptr);
+    set(kOldName, old_before ? old_before->c_str() : nullptr);
 }
 
 TEST_CASE("Ray lighting is a separate opt-in at device creation") {

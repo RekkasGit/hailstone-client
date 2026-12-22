@@ -167,7 +167,9 @@ and 2 for on. They are `actor_stream`, `animation_lod`, `horizon_ao`, `indirect_
 and `world_fx`. Only Cinematic enables the last two by default.
 The broker requires a separate process and session credentials. No preset starts it.
 
-Environment settings override those choices. The standalone viewer uses just the environment settings.
+Environment settings override those choices. The standalone viewer takes none of them from the configuration, only
+from the environment; without `HAILSTONE_GPU_CULL` it culls as the game does by default, Adaptive (`0` CPU, `1` GPU,
+`auto` Adaptive). Set `0` to repeat the measurements below that name CPU culling.
 For a comparison on Linux with a local game folder, use the same camera and time for each run.
 
 ```sh
@@ -426,7 +428,7 @@ population and did not exercise a dense group of players.
 | GPU, split runs with animation LOD and character streaming | 3.383 | 3.762 | 5.615 | 757.3 |
 
 Splitting the work cut the selection pass from 0.080 to 0.033 ms. CPU culling still gave the lowest
-mean frame time and GPU allocation here, so it remains the default.
+mean frame time and GPU allocation here, so it was the default until Adaptive took its place.
 
 ## Shared GPU textures (experimental, Windows and Linux)
 
