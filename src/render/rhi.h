@@ -1,6 +1,6 @@
 #pragma once
 
-// The interface of a renderer module that takes the scene as one list of draws (Direct3D 12). The host works out the
+// The interface of a renderer module that takes the scene as one list of draws (Direct3D 12, OpenGL). The host works out the
 // list (render/portable_*.h) and owns the window, paths and memory passed to a call. No STL containers, driver objects
 // or exceptions cross the boundary. The module still belongs to one build (renderer_module.h).
 
@@ -9,7 +9,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 5; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 6; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -134,6 +134,9 @@ struct Device {
                               const std::uint8_t* const* levels, std::uint32_t count, Error&) = nullptr;
 };
 
+// What the host opens the window for. It does so before the device exists.
+enum class Surface : std::uint32_t { Native, OpenGL };
+
 struct Backend {
     // The first three as in SceneApi, so that a refusal can say what it found.
     std::uint32_t version;
@@ -141,6 +144,7 @@ struct Backend {
     const char* name;  // "dx12": the file is hailstone_<name>
     Device* (*create)(const DeviceOptions&, Error&);
     void (*destroy)(Device*);
+    Surface surface;
 };
 using Entry = const Backend* (*)() noexcept;
 static_assert(std::is_standard_layout_v<Backend> && std::is_standard_layout_v<Device>);

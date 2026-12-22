@@ -205,6 +205,14 @@ class Runs(unittest.TestCase):
         self.assertIn(report["scenes"]["fsr3"]["fallback"], page)
         self.assertIn("Direct3D 12 is experimental", page)
 
+    def test_opengl_probes_name_their_fallbacks(self):
+        self.assertEqual(self.main("--scene", "taa", "--scene", "smaa", "--renderer", "opengl"), 0, self.output.getvalue())
+        report = json.loads((self.out / "summary.json").read_text(encoding="utf-8"))
+        page = (self.out / "report.html").read_text(encoding="utf-8")
+        for scene in ("taa", "smaa"):
+            self.assertIn(report["scenes"][scene]["fallback"], page)
+        self.assertIn("OpenGL is experimental", page)
+
     def test_never_write_inside_game_folder_or_reuse_old_results(self):
         self.out.mkdir()
         old = self.out / "keep"

@@ -20,7 +20,7 @@ class Renderer;
 
 inline constexpr std::string_view kDefaultRenderer = "vulkan";
 
-// The chosen renderer loaded, but its device could not start (no Direct3D 12 GPU, an old driver). run_client starts
+// The chosen renderer loaded, but its window or device could not start (no such GPU, an old driver). run_client starts
 // again with Vulkan.
 struct RendererStartError : std::runtime_error {
     RendererStartError(std::string_view renderer, const std::string& what)
@@ -52,6 +52,8 @@ public:
 
     // `desc` for this renderer's window: a Vulkan surface only when Vulkan draws.
     platform::WindowDesc window(platform::WindowDesc desc) const;
+    // That window. Throws RendererStartError when another renderer than Vulkan cannot have one.
+    platform::Window open(const platform::WindowDesc& desc) const;
     // The device of a portable renderer. Throws RendererStartError.
     std::unique_ptr<Renderer> start(platform::Window& window, bool vsync, bool validation) const;
 

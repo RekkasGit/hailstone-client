@@ -337,7 +337,7 @@ public:
         : opts_(options), config_path_(default_config_path()), config_(startup_config(config_path_)),
           device_options_{.ray_light = config_.get_bool("display.ray_light", false)},
           choice_(options.renderer.empty() ? config_.get_string("display.renderer", "vulkan") : options.renderer),
-          window_(choice_.window(window_desc(options, &config_))),
+          window_(choice_.open(window_desc(options, &config_))),
           display_(choice_, window_, options.validation, device_options_, start_upscaler_setting(options, config_)),
           ui_(make_ui(options)) {
         core::wipe(options.login_launch.ticket); // opts_ owns the only application copy now

@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Windows: an experimental Direct3D 12 renderer, for machines where Vulkan does not work well. Choose it under Settings on the login screen (More options in Gamepad) or in the display options, and restart. It leaves out some effects (shadows from lamps, ray-traced light, FSR 3, 3D item previews, the target ring), and Vulkan stays the default. If it cannot start, Hailstone uses Vulkan and says so on the login screen.
+- An experimental OpenGL renderer for Windows and Linux, for older graphics cards that cannot run Vulkan. It needs OpenGL 3.3 and is chosen in the same places. It leaves out more than Direct3D 12 does: no MSAA, TAA or FSR, and simpler sky, clouds and water. It falls back to Vulkan in the same way.
 - The Vulkan renderer is now a file of its own, `renderers/hailstone_vulkan`, which Hailstone loads when it starts. Nothing changes in the game. When you unpack a download by hand, replace every file: a renderer left over from another version is refused, and the message says what to do.
 - Fixed: `Target.MyBuff`, `Target.MyBuffDuration` and their `Spawn` and pet forms now find the player's buffs when the server sends the caster's name without a caster id (as the target and pet buff windows do), ignoring case. A known caster id takes priority over a name.
 - Fixed: buffs no longer keep the previous caster’s identity when a slot changes spells or a refresh identifies a different caster.

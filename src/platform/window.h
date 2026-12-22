@@ -20,6 +20,9 @@ union SDL_Event;
 
 namespace hailstone::platform {
 
+// What will draw in a window. Native: anything that needs only the system's handle (Direct3D).
+enum class WindowSurface : std::uint8_t { Vulkan, OpenGL, Native };
+
 struct WindowDesc {
     std::string title = "Hailstone";
     int width = 1280;
@@ -38,7 +41,7 @@ struct WindowDesc {
     // minimized.
     bool activate = true;
     bool minimized = false;
-    bool vulkan = true; // a Vulkan surface can be made for it
+    WindowSurface surface = WindowSurface::Vulkan;
 };
 
 // How the window fills the screen: a normal window, a borderless window the size of its display, or exclusive

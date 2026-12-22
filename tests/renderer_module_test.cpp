@@ -2,11 +2,14 @@
 // module records a frame in.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+
+#include <SDL3/SDL_hints.h>
 
 #include "app/startup_error.h"
 #include "core/build_info.h"
@@ -121,14 +124,14 @@ TEST_CASE("Renderer module: with no Vulkan module the start fails whatever rende
 
 #ifdef HAILSTONE_RENDERER_TREE
 TEST_CASE("Renderer module: a saved renderer that cannot be used falls back to Vulkan and says so") {
-    for (const char* name : {"opengl", "../vulkan", "Vulkan 2"}) {
+    for (const char* name : {"missing", "../vulkan", "Vulkan 2"}) {
         CAPTURE(name);
         const RendererChoice choice(name, HAILSTONE_RENDERER_TREE);
         CHECK(choice.name() == "vulkan");
         CHECK(choice.notice().find(name) != std::string::npos);
         CHECK(choice.notice().find("display.renderer=vulkan in hailstone.ini") != std::string::npos);
         CHECK_FALSE(choice.portable());
-        CHECK(choice.window({}).vulkan);
+        CHECK(choice.window({}).surface == platform::WindowSurface::Vulkan);
         REQUIRE_FALSE(choice.menu().empty());
         CHECK(choice.menu().front().key == "vulkan");
     }
@@ -140,6 +143,32 @@ TEST_CASE("Renderer module: a saved renderer that cannot be used falls back to V
         CHECK(std::string_view(choice.scene().build) == build_version());
     }
 }
+
+#ifdef HAILSTONE_OPENGL_MODULE
+TEST_CASE("Renderer module: OpenGL gets its own kind of window, and no OpenGL is a start error the client can recover from") {
+    const RendererChoice choice("opengl", HAILSTONE_RENDERER_TREE);
+    REQUIRE(choice.portable());
+    CHECK(choice.name() == "opengl");
+    CHECK(choice.notice().empty());
+    CHECK(choice.window({}).surface == platform::WindowSurface::OpenGL);
+    CHECK(std::ranges::any_of(choice.menu(), [](const auto& option) { return option.key == "opengl"; }));
+
+    // No library: SDL has no window for OpenGL. A machine with no display fails in the same way, before that.
+    struct Hint {
+        Hint() { SDL_SetHint(SDL_HINT_OPENGL_LIBRARY, "hailstone-has-no-such-library"); }
+        ~Hint() { SDL_ResetHint(SDL_HINT_OPENGL_LIBRARY); }
+    } hint;
+    platform::WindowDesc desc;
+    desc.hidden = true;
+    std::string failed;
+    try {
+        const platform::Window window = choice.open(desc);
+    } catch (const RendererStartError& e) {
+        failed = e.name;
+    }
+    CHECK(failed == "opengl");
+}
+#endif
 
 TEST_CASE("Renderer module: scene scheduling preserves opaque depth, colour and water dependencies") {
     const RendererChoice choice("vulkan", HAILSTONE_RENDERER_TREE);

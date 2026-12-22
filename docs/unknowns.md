@@ -204,6 +204,12 @@ Short entries stay on one line.
   - Settle: play on Windows with AMD, Intel and NVIDIA: login, zoning, crowds, resizing, full screen, a driver reset,
     and frame times beside Vulkan's.
 
+- **OpenGL** `player`
+  - Unknown: how the experimental renderer (docs/graphics.md "OpenGL") does on the old graphics cards it is for, and on
+    Windows drivers.
+  - Settle: the same play as for Direct3D 12, on cards that stop at OpenGL 3.3 or 4.x. A driver reset matters most:
+    only drivers that report one can recover from it.
+
 ## Experimental rendering presets
 
 - **Local light and environmental marks** `player`

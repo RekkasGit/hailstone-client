@@ -563,7 +563,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   cannot start (docs/graphics.md "Direct3D 12").
 - [ ] Direct3D 12: play it on real Windows machines, then close the gaps in its table that matter (docs/unknowns.md
   "Experimental rendering").
-- [ ] OpenGL and Metal renderers (pull request #513), if Direct3D 12 proves worth keeping.
+- [x] An experimental OpenGL renderer for Windows and Linux, with the same fallback (docs/graphics.md "OpenGL").
+- [ ] A Metal renderer (pull request #513), once macOS has a maintainer.
 - [ ] Compare the 21 recovered Dranik's Catacombs A banner placements and their lighting with a reference.
   - Open: heightmap lighting colour, glow maps in the classic look, moving-camera reflections with TAA.
 - [x] Experimental GPU zone colour draws, hierarchical depth culling and distance bands on single-sample prepass depth.

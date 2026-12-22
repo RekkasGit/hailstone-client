@@ -1297,7 +1297,28 @@ else()
   set_property(SOURCE ${volk_probes} APPEND PROPERTY COMPILE_DEFINITIONS VOLK_NAMESPACE)
 endif()
 
-# The Direct3D 12 renderer: a second module, which draws the scene from a list (render/rhi.h). Windows only.
+# The OpenGL renderer: a module that draws the scene from a list (render/rhi.h). It finds OpenGL through SDL's window, so
+# it links no OpenGL library.
+if(NOT APPLE)
+  option(HAILSTONE_RENDER_OPENGL "Build the OpenGL renderer module" ON)
+  if(HAILSTONE_RENDER_OPENGL)
+    include(cmake/OpenGLShaders.cmake)
+    add_library(hailstone_opengl MODULE src/render/opengl/backend.cpp)
+    target_compile_options(hailstone_opengl PRIVATE ${HAILSTONE_WARNINGS})
+    target_include_directories(hailstone_opengl PRIVATE src ${PROJECT_BINARY_DIR}/generated)
+    target_link_libraries(hailstone_opengl PRIVATE SDL3::SDL3)
+    set_target_properties(hailstone_opengl PROPERTIES PREFIX "" INSTALL_RPATH "$ORIGIN/.."
+      LIBRARY_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}/renderers$<0:>)
+    hailstone_separate_symbols(hailstone_opengl)
+    add_dependencies(hailstone hailstone_opengl)
+    add_dependencies(hailstone_opengl hailstone_build_info)
+    set_source_files_properties(src/render/opengl/backend.cpp
+      PROPERTIES OBJECT_DEPENDS ${PROJECT_BINARY_DIR}/generated/build_info.inc)
+    install(TARGETS hailstone_opengl LIBRARY DESTINATION renderers)
+  endif()
+endif()
+
+# The Direct3D 12 renderer: the same kind of module. Windows only.
 if(WIN32)
   # Its shaders need the Windows SDK's compiler, which a cross-build with xwin does not have.
   find_program(HAILSTONE_FXC NAMES fxc fxc.exe
@@ -2141,9 +2162,14 @@ if(HAILSTONE_BUILD_TESTS)
   set_target_properties(hailstone_fixture PROPERTIES PREFIX "")
   add_dependencies(hailstone_tests hailstone_fixture)
   add_dependencies(hailstone_tests hailstone_vulkan)
-  if(TARGET hailstone_dx12)
-    add_dependencies(hailstone_tests hailstone_dx12)
+  if(TARGET hailstone_opengl)
+    set_property(SOURCE tests/renderer_module_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAILSTONE_OPENGL_MODULE)
   endif()
+  foreach(renderer hailstone_dx12 hailstone_opengl)
+    if(TARGET ${renderer})
+      add_dependencies(hailstone_tests ${renderer})
+    endif()
+  endforeach()
   set_property(SOURCE tests/renderer_module_test.cpp tests/renderer_gpu_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAILSTONE_RENDERER_TREE="${HAILSTONE_TREE_DIR}")
   target_compile_definitions(hailstone_tests PRIVATE HAILSTONE_RENDERER_FIXTURE="$<TARGET_FILE:hailstone_fixture>")
   if(WIN32)
