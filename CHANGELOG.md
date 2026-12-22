@@ -43,6 +43,7 @@
 - Fixed: buffs no longer keep the previous caster’s identity when a slot changes spells or a refresh identifies a different caster.
 - Options → Graphics (Lighting) has two new sliders for dark armour dyes, both off by default. Armor Minimum Brightness sets how dark worn armour may look, keeping its colour and pattern, so a dark red dye no longer reads black in dim places; skin and faces stay as they are. Dye Boost brightens the darkest dyes, keeping their colour.
 - The sun's light shafts (modern lighting, Vulkan renderer) are far cheaper on the graphics card: around dawn and dusk, with the sun in view, a frame at 4K takes about 0.6 to 0.9 ms less GPU time on an RX 7900 GRE. They look about the same, and steadier.
+- The fog past the zone's edge costs about half as much graphics time (modern lighting), and looks the same.
 - Lua and compiled add-ons can subscribe to filtered game events, publish versioned local services and declare controls under Options → Addons. Both packs support panels, menu actions and tooltips in item displays.
 - Ctrl+Shift+D → Plugins & Lua shows optional callback timings and Lua memory use. Authors can search the API and check requirements with `tools/addon_api.py`.
 - Lua and compiled add-ons can discover versioned spawn and UCS services. Lua scripts can read positions a page at a time and detect when a spawn ID was reused.

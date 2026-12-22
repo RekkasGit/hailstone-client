@@ -1904,6 +1904,7 @@ void VkContext::set_zone_fog_field(const ZoneFogField& field) {
         zone_fog_set_ = VK_NULL_HANDLE;
         zone_fog_texture_ = {};
     }
+    zone_fog_clear_ = zone_fog_clear(field); // empty for an invalid field
     if (!field.valid() || !zone_fog_pool_) return;
     assets::Image image;
     image.width = static_cast<std::uint32_t>(field.nx);
@@ -1976,7 +1977,9 @@ void VkContext::draw_zone_fog(const FrameInfo& frame, const AoView& view, float 
     push.forward = glm::vec4(fog.forward, std::min(fog.reach, view.far_plane));
     push.camera = glm::vec4(fog.camera, zone_fog_floor_.x);
     push.color = glm::vec4(fog.color, zone_fog_floor_.y);
-    push.glow = glm::vec4(fog.glow, fog.camera_past);
+    // In the zone the march is told how far round the camera is free of fog instead, as a figure below 0.
+    const float clear = fog.camera_past > 0.0f ? 0.0f : zone_fog_clear_.at(glm::vec2(fog.camera));
+    push.glow = glm::vec4(fog.glow, fog.camera_past > 0.0f ? fog.camera_past : -clear);
     // The time wrapped, so the noise stays precise far from its origin; the mist shifts once every 68 minutes.
     push.to_sun = glm::vec4(fog.to_sun, std::fmod(fog.time, 4096.0f));
     push.grid = zone_fog_grid_;
@@ -1998,7 +2001,10 @@ void VkContext::draw_zone_fog(const FrameInfo& frame, const AoView& view, float 
                   VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                   VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     begin(scene_resolved_.view, VK_ATTACHMENT_LOAD_OP_LOAD, frame.extent);
-    const glm::vec4 depth_terms(depth_x, depth_y, 0.0f, 0.0f);
+    // z: the view depth up to which the upsample has nothing to add, whatever the pixel's place on the screen.
+    const float clear_depth = std::max(kZoneFogClear, clear) /
+                              glm::length(glm::vec3(1.0f, view.tan_half_x, view.tan_half_y));
+    const glm::vec4 depth_terms(depth_x, depth_y, clear_depth, 0.0f);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, zone_fog_up_pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, zone_fog_up_layout_, 0, 1, &zone_fog_up_set_, 0,
                             nullptr);
