@@ -84,6 +84,12 @@ NOTES = {"dx12": {
     "fsr3": {"fallback": "The FSR 3 request uses TAA upscaling at 67% with camera motion and depth."},
     "smaa": {"detail": "SMAA Ultra is available. The depth prepass and separate zone-light pass are omitted."},
     "plates": {"fallback": "The nameplate depth probe is unavailable. The scene omits the test plates."},
+}, "opengl": {
+    "taa": {"fallback": "There is no TAA. The scene has one sample, with an edge filter."},
+    "fsr1": {"fallback": "The scene is drawn at full size: there is no upscaling."},
+    "fsr3": {"fallback": "The scene is drawn at full size: there is no upscaling."},
+    "smaa": {"fallback": "An edge filter stands in for SMAA. The depth prepass and separate zone-light pass are omitted."},
+    "plates": {"fallback": "The nameplate depth probe is unavailable. The scene omits the test plates."},
 }}
 
 
@@ -100,6 +106,9 @@ def probe_html(entry):
 
 
 def renderer_note(renderer):
+    if renderer == "opengl":
+        return ("OpenGL is experimental. It has no hardware MSAA, TAA or upscaling: one sample and an edge filter. "
+                "Sky, clouds and water are simpler.")
     if renderer != "dx12":
         return ""
     return ("Direct3D 12 is experimental. Hardware MSAA depends on GPU support. "
@@ -387,7 +396,7 @@ def main(argv=None):
     parser.add_argument("--game-dir", required=True, type=Path, help="read-only asset folder")
     parser.add_argument("--out", required=True, type=Path, help="new or empty directory for report.html and captures")
     parser.add_argument("--renderer", default="vulkan",
-                        help="candidate renderer, vulkan (default) or dx12")
+                        help="candidate renderer, vulkan (default), dx12 or opengl")
     parser.add_argument("--scene", type=str.lower, choices=SCENES, action="append",
                         help="repeat to select scenes (default: the eight cross-backend scenes)")
     parser.add_argument("--bench", type=int, metavar="N", help="also time N frames per run")

@@ -49,6 +49,7 @@ Two kinds of renderer:
 | --- | --- | --- |
 | `vulkan` (default) | `hailstone_scene`, `src/render/scene_abi.h` | The whole scene: its passes are C++ classes the client shares |
 | `dx12` (Windows, experimental) | `hailstone_draws`, `src/render/rhi.h` | One list of draws a frame, behind a C interface |
+| `opengl` (experimental) | the same | The same list |
 
 The parts:
 
@@ -106,6 +107,27 @@ scenes with two clients or renderers and reports the differences and frame times
 private.
 
 A new `rhi` field or call raises `rhi::kVersion`.
+
+### OpenGL
+
+`renderers/hailstone_opengl` (Windows and Linux) needs OpenGL 3.3 Core only, so it is the one to try on an old graphics
+card with neither a usable Vulkan nor Direct3D 12 driver. It is experimental. It draws the same list as Direct3D 12, so
+everything in that table holds, and it leaves out more:
+
+| Area | With OpenGL |
+| --- | --- |
+| Edges | One sample and an edge filter, on when MSAA or SMAA is chosen. No MSAA, SMAA or TAA |
+| Scale | Always drawn at full size: no FSR |
+| Sky and clouds | The shared shader's simpler ones, without the cloud march |
+| Water | Reflections and waves, but nothing of the scene behind it |
+| Post | A small bloom, and a simple darkening where surfaces meet in place of ambient occlusion. No dither |
+
+The module (`src/render/opengl/backend.cpp`) draws in a buffer of its own and copies that to the window. It links no
+OpenGL library: `src/platform/opengl.h` makes the context on the host's window and looks every function up. That window
+has to be opened for OpenGL (`rhi::Surface`). The shared shaders are compiled by the player's driver: `cmake/OpenGLShaders.cmake` puts their text in the module.
+
+**Building it.** `HAILSTONE_RENDER_OPENGL`, on except on macOS. **Testing it.** As above, with
+`HAILSTONE_TEST_RENDERER=opengl`; it runs on Linux as well.
 
 ## Experimental rendering options
 

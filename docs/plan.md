@@ -31,7 +31,7 @@ hailstone/
   src/web/         the browser helper's messages, the tabs the client keeps (docs/browser.md)
   src/assets/      PFS (s3d/eqg), WLD, EQG (MOD/TER/ZON/LIT/ANI), EQTZP heightmaps,
                    DDS/BMP, EFF/EMT sounds, XMI music, spell effects, ini/txt tables
-  src/render/      the renderer modules (Vulkan, and Direct3D 12 for Windows), their loader and
+  src/render/      the renderer modules (Vulkan, OpenGL, and Direct3D 12 for Windows), their loader and
                    interfaces, materials, actors/skinning, particles, sky, UI batches
   src/ui/          Dear ImGui layer, Lua host and its ImGui bindings, UI packs, fonts,
                    window persistence (UI.ini)

@@ -20,7 +20,7 @@ class Renderer;
 
 inline constexpr std::string_view kDefaultRenderer = "vulkan";
 
-// The chosen renderer loaded, but its device could not start (no Direct3D 12 GPU, an old driver). run_client starts
+// The chosen renderer loaded, but its device could not start (no such GPU, an old driver). run_client starts
 // again with Vulkan.
 struct RendererStartError : std::runtime_error {
     RendererStartError(std::string_view renderer, const std::string& what)

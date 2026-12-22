@@ -1399,7 +1399,7 @@ void destroy(Device* device) {
     if (device) delete static_cast<Renderer*>(device->self);
 }
 
-constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy};
+constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy, Surface::Native};
 
 } // namespace
 } // namespace hailstone::render::d3d12

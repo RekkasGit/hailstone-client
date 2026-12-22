@@ -135,7 +135,7 @@ Window::Window(const WindowDesc& desc) {
     SDL_SetHint(SDL_HINT_MOUSE_EMULATE_WARP_WITH_RELATIVE, "0");
     // A release's own MoltenVK (macOS has no system Vulkan). SDL loads Vulkan when it makes the window, from this
     // hint's path; without it SDL and volk would only look in the system's folders.
-    if (const auto lib = bundled_vulkan_library(install_dir()); desc.vulkan && !lib.empty()) {
+    if (const auto lib = bundled_vulkan_library(install_dir()); desc.surface == WindowSurface::Vulkan && !lib.empty()) {
         const std::u8string u = lib.u8string(); // SDL takes UTF-8
         SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, reinterpret_cast<const char*>(u.c_str()));
         bundled_vulkan_ = true;
@@ -153,7 +153,19 @@ Window::Window(const WindowDesc& desc) {
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) log::warn("SDL gamepad support unavailable: {}", SDL_GetError());
 
     SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (desc.vulkan) flags |= SDL_WINDOW_VULKAN;
+    if (desc.surface == WindowSurface::Vulkan) flags |= SDL_WINDOW_VULKAN;
+    if (desc.surface == WindowSurface::OpenGL) {
+        // The renderer draws in a buffer of its own and copies it here: this one needs no depth, and no alpha, which a
+        // compositor could take for a see-through window.
+        flags |= SDL_WINDOW_OPENGL;
+        SDL_GL_ResetAttributes();
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+        SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
+    }
     if (desc.resizable) flags |= SDL_WINDOW_RESIZABLE;
     if (desc.hidden) flags |= SDL_WINDOW_HIDDEN;
     if (desc.maximized) flags |= SDL_WINDOW_MAXIMIZED;

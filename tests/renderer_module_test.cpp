@@ -2,6 +2,7 @@
 // module records a frame in.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -121,14 +122,14 @@ TEST_CASE("Renderer module: with no Vulkan module the start fails whatever rende
 
 #ifdef HAILSTONE_RENDERER_TREE
 TEST_CASE("Renderer module: a saved renderer that cannot be used falls back to Vulkan and says so") {
-    for (const char* name : {"opengl", "../vulkan", "Vulkan 2"}) {
+    for (const char* name : {"missing", "../vulkan", "Vulkan 2"}) {
         CAPTURE(name);
         const RendererChoice choice(name, HAILSTONE_RENDERER_TREE);
         CHECK(choice.name() == "vulkan");
         CHECK(choice.notice().find(name) != std::string::npos);
         CHECK(choice.notice().find("display.renderer=vulkan in hailstone.ini") != std::string::npos);
         CHECK_FALSE(choice.portable());
-        CHECK(choice.window({}).vulkan);
+        CHECK(choice.window({}).surface == platform::WindowSurface::Vulkan);
         REQUIRE_FALSE(choice.menu().empty());
         CHECK(choice.menu().front().key == "vulkan");
     }
@@ -140,6 +141,17 @@ TEST_CASE("Renderer module: a saved renderer that cannot be used falls back to V
         CHECK(std::string_view(choice.scene().build) == build_version());
     }
 }
+
+#ifdef HAILSTONE_OPENGL_MODULE
+TEST_CASE("Renderer module: OpenGL gets its own kind of window") {
+    const RendererChoice choice("opengl", HAILSTONE_RENDERER_TREE);
+    REQUIRE(choice.portable());
+    CHECK(choice.name() == "opengl");
+    CHECK(choice.notice().empty());
+    CHECK(choice.window({}).surface == platform::WindowSurface::OpenGL);
+    CHECK(std::ranges::any_of(choice.menu(), [](const auto& option) { return option.key == "opengl"; }));
+}
+#endif
 
 TEST_CASE("Renderer module: scene scheduling preserves opaque depth, colour and water dependencies") {
     const RendererChoice choice("vulkan", HAILSTONE_RENDERER_TREE);
