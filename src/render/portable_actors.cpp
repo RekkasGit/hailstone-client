@@ -31,6 +31,7 @@
 #include "game/view_distance.h"
 #include "render/actor_draw.h"
 #include "render/actor_layers.h"
+#include "render/actor_packs.h"
 #include "render/corpse_pose.h"
 #include "render/culling.h"
 #include "render/material_state.h"
@@ -223,6 +224,8 @@ struct Animation {
     ActorLayers layers;
     game::SpawnAnimState motion;
     std::minstd_rand random;
+    // An animation pack's sets' plays (render/actor_packs.h), made when the model first has a set.
+    std::shared_ptr<SpawnPackPlays> pack_plays;
     std::uint32_t action_seq = 0;
     bool new_style = false;
 
@@ -236,7 +239,15 @@ struct Animation {
             action_seq = s.action_seq; // Do not replay an action from before this actor was drawn.
         }
         const bool holding = game::holds_item(s.appearance);
-        auto clip = [&](std::string_view code) { return model.clip(code, holding); };
+        // An animation pack's rules choose a slot's clip by what the spawn holds and whether it is aggressive, as the
+        // Vulkan renderer's (render/actor_packs.h).
+        assets::PackState pack = spawn_pack_state(s);
+        if (!model.pack_sets.empty()) {
+            if (!pack_plays) pack_plays = std::make_shared<SpawnPackPlays>(s.id);
+            pack_plays->set_play(s.action_seq);
+            pack.chooser = pack_plays.get();
+        }
+        auto clip = [&](std::string_view code) { return model.clip(code, holding, pack); };
         auto has = [&](std::string_view code) { return clip(code) != nullptr; };
         auto rand_int = [&] { return static_cast<int>(random() & 0x7fff); };
         auto mount = s.mount_id ? world.spawns.find(s.mount_id) : world.spawns.end();

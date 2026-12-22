@@ -236,6 +236,7 @@ add_library(hailstone_runtime SHARED
   src/platform/shared_library.cpp
   src/render/actor_lamps.cpp
   src/render/actor_layers.cpp
+  src/render/actor_packs.cpp
   src/render/actor_model.cpp
   src/render/actor_draw.cpp
   src/render/atmosphere.cpp
@@ -1669,6 +1670,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/autoexec_test.cpp
     tests/box_launcher_test.cpp
     tests/box_view_test.cpp
+    tests/actor_packs_test.cpp
     tests/hsbox_command_test.cpp
     tests/box_sets_test.cpp
     tests/loop_wake_test.cpp
