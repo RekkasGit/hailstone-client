@@ -1817,6 +1817,10 @@ just beside it. This keeps the tufts visible even at 25% density. They sway with
 rib and lights the two sides of the fold differently. The rib and fold fade as the blade narrows on screen.
 Light comes through the blade against the sun. Blades cast no shadow.
 
+Only the isometric camera's cut throws blade pixels away, so the lawn has two pipelines (`render::lawn_needs_cut`):
+without the cut its shader has no `discard`, and the card can hide blades behind blades before shading them. The
+Direct3D 12 renderer keeps the one with the `discard`.
+
 #### Zone flora: the lawn's distance levels
 
 No lawn change happens at a line as the camera moves (`render::kLawnLods`, `lawn_blades`).

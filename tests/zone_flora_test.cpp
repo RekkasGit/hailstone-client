@@ -23,6 +23,7 @@
 #include "core/log.h"
 #include "render/culling.h"
 #include "render/flora_renderer.h"
+#include "render/scene_lighting.h"
 #include "game_files.h"
 #include "scratch_dir.h"
 
@@ -1506,4 +1507,14 @@ TEST_CASE("zone flora: the land keeps its share when the zone's ground fills the
     for (const auto& [at, p] : grow_all(grower))
         if (p.position.x >= 256.0f) ++land;
     CHECK(land > 1200);
+}
+
+TEST_CASE("lawn: only the isometric camera's cut needs the shader that discards") {
+    render::SceneLighting lighting{};
+    CHECK_FALSE(render::lawn_needs_cut(lighting));
+    lighting.reveal_origin.w = 1.0f;
+    CHECK(render::lawn_needs_cut(lighting));
+    lighting.reveal_origin.w = 0.0f;
+    lighting.reveal_roof.w = 1.0f;
+    CHECK(render::lawn_needs_cut(lighting));
 }

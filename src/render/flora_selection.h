@@ -53,6 +53,10 @@ struct FloraPush {
 };
 static_assert(sizeof(FloraPush) == 128);
 
+// Whether the isometric camera's cut acts this frame (lighting.glsl reveal_discard): only then does the lawn's shader
+// need its discard.
+bool lawn_needs_cut(const SceneLighting& lighting);
+
 class FloraSelection {
 public:
     static constexpr std::uint32_t kMaxPlants = 262144; // a frame's, nearest first (10 MB of instances a frame)

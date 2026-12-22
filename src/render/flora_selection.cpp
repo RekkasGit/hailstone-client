@@ -28,6 +28,10 @@ glm::vec3 to_linear(const glm::vec3& c) {
 }
 } // namespace
 
+bool lawn_needs_cut(const SceneLighting& lighting) {
+    return lighting.reveal_origin.w > 0.0f || lighting.reveal_roof.w > 0.0f;
+}
+
 std::vector<std::uint32_t> FloraSelection::texture_slots(const assets::Zone& zone, std::uint32_t max_textures,
                                                          const std::function<void(const assets::Image&)>& add) {
     std::vector<std::uint32_t> slots;

@@ -91,7 +91,9 @@ public:
 
 private:
     void create_pipelines(const std::filesystem::path& shader_dir);
-    VkPipeline create_pipeline(const std::filesystem::path& vert, const std::filesystem::path& frag);
+    // `cut`: lawn.frag's constant, for the lawn's pipelines (none: a pipeline of another shader).
+    VkPipeline create_pipeline(const std::filesystem::path& vert, const std::filesystem::path& frag,
+                               const VkBool32* cut = nullptr);
 
     // Delegate before allocating, so a failed build runs the renderer's normal cleanup.
     FloraRenderer(VkContext& vk, const assets::Zone& zone);
@@ -113,7 +115,8 @@ private:
     std::array<void*, VkContext::kFramesInFlight> mapped_{};
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
-    VkPipeline lawn_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline lawn_pipeline_ = VK_NULL_HANDLE;     // without the camera's cut
+    VkPipeline lawn_cut_pipeline_ = VK_NULL_HANDLE; // with it (lawn_needs_cut)
     // The grown tiles and the frame's plants (its growth thread). Last: stopped and joined first as this goes.
     FloraSelection selection_;
 };

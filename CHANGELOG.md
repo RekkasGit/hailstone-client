@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The zone flora's lawn takes about a third less GPU time under modern lighting with Vulkan, except in the isometric camera. It looks the same.
 - Old-format zones draw faster with Smooth Ground and Vulkan: ground far off is drawn with fewer triangles, less than a pixel from its full shape.
 - Fixed: with Smooth Ground on, grass was missing in parts of very large zones. It costs the grass's usual GPU time there; Grass Density and Flora Distance set it.
 - The zone flora's lawn takes less GPU time under modern lighting: it skips most grass blades that have already shrunk away with distance. It looks the same.
