@@ -1305,17 +1305,10 @@ bool ActorRenderer::drawn_playing(std::uint32_t id, std::string_view code, float
     return it != last_draws_.end() && playing(it->second, code, time);
 }
 
-bool ActorRenderer::takes_clip_looks(const ActorDraw& a) {
-    if (a.clip && !a.clip->part_looks.empty()) return true;
-    return a.previous_clip && a.blend < 1.0f && !a.previous_clip->part_looks.empty();
-}
+bool ActorRenderer::takes_clip_looks(const ActorDraw& a) { return actor_takes_clip_looks(a); }
 
 bool ActorRenderer::clip_names_part(const ActorDraw& a, const assets::MaterialAnimation* animation) {
-    auto names = [&](const assets::AnimationClip* clip) {
-        return clip && std::any_of(clip->part_looks.begin(), clip->part_looks.end(),
-                                   [&](const assets::ClipPartLook& p) { return p.animation == animation; });
-    };
-    return names(a.clip) || (a.blend < 1.0f && names(a.previous_clip));
+    return actor_clip_names_part(a, animation);
 }
 
 bool ActorRenderer::drawn_clip(std::uint32_t id, const assets::AnimationClip*& clip, float& time, bool& loop,
@@ -1592,58 +1585,19 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
                      "flush actor motion");
         }
     }
-    // One table per unique visible mesh, shared by its instances. Slot zero keeps every pre-existing material path
-    // unchanged. The table is in the existing lighting SSBO; no new sampled-image or buffer descriptors are needed.
-    lighting_data_.resize(sizeof(SceneLighting) + sizeof(ActorSurface));
-    const ActorSurface plain;
-    std::memcpy(lighting_data_.data() + sizeof(SceneLighting), &plain, sizeof(plain));
-    surface_hidden_.assign(1, 0);
-    surface_faded_.assign(1, 0);
+    // One table per unique visible mesh, shared by its instances (render/actor_surface_table.h). Slot zero keeps every
+    // pre-existing material path unchanged. The table is in the existing lighting SSBO; no new sampled-image or buffer
+    // descriptors are needed.
+    surfaces_.begin();
     std::unordered_map<const GpuModel*, std::uint32_t>& surface_offsets = surface_offsets_; // kept, cleared each frame
     surface_offsets.clear();
-    std::size_t surfaces_used = 1;
     // A table of `gpu`'s parts at the end of the frame's, its animated parts sampled (a spawn playing `clip` draws the
     // parts the clip changes on the clip's M2 sequence: AnimationClip::part_looks). nullopt when it does not fit.
     auto add_table = [&](const GpuModel& gpu, const ActorDraw* clip_of) -> std::optional<std::uint32_t> {
-        const auto offset = actor_surface_range(surfaces_used, gpu.parts.size());
-        if (!offset) {
-            if (!surface_capacity_reported_) {
-                log::warn("actor armor surface table full; further meshes use their base material lighting");
-                surface_capacity_reported_ = true;
-            }
-            return std::nullopt;
-        }
-        surfaces_used += gpu.parts.size();
-        std::size_t at = lighting_data_.size();
-        lighting_data_.resize(sizeof(SceneLighting) + surfaces_used * sizeof(ActorSurface));
-        surface_hidden_.resize(surfaces_used, 0);
-        surface_faded_.resize(surfaces_used, 0);
-        for (std::size_t k = 0; k < gpu.parts.size(); ++k) {
+        return surfaces_.add(gpu.parts.size(), [&](std::size_t k) {
             const Part& part = gpu.parts[k];
-            ActorSurface now = part.surface;
-            if (part.animation) {
-                animate_actor_surface(now, *part.animation, texture_time_ms_);
-                if (clip_of && clip_of->clip && clip_of->clip->source_sequence >= 0 &&
-                    clip_names_part(*clip_of, part.animation.get())) {
-                    glm::vec4 color(1.0f);
-                    glm::mat3 uv(1.0f);
-                    const auto sequence = static_cast<std::size_t>(clip_of->clip->source_sequence);
-                    const std::uint32_t sequence_ms =
-                        assets::clip_source_time_ms(*clip_of->clip, clip_of->time, clip_of->loop);
-                    // Mixed with the clip it blends out of, track by track (CM2Model::AnimateMT's root bone blend).
-                    const auto from = assets::clip_blend_from(clip_of->previous_clip, clip_of->previous_time,
-                                                              clip_of->previous_loop, clip_of->blend);
-                    if (part.animation->sample_in(sequence, sequence_ms, texture_time_ms_, from ? &*from : nullptr,
-                                                  color, uv))
-                        set_actor_surface_look(now, color, uv);
-                }
-                surface_hidden_[*offset + k] = now.tint.a < kActorSurfaceUnseenAlpha ? 1 : 0;
-                surface_faded_[*offset + k] = part.pass == Pass::Opaque && now.tint.a < kActorSurfaceFadedAlpha ? 1 : 0;
-            }
-            std::memcpy(lighting_data_.data() + at, &now, sizeof(ActorSurface));
-            at += sizeof(ActorSurface);
-        }
-        return offset;
+            return ActorSurfaceTable::Part{&part.surface, part.animation.get(), part.pass == Pass::Opaque};
+        }, texture_time_ms_, clip_of);
     };
     for (std::size_t i = 0; i < prepared_.size(); ++i) {
         Prepared& prepared = prepared_[i];
@@ -1657,7 +1611,7 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
         // A spawn whose clip changes its parts' look (an M2 creature dying, say), or the clip it blends out of did,
         // has a table of its own; the rest of a mesh's spawns share one.
         const ActorDraw& a = actors[i];
-        if (takes_clip_looks(a))
+        if (actor_takes_clip_looks(a))
             if (const auto offset = add_table(*prepared.gpu, &a)) {
                 prepared.surface_offset = *offset;
                 ++stats_.own_surface_tables;
@@ -1668,6 +1622,9 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
             if (const auto offset = add_table(*prepared.gpu, nullptr)) entry->second = *offset;
         prepared.surface_offset = entry->second;
     }
+    const auto records = surfaces_.records();
+    lighting_data_.resize(sizeof(SceneLighting) + records.size_bytes());
+    std::memcpy(lighting_data_.data() + sizeof(SceneLighting), records.data(), records.size_bytes());
     if (!defer_lighting) upload_lighting(frame);
     stats_.cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (stats_.cpu_ms > 8.0)

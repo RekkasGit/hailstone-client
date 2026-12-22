@@ -40,6 +40,7 @@
 #include "render/actor_surface.h"
 #include "render/actor_animate.h"
 #include "render/actor_palette.h"
+#include "render/actor_surface_table.h"
 #include "render/culling.h"
 #include "render/gpu.h"
 #include "render/point_shadows.h"
@@ -678,18 +679,15 @@ private:
     SceneLighting lighting_ = classic_full_bright();
     std::unique_ptr<FrameBuffers> lighting_buffers_; // SceneLighting and armor surfaces per frame (binding 1)
     std::vector<std::byte> lighting_data_; // only the used surface-table prefix is copied each frame
-    // Per record of this frame's surface table: its part is not drawn (an animated alpha under
-    // kActorSurfaceUnseenAlpha). Record 0 (the old path) is never hidden.
-    std::vector<std::uint8_t> surface_hidden_;
+    // This frame's surface table (render/actor_surface_table.h): which parts are not drawn (an animated alpha under
+    // kActorSurfaceUnseenAlpha), and which opaque ones are drawn blended. Record 0 (the old path) is neither.
+    ActorSurfaceTable surfaces_;
     bool part_hidden(const Prepared& p, std::size_t part_index) const {
-        return p.surface_offset != 0 && surface_hidden_[p.surface_offset + part_index] != 0;
+        return p.surface_offset != 0 && surfaces_.hidden(p.surface_offset + part_index);
     }
-    // Per record: an opaque part whose animated alpha is under kActorSurfaceFadedAlpha, drawn in the blended pass.
-    std::vector<std::uint8_t> surface_faded_;
     bool part_faded(const Prepared& p, std::size_t part_index) const {
-        return p.surface_offset != 0 && surface_faded_[p.surface_offset + part_index] != 0;
+        return p.surface_offset != 0 && surfaces_.faded(p.surface_offset + part_index);
     }
-    bool surface_capacity_reported_ = false;
     std::unordered_map<const GpuModel*, std::uint32_t> surface_offsets_; // prepare()'s per-mesh tables, reused
     std::shared_ptr<const assets::CharacterLibrary> library_;
     // The world's racedata tables, kept from poll_models or prepare_spawns for live model codes.

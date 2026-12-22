@@ -37,6 +37,7 @@
 #include "render/actor_layers.h"
 #include "render/actor_packs.h"
 #include "render/actor_surface.h"
+#include "render/actor_surface_table.h"
 #include "render/corpse_pose.h"
 #include "render/culling.h"
 #include "render/material_state.h"
@@ -279,36 +280,17 @@ struct Instance {
     bool posed = false;
     PartLook* looks = nullptr; // one per part of an animated geometry (Geometry::animated), written by skin
     std::span<const glm::mat4> bones; // its slice of the frame's palette (render/actor_palette.h); empty: not posed
+    const ActorDraw* draw = nullptr;  // the pose it was posed from
 };
 
-// Whether the clip the pose plays (or blends out of) changes the part of `animation` (AnimationClip::part_looks), as
-// ActorRenderer::clip_names_part: the part is then drawn on the clip's M2 sequence.
-bool clip_names_part(const PoseInput& pose, const assets::MaterialAnimation* animation) {
-    auto names = [&](const assets::AnimationClip* clip) {
-        return clip && std::any_of(clip->part_looks.begin(), clip->part_looks.end(),
-                                   [&](const assets::ClipPartLook& p) { return p.animation == animation; });
-    };
-    return names(pose.clip) || (pose.blend < 1.0f && names(pose.previous));
-}
-
-// Each animated part's look at the pose's time, as ActorRenderer samples its surface records: on the scene's clock,
-// or on the clip's M2 sequence when the clip names the part.
-void sample_looks(const Geometry& geometry, const PoseInput& pose, PartLook* looks) {
+// Each animated part's look at the draw's time, as ActorRenderer samples its surface records (actor_part_look): on the
+// scene's clock, or on the clip's M2 sequence when the clip names the part.
+void sample_looks(const Geometry& geometry, const ActorDraw& draw, PartLook* looks) {
     for (std::size_t k = 0; k < geometry.parts.size(); ++k) {
         const auto& part = geometry.parts[k];
         auto& look = looks[k];
         look = {};
-        if (!part.animation) continue;
-        part.animation->sample(pose.global_ms, look.color, look.uv);
-        if (pose.clip && pose.clip->source_sequence >= 0 && clip_names_part(pose, part.animation.get())) {
-            const auto sequence = static_cast<std::size_t>(pose.clip->source_sequence);
-            const auto sequence_ms = assets::clip_source_time_ms(*pose.clip, pose.time, pose.loop);
-            const auto from = assets::clip_blend_from(pose.previous, pose.previous_time, pose.previous_loop, pose.blend);
-            glm::vec4 color(1.0f);
-            glm::mat3 uv(1.0f);
-            if (part.animation->sample_in(sequence, sequence_ms, pose.global_ms, from ? &*from : nullptr, color, uv))
-                look = {color, uv};
-        }
+        if (part.animation) actor_part_look(*part.animation, draw.global_ms, &draw, look.color, look.uv);
     }
 }
 
@@ -367,7 +349,7 @@ void skin(Instance& instance, rhi::Vertex* out, bool modern) {
                   normal.x, normal.y, normal.z, src.lit ? 1.0f : 0.0f};
     }
     if (instance.looks) {
-        sample_looks(geometry, *instance.pose, instance.looks);
+        sample_looks(geometry, *instance.draw, instance.looks);
         apply_looks(geometry, instance.looks, out - geometry.vertices.size());
     }
     instance.posed = true;
@@ -662,7 +644,8 @@ struct PortableActors::State {
         // vertices skinned with them here, on the CPU.
         palette.begin_frame(false, ++frames);
         for (std::size_t i = 0; i < visible.size(); ++i) {
-            const auto& instance = visible[i];
+            auto& instance = visible[i];
+            instance.draw = &frame_draws[i];
             const std::size_t bones = instance.model->parents.size() + instance.mesh->skin_bindings.size();
             if (bones == 0 || bones > ActorPalette::kMaxBones) continue;
             palette.add(i, instance.mesh, static_cast<std::uint32_t>(bones), ActorPalette::Priority::Visible);
