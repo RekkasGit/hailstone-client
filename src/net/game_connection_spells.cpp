@@ -325,13 +325,6 @@ void GameConnection::build_character_sheet(game::mechanics::CharacterSheet& shee
         &world_);
 }
 
-namespace {
-const game::mechanics::GameTables& no_tables() {
-    static const game::mechanics::GameTables none; // the effect totals read no tables
-    return none;
-}
-} // namespace
-
 void GameConnection::with_character(const std::function<void(game::mechanics::Character&)>& fn) const {
     if (!profile_) return;
     // Built every frame (update_usable_gems), so into the last call's sheet; a call from inside `fn` uses its own.
@@ -350,7 +343,7 @@ void GameConnection::with_character(const std::function<void(game::mechanics::Ch
     } busy{character_sheet_busy_, character_sheet_busy_};
     character_sheet_busy_ = true;
     build_character_sheet(*sheet);
-    game::mechanics::Character ch(*sheet, no_tables(), game::mechanics::spell_lookup(*spell_table_));
+    game::mechanics::Character ch(*sheet, tables(), game::mechanics::spell_lookup(*spell_table_));
     fn(ch);
 }
 
@@ -365,7 +358,7 @@ void GameConnection::with_cached_character(bool stats,
                 fn(ch);
                 return;
             }
-            game::mechanics::Character processed(ch.sheet(), no_tables(), ch.spells());
+            game::mechanics::Character processed(ch.sheet(), tables(), ch.spells());
             processed.process_all_stats();
             fn(processed);
         });
@@ -378,12 +371,12 @@ void GameConnection::with_cached_character(bool stats,
         cache.stats.reset();
         build_character_sheet(cache.sheet);
         cache.spells = spell_table_;
-        cache.effects.emplace(cache.sheet, no_tables(), game::mechanics::spell_lookup(*cache.spells));
+        cache.effects.emplace(cache.sheet, tables(), game::mechanics::spell_lookup(*cache.spells));
         cache.serial = character_serial_;
         ++character_builds_;
     }
     if (stats && !cache.stats) {
-        cache.stats.emplace(cache.sheet, no_tables(), game::mechanics::spell_lookup(*cache.spells));
+        cache.stats.emplace(cache.sheet, tables(), game::mechanics::spell_lookup(*cache.spells));
         cache.stats->process_all_stats();
     }
     struct Busy {
