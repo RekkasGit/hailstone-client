@@ -2082,9 +2082,9 @@ once per opaque instanced draw. It leaves blended and additive triangles in orde
 indices are appended, one remap puts vertices in first-use order and drops unused vertices. The zone's source
 meshes, collision and picking are unchanged.
 
-Before the chunks are built, vertices with the same 60 bytes become one (`first_equal_vertex`): Smooth Ground gives
-every source triangle vertices of its own. Sorted alpha draws keep theirs, as their chunks are cut by vertex number.
-The zone log gives the count before and after.
+Before the chunks are built, vertices with the same 60 bytes become one (`first_equal_vertex`, on up to 4 threads
+split by the bytes' hash): Smooth Ground gives every source triangle vertices of its own. Sorted alpha draws keep
+theirs, as their chunks are cut by vertex number. The zone log gives the count before and after.
 
 Sharing adds draws per material. The batching estimate keeps the original 80-byte vertex weight so the smaller
 GPU layout does not expand previously shared meshes. To keep small props in the merged batches, a model needs at least four copies
