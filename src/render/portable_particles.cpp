@@ -12,6 +12,7 @@
 
 #include "core/game_dir.h"
 #include "core/latest_jobs.h"
+#include "core/worker_pool.h"
 #include "game/particles.h"
 #include "render/culling.h"
 #include "render/particle_geometry.h"
@@ -30,6 +31,9 @@ struct Sprite {
     bool bmp = false;
     bool smoke = false;
 };
+
+// Quads per chunk on the workers: a quad is a few dozen operations, so a chunk is worth handing over at this many.
+constexpr std::size_t kQuadGrain = 512;
 
 struct Item {
     float dist2;
@@ -50,7 +54,8 @@ std::uint8_t channel(float x) {
     return static_cast<std::uint8_t>(std::lround(std::min(1.0f, x) * 255.0f));
 }
 
-bool quad(const Item& item, const Camera& camera, bool modern, std::vector<rhi::Vertex>& vertices) {
+// Writes the item's four corners at `out`; false (and `out` untouched) when it shows nothing.
+bool quad(const Item& item, const Camera& camera, bool modern, rhi::Vertex* out) {
     const auto& p = *item.particle;
     const auto& d = *item.definition;
     const auto& sprite = *item.sprite;
@@ -95,7 +100,7 @@ bool quad(const Item& item, const Camera& camera, bool modern, std::vector<rhi::
         // The shared sampler repeats. Keep clamp-only sprites within the edge texels.
         if (!(d.wrap & 1u)) coord.x = std::clamp(coord.x, sprite.inset.x, 1.0f - sprite.inset.x);
         if (!(d.wrap & 2u)) coord.y = std::clamp(coord.y, sprite.inset.y, 1.0f - sprite.inset.y);
-        vertices.push_back({v.x, v.y, v.z, coord.x, coord.y, r, g, b, a});
+        out[i] = {v.x, v.y, v.z, coord.x, coord.y, r, g, b, a};
     }
     return true;
 }
@@ -126,6 +131,7 @@ struct PortableParticles::State {
     std::uint32_t pass = 0;
     std::vector<Item> order;
     std::vector<rhi::Vertex> stream;
+    std::vector<std::uint8_t> built; // append's: each item's quad made (else four zero corners: nothing drawn)
     rhi::Buffer vertices, indices;
     std::size_t quads = 0;
 
@@ -250,22 +256,44 @@ void PortableParticles::append(std::vector<rhi::Draw>& draws, const glm::mat4& v
         if (!modern && s.order.size() == kMaxQuads) break;
     }
     if (modern) keep_nearest_back_to_front(s.order, kMaxQuads);
+    // Each item's quad in its own four corners, on the workers as the Vulkan renderer's (ParticleRenderer): one that
+    // shows nothing keeps four zero corners, a point, inside whichever draw it falls in.
+    s.stream.assign(s.order.size() * 4, rhi::Vertex{});
+    s.built.assign(s.order.size(), 0);
+    core::parallel_for(s.order.size(), kQuadGrain, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t i = begin; i < end; ++i)
+            s.built[i] = quad(s.order[i], camera, modern, s.stream.data() + i * 4) ? 1 : 0;
+    });
     const auto first = draws.size();
-    for (const auto& item : s.order) {
-        if (!quad(item, camera, modern, s.stream)) continue;
+    std::uint32_t gap = 0; // quads that show nothing since the last one that does
+    for (std::size_t i = 0; i < s.order.size(); ++i) {
+        if (!s.built[i]) {
+            ++gap;
+            continue;
+        }
+        const auto& item = s.order[i];
         const auto blend = item.definition->additive ? rhi::Blend::Additive : rhi::Blend::Alpha;
         const auto texture = item.sprite->texture;
         if (draws.size() == first || draws.back().texture.id != texture.id || draws.back().blend != blend) {
             auto& draw = draws.emplace_back();
             draw.texture = texture;
             draw.blend = blend;
-            draw.first_index = static_cast<std::uint32_t>((s.stream.size() / 4 - 1) * 6);
+            draw.first_index = static_cast<std::uint32_t>(i * 6);
             std::copy_n(glm::value_ptr(view_proj), 16, draw.transform);
             if (modern) draw.light[15] = item.definition->additive && !item.sprite->smoke ? 6.0f : 14.0f;
+        } else {
+            draws.back().index_count += gap * 6; // the points between keep the quads after them in place
         }
+        gap = 0;
         draws.back().index_count += 6;
     }
-    if (s.stream.empty()) return;
+    if (draws.size() == first) {
+        s.stream.clear();
+        return;
+    }
+    // The quads after the last draw show nothing.
+    const auto& last = draws.back();
+    s.stream.resize((last.first_index + last.index_count) / 6 * 4);
     s.ensure_indices(s.stream.size() / 4);
     s.vertices = s.renderer.frame_vertices(s.stream);
     for (std::size_t i = first; i < draws.size(); ++i) {

@@ -113,8 +113,10 @@ to GPU memory.
 
 `/perf`'s frame sections split the client's half the way the Vulkan renderer's are split, under the same names where
 the work is the same: "actors animate_spawns" (the animation), "actors prepare_spawns" (posing the bones), "actors
-draw", "attached particles step", "particles", "flora draw", "actors finish" (the frame's parts, Direct3D 12's own),
-"scene other".
+draw", "attached particles step", "particles", "world finish" (Direct3D 12's own: the flora's plants and the
+characters', zone's and objects' parts for the frame, planned at once on the worker threads, each reading the
+lighting, cascades and mirror and writing only its own state; what goes through the host's `Renderer`, the flora's
+pushers and the objects' light grid, is done on the frame's thread before), "scene other".
 Recording the commands happens later in Direct3D 12 (in the module's submit), so the Vulkan sections that record
 ("scene record", "translucent, weather, particles") have no Direct3D 12 twin.
 

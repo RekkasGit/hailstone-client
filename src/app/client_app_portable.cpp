@@ -1,5 +1,6 @@
 // Scene submission through the renderer module API.
 #include "app/client_app_internal.h"
+#include "core/worker_pool.h"
 #include "render/horizon.h"
 #include "render/portable_objects.h"
 
@@ -221,81 +222,100 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             world_lighting.reveal_roof = reveal.roof;
         }
         const bool materials = input.modern && display_.scene_options().quality.materials;
+        // What goes through the renderer (not made for several threads) first, here: the flora's pushers and the
+        // objects' light grid. Then the flora, the characters, the zone and the objects are planned at once on the
+        // workers, as the Vulkan frame records them in its lanes: each reads the lighting, the cascades and the mirror
+        // and writes only its own state and its own field of the frame.
         if (flora) {
             update_flora_pushers(in_game);
             portable_flora_->set_pushers(flora_pushers_);
-            target.flora =
-                portable_flora_->build(vp, camera_.position, seconds, world_lighting, input.modern, materials);
-            portable_flora_->set_draw_at(draw_at); // with the rings: after the opaque characters
-            lap.mark("flora draw");
         }
+        if (object_parts)
+            world_objects_->set_portable_zone_lights(
+                zone_ ? std::span<const assets::PointLight>(zone_->lights) : std::span<const assets::PointLight>{});
+        render::ActorScene actor_scene;
         if (actors) {
             // The characters (render/portable_actors.h): the opaque ones after the world, the rest after the flora.
-            render::ActorScene scene;
-            scene.lighting = &world_lighting;
-            scene.view = input.view;
-            scene.opaque_at = world_end;
-            scene.translucent_at = draw_at;
+            actor_scene.lighting = &world_lighting;
+            actor_scene.view = input.view;
+            actor_scene.opaque_at = world_end;
+            actor_scene.translucent_at = draw_at;
             if (passes) {
-                scene.cascades = portable_effects_.shadow_views();
-                scene.mirror = portable_effects_.mirror_view();
+                actor_scene.cascades = portable_effects_.shadow_views();
+                actor_scene.mirror = portable_effects_.mirror_view();
             }
-            scene.lamps = display_.scene_options().actor_lamps;
-            scene.dye_boost = dye_boost_;
-            scene.materials = materials;
-            target.actors = portable_actors_->finish(scene);
-            lap.mark("actors finish");
+            actor_scene.lamps = display_.scene_options().actor_lamps;
+            actor_scene.dye_boost = dye_boost_;
+            actor_scene.materials = materials;
         }
+        render::PortableZoneScene zone_scene;
         if (zone_runs) {
             // The zone (render/portable_zone.h): its opaque runs where its draws would have gone, before the
             // characters; its translucent ones with the characters', after them.
-            render::PortableZoneScene scene;
-            scene.lighting = &world_lighting;
-            scene.view_proj = vp;
-            scene.eye = camera_.position;
-            scene.seconds = seconds;
-            scene.view = input.view;
-            scene.modern = input.modern;
-            scene.opaque_at = passes ? portable_effects_.composed_before(zone_at) : static_cast<std::uint32_t>(zone_at);
-            scene.translucent_at = draw_at;
+            zone_scene.lighting = &world_lighting;
+            zone_scene.view_proj = vp;
+            zone_scene.eye = camera_.position;
+            zone_scene.seconds = seconds;
+            zone_scene.view = input.view;
+            zone_scene.modern = input.modern;
+            zone_scene.opaque_at =
+                passes ? portable_effects_.composed_before(zone_at) : static_cast<std::uint32_t>(zone_at);
+            zone_scene.translucent_at = draw_at;
             if (passes) {
-                scene.cascades = portable_effects_.shadow_views();
-                scene.mirror = portable_effects_.mirror_view();
+                zone_scene.cascades = portable_effects_.shadow_views();
+                zone_scene.mirror = portable_effects_.mirror_view();
             }
             const auto& options = display_.scene_options();
-            scene.materials = materials;
-            scene.atmosphere = input.modern && options.quality.atmosphere;
-            scene.reflections = input.modern && options.quality.reflections;
-            scene.cloud_shadows = scene.atmosphere && volumetric_clouds_ && show_sky;
-            scene.relief = relief_;
-            scene.hide_flames = input.modern && portable_fire_ != nullptr; // the fire renderer draws them
-            scene.lod_scale = std::clamp(static_cast<float>(tree_detail_) / 100.0f, 0.25f, 4.0f);
-            scene.classic_smooth = lighting_mode_ == render::LightingMode::SmoothClassic;
-            target.zone = portable_zone_->finish(scene);
-            lap.mark("zone finish");
+            zone_scene.materials = materials;
+            zone_scene.atmosphere = input.modern && options.quality.atmosphere;
+            zone_scene.reflections = input.modern && options.quality.reflections;
+            zone_scene.cloud_shadows = zone_scene.atmosphere && volumetric_clouds_ && show_sky;
+            zone_scene.relief = relief_;
+            zone_scene.hide_flames = input.modern && portable_fire_ != nullptr; // the fire renderer draws them
+            zone_scene.lod_scale = std::clamp(static_cast<float>(tree_detail_) / 100.0f, 0.25f, 4.0f);
+            zone_scene.classic_smooth = lighting_mode_ == render::LightingMode::SmoothClassic;
         }
+        render::PortableObjectsScene object_scene;
         if (object_parts) {
             // The world's objects (render/portable_objects.h): their opaque parts with the world's, after the zone's
             // and before the characters'; their blended and additive ones after the flora, before the characters'.
-            render::PortableObjectsScene scene;
-            scene.lighting = &world_lighting;
-            scene.view_proj = vp;
-            scene.eye = camera_.position;
-            scene.seconds = seconds;
-            scene.view = input.view;
-            scene.brightness = input.brightness;
-            scene.hide_flames = input.modern && portable_fire_ != nullptr; // the fire renderer draws them
-            scene.reflections = input.modern && display_.scene_options().quality.reflections;
-            scene.opaque_at = world_end;
-            scene.translucent_at = draw_at;
+            object_scene.lighting = &world_lighting;
+            object_scene.view_proj = vp;
+            object_scene.eye = camera_.position;
+            object_scene.seconds = seconds;
+            object_scene.view = input.view;
+            object_scene.brightness = input.brightness;
+            object_scene.hide_flames = input.modern && portable_fire_ != nullptr; // the fire renderer draws them
+            object_scene.reflections = input.modern && display_.scene_options().quality.reflections;
+            object_scene.opaque_at = world_end;
+            object_scene.translucent_at = draw_at;
             if (passes) {
-                scene.cascades = portable_effects_.shadow_views();
-                scene.mirror = portable_effects_.mirror_view();
+                object_scene.cascades = portable_effects_.shadow_views();
+                object_scene.mirror = portable_effects_.mirror_view();
             }
-            target.objects = world_objects_->finish_portable(
-                scene, zone_ ? std::span<const assets::PointLight>(zone_->lights) : std::span<const assets::PointLight>{});
-            lap.mark("objects finish");
         }
+        enum class Plan : std::uint8_t { Flora, Actors, Zone, Objects };
+        std::array<Plan, 4> plans{};
+        std::size_t plan_count = 0;
+        if (flora) plans[plan_count++] = Plan::Flora;
+        if (actors) plans[plan_count++] = Plan::Actors;
+        if (zone_runs) plans[plan_count++] = Plan::Zone;
+        if (object_parts) plans[plan_count++] = Plan::Objects;
+        core::parallel_for(plan_count, 1, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t i = begin; i < end; ++i) {
+                switch (plans[i]) {
+                case Plan::Flora:
+                    target.flora =
+                        portable_flora_->build(vp, camera_.position, seconds, world_lighting, input.modern, materials);
+                    break;
+                case Plan::Actors: target.actors = portable_actors_->finish(actor_scene); break;
+                case Plan::Zone: target.zone = portable_zone_->finish(zone_scene); break;
+                case Plan::Objects: target.objects = world_objects_->finish_portable(object_scene); break;
+                }
+            }
+        });
+        if (flora) portable_flora_->set_draw_at(draw_at); // with the rings: after the opaque characters
+        if (plan_count) lap.mark("world finish");
     }
     target.effects = passes;
     if (in_game || pre_game) {

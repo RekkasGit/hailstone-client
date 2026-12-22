@@ -100,10 +100,12 @@ public:
     void append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_projection, const glm::vec3& eye,
                 double seconds, bool modern = false);
     // The renderer module draws them itself (rhi::kDrawsObjects, render/portable_objects.h): after append, give it
-    // finish_portable's rhi::Objects (null when none is drawn), the zone's lights set first.
+    // finish_portable's rhi::Objects (null when none is drawn), the zone's lights set first with
+    // set_portable_zone_lights (it uploads their grid, on the frame's thread). finish_portable only plans, and may run
+    // on a worker beside the zone's, the characters' and the flora's (client_app_portable.cpp).
     bool portable_draws_itself() const;
-    const render::rhi::Objects* finish_portable(const render::PortableObjectsScene& scene,
-                                                std::span<const assets::PointLight> zone_lights);
+    void set_portable_zone_lights(std::span<const assets::PointLight> zone_lights);
+    const render::rhi::Objects* finish_portable(const render::PortableObjectsScene& scene);
     // Appends flames on this frame's prepared doors, dropped items and placement ghosts.
     void prepared_fires(std::vector<assets::ZoneFire>& out) const;
     void prepare(const render::FrameInfo& frame, const glm::mat4* view_proj = nullptr);

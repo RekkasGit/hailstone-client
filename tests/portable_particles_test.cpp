@@ -199,3 +199,43 @@ TEST_CASE("Portable spell viewer plays the cast and impact stages at the supplie
     fx.update_viewer(99, {4, 5, 6}, 1.0, 0.016f);
     CHECK(fx.simulation().emitters().empty());
 }
+
+TEST_CASE("Portable particles: a quad that shows nothing keeps its place inside a draw, and none trails the last") {
+    GameDir game;
+    ParticleTrace trace;
+    auto renderer = trace.renderer();
+    game::ParticleSystem system;
+    assets::EmitterDefinition plain;
+    plain.texture = "spark.tga";
+    plain.additive = 1;
+    const auto a = system.add_definition(plain);
+    auto pushed = plain;
+    pushed.depth_offset = 10; // pushed past the camera from 6 units away: nothing to draw
+    const auto b = system.add_definition(pushed);
+    game::Particle p;
+    p.color.a = 1.0f;
+    auto far = p, middle = p, near = p, at_eye = p;
+    far.position.z = -8;
+    middle.position.z = -6;
+    near.position.z = -4;
+    at_eye.position.z = -1; // the modern fade takes all of it
+    system.set_still(1, a, std::vector<game::Particle>{far, near, at_eye});
+    system.set_still(2, b, std::vector<game::Particle>{middle});
+    PortableParticles layer(renderer, game, image);
+    layer.request_textures(system);
+    layer.wait_idle();
+    layer.upload_textures();
+    std::vector<rhi::Draw> draws;
+    layer.append(draws, projection(), glm::mat4(1), system, true);
+    REQUIRE(draws.size() == 1);
+    CHECK(draws[0].first_index == 0);
+    CHECK(draws[0].index_count == 18); // the far one, the empty middle, the near one
+    REQUIRE(trace.vertices.size() == 12); // not the one at the eye
+    CHECK(trace.vertices[0].z < trace.vertices[8].z);
+    for (std::size_t i = 4; i < 8; ++i) {
+        CHECK(trace.vertices[i].x == 0.0f);
+        CHECK(trace.vertices[i].a == 0);
+    }
+    CHECK(trace.vertices[8].a > 0);
+    CHECK(renderer.present(20, 20, draws, clear));
+}
