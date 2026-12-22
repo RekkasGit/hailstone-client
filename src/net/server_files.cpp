@@ -405,6 +405,25 @@ void ServerFileSync::start(Clock::time_point now) {
     send_(encode_server_files_list_request(0));
 }
 
+bool ServerFileSync::may_end_early() const {
+    return state_ == State::Listing && list_.empty() && restarts_ == 0 && list_timeout_ == Clock::duration(kListTimeout);
+}
+
+void ServerFileSync::end_unanswered() {
+    log::info("server files: no answer (a server without Hailstone's script)");
+    state_ = State::NoAnswer;
+}
+
+void ServerFileSync::note_late(const ServerFilesReply& reply) {
+    const auto* page = std::get_if<ServerFilesPage>(&reply);
+    std::error_code ec;
+    if (state_ != State::NoAnswer || !page || page->total == 0 || fs::exists(record_file(), ec)) return;
+    log::warn("server files: the server's list came too late; the next login waits longer for it");
+    fs::create_directories(dir_, ec);
+    record_.clear();
+    save_record();
+}
+
 void ServerFileSync::fail(std::string message) {
     log::warn("server files: {}", message);
     error_ = std::move(message);
@@ -989,8 +1008,7 @@ void ServerFileSync::update(Clock::time_point now) {
         return;
     }
     if (state_ == State::Listing && now - last_reply_ > list_timeout_) {
-        log::info("server files: no answer (a server without Hailstone's script)");
-        state_ = State::NoAnswer;
+        end_unanswered();
     }
     if (state_ == State::Downloading && !rehash_.empty()) {
         rehash();
