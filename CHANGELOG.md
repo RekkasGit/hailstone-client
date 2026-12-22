@@ -58,6 +58,8 @@
 - Adaptive GPU culling is now the default, whatever the rendering preset. Options offers Adaptive, CPU and GPU; a choice you made earlier is kept.
 - Adaptive GPU culling now decides from how much scenery is hidden instead of from frame times, so it also works with a frame limit or VSync, and follows you as you move.
 - Old-format zones draw faster: ground detail textures too far away to show are no longer drawn. The picture is the same; with TAA or FSR 3.1 far ground also keeps its history and is steadier.
+- The volumetric clouds take less GPU time where walls, hills or trees hide part of the sky: they are worked out only where sky shows.
+- The modern sky takes less GPU time: its colour is read from a small table made each frame instead of being worked out at every pixel.
 - Lua and compiled add-ons can subscribe to filtered game events, publish versioned local services and declare controls under Options → Addons. Both packs support panels, menu actions and tooltips in item displays.
 - Ctrl+Shift+D → Plugins & Lua shows optional callback timings and Lua memory use. Authors can search the API and check requirements with `tools/addon_api.py`.
 - Lua and compiled add-ons can discover versioned spawn and UCS services. Lua scripts can read positions a page at a time and detect when a spawn ID was reused.

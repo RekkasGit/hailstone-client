@@ -312,6 +312,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         vk_.gpu_mark(*f, "item previews, browser");
     };
     render::SkyFrame sky_frame{};
+    bool clouds_after_depth = false; // marched after the zone's pre-pass, where it leaves sky
     const bool sky_drawn = scene && sky_renderer_ && input.show_sky;
     render::SceneRecorder& rec = *scene_recorder_;
     const auto prepare_sky = [&] {
@@ -342,8 +343,16 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
             sky_frame.to_light = sky_day.to_light;
             sky_frame.light = sky_day.light;
             sky_frame.sky_light = sky_day.sky;
-            // Its volumetric clouds are marched before the scene begins (a compute pass), through the plain view.
-            sky_renderer_->prepare(*f, camera_.projection(width, height, lit.far_plane), camera_.view(), sky_frame);
+            // Its volumetric clouds are marched through the plain view (a compute pass): after the zone's pre-pass
+            // where that can tell where sky shows, else before the scene begins.
+            // The renderer's own answer on the pre-pass: one of the two holds exactly when it draws.
+            const bool prepass_drawn = zone_renderer_ && (zone_renderer_->colour_after_opaque() ||
+                                                          zone_renderer_->background_after_prepass());
+            clouds_after_depth = render::cloud_mask_usable(
+                prepass_drawn && !iso(), static_cast<std::uint32_t>(vk_.scene_samples()),
+                vk_.scene_options().quality.atmosphere);
+            sky_renderer_->prepare(*f, camera_.projection(width, height, lit.far_plane), camera_.view(), sky_frame,
+                                   clouds_after_depth);
         }
         vk_.gpu_mark(*f, "sky prepare (clouds)"); // as the zone viewer's
     };
@@ -502,6 +511,11 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                         });
                         scene_mark(*f, "zone depth late");
                     }
+                }
+                if (clouds_after_depth && sky_renderer_->clouds_waiting()) {
+                    rec.flush(*f);
+                    vk_.after_zone_depth(
+                        *f, [&](VkDescriptorImageInfo scene_depth) { sky_renderer_->march_clouds(*f, scene_depth); });
                 }
             }
         };

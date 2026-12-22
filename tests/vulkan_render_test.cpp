@@ -1230,7 +1230,8 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         {
             test::ScratchDir temporary("sky_shaders");
             directory = temporary.path();
-            for (const char* name : {"sky.vert.spv", "sky.frag.spv", "atmosphere.vert.spv", "clouds.comp.spv"})
+            for (const char* name : {"sky.vert.spv", "sky.frag.spv", "atmosphere.vert.spv", "clouds.comp.spv",
+                                     "cloud_mask.comp.spv", "sky_lut.comp.spv"})
                 std::filesystem::copy_file(shaders / name, directory / name);
             // The last stage fails. No half-initialised cache should reach the next attempt.
             CHECK_THROWS_AS(render::SkyRenderer(vk, sky, directory, nullptr, {}, &cache), std::runtime_error);

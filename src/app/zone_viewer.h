@@ -59,6 +59,7 @@ struct Options {
     bool stand = false;           // --stand: the camera at eye height on the highest floor under --pos
     bool no_zone_fog = false; // --no-zone-fog: no fog past the zone's edge (render/zone_fog.h)
     bool no_clouds = false; // --no-clouds: the painted cloud layer, not the volumetric clouds (render/cloud_renderer.h)
+    bool sky_march = false; // --sky-march: the atmosphere marched at each pixel (render::SkyFrame::march)
     float tree_detail = 1.0f;                     // --tree-detail PCT: display.tree_detail, as a scale
     float flora_distance = 400.0f;                // --flora-distance: how far the viewer draws the flora
     float grass_density = 100.0f;                 // --grass-density: how thick the lawn is, percent
