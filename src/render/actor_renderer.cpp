@@ -1868,6 +1868,13 @@ void ActorRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, co
     }
 }
 
+bool ActorRenderer::casts_in(const Frustum& view) const {
+    return shadow_pipeline_ && std::any_of(prepared_.begin(), prepared_.end(), [&](const Prepared& p) {
+        return p.gpu && (shadow_reach_ <= 0.0f || glm::length(p.center - shadow_from_) - p.radius <= shadow_reach_) &&
+               box_in_frustum(view, sphere_box(p.center, p.radius));
+    });
+}
+
 bool ActorRenderer::any_in_reach(const glm::vec3& light, float radius, std::span<const float> occluder) const {
     return std::any_of(prepared_.begin(), prepared_.end(), [&](const Prepared& p) {
         return p.gpu && glm::length(p.center - light) < radius + p.radius &&

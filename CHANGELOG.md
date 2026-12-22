@@ -50,6 +50,7 @@
 - Adaptive GPU culling is now the default, whatever the rendering preset. Options offers Adaptive, CPU and GPU; a choice you made earlier is kept.
 - Adaptive GPU culling now decides from how much scenery is hidden instead of from frame times, so it also works with a frame limit or VSync, and follows you as you move.
 - Old-format zones draw faster: ground detail textures too far away to show are no longer drawn. The picture is the same; with TAA or FSR 3.1 far ground also keeps its history and is steadier.
+- The sun's shadows are redrawn only when something in them changes, or the sun has moved them enough to see; before, the near ranges were redrawn every frame. Less graphics card work, most where nothing moves. The option is now called Keep Sun Shadows.
 - Lua and compiled add-ons can subscribe to filtered game events, publish versioned local services and declare controls under Options → Addons. Both packs support panels, menu actions and tooltips in item displays.
 - Ctrl+Shift+D → Plugins & Lua shows optional callback timings and Lua memory use. Authors can search the API and check requirements with `tools/addon_api.py`.
 - Lua and compiled add-ons can discover versioned spawn and UCS services. Lua scripts can read positions a page at a time and detect when a spawn ID was reused.

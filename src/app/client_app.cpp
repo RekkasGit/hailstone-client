@@ -120,6 +120,7 @@ int ClientApp::run() {
         if (!display_.portable()) {
             scene_recorder_ = display_.make_resource<render::SceneRecorder>();
             shadow_recorder_ = display_.make_resource<render::SceneRecorder>(false);
+            sun_shadows_ = display_.make_resource<render::SunShadows>();
         }
     }
     // --bench (app/frame_bench.h): frames timed in the settled zone, one log line, then the client leaves as a

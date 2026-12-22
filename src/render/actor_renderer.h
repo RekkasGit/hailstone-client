@@ -195,6 +195,8 @@ public:
     // The prepared instances' opaque and alpha-tested parts into shadow cascade `cascade` (the cascades from the
     // last set_lighting), between VkContext::begin_shadow_cascade and end_shadow_cascade.
     void draw_shadow(const FrameInfo& frame, std::uint32_t cascade);
+    // Whether draw_shadow draws a prepared instance into a cascade with view volume `view`.
+    bool casts_in(const Frustum& view) const;
     void draw_reflection(const FrameInfo& frame, const glm::mat4& vp, float height);
     void draw_layer(const FrameInfo& frame, std::uint32_t cascade, const glm::mat4* mirror, float height);
     // Whether a prepared instance stands within `radius` of `light`; and those that do into face `face` of the

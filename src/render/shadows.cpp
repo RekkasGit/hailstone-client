@@ -97,7 +97,8 @@ bool shadow_rect_holds(const ShadowRect& rect, const glm::mat4& view_proj, std::
 
 ShadowCascades fit_shadow_cascades(const ShadowCamera& camera, const glm::vec3& to_light, float distance,
                                    float caster_reach, std::uint32_t map_size,
-                                   const std::array<float, kShadowCascades>& padding) {
+                                   const std::array<float, kShadowCascades>& padding,
+                                   const std::array<float, kShadowCascades>& room) {
     ShadowCascades out;
     // The practical split scheme: mostly logarithmic, so the near cascades are small and sharp.
     const float n = std::max(camera.near_plane, 2.0f);
@@ -142,15 +143,27 @@ ShadowCascades fit_shadow_cascades(const ShadowCamera& camera, const glm::vec3& 
         out.splits[static_cast<int>(c)] = depth[c + 1];
         out.texel_world[static_cast<int>(c)] = 2.0f * radius / static_cast<float>(map_size);
         out.reach[c] = reach_points(camera, depth[c], depth[c + 1], c == 0);
-        out.scissor[c] = shadow_rect(out.view_proj[c], out.reach[c],
-                                     kShadowReadMargin + padding_room(padding[c], map_size), map_size);
+        const float spare = padding_room(padding[c], map_size) + std::max(room[c], 0.0f) * static_cast<float>(map_size);
+        out.scissor[c] = shadow_rect(out.view_proj[c], out.reach[c], kShadowReadMargin + spare, map_size);
     }
     return out;
+}
+
+float shadow_sun_step(float texel_world, const glm::vec3& to_light) {
+    return texel_world * kShadowSunStep / (kShadowCasterHeight / std::max(to_light.z, kShadowLowSun));
 }
 
 const std::array<float, kShadowCascades>& ShadowCascadeCache::padding() const {
     static constexpr std::array<float, kShadowCascades> kNone{};
     return enabled_ ? kShadowCascadePadding : kNone;
+}
+
+std::array<float, kShadowCascades>
+ShadowCascadeCache::room(const std::array<ShadowCasters, kShadowCascades>& casters) const {
+    std::array<float, kShadowCascades> out{};
+    for (std::uint32_t c = 0; c < kShadowCascades; ++c)
+        if (enabled_ && !casters[c].busy && kShadowCascadePadding[c] <= 0.0f) out[c] = kShadowKeepRoom;
+    return out;
 }
 
 void ShadowCascadeCache::set_enabled(bool on) {
@@ -159,32 +172,66 @@ void ShadowCascadeCache::set_enabled(bool on) {
 }
 
 std::uint32_t ShadowCascadeCache::plan(ShadowCascades& fitted, const glm::vec3& to_light, std::uint32_t map_size,
-                                       std::uint64_t contents) {
+                                       std::uint64_t contents,
+                                       const std::array<ShadowCasters, kShadowCascades>& casters) {
     constexpr std::uint32_t kAll = (1u << kShadowCascades) - 1u;
     const std::uint64_t frame = frame_++;
     std::uint32_t draw = kAll;
+    std::array<ShadowRedraw, kShadowCascades> why{}; // Reset
     if (enabled_ && valid_ && contents == contents_ && map_size == map_size_) {
         draw = 0;
+        const auto redraw = [&](std::uint32_t c, ShadowRedraw reason) {
+            draw |= 1u << c;
+            why[c] = reason;
+        };
+        // Of the maps nothing moves in, the one most over its limit, which is drawn in this frame.
+        std::uint32_t due = kShadowCascades;
+        float worst = 1.0f;
+        ShadowRedraw due_why = ShadowRedraw::Sun;
         for (std::uint32_t c = 0; c < kShadowCascades; ++c) {
-            const std::uint32_t interval = kShadowCascadeInterval[c];
-            // Two far cascades on different frames: cascade c's turn when frame + c is a multiple of its interval.
-            bool redraw = interval <= 1 || (frame + c) % interval == 0 || frame - drawn_[c] >= interval;
-            // The light moved more than about a quarter of a degree since the map was drawn.
-            if (!redraw && glm::dot(to_light, to_light_[c]) < 0.99999f) redraw = true;
             // All the camera now reads of it inside the scissor the kept map was drawn in, short of its edge by what
             // the shaders read round a point.
-            if (!redraw && !shadow_rect_holds(scissor_[c], view_proj_[c], fitted.reach[c], kShadowReadMargin, map_size))
-                redraw = true;
-            if (redraw) draw |= 1u << c;
+            if (!shadow_rect_holds(scissor_[c], view_proj_[c], fitted.reach[c], kShadowReadMargin, map_size)) {
+                redraw(c, ShadowRedraw::View);
+            } else if (held_[c].busy ? !casters[c].busy : casters[c].still != held_[c].still) {
+                // What stands in it changed, or what moved in it left or settled: the map still shows it. While it
+                // goes on moving the busy turns draw it.
+                redraw(c, ShadowRedraw::Casters);
+            } else if (glm::dot(to_light, to_light_[c]) < 0.99999f) {
+                // The light moved more than about a quarter of a degree since the map was drawn.
+                redraw(c, ShadowRedraw::Sun);
+            } else if (casters[c].busy || (c == kShadowCascades - 1 && to_light != to_light_[c])) {
+                // The farthest cascade keeps this pace for the sun too: its texels are so coarse that a redraw after a
+                // longer wait changes many edges at once, which shows as a pulse.
+                const std::uint32_t interval = kShadowCascadeInterval[c];
+                // Two far cascades on different frames: cascade c's turn when frame + c is a multiple of its interval.
+                if (interval <= 1 || (frame + c) % interval == 0 || frame - drawn_[c] >= interval)
+                    redraw(c, casters[c].busy ? ShadowRedraw::Busy : ShadowRedraw::Sun);
+            } else {
+                const float turned = glm::length(to_light - to_light_[c]) / shadow_sun_step(texel_[c], to_light);
+                const float age = static_cast<float>(frame - drawn_[c]) / static_cast<float>(kShadowKeepFrames);
+                if (std::max(turned, age) >= worst) {
+                    worst = std::max(turned, age);
+                    due = c;
+                    due_why = turned >= age ? ShadowRedraw::Sun : ShadowRedraw::Age;
+                }
+            }
         }
+        // It waits a frame while the farthest is drawn for the sun: two maps' edges changing at once show more.
+        constexpr std::uint32_t kFar = kShadowCascades - 1;
+        const bool far_turn = (draw & (1u << kFar)) != 0 && why[kFar] == ShadowRedraw::Sun;
+        if (due < kShadowCascades && !far_turn) redraw(due, due_why);
     }
+    ++redraws_.frames;
     for (std::uint32_t c = 0; c < kShadowCascades; ++c) {
         if (draw & (1u << c)) {
+            ++redraws_.drawn[c][static_cast<std::size_t>(why[c])];
             view_proj_[c] = fitted.view_proj[c];
             to_light_[c] = to_light;
             texel_[c] = fitted.texel_world[static_cast<int>(c)];
             scissor_[c] = fitted.scissor[c];
             drawn_[c] = frame;
+            held_[c] = casters[c];
         } else {
             fitted.view_proj[c] = view_proj_[c];
             fitted.texel_world[static_cast<int>(c)] = texel_[c];

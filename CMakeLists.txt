@@ -300,6 +300,7 @@ set(HAILSTONE_VULKAN_SOURCES
   src/render/sky_renderer.cpp
   src/render/spawn_renderer.cpp
   src/render/spell_fx_renderer.cpp
+  src/render/sun_shadow_pass.cpp
   src/render/target_ring_renderer.cpp
   src/render/upscaler_provider.cpp
   src/render/vk_context.cpp

@@ -1218,7 +1218,7 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
         return render::actor_lamp_choice(
             render::parse_actor_lamp_light(config_.get_string("display.actor_lamps", "fast"))
                 .value_or(render::ActorLampLight::Fast));
-    // Hailstone: the far sun cascades kept between frames (render/shadows.h ShadowCascadeCache), on by default.
+    // Hailstone: the sun cascades kept between frames (render/shadows.h ShadowCascadeCache), on by default.
     if (name == "shadow_keep") return config_.get_bool("display.shadow_keep", true) ? 1 : 0;
     if (name == "color_grade") return config_.get_bool("display.color_grade", true) ? 1 : 0;
     if (name == "horizon_hills") return horizon_hills_ ? 1 : 0;

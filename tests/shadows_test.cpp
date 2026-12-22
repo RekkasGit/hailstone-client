@@ -1,6 +1,7 @@
 // render/shadows.h: the cascades' splits, coverage and texel snapping.
 #include <doctest/doctest.h>
 
+#include <bit>
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -178,76 +179,228 @@ TEST_CASE("shadow cascades: padding widens a cascade's view round the same slice
         }
 }
 
-TEST_CASE("shadow cascade cache: the far cascades drawn every few frames, on different frames") {
-    glm::vec3 to_light = glm::normalize(glm::vec3(0.3f, -0.4f, 0.8f));
-    auto cam = camera_at({100, 200, 30});
+namespace {
+
+using Casters = std::array<ShadowCasters, kShadowCascades>;
+
+const glm::vec3 kLight = glm::normalize(glm::vec3(0.3f, -0.4f, 0.8f));
+
+// A cache with the camera and light its frames are planned for.
+struct Kept {
     ShadowCascadeCache cache;
-    auto fit = [&] { return fit_shadow_cascades(cam, to_light, 1200.0f, 1500.0f, 2048, cache.padding()); };
-    auto first = fit();
-    CHECK(cache.plan(first, to_light, 2048, 1) == 0xFu); // nothing kept yet
+    ShadowCamera cam = camera_at({100, 200, 30});
+    glm::vec3 light = kLight;
+    std::uint64_t contents = 1;
+    std::uint32_t size = 2048;
+    Casters casters{};
+    ShadowCascades fitted;   // the last frame's, as planned
+    ShadowCascades current;  // the last frame's, as fitted
+
+    std::uint32_t frame() {
+        fitted = fit_shadow_cascades(cam, light, 1200.0f, 1500.0f, size, cache.padding(), cache.room(casters));
+        current = fitted;
+        return cache.plan(fitted, light, size, contents, casters);
+    }
+};
+
+Casters all_busy() {
+    Casters c;
+    c.fill({true, 0});
+    return c;
+}
+
+// `v` turned by `angle` radians round an axis square to it.
+glm::vec3 turned_light(const glm::vec3& v, float angle) {
+    const glm::vec3 side = glm::normalize(glm::cross(v, glm::vec3(0.0f, 0.0f, 1.0f)));
+    return glm::normalize(v * std::cos(angle) + side * std::sin(angle));
+}
+
+} // namespace
+
+TEST_CASE("shadow sun step: a quarter texel of a 100 unit caster's shadow, its height over a low light held") {
+    const float height = std::sin(glm::radians(44.6f));
+    const glm::vec3 to_light(std::sqrt(1.0f - height * height), 0.0f, height);
+    // The sun turns 0.083 degrees a second; 144 frames of it.
+    const float per_frame = glm::radians(0.083f) / 144.0f;
+    const std::array<float, kShadowCascades> texels{0.029f, 0.059f, 0.149f, 0.493f};
+    const std::array<float, kShadowCascades> frames{5.0f, 10.0f, 26.0f, 86.0f};
+    for (std::size_t c = 0; c < kShadowCascades; ++c)
+        CHECK(std::abs(shadow_sun_step(texels[c], to_light) / per_frame - frames[c]) <= 1.0f);
+    const glm::vec3 low(1.0f, 0.0f, 0.02f), held(1.0f, 0.0f, kShadowLowSun);
+    CHECK(shadow_sun_step(0.5f, low) == shadow_sun_step(0.5f, held));
+}
+
+TEST_CASE("shadow cascade cache: a still camera and light draw nothing until a map's age, then one a frame") {
+    Kept k;
+    REQUIRE(k.frame() == 0xFu);
+    for (std::uint32_t i = 1; i < kShadowKeepFrames; ++i) CHECK(k.frame() == 0u);
+    std::uint32_t seen = 0;
+    for (std::uint32_t i = 0; i < kShadowCascades; ++i) {
+        const std::uint32_t draw = k.frame();
+        CHECK(std::popcount(draw) == 1);
+        seen |= draw;
+    }
+    CHECK(seen == 0xFu);
+    CHECK(k.frame() == 0u);
+    CHECK(k.cache.redraws().frames == kShadowKeepFrames + 5u);
+    CHECK(k.cache.redraws().drawn[2][static_cast<std::size_t>(ShadowRedraw::Age)] == 1u);
+}
+
+TEST_CASE("shadow cascade cache: a slow light draws each cascade at its own pace, never two in one frame") {
+    Kept k;
+    REQUIRE(k.frame() == 0xFu);
+    constexpr float kPerFrame = 1.0e-5f;
+    std::array<std::uint32_t, kShadowCascades> last{};
+    std::array<int, kShadowCascades> drawn{};
+    for (std::uint32_t frame = 1; frame <= 900; ++frame) {
+        k.light = turned_light(kLight, kPerFrame * static_cast<float>(frame));
+        const std::uint32_t draw = k.frame();
+        CHECK(std::popcount(draw) <= 1);
+        for (std::uint32_t c = 0; c < kShadowCascades; ++c) {
+            if (!(draw & (1u << c))) continue;
+            const float gap = static_cast<float>(frame - last[c]);
+            INFO("cascade " << c << " frame " << frame);
+            if (c == kShadowCascades - 1) {
+                // The farthest: its interval, however little the light turned. Its first turn comes by the frame count.
+                if (last[c] != 0) CHECK(frame - last[c] == kShadowCascadeInterval[c]);
+            } else {
+                const float pace = shadow_sun_step(k.fitted.texel_world[static_cast<int>(c)], k.light) / kPerFrame;
+                CHECK(gap >= std::min(pace, static_cast<float>(kShadowKeepFrames)) - 2.0f);
+                CHECK(gap <= std::min(pace, static_cast<float>(kShadowKeepFrames)) + 6.0f);
+            }
+            last[c] = frame;
+            ++drawn[c];
+        }
+    }
+    CHECK(drawn[0] > drawn[1]);
+    CHECK(drawn[1] > drawn[2]);
+    CHECK(drawn[3] >= 224); // every fourth frame
+    // A jump of a degree: all at once.
+    k.light = turned_light(k.light, glm::radians(1.0f));
+    CHECK(k.frame() == 0xFu);
+}
+
+TEST_CASE("shadow cascade cache: a busy cascade keeps the intervals, the far ones on different frames") {
+    Kept k;
+    k.casters = all_busy();
+    REQUIRE(k.frame() == 0xFu); // nothing kept yet
+    const ShadowCascades first = k.fitted;
     std::array<int, 4> drawn{};
     for (int frame = 1; frame <= 8; ++frame) {
-        auto s = fit();
-        const std::uint32_t draw = cache.plan(s, to_light, 2048, 1);
-        CHECK((draw & 3u) == 3u);                    // the near cascades every frame
-        CHECK((draw & 0xCu) != 0xCu);                // never both far ones in one frame
-        for (int c = 0; c < 4; ++c) drawn[static_cast<std::size_t>(c)] += (draw >> c) & 1u;
+        const std::uint32_t draw = k.frame();
+        CHECK((draw & 3u) == 3u);      // the near cascades every frame
+        CHECK((draw & 0xCu) != 0xCu);  // never both far ones in one frame
+        for (std::uint32_t c = 0; c < 4; ++c) drawn[c] += static_cast<int>((draw >> c) & 1u);
         // A kept cascade has the view its map was drawn with.
         for (std::size_t c = 2; c < 4; ++c)
-            if (!(draw & (1u << c))) CHECK(s.view_proj[c] == first.view_proj[c]);
+            if (!(draw & (1u << c))) CHECK(k.fitted.view_proj[c] == first.view_proj[c]);
     }
     CHECK(drawn[0] == 8);
     CHECK(drawn[1] == 8);
     CHECK(drawn[2] == 4);
     CHECK(drawn[3] == 2);
+    // What moved in them has left or settled: each is drawn once more, then kept.
+    k.casters = {};
+    CHECK(k.frame() == 0xFu);
+    CHECK(k.frame() == 0u);
+    // And busy again, one of them.
+    k.casters[1].busy = true;
+    CHECK(k.frame() == 2u);
+    CHECK(k.frame() == 2u);
+}
+
+TEST_CASE("shadow cascade cache: what stands in a cascade changes: that cascade alone") {
+    Kept k;
+    REQUIRE(k.frame() == 0xFu);
+    CHECK(k.frame() == 0u);
+    k.casters[2].still = 7;
+    CHECK(k.frame() == 4u);
+    CHECK(k.frame() == 0u);
+    CHECK(k.cache.redraws().drawn[2][static_cast<std::size_t>(ShadowRedraw::Casters)] == 1u);
+    // What the new view holds, noted after the drawing: something moving there has it drawn once more when gone.
+    k.cache.note_drawn(3, {true, 0});
+    CHECK(k.frame() == 8u);
+    CHECK(k.frame() == 0u);
+}
+
+TEST_CASE("shadow settle: busy for a while from a change; a new view is no change") {
+    ShadowSettle s;
+    s.redrawn(5);
+    CHECK_FALSE(s.step(5));
+    CHECK(s.step(6));
+    for (std::uint32_t i = 1; i < kShadowSettleFrames; ++i) CHECK(s.step(6));
+    CHECK_FALSE(s.step(6));
+    s.redrawn(9);
+    CHECK_FALSE(s.step(9));
 }
 
 TEST_CASE("shadow cascade cache: drawn early when the kept map no longer covers the view") {
-    glm::vec3 to_light = glm::normalize(glm::vec3(0.3f, -0.4f, 0.8f));
+    Kept k;
+    REQUIRE(k.frame() == 0xFu);
+    const ShadowCascades first = k.fitted;
+    // A small step: still covered, the near cascades' by their room.
+    k.cam.position += glm::vec3(0.5f, 0.25f, 0.0f);
+    CHECK(k.frame() == 0u);
+    for (std::size_t c = 0; c < kShadowCascades; ++c) {
+        CHECK(k.fitted.scissor[c] == first.scissor[c]);
+        CHECK(k.fitted.view_proj[c] == first.view_proj[c]);
+    }
+    // Turned further than the scissors' room.
+    k.cam.forward = -k.cam.forward;
+    k.cam.right = -k.cam.right;
+    CHECK(k.frame() == 0xFu);
+    // Another zone or shadow map, another map size, a frame without shadows.
+    k.contents = 2;
+    CHECK(k.frame() == 0xFu);
+    k.size = 1024;
+    CHECK(k.frame() == 0xFu);
+    k.cache.invalidate();
+    CHECK(k.frame() == 0xFu);
+    // Switched off: all four every frame, without room or padding.
+    k.cache.set_enabled(false);
+    CHECK(k.cache.padding()[3] == 0.0f);
+    for (float r : k.cache.room({})) CHECK(r == 0.0f);
+    CHECK(k.frame() == 0xFu);
+    CHECK(k.frame() == 0xFu);
+}
+
+TEST_CASE("shadow cascade cache: room in the scissor of the cascades without padding while they are not busy") {
     ShadowCascadeCache cache;
-    auto cam = camera_at({100, 200, 30});
-    auto plan = [&](const ShadowCamera& c, glm::vec3 light, std::uint64_t contents, std::uint32_t size = 2048) {
-        auto s = fit_shadow_cascades(c, light, 1200.0f, 1500.0f, size, cache.padding());
-        return cache.plan(s, light, size, contents);
-    };
-    CHECK(plan(cam, to_light, 1) == 0xFu);
-    // Find a frame where neither far cascade is due, then check each reason to draw them.
-    auto settle = [&] {
-        for (int i = 0; i < 8; ++i)
-            if (plan(cam, to_light, 1) == 3u) return true;
-        return false;
-    };
-    REQUIRE(settle());
-    // A small step: still covered.
-    {
-        auto moved = cam;
-        moved.position += glm::vec3(1.0f, 0.5f, 0.0f);
-        CHECK((plan(moved, to_light, 1) & 0xCu) != 0xCu);
+    Casters casters{};
+    casters[0].busy = true;
+    const auto room = cache.room(casters);
+    CHECK(room[0] == 0.0f);
+    CHECK(room[1] == kShadowKeepRoom);
+    CHECK(room[2] == 0.0f);
+    CHECK(room[3] == 0.0f);
+    const auto cam = camera_at({100, 200, 30});
+    const auto plain = fit_shadow_cascades(cam, kLight, 1200.0f, 1500.0f, 2048);
+    const auto roomy = fit_shadow_cascades(cam, kLight, 1200.0f, 1500.0f, 2048, {}, room);
+    CHECK(roomy.view_proj[1] == plain.view_proj[1]); // the texels stay as they are
+    CHECK(roomy.texel_world == plain.texel_world);
+    CHECK(roomy.scissor[0] == plain.scissor[0]);
+    CHECK(roomy.scissor[1].width > plain.scissor[1].width);
+    CHECK(roomy.scissor[1].height > plain.scissor[1].height);
+}
+
+TEST_CASE("shadow cascade cache: turning and walking, the view in use holds what the camera reads") {
+    Kept k;
+    int kept = 0;
+    for (int frame = 0; frame < 300; ++frame) {
+        const float yaw = 0.011f * static_cast<float>(frame); // about 90 degrees a second
+        k.cam.forward = glm::vec3(std::cos(yaw), std::sin(yaw), 0.0f);
+        k.cam.right = glm::vec3(std::sin(yaw), -std::cos(yaw), 0.0f);
+        k.cam.position += k.cam.forward * 0.3f;
+        const std::uint32_t draw = k.frame();
+        kept += static_cast<int>(kShadowCascades) - std::popcount(draw);
+        for (std::size_t c = 0; c < kShadowCascades; ++c) {
+            INFO("cascade " << c << " frame " << frame);
+            // A kept map short of its scissor's edge by what the shaders read round a point.
+            const float margin = (draw & (1u << c)) ? 0.0f : kShadowReadMargin;
+            CHECK(shadow_rect_holds(k.fitted.scissor[c], k.fitted.view_proj[c], k.current.reach[c], margin, k.size));
+        }
     }
-    REQUIRE(settle());
-    // Turned half round: the far slices are elsewhere.
-    {
-        auto turned = cam;
-        turned.forward = -cam.forward;
-        turned.right = -cam.right;
-        CHECK(plan(turned, to_light, 1) == 0xFu);
-    }
-    REQUIRE(settle());
-    // The light moved.
-    CHECK(plan(cam, glm::normalize(to_light + glm::vec3(0.05f, 0.0f, 0.0f)), 1) == 0xFu);
-    REQUIRE(settle());
-    // Another zone or shadow map, another map size.
-    CHECK(plan(cam, to_light, 2) == 0xFu);
-    REQUIRE(settle());
-    CHECK(plan(cam, to_light, 2, 1024) == 0xFu);
-    REQUIRE(settle());
-    // A frame without shadows, or the cache switched off: all again, and every frame while off.
-    cache.invalidate();
-    CHECK(plan(cam, to_light, 2) == 0xFu);
-    cache.set_enabled(false);
-    CHECK(cache.padding()[3] == 0.0f);
-    CHECK(plan(cam, to_light, 2) == 0xFu);
-    CHECK(plan(cam, to_light, 2) == 0xFu);
+    CHECK(kept > 300); // more than one cascade a frame kept, on the whole
 }
 
 namespace {
@@ -321,35 +474,6 @@ TEST_CASE("shadow cascades: a kept cascade's scissor has its padding's room to m
     }
 }
 
-TEST_CASE("shadow cascade cache: a kept cascade keeps its scissor; a view past it draws it again") {
-    const glm::vec3 to_light = glm::normalize(glm::vec3(0.3f, -0.4f, 0.8f));
-    ShadowCascadeCache cache;
-    const auto cam = camera_at({100, 200, 30});
-    auto fit = [&](const ShadowCamera& c) {
-        return fit_shadow_cascades(c, to_light, 1200.0f, 1500.0f, 2048, cache.padding());
-    };
-    auto first = fit(cam);
-    REQUIRE(cache.plan(first, to_light, 2048, 1) == 0xFu);
-    // A frame neither far cascade is due: both keep the scissors their maps were drawn in.
-    bool kept = false;
-    for (int i = 0; i < 8 && !kept; ++i) {
-        auto s = fit(cam);
-        if (cache.plan(s, to_light, 2048, 1) != 3u) continue;
-        kept = true;
-        CHECK(s.scissor[2] == first.scissor[2]);
-        CHECK(s.scissor[3] == first.scissor[3]);
-    }
-    REQUIRE(kept);
-    // Turned further than the scissors' room: what the view reads of the far cascades has left them.
-    auto turned = cam;
-    constexpr float kTurn = 0.2f; // radians
-    turned.forward = glm::vec3(std::cos(kTurn), std::sin(kTurn), 0.0f);
-    turned.right = glm::vec3(std::sin(kTurn), -std::cos(kTurn), 0.0f);
-    auto s = fit(turned);
-    CHECK(!shadow_rect_holds(first.scissor[3], first.view_proj[3], s.reach[3], kShadowReadMargin, 2048));
-    CHECK((cache.plan(s, to_light, 2048, 1) & 0xCu) == 0xCu);
-}
-
 // The read margin's numbers are the shaders' (shaders/lighting.glsl shadow_visibility): the normal offset and the soft
 // edge's widest filter step.
 TEST_CASE("shadow cascades: the scissor's read margin follows the shaders") {
@@ -365,7 +489,7 @@ TEST_CASE("shadow cascades: the scissor's read margin follows the shaders") {
 
 // display.shadow_keep is switched in the game (the Options window): ClientApp reads it from the scene options each
 // frame (ShadowCascadeCache::set_enabled), so it applies at once.
-TEST_CASE("shadow cascades: both UI packs' Options windows offer keeping the far cascades") {
+TEST_CASE("shadow cascades: both UI packs' Options windows offer keeping the sun's shadows") {
     for (const char* pack : {"modern", "gamepad"}) {
         std::ifstream in(std::string(HAILSTONE_SOURCE_DIR "/ui/") + pack + "/options.lua", std::ios::binary);
         REQUIRE(in);

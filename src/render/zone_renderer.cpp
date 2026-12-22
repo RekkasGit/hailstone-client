@@ -639,6 +639,7 @@ void ZoneRenderer::upload(Prepared& p) {
     instance_origins_.clear();
     for (const GpuInstance& i : p.instances) instance_origins_.emplace_back(i.row[0].w, i.row[1].w, i.row[2].w);
     solid_ = p.solid;
+    list_moving_casters();
     stats_.triangles = p.triangles;
     stats_.draws = draws_.size();
     stats_.textures = textures_.size();
@@ -3822,6 +3823,28 @@ bool ZoneRenderer::water_in_view(const glm::mat4& view_proj) const {
             return true;
     }
     return false;
+}
+
+void ZoneRenderer::list_moving_casters() {
+    moving_casters_.clear();
+    swaying_casters_.clear();
+    const auto add = [&](const Draw& d) {
+        for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
+            const Chunk& chunk = chunks_[i];
+            if (d.moving) moving_casters_.push_back({chunk.box_min, chunk.box_max});
+            else if (chunk.sways) swaying_casters_.push_back({chunk.box_min, chunk.box_max});
+        }
+    };
+    add(solid_);
+    for (const Draw& d : draws_)
+        if (casts_shadow(d) && !casts_untextured(d)) add(d);
+}
+
+bool ZoneRenderer::shadow_casters_move(const Frustum& view, const glm::vec4& wind) const {
+    const auto seen = [&](const Box& box) { return box_in_frustum(view, box); };
+    // zone_shadow.vert moves the swaying vertices only with wind (lighting.glsl wind_offset).
+    return std::any_of(moving_casters_.begin(), moving_casters_.end(), seen) ||
+           (wind.z > 0.0f && std::any_of(swaying_casters_.begin(), swaying_casters_.end(), seen));
 }
 
 bool ZoneRenderer::set_shadow_time(double time_seconds) {
