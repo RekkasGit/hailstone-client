@@ -8,6 +8,7 @@
 #include <exception>
 
 #include "app/chat_channel.h"
+#include "app/client_restart.h"
 #include "app/updater.h"
 #include "app/frame_pace.h"
 #include "app/config_save_debounce.h"
@@ -1843,6 +1844,10 @@ private:
     // and as the Options window changes them.
     std::optional<int> video_option(std::string_view name) const;
     bool set_video_option(std::string_view name, int value);
+    // The login a restart logs in with again (app/client_restart.h), and the restart itself: this client's
+    // arguments for a new process, which is started before this one closes. False (said in chat) when it cannot.
+    RestartLogin restart_login() const;
+    bool restart_client();
     // The window's mode at start (display.window_mode, display.resolution: shared, so only then).
     void apply_video_options();
     // A box set's other window, its character's file attached: the window as that character keeps it (its mode, and
@@ -2108,6 +2113,9 @@ private:
     ServerProfile server_profile_;
     std::filesystem::path config_path_;
     Config config_;
+    // display.renderer as saved at start (not --renderer's, which is this run's alone): Options offers to restart when
+    // the saved one changes (Option "renderer_restart", restart_client).
+    std::string renderer_saved_at_start_ = config_.get_string("display.renderer", std::string(render::kDefaultRenderer));
     render::DeviceOptions device_options_;
     std::filesystem::path shader_dir_;
     render::RendererChoice choice_;

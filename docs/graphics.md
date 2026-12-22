@@ -36,7 +36,12 @@ services both sides use, so there is one copy of their state) and `imgui`, besid
   different uncommitted changes have the same line; a build always makes both, so mix nothing by hand.
 - **Choosing.** `--renderer NAME`, else `display.renderer` in `hailstone.ini` (shared by all characters), else `vulkan`.
   The setting is under Settings on the login screen (More options on the gamepad pack) and in the display options, and
-  applies at the next start. It lists the modules that are installed, and is hidden while that is Vulkan alone.
+  applies at the next start. It lists the modules that are installed, and is hidden while that is Vulkan alone. In
+  the world, Options then offers **Restart** (the gamepad pack's "Change the renderer" row), which warns first, in a
+  modal, then starts Hailstone again and closes this one (`app/client_restart.h`). The new one logs in again with the
+  saved server, account and the password saved in the system keyring, and enters the world as the same character,
+  as a box set's windows start; with no saved password, or after a launcher ticket, it stops at the login screen. A
+  box set's window does not offer it (its launcher starts it again).
 - **Falling back.** When another renderer is asked for and its module is missing or refused, or its window or device cannot start
   (`render::RendererStartError`), the client uses Vulkan, logs why and says so on the login screen. The setting is left
   as it is. When the Vulkan module cannot be used, the start

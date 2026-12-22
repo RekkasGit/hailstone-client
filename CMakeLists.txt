@@ -2172,6 +2172,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/use_skill_vectors_test.cpp
     tests/picking_vectors_test.cpp
     tests/zoning_vectors_test.cpp
+    tests/client_restart_test.cpp
     tests/object_plan_test.cpp
     tests/zone_draw_plan_test.cpp
     tests/zone_liquid_test.cpp
