@@ -2185,6 +2185,18 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     constexpr float kChunk = 128.0f;
     std::vector<std::int64_t> chunk_cells; // an opaque draw's chunks' cells, by chunk
     if (cancelled()) return nullptr;
+    // Each vertex once: Smooth Ground gives every source triangle vertices of its own, so the two at a shared corner
+    // hold the same bytes. Sorted alpha draws keep theirs: their chunks are cut by vertex number. The unused copies
+    // go in optimize_fetch below.
+    const std::size_t source_vertices = vertices.size();
+    {
+        const auto first = first_equal_vertex(vertices);
+        for (const Draw& d : prep.draws)
+            if (!sort_alpha(d))
+                for (std::uint32_t& i : std::span(indices).subspan(d.first_index, d.index_count)) i = first[i];
+    }
+    mark("vertices welded", prep.started);
+    if (cancelled()) return nullptr;
     ZoneVertexOrder order(vertices.size());
     for (std::uint32_t di = 0; di < prep.draws.size(); ++di) {
         Draw& d = prep.draws[di];
@@ -2372,6 +2384,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     // Remap once, including the copied indices of the merged shadow casters.
     if (cancelled()) return nullptr;
     order.optimize_fetch(vertices, indices);
+    log::info("zone vertices: {} stored once as {}", source_vertices, vertices.size());
     prep.indices = std::move(indices);
     if (prep.absent || prep.undecodable || prep.out_of_slots)
         log::info("zone textures: {} absent, {} decode failures, {} out of slots",

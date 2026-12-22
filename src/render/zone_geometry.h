@@ -30,6 +30,10 @@ static_assert(sizeof(ZoneGpuVertex) == 60);
 bool floating_willow(std::string_view zone, std::string_view actor, glm::vec3 origin);
 void extend_willow_base(std::span<ZoneGpuVertex> vertices, float origin_z);
 
+// For each vertex, the lowest-numbered vertex with the same bytes (itself when there is none before it). Bytes, so
+// -0.0 and 0.0 stay two vertices and nothing on screen can change.
+std::vector<std::uint32_t> first_equal_vertex(std::span<const ZoneGpuVertex> vertices);
+
 // Reuse the local numbering across chunks. A chunk may reference a handful of vertices spread across the zone.
 class ZoneVertexOrder {
 public:
