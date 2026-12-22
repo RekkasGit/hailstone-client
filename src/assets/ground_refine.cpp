@@ -2,14 +2,17 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <mutex>
 #include <span>
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 #include "assets/zone_cell.h"
 #include "core/log.h"
@@ -67,9 +70,12 @@ struct Edge {
     bool locked = false;    // between two cells: level 0's segments at every level
 };
 
-std::uint64_t edge_key(std::uint32_t a, std::uint32_t b) {
-    return a < b ? (std::uint64_t{a} << 32 | b) : (std::uint64_t{b} << 32 | a);
-}
+// A face corner (face * 3 + k) stands for the edge from it to the face's next corner: one use of that edge.
+struct EdgeUse {
+    std::uint32_t high = 0;   // the edge's higher welded corner
+    std::uint32_t corner = 0; // the face corner
+};
+std::uint32_t next_corner(std::uint32_t corner) { return corner % 3 == 2 ? corner - 2 : corner + 1; }
 
 std::uint32_t pow2_at_least(float v, std::uint32_t cap) {
     std::uint32_t n = 1;
@@ -95,10 +101,66 @@ std::uint32_t lerp_color(std::uint32_t a, std::uint32_t b, std::uint32_t c, floa
 
 float distance_to_plane(const glm::vec3& p, const glm::vec3& a, const glm::vec3& n) { return std::abs(glm::dot(p - a, n)); }
 
-// Cutting the meshes up takes this many threads at most (the caller's among them) and at most half the hardware's,
-// each taking this many meshes at a time: a zone has thousands of small ones.
-constexpr unsigned kMaxThreads = 4;
+// How much a thread takes at a time: meshes (a zone has thousands of small ones), faces, welded corners.
 constexpr std::size_t kMeshesATurn = 16;
+constexpr std::size_t kFacesATurn = 4096;
+constexpr std::size_t kCornersATurn = 4096;
+
+// No vertex.
+constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
+
+// Adds vertices to one drawn mesh, those alike in every byte once: a table of their places by hash, which one thread
+// uses again for each of its meshes.
+class SharedVertices {
+public:
+    void start(std::vector<Vertex>& vertices) {
+        vertices_ = &vertices;
+        slots_.assign(kFirstSlots, {});
+        used_ = 0;
+    }
+    std::uint32_t add(const Vertex& v) {
+        if ((used_ + 1) * 2 > slots_.size()) grow();
+        const std::uint32_t h = hash(v);
+        std::size_t s = h & (slots_.size() - 1);
+        for (; slots_[s].at != kNone; s = (s + 1) & (slots_.size() - 1))
+            if (slots_[s].hash == h && std::memcmp(&(*vertices_)[slots_[s].at], &v, sizeof v) == 0) return slots_[s].at;
+        slots_[s] = {h, static_cast<std::uint32_t>(vertices_->size())};
+        ++used_;
+        vertices_->push_back(v);
+        return slots_[s].at;
+    }
+
+private:
+    static constexpr std::size_t kFirstSlots = 1024; // a power of two, as every size after it
+    struct Slot {
+        std::uint32_t hash = 0, at = kNone;
+    };
+    static std::uint32_t hash(const Vertex& v) {
+        std::array<std::uint64_t, sizeof(Vertex) / sizeof(std::uint64_t)> words;
+        // No padding between the ten floats and the two colours: every byte is the vertex's.
+        static_assert(sizeof words == sizeof v && sizeof v == 10 * sizeof(float) + 2 * sizeof(std::uint32_t));
+        std::memcpy(words.data(), &v, sizeof v);
+        std::uint64_t h = 0;
+        for (const std::uint64_t w : words) {
+            h = (h ^ w) * 0x9e3779b97f4a7c15ull;
+            h ^= h >> 32;
+        }
+        return static_cast<std::uint32_t>(h);
+    }
+    void grow() {
+        const std::vector<Slot> old = std::exchange(slots_, std::vector<Slot>(slots_.size() * 2));
+        for (const Slot& o : old) {
+            if (o.at == kNone) continue;
+            std::size_t s = o.hash & (slots_.size() - 1);
+            while (slots_[s].at != kNone) s = (s + 1) & (slots_.size() - 1);
+            slots_[s] = o;
+        }
+    }
+
+    std::vector<Vertex>* vertices_ = nullptr;
+    std::vector<Slot> slots_;
+    std::size_t used_ = 0;
+};
 
 // How far each coarse level shifts a triangle's and its edges' segment counts down.
 constexpr std::array<std::uint32_t, Zone::kCoarseGround> kCoarseShift{1, 3};
@@ -111,6 +173,14 @@ struct Cut {
     // For S > 2 the points whose weights (out of S) are all at least 1, a grid of S - 3 segments a side; for S = 2 the
     // centre alone; for S = 1 nothing.
     std::vector<std::uint32_t> inner;
+    std::vector<std::uint32_t> points; // all of them, each once
+};
+
+// What a thread keeps from mesh to mesh, for its memory.
+struct CutScratch {
+    Cut cut;
+    SharedVertices shared;
+    std::vector<std::uint32_t> own; // per vertex of the file's mesh: its place in the drawn one, or kNone
 };
 
 std::uint32_t grid_side(std::uint32_t segments) { return segments > 2 ? segments - 3 : 0; }
@@ -211,13 +281,14 @@ float triangle_distance(const glm::dvec3& p, const glm::dvec3& a, const glm::dve
 }
 
 // How far level 0 lies off a level over one source triangle: the largest distance from one of its level 0 vertices
-// (those from `first` on) to the nearest of the level's triangles (`triangles`, their indices). A vertex that can no
-// longer raise the result stops searching.
-float level_distance(const std::vector<Vertex>& vertices, std::size_t first, std::span<const std::uint32_t> triangles) {
+// (`points`) to the nearest of the level's triangles (`triangles`, their indices). A vertex that can no longer raise
+// the result stops searching.
+float level_distance(const std::vector<Vertex>& vertices, std::span<const std::uint32_t> points,
+                     std::span<const std::uint32_t> triangles) {
     float worst = 0.0f;
-    for (std::size_t at = first; at < vertices.size(); ++at) {
+    for (const std::uint32_t at : points) {
         // The level's own vertices lie on it.
-        if (std::ranges::find(triangles, static_cast<std::uint32_t>(at)) != triangles.end()) continue;
+        if (std::ranges::find(triangles, at) != triangles.end()) continue;
         float nearest = std::numeric_limits<float>::max();
         for (std::size_t i = 0; i + 3 <= triangles.size() && nearest > worst; i += 3)
             nearest = std::min(nearest, triangle_distance(vertices[at].position, vertices[triangles[i]].position,
@@ -326,36 +397,37 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
         return std::acos(std::clamp(glm::dot(a, b), -1.0f, 1.0f));
     };
     const float crease_cos = std::cos(glm::radians(std::clamp(options.crease_degrees, 0.0f, 180.0f)));
+    // The threads share the faces, then the edges, then the meshes: each writes only its own and reads what is done.
+    core::WorkerPool pool(std::clamp(std::thread::hardware_concurrency() / 2, 1u, std::max(1u, options.threads)) - 1);
     std::vector<glm::vec3> corner_n(faces.size() * 3);
-    for (std::size_t fi = 0; fi < faces.size(); ++fi)
-        for (int k = 0; k < 3; ++k) {
-            const std::uint32_t w = faces[fi].w[k];
-            glm::vec3 sum(0.0f);
-            for (std::uint32_t j = start[w]; j < start[w + 1]; ++j) {
-                const Face& g = faces[around[j]];
-                if (glm::dot(g.n, faces[fi].n) >= crease_cos) sum += corner_angle(g, w) * g.n;
+    pool.parallel_for(faces.size(), kFacesATurn, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t fi = begin; fi < end; ++fi)
+            for (int k = 0; k < 3; ++k) {
+                const std::uint32_t w = faces[fi].w[k];
+                glm::vec3 sum(0.0f);
+                for (std::uint32_t j = start[w]; j < start[w + 1]; ++j) {
+                    const Face& g = faces[around[j]];
+                    if (glm::dot(g.n, faces[fi].n) >= crease_cos) sum += corner_angle(g, w) * g.n;
+                }
+                const float len = glm::length(sum);
+                corner_n[fi * 3 + static_cast<std::size_t>(k)] = len > 1e-6f ? sum / len : faces[fi].n;
             }
-            const float len = glm::length(sum);
-            corner_n[fi * 3 + static_cast<std::size_t>(k)] = len > 1e-6f ? sum / len : faces[fi].n;
-        }
+    });
 
-    // The edges: curved where exactly two ground faces meet on it and agree on both corners' normals.
-    struct EdgeUse {
-        std::uint32_t face[2] = {};
-        int k[2] = {}; // the edge from face corner k to k + 1
-        int count = 0;
-    };
-    std::unordered_map<std::uint64_t, EdgeUse> uses;
-    uses.reserve(faces.size() * 2);
-    for (std::uint32_t fi = 0; fi < faces.size(); ++fi)
-        for (int k = 0; k < 3; ++k) {
-            EdgeUse& u = uses[edge_key(faces[fi].w[k], faces[fi].w[(k + 1) % 3])];
-            if (u.count < 2) {
-                u.face[u.count] = fi;
-                u.k[u.count] = k;
-            }
-            ++u.count;
+    // The edges' uses, those of one lower welded corner together (from first_use[corner] on).
+    const auto corners = static_cast<std::uint32_t>(faces.size() * 3);
+    auto welded_at = [&](std::uint32_t corner) { return faces[corner / 3].w[corner % 3]; };
+    std::vector<std::uint32_t> first_use(welded.size() + 1, 0);
+    for (std::uint32_t c = 0; c < corners; ++c) ++first_use[std::min(welded_at(c), welded_at(next_corner(c))) + 1];
+    for (std::size_t i = 1; i < first_use.size(); ++i) first_use[i] += first_use[i - 1];
+    std::vector<EdgeUse> uses(corners);
+    {
+        std::vector<std::uint32_t> fill(first_use.begin(), first_use.end() - 1);
+        for (std::uint32_t c = 0; c < corners; ++c) {
+            const auto [low, high] = std::minmax({welded_at(c), welded_at(next_corner(c))});
+            uses[fill[low]++] = {high, c};
         }
+    }
     auto normal_at = [&](std::uint32_t fi, std::uint32_t w) {
         int k = 0;
         while (faces[fi].w[k] != w) ++k;
@@ -363,39 +435,57 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
     };
     const float tolerance = std::max(options.tolerance, 1e-4f);
     const float max_offset = std::max(options.max_offset, 0.0f);
-    std::unordered_map<std::uint64_t, Edge> edges;
-    edges.reserve(uses.size());
-    for (const auto& [key, u] : uses) {
-        const auto lo = static_cast<std::uint32_t>(key >> 32), hi = static_cast<std::uint32_t>(key & 0xffffffffu);
+    // The edge between two welded corners from its uses, in face order: curved where exactly two ground faces meet on
+    // it and agree on both corners' normals.
+    auto make_edge = [&](std::uint32_t lo, std::uint32_t hi, std::span<const EdgeUse> on) {
         const glm::vec3 &p0 = welded[lo], &p1 = welded[hi];
         Edge e;
         e.c0 = (2.0f * p0 + p1) / 3.0f;
         e.c1 = (p0 + 2.0f * p1) / 3.0f;
-        e.locked = u.count == 2 && faces[u.face[0]].cell != faces[u.face[1]].cell;
-        if (u.count == 2) {
-            const glm::vec3 n0 = normal_at(u.face[0], lo), n1 = normal_at(u.face[0], hi);
-            if (n0 == normal_at(u.face[1], lo) && n1 == normal_at(u.face[1], hi)) {
-                // PN triangle edge control points: each third point pulled onto its corner's tangent plane.
-                glm::vec3 d0 = -glm::dot(p1 - p0, n0) / 3.0f * n0, d1 = -glm::dot(p0 - p1, n1) / 3.0f * n1;
-                // The curve lies within max(|d0|, |d1|) of the chord (its weights 3t(1-t)^2 + 3t^2(1-t) <= 3/4).
-                const float d = std::max(glm::length(d0), glm::length(d1));
-                if (d > max_offset && d > 0.0f) {
-                    d0 *= max_offset / d;
-                    d1 *= max_offset / d;
-                }
-                const float deviation = 0.75f * std::max(glm::length(d0), glm::length(d1));
-                if (deviation > tolerance) {
-                    e.c0 += d0;
-                    e.c1 += d1;
-                    e.curved = true;
-                    // A chord of a segment 1/n long cuts the curve by about deviation / n^2.
-                    e.segments = pow2_at_least(std::sqrt(deviation / tolerance), max_segments);
-                    ++stats.curved_edges;
-                }
+        if (on.size() != 2) return e;
+        const std::uint32_t f0 = on[0].corner / 3, f1 = on[1].corner / 3;
+        e.locked = faces[f0].cell != faces[f1].cell;
+        const glm::vec3 n0 = normal_at(f0, lo), n1 = normal_at(f0, hi);
+        if (n0 != normal_at(f1, lo) || n1 != normal_at(f1, hi)) return e;
+        // PN triangle edge control points: each third point pulled onto its corner's tangent plane.
+        glm::vec3 d0 = -glm::dot(p1 - p0, n0) / 3.0f * n0, d1 = -glm::dot(p0 - p1, n1) / 3.0f * n1;
+        // The curve lies within max(|d0|, |d1|) of the chord (its weights 3t(1-t)^2 + 3t^2(1-t) <= 3/4).
+        const float d = std::max(glm::length(d0), glm::length(d1));
+        if (d > max_offset && d > 0.0f) {
+            d0 *= max_offset / d;
+            d1 *= max_offset / d;
+        }
+        const float deviation = 0.75f * std::max(glm::length(d0), glm::length(d1));
+        if (deviation > tolerance) {
+            e.c0 += d0;
+            e.c1 += d1;
+            e.curved = true;
+            // A chord of a segment 1/n long cuts the curve by about deviation / n^2.
+            e.segments = pow2_at_least(std::sqrt(deviation / tolerance), max_segments);
+        }
+        return e;
+    };
+    std::vector<Edge> edges(corners);            // each edge at the place of its first use
+    std::vector<std::uint32_t> edge_of(corners); // per face corner: its edge's place in `edges`
+    std::atomic<std::size_t> curved_edges{0};
+    pool.parallel_for(welded.size(), kCornersATurn, [&](std::size_t begin, std::size_t end) {
+        std::size_t curved = 0;
+        for (std::size_t lo = begin; lo < end; ++lo) {
+            const std::span<EdgeUse> mine = std::span(uses).subspan(first_use[lo], first_use[lo + 1] - first_use[lo]);
+            std::ranges::sort(mine, {}, [](const EdgeUse& u) { return std::pair(u.high, u.corner); });
+            for (std::size_t i = 0, last; i < mine.size(); i = last) {
+                last = i + 1;
+                while (last < mine.size() && mine[last].high == mine[i].high) ++last;
+                const auto place = static_cast<std::uint32_t>(first_use[lo] + i);
+                edges[place] = make_edge(static_cast<std::uint32_t>(lo), mine[i].high, mine.subspan(i, last - i));
+                curved += edges[place].curved ? 1 : 0;
+                for (const EdgeUse& u : mine.subspan(i, last - i)) edge_of[u.corner] = place;
             }
         }
-        edges.emplace(key, e);
-    }
+        curved_edges += curved;
+    });
+    stats.curved_edges = curved_edges;
+    decltype(uses){}.swap(uses);
 
     // Each terrain mesh again, its ground triangles cut up.
     zone.draw_terrain.resize(zone.terrain.size());
@@ -405,7 +495,8 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
         zone.draw_terrain_error.resize(zone.terrain.size());
     }
     // One terrain mesh: it writes only that mesh's own vectors and reads the rest, so threads can share the meshes.
-    auto cut_mesh = [&](std::size_t mi, Cut& cut, GroundRefineStats& tally) {
+    auto cut_mesh = [&](std::size_t mi, CutScratch& scratch, GroundRefineStats& tally) {
+        Cut& cut = scratch.cut;
         const Mesh& mesh = zone.terrain[mi];
         Mesh& out = zone.draw_terrain[mi];
         auto& source = zone.draw_terrain_source[mi];
@@ -413,7 +504,19 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
         out.materials = mesh.materials;
         out.front_ccw = mesh.front_ccw;
         out.heightmap_terrain = mesh.heightmap_terrain;
-        out.vertices = mesh.vertices;
+        scratch.shared.start(out.vertices);
+        scratch.own.assign(mesh.vertices.size(), kNone);
+        // Vertex `index` of the file's, taken over the first time a triangle left alone uses it. A damaged index stays
+        // out of range.
+        auto own_vertex = [&](std::uint32_t index) {
+            if (index >= mesh.vertices.size()) return kNone;
+            std::uint32_t& at = scratch.own[index];
+            if (at == kNone) {
+                at = static_cast<std::uint32_t>(out.vertices.size());
+                out.vertices.push_back(mesh.vertices[index]);
+            }
+            return at;
+        };
         out.indices.reserve(mesh.indices.size());
         source.reserve(mesh.indices.size() / 3);
         auto* levels = options.levels ? &zone.draw_terrain_levels[mi] : nullptr;
@@ -433,12 +536,13 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                 const auto tri = static_cast<std::uint32_t>(i / 3);
                 const std::int32_t fi = face_of[mi][tri];
                 if (fi < 0) { // left alone: the same at every level
-                    const auto first = mesh.indices.begin() + static_cast<std::ptrdiff_t>(i);
-                    out.indices.insert(out.indices.end(), first, first + 3);
+                    const std::array<std::uint32_t, 3> own{own_vertex(mesh.indices[i]), own_vertex(mesh.indices[i + 1]),
+                                                           own_vertex(mesh.indices[i + 2])};
+                    out.indices.insert(out.indices.end(), own.begin(), own.end());
                     source.push_back(tri);
                     if (levels)
                         for (Zone::GroundLevel& level : *levels) {
-                            level.indices.insert(level.indices.end(), first, first + 3);
+                            level.indices.insert(level.indices.end(), own.begin(), own.end());
                             level.source.push_back(tri);
                         }
                     continue;
@@ -453,7 +557,7 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                 std::uint32_t segments = 1;
                 for (int k = 0; k < 3; ++k) {
                     const std::uint32_t a = f.w[k], b = f.w[(k + 1) % 3];
-                    e[k] = &edges.at(edge_key(a, b));
+                    e[k] = &edges[edge_of[static_cast<std::size_t>(fi) * 3 + static_cast<std::size_t>(k)]];
                     c[k][0] = a < b ? e[k]->c0 : e[k]->c1;
                     c[k][1] = a < b ? e[k]->c1 : e[k]->c0;
                     segments = std::max(segments, e[k]->segments);
@@ -467,8 +571,13 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                 cut.segments = segments;
                 for (auto& rim : cut.rim) rim.clear();
                 cut.inner.clear();
+                cut.points.clear();
+                // The corner or sample `nv`: the vertex a neighbour made, where it is the same in every byte.
+                auto add_vertex = [&](const Vertex& nv) {
+                    cut.points.push_back(scratch.shared.add(nv));
+                    return cut.points.back();
+                };
                 // The triangle at level 0 from the points in `cut`, and at the coarser levels from a part of them.
-                const std::size_t first_vertex = out.vertices.size();
                 auto emit_levels = [&] {
                     emit_cut(cut, level_cut(segments, e, 0), tri, out.indices, source, tally.triangles);
                     if (!levels) return;
@@ -478,7 +587,7 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                         const std::size_t from = level.indices.size();
                         emit_cut(cut, coarse, tri, level.indices, level.source, tally.coarse_triangles[l]);
                         (*error)[tri][l] =
-                            level_distance(out.vertices, first_vertex, std::span(level.indices).subspan(from));
+                            level_distance(out.vertices, cut.points, std::span(level.indices).subspan(from));
                     }
                 };
                 if (segments == 1) { // flat: the file's own triangle, with the smoothed normals
@@ -487,8 +596,7 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                         Vertex nv = *v[k];
                         nv.position = P[k];
                         nv.normal = n[k];
-                        corner[k] = static_cast<std::uint32_t>(out.vertices.size());
-                        out.vertices.push_back(nv);
+                        corner[k] = add_vertex(nv);
                     }
                     for (int k = 0; k < 3; ++k) cut.rim[static_cast<std::size_t>(k)] = {corner[k], corner[(k + 1) % 3]};
                     emit_levels();
@@ -507,8 +615,7 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                     nv.color2 = lerp_color(v[0]->color2, v[1]->color2, v[2]->color2, wa, wb, wc);
                     const glm::vec3 flat = wa * P[0] + wb * P[1] + wc * P[2];
                     tally.max_offset = std::max(tally.max_offset, glm::length(pos - flat));
-                    out.vertices.push_back(nv);
-                    return static_cast<std::uint32_t>(out.vertices.size() - 1);
+                    return add_vertex(nv);
                 };
                 // The PN patch at weights (u, s, t) on corners 0, 1, 2.
                 auto patch = [&](float u, float s, float t) {
@@ -568,18 +675,21 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                     lp.index_count = static_cast<std::uint32_t>(level.indices.size()) - lp.first_index;
                 }
         }
+        // These grew unreserved; the zone keeps them until the load is done.
+        out.vertices.shrink_to_fit();
+        out.indices.shrink_to_fit();
+        source.shrink_to_fit();
         if (levels)
-            for (Zone::GroundLevel& level : *levels) { // these grew unreserved; the zone keeps them
+            for (Zone::GroundLevel& level : *levels) {
                 level.indices.shrink_to_fit();
                 level.source.shrink_to_fit();
             }
     };
     std::mutex sum;
-    core::WorkerPool pool(std::clamp(std::thread::hardware_concurrency() / 2, 1u, kMaxThreads) - 1);
     pool.parallel_for(zone.terrain.size(), kMeshesATurn, [&](std::size_t begin, std::size_t end) {
-        Cut cut;
+        CutScratch scratch;
         GroundRefineStats tally;
-        for (std::size_t mi = begin; mi < end; ++mi) cut_mesh(mi, cut, tally);
+        for (std::size_t mi = begin; mi < end; ++mi) cut_mesh(mi, scratch, tally);
         const std::lock_guard lock(sum);
         stats.triangles += tally.triangles;
         for (std::size_t l = 0; l < Zone::kCoarseGround; ++l) stats.coarse_triangles[l] += tally.coarse_triangles[l];

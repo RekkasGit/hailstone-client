@@ -19,6 +19,8 @@
 // - Levels: the same ground again in two coarser index lists over the same vertices (Zone::draw_terrain_levels): every
 //   edge in half as many segments, and the file's own triangles. An edge between two cells (assets/zone_cell.h) keeps
 //   level 0's segments at every level, so neighbouring cells fit whatever levels they are drawn at.
+// - Vertices: a drawn mesh holds each corner once, shared by the triangles round it that agree on all of it, and of
+//   the file's own vertices only those a triangle left alone uses.
 
 #include <array>
 #include <cmath>
@@ -41,6 +43,8 @@ struct GroundRefineOptions {
     float max_offset = 1.0f;         // units: the most the drawn ground leaves the flat triangle
     std::uint32_t max_segments = 8;  // a side, a power of two
     bool levels = true;              // make the coarser levels too
+    // Threads at most, the caller's among them, and at most half the hardware's. The result does not depend on them.
+    unsigned threads = 4;
 };
 
 struct GroundRefineStats {

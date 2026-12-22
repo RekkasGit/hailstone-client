@@ -478,9 +478,14 @@ TEST_CASE("only solid opaque classic ground is smoothed; its edge with the rest 
     CHECK(out.parts[1].index_count == 6);
     CHECK(out.parts[2].index_count == 6);
     CHECK_FALSE(out.parts[2].solid);
+    // The file's own vertices, whatever their numbers in the drawn mesh.
+    const auto as_loaded = [&](std::uint32_t drawn, std::uint32_t file) {
+        REQUIRE(out.indices[drawn] < out.vertices.size());
+        return std::memcmp(&out.vertices[out.indices[drawn]], &m.vertices[m.indices[file]], sizeof(Vertex)) == 0;
+    };
     for (std::uint32_t i = 0; i < 6; ++i) {
-        CHECK(out.indices[out.parts[1].first_index + i] == m.indices[cut.first_index + i]);
-        CHECK(out.indices[out.parts[2].first_index + i] == m.indices[water.first_index + i]);
+        CHECK(as_loaded(out.parts[1].first_index + i, cut.first_index + i));
+        CHECK(as_loaded(out.parts[2].first_index + i, water.first_index + i));
     }
     const auto& source = z.draw_terrain_source[0];
     CHECK(source[out.parts[1].first_index / 3] == 54);
@@ -686,6 +691,72 @@ TEST_CASE("meshes cut side by side come out as each does alone") {
     }
     CHECK(together.triangles == triangles);
     CHECK(together.coarse_triangles[1] == coarse);
+}
+
+TEST_CASE("the smoothed ground does not depend on the number of threads") {
+    // Enough faces and corners for several turns: a wide rolling ground in two meshes.
+    Zone one;
+    Mesh a, b;
+    b.materials = {material("dirt")};
+    const auto rolling = [](float x, float y) { return 25.0f * std::sin(x / 70.0f) * std::cos(y / 90.0f); };
+    heightfield(a, b, 80, 20.0f, rolling, 37);
+    one.terrain = {a, b};
+    Zone four = one;
+    const auto s1 = refine_ground(one, {.threads = 1}), s4 = refine_ground(four, {.threads = 4});
+    CHECK(s1.triangles > s1.ground_triangles);
+    CHECK(s1.curved_edges > 0);
+    CHECK(s1.curved_edges == s4.curved_edges);
+    CHECK(s1.triangles == s4.triangles);
+    CHECK(s1.coarse_triangles == s4.coarse_triangles);
+    for (std::size_t m = 0; m < one.terrain.size(); ++m) {
+        CAPTURE(m);
+        const auto &va = one.draw_terrain[m].vertices, &vb = four.draw_terrain[m].vertices;
+        REQUIRE(va.size() == vb.size());
+        CHECK(std::memcmp(va.data(), vb.data(), va.size() * sizeof(Vertex)) == 0);
+        CHECK(one.draw_terrain[m].indices == four.draw_terrain[m].indices);
+        CHECK(one.draw_terrain_error[m] == four.draw_terrain_error[m]);
+        for (std::size_t l = 0; l < Zone::kCoarseGround; ++l)
+            CHECK(one.draw_terrain_levels[m][l].indices == four.draw_terrain_levels[m][l].indices);
+    }
+}
+
+TEST_CASE("the smoothed ground holds each corner once and no vertex that nothing uses") {
+    Zone z = hill_zone();
+    // A cut-out beside the ground, and a vertex of the file's that no triangle uses.
+    Mesh& m = z.terrain[0];
+    const auto first = static_cast<std::uint32_t>(m.vertices.size());
+    for (const glm::vec3 p : {glm::vec3(0, 0, 90), glm::vec3(20, 0, 90), glm::vec3(0, 20, 90), glm::vec3(0, 0, 500)}) {
+        Vertex v;
+        v.position = p;
+        m.vertices.push_back(v);
+    }
+    MeshPart leaf;
+    leaf.material = static_cast<std::uint32_t>(m.materials.size());
+    leaf.first_index = static_cast<std::uint32_t>(m.indices.size());
+    leaf.index_count = 6;
+    m.materials.push_back(material("leaf", BlendMode::Masked));
+    m.parts.push_back(leaf);
+    // Twice the same triangle: its corners are taken over once.
+    m.indices.insert(m.indices.end(), {first, first + 1, first + 2, first, first + 1, first + 2});
+    refine_ground(z);
+
+    const Mesh& out = z.draw_terrain[0];
+    std::vector<bool> used(out.vertices.size());
+    for (const std::uint32_t i : out.indices) {
+        REQUIRE(i < out.vertices.size());
+        used[i] = true;
+    }
+    CHECK(std::ranges::count(used, false) == 0);
+    std::map<std::string, int> alike;
+    for (const Vertex& v : out.vertices) ++alike[std::string(reinterpret_cast<const char*>(&v), sizeof v)];
+    CHECK(alike.size() == out.vertices.size());
+    // The cut-out keeps the file's corners.
+    for (std::size_t k = 0; k < 6; ++k) {
+        const std::size_t at = out.parts.back().first_index + k;
+        CHECK(out.vertices[out.indices[at]].position == m.vertices[first + k % 3].position);
+        CHECK(z.draw_terrain_levels[0][1].indices[z.draw_terrain_levels[0][1].parts.back().first_index + k] ==
+              out.indices[at]);
+    }
 }
 
 TEST_CASE("EQG meshes and zones without ground are left alone") {

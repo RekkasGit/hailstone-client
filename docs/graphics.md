@@ -2310,8 +2310,9 @@ order. After the merged shadow indices are appended, one remap puts vertices in 
 vertices. The zone's source meshes, collision and picking are unchanged.
 
 Before the chunks are built, vertices with the same 60 bytes become one (`first_equal_vertex`, on up to 4 threads
-split by the bytes' hash): Smooth Ground gives every source triangle vertices of its own. Sorted alpha draws keep
-theirs, as their chunks are cut by vertex number. The zone log gives the count before and after.
+split by the bytes' hash): Smooth Ground shares corners within a mesh only, so two meshes that meet hold the same
+ones, and other geometry repeats some too. Sorted alpha draws keep theirs, as their chunks are cut by vertex number.
+The zone log gives the count before and after.
 
 Sharing adds draws per material. The batching estimate keeps the original 80-byte vertex weight so the smaller
 GPU layout does not expand previously shared meshes. To keep small props in the merged batches, a model needs at least four copies
@@ -3585,6 +3586,10 @@ A zone with less than 250,000 square units of level ground gets none. The render
 non-scrolling ground material to draw the hills. When none qualifies, as in zones made entirely of heightmap
 tiles, it retains the measurements and skips the grid, erosion, cache access and distant mesh.
 
+Smoothed ground gives millions of triangles to measure, so this, the grid below and the land's materials run on up to
+4 threads (`render::horizon_threads`, at most half the hardware's), each on a run of the triangles, joined in order:
+the same bits on any number. The renderer frees the triangles as soon as the land stands.
+
 #### Horizon hills: the grid
 
 The terrain (less geometry more than 4000 units past the level ground) is laid on 64-unit squares. Terrain in a square
@@ -3877,6 +3882,10 @@ read it (`release_drawn_ground`); a later reader fails rather than use the coars
   of the ground that collision, feet and the server's spawn heights are measured on. Outlines change little; the
   shading changes most.
 - **Attributes:** UVs, vertex colours and detail passes are interpolated over the original triangle.
+- **Vertices:** triangles round a corner share its vertex where all of it agrees; of the file's own vertices only those
+  that a triangle left alone uses are taken over.
+- **Threads:** the normals, the edges and the cutting run on up to 4 threads (at most half the hardware's). The result
+  is the same bit for bit on any number.
 - **Cost:** about 40 ms more on a large zone's load, and about 0.2 ms a frame (some 3.5 times the zone triangles,
   mostly in the shadow cascades).
 
