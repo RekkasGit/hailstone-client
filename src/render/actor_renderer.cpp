@@ -59,16 +59,6 @@ constexpr std::uint32_t kActorSetBindings = kActorSetBuffers + 1;
 constexpr int kMaxDressDefer = 30;
 
 
-struct GpuVertex {
-    glm::vec3 position;
-    glm::vec3 normal;
-    glm::vec2 uv;
-    std::array<std::uint16_t, 4> bones;
-    glm::vec4 weights;
-    glm::vec2 uv2;
-    std::uint32_t tangent; // assets/mesh_tangents.h, packed (R8G8B8A8_SNORM), in the vertex's skin space; 0: none
-};
-
 // The push block and the view records: render/actor_constants.h, shaders/actor_view.glsl. AMD keeps a push block of
 // 13 dwords or less in registers; a larger one is copied to memory for every draw that changes it.
 constexpr std::size_t kMaxRegisterPushBytes = 13 * 4;
@@ -528,28 +518,19 @@ bool ActorRenderer::write_lamp_records(const FrameInfo& frame) {
     stats_.lamps = {};
     stats_.lamp_ms = 0.0;
     std::byte* mapped = lamp_mapped_[frame.frame_slot];
-    if (!mapped || vk_.scene_options().actor_lamps != ActorLampLight::Fast || !frame.particle_lamps ||
-        lighting_.params.x < 0.5f || !(lighting_.vision.w > 0.0f))
+    if (!mapped || !actor_lamp_records_apply(vk_.scene_options().actor_lamps, frame.particle_lamps != nullptr, lighting_))
         return false;
     const auto t0 = std::chrono::steady_clock::now();
     const ParticleLampGrid& zone = *frame.particle_lamps;
     const ActorLampScene scene = actor_lamp_scene(zone.grid, zone.lights,
                                                   lamp_sum_.linear_colors(zone.lights, lighting_.vision.w),
                                                   frame.shadowed_lamps, lighting_);
-    // The table is read only at the bone offsets drawn this frame, each written here: a record, or none.
-    auto* table = reinterpret_cast<std::uint32_t*>(mapped);
-    auto* records = reinterpret_cast<ActorLampRecord*>(mapped + kActorLampTableBytes);
-    std::uint32_t used = 0;
-    for (const Prepared& p : prepared_) {
-        if (!p.gpu || p.bone_offset >= kActorLampSlots) continue;
-        std::uint32_t record = kNoActorLampRecord;
-        if (used < kMaxActorLampRecords &&
-            lamp_sum_.build(scene, p.center, p.radius, p.bone_offset, lamp_record_, stats_.lamps)) {
-            std::memcpy(&records[used], &lamp_record_, sizeof(ActorLampRecord));
-            record = used++;
-        }
-        table[p.bone_offset] = record;
-    }
+    const std::uint32_t used = write_actor_lamp_records(
+        lamp_sum_, scene, reinterpret_cast<std::uint32_t*>(mapped), mapped + kActorLampTableBytes, lamp_record_,
+        stats_.lamps, [&](auto&& visit) {
+            for (const Prepared& p : prepared_)
+                if (p.gpu && p.bone_offset < kActorLampSlots) visit(p.center, p.radius, p.bone_offset);
+        });
     vk_check(vmaFlushAllocation(vk_.allocator(), lamp_buffers_[frame.frame_slot].allocation, 0,
                                 kActorLampTableBytes + sizeof(ActorLampRecord) * used),
              "flush actor lamp records");
@@ -687,18 +668,6 @@ std::optional<std::uint32_t> ActorRenderer::add_texture(UploadBatch& upload, con
     return static_cast<std::uint32_t>(textures_.size() - 1);
 }
 
-std::string ActorRenderer::TextureRef::key() const {
-    auto id = assets::texture_identity(name, item_archive);
-    if (map) id += *map == assets::TextureMap::Normal ? "#n" : "#r";
-    else if (environment) id += "#env";
-    else if (use == TextureUse::Data) id += "#data";
-    else {
-        if (masked) id += "#m";
-        if (use == TextureUse::OpaqueColor) id += "#o";
-    }
-    return id;
-}
-
 ActorRenderer::ReadTexture ActorRenderer::read_texture(const assets::CharacterLibrary& library, const TextureRef& ref, bool stream) {
     ReadTexture t;
     {
@@ -794,85 +763,8 @@ const assets::CharacterMesh& ActorRenderer::default_mesh(const assets::Character
 ActorRenderer::MeshPlan ActorRenderer::plan_mesh(const assets::CharacterMesh& model) {
     MeshPlan plan;
     plan.equipment = equipment_boxes(model);
-    std::vector<GpuVertex> vertices;
-    vertices.reserve(model.vertices.size());
-    for (const auto& v : model.vertices)
-        vertices.push_back({v.position, v.normal, v.uv, v.bones, v.weights, v.uv2, assets::pack_tangent(v.tangent)});
-    auto bytes = std::as_bytes(std::span(vertices));
-    plan.vertices.assign(bytes.begin(), bytes.end());
-    for (const auto& p : model.parts) {
-        const auto& m = model.materials[p.material];
-        if (m.blend == assets::BlendMode::Invisible || m.frames.empty()) continue;
-        MeshPlan::PartPlan pp;
-        Part& part = pp.part;
-        part.first_index = p.first_index;
-        part.index_count = p.index_count;
-        part.tint = p.material < model.tints.size() ? model.tints[p.material] : 0;
-        part.armor = m.armor;
-        part.two_sided = m.two_sided;
-        MaterialState st = material_state(m);
-        for (const auto& frame : m.frames)
-            pp.frames.push_back({frame, st.masked_texture,
-                                 st.alpha_unused() ? TextureUse::OpaqueColor : TextureUse::Color, std::nullopt});
-        part.frame_delay_ms = m.frame_delay_ms;
-        if (!m.tint_layer.empty()) pp.texture2 = TextureRef{m.tint_layer, false, TextureUse::Color, std::nullopt};
-        pp.normal = {m.frames.front(), false, TextureUse::Data, assets::TextureMap::Normal};
-        pp.rough = {m.frames.front(), false, TextureUse::Data, assets::TextureMap::Roughness};
-        const bool lava = actor_lava_surface(m.eqg_shader);
-        const bool lava2 = m.eqg_shader == assets::EqgShader::Lava2;
-        const bool banner = m.banner_base_tint != 0;
-        auto kind = ActorMaterial::Plain;
-        if (st.lit && m.blend == assets::BlendMode::Opaque && !banner && !lava &&
-            m.eqg_shader != assets::EqgShader::WaterFall) {
-            kind = actor_material(m.frames.front());
-            if (kind == ActorMaterial::Plain) kind = actor_material(m.name);
-        }
-        part.native_surface = has_actor_surface(m.effect) || m.eqg_shader == assets::EqgShader::WaterFall || lava ||
-                              banner || m.animation || m.additive_by_alpha;
-        if (part.native_surface || kind != ActorMaterial::Plain) {
-            part.surface = actor_surface(m.effect, 0, 0);
-            part.surface.slots.z |= static_cast<unsigned>(kind) << 11;
-            if (m.animation) {
-                part.surface.slots.z |= kActorSurfaceAnimated;
-                part.animation = m.animation;
-            }
-            if (m.additive_by_alpha) part.surface.slots.z |= kActorSurfaceAlphaAdd;
-            pp.packed_normal = m.effect.packed_normal || lava2;
-            pp.glow = m.effect.glow || lava2;
-            if (!m.effect.normal_map.empty())
-                pp.native_normal = TextureRef{m.effect.normal_map, false, TextureUse::Data, std::nullopt};
-            if (!lava2 && m.effect.reflective && !m.effect.textures.empty() && !m.effect.textures[0].empty())
-                pp.auxiliary_surface = TextureRef{m.effect.textures[0], false, TextureUse::Color, std::nullopt, true};
-            if (banner) {
-                part.surface.slots.z |= kActorSurfaceBanner;
-                part.surface.slots.w = m.banner_base_tint;
-            } else if (actor_takes_coverage(m)) {
-                pp.coverage = TextureRef{m.effect.coverage_map, false, TextureUse::OpaqueColor, std::nullopt};
-            }
-            if (m.eqg_shader == assets::EqgShader::WaterFall) part.surface.slots.z |= kActorSurfaceWaterFall;
-            if (lava) {
-                part.surface.slots.z |= lava2 ? kActorSurfaceLava2 : kActorSurfaceLava;
-                if (!m.effect.textures.empty() && !m.effect.textures[0].empty())
-                    pp.secondary = TextureRef{m.effect.textures[0], false, TextureUse::OpaqueColor, std::nullopt};
-                if (m.effect.textures.size() > 1 && !m.effect.textures[1].empty())
-                    pp.native_normal = TextureRef{m.effect.textures[1], false, TextureUse::Data, std::nullopt};
-                if (lava2 && m.effect.textures.size() > 2 && !m.effect.textures[2].empty())
-                    pp.auxiliary_surface = TextureRef{m.effect.textures[2], false, TextureUse::Data, std::nullopt};
-            }
-        }
-        if (m.item_archive) {
-            for (auto& frame : pp.frames) frame.item_archive = m.item_archive;
-            pp.normal.item_archive = pp.rough.item_archive = m.item_archive;
-            for (auto* ref : {&pp.texture2, &pp.native_normal, &pp.auxiliary_surface, &pp.coverage, &pp.secondary})
-                if (*ref) (*ref)->item_archive = m.item_archive;
-        }
-        part.pass = static_cast<Pass>(st.pass);
-        part.alpha_ref = st.alpha_ref;
-        part.opacity = st.opacity;
-        part.fog = st.fog;
-        part.lit = st.lit;
-        plan.parts.push_back(std::move(pp));
-    }
+    plan.vertices = actor_vertex_bytes(model);
+    plan.parts = plan_actor_parts(model);
     return plan;
 }
 
@@ -908,44 +800,11 @@ const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMes
         g.capacity_blocked = g.capacity_blocked || texture_slots_.at(ref.key()).capacity_blocked;
         return slot;
     };
-    for (auto& pp : plan.parts) {
-        Part part = pp.part;
-        for (const auto& frame : pp.frames) part.frames.push_back(resolve(frame));
-        part.texture = part.frames.front();
-        if (pp.texture2) {
-            const auto slot = resolve(*pp.texture2);
-            if (slot != 0 || (part.surface.slots.z & kActorSurfaceBanner) == 0) part.texture2 = slot;
-        }
-        part.normal_map = resolve(pp.normal);
-        part.rough_map = resolve(pp.rough);
-        if (pp.native_normal) part.surface.slots.x = resolve(*pp.native_normal);
-        if (pp.auxiliary_surface) part.surface.slots.y = resolve(*pp.auxiliary_surface);
-        if (pp.coverage) {
-            part.surface.slots.w = resolve(*pp.coverage);
-            if (part.surface.slots.w != 0) part.surface.slots.z |= kActorSurfaceCoverage;
-        }
-        if (pp.secondary) part.surface.slots.w = resolve(*pp.secondary);
-        if (part.surface.slots.x != 0) {
-            if (pp.packed_normal) part.surface.slots.z |= kActorSurfacePackedNormal | kActorSurfaceSpecular;
-            if (pp.glow) part.surface.slots.z |= kActorSurfaceGlow;
-        }
-        // A missing optional map keeps the pack normal / unreflected surface; slot zero is the white placeholder.
-        if (pp.auxiliary_surface && pp.auxiliary_surface->environment && part.surface.slots.y != 0 &&
-            part.surface.params.z > 0.0f)
-            part.surface.slots.z |= kActorSurfaceReflective;
-        g.parts.push_back(part);
-    }
+    for (auto& pp : plan.parts) g.parts.push_back(resolve_actor_part(pp, resolve));
     std::stable_sort(g.parts.begin(), g.parts.end(), [](const Part& a, const Part& b) { return a.pass < b.pass; });
     g.pass_offsets = pass_offsets_of(g.parts);
-    {
-        std::vector<ShadowPart> shadow_parts;
-        shadow_parts.reserve(g.parts.size());
-        for (const Part& part : g.parts)
-            shadow_parts.push_back({part.first_index, part.index_count, part.pass == Pass::Opaque, part.alpha_ref});
-        g.shadow_draws = shadow_draws_of(shadow_parts);
-        g.hides_parts =
-            std::any_of(g.parts.begin(), g.parts.end(), [](const Part& part) { return part.animation != nullptr; });
-    }
+    g.shadow_draws = actor_shadow_draws(g.parts);
+    g.hides_parts = std::any_of(g.parts.begin(), g.parts.end(), [](const Part& part) { return part.animation != nullptr; });
     g.used = true;
     g.last_frame = vk_.frames_begun();
     g.last_ms = now_ms_;
@@ -1449,15 +1308,6 @@ ActorPassRange actor_phase_passes(ActorPhase phase) {
     return {0, 3};
 }
 
-bool actor_needs_pose(const Frustum* view, const glm::vec3& center, float radius, bool sun,
-                      const glm::vec3& shadow_from, float shadow_reach, const PointShadowReach& points,
-                      bool* visible) {
-    const bool seen = !view || box_in_frustum(*view, sphere_box(center, radius));
-    if (visible) *visible = seen;
-    return seen || ((sun || points.reaches(center, radius)) &&
-                    (shadow_reach <= 0.0f || glm::length(center - shadow_from) - radius <= shadow_reach));
-}
-
 void ActorRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                          const game::ViewDistance& view, std::span<const ActorDraw> actors) {
     stream_eye_ = camera_pos;
@@ -1665,8 +1515,6 @@ void ActorRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, co
     }
     view.fog = glm::vec4(kNoFogStart, kNoFogEnd, kNoFogStart, kNoFogEnd);
     if (!bind_view(frame, view)) return;
-    ActorPush pc{};
-    pc.material.y = 1.0f; // opacity
     // Only the spawns that can reach the cascade (its clip volume, as the zone's chunks), with the sphere the lights'
     // cubes test them by.
     const Frustum frustum = frustum_from(view.view_proj);
@@ -1683,10 +1531,8 @@ void ActorRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, co
                 vkCmdBindIndexBuffer(cmd, p.gpu->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
                 bound = true;
             }
-            pc.texture = animated_texture_slot(part.frames, part.texture, texture_time_ms_, part.frame_delay_ms);
-            pc.material.z = p.surface_offset ? static_cast<float>(p.surface_offset + part_index) : 0.0f;
-            pc.bone_offset = p.bone_offset;
-            pc.material.x = part.alpha_ref;
+            const auto surface = p.surface_offset ? p.surface_offset + static_cast<std::uint32_t>(part_index) : 0u;
+            const ActorPush pc = actor_shadow_push(part, p.bone_offset, surface, texture_time_ms_);
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
             vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
@@ -1741,8 +1587,6 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
     view.fog_color = glm::vec4(light, radius);
     view.camera_pos = glm::vec4(kPointShadowFaceScale, kPointShadowNear, 0.0f, 0.0f);
     if (!bind_view(frame, view)) return;
-    ActorPush pc{};
-    pc.tint = face;
     for (const std::size_t i : point_casters_[face]) {
         const Prepared& p = prepared_[i];
         // Its bounds, grown as point_shadow_hidden grows them for the shaders' rounding.
@@ -1758,10 +1602,10 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
                 vkCmdBindIndexBuffer(cmd, p.gpu->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
                 bound = true;
             }
-            pc.texture = animated_texture_slot(part.frames, part.texture, texture_time_ms_, part.frame_delay_ms);
-            pc.material.z = p.surface_offset ? static_cast<float>(p.surface_offset + part_index) : 0.0f;
-            pc.bone_offset = p.bone_offset;
-            pc.material.x = part.alpha_ref;
+            const auto surface = p.surface_offset ? p.surface_offset + static_cast<std::uint32_t>(part_index) : 0u;
+            ActorPush pc = actor_shadow_push(part, p.bone_offset, surface, texture_time_ms_);
+            pc.tint = face;
+            pc.material.y = 0.0f; // actor_point_shadow.frag reads no opacity
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
             vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
@@ -1780,47 +1624,6 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
     }
 }
 
-std::vector<ActorRenderer::ShadowDraw> ActorRenderer::shadow_draws_of(std::span<const ShadowPart> parts) {
-    std::vector<ShadowDraw> out;
-    bool joinable = false; // the last draw is untextured and may take the next part
-    for (std::size_t i = 0; i < parts.size(); ++i) {
-        const ShadowPart& part = parts[i];
-        if (!part.opaque) {
-            joinable = false;
-            continue;
-        }
-        // The shaders' own test (pc.material.x > 0.0): a negative or NaN alpha_ref reads no texture either.
-        const bool textured = part.alpha_ref > 0.0f;
-        if (joinable && !textured && out.back().first_index + out.back().index_count == part.first_index) {
-            out.back().index_count += part.index_count;
-            continue;
-        }
-        out.push_back({part.first_index, part.index_count, static_cast<std::uint32_t>(i)});
-        joinable = !textured;
-    }
-    return out;
-}
-
-void ActorRenderer::opaque_order(std::span<const glm::vec3> centers, std::span<const std::uint32_t> ids,
-                                 const glm::vec3& camera, std::vector<std::size_t>& order) {
-    order.resize(centers.size());
-    std::iota(order.begin(), order.end(), std::size_t{0});
-    const bool by_id = ids.size() == centers.size();
-    // A NaN would break the sort's ordering: such a centre counts as infinitely far.
-    const auto distance2 = [&](std::size_t i) {
-        const glm::vec3 d = centers[i] - camera;
-        const float d2 = glm::dot(d, d);
-        return std::isfinite(d2) ? d2 : std::numeric_limits<float>::infinity();
-    };
-    // A total order (distance, id, index), so std::sort needs no stable buffer and gives one answer.
-    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-        const float da = distance2(a), db = distance2(b);
-        if (da != db) return da < db;
-        if (by_id && ids[a] != ids[b]) return ids[a] < ids[b];
-        return a < b;
-    });
-}
-
 void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                            const game::ViewDistance& view, int first_pass, int end_pass) {
     static_assert(static_cast<int>(Pass::Opaque) == 0 && static_cast<int>(Pass::Blended) == 1 &&
@@ -1834,7 +1637,6 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
     pass_view.fog = glm::vec4(view.fog_start, view.fog_end, kNoFogStart, kNoFogEnd);
     pass_view.camera_pos = glm::vec4(camera_pos, 0.0f);
     if (!bind_view(frame, pass_view)) return;
-    ActorPush pc{};
     bool bound_set = false;
     int bound_pipeline = -1;
     // Character Lamp Light, Fast: its pipelines in a frame whose records upload_lighting wrote.
@@ -1881,15 +1683,8 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
             vkCmdSetFrontFace(cmd, want_front);
             front = static_cast<int>(want_front);
         }
-        pc.texture = animated_texture_slot(part.frames, part.texture, texture_time_ms_, part.frame_delay_ms) |
-                     part.rough_map << 16;
-        pc.tint = part.armor ? boosted_dye(part.tint, dye_boost_) : part.tint;
-        pc.texture2 = (part.texture2 == 0xffffffffu ? 0xffffu : part.texture2) | part.normal_map << 16;
         const auto surface = p.surface_offset != 0 ? p.surface_offset + static_cast<std::uint32_t>(part_index) : 0u;
-        pc.bone_offset = p.bone_offset;
-        pc.material = glm::vec4(part.alpha_ref, part.opacity * p.alpha,
-                                actor_surface_token(surface, part.lit, part.fog),
-                                actor_part_flags(part.fog, part.armor));
+        const ActorPush pc = actor_part_push(part, p.bone_offset, surface, p.alpha, texture_time_ms_, dye_boost_);
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                            &pc);
         vkCmdDrawIndexed(cmd, part.index_count, 1, part.first_index, 0, 0);
@@ -2398,15 +2193,15 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr},
     };
-    VkVertexInputBindingDescription vb{0, sizeof(GpuVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+    VkVertexInputBindingDescription vb{0, sizeof(ActorVertex), VK_VERTEX_INPUT_RATE_VERTEX};
     VkVertexInputAttributeDescription attrs[] = {
-        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GpuVertex, position)},
-        {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GpuVertex, normal)},
-        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GpuVertex, uv)},
-        {3, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(GpuVertex, bones)},
-        {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuVertex, weights)},
-        {5, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GpuVertex, uv2)},
-        {6, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(GpuVertex, tangent)},
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ActorVertex, position)},
+        {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ActorVertex, normal)},
+        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ActorVertex, uv)},
+        {3, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(ActorVertex, bones)},
+        {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ActorVertex, weights)},
+        {5, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ActorVertex, uv2)},
+        {6, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(ActorVertex, tangent)},
     };
     VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vi.vertexBindingDescriptionCount = 1;

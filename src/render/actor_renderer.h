@@ -40,6 +40,7 @@
 #include "render/actor_surface.h"
 #include "render/actor_animate.h"
 #include "render/actor_palette.h"
+#include "render/actor_parts.h"
 #include "render/actor_surface_table.h"
 #include "render/culling.h"
 #include "render/gpu.h"
@@ -83,12 +84,6 @@ enum class ActorPhase : std::uint8_t { All, Opaque, Translucent };
 // The passes [first, end) `phase` records.
 struct ActorPassRange { int first = 0, end = 3; };
 ActorPassRange actor_phase_passes(ActorPhase phase);
-
-// Pose for the camera (null: always) or a shadow within the shadow clip. Without the sun, an offscreen
-// actor needs a GPU pose only for a light whose active sphere it reaches. Attachments pose on demand.
-bool actor_needs_pose(const Frustum* view, const glm::vec3& center, float radius, bool sun,
-                      const glm::vec3& shadow_from, float shadow_reach, const PointShadowReach& points = {},
-                      bool* visible = nullptr);
 
 class ActorRenderer {
 public:
@@ -307,62 +302,24 @@ public:
                                          std::uint64_t prepared_frame, std::uint64_t frames_begun, std::uint32_t id,
                                          std::uint64_t frame, glm::mat4& world);
     static ActorDraw render_pose(const game::Spawn& spawn, const assets::CharacterModel& model, const game::HeightTables* tables);
-    // A model's part boundaries by pass (opaque, blended, additive) from its parts sorted by pass: the parts of pass p
-    // are [offsets[p], offsets[p + 1]).
+    // The shared pass helpers (render/actor_parts.h), by their old names here.
     template <class Parts>
-    static std::array<std::size_t, 4> pass_offsets_of(const Parts& parts) {
-        std::array<std::size_t, 4> offsets{};
-        for (const auto& part : parts) ++offsets[static_cast<std::size_t>(part.pass) + 1];
-        for (std::size_t i = 1; i < offsets.size(); ++i) offsets[i] += offsets[i - 1];
-        return offsets;
-    }
-    // The parts drawn in `pass` (0 opaque, 1 blended, 2 additive): a faded actor draws its opaque parts in the
-    // blended pass, ahead of its blended ones and in the same order, and none in the opaque pass. `fading_parts`, an
-    // actor some of whose opaque parts may fade (a surface table of animated parts): the blended pass runs over its
-    // opaque parts too, for part_in_pass to pick them.
+    static std::array<std::size_t, 4> pass_offsets_of(const Parts& parts) { return actor_pass_offsets(parts); }
     static std::pair<std::size_t, std::size_t> pass_part_range(const std::array<std::size_t, 4>& offsets, int pass,
                                                                bool faded, bool fading_parts = false) {
-        const auto p = static_cast<std::size_t>(pass);
-        std::size_t first = offsets[p], end = offsets[p + 1];
-        if (faded && pass == 0) end = first;
-        if ((faded || fading_parts) && pass == 1) first = 0;
-        return {first, end};
+        return actor_pass_part_range(offsets, pass, faded, fading_parts);
     }
-    // A shadow pass's draws for a mesh (draw_shadow, draw_point_shadow): one per opaque part, but consecutive parts
-    // that read no texture there and whose index ranges join are one draw. The shadow shaders read the texture only
-    // for alpha_ref above 0 (actor_shadow.frag, actor_point_shadow.frag); nothing else they read differs between
-    // parts (the bone offset is the instance's, the pipeline has no culling), so a joined draw rasterises the same
-    // triangles in the same order. Made once per mesh, in its parts' order.
-    struct ShadowPart {
-        std::uint32_t first_index = 0, index_count = 0;
-        bool opaque = false; // in the opaque pass: the shadows draw no other
-        float alpha_ref = 0.0f;
-    };
-    struct ShadowDraw {
-        std::uint32_t first_index = 0, index_count = 0;
-        std::uint32_t part = 0; // its first part: the texture and alpha test it is pushed with
-    };
-    static std::vector<ShadowDraw> shadow_draws_of(std::span<const ShadowPart> parts);
-    // The order record draws the opaque pass in: the instances' indexes by their centres' distance from `camera`,
-    // nearest first, so a character in front fills the depth first and the ones behind it are not shaded where it
-    // covers them. Ties go by spawn id (`ids`, one per centre; empty: none), then by index: the same every frame and
-    // every run. A centre whose distance is not finite goes last. Only the opaque pass: the blended and additive ones
-    // keep prepared_'s order, which the picture depends on.
+    using ShadowPart = ActorShadowPart;
+    using ShadowDraw = ActorShadowDraw;
+    static std::vector<ShadowDraw> shadow_draws_of(std::span<const ShadowPart> parts) { return actor_shadow_draws(parts); }
     static void opaque_order(std::span<const glm::vec3> centers, std::span<const std::uint32_t> ids,
-                             const glm::vec3& camera, std::vector<std::size_t>& order);
-    // record sweeps the opaque pass once per rasteriser state, each sweep in opaque_order, instead of setting the
-    // cull mode and front face part by part: on AMD each change rolls the GPU context, and hundreds of rolls a frame
-    // stalled the pass. The groups, in drawing order: one-sided parts of EQ-wound meshes, one-sided parts of EQG
-    // (mirrored) meshes, then all two-sided parts, whose front face nothing reads (no culling; the actor shaders read
-    // no gl_FrontFacing, the pipelines have no stencil or depth bias). Only depth ties between a part of one group
-    // and a part of another can tell this order from the per-character one.
-    static constexpr int kOpaqueStateGroups = 3;
-    static int opaque_state_group(bool two_sided, bool eqg) { return two_sided ? 2 : eqg ? 1 : 0; }
-    // Whether a part in pass_part_range's range for `pass` is drawn there: an opaque part fading on its own
-    // (`part_faded`: an M2 batch's alpha under kActorSurfaceFadedAlpha) in the blended pass alone, ahead of the
-    // blended parts as a faded actor's opaque parts are; any other in its range.
+                             const glm::vec3& camera, std::vector<std::size_t>& order) {
+        actor_opaque_order(centers, ids, camera, order);
+    }
+    static constexpr int kOpaqueStateGroups = kActorOpaqueStateGroups;
+    static int opaque_state_group(bool two_sided, bool eqg) { return actor_opaque_state_group(two_sided, eqg); }
     static bool part_in_pass(int pass, bool opaque_part, bool actor_faded, bool part_faded) {
-        return actor_faded || !opaque_part || part_faded == (pass != 0);
+        return actor_part_in_pass(pass, opaque_part, actor_faded, part_faded);
     }
     // The pose prepare_spawns keeps for a spawn it does not draw (render_attempt_transform's `undrawn`): its own
     // render pose, seated on its mount when the mount was drawn this attempt (`drawn`). False, leaving `world` alone,
@@ -459,28 +416,8 @@ private:
     // lamps lit. False, nothing written, elsewhere: the draws take the exact pipelines.
     bool write_lamp_records(const FrameInfo& frame);
     void write_buffer(std::size_t slot, std::uint32_t binding, VkBuffer buffer);
-    enum class Pass : std::uint8_t { Opaque, Blended, Additive };
-    struct Part {
-        std::uint32_t first_index = 0;
-        std::uint32_t index_count = 0;
-        std::uint32_t texture = 0;
-        std::vector<std::uint32_t> frames;
-        std::uint32_t frame_delay_ms = 0;
-        Pass pass = Pass::Opaque;
-        float alpha_ref = 0.0f;
-        float opacity = 1.0f;
-        std::uint32_t tint = 0; // 0xAARRGGBB, high byte 0 = none
-        std::uint32_t texture2 = 0xffffffffu; // SkinMeshLuclin's tinted second layer, or none
-        std::uint32_t normal_map = 0, rough_map = 0; // a texture pack's maps' slots (0 = none)
-        ActorSurface surface; // native EQG armor maps and highlight; other materials keep the old path
-        bool native_surface = false;
-        // An M2 batch's colour, transparency and texture motion, sampled into its surface record each frame.
-        std::shared_ptr<const assets::MaterialAnimation> animation;
-        bool two_sided = false;
-        bool fog = true;
-        bool lit = true;
-        bool armor = false; // assets::Material::armor: Armor Minimum Brightness and Dye Boost apply
-    };
+    using Pass = ActorPass;
+    using Part = ActorPart; // render/actor_parts.h, shared with the Direct3D 12 path
     struct GpuModel {
         Buffer vertices;
         Buffer indices;
@@ -535,16 +472,7 @@ private:
     // An instance's placement.
     static glm::mat4 instance_matrix(const ActorDraw& a) { return actor_draw_matrix(a); }
 
-    // A texture a part draws with, and how it is read (a colour texture, or a texture pack's map of `name`).
-    struct TextureRef {
-        std::string name;
-        bool masked = false;
-        TextureUse use = TextureUse::Color;
-        std::optional<assets::TextureMap> map;
-        bool environment = false; // a DDS cube converted to an octahedral 2D texture
-        std::shared_ptr<const std::string> item_archive{};
-        std::string key() const; // texture_slots_'s
-    };
+    using TextureRef = ActorTextureRef;
     // A texture read for the GPU: the image as it goes up as `use` (a colour texture's mips built already), or
     // nullopt with the reason; and the names reading it looked up in the library.
     struct ReadTexture {
@@ -557,14 +485,7 @@ private:
     // The CPU half of putting a mesh on the GPU: its vertices as the shaders take them, its parts with the textures
     // they name, and the textures read for it so far (by TextureRef::key).
     struct MeshPlan {
-        struct PartPlan {
-            Part part; // all but its texture slots
-            bool packed_normal = false, glow = false;
-            std::vector<TextureRef> frames;
-            TextureRef normal, rough;
-            std::optional<TextureRef> texture2;
-            std::optional<TextureRef> native_normal, auxiliary_surface, coverage, secondary;
-        };
+        using PartPlan = ActorPartPlan; // render/actor_parts.h
         std::vector<std::byte> vertices;
         std::vector<EquipmentBox> equipment;
         std::vector<PartPlan> parts;

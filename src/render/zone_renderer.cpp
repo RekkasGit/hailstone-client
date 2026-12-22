@@ -2359,21 +2359,8 @@ void ZoneRenderer::prepare_light_grid(Prepared& prep, const assets::Zone& zone, 
     grid = build_light_grid(zone.lights);
     prep.particle_lamps.lights = zone.lights;
     prep.lamp_keys = shadow_keys ? point_shadow_keys(zone.lights) : std::vector<float>(zone.lights.size(), 0.0f);
-    const std::vector<float>& keys = prep.lamp_keys;
-    struct Header { glm::vec4 grid; glm::uvec4 dims; };
-    std::vector<std::byte>& lights = prep.lights;
-    lights.resize(sizeof(Header));
-    Header h{glm::vec4(grid.origin, 1.0f / grid.cell, 0.0f),
-             glm::uvec4(grid.width, grid.height, static_cast<std::uint32_t>(zone.lights.size()), 0u)};
-    std::memcpy(lights.data(), &h, sizeof(h));
-    for (std::size_t i = 0; i < zone.lights.size(); ++i) {
-        const auto& l = zone.lights[i];
-        GpuPointLight g{glm::vec4(l.position, l.radius), glm::vec4(l.color, keys[i])};
-        const auto* b = reinterpret_cast<const std::byte*>(&g);
-        lights.insert(lights.end(), b, b + sizeof(g));
-    }
-    if (grid.cells.empty()) grid.cells.emplace_back(0u, 0u);
-    if (grid.indices.empty()) grid.indices.push_back(0u);
+    prep.lights = light_grid_lights(grid, zone.lights, prep.lamp_keys);
+    pad_light_grid(grid);
     if (grid.width) log::info("zone renderer: {} lights in a {}x{} grid of {:.0f}-unit cells", zone.lights.size(),
                               grid.width, grid.height, grid.cell);
 }

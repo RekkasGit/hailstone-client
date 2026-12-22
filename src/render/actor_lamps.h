@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -104,6 +105,13 @@ inline constexpr std::size_t kActorLampBufferBytes =
 // baked_to_linear(color x strength) x 2.5, the shader's expression on the CPU.
 glm::vec3 actor_lamp_linear(const glm::vec3& color, float strength);
 
+// shaders/light_grid.glsl's LampConstants without zone_lamps.comp, for a renderer that does not run it (the Direct3D 12
+// module): each scene light's colour as modern_light_linear gives it (kMaxSceneLights vec4s, rgb), then two vec4s per
+// zone light: `zone` (zone.frag's lamp loop, which the characters do not read: zero) and `lit`, local_lamps' colour at
+// vision.w (actor_lamp_linear) with its radius squared (0 without a radius). The expressions are the shader's on the
+// CPU, so a value can differ from zone_lamps.comp's in its last bits.
+std::vector<glm::vec4> actor_lamp_constants(std::span<const assets::PointLight> lights, const SceneLighting& lighting);
+
 // shaders/lighting.glsl light_pool: a point light's falloff at squared distance `d2` inside its radius `r`.
 float actor_lamp_pool(float d2, float r);
 
@@ -162,6 +170,33 @@ private:
     std::vector<glm::vec3> colors_; // the colours linear_ was made of
     float linear_strength_ = -1.0f;
 };
+
+// Whether a frame's characters take records (Fast) under `lighting` (render/scene_lighting.h): the setting is Fast,
+// the zone's grid is there, the lighting is modern and the lamps are lit (vision.w). Otherwise no records are written
+// and the draws take the exact pipelines.
+bool actor_lamp_records_apply(ActorLampLight mode, bool grid, const SceneLighting& lighting);
+
+// The frame's records buffer (shaders/actor_lamps.glsl ActorLamps), written for the instances drawn this frame:
+// `instances(visit)` calls visit(root, radius, bone_offset) for each, with a bone offset under kActorLampSlots. Each
+// one's entry of `table` (kActorLampSlots of them) is set, to its record's number or kNoActorLampRecord; the records
+// go one after another to `records` (room for kMaxActorLampRecords), each built in `scratch` and copied whole, so
+// `records` may be write-only memory. Returns how many records were written. The table is read only at the bone
+// offsets drawn this frame, each written here.
+template <class Instances>
+std::uint32_t write_actor_lamp_records(ActorLampSum& sum, const ActorLampScene& scene, std::uint32_t* table,
+                                       std::byte* records, ActorLampRecord& scratch, ActorLampCounts& counts,
+                                       Instances&& instances) {
+    std::uint32_t used = 0;
+    instances([&](const glm::vec3& root, float radius, std::uint32_t bone_offset) {
+        std::uint32_t record = kNoActorLampRecord;
+        if (used < kMaxActorLampRecords && sum.build(scene, root, radius, bone_offset, scratch, counts)) {
+            std::memcpy(records + sizeof(ActorLampRecord) * used, &scratch, sizeof(ActorLampRecord));
+            record = used++;
+        }
+        table[bone_offset] = record;
+    });
+    return used;
+}
 
 // The share of a lamp `distance` from a character's root (radius `radius`) the pixels work out; the sum takes the
 // rest. 1 within kActorLampNearRadii, 0 past kActorLampNearRadii + kActorLampFadeRadii, linear between.
