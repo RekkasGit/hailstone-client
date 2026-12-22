@@ -584,10 +584,13 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         };
         const auto foliage = [&] {
             scene_pass(*f, "depth copy, flora");
-            if (flora_renderer_ && grass_)
-                rec.add(*f, flora_renderer_.get(), [&](const render::FrameInfo& fr) {
-                    flora_renderer_->draw(fr, vp, camera_.position, t, frame_lighting_, modern);
+            if (flora_renderer_ && grass_) {
+                // frame_sections is the main thread's: a worker job records the grass without them.
+                const bool sections = !rec.active();
+                rec.add(*f, flora_renderer_.get(), [&, sections](const render::FrameInfo& fr) {
+                    flora_renderer_->draw(fr, vp, camera_.position, t, frame_lighting_, modern, sections);
                 });
+            }
             lap.mark(rec.active() ? "flora queued" : "flora draw");
             scene_mark(*f, "depth copy, flora");
         };

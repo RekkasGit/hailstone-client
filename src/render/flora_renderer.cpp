@@ -6,12 +6,14 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 
 #include "assets/texture.h"
 #include "assets/texture_overrides.h"
 #include "assets/zone.h"
 #include "assets/zone_flora.h"
+#include "core/frame_sections.h"
 #include "core/log.h"
 #include "render/lighting_plus.h"
 #include "render/scene_lighting.h"
@@ -166,7 +168,7 @@ void FloraRenderer::set_distant(bool show) { selection_.set_distant(show); }
 void FloraRenderer::regrow(glm::vec2 lo, glm::vec2 hi) { selection_.regrow(lo, hi); }
 
 std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera,
-                                  double seconds, const SceneLighting& lighting, bool modern) {
+                                  double seconds, const SceneLighting& lighting, bool modern, bool sections) {
     const auto& flora = zone_.flora;
     if (flora.empty() || !pipeline_) return 0;
     if (seconds_frame_ != vk_.frames_begun()) {
@@ -178,16 +180,19 @@ std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_
     auto* out = static_cast<GpuPlant*>(mapped_[frame.frame_slot]);
     const bool materials = modern && vk_.scene_options().quality.materials;
     const auto picked = selection_.select(view_proj, camera, materials, lawn_pipeline_ != VK_NULL_HANDLE,
-                                          std::span<GpuPlant>(out, kMaxPlants));
+                                          std::span<GpuPlant>(out, kMaxPlants), sections);
     const std::uint32_t count = picked.plants, total = picked.total;
     if (total == 0) return 0;
+    std::optional<core::frame_sections::Lap> lap;
+    if (sections) lap.emplace();
     vk_check(vmaFlushAllocation(vk_.allocator(), instances_[frame.frame_slot].allocation, 0, sizeof(GpuPlant) * total),
              "flush flora instances");
     lighting_buffers_->write(frame.frame_slot, &lighting, sizeof(SceneLighting));
     const FloraFrame ff = selection_.frame(lighting, modern, materials ? static_cast<std::uint32_t>(vk_.scene_samples()) : 0u);
     frame_buffers_->write(frame.frame_slot, &ff, sizeof(ff));
-    VkCommandBuffer cmd = frame.cmd;
     Push pc = selection_.push(view_proj, seconds, seconds_before_);
+    if (lap) lap->mark("grass upload");
+    VkCommandBuffer cmd = frame.cmd;
     VkDeviceSize offset = 0;
     VkDescriptorSet sets[2] = {sets_[frame.frame_slot], vk_.shadow_set()};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
@@ -208,6 +213,7 @@ std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_
             vkCmdDraw(cmd, lod.vertices(), picked.lawn_count[k], 0, picked.lawn_first[k]);
         }
     }
+    if (lap) lap->mark("grass draw");
     return total;
 }
 

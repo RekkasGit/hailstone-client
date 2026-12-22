@@ -1670,7 +1670,11 @@ Direct3D 12 draws the same plants with the same shaders ("Direct3D 12" above). W
 plants give the temporal resolve no motion of their own.
 
 They take the terrain's colour with `*INHERITVERTEXCOLOR`, write depth in the scene's opaque part, shrink into the
-ground over the reach's last fifth, and cast no shadows.
+ground over the reach's last fifth, and cast no shadows. Drawn on the main thread (in the viewer, or inline in the
+client without `display.parallel_record`), the work is timed as frame sections: Vulkan's grass tiles, grass plants,
+grass upload and grass draw; Direct3D 12 and OpenGL time grass tiles and grass plants, their upload and draw being
+in the renderer module. With `display.parallel_record` the client records Vulkan grass on a worker and adds no grass
+sections.
 
 **Bending** (Hailstone's own): a plant's top bends out and down from the feet of spawns in it, more the nearer: the
 eight spawns nearest the camera within 150 units, each round itself by 0.7 of its size, 3 to 12 units. A spawn more

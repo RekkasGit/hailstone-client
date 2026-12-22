@@ -93,8 +93,9 @@ public:
         std::array<std::uint32_t, kLawnLods.size()> lawn_first{}, lawn_count{};
         std::uint32_t total = 0;
     };
+    // `sections`: time the parts in the main thread's frame sections (off where a recording worker calls it).
     Selected select(const glm::mat4& view_proj, const glm::vec3& camera, bool coverage, bool lawn,
-                    std::span<FloraPlant> out);
+                    std::span<FloraPlant> out, bool sections = true);
     // The frame buffer: the classic lighting's one light, the pushers and the cutout's sample count (0: a hard cut).
     FloraFrame frame(const SceneLighting& lighting, bool modern, std::uint32_t samples) const;
     // The push block at `seconds` (and the last frame's), lod for the lawn's draw `level` (unset for the plants).

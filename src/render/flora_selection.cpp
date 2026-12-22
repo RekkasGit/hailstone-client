@@ -12,6 +12,7 @@
 #include "assets/texture_overrides.h"
 #include "assets/zone.h"
 #include "assets/zone_flora.h"
+#include "core/frame_sections.h"
 #include "core/log.h"
 #include "render/culling.h"
 #include "render/scene_lighting.h"
@@ -135,10 +136,12 @@ void FloraSelection::regrow(glm::vec2 lo, glm::vec2 hi) {
 }
 
 FloraSelection::Selected FloraSelection::select(const glm::mat4& view_proj, const glm::vec3& camera, bool coverage,
-                                                bool lawn, std::span<FloraPlant> out_span) {
+                                                bool lawn, std::span<FloraPlant> out_span, bool sections) {
     Selected selected;
     const auto& flora = zone_.flora;
     if (flora.empty()) return selected;
+    std::optional<core::frame_sections::Lap> lap;
+    if (sections) lap.emplace();
     const std::uint32_t capacity = static_cast<std::uint32_t>(std::min<std::size_t>(out_span.size(), kMaxPlants));
     FloraPlant* out = out_span.data();
     for (auto& level : lawn_) level.clear();
@@ -160,6 +163,7 @@ FloraSelection::Selected FloraSelection::select(const glm::mat4& view_proj, cons
     }
     std::sort(near_tiles_.begin(), near_tiles_.end());
     if (flora.grower) grow_tiles(camera);
+    if (lap) lap->mark("grass tiles");
     for (const auto& [tile_d2, t] : near_tiles_) {
         const auto& tile = flora.tiles[t];
         if (count + lawn_count >= capacity) break;
@@ -249,6 +253,7 @@ FloraSelection::Selected FloraSelection::select(const glm::mat4& view_proj, cons
     }
     selected.plants = count;
     selected.total = total;
+    if (lap) lap->mark("grass plants");
     return selected;
 }
 

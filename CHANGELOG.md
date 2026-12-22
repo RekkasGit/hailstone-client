@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Performance window and `--bench`: the grass work now shows as its own frame sections (grass tiles and grass plants for Direct3D 12 and OpenGL; grass upload and grass draw too with Vulkan on the main thread: the viewer, or the client with `display.parallel_record=0`), and the zone viewer's `--bench` logs each main-thread section's mean after its bench line, largest first.
 - Performance window: the work before each frame (sky clock, pre-game, environment, weather, audio, particles, fog and light, haze, previews) now shows under Prepare instead of Wait, and as its own sections in the Frame sections table and the hitch log.
 - Direct3D 12 (experimental): the grass, flowers and lawn are now drawn as with Vulkan, by the same shaders: blades with their rib and fold, bending away from whoever walks through them, pressed down by steps with Mist and world interactions, the same density and distance, and the sun's shadow on them. They also show with classic lighting, where Direct3D 12 drew no grass before.
 - Direct3D 12 (experimental): the target ring now shows, as with Vulkan: under your target and the raid's assist targets, the isometric camera's move and hover markers, lying on slopes and steps and hidden behind characters and walls (**Target Ring Through Models** shows the hidden part). Before, Direct3D 12 drew no ring.
