@@ -885,6 +885,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
         const auto reflection = [&] {
             // The plain camera first: begin_scene hands it to the scene's shaders for their own motion.
             if (zone_renderer) vk.set_temporal_view(camera.view(), camera.projection(width, height, draw_view.far_plane));
+            if (opts.frame_dt > 0.0f) vk.set_temporal_frame_seconds(opts.frame_dt);
             if (zone_renderer && opts.modern) {
                 const auto projection = camera.projection(width, height, draw_view.far_plane);
                 zone_renderer->prepare_reflection(*f, render::jittered(projection, vk.projection_jitter()) * camera.view(),
