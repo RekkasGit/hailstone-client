@@ -51,6 +51,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             const auto& world = pre_game ? *pre_game_world_ : conn_->world();
             portable_actors_->set_actor_clip(game::actor_clip_distance(actor_clip_plane_, far_plane));
             portable_actors_->set_hidden_spawns(&market_hidden_);
+            portable_actors_->set_camera_view(camera_.view());
             portable_actors_->append(draws, vp, camera_.position, world,
                                      pre_game ? pre_game_hidden_id() : hidden_spawn(), seconds, input.modern);
         }

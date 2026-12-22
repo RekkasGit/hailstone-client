@@ -33,6 +33,9 @@ public:
     // The client's viewer-specific visibility set. Only read during append.
     void set_hidden_spawns(const std::unordered_set<std::uint32_t>* ids);
     void set_actor_clip(float distance);
+    // The camera's view matrix, before append: an M2's billboards (a held item's own bones, a creature's live bones)
+    // turn to it, as with render::ActorRenderer::set_camera_view. Unset, they keep their model's facing.
+    void set_camera_view(const glm::mat4& view);
     void set_player_motion(const PlayerMotion& motion);
     std::optional<bool> jump_animation_playing(std::uint32_t id) const;
 

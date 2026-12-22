@@ -16,6 +16,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "assets/character.h"
+#include "assets/m2/m2.h"
 #include "assets/texture.h"
 #include "core/latest_jobs.h"
 #include "core/log.h"
@@ -558,6 +559,8 @@ struct PortableActors::State {
     std::shared_ptr<const game::HeightTables> tables;
     ActorModelQueue models;
     PlayerMotion player;
+    // The camera's view (set_camera_view): M2 billboards turn to it, an item's own bones and a creature's live ones.
+    std::optional<glm::mat4> camera_view;
     float clip = 0;
     const std::unordered_set<std::uint32_t>* hidden_ids = nullptr;
     std::unordered_map<std::uint32_t, Actor> actors;
@@ -740,12 +743,16 @@ struct PortableActors::State {
             const auto& s = world.spawns.at(id);
             const auto& geometry = *actor.geometry;
             if (s.mount_id) seat(actor, s.mount_id);
+            // As actor_pose_input: an M2 creature's billboards face the camera from where the actor is placed.
+            if (camera_view && !geometry.model->live_bones.empty())
+                actor.pose.view = assets::m2_camera_frame(*camera_view, actor.matrix);
             const glm::vec3 center(actor.matrix[3]);
             if (!box_in_frustum(frustum, sphere_box(center, actor.radius))) continue;
             if (total > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
                 throw std::runtime_error("Actor vertex offset exceeds renderer limit");
             visible.push_back({&geometry, geometry.model.get(), geometry.mesh.get(), &actor.pose,
-                               &actor.matrix, id, total, glm::distance(eye, center)});
+                               &actor.matrix, id, total, glm::distance(eye, center), 1.0f,
+                               camera_view ? &*camera_view : nullptr});
             total += geometry.vertices.size();
         }
         emit(draws, vp, ms, total, modern);
@@ -856,6 +863,7 @@ void PortableActors::set_hidden_spawns(const std::unordered_set<std::uint32_t>* 
 }
 
 void PortableActors::set_actor_clip(float distance) { state_->clip = distance; }
+void PortableActors::set_camera_view(const glm::mat4& view) { state_->camera_view = view; }
 void PortableActors::set_player_motion(const PlayerMotion& motion) { state_->player = motion; }
 
 void PortableActors::poll_models(const std::shared_ptr<const game::HeightTables>& tables) {
