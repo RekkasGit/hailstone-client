@@ -1839,6 +1839,14 @@ The lawn costs about 0.4 ms a frame at the default reach (South Karana, a mid-ra
 
 #### Zone flora: where it grows
 
+**Large zones.** A grower keeps at most `kMaxFloraPieces` (2 million) triangles or parts of them, and holds up to
+`kLandFloraPieces` of those for the land past the edge. Smooth Ground can make more than that of a zone's grass
+textures, so the pieces are then taken from the finest of its coarser levels that fits (`Zone::draw_terrain_levels`;
+the log says the level). Every plant still stands on the ground as drawn: on a coarser level it takes the height and
+slope of the drawn ground under it, no farther up or down than the level's measured error there. A plant that finds no
+ground within that is dropped (counted at debug). Where even the coarsest level is too large, every mesh gives its
+share of triangles and the log warns: the grass is thinner all over rather than missing from part of the zone.
+
 It grows on level ground (45 degrees by default) of a drawn, opaque or cut-out surface, not in or on water or lava.
 
 - It does grow in a zone line's region (a zone line can be a box over a whole field).
