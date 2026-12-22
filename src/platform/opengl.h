@@ -53,6 +53,10 @@ public:
         present_web_frame(context_);
         return true;
     }
+    // Extensions are off until asked for, and go without the GL_ here. For the context that is current.
+    static bool extension(const char* name) {
+        return emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), name + 3);
+    }
     static const char* error() { return SDL_GetError(); }
 
 private:

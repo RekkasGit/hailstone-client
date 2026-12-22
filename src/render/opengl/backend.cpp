@@ -1,7 +1,9 @@
 #include "render/rhi.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -10,7 +12,15 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
+#include "opengl/flora_frag_shader.h"
+#include "opengl/flora_vert_shader.h"
+#include "opengl/lawn_frag_shader.h"
+#include "opengl/lawn_vert_shader.h"
+#include "opengl/lighting_shader.h"
+#include "opengl/ring_frag_shader.h"
+#include "opengl/ring_vert_shader.h"
 #include "opengl/surface_shader.h"
 
 #include "build_info.inc" // generated: this module's own stamp
@@ -28,6 +38,8 @@ constexpr bool kWeb = false;
 constexpr GLenum kContextLost = GL_CONTEXT_LOST;
 #define GL_APIENTRY APIENTRY
 #endif
+// EXT_texture_filter_anisotropic, which every desktop driver and browser has.
+constexpr GLenum kMaxAnisotropy = 0x84FE, kMaxAnisotropyLimit = 0x84FF;
 
 // The host requests a core profile before creating the SDL window. No GL library
 // is linked into the client or module, including for GL 1.x entry points.
@@ -99,6 +111,15 @@ struct Functions {
     GL_ENTRY(DepthFunc);
     GL_ENTRY(BlendFuncSeparate);
     GL_ENTRY(DrawArrays);
+    GL_ENTRY(DrawArraysInstanced);
+    GL_ENTRY(VertexAttribDivisor);
+    GL_ENTRY(VertexAttribIPointer);
+    GL_ENTRY(GetUniformBlockIndex);
+    GL_ENTRY(UniformBlockBinding);
+    GL_ENTRY(BindBufferBase);
+    GL_ENTRY(GenSamplers);
+    GL_ENTRY(BindSampler);
+    GL_ENTRY(SamplerParameteri);
     GL_ENTRY(ReadPixels);
 #undef GL_ENTRY
 };
@@ -228,6 +249,20 @@ void main() {
 }
 )";
 
+// The Vulkan renderer's own shaders for the flora, the lawn and the target ring (cmake/OpenGLShaders.cmake writes them
+// for GLSL 3.30 and GLSL ES 3.00). Their clip space is the RHI's, so each vertex shader's main is called by one that
+// turns the depth round to OpenGL's.
+#define HAILSTONE_SHARED_SHADER                                                                                        \
+    "#version 330 core\n#define HAILSTONE_OPENGL\n#define HAILSTONE_CONVENTIONAL_DEPTH\n"                              \
+    "#define HAILSTONE_DISPLAY_CLASSIC\n"
+#define HAILSTONE_SHARED_VERTEX HAILSTONE_SHARED_SHADER                                                                \
+    "vec4 unpack_unorm4x8(uint v) {\n"                                                                                 \
+    "    return vec4(v & 255u, (v >> 8) & 255u, (v >> 16) & 255u, v >> 24) / 255.0;\n"                                 \
+    "}\n#define main shared_main\n"
+#define HAILSTONE_SHARED_VERTEX_END                                                                                    \
+    "\n#undef main\nvoid main() {\n    shared_main();\n"                                                               \
+    "    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n"
+
 void report(Error& error, const char* message) {
     std::snprintf(error.text, sizeof(error.text), "OpenGL: %s", message);
 }
@@ -242,6 +277,10 @@ struct Program {
     GLuint id = 0;
     GLint transform = -1, light = -1, cutout = -1, env = -1, available = -1;
 };
+
+// A shared shader's program: its uniform blocks are bound to the points below.
+enum Block : GLuint { PushBlock, LightingBlock, FrameBlock, kBlocks };
+constexpr GLuint kFloraShadowUnit = 3; // after the image, shadow and mirror units
 
 struct Target {
     GLuint fbo = 0, texture = 0, depth = 0;
@@ -264,6 +303,15 @@ struct Renderer {
     GLuint geometry_vao = 0, fullscreen_vao = 0;
     GLint texture_limit = 0, target_limit = 0;
     GLuint framebuffer = 0, colour = 0, depth = 0;
+    GLint anisotropy = 1;
+    // The flora and the rings (flora_passes.inc, ring_passes.inc), made when a frame first has them.
+    GLuint flora_program = 0, lawn_program = 0, ring_program = 0;
+    GLuint flora_vao = 0, ring_vao = 0, plants = 0, ring_instances = 0;
+    std::array<GLuint, kBlocks> blocks{};
+    GLuint picture_sampler = 0, shadow_sampler = 0;
+    Target ring_depth; // the world's depth before its characters: only fbo and depth
+    GLenum ring_depth_format = 0;
+    std::vector<std::byte> sorted_plants;
     GLsizei width = 0, height = 0;
 
     explicit Renderer(const DeviceOptions& options) : context(options.sdl_window, options.vsync != 0) {
@@ -284,6 +332,10 @@ struct Renderer {
 #endif
         gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &texture_limit);
         gl.GetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &target_limit);
+        if (platform::OpenGLContext::extension("GL_EXT_texture_filter_anisotropic")) {
+            gl.GetIntegerv(kMaxAnisotropyLimit, &anisotropy);
+            anisotropy = std::clamp(anisotropy, 1, 8); // the other renderers' most
+        }
 
         classic = link(kVertex, kFragment);
         caster = link(kShadowVertex, kShadowFragment);
@@ -330,7 +382,8 @@ struct Renderer {
         std::string text = source;
         if constexpr (kWeb) // the same shaders pass as GLSL ES 3.00, which wants its precisions named
             text.replace(0, text.find('\n'), "#version 300 es\nprecision highp float;\nprecision highp int;\n"
-                                             "precision highp sampler2D;");
+                                             "precision highp sampler2D;\nprecision highp sampler2DShadow;\n"
+                                             "precision highp sampler2DArray;\nprecision highp sampler2DArrayShadow;");
         source = text.c_str();
         gl.ShaderSource(shader, 1, &source, nullptr);
         gl.CompileShader(shader);
@@ -420,6 +473,8 @@ struct Renderer {
             r.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, static_cast<GLint>(count - 1));
             r.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, count > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
             r.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            // Ground seen at a slant stays sharp, as the other renderers' does.
+            if (count > 1 && r.anisotropy > 1) r.gl.TexParameteri(GL_TEXTURE_2D, kMaxAnisotropy, r.anisotropy);
             r.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
             r.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
             for (std::uint32_t i = 0; i < count; ++i) {
@@ -484,6 +539,17 @@ struct Renderer {
         pass = {};
     }
 
+    // The bound framebuffer has no colour.
+    void depth_only_target() {
+#if defined(__EMSCRIPTEN__)
+        const GLenum none = GL_NONE;
+        gl.DrawBuffers(1, &none);
+#else
+        gl.DrawBuffer(GL_NONE);
+#endif
+        gl.ReadBuffer(GL_NONE);
+    }
+
     // The post pass reuses the shadow sampler slot for scene depth.
     Status begin_pass(Target& pass, GLsizei w, GLsizei h, bool depth_only, Error& error) {
         if (!pass.fbo) {
@@ -506,13 +572,7 @@ struct Renderer {
             gl.FramebufferTexture2D(GL_FRAMEBUFFER, depth_only ? GL_DEPTH_ATTACHMENT : GL_COLOR_ATTACHMENT0,
                                     GL_TEXTURE_2D, pass.texture, 0);
             if (depth_only) {
-#if defined(__EMSCRIPTEN__)
-                const GLenum none = GL_NONE;
-                gl.DrawBuffers(1, &none);
-#else
-                gl.DrawBuffer(GL_NONE);
-#endif
-                gl.ReadBuffer(GL_NONE);
+                depth_only_target();
             } else {
                 gl.BindTexture(GL_TEXTURE_2D, pass.depth);
                 gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -625,6 +685,21 @@ struct Renderer {
         return Status::Ok;
     }
 
+    GLuint shared_program(const char* vertex, const char* fragment);
+    void stream(GLenum slot, GLuint buffer, const void* data, std::size_t bytes);
+    void prepare_flora();
+    void draw_flora(const Flora& flora, GLuint shadow_depth);
+    Status snapshot_ring_depth(GLuint fbo, GLenum format, Error& error);
+    void draw_rings(const Rings& rings, bool modern);
+    Status draw_scene(const Program& program, const Frame& frame, std::uint32_t begin, std::uint32_t end, GLuint fbo,
+                      GLenum depth_format, GLuint shadow_depth, Error& error);
+
+    // The draws from `begin` that come before the first Overlay.
+    static std::uint32_t overlays(const Frame& frame, std::uint32_t begin) {
+        while (begin < frame.count && frame.draws[begin].blend != Blend::Overlay) ++begin;
+        return begin;
+    }
+
     void sample_auxiliary(GLuint shadow_depth, GLuint reflection) {
         gl.ActiveTexture(GL_TEXTURE1);
         gl.BindTexture(GL_TEXTURE_2D, shadow_depth);
@@ -642,8 +717,7 @@ struct Renderer {
             return Status::Failed;
         }
         const auto scene_start = fx.shadow_count + fx.reflection_count;
-        auto overlay_start = scene_start;
-        while (overlay_start < frame.count && frame.draws[overlay_start].blend != Blend::Overlay) ++overlay_start;
+        const auto overlay_start = overlays(frame, scene_start);
         const auto* c = frame.clear;
         gl.ClearColor(c[0] * c[0], c[1] * c[1], c[2] * c[2], c[3]);
         // A texture is never bound for sampling while its pass is active. The
@@ -668,7 +742,8 @@ struct Renderer {
         if (auto s = begin_pass(scene, width, height, false, error); s != Status::Ok) return s;
         sample_auxiliary(shadow_depth, fx.reflection_count ? mirror.texture : 0);
         gl.Uniform2i(surface.available, shadow_depth != 0, fx.reflection_count != 0);
-        if (auto s = draw(surface, frame, scene_start, overlay_start, width, height, error); s != Status::Ok) return s;
+        if (auto s = draw_scene(surface, frame, scene_start, overlay_start, scene.fbo, GL_DEPTH_COMPONENT32F,
+                                shadow_depth, error); s != Status::Ok) return s;
         sample_auxiliary(0, 0);
         gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
         gl.Viewport(0, 0, width, height);
@@ -713,7 +788,10 @@ struct Renderer {
             gl.DepthMask(GL_TRUE);
             gl.ClearColor(frame.clear[0], frame.clear[1], frame.clear[2], frame.clear[3]);
             gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            if (auto s = draw(classic, frame, 0, frame.count, width, height, error); s != Status::Ok) return s;
+            const auto overlay_start = overlays(frame, 0);
+            if (auto s = draw_scene(classic, frame, 0, overlay_start, framebuffer, GL_DEPTH_COMPONENT24, 0, error);
+                s != Status::Ok) return s;
+            if (auto s = draw(classic, frame, overlay_start, frame.count, width, height, error); s != Status::Ok) return s;
         }
         if (frame.capture) {
             gl.ReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, frame.capture);
@@ -740,6 +818,9 @@ struct Renderer {
         return static_cast<Renderer*>(self)->render(frame, error);
     }
 };
+
+#include "ring_passes.inc"
+#include "flora_passes.inc"
 
 Device* create(const DeviceOptions& options, Error& error) {
     error = {};

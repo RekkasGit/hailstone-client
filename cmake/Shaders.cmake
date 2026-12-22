@@ -13,6 +13,7 @@ set(HAILSTONE_SHADER_RUN ${PROJECT_BINARY_DIR}/hailstone/shaders)
 # Files the shaders #include (GL_GOOGLE_include_directive): a change rebuilds every shader.
 set(HAILSTONE_SHADER_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lighting.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/light_grid.glsl
+                          ${CMAKE_CURRENT_SOURCE_DIR}/shaders/blade_shadow.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lawn_shape.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/local_light.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/texture_indexing.glsl
