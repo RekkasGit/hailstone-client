@@ -12,7 +12,9 @@ libcurl; the site serves the version it has), and saved passwords (there is no s
   with the right button, the wheel), through [the gateway](#the-gateway).
 - Sound. A browser plays none until the player has clicked or pressed a key on the page.
 - The zone viewer, classic and modern lighting, with its test characters (`--crowd`) and keyboard movement. It
-  renders through WebGL 2 on an `OffscreenCanvas` in a worker thread.
+  renders through WebGL 2 on an `OffscreenCanvas` in a worker thread. 142 characters in view of North Qeynos ran at
+  116 fps in a 5120x1440 window (RX 7900 GRE). A headless browser reads every frame back and showed 36 there.
+- The program uses WebAssembly's SIMD instructions, so a browser without them cannot load it.
 - Game files are read in slices on demand from the folder the player picks. They are never uploaded or written
   back.
 - The page remembers the folder in Chromium: the next visit takes a click on "Play with ...", and the browser may ask

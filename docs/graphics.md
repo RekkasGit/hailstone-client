@@ -91,7 +91,7 @@ What it leaves out or does more simply:
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No cached HUD, no 3D item previews. Nameplates are hidden by the cached line of sight, not by depth |
-| Cost | Characters are skinned on the CPU, so a crowd costs more. Textures are kept in memory for a lost device |
+| Cost | Characters are skinned on the CPU, on the worker threads, so a crowd costs more. Their opaque and cutout parts are drawn in one batch per texture (`PortableActors::append_solid`), and a shadow cascade draws all the opaque ones at once. Textures are kept in memory for a lost device |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
 (docs/research/device-loss.md).
@@ -729,6 +729,9 @@ build/hailstone/hailstone --zone bazaar --pos X Y Z --stand --look YAW 0 --light
   draws it with the client's calls in its order: `animate_spawns`, the pose once the point shadows' reach is known,
   the lighting with the ambient probe, the sun cascades and the light cubes, the opaque parts after the zone, the
   blended ones after the flora.
+- **With OpenGL and Direct3D 12** (`render::PortableActors`) the viewer starts the client's worker threads, which skin
+  the characters. Measured with OpenGL in North Qeynos (`qeynos2`, 142 characters, 1280x720, RX 7900 GRE): 17.4 ms a
+  frame and 19138 draws before the batches and without the workers, 6.5 ms and 4022 draws with both; Vulkan 2.2 ms.
 - **Carried lights:** `--crowd-lights N` gives the first N NPCs (the nearest rows) a light, the carried light types
   1 to 15 (`game::carried_light`) in turn, so the dynamic-light loops have work as in a busy zone (about 40 in a live
   Bazaar frame). They are made and ordered as the client makes another carrier's light

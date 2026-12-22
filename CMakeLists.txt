@@ -31,7 +31,7 @@ endif()
 if(EMSCRIPTEN)
   set_property(GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS FALSE)
   set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-  add_compile_options(-pthread -fwasm-exceptions)
+  add_compile_options(-pthread -fwasm-exceptions -msimd128)
   # The shared classes name Vulkan's handles. On a 32-bit target those are integers unless asked for as pointers.
   add_compile_definitions(VK_USE_64_BIT_PTR_DEFINES=1)
 endif()

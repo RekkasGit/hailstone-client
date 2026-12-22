@@ -1017,9 +1017,11 @@ The lists below name only what is still missing (checked against the registered 
 ## Browser build (docs/web.md)
 - [x] The client compiled to WebAssembly, its zone viewer in Chromium on WebGL 2, reading the player's own folder.
 - [x] A gateway between the browser and a server's UDP (`web/serve.py`), and `platform::UdpSocket` over it; login and play.
-- [ ] Gamepads, resizing the page, a hidden tab, the clipboard and long sessions in a browser: not checked.
+- [x] Resizing the page, full screen, a hidden tab, the clipboard, a lost gateway and 16 zones in a row in a browser.
+- [x] Crowds: characters drawn in batches by texture, skinned on the worker threads.
+- [ ] A real gamepad in a browser (only a made-up one was tried), and a session of several hours.
 - [ ] The gateway in front of players on other computers (HTTPS through a proxy, `--allow`): not tried.
-- [ ] Remember the picked folder between visits where the browser can (Chromium's directory picker).
+- [x] Remember the picked folder between visits where the browser can (Chromium's directory picker).
 - [ ] Memory: `render::Renderer` keeps a copy of every texture for a lost device. Measure the largest zones and raids.
 - [ ] Firefox, Safari and Windows: not tried.
 - [ ] `-DHAILSTONE_M2=OFF` does not link (any platform to be checked): `actor_draw.cpp` and `actor_layers.cpp` call M2 functions.

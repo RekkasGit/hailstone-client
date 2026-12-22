@@ -46,13 +46,22 @@ TEST_CASE("Portable actor jobs share a dressed mesh and retire resources on desp
     REQUIRE(actors.ready());
     REQUIRE(actors.instances() == 2);
     REQUIRE_FALSE(draws.empty());
-    CHECK(trace.buffers == 2); // One shared index buffer, one skinned vertex buffer.
+    CHECK(trace.buffers == 3); // The model's own indices, the frame's skinned vertices and the crowd's indices.
     CHECK(trace.textures == 2);
-    CHECK(draws.front().vertices.id == draws.back().vertices.id);
-    CHECK(draws.front().indices.id == draws.back().indices.id);
-    CHECK(draws.front().vertex_offset != draws.back().vertex_offset);
+    // Both wear the same picture: one draw, the second character's indices after the first's, on its own vertices.
+    REQUIRE(draws.size() == 1);
+    CHECK(draws.front().vertex_offset == 0);
+    CHECK(draws.front().first_index == 0);
+    REQUIRE(draws.front().index_count == trace.indices.size());
+    REQUIRE(trace.indices.size() % 2 == 0);
+    const auto both = trace.indices.size(), each = both / 2, body = trace.vertices.size() / 2;
+    const bool ascending = trace.indices[0] < trace.indices[each];
+    for (std::size_t i = 0; i < each; ++i) {
+        const auto low = trace.indices[ascending ? i : each + i], high = trace.indices[ascending ? each + i : i];
+        CHECK(low < body);
+        CHECK(high == low + body);
+    }
     const auto texture = draws.front().texture;
-    const auto indices = draws.front().indices;
     const auto vertex = trace.vertices.front();
     const float clear[4]{};
     CHECK(renderer.present(16, 16, draws, clear));
@@ -65,10 +74,11 @@ TEST_CASE("Portable actor jobs share a dressed mesh and retire resources on desp
     frame(0.2);
     REQUIRE(actors.instances() == 1);
     REQUIRE_FALSE(draws.empty());
-    CHECK(draws.front().indices.id == indices.id);
+    REQUIRE(draws.size() == 1);
+    CHECK(draws.front().index_count == each);
     CHECK(draws.front().texture.id != texture.id);
     CHECK(trace.vertices.front().x == doctest::Approx(vertex.x + 2));
-    CHECK(trace.buffers == 2);
+    CHECK(trace.buffers == 3);
     CHECK(actors.drawn_model(2) == nullptr);
     SpawnPose pose;
     REQUIRE(actors.spawn_pose(1, pose));
@@ -123,7 +133,8 @@ TEST_CASE("Portable model tools pose explicit meshes synchronously and share the
         REQUIRE(actors.instances() == 2);
         REQUIRE(draws.size() >= 2);
         CHECK(draws.front().light[15] == 4.0f);
-        CHECK(draws.front().indices.id == draws.back().indices.id);
+        CHECK(draws.front().indices.id != draws.back().indices.id); // the blended body keeps the model's own
+        CHECK(draws.front().vertex_offset == 0);
         CHECK(draws.front().blend == rhi::Blend::Opaque);
         CHECK(draws.back().blend == rhi::Blend::Alpha);
         const auto offset = static_cast<std::size_t>(draws.back().vertex_offset);
@@ -131,9 +142,8 @@ TEST_CASE("Portable model tools pose explicit meshes synchronously and share the
         REQUIRE(offset < trace.vertices.size());
         CHECK(trace.vertices[offset].x == doctest::Approx(trace.vertices.front().x + 3.0f));
         CHECK(trace.vertices[offset].a == 128);
-        CHECK(trace.buffers == 2);
+        CHECK(trace.buffers == 3);
         CHECK(trace.textures == 2);
-        const auto indices = draws.front().indices.id;
         const auto texture = draws.front().texture.id;
         const float clear[4]{};
         REQUIRE(renderer.present(16, 16, draws, clear));
@@ -142,11 +152,10 @@ TEST_CASE("Portable model tools pose explicit meshes synchronously and share the
         actors.append_models(draws, glm::mat4(1), subjects, 0.2, false);
         REQUIRE(actors.instances() == 2);
         REQUIRE(draws.size() >= 2);
-        CHECK(draws.front().indices.id == indices);
         CHECK(draws.front().texture.id != texture);
         CHECK(draws.front().light[15] == 0.0f);
         CHECK(trace.textures == 2);
-        CHECK(trace.buffers == 3);
+        CHECK(trace.buffers == 4);
         REQUIRE(renderer.present(16, 16, draws, clear));
     }
     CHECK(trace.buffers == 0);

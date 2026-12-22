@@ -61,6 +61,7 @@
 #include "game/sky_clock.h"
 #include "render/camera.h"
 #include "core/file_writer.h"
+#include "core/worker_pool.h"
 #include "core/png_write.h"
 #include "render/portable_zone.h"
 #include "render/portable_actors.h"
@@ -192,6 +193,12 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
     app::apply_window_icon(window);
     auto renderer = choice.start(window, !opts.no_vsync, opts.validation);
     renderer->set_msaa(opts.scene.msaa);
+    // The client's worker threads, which skin the characters: a crowd costs here what it costs in play.
+    struct Workers {
+        core::WorkerPool pool{core::default_worker_count()};
+        Workers() { core::set_workers(&pool); }
+        ~Workers() { core::set_workers(nullptr); }
+    } workers;
     const auto viewer_fog = viewer_fog_input(opts);
     game::SceneFog scene_fog;
     scene_fog.set_zone(viewer_fog, opts.sky > 0);

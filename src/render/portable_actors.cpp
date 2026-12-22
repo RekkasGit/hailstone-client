@@ -524,17 +524,29 @@ void skin(Instance& instance, rhi::Vertex* out, bool modern) {
     for (const auto& src : geometry.vertices) {
         const auto& v = mesh.vertices[src.index];
         if (v.bones[0] >= bones.size()) return;
-        auto matrix = bones[v.bones[0]] * v.weights[0];
-        for (int i = 1; i < 4; ++i) {
-            if (v.weights[i] <= 0) continue;
-            if (v.bones[i] >= bones.size()) return;
-            matrix += bones[v.bones[i]] * v.weights[i];
+        // Most vertices follow one bone (every WLD model's do): its matrix as it is, with nothing to blend.
+        const glm::mat4* matrix = &bones[v.bones[0]];
+        glm::mat4 blended;
+        if (v.weights[0] != 1.0f || v.weights[1] > 0 || v.weights[2] > 0 || v.weights[3] > 0) {
+            float* const to = glm::value_ptr(blended);
+            const float* from = glm::value_ptr(*matrix);
+            for (int k = 0; k < 16; ++k) to[k] = from[k] * v.weights[0];
+            for (int i = 1; i < 4; ++i) {
+                const float weight = v.weights[i];
+                if (weight <= 0) continue;
+                if (v.bones[i] >= bones.size()) return;
+                from = glm::value_ptr(bones[v.bones[i]]);
+                for (int k = 0; k < 16; ++k) to[k] += from[k] * weight;
+            }
+            matrix = &blended;
         }
-        const auto p = matrix * glm::vec4(v.position, 1.0f);
+        const auto& m = *matrix;
+        const auto p = glm::vec3(m[0]) * v.position.x + glm::vec3(m[1]) * v.position.y +
+                       glm::vec3(m[2]) * v.position.z + glm::vec3(m[3]);
         auto color = src.tint;
         glm::vec3 normal(0.0f);
         if (src.lit) {
-            normal = glm::mat3(matrix) * v.normal;
+            normal = glm::vec3(m[0]) * v.normal.x + glm::vec3(m[1]) * v.normal.y + glm::vec3(m[2]) * v.normal.z;
             const float len = glm::length(normal);
             normal = len > 1e-6f ? normal / len : glm::vec3(0, 0, 1);
             if (!modern) color *= 0.85f + 0.15f * glm::dot(normal, key);
@@ -569,6 +581,22 @@ struct PortableActors::State {
     std::vector<PartLook> looks; // the animated instances' parts this frame (Instance::looks)
     std::vector<rhi::Vertex> vertices;
     rhi::Buffer positions;
+    // The solid parts of the whole crowd, gathered by picture and blend: one draw each, however many characters wear
+    // it, in the scene and again in every shadow cascade and reflection.
+    struct Batch {
+        rhi::Blend blend;
+        rhi::Texture texture;
+        std::uint32_t first = 0, count = 0; // in `solid`
+    };
+    struct Piece { // one part of one character: its indices and where they go
+        const std::uint32_t* from;
+        std::uint32_t count, base, batch, to;
+    };
+    std::vector<Batch> batches;
+    std::unordered_map<std::uint64_t, std::uint32_t> batch_of; // by picture and blend, in `batches`
+    std::vector<Piece> pieces;
+    std::vector<std::uint32_t> solid;
+    rhi::Buffer solid_indices;
     std::size_t count = 0;
     bool ready = true;
 
@@ -600,6 +628,7 @@ struct PortableActors::State {
     ~State() {
         jobs.stop();
         renderer.release(positions);
+        renderer.release(solid_indices);
         for (const auto& upload : uploads) release(upload);
     }
 
@@ -620,8 +649,7 @@ struct PortableActors::State {
             }
         }
         uploads.push_back({shape, {}, {}});
-        uploads.back().indices = shape->handle = renderer.indices(shape->indices);
-        std::vector<std::uint32_t>().swap(shape->indices);
+        uploads.back().indices = shape->handle = renderer.indices(shape->indices); // the blended parts' draws
     }
 
     void prepare(const game::WorldState& world, std::uint32_t hidden, const glm::vec3& eye, double seconds,
@@ -733,7 +761,7 @@ struct PortableActors::State {
 
     void append(std::vector<rhi::Draw>& draws, const glm::mat4& vp, const glm::vec3& eye,
                 const game::WorldState& world, std::uint32_t hidden, double seconds, bool modern) {
-        renderer.release(std::exchange(positions, {}));
+        retire();
         count = 0;
         if (!library) return;
         const auto ms = static_cast<std::uint64_t>(std::max(seconds, 0.0) * 1000.0);
@@ -763,7 +791,7 @@ struct PortableActors::State {
 
     void append_models(std::vector<rhi::Draw>& draws, const glm::mat4& vp, std::span<const ActorDraw> models_in,
                        double seconds, bool modern) {
-        renderer.release(std::exchange(positions, {}));
+        retire();
         count = 0;
         visible.clear();
         if (!library || models_in.empty()) return;
@@ -826,34 +854,109 @@ struct PortableActors::State {
         draw.vertices = positions;
         if (modern) draw.light[15] = 4.0f;
         std::memcpy(draw.transform, glm::value_ptr(vp), sizeof(draw.transform));
-        for (int pass = 0; pass < 3; ++pass) {
+        for (const auto& instance : visible) count += instance.posed;
+        append_solid(draws, draw, ms);
+        for (const auto layer : {rhi::Blend::Alpha, rhi::Blend::Additive}) {
             for (const auto& instance : visible) {
                 if (!instance.posed) continue;
-                if (!pass) ++count;
                 const auto& shape = *instance.geometry;
                 draw.indices = shape.handle;
                 draw.vertex_offset = static_cast<std::int32_t>(instance.offset);
                 for (std::size_t k = 0; k < shape.parts.size(); ++k) {
+                    if (part_blend(instance, k) != layer) continue;
                     const auto& part = shape.parts[k];
-                    auto blend = instance.alpha < 1.0f && part.blend != rhi::Blend::Additive
-                                     ? rhi::Blend::Alpha : part.blend;
-                    if (instance.looks && part.animation) {
-                        // As ActorRenderer: an M2 batch faded out is not drawn (CM2Scene::Animate), and an opaque
-                        // one fading is drawn blended.
-                        const float alpha = instance.looks[k].color.a;
-                        if (!(alpha >= kActorSurfaceUnseenAlpha)) continue;
-                        if (alpha < kActorSurfaceFadedAlpha && blend != rhi::Blend::Additive) blend = rhi::Blend::Alpha;
-                    }
-                    const int layer = blend == rhi::Blend::Additive ? 2 : blend == rhi::Blend::Alpha ? 1 : 0;
-                    if (pass != layer) continue;
-                    draw.blend = blend;
+                    draw.blend = layer;
                     draw.first_index = part.first;
                     draw.index_count = part.count;
-                    draw.texture = part.frames[texture_frame(ms, part.delay_ms, part.frames.size())]->handle;
+                    draw.texture = part_texture(part, ms);
                     draws.push_back(draw);
                 }
             }
         }
+    }
+
+    static rhi::Texture part_texture(const Part& part, std::uint64_t ms) {
+        return part.frames[texture_frame(ms, part.delay_ms, part.frames.size())]->handle;
+    }
+
+    // How the part is drawn this frame, or nothing when it is not.
+    static std::optional<rhi::Blend> part_blend(const Instance& instance, std::size_t k) {
+        const auto& part = instance.geometry->parts[k];
+        const auto blend = instance.alpha < 1.0f && part.blend != rhi::Blend::Additive ? rhi::Blend::Alpha : part.blend;
+        if (instance.looks && part.animation) {
+            // As ActorRenderer: an M2 batch faded out is not drawn (CM2Scene::Animate), and an opaque
+            // one fading is drawn blended.
+            const float alpha = instance.looks[k].color.a;
+            if (!(alpha >= kActorSurfaceUnseenAlpha)) return std::nullopt;
+            if (alpha < kActorSurfaceFadedAlpha && blend != rhi::Blend::Additive) return rhi::Blend::Alpha;
+        }
+        return blend;
+    }
+
+    // The opaque and cutout parts, which write depth, so that their order does not matter. The skinned vertices are in
+    // the world's space already: a character's indices only need its first vertex added. The opaque batches come
+    // first and next to each other, which lets a shadow pass join them (PortableEffects::compose).
+    void append_solid(std::vector<rhi::Draw>& draws, rhi::Draw draw, std::uint64_t ms) {
+        batches.clear();
+        batch_of.clear();
+        pieces.clear();
+        std::uint64_t total = 0;
+        // Nearest first: what stands behind fails the depth test instead of being shaded and drawn over.
+        for (auto it = visible.rbegin(); it != visible.rend(); ++it) {
+            const auto& instance = *it;
+            if (!instance.posed) continue;
+            const auto& shape = *instance.geometry;
+            for (std::size_t k = 0; k < shape.parts.size(); ++k) {
+                const auto blend = part_blend(instance, k);
+                if (blend != rhi::Blend::Opaque && blend != rhi::Blend::Cutout) continue;
+                const auto& part = shape.parts[k];
+                if (!part.count) continue;
+                const auto texture = part_texture(part, ms);
+                const auto [at, added] = batch_of.try_emplace(
+                    texture.id * 2 + (blend == rhi::Blend::Cutout), static_cast<std::uint32_t>(batches.size()));
+                if (added) batches.push_back({*blend, texture});
+                batches[at->second].count += part.count;
+                total += part.count;
+                pieces.push_back({shape.indices.data() + part.first, part.count,
+                                  static_cast<std::uint32_t>(instance.offset), at->second, 0});
+            }
+        }
+        if (!total) return;
+        if (total > std::numeric_limits<std::uint32_t>::max())
+            throw std::runtime_error("Actor index count exceeds renderer limit");
+        std::uint32_t at = 0;
+        for (const auto blend : {rhi::Blend::Opaque, rhi::Blend::Cutout})
+            for (auto& batch : batches)
+                if (batch.blend == blend) batch.first = std::exchange(at, at + batch.count);
+        for (auto& piece : pieces) {
+            auto& batch = batches[piece.batch];
+            piece.to = std::exchange(batch.first, batch.first + piece.count);
+        }
+        solid.resize(static_cast<std::size_t>(total));
+        core::parallel_for(pieces.size(), 64, [&](std::size_t begin, std::size_t end) {
+            for (auto i = begin; i < end; ++i) {
+                const auto& piece = pieces[i];
+                std::transform(piece.from, piece.from + piece.count, solid.data() + piece.to,
+                               [base = piece.base](std::uint32_t index) { return base + index; });
+            }
+        });
+        draw.indices = solid_indices = renderer.indices(solid);
+        draw.vertex_offset = 0;
+        for (const auto blend : {rhi::Blend::Opaque, rhi::Blend::Cutout}) {
+            for (const auto& batch : batches) {
+                if (batch.blend != blend) continue;
+                draw.blend = blend;
+                draw.first_index = batch.first - batch.count; // the pieces moved it past the batch's end
+                draw.index_count = batch.count;
+                draw.texture = batch.texture;
+                draws.push_back(draw);
+            }
+        }
+    }
+
+    void retire() {
+        renderer.release(std::exchange(positions, {}));
+        renderer.release(std::exchange(solid_indices, {}));
     }
 };
 

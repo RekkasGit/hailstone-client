@@ -61,6 +61,7 @@ struct Trace {
     std::uint64_t next = 1;
     int buffers = 0, textures = 0;
     std::vector<rhi::Vertex> vertices;
+    std::vector<std::uint32_t> indices; // the last index upload
 
     static rhi::Device* create(const rhi::DeviceOptions& options, rhi::Error&) {
         return new rhi::Device{
@@ -70,6 +71,9 @@ struct Trace {
                 if (kind == rhi::BufferKind::Vertex) {
                     t.vertices.resize(static_cast<std::size_t>(bytes / sizeof(rhi::Vertex)));
                     std::memcpy(t.vertices.data(), data, static_cast<std::size_t>(bytes));
+                } else {
+                    t.indices.resize(static_cast<std::size_t>(bytes / sizeof(std::uint32_t)));
+                    std::memcpy(t.indices.data(), data, static_cast<std::size_t>(bytes));
                 }
                 ++t.buffers;
                 return rhi::Buffer{t.next++};
