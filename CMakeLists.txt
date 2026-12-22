@@ -272,6 +272,7 @@ add_library(hailstone_runtime SHARED
   src/render/upscaler_settings.cpp
   src/render/weather_look.cpp
   src/render/zone_fog.cpp
+  src/render/zone_build.cpp
   src/render/zone_geometry.cpp
   src/render/zone_liquid.cpp
   src/ui/texture_ids.cpp
