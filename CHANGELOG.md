@@ -60,6 +60,8 @@
 - Old-format zones draw faster: ground detail textures too far away to show are no longer drawn. The picture is the same; with TAA or FSR 3.1 far ground also keeps its history and is steadier.
 - The volumetric clouds take less GPU time where walls, hills or trees hide part of the sky: they are worked out only where sky shows.
 - The modern sky takes less GPU time: its colour is read from a small table made each frame instead of being worked out at every pixel.
+- The sun's light shafts (modern lighting, Vulkan renderer) are far cheaper on the graphics card: around dawn and dusk, with the sun in view, a frame at 4K takes about 0.6 to 0.9 ms less GPU time on an RX 7900 GRE. They look about the same, and steadier.
+- The fog past the zone's edge costs about half as much graphics time (modern lighting), and looks the same.
 - Lua and compiled add-ons can subscribe to filtered game events, publish versioned local services and declare controls under Options → Addons. Both packs support panels, menu actions and tooltips in item displays.
 - Ctrl+Shift+D → Plugins & Lua shows optional callback timings and Lua memory use. Authors can search the API and check requirements with `tools/addon_api.py`.
 - Lua and compiled add-ons can discover versioned spawn and UCS services. Lua scripts can read positions a page at a time and detect when a spawn ID was reused.

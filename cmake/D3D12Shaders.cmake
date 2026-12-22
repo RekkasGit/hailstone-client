@@ -49,6 +49,8 @@ function(hailstone_dx12_shaders target)
   hailstone_compile_shader(atmosphere_march.frag shaders/atmosphere.frag -DHAILSTONE_SKY_MARCH_ONLY=1)
   hailstone_compile_shader(atmosphere_march.vert shaders/atmosphere.vert -DHAILSTONE_SKY_MARCH_ONLY=1)
   hailstone_compile_shader(clouds_unmasked.comp shaders/clouds.comp -DHAILSTONE_NO_CLOUD_MASK=1)
+  # Direct3D 12 has no sun shaft passes of its own yet: its post pass marches the shafts itself.
+  hailstone_compile_shader(post_march.frag shaders/post.frag -DHAILSTONE_SHAFT_MARCH=1)
   foreach(pass IN LISTS passes)
     set(model 50)
     set(flatten)
@@ -58,6 +60,9 @@ function(hailstone_dx12_shaders target)
       # Cross gates integer gathers on SM 6.7. These shaders only use
       # GatherRed on the packed AO buffer, which FXC also accepts on 5.0.
       set(model 67)
+      if(pass STREQUAL "post")
+        set(input "${HAILSTONE_SHADER_OUT}/post_march.frag.spv")
+      endif()
       set(flatten COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${dir}/${pass}.hlsl"
           -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Space.cmake")
     elseif(pass STREQUAL "clouds")
