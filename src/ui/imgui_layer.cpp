@@ -15,6 +15,10 @@
 #include <imgui_internal.h> // FindWindowByName and the focused window, for the gamepad's focus requests
 #include <imgui_impl_sdl3.h>
 
+// ImGui's SDL backend's own key mapping (defined in imgui_impl_sdl3.cpp, not declared in its header): the keys a
+// taker is offered are the ImGuiKey values the backend would have queued.
+ImGuiKey ImGui_ImplSDL3_KeyEventToImGuiKey(SDL_Keycode keycode, SDL_Scancode scancode);
+
 #include "core/log.h"
 #include "platform/window.h"
 #include "render/scene_services.h"
@@ -276,6 +280,7 @@ struct ImGuiLayer::LiveOverlays {
     ImDrawList world{ImGui::GetDrawListSharedData()};
     ImDrawList foreground{ImGui::GetDrawListSharedData()};
     ImDrawData data;
+    ImVector<ImTextureData*> textures;
 
     void reset() {
         const auto& viewport = *ImGui::GetMainViewport();
@@ -296,12 +301,148 @@ struct ImGuiLayer::LiveOverlays {
         data.DisplaySize = viewport.Size;
         data.FramebufferScale = viewport.FramebufferScale;
         // A frame that kept the HUD can draw overlays before EndFrame publishes the backend's texture list.
-        // Use the live atlas list so the backend sees both newly grown pages and pages removed by NewFrame.
-        data.Textures = &ImGui::GetIO().Fonts->TexList;
+        // Use the live atlas list so the backend sees both newly grown pages and pages removed by NewFrame, and the
+        // registered user textures (a headless box's fonts, app/box_remote_draw.h), which the draw guard
+        // (ui/imgui_draw_texture.h) draws only when they are in the list.
+        textures = ImGui::GetIO().Fonts->TexList;
+        for (ImTextureData* t : ImGui::GetCurrentContext()->UserTextures) textures.push_back(t);
+        data.Textures = &textures;
         data.AddDrawList(&list);
         backend.draw(data, frame);
     }
 };
+
+// Each at the UI font's size (a chat tab pushes it at its chat font's). A file the rasteriser cannot parse has no
+// glyph for anything: taken out again, so one bad face never costs the whole UI its fonts (build_ui_font_atlas).
+static void add_chat_faces(const UiFontSetup& setup) {
+    ImGuiIO& io = ImGui::GetIO();
+    const ImFontConfig cfg = detail::ui_font_config();
+    const float size = std::round(setup.font_size * setup.scale);
+    auto add = [&](const std::filesystem::path& file, const std::string& name) -> ImFont* {
+        std::error_code ec;
+        if (file.empty() || !std::filesystem::is_regular_file(file, ec)) return nullptr;
+        ImFontConfig c = cfg;
+        std::snprintf(c.Name, sizeof c.Name, "%s", name.c_str());
+        ImFont* font = io.Fonts->AddFontFromFileTTF(utf8(file).c_str(), size, &c);
+        if (font && !font->IsGlyphInFont('A') && !font->IsGlyphInFont(' ')) {
+            log::warn("chat font {} could not be read; that tab draws in the UI font", utf8(file));
+            io.Fonts->RemoveFont(font);
+            return nullptr;
+        }
+        return font;
+    };
+    for (const ChatFaceFiles& face : setup.chat_faces) {
+        ImFont* regular = add(face.regular, "Chat: " + face.family);
+        if (!regular) continue;
+        g_chat_faces[lower_ascii(face.family)] = {regular, add(face.bold, "Chat: " + face.family + " Bold")};
+    }
+}
+
+void build_ui_fonts(const UiFontSetup& setup) {
+    const float scale = setup.scale;
+    g_ui_scale = scale;
+    ++g_ui_font_revision;
+    ImGuiIO& io = ImGui::GetIO();
+    io.Fonts->Clear();
+    // The next frame takes its base size from the new atlas's first font, as the first frame did: ImGui keeps the size
+    // it read then, so a font built at another size (the minimum text size) would otherwise not show.
+    ImGui::GetStyle().FontSizeBase = 0.0f;
+    clear_font_handles();
+    g_text_floor_px = std::round(setup.min_text_points * scale);
+    set_text_floor_px(g_text_floor_px);
+    g_plate_font_size = floor_text_px(std::round(setup.plate_size * scale), g_text_floor_px);
+    g_plate_faux_bold = false;
+    const ImFontConfig cfg = detail::ui_font_config();
+    float size = floor_text_px(std::round(setup.font_size * scale), g_text_floor_px);
+    // The face set (set_font_face) when its file is there, else the Arial-class font found.
+    std::filesystem::path font, bold;
+    try {
+        std::error_code ec;
+        font = !setup.face.empty() && std::filesystem::is_regular_file(setup.face, ec) ? setup.face
+                                                                                    : find_font(setup.font_path);
+        bold = font == setup.face ? setup.face_bold : find_bold_font(font);
+        if (bold.empty() || !std::filesystem::is_regular_file(bold, ec)) bold = font;
+    } catch (const std::exception& e) {
+        // A saved face that cannot be used must not stop every start: the built-in font stands in.
+        log::warn("UI font: {}; using the built-in font", e.what());
+        font.clear();
+        bold.clear();
+    }
+    auto use_default = [&] {
+        io.Fonts->Clear();
+        clear_font_handles();
+        g_plate_faux_bold = setup.plate_bold;
+        ImFontConfig def = cfg;
+        def.SizePixels = floor_text_px(std::round(13.0f * scale), g_text_floor_px);
+        io.Fonts->AddFontDefault(&def);
+        detail::merge_icons(*io.Fonts, setup.bundled_fonts_dir, def.SizePixels); // (see below)
+        detail::add_bundled_fonts(*io.Fonts, setup.bundled_fonts_dir, scale);
+        add_chat_faces(setup);
+        detail::build_ui_font_atlas(*io.Fonts);
+        log::debug("UI font: built-in, scale {:.2f}", scale);
+    };
+    ImFont* loaded = nullptr;
+    if (!font.empty()) loaded = io.Fonts->AddFontFromFileTTF(utf8(font).c_str(), size, &cfg);
+    if (!loaded) {
+        use_default();
+        return;
+    }
+    // FontAwesome's icons in the UI's own face too, as MacroQuest has them in its default font: MQ's scripts and
+    // plugins draw icons.FA_* (ImGui's "?" without) in whatever font their windows have, the default one.
+    detail::merge_icons(*io.Fonts, setup.bundled_fonts_dir, size);
+    log::debug("UI font: {} at {:.0f} px, scale {:.2f}", utf8(font), size, scale);
+
+    {
+        for (std::size_t i = 1; i < kUiFontSizes.size(); ++i) {
+            g_ui_fonts[i] = io.Fonts->AddFontFromFileTTF(utf8(font).c_str(), std::round(kUiFontSizes[i] * scale),
+                                                         &cfg);
+            if (g_ui_fonts[i])
+                detail::merge_icons(*io.Fonts, setup.bundled_fonts_dir, std::round(kUiFontSizes[i] * scale));
+        }
+        for (std::size_t i = 0; i < kChatFonts; ++i) {
+            const std::filesystem::path& file = kChatFontBold[i] ? bold : font;
+            g_chat_fonts[i] = io.Fonts->AddFontFromFileTTF(utf8(file).c_str(),
+                                                           std::round(kChatFontSizes[i] * scale), &cfg);
+        }
+        // The name plates': their own face when its file is there, else the UI's; its bold file when bold is asked
+        // for, else the regular one struck twice (plate_font_faux_bold).
+        std::error_code ec;
+        const bool own = !setup.plate_face.empty() && std::filesystem::is_regular_file(setup.plate_face, ec);
+        const std::filesystem::path& regular = own ? setup.plate_face : font;
+        std::filesystem::path plate_bold = own ? setup.plate_face_bold
+                                               : (bold == font ? std::filesystem::path() : bold);
+        if (!plate_bold.empty() && !std::filesystem::is_regular_file(plate_bold, ec)) plate_bold.clear();
+        const std::filesystem::path& file = setup.plate_bold && !plate_bold.empty() ? plate_bold : regular;
+        g_plate_faux_bold = setup.plate_bold && plate_bold.empty();
+        g_plate_font = io.Fonts->AddFontFromFileTTF(utf8(file).c_str(), g_plate_font_size, &cfg);
+    }
+    detail::add_bundled_fonts(*io.Fonts, setup.bundled_fonts_dir, scale);
+    add_chat_faces(setup);
+    // A file that reads but is not a font the rasteriser can parse fails here, not when the texture is made.
+    if (!detail::build_ui_font_atlas(*io.Fonts)) {
+        log::warn("UI font {} could not be built; using the built-in font", utf8(font));
+        use_default();
+    }
+}
+
+void configure_ui_context(float scale) {
+    ImGui::StyleColorsDark();
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.WindowRounding = 4.0f;
+    style.FrameRounding = 3.0f;
+    style.ScaleAllSizes(scale);
+    // Script windows (ui/lua) rely on ImGui's error recovery to close what a failed script left open.
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigErrorRecovery = true;
+    io.ConfigErrorRecoveryEnableAssert = false;
+    io.ConfigErrorRecoveryEnableTooltip = true;
+    configure_keys();
+}
+
+void clear_ui_fonts() {
+    clear_font_handles();
+    ++g_ui_font_revision;
+}
 
 struct ImGuiLayer::Vulkan {
     render::VkContext& vk;
@@ -333,26 +474,17 @@ void ImGuiLayer::init(const ImGuiLayerDesc& desc) {
 
     scale_ = desc.scale_override > 0.0f ? desc.scale_override : window_.content_scale();
     g_ui_scale = scale_;
-    ImGui::StyleColorsDark();
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 4.0f;
-    style.FrameRounding = 3.0f;
-    style.ScaleAllSizes(scale_);
+    configure_ui_context(scale_);
 
     font_size_ = desc.font_size;
     font_path_ = desc.font_path;
     build_fonts();
-    // Script windows (ui/lua) rely on ImGui's error recovery to close what a failed script left open.
-    io.ConfigErrorRecovery = true;
-    io.ConfigErrorRecoveryEnableAssert = false;
-    io.ConfigErrorRecoveryEnableTooltip = true;
-    configure_keys();
 
     const bool sdl = vulkan_ ? ImGui_ImplSDL3_InitForVulkan(window_.sdl_window())
                              : ImGui_ImplSDL3_InitForOther(window_.sdl_window());
     if (!sdl) throw std::runtime_error("ImGui SDL3 initialisation failed");
     window_.set_event_listener([this](const SDL_Event& ev) {
-        ImGui_ImplSDL3_ProcessEvent(&ev);
+        if (!offered_to_takers(ev)) ImGui_ImplSDL3_ProcessEvent(&ev);
         switch (ev.type) {
         case SDL_EVENT_WINDOW_RESIZED:
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
@@ -369,6 +501,28 @@ void ImGuiLayer::init(const ImGuiLayerDesc& desc) {
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
 
     attach_device();
+}
+
+bool ImGuiLayer::offered_to_takers(const SDL_Event& ev) {
+    if ((ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) && take_key_) {
+        const ImGuiKey key = ImGui_ImplSDL3_KeyEventToImGuiKey(ev.key.key, ev.key.scancode);
+        return key != ImGuiKey_None && take_key_(static_cast<int>(key), ev.type == SDL_EVENT_KEY_DOWN);
+    }
+    if (ev.type == SDL_EVENT_TEXT_INPUT && take_text_ && ev.text.text) {
+        // One event's characters go together: the taker's answer for the first is every one's.
+        bool taken = false;
+        for (const char* at = ev.text.text; *at;) {
+            unsigned int c = 0;
+            const int n = ImTextCharFromUtf8(&c, at, nullptr);
+            if (n <= 0) break;
+            at += n;
+            if (c == 0) continue;
+            if (at - n == ev.text.text) taken = take_text_(c);
+            else if (taken) (void)take_text_(c);
+        }
+        return taken;
+    }
+    return false;
 }
 
 void ImGuiLayer::attach_device() {
@@ -398,90 +552,27 @@ ImGuiLayer::~ImGuiLayer() {
     release_device();
     ImGui_ImplSDL3_Shutdown();
     live_overlays_.reset();
-    clear_font_handles();
-    ++g_ui_font_revision;
+    clear_ui_fonts();
     ImGui::DestroyContext();
 }
 
-void ImGuiLayer::build_fonts() {
-    ++g_ui_font_revision;
-    ImGuiIO& io = ImGui::GetIO();
-    io.Fonts->Clear();
-    // The next frame takes its base size from the new atlas's first font, as the first frame did: ImGui keeps the size
-    // it read then, so a font built at another size (the minimum text size) would otherwise not show.
-    ImGui::GetStyle().FontSizeBase = 0.0f;
-    clear_font_handles();
-    g_text_floor_px = std::round(min_text_points_ * scale_);
-    g_plate_font_size = floor_text_px(std::round(plate_size_ * scale_), g_text_floor_px);
-    g_plate_faux_bold = false;
-    const ImFontConfig cfg = detail::ui_font_config();
-    float size = floor_text_px(std::round(font_size_ * scale_), g_text_floor_px);
-    // The face set (set_font_face) when its file is there, else the Arial-class font found.
-    std::filesystem::path font, bold;
-    try {
-        std::error_code ec;
-        font = !face_.empty() && std::filesystem::is_regular_file(face_, ec) ? face_ : find_font(font_path_);
-        bold = font == face_ ? face_bold_ : find_bold_font(font);
-        if (bold.empty() || !std::filesystem::is_regular_file(bold, ec)) bold = font;
-    } catch (const std::exception& e) {
-        // A saved face that cannot be used must not stop every start: the built-in font stands in.
-        log::warn("UI font: {}; using the built-in font", e.what());
-        font.clear();
-        bold.clear();
-    }
-    auto use_default = [&] {
-        io.Fonts->Clear();
-        clear_font_handles();
-        g_plate_faux_bold = plate_bold_;
-        ImFontConfig def = cfg;
-        def.SizePixels = floor_text_px(std::round(13.0f * scale_), g_text_floor_px);
-        io.Fonts->AddFontDefault(&def);
-        detail::merge_icons(*io.Fonts, bundled_fonts_dir_, def.SizePixels); // (see below)
-        detail::add_bundled_fonts(*io.Fonts, bundled_fonts_dir_, scale_);
-        add_chat_faces();
-        detail::build_ui_font_atlas(*io.Fonts);
-        log::debug("UI font: built-in, scale {:.2f}", scale_);
-    };
-    ImFont* loaded = nullptr;
-    if (!font.empty()) loaded = io.Fonts->AddFontFromFileTTF(utf8(font).c_str(), size, &cfg);
-    if (!loaded) {
-        use_default();
-        return;
-    }
-    // FontAwesome's icons in the UI's own face too, as MacroQuest has them in its default font: MQ's scripts and
-    // plugins draw icons.FA_* (ImGui's "?" without) in whatever font their windows have, the default one.
-    detail::merge_icons(*io.Fonts, bundled_fonts_dir_, size);
-    log::debug("UI font: {} at {:.0f} px, scale {:.2f}", utf8(font), size, scale_);
+void ImGuiLayer::build_fonts() { build_ui_fonts(font_setup()); }
 
-    {
-        for (std::size_t i = 1; i < kUiFontSizes.size(); ++i) {
-            g_ui_fonts[i] = io.Fonts->AddFontFromFileTTF(utf8(font).c_str(), std::round(kUiFontSizes[i] * scale_),
-                                                         &cfg);
-            if (g_ui_fonts[i]) detail::merge_icons(*io.Fonts, bundled_fonts_dir_, std::round(kUiFontSizes[i] * scale_));
-        }
-        for (std::size_t i = 0; i < kChatFonts; ++i) {
-            const std::filesystem::path& file = kChatFontBold[i] ? bold : font;
-            g_chat_fonts[i] = io.Fonts->AddFontFromFileTTF(utf8(file).c_str(),
-                                                           std::round(kChatFontSizes[i] * scale_), &cfg);
-        }
-        // The name plates': their own face when its file is there, else the UI's; its bold file when bold is asked
-        // for, else the regular one struck twice (plate_font_faux_bold).
-        std::error_code ec;
-        const bool own = !plate_face_.empty() && std::filesystem::is_regular_file(plate_face_, ec);
-        const std::filesystem::path& regular = own ? plate_face_ : font;
-        std::filesystem::path plate_bold = own ? plate_face_bold_ : (bold == font ? std::filesystem::path() : bold);
-        if (!plate_bold.empty() && !std::filesystem::is_regular_file(plate_bold, ec)) plate_bold.clear();
-        const std::filesystem::path& file = plate_bold_ && !plate_bold.empty() ? plate_bold : regular;
-        g_plate_faux_bold = plate_bold_ && plate_bold.empty();
-        g_plate_font = io.Fonts->AddFontFromFileTTF(utf8(file).c_str(), g_plate_font_size, &cfg);
-    }
-    detail::add_bundled_fonts(*io.Fonts, bundled_fonts_dir_, scale_);
-    add_chat_faces();
-    // A file that reads but is not a font the rasteriser can parse fails here, not when the texture is made.
-    if (!detail::build_ui_font_atlas(*io.Fonts)) {
-        log::warn("UI font {} could not be built; using the built-in font", utf8(font));
-        use_default();
-    }
+UiFontSetup ImGuiLayer::font_setup() const {
+    UiFontSetup setup;
+    setup.font_size = font_size_;
+    setup.scale = scale_;
+    setup.font_path = font_path_;
+    setup.face = face_;
+    setup.face_bold = face_bold_;
+    setup.bundled_fonts_dir = bundled_fonts_dir_;
+    setup.chat_faces = chat_faces_;
+    setup.plate_face = plate_face_;
+    setup.plate_face_bold = plate_face_bold_;
+    setup.plate_size = plate_size_;
+    setup.plate_bold = plate_bold_;
+    setup.min_text_points = min_text_points_;
+    return setup;
 }
 
 void ImGuiLayer::set_font_face(const std::filesystem::path& regular, const std::filesystem::path& bold) {
@@ -495,32 +586,6 @@ void ImGuiLayer::set_chat_faces(std::vector<ChatFaceFiles> faces) {
     if (faces == chat_faces_) return;
     chat_faces_ = std::move(faces);
     fonts_dirty_ = true;
-}
-
-// Each at the UI font's size (a chat tab pushes it at its chat font's). A file the rasteriser cannot parse has no
-// glyph for anything: taken out again, so one bad face never costs the whole UI its fonts (build_ui_font_atlas).
-void ImGuiLayer::add_chat_faces() {
-    ImGuiIO& io = ImGui::GetIO();
-    const ImFontConfig cfg = detail::ui_font_config();
-    const float size = std::round(font_size_ * scale_);
-    auto add = [&](const std::filesystem::path& file, const std::string& name) -> ImFont* {
-        std::error_code ec;
-        if (file.empty() || !std::filesystem::is_regular_file(file, ec)) return nullptr;
-        ImFontConfig c = cfg;
-        std::snprintf(c.Name, sizeof c.Name, "%s", name.c_str());
-        ImFont* font = io.Fonts->AddFontFromFileTTF(utf8(file).c_str(), size, &c);
-        if (font && !font->IsGlyphInFont('A') && !font->IsGlyphInFont(' ')) {
-            log::warn("chat font {} could not be read; that tab draws in the UI font", utf8(file));
-            io.Fonts->RemoveFont(font);
-            return nullptr;
-        }
-        return font;
-    };
-    for (const ChatFaceFiles& face : chat_faces_) {
-        ImFont* regular = add(face.regular, "Chat: " + face.family);
-        if (!regular) continue;
-        g_chat_faces[lower_ascii(face.family)] = {regular, add(face.bold, "Chat: " + face.family + " Bold")};
-    }
 }
 
 void ImGuiLayer::set_plate_font(const std::filesystem::path& regular, const std::filesystem::path& bold, float size,
@@ -571,6 +636,8 @@ bool window_at(const ImGuiContext& g, const ImVec2& pos) {
 }
 
 } // namespace
+
+bool window_under(float x, float y) { return ImGui::GetCurrentContext() && window_at(*GImGui, ImVec2(x, y)); }
 
 detail::InputRefresh detail::queued_input_refresh(bool mouse_look, InputReads* reads) {
     const ImGuiContext& g = *GImGui;
@@ -891,8 +958,10 @@ void ImGuiLayer::set_visible(bool visible) {
         pad_windows_.clear();
     }
 }
-bool ImGuiLayer::wants_mouse() const { return visibility_.wants_mouse(); }
-bool ImGuiLayer::wants_keyboard() const { return visibility_.wants_keyboard(keyboard_request_); }
+bool ImGuiLayer::wants_mouse() const { return visibility_.wants_mouse() || (visible() && box_mouse_); }
+bool ImGuiLayer::wants_keyboard() const {
+    return visibility_.wants_keyboard(keyboard_request_) || (visible() && box_keyboard_);
+}
 
 void configure_keys() { ImGui::GetIO().ConfigMacOSXBehaviors = false; }
 

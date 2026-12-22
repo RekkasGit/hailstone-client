@@ -11,7 +11,6 @@
 #include <string>
 #include <unordered_map>
 
-#include "opengl/foliage_shader.h"
 #include "opengl/surface_shader.h"
 
 #include "build_info.inc" // generated: this module's own stamp
@@ -118,7 +117,7 @@ out vec4 colour;
 out vec3 worldPosition;
 out vec4 normalAndSky;
 flat out float surfaceKind;
-)" HAILSTONE_FOLIAGE_SHADER R"(
+
 void main() {
     vec4 clip = transform * vec4(position, 1.0);
     gl_Position = vec4(clip.xy, 2.0 * clip.z - clip.w, clip.w);
@@ -126,11 +125,6 @@ void main() {
     worldPosition = position;
     normalAndSky = normalSky;
     surfaceKind = modern ? light[3].w : 0.0;
-    if (surfaceKind == 5.0 && light[1].y != 0.0) {
-        moveFoliage(worldPosition, normalAndSky, uv, light[0], light[1]);
-        clip = transform * vec4(worldPosition, 1.0);
-        gl_Position = vec4(clip.xy, 2.0 * clip.z - clip.w, clip.w);
-    }
     if (surfaceKind == 10.0 || surfaceKind == 26.0) {
         vec4 p = vec4(position, 1.0);
         vec3 n = normalAndSky.xyz;

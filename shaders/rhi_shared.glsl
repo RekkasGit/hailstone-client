@@ -19,7 +19,7 @@ vec3 bakedLight(vec3 c) {
 
 // Same cascade selection and normal offset as lighting.glsl. The atlas has
 // no border texels. Clamp each tap to its tile so a neighbour cannot leak in.
-float shadowAt(vec3 world, vec3 normal, float facing, bool blade) {
+float shadowAt(vec3 world, vec3 normal, float facing) {
     float texel = env[1].w;
     if (texel <= 0.0 || facing <= 0.0) return 1.0;
     float distanceAlongView = dot(world - env[0].xyz, env[12].xyz);
@@ -35,17 +35,6 @@ float shadowAt(vec3 world, vec3 normal, float facing, bool blade) {
     vec2 uv = origin + ndc.xy * vec2(0.25, -0.25) + 0.25;
     vec2 low = origin + 0.5 * texel;
     vec2 high = origin + 0.5 - 0.5 * texel;
-    if (blade) {
-        // lawn.frag and flora.frag use a single bilinear comparison sample.
-        // Reconstruct it from the portable point sampler inside this cascade.
-        vec2 base = floor(uv / texel - 0.5) + 0.5;
-        vec2 f = uv / texel - base;
-        vec2 a = clamp(base * texel, low, high);
-        vec2 b = clamp((base + 1.0) * texel, low, high);
-        float lo = mix(step(depth, readShadow(a)), step(depth, readShadow(vec2(b.x, a.y))), f.x);
-        float hi = mix(step(depth, readShadow(vec2(a.x, b.y))), step(depth, readShadow(b)), f.x);
-        return mix(mix(lo, hi, f.y), 1.0, smoothstep(0.85 * splits.w, splits.w, distanceAlongView));
-    }
     // A three-tap separable tent, centred to sub-texel precision.
     vec2 f = fract(uv / texel) - 0.5;
     vec2 center = uv - texel * f;
@@ -295,17 +284,13 @@ vec4 shadeSurface(vec4 sampled, vec4 tint, vec3 world, vec4 normalSky, float kin
     // Both are visible in a two-sided pass. Light the surface from above
     // regardless of which sheet wins, as waterColor does for the waves.
     if (kind == 3.0 && n.z < -0.6) n = -n;
+    // The horizon's trees (the flora and the lawn are the module's own pass, from flora.frag and lawn.frag).
     bool foliage = kind == 5.0;
-    bool lawn = foliage && normalSky.w > 1.5;
-    bool plant = foliage && normalSky.w < -0.5;
-    vec3 face = n;
-    if (lawn || plant) n = vec3(0.0, 0.0, 1.0);
     float facing = dot(n, env[1].xyz);
     facing = foliage ? abs(facing) * 0.75 + 0.25 : max(facing, 0.0);
-    if (plant) facing = clamp(env[1].z * 0.6 + 0.4, 0.0, 1.0);
     vec3 ambient = mix(env[4].rgb, env[3].rgb, 0.5 + 0.5 * n.z) + env[19].rgb;
-    vec3 biasNormal = dot(n, env[1].xyz) < 0.0 && !(lawn || plant) ? -n : n;
-    float shadow = shadowAt(world, biasNormal, facing, lawn || plant);
+    vec3 biasNormal = dot(n, env[1].xyz) < 0.0 ? -n : n;
+    float shadow = shadowAt(world, biasNormal, facing);
 #ifdef HAILSTONE_CLOUD_SHADE
     // Project to the same six-kilometre field as zone.frag's cloud_light_at.
     if (postSettings.x > 0.0 && env[1].z > 0.02) {
@@ -315,7 +300,7 @@ vec4 shadeSurface(vec4 sampled, vec4 tint, vec3 world, vec4 normalSky, float kin
         shadow *= mix(1.0, cloudShade.SampleLevel(linearClamp, uv, 0.0).r, 0.35 * weight);
     }
 #endif
-    vec3 sunlight = env[2].rgb * ((lawn ? 0.0 : facing) * shadow);
+    vec3 sunlight = env[2].rgb * (facing * shadow);
     bool region = kind == 2.0 || kind == 3.0;
     float sky = region ? normalSky.w : 1.0;
     vec3 baked = region ? tint.rgb * env[2].w : vec3(0.0, 0.0, 0.0);
@@ -343,38 +328,7 @@ vec4 shadeSurface(vec4 sampled, vec4 tint, vec3 world, vec4 normalSky, float kin
         }
     }
     lighting += mix(brightest, held, env[9].w);
-    vec3 albedo;
-    if (lawn) {
-        // As in lawn.frag, the grass inherits ground hue, with warmer
-        // tips and less saturation and contrast in the distance.
-        bool meadow = normalSky.w > 3.5;
-        float up = clamp(normalSky.w - (meadow ? 4.0 : 2.0), 0.0, 1.0);
-        float distant = smoothstep(40.0, 250.0, distanceToEye);
-        vec3 ground = decodeColor(tint.rgb);
-        float lum = max(grey(ground), 0.0001);
-        ground = mix(vec3(lum, lum, lum), ground, mix(0.98, 0.74, distant)) * (clamp(lum, 0.045, 0.1) / lum);
-        float shade = tint.a * 1.5;
-        vec3 warmth = mix(vec3(1.0, 1.0, 1.0), vec3(1.06, 1.04, 0.8), up * up);
-        albedo = mix(ground * mix(0.85, 1.35, up) * warmth * shade, ground, 0.55 * distant);
-        float roots = mix(mix(0.42, 1.0, smoothstep(0.0, 0.72, up)), 0.88, distant);
-        // Use the upward normal for local lights, the bent face for sun
-        // and the light that passes through from behind.
-        if (dot(face, viewDir) < 0.0) face = -face;
-        float ndl = max(dot(normalize(mix(face, n, 0.7)), env[1].xyz), 0.0);
-        float through = max(dot(-face, env[1].xyz), 0.0) * 0.35 * up;
-        vec3 transmission = vec3(through, through, through);
-        if (meadow) {
-            transmission *= vec3(1.38, 1.23, 0.78);
-            albedo *= mix(vec3(0.96, 1.02, 0.98), vec3(1.09, 1.01, 0.86), smoothstep(0.9, 1.18, shade));
-        }
-        ndl = mix(ndl, max(env[1].z, 0.0), distant * 0.8);
-        vec3 sun = (ndl * 0.85 + transmission * (1.0 - 0.7 * distant)) * shadow;
-        lighting = (lighting + env[2].rgb * sun) * roots;
-        texel.a = 1.0;
-    } else if (plant) {
-        albedo = decodeColor(sampled.rgb) * tint.rgb * (255.0 / 128.0);
-        lighting *= mix(0.65, 1.0, clamp(-normalSky.w - 1.0, 0.0, 1.0));
-    } else albedo = decodeColor(region ? sampled.rgb : texel.rgb);
+    vec3 albedo = decodeColor(region ? sampled.rgb : texel.rgb);
     if (!region) lighting = max(lighting, env[18].w);
     float openUp = kind == 2.0 ? sky * smoothstep(0.35, 0.9, n.z) : 0.0;
     albedo *= 1.0 - 0.25 * env[6].z * openUp;

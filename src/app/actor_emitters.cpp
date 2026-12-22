@@ -65,13 +65,21 @@ ActorEmitters::ActorEmitters(render::VkContext& vk, const GameDir& game, const s
     if (!particles_.empty() && scene) renderer_ = render::make_scene_resource<render::ParticleRenderer>(vk, game, shader_dir, scene);
 }
 
+ActorEmitters::ActorEmitters(render::Renderer& renderer, const GameDir& game) : ActorEmitters(game, true) {
+    portable_renderer_ = &renderer;
+    if (!particles_.empty()) portable_ = std::make_unique<render::PortableParticles>(renderer, game);
+}
+
 void ActorEmitters::set_texture_reader(TextureReader reader, bool any_thread) {
     texture_reader_ = std::move(reader);
     texture_reader_any_thread_ = any_thread;
     if (cloud_renderer_) cloud_renderer_->set_texture_reader(texture_reader_, texture_reader_any_thread_);
+    // Made again with the new reader at the next prepare; its loader runs on its own thread, so any reader is fine.
+    cloud_portable_.reset();
 }
 
 std::optional<glm::vec3> ActorEmitters::texture_color(const std::string& name, bool cloud) const {
+    if (const auto* portable = cloud ? cloud_portable_.get() : portable_.get()) return portable->texture_color(name);
     const auto* renderer = cloud ? cloud_renderer_.get() : renderer_.get();
     return renderer ? renderer->texture_color(name) : std::nullopt;
 }
@@ -412,6 +420,8 @@ void ActorEmitters::update(float dt, std::span<const Actor> actors, const BoneWo
     }
     if (renderer_) renderer_->request_textures(particles_);
     if (cloud_renderer_) cloud_renderer_->request_textures(clouds_);
+    if (portable_) portable_->request_textures(particles_);
+    if (cloud_portable_) cloud_portable_->request_textures(clouds_);
     if (!async_) prepare();
 }
 
@@ -427,6 +437,16 @@ void ActorEmitters::prepare() {
         cloud_renderer_ = render::make_scene_resource<render::ParticleRenderer>(*vk_, *game_, shader_dir_, scene_);
         cloud_renderer_->set_texture_reader(texture_reader_, texture_reader_any_thread_);
         cloud_renderer_->request_textures(clouds_);
+    }
+    if (portable_) portable_->upload_textures();
+    else if (!particles_.emitters().empty() && portable_renderer_ && game_) {
+        portable_ = std::make_unique<render::PortableParticles>(*portable_renderer_, *game_);
+        portable_->request_textures(particles_);
+    }
+    if (cloud_portable_) cloud_portable_->upload_textures();
+    else if (!clouds_.emitters().empty() && portable_renderer_ && game_) {
+        cloud_portable_ = std::make_unique<render::PortableParticles>(*portable_renderer_, *game_, texture_reader_);
+        cloud_portable_->request_textures(clouds_);
     }
 }
 
@@ -466,6 +486,18 @@ void ActorEmitters::draw(const render::FrameInfo& frame, const glm::mat4& view_p
     finish();
     if (renderer_) renderer_->draw(frame, view_proj, view, particles_, glow, {}, modern);
     if (cloud_renderer_) cloud_renderer_->draw(frame, view_proj, view, clouds_, glow, {}, modern);
+}
+
+void ActorEmitters::append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view,
+                           bool modern) {
+    finish();
+    if (portable_) portable_->append(draws, view_proj, view, particles_, modern);
+    if (cloud_portable_) cloud_portable_->append(draws, view_proj, view, clouds_, modern);
+}
+
+void ActorEmitters::wait_idle() {
+    if (portable_) portable_->wait_idle();
+    if (cloud_portable_) cloud_portable_->wait_idle();
 }
 
 void ActorEmitters::set_density(float density) {

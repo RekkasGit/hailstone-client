@@ -3027,7 +3027,7 @@ int MapClickTarget(lua_State* L) {
     bool targeted = false;
     plugin::cxx_guard(L, [&] {
         if (!h.conn->allow_server_command("/target")) return;
-        h.conn->set_target(*id);
+        if (!h.box_target || !h.box_target(*id)) h.conn->set_target(*id); // (a shown box's: the box targets)
         targeted = true;
     });
     return push_result(L, targeted, targeted ? "" : "this server blocks /target");

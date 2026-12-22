@@ -245,13 +245,16 @@ add_library(hailstone_runtime SHARED
   src/platform/shared_library.cpp
   src/render/actor_lamps.cpp
   src/render/actor_layers.cpp
+  src/render/actor_packs.cpp
   src/render/actor_model.cpp
   src/render/actor_draw.cpp
+  src/render/target_ring.cpp
   src/render/atmosphere.cpp
   src/render/clouds.cpp
   src/render/cover_map.cpp
   src/render/culling.cpp
   src/render/flora_rules.cpp
+  src/render/flora_selection.cpp
   src/render/fx_geometry.cpp
   src/render/gpu_cache_protocol.cpp
   src/render/gpu_requirements.cpp
@@ -533,6 +536,11 @@ add_library(hailstone_engine STATIC
   src/game/spell_sets.cpp
   src/game/group_role_sets.cpp
   src/game/group_search.cpp
+  src/net/forwarding.cpp
+  src/net/box_stream.cpp
+  src/net/box_catchup.cpp
+  src/net/box_receiver.cpp
+  src/net/box_link.cpp
   src/net/world_packets.cpp
   src/net/zone_packets.cpp
   src/net/directed_motion_packets.cpp
@@ -545,6 +553,7 @@ add_library(hailstone_engine STATIC
   src/core/character_copy.cpp
   src/core/character_import_source.cpp
   src/core/character_import_transaction.cpp
+  src/core/loop_wake.cpp
   src/core/old_ui_settings.cpp
   src/web/browser_host.cpp
   src/platform/executable_path.cpp
@@ -565,6 +574,25 @@ add_library(hailstone_engine STATIC
   src/app/startup_error.cpp
   src/app/login_launch.cpp
   src/app/box_launcher.cpp
+  src/app/box_view.cpp
+  src/app/hsbox_command.cpp
+  src/app/box_app.cpp
+  src/app/box_streamer.cpp
+  src/app/box_remote_draw.cpp
+  src/app/box_remote_input.cpp
+  src/app/box_ui_call.cpp
+  src/app/box_options.cpp
+  src/app/window_commands.cpp
+  src/app/player_commands.cpp
+  src/app/box_console_stats.cpp
+  src/app/connection_settings.cpp
+  src/app/world_click.cpp
+  src/app/box_remote_ui.cpp
+  src/app/box_stream_link.cpp
+  src/app/box_copies.cpp
+  src/app/player_step.cpp
+  src/app/vehicle_hulls.cpp
+  src/app/navigator_env.cpp
   src/app/client_app_box.cpp
   src/app/login_token_session.cpp
   src/app/updater.cpp
@@ -589,6 +617,7 @@ add_library(hailstone_engine STATIC
   src/app/viewer_crowd.cpp
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp
+  src/app/character_keys.cpp
   src/app/actions_ui_hotbar_bindings.cpp
   src/app/actions_ui_sets.cpp
   src/app/actions_ui_import.cpp
@@ -629,8 +658,8 @@ add_library(hailstone_engine STATIC
   src/render/display.cpp
   src/render/renderer_choice.cpp
   src/render/portable_actors.cpp
+  src/render/portable_flora.cpp
   src/render/portable_effects.cpp
-  src/render/portable_foliage.cpp
   src/render/portable_fx.cpp
   src/render/portable_horizon.cpp
   src/render/portable_objects.cpp
@@ -763,6 +792,7 @@ add_library(hailstone_engine STATIC
   src/ui/lua/lua_code_editor.cpp
   src/ui/code_syntax.cpp
   src/ui/clipped_rows.cpp
+  src/ui/remote_frame.cpp
   src/ui/ui_textures.cpp
   src/ui/ui_packs.cpp
   src/ui/ui_ini.cpp
@@ -881,6 +911,7 @@ add_library(hailstone_engine STATIC
   src/app/sound_events.cpp
   src/app/actor_emitters.cpp
   src/app/actor_glows.cpp
+  src/app/drawn_actors.cpp
   src/app/spell_particles.cpp
   src/app/spell_bolts.cpp
   src/app/zone_particles.cpp
@@ -963,6 +994,8 @@ target_link_libraries(hailstone_lsqlite3 PUBLIC hailstone_lua hailstone_sqlite)
 set_target_properties(hailstone_lsqlite3 PROPERTIES LINKER_LANGUAGE C)
 target_compile_options(hailstone_lsqlite3 PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
 target_link_libraries(hailstone_engine PUBLIC hailstone_lsqlite3)
+# netImgui's draw frame command (cmake/Dependencies.cmake), for ui/remote_frame.cpp alone (AGENTS.md's exception).
+target_link_libraries(hailstone_engine PRIVATE hailstone_netimgui)
 # The actors' mesh (platform/zmq_pubsub.h): libzmq when HAILSTONE_ACTORS_ZMQ is on (cmake/Dependencies.cmake).
 if(HAILSTONE_ACTORS_ZMQ)
   target_link_libraries(hailstone_engine PRIVATE libzmq-static)
@@ -1200,10 +1233,25 @@ if(HAILSTONE_CLANG_TIDY)
   set_target_properties(hailstone PROPERTIES CXX_CLANG_TIDY "${HAILSTONE_TIDY_COMMAND}")
 endif()
 target_link_libraries(hailstone PRIVATE hailstone_engine)
+# The window's own sources (ClientApp's members and their inline code in client_app_internal.h) outgrow MSVC's default
+# object file in a Debug build (C1128, too many sections).
+if(MSVC)
+  target_compile_options(hailstone PRIVATE /bigobj)
+endif()
 set_target_properties(hailstone PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}$<0:>)
 hailstone_separate_symbols(hailstone)
 if(EMSCRIPTEN)
   include(WebClient)
+endif()
+if(NOT EMSCRIPTEN)
+  # A box: one character played without a window or GPU (docs/research/headless-boxes.md), beside the client.
+  add_executable(hailstone_box src/app/box_main.cpp ${HAILSTONE_WIN_MANIFEST})
+  target_compile_options(hailstone_box PRIVATE ${HAILSTONE_WARNINGS})
+  if(HAILSTONE_CLANG_TIDY)
+    set_target_properties(hailstone_box PROPERTIES CXX_CLANG_TIDY "${HAILSTONE_TIDY_COMMAND}")
+  endif()
+  target_link_libraries(hailstone_box PRIVATE hailstone_engine)
+  set_target_properties(hailstone_box PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}$<0:>)
 endif()
 
 set_target_properties(meshoptimizer PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -1580,7 +1628,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/renderer_test.cpp
     tests/renderer_gpu_test.cpp
     tests/portable_actors_test.cpp
-    tests/portable_foliage_test.cpp
+    tests/portable_actor_looks_test.cpp
+    tests/portable_flora_test.cpp
     tests/portable_fx_test.cpp
     tests/portable_horizon_test.cpp
     tests/portable_objects_test.cpp
@@ -1633,6 +1682,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/overlay_warning_test.cpp
     tests/startup_error_test.cpp
     tests/login_launch_test.cpp
+    tests/box_app_test.cpp
     tests/login_token_session_test.cpp
     tests/gpu_fallbacks_test.cpp
     tests/zone_light_pass_test.cpp
@@ -1665,7 +1715,21 @@ if(HAILSTONE_BUILD_TESTS)
     tests/automation_test.cpp
     tests/autoexec_test.cpp
     tests/box_launcher_test.cpp
+    tests/box_view_test.cpp
+    tests/actor_packs_test.cpp
+    tests/hsbox_command_test.cpp
     tests/box_sets_test.cpp
+    tests/loop_wake_test.cpp
+    tests/forwarding_test.cpp
+    tests/box_chat_layout_test.cpp
+    tests/box_console_stats_test.cpp
+    tests/box_remote_input_test.cpp
+    tests/box_ui_call_test.cpp
+    tests/box_windows_test.cpp
+    tests/box_options_test.cpp
+    tests/box_stream_test.cpp
+    tests/box_link_test.cpp
+    tests/box_catchup_test.cpp
     tests/mq_lua_test.cpp
     tests/actors_test.cpp
     tests/mq_script_path_test.cpp
@@ -1691,6 +1755,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/particle_view_test.cpp
     tests/zone_fires_test.cpp
     tests/texture_frame_test.cpp
+    tests/texture_names_test.cpp
+    tests/remote_frame_test.cpp
     tests/point_shadows_test.cpp
     tests/caster_bounds_test.cpp
     tests/descriptor_limits_test.cpp
@@ -2167,6 +2233,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/animation_pack_install_test.cpp
     tests/gltf_mesh_test.cpp
     tests/actor_glows_test.cpp
+    tests/drawn_actors_test.cpp
     tests/extension_hooks_test.cpp
     tests/texpack_trees_test.cpp
     tests/lod_bands_test.cpp
@@ -2245,6 +2312,18 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_options(hailstone_mock_web_helper PRIVATE ${HAILSTONE_WARNINGS})
   target_link_libraries(hailstone_mock_web_helper PRIVATE hailstone_web_protocol)
   set_target_properties(hailstone_mock_web_helper PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:hailstone_tests>)
+  # The tests' mock EQEmu as a program of its own (tests/mock_server/README.md, "The program"): a box set and the
+  # display checked by hand without a real server. Beside hailstone_tests (and its SDL3.dll on Windows); never released.
+  add_executable(hailstone_mock_server ${HAILSTONE_WIN_MANIFEST}
+    tests/mock_server/mock_server_main.cpp
+    tests/mock_server/mock_eqemu.cpp
+    tests/mock_server/soe_endpoint.cpp
+    tests/mock_server/profile_builder.cpp)
+  target_include_directories(hailstone_mock_server PRIVATE tests)
+  target_compile_options(hailstone_mock_server PRIVATE ${HAILSTONE_WARNINGS})
+  target_link_libraries(hailstone_mock_server PRIVATE hailstone_engine)
+  set_target_properties(hailstone_mock_server PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:hailstone_tests>)
+  add_dependencies(hailstone_tests hailstone_mock_server)
   # The example upscaler provider built as the tests' fixtures (tests/upscaler_provider_test.cpp), each in a folder of
   # its name under test_upscalers/ beside the tests: as it is, one that says no, one for a newer ABI, one that refuses
   # every GPU, one that fails a frame for the renderer fallback test.

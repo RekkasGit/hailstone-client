@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "core/log.h"
+#include "game/keymap.h"
 #include "game/spell_description.h"
 #include "game/spell_display.h"
 #include "game/spells.h"
@@ -188,7 +189,8 @@ bool SpellUi::update(net::GameConnection& conn) {
     return toggle;
 }
 
-void SpellUi::draw(net::GameConnection& conn, const game::mechanics::Character* character) {
+void SpellUi::draw(net::GameConnection& conn, const game::mechanics::Character* character,
+                   const std::function<bool(int command)>* box_key) {
     const DescriptionPlayer player = description_player(conn, character);
     const auto& st = conn.spell_state();
     const auto& table = conn.spell_table();
@@ -309,7 +311,9 @@ void SpellUi::draw(net::GameConnection& conn, const game::mechanics::Character* 
         if (conn.spell_book_open()) conn.close_spell_book();
         else conn.open_spell_book();
     }
-    if (actions.cast_gem) conn.cast_gem(*actions.cast_gem);
+    if (actions.cast_gem &&
+        !(box_key && *box_key && (*box_key)(static_cast<int>(game::KeyCommand::CAST1) + *actions.cast_gem)))
+        conn.cast_gem(*actions.cast_gem);
     if (actions.forget_gem) conn.forget_gem(*actions.forget_gem);
     if (actions.remove_buff) conn.remove_buff(*actions.remove_buff);
     if (actions.stop_cast) conn.stop_cast();

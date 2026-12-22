@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -11,6 +13,8 @@
 
 #include "render/actor_model.h"
 #include "render/rhi.h"
+
+namespace hailstone::assets { struct AnimationClip; struct SequenceBlend; }
 
 namespace hailstone::render {
 
@@ -29,6 +33,9 @@ public:
     // The client's viewer-specific visibility set. Only read during append.
     void set_hidden_spawns(const std::unordered_set<std::uint32_t>* ids);
     void set_actor_clip(float distance);
+    // The camera's view matrix, before append: an M2's billboards (a held item's own bones, a creature's live bones)
+    // turn to it, as with render::ActorRenderer::set_camera_view. Unset, they keep their model's facing.
+    void set_camera_view(const glm::mat4& view);
     void set_player_motion(const PlayerMotion& motion);
     std::optional<bool> jump_animation_playing(std::uint32_t id) const;
 
@@ -42,6 +49,18 @@ public:
     const assets::CharacterModel* drawn_model(std::uint32_t id) const;
     bool drawn_transform(std::uint32_t id, glm::mat4& world) const;
     bool drawn_bone(std::uint32_t id, int bone, glm::mat4& world) const;
+    // What the actors' effects (app/actor_emitters.h, app/actor_glows.h) read, as render::ActorRenderer's of the same
+    // names: the dressed mesh (its emitters and glows), whether it stands, whether it plays clip `code` and how far
+    // in, and its whole body's clip with its time, loop, scale and the M2 sequence it blends out of.
+    const assets::CharacterMesh* drawn_mesh(std::uint32_t id) const;
+    // As render::ActorRenderer's: where the name hangs (the model's name bone), and a rider's head on its mount's
+    // seat (false when it is not seated this frame).
+    bool drawn_name_position(std::uint32_t id, glm::vec3& position) const;
+    bool drawn_rider_top(std::uint32_t id, glm::vec3& top) const;
+    bool drawn_standing(std::uint32_t id) const;
+    bool drawn_playing(std::uint32_t id, std::string_view code, float& time) const;
+    bool drawn_clip(std::uint32_t id, const assets::AnimationClip*& clip, float& time, bool& loop, float& scale,
+                    std::optional<assets::SequenceBlend>& from) const;
     bool spawn_bounds(std::uint32_t id, glm::vec3& center, float& radius) const;
     bool spawn_pose(std::uint32_t id, SpawnPose& out) const;
     bool spawn_local_triangles(std::uint32_t id, std::vector<glm::vec3>& out) const;

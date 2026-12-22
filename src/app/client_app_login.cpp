@@ -10,6 +10,7 @@
 #include "app/addon_install.h"
 #include "core/asset_folder.h"
 #include "game/chat_windows.h"
+#include "game/mq_colors.h"
 #include "mq/chat_text_filter.h"
 #include "net/server_files.h"
 #include "render/device_recovery.h"
@@ -127,13 +128,14 @@ void ClientApp::start_account_login() {
         return;
     }
     box_play_ = true;
+    std::string saved_character;
     for (const auto& a : login_view_.accounts)
         if (a.username == login_view_.username) {
-            box_character_ = a.character;
+            saved_character = a.character;
             box_world_ = a.world;
         }
-    if (!opts_.auto_character.empty()) box_character_ = opts_.auto_character;
-    if (opts_.no_enter) box_character_.clear(); // (a box set's entry that stops at character select)
+    // (--no-enter: a box set's entry that stops at character select)
+    box_character_ = box_login_character(saved_character, opts_.auto_character, opts_.no_enter);
     if (!opts_.login_launch.world.empty()) box_world_ = opts_.login_launch.world;
     start_login();
 }
@@ -640,16 +642,19 @@ void ClientApp::make_effect_renderers() {
     });
     if (auto* renderer = display_.portable()) {
         portable_fire_ = std::make_unique<render::PortableFx>(*renderer);
-        return;
+        actor_emitters_ = std::make_unique<ActorEmitters>(*renderer, game_);
+        actor_glows_ = std::make_unique<ActorGlows>(*renderer, game_);
+    } else {
+        actor_emitters_ = display_.make_scene<ActorEmitters>(game_, shader_dir_);
+        if (display_.device_lost()) return;
+        actor_glows_ = display_.make_scene<ActorGlows>(game_, shader_dir_);
     }
-    actor_emitters_ = display_.make_scene<ActorEmitters>(game_, shader_dir_);
-    if (display_.device_lost()) return;
-    actor_glows_ = display_.make_scene<ActorGlows>(game_, shader_dir_);
     emitter_reader_library_.reset(); // the new emitters have no reader yet
     level_effects_wired_ = {};       // nor callbacks (a new object can take an old one's address)
 }
 
 void ClientApp::back_to_login(std::string message, bool is_error) {
+    if (showing_box()) hide_box(); // (the box's copy let go of as a box's, nothing of its character written)
     if (!is_error && screen_ == Screen::Characters && conn_) conn_->quit_character_select();
     // A new login's character list cannot confirm a creation that timed out on the previous connection.
     creating_ = false;
@@ -774,16 +779,11 @@ void ClientApp::update_login() {
         // box login the world played last on this server (the server select's quick connect), else the first.
         if ((!opts_.auto_user.empty() || box_play_ || (token_login_active_ && !opts_.login_launch.world.empty())) &&
             !auto_play_sent_ && !hailstone::core::env("SERVER_SELECT")) {
-            const net::ServerInfo* world = nullptr;
-            if (!opts_.login_launch.world.empty()) {
-                world = launcher_world(servers_, opts_.login_launch.world);
-            } else if (box_play_ && !box_world_.empty()) {
-                world = saved_character_world(servers_, box_world_);
-            } else {
-                if (servers_.empty()) break;
-                if (box_play_) world = saved_character_world(servers_, config_.get_string(world_key("last_world")));
-                if (!world) world = &servers_.front();
-            }
+            const auto pick = auto_play_world(servers_, opts_.login_launch.world, box_world_,
+                                              box_play_ ? config_.get_string(world_key("last_world")) : std::string{},
+                                              box_play_);
+            if (pick.wait) break;
+            const net::ServerInfo* world = pick.world;
             auto_play_sent_ = true;
             if (!world) {
                 // The same name on another world can be a different character. Leave both choices to the player.
@@ -1017,6 +1017,11 @@ void ClientApp::start_game(const net::WorldTicket& ticket) {
 }
 
 void ClientApp::camp_finished(std::uint32_t kind) {
+    if (showing_box()) {
+        // (a shown box's copy sends nothing: a camp that finished in it is no camp of the box's; step 4 sends /camp on)
+        hide_box();
+        return;
+    }
     if (kind == 1) {
         // /camp desk: exit reason 0x1e5 with the quit flag at 0xdd2664 1, and WinMain leaves its front-end loop.
         log::info("camped out to the desktop: quitting");
@@ -1073,6 +1078,14 @@ void ClientApp::window_close_request() {
     // disconnected one run no window procedure in the original (their loops wait or Sleep), so the request waits in
     // the message queue until the next screen handles it: in game a /camp desktop, at character select a quit. A
     // second request while still loading quits at once (the original's window would only be killed as hung).
+    if (showing_box()) {
+        // A box shown (step 3d): the character is its box's, which plays on. The window stops showing it and quits,
+        // as a launcher window at the login screen does.
+        log::info("window close request while showing a box: quitting (the box plays on)");
+        hide_box();
+        quit_ = true;
+        return;
+    }
     if (screen_ == Screen::Loading) {
         if (close_pending_) {
             log::info("window close request again on a loading screen: quitting");
@@ -1363,8 +1376,45 @@ void ClientApp::update_connection() {
     case S::Idle:
         break;
     }
-    if (auto z = conn_->take_zone_to_load()) load_zone(*z);
-    while (auto c = conn_->poll_chat()) {
+    if (auto z = conn_->take_zone_to_load()) {
+        // A box shown that changes zones: its body is the box's until it stands in the next one (its own state's
+        // box_moves); this window takes it again from there, not from where it was in the last zone.
+        // Its copy goes from InZone to ZoneEntering (observe_zone_change), never through Zoning, which is where a
+        // window's own zone change sets player_ready_ false: the next zone is entered here (enter_zone, and the
+        // loading screen's wait for the appearances, without which the spawns showed as placeholder boxes).
+        if (showing_box()) {
+            end_box_drive(false);
+            player_ready_ = false;
+        }
+        // A box shown in the zone the last box's left loaded: kept (step 3d), not loaded again.
+        if (showing_box() && zone_ && *z == loaded_zone_name_) reuse_zone_for_box();
+        else load_zone(*z);
+    }
+    // A box shown (step 3d): its own lines, the copy's let go of (docs/research/headless-boxes.md, "Chat").
+    std::vector<net::ChatEvent> box_lines;
+    std::size_t box_line = 0;
+    if (showing_box()) {
+        while (conn_->poll_chat()) {
+        }
+        if (box_copies_) box_lines = box_copies_->take_chat();
+        // The merchant timing: the box's first chat line after a click on its windows, within 10 s, and when it came.
+        if (box_click_at_ && !box_lines.empty()) {
+            const auto after = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - *box_click_at_);
+            if (after < std::chrono::seconds(10))
+                log::info("box: chat {} ms after the last click on its windows: {}", after.count(),
+                          game::strip_mq_colors(box_lines.front().text));
+            box_click_at_.reset();
+        }
+        // What the display's own commands said (submit_box_line), after the box's lines of this frame.
+        for (auto& c : box_local_chat_) box_lines.push_back(std::move(c));
+        box_local_chat_.clear();
+    }
+    const auto next_line = [&]() -> std::optional<net::ChatEvent> {
+        if (!showing_box()) return conn_->poll_chat();
+        if (box_line < box_lines.size()) return std::move(box_lines[box_line++]);
+        return std::nullopt;
+    };
+    while (auto c = next_line()) {
         // Hailstone: MacroQuest's /filter name hides a game line by its text (not a plugin's or script's, which MQ's
         // dsp_chat detour never sees). Hidden from the chat windows only, a deliberate difference: MQ drops it before
         // plugins' OnIncomingChat and the EQ log too, so a filter could silently stop a plugin; here they had it.

@@ -9,7 +9,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 6; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 8; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -103,6 +103,60 @@ struct Effects {
     PostParams post{};
 };
 
+// The rings on the ground under the target, the raid's assist targets and the isometric markers
+// (render/target_ring.h), drawn by the module with target_ring.vert and target_ring.frag. Like the Vulkan
+// renderer's, they lie on a copy of the world's depth taken before the characters (reverse Z, sample zero, as
+// rhi_reverse.frag makes it), and the live depth hides them behind characters and walls.
+struct Ring {
+    float feet[4];  // xyz the feet, w the radius
+    float color[4]; // display colour and alpha, 0..1
+    float shape[4]; // x the half width, y the spin, z the facing, w the height range round the feet
+    float cues[4];  // x the pulse, y the sweep, z the x-ray, w the glow
+};
+struct Rings {
+    static constexpr std::uint32_t kMax = 8;
+    float view_proj[16]{}; // as the scene draws' transform, unjittered
+    float camera[4]{};     // xyz the eye
+    float forward[4]{};    // xyz the eye's forward
+    float haze[4]{};       // SceneLighting::haze; z 0: none
+    float near_plane = 1.0f, far_plane = 1000.0f;
+    // Indices into Frame::draws: the world's depth is copied before draw `world_end` (the first character's), and
+    // the rings are drawn before draw `draw_at` (after the opaque characters, before what is blended). Either may be
+    // Frame::count (after the last); the module draws them before water and before the first Overlay in any case.
+    std::uint32_t world_end = 0, draw_at = 0;
+    std::uint32_t count = 0;
+    Ring rings[kMax]{};
+};
+static_assert(sizeof(Ring) == 64 && std::is_trivially_copyable_v<Rings>);
+
+// The flora and the lawn (render/flora_selection.h), drawn by the module with flora.vert / flora.frag and lawn.vert /
+// lawn.frag, as the Vulkan renderer draws them (render/flora_renderer.h): opaque, writing depth, after the opaque
+// characters and the rings at the same place. The host chooses the plants (render::FloraSelection); the module draws.
+struct FloraDraw {
+    std::uint32_t lawn = 0;     // 0: the pictured plants (flora.vert); 1: a lawn level (lawn.vert)
+    std::uint32_t vertices = 0; // each instance's
+    std::uint32_t first = 0, count = 0; // instances
+    float lod[4]{};             // the push block's lod for a lawn level (render::FloraPush)
+};
+struct Flora {
+    static constexpr std::uint32_t kMaxTextures = 64, kMaxDraws = 4, kPlantBytes = 40;
+    const void* lighting = nullptr; // render::SceneLighting (shaders/lighting.glsl's std430 layout)
+    std::uint32_t lighting_bytes = 0;
+    const void* frame = nullptr;    // render::FloraFrame; with `coverage`, the module puts its scene's sample count
+    std::uint32_t frame_bytes = 0;  // in its params.y (bytes 20..23), for the cutout's coverage
+    std::uint32_t coverage = 0;
+    const void* plants = nullptr;   // render::FloraPlant, kPlantBytes each
+    std::uint32_t plant_count = 0;
+    float push[32]{};               // render::FloraPush; its lod is each draw's
+    Texture textures[kMaxTextures]{}; // the pictures by slot (flora.frag's), slot 0 white
+    std::uint32_t texture_count = 0;
+    FloraDraw draws[kMaxDraws]{};
+    std::uint32_t draw_count = 0;
+    // An index into Frame::draws: drawn before it (and after the rings at the same place); Frame::count after the last.
+    std::uint32_t draw_at = 0;
+};
+static_assert(std::is_trivially_copyable_v<Flora>);
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -112,6 +166,8 @@ struct Frame {
     std::uint8_t* capture = nullptr;
     const Effects* effects = nullptr; // null selects direct UNORM rendering
     std::uint32_t msaa = 1; // Requested scene samples. Backends may reduce to a supported count.
+    const Rings* rings = nullptr; // optional, borrowed until submit returns; count 0 draws none
+    const Flora* flora = nullptr; // optional, its buffers borrowed until submit returns; draw_count 0 draws none
 };
 
 // Uploads copy the supplied bytes before returning. A zero handle reports failure.

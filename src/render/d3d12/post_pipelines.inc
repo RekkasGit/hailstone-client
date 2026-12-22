@@ -27,7 +27,9 @@ namespace tables {
 
 enum PostImage : UINT {
     Bloom0, Bloom5 = Bloom0 + 5, History0, History1, Graded, Edges, Weights, Blended, Upscaled,
-    ReverseZ, Occlusion, OcclusionHalf, Prepared, ImageCount
+    ReverseZ, Occlusion, OcclusionHalf, Prepared,
+    RingDepth, // the world's depth before the characters, for the target rings (ring_pipelines.inc)
+    ImageCount
 };
 enum PostShader : UINT {
     Down, Up, Resolve, Easu, Rcas, BlendEdges, EdgeLow, EdgeMedium, EdgeHigh, EdgeUltra,
