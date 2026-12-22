@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Direct3D 12 and OpenGL (experimental): the classic sky's clouds no longer flicker or lose jagged pieces as the camera turns.
 - Direct3D 12 and OpenGL (experimental): Options' **Apply** now shows and works, as with Vulkan, for anti-aliasing, the upscaler and Advanced rendering. Before, those changes waited for the next start while the window said only that changes save automatically.
 - Direct3D 12 (experimental): the backs of one-sided surfaces are hidden as with Vulkan, on the zone, doors and objects, and characters. Before, the inside of a model could show through as dark patches that moved with the camera (an armour shelf's chest plate), and a cloak or hair showed its back from behind.
 - Direct3D 12 (experimental): doors and ground objects (and dropped items, placement previews) are now drawn by the Vulkan renderer's own object shaders, from the same build: every zone lamp lights them (before, the 13 nearest), with Vulkan's materials, texture packs' normal and roughness maps, an EQG surface's shine and reflection, glass and glows back to front, their shadows in the sun's cascades and their reflections in water. A texture pack's compressed object textures stay compressed.
