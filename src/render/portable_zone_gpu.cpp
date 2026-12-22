@@ -1,0 +1,246 @@
+#include "render/portable_zone_gpu.h"
+
+#include <algorithm>
+#include <cstring>
+#include <exception>
+#include <span>
+
+#include "assets/zone.h"
+#include "core/log.h"
+#include "render/actor_lamps.h"
+#include "render/culling.h"
+#include "render/renderer.h"
+#include "render/texture_prepare.h"
+
+namespace hailstone::render {
+
+PortableZone::Gpu::~Gpu() {
+    for (const auto b : {vertices, instances, indices, grid[0], grid[1], grid[2]}) renderer.release(b);
+    for (const auto t : textures) renderer.release(t);
+}
+
+std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zone& zone,
+                                            const ZoneRenderOptions& options) {
+    auto gpu = std::make_unique<PortableZone::Gpu>(renderer);
+    auto& b = gpu->build;
+    ZoneRenderOptions o = options;
+    o.light_shadow_keys = false; // no lamp shadows in the module
+    o.land_trees = false;        // the land round the zone is PortableHorizon's
+    try {
+        // A slot kept for the reflection (Zone::mirror_slot).
+        if (!build_zone(b, zone, o, rhi::Zone::kMaxTextures - 1)) return nullptr;
+    } catch (const std::exception& e) {
+        log::warn("zone build for the renderer module failed: {}", e.what());
+        return nullptr;
+    }
+    if (b.draws.empty() || b.vertices.empty() || b.indices.empty()) return nullptr;
+    if (b.instances.empty()) b.instances.emplace_back();
+    gpu->vertices = renderer.raw(std::as_bytes(std::span(b.vertices)));
+    gpu->instances = renderer.raw(std::as_bytes(std::span(b.instances)));
+    gpu->indices = renderer.indices(b.indices);
+    gpu->origins = zone_instance_origins(b.instances);
+    // The textures as the Vulkan renderer prepares them (the colour key, the chain on the CPU), BC kept where the
+    // module takes it (Renderer::image).
+    const std::uint32_t white_pixel = 0xffffffffu;
+    const auto white = std::as_bytes(std::span(&white_pixel, 1));
+    std::size_t refused = 0;
+    gpu->textures.reserve(b.images.size() + 1);
+    for (auto& image : b.images) {
+        if (!texture_image_complete(image.image)) {
+            ++refused;
+            gpu->textures.push_back(renderer.texture(1, 1, white));
+            continue;
+        }
+        auto prepared = prepare_texture_image(image.image, image.use, false);
+        gpu->textures.push_back(renderer.image(prepared ? *prepared : image.image));
+        image.image = {}; // freed as it goes
+    }
+    gpu->mirror_slot = static_cast<std::uint32_t>(gpu->textures.size());
+    gpu->textures.push_back(renderer.texture(1, 1, white)); // the reflection's, until the module puts it there
+    // The light grid (render/light_grid.h): its lights with the header, the cells, the cells' light numbers.
+    const auto& grid = b.particle_lamps.grid;
+    gpu->grid[0] = renderer.raw(b.lights);
+    gpu->grid[1] = renderer.raw(std::as_bytes(std::span(grid.cells)));
+    gpu->grid[2] = renderer.raw(std::as_bytes(std::span(grid.indices)));
+    gpu->lamp_shadows.assign(std::max<std::size_t>(b.particle_lamps.lights.size(), 1), -1);
+    for (const auto& d : b.draws)
+        if (d.liquid == ZoneLiquid::Water) gpu->water.push_back(&d);
+    std::vector<ZoneGpuVertex>().swap(b.vertices);
+    std::vector<std::uint32_t>().swap(b.indices);
+    std::vector<ZoneGpuInstance>().swap(b.instances);
+    gpu->motion_rows.assign((b.motions.size() + 1) * 2, kZoneMotionIdentity);
+    log::info("Renderer {} draws the zone: {} draws, {} chunks, {} textures ({} unreadable), {} lights",
+              renderer.name(), b.draws.size(), b.chunks.size(), gpu->textures.size() - 1, refused,
+              b.particle_lamps.lights.size());
+    return gpu;
+}
+
+void gpu_scene_light(PortableZone::Gpu& gpu, const game::SceneLight& light) {
+    gpu.light = light;
+    gpu.lit = true;
+}
+
+std::optional<float> gpu_water_height(const PortableZone::Gpu& gpu, const glm::mat4& view_proj, const glm::vec3& eye) {
+    float height = 0.0f;
+    if (!zone_mirror_height(gpu.water, gpu.build.chunks, view_proj, eye, false, height)) return std::nullopt;
+    return height;
+}
+
+const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) {
+    if (!s.lighting) return nullptr;
+    const auto& b = gpu.build;
+    const auto ms = static_cast<std::uint64_t>(std::max(0.0, s.seconds) * 1000.0);
+
+    // The Scene block as ZoneRenderer::begin_draw writes it: the classic light set_scene_light gave, the wind's clock a
+    // frame ago, and the switches the scene options make.
+    auto& block = gpu.scene;
+    block.view_proj = s.view_proj;
+    block.fog_color = glm::vec4(s.view.fog_color, 1.0f);
+    block.fog = glm::vec4(s.view.fog_start, s.view.fog_end, effect_scroll_seconds(ms), s.view.fog_density);
+    block.camera_pos = glm::vec4(s.eye, 1.0f);
+    SceneLighting l = *s.lighting;
+    if (gpu.lit) {
+        // ambient.w: the smooth classic lighting (ZoneRenderer::set_classic_smooth).
+        l.ambient = glm::vec4(gpu.light.ambient, s.classic_smooth ? 1.0f : 0.0f);
+        l.special_ambient = glm::vec4(gpu.light.special_ambient, 0.0f);
+        l.directional = glm::vec4(gpu.light.directional, 0.0f);
+        l.direction = glm::vec4(gpu.light.direction, 0.0f);
+        l.bounce = glm::vec4(gpu.light.bounce, 0.0f);
+    }
+    const bool consecutive = gpu.last_seconds && s.seconds >= *gpu.last_seconds && s.seconds - *gpu.last_seconds < 0.5;
+    l.time.y = consecutive && gpu.last_time <= l.time.x ? gpu.last_time : l.time.x;
+    gpu.last_time = l.time.x;
+    gpu.last_seconds = s.seconds;
+    const bool mirrored = s.modern && s.reflections && s.mirror.has_value();
+    l.bounce.w = s.materials && s.modern ? 1.0f : 0.0f;
+    l.directional.w = s.atmosphere && s.modern ? (s.cloud_shadows ? 2.0f : 1.0f) : 0.0f;
+    l.special_ambient.w = mirrored ? static_cast<float>(gpu.mirror_slot) : 0.0f;
+    l.direction.w = mirrored ? s.mirror->height : 0.0f;
+    block.lighting = l;
+    // The cascades' runs place their casters with each cascade's matrix moved into its quarter of the atlas.
+    gpu.casters = block;
+    const auto cascades = std::min<std::size_t>(s.cascades.size(), rhi::Zone::kMaxCascades);
+    for (std::size_t c = 0; c < cascades; ++c) gpu.casters.lighting.shadow_view_proj[c] = s.cascades[c].view_proj;
+
+    auto& runs = gpu.runs;
+    runs.clear();
+    const ZoneLod lod{gpu.origins, s.eye, s.lod_scale};
+    const auto add = [&](const ZoneDraw& d, const ZoneRun& r, const void* push, std::size_t bytes, ZonePass pass) {
+        auto& out = runs.emplace_back();
+        out.first_index = r.first_index;
+        out.index_count = r.index_count;
+        out.first_instance = r.instance;
+        out.instance_count = r.instance_count;
+        std::memcpy(out.push, push, bytes);
+        out.pass = static_cast<std::uint32_t>(pass);
+        out.two_sided = d.two_sided ? 1u : 0u;
+        out.front_ccw = d.front_ccw ? 1u : 0u;
+    };
+    bool water_copies = false;
+    const auto scene_run = [&](const ZoneDraw& d, const ZoneRun& r, std::uint32_t copies) {
+        const ZonePush push = zone_push(d, zone_draw_flags(d, s.unlit, copies), ms, s.lod_scale, s.relief);
+        add(d, r, &push, sizeof(push), zone_pipeline_pass(d, s.modern));
+        if (copies && d.liquid == ZoneLiquid::Water) water_copies = true;
+    };
+    // The scene's phases as ZoneRenderer::draw orders them (render/zone_draw_plan.h), the module's depth conventional.
+    const Frustum frustum = frustum_from(s.view_proj);
+    const auto seen = [&](const ZoneChunk& c) { return box_in_frustum(frustum, Box{c.box_min, c.box_max}); };
+    const auto phase = [&](ZonePhase p, std::uint32_t copies) {
+        const auto first = static_cast<std::uint32_t>(runs.size());
+        zone_phase_order(b.draws, gpu.water, p, s.modern, s.hide_flames, gpu.order);
+        zone_phase_walk(
+            gpu.order, b.draws, b.chunks, frustum, s.view_proj, false, s.modern, lod, gpu.alpha,
+            [&](const ZoneDraw& d) {
+                if (d.distant || d.land_trees) return; // the land is PortableHorizon's
+                zone_draw_runs(d, b.chunks, lod, kSceneLod, seen, [&](const ZoneRun& r) { scene_run(d, r, copies); });
+            },
+            [&](const ZoneDraw& d, const ZoneRun& r) { scene_run(d, r, copies); });
+        return rhi::ZoneRange{first, static_cast<std::uint32_t>(runs.size()) - first};
+    };
+    auto& z = gpu.zone;
+    z = {};
+    // The classic scene draws the zone in one go, before the characters (ZonePhase::All).
+    z.opaque = phase(s.modern ? ZonePhase::Opaque : ZonePhase::All, 0);
+    if (s.modern) z.translucent = phase(ZonePhase::Translucent, zone_flags::kWaterCopies);
+    z.water_copies = water_copies ? 1u : 0u;
+
+    // The sun's cascades (ZoneRenderer::draw_shadow): the untextured casters, then the textured ones.
+    for (std::size_t c = 0; c < cascades; ++c) {
+        const auto layer = static_cast<std::uint32_t>(c);
+        const auto& view = s.cascades[c];
+        const Frustum volume = frustum_from(view.cull);
+        const auto keep = [&](const ZoneChunk& chunk) { return box_in_frustum(volume, Box{chunk.box_min, chunk.box_max}); };
+        const auto first = static_cast<std::uint32_t>(runs.size());
+        if (zone_shadow_solid(layer)) {
+            const ZonePush push = zone_shadow_push(nullptr, layer, ms);
+            zone_draw_runs(b.solid, b.chunks, lod, {}, keep,
+                           [&](const ZoneRun& r) { add(b.solid, r, &push, sizeof(push), ZonePass::Opaque); });
+        }
+        for (const auto& d : b.draws) {
+            if (!zone_shadow_draw(d, layer)) continue;
+            const ZonePush push = zone_shadow_push(&d, layer, ms);
+            zone_draw_runs(d, b.chunks, lod, zone_shadow_lod(layer), keep,
+                           [&](const ZoneRun& r) { add(d, r, &push, sizeof(push), ZonePass::Opaque); });
+        }
+        z.cascades[c] = {{first, static_cast<std::uint32_t>(runs.size()) - first}, view.x, view.y, view.width,
+                         view.height};
+    }
+    z.cascade_count = static_cast<std::uint32_t>(cascades);
+
+    // The reflection (ZoneRenderer::prepare_reflection): the plain draws above the water, from its mirrored view.
+    if (mirrored) {
+        const float height = s.mirror->height;
+        const auto& reflected = s.mirror->view_proj;
+        const Frustum volume = frustum_from(reflected);
+        const auto first = static_cast<std::uint32_t>(runs.size());
+        const glm::vec4 daylight = l.sky + l.light * 0.4f;
+        for (const auto& d : b.draws) {
+            if (!zone_mirror_draw(d, false)) continue;
+            const ZoneMirrorPush push{reflected, {height, static_cast<float>(d.frame_slots.front()), 0.0f, 0.0f},
+                                      daylight};
+            zone_draw_runs(d, b.chunks, lod, kSceneLod,
+                           [&](const ZoneChunk& c) { return zone_mirror_chunk(c, height, volume); },
+                           [&](const ZoneRun& r) { add(d, r, &push, sizeof(push), ZonePass::Opaque); });
+        }
+        z.mirror = {first, static_cast<std::uint32_t>(runs.size()) - first};
+        if (z.mirror.count) z.mirror_slot = gpu.mirror_slot;
+    }
+    if (!z.mirror.count) {
+        // No reflection in the slot this frame: zone.frag reads none.
+        gpu.scene.lighting.special_ambient.w = gpu.casters.lighting.special_ambient.w = 0.0f;
+        gpu.scene.lighting.direction.w = gpu.casters.lighting.direction.w = 0.0f;
+    }
+
+    // The animated objects' motions and this frame's lamp constants (their flicker by the clock).
+    if (!b.motions.empty())
+        zone_motion_rows(b.motions, b.animations, ms, consecutive, gpu.poses, gpu.last_rows, gpu.motion_rows);
+    gpu.lamp_constants = actor_lamp_constants(b.particle_lamps.lights, l);
+
+    z.vertices = gpu.vertices;
+    z.instances = gpu.instances;
+    z.indices = gpu.indices;
+    z.scene = &gpu.scene;
+    z.scene_bytes = sizeof(gpu.scene);
+    if (cascades) {
+        z.caster_scene = &gpu.casters;
+        z.caster_scene_bytes = sizeof(gpu.casters);
+    }
+    if (!b.motions.empty()) {
+        z.motions = gpu.motion_rows.data();
+        z.motion_bytes = static_cast<std::uint32_t>(gpu.motion_rows.size() * sizeof(ZoneMotionRow));
+    }
+    for (int i = 0; i < 3; ++i) z.grid[i] = gpu.grid[i];
+    z.lamp_shadows = gpu.lamp_shadows.data();
+    z.lamp_shadow_bytes = static_cast<std::uint32_t>(gpu.lamp_shadows.size() * sizeof(std::int32_t));
+    z.lamp_constants = gpu.lamp_constants.data();
+    z.lamp_constant_bytes = static_cast<std::uint32_t>(gpu.lamp_constants.size() * sizeof(glm::vec4));
+    z.textures = gpu.textures.data();
+    z.texture_count = static_cast<std::uint32_t>(gpu.textures.size());
+    z.runs = runs.data();
+    z.run_count = static_cast<std::uint32_t>(runs.size());
+    z.opaque_at = s.opaque_at;
+    z.translucent_at = std::max(s.translucent_at, s.opaque_at);
+    return &z;
+}
+
+} // namespace hailstone::render

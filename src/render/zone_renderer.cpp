@@ -1595,18 +1595,9 @@ void ZoneRenderer::animate_instances(std::uint32_t frame_slot) {
     const bool continuous = animated_frame_ != 0 && animated_frame_ + 1 == vk_.frames_begun() &&
                             motion_rows_.size() == motions_.size();
     animated_frame_ = vk_.frames_begun();
-    for (std::size_t a = 0; a < animations_.size(); ++a) animations_[a].pose(animation_ms_, animation_poses_[a]);
-    auto* out = static_cast<std::array<glm::vec4, 3>*>(motion_mapped_[frame_slot]);
-    motion_rows_.resize(motions_.size());
-    for (std::size_t k = 0; k < motions_.size(); ++k) {
-        const std::vector<glm::mat4>& pose = animation_poses_[motions_[k].animation];
-        const glm::mat4 m = motions_[k].node < pose.size() ? pose[motions_[k].node] : glm::mat4(1.0f);
-        std::array<glm::vec4, 3> rows;
-        for (int r = 0; r < 3; ++r) rows[static_cast<std::size_t>(r)] = glm::vec4(m[0][r], m[1][r], m[2][r], m[3][r]);
-        out[(k + 1) * 2] = rows;
-        out[(k + 1) * 2 + 1] = continuous ? motion_rows_[k] : rows;
-        motion_rows_[k] = rows;
-    }
+    auto* out = static_cast<ZoneMotionRow*>(motion_mapped_[frame_slot]);
+    zone_motion_rows(motions_, animations_, animation_ms_, continuous, animation_poses_, motion_rows_,
+                     std::span(out, (motions_.size() + 1) * 2));
     vk_check(vmaFlushAllocation(vk_.allocator(), motion_slots_[frame_slot].allocation, 0, VK_WHOLE_SIZE),
              "flush zone motion");
 }

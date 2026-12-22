@@ -21,6 +21,7 @@
 #include "render/culling.h"
 #include "render/material_state.h"
 #include "render/renderer.h"
+#include "render/portable_zone_gpu.h"
 #include "render/zone_liquid.h"
 
 namespace hailstone::render {
@@ -109,8 +110,13 @@ struct PortableZone::Data {
     }
 };
 
-PortableZone::PortableZone(Renderer& renderer, const assets::Zone& zone) : data_(std::make_unique<Data>(renderer)) {
+PortableZone::PortableZone(Renderer& renderer, const assets::Zone& zone, const ZoneRenderOptions* gpu)
+    : data_(std::make_unique<Data>(renderer)) {
     auto& d = *data_;
+    if (gpu && renderer.draws_zone()) {
+        gpu_ = make_gpu(renderer, zone, *gpu);
+        if (gpu_) return;
+    }
     const std::uint32_t white = 0xffffffff;
     d.white = renderer.texture(1, 1, std::as_bytes(std::span(&white, 1)));
     std::vector<rhi::Vertex> vertices;
@@ -254,6 +260,7 @@ PortableZone::PortableZone(Renderer& renderer, const assets::Zone& zone) : data_
 PortableZone::~PortableZone() = default;
 
 void PortableZone::set_scene_light(const game::SceneLight& s) {
+    if (gpu_) gpu_scene_light(*gpu_, s);
     data_->light = {s.ambient.x, s.ambient.y, s.ambient.z, s.direction.x,
                     s.special_ambient.x, s.special_ambient.y, s.special_ambient.z, s.direction.y,
                     s.bounce.x, s.bounce.y, s.bounce.z, s.direction.z,
@@ -261,6 +268,7 @@ void PortableZone::set_scene_light(const game::SceneLight& s) {
 }
 
 std::optional<float> PortableZone::water_height(const glm::mat4& vp, const glm::vec3& eye) const {
+    if (gpu_) return gpu_water_height(*gpu_, vp, eye);
     const auto volume = frustum_from(vp);
     std::optional<float> height;
     float best = 0;
@@ -279,6 +287,7 @@ std::optional<float> PortableZone::water_height(const glm::mat4& vp, const glm::
 
 void PortableZone::append(std::vector<rhi::Draw>& draws, const glm::mat4& vp, const glm::vec3& eye,
                           std::uint64_t time_ms, ScenePass pass) {
+    if (gpu_) return; // drawn by the module (finish)
     auto& d = *data_;
     const auto volume = frustum_from(vp);
     d.translucent.clear();
@@ -323,6 +332,10 @@ void PortableZone::append(std::vector<rhi::Draw>& draws, const glm::mat4& vp, co
         return a.distance > b.distance;
     });
     for (const auto& entry : d.translucent) draw(*entry.batch);
+}
+
+const rhi::Zone* PortableZone::finish(const PortableZoneScene& scene) {
+    return gpu_ ? gpu_finish(*gpu_, scene) : nullptr;
 }
 
 } // namespace hailstone::render

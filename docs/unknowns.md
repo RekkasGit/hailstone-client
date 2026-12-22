@@ -210,6 +210,9 @@ Short entries stay on one line.
     closed body's depth hides but a blended part (a cloak, hair) shows from behind.
   - Settle: on Windows, a translucent cloak and an EQG model seen from behind, beside Vulkan; then cull with the winding
     that matches.
+  - The zone's runs (`d3d12/zone_pipelines.inc`) are drawn both sides too: each `rhi::ZoneRun` carries Vulkan's
+    culling (`two_sided`, `front_ccw`), unused until the winding is settled the same way (a one-sided wall seen from
+    behind).
 
 - **OpenGL** `player`
   - Unknown: how the experimental renderer (docs/graphics.md "OpenGL") does on the old graphics cards it is for, and on

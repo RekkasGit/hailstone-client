@@ -52,12 +52,22 @@ glm::vec3 actor_lamp_linear(const glm::vec3& color, float strength) {
     return baked_to_linear(color * strength) * kModernScale;
 }
 
+float lamp_flicker(std::uint32_t index, const glm::vec3& color, float seconds) {
+    if (color.r < color.b * 1.3f || color.r < 0.2f) return 1.0f;
+    const float t = seconds * 7.0f + static_cast<float>(index) * 17.31f;
+    const float f = std::sin(t) * 0.5f + std::sin(t * 2.37f + 1.3f) * 0.3f + std::sin(t * 5.11f + 2.1f) * 0.2f;
+    return 1.0f - 0.06f * (f + 1.0f);
+}
+
 std::vector<glm::vec4> actor_lamp_constants(std::span<const assets::PointLight> lights, const SceneLighting& lighting) {
     std::vector<glm::vec4> out(kMaxSceneLights + 2 * std::max<std::size_t>(lights.size(), 1), glm::vec4(0.0f));
     for (std::size_t i = 0; i < kMaxSceneLights; ++i)
         out[i] = glm::vec4(actor_lamp_linear(glm::vec3(lighting.lights[i].color), 1.0f), 0.0f);
     for (std::size_t i = 0; i < lights.size(); ++i) {
         const float r = lights[i].radius;
+        out[kMaxSceneLights + 2 * i] =
+            glm::vec4(baked_to_linear(lights[i].color),
+                      lamp_flicker(static_cast<std::uint32_t>(i), lights[i].color, lighting.time.x));
         out[kMaxSceneLights + 2 * i + 1] =
             glm::vec4(actor_lamp_linear(lights[i].color, lighting.vision.w), r > 0.0f ? r * r : 0.0f);
     }

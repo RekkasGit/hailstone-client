@@ -31,7 +31,7 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
         !a->view_count || a->view_count > Actors::kMaxViews || !a->textures || !a->texture_count ||
         a->texture_count > Actors::kMaxTextures || a->opaque_at > frame.count || a->translucent_at > frame.count ||
         !range(a->opaque) || !range(a->translucent) || !range(a->mirror) || a->cascade_count > Actors::kMaxCascades ||
-        (a->mirror.count && (!frame.effects || !frame.effects->reflection_count)) ||
+        (a->mirror.count && !frame.effects) ||
         (a->cascade_count && (!frame.effects || !frame.effects->shadow_size)))
         fail("invalid actors");
     for (UINT i = 0; i < a->cascade_count; ++i) {

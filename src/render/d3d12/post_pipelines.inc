@@ -29,6 +29,7 @@ enum PostImage : UINT {
     Bloom0, Bloom5 = Bloom0 + 5, History0, History1, Graded, Edges, Weights, Blended, Upscaled,
     ReverseZ, Occlusion, OcclusionHalf, Prepared,
     RingDepth, // the world's depth before the characters, for the target rings (ring_pipelines.inc)
+    ZoneDepth, // the opaque scene's depth as reverse Z, for the zone's water (zone_passes.inc)
     ImageCount
 };
 enum PostShader : UINT {

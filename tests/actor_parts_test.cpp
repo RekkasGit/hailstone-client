@@ -203,7 +203,15 @@ TEST_CASE("Character lamps: the lamp constants without zone_lamps.comp, and the 
     const auto constants = actor_lamp_constants(lights, lighting);
     REQUIRE(constants.size() == kMaxSceneLights + 2);
     CHECK(glm::vec3(constants[2]) == actor_lamp_linear(glm::vec3(1, 0, 0), 1.0f));
-    CHECK(constants[kMaxSceneLights] == glm::vec4(0.0f)); // zone.frag's, which the characters do not read
+    // zone.frag's (zone_lamps.comp `zone`): its colour as baked_to_linear gives it, and a grey lamp holds steady.
+    CHECK(glm::vec3(constants[kMaxSceneLights]) * 2.5f == actor_lamp_linear(glm::vec3(0.5f), 1.0f));
+    CHECK(constants[kMaxSceneLights].w == 1.0f);
+    // A warm one wavers by up to 12 %, by its number and the clock.
+    for (const float t : {0.0f, 1.3f, 7.7f}) {
+        const float f = lamp_flicker(3, glm::vec3(1.0f, 0.5f, 0.2f), t);
+        CHECK(f >= 0.88f);
+        CHECK(f <= 1.0f);
+    }
     CHECK(glm::vec3(constants[kMaxSceneLights + 1]) == actor_lamp_linear(glm::vec3(0.5f), 0.8f));
     CHECK(constants[kMaxSceneLights + 1].w == 900.0f);
     CHECK(actor_lamp_constants({}, lighting).size() == kMaxSceneLights + 2);

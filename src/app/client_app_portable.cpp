@@ -16,6 +16,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
     target.rings = nullptr;
     target.flora = nullptr;
     target.actors = nullptr;
+    target.zone = nullptr;
     const auto size = target.size;
     // The level effects' cues are played by update_level_effects, on the actor emitters; without them, let them go.
     if (in_game && conn_ && !actor_emitters_) conn_->take_level_effect_cues();
@@ -31,6 +32,8 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             portable_sky_->append(draws, projection, camera_.view(), sky_hour, seconds, weather_look_.storm,
                                   input.modern);
         lap.mark("sky");
+        const auto zone_at = draws.size(); // where the zone's opaque runs go when the module draws it (rhi::Zone)
+        const bool zone_runs = portable_zone_ && portable_zone_->draws_itself();
         if (portable_zone_)
             portable_zone_->append(draws, vp, camera_.position, static_cast<std::uint64_t>(seconds * 1000.0),
                                    input.modern ? render::ScenePass::Lit : render::ScenePass::Classic);
@@ -168,7 +171,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             atmosphere.shafts = input.outdoor && show_sky;
             passes = portable_effects_.compose(draws, *portable_zone_, instances, camera_, projection, width, height, seconds,
                                                display_.scene_options(), lighting, grade, sky, weather_look_.storm,
-                                               atmosphere, actors);
+                                               atmosphere, actors || zone_runs);
             lap.mark("lighting and effects");
         }
         // The module draws the rings as Vulkan does (render/target_ring.h). Modern lighting moved the draws: every
@@ -182,7 +185,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         target.rings = portable_target_rings(in_game, vp, far_plane, ring_haze, seconds, world_end, draw_at);
         lap.mark("target rings");
         const bool flora = grass_ && portable_flora_;
-        if (flora || actors) {
+        if (flora || actors || zone_runs) {
             // The flora's and the characters' lighting block as the Vulkan frame fills it (client_app_vulkan.cpp):
             // the modern lighting with its wind, clock, shadows and marks; in the classic lighting the scene's one
             // light.
@@ -230,6 +233,34 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             scene.materials = materials;
             target.actors = portable_actors_->finish(scene);
             lap.mark("actors finish");
+        }
+        if (zone_runs) {
+            // The zone (render/portable_zone.h): its opaque runs where its draws would have gone, before the
+            // characters; its translucent ones with the characters', after them.
+            render::PortableZoneScene scene;
+            scene.lighting = &world_lighting;
+            scene.view_proj = vp;
+            scene.eye = camera_.position;
+            scene.seconds = seconds;
+            scene.view = input.view;
+            scene.modern = input.modern;
+            scene.opaque_at = passes ? portable_effects_.composed_before(zone_at) : static_cast<std::uint32_t>(zone_at);
+            scene.translucent_at = draw_at;
+            if (passes) {
+                scene.cascades = portable_effects_.shadow_views();
+                scene.mirror = portable_effects_.mirror_view();
+            }
+            const auto& options = display_.scene_options();
+            scene.materials = materials;
+            scene.atmosphere = input.modern && options.quality.atmosphere;
+            scene.reflections = input.modern && options.quality.reflections;
+            scene.cloud_shadows = scene.atmosphere && volumetric_clouds_ && show_sky;
+            scene.relief = relief_;
+            scene.hide_flames = input.modern && portable_fire_ != nullptr; // the fire renderer draws them
+            scene.lod_scale = std::clamp(static_cast<float>(tree_detail_) / 100.0f, 0.25f, 4.0f);
+            scene.classic_smooth = lighting_mode_ == render::LightingMode::SmoothClassic;
+            target.zone = portable_zone_->finish(scene);
+            lap.mark("zone finish");
         }
     }
     target.effects = passes;

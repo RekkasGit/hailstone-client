@@ -409,6 +409,8 @@ struct Slot {
     Allocation flora_lighting, flora_frame, flora_plants; // rhi::Flora's buffers, copied
     // rhi::Actors' buffers, copied: the bones, lighting, lamp records, view records, lamp shadows and constants.
     Allocation actor_bones, actor_lighting, actor_lamps, actor_views, actor_lamp_shadows, actor_lamp_constants;
+    // rhi::Zone's, copied: the Scene block, the motion rows, the lamp shadows and constants.
+    Allocation zone_scene, zone_caster_scene, zone_motions, zone_lamp_shadows, zone_lamp_constants;
     D3D12_CPU_DESCRIPTOR_HANDLE view{};
     std::vector<Upload> uploads;
     UINT64 fence = 0;
@@ -437,6 +439,7 @@ struct Target {
 #include "ring_pipelines.inc"
 #include "flora_pipelines.inc"
 #include "actor_pipelines.inc"
+#include "zone_pipelines.inc"
 
 enum class Phase { Scene, Shadow, Water };
 
@@ -451,7 +454,11 @@ constexpr UINT kActorSlotViews = ActorPipelines::kBuffers + ActorPipelines::kGri
 constexpr UINT kActorViews = kFloraShadow + 1;
 constexpr UINT kActorShadow = kActorViews + kActorSlotViews * kFrames;
 constexpr UINT kActorImages = kActorShadow + ActorPipelines::kShadowViews;
-constexpr UINT kAllViews = kActorImages + Actors::kMaxTextures * kFrames;
+// The zone's views (zone_passes.inc): each slot's grid, copies and shade tables, each slot's textures.
+constexpr UINT kZoneSlotViews = ZonePipelines::kGridViews + ZonePipelines::kCopyViews + ZonePipelines::kShadeViews;
+constexpr UINT kZoneViews = kActorImages + Actors::kMaxTextures * kFrames;
+constexpr UINT kZoneImages = kZoneViews + kZoneSlotViews * kFrames;
+constexpr UINT kAllViews = kZoneImages + Zone::kMaxTextures * kFrames;
 struct SkyPass {
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> noise, march, atmosphere[3];
@@ -493,7 +500,7 @@ private:
     Srv null_ao_{};
     void finish_scene(const Frame& frame, const Slot& slot, UINT samples, Srv depth);
     UINT scene_samples(UINT request, bool modern);
-    void modern_targets(const Effects& effects, Slot& slot, bool actor_shadows);
+    void modern_targets(const Effects& effects, Slot& slot, bool actor_shadows, bool reflects);
     void wait(UINT64 value);
     void recycle(UINT index) noexcept;
     void retire(Slot& slot);
@@ -539,6 +546,21 @@ private:
     std::array<UINT, kFrames> actor_image_counts_{};
     ID3D12Resource* actor_shadow_ = nullptr; // the actors' shadow view's image (none: a null view)
     bool actor_shadow_made_ = false;
+    // The zone (rhi::Zone, zone_pipelines.inc): its buffers, views and pipelines before the frame (after the jitter is
+    // known), then drawn at its places in the scene's draws, into the sun's cascades and the mirror.
+    void prepare_zone(const Frame& frame, Slot& slot, UINT samples);
+    void bind_zone(const Slot& slot, bool casters);
+    void draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipeline, bool modern, UINT samples);
+    void draw_zone(const ZoneRange& range);
+    void copy_zone_scene();
+    void draw_zone_shadows(const Slot& slot);
+    void draw_zone_mirror(const Slot& slot);
+    ZonePipelines zone_pipelines_;
+    const Zone* zone_ = nullptr; // this frame's, until drawn
+    bool zone_opaque_drawn_ = false, zone_copied_ = false, zone_translucent_drawn_ = false;
+    bool zone_refusal_logged_ = false;
+    std::array<std::array<UINT64, Zone::kMaxTextures>, kFrames> zone_images_{}; // each slot's textures' views
+    std::array<UINT, kFrames> zone_image_counts_{};
     void (*log_)(std::uint32_t, const char*, std::uint64_t) = nullptr;
     void snapshot_ring_depth();
     void draw_rings();
@@ -599,6 +621,7 @@ private:
 #include "ring_passes.inc"
 #include "flora_passes.inc"
 #include "actor_passes.inc"
+#include "zone_passes.inc"
 #include "sky_passes.inc"
 
 Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(options.vsync != 0) {
@@ -907,7 +930,7 @@ UINT Renderer::scene_samples(UINT request, bool modern) {
     return 1;
 }
 
-void Renderer::modern_targets(const Effects& effects, Slot& slot, bool actor_shadows) {
+void Renderer::modern_targets(const Effects& effects, Slot& slot, bool actor_shadows, bool reflects) {
     pipelines_.create_modern(device_.Get());
     // A slot's upload memory is safe to rewrite after retire(). The targets are single-copy:
     // one direct queue owns them, ordered by the write/read barriers in each command list.
@@ -916,7 +939,7 @@ void Renderer::modern_targets(const Effects& effects, Slot& slot, bool actor_sha
         slot.environment = acquire_buffer(sizeof(effects.data) + 16, D3D12_HEAP_TYPE_UPLOAD);
     std::memcpy(slot.environment.mapped, effects.data, sizeof(effects.data));
     if (!scene_.image) scene_ = color_target(width_, height_, kFrames, kSceneView);
-    if (effects.reflection_count && !mirror_.image) {
+    if (reflects && !mirror_.image) {
         const auto w = std::max(1u, width_ / 2);
         const auto h = std::max(1u, height_ / 2);
         mirror_depth_ = depth_target(w, h, 1, false);
@@ -1272,13 +1295,18 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     cmd->SetGraphicsRootConstantBufferView(2, slot.environment.gpu->GetGPUVirtualAddress());
     const Srv shade = sky_.volume ? sky_.reads[Shade] : null_color_;
     const bool actor_casters = actors_ && actors_->cascade_count;
-    const bool shadows = effects.shadow_count || actor_casters;
+    const bool zone_casters = zone_ && zone_->cascade_count;
+    const bool shadows = effects.shadow_count || actor_casters || zone_casters;
     if (shadows) {
         transition(cmd, shadow_.image.Get(), sampled, depth_write);
         viewport(shadow_size_, shadow_size_);
         cmd->OMSetRenderTargets(0, nullptr, FALSE, &shadow_.attachment);
         cmd->ClearDepthStencilView(shadow_.attachment, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         draw_batches(casters_, pipelines_.shadow, Phase::Shadow);
+        if (zone_casters) {
+            draw_zone_shadows(slot);
+            restore_root(slot, shade);
+        }
         if (actor_casters) {
             draw_actor_shadows(slot);
             restore_root(slot, shade);
@@ -1291,11 +1319,18 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     cmd->SetGraphicsRootDescriptorTable(4, null_color_);
     const auto* c = frame.clear;
     const float linear[4]{c[0] * c[0], c[1] * c[1], c[2] * c[2], c[3]};
-    if (effects.reflection_count) {
+    const bool reflects = effects.reflection_count || (zone_ && zone_->mirror.count) || (actors_ && actors_->mirror.count);
+    if (reflects) {
         transition(cmd, mirror_.image.Get(), sampled, render);
         viewport(std::max(1u, width_ / 2), std::max(1u, height_ / 2));
         begin_color(mirror_.attachment, mirror_depth_, linear);
         draw_batches(reflected_, pipelines_.surface.at(1));
+        if (zone_ && zone_->mirror.count) {
+            draw_zone_mirror(slot);
+            restore_root(slot, shade);
+            cmd->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
+            cmd->SetGraphicsRootDescriptorTable(4, null_color_);
+        }
         if (actors_ && actors_->mirror.count) {
             draw_actor_mirror(slot);
             restore_root(slot, shade);
@@ -1312,7 +1347,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     if (sky_.enabled) draw_sky(slot, effects, samples);
     scene_bind_ = {samples > 1 ? ms_color_.attachment : scene_.attachment, &depth, samples, true,
                    slot.environment.gpu->GetGPUVirtualAddress(), shadows ? shadow_.sample : null_depth_,
-                   effects.reflection_count ? mirror_.sample : null_color_,
+                   reflects ? mirror_.sample : null_color_,
                    sky_.volume ? sky_.reads[Shade] : null_color_, &slot};
     draw_batches(batches_, pipelines_.surface.at(samples));
     if (!water_.empty()) {
@@ -1434,8 +1469,14 @@ Status Renderer::submit(const Frame& frame) {
     retire(slot);
     // The characters' casters need the atlas too (a frame whose zone casts none).
     const bool actor_shadows =
-        actor_supported_ && frame.actors && frame.actors->part_count && frame.actors->cascade_count;
-    if (frame.effects) modern_targets(*frame.effects, slot, actor_shadows);
+        actor_supported_ && ((frame.actors && frame.actors->part_count && frame.actors->cascade_count) ||
+                             (frame.zone && frame.zone->run_count && frame.zone->cascade_count));
+    // The reflection: the world's reflected draws, or the zone's or the characters' alone.
+    const bool reflects = frame.effects &&
+                          (frame.effects->reflection_count ||
+                           (actor_supported_ && frame.zone && frame.zone->run_count && frame.zone->mirror.count) ||
+                           (actor_supported_ && frame.actors && frame.actors->part_count && frame.actors->mirror.count));
+    if (frame.effects) modern_targets(*frame.effects, slot, actor_shadows, reflects);
     const UINT samples = scene_samples(plan_.temporal ? 1u : frame.msaa, frame.effects != nullptr);
     prepare_sky(frame, slot, samples);
     prepare(frame); // All internal texture uploads must precede borrowing draw resources.
@@ -1457,6 +1498,7 @@ Status Renderer::submit(const Frame& frame) {
         jitter_y_ = -2.0f * frame.effects->jitter[1] / static_cast<float>(height_);
     }
     prepare_actors(frame, slot, samples); // after the jitter: the scene's views are jittered as its draws
+    prepare_zone(frame, slot, samples);
     if (!water_.empty() && samples == 1 && !water_copy_.image && !water_copy_failed_) {
         const auto desc = image_desc(width_, height_, kHdr);
         water_copy_.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -1573,7 +1615,7 @@ void destroy(Device* device) {
     if (device) delete static_cast<Renderer*>(device->self);
 }
 
-constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy, Surface::Native, kDrawsActors};
+constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy, Surface::Native, kDrawsActors | kDrawsZone};
 
 } // namespace
 } // namespace hailstone::render::d3d12

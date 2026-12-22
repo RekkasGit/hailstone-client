@@ -42,17 +42,24 @@ void Renderer::prepare_rings(const Frame& frame, Slot& slot, UINT samples) {
 }
 
 bool Renderer::hooks_due(UINT index) const {
-    return (rings_ && ((!ring_snapshot_ && index >= rings_->world_end) || (!rings_drawn_ && index >= rings_->draw_at))) ||
+    return (zone_ && ((!zone_opaque_drawn_ && index >= zone_->opaque_at) ||
+                      (!zone_translucent_drawn_ && index >= zone_->translucent_at))) ||
+           (rings_ && ((!ring_snapshot_ && index >= rings_->world_end) || (!rings_drawn_ && index >= rings_->draw_at))) ||
            (flora_ && !flora_drawn_ && index >= flora_->draw_at) ||
            (actors_ && ((!actors_opaque_drawn_ && index >= actors_->opaque_at) ||
                         (!actors_translucent_drawn_ && index >= actors_->translucent_at)));
 }
 
-// What runs at a place in the scene's draws: the world's depth copied, the opaque characters, the rings, the flora,
-// then the blended and additive characters (Vulkan's order: the characters after the world, the rings before
-// begin_translucent, the flora just after it).
+// What runs at a place in the scene's draws: the zone's opaque runs, the world's depth copied, the opaque characters,
+// the rings, the copies of the opaque scene for the zone's water, the flora, the blended and additive characters, then
+// the zone's translucent runs (Vulkan's order: the characters after the world, the rings before begin_translucent, the
+// flora just after it, the zone's translucent draws after the characters').
 bool Renderer::scene_hooks(UINT index) {
     bool ran = false;
+    if (zone_ && !zone_opaque_drawn_ && index >= zone_->opaque_at) {
+        if (zone_->opaque.count) draw_zone(zone_->opaque);
+        zone_opaque_drawn_ = ran = true;
+    }
     if (rings_ && !ring_snapshot_ && index >= rings_->world_end) {
         snapshot_ring_depth();
         ring_snapshot_ = ran = true;
@@ -65,6 +72,10 @@ bool Renderer::scene_hooks(UINT index) {
         draw_rings();
         rings_drawn_ = ran = true;
     }
+    if (zone_ && !zone_copied_ && index >= zone_->translucent_at) {
+        if (zone_->water_copies && zone_->translucent.count) copy_zone_scene();
+        zone_copied_ = ran = true;
+    }
     if (flora_ && !flora_drawn_ && index >= flora_->draw_at) {
         draw_flora();
         flora_drawn_ = ran = true;
@@ -72,6 +83,10 @@ bool Renderer::scene_hooks(UINT index) {
     if (actors_ && !actors_translucent_drawn_ && index >= actors_->translucent_at) {
         if (actors_->translucent.count) draw_actors(actors_->translucent);
         actors_translucent_drawn_ = ran = true;
+    }
+    if (zone_ && !zone_translucent_drawn_ && index >= zone_->translucent_at) {
+        if (zone_->translucent.count) draw_zone(zone_->translucent);
+        zone_translucent_drawn_ = ran = true;
     }
     if (ran) restore_scene();
     return ran;

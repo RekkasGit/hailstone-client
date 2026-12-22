@@ -92,12 +92,12 @@ What it leaves out or does more simply:
 
 | Area | With Direct3D 12 |
 | --- | --- |
-| Light | The 13 nearest lamps on the world (every zone lamp on characters, through the light grid). No shadows from lamps, no probe grid, no ray-traced light |
-| Surfaces | Simpler materials, wetness and reflections on the world. Characters have Vulkan's: armour maps, texture packs' maps, dye, Dye Boost and Armor Minimum Brightness |
+| Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light, no depth pre-pass or zone light pass |
+| Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No cached HUD, no 3D item previews. Nameplates are hidden by the cached line of sight, not by depth |
-| Cost | Textures (BC as they are, and each character mesh's vertices) are kept in memory for a lost device. Characters are drawn part by part, as with Vulkan, without its culling of back faces |
+| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The zone and the characters are drawn without Vulkan's culling of back faces, and the zone without its GPU visibility culling or texture streaming (every texture whole) |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
 (docs/research/device-loss.md). The exceptions are each frame's own buffers (`rhi::BufferKind::FrameVertex` and
@@ -151,8 +151,19 @@ out, the mip chain built on the CPU) through `Renderer::image`, a texture pack's
 frame's plan (`render/zone_draw_plan.h`: the phases' draws, the runs in view, the blended chunks back to front, the
 push blocks, the shadow layers and the reflection) are the Vulkan renderer's own, `cmake/D3D12Shaders.cmake`
 translates zone.vert / zone.frag (`HAILSTONE_ZONE_IMAGES`), and `rhi::Zone` (with `rhi::kDrawsZone`) carries the
-geometry and the runs, checked by the host; no module draws it yet, so the zone is still the module's own
-`surface.hlsl` from PortableZone's draws. The scene's own shaders are in
+geometry and the runs, checked by the host. The Direct3D 12 module draws it (`d3d12/zone_pipelines.inc`,
+`zone_passes.inc`, `rhi::kDrawsZone`): the opaque runs before the characters, the copies of the opaque scene where the
+translucent runs begin (its depth as `1 - d`, which for a perspective projection is the reversed depth zone.frag reads),
+the translucent runs after the translucent characters as Vulkan orders them, the casters into the sun's cascades and the
+reflection. The client builds the zone for it (`PortableZone` given its options, `render/portable_zone_gpu.cpp`),
+uploads it once and each frame hands it the runs (`PortableZone::finish`); `PortableEffects::compose` then has none
+of the zone's draws, the cascades' and the reflection's included. The Scene block is filled as `ZoneRenderer` fills
+it (the classic light, the wind's clock a frame ago, the scene options' switches), with a second one for the
+cascades' runs, whose matrices place the casters in their quarters of the atlas while the first holds its lookups.
+The reflection goes into a slot of the zone's textures the module fills with its mirror (`rhi::Zone::mirror_slot`).
+The land round the zone stays PortableHorizon's, and the lamp constants are worked out on the CPU
+(`actor_lamp_constants`, its `zone` half with `lamp_flicker`). The zone viewer and the model viewer still give the
+module the zone as draws. The scene's own shaders are in
 `src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
 machine but the driver's own pipelines.
 

@@ -63,7 +63,7 @@ public:
     // After compose: the sun's cascades as the characters (rhi::ActorCascade) are drawn into the atlas, as the zone's
     // casters are: `view_proj` the cascade's matrix moved into its quarter, `cull` the cascade's own (what can reach
     // it), the scissor in atlas pixels. None when no shadow is drawn. `actor_casters` (compose) asks for the atlas
-    // even when the zone casts nothing into it.
+    // even when the draws cast nothing into it: the characters' and a zone the module draws (rhi::Zone) cast there.
     struct ShadowView {
         glm::mat4 view_proj{1.0f}, cull{1.0f};
         std::uint32_t x = 0, y = 0, width = 0, height = 0;
@@ -72,7 +72,8 @@ public:
         return atlas_shadows_ ? std::span<const ShadowView>(shadow_views_.data(), shadow_view_count_)
                               : std::span<const ShadowView>{};
     }
-    // After compose: the reflection's view and the water's height, when the water reflects this frame.
+    // After compose: the reflection's view and the water's height, when the water reflects this frame (with or without
+    // reflected draws: the characters and a zone the module draws reflect into it too).
     struct MirrorView {
         glm::mat4 view_proj{1.0f};
         float height = 0.0f;

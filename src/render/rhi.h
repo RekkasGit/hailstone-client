@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 12; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 13; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -217,8 +217,8 @@ struct Actors {
     // Overlay in any case). At one index: the rings' depth copy, the opaque parts, the rings, the flora, then the rest.
     ActorRange opaque, translucent;
     std::uint32_t opaque_at = 0, translucent_at = 0;
-    // The sun's shadow (with Effects::shadow_size) and the reflection (with Frame::effects), drawn with the shadow and
-    // mirror pipelines.
+    // The sun's shadow (with Effects::shadow_size) and the reflection (with Frame::effects: drawn when any of the
+    // world, the zone or the characters reflects), drawn with the shadow and mirror pipelines.
     ActorCascade cascades[kMaxCascades]{};
     std::uint32_t cascade_count = 0;
     ActorRange mirror;
@@ -257,6 +257,11 @@ struct Zone {
     // multiple of 16 bytes.
     const void* scene = nullptr;
     std::uint32_t scene_bytes = 0;
+    // The cascades' runs' Scene block, as `scene` but for the casters' matrices (shadow_view_proj each cascade's moved
+    // into its quarter of the atlas, as the host's casters are drawn there; `scene` holds the atlas's lookups). Null
+    // with no cascades.
+    const void* caster_scene = nullptr;
+    std::uint32_t caster_scene_bytes = 0;
     // The animated objects' motion rows (shaders/zone_motion.glsl: each motion's 3 x 4 rows now, then a frame ago);
     // null: none move.
     const void* motions = nullptr;
@@ -282,6 +287,9 @@ struct Zone {
     ZoneCascade cascades[kMaxCascades]{};
     std::uint32_t cascade_count = 0;
     ZoneRange mirror;
+    // The slot zone.frag reads the reflection from (SceneLighting special_ambient.w): with mirror runs the module puts
+    // the reflection it drew there in place of textures[mirror_slot]. 0: none.
+    std::uint32_t mirror_slot = 0;
 };
 static_assert(sizeof(ZoneRun) == 160 && std::is_trivially_copyable_v<Zone>);
 

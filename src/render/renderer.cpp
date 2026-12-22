@@ -238,7 +238,7 @@ struct Renderer::State {
             !a.view_count || a.view_count > A::kMaxViews || !a.textures || !a.texture_count ||
             a.texture_count > A::kMaxTextures || a.opaque_at > draws || a.translucent_at > draws ||
             a.opaque_at > a.translucent_at || !range(a.opaque) || !range(a.translucent) || !range(a.mirror) ||
-            a.cascade_count > A::kMaxCascades || (a.mirror.count && (!effects || !effects->reflection_count)) ||
+            a.cascade_count > A::kMaxCascades || (a.mirror.count && !effects) ||
             (a.cascade_count && (!effects || !effects->shadow_size)))
             return false;
         if (a.grid[0].id) {
@@ -313,9 +313,10 @@ struct Renderer::State {
             (z.motions && (!z.motion_bytes || z.motion_bytes % 16)) || !z.textures || !z.texture_count ||
             z.texture_count > Z::kMaxTextures || z.opaque_at > draws || z.translucent_at > draws ||
             z.opaque_at > z.translucent_at || !range(z.opaque) || !range(z.translucent) || !range(z.mirror) ||
-            z.water_copies > 1 || z.cascade_count > Z::kMaxCascades ||
-            (z.mirror.count && (!effects || !effects->reflection_count)) ||
-            (z.cascade_count && (!effects || !effects->shadow_size)))
+            z.water_copies > 1 || z.cascade_count > Z::kMaxCascades || (z.mirror.count && !effects) ||
+            z.mirror_slot >= z.texture_count || (z.cascade_count && (!effects || !effects->shadow_size)) ||
+            (z.cascade_count && (!z.caster_scene || !z.caster_scene_bytes || z.caster_scene_bytes % 16 ||
+                                 z.caster_scene_bytes > Z::kMaxSceneBytes)))
             return false;
         if (z.grid[0].id) {
             for (const auto& g : z.grid)

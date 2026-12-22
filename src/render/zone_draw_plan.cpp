@@ -110,4 +110,23 @@ bool zone_mirror_height(std::span<const ZoneDraw* const> water, std::span<const 
     return best > 0.0f;
 }
 
+void zone_motion_rows(std::span<const ZoneMotion> motions, std::span<const assets::ObjectAnimation> animations,
+                      std::uint64_t ms, bool continuous, std::vector<std::vector<glm::mat4>>& poses,
+                      std::vector<ZoneMotionRow>& previous, std::span<ZoneMotionRow> out) {
+    continuous = continuous && previous.size() == motions.size();
+    poses.resize(animations.size());
+    for (std::size_t a = 0; a < animations.size(); ++a) animations[a].pose(ms, poses[a]);
+    previous.resize(motions.size());
+    if (out.size() >= 2) out[0] = out[1] = kZoneMotionIdentity;
+    for (std::size_t k = 0; k < motions.size() && (k + 1) * 2 + 1 < out.size(); ++k) {
+        const std::vector<glm::mat4>& pose = poses[motions[k].animation];
+        const glm::mat4 m = motions[k].node < pose.size() ? pose[motions[k].node] : glm::mat4(1.0f);
+        ZoneMotionRow rows;
+        for (int r = 0; r < 3; ++r) rows[static_cast<std::size_t>(r)] = glm::vec4(m[0][r], m[1][r], m[2][r], m[3][r]);
+        out[(k + 1) * 2] = rows;
+        out[(k + 1) * 2 + 1] = continuous ? previous[k] : rows;
+        previous[k] = rows;
+    }
+}
+
 } // namespace hailstone::render

@@ -291,7 +291,9 @@ const rhi::Effects* PortableEffects::compose(
         instances(mirror, nullptr);
         effects_.reflection_count = static_cast<std::uint32_t>(passes_.size()) - effects_.shadow_count;
         matrix(14, mirror);
-        if (effects_.reflection_count) mirror_view_ = MirrorView{mirror, *plane};
+        // The module draws the characters' and the zone's reflections into it too (rhi::Actors::mirror, Zone::mirror),
+        // with or without the world's reflected draws.
+        mirror_view_ = MirrorView{mirror, *plane};
     }
 
     // Uniform indices match shaders/rhi_shared.glsl. Always clear the enable

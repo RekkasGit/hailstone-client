@@ -104,11 +104,14 @@ inline constexpr std::size_t kActorLampBufferBytes =
 // A lamp's colour as local_lamps adds it (zone_lamps.comp's `lit`: modern_light_linear of the colour at vision.w):
 // baked_to_linear(color x strength) x 2.5, the shader's expression on the CPU.
 glm::vec3 actor_lamp_linear(const glm::vec3& color, float strength);
+// shaders/lighting.glsl lamp_flicker on the CPU: a warm light's waver at `seconds`, by its number.
+float lamp_flicker(std::uint32_t index, const glm::vec3& color, float seconds);
 
 // shaders/light_grid.glsl's LampConstants without zone_lamps.comp, for a renderer that does not run it (the Direct3D 12
 // module): each scene light's colour as modern_light_linear gives it (kMaxSceneLights vec4s, rgb), then two vec4s per
-// zone light: `zone` (zone.frag's lamp loop, which the characters do not read: zero) and `lit`, local_lamps' colour at
-// vision.w (actor_lamp_linear) with its radius squared (0 without a radius). The expressions are the shader's on the
+// zone light: `zone`, zone.frag's lamp loop's (baked_to_linear of its colour, and its flicker at lighting.time.x,
+// lamp_flicker; the characters do not read it), and `lit`, local_lamps' colour at vision.w (actor_lamp_linear) with
+// its radius squared (0 without a radius). The expressions are the shader's on the
 // CPU, so a value can differ from zone_lamps.comp's in its last bits.
 std::vector<glm::vec4> actor_lamp_constants(std::span<const assets::PointLight> lights, const SceneLighting& lighting);
 

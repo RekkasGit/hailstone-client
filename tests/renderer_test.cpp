@@ -1545,7 +1545,7 @@ TEST_CASE("Portable renderer: the characters reach the module as the device name
     textures[0] = image;
     refused([&] { actors.view_count = Actors::kMaxViews + 1; });
     refused([&] { actors.cascade_count = 1; actors.cascades[0].parts = {0, 1}; }); // no shadow atlas
-    refused([&] { actors.mirror = {0, 1}; });             // no reflection
+    refused([&] { actors.mirror = {0, 1}; });             // no effects, no reflection
     refused([&] { actors.grid[0] = vertices; });          // a grid needs all three buffers and the frame's entries
     // A vertex buffer too short for the triangle's indices.
     const auto short_vertices = renderer.raw(std::array<std::byte, 2 * Actors::kVertexBytes>{});
@@ -1667,14 +1667,36 @@ TEST_CASE("Portable renderer: the zone reaches the module as the device names it
     refused([](Zone&, Runs& c) { c[0].index_count = 6; });                // past the indices
     refused([](Zone&, Runs& c) { c[1].instance_count = 3; });             // past the instances
     refused([](Zone&, Runs& c) { c[2].pass = 3; });
-    refused([](Zone& z, Runs&) { z.mirror = {0, 1}; });                   // no reflection pass
+    refused([](Zone& z, Runs&) { z.mirror = {0, 1}; });                   // no effects, no reflection
+    refused([](Zone& z, Runs&) { z.mirror_slot = 2; });                   // past the textures
     refused([](Zone& z, Runs&) { z.cascade_count = 1; });                 // no shadow atlas
     Effects effects{};
     effects.shadow_size = 256;
     refused([](Zone& z, Runs&) {
         z.cascade_count = 1;
-        z.cascades[0] = {{0, 1}, 128, 0, 256, 128}; // past the atlas
+        z.cascades[0] = {{0, 1}, 0, 0, 128, 128}; // no casters' block
     }, &effects);
+    refused([&](Zone& z, Runs&) {
+        z.cascade_count = 1;
+        z.cascades[0] = {{0, 1}, 128, 0, 256, 128}; // past the atlas
+        z.caster_scene = scene.data();
+        z.caster_scene_bytes = sizeof(scene);
+    }, &effects);
+    {
+        // The cascades and the reflection, with the effects they draw into.
+        Zone lit = zone;
+        lit.cascade_count = 1;
+        lit.cascades[0] = {{0, 1}, 0, 0, 128, 128};
+        lit.caster_scene = scene.data();
+        lit.caster_scene_bytes = sizeof(scene);
+        lit.mirror = {0, 1};
+        lit.mirror_slot = 1;
+        std::array<Draw, 2> lit_draws{upload(renderer), upload(renderer)};
+        CHECK(renderer.present(64, 64, lit_draws, clear, {}, &effects, nullptr, nullptr, nullptr, &lit));
+        REQUIRE(r.zone);
+        CHECK(r.zone->mirror_slot == 1);
+        CHECK(r.zone->caster_scene == scene.data());
+    }
     refused([&](Zone& z, Runs&) { z.grid[1] = z.vertices; });           // no lights, yet cells
     // Vertices the indices reach past: a run's own indices are read.
     std::array<std::uint32_t, 3> far{0, 1, 5};
@@ -1714,4 +1736,62 @@ TEST_CASE("Portable renderer: a module without rhi::kDrawsZone is never given th
     CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, &zone),
                     std::invalid_argument);
     CHECK(renderer.present(64, 64, draws, clear));
+}
+
+TEST_CASE("Portable renderer zone: a module that draws the zone gets the Vulkan renderer's build as runs") {
+    Recorder r;
+    auto renderer = r.open();
+    assets::Zone zone;
+    const auto textured = [](assets::Mesh mesh, const char* name) {
+        mesh.materials[0].frames = {name}; // absent from the zone: slot 0 drawn
+        return mesh;
+    };
+    zone.terrain.push_back(textured(panel(0.25f), "floor.bmp"));
+    zone.terrain.push_back(textured(panel(0.4f, assets::BlendMode::Transparent50), "glass.bmp"));
+    auto water = textured(panel(0.5f), "water.dds");
+    water.materials[0].eqg_shader = assets::EqgShader::Water;
+    zone.terrain.push_back(water);
+    const render::ZoneRenderOptions options;
+    render::PortableZone scene(renderer, zone, &options);
+    REQUIRE(scene.draws_itself());
+    std::vector<Draw> draws;
+    scene.append(draws, glm::mat4(1), glm::vec3(0), 0);
+    CHECK(draws.empty()); // the module draws it
+    draws.push_back(upload(renderer));
+
+    render::SceneLighting lighting{};
+    render::PortableZoneScene frame;
+    frame.lighting = &lighting;
+    frame.eye = glm::vec3(0, 0, -1);
+    frame.opaque_at = 0;
+    frame.translucent_at = 1;
+    SUBCASE("classic: the whole zone before the characters") {
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        CHECK(z->opaque.count == 3);
+        CHECK(z->translucent.count == 0);
+        CHECK_FALSE(z->water_copies);
+        REQUIRE(renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, z));
+        REQUIRE(r.zone);
+        CHECK(r.zone_runs.size() == 3);
+        CHECK(r.zone->texture_count >= 2); // white, then the reflection's slot
+    }
+    SUBCASE("modern: the water first after the opaque scene, reading its copies") {
+        lighting.params.x = 1.0f;
+        frame.modern = true;
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        CHECK(z->opaque.count == 1);
+        REQUIRE(z->translucent.count == 2);
+        const auto& first = z->runs[z->translucent.first];
+        CHECK((first.push[6] & render::zone_flags::kWaterSurface) != 0); // tex2.z: the water's flags
+        CHECK((first.push[6] & render::zone_flags::kWaterCopies) != 0);
+        CHECK(first.pass == 1); // drawn blended
+        CHECK(z->water_copies);
+        CHECK(z->runs[z->translucent.first + 1].pass == 1);
+        REQUIRE(renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, z));
+        CHECK(r.zone_runs.size() == 3);
+        // Its height for the reflection is the water's (the build's own water draws).
+        CHECK(scene.water_height(glm::mat4(1), glm::vec3(0, 0, 2)).value_or(0.0f) == doctest::Approx(0.5f));
+    }
 }

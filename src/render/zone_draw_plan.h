@@ -7,6 +7,7 @@
 // records from it; the draw-list modules' zone is to be planned by it too.
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -213,5 +214,15 @@ inline bool zone_mirror_draw(const ZoneDraw& d, bool show_distant) {
 inline bool zone_mirror_chunk(const ZoneChunk& c, float height, const Frustum& reflected) {
     return c.box_max.z >= height && box_in_frustum(reflected, {c.box_min, c.box_max});
 }
+
+// The animated objects' motion rows (shaders/zone_motion.glsl), each entry a 3 x 4 matrix's rows: motion k (from 1)
+// now at entry 2k and a frame ago at 2k + 1, motion 0 the identity at 0 and 1. zone_motion_rows writes them at the
+// animation clock `ms` into `out` ((motions + 1) x 2 entries); `previous` holds the rows last written, the frame ago
+// where `continuous` (the zone drawn the frame before), else this frame's (no motion). `poses`: scratch, per animation.
+using ZoneMotionRow = std::array<glm::vec4, 3>;
+inline constexpr ZoneMotionRow kZoneMotionIdentity{glm::vec4(1, 0, 0, 0), glm::vec4(0, 1, 0, 0), glm::vec4(0, 0, 1, 0)};
+void zone_motion_rows(std::span<const ZoneMotion> motions, std::span<const assets::ObjectAnimation> animations,
+                      std::uint64_t ms, bool continuous, std::vector<std::vector<glm::mat4>>& poses,
+                      std::vector<ZoneMotionRow>& previous, std::span<ZoneMotionRow> out);
 
 } // namespace hailstone::render
