@@ -2077,10 +2077,10 @@ Plants keep the foot, bend and flutter in the same four floats that other vertic
 detail batch's bounds or an animation node. Negative w marks the latter uses. Positions, both UVs and these
 shared values stay full precision.
 
-Meshoptimizer reorders triangles for vertex cache reuse within each opaque chunk of at least 32 triangles, or
-once per opaque instanced draw. It leaves blended and additive triangles in order. After the merged shadow
-indices are appended, one remap puts vertices in first-use order and drops unused vertices. The zone's source
-meshes, collision and picking are unchanged.
+Meshoptimizer reorders triangles for vertex cache reuse within each opaque chunk of at least 32 triangles, or once
+per opaque instanced draw, the ranges spread over up to 4 threads. It leaves blended and additive triangles in
+order. After the merged shadow indices are appended, one remap puts vertices in first-use order and drops unused
+vertices. The zone's source meshes, collision and picking are unchanged.
 
 Before the chunks are built, vertices with the same 60 bytes become one (`first_equal_vertex`, on up to 4 threads
 split by the bytes' hash): Smooth Ground gives every source triangle vertices of its own. Sorted alpha draws keep

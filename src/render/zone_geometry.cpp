@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cassert>
 #include <cmath>
@@ -22,6 +23,8 @@ constexpr auto kUnused = std::numeric_limits<unsigned int>::max();
 // first_equal_vertex: a share takes the hashes' top bits, a table slot the low ones.
 constexpr unsigned kWeldShareBits = 2, kWeldShares = 1u << kWeldShareBits;
 constexpr std::size_t kWeldGrain = 1u << 16;
+// optimize_opaque_ranges: each thread holds a remap of 4 bytes a vertex, 68 MB on 17 million.
+constexpr unsigned kOrderThreads = 4;
 
 std::uint32_t vertex_hash(const ZoneGpuVertex& vertex) {
     std::array<std::uint32_t, sizeof(ZoneGpuVertex) / sizeof(std::uint32_t)> words{};
@@ -122,6 +125,23 @@ void ZoneVertexOrder::optimize_opaque(std::span<std::uint32_t> indices) {
         for (auto& index : indices) index = original_[index];
     }
     for (const auto index : original_) remap_[index] = kUnused;
+}
+
+void optimize_opaque_ranges(std::span<std::uint32_t> indices, std::span<const IndexRange> ranges,
+                            std::size_t vertex_count) {
+    if (ranges.empty()) return;
+    // meshoptimizer's pass over 23 million triangles is seconds of one thread; a range shares nothing with another.
+    const unsigned threads = std::clamp(std::thread::hardware_concurrency() / 2, 1u, kOrderThreads);
+    core::WorkerPool pool(threads - 1);
+    std::atomic<std::size_t> next{0};
+    pool.parallel_for(threads, 1, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t share = begin; share < end; ++share) {
+            ZoneVertexOrder order(vertex_count);
+            // One at a time: ranges differ a hundredfold in size.
+            for (std::size_t i = next++; i < ranges.size(); i = next++)
+                order.optimize_opaque(indices.subspan(ranges[i].first, ranges[i].count));
+        }
+    });
 }
 
 void ZoneVertexOrder::optimize_fetch(std::vector<ZoneGpuVertex>& vertices, std::span<std::uint32_t> indices) {

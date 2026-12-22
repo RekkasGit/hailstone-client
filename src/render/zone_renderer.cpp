@@ -2197,12 +2197,14 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     }
     mark("vertices welded", prep.started);
     if (cancelled()) return nullptr;
-    ZoneVertexOrder order(vertices.size());
+    // The opaque index ranges whose triangles are reordered for the vertex cache, once the chunks are cut. No two
+    // overlap.
+    std::vector<IndexRange> cache_ranges;
     for (std::uint32_t di = 0; di < prep.draws.size(); ++di) {
         Draw& d = prep.draws[di];
         const std::uint32_t count = d.index_count / 3;
         if (d.instanced) {
-            if (d.pass == Pass::Opaque) order.optimize_opaque(std::span(indices).subspan(d.first_index, d.index_count));
+            if (d.pass == Pass::Opaque) cache_ranges.push_back({d.first_index, d.index_count});
             // Each placement starts with the model's box in the placement's transform. Nearby static copies
             // can share a chunk below.
             glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
@@ -2341,11 +2343,14 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         d.chunk_count = static_cast<std::uint32_t>(prep.chunks.size()) - d.first_chunk;
         for (std::uint32_t i = 0; i < d.chunk_count; ++i) {
             const Chunk& c = prep.chunks[d.first_chunk + i];
-            if (sorted) order.optimize_opaque(std::span(indices).subspan(c.first_index, c.index_count));
+            if (sorted) cache_ranges.push_back({c.first_index, c.index_count});
             d.box_min = i == 0 ? c.box_min : glm::min(d.box_min, c.box_min);
             d.box_max = i == 0 ? c.box_max : glm::max(d.box_max, c.box_max);
         }
     }
+    mark("chunks cut", prep.started);
+    optimize_opaque_ranges(indices, cache_ranges, vertices.size()); // before the casters copy them
+    mark("vertex cache ordered", prep.started);
     // The solid casters in one chunk a cell, for the shadow passes (render/shadow_chunks.h): the draws every shadow
     // pass but the water map draws with no texture (draw_shadow's cover map criterion), their indices copied to the
     // end of the buffer.
@@ -2383,7 +2388,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     prepare_light_grid(prep, zone, options.light_shadow_keys);
     // Remap once, including the copied indices of the merged shadow casters.
     if (cancelled()) return nullptr;
-    order.optimize_fetch(vertices, indices);
+    ZoneVertexOrder(vertices.size()).optimize_fetch(vertices, indices);
     log::info("zone vertices: {} stored once as {}", source_vertices, vertices.size());
     prep.indices = std::move(indices);
     if (prep.absent || prep.undecodable || prep.out_of_slots)
