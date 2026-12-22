@@ -558,9 +558,11 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] **EQG surfaces** (look-surfaces): water reflects the drawn sky and noswap environment maps; modern lava (crust, LavaH walls), blood/coloured falls, foam only on rising floors; animated texture sidecars; the one unpainted heightmap tile (scorchedwoods).
 - [x] Avoid reloading the diffuse file for each pack map. Distinguish missing, invalid and capacity-limited textures.
 - [x] Move the Vulkan renderer into a module the client loads at start, with a build check and a fallback to it
-  (docs/graphics.md "Renderer module").
-- [ ] Further renderers (pull request #513: Direct3D 12, OpenGL, Metal), once the module has been played with. A renderer
-  whose module loads but whose device cannot start must then fall back to Vulkan too: today only loading does.
+  (docs/graphics.md "Renderer modules").
+- [x] An experimental Direct3D 12 renderer for Windows, chosen in the settings (docs/graphics.md "Direct3D 12").
+- [ ] Direct3D 12: play it on real Windows machines, then close the gaps in its table that matter (docs/unknowns.md
+  "Experimental rendering").
+- [ ] OpenGL and Metal renderers (pull request #513), if Direct3D 12 proves worth keeping.
 - [ ] Compare the 21 recovered Dranik's Catacombs A banner placements and their lighting with a reference.
   - Open: heightmap lighting colour, glow maps in the classic look, moving-camera reflections with TAA.
 - [x] Experimental GPU zone colour draws, hierarchical depth culling and distance bands on single-sample prepass depth.

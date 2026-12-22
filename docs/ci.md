@@ -59,6 +59,8 @@ into `tools/checks.sh`, not into the workflow alone.
     `tools/make_update.py`).
   - `tests/test_perf_track.py`: `tools/perf_track.py` reads the client's `bench:` line and flags a rise against the
     last nights only past both of its thresholds ("Nightly performance").
+  - `tests/test_renderer_parity.py`: `tools/renderer_parity.py` compares two renderers' pictures and frame times
+    correctly, with made-up clients (docs/graphics.md "Direct3D 12").
 
 One workflow builds: `.github/workflows/macos.yml` ("macOS arm64" below), for the platform Linux cannot build,
 started by hand or by a push to a `macos/**` branch.

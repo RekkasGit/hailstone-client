@@ -11,6 +11,7 @@
 #include "app/startup_error.h"
 #include "core/build_info.h"
 #include "platform/shared_library.h"
+#include "platform/window.h"
 #include "render/renderer_choice.h"
 #include "render/renderer_module.h"
 #include "scratch_dir.h"
@@ -34,7 +35,7 @@ TEST_CASE("Renderer module: only this build's complete table is accepted") {
                         [](const SceneLayout&, const SceneJobs&) {}, []() -> const SceneServices& { std::abort(); }};
     const auto problem = [](const SceneApi& api) { return renderer_problem(&api, "test", "1.0 (abc)", "1.0 (abc)"); };
     CHECK(problem(good).empty());
-    CHECK_FALSE(renderer_problem(nullptr, "test", "1.0 (abc)", "1.0 (abc)").empty());
+    CHECK_FALSE(renderer_problem(static_cast<const SceneApi*>(nullptr), "test", "1.0 (abc)", "1.0 (abc)").empty());
     auto api = good;
     SUBCASE("another build of the same version") {
         api.build = "1.0 (abd)";
@@ -47,7 +48,7 @@ TEST_CASE("Renderer module: only this build's complete table is accepted") {
     SUBCASE("another interface: nothing after the version is read") {
         api.version = kSceneVersion - 1;
         api.build = api.name = reinterpret_cast<const char*>(std::uintptr_t{1}); // following either would crash
-        CHECK(problem(api) == "it has scene interface 3, the client needs 4");
+        CHECK(problem(api) == "it has interface 3, the client needs 4");
     }
     SUBCASE("another renderer's file under this name") {
         api.name = "other";
@@ -60,6 +61,28 @@ TEST_CASE("Renderer module: only this build's complete table is accepted") {
     SUBCASE("the shared runtime library of another build") {
         CHECK(renderer_problem(&good, "test", "1.0 (abc)", "0.9 (def)").find("runtime library") != std::string::npos);
     }
+}
+
+TEST_CASE("Renderer module: a draw-list renderer's table gets the same checks") {
+    const rhi::Backend good{rhi::kVersion, "1.0 (abc)", "test",
+                            [](const rhi::DeviceOptions&, rhi::Error&) -> rhi::Device* { return nullptr; },
+                            [](rhi::Device*) {}};
+    const auto problem = [](const rhi::Backend& api) { return renderer_problem(&api, "test", "1.0 (abc)", "1.0 (abc)"); };
+    CHECK(problem(good).empty());
+    CHECK_FALSE(renderer_problem(static_cast<const rhi::Backend*>(nullptr), "test", "1.0 (abc)", "1.0 (abc)").empty());
+    auto api = good;
+    api.build = "1.0 (abd)";
+    CHECK(problem(api).find("another build") != std::string::npos);
+    api = good;
+    api.name = "other";
+    CHECK(problem(api) == "it is the renderer \"other\"");
+    api = good;
+    api.create = nullptr;
+    CHECK(problem(api).find("incomplete") != std::string::npos);
+    api = good;
+    ++api.version;
+    api.build = api.name = reinterpret_cast<const char*>(std::uintptr_t{1}); // following either would crash
+    CHECK(problem(api).find("the client needs") != std::string::npos);
 }
 
 TEST_CASE("Renderer module: a name is never a path") {
@@ -98,12 +121,16 @@ TEST_CASE("Renderer module: with no Vulkan module the start fails whatever rende
 
 #ifdef HAILSTONE_RENDERER_TREE
 TEST_CASE("Renderer module: a saved renderer that cannot be used falls back to Vulkan and says so") {
-    for (const char* name : {"dx12", "opengl", "../vulkan", "Vulkan 2"}) {
+    for (const char* name : {"opengl", "../vulkan", "Vulkan 2"}) {
         CAPTURE(name);
         const RendererChoice choice(name, HAILSTONE_RENDERER_TREE);
         CHECK(choice.name() == "vulkan");
         CHECK(choice.notice().find(name) != std::string::npos);
         CHECK(choice.notice().find("display.renderer=vulkan in hailstone.ini") != std::string::npos);
+        CHECK_FALSE(choice.portable());
+        CHECK(choice.window({}).vulkan);
+        REQUIRE_FALSE(choice.menu().empty());
+        CHECK(choice.menu().front().key == "vulkan");
     }
     for (const char* name : {"vulkan", ""}) {
         CAPTURE(name);

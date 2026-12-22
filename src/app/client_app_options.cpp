@@ -74,6 +74,14 @@ std::optional<int> ClientApp::video_option(std::string_view name) const {
             if (modes[i].width == at.width && modes[i].height == at.height) return static_cast<int>(i);
         return -1;
     }
+    if (name == "renderer") { // display.renderer, for the next start; no row while Vulkan is all there is
+        const auto& choices = choice_.menu();
+        const auto saved = config_.get_string("display.renderer", std::string(render::kDefaultRenderer));
+        if (choices.size() < 2 && saved == render::kDefaultRenderer) return std::nullopt;
+        for (std::size_t i = 0; i < choices.size(); ++i)
+            if (saved == choices[i].key) return static_cast<int>(i);
+        return -1; // one removed since it was chosen
+    }
     if (name == "vsync") return static_cast<int>(display_.vsync());
     if (name == "max_fps") return opts_.max_fps;
     if (name == "background_fps") return background_fps_;
@@ -141,6 +149,10 @@ bool ClientApp::set_video_option(std::string_view name, int value) {
         const platform::DisplayMode& m = modes[static_cast<std::size_t>(value)];
         config_.set("display.resolution", std::format("{}x{}", m.width, m.height));
         if (window_.mode() != platform::WindowMode::Borderless) window_.set_mode(window_.mode(), m);
+    } else if (name == "renderer") {
+        const auto& choices = choice_.menu();
+        if (value < 0 || static_cast<std::size_t>(value) >= choices.size()) return true;
+        config_.set("display.renderer", std::string(choices[static_cast<std::size_t>(value)].key));
     } else if (name == "vsync") {
         int v = std::clamp(value, 0, 2);
         config_.set("display.vsync", kVsyncModes[v]);
@@ -243,7 +255,9 @@ bool ClientApp::choose_asset_folder() {
         view.recent = recent_asset_folders(config_);
         if (!r.path.empty()) ui::set_picker_folder(view, r.path.string());
         else if (!view.recent.empty()) ui::set_picker_folder(view, view.recent.front());
-        folder = ui::run_asset_picker(window_, render::SceneBindings::context(display_), ui_, view, opts_.frames, opts_.screenshot);
+        folder = display_.bind([&](auto& device) {
+            return ui::run_asset_picker(window_, device, ui_, view, opts_.frames, opts_.screenshot);
+        });
         if (view.recent != recent_asset_folders(config_)) config_.set("assets.recent", join_recent_folders(view.recent));
         if (folder) remember_asset_folder(config_, *folder);
         config_.save(config_path_);
@@ -276,7 +290,9 @@ void ClientApp::change_asset_folder_at_login() {
     view.recent = recent_asset_folders(config_);
     view.cancel = true;
     ui::set_picker_folder(view, game_.root().string());
-    std::optional<std::filesystem::path> folder = ui::run_asset_picker(window_, render::SceneBindings::context(display_), ui_, view);
+    std::optional<std::filesystem::path> folder = display_.bind([&](auto& device) {
+        return ui::run_asset_picker(window_, device, ui_, view);
+    });
     if (view.recent != recent_asset_folders(config_)) config_.set("assets.recent", join_recent_folders(view.recent));
     if (view.window_closed) {
         config_.save(config_path_); // assets.pick stays: the picker shows at the next start
@@ -413,6 +429,8 @@ void ClientApp::apply_light_tweaks(const LightTweaks& v) {
 
 std::vector<std::string> ClientApp::option_choices(std::string_view name) const {
     std::vector<std::string> out;
+    if (name == "renderer")
+        for (const auto& entry : choice_.menu()) out.emplace_back(entry.label);
     // Light Tweaks (app/light_tweaks.h): each preset, then Custom (the sliders matching none).
     if (name == "light_tweaks") {
         for (const auto& p : kLightTweakPresets) out.emplace_back(p.name);
@@ -1031,7 +1049,9 @@ render::GpuProfile ClientApp::graphics_profile() const {
 }
 
 void ClientApp::detect_graphics_at_first_start() {
-    if (config_.get(render::kGraphicsTierKey)) return;
+    // Only the Vulkan module reports the device's memory and feature profile. Keep a first
+    // portable launch from saving the lowest quality tier for a later Vulkan start.
+    if (display_.portable() || config_.get(render::kGraphicsTierKey)) return;
     const render::GpuProfile gpu = graphics_profile();
     const std::optional<render::GraphicsTier> applied = render::first_start_graphics(config_, gpu);
     log::info("graphics: {} ({} MiB of its own memory, {} CPU threads) is {}{}", gpu.name, gpu.device_local_bytes >> 20,

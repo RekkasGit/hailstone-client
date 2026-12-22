@@ -177,9 +177,9 @@ int run_model_viewer(const ModelViewerOptions& opts, render::RendererChoice& cho
     std::optional<assets::Zone> zone;
     if (!opts.zone.empty()) zone = assets::load_zone(game, opts.zone);
 
-    platform::Window window(platform::WindowDesc{});
+    platform::Window window(choice.window({}));
     apply_window_icon(window);
-    auto renderer = make_model_renderer(choice.scene(), {window, game, library, opts.validation, &opts, zone ? &*zone : nullptr});
+    auto renderer = make_model_renderer(choice, {window, game, library, opts.validation, &opts, zone ? &*zone : nullptr});
     render::Daylight sky = render::daylight(opts.hour, true);
     // The zone's baked light where the models stand (render/ambient_probe.h), as the client lights its characters.
     render::WorldDetail world_detail;

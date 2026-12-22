@@ -61,7 +61,12 @@ std::unique_ptr<Crowd> make_crowd(const Options& o, const assets::Zone& zone,
     world.luclin_elementals = game::eqclient_ini_bool(ini.get("Defaults", "UseLuclinElementals"), true);
 
     // A race whose model is missing would be drawn as a human: left out, so each race drawn is its own.
-    const auto inspect = [&](const game::Spawn& spawn) { return crowd->actors->choose_model(spawn); };
+    if constexpr (requires { crowd->actors->poll_models(world.height_tables); })
+        crowd->actors->poll_models(world.height_tables);
+    const auto inspect = [&](const game::Spawn& spawn) {
+        if constexpr (requires { crowd->actors->inspect(spawn); }) return crowd->actors->inspect(spawn);
+        else return crowd->actors->choose_model(spawn);
+    };
     std::vector<app::CrowdRace> races;
     std::size_t skipped = 0;
     for (const app::CrowdRace& r : app::crowd_races()) {

@@ -12,6 +12,7 @@
 #include "render/scene_services.h"
 #include "render/vk_context.h"
 #include "ui/scene_services.h"
+#include "ui/ui_textures.h"
 
 namespace hailstone::ui {
 
@@ -32,21 +33,27 @@ std::optional<SpellIconCell> spell_icon_cell(std::int32_t icon) {
 struct SpellIconCache::Sheet {
     render::Texture texture;
     VkDescriptorSet set = VK_NULL_HANDLE;
-    ImTextureID id() const { return reinterpret_cast<ImTextureID>(set); }
+    PortableUiTexture portable;
+    ImTextureID id() const {
+        return set ? reinterpret_cast<ImTextureID>(set) : reinterpret_cast<ImTextureID>(portable.id());
+    }
     float width = 256.0f, height = 256.0f;
 };
 
-SpellIconCache::SpellIconCache(render::VkContext& vk, const GameDir& game) : vk_(vk), game_(game) {
+SpellIconCache::SpellIconCache(render::Renderer& renderer, const GameDir& game) : renderer_(&renderer), game_(game) {}
+
+SpellIconCache::SpellIconCache(render::VkContext& vk, const GameDir& game) : vk_(&vk), game_(game) {
     sampler_ = vk.services().ui().create_sampler(vk, "spell icons");
 }
 
 SpellIconCache::~SpellIconCache() {
-    vk_.wait_idle();
+    if (!vk_) return;
+    vk_->wait_idle();
     for (auto& [n, s] : sheets_) {
         if (!s) continue;
-        vk_.services().ui().destroy(vk_, s->set, s->texture);
+        vk_->services().ui().destroy(*vk_, s->set, s->texture);
     }
-    vk_.services().ui().destroy_sampler(vk_, static_cast<VkSampler>(sampler_));
+    vk_->services().ui().destroy_sampler(*vk_, static_cast<VkSampler>(sampler_));
 }
 
 const SpellIconCache::Sheet* SpellIconCache::sheet(int number) {
@@ -62,11 +69,20 @@ const SpellIconCache::Sheet* SpellIconCache::sheet(int number) {
             s = std::make_unique<Sheet>();
             s->width = static_cast<float>(rgba.width);
             s->height = static_cast<float>(rgba.height);
-            s->set = vk_.services().ui().upload(vk_, rgba, s->texture);
+            if (renderer_) {
+                try {
+                    s->portable.upload(*renderer_, rgba.width, rgba.height, rgba.mips.front());
+                } catch (const std::exception& failure) {
+                    log::warn("spell icons: {}: {}", name, failure.what());
+                    s.reset();
+                }
+                return (sheets_[number] = std::move(s)).get();
+            }
+            s->set = vk_->services().ui().upload(*vk_, rgba, s->texture);
             if (!s->set) {
                 log::warn("spell icons: no descriptor left for {}", name);
                 // Its upload may still be on the GPU.
-                vk_.services().ui().retire(vk_, VK_NULL_HANDLE, std::move(s->texture), 0);
+                vk_->services().ui().retire(*vk_, VK_NULL_HANDLE, std::move(s->texture), 0);
                 s.reset();
             }
         } else {
