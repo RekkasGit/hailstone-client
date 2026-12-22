@@ -1036,7 +1036,9 @@ it).
 The scene prepares character poses and world object and missile transforms before it steps the actor and spell
 particles. In both lighting modes, this gives attached particles the current frame's transforms before lighting and
 shadow planning and before drawing. A loop without a drawable frame still steps the particles once, using the latest
-available transforms. Particle textures are prepared outside the Vulkan frame.
+available transforms. Particle textures are prepared outside the Vulkan frame: the loader thread decodes each one
+and builds the mip levels the GPU does not make itself (`render::prepare_particle_levels`), so the main thread builds
+none. Direct3D 12 and OpenGL upload only the decoded image's top level: their particle textures have no smaller ones.
 
 First person keeps a pose for effects on the local player's two hands. The body and held geometry stay out of
 drawing, picking and shadow passes. Only the hands' effect entries keep running when the camera changes, so

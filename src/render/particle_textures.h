@@ -38,6 +38,7 @@ struct LoadedParticleTexture {
     std::optional<assets::Image> image; // as decoded; nullopt when no folder has it or it does not decode
     glm::vec3 color{1.0f};              // ParticleRenderer::texture_color
     bool bmp = false;                  // original bytes, even when a pack replaces the image
+    bool levels_final = false;         // the image goes up unchanged (prepare_particle_levels, Vulkan only)
 };
 
 // The texture `name` (lower case): `zone_bytes` (the zone's archives' copy) when given, else the first of the game
