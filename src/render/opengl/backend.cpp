@@ -332,10 +332,16 @@ struct Renderer {
     }
 
     Status check(Error& error) {
-        const GLenum code = gl.GetError();
-        lost = code == GL_CONTEXT_LOST || (reset_status && reset_status() != GL_NO_ERROR);
-        if (code == GL_NO_ERROR && !lost) return Status::Ok;
-        std::snprintf(error.text, sizeof(error.text), "OpenGL error 0x%04x", code);
+        // GL may hold several errors: one left behind would fail the next call. A lost context may answer with its own
+        // error for ever, so the reading stops there.
+        const GLenum first = gl.GetError();
+        GLenum last = first;
+        while (last != GL_NO_ERROR && last != GL_CONTEXT_LOST) last = gl.GetError();
+        const GLenum reset = reset_status ? reset_status() : GL_NO_ERROR;
+        lost = last == GL_CONTEXT_LOST || reset != GL_NO_ERROR;
+        if (first == GL_NO_ERROR && !lost) return Status::Ok;
+        if (first == GL_NO_ERROR) std::snprintf(error.text, sizeof(error.text), "OpenGL context reset 0x%04x", reset);
+        else std::snprintf(error.text, sizeof(error.text), "OpenGL error 0x%04x", first);
         error.status = lost ? Status::DeviceLost : Status::Failed;
         return error.status;
     }
