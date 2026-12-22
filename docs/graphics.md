@@ -2581,7 +2581,11 @@ The player's carried light and the spells' brightest have slots of their own (`r
 - They match the scene's light list exactly (the shaders match by position): the carried light at chest height, then
   the spells in range scored as the zone's lights are.
 
-With no cache, their live cube is drawn whole every frame (zone chunks in reach and characters): they cost the most.
+With no cache, their live cube is drawn whole (zone chunks in reach and characters) every frame the light's sphere
+touches the view, so they cost the most. Outside the view it is not drawn (`render::point_shadow_in_view`, with the
+image's own camera shake and jitter): only the main view reads the cubes, and no pixel of it is in the light's reach.
+The cube is drawn again in the first frame the sphere touches the view, before the scene reads it, so the picture is
+the same.
 
 The player is left out of its own light's cube. A spell's caster is unknown where the light is made, so a spell's cube
 leaves out every character whose bounds hold the light. Characters and objects read them like any shadowed light.

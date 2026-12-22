@@ -705,7 +705,10 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
                     vk.gpu_pass(*f, "light shadows");
                     if (vk.point_shadow_slots() > 0)
                         pipeline.services().draw_point_shadows(vk, *f, point_shadows, zone->lights, point_builds, *zone_renderer,
-                                                   crowd ? crowd->actors.get() : nullptr, nullptr);
+                                                   crowd ? crowd->actors.get() : nullptr, nullptr,
+                                                   hailstone::render::jittered(
+                                                       camera.projection(width, height, draw_view.far_plane),
+                                                       vk.projection_jitter()) * camera.view());
                     vk.gpu_mark(*f, "light shadows");
                     if (!shadows) shadow_cache.invalidate();
                     // Each map only when what it shows has changed (render/cover_map.h).

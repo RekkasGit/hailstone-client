@@ -300,7 +300,8 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                 vk_.gpu_pass(*f, "light shadows");
                 if (light_shadows)
                     vk_.services().draw_point_shadows(vk_, *f, point_shadows_, zone_->lights, point_builds, *zone_renderer_,
-                                               actor_renderer_.get(), objects);
+                                               actor_renderer_.get(), objects,
+                                               render::jittered(plain_proj, vk_.projection_jitter()) * camera_.view());
                 lap.mark("draw point shadows");
                 vk_.gpu_mark(*f, "light shadows");
             }
