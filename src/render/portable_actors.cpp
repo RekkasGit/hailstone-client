@@ -818,7 +818,7 @@ struct PortableActors::State {
             for (auto i = begin; i < end; ++i)
                 skin(visible[i], vertices.data() + visible[i].offset, modern);
         });
-        positions = renderer.vertices(vertices);
+        positions = renderer.frame_vertices(vertices);
         if (lap) lap->mark("actors prepare_spawns");
 
         // Opaque and cutout write depth first. Composite translucent bodies back to front.

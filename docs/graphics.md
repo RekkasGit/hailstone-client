@@ -71,7 +71,8 @@ The tests and the GPU lab link the module directly.
 `renderers/hailstone_dx12.dll` is for Windows machines whose Vulkan driver is bad or missing. It is experimental, and
 Vulkan is what to compare it with. It never starts a Vulkan device.
 
-The client builds the frame as a list of `rhi::Draw` (`src/app/client_app_portable.cpp` and `src/render/portable_*`):
+The module's C interface is `rhi` (render hardware interface). The client builds the frame as a list of `rhi::Draw`
+(`src/app/client_app_portable.cpp` and `src/render/portable_*`):
 textured zones and props, actors skinned on the CPU, particles, weather, the horizon and the UI. What the client
 reads of the characters as drawn (a model, a bone, where a name hangs, a rider's seat, the effects' meshes and clips) it
 asks through `app/drawn_actors.h`, which either renderer's actors answer: the portable actors or the Vulkan actor
@@ -94,7 +95,11 @@ What it leaves out or does more simply:
 | Cost | Characters are skinned on the CPU, so a crowd costs more. Textures are kept in memory for a lost device |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
-(docs/research/device-loss.md).
+(docs/research/device-loss.md). The exceptions are each frame's own buffers (`rhi::BufferKind::FrameVertex` and
+`FrameIndex`: the skinned characters, particles, spell effects, weather and the UI, from `Renderer::frame_vertices` /
+`frame_indices`). The client keeps no copy of their vertices, and a new device gets zeros in their place until the
+next frame makes them again. The module draws them straight from the upload memory it writes them to, with no copy
+to GPU memory.
 
 `/perf`'s frame sections split the client's half the way the Vulkan renderer's are split, under the same names where
 the work is the same: "actors animate_spawns" (the animation), "actors prepare_spawns" (the skinning and its upload,

@@ -375,6 +375,7 @@ struct Resource {
     UINT pending = kNone;
     UINT next = kNone; // Free list or frame retirement list.
     bool mipped = false;
+    bool frame = false; // BufferKind::FrameVertex / FrameIndex: drawn from its upload memory, no copy
 };
 
 struct Upload {
@@ -475,6 +476,7 @@ private:
     void recycle(UINT index) noexcept;
     void retire(Slot& slot);
     UINT64 upload(Kind kind, const D3D12_RESOURCE_DESC& desc, Upload job);
+    UINT64 place(Resource resource);
     void copy_uploads();
     void prepare(const Frame& frame);
     void draw(const Frame& frame, const Slot& slot, UINT samples);
@@ -898,6 +900,15 @@ UINT64 Renderer::upload(Kind kind, const D3D12_RESOURCE_DESC& desc, Upload job) 
     } else {
         resource.storage = acquire_buffer(desc.Width, D3D12_HEAP_TYPE_DEFAULT);
     }
+    if (resources_.size() >= kNone) fail("resource handle limit exceeded");
+    job.index = free_ == kNone ? static_cast<UINT>(resources_.size()) : free_;
+    resource.pending = static_cast<UINT>(pending_.size());
+    pending_.push_back(std::move(job));
+    if (image) free_views_.pop_back();
+    return place(std::move(resource));
+}
+
+UINT64 Renderer::place(Resource resource) {
     static std::atomic<UINT64> next{1};
     const UINT64 generation = next.fetch_add(1, std::memory_order_relaxed);
     if (generation > UINT32_MAX || resources_.size() >= kNone) fail("resource handle limit exceeded");
@@ -905,11 +916,7 @@ UINT64 Renderer::upload(Kind kind, const D3D12_RESOURCE_DESC& desc, Upload job) 
         resources_.emplace_back();
         free_ = static_cast<UINT>(resources_.size() - 1);
     }
-    job.index = free_;
-    resource.pending = static_cast<UINT>(pending_.size());
     resource.id = (generation << 32) | free_;
-    pending_.push_back(std::move(job));
-    if (image) free_views_.pop_back();
     auto& target = resources_[free_];
     free_ = target.next;
     target = std::move(resource);
@@ -917,10 +924,21 @@ UINT64 Renderer::upload(Kind kind, const D3D12_RESOURCE_DESC& desc, Upload job) 
 }
 
 Buffer Renderer::buffer(BufferKind kind, const void* data, UINT64 bytes) {
-    if (kind != BufferKind::Index && kind != BufferKind::Vertex) fail("invalid buffer kind");
-    const bool vertex = kind == BufferKind::Vertex;
+    if (kind > BufferKind::FrameIndex) fail("invalid buffer kind");
+    const bool vertex = kind == BufferKind::Vertex || kind == BufferKind::FrameVertex;
     if (!data || !bytes || bytes > UINT32_MAX || bytes % (vertex ? sizeof(Vertex) : sizeof(UINT)))
         fail("invalid buffer data");
+    if (kind == BufferKind::FrameVertex || kind == BufferKind::FrameIndex) {
+        // Drawn by the next submit only: from the upload heap it is written to, with no copy to a default heap. The
+        // memory returns to the upload pool when the frame that drew it retires (recycle).
+        Resource resource;
+        resource.kind = vertex ? Kind::Vertices : Kind::Indices;
+        resource.size = static_cast<UINT>(bytes);
+        resource.frame = true;
+        resource.storage = acquire_buffer(bytes, D3D12_HEAP_TYPE_UPLOAD);
+        std::memcpy(resource.storage.mapped, data, static_cast<std::size_t>(bytes));
+        return {place(std::move(resource))};
+    }
     Upload job{};
     job.staging = acquire_buffer(bytes, D3D12_HEAP_TYPE_UPLOAD);
     std::memcpy(job.staging.mapped, data, static_cast<std::size_t>(bytes));
@@ -957,7 +975,7 @@ Texture Renderer::texture(UINT width, UINT height, const std::uint8_t* const* le
 void Renderer::recycle(UINT index) noexcept {
     auto& resource = resources_[index];
     if (resource.kind == Kind::Texture) free_views_.push_back(resource.size);
-    else geometry_.put(std::move(resource.storage));
+    else (resource.frame ? staging_ : geometry_).put(std::move(resource.storage));
     resource = {};
     resource.next = free_;
     free_ = index;

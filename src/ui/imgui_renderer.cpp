@@ -121,8 +121,8 @@ void ImGuiRenderer::append(const ImDrawData& data, std::vector<Draw>& draws) {
         }
         for (ImDrawIdx index : list->IdxBuffer) indices_.push_back(index);
     }
-    vertex_buffer_ = renderer_.vertices(vertices_);
-    index_buffer_ = renderer_.indices(indices_);
+    vertex_buffer_ = renderer_.frame_vertices(vertices_);
+    index_buffer_ = renderer_.frame_indices(indices_);
     Draw draw{};
     draw.vertices = vertex_buffer_;
     draw.indices = index_buffer_;

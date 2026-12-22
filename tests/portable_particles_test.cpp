@@ -26,7 +26,7 @@ struct ParticleTrace {
         this,
         [](void* self, rhi::BufferKind kind, const void* data, std::uint64_t bytes, rhi::Error&) {
             auto& trace = *static_cast<ParticleTrace*>(self);
-            if (kind == rhi::BufferKind::Vertex) {
+            if (kind == rhi::BufferKind::Vertex || kind == rhi::BufferKind::FrameVertex) {
                 trace.vertices.resize(static_cast<std::size_t>(bytes / sizeof(rhi::Vertex)));
                 std::memcpy(trace.vertices.data(), data, static_cast<std::size_t>(bytes));
             }

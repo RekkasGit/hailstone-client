@@ -67,7 +67,7 @@ struct Trace {
             options.sdl_window,
             [](void* p, rhi::BufferKind kind, const void* data, std::uint64_t bytes, rhi::Error&) {
                 auto& t = *static_cast<Trace*>(p);
-                if (kind == rhi::BufferKind::Vertex) {
+                if (kind == rhi::BufferKind::Vertex || kind == rhi::BufferKind::FrameVertex) {
                     t.vertices.resize(static_cast<std::size_t>(bytes / sizeof(rhi::Vertex)));
                     std::memcpy(t.vertices.data(), data, static_cast<std::size_t>(bytes));
                 }

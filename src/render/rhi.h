@@ -1,15 +1,16 @@
 #pragma once
 
-// The interface of a renderer module that takes the scene as one list of draws (Direct3D 12, OpenGL). The host works out the
-// list (render/portable_*.h) and owns the window, paths and memory passed to a call. No STL containers, driver objects
-// or exceptions cross the boundary. The module still belongs to one build (renderer_module.h).
+// rhi: the render hardware interface, the usual name for this layer. The interface of a renderer module that takes
+// the scene as one list of draws (Direct3D 12, OpenGL). The host works out the list (render/portable_*.h) and owns
+// the window, paths and memory passed to a call. No STL containers, driver objects or exceptions cross the boundary.
+// The module still belongs to one build (renderer_module.h).
 
 #include <cstdint>
 #include <type_traits>
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 8; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 9; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -19,7 +20,10 @@ struct Error {
     Status status = Status::Failed;
 };
 static_assert(sizeof(Error) == 512);
-enum class BufferKind : std::uint32_t { Vertex, Index };
+// FrameVertex and FrameIndex are made again each frame (a crowd's skinned vertices, particles, the UI): the module may
+// draw them from the memory it copied them to, with no copy of its own on the GPU. Like any buffer they stay valid
+// until released.
+enum class BufferKind : std::uint32_t { Vertex, Index, FrameVertex, FrameIndex };
 enum class Blend : std::uint32_t { Opaque, Cutout, Alpha, Additive, Overlay };
 
 struct DeviceOptions {

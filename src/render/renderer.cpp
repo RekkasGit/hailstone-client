@@ -29,8 +29,13 @@ std::size_t image_bytes(std::uint32_t w, std::uint32_t h) {
     throw std::runtime_error(message);
 }
 
+bool vertex_kind(rhi::BufferKind kind) {
+    return kind == rhi::BufferKind::Vertex || kind == rhi::BufferKind::FrameVertex;
+}
+
 struct Resource {
-    std::vector<std::byte> data;
+    std::vector<std::byte> data; // empty for a FrameVertex buffer
+    std::uint64_t bytes = 0;     // a buffer's
     std::uint32_t width = 0, height = 0; // A nonzero width denotes a texture.
     rhi::BufferKind kind = rhi::BufferKind::Vertex;
     std::uint64_t native = 0;
@@ -72,9 +77,32 @@ struct Renderer::State {
         } else if (r.width) {
             const auto* pixels = reinterpret_cast<const std::uint8_t*>(r.data.data());
             r.native = target.texture(target.self, r.width, r.height, pixels, error).id;
+        } else if (r.data.empty()) {
+            // A frame's vertices, not kept: zeros draw nothing until the next frame replaces them.
+            const std::vector<std::byte> zeros(static_cast<std::size_t>(r.bytes));
+            r.native = target.buffer(target.self, r.kind, zeros.data(), r.bytes, error).id;
         } else {
             r.native = target.buffer(target.self, r.kind, r.data.data(), r.data.size(), error).id;
         }
+    }
+
+    // As add, but uploading `bytes` without keeping them (a frame's vertices).
+    std::uint64_t add_unkept(Resource r, std::span<const std::byte> bytes) {
+        if (!device && loss.empty()) throw DeviceLost("Renderer device is unavailable");
+        auto it = resources.emplace(next++, std::move(r)).first;
+        if (!loss.empty()) return it->first;
+        rhi::Error error{};
+        it->second.native = device->buffer(device->self, it->second.kind, bytes.data(), bytes.size(), error).id;
+        if (!it->second.native) {
+            // As add: a lost device keeps the handle (replayed as zeros) for the client's recovery.
+            if (error.status == rhi::Status::DeviceLost && defer_recovery) {
+                loss = "Device lost uploading renderer frame buffer";
+                return it->first;
+            }
+            resources.erase(it);
+            fail("Uploading renderer frame buffer", error);
+        }
+        return it->first;
     }
 
     void create() {
@@ -152,15 +180,15 @@ struct Renderer::State {
             const auto& v = resources.at(d.vertices.id);
             const auto& i = resources.at(d.indices.id);
             const auto& t = resources.at(d.texture.id);
-            if (v.width || i.width || !t.width || v.kind != rhi::BufferKind::Vertex ||
-                i.kind != rhi::BufferKind::Index || d.blend > rhi::Blend::Overlay ||
+            if (v.width || i.width || !t.width || !vertex_kind(v.kind) || vertex_kind(i.kind) ||
+                d.blend > rhi::Blend::Overlay ||
                 std::uint64_t(d.first_index) + d.index_count > i.data.size() / sizeof(std::uint32_t))
                 throw std::invalid_argument("Invalid renderer draw");
             // Bounds for an entire mesh normally prove every sub-draw. For a sub-mesh
             // with a signed base vertex, check only its own range if needed.
             const auto fits = [&](std::uint32_t index) {
                 const auto actual = std::int64_t(index) + d.vertex_offset;
-                return actual >= 0 && static_cast<std::size_t>(actual) < v.data.size() / sizeof(rhi::Vertex);
+                return actual >= 0 && static_cast<std::uint64_t>(actual) < v.bytes / sizeof(rhi::Vertex);
             };
             if (!fits(i.lowest) || !fits(i.highest)) {
                 for (std::size_t j = 0; j < d.index_count; ++j) {
@@ -185,6 +213,7 @@ rhi::Buffer Renderer::buffer(rhi::BufferKind kind, std::span<const std::byte> by
     if (bytes.empty()) throw std::invalid_argument("Empty renderer buffer");
     Resource r;
     r.kind = kind;
+    r.bytes = bytes.size();
     r.data.assign(bytes.begin(), bytes.end());
     return {state_->add(std::move(r))};
 }
@@ -193,6 +222,22 @@ rhi::Buffer Renderer::vertices(std::span<const rhi::Vertex> data) {
 }
 rhi::Buffer Renderer::indices(std::span<const std::uint32_t> data) {
     const auto handle = buffer(rhi::BufferKind::Index, std::as_bytes(data));
+    auto& resource = state_->resources.at(handle.id);
+    const auto bounds = std::minmax_element(data.begin(), data.end());
+    resource.lowest = *bounds.first;
+    resource.highest = *bounds.second;
+    return handle;
+}
+rhi::Buffer Renderer::frame_vertices(std::span<const rhi::Vertex> data) {
+    if (data.empty()) throw std::invalid_argument("Empty renderer buffer");
+    Resource r;
+    r.kind = rhi::BufferKind::FrameVertex;
+    r.bytes = data.size_bytes();
+    return {state_->add_unkept(std::move(r), std::as_bytes(data))};
+}
+rhi::Buffer Renderer::frame_indices(std::span<const std::uint32_t> data) {
+    // The indices are kept: a draw's bounds are checked against them (record), and they are few.
+    const auto handle = buffer(rhi::BufferKind::FrameIndex, std::as_bytes(data));
     auto& resource = state_->resources.at(handle.id);
     const auto bounds = std::minmax_element(data.begin(), data.end());
     resource.lowest = *bounds.first;

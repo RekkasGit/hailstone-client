@@ -62,6 +62,7 @@ struct Recorder {
     std::vector<std::uint32_t> indices;
     std::vector<std::uint8_t> texels;
     Buffer vb{}, ib{};
+    BufferKind vb_kind{}, ib_kind{}; // as the last upload of each named them
     Texture image{};
     std::vector<std::uint64_t> freed_buffers, freed_textures;
     std::vector<Draw> commands;
@@ -81,14 +82,16 @@ struct Recorder {
         auto& r = *static_cast<Recorder*>(self);
         if (r.reject_upload(error)) return {};
         const auto size = static_cast<std::size_t>(bytes);
-        if (kind == BufferKind::Vertex) {
+        if (kind == BufferKind::Vertex || kind == BufferKind::FrameVertex) {
             r.vertices.resize(size / sizeof(Vertex));
             std::memcpy(r.vertices.data(), data, size);
+            r.vb_kind = kind;
             r.vb = {r.next++};
             return r.vb;
         }
         r.indices.resize(size / sizeof(std::uint32_t));
         std::memcpy(r.indices.data(), data, size);
+        r.ib_kind = kind;
         r.ib = {r.next++};
         return r.ib;
     }
@@ -285,6 +288,41 @@ TEST_CASE("Portable renderer: loss replays only live resources and retries once 
     CHECK_THROWS_AS(present(), std::runtime_error);
     CHECK(r.creates == 3);
     CHECK(r.submits == 6);
+}
+
+TEST_CASE("Portable renderer: a frame's buffers reach the module as such, are checked, and come back as zeros") {
+    Recorder r;
+    auto renderer = r.open();
+    std::array<Vertex, 3> v{};
+    v[2].x = 0.75f;
+    Draw draw{};
+    draw.vertices = renderer.frame_vertices(v);
+    CHECK(r.vb_kind == BufferKind::FrameVertex);
+    draw.indices = renderer.frame_indices(triangle);
+    CHECK(r.ib_kind == BufferKind::FrameIndex);
+    draw.texture = renderer.texture(1, 1, pixel);
+    draw.index_count = 3;
+    CHECK_THROWS_AS(renderer.frame_vertices({}), std::invalid_argument);
+    REQUIRE(renderer.present(4, 4, std::span(&draw, 1), clear));
+    REQUIRE(r.commands.size() == 1);
+    CHECK(r.commands[0].vertices.id == r.vb.id);
+    // The bounds are the frame buffer's: one vertex past them is refused before the module sees it.
+    Draw past = draw;
+    past.vertex_offset = 1;
+    CHECK_THROWS_AS(renderer.present(4, 4, std::span(&past, 1), clear), std::invalid_argument);
+    // A loss: the vertices were not kept, so the new device gets as many zeros (nothing drawn); the indices were.
+    const auto before = r.submits;
+    r.results.assign(static_cast<std::size_t>(before), Status::Ok); // by submit number
+    r.results.push_back(Status::DeviceLost);
+    REQUIRE(renderer.present(4, 4, std::span(&draw, 1), clear));
+    CHECK(r.submits == before + 2);
+    CHECK(r.vb_kind == BufferKind::FrameVertex);
+    REQUIRE(r.vertices.size() == 3);
+    CHECK(r.vertices[2].x == 0.0f);
+    CHECK((r.indices == std::vector<std::uint32_t>{0, 1, 2}));
+    CHECK(r.commands[0].vertices.id == r.vb.id);
+    renderer.release(draw.vertices);
+    renderer.release(draw.indices);
 }
 
 TEST_CASE("Portable renderer: failed recovery tears down the partial device and can restart later") {

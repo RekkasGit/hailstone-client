@@ -21,6 +21,10 @@ public:
     std::string_view name() const;
     rhi::Buffer vertices(std::span<const rhi::Vertex> data);
     rhi::Buffer indices(std::span<const std::uint32_t> data);
+    // Made again each frame (rhi::BufferKind::FrameVertex, FrameIndex). No copy of the vertices is kept here: after a
+    // device reset they come back as zeros (nothing drawn) until the next frame replaces them.
+    rhi::Buffer frame_vertices(std::span<const rhi::Vertex> data);
+    rhi::Buffer frame_indices(std::span<const std::uint32_t> data);
     rhi::Texture texture(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba);
     rhi::Texture material_texture(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba);
     bool has_texture(rhi::Texture texture) const;
