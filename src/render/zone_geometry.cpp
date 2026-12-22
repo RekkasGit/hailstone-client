@@ -45,6 +45,21 @@ glm::vec3 ZoneGpuVertex::unpack_normal() const {
     return assets::octahedral_direction(glm::vec2(normal) * (0.5f / 32767.0f) + 0.5f);
 }
 
+std::vector<std::uint32_t> first_equal_vertex(std::span<const ZoneGpuVertex> vertices) {
+    std::vector<std::uint32_t> result(vertices.size());
+    if (vertices.empty()) return result;
+    // meshoptimizer numbers the distinct vertices; keep the first index seen of each number.
+    const auto distinct = meshopt_generateVertexRemap(result.data(), nullptr, vertices.size(), vertices.data(),
+                                                      vertices.size(), sizeof(ZoneGpuVertex));
+    std::vector<std::uint32_t> first(distinct, kUnused);
+    for (std::uint32_t i = 0; i < vertices.size(); ++i) {
+        std::uint32_t& kept = first[result[i]];
+        if (kept == kUnused) kept = i;
+        result[i] = kept;
+    }
+    return result;
+}
+
 ZoneVertexOrder::ZoneVertexOrder(std::size_t vertex_count) : remap_(vertex_count, kUnused) {}
 
 void ZoneVertexOrder::optimize_opaque(std::span<std::uint32_t> indices) {
