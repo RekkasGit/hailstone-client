@@ -38,6 +38,8 @@
 #include "render/renderer.h"
 #include "render/target_ring.h"
 #include "render/weather_look.h"
+#include "render/object_build.h"
+#include "render/object_plan.h"
 #include "render/zone_build.h"
 #include "render/zone_draw_plan.h"
 #include "render/device_status.h"
@@ -79,6 +81,9 @@ struct Recorder {
     std::optional<Zone> zone; // and its zone, with its runs and textures copied
     std::vector<ZoneRun> zone_runs;
     std::vector<Texture> zone_textures;
+    std::optional<Objects> objects; // and its objects, with their parts and textures copied
+    std::vector<ObjectPart> object_parts;
+    std::vector<Texture> object_textures;
     std::vector<std::byte> raw; // the last raw buffer's bytes
     Buffer raw_buffer{};
     bool images = false; // offers Device::image
@@ -167,6 +172,14 @@ struct Recorder {
             r.zone_runs.assign(frame.zone->runs, frame.zone->runs + frame.zone->run_count);
             r.zone_textures.assign(frame.zone->textures, frame.zone->textures + frame.zone->texture_count);
         }
+        r.objects = frame.objects ? std::optional<Objects>(*frame.objects) : std::nullopt;
+        r.object_parts.clear();
+        r.object_textures.clear();
+        if (frame.objects) {
+            r.object_parts.assign(frame.objects->parts, frame.objects->parts + frame.objects->part_count);
+            r.object_textures.assign(frame.objects->textures,
+                                     frame.objects->textures + frame.objects->texture_count);
+        }
         const auto result = index < r.results.size() ? r.results[index] : Status::Ok;
         if (result == Status::Ok && frame.capture) frame.capture[0] = 42;
         return result;
@@ -192,7 +205,8 @@ struct Recorder {
     static void destroy(Device* d) { ++static_cast<Recorder*>(d->self)->destroys; }
 
     render::Renderer open() {
-        constexpr Backend api{kVersion, "test", "record", create, destroy, Surface::Native, kDrawsActors | kDrawsZone};
+        constexpr Backend api{kVersion, "test", "record", create, destroy, Surface::Native,
+                              kDrawsActors | kDrawsZone | kDrawsObjects};
         return render::Renderer(api,
                                 {.sdl_window = this});
     }
@@ -1735,6 +1749,148 @@ TEST_CASE("Portable renderer: a module without rhi::kDrawsZone is never given th
     zone.opaque = {0, 1};
     CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, &zone),
                     std::invalid_argument);
+    CHECK(renderer.present(64, 64, draws, clear));
+}
+
+// rhi::Objects' sizes are the host's own layouts (render/object_build.h, render/object_plan.h).
+static_assert(sizeof(render::ObjectVertex) == Objects::kVertexBytes);
+static_assert(sizeof(glm::mat4) == Objects::kMatrixBytes);
+static_assert(sizeof(render::ObjectPush) == sizeof(ObjectPart::push));
+static_assert(offsetof(render::ObjectPush, texture) == Objects::kPushTexture * 4);
+static_assert(offsetof(render::ObjectPush, instance) == Objects::kPushInstance * 4);
+static_assert(offsetof(render::ObjectPush, maps) == Objects::kPushMaps * 4);
+
+TEST_CASE("Portable renderer: the objects reach the module as the device names them, their parts checked") {
+    Recorder r;
+    auto renderer = r.open();
+    CHECK(renderer.draws_objects());
+    std::array draws{upload(renderer), upload(renderer)};
+    std::array<std::byte, 3 * Objects::kVertexBytes> vertex_bytes{};
+    std::array<glm::mat4, 2> matrices{glm::mat4(1.0f), glm::mat4(1.0f)};
+    std::array<float, 8> lighting{};
+    std::array textures{renderer.texture(1, 1, pixel), renderer.texture(1, 1, pixel)};
+    const auto vertices = renderer.raw(vertex_bytes);
+    const auto indices = renderer.indices(triangle);
+    Objects objects{};
+    objects.matrices = matrices.data();
+    objects.matrix_bytes = sizeof(matrices);
+    objects.lighting = lighting.data();
+    objects.lighting_bytes = sizeof(lighting);
+    objects.textures = textures.data();
+    objects.texture_count = 2;
+    std::array<ObjectPart, 3> parts{};
+    for (auto& part : parts) {
+        part.vertices = vertices;
+        part.indices = indices;
+        part.index_count = 3;
+    }
+    parts[1].pass = 1;
+    parts[1].push[Objects::kPushInstance] = 1;
+    parts[1].push[Objects::kPushTexture] = 1 | (1u << 16);
+    parts[2].pass = 2;
+    parts[2].two_sided = 1;
+    parts[2].push[Objects::kPushMaps] = 1;
+    objects.parts = parts.data();
+    objects.part_count = 3;
+    objects.opaque = {0, 1};
+    objects.translucent = {1, 2};
+    objects.opaque_at = 1;
+    objects.translucent_at = 2;
+    const auto present = [&](const Objects& o, const Effects* effects = nullptr) {
+        return renderer.present(64, 64, draws, clear, {}, effects, nullptr, nullptr, nullptr, nullptr, &o);
+    };
+    REQUIRE(present(objects));
+    REQUIRE(r.objects);
+    CHECK(r.objects->matrices == matrices.data());
+    REQUIRE(r.object_parts.size() == 3);
+    CHECK(r.object_parts[0].vertices.id == r.raw_buffer.id); // the device's own names
+    CHECK(r.object_parts[0].indices.id == r.ib.id);
+    CHECK(r.object_parts[1].push[Objects::kPushInstance] == 1);
+    REQUIRE(r.object_textures.size() == 2);
+    CHECK(r.object_textures[0].id != textures[0].id);
+    CHECK(r.object_textures[1].id == r.image.id);
+
+    const auto refused = [&](auto change, const Effects* effects = nullptr) {
+        Objects o = objects;
+        auto copy = parts;
+        o.parts = copy.data();
+        change(o, copy);
+        CHECK_THROWS_AS(present(o, effects), std::invalid_argument);
+    };
+    using Parts = std::array<ObjectPart, 3>;
+    refused([](Objects&, Parts& c) { c[0].vertices = c[0].indices; });       // not raw
+    refused([](Objects& o, Parts&) { o.matrix_bytes = 40; });                 // not whole matrices
+    refused([](Objects& o, Parts&) { o.lighting_bytes = 20; });
+    refused([](Objects& o, Parts&) { o.translucent = {2, 2}; });              // past the parts
+    refused([](Objects& o, Parts&) { o.opaque_at = 3; });                     // past the draws
+    refused([](Objects& o, Parts&) { o.texture_count = 0; });
+    refused([](Objects&, Parts& c) { c[0].index_count = 6; });                // past the indices
+    refused([](Objects&, Parts& c) { c[1].push[Objects::kPushInstance] = 2; }); // past the matrices
+    refused([](Objects&, Parts& c) { c[1].push[Objects::kPushTexture] = 2; });  // past the textures
+    refused([](Objects&, Parts& c) { c[1].push[Objects::kPushTexture] = 2u << 16; }); // its normal map too
+    refused([](Objects&, Parts& c) { c[2].push[Objects::kPushMaps] = 2u << 16; });
+    refused([](Objects&, Parts& c) { c[2].pass = 3; });
+    refused([](Objects&, Parts& c) { c[2].front_ccw = 2; });
+    refused([](Objects& o, Parts&) { o.mirror = {0, 1}; });                   // no effects, no reflection
+    refused([](Objects& o, Parts&) { o.cascade_count = 1; });                 // no shadow atlas
+    Effects effects{};
+    effects.shadow_size = 256;
+    refused([](Objects& o, Parts&) {
+        o.cascade_count = 1;
+        o.cascades[0] = {{0, 1}, 128, 0, 256, 128}; // past the atlas
+    }, &effects);
+    {
+        // The cascades and the reflection, with the effects they draw into.
+        Objects lit = objects;
+        lit.cascade_count = 1;
+        lit.cascades[0] = {{0, 1}, 0, 0, 128, 128};
+        lit.mirror = {0, 1};
+        CHECK(present(lit, &effects));
+        REQUIRE(r.objects);
+        CHECK(r.objects->cascade_count == 1);
+        CHECK(r.objects->mirror.count == 1);
+    }
+    refused([&](Objects& o, Parts&) { o.grid[1] = vertices; });            // no lights, yet cells
+    // Vertices the indices reach past: a part's own indices are read.
+    std::array<std::uint32_t, 3> far{0, 1, 5};
+    const auto far_indices = renderer.indices(far);
+    refused([&](Objects&, Parts& c) { c[0].indices = far_indices; });
+
+    CHECK(present(objects));
+    Objects none = objects;
+    none.part_count = 0;
+    REQUIRE(present(none));
+    CHECK_FALSE(r.objects); // no parts: no objects
+}
+
+TEST_CASE("Portable renderer: a module without rhi::kDrawsObjects is never given the objects") {
+    Recorder recorder;
+    constexpr Backend api{kVersion, "test", "record", Recorder::create, Recorder::destroy, Surface::Native,
+                          kDrawsActors | kDrawsZone};
+    render::Renderer renderer(api, {.sdl_window = &recorder});
+    CHECK_FALSE(renderer.draws_objects());
+    std::array draws{upload(renderer)};
+    std::array<std::byte, 3 * Objects::kVertexBytes> vertex_bytes{};
+    glm::mat4 matrix(1.0f);
+    std::array<float, 4> lighting{};
+    std::array textures{renderer.texture(1, 1, pixel)};
+    ObjectPart part{};
+    part.vertices = renderer.raw(vertex_bytes);
+    part.indices = renderer.indices(triangle);
+    part.index_count = 3;
+    Objects objects{};
+    objects.matrices = &matrix;
+    objects.matrix_bytes = sizeof(matrix);
+    objects.lighting = lighting.data();
+    objects.lighting_bytes = sizeof(lighting);
+    objects.textures = textures.data();
+    objects.texture_count = 1;
+    objects.parts = &part;
+    objects.part_count = 1;
+    objects.opaque = {0, 1};
+    CHECK_THROWS_AS(
+        renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, nullptr, &objects),
+        std::invalid_argument);
     CHECK(renderer.present(64, 64, draws, clear));
 }
 

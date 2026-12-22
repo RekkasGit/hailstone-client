@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 13; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 14; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -293,6 +293,66 @@ struct Zone {
 };
 static_assert(sizeof(ZoneRun) == 160 && std::is_trivially_copyable_v<Zone>);
 
+// The world's objects (doors, ground objects), drawn with the Vulkan renderer's object shaders (shaders/object.vert,
+// object.frag; object_shadow.*, object_mirror.vert with dynamic_mirror.frag) by a module with kDrawsObjects: each
+// model's geometry as the host built it (render/object_build.h) and the frame's parts as the host planned them
+// (render/object_plan.h). A part is one indexed draw of one placed model.
+struct ObjectPart {
+    Buffer vertices; // BufferKind::Raw: render::ObjectVertex, Objects::kVertexBytes each
+    Buffer indices;  // BufferKind::Index
+    std::uint32_t first_index = 0, index_count = 0;
+    // The push block (render::ObjectPush): object.frag's for a scene part, its instance a matrix in Objects::matrices;
+    // a cascade's caster's (render::object_layer_push, its view_proj the cascade's moved into its quarter of the
+    // atlas); the reflection's (its view, sky colour and the water's height).
+    std::uint32_t push[32]{};
+    std::uint32_t pass = 0;      // the scene's pipeline: 0 opaque (depth written), 1 blended, 2 additive
+    std::uint32_t two_sided = 0; // no culling; else the back faces culled
+    std::uint32_t front_ccw = 0; // the front faces wound counter-clockwise (the EQG meshes'), else clockwise
+    std::uint32_t reserved = 0;
+};
+struct ObjectRange {
+    std::uint32_t first = 0, count = 0; // into Objects::parts
+};
+// A sun cascade's casters, drawn into the shadow atlas within its scissor (top-left atlas pixels), as
+// Actors::cascades.
+struct ObjectCascade {
+    ObjectRange parts;
+    std::uint32_t x = 0, y = 0, width = 0, height = 0;
+};
+struct Objects {
+    static constexpr std::uint32_t kVertexBytes = 36, kMatrixBytes = 64;
+    static constexpr std::uint32_t kMaxInstances = 8192, kMaxTextures = 4096, kMaxCascades = 4;
+    // ObjectPush's words: the slot of the texture (its low half; the native normal map's the high), the instance and
+    // a texture pack's maps (normal map's slot low, roughness map's high).
+    static constexpr std::uint32_t kPushTexture = 28, kPushInstance = 29, kPushMaps = 30;
+    const void* matrices = nullptr; // the placed models' matrices (object.vert's models[]), kMatrixBytes each
+    std::uint32_t matrix_bytes = 0;
+    const void* lighting = nullptr; // render::SceneLighting (object.frag's), a multiple of 16 bytes
+    std::uint32_t lighting_bytes = 0;
+    // The zone's light grid, as Actors::grid with its lamp shadows and constants.
+    Buffer grid[3]{};
+    const void* lamp_shadows = nullptr;
+    std::uint32_t lamp_shadow_bytes = 0;
+    const void* lamp_constants = nullptr;
+    std::uint32_t lamp_constant_bytes = 0;
+    const Texture* textures = nullptr; // by slot (object.frag's images), slot 0 white
+    std::uint32_t texture_count = 0;
+    const ObjectPart* parts = nullptr;
+    std::uint32_t part_count = 0;
+    // The scene's parts, in the Vulkan renderer's order: the opaque ones before Frame::draws[opaque_at] (after the
+    // zone's opaque runs and before the characters' opaque parts at the same index), the blended (back to front) and
+    // additive ones before draws[translucent_at] (before the characters' translucent parts and the zone's
+    // translucent runs at the same index).
+    ObjectRange opaque, translucent;
+    std::uint32_t opaque_at = 0, translucent_at = 0;
+    // The sun's shadow (with Effects::shadow_size) and the reflection (with Frame::effects), drawn with the shadow and
+    // mirror pipelines.
+    ObjectCascade cascades[kMaxCascades]{};
+    std::uint32_t cascade_count = 0;
+    ObjectRange mirror;
+};
+static_assert(sizeof(ObjectPart) == 168 && std::is_trivially_copyable_v<Objects>);
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -306,6 +366,7 @@ struct Frame {
     const Flora* flora = nullptr; // optional, its buffers borrowed until submit returns; draw_count 0 draws none
     const Actors* actors = nullptr; // optional, borrowed until submit returns; part_count 0 draws none
     const Zone* zone = nullptr;     // optional, borrowed until submit returns; run_count 0 draws none
+    const Objects* objects = nullptr; // optional, borrowed until submit returns; part_count 0 draws none
 };
 
 // Uploads copy the supplied bytes before returning. A zero handle reports failure.
@@ -351,6 +412,9 @@ struct Backend {
 inline constexpr std::uint32_t kDrawsActors = 1;
 // Without kDrawsZone the host gives it the zone as draws (render/portable_zone.h), and never an rhi::Zone.
 inline constexpr std::uint32_t kDrawsZone = 2;
+// Without kDrawsObjects the host gives it the world's objects as draws (render/portable_objects.h), and never an
+// rhi::Objects.
+inline constexpr std::uint32_t kDrawsObjects = 4;
 using Entry = const Backend* (*)() noexcept;
 static_assert(std::is_standard_layout_v<Backend> && std::is_standard_layout_v<Device>);
 static_assert(std::is_trivially_copyable_v<Frame> && std::is_trivially_copyable_v<Draw>);

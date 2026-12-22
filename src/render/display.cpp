@@ -195,7 +195,8 @@ FrameOutcome Display::present(const FrameTarget& target) {
     if (!screenshot_.empty()) capture.resize(std::size_t(width) * height * 4);
     const auto pixels = std::span(reinterpret_cast<std::uint8_t*>(capture.data()), capture.size());
     if (!renderer_->present(width, height, *target.draws, target.clear, pixels, target.effects,
-                            target.rings, target.flora, target.actors, target.zone)) return {};
+                            target.rings, target.flora, target.actors, target.zone,
+                            target.objects)) return {};
     ++last_.count;
     last_.at = std::chrono::steady_clock::now();
     if (!capture.empty()) {

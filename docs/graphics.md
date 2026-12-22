@@ -167,7 +167,10 @@ module the zone as draws. The world's objects (doors, ground objects) are on the
 (`render/object_build.h`: the packed vertices, the textures it needs and their slots, the parts by pass) and each
 frame's plan (`render/object_plan.h`: the instances kept past the limit and their motion, those in view and the
 blended ones back to front, the push blocks, the casters of a shadow layer or the reflection) are `ObjectRenderer`'s
-own; the module still has them as draws (`PortableObjects`). The scene's own shaders are in
+own, `cmake/D3D12Shaders.cmake` translates object.vert / object.frag (`HAILSTONE_OBJECT_IMAGES`), and `rhi::Objects`
+(with `rhi::kDrawsObjects`) carries each part's model buffers and push block, the frame's matrices, lighting, light
+grid and textures, checked by the host (the instance and texture slots a push block names among the frame's too); no
+module draws it yet, so the module still has them as draws (`PortableObjects`). The scene's own shaders are in
 `src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
 machine but the driver's own pipelines.
 
