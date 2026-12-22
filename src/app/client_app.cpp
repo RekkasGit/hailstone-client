@@ -117,8 +117,10 @@ int ClientApp::run() {
         // The scene's draws recorded on them (render/scene_recorder.h): display.parallel_record, 0 for inline.
         parallel_record_ = config_.get_bool("display.parallel_record", true);
         particle_offscreen_hold_ = config_.get_bool("display.particle_offscreen_hold", true);
-        scene_recorder_ = display_.make_resource<render::SceneRecorder>();
-        shadow_recorder_ = display_.make_resource<render::SceneRecorder>(false);
+        if (!display_.portable()) {
+            scene_recorder_ = display_.make_resource<render::SceneRecorder>();
+            shadow_recorder_ = display_.make_resource<render::SceneRecorder>(false);
+        }
     }
     // --bench (app/frame_bench.h): frames timed in the settled zone, one log line, then the client leaves as a
     // closed window does (/camp desktop), so the server holds no link-dead character for the next run's login.
@@ -150,6 +152,7 @@ int ClientApp::run() {
             recovering = false;
             if (quit_) break;
         }
+        if (display_.portable() && ui_textures_) ui_textures_->collect();
         retired_ui_textures_.reset(); // the last frame, which may have drawn it, is submitted (waits for the GPU)
         perf_ui_.begin_frame();
         // The frame cap (display.max_fps, --max-fps), and display.background_fps while another window has the focus:
@@ -300,6 +303,11 @@ int ClientApp::run() {
         if (browser_)
             browser_->poll(static_cast<std::uint64_t>(
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count()));
+        // The module uploads immediately. Replace browser handles before Lua snapshots them.
+        if (display_.portable() && web_textures_) {
+            if (browser_) web_textures_->record(*browser_);
+            else web_textures_->collect();
+        }
         update_window_title();
         // ProcessMouseInput @0x5f9e30: without MouseRightHanded (0xddf744) the buttons trade places (from the next
         // events on).
@@ -460,14 +468,16 @@ int ClientApp::run() {
             game::WorldState::ActorModelFn actor_model;
             poll_debug_anipack();
             poll_debug_animtrace();
-            if (actor_renderer_ && screen_ == Screen::InGame) {
-                actor_renderer_->poll_models(conn_->world().height_tables);
+            if ((actor_renderer_ || portable_actors_) && screen_ == Screen::InGame) {
+                if (actor_renderer_) actor_renderer_->poll_models(conn_->world().height_tables);
+                else portable_actors_->poll_models(conn_->world().height_tables);
                 const float clip = game::actor_clip_distance(actor_clip_plane_, view_.far_plane);
                 actor_model = [this, clip](const game::Spawn& s) -> std::optional<game::WorldState::ActorModel> {
                     const auto& pos = s.display_valid ? s.display_position : s.position;
                     const auto urgency = render::ActorModelQueue::priority(conn_->world(), s.id, market_hidden_.contains(s.id),
                                                                            glm::distance(pos, camera_.position), clip);
-                    auto choice = actor_renderer_->request_model(s, urgency);
+                    auto choice = actor_renderer_ ? actor_renderer_->request_model(s, urgency)
+                                                  : portable_actors_->request_model(s, urgency);
                     if (!choice) return std::nullopt; // make_actors retries without changing race or heights
                     return game::WorldState::ActorModel{
                         choice->model && choice->model->find_bone("TUNIC_POINT_TRACK") >= 0, choice->human_fallback};
@@ -608,7 +618,7 @@ int ClientApp::run() {
             PerfInputs perf;
             if (zone_renderer_) perf.zone = &zone_renderer_->stats();
             if (actor_renderer_) perf.actors = &actor_renderer_->stats();
-            if (world_objects_) perf.objects = &world_objects_->renderer()->stats();
+            if (world_objects_ && world_objects_->renderer()) perf.objects = &world_objects_->renderer()->stats();
             perf.conn = conn_.get();
             perf.gpu = &display_;
             perf.shared_files = game_.shared_file_cache().get();
@@ -704,7 +714,7 @@ int ClientApp::run() {
         }
         if (zone_particles_ && (in_world || pre_game)) {
             fire_lights_dirty_ |= zone_particles_->update(dt, camera_.position);
-            if (fire_lights_dirty_ && zone_ && zone_renderer_) {
+            if (fire_lights_dirty_ && zone_ && (zone_renderer_ || portable_zone_)) {
                 // Coalesce every change in this frame. Regenerate the suffix so a second flame sharing a
                 // lamp keeps it when its neighbor stops. Authored lights and their indices never change.
                 const auto meshes = assets::placement_fires(*zone_);
@@ -712,7 +722,7 @@ int ClientApp::run() {
                 for (const auto& fire : assets::merge_fires(meshes, zone_particles_->fires()))
                     render::add_fire_sources(fire, zone_fires_);
                 const auto lamps = zone_particles_->light_sources(meshes);
-                if (auto first = assets::refresh_fire_lights(*zone_, authored_lights_, lamps)) {
+                if (auto first = assets::refresh_fire_lights(*zone_, authored_lights_, lamps); first && zone_renderer_) {
                     point_shadows_.refresh_lamps(zone_->lights, *first);
                     if (!render::build_for_device(display_, "fire lights", [&] { zone_renderer_->refresh_light_grid(*zone_); }))
                         continue;
@@ -781,7 +791,7 @@ int ClientApp::run() {
             const render::Daylight sun = render::daylight(sky_hour, true, moon_phase_, blood_moon_);
             haze_scale = render::haze_ambient_scale(sun.to_sun.z, outdoor, static_cast<float>(ambient_light_) / 100.0f);
             haze = haze_blend_.update(render::haze_target(view_, view_distance_, extend, outdoor,
-                                                          sky_renderer_ != nullptr && extend, sun.to_sun,
+                                                          (sky_renderer_ || portable_sky_) && extend, sun.to_sun,
                                                           weather_look_.storm, weather_look_.snowing,
                                                           zone_ && render::horizon_open_below(zone_->name)),
                                       dt);
@@ -813,16 +823,18 @@ int ClientApp::run() {
             const auto surface_size = display_.swapchain_extent();
             view_area_ = render::window_view(logical_window_, {surface_size.width, surface_size.height},
                                              presented_area.offset.x, presented_area.offset.y, {presented_area.extent.width, presented_area.extent.height});
-            ui_.start_live_overlays(cached_hud);
+            if (!display_.portable()) ui_.start_live_overlays(cached_hud);
             lap = core::frame_sections::Lap();
         };
         const auto scene = [&](render::FrameTarget& target) {
-            record_scene(scene_frame, *target.recording, lap);
+            if (target.draws) draw_portable(scene_frame, target);
+            else record_scene(scene_frame, *target.recording, lap);
         };
         const auto overlay = [&](render::FrameTarget& target) {
             if (draw_hud && in_game && ui_.visible()) draw_nameplate_personal(ui_host_);
             const auto ui_record_start = opts_.bench_frames ? Clock::now() : Clock::time_point{};
-            ui_.render(*target.recording, cached_hud);
+            if (target.draws) ui_.render(*target.draws);
+            else ui_.render(*target.recording, cached_hud);
             if (draw_hud && lua_ui_ && ui_.visible()) {
                 lua_ui_->after_render();
                 const auto stats = lua_ui_->paint_stats();
@@ -868,6 +880,7 @@ int ClientApp::run() {
         }
         if (!outcome) {
             perf_ui_.mark(FramePhase::Wait);
+            if (display_.portable() && in_world && conn_) conn_->take_level_effect_cues();
             refresh_unsubmitted |= cached_hud && draw_hud;
             if (automation_) automation_->world_unavailable();
             ui_.end_frame_without_render();
@@ -877,10 +890,11 @@ int ClientApp::run() {
             update_scene_particles(dt, in_world, pre_game, camera_.position);
             continue;
         }
-        if (in_game && automation_) automation_->world_finish(outcome->submitted, outcome->presented);
+        if (display_.portable()) weather_.discard_particle_steps();
+        if (in_game && automation_ && !display_.portable()) automation_->world_finish(outcome->submitted, outcome->presented);
         perf_ui_.set_outcome(*outcome);
         perf_ui_.mark(FramePhase::Present);
-        settle_frame_.scene = in_game;
+        settle_frame_.scene = in_game && (!display_.portable() || outcome->presented);
         update_zone_settle();
     } catch (const render::DeviceLost& error) {
         // Failures during the rebuild, including exhaustion of the retry limit, must propagate.
@@ -1279,6 +1293,7 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
         });
     }
     if (spell_particles_ && in_game && conn_) {
+        spell_particles_->set_portable_actors(portable_actors_.get());
         apply_missile_particle_cues();
         auto cues = conn_->take_spell_effect_cues();
         note_recent_spells(cues);
@@ -1396,7 +1411,16 @@ int run_client(ClientOptions& options, std::optional<platform::ScopedFileLock> r
         // Without --game-dir or EQ_GAME_DIR the asset folder comes from hailstone.ini or the picker
         // (choose_asset_folder). On the heap: a Windows crash dump holds the threads' stacks, and the client's
         // members (the login fields, the session key) must not be in it.
-        auto app = std::make_unique<client_internal::ClientApp>(options);
+        std::unique_ptr<client_internal::ClientApp> app;
+        try {
+            app = std::make_unique<client_internal::ClientApp>(options);
+        } catch (const render::RendererStartError& e) {
+            // Another renderer's device did not start (its window is gone again): Vulkan, and the login screen says so.
+            log::warn("{}; using {}", e.what(), render::kDefaultRenderer);
+            options.renderer_notice = render::renderer_notice(e.name);
+            options.renderer = render::kDefaultRenderer;
+            app = std::make_unique<client_internal::ClientApp>(options);
+        }
         core::wipe(options.auto_password);
         core::wipe(options.login_launch.ticket);
         code = app->run();

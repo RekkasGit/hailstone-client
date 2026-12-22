@@ -36,9 +36,8 @@ ActorEmitters::ActorEmitters(std::vector<assets::EmitterDefinition> definitions,
                              bool async)
     : particles_(std::move(definitions)), heights_(std::move(heights)), async_(async) {}
 
-ActorEmitters::ActorEmitters(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir,
-                             bool scene)
-    : vk_(&vk), game_(&game), shader_dir_(shader_dir), scene_(scene), async_(scene) {
+ActorEmitters::ActorEmitters(const GameDir& game, bool scene)
+    : game_(&game), scene_(scene), async_(scene) {
     try {
         if (auto data = game.read("actoremittersnew.edd")) particles_ = game::ParticleSystem(assets::parse_edd(*data));
     } catch (const std::exception& e) {
@@ -54,6 +53,13 @@ ActorEmitters::ActorEmitters(render::VkContext& vk, const GameDir& game, const s
     initial_density_ = settings_.density;
     if (auto moddat = game.read("Resources/moddat.ini"))
         heights_ = game::parse_height_tables({}, std::string_view(reinterpret_cast<const char*>(moddat->data()), moddat->size()));
+}
+
+ActorEmitters::ActorEmitters(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir,
+                             bool scene)
+    : ActorEmitters(game, scene) {
+    vk_ = &vk;
+    shader_dir_ = shader_dir;
     // The scene's renderer is made now, so the first emitter in the world costs no hitch; an item preview's only when
     // its item has an emitter: each renderer maps its own vertex ring (about 17 MB), and most items have none.
     if (!particles_.empty() && scene) renderer_ = render::make_scene_resource<render::ParticleRenderer>(vk, game, shader_dir, scene);

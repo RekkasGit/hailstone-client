@@ -597,7 +597,7 @@ void ClientApp::reload_server_files(bool at_login) {
     bool all_art = ui_textures_ ? ui_textures_->all_art() : true;
     ui_host_.textures = nullptr;
     retired_ui_textures_ = std::move(ui_textures_);
-    ui_textures_ = display_.make_scene<ui::UiTextures>(game_);
+    ui_textures_ = display_.make<ui::UiTextures>(game_);
     ui_textures_->set_all_art(all_art);
     ui_host_.textures = ui_textures_.get();
     if (audio_) {
@@ -615,28 +615,33 @@ void ClientApp::reload_server_files(bool at_login) {
     if (world_objects_) world_objects_->reset_game_files();
     if (ui_api_) ui_api_->reload_game_files();
     display_.wait_idle();
-    if (display_.device_lost()) return;
+    if (!display_.can_build_scene()) return;
     // Their icon sheets (spells<nn>.tga, dragitem<n>.dds); the old ones' destructors wait for the GPU.
     spell_ui_.reset();
-    spell_ui_ = display_.make_scene<SpellUi>(game_);
+    spell_ui_ = display_.make<SpellUi>(game_);
     item_ui_.reset();
-    item_ui_ = display_.make_scene<ItemUi>(game_);
-    render::build_for_device(display_, "server files spell and actor effects", [&] { make_effect_renderers(); });
+    item_ui_ = display_.make<ItemUi>(game_);
+    if (display_.portable()) make_effect_renderers();
+    else render::build_for_device(display_, "server files spell and actor effects", [&] { make_effect_renderers(); });
 }
 
 void ClientApp::make_effect_renderers() {
-    spell_particles_ = display_.make_scene<SpellParticles>(game_, shader_dir_, [this] {
+    spell_particles_ = display_.make<SpellParticles>(game_, shader_dir_, [this] {
         return collision_ ? &*collision_ : nullptr;
     });
-    if (display_.device_lost()) return;
-    spell_bolts_ = display_.make_scene<SpellBolts>(shader_dir_);
-    if (display_.device_lost()) return;
+    if (!display_.can_build_scene()) return;
+    spell_bolts_ = display_.make<SpellBolts>(shader_dir_);
+    if (!display_.can_build_scene()) return;
     // Hailstone's own bolts are the server's bolt spells'; another spell gets a projectile only for an extension's
     // missile look to fly on (SpellParticles::update_projectiles), never drawn itself. Set here so that every
     // maker (start, a server files reload, a GPU recovery) gets it.
     spell_bolts_->set_wanted([this](std::uint32_t spell) {
         return spell_particles_ && conn_ && spell_particles_->has_missile_look(*conn_, spell);
     });
+    if (auto* renderer = display_.portable()) {
+        portable_fire_ = std::make_unique<render::PortableFx>(*renderer);
+        return;
+    }
     actor_emitters_ = display_.make_scene<ActorEmitters>(game_, shader_dir_);
     if (display_.device_lost()) return;
     actor_glows_ = display_.make_scene<ActorGlows>(game_, shader_dir_);

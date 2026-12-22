@@ -9,17 +9,19 @@
 #include <string>
 #include <vector>
 
+#include "render/rhi.h"
+
 struct ImFont;
 struct ImFontAtlas;
 struct ImFontConfig;
 struct ImDrawList;
 
 namespace hailstone::platform { class Window; }
-namespace hailstone::render { class VkContext; struct FrameInfo; }
+namespace hailstone::render { class Renderer; class VkContext; struct FrameInfo; }
 
 namespace hailstone::ui {
 
-class SceneImGui;
+class ImGuiRenderer;
 
 // Changes when the UI fonts are rebuilt, including a new face at the same size.
 std::uint32_t ui_font_revision();
@@ -116,6 +118,7 @@ struct ChatFaceFiles {
 class ImGuiLayer {
 public:
     ImGuiLayer(platform::Window& window, render::VkContext& vk, const ImGuiLayerDesc& desc = {});
+    ImGuiLayer(platform::Window& window, render::Renderer& renderer, const ImGuiLayerDesc& desc = {});
     ~ImGuiLayer();
     ImGuiLayer(const ImGuiLayer&) = delete;
     ImGuiLayer& operator=(const ImGuiLayer&) = delete;
@@ -138,6 +141,8 @@ public:
     // Call before VkContext::end_frame. If the frame was skipped, call
     // end_frame_without_render() instead so ImGui's frame is closed.
     void render(const render::FrameInfo& frame, bool cached = false);
+    // Append UI after the scene. Present these draws before starting another UI frame.
+    void render(std::vector<render::rhi::Draw>& draws);
     void end_frame_without_render();
     // The Vulkan backend on the context's device: let go before a lost device is torn down, made again on the new one
     // (ClientApp::recover_device). The ImGui context, its windows and settings stay; render must not be called while
@@ -193,11 +198,14 @@ public:
     std::string debug_state() const;
 
 private:
+    void init(const ImGuiLayerDesc& desc);
     void apply_pad_navigation();
     void feed_pad_pointer();
     platform::Window& window_;
-    render::VkContext& vk_;
-    std::unique_ptr<SceneImGui> backend_; // the renderer module's half of ImGui
+    struct Vulkan;
+    std::unique_ptr<Vulkan> vulkan_;
+    render::Renderer* renderer_ = nullptr;
+    std::unique_ptr<ImGuiRenderer> portable_;
     std::string ini_path_; // io.IniFilename points into it
     std::optional<std::string> pending_ini_; // set_ini_path's, switched to before the next frame
     float last_w_ = 0.0f, last_h_ = 0.0f; // the display size of the last frame not minimized

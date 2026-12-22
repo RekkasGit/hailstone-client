@@ -72,11 +72,12 @@ void ClientApp::recover_device() {
 }
 
 GraphicsApply ClientApp::graphics_apply_now() const {
-    if (!graphics_at_start_) return GraphicsApply::None;
+    if (display_.portable() || !graphics_at_start_) return GraphicsApply::None; // it takes them at the next start
     return graphics_apply_state(*graphics_at_start_, restart_graphics(config_, render::kMaxMsaa), safe_graphics_);
 }
 
 bool ClientApp::request_graphics_apply() {
+    if (display_.portable()) return false;
     if (graphics_apply_requested_ || display_.device_lost() || graphics_apply_now() != GraphicsApply::Ready) return false;
     const auto next = restart_graphics(config_, render::kMaxMsaa);
     if (const auto problem = proposed_upscaler_problem(next.provider); !problem.empty()) {
@@ -121,7 +122,9 @@ void ClientApp::rebuild_device(const std::string& zone_name, bool all_art, rende
     }
     log::info("GPU recovery: tearing down the renderer{}", zone_name.empty() ? "" : " (zone " + zone_name + ")");
 
-    release_scene_resources();
+    // A portable renderer keeps its own copy of what was uploaded and puts it back under the same names.
+    const bool replay = display_.retains_resources();
+    if (!replay) release_scene_resources();
     display_.release_device(device_options_);
     // The context, made again in place: destroying the lost one lets go of its device (and instance); a failed try
     // leaves an Unusable one, so the object is always alive (a give-up's throw destroys it with the rest). A try at
@@ -134,7 +137,7 @@ void ClientApp::rebuild_device(const std::string& zone_name, bool all_art, rende
     }
     // A spontaneous recovery must never pick up a pending Options change.
     std::string upscaler;
-    if (!safe_graphics_ && graphics_at_start_) upscaler = graphics_at_start_->provider;
+    if (!replay && !safe_graphics_ && graphics_at_start_) upscaler = graphics_at_start_->provider;
     if (!upscaler.empty()) {
         if (const auto problem = proposed_upscaler_problem(upscaler); !problem.empty()) {
             log::warn("GPU recovery: leaving out upscaler: {}", problem);
@@ -178,6 +181,7 @@ void ClientApp::rebuild_device(const std::string& zone_name, bool all_art, rende
             apply_scene_options();
             if (!display_.device_lost()) display_.set_vsync(saved_vsync);
         })) return;
+    if (replay) return; // the UI's textures and the zone are back with the device
     // The /viewport rectangle is given again by the frame loop (update_view_area) before the next frame.
     if (!render::build_for_device(display_, "recovery UI", [&] { ui_.attach_device(); })) return;
     if (lua_ui_) lua_ui_->invalidate_paint(); // the kept Lua windows drew with the old device's textures

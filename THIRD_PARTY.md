@@ -71,6 +71,12 @@ Notes on the table:
 from PyPI, and the PBRify models (github.com/Kim2091/PBRify_Remix, CC0-1.0), which the player downloads. None of
 these is shipped, and neither are the packs they build.
 
+## Build tools
+
+- [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) (Apache-2.0) translates Hailstone's own shaders to HLSL while
+  the Direct3D 12 renderer builds (`cmake/D3D12Shaders.cmake`). It is run as a program of its own: none of it is linked
+  into Hailstone or shipped.
+
 ## Project art
 
 | File | Made by | Use |

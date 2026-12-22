@@ -25,6 +25,7 @@ namespace hailstone::platform { class Window; }
 namespace hailstone::render {
 struct Daylight;
 struct SceneApi;
+class RendererChoice;
 struct FlyCamera;
 struct SceneLighting;
 }
@@ -94,7 +95,8 @@ public:
     virtual ActorEmitters& emitters() = 0;
     virtual ActorGlows& glows() = 0;
     virtual std::optional<glm::vec3> texture_color(const std::string& name, bool cloud) const = 0;
-    virtual std::uint32_t shadow_size() const = 0;
+    // 0: the renderer fits its own shadows (render/portable_effects.h).
+    virtual std::uint32_t shadow_size() const { return 0; }
 
     // Prepare textures outside the frame. A skipped frame has no output, even if capture was requested.
     virtual bool begin(const game::ParticleSystem* particles, bool capture, int& width, int& height) = 0;
@@ -103,6 +105,7 @@ public:
     virtual void trim() = 0;
 };
 
-std::unique_ptr<ModelRenderer> make_model_renderer(const render::SceneApi& api, const ModelScene& scene);
+std::unique_ptr<ModelRenderer> make_model_renderer(render::RendererChoice& choice, const ModelScene& scene);
+std::unique_ptr<ModelRenderer> make_scene_model_renderer(const render::SceneApi& api, const ModelScene& scene);
 
 } // namespace hailstone::app

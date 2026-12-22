@@ -26,7 +26,11 @@
 #include "app/ui_demo.h"
 #include "app/zone_particles.h"
 #include "render/ambient_probe.h"
+#include "render/portable_effects.h"
 #include "app/spell_particles.h"
+#include "render/portable_foliage.h"
+#include "render/portable_fx.h"
+#include "render/portable_horizon.h"
 #include "game/spells.h"
 #include "assets/ground_refine.h"
 #include "assets/mesh_tangents.h"
@@ -58,6 +62,11 @@
 #include "render/camera.h"
 #include "core/file_writer.h"
 #include "core/png_write.h"
+#include "render/portable_zone.h"
+#include "render/portable_actors.h"
+#include "render/portable_sky.h"
+#include "render/portable_weather.h"
+#include "render/renderer.h"
 #include "render/renderer_choice.h"
 #include "render/atmosphere.h"
 #include "render/horizon.h"
@@ -175,6 +184,282 @@ hailstone::game::SceneLight viewer_light(const hailstone::game::ZoneFogInput& vi
     return game::compute_scene_light(light);
 }
 
+int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& choice,
+                        std::optional<hailstone::assets::Zone>& zone, hailstone::platform::WindowDesc desc) {
+    using namespace hailstone;
+    using Clock = std::chrono::steady_clock;
+    platform::Window window(choice.window(desc));
+    app::apply_window_icon(window);
+    auto renderer = choice.start(window, !opts.no_vsync, opts.validation);
+    renderer->set_msaa(opts.scene.msaa);
+    const auto viewer_fog = viewer_fog_input(opts);
+    game::SceneFog scene_fog;
+    scene_fog.set_zone(viewer_fog, opts.sky > 0);
+    std::uint8_t camera_region = 0;
+    auto sky_clock = viewer_clock(opts);
+    auto scene_options = opts.scene;
+    const auto tt = viewer_fog.time_type;
+    const bool outdoor = tt == 1 || tt == 2 || tt == 5;
+    render::HazeBlend haze_blend;
+    render::AmbientProbe ambient;
+    render::ProbeBlend ambient_blend;
+    render::WorldDetail world_detail;
+    render::PortableEffects effects;
+    std::optional<GameDir> fx_game;
+    std::unique_ptr<app::ZoneParticles> zone_particles;
+    std::unique_ptr<app::SpellParticles> spells;
+    std::unique_ptr<render::PortableFoliage> foliage;
+    std::unique_ptr<render::PortableFx> flames;
+    std::unique_ptr<app::SpellBolts> bolts;
+    std::unique_ptr<render::PortableHorizon> horizon;
+    auto fire_list = opts.fires;
+    std::unique_ptr<render::PortableZone> scene;
+    std::unique_ptr<render::PortableSky> sky;
+    render::FlyCamera camera;
+    if (zone) {
+        fx_game.emplace(open_game_dir(opts.game_dir, opts.classic_dir));
+        const std::filesystem::path shaders;
+        zone_particles = std::make_unique<app::ZoneParticles>(*renderer, *fx_game, shaders, *zone);
+        if (opts.spell_effect > 0) spells = std::make_unique<app::SpellParticles>(*renderer, *fx_game, shaders);
+        const auto fires = assets::merge_fires(assets::placement_fires(*zone), zone_particles->fires());
+        assets::add_fire_lights(*zone, fires);
+        if (opts.modern && !opts.no_fire) {
+            for (const auto& fire : fires) render::add_fire_sources(fire, fire_list);
+            flames = std::make_unique<render::PortableFx>(*renderer);
+        }
+        if (opts.modern && opts.spell_bolt > 0) {
+            bolts = std::make_unique<app::SpellBolts>(*renderer, shaders);
+            if (!bolts->set_viewer_spell(*fx_game, opts.spell_bolt))
+                log::warn("spell {} has no bolt or comet", opts.spell_bolt);
+        }
+        scene = std::make_unique<render::PortableZone>(*renderer, *zone);
+        if (opts.modern && scene_options.quality.world_light) ambient = render::AmbientProbe(*zone);
+        if (opts.modern && !opts.no_grass) {
+            assets::add_zone_flora(*fx_game, *zone, platform::flora_dir(), outdoor, nullptr);
+            if (!zone->flora.empty()) {
+                foliage = std::make_unique<render::PortableFoliage>(*renderer, *zone);
+                foliage->set_reach(opts.flora_distance);
+                foliage->set_density(opts.grass_density / 100.0f);
+                foliage->set_meadow(scene_options.quality.world_fx);
+            }
+        }
+        if (opts.modern && outdoor && !opts.no_horizon)
+            horizon = std::make_unique<render::PortableHorizon>(*renderer, *zone, !opts.no_land_trees);
+        if (opts.sky > 0) {
+            auto sky_game = open_game_dir(opts.game_dir, opts.classic_dir);
+            if (auto layers = assets::load_sky(sky_game, opts.sky)) {
+                sky = std::make_unique<render::PortableSky>(*renderer, *layers, &sky_game, opts.zone);
+                sky->set_time_scale(opts.sky_timescale);
+            } else {
+                log::warn("sky {} not found in sky.s3d", opts.sky);
+            }
+        }
+        position_camera(camera, *zone, opts);
+        if (opts.yaw_deg) camera.yaw = glm::radians(*opts.yaw_deg);
+        if (opts.pitch_deg) camera.pitch = glm::radians(*opts.pitch_deg);
+    }
+    struct DrawCrowd : CrowdScene { std::unique_ptr<render::PortableActors> actors; };
+    std::unique_ptr<DrawCrowd> crowd;
+    if (zone && opts.crowd > 0) crowd = make_crowd<DrawCrowd>(opts, *zone, camera, [&](auto library) {
+        return std::make_unique<render::PortableActors>(*renderer, library);
+    });
+    app::ViewerWeather weather;
+    std::unique_ptr<render::PortableWeather> weather_renderer;
+    if (zone && opts.weather) {
+        auto weather_game = open_game_dir(opts.game_dir, opts.classic_dir);
+        weather_renderer = std::make_unique<render::PortableWeather>(*renderer);
+        weather.load(*weather_renderer, weather_game, *zone, camera, *opts.weather, opts.weather_age,
+                     opts.weather_stopped, opts.time_hour, opts.modern);
+    }
+
+    std::unique_ptr<ui::ImGuiLayer> layer;
+    std::unique_ptr<GameDir> game;
+    std::unique_ptr<ui::ItemIconCache> icons;
+    std::unique_ptr<ui::UiTextures> textures;
+    std::unique_ptr<app::UiDemo> demo;
+    if (opts.ui_demo) {
+        ui::ImGuiLayerDesc ui_desc;
+        ui_desc.scale_override = opts.ui_scale;
+        layer = std::make_unique<ui::ImGuiLayer>(window, *renderer, ui_desc);
+        demo = std::make_unique<app::UiDemo>(*opts.ui_demo);
+        if (!opts.game_dir.empty()) {
+            game = std::make_unique<GameDir>(open_game_dir(opts.game_dir, opts.classic_dir));
+            icons = std::make_unique<ui::ItemIconCache>(*renderer, *game);
+            demo->set_item_icons(icons.get());
+            if (demo->uses_modern_textures()) {
+                textures = std::make_unique<ui::UiTextures>(*renderer, *game);
+                demo->set_modern_textures(textures.get());
+            }
+        }
+    }
+    auto start = Clock::now(), previous = start;
+    std::vector<render::rhi::Draw> draws;
+    std::vector<std::uint8_t> pixels;
+    int frame = 0;
+    const int limit = opts.frames;
+    const int timed_from = limit / 4;
+    auto timed_start = start;
+    app::FrameBench bench(opts.bench_frames, opts.bench_settle < 0.0 ? 2.0 : opts.bench_settle);
+    app::PresentInterval bench_present;
+    Clock::time_point presented{};
+    while (window.poll_events() && (!limit || frame < limit)) {
+        const auto now = Clock::now();
+        const bool waiting = crowd && crowd->dressing;
+        if (waiting) start = now;
+        if (!waiting && frame == timed_from) timed_start = now;
+        if (bench.add(frame > 0, std::chrono::duration<double>(now - start).count(),
+                      bench_present.update(static_cast<std::uint64_t>(frame), presented))) {
+            log::info("{}", app::bench_line(opts.zone, app::bench_stats(bench.times()), {}));
+            break;
+        }
+        if (window.input().was_pressed(platform::Key::Escape) && (!layer || !layer->wants_keyboard())) break;
+        const float dt = waiting ? 0.0f : opts.frame_dt > 0.0f ? opts.frame_dt :
+                         std::min(0.1f, std::chrono::duration<float>(now - previous).count());
+        previous = now;
+        const double seconds = opts.frame_dt > 0.0f ? frame * static_cast<double>(opts.frame_dt) :
+                               std::chrono::duration<double>(now - start).count();
+        if (!limit && !opts.bench_frames)
+            update_camera(camera, window, dt, !layer || !layer->wants_mouse(), !layer || !layer->wants_keyboard());
+        camera.position += opts.fly * dt;
+        camera.yaw += glm::radians(opts.pan) * dt;
+        std::uint32_t width = 0, height = 0;
+        window.framebuffer_size(width, height);
+        if (!width || !height) continue;
+        draws.clear();
+        const float sky_hour = sky_clock.hour(seconds);
+        const auto fog_frame = viewer_environment(scene_fog, sky_hour, opts, zone, camera, camera_region);
+        const auto background = fog_frame.view.fog_color;
+        const float clear[4]{background.x, background.y, background.z, 1.0f};
+        const render::rhi::Effects* passes = nullptr;
+        if (scene) {
+            const auto scene_light = viewer_light(viewer_fog, sky_hour, *zone, fog_frame);
+            scene->set_scene_light(scene_light);
+            if (weather_renderer && !waiting) weather.update(seconds, dt, camera);
+            const auto& look = weather.look();
+            const auto w = static_cast<int>(width), h = static_cast<int>(height);
+            const float phase = opts.moon_phase >= 0.0f ? opts.moon_phase : 0.5f;
+            const float blood = std::max(opts.blood_moon, 0.0f);
+            render::HazeTarget haze;
+            float far_plane = fog_frame.view.far_plane;
+            if (opts.modern) {
+                const auto sun = render::daylight(sky_hour, true, phase, blood);
+                haze = haze_blend.update(render::haze_target(fog_frame.view, opts.view_distance, fog_frame.sky,
+                    outdoor, sky && fog_frame.sky, sun.to_sun, look.storm, look.snowing,
+                    render::horizon_open_below(zone->name)), dt);
+                far_plane = render::modern_view(fog_frame.view, opts.view_distance, haze.extend).view.far_plane;
+            }
+            const auto proj = render::scene_projection(camera, w, h, far_plane);
+            const auto vp = proj * camera.view();
+            if (sky && fog_frame.sky)
+                sky->append(draws, proj, camera.view(), sky_hour, seconds, look.storm, opts.modern);
+            scene->append(draws, vp, camera.position, static_cast<std::uint64_t>(seconds * 1000.0),
+                          opts.modern ? render::ScenePass::Lit : render::ScenePass::Classic);
+            const render::HorizonSkyline* skyline = nullptr;
+            if (horizon && !assets::is_water_type(camera_region)) {
+                if (!waiting && frame + 1 == limit && !opts.screenshot.empty()) horizon->wait_idle();
+                horizon->append(draws, vp, camera.position, haze.length, look.storm);
+                skyline = horizon->skyline();
+            }
+            const auto instances = draws.size();
+            std::span<const render::Box> foliage_bounds;
+            if (foliage) {
+                if (!waiting && frame + 1 == limit && !opts.screenshot.empty())
+                    foliage->prewarm(vp, camera.position);
+                foliage->append(draws, vp, camera.position);
+                foliage_bounds = foliage->draw_bounds();
+            }
+            if (crowd) {
+                crowd->actors->append(draws, vp, camera.position, crowd->world, 0, seconds, opts.modern);
+                if (waiting && crowd->actors->ready()) {
+                    crowd->dressing = false;
+                    log::info("Renderer crowd ready with {} instances", crowd->actors->instances());
+                }
+                if (waiting && std::chrono::duration<double>(now - crowd->dress_start).count() > kCrowdDressSeconds)
+                    throw std::runtime_error("Timed out preparing renderer crowd");
+            }
+            zone_particles->update(dt, camera.position);
+            zone_particles->append(draws, vp, camera.view(), opts.modern);
+            if (flames) flames->append_fires(draws, vp, camera.position, fire_list, std::min(far_plane, 1500.0f));
+            if (bolts) {
+                bolts->update_viewer(camera.position, camera.forward(), seconds);
+                bolts->append(draws, vp, camera.position);
+            }
+            if (spells) {
+                spells->update_viewer(opts.spell_effect, camera.position + camera.forward() * 25.0f, seconds, dt);
+                spells->append(draws, vp, camera.view(), opts.modern);
+            }
+            if (weather_renderer) {
+                weather_renderer->append(draws, vp, camera.position, camera.forward(),
+                                         2.0f / (static_cast<float>(width) * proj[0][0]), weather.particles(), 1.0f,
+                                         opts.modern ? render::kModernPrecipitation : render::kClassicPrecipitation);
+            }
+            if (opts.modern) {
+                auto day = render::daylight(sky_hour, outdoor, phase, blood);
+                const auto fog = render::linear_color(background);
+                auto grade = render::color_grade(day, outdoor, fog, look.storm);
+                render::apply_storm(day, look.storm);
+                std::vector<game::LightSource> dynamic;
+                if (spells) dynamic = spells->lights(8, camera.position);
+                if (bolts)
+                    for (const auto& glow : bolts->lights(6, camera.position)) dynamic.push_back(glow);
+                auto lighting = viewer_lighting(*zone, crowd.get(), scene_light, camera.position, dynamic, day, 13);
+                if (assets::is_water_type(camera_region))
+                    render::set_underwater(lighting, camera.position, render::underwater_color(day));
+                else
+                    render::set_haze_linear(lighting, camera.position, haze.length,
+                                            render::lightning_haze(haze.color, look.flash, look.storm));
+                render::set_weather(lighting, look);
+                if (scene_options.quality.world_light && scene_options.color_grade) {
+                    lighting.probe = ambient_blend.update(ambient.sample(camera.position), dt);
+                    world_detail.update(lighting, ambient, camera.position, scene_options.quality, outdoor, dt);
+                    const auto mood = world_detail.grade(glm::vec4(grade.tint, grade.saturation), fog);
+                    grade = {glm::vec3(mood), mood.w};
+                }
+                render::PortableSkyFrame atmosphere;
+                if (sky && fog_frame.sky && !render::horizon_open_below(zone->name)) {
+                    atmosphere = {sky->sky_index(), !opts.no_clouds, sky_hour, std::max(opts.aurora, 0.0f),
+                                  look.flash, far_plane, haze.length, skyline};
+                    // A visible sky uses open-air light even from a sheltered camera.
+                    day = render::daylight(sky_hour, true, phase, blood);
+                    render::apply_storm(day, look.storm);
+                }
+                atmosphere.far_plane = far_plane;
+                atmosphere.shafts = fog_frame.sky;
+                passes = effects.compose(draws, *scene, instances, camera, proj, w, h, seconds, scene_options,
+                                         lighting, grade, day, look.storm, foliage_bounds, atmosphere);
+            }
+        }
+        if (layer) {
+            if (textures) textures->collect();
+            layer->new_frame();
+            demo->draw({dt, opts.zone, camera.position.x, camera.position.y, camera.position.z,
+                        glm::degrees(camera.yaw), &window.input()});
+            if (demo->quit_requested()) break;
+            layer->render(draws);
+        }
+        const bool capture = !waiting && frame + 1 == limit && !opts.screenshot.empty();
+        if (capture) pixels.resize(std::size_t(width) * height * 4);
+        if (!renderer->present(width, height, draws, clear, pixels, passes) || waiting) continue;
+        presented = Clock::now();
+        ++frame;
+        if (capture) {
+            // The last frame is complete. Save through the file worker and report errors to the caller.
+            const auto path = std::filesystem::path(std::u8string(opts.screenshot.begin(), opts.screenshot.end()));
+            if (!core::file_writer().run([&] {
+                    return write_png_rgba(path, std::as_bytes(std::span(pixels)), width, height);
+                }).get()) throw std::runtime_error("Could not save renderer screenshot");
+            log::info("screenshot saved to {}", opts.screenshot);
+        }
+    }
+    if (limit && frame > timed_from && presented > timed_start) {
+        const double ms = std::chrono::duration<double, std::milli>(presented - timed_start).count();
+        log::info("frame time: {:.3f} ms mean over frames {}..{} ({:.0f} fps); the last submitted {} draws to {}",
+                  ms / (frame - timed_from), timed_from, frame - 1, 1000.0 * (frame - timed_from) / ms,
+                  draws.size(), renderer->name());
+    }
+    return 0;
+}
+
 int run_zone(Options& opts, render::RendererChoice& choice) {
     std::optional<assets::Zone> zone;
     if (!opts.zone.empty()) {
@@ -202,7 +487,8 @@ int run_zone(Options& opts, render::RendererChoice& choice) {
     }
     if (!opts.tonemap_given) opts.scene.tonemap = render::automatic_tonemap(lighting_mode(opts));
     opts.scene.modern_lighting = opts.modern;
-    return run_scene_viewer(choice.scene(), opts, zone, window_desc);
+    if (choice.portable()) return run_portable_viewer(opts, choice, zone, window_desc);
+    return run_scene_viewer(choice.scene(), opts, zone, choice.window(window_desc));
 }
 
 } // namespace hailstone::app::viewer

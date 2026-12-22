@@ -46,6 +46,7 @@ ui_api() {
   run python3 -m unittest discover -s tests -p 'test_release_tools.py'
   run python3 -m unittest discover -s tests -p 'test_make_update.py'
   run python3 -m unittest discover -s tests -p 'test_perf_track.py'
+  run python3 -m unittest discover -s tests -p 'test_renderer_parity.py'
   run python3 -m unittest discover -s tests -p 'test_soak_report.py'
   run python3 -m unittest discover -s tests -p 'test_symbolize_crash.py'
   run python3 -m unittest discover -s tests -p 'test_live_smoke.py'

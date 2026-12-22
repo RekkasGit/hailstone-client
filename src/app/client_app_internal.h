@@ -161,7 +161,15 @@
 #include "render/spawn_renderer.h"
 #include "render/display.h"
 #include "render/scene_bindings.h"
+#include "render/portable_effects.h"
+#include "render/portable_foliage.h"
+#include "render/portable_fx.h"
+#include "render/portable_horizon.h"
+#include "render/portable_zone.h"
+#include "render/portable_sky.h"
 #include "core/frame_sections.h"
+#include "render/portable_weather.h"
+#include "render/portable_actors.h"
 #include "render/weather_renderer.h"
 #include "render/zone_renderer.h"
 #include "app/movement_test.h"
@@ -292,6 +300,7 @@ public:
             line(std::format("memory checkpoint: {}: resident {:.2f} MiB", phase, double(*rss) / mib));
         if (auto commit = platform::private_commit_memory())
             line(std::format("memory checkpoint: {}: private commit {:.2f} MiB", phase, double(*commit) / mib));
+        if (display_.portable()) return;
         const auto heaps = display_.heap_use();
         for (std::size_t i = 0; i < heaps.size(); ++i)
             line(std::format("memory GPU: {}: heap {} ({}), allocation bytes {:.2f} MiB, {} allocations", phase, i,
@@ -321,19 +330,19 @@ public:
         ui::ImGuiLayerDesc desc{.scale_override = ui_scale_setting(options, config_),
                                 .ini_path = platform::imgui_ini(),
                                 .bundled_fonts_dir = platform::fonts_dir()};
-        return ui::ImGuiLayer(window_, render::SceneBindings::context(display_), desc);
+        return display_.bind([&](auto& device) { return ui::ImGuiLayer(window_, device, desc); });
     }
 
     explicit ClientApp(ClientOptions& options)
         : opts_(options), config_path_(default_config_path()), config_(startup_config(config_path_)),
           device_options_{.ray_light = config_.get_bool("display.ray_light", false)},
           choice_(options.renderer.empty() ? config_.get_string("display.renderer", "vulkan") : options.renderer),
-          window_(window_desc(options, &config_)),
+          window_(choice_.window(window_desc(options, &config_))),
           display_(choice_, window_, options.validation, device_options_, start_upscaler_setting(options, config_)),
           ui_(make_ui(options)) {
         core::wipe(options.login_launch.ticket); // opts_ owns the only application copy now
         log_memory("startup: window, renderer, fonts");
-        display_.screenshot_generated(options.screenshot_generated);
+        if (!display_.portable()) display_.screenshot_generated(options.screenshot_generated);
         apply_window_icon(window_);
         shader_dir_ = platform::shaders_dir();
         // A box set's other windows keep their window's mode, size and place per character, never in hailstone.ini
@@ -420,12 +429,14 @@ public:
                 } catch (...) { token_login_worker.error = std::current_exception(); }
             });
         }
-        world_objects_ = display_.make_scene<WorldObjects>(game_, shader_dir_);
-        spawn_renderer_ = display_.make_resource<render::SpawnRenderer>(shader_dir_);
-        make_target_ring_renderer();
+        world_objects_ = display_.make<WorldObjects>(game_, shader_dir_);
+        if (!display_.portable()) {
+            spawn_renderer_ = display_.make_resource<render::SpawnRenderer>(shader_dir_);
+            make_target_ring_renderer();
+        }
         log_memory("startup: world objects");
-        spell_ui_ = display_.make_scene<SpellUi>(game_);
-        item_ui_ = display_.make_scene<ItemUi>(game_);
+        spell_ui_ = display_.make<SpellUi>(game_);
+        item_ui_ = display_.make<ItemUi>(game_);
         stats_ui_ = std::make_unique<StatsUi>(game_);
         log_memory("startup: icons and stat tables");
         // The user interface (ui/ui_packs.h): the picked server's (ServerProfile::ui), else hailstone.ini ui.name, a
@@ -445,9 +456,11 @@ public:
                                                    pack ? pack->base_dirs : std::vector<std::filesystem::path>{},
                                                    ui_data_roots(pack));
         login_view_.ui_packs = ui_packs_; // the login screen picks one per server (use_ui_pack at the login)
-        if (!choice_.notice().empty()) login_view_.status = {choice_.notice(), true};
+        if (video_option("renderer")) login_view_.renderer_choices = option_choices("renderer");
+        if (const auto& notice = opts_.renderer_notice.empty() ? choice_.notice() : opts_.renderer_notice; !notice.empty())
+            login_view_.status = {notice, true};
         refresh_game_folders();
-        ui_textures_ = display_.make_scene<ui::UiTextures>(game_);
+        ui_textures_ = display_.make<ui::UiTextures>(game_);
         ui_textures_->set_all_art(pack && pack->game_art);
         log_memory("startup: Lua and UI textures");
         ui_host_.textures = ui_textures_.get();
@@ -1478,7 +1491,11 @@ public:
         make_effect_renderers();
         log_memory("startup: spell particles");
         apply_particle_densities();
-        weather_renderer_ = display_.make_resource<render::WeatherRenderer>(shader_dir_);
+        if (!display_.portable()) {
+            weather_renderer_ = display_.make_resource<render::WeatherRenderer>(shader_dir_);
+        } else {
+            portable_weather_ = std::make_unique<render::PortableWeather>(*display_.portable());
+        }
         load_precipitation();
         view_ = game::compute_view_distance({}, opts_.clip_plane);
         camera_distance_ = opts_.camera_distance;
@@ -2191,8 +2208,16 @@ private:
     // renderer and actor_emitters_, so it outlives the work they hand it.
     std::unique_ptr<core::WorkerPool> workers_;
     render::Display display_;
+    std::unique_ptr<render::PortableZone> portable_zone_;
+    std::unique_ptr<render::PortableSky> portable_sky_;
+    std::unique_ptr<render::PortableWeather> portable_weather_;
+    std::unique_ptr<render::PortableActors> portable_actors_;
+    render::PortableEffects portable_effects_;
+    std::unique_ptr<render::PortableFoliage> portable_foliage_;
+    std::unique_ptr<render::PortableHorizon> portable_horizon_;
+    std::unique_ptr<render::PortableFx> portable_fire_;
     void set_pick_camera(int width, int height, const glm::mat4& plain_proj, const game::IsoReveal& reveal);
-    // What the frame loop has worked out before the renderer module records the scene.
+    // The same clock, view and environment feed both paths. Backends own recording and presentation.
     struct SceneFrame {
         Clock::time_point now;
         double seconds;
@@ -2202,6 +2227,7 @@ private:
         render::HazeTarget haze;
         game::SceneLight light;
     };
+    void draw_portable(const SceneFrame& input, render::FrameTarget& target);
     void record_scene(const SceneFrame& input, render::FrameInfo& target, core::frame_sections::Lap& lap);
 
     // Declared after display_, so it is destroyed before the Vulkan device it holds objects of: draw_nameplates makes it at its
@@ -2212,13 +2238,15 @@ private:
     game::NameplateCanvasOwner native_nameplate_owner_ = 0;
     ChatBubbleFeed chat_bubbles_;
     ChatBubbleRenderer chat_bubble_renderer_;
-    struct ChatBubbleSight {
+    struct OverlaySight {
         std::uint64_t incarnation = 0, checked_ms = 0;
         std::uint32_t revision = 0;
         glm::vec3 camera{0.0f}, head{0.0f};
         bool visible = false;
     };
-    std::array<ChatBubbleSight, ChatBubbleFeed::capacity> chat_bubble_sight_{};
+    std::array<OverlaySight, ChatBubbleFeed::capacity> chat_bubble_sight_{};
+    std::array<OverlaySight, 512> plate_sight_{};
+    bool visible_head(OverlaySight& sight, const game::Spawn& spawn, glm::vec3 head, std::uint64_t time) const;
     bool chat_bubble_press_ = false;
     // The scene's draws recorded on the worker threads (render/scene_recorder.h; display.parallel_record), made in
     // run(); after display_, so it goes before the device.

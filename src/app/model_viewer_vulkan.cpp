@@ -167,7 +167,7 @@ private:
 
 } // namespace
 
-std::unique_ptr<ModelRenderer> make_model_renderer(const render::SceneApi& api, const ModelScene& scene) {
+std::unique_ptr<ModelRenderer> make_scene_model_renderer(const render::SceneApi& api, const ModelScene& scene) {
     return std::make_unique<VulkanModels>(api, scene);
 }
 

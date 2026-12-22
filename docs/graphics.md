@@ -24,7 +24,7 @@ If you see flicker, freezes or crashes, disable one overlay or capture feature a
 restart Hailstone and repeat the same steps. Include the log and which change helped when reporting the issue.
 Hailstone does not disable overlays or change driver settings.
 
-## Renderer module
+## Renderer modules
 
 The Vulkan renderer is a shared library, `renderers/hailstone_vulkan`, which the client loads before it opens its window.
 The client itself links no Vulkan code. Three more libraries go with it: `hailstone_runtime` (the asset readers and other
@@ -34,12 +34,21 @@ services both sides use, so there is one copy of their state) and `imgui`, besid
   version line it was compiled with (`cmake/BuildInfo.cmake`: the version, the commit and `-dirty`), and
   `render::load_renderer` refuses a module, or a runtime library, whose line differs. Two builds of one commit with
   different uncommitted changes have the same line; a build always makes both, so mix nothing by hand.
-- **Choosing.** `--renderer NAME`, else `display.renderer` in `hailstone.ini` (shared by all characters), else `vulkan`,
-  the only one shipped. There is no setting for it in the game while there is nothing to choose.
-- **Falling back.** When another renderer is asked for and its module is missing or refused, the client uses Vulkan, logs
-  why and says so on the login screen. The setting is left as it is. When the Vulkan module cannot be used, the start
+- **Choosing.** `--renderer NAME`, else `display.renderer` in `hailstone.ini` (shared by all characters), else `vulkan`.
+  The setting is under Settings on the login screen (More options on the gamepad pack) and in the display options, and
+  applies at the next start. It lists the modules that are installed, and is hidden while that is Vulkan alone.
+- **Falling back.** When another renderer is asked for and its module is missing or refused, or its device cannot start
+  (`render::RendererStartError`), the client uses Vulkan, logs why and says so on the login screen. The setting is left
+  as it is. When the Vulkan module cannot be used, the start
   fails with a message that says to unpack the whole download again.
 - **Staying loaded.** An accepted module is never unloaded: an exception it threw can still be on its way to `main`.
+
+Two kinds of renderer:
+
+| | Exports | Draws |
+| --- | --- | --- |
+| `vulkan` (default) | `hailstone_scene`, `src/render/scene_abi.h` | The whole scene: its passes are C++ classes the client shares |
+| `dx12` (Windows, experimental) | `hailstone_draws`, `src/render/rhi.h` | One list of draws a frame, behind a C interface |
 
 The parts:
 
@@ -55,6 +64,48 @@ The parts:
   CPU source that both sides need goes in `hailstone_runtime`.
 
 The tests and the GPU lab link the module directly.
+
+### Direct3D 12
+
+`renderers/hailstone_dx12.dll` is for Windows machines whose Vulkan driver is bad or missing. It is experimental, and
+Vulkan is what to compare it with. It never starts a Vulkan device.
+
+The client builds the frame as a list of `rhi::Draw` (`src/app/client_app_portable.cpp` and `src/render/portable_*`):
+textured zones and props, actors skinned on the CPU, particles, weather, foliage, the horizon and the UI. With modern
+lighting, `portable_effects.cpp` puts the shadow and reflection draws first and fills in `rhi::Effects`. The module
+(`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades, planar
+reflections, water that refracts the scene, the Vulkan renderer's sky, volumetric clouds, ambient occlusion, bloom, SMAA,
+FSR 1 and a temporal resolve that follows the camera, and hardware MSAA.
+
+What it leaves out or does more simply:
+
+| Area | With Direct3D 12 |
+| --- | --- |
+| Light | The 13 nearest lamps. No shadows from lamps, no probe grid, no ray-traced light |
+| Surfaces | Simpler materials, wetness and reflections. The armour dye sliders have no effect |
+| Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
+| Effects | No actor glow, level-up emitter, target ring, marks on the ground or add-on geometry |
+| UI | No cached HUD, no 3D item previews. Nameplates are hidden by the cached line of sight, not by depth |
+| Cost | Characters are skinned on the CPU, so a crowd costs more. Textures are kept in memory for a lost device |
+
+A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
+(docs/research/device-loss.md).
+
+**Building it.** `HAILSTONE_RENDER_DX12` (on for Windows when `fxc` is found; `tools/docker/msvc_build.sh` insists on it). `cmake/D3D12Shaders.cmake` translates the compiled GLSL to HLSL
+with SPIRV-Cross (built for the host when `HAILSTONE_SPIRV_CROSS` names none) and compiles that with the Windows SDK's
+`fxc` (`HAILSTONE_FXC`; `tools/docker/fxc.sh` runs it under Wine). The shaders end up inside the module. FXC takes less than
+glslang does, so a change to a shared shader can pass on Linux and fail there: build the module after one. The register
+layout in `src/render/d3d12/post_pipelines.inc` follows the GLSL bindings. The scene's own shaders are in
+`src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
+machine but the driver's own pipelines.
+
+**Testing it.** `HAILSTONE_TEST_RENDERER=dx12 hailstone_tests -tc="Portable renderer GPU*"` draws in a hidden window and
+checks pixels, depth, clipping, blending, the effects, resizing and a new device; it is skipped when the variable is
+unset. `HAILSTONE_TEST_RENDERER_VALIDATE=1` adds Direct3D's debug layer. `tools/renderer_parity.py` draws the same
+scenes with two clients or renderers and reports the differences and frame times. Its pictures hold game art: keep them
+private.
+
+A new `rhi` field or call raises `rhi::kVersion`.
 
 ## Experimental rendering options
 

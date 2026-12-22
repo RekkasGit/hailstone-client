@@ -37,6 +37,7 @@
 #include "core/worker_pool.h"
 #include "game/particles.h"
 #include "game/spawn_heights.h"
+#include "render/portable_particles.h"
 
 namespace hailstone { class GameDir; }
 namespace hailstone::render { class VkContext; class ParticleRenderer; struct FrameInfo; struct SceneLighting; }
@@ -48,6 +49,8 @@ class ActorEmitters {
 public:
     ActorEmitters(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir,
                   bool scene = true);
+    // Portable renderers consume the same simulations and load their own textures.
+    explicit ActorEmitters(const GameDir& game, bool scene = true);
     // Without a renderer (the tests). `async`: stepped by simulate_async as the scene's are, not by update.
     explicit ActorEmitters(std::vector<assets::EmitterDefinition> definitions, game::HeightTables heights = {},
                            bool async = false);
@@ -57,7 +60,7 @@ public:
     const game::ParticleSystem& cloud_simulation() const { finish(); return clouds_; }
     // The loaded character/equipment archives supply WLD cloud sprites (outside the EDD effect folders).
     // `any_thread`: render::ParticleRenderer::set_texture_reader.
-    using TextureReader = std::function<std::optional<std::vector<std::byte>>(const std::string&)>;
+    using TextureReader = render::PortableParticles::TextureReader;
     void set_texture_reader(TextureReader reader, bool any_thread = false);
     std::optional<glm::vec3> texture_color(const std::string& name, bool cloud = false) const;
 
