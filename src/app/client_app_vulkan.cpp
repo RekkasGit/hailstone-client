@@ -25,6 +25,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
     const float brightness = input.brightness, haze_scale = input.haze_scale;
     glm::vec4 horizon_haze(0.0f); // the sky's blend into the haze (render::SkyFrame)
     std::optional<render::ZoneFogView> zone_fog; // the fog past the zone's edge this frame (render/zone_fog.h)
+    // The last of Prepare after Wait (PerfUi::mark adds up): recording starts here.
     perf_ui_.mark(FramePhase::Prepare);
     if (!in_game && automation_) automation_->world_unavailable();
     const bool scene = in_game || pre_game; // the world drawn: the zone, or character select's clz
