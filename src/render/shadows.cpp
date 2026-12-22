@@ -61,6 +61,27 @@ ShadowRect shadow_rect(const glm::mat4& view_proj, std::span<const glm::vec3> po
     return r;
 }
 
+glm::mat4 shadow_rect_view(const glm::mat4& view_proj, const ShadowRect& rect, std::uint32_t map_size) {
+    if (!map_size) return view_proj;
+    // One axis of `crop`: maps the grown span's ends in clip space to -1 and 1.
+    const float size = static_cast<float>(map_size);
+    const auto axis = [&](std::uint32_t first, std::uint32_t count, float& scale, float& offset) {
+        // An empty span counts as one texel; no sum passes the map's size plus two.
+        const std::uint32_t begin = std::min(first, map_size);
+        const std::uint32_t length = std::max(std::min(count, map_size - begin), 1u);
+        const std::uint32_t from = begin ? begin - 1 : 0;
+        const std::uint32_t to = std::min(begin + length + 1, map_size);
+        const float lo = 2.0f * static_cast<float>(from) / size - 1.0f;
+        const float hi = 2.0f * static_cast<float>(to) / size - 1.0f;
+        scale = 2.0f / (hi - lo);
+        offset = -(hi + lo) / (hi - lo);
+    };
+    glm::mat4 crop(1.0f);
+    axis(rect.x, rect.width, crop[0][0], crop[3][0]);
+    axis(rect.y, rect.height, crop[1][1], crop[3][1]);
+    return crop * view_proj;
+}
+
 bool shadow_rect_holds(const ShadowRect& rect, const glm::mat4& view_proj, std::span<const glm::vec3> points,
                        float margin, std::uint32_t map_size) {
     const glm::vec2 lo(static_cast<float>(rect.x), static_cast<float>(rect.y));

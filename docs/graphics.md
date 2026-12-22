@@ -2127,8 +2127,9 @@ Each pass draws only chunks whose box can reach its view (`render/culling.h`); a
   (`render/detail_reach.h`): `zone.vert` gives it alpha 0 at every vertex once the camera is 600 units, or
   `FogEnd x 1.414` where that is less, outside its batch's box (x plus y). The CPU makes the same test on the box
   round a chunk's batches, with 1 unit of margin.
-- **The sun's cascades:** each cascade's clip volume (its box already reaches `kShadowCasterReach` towards the light,
-  and there is no depth clamp, so the volume is exactly what can land in the layer).
+- **The sun's cascades:** each cascade's clip volume, cut down to its scissor ("Modern lighting: shadows"). Its box
+  already reaches `kShadowCasterReach` towards the light, and there is no depth clamp, so the volume is exactly what
+  can land in the scissor.
 - **The cover and water maps**: their square of the zone round the camera, through their depth range.
 - **The lights' cubes:** the opaque chunks in the light's sphere, on the face's side of it.
 
@@ -3063,7 +3064,9 @@ away, and the 1.5 texels a bilinear lookup reaches. The map round the slice's bo
 is not, so the scissor holds about half of the texels (in a forest the casters' shader runs fall to 48 %); the rest
 keep the clear value, and no shader reads them: only the zone, characters, objects, plants and lawn look the sun's
 shadow up, each at a point of the view (the water's mirror reads no shadow). The fit, the texel snapping and the
-views are unchanged, so the texels read hold the same depths. The cover and water maps take their whole layers.
+views are unchanged, so the texels read hold the same depths. The casters are also culled by the view cut down to
+that rectangle (`shadow_rect_view`), so a chunk, character or object whose texels would all be thrown away is not
+drawn. The cover and water maps take their whole layers.
 
 #### Modern lighting: ambient occlusion
 

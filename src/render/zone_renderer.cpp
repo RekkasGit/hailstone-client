@@ -3840,12 +3840,14 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_pipeline_);
     VkDescriptorSet sets[3] = {texture_sets_[frame.frame_slot], scene_sets_[frame.frame_slot], vk_.shadow_set()};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0, nullptr);
-    // Only the chunks in the layer's view. A cascade's box (render/shadows.h) already reaches kShadowCasterReach
-    // towards the light past its slice, for the casters out there, and the pipeline clips at its ends (no depth
-    // clamp), so its clip volume is exactly what can land in the layer. The cover and water maps see a square of
-    // the zone round the camera, through their depth range (render/cover_map.h).
+    // Only the chunks in the layer's view, for a cascade cut down to its scissor. A cascade's box (render/shadows.h)
+    // already reaches kShadowCasterReach towards the light past its slice, for the casters out there, and the
+    // pipeline clips at its ends (no depth clamp), so that volume is exactly what can land in the scissor. The cover
+    // and water maps see a square of the zone round the camera, through their depth range (render/cover_map.h).
     const bool map = cascade >= kShadowCascades;
-    const Frustum frustum = map ? Frustum{} : frustum_from(scene_.lighting.shadow_view_proj[cascade]);
+    const Frustum frustum = map ? Frustum{}
+                                : frustum_from(shadow_rect_view(scene_.lighting.shadow_view_proj[cascade],
+                                                                vk_.shadow_scissor(cascade), vk_.shadow_size()));
     const Box area = map ? cover_box(scene_.lighting.cover, scene_.lighting.cover_params) : Box{};
     auto seen = [&](const Chunk& c) {
         Box b{c.box_min, c.box_max};

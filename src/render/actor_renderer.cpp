@@ -1827,9 +1827,11 @@ void ActorRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, co
     if (!bind_view(frame, view)) return;
     ActorPush pc{};
     pc.material.y = 1.0f; // opacity
-    // Only the spawns that can reach the cascade (its clip volume, as the zone's chunks), with the sphere the lights'
-    // cubes test them by.
-    const Frustum frustum = frustum_from(view.view_proj);
+    // Only the spawns that can reach the cascade (its clip volume cut down to its scissor, as the zone's chunks), with
+    // the sphere the lights' cubes test them by.
+    const Frustum frustum = frustum_from(
+        mirror ? view.view_proj
+               : shadow_rect_view(view.view_proj, vk_.shadow_scissor(cascade), vk_.shadow_size()));
     for (const auto& p : prepared_) {
         if (!p.gpu || (shadow_reach_ > 0.0f && glm::length(p.center - shadow_from_) - p.radius > shadow_reach_)) continue;
         if (!box_in_frustum(frustum, sphere_box(p.center, p.radius))) continue;

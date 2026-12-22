@@ -251,6 +251,7 @@ public:
     // The sun cascades' scissors from now on (ShadowCascades::scissor: the texels the view can read); a cascade's
     // casters are drawn only there. Until set, and for the cover and water maps, the whole layer.
     void set_shadow_scissors(const std::array<ShadowRect, kShadowCascades>& rects) { shadow_scissor_ = rects; }
+    const ShadowRect& shadow_scissor(std::uint32_t cascade) const { return shadow_scissor_[cascade]; }
     bool shadows_enabled() const { return scene_options_.shadow_size > 0 && shadow_size_ > 1; }
     // Turns on the AO and the distance blur for this frame (the modern lighting's 3D view); call before begin_overlay.
     void set_ao_view(const AoView& view) { ao_view_ = view; }

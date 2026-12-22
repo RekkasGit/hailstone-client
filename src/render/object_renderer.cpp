@@ -917,8 +917,11 @@ void ObjectRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, c
     }
     pc.fog = glm::vec4(kNoFogStart, kNoFogEnd, 0.0f, 1.0f);
     // Only the casters that can reach the layer, as the zone's chunks (ZoneRenderer::draw_shadow): the cascade's clip
-    // volume, or the cover map's box.
-    const Frustum frustum = cover ? Frustum{} : frustum_from(pc.view_proj);
+    // volume cut down to its scissor, or the cover map's box.
+    const Frustum frustum =
+        cover ? Frustum{}
+              : frustum_from(mirror ? pc.view_proj
+                                    : shadow_rect_view(pc.view_proj, vk_.shadow_scissor(cascade), vk_.shadow_size()));
     const Box area = cover ? cover_box(lighting_.cover, lighting_.cover_params) : Box{};
     for (const Prepared& p : prepared_) {
         if (!p.casts(cover)) continue;

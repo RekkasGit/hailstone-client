@@ -78,6 +78,11 @@ ShadowRect shadow_rect(const glm::mat4& view_proj, std::span<const glm::vec3> po
 bool shadow_rect_holds(const ShadowRect& rect, const glm::mat4& view_proj, std::span<const glm::vec3> points,
                        float margin, std::uint32_t map_size);
 
+// `view_proj` cut down to the texels of `rect` in a map of `map_size`, a texel more each way for the rasteriser's
+// rounding: its clip volume holds what can land there, to cull the casters by. The depth range stays. The whole map
+// gives `view_proj` back.
+glm::mat4 shadow_rect_view(const glm::mat4& view_proj, const ShadowRect& rect, std::uint32_t map_size);
+
 // `to_light`: unit vector towards the light. `distance`: how far from the camera shadows are drawn. `caster_reach`:
 // how far towards the light a caster can stand outside a slice and still shadow it. `map_size`: texels per side.
 // `padding`: each cascade's view made that fraction wider than its slice needs (ShadowCascadeCache's kept cascades:

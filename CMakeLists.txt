@@ -259,6 +259,7 @@ add_library(hailstone_runtime SHARED
   src/render/readback.cpp
   src/render/scene_helpers.cpp
   src/render/scene_lighting.cpp
+  src/render/shadows.cpp
   src/render/shadow_chunks.cpp
   src/render/spirv_file.cpp
   src/render/smaa.cpp
@@ -380,7 +381,6 @@ add_library(hailstone_engine STATIC
   src/plugin/lua_value.cpp
   src/game/conversation_journal.cpp
   src/render/ambient_probe.cpp
-  src/render/shadows.cpp
   src/platform/udp_socket.cpp
   src/platform/tcp_socket.cpp
   src/platform/zmq_pubsub.cpp

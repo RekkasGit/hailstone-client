@@ -1,11 +1,15 @@
 // render/shadows.h: the cascades' splits, coverage and texel snapping.
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <random>
 #include <string>
 
 #include "render/cover_map.h"
+#include "render/culling.h"
 #include "render/scene_lighting.h"
 #include "render/shadows.h"
 #include "game/sky_clock.h"
@@ -369,4 +373,88 @@ TEST_CASE("shadow cascades: both UI packs' Options windows offer keeping the far
         INFO(pack);
         CHECK(text.find("\"shadow_keep\"") != std::string::npos);
     }
+}
+
+TEST_CASE("shadow rect view: the whole map leaves the view as it is, a rectangle's corners land on clip's") {
+    constexpr std::uint32_t kSize = 2048;
+    const auto s = fit_shadow_cascades(camera_at({100, 200, 30}), glm::normalize(glm::vec3(0.3f, -0.4f, 0.8f)),
+                                       1200.0f, 1500.0f, kSize);
+    for (std::size_t c = 0; c < kShadowCascades; ++c) {
+        CHECK(shadow_rect_view(s.view_proj[c], ShadowRect{}, kSize) == s.view_proj[c]);
+        CHECK(shadow_rect_view(s.view_proj[c], ShadowRect{0, 0, kSize, kSize}, kSize) == s.view_proj[c]);
+    }
+    // The rectangle grown by a texel: texels 99 to 401 across and 199 to 601 down.
+    const glm::mat4 crop = shadow_rect_view(glm::mat4(1.0f), ShadowRect{100, 200, 300, 400}, kSize);
+    const auto ndc = [](float texel) { return 2.0f * texel / static_cast<float>(kSize) - 1.0f; };
+    const glm::vec3 low = clip(crop, {ndc(99), ndc(199), 0.5f});
+    const glm::vec3 high = clip(crop, {ndc(401), ndc(601), 0.5f});
+    CHECK(low.x == doctest::Approx(-1.0f));
+    CHECK(low.y == doctest::Approx(-1.0f));
+    CHECK(high.x == doctest::Approx(1.0f));
+    CHECK(high.y == doctest::Approx(1.0f));
+    CHECK(low.z == 0.5f);
+}
+
+TEST_CASE("shadow rect view: a box with a corner in the scissor is never culled") {
+    auto cam = camera_at({100, 200, 30});
+    cam.jitter_ndc = {0.004f, -0.003f};
+    constexpr std::uint32_t kSize = 2048;
+    const auto s = fit_shadow_cascades(cam, glm::normalize(glm::vec3(0.3f, -0.4f, 0.8f)), 1200.0f, 1500.0f, kSize);
+    std::mt19937 rng(11);
+    // Not a std distribution: those give other points with another standard library.
+    const auto between = [&rng](float low, float high) {
+        return low + (high - low) * (static_cast<float>(rng()) / static_cast<float>(std::mt19937::max()));
+    };
+    for (std::size_t c = 0; c < kShadowCascades; ++c) {
+        INFO("cascade " << c);
+        const ShadowRect& r = s.scissor[c];
+        const Frustum frustum = frustum_from(shadow_rect_view(s.view_proj[c], r, kSize));
+        const glm::mat4 back = glm::inverse(s.view_proj[c]);
+        int inside = 0;
+        for (int i = 0; i < 200; ++i) {
+            const glm::vec3 at = clip(back, {between(-1.2f, 1.2f), between(-1.2f, 1.2f), between(0.05f, 0.95f)});
+            const Box box{at - 1.0f, at + 1.0f};
+            bool touches = false;
+            for (int k = 0; k < 8; ++k) {
+                const glm::vec3 corner((k & 1) ? box.max.x : box.min.x, (k & 2) ? box.max.y : box.min.y,
+                                       (k & 4) ? box.max.z : box.min.z);
+                const glm::vec3 q = clip(s.view_proj[c], corner);
+                touches |= in_rect(r, (q.x * 0.5f + 0.5f) * kSize, (q.y * 0.5f + 0.5f) * kSize);
+            }
+            if (!touches) continue;
+            ++inside;
+            CHECK(box_in_frustum(frustum, box));
+        }
+        CHECK(inside > 0);
+    }
+}
+
+TEST_CASE("shadow rect view: casters beside the rectangle are dropped, those towards the light above it kept") {
+    constexpr std::uint32_t kSize = 2048;
+    const auto s = fit_shadow_cascades(camera_at({100, 200, 30}), glm::normalize(glm::vec3(0.3f, -0.4f, 0.8f)),
+                                       1200.0f, 1500.0f, kSize);
+    const ShadowRect r{512, 512, 256, 256};
+    const Frustum whole = frustum_from(s.view_proj[2]);
+    const Frustum frustum = frustum_from(shadow_rect_view(s.view_proj[2], r, kSize));
+    const glm::mat4 back = glm::inverse(s.view_proj[2]);
+    const auto box_at = [&](float x, float y, float z) {
+        const glm::vec3 at = clip(back, {2.0f * x / kSize - 1.0f, 2.0f * y / kSize - 1.0f, z});
+        return Box{at - 0.1f, at + 0.1f};
+    };
+    CHECK(box_in_frustum(whole, box_at(1500, 640, 0.5f)));
+    CHECK_FALSE(box_in_frustum(frustum, box_at(1500, 640, 0.5f)));
+    CHECK(box_in_frustum(frustum, box_at(640, 640, 0.01f)));
+}
+
+TEST_CASE("shadow rect view: odd rectangles give finite views") {
+    constexpr std::uint32_t kSize = 2048;
+    constexpr auto kHuge = std::numeric_limits<std::uint32_t>::max();
+    for (const ShadowRect& r : {ShadowRect{}, ShadowRect{2000, 2000, 500, 500}, ShadowRect{kHuge, kHuge, kHuge, kHuge},
+                                ShadowRect{0, 0, 0, 0}, ShadowRect{kSize, kSize, 0, 0}}) {
+        const glm::mat4 m = shadow_rect_view(glm::mat4(1.0f), r, kSize);
+        for (int c = 0; c < 4; ++c)
+            for (int k = 0; k < 4; ++k) CHECK(std::isfinite(m[c][k]));
+        CHECK(m[0][0] >= 1.0f);
+    }
+    CHECK(shadow_rect_view(glm::mat4(1.0f), ShadowRect{}, 0) == glm::mat4(1.0f));
 }
