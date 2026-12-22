@@ -40,6 +40,7 @@
 #include "assets/zone.h"
 #include "audio/audio_system.h"
 #include "core/ascii_case.h"
+#include "core/atomic_file.h"
 #include "core/path_utf8.h"
 #include "core/config.h"
 #include "core/extensions.h"
@@ -465,7 +466,28 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
     return 0;
 }
 
+namespace {
+
+// --tour's stops, or none without --tour. Throws for options it cannot go with and for a file it cannot read.
+std::vector<app::TourStop> read_tour(const Options& o) {
+    if (o.tour.empty()) return {};
+    if (o.zone.empty() || !(o.frame_dt > 0.0f)) throw std::runtime_error("--tour needs --zone and --frame-dt.");
+    if (o.frames || o.bench_frames || !o.screenshot.empty() || o.screenshot_generated || o.crowd || o.plate_test ||
+        o.ui_demo || o.weather || o.spell_effect > 0 || o.spell_bolt > 0)
+        throw std::runtime_error("--tour does not go with --frames, --screenshot, --bench, --crowd, --weather, "
+                                 "--spell-effect, --spell-bolt, --plate-test or --ui-demo.");
+    const auto text = read_text_file(o.tour);
+    if (!text) throw std::runtime_error("--tour: cannot read " + o.tour);
+    auto tour = app::parse_view_tour(*text);
+    if (!tour.error.empty()) throw std::runtime_error("--tour " + o.tour + ", " + tour.error);
+    return std::move(tour.stops);
+}
+
+} // namespace
+
 int run_zone(Options& opts, render::RendererChoice& choice) {
+    const std::vector<app::TourStop> tour = read_tour(opts); // before the zone's load: a bad file fails at once
+    if (!tour.empty() && choice.portable()) throw std::runtime_error("--tour needs the Vulkan renderer.");
     std::optional<assets::Zone> zone;
     if (!opts.zone.empty()) {
         if (opts.game_dir.empty()) throw std::runtime_error("--zone needs --game-dir or EQ_GAME_DIR");
@@ -493,7 +515,7 @@ int run_zone(Options& opts, render::RendererChoice& choice) {
     if (!opts.tonemap_given) opts.scene.tonemap = render::automatic_tonemap(lighting_mode(opts));
     opts.scene.modern_lighting = opts.modern;
     if (choice.portable()) return run_portable_viewer(opts, choice, zone, window_desc);
-    return run_scene_viewer(choice.scene(), opts, zone, choice.window(window_desc));
+    return run_scene_viewer(choice.scene(), opts, zone, choice.window(window_desc), tour);
 }
 
 } // namespace hailstone::app::viewer
