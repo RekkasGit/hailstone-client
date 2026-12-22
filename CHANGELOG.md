@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Login screen: Settings (More options on the Gamepad interface) now has Display mode and Resolution, as Options has in the world: windowed, borderless or fullscreen, and the window's size or the screen mode, applied at once.
 - Graphics: entering the world as a character whose Advanced rendering settings differ from the shared ones now uses the character's at once, behind the loading screen. Before, the game kept the login screen's until Apply, and Options showed Apply for a change you never made (noticed after switching the window to borderless).
 - Group and raid windows: a double click on a member a box plays attaches this window to that box, and the member's right-click menu has **Attach to** at the top. Both only for a running box in the world that this window can show (a display login, not a window playing its own character).
 - Box sets: `/hsbox` does from the chat line what the Box Set window's buttons do. `/hsbox attach <character>` shows a box in this window, `/hsbox detach` stops showing it, `/hsbox camp <character>` camps it to character select (`/hsbox camp-all` every box in the world), `/hsbox close <character>` ends one of the set's windows or boxes, and `/hsbox close-all` ends all but this window. A character is named as it plays or by its account, in any case, and `/hsbox` stays the window's own while it shows a box.

@@ -1861,6 +1861,40 @@ local function morePage(v, x0, y, x1, w)
   end
   y = y + px(76) + gap
 
+  -- the window's mode and size (hs.Option "window_mode" and "resolution"; the Options page's rows too), at once
+  local mode = API.settings.Option("window_mode")
+  if mode ~= nil then
+    local MODES = { "Windowed", "Borderless", "Fullscreen" }
+    local SUBS = { "A normal window", "The whole screen at the desktop's resolution", "Exclusive, at the resolution below" }
+    P.at(x0, y)
+    if P.field(F, "##windowmode", "Display mode", MODES[mode + 1] or "", w, px(76),
+          { chevron = true, note = SUBS[mode + 1], disabled = busy }) then
+      local items = {}
+      for i, name in ipairs(MODES) do
+        items[#items + 1] = { label = name, sub = SUBS[i], current = i == mode + 1,
+          fn = function() if i ~= mode + 1 then API.settings.SetOption("window_mode", i - 1) end end }
+      end
+      openPick("Display mode", items, "##windowmode", "Chosen")
+    end
+    y = y + px(76) + gap
+    local res = API.settings.Option("resolution")
+    if res ~= nil then
+      local choices = API.settings.OptionChoices("resolution") or {}
+      P.at(x0, y)
+      if P.field(F, "##resolution", "Resolution", mode == 1 and "The desktop's" or (choices[res + 1] or "Custom"), w,
+            px(76), { chevron = mode ~= 1, note = mode == 1 and "Borderless always uses the desktop's resolution"
+              or "The window's size, or the screen mode in fullscreen", disabled = busy or mode == 1 }) then
+        local items = {}
+        for i, c in ipairs(choices) do
+          items[#items + 1] = { label = c, current = i - 1 == res,
+            fn = function() if i - 1 ~= res then API.settings.SetOption("resolution", i - 1) end end }
+        end
+        openPick("Resolution", items, "##resolution", "Chosen")
+      end
+      y = y + px(76) + gap
+    end
+  end
+
   -- the texture pack (hs.Option "texture_pack", display.texture_folder; the Options page's row too): Off, then each
   -- folder of Hailstone's textures/, such as a pack Hailstone Texture Studio built. Read at the next start.
   local pack = API.settings.Option("texture_pack")

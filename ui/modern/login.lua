@@ -17,7 +17,8 @@
 --                     Servers       My servers: the saved servers, each one's name, address, interface and files;
 --                                   Save, Delete. Find servers: Hailstone's list of servers (docs/server-index.md),
 --                                   each with Add and the add-ons it needs
---                     Settings      the music, the interface, the game files, the texture pack
+--                     Settings      the music, the interface, the game files, the display mode and resolution,
+--                                   the texture pack
 --                     Box set       the accounts that log in together, each in a window of its own, and what each
 --                                   plays
 --                     Add-ons       the store and the add-ons installed (docs/addons.md)
@@ -942,6 +943,40 @@ local function animationPack(s)
   end)
 end
 
+-- The window's mode and size (hs.Option "window_mode" and "resolution", display.window_mode and display.resolution;
+-- the Options window's Display rows too): applied at once.
+local WINDOW_MODES = { "Windowed", "Borderless Fullscreen", "Fullscreen" }
+local function windowRows(s)
+  local mode = API.settings.Option("window_mode")
+  if mode == nil then return end
+  detail("Display mode", s, function()
+    if ui.BeginCombo("##window_mode", WINDOW_MODES[mode + 1] or "") then
+      for i, name in ipairs(WINDOW_MODES) do
+        if ui.Selectable(name, i == mode + 1) and i ~= mode + 1 then API.settings.SetOption("window_mode", i - 1) end
+      end
+      ui.EndCombo()
+    end
+    P.Tip("Windowed: a normal window. Borderless: a window covering the whole screen at the desktop's resolution "
+      .. "(quick to switch away from). Fullscreen: exclusive, at the resolution below.")
+  end)
+  local res = API.settings.Option("resolution")
+  if res == nil then return end
+  detail("Resolution", s, function()
+    local choices = API.settings.OptionChoices("resolution")
+    ui.BeginDisabled(mode == 1)
+    if ui.BeginCombo("##resolution", mode == 1 and "The desktop's" or (choices[res + 1] or "Custom"),
+        ui.ComboFlags.HeightLarge) then
+      for i, c in ipairs(choices) do
+        if ui.Selectable(c .. "##r" .. i, i - 1 == res) then API.settings.SetOption("resolution", i - 1) end
+      end
+      ui.EndCombo()
+    end
+    ui.EndDisabled()
+    P.Tip(mode == 1 and "Borderless fullscreen always uses the desktop's resolution."
+      or "The window's size (windowed) or the screen mode (fullscreen).")
+  end)
+end
+
 local function settingsCard(view, s, bh)
   P.Title("Settings", "This computer's, for every server", s)
   ui.BeginDisabled(view.busy)
@@ -982,6 +1017,7 @@ local function settingsCard(view, s, bh)
         P.Tip("The EverQuest files to play with, RoF2 or live: " .. current.path .. "\nA server's own files go over them.")
       end)
     end
+    windowRows(s)
     texturePack(s)
     animationPack(s)
     ui.EndTable()
