@@ -69,8 +69,12 @@ void resize_web_canvas(int context, int width, int height) { hailstone_canvas_re
 
 void present_web_frame(int context) {
     static_assert(sizeof(g_waiting) == 4 && std::atomic<int>::is_always_lock_free);
-    g_waiting.fetch_add(1);
-    hailstone_canvas_present(context, &g_waiting);
+    // A page that shows nothing (another tab in front, one of the browser's dialogs open) gets no more frames: each
+    // would keep its graphics memory until the page came back to it.
+    if (g_waiting.load() < 2) {
+        g_waiting.fetch_add(1);
+        hailstone_canvas_present(context, &g_waiting);
+    }
     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
     while (g_waiting.load() >= 2 && std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::microseconds(250));

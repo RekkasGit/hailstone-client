@@ -15,6 +15,16 @@ libcurl; the site serves the version it has), and saved passwords (there is no s
   renders through WebGL 2 on an `OffscreenCanvas` in a worker thread.
 - Game files are read in slices on demand from the folder the player picks. They are never uploaded or written
   back.
+- The page remembers the folder in Chromium: the next visit takes a click on "Play with ...", and the browser may ask
+  again whether the page may read it. Other browsers get the older folder question each time.
+- Full screen, by the tick on the start page or the client's display setting. The page then asks for every key, so
+  Ctrl+W and Esc are the game's; hold Esc to leave. Outside it the browser keeps Ctrl+W, and the page asks before it
+  is closed while the client runs.
+- Copy, and paste with Ctrl+V. A script or a menu that pastes gets the last text pasted with Ctrl+V or copied here:
+  a page may not read the clipboard by itself.
+- Gamepads the browser gives its standard layout. It shows one only after a button was pressed. Checked with a made-up
+  one in `drive.mjs`, not a real one.
+- With another tab in front the client keeps running and stays in the world, but draws nothing the page would show.
 - Settings and logs go to the browser's private storage (OPFS) mounted at `/data`. In a private window the browser
   gives no OPFS, so the folder is in memory and gone with the page. One tab at a time runs the client, since the
   storage takes one writer.
@@ -79,7 +89,8 @@ When the gateway goes away, the session ends as on a lost network.
 an `OffscreenCanvas` (WebGL 2). Each finished frame is transferred to the page via `postMessage`; the page shows it
 at the next `requestAnimationFrame`. A shared atomic counter tracks how many frames are in flight. The worker waits
 up to 50 ms when two or more frames are pending, then proceeds regardless so a hidden page does not stall the
-client. After each frame the worker lets the browser run its waiting tasks (JSPI, `-sJSPI`): that is how a shown
+client. While two are pending it sends no more: with another tab in front, or one of the browser's dialogs open,
+each would hold its graphics memory until the page came back. After each frame the worker lets the browser run its waiting tasks (JSPI, `-sJSPI`): that is how a shown
 frame's graphics memory comes back, and without it every frame stays there until the computer has none left. The
 program's own memory does not show such a leak, so watch the graphics card's when this part changes.
 
@@ -128,7 +139,9 @@ Options:
 | `--shot <path>` | (none) | Write a PNG screenshot to this path. |
 | `--arg <word>` (repeated) | (none) | Extra command-line words for the client. |
 | `--keys <string>` | (none) | Characters; each is pressed and released with a 2 s gap. |
-| `--do <step>` (repeated) | (none) | After the frame rate: `wait:<seconds>`, `fps:<seconds>` (the frame rate meanwhile, in `stepRates`), `sound:<seconds>` (the loudest sample meanwhile, in `sound`), `gateway:stop` (ends the gateway), `hide:<seconds>` (another tab in front; the frame rate meanwhile, in `evals`), `trace:<seconds>,<path>` (what Chromium's processes do, for ui.perfetto.dev), `eval:<JavaScript>` (its value, in `evals`), `click:<x>,<y>`, `rclick:<x>,<y>`, `drag:<x>,<y>,<x>,<y>` (right button), `wheel:<pixels>`, `text:<characters>`, `key:<name>`, `hold:<name>,<seconds>`, `ctrl:<letter>`, `shot:<path>`. |
+| `--do <step>` (repeated) | (none) | After the frame rate: `wait:<seconds>`, `fps:<seconds>` (the frame rate meanwhile, in `stepRates`), `sound:<seconds>` (the loudest sample meanwhile, in `sound`), `gateway:stop` (ends the gateway), `hide:<seconds>` (another tab in front; the frame rate meanwhile, in `evals`), `trace:<seconds>,<path>` (what Chromium's processes do, for ui.perfetto.dev), `resize:<w>,<h>`, `reload:<seconds>`, `button:<selector>` (on the page), `clipboard:<text>` (without one: its text, in `evals`), `eval:<JavaScript>` (its value, in `evals`), `click:<x>,<y>`, `rclick:<x>,<y>`, `drag:<x>,<y>,<x>,<y>` (right button), `wheel:<pixels>`, `text:<characters>`, `key:<name>`, `hold:<name>,<seconds>`, `ctrl:<letter>`, `shot:<path>`. |
+| `--handle` | off | Pick the folder as Chromium's folder dialog does, not through the file input. Headless Chromium cannot show the permission question that comes after a reload. |
+| `--dialog <n>` | `0` | Seconds the "leave the page?" question stays open before it is agreed to. |
 | `--log <n>` | `25` | How many of the client's last log lines to print. |
 | `--chromium <path>` | `/usr/bin/chromium` | Path to the Chromium binary. |
 | `--size <w>,<h>` | `1280,720` | The browser window's size. |

@@ -193,6 +193,13 @@ try {
         exceptions.push(desc);
     });
 
+    // "Leave the page?" stays open for this long, then is agreed to
+    const dialogSeconds = +(getArg('dialog') ?? 0);
+    cdp.on('Page.javascriptDialogOpening', async () => {
+        await sleep(dialogSeconds * 1000);
+        await cdp.send('Page.handleJavaScriptDialog', { accept: true });
+    });
+
     // Navigate to the page
     const url = new URL(`http://127.0.0.1:${port}/`);
     if (zone) url.searchParams.set('zone', zone);
@@ -203,11 +210,30 @@ try {
 
     await cdp.send('Runtime.evaluate', { expression: `window.hailstoneArgs = ${JSON.stringify(extraArgs)}` });
 
-    // 3. Set file input files on #folder
-    const { root } = await cdp.send('DOM.getDocument');
-    const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#folder' });
-    if (nodeId) {
-        await cdp.send('DOM.setFileInputFiles', { files: [gameDir], nodeId });
+    // 3. Pick the folder: through the file input, or (--handle) as Chromium's folder dialog would, with a handle that a
+    // drop onto the page brings.
+    const pressButton = async selector => {
+        const { result } = await cdp.send('Runtime.evaluate', { returnByValue: true, expression:
+            `(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.width]; })()` });
+        const [x, y, width] = result.value;
+        if (!width) throw new Error(selector + ' is not on the page');
+        for (const type of ['mousePressed', 'mouseReleased'])
+            await cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    };
+    if (hasFlag('handle')) {
+        await cdp.send('Runtime.evaluate', { expression: `
+            addEventListener('dragover', e => e.preventDefault());
+            addEventListener('drop', e => { e.preventDefault(); window.dropped = e.dataTransfer.items[0].getAsFileSystemHandle(); });
+            window.showDirectoryPicker = () => window.dropped;` });
+        const data = { items: [], files: [resolve(gameDir)], dragOperationsMask: 1 };
+        for (const type of ['dragEnter', 'dragOver', 'drop'])
+            await cdp.send('Input.dispatchDragEvent', { type, x: 100, y: 100, data });
+        await sleep(200);
+        await pressButton('#choose-btn');
+    } else {
+        const { root } = await cdp.send('DOM.getDocument');
+        const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#folder' });
+        if (nodeId) await cdp.send('DOM.setFileInputFiles', { files: [gameDir], nodeId });
     }
 
     // 4. Wait for frames
@@ -260,7 +286,7 @@ try {
         const [what, value] = [step.slice(0, colon), step.slice(colon + 1)];
         if (what === 'wait') await sleep(+value * 1000);
         else if (what === 'shot') await shoot(value);
-        else if (what === 'eval') evals.push((await cdp.send('Runtime.evaluate', { expression: value, awaitPromise: true, returnByValue: true })).result.value);
+        else if (what === 'eval') evals.push((await cdp.send('Runtime.evaluate', { expression: value, awaitPromise: true, returnByValue: true, userGesture: true })).result.value);
         else if (what === 'trace') { // SECONDS,PATH: what Chromium's own processes do, for ui.perfetto.dev
             const [length, path] = value.split(',');
             const events = [];
@@ -284,6 +310,21 @@ try {
             evals.push({ hidden: before[0] + ' to ' + after[0], framesPerSecond: +((after[1] - before[1]) / +value).toFixed(1) });
             await browserCDP.send('Target.activateTarget', { targetId });
             await browserCDP.send('Target.closeTarget', { targetId: other.targetId });
+        }
+        else if (what === 'clipboard') { // puts TEXT there; without one, reads it into evals
+            await browserCDP.send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+            const expression = value ? `navigator.clipboard.writeText(${JSON.stringify(value)})` : 'navigator.clipboard.readText()';
+            const { result } = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+            if (!value) evals.push(result.value ?? result.description);
+        }
+        else if (what === 'button') await pressButton(value);
+        else if (what === 'resize') { // WIDTH,HEIGHT of the page
+            const [width, height] = value.split(',').map(Number);
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        } else if (what === 'reload') { // and the program's words again
+            await cdp.send('Page.reload');
+            await sleep(+value * 1000);
+            await cdp.send('Runtime.evaluate', { expression: `window.hailstoneArgs = ${JSON.stringify(extraArgs)}` });
         }
         else if (what === 'gateway') serverProc.kill(value === 'stop' ? 'SIGKILL' : value); // the network goes
         else if (what === 'sound') { // the loudest sample SDL hands the browser (0 to 1), and whether it plays
@@ -351,7 +392,8 @@ try {
             const control = { code: 'ControlLeft', key: 'Control', windowsVirtualKeyCode: 17 };
             await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...control, modifiers: 2 });
             await sleep(60);
-            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...press });
+            const commands = { c: ['copy'], v: ['paste'], x: ['cut'] }[value] ?? []; // the browser's own part of the key
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...press, commands });
             await sleep(60);
             await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...press });
             await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...control });

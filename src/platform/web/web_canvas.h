@@ -13,7 +13,7 @@ bool make_web_context_current(int context);
 // The drawing buffer's size. It follows the window's.
 void resize_web_canvas(int context, int width, int height);
 // Hands the frame to the page. Waits while two are already on their way, so the page sets the pace, but not for long:
-// a hidden page shows nothing, and the client has to go on running.
+// a hidden page shows nothing, and the client has to go on running. Its frames are dropped until the page shows again.
 void present_web_frame(int context);
 
 } // namespace hailstone::platform

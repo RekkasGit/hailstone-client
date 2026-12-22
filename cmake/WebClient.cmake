@@ -5,7 +5,7 @@ if(NOT EXISTS "${emscripten_wasmfs}/backend.h")
   message(FATAL_ERROR "This Emscripten has no system/lib/wasmfs/backend.h, which the game folder needs (tested with 7.0.5)")
 endif()
 target_sources(hailstone PRIVATE src/platform/web/picked_folder.cpp src/platform/web/web_canvas.cpp
-  src/platform/web/web_udp.cpp)
+  src/platform/web/web_clipboard.cpp src/platform/web/web_udp.cpp)
 set_property(SOURCE src/platform/web/picked_folder.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${emscripten_wasmfs}")
 
 set_target_properties(hailstone PROPERTIES OUTPUT_NAME hailstone-client SUFFIX ".mjs"
@@ -23,3 +23,6 @@ endforeach()
 add_custom_command(TARGET hailstone POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_SOURCE_DIR}/web/index.html ${PROJECT_SOURCE_DIR}/web/hailstone.js
           ${HAILSTONE_WEB_DIR} VERBATIM)
+FetchContent_GetProperties(SDL3 SOURCE_DIR hailstone_web_sdl)
+set_property(SOURCE ${hailstone_web_sdl}/src/joystick/emscripten/SDL_sysjoystick.c TARGET_DIRECTORY SDL3-static
+  APPEND PROPERTY COMPILE_OPTIONS -include "${PROJECT_SOURCE_DIR}/src/platform/web/sdl_page_thread.h")
