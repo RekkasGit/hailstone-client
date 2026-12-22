@@ -150,6 +150,9 @@ TEST_CASE("Portable model tools pose explicit meshes synchronously and share the
         CHECK(opaque.pass == 0);
         CHECK(faded.pass == 1);
         CHECK(opaque.indices.id == faded.indices.id);
+        // The culling ActorRenderer's colour passes set: a WLD model's winding, the part's own sidedness.
+        CHECK(opaque.front_ccw == 0);
+        CHECK(opaque.two_sided == faded.two_sided);
         ActorPush a{}, b{};
         std::memcpy(&a, opaque.push, sizeof(a));
         std::memcpy(&b, faded.push, sizeof(b));

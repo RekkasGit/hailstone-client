@@ -922,6 +922,9 @@ struct PortableActors::State {
         std::memcpy(out.push, &push, sizeof(push));
         out.view = view;
         out.pass = pass;
+        // As ActorRenderer's colour passes cull it (vkCmdSetCullMode, vkCmdSetFrontFace).
+        out.two_sided = part.two_sided ? 1u : 0u;
+        out.front_ccw = p.geometry->eqg ? 1u : 0u;
         parts.push_back(out);
     }
 

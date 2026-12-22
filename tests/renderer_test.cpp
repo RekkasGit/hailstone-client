@@ -1513,6 +1513,7 @@ TEST_CASE("Portable renderer: the characters reach the module as the device name
     part.indices = indices;
     part.index_count = 3;
     part.push[1] = 7; // the bone offset, passed as it is
+    part.front_ccw = 1; // an EQG model's winding, passed as it is
     Actors actors{};
     actors.bones = bones.data();
     actors.bone_bytes = sizeof(bones);
@@ -1535,6 +1536,7 @@ TEST_CASE("Portable renderer: the characters reach the module as the device name
     CHECK(recorder.actor_parts[0].vertices.id == raw_native);
     CHECK(recorder.actor_parts[0].indices.id == index_native);
     CHECK(recorder.actor_parts[0].push[1] == 7);
+    CHECK(recorder.actor_parts[0].front_ccw == 1);
     REQUIRE(recorder.actor_textures.size() == 1);
     CHECK(recorder.actor_textures[0].id == image_native);
     CHECK(recorder.actors->opaque.count == 1);
@@ -1549,6 +1551,8 @@ TEST_CASE("Portable renderer: the characters reach the module as the device name
     };
     refused([&] { part.view = 1; });                      // past the views
     refused([&] { part.pass = 3; });                      // no such pipeline
+    refused([&] { part.two_sided = 2; });                 // culling is 0 or 1
+    refused([&] { part.front_ccw = 2; });
     refused([&] { part.index_count = 6; });               // past its indices
     refused([&] { part.vertices = indices; });            // not a raw buffer
     refused([&] { part.indices = vertices; });            // not an index buffer

@@ -44,7 +44,8 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
         const auto& part = a->parts[i];
         const auto& vertices = resolve(part.vertices.id, Kind::Raw);
         const auto& indices = resolve(part.indices.id, Kind::Indices);
-        if (part.view >= a->view_count || part.pass > 2 || vertices.size % Actors::kVertexBytes ||
+        if (part.view >= a->view_count || part.pass > 2 || part.two_sided > 1 || part.front_ccw > 1 ||
+            vertices.size % Actors::kVertexBytes ||
             UINT64{part.first_index} + part.index_count > indices.size / sizeof(UINT))
             fail("invalid actor part");
     }
@@ -61,7 +62,8 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
     actor_lamps_ = lamps;
     for (const auto* r : {&a->opaque, &a->translucent})
         for (UINT i = r->first; i < r->first + r->count; ++i)
-            actor_pipelines_.ensure(device_.Get(), a->parts[i].pass, lamps, modern, samples);
+            actor_pipelines_.ensure(device_.Get(), a->parts[i].pass, lamps, modern, samples,
+                                    ActorPipelines::cull(a->parts[i]));
     if (a->cascade_count) actor_pipelines_.ensure_shadow(device_.Get());
     if (a->mirror.count) actor_pipelines_.ensure_mirror(device_.Get());
 
@@ -224,7 +226,8 @@ void Renderer::draw_actor_parts(const Slot& slot, const ActorRange& range, ID3D1
         if (!part.index_count) continue;
         auto* program = pipeline ? pipeline
                                  : actor_pipelines_.programs[ActorPipelines::slot(part.pass, actor_lamps_, modern,
-                                                                                  samples)].Get();
+                                                                                  samples, ActorPipelines::cull(part))]
+                                       .Get();
         if (program != bound) {
             cmd->SetPipelineState(program);
             bound = program;

@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 14; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 15; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -177,6 +177,8 @@ struct ActorPart {
     std::uint32_t view = 0;     // its record in Actors::views
     // The pipeline: 0 opaque (depth written), 1 blended, 2 additive. The shadow and mirror ranges draw theirs.
     std::uint32_t pass = 0;
+    std::uint32_t two_sided = 0; // the scene's: no culling; else the back faces culled
+    std::uint32_t front_ccw = 0; // the front faces wound counter-clockwise (an EQG model's), else clockwise
 };
 struct ActorRange {
     std::uint32_t first = 0, count = 0; // into Actors::parts
@@ -223,7 +225,7 @@ struct Actors {
     std::uint32_t cascade_count = 0;
     ActorRange mirror;
 };
-static_assert(sizeof(ActorPart) == 64 && std::is_trivially_copyable_v<Actors>);
+static_assert(sizeof(ActorPart) == 72 && std::is_trivially_copyable_v<Actors>);
 
 // The zone, drawn with the Vulkan renderer's zone shaders (shaders/zone.vert, zone.frag; zone_shadow.*, zone_mirror.*)
 // by a module with kDrawsZone: its geometry as the host built it (render/zone_build.h) and the frame's runs as the

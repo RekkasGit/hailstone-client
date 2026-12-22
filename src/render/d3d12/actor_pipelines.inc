@@ -37,8 +37,8 @@ struct ActorPipelines {
     static constexpr UINT kBuffers = 3, kShadowViews = 5, kGridViews = 6;
     ComPtr<ID3D12RootSignature> root;
     // The colour passes by pass (opaque, blended, additive), Character Lamp Light's records (without, with), scene
-    // format (classic UNORM, modern HDR) and sample count (1, 2, 4).
-    std::array<ComPtr<ID3D12PipelineState>, 3 * 2 * 2 * 3> programs;
+    // format (classic UNORM, modern HDR), sample count (1, 2, 4) and culling (cull()).
+    std::array<ComPtr<ID3D12PipelineState>, 3 * 2 * 2 * 3 * 3> programs;
     ComPtr<ID3D12PipelineState> shadow, mirror;
 
     void create(ID3D12Device* device) {
@@ -97,8 +97,13 @@ struct ActorPipelines {
               "create actor signature");
     }
 
-    static UINT slot(UINT pass, bool lamps, bool modern, UINT samples) {
-        return ((pass * 2 + (lamps ? 1u : 0u)) * 2 + (modern ? 1u : 0u)) * 3 + samples / 2;
+    // A part's culling, as ActorRenderer's colour passes set it per part: 0 none (two-sided), 1 the back faces with the
+    // front clockwise (kEqFrontFace), 2 counter-clockwise (an EQG model's). As the zone's and the objects'
+    // (zone_pipelines.inc ZonePipelines::cull): Vulkan's flipped scene viewport and this module's clip space put a
+    // triangle on the target the same way.
+    static UINT cull(const ActorPart& part) { return part.two_sided ? 0u : part.front_ccw ? 2u : 1u; }
+    static UINT slot(UINT pass, bool lamps, bool modern, UINT samples, UINT culling) {
+        return (((pass * 2 + (lamps ? 1u : 0u)) * 2 + (modern ? 1u : 0u)) * 3 + samples / 2) * 3 + culling;
     }
 
     static D3D12_GRAPHICS_PIPELINE_STATE_DESC descriptor(ID3D12RootSignature* root, D3D12_SHADER_BYTECODE vs,
@@ -121,8 +126,8 @@ struct ActorPipelines {
         desc.PS = ps;
         desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        // No culling, as this module draws everything: Vulkan culls the one-sided parts' back faces (its EQ and EQG
-        // windings), which a closed body's depth hides here too (docs/unknowns.md).
+        // No culling here: the shadow and mirror pipelines draw both sides, as Vulkan's; ensure sets the scene's per
+        // part.
         desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
         desc.RasterizerState.DepthClipEnable = TRUE;
         desc.DepthStencilState.DepthEnable = TRUE;
@@ -145,8 +150,8 @@ struct ActorPipelines {
         return lamps ? code(dxbc_actor_opaque1_lamps) : code(dxbc_actor_opaque1);
     }
 
-    ID3D12PipelineState* ensure(ID3D12Device* device, UINT pass, bool lamps, bool modern, UINT samples) {
-        auto& program = programs[slot(pass, lamps, modern, samples)];
+    ID3D12PipelineState* ensure(ID3D12Device* device, UINT pass, bool lamps, bool modern, UINT samples, UINT culling) {
+        auto& program = programs[slot(pass, lamps, modern, samples, culling)];
         if (program) return program.Get();
         create(device);
         auto desc = descriptor(root.Get(), code(dxbc_actor_vs), pixel(pass, lamps, samples));
@@ -154,6 +159,8 @@ struct ActorPipelines {
         desc.RTVFormats[0] = modern ? kHdr : kColor;
         desc.SampleDesc.Count = samples;
         desc.RasterizerState.MultisampleEnable = samples > 1;
+        desc.RasterizerState.CullMode = culling ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
+        desc.RasterizerState.FrontCounterClockwise = culling == 2 ? TRUE : FALSE;
         auto& color = desc.BlendState.RenderTarget[0];
         if (pass != 0) {
             // ActorRenderer::create_pipelines: blended straight alpha, additive one plus one; neither writes depth.

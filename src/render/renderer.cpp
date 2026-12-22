@@ -264,7 +264,8 @@ struct Renderer::State {
             const auto& part = a.parts[i];
             const auto* v = buffer(part.vertices, rhi::BufferKind::Raw);
             const auto* x = buffer(part.indices, rhi::BufferKind::Index);
-            if (!v || !x || part.view >= a.view_count || part.pass > 2 || v->bytes % A::kVertexBytes ||
+            if (!v || !x || part.view >= a.view_count || part.pass > 2 || part.two_sided > 1 || part.front_ccw > 1 ||
+                v->bytes % A::kVertexBytes ||
                 std::uint64_t{part.first_index} + part.index_count > x->data.size() / sizeof(std::uint32_t))
                 return false;
             // As a draw's: the whole buffer's bounds prove most parts, a part's own indices the rest.
