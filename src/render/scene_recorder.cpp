@@ -1,5 +1,6 @@
 #include "render/scene_recorder.h"
 
+#include "core/profile.h"
 #include "core/worker_pool.h"
 #include "render/debug_labels.h"
 #include "render/vk_util.h"
@@ -104,6 +105,7 @@ void SceneRecorder::record(const FrameInfo& frame) {
             do {
                 targets_[target].state(q.cmd);
                 const char* name = jobs_[j].label;
+                const core::profile::Zone zone(name ? name : "scene job");
                 if (name) begin_debug_label(q.cmd, name);
                 jobs_[j].job(own);
                 if (name) end_debug_label(q.cmd);

@@ -45,6 +45,7 @@
 #include "core/extensions.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "core/wipe.h"
 #include "game/scene_fog.h"
 #include "game/option_commands.h"
@@ -923,6 +924,7 @@ int main(int argc, char** argv) {
         if (!log::open_run_log(platform::logs_dir(), viewer ? "viewer" : "hailstone"))
             log::warn("could not create a log file in {}", path_utf8(platform::logs_dir()));
         log_written = log::file_path();
+        core::profile::log_start();
         log::info("data folder {}: {}", platform::data_dir().string(), platform::data_dir_reason());
         // A crash leaves logs/crash-<time>.txt with the last log lines (platform/crash_log.h).
         platform::install_crash_handler(platform::logs_dir());

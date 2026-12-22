@@ -16,6 +16,8 @@
 #include "core/env.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
+#include "core/profile.h"
+#include "platform/process.h"
 #include "render/debug_labels.h"
 #include "render/descriptor_limits.h"
 #include "render/device_build.h"
@@ -65,7 +67,9 @@ static VkResult timed_pipeline(VkDevice device, VkPipelineCache cache, Info info
     VkPipelineCreationFeedback feedback{};
     VkPipelineCreationFeedbackCreateInfo request{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
     std::chrono::steady_clock::time_point started;
-    if (timing) {
+    const core::profile::Zone timed(family);
+    const bool profiled = core::profile::connected();
+    if (timing || profiled) {
         request.pNext = info.pNext;
         request.pPipelineCreationFeedback = &feedback;
         info.pNext = &request;
@@ -75,10 +79,12 @@ static VkResult timed_pipeline(VkDevice device, VkPipelineCache cache, Info info
     const auto r = create(device, cache, 1, &info, nullptr, &pipeline);
     *out = r == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
     name_pipeline(device, *out, family); // the capture tools' name (render/debug_labels.h)
+    const bool valid = r == VK_SUCCESS && (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT);
+    const bool hit = valid && (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
+    if (profiled && valid && !hit)
+        core::profile::message(core::profile::Severity::Info, std::string("pipeline not in the cache: ") + (family ? family : "?"));
     if (timing) {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-        const bool valid = r == VK_SUCCESS && (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT);
-        const bool hit = valid && (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
         log::info("pipeline {} CPU {:.3f} ms, driver {} ns, application cache {}, result {}", family, ms,
                   valid ? std::to_string(feedback.duration) : "unknown", valid ? (hit ? "hit" : "miss") : "unknown",
                   static_cast<int>(r));
@@ -367,6 +373,7 @@ std::string joined(const std::vector<std::string>& names) {
 VkContext::VkContext(platform::VulkanWindowView window, bool validation,
                      std::unique_ptr<UpscalerProvider> upscaler, DeviceOptions options, VkContextIO io)
     : window_(window), io_(std::move(io)), provider_(std::move(upscaler)) {
+    const core::profile::Zone timed("graphics device");
     disable_sharing_ = options.disable_sharing;
     // A failure part way (a driver still starting after a GPU reset, ClientApp::recover_device) lets go of what was
     // made, so a try can follow.
@@ -976,6 +983,14 @@ void VkContext::create_device(bool ray_light) {
         }
     }
     info.pNext = feature_chain;
+    if constexpr (core::profile::kEnabled) {
+        gpu_clock_ = offers(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+        if (!gpu_clock_)
+            log::warn("Profiler: no GPU passes, the driver has no {}", VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+        else if (std::find(provider_extensions.begin(), provider_extensions.end(),
+                           VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME) == provider_extensions.end())
+            extensions.push_back(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+    }
     // Keep the provider's feature chain intact. A provider already requesting the extension owns its settings.
     VkPhysicalDeviceFaultFeaturesEXT fault{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
     if (std::find(provider_extensions.begin(), provider_extensions.end(), VK_EXT_DEVICE_FAULT_EXTENSION_NAME) ==
@@ -1010,6 +1025,7 @@ void VkContext::create_device(bool ray_light) {
         fault.deviceFault = VK_FALSE;
         present_feature.swapchainMaintenance1 = VK_FALSE;
         caps_.shading_rate = false;
+        gpu_clock_ = false;
         created = vkCreateDevice(physical_, &info, nullptr, &made);
     }
     vk_check(created, "vkCreateDevice");
@@ -2245,6 +2261,7 @@ void VkContext::simulate_device_lost() { simulate_lost_pending_ = true; }
 // driver's own reset (Windows' TDR, amdgpu's lockup timeout), which reports VK_ERROR_DEVICE_LOST here
 // (docs/research/device-loss.md).
 void VkContext::wait_fence(VkFence fence, const char* what) {
+    const core::profile::Zone zone(what);
     constexpr std::uint64_t kSlice = 1'000'000'000; // 1 s
     int waited_s = 0;
     for (;;) {
@@ -2346,6 +2363,7 @@ bool VkContext::submit_upload(const std::function<void(VkCommandBuffer)>& record
             vk_check(vkBeginCommandBuffer(u.cmd, &begin), "vkBeginCommandBuffer");
             record(u.cmd);
             vk_check(vkEndCommandBuffer(u.cmd), "vkEndCommandBuffer");
+            if constexpr (core::profile::kEnabled) uploaded_bytes_ += staging_bytes;
             if (!free_fences_.empty()) {
                 u.fence = free_fences_.back();
                 free_fences_.pop_back();
@@ -2439,6 +2457,16 @@ std::uint64_t VkContext::texture_allowance(bool actors, std::uint64_t resident) 
         budget = zone_stream::detail_budget(heap.budget, heap.usage, resident + (active ? other.bytes : 0));
     }
     return zone_stream::pool_share(budget, actors, active, other.bytes);
+}
+
+void VkContext::profile_memory() {
+    core::profile::plot_memory("uploaded a frame", std::exchange(uploaded_bytes_, 0));
+    if (!core::profile::sampling()) return;
+    std::uint64_t vram = 0;
+    for (const HeapUse& heap : heap_use())
+        if (heap.device_local) vram += heap.usage;
+    core::profile::plot_memory("video memory", vram);
+    if (const auto resident = platform::resident_memory()) core::profile::plot_memory("resident memory", *resident);
 }
 
 std::vector<VkContext::HeapUse> VkContext::heap_use() const {
@@ -2609,8 +2637,11 @@ std::optional<FrameInfo> VkContext::begin_frame_commands_impl() {
     // instead of stopping the client, whose window would stop answering. Nothing is signalled on a timeout, and the
     // fence is not reset yet, so the next frame starts the same way.
     constexpr std::uint64_t kAcquireTimeout = 1'000'000'000; // 1 s
-    VkResult r = vkAcquireNextImageKHR(device_, swapchain_, kAcquireTimeout, f.image_available, VK_NULL_HANDLE,
-                                       &image_index);
+    VkResult r = VK_SUCCESS;
+    {
+        const core::profile::Zone zone("vkAcquireNextImageKHR");
+        r = vkAcquireNextImageKHR(device_, swapchain_, kAcquireTimeout, f.image_available, VK_NULL_HANDLE, &image_index);
+    }
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         resize_pending_ = true;
         return std::nullopt;
@@ -2629,6 +2660,7 @@ std::optional<FrameInfo> VkContext::begin_frame_commands_impl() {
     vk_check(vkBeginCommandBuffer(f.cmd, &begin), "vkBeginCommandBuffer");
 
     ++frames_begun_;
+    if constexpr (core::profile::kEnabled) profile_memory();
     remember_marker("frame start");
     if (recording_) ++abandoned_frames_; // the last frame's commands were never submitted
     recording_ = true;
@@ -3896,8 +3928,24 @@ void VkContext::read_gpu_marks(std::uint32_t frame_slot) {
                               ticks.data(), sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
         render::gpu_sections(marks, std::span(ticks).first(n), timestamp_period_ns_, timestamp_bits_, gpu_sections_);
         ++gpu_sections_serial_;
+        if (gpu_clock_ && core::profile::connected()) profile_gpu_marks(marks, std::span(ticks).first(n));
     }
     marks.clear();
+}
+
+void VkContext::profile_gpu_marks(std::span<const char* const> names, std::span<const std::uint64_t> ticks) const {
+    using Clock = std::chrono::steady_clock;
+    VkCalibratedTimestampInfoEXT info{VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT};
+    info.timeDomain = VK_TIME_DOMAIN_DEVICE_EXT;
+    std::uint64_t now_tick = 0, deviation = 0;
+    const auto before = Clock::now();
+    if (vkGetCalibratedTimestampsEXT(device_, 1, &info, &now_tick, &deviation) != VK_SUCCESS) return;
+    // The counter was read somewhere in that call: its middle is off by half of it at most.
+    const auto read_at = before + (Clock::now() - before) / 2;
+    std::array<std::int64_t, kMaxGpuMarks + 1> times{};
+    render::gpu_times(ticks, now_tick, timestamp_period_ns_, timestamp_bits_,
+                      std::chrono::nanoseconds(read_at.time_since_epoch()).count(), times);
+    core::profile::gpu_passes(names, std::span(times).first(ticks.size()));
 }
 
 FrameGenStats VkContext::frame_gen_stats() const {
@@ -4281,6 +4329,7 @@ void VkContext::end_frame_impl(const FrameInfo& frame, FrameOutcome& outcome) {
             log::info("GPU asset sharing: first frame completed with {} imported images", shared.size());
         }
     } else {
+        const core::profile::Zone zone("vkQueueSubmit2");
         vk_check(vkQueueSubmit2(queue_, 1, &submit, f.in_flight), "vkQueueSubmit2");
         outcome.submitted = true;
         recording_ = false;
@@ -4307,6 +4356,7 @@ void VkContext::end_frame_impl(const FrameInfo& frame, FrameOutcome& outcome) {
             fence_info.pFences = &fence.handle;
             present.pNext = &fence_info;
         }
+        const core::profile::Zone zone("vkQueuePresentKHR");
         const VkResult result = vkQueuePresentKHR(queue_, &present);
         if (present_fences_enabled_) present_fences_[index].pending = presentation_enqueued(result);
         if (result == VK_ERROR_OUT_OF_DATE_KHR) {

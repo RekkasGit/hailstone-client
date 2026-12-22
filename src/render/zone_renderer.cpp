@@ -51,6 +51,7 @@
 #include "core/game_dir.h"
 #include "core/ini_file.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "game/scene_light.h"
 #include "game/view_distance.h"
 #include "render/cover_map.h"
@@ -202,6 +203,7 @@ std::size_t ZoneRenderer::prepared_bytes(const Prepared& p) {
 }
 
 void ZoneRenderer::upload(Prepared& p) {
+    const core::profile::Zone timed("zone upload");
     UploadBatch upload(vk_);
     if (p.streaming) {
         // The build's plan (render/zone_build.h ZoneStreamPlan), with the GPU's state for each entry.
@@ -348,6 +350,7 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
         return Ms(now - std::exchange(step, now)).count();
     };
     if (vk.caps().ray_light && vk.scene_options().modern_lighting) {
+        const core::profile::Zone timed("ray lighting");
         try {
             const auto& p = *prepared;
             std::vector<glm::vec4> vertices;
@@ -403,6 +406,7 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
     vk_.check_device("ZoneRenderer geometry upload");
     prepared.reset();
     stats_.upload_ms = lap();
+    const core::profile::Zone timed("zone pipelines");
     if (vk_.scene_options().quality.reflections && vk_.scene_options().modern_lighting && has_water() && textures_.size() < vk_.caps().max_sampled_images) create_mirror();
     create_descriptors();
     stats_.descriptors_ms = lap();
@@ -1312,6 +1316,7 @@ void ZoneRenderer::bind_draw(VkCommandBuffer cmd, const Draw& d, std::uint32_t f
 void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                         const game::ViewDistance& view, double time_seconds, ZonePhase phase) {
     if (draws_.empty()) return;
+    const core::profile::Zone zone("zone draw");
     VkCommandBuffer cmd = frame.cmd;
     const std::uint64_t time_ms = begin_draw(frame, view_proj, camera_pos, view, time_seconds);
 
@@ -1516,6 +1521,7 @@ bool ZoneRenderer::gpu_visibility() {
 }
 
 void ZoneRenderer::cull_opaque(const FrameInfo& frame) {
+    const core::profile::Zone zone("zone visibility");
     if (!visibility_ || !depth_drawn_ || vk_.scene_samples() != VK_SAMPLE_COUNT_1_BIT) return;
     vk_.after_zone_depth(frame, [&](VkDescriptorImageInfo depth) {
         const unsigned flags = (show_distant_ ? 0u : 1u) | (hide_flames_ ? 2u : 0u);
@@ -1579,6 +1585,7 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
                               const game::ViewDistance& view, double time_seconds) {
     // The modern lighting's: the classic one has no per-pixel shading to save.
     if (!prepass_draws(depth_prepass_on_, depth_prepass_built_, modern_lighting()) || draws_.empty()) return;
+    const core::profile::Zone zone("zone depth prepass");
     VkCommandBuffer cmd = frame.cmd;
     const std::uint64_t time_ms = begin_draw(frame, view_proj, camera_pos, view, time_seconds);
     const Frustum frustum = frustum_from(view_proj);
@@ -1627,6 +1634,7 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
 void ZoneRenderer::draw_depth_late(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                                    const game::ViewDistance& view, double time_seconds) {
     if (!late_pending_) return;
+    const core::profile::Zone zone("zone depth late");
     late_pending_ = false;
     VkCommandBuffer cmd = frame.cmd;
     const std::uint64_t time_ms = begin_draw(frame, view_proj, camera_pos, view, time_seconds);

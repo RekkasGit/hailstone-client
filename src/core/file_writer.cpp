@@ -8,6 +8,7 @@
 #include "core/atomic_file.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
+#include "core/profile.h"
 #include "core/program_thread.h"
 #include "platform/process.h"
 #include "platform/thread_name.h"
@@ -76,6 +77,7 @@ void FileWriter::stop() {
         if (!thread_.joinable()) return;
         stop_ = true;
     }
+    const profile::Zone timed("wait for the file writer");
     wake_.notify_all();
     thread_.join();
 }
@@ -295,6 +297,7 @@ void FileWriter::flush() {
     const std::uint64_t target = queued_;
     flush_now_ = true;
     wake_.notify_all();
+    const profile::Zone timed("wait for the file writer");
     done_cv_.wait(lock, [&] { return done_ >= target || stopped_; });
 }
 
@@ -303,6 +306,7 @@ bool FileWriter::flush(const std::filesystem::path& path) {
     if (!stopped_ && std::this_thread::get_id() != thread_id_) {
         promote_staged_locked(path); // (its lines only: the other files' wait out their interval)
         if (const std::uint64_t target = last_job_locked(path)) {
+            const profile::Zone timed("wait for the file writer");
             wake_.notify_all();
             done_cv_.wait(lock, [&] { return done_ >= target || stopped_; });
         }
@@ -456,6 +460,7 @@ void FileWriter::process(std::vector<Job>& jobs) {
 }
 
 void FileWriter::do_run(const std::function<void()>& fn) {
+    const profile::Zone timed("file job");
     try {
         if (fn) fn();
     } catch (const std::exception& e) {
@@ -468,6 +473,7 @@ void FileWriter::do_run(const std::function<void()>& fn) {
 // The file already holding `text` is not written again: by what this writer last saved there (when its size and time
 // are still the same), else by reading it, which costs far less than a synced save.
 bool FileWriter::do_replace(const std::filesystem::path& path, const std::string& text) {
+    const profile::Zone timed("save file");
     namespace fs = std::filesystem;
     // An append file open on the path would go on writing to the replaced file (POSIX) or block the rename
     // (Windows): closed first; the next append opens the new one.
@@ -524,6 +530,7 @@ void FileWriter::finish_replace(Job& job, bool ok) {
 }
 
 void FileWriter::do_append(const std::filesystem::path& path, const std::string& text) {
+    const profile::Zone timed("append to file");
     auto it = std::find_if(open_.begin(), open_.end(), [&](const OpenFile& o) { return o.path == path; });
     if (it == open_.end() || !it->file || std::ferror(it->file.get())) {
         // (A file that failed is opened again: the folder may have gone, or the disk filled.)
@@ -546,6 +553,7 @@ void FileWriter::do_close(const std::filesystem::path& path) {
 }
 
 void FileWriter::flush_open_files() {
+    const profile::Zone timed("flush files");
     for (OpenFile& o : open_)
         if (o.file) std::fflush(o.file.get());
 }

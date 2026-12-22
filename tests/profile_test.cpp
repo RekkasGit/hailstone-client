@@ -1,0 +1,98 @@
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <vector>
+
+#include "core/frame_sections.h"
+#include "core/profile.h"
+#include "core/worker_pool.h"
+#include "render/gpu_timer.h"
+
+using namespace hailstone;
+
+namespace {
+
+bool file_holds(const std::filesystem::path& path, std::string_view text) {
+    std::ifstream in(path, std::ios::binary);
+    REQUIRE(in);
+    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+    REQUIRE(bytes.size() > 100'000);
+    return std::search(bytes.begin(), bytes.end(), std::boyer_moore_horspool_searcher(text.begin(), text.end())) !=
+           bytes.end();
+}
+
+} // namespace
+
+TEST_CASE("Profiler: a build without it holds nothing of it") {
+    constexpr std::string_view kSymbol = "___tracy_"; // every function of its C API
+    const std::filesystem::path runtime = HAILSTONE_RUNTIME_FILE, vulkan = HAILSTONE_VULKAN_FILE;
+    CHECK_FALSE(file_holds(vulkan, kSymbol)); // only the runtime has it, in any build
+#ifdef HAILSTONE_TRACY
+    CHECK(core::profile::kEnabled);
+    CHECK(file_holds(runtime, kSymbol)); // the search does find it where it is
+#else
+    CHECK_FALSE(core::profile::kEnabled);
+    CHECK_FALSE(core::profile::connected());
+    static_assert(std::is_empty_v<core::profile::Zone>);
+    static_assert(std::is_empty_v<core::profile::Steps>);
+    CHECK_FALSE(file_holds(runtime, kSymbol));
+#endif
+}
+
+TEST_CASE("Profiler: the marks change nothing of what they time") {
+    namespace fs = core::frame_sections;
+    constexpr const char* kName = "profile test"; // sections match by address
+    (void)fs::take();
+    core::profile::frame_mark();
+    {
+        const core::profile::Zone none(nullptr);
+        core::profile::Steps steps;
+        steps.next("first");
+        steps.next("second");
+        steps.end();
+        const fs::Timed timed(kName);
+        const fs::Timed nothing(nullptr);
+        fs::add(kName, 2.0f);
+        core::profile::message(core::profile::Severity::Info, "profile test");
+        core::profile::plot_memory("profile test memory", 1024);
+        CHECK_FALSE(core::profile::sampling()); // no viewer is connected
+    }
+    const auto sections = fs::take();
+    REQUIRE(sections.size() == 1);
+    CHECK(sections[0].second >= 2.0f);
+
+    core::WorkerPool pool(2);
+    std::atomic<int> sum{0};
+    pool.parallel_for(100, 1, [&](std::size_t b, std::size_t e) {
+        for (; b < e; ++b) {
+            const core::profile::Zone zone("test loop");
+            sum += static_cast<int>(b);
+        }
+    });
+    CHECK(sum == 4950);
+}
+
+TEST_CASE("GPU times: ticks placed on the CPU's clock") {
+    // 10 ns a tick; the counter read 1000 when the clock read 50'000 ns.
+    const std::array<std::uint64_t, 3> ticks{400, 900, 1000};
+    std::array<std::int64_t, 3> out{};
+    render::gpu_times(ticks, 1000, 10.0f, 64, 50'000, out);
+    CHECK(out == std::array<std::int64_t, 3>{44'000, 49'000, 50'000});
+
+    // A counter of 36 bits that wrapped since the first mark.
+    const std::uint64_t top = std::uint64_t{1} << 36;
+    const std::array<std::uint64_t, 2> wrapped{top - 100, 50};
+    std::array<std::int64_t, 2> late{};
+    render::gpu_times(wrapped, 100, 1.0f, 36, 1000, late);
+    CHECK(late == std::array<std::int64_t, 2>{800, 950});
+}

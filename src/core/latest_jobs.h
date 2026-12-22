@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/profile.h"
 #include "platform/crash_log.h"
 #include "platform/thread_name.h"
 
@@ -32,7 +33,7 @@ class LatestJobs {
 public:
     using Work = std::function<Result()>;
 
-    // `name`: the thread's (platform/thread_name.h), static storage.
+    // `name`: the thread's (platform/thread_name.h) and its jobs' on a profiler's timeline, static storage.
     explicit LatestJobs(const char* name = "jobs") : name_(name), thread_([this] { run(); }) {}
     ~LatestJobs() { stop(); }
     LatestJobs(const LatestJobs&) = delete;
@@ -172,6 +173,7 @@ private:
             bool ok = true;
             Result result{};
             try {
+                const profile::Zone zone(name_);
                 result = job.work();
             } catch (...) {
                 ok = false;

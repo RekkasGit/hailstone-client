@@ -1,5 +1,7 @@
 #include "platform/thread_name.h"
 
+#include "core/profile.h"
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -24,6 +26,7 @@ template <class Fn> Fn kernel_function(const char* name) {
 } // namespace
 
 void name_thread(const char* name) {
+    core::profile::thread_name(name);
     using Set = HRESULT(WINAPI*)(HANDLE, PCWSTR);
     static const auto set = kernel_function<Set>("SetThreadDescription");
     if (!set) return;
@@ -46,12 +49,13 @@ std::string thread_name() {
 #elif defined(__EMSCRIPTEN__)
 
 // Emscripten declares pthread_setname_np and pthread_getname_np, but its library for programs with threads has neither.
-void name_thread(const char*) {}
+void name_thread(const char* name) { core::profile::thread_name(name); }
 std::string thread_name() { return {}; }
 
 #else
 
 void name_thread(const char* name) {
+    core::profile::thread_name(name);
     const std::string kept = std::string(name).substr(0, kMaxThreadName); // Linux refuses a longer one whole
 #ifdef __APPLE__
     pthread_setname_np(kept.c_str());

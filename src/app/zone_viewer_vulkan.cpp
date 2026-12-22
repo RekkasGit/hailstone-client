@@ -43,6 +43,7 @@
 #include "core/frame_sections.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "game/scene_fog.h"
 #include "game/light_list.h"
 #include "game/option_commands.h"
@@ -185,6 +186,8 @@ struct SceneCrowd : CrowdScene {
 
 int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optional<assets::Zone>& zone,
                      platform::WindowDesc window_desc, const std::vector<app::TourStop>& tour) {
+    core::profile::Steps load;
+    load.next("zone load");
     platform::Window window(window_desc);
     app::apply_window_icon(window);
     const auto& api = pipeline.services();
@@ -506,7 +509,9 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
         gpu_serial = vk.gpu_sections_serial();
     };
 
+    load.end();
     for (int frame = 0; window.poll_events(); ++frame) {
+        core::profile::frame_mark();
         // --tour: between two stops the frame count stays at 0 and the clock still, until the last stop's GPU times
         // are read back and the frame patterns stand as at a new run's start.
         if (tour_holding) {

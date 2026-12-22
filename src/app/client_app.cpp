@@ -13,6 +13,7 @@
 #include "core/build_info.h"
 #include "core/file_writer.h"
 #include "core/frame_sections.h"
+#include "core/profile.h"
 #include "core/ui_revision.h"
 #include "ui/lua/window_replay.h"
 #include "core/wipe.h"
@@ -639,6 +640,11 @@ int ClientApp::run() {
             perf.ui_refresh_fps = ui_refresh_fps_;
             perf.hud_cached = cached_hud;
             if (draw_hud && ui_.visible()) perf_ui_.draw(perf);
+            if (core::profile::sampling() && perf.actors) {
+                core::profile::plot("characters", static_cast<float>(perf.actors->instances + perf.actors->unposed));
+                core::profile::plot("characters posed", static_cast<float>(perf.actors->instances));
+                core::profile::plot("character draws", static_cast<float>(perf.actors->draws));
+            }
             lap.mark("perf window");
         }
         perf_ui_.mark(FramePhase::Ui);

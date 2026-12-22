@@ -36,6 +36,7 @@
 #include "core/ini_file.h"
 #include "core/msvc_atoi.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "game/appearance_data.h"
 #include "game/race_models.h"
 
@@ -1202,6 +1203,7 @@ std::shared_ptr<const game::AppearanceData> load_appearance_data(const GameDir& 
 }
 
 CharacterLibrary CharacterLibrary::load(const GameDir& game, std::string_view zone, bool luclin) {
+    const core::profile::Zone timed("character archives");
     auto list = open_archives(game, global_character_archives(game, luclin), long_track_archives(game, luclin));
     auto zone_list = open_archives(game, zone_character_archives(game, zone));
     std::vector<int> levels = levels_of(list, global_archive_levels(game));
@@ -1217,6 +1219,7 @@ CharacterLibrary CharacterLibrary::load(const GameDir& game, std::string_view zo
 
 std::shared_ptr<const CharacterLibrary> CharacterArchiveCache::library_for_zone(const GameDir& game,
                                                                                std::string_view zone) {
+    const core::profile::Zone timed("character archives");
     auto memory = [](std::string_view group, const auto& archives) {
         if (auto rss = platform::resident_memory())
             log::debug("memory checkpoint: character archives {}: resident {:.2f} MiB", group, double(*rss) / (1024.0 * 1024.0));
@@ -1426,6 +1429,7 @@ std::shared_ptr<const CharacterModel> CharacterLibrary::model(std::string_view c
 }
 
 CharacterModel CharacterLibrary::build(std::string_view code_view) const {
+    const core::profile::Zone timed("character model");
     Lock lock(*mutex_);
     wld::WldFile::ReadScope wld_reads;
     std::string code = upper(code_view);

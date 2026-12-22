@@ -25,6 +25,7 @@
 #include "core/env.h"
 #include "render/zone_texture_stream.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "core/worker_pool.h"
 #include "core/work_budget.h"
 #include "game/anim_layers.h"
@@ -83,6 +84,7 @@ ActorRenderer::ActorRenderer(VkContext& vk, std::shared_ptr<const assets::Charac
 ActorRenderer::ActorRenderer(VkContext& vk, std::shared_ptr<const assets::CharacterLibrary> library,
                              const std::filesystem::path& shader_dir, std::unique_ptr<Kept> kept, bool scene)
     : ActorRenderer(vk, std::move(library), scene) {
+    const core::profile::Zone timed("actor renderer");
     vk_.check_device("ActorRenderer construction");
     stream_actors_ = scene_ && vk_.scene_options().quality.streaming && vk_.caps().bc_textures &&
                      !vk_.gpu_shared_cache();
@@ -835,6 +837,8 @@ ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterL
                                                         const game::Appearance& appearance,
                                                         std::shared_ptr<TextureClaims> claims,
                                                         std::shared_ptr<const assets::CharacterMesh> cached, bool stream) {
+    core::profile::Steps steps;
+    steps.next("character dress");
     Dressing d;
     d.held = ClaimHold(std::move(claims));
     d.model = std::move(model);
@@ -850,6 +854,7 @@ ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterL
         d.mesh = std::make_shared<const assets::CharacterMesh>(std::move(body));
     }
     d.plan = plan_mesh(*d.mesh);
+    steps.next("character textures");
     auto read = [&](const TextureRef& ref) {
         std::string key = ref.key();
         if (!d.plan->textures.contains(key) && d.held.claim(key)) d.plan->textures.emplace(key, read_texture(library, ref, stream));
@@ -1325,6 +1330,7 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
 
 void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> actors, UploadBatch& upload,
                             bool defer_lighting) {
+    const core::profile::Zone zone("actors prepare");
     auto t0 = std::chrono::steady_clock::now();
     stats_.instances = 0;
     stats_.draws = 0;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string>
 
+#include "core/profile.h"
 #include "platform/crash_log.h"
 #include "platform/thread_name.h"
 
@@ -57,6 +58,7 @@ WorkerPool::~WorkerPool() {
 bool WorkerPool::on_worker() { return tl_on_worker; }
 
 void WorkerPool::work_on(Batch& batch) {
+    const profile::Zone zone("parallel loop");
     for (;;) {
         const std::size_t begin = batch.next.fetch_add(batch.grain);
         if (begin >= batch.count) return;
@@ -109,6 +111,7 @@ void WorkerPool::run_batch(std::size_t count, std::size_t grain, void (*call)(vo
 
 void WorkerPool::run_task(Task::State& state) {
     try {
+        const profile::Zone zone("background task");
         state.work();
     } catch (...) {
         state.error = std::current_exception();

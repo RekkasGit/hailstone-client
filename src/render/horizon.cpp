@@ -14,6 +14,7 @@
 
 #include "core/ascii_case.h"
 #include "core/byte_io.h"
+#include "core/profile.h"
 #include "platform/thread_name.h"
 
 namespace hailstone::render {
@@ -237,6 +238,7 @@ Point land_point(const HorizonField& g, const Shape& k, glm::vec2 p) {
 } // namespace
 
 HorizonLand horizon_land(std::span<const HorizonTriangle> triangles, float seed) {
+    const core::profile::Zone timed("land edges");
     HorizonLand out;
     out.seed = seed;
     std::vector<std::pair<float, float>> xs, ys, zs;
@@ -474,6 +476,7 @@ std::int64_t HorizonField::mesh_square(glm::vec2 p) const {
 }
 
 HorizonField horizon_field(std::span<const HorizonTriangle> triangles, const HorizonLand& land) {
+    const core::profile::Zone timed("land field");
     HorizonField g;
     g.land = land;
     if (!land.valid) return g;

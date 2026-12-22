@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "core/profile.h"
+
 namespace hailstone::core::frame_sections {
 
 using Entry = std::pair<const char*, float>; // a name with static storage, milliseconds
@@ -21,6 +23,7 @@ std::vector<Entry>& current();
 
 // Adds `ms` to the section `name` (the same name twice in a frame adds up).
 inline void add(const char* name, float ms) {
+    profile::plot(name, ms);
     for (auto& e : current())
         if (e.first == name) {
             e.second += ms;
@@ -104,7 +107,7 @@ inline const char* named(std::string_view prefix, std::string_view name, std::st
 // Charges the time from its making to its end to `name` (null: nothing); code left by an exception is timed too.
 class Timed {
 public:
-    explicit Timed(const char* name) : name_(name) {
+    explicit Timed(const char* name) : zone_(name), name_(name) {
         if (name_) start_ = std::chrono::steady_clock::now();
     }
     ~Timed() {
@@ -114,6 +117,7 @@ public:
     Timed& operator=(const Timed&) = delete;
 
 private:
+    [[no_unique_address]] profile::Zone zone_; // the same on a profiler's timeline
     const char* name_;
     std::chrono::steady_clock::time_point start_{};
 };

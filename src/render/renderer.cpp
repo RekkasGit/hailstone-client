@@ -19,6 +19,7 @@
 #include "assets/texture.h"
 #include "core/file_writer.h"
 #include "core/frame_sections.h"
+#include "core/profile.h"
 #include "core/worker_pool.h"
 #include "render/device_status.h"
 #include "render/texture_prepare.h"
@@ -762,7 +763,9 @@ void Renderer::restart(bool vsync) {
 void Renderer::defer_recovery() { state_->defer_recovery = true; }
 void Renderer::wait_frame() {
     auto& s = *state_;
-    if (s.device && s.loss.empty() && s.device->wait_frame) s.device->wait_frame(s.device->self);
+    if (!s.device || !s.loss.empty() || !s.device->wait_frame) return;
+    const core::profile::Zone zone("module wait for frame");
+    s.device->wait_frame(s.device->self);
 }
 const std::string& Renderer::device_lost_reason() const { return state_->loss; }
 
@@ -909,7 +912,10 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         frame.particles = s.record(particles);
         rhi::Error error{};
         const auto submitting = std::chrono::steady_clock::now();
-        const auto result = s.device->submit(s.device->self, frame, error);
+        const auto result = [&] {
+            const core::profile::Zone timed("module frame");
+            return s.device->submit(s.device->self, frame, error);
+        }();
         if (result == rhi::Status::Ok) {
             drawn.ok = true;
             if (frame.hud.mode == rhi::kHudRepaint) {

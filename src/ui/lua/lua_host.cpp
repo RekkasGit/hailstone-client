@@ -33,6 +33,7 @@
 #include "core/frame_sections.h"
 #include "core/log.h"
 #include "core/lua_keep.h"
+#include "core/profile.h"
 #include "core/ui_revision.h"
 #include "ui/layout_profile.h"
 #include "ui/ui_textures.h"
@@ -278,6 +279,7 @@ struct LuaUi::Impl {
             return;
         }
         const int kb = lua_gc(L, LUA_GCCOUNT);
+        if (core::profile::sampling()) core::profile::plot_memory("UI Lua heap", static_cast<std::uint64_t>(kb) * 1024);
         if (kb < live_kb * kGcMajorTrigger && !gc_left_generational(L)) return;
         const auto began = Clock::now();
         gc_full_generational(L);

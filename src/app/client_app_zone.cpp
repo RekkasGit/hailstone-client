@@ -17,6 +17,7 @@
 #include "assets/zone_flora.h"
 #include "core/ascii_case.h"
 #include "core/ini_file.h"
+#include "core/profile.h"
 #include "core/server_profile.h"
 #include "game/eq_names.h"
 #include "mq/lua_mq.h"
@@ -35,6 +36,7 @@
 namespace hailstone::app::client_internal {
 
 void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
+    const core::profile::Zone timed("zone load");
     log_memory("zone load: before unload");
     unload_zone(gpu_reload);
     loaded_zone_name_ = short_name; // unload_zone clears it again, a failed load included

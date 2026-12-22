@@ -13,6 +13,7 @@
 #include "assets/texture.h"
 #include "assets/texture_overrides.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "core/worker_pool.h"
 #include "game/view_distance.h"
 #include "render/cover_map.h"
@@ -242,6 +243,7 @@ VkDescriptorSet ObjectRenderer::frame_set(const FrameInfo& frame) {
 }
 
 void ObjectRenderer::PendingModel::build(bool gpu_mips) {
+    const core::profile::Zone timed("object model");
     if (cancelled.load()) return;
     geometry = build_object_geometry(mesh);
     if (cancelled.load()) return;
@@ -250,6 +252,7 @@ void ObjectRenderer::PendingModel::build(bool gpu_mips) {
 }
 
 void ObjectRenderer::PendingModel::decode_sources(bool gpu_mips) {
+    const core::profile::Zone timed("object textures");
     // Even a short animation can expand into many large pack images. Stream large sets in chunks, allowing
     // one image to exceed the budget. Release its compressed bytes before reading the next file.
     std::size_t retained = 0;

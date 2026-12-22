@@ -7,6 +7,7 @@
 
 #include "core/atomic_file.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "platform/crash_log.h"
 #include "platform/thread_name.h"
 
@@ -95,6 +96,7 @@ void ZoneNav::work() {
             jobs_[best] = jobs_.back();
             jobs_.pop_back();
         }
+        const core::profile::Zone timed("navmesh tile");
         CachedTile t{job.tx, job.ty, build_tile(*geo_, job.tx, job.ty)};
         if (stop_) return;
         {

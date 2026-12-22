@@ -15,6 +15,7 @@
 #include "assets/zone_flora.h"
 #include "core/frame_sections.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "render/lighting_plus.h"
 #include "render/scene_lighting.h"
 #include "render/vk_util.h"
@@ -170,6 +171,7 @@ void FloraRenderer::regrow(glm::vec2 lo, glm::vec2 hi) { selection_.regrow(lo, h
 
 std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera,
                                   double seconds, const SceneLighting& lighting, bool modern, bool sections) {
+    const core::profile::Zone zone("flora draw");
     const auto& flora = zone_.flora;
     if (flora.empty() || !pipeline_) return 0;
     if (seconds_frame_ != vk_.frames_begun()) {

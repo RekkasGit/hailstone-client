@@ -13,6 +13,7 @@
 
 #include "assets/regions.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "core/process_serial.h"
 #include "game/collision.h"
 #include "game/coords.h"
@@ -127,6 +128,7 @@ Navigator::~Navigator() = default;
 
 void Navigator::zone_loaded(const game::CollisionMesh& collision, const assets::ZoneRegions* regions,
                             std::filesystem::path cache_file) {
+    const core::profile::Zone timed("navmesh");
     zone_unloaded();
     // Door ids are the zone's: what walks did with the last zone's doors does not carry over.
     doors_opened_.clear();

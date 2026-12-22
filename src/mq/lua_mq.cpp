@@ -28,6 +28,7 @@
 #include "core/ini_file.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
+#include "core/profile.h"
 #include "core/saturate.h"
 #include "core/sha256.h"
 #include "core/web_url.h"
@@ -1338,6 +1339,7 @@ int l_write_config(lua_State* L) {
         return luaL_error(L, "mq.pickle: '%s' would be over %d MiB", given, static_cast<int>(kMaxConfigFileBytes >> 20));
     ConfigResult result = ConfigResult::Failed;
     plugin::cxx_guard(L, [&] {
+        const core::profile::Zone timed("wait for the file writer");
         result = core::file_writer().run([&counts = s.host->config_usage, base = script_config_dir(s),
                                           path = std::string(given, length), data = std::string(text, n)]() mutable {
             return save_config(counts, base, path, std::move(data));

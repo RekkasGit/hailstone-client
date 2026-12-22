@@ -13,6 +13,7 @@
 
 #include "assets/zone_cell.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "core/worker_pool.h"
 #include "platform/process.h"
 
@@ -232,6 +233,7 @@ float level_distance(const std::vector<Vertex>& vertices, std::size_t first, std
 
 void release_drawn_ground(Zone& zone) {
     if (zone.draw_terrain.empty()) return;
+    const core::profile::Zone timed("free smoothed ground");
     const auto before = platform::resident_memory().value_or(0) >> 20;
     const auto start = std::chrono::steady_clock::now();
     // Swapped, not cleared: clear() and `= {}` keep the storage.
@@ -252,6 +254,7 @@ void require_drawn_ground(const Zone& zone) {
 }
 
 GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) {
+    const core::profile::Zone timed("smooth ground");
     GroundRefineStats stats;
     zone.draw_terrain.clear();
     zone.draw_terrain_source.clear();

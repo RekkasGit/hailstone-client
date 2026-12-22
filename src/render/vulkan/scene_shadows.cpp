@@ -1,6 +1,7 @@
 #include "render/scene_device.h"
 
 #include "core/frame_sections.h"
+#include "core/profile.h"
 #include "render/actor_renderer.h"
 #include "render/cover_map.h"
 #include "render/debug_labels.h"
@@ -14,6 +15,7 @@ namespace hailstone::render {
 void record_shadow_maps(VkContext& vk, const FrameInfo& frame, SceneRecorder* recorder, bool parallel,
                         ZoneRenderer* zone, ActorRenderer* actors, ObjectRenderer* objects, const ShadowMoverPlan* sun,
                         bool draw_cover, bool draw_water, core::frame_sections::Lap* lap) {
+    const core::profile::Zone timed("shadow maps");
     // The sun's passes (render/shadows.h ShadowMoverPlan), then the cover and water maps when they are drawn. With the
     // worker threads, every pass's draws are recorded at once, a renderer's in a lane of its own (its passes in order,
     // on one thread: render/scene_recorder.h), then each pass's rendering executes its buffers in the inline order.

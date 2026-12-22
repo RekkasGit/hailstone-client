@@ -1848,6 +1848,67 @@ requests show as timed requests, about two a second. **Update every refresh** dr
 - The client's `bench-crowd:` line averages zone spawns, actor instances supplied to the renderer before pose
   culling and actor draw calls over the same settled frames. None of these counts measures visible players.
 
+#### A Tracy build
+
+For one timeline of the frames, the client's sections, the worker threads' jobs and the GPU's passes, build the client
+with the [Tracy](https://github.com/wolfpld/tracy) profiler in it:
+
+```sh
+cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo -DHAILSTONE_TRACY=ON build && cmake --build build
+```
+
+Build it optimized (`RelWithDebInfo` or `Release`): without a build type CMake optimizes nothing, and the times mean
+little.
+
+Then start the client or the zone viewer, and connect Tracy's viewer to `127.0.0.1`, or record to a file:
+
+```sh
+tracy-capture -a 127.0.0.1 -o hailstone.tracy -s 30     # 30 seconds
+tracy-csvexport hailstone.tracy                         # each zone's count, mean, least and most; -g: the GPU's
+```
+
+The viewer and the command line tools must be **version 0.15.1**, the version `cmake/Dependencies.cmake` pins; another
+one refuses the connection. A second client on the computer takes the next port (8087; `-p 8087`).
+
+**Never share such a build.** Any program on the computer can connect to it and read what it does. The option is off
+by default, releases are built with it off, and a build with it on says so at the top of its log. With it off nothing
+of Tracy is downloaded or in the binaries (`tests/profile_test.cpp` looks).
+
+What the timeline shows:
+
+- **Frames**: the main loop's, as the performance window counts them.
+- **Zones**: `core::frame_sections::Timed` (scripts' and plugins' pulses), the waits for the GPU and the display
+  (`vkWaitForFences (frame)`, `vkAcquireNextImageKHR`), the submit, and the larger parts of drawing (`zone draw`,
+  `actors prepare`, `shadow maps`). With Direct3D 12 and OpenGL `module frame`: a renderer module has no zones of
+  its own. Direct3D 12 also has `module wait for frame`, and the parts of its frame as plots (`module record` and the
+  others).
+- **The load of a zone**: `zone load` and the steps in it (`zone files`, `smooth ground`, the zone renderer's, `navmesh`,
+  `zone flora`, `sky` and more); the workers' `collision`; and what a character or an object waits for (`character
+  dress`, `object textures`).
+- **Jobs**: on each worker `parallel loop`, `background task` and the scene's recording jobs under their pass's name,
+  and on the job threads (`flora growth`, `appearances`) each job. Threads have their names.
+- **Plots**: every frame section, one point each time it is timed (`frame_sections::add`, which `Timed` and `Lap` call).
+  A `Lap` gives its name at the end of a stretch, and a zone needs it at the start, so laps are plots alone.
+- **Uploads to the GPU**: `upload texture` (in it `mip levels`, `image memory` and `upload staging`), `upload buffer` and
+  `upload submit`, and the plot `uploaded a frame`.
+- **Files**: `wait for the file writer` on the thread that waits; on the writer's `save file` (in it `synced write`),
+  `append to file`, `flush files` and `file job`. No file names.
+- **Pipelines**: each one made, by its family, and a message for one that was not in the pipeline cache.
+- **Memory and counts**, ten times a second: `resident memory`, `video memory`, `UI Lua heap`, and the `characters` in
+  range, those posed and their draws.
+- **Messages**: the log's lines, each at its moment. The capture's trace information names the build it came from.
+- **GPU passes** (Vulkan only): the performance window's "GPU passes", placed on the CPU's timeline through
+  `VK_EXT_calibrated_timestamps`. They are timed while a viewer is connected. They are handed over a frame or two late,
+  so the "CPU" times Tracy gives a GPU zone, and its delay between the two, mean nothing here; the GPU times do.
+
+**Share a capture only where you would share the log.** The log's lines name characters and servers, and Tracy itself
+stores your user name, your full name where the system knows it, and the computer's name. `tracy-update -s m` takes the
+messages off the timeline, but their text stays in the file.
+
+A new mark is one line, `const core::profile::Zone zone("name");` (`core/profile.h`), which is empty in every other
+build; in long code without scopes of its own `Steps` names one step after the other. Compare measurements only between
+builds with the same setting: the marks cost time while a viewer is connected.
+
 #### Lua garbage collection
 
 The Lua UI's collector runs in generational mode; `LuaUi::frame`'s first collection after loading switches it and makes the scripts' state the old generation.
