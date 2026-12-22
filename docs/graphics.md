@@ -77,7 +77,9 @@ textured zones and props, actors skinned on the CPU, particles, weather, the hor
 reads of the characters as drawn (a model, a bone, where a name hangs, a rider's seat, the effects' meshes and clips) it
 asks through `app/drawn_actors.h`, which either renderer's actors answer: the portable actors or the Vulkan actor
 renderer. Nameplates, missiles, the camera on a mount or sitting, `/facepick`, the ring's size and the effects on
-characters work the same with both. With modern
+characters work the same with both. The characters' animation (`render/actor_animate.h`) and their bone palette (`render/actor_palette.h`)
+are the same code with both renderers too: the Direct3D 12 path skins its vertices on the CPU with the palette Vulkan
+hands its shaders. With modern
 lighting, `portable_effects.cpp` puts the shadow and reflection draws first and fills in `rhi::Effects`. The module
 (`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades, planar
 reflections, water that refracts the scene, the Vulkan renderer's sky, volumetric clouds, ambient occlusion, bloom, SMAA,

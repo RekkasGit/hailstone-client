@@ -38,6 +38,7 @@
 #include "render/actor_layers.h"
 #include "render/actor_model.h"
 #include "render/actor_surface.h"
+#include "render/actor_animate.h"
 #include "render/actor_palette.h"
 #include "render/culling.h"
 #include "render/gpu.h"
@@ -510,27 +511,21 @@ private:
     };
     std::unordered_map<std::uint32_t, DebugClip> debug_clips_;
     std::vector<std::shared_ptr<const assets::AnimationClip>> debug_clips_kept_;
-    struct SpawnState {
+    // The animation's own state is the base (render/actor_animate.h), shared with the Direct3D 12 path's actors.
+    struct SpawnState : SpawnAnimation {
         std::shared_ptr<const assets::CharacterModel> model;
         std::uint64_t incarnation = 0;
         std::shared_ptr<const assets::CharacterMesh> mesh; // current appearance, or null
         game::Appearance appearance;
         bool dressed = false;
         FirstAppearance initial{};
-        game::SpawnAnimState anim; // the original's animation choice state
-        const assets::AnimationClip* motion_clip = nullptr; // the movement clip last asked
-        ActorLayers layers; // the two bone groups and the action playing (OP_Animation)
-        bool new_style = false; // the new-style animation object drew it last
         bool seen = false;
-        std::shared_ptr<SpawnPackPlays> pack_plays; // made when the spawn first plays a pack's set
         // Drawn alive last frame (not a corpse, not lying down): a visible living -> dead transition plays the fall,
         // even when the model changes in the same frame.
         bool drawn_alive = false;
         // Not drawn on purpose (prepare_spawns): kept only so the look it wears is not freed; drawn again, it
         // starts as a new state.
         bool hidden = false;
-        std::uint32_t action_seq = 0;
-        bool action_seq_known = false;
     };
     // Each bone's group for a model (game::classic_bone_group / new_style_bone_group by its skeleton).
     const std::vector<std::uint8_t>& bone_groups(const assets::CharacterModel& model);

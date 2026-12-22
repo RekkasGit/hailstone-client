@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Direct3D 12 (experimental): characters now animate with the same code as with Vulkan: the same clips for movement, actions, deaths and fidgets, and riders seated on their mounts the same way. Before, Direct3D 12 had its own copy, which could differ.
 - Direct3D 12 (experimental): `/perf`'s frame sections now split the scene's CPU work as with Vulkan, under the same names (the characters' animation and skinning, the particle step, sky, zone, flora and others). Before, all of it was counted in "ImGui render".
 - Direct3D 12 (experimental): the characters, particles, spell effects, weather and UI made again each frame are drawn from the memory they are written to, with two fewer copies each frame.
 - Direct3D 12 (experimental): the grass, flowers and lawn are now drawn as with Vulkan, by the same shaders: blades with their rib and fold, bending away from whoever walks through them, pressed down by steps with Mist and world interactions, the same density and distance, and the sun's shadow on them. They also show with classic lighting, where Direct3D 12 drew no grass before.

@@ -238,6 +238,7 @@ add_library(hailstone_runtime SHARED
   src/render/actor_layers.cpp
   src/render/actor_packs.cpp
   src/render/actor_model.cpp
+  src/render/actor_animate.cpp
   src/render/actor_draw.cpp
   src/render/actor_palette.cpp
   src/render/target_ring.cpp
@@ -1723,6 +1724,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/ao_pack_test.cpp
     tests/ao_half_test.cpp
     tests/shadows_test.cpp
+    tests/actor_animate_test.cpp
     tests/bone_history_test.cpp
     tests/culling_test.cpp
     tests/shadow_chunks_test.cpp
