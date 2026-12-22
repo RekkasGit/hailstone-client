@@ -3577,6 +3577,24 @@ flora.
 - An edge's samples are counted and evaluated from its lower welded corner, so both triangles on it make the same
   points bit for bit and no crack opens.
 
+#### Smoothed ground: levels
+
+The same ground is also kept in two coarser index lists over the same vertices (`Zone::draw_terrain_levels`), for
+drawing it far away. Nothing draws them yet.
+
+| Level | What |
+|---|---|
+| 0 | as above |
+| 1 | every edge in half as many segments |
+| 2 | the file's own triangles |
+
+- A source triangle belongs to the 128-unit cell of its flat centroid, from its corners as the file has them
+  (`assets/zone_cell.h`); a cell is drawn at one level.
+- An edge between two cells keeps level 0's segments at every level, so neighbours fit whatever their levels.
+- Vertex attributes are linear over the source triangle, so a coarser level moves the shape, not the shading.
+- `Zone::draw_terrain_error` holds how far level 0 lies off each level over each terrain triangle, measured as the
+  zone loads: the largest distance from a level 0 vertex to the level's surface there.
+
 ## Mesh tangents
 
 A normal map says which way each texel tilts relative to the texture's u and v; to light it, the renderer needs the
