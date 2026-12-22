@@ -56,6 +56,7 @@ struct Renderer::State {
     std::uint64_t next = 1;
     bool defer_recovery = false;
     std::string loss;
+    std::uint64_t shadow_epoch = 0; // Renderer::shadow_epoch
     std::unordered_map<std::uint64_t, Resource> resources;
     std::vector<rhi::Draw> commands;
 
@@ -136,6 +137,7 @@ struct Renderer::State {
     void create() {
         // Release the old swapchain before creating another for the same window. Publish the
         // new device only after every live handle has been restored, including a failed upload.
+        ++shadow_epoch; // a new device keeps nothing an earlier frame drew
         device.reset();
         rhi::Error error{};
         decltype(device) replacement(backend.create(options, error), backend.destroy);
@@ -479,6 +481,8 @@ std::string_view Renderer::name() const { return state_->backend.name; }
 bool Renderer::draws_actors() const { return (state_->backend.features & rhi::kDrawsActors) != 0; }
 bool Renderer::draws_zone() const { return (state_->backend.features & rhi::kDrawsZone) != 0; }
 bool Renderer::draws_objects() const { return (state_->backend.features & rhi::kDrawsObjects) != 0; }
+bool Renderer::keeps_shadows() const { return (state_->backend.features & rhi::kKeepsShadows) != 0; }
+std::uint64_t Renderer::shadow_epoch() const { return state_->shadow_epoch; }
 
 rhi::Buffer Renderer::buffer(rhi::BufferKind kind, std::span<const std::byte> bytes) {
     if (bytes.empty()) throw std::invalid_argument("Empty renderer buffer");
@@ -573,11 +577,19 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
                        const float (&clear)[4], std::span<std::uint8_t> capture, const rhi::Effects* effects,
                        const rhi::Rings* rings, const rhi::Flora* flora, const rhi::Actors* actors,
                        const rhi::Zone* zone, const rhi::Objects* objects) {
+    auto& s = *state_;
+    // A frame that was not drawn (no surface, refused, lost) leaves the atlas without what the host planned for it.
+    struct Drawn {
+        State& state;
+        bool ok = false;
+        ~Drawn() {
+            if (!ok) ++state.shadow_epoch;
+        }
+    } drawn{s};
     if (!width || !height) return false;
     if (draws.size() > std::numeric_limits<std::uint32_t>::max() ||
         (!capture.empty() && capture.size() != image_bytes(width, height)))
         throw std::invalid_argument("Invalid renderer frame size");
-    auto& s = *state_;
     s.options.width = width;
     s.options.height = height;
     rhi::Frame frame{};
@@ -585,6 +597,8 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         const auto prefix = std::uint64_t{effects->shadow_count} + effects->reflection_count;
         if (prefix > draws.size() || (effects->shadow_count && !effects->shadow_size) || effects->shadow_size > 4096)
             throw std::invalid_argument("Invalid renderer pass range");
+        if (effects->shadow_keep && (!keeps_shadows() || effects->shadow_keep > 15 || !effects->shadow_size))
+            throw std::invalid_argument("Invalid renderer kept cascades");
         bool overlay = false;
         for (std::size_t i = 0; i < draws.size(); ++i) {
             const auto blend = draws[i].blend;
@@ -633,7 +647,10 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         frame.objects = s.record(objects);
         rhi::Error error{};
         const auto result = s.device->submit(s.device->self, frame, error);
-        if (result == rhi::Status::Ok) return true;
+        if (result == rhi::Status::Ok) {
+            drawn.ok = true;
+            return true;
+        }
         if (result == rhi::Status::Skip) return false;
         if (result != rhi::Status::DeviceLost) fail("Presenting renderer frame", error);
         if (s.defer_recovery) s.loss = "Device lost presenting renderer frame";

@@ -29,6 +29,12 @@ public:
     bool draws_zone() const;
     // The module draws the world's objects (rhi::kDrawsObjects): give it an rhi::Objects, else their draws.
     bool draws_objects() const;
+    // The module keeps its shadow atlas between frames (rhi::kKeepsShadows): a frame may keep cascades in it
+    // (rhi::Effects::shadow_keep, render/portable_effects.h keep_shadows).
+    bool keeps_shadows() const;
+    // Changes whenever the atlas may not hold what the frames before drew: a device made (or made again) and a frame
+    // not drawn. Kept cascades are drawn afresh when it changes.
+    std::uint64_t shadow_epoch() const;
     rhi::Buffer vertices(std::span<const rhi::Vertex> data);
     rhi::Buffer indices(std::span<const std::uint32_t> data);
     // Made again each frame (rhi::BufferKind::FrameVertex, FrameIndex). No copy of the vertices is kept here: after a

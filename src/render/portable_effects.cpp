@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <numbers>
 #include <utility>
@@ -223,8 +224,13 @@ const rhi::Effects* PortableEffects::compose(
         const auto view = camera.shadow_camera(width, height);
         const float far_plane = projection[2][2] < -1.0f ? projection[3][2] / (1.0f + projection[2][2])
                                                         : kShadowDistance;
-        const auto maps = fit_shadow_cascades(view, light.to_light, std::min(kShadowDistance, far_plane),
-                                                       kShadowCasterReach, tile);
+        auto maps = fit_shadow_cascades(view, light.to_light, std::min(kShadowDistance, far_plane),
+                                        kShadowCasterReach, tile, shadow_cache_.padding());
+        // The far cascades every few frames; a kept one has the view its quarter was drawn with.
+        const std::uint64_t contents =
+            (std::uint64_t{reinterpret_cast<std::uintptr_t>(&zone)} * 1099511628211ull) ^ shadow_contents_;
+        const auto drawn = shadow_cache_.plan(maps, light.to_light, tile, contents);
+        effects_.shadow_keep = shadow_cache_.enabled() ? ~drawn & ((1u << kShadowCascades) - 1u) : 0u;
         put(10, maps.splits);
         put(11, maps.texel_world);
         put(12, {view.forward, 0.0f});
@@ -235,7 +241,7 @@ const rhi::Effects* PortableEffects::compose(
             for (int j = 0; j < 3; ++j) put(52 + index * 3 + j, rows[j]);
             effects_.data[13][c] = maps.texel_world[index] * glm::length(glm::vec3(rows[2]));
             const auto& clip = maps.scissor[c];
-            if (!clip.width || !clip.height) continue;
+            if (!clip.width || !clip.height || !(drawn & (1u << c))) continue;
             const auto first = passes_.size();
             zone.append(passes_, shadow, camera.position, ms, ScenePass::Shadow);
             const auto volume = shadow_volume(shadow, clip, tile);
@@ -267,12 +273,18 @@ const rhi::Effects* PortableEffects::compose(
             caster.y = (y + 1) * tile - clip.y - clip.height;
             caster.width = clip.width;
             caster.height = clip.height;
+            caster.cascade = c;
         }
         effects_.shadow_count = static_cast<std::uint32_t>(passes_.size());
-        if (effects_.shadow_count || (actor_casters && shadow_view_count_)) {
+        if (effects_.shadow_count || effects_.shadow_keep || (actor_casters && shadow_view_count_)) {
             effects_.shadow_size = 2 * tile;
             atlas_shadows_ = AtlasShadows{maps, tile, camera.position, view.forward};
         }
+    }
+    // No atlas this frame: what it held is not what the next frame's cascades would keep.
+    if (!atlas_shadows_) {
+        shadow_cache_.invalidate();
+        effects_.shadow_keep = 0;
     }
     if (plane && options.quality.reflections) {
         auto reflection = glm::mat4(1.0f);
@@ -350,6 +362,11 @@ const rhi::Effects* PortableEffects::compose(
         }
     scene.swap(passes_);
     return &effects_;
+}
+
+void PortableEffects::keep_shadows(bool on, std::uint64_t contents) {
+    shadow_cache_.set_enabled(on);
+    shadow_contents_ = contents;
 }
 
 std::uint32_t PortableEffects::composed_before(std::size_t index) const {

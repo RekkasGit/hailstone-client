@@ -120,7 +120,11 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
     // The cascades' runs place their casters with each cascade's matrix moved into its quarter of the atlas.
     gpu.casters = block;
     const auto cascades = std::min<std::size_t>(s.cascades.size(), rhi::Zone::kMaxCascades);
-    for (std::size_t c = 0; c < cascades; ++c) gpu.casters.lighting.shadow_view_proj[c] = s.cascades[c].view_proj;
+    // By the cascade each view is: a kept one has no view (PortableEffects::keep_shadows), and the shader reads the
+    // matrix of the layer its push block names.
+    for (std::size_t c = 0; c < cascades; ++c)
+        if (s.cascades[c].cascade < rhi::Zone::kMaxCascades)
+            gpu.casters.lighting.shadow_view_proj[s.cascades[c].cascade] = s.cascades[c].view_proj;
 
     auto& runs = gpu.runs;
     runs.clear();
@@ -166,8 +170,8 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
 
     // The sun's cascades (ZoneRenderer::draw_shadow): the untextured casters, then the textured ones.
     for (std::size_t c = 0; c < cascades; ++c) {
-        const auto layer = static_cast<std::uint32_t>(c);
         const auto& view = s.cascades[c];
+        const auto layer = std::min(view.cascade, rhi::Zone::kMaxCascades - 1);
         const Frustum volume = frustum_from(view.cull);
         const auto keep = [&](const ZoneChunk& chunk) { return box_in_frustum(volume, Box{chunk.box_min, chunk.box_max}); };
         const auto first = static_cast<std::uint32_t>(runs.size());

@@ -164,8 +164,7 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     // t0..t4 space2: the sun's atlas as a one-slice array, the copies (colour: the 1x copy or the multisampled
     // scene's resolve; depth: reverse Z), the water map and the lights' cubes (none here).
     const UINT copies = first + ZonePipelines::kGridViews;
-    const bool shadowed = modern && (frame.effects->shadow_count || z->cascade_count ||
-                                     (frame.actors && frame.actors->cascade_count));
+    const bool shadowed = modern && atlas_;
     image_view(shadowed ? shadow_.image.Get() : nullptr, DXGI_FORMAT_R32_FLOAT, copies, true);
     ID3D12Resource* color = z->water_copies ? (samples > 1 ? scene_.image.Get() : water_copy_.image.Get()) : nullptr;
     image_view(color, kHdr, copies + 1, false);

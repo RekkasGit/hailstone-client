@@ -171,8 +171,7 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
 
     // t0, t3, t4 space1: the sun's atlas as a one-slice array (as the flora's), the water map and the lights' cubes
     // (none here). Made again only when the atlas changes, after the frames that read the old views.
-    ID3D12Resource* shadow =
-        modern && (frame.effects->shadow_count || a->cascade_count) ? shadow_.image.Get() : nullptr;
+    ID3D12Resource* shadow = modern && atlas_ ? shadow_.image.Get() : nullptr;
     if (!actor_shadow_made_ || shadow != actor_shadow_) {
         wait(sequence_);
         for (UINT i = 0; i < ActorPipelines::kShadowViews; ++i) {

@@ -2190,6 +2190,12 @@ not drawn every frame (`render::ShadowCascadeCache`, render/shadows.h):
   sooner than the whole map would need). Their texels are that much larger.
 - Moving casters (characters, swinging doors) in the far cascades move in steps: at 144 frames a second, the farthest
   cascade's shadows change 36 times a second.
+- The Direct3D 12 module keeps them the same way (`PortableEffects::keep_shadows`, with a module that has
+  `rhi::kKeepsShadows`): a kept cascade gets no casters from the zone, objects, characters or draws, and
+  `rhi::Effects::shadow_keep` names it, so the module neither clears nor draws its quarter of the atlas. The host's
+  `Renderer::shadow_epoch` changes when a device is made again or a frame is not drawn, which draws them all afresh;
+  so does a classic frame, and an atlas the module had to make again is cleared whole. OpenGL clears its atlas every
+  frame and draws every cascade.
 
 #### Culling: merged shadow chunks
 

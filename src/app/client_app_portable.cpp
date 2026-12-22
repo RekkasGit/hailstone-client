@@ -132,6 +132,14 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             set_pick_camera(width, height, proj, iso_reveal());
             lap.mark("nameplates and text overlay");
         }
+        // The far sun cascades kept between frames, as Vulkan keeps them (render/shadows.h ShadowCascadeCache), with
+        // a module that keeps its atlas; a classic frame draws them all afresh the next modern one.
+        {
+            const auto* renderer = display_.portable();
+            portable_effects_.keep_shadows(input.modern && renderer && renderer->keeps_shadows() &&
+                                               display_.scene_options().shadow_keep,
+                                           renderer ? renderer->shadow_epoch() : 0);
+        }
         if (input.modern && portable_zone_) {
             const float ambient = static_cast<float>(ambient_light_) / 100.0f;
             auto sky = render::daylight(sky_hour, input.outdoor, moon_phase_, blood_moon_, ambient,

@@ -508,7 +508,7 @@ private:
     Srv null_ao_{};
     void finish_scene(const Frame& frame, const Slot& slot, UINT samples, Srv depth);
     UINT scene_samples(UINT request, bool modern);
-    void modern_targets(const Effects& effects, Slot& slot, bool actor_shadows, bool reflects);
+    void modern_targets(const Effects& effects, Slot& slot, bool atlas, bool reflects);
     void wait(UINT64 value);
     void recycle(UINT index) noexcept;
     void retire(Slot& slot);
@@ -621,6 +621,9 @@ private:
     UINT ms_limit_ = 4;
     D3D12_GPU_DESCRIPTOR_HANDLE null_depth_{}, null_color_{};
     UINT shadow_size_ = 0;
+    // The atlas is used this frame: drawn into or kept (Effects::shadow_keep). `shadow_fresh_`: made since it was last
+    // drawn, so nothing in it can be kept.
+    bool atlas_ = false, shadow_fresh_ = true;
     ComPtr<ID3D12GraphicsCommandList> commands_;
     Pipelines pipelines_;
     PostPipelines filters_;
@@ -957,7 +960,7 @@ UINT Renderer::scene_samples(UINT request, bool modern) {
     return 1;
 }
 
-void Renderer::modern_targets(const Effects& effects, Slot& slot, bool actor_shadows, bool reflects) {
+void Renderer::modern_targets(const Effects& effects, Slot& slot, bool atlas, bool reflects) {
     pipelines_.create_modern(device_.Get());
     // A slot's upload memory is safe to rewrite after retire(). The targets are single-copy:
     // one direct queue owns them, ordered by the write/read barriers in each command list.
@@ -972,7 +975,7 @@ void Renderer::modern_targets(const Effects& effects, Slot& slot, bool actor_sha
         mirror_depth_ = depth_target(w, h, 1, false);
         mirror_ = color_target(w, h, kFrames + 1, kMirrorView);
     }
-    if ((effects.shadow_count || actor_shadows) && shadow_size_ != effects.shadow_size) {
+    if (atlas && shadow_size_ != effects.shadow_size) {
         if (shadow_.image) {
             // A resolution change replaces both the resource and its shader-visible descriptor.
             wait(sequence_);
@@ -981,6 +984,7 @@ void Renderer::modern_targets(const Effects& effects, Slot& slot, bool actor_sha
         }
         shadow_ = depth_target(effects.shadow_size, effects.shadow_size, 2, true);
         shadow_size_ = effects.shadow_size;
+        shadow_fresh_ = true;
     }
 }
 
@@ -1164,7 +1168,8 @@ void Renderer::prepare(const Frame& frame) {
     const UINT shadows = effects ? effects->shadow_count : 0;
     const UINT mirrors = effects ? effects->reflection_count : 0;
     if (UINT64{shadows} + mirrors > frame.count ||
-        (effects && ((shadows && !effects->shadow_size) || effects->shadow_size > 4096)))
+        (effects && (((shadows || effects->shadow_keep) && !effects->shadow_size) || effects->shadow_size > 4096 ||
+                     effects->shadow_keep > 15)))
         fail("invalid pass counts or shadow size");
     if (const auto* r = frame.rings; r && (r->count > Rings::kMax || r->world_end > frame.count ||
                                            r->draw_at > frame.count || r->world_end > r->draw_at))
@@ -1324,12 +1329,28 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     const bool actor_casters = actors_ && actors_->cascade_count;
     const bool zone_casters = zone_ && zone_->cascade_count;
     const bool object_casters = objects_ && objects_->cascade_count;
-    const bool shadows = effects.shadow_count || actor_casters || zone_casters || object_casters;
+    const bool shadows = atlas_;
     if (shadows) {
         transition(cmd, shadow_.image.Get(), sampled, depth_write);
         viewport(shadow_size_, shadow_size_);
         cmd->OMSetRenderTargets(0, nullptr, FALSE, &shadow_.attachment);
-        cmd->ClearDepthStencilView(shadow_.attachment, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        // A kept cascade's quarter keeps what an earlier frame drew there; only the others are cleared (the host gives
+        // no casters for a kept one). A fresh atlas holds nothing to keep.
+        const UINT keep = shadow_fresh_ ? 0u : effects.shadow_keep;
+        if (!keep) {
+            cmd->ClearDepthStencilView(shadow_.attachment, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        } else {
+            const LONG tile = static_cast<LONG>(shadow_size_ / 2);
+            D3D12_RECT quarters[4]{};
+            UINT count = 0;
+            for (UINT c = 0; c < 4; ++c)
+                if (!(keep & (1u << c))) {
+                    const LONG x = static_cast<LONG>(c & 1u) * tile, y = static_cast<LONG>(c >> 1) * tile;
+                    quarters[count++] = {x, y, x + tile, y + tile};
+                }
+            if (count) cmd->ClearDepthStencilView(shadow_.attachment, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, count, quarters);
+        }
+        shadow_fresh_ = false;
         draw_batches(casters_, pipelines_.shadow, Phase::Shadow);
         if (zone_casters) {
             draw_zone_shadows(slot);
@@ -1518,7 +1539,8 @@ Status Renderer::submit(const Frame& frame) {
                            (actor_supported_ && frame.objects && frame.objects->part_count &&
                             frame.objects->mirror.count) ||
                            (actor_supported_ && frame.actors && frame.actors->part_count && frame.actors->mirror.count));
-    if (frame.effects) modern_targets(*frame.effects, slot, actor_shadows, reflects);
+    atlas_ = frame.effects && (frame.effects->shadow_count || frame.effects->shadow_keep || actor_shadows);
+    if (frame.effects) modern_targets(*frame.effects, slot, atlas_, reflects);
     const UINT samples = scene_samples(plan_.temporal ? 1u : frame.msaa, frame.effects != nullptr);
     prepare_sky(frame, slot, samples);
     prepare(frame); // All internal texture uploads must precede borrowing draw resources.
@@ -1659,7 +1681,7 @@ void destroy(Device* device) {
 }
 
 constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy, Surface::Native,
-                           kDrawsActors | kDrawsZone | kDrawsObjects};
+                           kDrawsActors | kDrawsZone | kDrawsObjects | kKeepsShadows};
 
 } // namespace
 } // namespace hailstone::render::d3d12

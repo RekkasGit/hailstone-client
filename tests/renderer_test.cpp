@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -87,6 +88,7 @@ struct Recorder {
     std::vector<std::byte> raw; // the last raw buffer's bytes
     Buffer raw_buffer{};
     bool images = false; // offers Device::image
+    std::uint32_t features = kDrawsActors | kDrawsZone | kDrawsObjects; // Backend::features
     int image_calls = 0;
     TextureFormat image_format{};
     std::uint32_t image_width = 0;
@@ -205,8 +207,7 @@ struct Recorder {
     static void destroy(Device* d) { ++static_cast<Recorder*>(d->self)->destroys; }
 
     render::Renderer open() {
-        constexpr Backend api{kVersion, "test", "record", create, destroy, Surface::Native,
-                              kDrawsActors | kDrawsZone | kDrawsObjects};
+        const Backend api{kVersion, "test", "record", create, destroy, Surface::Native, features};
         return render::Renderer(api,
                                 {.sdl_window = this});
     }
@@ -626,6 +627,118 @@ TEST_CASE("Portable renderer UI: a focused text field keeps its draft and input 
     CHECK(io.WantTextInput);
     CHECK(std::string_view(draft) == "draft kept");
     CHECK_FALSE(r.commands.empty());
+}
+
+TEST_CASE("Portable renderer: kept cascades only for a module that keeps its atlas, and the atlas's epoch") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    CHECK_FALSE(renderer.keeps_shadows());
+    std::array draws{upload(renderer)};
+    Effects fx{};
+    fx.shadow_size = 128;
+    fx.shadow_keep = 4;
+    const auto submit = [&](render::Renderer& to) { return to.present(64, 64, draws, clear, {}, &fx); };
+    CHECK_THROWS_AS(submit(renderer), std::invalid_argument); // the module clears its atlas each frame
+
+    Recorder keeping;
+    keeping.features |= kKeepsShadows;
+    keeping.results = {Status::Ok, Status::Skip, Status::Ok, Status::Ok};
+    auto kept = keeping.open();
+    std::array more{upload(kept)};
+    draws = more;
+    REQUIRE(kept.keeps_shadows());
+    const auto made = kept.shadow_epoch();
+    REQUIRE(submit(kept));
+    CHECK(kept.shadow_epoch() == made); // drawn: the atlas holds what was planned
+    CHECK_FALSE(submit(kept));
+    const auto skipped = kept.shadow_epoch();
+    CHECK(skipped != made); // a frame not drawn
+    fx.shadow_keep = 16;
+    CHECK_THROWS_AS(submit(kept), std::invalid_argument);
+    CHECK(kept.shadow_epoch() != skipped);
+    fx.shadow_keep = 15;
+    fx.shadow_size = 0;
+    CHECK_THROWS_AS(submit(kept), std::invalid_argument);
+    fx.shadow_size = 128;
+    const auto before = kept.shadow_epoch();
+    REQUIRE(submit(kept));
+    CHECK(kept.shadow_epoch() == before);
+    kept.restart(false);
+    CHECK(kept.shadow_epoch() != before); // a new device
+}
+
+TEST_CASE("Portable effects: the far cascades kept between frames when asked, with their quarters' views") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    assets::Zone zone;
+    render::PortableZone scene(renderer, zone);
+    render::FlyCamera camera;
+    camera.position = {3, 4, 5};
+    render::SceneOptions options;
+    options.shadow_size = 2048;
+    render::SceneLighting light;
+    light.light = glm::vec4(1.0f);
+    light.to_light = glm::vec4(glm::normalize(glm::vec3(0.3f, 0.2f, 1.0f)), 0.0f);
+    const auto projection = render::scene_projection(camera, 640, 360, 1200);
+    std::vector<Draw> draws(1);
+    draws[0].light[15] = 4; // a posed instance: a caster in every cascade
+    draws[0].vertices.id = 1;
+    render::PortableEffects passes;
+    const auto compose = [&] {
+        auto list = draws;
+        return passes.compose(list, scene, 0, camera, projection, 640, 360, 0, options, light, {}, {}, 0);
+    };
+    const auto rows = [](const Effects& fx, std::uint32_t c) {
+        return std::vector<float>(&fx.data[52 + c * 3][0], &fx.data[52 + c * 3][0] + 12);
+    };
+    // Off until asked: every cascade every frame.
+    CHECK(compose()->shadow_keep == 0);
+    CHECK(compose()->shadow_keep == 0);
+    CHECK(passes.shadow_views().size() == 4);
+
+    passes.keep_shadows(true, 7);
+    const auto* fx = compose(); // turned on: all drawn afresh
+    CHECK(fx->shadow_keep == 0);
+    CHECK(passes.shadow_views().size() == 4);
+    std::array<std::vector<float>, 4> drawn_rows;
+    for (std::uint32_t c = 0; c < 4; ++c) drawn_rows[c] = rows(*fx, c);
+    std::array<std::uint32_t, 4> kept_for{};
+    std::uint32_t kept_any = 0;
+    for (int frame = 0; frame < 8; ++frame) {
+        fx = compose();
+        CHECK((fx->shadow_keep & 3u) == 0); // the near cascades every frame
+        CHECK(fx->shadow_size == 4096);
+        CHECK(passes.shadow_views().size() == 4u - static_cast<std::size_t>(std::popcount(fx->shadow_keep)));
+        kept_any |= fx->shadow_keep;
+        for (const auto& view : passes.shadow_views()) CHECK((fx->shadow_keep & (1u << view.cascade)) == 0u);
+        for (std::uint32_t c = 0; c < 4; ++c) {
+            if (fx->shadow_keep & (1u << c)) {
+                CHECK(rows(*fx, c) == drawn_rows[c]); // the kept quarter's view, as it was drawn
+                CHECK(++kept_for[c] < render::kShadowCascadeInterval[c]);
+            } else {
+                drawn_rows[c] = rows(*fx, c);
+                kept_for[c] = 0;
+            }
+        }
+    }
+    CHECK(kept_any == 12u); // each far cascade kept on some frames
+    // What the atlas shows changed (a device made again, a frame not drawn): every cascade drawn afresh.
+    passes.keep_shadows(true, 8);
+    CHECK(compose()->shadow_keep == 0);
+    CHECK(compose()->shadow_keep != 0);
+    // The camera moved past what a kept map covers.
+    camera.position += glm::vec3(900.0f, 0.0f, 0.0f);
+    CHECK(compose()->shadow_keep == 0);
+    // A frame without the atlas: the next draws them all.
+    light.light = glm::vec4(0.0f);
+    fx = compose();
+    CHECK(fx->shadow_keep == 0);
+    CHECK(fx->shadow_size == 0);
+    light.light = glm::vec4(1.0f);
+    CHECK(compose()->shadow_keep == 0);
+    passes.keep_shadows(false, 8);
+    CHECK(compose()->shadow_keep == 0);
+    CHECK(passes.shadow_views().size() == 4);
 }
 
 TEST_CASE("Portable renderer: pass ranges, caster types and trailing overlays are validated") {

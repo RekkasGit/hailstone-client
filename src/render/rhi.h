@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 15; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 16; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -99,6 +99,10 @@ struct Effects {
     // three affine rows per cascade. shadow_size spans the 2x2 atlas.
     float data[64][4]{};
     std::uint32_t shadow_size = 0, shadow_count = 0, reflection_count = 0;
+    // The cascades kept from an earlier frame, a bit each (render/shadows.h ShadowCascadeCache): the module leaves
+    // their quarters of the atlas as they are, neither cleared nor drawn into, and nothing is given to draw there.
+    // Their rows in `data` are the views their maps were drawn with. Only for a module with kKeepsShadows.
+    std::uint32_t shadow_keep = 0;
     // Optional post passes. A backend without temporal support must ignore
     // jitter as well, so the draw list itself always remains unjittered.
     std::uint32_t smaa = 0; // 0 off, 1 low .. 4 ultra
@@ -417,6 +421,8 @@ inline constexpr std::uint32_t kDrawsZone = 2;
 // Without kDrawsObjects the host gives it the world's objects as draws (render/portable_objects.h), and never an
 // rhi::Objects.
 inline constexpr std::uint32_t kDrawsObjects = 4;
+// The module keeps its shadow atlas between frames, so a frame may keep cascades in it (Effects::shadow_keep).
+inline constexpr std::uint32_t kKeepsShadows = 8;
 using Entry = const Backend* (*)() noexcept;
 static_assert(std::is_standard_layout_v<Backend> && std::is_standard_layout_v<Device>);
 static_assert(std::is_trivially_copyable_v<Frame> && std::is_trivially_copyable_v<Draw>);

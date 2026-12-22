@@ -247,7 +247,8 @@ const rhi::Objects* gpu_finish(PortableObjects::Gpu& g, const PortableObjectsSce
         const auto& view = s.cascades[c];
         ObjectPush cull{};
         cull.view_proj = view.cull;
-        plan_object_layer_casters(g.plan.prepared, lighting, static_cast<std::uint32_t>(c), cull, g.casters);
+        plan_object_layer_casters(g.plan.prepared, lighting, std::min(view.cascade, Objects::kMaxCascades - 1), cull,
+                                  g.casters);
         first = parts.size();
         ObjectPush pc{};
         pc.view_proj = view.view_proj;

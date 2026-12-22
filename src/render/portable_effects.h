@@ -37,7 +37,13 @@ struct PortableSkyFrame {
 // storage is reused until the next frame. Append display-space UI afterwards.
 class PortableEffects {
 public:
+    PortableEffects() { shadow_cache_.set_enabled(false); }
     void set_zone_post_effects(const std::array<float, 6>& levels, std::uint32_t tint);
+    // Before compose: keep the far cascades between frames as the Vulkan renderer does (render/shadows.h
+    // ShadowCascadeCache), for a module that keeps its atlas (Renderer::keeps_shadows). A kept cascade gets no casters
+    // and no shadow view; rhi::Effects::shadow_keep names it. `contents`: what the atlas shows (the zone and
+    // Renderer::shadow_epoch); a change draws every cascade. Off until asked.
+    void keep_shadows(bool on, std::uint64_t contents);
     // The posed instances (props, characters) begin at first_instance; the shadow
     // and reflection passes draw them again from their own viewpoints.
     const rhi::Effects* compose(std::vector<rhi::Draw>& scene, PortableZone& zone,
@@ -64,9 +70,11 @@ public:
     // casters are: `view_proj` the cascade's matrix moved into its quarter, `cull` the cascade's own (what can reach
     // it), the scissor in atlas pixels. None when no shadow is drawn. `actor_casters` (compose) asks for the atlas
     // even when the draws cast nothing into it: the characters' and a zone the module draws (rhi::Zone) cast there.
+    // A kept cascade (keep_shadows) has none, so `cascade` names the cascade each is (its layer, 0..3).
     struct ShadowView {
         glm::mat4 view_proj{1.0f}, cull{1.0f};
         std::uint32_t x = 0, y = 0, width = 0, height = 0;
+        std::uint32_t cascade = 0;
     };
     std::span<const ShadowView> shadow_views() const {
         return atlas_shadows_ ? std::span<const ShadowView>(shadow_views_.data(), shadow_view_count_)
@@ -110,6 +118,8 @@ private:
     std::optional<AtlasShadows> atlas_shadows_; // compose's, when it drew the sun's shadow
     std::array<ShadowView, kShadowCascades> shadow_views_{};
     std::size_t shadow_view_count_ = 0;
+    ShadowCascadeCache shadow_cache_;   // the far cascades kept between frames (keep_shadows)
+    std::uint64_t shadow_contents_ = 0; // keep_shadows' contents, with the zone compose is given
     std::optional<MirrorView> mirror_view_;
     std::uint32_t blended_begin_ = 0;
     std::uint32_t prefix() const { return effects_.shadow_count + effects_.reflection_count; }
