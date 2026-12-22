@@ -281,6 +281,7 @@ set(HAILSTONE_VULKAN_SOURCES
   src/platform/window_vulkan.cpp
   src/render/actor_renderer.cpp
   src/render/cloud_renderer.cpp
+  src/render/sky_lut.cpp
   src/render/debug_labels.cpp
   src/render/fire_renderer.cpp
   src/render/flora_renderer.cpp
@@ -1086,6 +1087,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/sky.frag
   shaders/atmosphere.vert
   shaders/atmosphere.frag
+  shaders/sky_lut.comp
   shaders/precipitation.vert
   shaders/precipitation.frag
   shaders/particle.vert
@@ -2047,6 +2049,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/mock_placement_test.cpp
     tests/sky_test.cpp
     tests/clouds_test.cpp
+    tests/sky_lut_test.cpp
     tests/particles_test.cpp
     tests/spell_effect_timers_test.cpp
     tests/wld_particles_test.cpp

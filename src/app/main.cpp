@@ -273,6 +273,8 @@ void usage() {
         "                     (no higher than its z)\n"
         "  --no-clouds        viewer: the painted clouds, not the volumetric ones (--lighting modern;\n"
         "                     display.volumetric_clouds)\n"
+        "  --sky-march        viewer: the atmosphere marched at each pixel, not read from its table (--lighting\n"
+        "                     modern)\n"
         "  --no-zone-fog      viewer: no fog bank past the zone's edge (--lighting modern; display.zone_fog)\n"
         "  --tree-detail PCT  viewer: replacement models' levels of detail reach PCT %% as far (display.tree_detail)\n"
         "  --view-distance X  with --lighting modern: draw X times further than the original, into haze (2.5)\n"
@@ -524,6 +526,8 @@ Options parse_args(int argc, char** argv) {
             o.stand = true;
         } else if (arg("--no-clouds")) {
             o.no_clouds = true;
+        } else if (arg("--sky-march")) {
+            o.sky_march = true;
         } else if (arg("--no-zone-fog")) {
             o.no_zone_fog = true;
         } else if (arg("--tree-detail")) {

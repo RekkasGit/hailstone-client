@@ -79,7 +79,7 @@ renderer. Nameplates, missiles, the camera on a mount or sitting, `/facepick`, t
 characters work the same with both. With modern
 lighting, `portable_effects.cpp` puts the shadow and reflection draws first and fills in `rhi::Effects`. The module
 (`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades, planar
-reflections, water that refracts the scene, the Vulkan renderer's sky, volumetric clouds, ambient occlusion, bloom, SMAA,
+reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere marched at each pixel, without the table), volumetric clouds, ambient occlusion, bloom, SMAA,
 FSR 1 and a temporal resolve that follows the camera, and hardware MSAA.
 
 What it leaves out or does more simply:
@@ -2182,9 +2182,22 @@ Where the stack is drawn:
 In the modern lighting the plain skies (sky 1 normal, 2 desert, 4 cottony; `SkyRenderer::has_atmosphere`) draw an
 atmosphere instead of their painted dome (`shaders/atmosphere.frag`):
 
-- single Rayleigh and Mie scattering, 16 steps along the view ray and 6 towards the sun; more haze in the desert;
+- single Rayleigh and Mie scattering, 16 steps along the view ray and 6 towards the sun; more haze in the desert
+  (`shaders/sky_scatter.glsl`);
 - ozone absorption (`kOzone`), without which a green-yellow band shows at the horizon and in twilight;
 - by night a dark blue floor and twinkling stars turning about the sky's pole.
+
+**The table** (`render/sky_lut.h`, `shaders/sky_lut.comp`; after Hillaire 2020): the march is not run at every pixel.
+Each frame 64 x 128 texels are worked out for the sun where it stands, and the sky reads them once a pixel.
+
+- Across is the cosine of the view's bearing from the sun's, down the square root of its height (more rows near the
+  horizon).
+- It keeps the Rayleigh and Mie sums apart, without their phase functions, which are applied at each pixel: the glow
+  round the sun stays as sharp as before.
+- The light left along the sun's and the moon's directions is the same for the whole screen (`atmosphere.vert`).
+- Against the march at each pixel the table is within 0.6 % by day (`tests/sky_lut_test.cpp`, on the CPU).
+- Without the table (it could not be made) the sky marches at each pixel; the viewer's `--sky-march` forces that, to
+  compare.
 
 **The sky's path** (this client's own; the original's is not traced): sun, moon and stars turn about a pole 35 degrees
 over the northern horizon (`render::sky_pole`, world +X is north, -Y east; `game/coords.h`). The sun rises due east at

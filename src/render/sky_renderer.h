@@ -59,6 +59,7 @@ struct SkyFrame {
     const HorizonSkyline* skyline = nullptr;
     glm::vec3 eye{0.0f};
     float haze_length = 0.0f;
+    bool march = false; // the atmosphere marched at each pixel, without its table (--sky-march, for comparisons)
 };
 
 class SkyRenderer {
@@ -83,9 +84,10 @@ public:
     // CSkyBase's "TimeScale" property (sky+0x1c, 1.0 by default): sky time per real time.
     void set_time_scale(float scale) { time_scale_ = scale; }
 
-    // Records the volumetric clouds' march for this frame (SkyFrame::volumetric_clouds over the atmosphere; nothing
-    // otherwise): outside rendering, before VkContext::begin_scene, with the frame's projection and view as draw
-    // takes them. Without it draw shows no volumetric clouds that frame.
+    // Records the atmosphere's table (render/sky_lut.h; nothing without the atmosphere) and the volumetric clouds'
+    // march for this frame (SkyFrame::volumetric_clouds over the atmosphere): outside rendering, before
+    // VkContext::begin_scene, with the frame's projection and view as draw takes them. Without it draw marches the
+    // atmosphere at each pixel and shows no volumetric clouds that frame.
     virtual void prepare(const FrameInfo& frame, const glm::mat4& projection, const glm::mat4& view,
                          const SkyFrame& sky);
     // Forgets the volumetric clouds' history (their accumulated frames and wind), as a new sky does: the next prepare
@@ -112,6 +114,12 @@ private:
 
     void create_descriptors();
     void create_pipelines(const std::filesystem::path& shader_dir);
+    void create_atmosphere_pipeline(bool march, VkPipeline& out);
+    VkPipeline make_sky_pipeline(VkShaderModule vertex, VkShaderModule fragment,
+                                 const VkPipelineVertexInputStateCreateInfo& input, int blend,
+                                 const VkSpecializationInfo* fragment_constants);
+    void prepare_table(const FrameInfo& frame, const SkyFrame& sky);
+    float mie_scale() const { return index_ == 2 ? 2.5f : 1.0f; } // more haze in the desert's air
 
     VkContext& vk_;
     int index_ = 0;
@@ -140,6 +148,7 @@ private:
     // The volumetric clouds, made the first time they are prepared; the atmosphere reads a clear 1x1 image without
     // them (shaders/atmosphere.frag binding 2).
     std::filesystem::path shader_dir_;
+    bool table_ready_ = false; // the atmosphere's table was recorded for the frame being drawn
     bool volumetric_ready_ = false;
     bool volumetric_failed_ = false;
     Texture clear_clouds_;

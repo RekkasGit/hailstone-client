@@ -745,6 +745,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
                 sky_frame.storm = weather_look.storm;
                 sky_frame.flash = weather_look.flash;
                 sky_frame.volumetric_clouds = !opts.no_clouds;
+                sky_frame.march = opts.sky_march;
                 sky_frame.to_light = day.to_light;
                 sky_frame.light = day.light;
                 sky_frame.sky_light = day.sky;
