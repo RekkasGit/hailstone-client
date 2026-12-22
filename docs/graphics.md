@@ -4162,7 +4162,7 @@ labels.
 | `display.color_grade` | 0, 1 | 1 | modern lighting's colour grade by time of day, weather and zone (Colour grade); viewer `--no-grade` |
 | `display.lighting` | classic, smooth, modern | modern | low to high (Smooth classic lighting); `render/scene_lighting.h`; `/lighting` switches; `enhanced` read as modern |
 | `display.window_mode` | windowed, borderless, fullscreen | windowed | borderless: a window over the whole display at the desktop's mode; fullscreen: exclusive at `display.resolution` |
-| `display.resolution` | WxH | the desktop's | fullscreen mode (the display's closest; with none chosen, a scaled Wayland desktop's own pixels, as borderless); in a window, the Options window's Resolution sets the window's size |
+| `display.resolution` | WxH | the desktop's | fullscreen mode (the display's closest; with none chosen, or a scaled Wayland desktop's own pixels, the desktop's mode as borderless); in a window, the Options window's Resolution sets the window's size |
 | `display.vsync` | off, on, adaptive | on | present mode: immediate (else mailbox), FIFO, FIFO relaxed; FIFO when the surface lacks one |
 | `display.max_fps` | -1, 0, 10 .. 1000 | 0 | frame cap; 0 none, -1 Auto (note 3) |
 | `display.background_fps` | -1, 0, 1 .. 1000 | 30 | frame cap while another window has the focus (note 4) |

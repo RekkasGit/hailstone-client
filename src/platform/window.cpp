@@ -1,9 +1,11 @@
 #include "platform/window.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <iterator>
 #include <stdexcept>
+#include <string_view>
 
 #include <SDL3/SDL.h>
 
@@ -808,9 +810,24 @@ void Window::raise_focused() {
     if (!SDL_RaiseWindow(window_)) log::warn("window: could not raise it: {}", SDL_GetError());
 }
 
-bool fullscreen_at_desktop_mode(std::string_view video_driver, float desktop_density, DisplayMode size) {
+namespace {
+constexpr std::string_view kWaylandDriver = "wayland"; // SDL_GetCurrentVideoDriver's name for it
+
+std::string_view current_video_driver() {
+    const char* driver = SDL_GetCurrentVideoDriver();
+    return driver ? driver : "";
+}
+} // namespace
+
+bool is_desktop_pixels(DisplayMode size, DisplayMode desktop, float density) {
+    return std::fabs(static_cast<float>(size.width) - static_cast<float>(desktop.width) * density) < density &&
+           std::fabs(static_cast<float>(size.height) - static_cast<float>(desktop.height) * density) < density;
+}
+
+bool fullscreen_at_desktop_mode(std::string_view video_driver, DisplayMode desktop, float density, DisplayMode size) {
+    if (video_driver != kWaylandDriver || density <= 1.0f) return false;
     const bool chosen = size.width > 0 && size.height > 0;
-    return !chosen && video_driver == "wayland" && desktop_density > 1.0f;
+    return !chosen || is_desktop_pixels(size, desktop, density);
 }
 
 WindowMode window_mode_of(bool fills_screen, bool named_mode, bool asked_fullscreen) {
@@ -838,17 +855,19 @@ void Window::set_mode(WindowMode mode, DisplayMode size) {
         SDL_SetWindowFullscreenMode(window_, nullptr); // the desktop's mode
     } else {
         SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
-        const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(display);
-        const char* driver = SDL_GetCurrentVideoDriver();
-        const bool at_desktop =
-            fullscreen_at_desktop_mode(driver ? driver : "", desktop ? desktop->pixel_density : 1.0f, size);
+        const auto at_desktop = [&](DisplayMode m) {
+            return fullscreen_at_desktop_mode(current_video_driver(), desktop_mode(), desktop_density(), m);
+        };
+        const bool names_mode = !at_desktop(size);
         if (size.width <= 0 || size.height <= 0) {
             DisplayMode d = desktop_mode();
             size = d;
         }
         SDL_DisplayMode closest;
-        if (!at_desktop &&
-            SDL_GetClosestFullscreenDisplayMode(display, size.width, size.height, size.refresh, true, &closest))
+        // The closest mode to another size can be the one of all the desktop's pixels, too.
+        if (names_mode &&
+            SDL_GetClosestFullscreenDisplayMode(display, size.width, size.height, size.refresh, true, &closest) &&
+            !at_desktop({closest.w, closest.h, closest.refresh_rate}))
             SDL_SetWindowFullscreenMode(window_, &closest);
         else
             SDL_SetWindowFullscreenMode(window_, nullptr);
@@ -877,6 +896,15 @@ DisplayMode Window::desktop_mode() const {
     const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window_));
     if (!m) return {1920, 1080, 60.0f};
     return {m->w, m->h, m->refresh_rate};
+}
+
+float Window::desktop_density() const {
+    const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window_));
+    return m && m->pixel_density > 0.0f ? m->pixel_density : 1.0f;
+}
+
+bool Window::is_desktop_resolution(DisplayMode size) const {
+    return is_desktop_pixels(size, desktop_mode(), current_video_driver() == kWaylandDriver ? desktop_density() : 1.0f);
 }
 
 } // namespace hailstone::platform
