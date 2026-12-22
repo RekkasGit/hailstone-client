@@ -281,6 +281,22 @@ TEST_CASE("UI packs (modern): the hidden Box Set window makes no garbage each fr
     CHECK(unchanged <= none + 256);
 }
 
+namespace {
+
+// The tab names of every tab bar drawn on the last frame, in their order.
+std::vector<std::string> drawn_tabs() {
+    std::vector<std::string> names;
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    for (int i = 0; i < g.TabBars.GetMapSize(); ++i) {
+        ImGuiTabBar* bar = g.TabBars.TryGetMapData(i);
+        if (!bar || bar->PrevFrameVisible < g.FrameCount - 1) continue;
+        for (ImGuiTabItem& tab : bar->Tabs) names.emplace_back(ImGui::TabBarGetTabName(bar, &tab));
+    }
+    return names;
+}
+
+} // namespace
+
 TEST_CASE("UI packs: the Box Set window shows the server's sets with their ticks, and reads them only while shown") {
     for (const char* pack : {"modern", "gamepad"}) {
         CAPTURE(pack);
@@ -313,9 +329,15 @@ TEST_CASE("UI packs: the Box Set window shows the server's sets with their ticks
         launch.set = "Raid";
         launch.rows = {{"main", "Mainchar", "World", "", "inWorld", "", true, true, 1},
                        {"alt1", "Altone", "World", "", "loggingIn", "", false, true, 1}};
+        // (modern: the sets alone, one tab)
+        if (std::string_view(pack) == "modern")
+            CHECK(drawn_tabs() == std::vector<std::string>{"Start characters"});
         s.host.box_launch = &launch;
         s.frames(3);
         CHECK(no_errors());
+        // the logged in characters first, while there are any
+        if (std::string_view(pack) == "modern")
+            CHECK(drawn_tabs() == std::vector<std::string>{"Logged in characters", "Start characters"});
         // a box in the world, from a normal login: its Attach greyed out
         ui::BoxLaunchRow box{"alt2", "Alttwo", "World", "", "inWorld", "", false, true};
         box.headless = true;

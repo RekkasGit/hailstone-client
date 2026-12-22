@@ -1,9 +1,10 @@
 -- Box Set (gamepad pack): Hailstone's own BoxLaunchWnd, from More and the EQ menu. Two pages, LB / RB between them.
--- Sets (hs.BoxSets): the server's box sets, X the next one; its characters, A ticks one (the ticks start from the
--- set's own and are not saved; one already online, or this window's, is greyed out), Y starts the ticked ones, each in
--- a window of its own. Playing: the box set launched from this window (hs.BoxLaunch, app/box_launcher.h), one row a
--- window with its state. A brings the window to the front (or starts one that ended again), X closes it, Y stops
--- starting more.
+-- Logged in characters (first while there are any): the box set launched from this window (hs.BoxLaunch,
+-- app/box_launcher.h), one row a window with its state. A brings the window to the front or attaches to a box (or
+-- starts one that ended again), X closes it, Y stops starting more.
+-- Start characters (hs.BoxSets): the server's box sets, X the next one; its characters, A ticks one (the ticks start
+-- from the set's own and are not saved; one already online, or this window's, is greyed out), Y starts the ticked
+-- ones, each in a window of its own, and moves to the logged in characters.
 local API = hs.UI
 local T = dofile("lib/theme.lua")
 local W = dofile("lib/window.lua")
@@ -63,9 +64,10 @@ local function drawSets(p, x0, y0, y1, cw)
 end
 
 -- RT's command on a launch row (step 4b): Camp on a box in the world, Enter world on one at character select whose
--- entry names a character; nil when it has none (a window, a box this window does not reach).
+-- entry names a character; nil when it has none (a window). A box this window does not reach over the link hears it
+-- through its command file.
 local function rowCommand(r)
-  if not (r and r.headless and r.linked) then return nil end
+  if not (r and r.headless and r.running) then return nil end
   if r.state == "inWorld" then return "camp", "Camp" end
   if r.state == "characterSelect" and r.setCharacter ~= "" then return "enter", "Enter world" end
   return nil
@@ -77,7 +79,7 @@ local function drawPlaying(v, x0, y0, y1, cw)
   local visible = math.max(1, math.floor((y1 - y0 + T.px(10)) / (T.px(rowH) + T.px(10))))
   if #rows == 0 then
     T.font(20)
-    T.draw(x0, y0 + T.px(10), "No box set was started from this window: start one on the Sets page.", C.faint)
+    T.draw(x0, y0 + T.px(10), "No box set was started from this window: start one on the Start characters page.", C.faint)
     T.unfont()
     ui.Dummy(0, 0)
     return
@@ -98,7 +100,9 @@ local function drawPlaying(v, x0, y0, y1, cw)
     T.unfont()
   end, function(i)
     local r = rows[i]
-    if r.running then API.pregame.BoxLaunchDo("focus", i)
+    if r.running and r.headless and not v.canAttach then
+      -- (attaching needs a display login: this window plays a character of its own)
+    elseif r.running then API.pregame.BoxLaunchDo("focus", i)
     elseif not r.self then API.pregame.BoxLaunchDo("relaunch", i) end
   end)
   if row then
@@ -135,19 +139,21 @@ ui.window("Box Set", function()
   local subtitle, hints
   if page == 1 then
     local name = p.sets[p.selected] or ""
-    subtitle = p.blocked ~= "" and "Sets" or string.format("Sets: %s, %d ticked", name, p.ticked)
+    subtitle = p.blocked ~= "" and "Start characters" or string.format("Start characters: %s, %d ticked", name, p.ticked)
     if #p.missing > 0 then subtitle = subtitle .. " (no saved password for " .. table.concat(p.missing, ", ") .. ")" end
-    hints = { { "a", "Tick" }, { "lb", "Playing" }, { "b", "Close" } }
+    hints = { { "a", "Tick" }, { "lb", "Logged in" }, { "b", "Close" } }
     if #p.sets > 1 then table.insert(hints, 2, { "x", "Next set" }) end
     if p.ticked > 0 and #p.missing == 0 then table.insert(hints, 2, { "y", "Start" }) end
   else
     local rows = v and v.rows or {}
-    subtitle = v and string.format("%s: %d of %d in the world", v.set, v.inWorld, #rows) or "Nothing playing"
-    hints = { { "a", "Focus or attach / start again" }, { "x", "Close it" }, { "b", "Close" } }
+    subtitle = v and string.format("Logged in characters: %s, %d of %d in the world", v.set, v.inWorld, #rows)
+      or "No logged in characters"
+    hints = { { "a", v and not v.canAttach and "Focus / start again" or "Focus or attach / start again" },
+      { "x", "Close it" }, { "b", "Close" } }
     local _, label = rowCommand(focusedRow and rows[focusedRow])
     if label then table.insert(hints, 3, { "rt", label }) end
     if v and v.queued then table.insert(hints, 3, { "y", "Stop starting" }) end
-    if p then table.insert(hints, 3, { "lb", "Sets" }) end
+    if p then table.insert(hints, 3, { "lb", "Start characters" }) end
   end
   if W.begin("Box Set", { w = 1300, h = 900, title = "Box Set", subtitle = subtitle, hints = hints }) then
     local x0, y0, x1, y1, cw = W.area()

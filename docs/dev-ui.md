@@ -1653,6 +1653,8 @@ when they arrive. The player can type a name while waiting. Create requires 4 to
     entering the world, in the world, at the login screen, closed, crashed), Focus, Close, Skip and Start again, with
     Stop (start no more) and Close all. It shows on the Playing tab and in BoxLaunchWnd (the EQ menu's Box Set row),
     which opens by itself in the world while windows still wait. Started windows open without taking the focus.
+    BoxLaunchWnd has two tabs (two pages, LB / RB, on the Gamepad interface): **Logged in characters**, the launch,
+    first while there is one, and **Start characters**, the sets below; Start moves to the first.
   - **Starting from the world** (`hs.BoxSets`, `hs.BoxSetsDo`): BoxLaunchWnd also lists the server's box sets. Pick
     one (it opens on the set holding this window's account) and tick its characters, then Start launches the ticked
     ones, each in a window of its own, with the set's pacing, grid, background frame rate and relaunch. The ticks
