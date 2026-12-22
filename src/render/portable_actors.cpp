@@ -49,6 +49,7 @@
 #include "render/point_shadows.h"
 #include "render/renderer.h"
 #include "render/scene_lighting.h"
+#include "render/texture_prepare.h"
 
 namespace hailstone::render {
 namespace {
@@ -71,8 +72,7 @@ struct Look {
 // One image a part reads (render::ActorTextureRef), shared by every mesh naming it: RGBA8, its first level, until it
 // goes up; then its handle and its slot in the frame's texture table (rhi::Actors::textures).
 struct Texture {
-    assets::Image pixels;
-    bool color = true; // a colour image (the host builds its mips: Renderer::material_texture), else data, one level
+    assets::Image pixels; // prepared (render/texture_prepare.h): drawn as they are, RGBA8 or BC
     rhi::Texture handle;
     std::uint32_t slot = 0;
 };
@@ -328,8 +328,9 @@ struct Geometry {
     std::shared_ptr<cpu::Mesh> cpu;
 };
 
-// What a texture reference reads, as ActorRenderer::read_texture reads it, as RGBA8 at its first level with its colour
-// key taken out (or made opaque), as UploadBatch prepares a colour texture; nullopt when it is not there.
+// What a texture reference reads, as ActorRenderer::read_texture reads and prepares it (render/texture_prepare.h, the
+// chain built on the CPU): its stored levels where they are drawn as they are (a pack's BC), else RGBA8 with its colour
+// key taken out (or made opaque) and its chain built; nullopt when it is not there.
 std::optional<assets::Image> read_image(const Library& library, const ActorTextureRef& ref) {
     const std::string_view archive = ref.item_archive ? *ref.item_archive : std::string_view{};
     std::optional<assets::Image> image;
@@ -340,12 +341,9 @@ std::optional<assets::Image> read_image(const Library& library, const ActorTextu
     } else {
         image = library.texture(ref.name, ref.masked, nullptr, archive);
     }
-    if (!image || image->mips.empty() || !image->width || !image->height) return std::nullopt;
-    image->mips.resize(1);
-    if (image->format != assets::PixelFormat::RGBA8) *image = assets::to_rgba8(*image);
-    if (image->mips.front().size() != std::size_t{image->width} * image->height * 4) return std::nullopt;
-    if (ref.use == TextureUse::OpaqueColor) assets::make_opaque(*image);
-    else if (ref.use == TextureUse::Color) assets::remove_color_key(*image);
+    if (!image || !texture_image_complete(*image)) return std::nullopt;
+    if (auto prepared = prepare_texture_image(*image, ref.map ? TextureUse::Data : ref.use, false))
+        image = std::move(prepared);
     return image;
 }
 
@@ -370,7 +368,6 @@ struct Loader {
         }
         auto texture = std::make_shared<Texture>();
         texture->pixels = std::move(*image);
-        texture->color = ref.use != TextureUse::Data;
         entry = texture;
         return texture;
     }
@@ -631,10 +628,7 @@ struct PortableActors::State {
         for (auto& [key, texture] : shape->textures) {
             (void)key;
             if (!texture || texture->handle.id) continue;
-            const auto& pixels = texture->pixels;
-            const auto handle = texture->color
-                                    ? renderer.material_texture(pixels.width, pixels.height, pixels.mips.front())
-                                    : renderer.texture(pixels.width, pixels.height, pixels.mips.front());
+            const auto handle = renderer.image(texture->pixels);
             texture->handle = handle;
             texture->slot = take_slot(handle);
             uploads.push_back({texture, {}, {}, handle, texture->slot});

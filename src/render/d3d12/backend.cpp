@@ -283,6 +283,20 @@ struct Pipelines {
     }
 };
 
+// Every BC format is required at feature level 11_0, so none is refused here.
+DXGI_FORMAT texture_format(TextureFormat format) {
+    switch (format) {
+    case TextureFormat::RGBA8: return kColor;
+    case TextureFormat::BC1: return DXGI_FORMAT_BC1_UNORM;
+    case TextureFormat::BC2: return DXGI_FORMAT_BC2_UNORM;
+    case TextureFormat::BC3: return DXGI_FORMAT_BC3_UNORM;
+    case TextureFormat::BC4: return DXGI_FORMAT_BC4_UNORM;
+    case TextureFormat::BC5: return DXGI_FORMAT_BC5_UNORM;
+    case TextureFormat::BC7: return DXGI_FORMAT_BC7_UNORM;
+    }
+    fail("unknown texture format");
+}
+
 bool valid_size(UINT width, UINT height) {
     constexpr UINT limit = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
     return width && height && width <= limit && height <= limit;
@@ -453,7 +467,7 @@ public:
     ~Renderer();
     Device api{};
     Buffer buffer(BufferKind kind, const void* data, UINT64 bytes);
-    Texture texture(UINT width, UINT height, const std::uint8_t* const* levels, UINT count);
+    Texture texture(DXGI_FORMAT format, UINT width, UINT height, const std::uint8_t* const* levels, UINT count);
     void release(UINT64 id, bool texture) noexcept;
     Status submit(const Frame& frame);
 
@@ -980,29 +994,33 @@ Buffer Renderer::buffer(BufferKind kind, const void* data, UINT64 bytes) {
     return {upload(stored, buffer_desc(bytes), std::move(job))};
 }
 
-Texture Renderer::texture(UINT width, UINT height, const std::uint8_t* const* levels, UINT count) {
+Texture Renderer::texture(DXGI_FORMAT format, UINT width, UINT height, const std::uint8_t* const* levels, UINT count) {
     if (!valid_size(width, height) || !levels || !count ||
-        count > static_cast<UINT>(std::bit_width(std::max(width, height)))) fail("invalid RGBA mip chain");
+        count > static_cast<UINT>(std::bit_width(std::max(width, height)))) fail("invalid texture mip chain");
+    // A block format's top level is whole blocks (D3D12 requires it); its smaller levels are padded by the copy.
+    if (format != kColor && (width % 4 || height % 4)) fail("block texture is not a multiple of four");
     for (UINT i = 0; i < count; ++i)
-        if (!levels[i]) fail("missing RGBA mip data");
+        if (!levels[i]) fail("missing texture mip data");
     if (free_views_.empty()) fail("texture descriptor capacity exceeded");
-    auto desc = image_desc(width, height, kColor);
+    auto desc = image_desc(width, height, format);
     desc.MipLevels = static_cast<UINT16>(count);
     Upload job{};
     job.levels = count;
     if (count > 1) job.chain = std::make_unique<D3D12_PLACED_SUBRESOURCE_FOOTPRINT[]>(count);
     auto* layouts = job.chain ? job.chain.get() : &job.footprint;
+    // Rows as the source holds them: texel rows for RGBA8, rows of 4x4 blocks for a block format.
+    const auto rows = std::make_unique<UINT[]>(count);
+    const auto row_bytes = std::make_unique<UINT64[]>(count);
     UINT64 bytes = 0;
-    device_->GetCopyableFootprints(&desc, 0, count, 0, layouts, nullptr, nullptr, &bytes);
+    device_->GetCopyableFootprints(&desc, 0, count, 0, layouts, rows.get(), row_bytes.get(), &bytes);
     if (!bytes || bytes == UINT64_MAX) fail("invalid texture copy layout");
     job.staging = acquire_buffer(bytes, D3D12_HEAP_TYPE_UPLOAD);
     for (UINT i = 0; i < count; ++i) {
         const auto& layout = layouts[i];
-        const auto& level = layout.Footprint;
-        const auto row = std::size_t{level.Width} * 4;
+        const auto row = static_cast<std::size_t>(row_bytes[i]);
         auto* dst = static_cast<std::byte*>(job.staging.mapped) + layout.Offset;
-        for (std::size_t y = 0; y < level.Height; ++y)
-            std::memcpy(dst + y * level.RowPitch, levels[i] + y * row, row);
+        for (std::size_t y = 0; y < rows[i]; ++y)
+            std::memcpy(dst + y * layout.Footprint.RowPitch, levels[i] + y * row, row);
     }
     return {upload(Kind::Texture, desc, std::move(job))};
 }
@@ -1527,7 +1545,7 @@ Device* create(const DeviceOptions& options, Error& error) {
                 return guarded(e, Buffer{}, [&] { return static_cast<Renderer*>(self)->buffer(kind, data, bytes); });
             },
             [](void* self, std::uint32_t w, std::uint32_t h, const std::uint8_t* pixels, Error& e) {
-                return guarded(e, Texture{}, [&] { return static_cast<Renderer*>(self)->texture(w, h, &pixels, 1); });
+                return guarded(e, Texture{}, [&] { return static_cast<Renderer*>(self)->texture(kColor, w, h, &pixels, 1); });
             },
             [](void* self, Buffer b) { static_cast<Renderer*>(self)->release(b.id, false); },
             [](void* self, Texture t) { static_cast<Renderer*>(self)->release(t.id, true); },
@@ -1536,7 +1554,15 @@ Device* create(const DeviceOptions& options, Error& error) {
             },
             [](void* self, std::uint32_t w, std::uint32_t h, const std::uint8_t* const* levels,
                std::uint32_t count, Error& e) {
-                return guarded(e, Texture{}, [&] { return static_cast<Renderer*>(self)->texture(w, h, levels, count); });
+                return guarded(e, Texture{}, [&] {
+                    return static_cast<Renderer*>(self)->texture(kColor, w, h, levels, count);
+                });
+            },
+            [](void* self, TextureFormat format, std::uint32_t w, std::uint32_t h, const std::uint8_t* const* levels,
+               std::uint32_t count, Error& e) {
+                return guarded(e, Texture{}, [&] {
+                    return static_cast<Renderer*>(self)->texture(texture_format(format), w, h, levels, count);
+                });
             },
         };
         return &renderer.release()->api;

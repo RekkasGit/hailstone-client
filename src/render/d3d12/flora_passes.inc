@@ -63,6 +63,7 @@ void Renderer::prepare_flora(const Frame& frame, Slot& slot, UINT samples) {
                 const auto& texture = resources_[static_cast<UINT>(f->textures[i].id)];
                 image = texture.storage.gpu.Get();
                 desc.Texture2D.MipLevels = image->GetDesc().MipLevels;
+                desc.Format = image->GetDesc().Format; // RGBA8 or a block format (rhi::TextureFormat)
             }
             device_->CreateShaderResourceView(image, &desc, view(kFloraPictures + i));
             flora_pictures_[i] = i < f->texture_count ? f->textures[i].id : 0;

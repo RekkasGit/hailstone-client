@@ -149,6 +149,7 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
         if (id) {
             image = resources_[static_cast<UINT>(id)].storage.gpu.Get();
             desc.Texture2D.MipLevels = image->GetDesc().MipLevels;
+            desc.Format = image->GetDesc().Format; // RGBA8 or a block format (rhi::TextureFormat)
         }
         device_->CreateShaderResourceView(image, &desc, view(images + i));
         made[i] = id;

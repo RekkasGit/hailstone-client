@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 10; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 11; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -25,6 +25,9 @@ static_assert(sizeof(Error) == 512);
 // module's shaders read as they are (a multiple of four): a character mesh's vertices (render::ActorVertex,
 // Actors::kVertexBytes each), the zone's light grid (Actors::grid).
 enum class BufferKind : std::uint32_t { Vertex, Index, FrameVertex, FrameIndex, Raw };
+// An image's pixels (Device::image): RGBA8, or a block format of 4x4 texels, each level rows of blocks, tightly packed
+// (BC1 and BC4 eight bytes a block, the others sixteen). The values are assets::PixelFormat's.
+enum class TextureFormat : std::uint32_t { RGBA8, BC1, BC2, BC3, BC4, BC5, BC7 };
 enum class Blend : std::uint32_t { Opaque, Cutout, Alpha, Additive, Overlay };
 
 struct DeviceOptions {
@@ -254,6 +257,11 @@ struct Device {
     // Each dimension halves (floor), stopping at one. All data is borrowed.
     Texture (*mipped_texture)(void*, std::uint32_t width, std::uint32_t height,
                               const std::uint8_t* const* levels, std::uint32_t count, Error&) = nullptr;
+    // Optional: an image as it is stored, `count` levels in `format` (TextureFormat), level zero first, each dimension
+    // halving (floor) down to one; a block format's level zero is a multiple of four on both sides. The levels are
+    // drawn as they are (their chain built by the host). Without it the host decodes a block format to RGBA8.
+    Texture (*image)(void*, TextureFormat, std::uint32_t width, std::uint32_t height,
+                     const std::uint8_t* const* levels, std::uint32_t count, Error&) = nullptr;
 };
 
 // What the host opens the window for. It does so before the device exists.

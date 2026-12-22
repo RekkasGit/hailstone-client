@@ -97,7 +97,7 @@ What it leaves out or does more simply:
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No cached HUD, no 3D item previews. Nameplates are hidden by the cached line of sight, not by depth |
-| Cost | Textures (and each character mesh's vertices) are kept in memory for a lost device. Characters are drawn part by part, as with Vulkan, without its culling of back faces |
+| Cost | Textures (BC as they are, and each character mesh's vertices) are kept in memory for a lost device. Characters are drawn part by part, as with Vulkan, without its culling of back faces |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
 (docs/research/device-loss.md). The exceptions are each frame's own buffers (`rhi::BufferKind::FrameVertex` and
@@ -144,7 +144,10 @@ CPU (`actor_lamp_constants`). `HAILSTONE_SHADOW_LEVEL_ZERO` takes actor.frag's s
 (`GL_EXT_texture_shadow_lod`): FXC refuses one with derivatives in the lamps' loops, and the maps have one level. A
 module says it draws `rhi::Actors` with `rhi::kDrawsActors` (`rhi::Backend::features`); one without it (the OpenGL
 one) is given the characters as draws, skinned on the CPU (`PortableActors::draws`). The textures' range needs resource binding tier 2; on tier 1 the characters are not drawn
-(logged once). The scene's own shaders are in
+(logged once). Their textures go up as the Vulkan renderer prepares them (`render/texture_prepare.h`: the colour key
+out, the mip chain built on the CPU) through `Renderer::image`, a texture pack's BC images in their own format
+(`rhi::Device::image`, `rhi::TextureFormat`); a module without that call, or a BC image whose top level is not whole
+4 x 4 blocks, gets it decoded to RGBA8. The scene's own shaders are in
 `src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
 machine but the driver's own pipelines.
 

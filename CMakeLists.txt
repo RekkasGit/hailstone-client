@@ -267,6 +267,7 @@ add_library(hailstone_runtime SHARED
   src/render/spirv_file.cpp
   src/render/smaa.cpp
   src/render/temporal.cpp
+  src/render/texture_prepare.cpp
   src/render/tree_impostor.cpp
   src/render/upscaler_settings.cpp
   src/render/weather_look.cpp

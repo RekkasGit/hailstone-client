@@ -7,6 +7,10 @@
 
 #include "render/rhi.h"
 
+namespace hailstone::assets {
+struct Image;
+}
+
 namespace hailstone::render {
 
 // One owner for a draw-list module's device and its resource names. Names in scene batches and
@@ -31,6 +35,11 @@ public:
     rhi::Buffer raw(std::span<const std::byte> bytes);
     rhi::Texture texture(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba);
     rhi::Texture material_texture(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba);
+    // An image as it is stored: RGBA8 or a BC format, its levels drawn as they are (prepared already, as
+    // render/texture_prepare.h prepares them) and kept for a reset. A module with rhi::Device::image takes it in its own
+    // format; else a BC image is decoded to RGBA8 here, its chain uploaded where the module takes one (mipped_texture).
+    // Throws std::invalid_argument for an incomplete image (render::texture_image_complete).
+    rhi::Texture image(const assets::Image& image);
     bool has_texture(rhi::Texture texture) const;
     void release(rhi::Buffer buffer);
     void release(rhi::Texture texture);

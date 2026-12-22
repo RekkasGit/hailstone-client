@@ -12,6 +12,7 @@
 
 #include "assets/texture.h"
 #include "render/device_status.h"
+#include "render/texture_prepare.h"
 
 namespace hailstone::render {
 namespace {
@@ -41,7 +42,10 @@ struct Resource {
     std::uint64_t native = 0;
     bool material = false;
     std::uint32_t lowest = 0, highest = 0;
+    assets::Image image; // Renderer::image's, its levels in place of `data`
 };
+
+bool block_format(assets::PixelFormat format) { return format != assets::PixelFormat::RGBA8; }
 
 } // namespace
 
@@ -60,8 +64,32 @@ struct Renderer::State {
         create();
     }
 
+    static void upload_image(rhi::Device& target, Resource& r, rhi::Error& error) {
+        const assets::Image* image = &r.image;
+        const bool blocks = block_format(image->format);
+        assets::Image decoded;
+        // D3D12 takes a block format only when level zero is whole blocks; anything else is decoded first.
+        if (blocks && (!target.image || r.width % 4 || r.height % 4)) {
+            decoded = assets::to_rgba8(*image);
+            image = &decoded;
+        }
+        std::array<const std::uint8_t*, 32> levels{};
+        for (std::size_t i = 0; i < image->mips.size(); ++i)
+            levels[i] = reinterpret_cast<const std::uint8_t*>(image->mips[i].data());
+        const auto count = static_cast<std::uint32_t>(image->mips.size());
+        if (target.image)
+            r.native = target.image(target.self, static_cast<rhi::TextureFormat>(image->format), r.width, r.height,
+                                    levels.data(), count, error).id;
+        else if (count > 1 && target.mipped_texture)
+            r.native = target.mipped_texture(target.self, r.width, r.height, levels.data(), count, error).id;
+        else
+            r.native = target.texture(target.self, r.width, r.height, levels[0], error).id;
+    }
+
     static void upload(rhi::Device& target, Resource& r, rhi::Error& error) {
-        if (r.material && target.mipped_texture && (r.width > 1 || r.height > 1)) {
+        if (!r.image.mips.empty()) {
+            upload_image(target, r, error);
+        } else if (r.material && target.mipped_texture && (r.width > 1 || r.height > 1)) {
             // Use the same linear-light filter and cutout coverage as full Vulkan.
             // Retain only level zero for a device restart.
             assets::Image image;
@@ -344,6 +372,15 @@ rhi::Texture Renderer::material_texture(std::uint32_t width, std::uint32_t heigh
     r.height = height;
     r.material = true;
     r.data.assign(rgba.begin(), rgba.end());
+    return {state_->add(std::move(r))};
+}
+rhi::Texture Renderer::image(const assets::Image& image) {
+    if (!texture_image_complete(image)) throw std::invalid_argument("Incomplete renderer image");
+    static_assert(static_cast<std::uint32_t>(assets::PixelFormat::BC7) == static_cast<std::uint32_t>(rhi::TextureFormat::BC7));
+    Resource r;
+    r.width = image.width;
+    r.height = image.height;
+    r.image = image;
     return {state_->add(std::move(r))};
 }
 bool Renderer::has_texture(rhi::Texture texture) const {

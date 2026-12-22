@@ -23,6 +23,7 @@
 
 #include "render/portable_effects.h"
 #include "assets/sky.h"
+#include "assets/texture.h"
 #include "assets/zone.h"
 #include "render/atmosphere.h"
 #include "render/clouds.h"
@@ -75,6 +76,11 @@ struct Recorder {
     std::vector<Texture> actor_textures;
     std::vector<std::byte> raw; // the last raw buffer's bytes
     Buffer raw_buffer{};
+    bool images = false; // offers Device::image
+    int image_calls = 0;
+    TextureFormat image_format{};
+    std::uint32_t image_width = 0;
+    std::vector<std::vector<std::uint8_t>> image_levels; // the last Device::image's levels
 
     bool reject_upload(Error& error) {
         ++uploads;
@@ -116,6 +122,24 @@ struct Recorder {
         return r.image;
     }
 
+    static Texture image_call(void* self, TextureFormat format, std::uint32_t w, std::uint32_t h,
+                              const std::uint8_t* const* levels, std::uint32_t count, Error& error) {
+        auto& r = *static_cast<Recorder*>(self);
+        if (r.reject_upload(error)) return {};
+        ++r.image_calls;
+        r.image_format = format;
+        r.image_width = w;
+        r.image_levels.clear();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto bytes = assets::mip_size(static_cast<assets::PixelFormat>(format), w, h);
+            r.image_levels.emplace_back(levels[i], levels[i] + bytes);
+            w = std::max(1u, w / 2);
+            h = std::max(1u, h / 2);
+        }
+        r.image = {r.next++};
+        return r.image;
+    }
+
     static Status submit(void* self, const Frame& frame, Error&) {
         auto& r = *static_cast<Recorder*>(self);
         const auto index = static_cast<std::size_t>(r.submits++);
@@ -149,6 +173,7 @@ struct Recorder {
             [](void* p, Texture t) { static_cast<Recorder*>(p)->freed_textures.push_back(t.id); },
             r.incomplete ? nullptr : submit
         };
+        if (r.images) r.device.image = image_call;
         return &r.device;
     }
 
@@ -307,6 +332,65 @@ TEST_CASE("Portable renderer: loss replays only live resources and retries once 
     CHECK_THROWS_AS(present(), std::runtime_error);
     CHECK(r.creates == 3);
     CHECK(r.submits == 6);
+}
+
+TEST_CASE("Portable renderer: an image goes up in its own format where the module takes it, else as RGBA8") {
+    // A white BC1 chain: colour 0 white, colour 1 black, every texel index 0.
+    assets::Image bc;
+    bc.width = bc.height = 4;
+    bc.format = assets::PixelFormat::BC1;
+    const std::vector<std::byte> block{std::byte{0xff}, std::byte{0xff}, {}, {}, {}, {}, {}, {}};
+    bc.mips = {block, block, block};
+
+    SUBCASE("a module without Device::image gets level zero decoded") {
+        Recorder r;
+        auto renderer = r.open();
+        const auto texture = renderer.image(bc);
+        CHECK(renderer.has_texture(texture));
+        CHECK(r.image_calls == 0);
+        CHECK((r.texels == std::vector<std::uint8_t>(64, 255)));
+    }
+    SUBCASE("a module with it gets the blocks, again after a reset") {
+        Recorder r;
+        r.images = true;
+        auto renderer = r.open();
+        (void)renderer.image(bc);
+        CHECK(r.image_calls == 1);
+        CHECK(r.image_format == TextureFormat::BC1);
+        CHECK(r.image_width == 4);
+        REQUIRE(r.image_levels.size() == 3);
+        CHECK(r.image_levels[2].size() == 8);
+        CHECK(r.image_levels[0][0] == 0xff);
+        renderer.restart(false);
+        CHECK(r.image_calls == 2);
+        CHECK(r.image_format == TextureFormat::BC1);
+        CHECK(r.image_levels.size() == 3);
+    }
+    SUBCASE("blocks not whole at level zero are decoded first") {
+        Recorder r;
+        r.images = true;
+        auto renderer = r.open();
+        assets::Image odd = bc;
+        odd.width = odd.height = 6;
+        odd.mips = {std::vector<std::byte>(32)};
+        for (std::size_t i = 0; i < 32; i += 8) odd.mips[0][i] = odd.mips[0][i + 1] = std::byte{0xff};
+        (void)renderer.image(odd);
+        CHECK(r.image_format == TextureFormat::RGBA8);
+        REQUIRE(r.image_levels.size() == 1);
+        CHECK((r.image_levels[0] == std::vector<std::uint8_t>(144, 255)));
+    }
+    SUBCASE("an incomplete image is refused before the module") {
+        Recorder r;
+        r.images = true;
+        auto renderer = r.open();
+        assets::Image cut = bc;
+        cut.mips[1].pop_back();
+        CHECK_THROWS_AS(renderer.image(cut), std::invalid_argument);
+        cut = bc;
+        cut.mips.push_back(block); // more levels than the chain has
+        CHECK_THROWS_AS(renderer.image(cut), std::invalid_argument);
+        CHECK(r.image_calls == 0);
+    }
 }
 
 TEST_CASE("Portable renderer: a frame's buffers reach the module as such, are checked, and come back as zeros") {
