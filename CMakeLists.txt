@@ -606,6 +606,7 @@ add_library(hailstone_engine STATIC
   src/app/qol_policy.cpp
   src/app/frame_bench.cpp
   src/app/viewer_crowd.cpp
+  src/app/view_tour.cpp
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp
   src/app/character_keys.cpp
@@ -1898,6 +1899,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/app_frame_work_test.cpp
     tests/frame_bench_test.cpp
     tests/viewer_crowd_test.cpp
+    tests/view_tour_test.cpp
     tests/frame_pace_test.cpp
     tests/config_save_debounce_test.cpp
     tests/device_loss_test.cpp

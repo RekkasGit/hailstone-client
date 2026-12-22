@@ -274,6 +274,8 @@ public:
     // it is drawn without the temporal upscaler (FSR 1 below a render scale of 1) and the history is dropped. Call
     // before begin_overlay.
     void set_temporal_view(const glm::mat4& view, const glm::mat4& proj) { temporal_view_ = TemporalView{view, proj}; }
+    // A fixed frame time for FSR 3.1 in place of the wall clock's (the viewer's --frame-dt).
+    void set_temporal_frame_seconds(float seconds) { temporal_frame_seconds_ = seconds; }
     // Drops the history at the next frame: what it holds is no longer on the screen (a new zone).
     void reset_history() { history_valid_ = false; }
     // The upscaler provider that made it through the device's creation (SceneOptions::upscaler External runs it), or
@@ -843,6 +845,7 @@ private:
     std::optional<std::uint32_t> finish_frame_gen(const FrameInfo& frame, bool readback, bool& synthesized);
     void composite_into(VkCommandBuffer cmd, std::uint32_t image_index, VkDescriptorSet set);
     std::chrono::steady_clock::time_point fsr3_last_{}; // the last FSR 3.1 frame's time (its frame time)
+    float temporal_frame_seconds_ = 0.0f; // > 0: set_temporal_frame_seconds'
     bool fsr3_fallback_logged_ = false;
     struct TemporalView {
         glm::mat4 view{1.0f};

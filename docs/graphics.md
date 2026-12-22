@@ -706,6 +706,29 @@ The labels are on whenever the extension is. They are constant strings, so recor
 nothing; a frame records a few dozen, or one per job when recorded on the workers. They change neither the picture
 nor what the validation layer reports.
 
+### Zone viewer: a tour of many stops
+
+`--tour FILE` draws many stops in one zone viewer run, so the zone is loaded once for all of them. It needs `--zone`,
+`--frame-dt` and the Vulkan renderer. One stop a line, `#` starts a comment:
+
+```
+TAG  X Y Z  YAW PITCH  HOUR  FRAMES  MODE  [stand] [pan=D] [fly=X,Y,Z] [shots=20,40,80]
+```
+
+- `MODE` `time` logs the stop as `--frames FRAMES` does (add `--gpu-timing` for the passes), between `tour: TAG begins`
+  and `tour: TAG ends`.
+- `MODE` `shot` saves `TAG.png` at the last frame, or `TAG-n.png` for each `n` in `shots=`, without dither. It is the
+  picture `--frames n` saves.
+- `stand`, `pan` and `fly` work as `--stand`, `--pan` and `--fly`. Everything else (size, shadows, upscaler) is one
+  choice for the run.
+
+Each stop starts as a new run does: the viewer makes the sky, particle and flora renderers again, drops the kept
+shadows and every history, and holds the clock until the temporal jitter and the 8-frame patterns are at their start.
+Plants still grow on worker threads, so a picture with grass can differ by whole plants from run to run, a still one
+too among trees at 40 frames; a tour and a single run do not reach the same plants (compare with `--no-grass`). Three things carry
+from stop to stop or are missing: adaptive GPU culling keeps its trial, a texture pack's streamed detail mips stay, and
+`HAILSTONE_FSR3_TIMING` logs no FSR 3.1 passes. Time and picture such stops one a run. Ray lighting is refused.
+
 ### Zone viewer: a crowd
 
 `--crowd N` (with `--lighting modern`; at most 1000) stands N NPCs in front of the zone viewer's camera, to measure

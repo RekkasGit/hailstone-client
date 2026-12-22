@@ -3210,6 +3210,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                 if (fsr3_last_.time_since_epoch().count() != 0)
                     fp.frame_seconds = std::chrono::duration<float>(now - fsr3_last_).count();
                 fsr3_last_ = now;
+                if (temporal_frame_seconds_ > 0.0f) fp.frame_seconds = temporal_frame_seconds_;
                 fp.reset = !keep;
                 // FSR's own RCAS stays off: the client's sharpens after the post pass (temporal_sharpening).
                 fp.sharpness = 0.0f;
