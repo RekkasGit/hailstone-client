@@ -1290,7 +1290,9 @@ int LoginDo(lua_State* L) {
 //   rows {username, character, world, tag, state ("waiting", "starting", "loggingIn", "retrying", "serverSelect",
 //   "characterSelect", "entering", "inWorld", "camping", "atLogin", "exited", "crashed"), note, self (this window), running,
 //   headless (a headless box: "focus" shows it here), shown (this window shows it), linked (a headless box this
-//   window reaches: "camp" and "enter" work), setCharacter (the set's entry's character, "" none), launches}.
+//   window reaches: "camp" and "enter" work), attachable ("focus" attaches to it now: a running box in the world,
+//   not shown, from a display login; ui::box_attach_row), setCharacter (the set's entry's character, "" none),
+//   launches}.
 int BoxLaunch(lua_State* L) {
     UiHost& h = host_of(L);
     if (!h.box_launch || plugin_window() || !h.trusted_ui) {
@@ -1321,6 +1323,7 @@ int BoxLaunch(lua_State* L) {
             o.boolean("headless", r.headless);
             o.boolean("shown", r.shown);
             o.boolean("linked", r.linked);
+            o.boolean("attachable", ui::box_attach_row(v, r.character) == static_cast<int>(i));
             o.str("setCharacter", r.set_character);
             o.integer("launches", r.launches);
             o.close(i);

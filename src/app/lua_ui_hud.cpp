@@ -18,6 +18,7 @@
 #include "app/actions_ui.h"
 #include "app/lua_ui_values.h"
 #include "app/lua_ui_windows.h"
+#include "ui/dev_screens.h"
 #include "core/ascii_case.h"
 #include "game/accessibility.h"
 #include "game/augments.h"
@@ -183,6 +184,8 @@ std::vector<UiHost::MenuRow> group_role_rows(UiHost& host, const std::string& na
 bool open_member_roles(UiHost& host, const std::string& name, float x, float y) {
     auto rows = group_role_rows(host, name);
     if (rows.empty()) return false;
+    // Hailstone's own, first: a member played by a box this window can show is attached to.
+    if (auto attach = box_attach_menu_row(host, name)) rows.insert(rows.begin(), std::move(*attach));
     UiHost::MenuRow heading;
     heading.text = name;
     heading.enabled = false;
@@ -1122,6 +1125,21 @@ private:
 };
 
 } // namespace
+
+std::optional<UiHost::MenuRow> box_attach_menu_row(UiHost& host, const std::string& name) {
+    // The display's "box_attachable" option (ClientApp::option_value): its own here, or, in a shown box's windows, the
+    // display's as it sent it (app/box_options.h). Setting it to a choice attaches the display to that box.
+    if (!host.option_choices || !host.set_option) return std::nullopt;
+    const auto names = host.option_choices("box_attachable");
+    const auto found = std::ranges::find_if(names, [&](const std::string& n) { return iequals(n, name); });
+    if (found == names.end()) return std::nullopt;
+    UiHost::MenuRow attach;
+    attach.text = "Attach to " + name;
+    attach.act = [&host, index = static_cast<int>(found - names.begin())] {
+        if (host.set_option) host.set_option("box_attachable", index);
+    };
+    return attach;
+}
 
 static bool hot_spell_out_of_range(const net::GameConnection& conn, const game::SpellData& spell) {
     // Only cue a known recipient. Types that choose the caster, a ground point or an NPC's owner need their own

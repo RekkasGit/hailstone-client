@@ -24,6 +24,22 @@ local STATE_COLOR = {
 local function do_(action, i) return hs.UI.pregame.BoxLaunchDo(action, i) end
 
 function BL.StateText(state) return BL.STATE[state] or state end
+
+-- Attaches the display to the box that plays `name` (a group or raid member's double click), when it can show it now
+-- (a running box in the world, not shown, from a display login). Through the display's "box_attachable" option, so
+-- it works in a shown box's own windows too (the group and raid windows are the box's): the box passes it on.
+-- True when it asked.
+function BL.AttachTo(name)
+  if not name or name == "" then return false end
+  local settings = hs.UI.settings
+  for i, n in ipairs(settings.OptionChoices("box_attachable") or {}) do
+    if n:lower() == name:lower() then
+      settings.SetOption("box_attachable", i - 1)
+      return true
+    end
+  end
+  return false
+end
 function BL.StateColor(state) return C[STATE_COLOR[state] or "muted"] or C.muted end
 
 function BL.Summary(v, s)

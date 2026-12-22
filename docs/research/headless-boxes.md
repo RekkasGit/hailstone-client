@@ -504,6 +504,15 @@ another window started included, once a display login has taken it in). `/hsbox`
 (`kDisplayWords`): typed while a box is shown, it stays the window's. The window answers in its chat, or in its log at
 the login screen.
 
+The group and raid windows do the same for a member a box plays: a double click attaches to it, and the member's menu
+(the group's role menu, `open_member_roles`, and the raid's member menu; `box_attach_menu_row`) has Attach to at the
+top. Both go through the display's `box_attachable` option (`ClientApp::option_value`): its choices name each launch
+row's character when `ui::box_attach_row` finds it attachable now (a running headless box in the world, not shown,
+from a display login), "" for the other rows, and setting it to a row attaches to that row, checked again and run at
+the next frame. While a box is shown its group and raid windows are the box's, so they read and set that option
+through the display's options (app/box_options.h), as the Options window does: the box watches it from the attach,
+and the display checks the row again, since a box's list can be up to two seconds old.
+
 ### Switching with /foreground
 
 In a full client `/foreground` raises the game's window with the focus (MQ's command; docs/commands.md). Scripts use

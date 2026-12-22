@@ -504,6 +504,9 @@ void chat_open_tell(const std::string& name);
 // in the zone, through the same commands as /tell, /invite, /raidinvite, a click with nothing on the cursor and
 // /inspect, so each keeps their checks and messages.
 std::vector<UiHost::MenuRow> player_menu_rows(UiHost& host, std::uint32_t spawn_id);
+// Hailstone's own: "Attach to <name>" for a group or raid member a box plays, when this window can show that box now
+// (ui::box_attach_row); its click asks for the Box Set window's Attach, run at the next frame. nullopt otherwise.
+std::optional<UiHost::MenuRow> box_attach_menu_row(UiHost& host, const std::string& name);
 // Opens it at x, y. False when it did not open: not such a player, or context menus off (UiHost::context_menus).
 bool open_player_menu(UiHost& host, std::uint32_t spawn_id, float x, float y);
 // A right click on an item (CInvSlot::HandleRButtonUp): a bag opens or closes its container window, anything else

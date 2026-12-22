@@ -930,6 +930,9 @@ void BoxLogin::update() {
             ui_api_->begin_frame(false);
         }
         // The display's options the windows read this frame and never had: asked for together (app/box_options.h).
+        // The boxes the display can attach to (its "box_attachable"), watched from the start: the group and raid
+        // windows read them only at a double click or a menu, which must not be the first ask.
+        if (attached()) display_options_.choices("box_attachable");
         display_options_.ask([this](const net::box::DisplayRequest& r) { return send_display_request(r); });
         send_chat_layout();
         send_ui_settings();

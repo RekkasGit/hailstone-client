@@ -2955,13 +2955,18 @@ TEST_CASE("box: an Options page's worth of watched options reaches the display's
     pass();
     const auto requests = copy.take_display_requests();
     std::size_t watches = 0, messages = 0;
+    bool attachable = false;
     for (const auto& r : requests) {
         if (r.kind != net::box::DisplayRequestKind::WatchOption) continue;
+        // (the display's attachable boxes, watched with their choices from the attach: a request of its own)
+        attachable |= r.value == 1 && r.text.find("box_attachable") != std::string::npos;
+        if (r.text.find("watch_test_") == std::string::npos) continue;
         ++messages;
         for (std::size_t at = 0; (at = r.text.find("watch_test_", at)) != std::string::npos; ++at) ++watches;
     }
     CHECK(watches == 200);
     CHECK(messages == 1); // (the frame's reads asked together: BoxDisplayOptions::ask)
+    CHECK(attachable);
 }
 
 TEST_CASE("box: the display's worker keeps every box's own state and one copy; dropping it stops its stream") {
