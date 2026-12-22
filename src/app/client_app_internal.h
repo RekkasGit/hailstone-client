@@ -445,6 +445,7 @@ public:
                                                    pack ? pack->base_dirs : std::vector<std::filesystem::path>{},
                                                    ui_data_roots(pack));
         login_view_.ui_packs = ui_packs_; // the login screen picks one per server (use_ui_pack at the login)
+        if (!choice_.notice().empty()) login_view_.status = {choice_.notice(), true};
         refresh_game_folders();
         ui_textures_ = display_.make_scene<ui::UiTextures>(game_);
         ui_textures_->set_all_art(pack && pack->game_art);

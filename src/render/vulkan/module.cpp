@@ -1,5 +1,7 @@
 #include "render/scene_abi.h"
 
+#include "build_info.inc" // generated: this module's own stamp, whatever runtime library is beside it
+
 #if defined(_WIN32)
 #define HAILSTONE_RENDER_EXPORT extern "C" __declspec(dllexport)
 #else
@@ -48,7 +50,7 @@ void record(const SceneLayout& layout, const SceneJobs& jobs) {
     jobs.finish();
 }
 
-constexpr SceneApi scene{kSceneVersion, "vulkan", prepare, record, scene_services};
+constexpr SceneApi scene{kSceneVersion, HAILSTONE_BUILD_VERSION, "vulkan", prepare, record, scene_services};
 
 } // namespace
 } // namespace hailstone::render

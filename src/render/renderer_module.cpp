@@ -5,8 +5,11 @@
 #include <utility>
 #include <vector>
 
+#include "core/build_info.h"
 #include "core/path_utf8.h"
 #include "platform/shared_library.h"
+
+#include "build_info.inc" // generated: the client's own stamp (build_version() is the shared runtime library's)
 
 namespace hailstone::render {
 namespace {
@@ -19,11 +22,18 @@ std::vector<platform::SharedLibrary>& kept_modules() {
 
 } // namespace
 
-std::string renderer_problem(const SceneApi* api, std::string_view name) {
+std::string renderer_problem(const SceneApi* api, std::string_view name, std::string_view client_build,
+                             std::string_view runtime_build) {
+    if (runtime_build != client_build)
+        return std::format("the shared runtime library is from another build ({}; the client is {})", runtime_build,
+                           client_build);
     if (!api) return "it has no scene interface";
     // Only the version may be read until it is known to be this one.
     if (api->version != kSceneVersion)
         return std::format("it has scene interface {}, the client needs {}", api->version, kSceneVersion);
+    if (!api->build || api->build != client_build)
+        return std::format("it is from another build ({}; the client is {})", api->build ? api->build : "unknown",
+                           client_build);
     if (!api->name || api->name != name)
         return std::format("it is the renderer \"{}\"", api->name ? api->name : "");
     if (!api->prepare || !api->record || !api->services) return "its scene interface is incomplete";
@@ -42,7 +52,7 @@ const SceneApi& load_renderer(const std::filesystem::path& directory, std::strin
         throw std::runtime_error(std::format("renderer module {} cannot be loaded: {}", path_utf8(path), library.error()));
     const auto entry = reinterpret_cast<SceneEntry>(library.symbol(kSceneSymbol));
     const SceneApi* api = entry ? entry() : nullptr;
-    if (const auto problem = renderer_problem(api, name); !problem.empty())
+    if (const auto problem = renderer_problem(api, name, HAILSTONE_BUILD_VERSION, build_version()); !problem.empty())
         throw std::runtime_error(std::format("renderer module {} cannot be used: {}", path_utf8(path), problem));
     kept_modules().push_back(std::move(library));
     return *api;

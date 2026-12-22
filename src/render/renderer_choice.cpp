@@ -1,5 +1,8 @@
 #include "render/renderer_choice.h"
 
+#include <format>
+#include <stdexcept>
+
 #include "core/log.h"
 #include "platform/paths.h"
 
@@ -10,7 +13,16 @@ RendererChoice::RendererChoice(std::string_view name) : RendererChoice(name, pla
 RendererChoice::RendererChoice(std::string_view name, const std::filesystem::path& install) {
     const auto directory = install / "renderers";
     if (name.empty()) name = kDefaultRenderer;
-    scene_ = &load_renderer(directory, name);
+    if (name != kDefaultRenderer) {
+        try {
+            scene_ = &load_renderer(directory, name);
+        } catch (const std::runtime_error& e) {
+            log::warn("Renderer \"{}\": {}; using {}", name, e.what(), kDefaultRenderer);
+            notice_ = std::format("The renderer \"{}\" cannot be used, so Hailstone is drawing with Vulkan. To stop this "
+                                  "message, set display.renderer=vulkan in hailstone.ini.", name);
+        }
+    }
+    if (!scene_) scene_ = &load_renderer(directory, kDefaultRenderer);
     log::info("Renderer: {}", scene_->name);
 }
 

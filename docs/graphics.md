@@ -30,15 +30,21 @@ The Vulkan renderer is a shared library, `renderers/hailstone_vulkan`, which the
 The client itself links no Vulkan code. Three more libraries go with it: `hailstone_runtime` (the asset readers and other
 services both sides use, so there is one copy of their state) and `imgui`, beside the program, and SDL3.
 
-- **One build.** The client and the module share C++ classes, so they must come from the same build.
+- **One build.** The client and the module share C++ classes, so they must come from the same build. Each carries the
+  version line it was compiled with (`cmake/BuildInfo.cmake`: the version, the commit and `-dirty`), and
+  `render::load_renderer` refuses a module, or a runtime library, whose line differs. Two builds of one commit with
+  different uncommitted changes have the same line; a build always makes both, so mix nothing by hand.
 - **Choosing.** `--renderer NAME`, else `display.renderer` in `hailstone.ini` (shared by all characters), else `vulkan`,
   the only one shipped. There is no setting for it in the game while there is nothing to choose.
+- **Falling back.** When another renderer is asked for and its module is missing or refused, the client uses Vulkan, logs
+  why and says so on the login screen. The setting is left as it is. When the Vulkan module cannot be used, the start
+  fails with a message that says to unpack the whole download again.
 - **Staying loaded.** An accepted module is never unloaded: an exception it threw can still be on its way to `main`.
 
 The parts:
 
 - `src/render/scene_abi.h`: the table the module exports as `hailstone_scene`. Raise `kSceneVersion` when it changes.
-- `src/render/renderer_module.*` and `renderer_choice.*`: loading and the checks.
+- `src/render/renderer_module.*` and `renderer_choice.*`: loading, the checks and the fallback.
 - `src/render/scene_services.h` and `src/ui/scene_services.h`: the module's factories. The client makes GPU objects with
   `render::make_scene_resource<T>` or `Display::make_resource<T>`, never with `new` or `make_unique`: their constructors
   are in the module, and the client does not link without the factory.
