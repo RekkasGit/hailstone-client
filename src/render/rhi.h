@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 11; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 12; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -225,6 +225,66 @@ struct Actors {
 };
 static_assert(sizeof(ActorPart) == 64 && std::is_trivially_copyable_v<Actors>);
 
+// The zone, drawn with the Vulkan renderer's zone shaders (shaders/zone.vert, zone.frag; zone_shadow.*, zone_mirror.*)
+// by a module with kDrawsZone: its geometry as the host built it (render/zone_build.h) and the frame's runs as the
+// host planned them (render/zone_draw_plan.h). A run is one indexed, instanced draw call.
+struct ZoneRun {
+    std::uint32_t first_index = 0, index_count = 0, first_instance = 0, instance_count = 1;
+    // The push block: render::ZonePush (zone.frag's) for a scene run, render::zone_shadow_push's for a cascade's, the
+    // mirror's (its view, plane and slot, daylight) for the reflection's.
+    std::uint32_t push[32]{};
+    std::uint32_t pass = 0; // the scene's pipeline: 0 opaque (depth written), 1 blended, 2 additive
+    std::uint32_t two_sided = 0; // no culling; else the back faces culled
+    std::uint32_t front_ccw = 0; // the front faces wound counter-clockwise (the EQG meshes'), else clockwise
+    std::uint32_t reserved = 0;
+};
+struct ZoneRange {
+    std::uint32_t first = 0, count = 0; // into Zone::runs
+};
+// A sun cascade's casters (zone_shadow.vert reads the cascade's matrix from the scene block, push tex2.w its number),
+// drawn into the shadow atlas within its scissor (top-left atlas pixels), as Actors::cascades.
+struct ZoneCascade {
+    ZoneRange runs;
+    std::uint32_t x = 0, y = 0, width = 0, height = 0;
+};
+struct Zone {
+    static constexpr std::uint32_t kVertexBytes = 60, kInstanceBytes = 112; // render::ZoneGpuVertex, ZoneGpuInstance
+    static constexpr std::uint32_t kMaxTextures = 4096, kMaxCascades = 4, kMaxSceneBytes = 65536;
+    Buffer vertices;  // BufferKind::Raw, kVertexBytes each
+    Buffer instances; // BufferKind::Raw, kInstanceBytes each: the identity first, then the instanced placements
+    Buffer indices;   // BufferKind::Index
+    // zone.vert / zone.frag's Scene block (std140: view_proj, fog colour, fog, camera, render::SceneLighting), a
+    // multiple of 16 bytes.
+    const void* scene = nullptr;
+    std::uint32_t scene_bytes = 0;
+    // The animated objects' motion rows (shaders/zone_motion.glsl: each motion's 3 x 4 rows now, then a frame ago);
+    // null: none move.
+    const void* motions = nullptr;
+    std::uint32_t motion_bytes = 0;
+    // The zone's light grid, as Actors::grid with its lamp shadows and constants.
+    Buffer grid[3]{};
+    const void* lamp_shadows = nullptr;
+    std::uint32_t lamp_shadow_bytes = 0;
+    const void* lamp_constants = nullptr;
+    std::uint32_t lamp_constant_bytes = 0;
+    const Texture* textures = nullptr; // by slot (zone.frag's images), slot 0 white
+    std::uint32_t texture_count = 0;
+    const ZoneRun* runs = nullptr;
+    std::uint32_t run_count = 0;
+    // The scene's runs: the opaque ones before Frame::draws[opaque_at] (before the characters at the same index), the
+    // translucent ones (the water first, then the blended and additive draws) before draws[translucent_at]. With
+    // `water_copies` the water reads the copies of the opaque scene (zone.frag kWaterCopies, set in its push), which
+    // the module makes before the translucent runs.
+    ZoneRange opaque, translucent;
+    std::uint32_t opaque_at = 0, translucent_at = 0;
+    std::uint32_t water_copies = 0;
+    // The sun's shadow (with Effects::shadow_size) and the reflection (with Frame::effects).
+    ZoneCascade cascades[kMaxCascades]{};
+    std::uint32_t cascade_count = 0;
+    ZoneRange mirror;
+};
+static_assert(sizeof(ZoneRun) == 160 && std::is_trivially_copyable_v<Zone>);
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -237,6 +297,7 @@ struct Frame {
     const Rings* rings = nullptr; // optional, borrowed until submit returns; count 0 draws none
     const Flora* flora = nullptr; // optional, its buffers borrowed until submit returns; draw_count 0 draws none
     const Actors* actors = nullptr; // optional, borrowed until submit returns; part_count 0 draws none
+    const Zone* zone = nullptr;     // optional, borrowed until submit returns; run_count 0 draws none
 };
 
 // Uploads copy the supplied bytes before returning. A zero handle reports failure.
@@ -280,6 +341,8 @@ struct Backend {
     std::uint32_t features = 0;
 };
 inline constexpr std::uint32_t kDrawsActors = 1;
+// Without kDrawsZone the host gives it the zone as draws (render/portable_zone.h), and never an rhi::Zone.
+inline constexpr std::uint32_t kDrawsZone = 2;
 using Entry = const Backend* (*)() noexcept;
 static_assert(std::is_standard_layout_v<Backend> && std::is_standard_layout_v<Device>);
 static_assert(std::is_trivially_copyable_v<Frame> && std::is_trivially_copyable_v<Draw>);

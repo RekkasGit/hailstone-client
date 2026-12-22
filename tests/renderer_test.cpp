@@ -38,6 +38,8 @@
 #include "render/renderer.h"
 #include "render/target_ring.h"
 #include "render/weather_look.h"
+#include "render/zone_build.h"
+#include "render/zone_draw_plan.h"
 #include "render/device_status.h"
 #include "ui/imgui_renderer.h"
 #include "ui/texture_ids.h"
@@ -74,6 +76,9 @@ struct Recorder {
     std::optional<Actors> actors; // and its characters, with their parts and textures copied
     std::vector<ActorPart> actor_parts;
     std::vector<Texture> actor_textures;
+    std::optional<Zone> zone; // and its zone, with its runs and textures copied
+    std::vector<ZoneRun> zone_runs;
+    std::vector<Texture> zone_textures;
     std::vector<std::byte> raw; // the last raw buffer's bytes
     Buffer raw_buffer{};
     bool images = false; // offers Device::image
@@ -155,6 +160,13 @@ struct Recorder {
             r.actor_parts.assign(frame.actors->parts, frame.actors->parts + frame.actors->part_count);
             r.actor_textures.assign(frame.actors->textures, frame.actors->textures + frame.actors->texture_count);
         }
+        r.zone = frame.zone ? std::optional<Zone>(*frame.zone) : std::nullopt;
+        r.zone_runs.clear();
+        r.zone_textures.clear();
+        if (frame.zone) {
+            r.zone_runs.assign(frame.zone->runs, frame.zone->runs + frame.zone->run_count);
+            r.zone_textures.assign(frame.zone->textures, frame.zone->textures + frame.zone->texture_count);
+        }
         const auto result = index < r.results.size() ? r.results[index] : Status::Ok;
         if (result == Status::Ok && frame.capture) frame.capture[0] = 42;
         return result;
@@ -180,7 +192,7 @@ struct Recorder {
     static void destroy(Device* d) { ++static_cast<Recorder*>(d->self)->destroys; }
 
     render::Renderer open() {
-        constexpr Backend api{kVersion, "test", "record", create, destroy, Surface::Native, kDrawsActors};
+        constexpr Backend api{kVersion, "test", "record", create, destroy, Surface::Native, kDrawsActors | kDrawsZone};
         return render::Renderer(api,
                                 {.sdl_window = this});
     }
@@ -1582,6 +1594,124 @@ TEST_CASE("Portable renderer: a module without rhi::kDrawsActors is never given 
     actors.part_count = 1;
     actors.opaque = {0, 1};
     CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, &actors),
+                    std::invalid_argument);
+    CHECK(renderer.present(64, 64, draws, clear));
+}
+
+// rhi::Zone's sizes are the host's own layouts (render/zone_build.h, render/zone_draw_plan.h).
+static_assert(sizeof(render::ZoneGpuVertex) == Zone::kVertexBytes);
+static_assert(sizeof(render::ZoneGpuInstance) == Zone::kInstanceBytes);
+static_assert(sizeof(render::ZonePush) == sizeof(ZoneRun::push));
+
+TEST_CASE("Portable renderer: the zone reaches the module as the device names it, its runs checked") {
+    Recorder r;
+    auto renderer = r.open();
+    CHECK(renderer.draws_zone());
+    std::array draws{upload(renderer), upload(renderer)};
+    std::array<std::byte, 3 * Zone::kVertexBytes> vertex_bytes{};
+    std::array<std::byte, 3 * Zone::kInstanceBytes> instance_bytes{};
+    std::array<float, 32> scene{};
+    std::array<float, 24> motions{};
+    std::array textures{renderer.texture(1, 1, pixel), renderer.texture(1, 1, pixel)};
+    Zone zone{};
+    zone.vertices = renderer.raw(vertex_bytes);
+    zone.instances = renderer.raw(instance_bytes);
+    zone.indices = renderer.indices(triangle);
+    zone.scene = scene.data();
+    zone.scene_bytes = sizeof(scene);
+    zone.motions = motions.data();
+    zone.motion_bytes = sizeof(motions);
+    zone.textures = textures.data();
+    zone.texture_count = 2;
+    std::array<ZoneRun, 3> runs{};
+    for (auto& run : runs) run.index_count = 3;
+    runs[1].pass = 1;
+    runs[1].first_instance = 1;
+    runs[1].instance_count = 2;
+    runs[2].two_sided = 1;
+    zone.runs = runs.data();
+    zone.run_count = 3;
+    zone.opaque = {0, 1};
+    zone.translucent = {1, 2};
+    zone.opaque_at = 1;
+    zone.translucent_at = 2;
+    zone.water_copies = 1;
+    const auto present = [&](const Zone& z, const Effects* effects = nullptr) {
+        return renderer.present(64, 64, draws, clear, {}, effects, nullptr, nullptr, nullptr, &z);
+    };
+    REQUIRE(present(zone));
+    REQUIRE(r.zone);
+    CHECK(r.zone->vertices.id == r.raw_buffer.id - 1); // the device's own names
+    CHECK(r.zone->indices.id == r.ib.id);
+    CHECK(r.zone->scene == scene.data());
+    REQUIRE(r.zone_runs.size() == 3);
+    CHECK(r.zone_runs[1].instance_count == 2);
+    REQUIRE(r.zone_textures.size() == 2);
+    CHECK(r.zone_textures[0].id != textures[0].id);
+    CHECK(r.zone_textures[1].id == r.image.id);
+
+    const auto refused = [&](auto change, const Effects* effects = nullptr) {
+        Zone z = zone;
+        auto copy = runs;
+        z.runs = copy.data();
+        change(z, copy);
+        CHECK_THROWS_AS(present(z, effects), std::invalid_argument);
+    };
+    using Runs = std::array<ZoneRun, 3>;
+    refused([](Zone& z, Runs&) { z.vertices = z.indices; });              // not raw
+    refused([](Zone& z, Runs&) { z.scene_bytes = 20; });                  // not std140 whole
+    refused([](Zone& z, Runs&) { z.motion_bytes = 0; });
+    refused([](Zone& z, Runs&) { z.translucent = {2, 2}; });              // past the runs
+    refused([](Zone& z, Runs&) { z.opaque_at = 3; });                     // past the draws
+    refused([](Zone& z, Runs&) { z.texture_count = 0; });
+    refused([](Zone&, Runs& c) { c[0].index_count = 6; });                // past the indices
+    refused([](Zone&, Runs& c) { c[1].instance_count = 3; });             // past the instances
+    refused([](Zone&, Runs& c) { c[2].pass = 3; });
+    refused([](Zone& z, Runs&) { z.mirror = {0, 1}; });                   // no reflection pass
+    refused([](Zone& z, Runs&) { z.cascade_count = 1; });                 // no shadow atlas
+    Effects effects{};
+    effects.shadow_size = 256;
+    refused([](Zone& z, Runs&) {
+        z.cascade_count = 1;
+        z.cascades[0] = {{0, 1}, 128, 0, 256, 128}; // past the atlas
+    }, &effects);
+    refused([&](Zone& z, Runs&) { z.grid[1] = z.vertices; });           // no lights, yet cells
+    // Vertices the indices reach past: a run's own indices are read.
+    std::array<std::uint32_t, 3> far{0, 1, 5};
+    refused([&](Zone& z, Runs&) { z.indices = renderer.indices(far); });
+
+    CHECK(present(zone));
+    Zone none = zone;
+    none.run_count = 0;
+    REQUIRE(present(none));
+    CHECK_FALSE(r.zone); // no runs: no zone
+}
+
+TEST_CASE("Portable renderer: a module without rhi::kDrawsZone is never given the zone") {
+    Recorder recorder;
+    constexpr Backend api{kVersion, "test", "record", Recorder::create, Recorder::destroy, Surface::Native,
+                          kDrawsActors};
+    render::Renderer renderer(api, {.sdl_window = &recorder});
+    CHECK_FALSE(renderer.draws_zone());
+    std::array draws{upload(renderer)};
+    std::array<std::byte, 3 * Zone::kVertexBytes> vertex_bytes{};
+    std::array<std::byte, Zone::kInstanceBytes> instance_bytes{};
+    std::array<float, 4> scene{};
+    std::array textures{renderer.texture(1, 1, pixel)};
+    ZoneRun run{};
+    run.index_count = 3;
+    Zone zone{};
+    zone.vertices = renderer.raw(vertex_bytes);
+    zone.instances = renderer.raw(instance_bytes);
+    zone.indices = renderer.indices(triangle);
+    zone.scene = scene.data();
+    zone.scene_bytes = sizeof(scene);
+    zone.textures = textures.data();
+    zone.texture_count = 1;
+    zone.runs = &run;
+    zone.run_count = 1;
+    zone.opaque = {0, 1};
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, &zone),
                     std::invalid_argument);
     CHECK(renderer.present(64, 64, draws, clear));
 }

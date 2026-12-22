@@ -147,7 +147,12 @@ one) is given the characters as draws, skinned on the CPU (`PortableActors::draw
 (logged once). Their textures go up as the Vulkan renderer prepares them (`render/texture_prepare.h`: the colour key
 out, the mip chain built on the CPU) through `Renderer::image`, a texture pack's BC images in their own format
 (`rhi::Device::image`, `rhi::TextureFormat`); a module without that call, or a BC image whose top level is not whole
-4 x 4 blocks, gets it decoded to RGBA8. The scene's own shaders are in
+4 x 4 blocks, gets it decoded to RGBA8. The zone is on its way to the same: its CPU build (`render/zone_build.h`) and each
+frame's plan (`render/zone_draw_plan.h`: the phases' draws, the runs in view, the blended chunks back to front, the
+push blocks, the shadow layers and the reflection) are the Vulkan renderer's own, `cmake/D3D12Shaders.cmake`
+translates zone.vert / zone.frag (`HAILSTONE_ZONE_IMAGES`), and `rhi::Zone` (with `rhi::kDrawsZone`) carries the
+geometry and the runs, checked by the host; no module draws it yet, so the zone is still the module's own
+`surface.hlsl` from PortableZone's draws. The scene's own shaders are in
 `src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
 machine but the driver's own pipelines.
 

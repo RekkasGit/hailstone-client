@@ -25,6 +25,8 @@ public:
     std::string_view name() const;
     // The module draws the characters (rhi::kDrawsActors): give it an rhi::Actors, else their draws.
     bool draws_actors() const;
+    // The module draws the zone (rhi::kDrawsZone): give it an rhi::Zone, else its draws.
+    bool draws_zone() const;
     rhi::Buffer vertices(std::span<const rhi::Vertex> data);
     rhi::Buffer indices(std::span<const std::uint32_t> data);
     // Made again each frame (rhi::BufferKind::FrameVertex, FrameIndex). No copy of the vertices is kept here: after a
@@ -49,7 +51,8 @@ public:
     bool present(std::uint32_t width, std::uint32_t height, std::span<const rhi::Draw> draws,
                  const float (&clear)[4], std::span<std::uint8_t> capture = {},
                  const rhi::Effects* effects = nullptr, const rhi::Rings* rings = nullptr,
-                 const rhi::Flora* flora = nullptr, const rhi::Actors* actors = nullptr);
+                 const rhi::Flora* flora = nullptr, const rhi::Actors* actors = nullptr,
+                 const rhi::Zone* zone = nullptr);
     void restart(bool vsync);
     // Live clients recover between frames. Standalone tools retry the submission once.
     void defer_recovery();

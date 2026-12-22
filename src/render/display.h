@@ -33,6 +33,7 @@ struct FrameTarget {
     const rhi::Rings* rings = nullptr; // the target rings (render/target_ring.h), borrowed until presented
     const rhi::Flora* flora = nullptr; // the flora (render/portable_flora.h), borrowed until presented
     const rhi::Actors* actors = nullptr; // the characters (render/portable_actors.h), borrowed until presented
+    const rhi::Zone* zone = nullptr;     // the zone (render/zone_draw_plan.h), borrowed until presented
     float clear[4]{0, 0, 0, 1};
 };
 
