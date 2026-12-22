@@ -23,6 +23,7 @@ ImGuiKey ImGui_ImplSDL3_KeyEventToImGuiKey(SDL_Keycode keycode, SDL_Scancode sca
 #include "platform/window.h"
 #include "render/scene_services.h"
 #include "render/vk_context.h"
+#include "ui/imgui_renderer.h"
 #include "ui/scene_services.h"
 #include "ui/lua/lua_host.h"
 #include "ui/text_floor.h"
@@ -443,8 +444,22 @@ void clear_ui_fonts() {
     ++g_ui_font_revision;
 }
 
+struct ImGuiLayer::Vulkan {
+    render::VkContext& vk;
+    std::unique_ptr<SceneImGui> backend = vk.services().ui().imgui();
+};
+
 ImGuiLayer::ImGuiLayer(platform::Window& window, render::VkContext& vk, const ImGuiLayerDesc& desc)
-    : window_(window), vk_(vk), backend_(vk.services().ui().imgui()) {
+    : window_(window), vulkan_(std::make_unique<Vulkan>(Vulkan{vk})) {
+    init(desc);
+}
+
+ImGuiLayer::ImGuiLayer(platform::Window& window, render::Renderer& renderer, const ImGuiLayerDesc& desc)
+    : window_(window), renderer_(&renderer) {
+    init(desc);
+}
+
+void ImGuiLayer::init(const ImGuiLayerDesc& desc) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -465,7 +480,9 @@ ImGuiLayer::ImGuiLayer(platform::Window& window, render::VkContext& vk, const Im
     font_path_ = desc.font_path;
     build_fonts();
 
-    if (!ImGui_ImplSDL3_InitForVulkan(window_.sdl_window())) throw std::runtime_error("ImGui_ImplSDL3_InitForVulkan failed");
+    const bool sdl = vulkan_ ? ImGui_ImplSDL3_InitForVulkan(window_.sdl_window())
+                             : ImGui_ImplSDL3_InitForOther(window_.sdl_window());
+    if (!sdl) throw std::runtime_error("ImGui SDL3 initialisation failed");
     window_.set_event_listener([this](const SDL_Event& ev) {
         if (!offered_to_takers(ev)) ImGui_ImplSDL3_ProcessEvent(&ev);
         switch (ev.type) {
@@ -510,13 +527,23 @@ bool ImGuiLayer::offered_to_takers(const SDL_Event& ev) {
 
 void ImGuiLayer::attach_device() {
     if (backend_ready_) return;
-    backend_->attach(vk_);
+    if (renderer_) {
+        portable_ = std::make_unique<ImGuiRenderer>(*renderer_);
+        backend_ready_ = true;
+        return;
+    }
+    vulkan_->backend->attach(vulkan_->vk);
     backend_ready_ = true;
 }
 
 void ImGuiLayer::release_device() {
     if (!backend_ready_) return;
-    backend_->release(vk_);
+    if (portable_) {
+        portable_.reset();
+        backend_ready_ = false;
+        return;
+    }
+    vulkan_->backend->release(vulkan_->vk);
     backend_ready_ = false;
 }
 
@@ -698,10 +725,10 @@ void ImGuiLayer::new_frame() {
     if (fonts_dirty_) {
         // The UI font changed (/fontface): the atlas built again, its texture made again by the backend's NewFrame.
         fonts_dirty_ = false;
-        vk_.wait_idle();
+        if (vulkan_) vulkan_->vk.wait_idle();
         build_fonts();
     }
-    backend_->new_frame(vk_);
+    if (vulkan_) vulkan_->backend->new_frame(vulkan_->vk);
     apply_pad_navigation();
     ImGui_ImplSDL3_NewFrame();
     feed_pad_pointer();
@@ -863,8 +890,8 @@ std::string ImGuiLayer::debug_state() const {
 }
 
 void ImGuiLayer::start_live_overlays(bool cached) {
-    live_overlays_active_ = cached;
-    if (!cached) return;
+    live_overlays_active_ = cached && vulkan_ != nullptr;
+    if (!live_overlays_active_) return;
     if (!live_overlays_) live_overlays_ = std::make_unique<LiveOverlays>();
     live_overlays_->reset();
 }
@@ -878,32 +905,41 @@ ImDrawList* ImGuiLayer::foreground_draw_list() {
 }
 
 void ImGuiLayer::render(const render::FrameInfo& frame, bool cached) {
-    if (vk_.device_lost()) {
+    if (!vulkan_) throw std::logic_error("Vulkan frame on a portable ImGui layer");
+    auto& vk = vulkan_->vk;
+    if (vk.device_lost()) {
         end_frame_without_render();
         return;
     }
-    vk_.begin_overlay(frame);
+    vk.begin_overlay(frame);
     const bool draw = frame_open_ && visibility_.finish_frame(true);
     frame_open_ = false;
     ImDrawData* data = draw ? ImGui::GetDrawData() : nullptr;
     if (!cached) {
-        if (data) backend_->draw(*data, frame);
+        if (data) vulkan_->backend->draw(*data, frame);
         return;
     }
 
-    if (data && vk_.begin_hud_cache(frame)) {
-        const bool captured = backend_->draw(*data, frame);
-        vk_.end_hud_cache(frame);
+    if (data && vk.begin_hud_cache(frame)) {
+        const bool captured = vulkan_->backend->draw(*data, frame);
+        vk.end_hud_cache(frame);
         if (!captured) {
-            vk_.invalidate_hud_cache(); // the next frame must repaint the HUD instead of reusing the empty capture
+            vk.invalidate_hud_cache(); // the next frame must repaint the HUD instead of reusing the empty capture
             return;
         }
         data = nullptr;
     }
-    live_overlays_->draw(*backend_, live_overlays_->world, frame);
-    if (data) backend_->draw(*data, frame); // allocation failure falls back to direct drawing
-    else if (vk_.hud_cache_valid()) vk_.composite_hud_cache(frame);
-    live_overlays_->draw(*backend_, live_overlays_->foreground, frame);
+    live_overlays_->draw(*vulkan_->backend, live_overlays_->world, frame);
+    if (data) vulkan_->backend->draw(*data, frame); // allocation failure falls back to direct drawing
+    else if (vk.hud_cache_valid()) vk.composite_hud_cache(frame);
+    live_overlays_->draw(*vulkan_->backend, live_overlays_->foreground, frame);
+}
+
+void ImGuiLayer::render(std::vector<render::rhi::Draw>& draws) {
+    if (!portable_) throw std::logic_error("Portable ImGui renderer is not attached");
+    const bool draw = frame_open_ && visibility_.finish_frame(true);
+    frame_open_ = false;
+    if (draw) portable_->append(*ImGui::GetDrawData(), draws);
 }
 
 void ImGuiLayer::end_frame_without_render() {

@@ -163,6 +163,9 @@ std::vector<game::LightSource> projectile_lights(const game::SpellProjectiles& p
 SpellBolts::SpellBolts(render::VkContext& vk, const std::filesystem::path& shader_dir)
     : renderer_(render::make_scene_resource<render::SpellFxRenderer>(vk, shader_dir)) {}
 
+SpellBolts::SpellBolts(render::Renderer& renderer, const std::filesystem::path&)
+    : portable_(std::make_unique<render::PortableFx>(renderer)) {}
+
 bool SpellBolts::set_viewer_spell(const GameDir& game, int spell) {
     clear();
     game::SpellTable table;
@@ -276,6 +279,10 @@ void SpellBolts::hide(std::span<const std::uint32_t> ids) {
 void SpellBolts::draw(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera,
                       double seconds, const render::SceneLighting& lighting, float glow) {
     if (renderer_) renderer_->draw(frame, view_proj, camera, seconds, pieces_, lighting, glow);
+}
+
+void SpellBolts::append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj, const glm::vec3& camera) {
+    if (portable_) portable_->append_spells(draws, view_proj, camera, pieces_);
 }
 
 void SpellBolts::clear() {

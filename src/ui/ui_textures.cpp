@@ -21,6 +21,7 @@
 #include "core/path_utf8.h"
 #include "core/sha256.h"
 #include "render/gpu.h"
+#include "render/renderer.h"
 #include "render/scene_services.h"
 #include "render/vk_context.h"
 #include "ui/scene_services.h"
@@ -262,7 +263,35 @@ template <typename Map> void scan_screens(const std::string& text, Map& out) {
     }
 }
 
+PortableUiTexture::~PortableUiTexture() { reset(); }
+
+void PortableUiTexture::reset() {
+    if (!renderer_) return;
+    texture_id_removed(id());
+    renderer_->release(render::rhi::Texture{id_});
+    renderer_ = nullptr;
+    id_ = 0;
+}
+
+void PortableUiTexture::upload(render::Renderer& renderer, std::uint32_t width, std::uint32_t height,
+                               std::span<const std::byte> rgba) {
+    const auto next = renderer.texture(width, height, rgba);
+    try {
+        if (next.id > std::numeric_limits<std::uintptr_t>::max())
+            throw std::overflow_error("UI texture does not fit a Lua handle");
+        texture_id_added(reinterpret_cast<void*>(static_cast<std::uintptr_t>(next.id)));
+    } catch (...) {
+        renderer.release(next);
+        throw;
+    }
+    // Preserve the last image if uploading or registering its replacement failed.
+    reset();
+    renderer_ = &renderer;
+    id_ = next.id;
+}
+
 struct UiTextures::Entry {
+    PortableUiTexture portable;
     render::Texture texture;
     VkDescriptorSet set = VK_NULL_HANDLE;
     Texture info;
@@ -270,12 +299,16 @@ struct UiTextures::Entry {
 
 UiTextures::UiTextures(const GameDir& game, TextureNames& names) : names_(&names), game_(game) {}
 
+UiTextures::UiTextures(render::Renderer& renderer, const GameDir& game) : renderer_(&renderer), game_(game) {}
+
 UiTextures::UiTextures(render::VkContext& vk, const GameDir& game) : vk_(&vk), game_(game) {
     sampler_ = vk.services().ui().create_sampler(vk, "UI art");
 }
 
+void UiTextures::collect() { retired_.clear(); }
+
 UiTextures::~UiTextures() {
-    if (!vk_) return; // (a box's: nothing was uploaded)
+    if (!vk_) return; // (a box's: nothing was uploaded; another renderer's go with their entries)
     vk_->wait_idle();
     auto destroy = [&](std::unique_ptr<Entry>& e) {
         if (!e) return;
@@ -463,7 +496,13 @@ const UiTextures::Texture* UiTextures::load_interface_content(std::uint64_t scop
 }
 
 void UiTextures::retire(std::unique_ptr<Entry> e) {
-    if (!e || !vk_) return; // (a box's names stay: the display may still draw them)
+    if (!e) return;
+    if (renderer_) {
+        texture_id_removed(e->info.id);
+        retired_.push_back(std::move(e));
+        return;
+    }
+    if (!vk_) return; // (a box's names stay: the display may still draw them)
     if (e->set) texture_id_removed(reinterpret_cast<const void*>(e->set));
     // A draw list of the frame being built may hold it: it goes after that frame too.
     vk_->services().ui().retire(*vk_, e->set, std::move(e->texture), 1);
@@ -496,7 +535,17 @@ std::unique_ptr<UiTextures::Entry> UiTextures::upload(assets::Image rgba, const 
         e->info.id = names_->id(name);
         return e;
     }
-    e->set = vk_->services().ui().upload(*vk_, rgba, e->texture); // (names_ or vk_: one of them)
+    if (renderer_) {
+        try {
+            e->portable.upload(*renderer_, rgba.width, rgba.height, rgba.mips.front());
+            e->info.id = e->portable.id();
+            return e;
+        } catch (const std::exception& error) {
+            log::warn("ui art: {}: {}", what, error.what());
+            return nullptr;
+        }
+    }
+    e->set = vk_->services().ui().upload(*vk_, rgba, e->texture); // (names_, renderer_ or vk_: one of them)
     if (!e->set) {
         log::warn("ui art: no descriptor left for {}", what);
         retire(std::move(e)); // its upload may still be on the GPU

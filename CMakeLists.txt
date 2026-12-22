@@ -551,6 +551,7 @@ add_library(hailstone_engine STATIC
   src/platform/read_only_directory.cpp
   src/ui/font_faces.cpp
   src/ui/imgui_layer.cpp
+  src/ui/imgui_renderer.cpp
   src/ui/web_textures.cpp
   src/ui/asset_picker.cpp
   src/ui/dev_screens.cpp
@@ -641,8 +642,19 @@ add_library(hailstone_engine STATIC
   src/platform/credentials.cpp
   src/platform/child_processes.cpp
   src/platform/helper_process.cpp
+  src/render/renderer.cpp
   src/render/display.cpp
   src/render/renderer_choice.cpp
+  src/render/portable_actors.cpp
+  src/render/portable_effects.cpp
+  src/render/portable_foliage.cpp
+  src/render/portable_fx.cpp
+  src/render/portable_horizon.cpp
+  src/render/portable_objects.cpp
+  src/render/portable_particles.cpp
+  src/render/portable_sky.cpp
+  src/render/portable_weather.cpp
+  src/render/portable_zone.cpp
   src/render/renderer_module.cpp
   src/render/vk_context_io.cpp
   src/app/plate_test.cpp
@@ -1192,9 +1204,9 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/plugins/projecttriune/CMakeLists.txt)
   set(HAILSTONE_HAS_TRIUNE ON)
 endif()
 
-add_executable(hailstone src/app/main.cpp src/app/client_app.cpp src/app/client_app_ui.cpp src/app/client_app_draw.cpp src/app/target_ring.cpp src/app/client_app_input.cpp src/app/client_app_testdrive.cpp src/app/client_app_pick.cpp src/app/client_app_iso.cpp src/app/client_app_items.cpp src/app/client_app_player.cpp src/app/client_app_zone.cpp src/app/client_app_device.cpp src/app/client_app_pregame.cpp src/app/client_app_options.cpp src/app/client_app_commands.cpp src/app/client_app_info.cpp src/app/client_app_web.cpp src/app/client_app_login.cpp src/app/client_app_gamepad.cpp src/app/client_app_bugreport.cpp src/app/client_app_update.cpp src/app/client_app_addons.cpp src/app/client_app_server_index.cpp src/app/client_app_addon_upscaler.cpp src/app/input_script.cpp src/app/model_viewer.cpp src/app/model_viewer_vulkan.cpp src/app/model_batch.cpp src/app/model_batch_spells.cpp ${HAILSTONE_WIN_MANIFEST} ${HAILSTONE_WIN_CLIENT_RESOURCES})
+add_executable(hailstone src/app/main.cpp src/app/client_app.cpp src/app/client_app_ui.cpp src/app/client_app_draw.cpp src/app/target_ring.cpp src/app/client_app_input.cpp src/app/client_app_testdrive.cpp src/app/client_app_pick.cpp src/app/client_app_iso.cpp src/app/client_app_items.cpp src/app/client_app_player.cpp src/app/client_app_zone.cpp src/app/client_app_device.cpp src/app/client_app_pregame.cpp src/app/client_app_options.cpp src/app/client_app_commands.cpp src/app/client_app_info.cpp src/app/client_app_web.cpp src/app/client_app_login.cpp src/app/client_app_gamepad.cpp src/app/client_app_bugreport.cpp src/app/client_app_update.cpp src/app/client_app_addons.cpp src/app/client_app_server_index.cpp src/app/client_app_addon_upscaler.cpp src/app/input_script.cpp src/app/model_viewer.cpp src/app/model_viewer_vulkan.cpp src/app/portable_model.cpp src/app/model_batch.cpp src/app/model_batch_spells.cpp ${HAILSTONE_WIN_MANIFEST} ${HAILSTONE_WIN_CLIENT_RESOURCES})
 target_sources(hailstone PRIVATE src/app/client_app_chat_bubbles.cpp
-  src/app/client_app_vulkan.cpp
+  src/app/client_app_vulkan.cpp src/app/client_app_portable.cpp
   src/app/zone_viewer.cpp src/app/zone_viewer_vulkan.cpp)
 target_sources(hailstone PRIVATE src/app/client_app_import.cpp)
 target_compile_options(hailstone PRIVATE ${HAILSTONE_WARNINGS})
@@ -1325,6 +1337,40 @@ else()
   # C++ namespace so its data cannot interpose the Vulkan loader's C functions.
   target_compile_definitions(hailstone_vulkan PRIVATE VOLK_DEFAULT_VISIBILITY VOLK_NAMESPACE)
   set_property(SOURCE ${volk_probes} APPEND PROPERTY COMPILE_DEFINITIONS VOLK_NAMESPACE)
+endif()
+
+# The Direct3D 12 renderer: a second module, which draws the scene from a list (render/rhi.h). Windows only.
+if(WIN32)
+  # Its shaders need the Windows SDK's compiler, which a cross-build with xwin does not have.
+  find_program(HAILSTONE_FXC NAMES fxc fxc.exe
+    HINTS "$ENV{WindowsSdkVerBinPath}/x64" "$ENV{WindowsSdkVerBinPath}/arm64"
+          "$ENV{WindowsSdkDir}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
+  set(dx12_default ON)
+  if(NOT HAILSTONE_FXC)
+    set(dx12_default OFF)
+  endif()
+  option(HAILSTONE_RENDER_DX12 "Build the Direct3D 12 renderer module (needs the Windows SDK's fxc)" ${dx12_default})
+  if(HAILSTONE_RENDER_DX12 AND NOT HAILSTONE_FXC)
+    message(FATAL_ERROR "HAILSTONE_RENDER_DX12 needs the Windows SDK's fxc: set HAILSTONE_FXC, or turn it off")
+  endif()
+  if(NOT HAILSTONE_RENDER_DX12)
+    message(STATUS "The Direct3D 12 renderer is not built")
+  else()
+    include(cmake/D3D12Shaders.cmake)
+    add_library(hailstone_dx12 MODULE src/render/d3d12/backend.cpp)
+    target_compile_options(hailstone_dx12 PRIVATE ${HAILSTONE_WARNINGS})
+    target_include_directories(hailstone_dx12 PRIVATE src ${PROJECT_BINARY_DIR}/generated)
+    target_link_libraries(hailstone_dx12 PRIVATE SDL3::SDL3 d3d12 dxgi)
+    set_target_properties(hailstone_dx12 PROPERTIES PREFIX ""
+      LIBRARY_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}/renderers$<0:>)
+    hailstone_dx12_shaders(hailstone_dx12)
+    hailstone_separate_symbols(hailstone_dx12)
+    add_dependencies(hailstone hailstone_dx12)
+    add_dependencies(hailstone_dx12 hailstone_build_info)
+    set_source_files_properties(src/render/d3d12/backend.cpp
+      PROPERTIES OBJECT_DEPENDS ${PROJECT_BINARY_DIR}/generated/build_info.inc)
+    install(TARGETS hailstone_dx12 LIBRARY DESTINATION renderers)
+  endif()
 endif()
 
 # Shaders are looked up next to the executable.
@@ -1533,6 +1579,16 @@ if(HAILSTONE_BUILD_TESTS)
     src/render/visibility_probe.cpp
     tests/visibility_probe_test.cpp
     tests/renderer_module_test.cpp
+    tests/renderer_test.cpp
+    tests/renderer_gpu_test.cpp
+    tests/portable_actors_test.cpp
+    tests/portable_foliage_test.cpp
+    tests/portable_fx_test.cpp
+    tests/portable_horizon_test.cpp
+    tests/portable_objects_test.cpp
+    tests/portable_particles_test.cpp
+    tests/portable_sky_test.cpp
+    tests/portable_weather_test.cpp
     tests/vulkan_render_test.cpp
     tests/vulkan_swapchain_test.cpp
     tests/vulkan_failure_test.cpp
@@ -2143,7 +2199,10 @@ if(HAILSTONE_BUILD_TESTS)
   set_target_properties(hailstone_fixture PROPERTIES PREFIX "")
   add_dependencies(hailstone_tests hailstone_fixture)
   add_dependencies(hailstone_tests hailstone_vulkan)
-  set_property(SOURCE tests/renderer_module_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAILSTONE_RENDERER_TREE="${HAILSTONE_TREE_DIR}")
+  if(TARGET hailstone_dx12)
+    add_dependencies(hailstone_tests hailstone_dx12)
+  endif()
+  set_property(SOURCE tests/renderer_module_test.cpp tests/renderer_gpu_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAILSTONE_RENDERER_TREE="${HAILSTONE_TREE_DIR}")
   target_compile_definitions(hailstone_tests PRIVATE HAILSTONE_RENDERER_FIXTURE="$<TARGET_FILE:hailstone_fixture>")
   if(WIN32)
     # Run the real install and rollback from a disposable copy with its own loaded runtime libraries.

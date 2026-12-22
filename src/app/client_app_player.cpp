@@ -203,9 +203,12 @@ void ClientApp::tilt_view(float delta) {
 // Riding (game/mounts.h): the link asks the models and the room; a change of the controlled spawn moves the
 // controls to the mount or back (the body keeps the spawn z: update_player's AvatarHeight follow-up).
 bool ClientApp::MountAnswers::mount_point(const game::Spawn& rider, const game::Spawn& mount) {
-    if (!app->actor_renderer_) return true;
-    auto r = app->actor_renderer_->choose_model(rider).model;
-    auto m = app->actor_renderer_->choose_model(mount).model;
+    if (!app->actor_renderer_ && !app->portable_actors_) return true;
+    auto model = [this](const game::Spawn& s) {
+        return app->actor_renderer_ ? app->actor_renderer_->choose_model(s).model : app->portable_actors_->inspect(s).model;
+    };
+    auto r = model(rider);
+    auto m = model(mount);
     return r && m && m->mount_point_bone(r->code) >= 0;
 }
 
@@ -223,7 +226,7 @@ bool ClientApp::touching_switch(std::uint8_t id) {
 // clip moves) is in its collision; between two takes the pose stands still.
 void ClientApp::update_vehicles() {
     if (!conn_) return;
-    if (!actor_renderer_) {
+    if (!actor_renderer_ && !portable_actors_) {
         vehicles_.clear();
         return;
     }
@@ -231,10 +234,12 @@ void ClientApp::update_vehicles() {
     constexpr auto kVehicleRefresh = std::chrono::milliseconds(200);
     const auto now = Clock::now();
     player_step_.vehicles.update(*conn_, feet_, [&](std::uint32_t id, const game::Spawn&, VehicleHull& m) {
-        const void* drawn = actor_renderer_->drawn_model(id);
+        const void* drawn = actor_renderer_ ? actor_renderer_->drawn_model(id) : portable_actors_->drawn_model(id);
         if (!drawn || (drawn == m.model && now - m.taken < kVehicleRefresh)) return;
         std::vector<glm::vec3> triangles;
-        if (!actor_renderer_->spawn_local_triangles(id, triangles) || triangles.empty()) return;
+        const bool posed = actor_renderer_ ? actor_renderer_->spawn_local_triangles(id, triangles)
+                                            : portable_actors_->spawn_local_triangles(id, triangles);
+        if (!posed || triangles.empty()) return;
         VehicleHull fresh;
         fresh.set_triangles(std::move(triangles), now);
         fresh.model = drawn;
@@ -247,7 +252,8 @@ void ClientApp::update_npc_bodies() {
     if (!conn_) return;
     // An NPC that is not drawn (invisible to the player, an unseen marker, past the clip plane) is no wall.
     player_step_.update_npc_bodies(*conn_, [this](std::uint32_t id, const game::Spawn&) {
-        return !actor_renderer_ || actor_renderer_->drawn_model(id);
+        return (!actor_renderer_ || actor_renderer_->drawn_model(id)) &&
+               (!portable_actors_ || portable_actors_->drawn_model(id));
     });
 }
 
@@ -302,11 +308,13 @@ void ClientApp::follow_box_player(float dt) {
     step_turn_ = step_pitch_ = 0.0f;
     // The walk animation from the box's last step (its own state), as from this window's own steps when it moves the
     // body: /nav, /follow and the scripts' moves walk, run, turn and swim on screen.
-    if (actor_renderer_) {
+    {
         const net::box::OwnState& own = conn_->last_own_state();
-        actor_renderer_->set_player_motion({true, conn_->player_velocity(), own.speed_run, own.feet_wet, own.body_wet,
-                                            own.speed_heading, conn_->auto_attack(),
-                                            camera_type_ == game::kCameraFirstPerson, own.colliding_type});
+        const render::PlayerMotion motion{true, conn_->player_velocity(), own.speed_run, own.feet_wet, own.body_wet,
+                                          own.speed_heading, conn_->auto_attack(),
+                                          camera_type_ == game::kCameraFirstPerson, own.colliding_type};
+        if (actor_renderer_) actor_renderer_->set_player_motion(motion);
+        if (portable_actors_) portable_actors_->set_player_motion(motion);
     }
     const bool keys = !ui_.wants_keyboard() && !zone_settling();
     key_events_ = actions_ui_->process_keys(window_.input(), keys);
@@ -388,6 +396,10 @@ void ClientApp::route_box_key(const game::KeyMap::Event& e, bool take_body, bool
 }
 
 void ClientApp::update_player(float dt) {
+    auto set_actor_motion = [this](const render::PlayerMotion& motion) {
+        if (actor_renderer_) actor_renderer_->set_player_motion(motion);
+        if (portable_actors_) portable_actors_->set_player_motion(motion);
+    };
     using platform::Key;
     // SendTeleportIndexRequestAndWait @0x506560: the original sleeps in a loop that only delivers the network's
     // packets until the server's 0xcadf ends the wait (+0x1f05), so nothing else of the game runs. Here the window
@@ -472,9 +484,8 @@ void ClientApp::update_player(float dt) {
                 step_move_ = last_velocity_ = glm::vec3(0.0f);
                 step_turn_ = step_pitch_ = last_speed_run_ = 0.0f;
                 motion_ = {};
-                if (actor_renderer_)
-                    actor_renderer_->set_player_motion({true, glm::vec3(0.0f), 0.0f, 0, 0, 0.0f, false,
-                                                        camera_type_ == game::kCameraFirstPerson, 0});
+                set_actor_motion({true, glm::vec3(0.0f), 0.0f, 0, 0, 0.0f, false,
+                                  camera_type_ == game::kCameraFirstPerson, 0});
                 motion_body_wet_ = motion_head_wet_ = head_wet_ = 0;
                 listener_ceiling_.reset();
                 boat_hold_.reset();
@@ -901,11 +912,16 @@ void ClientApp::update_player(float dt) {
             // 0x406740: the duck track's length (L08, or CRCH_BA_1 on an EQG skeleton: the actor's vtable +0xbc, as
             // the bone groups ask it) caps the jump's crouch window.
             const assets::AnimationClip* duck_clip = nullptr;
-            if (actor_renderer_)
-                if (auto model = actor_renderer_->model_for(*me))
-                    duck_clip = model->clip(game::mechanics::jump_duck_clip(model->eqg));
+            std::shared_ptr<const assets::CharacterModel> body_model;
+            if (actor_renderer_) body_model = actor_renderer_->model_for(*me);
+            else if (portable_actors_) {
+                if (auto choice = portable_actors_->request_model(*me, core::JobPriority::Highest))
+                    body_model = choice->model;
+            }
+            if (body_model) duck_clip = body_model->clip(game::mechanics::jump_duck_clip(body_model->eqg));
             movement_.set_crouch_window(game::mechanics::jump_crouch_window(duck_clip));
-            movement_.set_jump_animation(actor_renderer_ ? actor_renderer_->jump_animation_playing(me->id) : std::nullopt);
+            movement_.set_jump_animation(actor_renderer_ ? actor_renderer_->jump_animation_playing(me->id) :
+                                         portable_actors_ ? portable_actors_->jump_animation_playing(me->id) : std::nullopt);
             movement_.set_touch_context(me->heights.height, static_cast<std::int32_t>(conn_->zone_id()));
             movement_.set_touch_handler([this](std::uint8_t id) { return touching_switch(id); });
         }
@@ -976,9 +992,8 @@ void ClientApp::update_player(float dt) {
             conn_->set_air_supply(local_body_movement_->air_supply());
             conn_->set_player_environment(body.feet_wet, body.body_wet, body.fly_mode);
             conn_->set_standing_on(local_body_movement_->standing_on());
-            if (actor_renderer_)
-                actor_renderer_->set_player_motion({true, body.velocity, body.speed_run, body.feet_wet, body.body_wet,
-                    body.speed_heading, conn_->auto_attack(), false, body.colliding_type});
+            set_actor_motion({true, body.velocity, body.speed_run, body.feet_wet, body.body_wet,
+                              body.speed_heading, conn_->auto_attack(), false, body.colliding_type});
         }
         if (showing_box()) {
             // Step 4d: what the step asks of the character, the box does (its melee, its stand state, its loot).
@@ -1026,11 +1041,10 @@ void ClientApp::update_player(float dt) {
             if (showing_box()) conn_->add_motion_event({net::box::MotionEventKind::FollowOff});
             else conn_->stop_follow(true);
         }
-        if (actor_renderer_ && !local_body_movement_)
-            actor_renderer_->set_player_motion({true, frame.velocity, frame.speed_run, frame.feet_wet, frame.body_wet,
-                                                frame.speed_heading, conn_->auto_attack(),
-                                                camera_type_ == game::kCameraFirstPerson,
-                                                frame.colliding_type});
+        if (!local_body_movement_)
+            set_actor_motion({true, frame.velocity, frame.speed_run, frame.feet_wet, frame.body_wet,
+                              frame.speed_heading, conn_->auto_attack(), camera_type_ == game::kCameraFirstPerson,
+                              frame.colliding_type});
         motion_.moving = frame.moving;
         motion_.running = frame.running;
         motion_.wet = frame.wet;

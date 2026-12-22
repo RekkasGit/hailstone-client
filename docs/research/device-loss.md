@@ -118,6 +118,10 @@ the main thread and blocks it for a few seconds, as a zone load does: the connec
 the client with `--simulate-device-loss 30 --frames 90 --screenshot after.png`, then look at the recovery log and the
 picture. This exercises recovery at the login screen; in a zone, use `/debug_gpulost`.
 
+What follows is the Vulkan renderer's recovery. With Direct3D 12 (docs/graphics.md "Direct3D 12") nothing is torn down:
+`render::Renderer` keeps the contents of every live buffer and texture, makes a new device and uploads them again under
+the same handles.
+
 ### 1. Teardown
 
 Everything holding an object of the old device goes, before the context:

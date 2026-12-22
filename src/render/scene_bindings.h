@@ -12,6 +12,15 @@ public:
     static VkContext& context(Display& display);
 };
 
+template<class Create>
+decltype(auto) Display::bind(Create&& create) {
+    if (renderer_) return create(*renderer_);
+    return create(SceneBindings::context(*this));
+}
+template<class T, class... Args>
+std::unique_ptr<T> Display::make(Args&&... args) {
+    return bind([&](auto& device) { return std::make_unique<T>(device, std::forward<Args>(args)...); });
+}
 template<class T, class... Args>
 std::unique_ptr<T> Display::make_scene(Args&&... args) {
     return std::make_unique<T>(SceneBindings::context(*this), std::forward<Args>(args)...);

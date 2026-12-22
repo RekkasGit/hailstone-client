@@ -198,6 +198,12 @@ Short entries stay on one line.
     crowded character changes and GPU memory under pressure. The cloud shadow approximation needs a comparison
     with the actual sky cover. Repeat on integrated and discrete devices before choosing defaults.
 
+- **Direct3D 12** `player`
+  - Unknown: how the experimental renderer (docs/graphics.md "Direct3D 12") does on real Windows drivers. It has run
+    under Wine with vkd3d-proton only, which translates it to Vulkan.
+  - Settle: play on Windows with AMD, Intel and NVIDIA: login, zoning, crowds, resizing, full screen, a driver reset,
+    and frame times beside Vulkan's.
+
 ## Experimental rendering presets
 
 - **Local light and environmental marks** `player`

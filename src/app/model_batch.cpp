@@ -102,9 +102,9 @@ int run_model_batch(const ModelBatchOptions& opts, render::RendererChoice& choic
     desc.height = std::clamp(opts.size, 64, 4096);
     desc.width = spells ? std::min(desc.height * 3, 8192) : desc.height;
     desc.resizable = false;
-    platform::Window window(desc);
+    platform::Window window(choice.window(desc));
     apply_window_icon(window);
-    auto renderer = make_model_renderer(choice.scene(), {window, game, library, opts.validation});
+    auto renderer = make_model_renderer(choice, {window, game, library, opts.validation});
     // The looks drawn since the renderer was made, kept until it goes: it knows a mesh by its address, which a look
     // freed sooner could hand to the next one's.
     std::vector<std::shared_ptr<const assets::CharacterModel>> kept_models;

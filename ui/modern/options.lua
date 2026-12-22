@@ -491,6 +491,9 @@ local function displayTab()
         ui.EndDisabled()
       end, "resolution")
     end
+    combo("renderer", "Renderer on next start", API.settings.OptionChoices("renderer"),
+      "What draws the game. It changes the next time the game starts. Direct3D 12 is experimental: it leaves out some "
+      .. "effects (ray-traced lighting, shadows from lamps, FSR 3, item previews). If it cannot start, Hailstone uses Vulkan.")
     combo("vsync", "Vertical Sync", { "Off", "On", "Adaptive" },
       "On: no tearing, the frame rate follows the monitor. Off: lowest latency, may tear. "
       .. "Adaptive: syncs, but tears instead of stuttering when a frame is late (where the driver supports it).")

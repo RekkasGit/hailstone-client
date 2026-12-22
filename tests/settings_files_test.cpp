@@ -610,6 +610,23 @@ TEST_CASE("Settings files: ray lighting is opt-in and shared across character sw
     CHECK(off.get_int("display.render_preset", 0) == 3);
 }
 
+TEST_CASE("Settings files: the next renderer is shared by login and every character") {
+    test::ScratchDir tmp("next_renderer");
+    const auto shared = tmp.path() / "hailstone.ini";
+    Config config;
+    config.set("display.renderer", "dx12");
+    REQUIRE(config.save_now(shared));
+    REQUIRE(config.attach_character(tmp.path() / "One" / "hailstone.ini"));
+    CHECK(config.get_string("display.renderer") == "dx12");
+    config.set("display.renderer", "opengl");
+    REQUIRE(config.save_now(shared));
+    REQUIRE(config.attach_character(tmp.path() / "Two" / "hailstone.ini"));
+    CHECK(config.get_string("display.renderer") == "opengl");
+    Config next;
+    REQUIRE(next.load(shared));
+    CHECK(next.get_string("display.renderer") == "opengl");
+}
+
 TEST_CASE("Settings files: Find trail choice is restored independently for each character") {
     test::ScratchDir tmp("find_trail_settings");
     const auto shared = tmp.path() / "hailstone.ini";

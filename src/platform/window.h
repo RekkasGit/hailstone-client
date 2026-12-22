@@ -38,6 +38,7 @@ struct WindowDesc {
     // minimized.
     bool activate = true;
     bool minimized = false;
+    bool vulkan = true; // a Vulkan surface can be made for it
 };
 
 // How the window fills the screen: a normal window, a borderless window the size of its display, or exclusive
@@ -110,7 +111,7 @@ struct InputState {
     bool was_pressed(Key k) const { return pressed[static_cast<std::size_t>(k)]; }
 };
 
-// SDL3 window for a Vulkan surface (platform/window_vulkan.h). One per process.
+// SDL3 window, for a Vulkan surface (platform/window_vulkan.h) or another renderer's own. One at a time.
 class Window {
 public:
     explicit Window(const WindowDesc& desc);

@@ -24,11 +24,28 @@
 #include "assets/texture.h"
 
 namespace hailstone { class GameDir; }
-namespace hailstone::render { class VkContext; }
+namespace hailstone::render { class Renderer; class VkContext; }
 
 namespace hailstone::ui {
 
 class TextureNames;
+// The renderer keeps a stable name across device resets. Present it to ImGui and the Lua live-ID registry
+// exactly as the Vulkan backend presents its descriptor set, and return it to the renderer on destruction.
+class PortableUiTexture {
+public:
+    PortableUiTexture() = default;
+    ~PortableUiTexture();
+    PortableUiTexture(const PortableUiTexture&) = delete;
+    PortableUiTexture& operator=(const PortableUiTexture&) = delete;
+
+    void upload(render::Renderer& renderer, std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba);
+    void* id() const { return reinterpret_cast<void*>(static_cast<std::uintptr_t>(id_)); }
+
+private:
+    void reset();
+    render::Renderer* renderer_ = nullptr;
+    std::uint64_t id_ = 0;
+};
 
 class UiTextures {
 public:
@@ -60,7 +77,10 @@ public:
     // A headless box's (ui/texture_names.h): nothing is uploaded; each picture is decoded for its size alone and its
     // id names it (TextureNames::id), for the display to load (resolve). The cells and UVs come out as the display's.
     UiTextures(const GameDir& game, TextureNames& names);
+    UiTextures(render::Renderer& renderer, const GameDir& game);
     ~UiTextures();
+    // Before starting the next portable UI frame. An evicted texture may be in this frame's draw list.
+    void collect();
     UiTextures(const UiTextures&) = delete;
     UiTextures& operator=(const UiTextures&) = delete;
 
@@ -122,8 +142,9 @@ private:
     // ID at once.
     void retire(std::unique_ptr<Entry> e);
 
-    render::VkContext* vk_ = nullptr; // null: a box's (names_)
-    TextureNames* names_ = nullptr;
+    render::VkContext* vk_ = nullptr;     // the Vulkan renderer's
+    render::Renderer* renderer_ = nullptr; // another renderer's (PortableUiTexture)
+    TextureNames* names_ = nullptr;        // a box's: none of them, names only
     const GameDir& game_;
     void* sampler_ = nullptr; // VkSampler
     struct File {
@@ -137,6 +158,7 @@ private:
         std::optional<DiskVersion> disk_version;
         std::array<std::uint64_t, 4> image_scopes{}; // a bounded list of owners which verified these bytes
     };
+    std::vector<std::unique_ptr<Entry>> retired_;
     std::map<std::string, File, std::less<>> files_;
     std::uint64_t lookups_ = 0;
     std::map<std::string, std::unique_ptr<Entry>> pictures_; // by path
