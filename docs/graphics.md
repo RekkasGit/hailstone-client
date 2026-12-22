@@ -856,7 +856,9 @@ The settings the renderer takes only when it is made (the MSAA sample count, the
 quality set and ray-traced indirect lighting) are saved at once when changed. They show at the next start, or at
 once with **Apply** (Modern's Options footer, Gamepad's **Apply graphics changes** row), which makes the renderer
 again as after a lost device, behind the loading screen, with every such change made since the start or the last
-Apply (`app/graphics_apply.h`). An Apply on a healthy device is not a loss: it counts toward neither give-up limit.
+Apply (`app/graphics_apply.h`). With a renderer module (Direct3D 12, OpenGL) Apply restarts the module, which puts
+back what it holds, without loading the zone again; a module takes neither ray-traced lighting nor an upscaler
+add-on, so a change in those alone offers no Apply there. An Apply on a healthy device is not a loss: it counts toward neither give-up limit.
 A loss during its rebuild, or within 20 seconds after, puts the settings back as they were before it (in
 `hailstone.ini` too, so the next start does not lose the device the same way) and is then counted as usual.
 An upscaler add-on is unloaded with the old device and loaded again for the new one, from its first call, so Apply
