@@ -3532,7 +3532,7 @@ void ZoneRenderer::cull_opaque(const FrameInfo& frame) {
         const unsigned flags = (show_distant_ ? 0u : 1u) | (hide_flames_ ? 2u : 0u);
         const auto last = visibility_->dispatch(frame, depth, scene_.view_proj, lod_eye_, lod_scale_, flags,
                                                 depth_load_.triangles, vk_.frames_begun());
-        if (last.frame) {
+        if (last.frame > choices_from_) {
             cull_result_ = CullResult{last.frame, last.sent, last.counts.triangles};
             // An older one is from before a pause of the GPU selection.
             if (vk_.frames_begun() - last.frame <= VkContext::kFramesInFlight) drawn_.triangles += last.counts.triangles;

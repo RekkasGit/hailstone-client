@@ -739,9 +739,10 @@ TAG  X Y Z  YAW PITCH  HOUR  FRAMES  MODE  [stand] [pan=D] [fly=X,Y,Z] [shots=20
 Each stop starts as a new run does: the viewer makes the sky, particle and flora renderers again, drops the kept
 shadows and every history, and holds the clock until the temporal jitter and the 8-frame patterns are at their start.
 Plants still grow on worker threads, so a picture with grass can differ by whole plants from run to run, a still one
-too among trees at 40 frames; a tour and a single run do not reach the same plants (compare with `--no-grass`). Three things carry
-from stop to stop or are missing: adaptive GPU culling keeps its trial, a texture pack's streamed detail mips stay, and
-`HAILSTONE_FSR3_TIMING` logs no FSR 3.1 passes. Time and picture such stops one a run. Ray lighting is refused.
+too among trees at 40 frames; a tour and a single run do not reach the same plants (compare with `--no-grass`). Adaptive
+GPU culling and the zone's light pass choose anew at each stop. Two things carry from stop to stop or are missing: a
+texture pack's streamed detail mips stay, and `HAILSTONE_FSR3_TIMING` logs no FSR 3.1 passes. Time and picture such
+stops one a run. Ray lighting is refused.
 
 ### Zone viewer: a crowd
 

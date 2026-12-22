@@ -380,6 +380,19 @@ public:
     // How far the replacement models' levels of detail reach (render/lod_bands.h), times their own distances: the
     // tree detail setting (display.tree_detail). 0.25 to 4.
     void set_lod_scale(float scale) { lod_scale_ = std::clamp(scale, 0.25f, 4.0f); }
+    // Forgets what the Adaptive culling and the light pass chose and weighed, as in a new renderer (the viewer's
+    // --tour, between stops).
+    virtual void restart_choices() {
+        choice_ = {};
+        depth_load_ = {};
+        cull_result_.reset();
+        light_frame_ = visibility_frame_ = 0;
+        choices_from_ = vk_.frames_begun();
+        light_pays_ = false;
+        light_work_ = 0.0f;
+        light_switched_ = {};
+        light_pays_frame_ = std::numeric_limits<std::uint64_t>::max();
+    }
     // Leaves the placed objects' flame meshes out of draw (the modern lighting draws its own: render/fire_renderer.h).
     void set_hide_flames(bool hide) { hide_flames_ = hide; }
     // A texture pack's height maps drawn in relief (zone.frag; display.relief), from the next draw.
@@ -670,6 +683,7 @@ private:
     std::uint64_t light_frame_ = 0;
     bool visibility_frame_reported_ = false;
     std::uint64_t visibility_frame_ = 0;
+    std::uint64_t choices_from_ = 0; // restart_choices: selections made up to this frame are not taken
     bool depth_drawn_ = false; // draw_depth wrote this frame's depth: the next opaque draw may test equal
     bool light_drawn_ = false; // draw_light wrote this frame's light: the next opaque draw reads it
     // draw_light's pipeline (zone.frag kLightOnly: into VkContext::zone_light_rendering, depth equal, the shading rate

@@ -434,8 +434,6 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
     if (!tour.empty() && !assets::texture_overrides().folder().empty())
         log::warn("tour: a texture pack's streamed detail mips stay from stop to stop; time and picture such stops "
                   "one a run");
-    if (!tour.empty() && opts.scene.quality.culling == render::CullMode::Adaptive)
-        log::warn("tour: adaptive GPU culling keeps its trial from stop to stop; time such stops one a run");
 
     // Everything a frame takes from the frames before it, as in a new run, and `stop`'s camera, hour and length.
     // What is not here holds nothing of earlier frames, or only what is the zone's (its geometry, its fog field, the
@@ -489,6 +487,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
             zone_renderer->set_depth_prepass(false);
             zone_renderer->draw_light(render::FrameInfo{}, glm::mat4(1.0f), camera.position, view, 0.0);
             zone_renderer->set_depth_prepass(vk.scene_options().depth_prepass);
+            zone_renderer->restart_choices();
             light_ran = false;
             light_changed.reset();
             zone_renderer->take_drawn();
