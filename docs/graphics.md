@@ -2155,8 +2155,9 @@ Each pass draws only chunks whose box can reach its view (`render/culling.h`); a
   (`render/detail_reach.h`): `zone.vert` gives it alpha 0 at every vertex once the camera is 600 units, or
   `FogEnd x 1.414` where that is less, outside its batch's box (x plus y). The CPU makes the same test on the box
   round a chunk's batches, with 1 unit of margin.
-- **The sun's cascades:** each cascade's clip volume (its box already reaches `kShadowCasterReach` towards the light,
-  and there is no depth clamp, so the volume is exactly what can land in the layer).
+- **The sun's cascades:** each cascade's clip volume, cut down to its scissor ("Modern lighting: shadows"). Its box
+  already reaches `kShadowCasterReach` towards the light, and there is no depth clamp, so the volume is exactly what
+  can land in the scissor.
 - **The cover and water maps**: their square of the zone round the camera, through their depth range.
 - **The lights' cubes:** the opaque chunks in the light's sphere, on the face's side of it.
 
@@ -2193,20 +2194,51 @@ of submission order or additions to the model catalog.
 
 #### Culling: kept sun cascades
 
-With `display.shadow_keep` (on by default; the Options window's Keep Far Shadows in either UI pack switches it from the next frame, and the viewer's `--no-shadow-keep` turns it off), the two far sun cascades are
-not drawn every frame (`render::ShadowCascadeCache`, render/shadows.h):
+With `display.shadow_keep` (on by default; the Options window's Keep Sun Shadows in either UI pack switches it from the
+next frame, and the viewer's `--no-shadow-keep` turns it off), a sun cascade is drawn only when its picture changes
+(`render::SunShadows`, render/sun_shadow_pass.h; `render::ShadowCascadeCache`, render/shadows.h). In between it keeps its
+map and the view it was drawn with, and the shaders read it with that view. A map is drawn again:
 
-- Cascades 0 and 1 are drawn every frame, cascade 2 every second frame and cascade 3 every fourth, never both in one
-  frame. In between, a far cascade keeps its map and the view it was drawn with, and the shaders read it with that
-  view.
-- A kept cascade is drawn early when what the camera now reads of it falls outside the scissor its map was drawn in
-  (less the read margin, "Modern lighting: shadows"), the light has turned more than about a quarter of a degree, or
-  the zone, the shadow map or its size changed. A frame without shadows draws them all next time.
-- The far cascades' views are 8 % wider than their slices (`kShadowCascadePadding`), and their scissors as much wider
-  than what the view reads, so walking or turning slowly does not draw them early (a full turn a second draws them
-  sooner than the whole map would need). Their texels are that much larger.
-- Moving casters (characters, swinging doors) in the far cascades move in steps: at 144 frames a second, the farthest
-  cascade's shadows change 36 times a second.
+- When what the camera now reads of it falls outside the scissor its map was drawn in (less the read margin, "Modern
+  lighting: shadows"). Cascades 2 and 3 have views 8 % wider than their slices (`kShadowCascadePadding`) and scissors as
+  much wider; their texels are that much larger. Cascades 0 and 1 keep their texels and get the room in the scissor
+  alone (`kShadowKeepRoom`, 3.7 % of the map at each edge).
+- When the zone, the shadow map or its size changed, after a frame that was recorded and never run, or when an animated
+  cut-out of the zone shows its next frame (all four). A frame without shadows draws them all next time.
+- When what stands in it changes: the placed objects in the view the map was drawn with (their models, places and
+  cut-out frames). From a change on, the cascade counts as busy for 60 frames (`kShadowSettleFrames`).
+- While something in it moves (busy: a character where they are not drawn apart, an object that changed, a plant swaying in the wind, a part of an
+  animated object): cascades 0 and 1 every frame, cascade 2 every second and cascade 3 every fourth, never both far ones
+  on their turn in one frame; and once more when it has stopped or left. A busy cascade 0 or 1 has no room in its
+  scissor. Moving casters far off so move in steps (at 144 frames a second, the farthest 36 times a second).
+- When the light has turned more than about a quarter of a degree (all of them, as when the moon takes over).
+- Cascade 3, whenever the light has turned at all, every fourth frame as when busy: its texels are so coarse that a
+  redraw after a longer wait changes many shadow edges at once, which shows as a pulse.
+- Cascades 0 to 2 otherwise when the light has turned far enough to move the shadow of a 100 unit caster by a quarter
+  texel (`shadow_sun_step`; with the sun 45 degrees high and 144 frames a second, every 5th, 10th and 26th frame). Only
+  the map that is most over its limit is drawn in a frame, so a shadow's edge lags the sun by about a quarter texel,
+  more when several wait. It waits a frame more while cascade 3 is drawn for the sun.
+- Any cascade after `kShadowKeepFrames` (240), in that same one-a-frame turn.
+
+The viewer logs at its end how often each cascade was drawn and why ("sun shadows: cascade ..."), and what the
+characters cost: passes a frame by kind and texels saved and put back.
+
+#### Culling: characters over the kept maps
+
+A character moves every frame, so it would keep its cascade busy. Instead the world is kept in the map and the
+characters are drawn over it (`render::ShadowMovers`, render/shadows.h):
+
+- Each character's sphere (the one it is culled by, `kPointShadowOccluderPad` added) gives a rectangle of the map on a
+  16 texel grid (`shadow_touch_rect`). Its draws are scissored to it, so nothing is written that is not saved.
+- Under each rectangle the world's depth is saved in one more layer of the shadow map (`kUnderLayer`, a quarter a
+  cascade) and put back before the characters are drawn again: every frame in cascades 0 and 1, every second in cascade
+  2, every fourth in cascade 3, and after each drawing of the world. Characters that stand still are not saved again.
+- A frame's order: put back, draw the worlds that are due (without characters), save, draw the characters over them.
+- When the rectangles of a cascade do not fit its quarter or cover more than a sixteenth of the map (a crowd at the
+  camera), it counts as busy and is drawn whole, for 30 frames on. Maps under 512 texels a side always do.
+
+`HAILSTONE_SHADOW_MOVERS` in the environment, to compare pictures against: `0` makes characters busy again; `redraw`
+draws the world again on each turn instead of putting it back, so a still camera must give the same picture.
 
 #### Culling: merged shadow chunks
 
@@ -3096,6 +3128,10 @@ Sampled with a 1.5-texel normal offset and a 3 x 3 filtered comparison (taken as
 `shaders/shadow_filter.glsl`, after Castaño 2013), fading over the last 15 %, it multiplies the sun term. The light
 cubes use the same filter.
 
+A zone caster without an alpha test (`ZoneRenderer::shadow_is_solid`) is drawn into the cascades, the cover map and the
+water map with no pixel shader: `zone_shadow.frag` would keep every texel, and without it the card writes depth without
+launching a wave. The lights' cubes keep one pipeline, as their shader writes the depth.
+
 Each cascade's casters are drawn only inside a scissor (`ShadowCascades::scissor`, `VkContext::set_shadow_scissors`):
 the rectangle of the cascade's map that the view can read. It is the rectangle round the slice's eight corners (the
 view's edges widened by the temporal upscaler's jitter; the first cascade also from the camera on, for the air's
@@ -3105,7 +3141,9 @@ away, and the 1.5 texels a bilinear lookup reaches. The map round the slice's bo
 is not, so the scissor holds about half of the texels (in a forest the casters' shader runs fall to 48 %); the rest
 keep the clear value, and no shader reads them: only the zone, characters, objects, plants and lawn look the sun's
 shadow up, each at a point of the view (the water's mirror reads no shadow). The fit, the texel snapping and the
-views are unchanged, so the texels read hold the same depths. The cover and water maps take their whole layers.
+views are unchanged, so the texels read hold the same depths. The casters are also culled by the view cut down to
+that rectangle (`shadow_rect_view`), so a chunk, character or object whose texels would all be thrown away is not
+drawn. The cover and water maps take their whole layers.
 
 #### Modern lighting: ambient occlusion
 
@@ -4237,7 +4275,7 @@ labels.
 | `display.depth_prepass` | 0, 1 | 0 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
 | `display.zone_light` | off, 1x1, 2x1, 2x2 | off | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off and a GPU with fragment shading rate; any upscaler; modern only; viewer `--zone-light` |
 | `display.actor_lamps` | exact, fast | fast | zone lamps on characters: every lamp at every pixel, or the far lamps without a shadow summed once per character and frame, the near and shadowed ones per pixel (Character Lamp Light); applied at once; modern only; viewer `--actor-lamps` |
-| `display.shadow_keep` | 0, 1 | 1 | the far sun cascades kept between frames, drawn every second and fourth frame ("Culling: kept sun cascades"; Keep Far Shadows); from the next frame; viewer `--no-shadow-keep` |
+| `display.shadow_keep` | 0, 1 | 1 | the sun cascades kept between frames, drawn when their picture changes ("Culling: kept sun cascades"; Keep Sun Shadows); from the next frame; viewer `--no-shadow-keep` |
 | `display.distance_blur` | 0, 1 | 1 | far distance's slight blur; modern only |
 | `display.horizon_hills` | 0, 1 | 1 | land round an outdoor zone past its edges (Horizon hills); modern only; viewer `--no-horizon` |
 | `display.relief` | 0, 1 | 1 | a texture pack's height maps drawn in relief (Ground Relief, "Relief"); modern only; switched at once; viewer `--no-relief` |

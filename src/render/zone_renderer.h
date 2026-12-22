@@ -289,6 +289,9 @@ public:
     // (render/cover_map.h): the opaque geometry only; with kWaterLayer, the water map: the water surfaces only. Only
     // the chunks in the layer's view, from the same set_lighting (the cascade's matrix, the maps' square).
     void draw_shadow(const FrameInfo& frame, std::uint32_t cascade);
+    // Whether something draw_shadow draws into a cascade with view volume `view` moves from frame to frame: the
+    // animated objects' parts, and with `wind` the swaying plants.
+    bool shadow_casters_move(const Frustum& view, const glm::vec4& wind) const;
     // Before the shadow passes, with the same time as draw(). True when a cutout changes the sun's casters.
     virtual bool set_shadow_time(double time_seconds);
     std::uint64_t shadow_texture_ms() const { return shadow_texture_ms_; }
@@ -369,6 +372,9 @@ public:
     void set_depth_prepass(bool on) { depth_prepass_on_ = on; }
     // Whether a frame draws the pre-pass (draw_depth): switched on, its pipelines built, in the modern lighting.
     static bool prepass_draws(bool on, bool built, bool modern) { return on && built && modern; }
+    // Whether zone_shadow.frag would keep every texel of a caster: it has no alpha test. A NaN counts as solid, as in
+    // the shader's own comparison.
+    static bool shadow_is_solid(float alpha_ref) { return !(alpha_ref > 0.0f); }
     // Whether zone_depth.frag would keep every pixel of a draw: no alpha test (a NaN reference tests nothing), no
     // fading level of detail, and no isometric cut this frame. The pre-pass draws such a draw with no pixel shader.
     static bool depth_is_solid(float alpha_ref, bool banded, bool cut) {
@@ -482,6 +488,7 @@ private:
     static bool sort_alpha(const Draw& draw);
 
     void upload(Prepared& prepared);
+    void list_moving_casters();
     void create_descriptors();
     void write_texture_set(VkDescriptorSet set);
     void create_pipelines(const std::filesystem::path& shader_dir);
@@ -534,6 +541,7 @@ private:
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> scene_sets_{};
     std::uint64_t shadow_texture_ms_ = 0;
     std::vector<ShadowCutout> shadow_cutouts_;
+    std::vector<Box> moving_casters_, swaying_casters_; // the sun casters' chunks that move (shadow_casters_move)
     std::vector<Draw> draws_;
     std::vector<const Draw*> water_draws_; // draws_ is fixed once the zone's geometry has been uploaded
     std::vector<const Draw*> draw_order_; // draw()'s order of draws, reused from call to call
@@ -743,6 +751,7 @@ private:
     VkPipeline depth_solid_pipeline_ = VK_NULL_HANDLE; // depth_is_solid: depth_pipeline_ with no pixel shader
     VkPipeline opaque_equal_pipeline_ = VK_NULL_HANDLE;
     VkPipeline shadow_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline shadow_solid_pipeline_ = VK_NULL_HANDLE; // shadow_is_solid: shadow_pipeline_ with no pixel shader
     VkPipeline point_shadow_pipeline_ = VK_NULL_HANDLE;
     VkPipeline underwater_pipeline_ = VK_NULL_HANDLE;
     HorizonLand horizon_;

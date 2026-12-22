@@ -242,7 +242,11 @@ public:
     // the cover map when it is used.
     // `secondary`: its draws come from secondary command buffers (render/scene_recorder.h), which set the layer's
     // dynamic state themselves (set_shadow_state); the rendering then holds nothing but vkCmdExecuteCommands.
-    void begin_shadow_cascade(const FrameInfo& frame, std::uint32_t cascade, bool secondary = false);
+    // `load`: drawn over what the layer holds instead of cleared.
+    void begin_shadow_cascade(const FrameInfo& frame, std::uint32_t cascade, bool secondary = false, bool load = false);
+    // Copies rectangles between layers of the shadow map, outside rendering (render::ShadowMovers). No layer is both
+    // read and written in one call.
+    void copy_shadow_rects(const FrameInfo& frame, std::span<const ShadowCopy> copies);
     // A secondary command buffer's inheritance for a shadow layer's rendering, and the dynamic state
     // begin_shadow_cascade sets for `cascade` (the viewport, the scissor, the depth bias), into `cmd`.
     VkCommandBufferInheritanceRenderingInfo shadow_inheritance() const;
@@ -251,6 +255,7 @@ public:
     // The sun cascades' scissors from now on (ShadowCascades::scissor: the texels the view can read); a cascade's
     // casters are drawn only there. Until set, and for the cover and water maps, the whole layer.
     void set_shadow_scissors(const std::array<ShadowRect, kShadowCascades>& rects) { shadow_scissor_ = rects; }
+    const ShadowRect& shadow_scissor(std::uint32_t cascade) const { return shadow_scissor_[cascade]; }
     bool shadows_enabled() const { return scene_options_.shadow_size > 0 && shadow_size_ > 1; }
     // Turns on the AO and the distance blur for this frame (the modern lighting's 3D view); call before begin_overlay.
     void set_ao_view(const AoView& view) { ao_view_ = view; }

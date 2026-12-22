@@ -260,6 +260,7 @@ add_library(hailstone_runtime SHARED
   src/render/readback.cpp
   src/render/scene_helpers.cpp
   src/render/scene_lighting.cpp
+  src/render/shadows.cpp
   src/render/shadow_chunks.cpp
   src/render/spirv_file.cpp
   src/render/smaa.cpp
@@ -300,6 +301,7 @@ set(HAILSTONE_VULKAN_SOURCES
   src/render/sky_renderer.cpp
   src/render/spawn_renderer.cpp
   src/render/spell_fx_renderer.cpp
+  src/render/sun_shadow_pass.cpp
   src/render/target_ring_renderer.cpp
   src/render/upscaler_provider.cpp
   src/render/vk_context.cpp
@@ -381,7 +383,6 @@ add_library(hailstone_engine STATIC
   src/plugin/lua_value.cpp
   src/game/conversation_journal.cpp
   src/render/ambient_probe.cpp
-  src/render/shadows.cpp
   src/platform/udp_socket.cpp
   src/platform/tcp_socket.cpp
   src/platform/zmq_pubsub.cpp

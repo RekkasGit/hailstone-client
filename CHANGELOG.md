@@ -47,8 +47,12 @@
 - Fixed: `Target.MyBuff`, `Target.MyBuffDuration` and their `Spawn` and pet forms now find the player's buffs when the server sends the caster's name without a caster id (as the target and pet buff windows do), ignoring case. A known caster id takes priority over a name.
 - Fixed: buffs no longer keep the previous caster’s identity when a slot changes spells or a refresh identifies a different caster.
 - Options → Graphics (Lighting) has two new sliders for dark armour dyes, both off by default. Armor Minimum Brightness sets how dark worn armour may look, keeping its colour and pattern, so a dark red dye no longer reads black in dim places; skin and faces stay as they are. Dye Boost brightens the darkest dyes, keeping their colour.
+- The sun's shadows are redrawn only when something in them changes, or the sun has moved them enough to see; before, the near ranges were redrawn every frame. Less graphics card work, most where nothing moves. The option is now called Keep Sun Shadows.
+- Characters' sun shadows are drawn over the kept shadow of the scenery, so people standing about no longer make the game draw the scenery's shadows again every frame.
 - Old-format zones use less video memory with Smooth Ground on.
 - Linux: old-format zones use less memory once loaded with Smooth Ground on: about 1.3 GB less in Jaggedpine, 0.2 GB in Umbral Plains.
+- Sun shadows of solid scenery are drawn faster. The picture is the same.
+- Sun shadows are a little faster: scenery, characters and objects that cannot reach the part of the shadow map in use are no longer drawn into it.
 - With Depth Pre-pass on, solid zone geometry is drawn a little faster. The picture is the same.
 - Coarse Lamp Light now stays off in views where it would cost more than it saves, such as very detailed zones. Lamp light there is sharper.
 - Adaptive GPU culling is now the default, whatever the rendering preset. Options offers Adaptive, CPU and GPU; a choice you made earlier is kept.

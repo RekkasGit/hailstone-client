@@ -72,7 +72,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                     const auto animation_time=zone_animation_ms(static_cast<std::uint64_t>(
                         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start_time_).count()));
                     zone_renderer_->set_animation_time(animation_time);
-                    if (zone_renderer_->set_shadow_time(t)) shadow_cache_.invalidate();
+                    if (zone_renderer_->set_shadow_time(t)) sun_shadows_->invalidate();
                     if(animated_objects_)animated_objects_->set_visual_time(animation_time);
                 }
                 render::Daylight sky;
@@ -151,19 +151,13 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                         shadow_view.near_plane = game::iso_shadow_near(iso_focus_distance_, shadow_view.near_plane);
                         shadow_distance += iso_focus_distance_;
                     }
-                    shadow_cache_.set_enabled(vk_.scene_options().shadow_keep);
-                    auto cascades = render::fit_shadow_cascades(
-                        shadow_view, glm::vec3(lighting.to_light), std::min(shadow_distance, lit.far_plane),
-                        render::kShadowCasterReach, vk_.shadow_size(), shadow_cache_.padding());
-                    // The far cascades every few frames (render/shadows.h ShadowCascadeCache).
-                    shadow_cascades_drawn_ = shadow_cache_.plan(
-                        cascades, glm::vec3(lighting.to_light), vk_.shadow_size(),
-                        render::cover_contents(zone_renderer_->id(), vk_.shadow_generation(), 0));
-                    render::set_shadows(lighting, cascades, vk_.shadow_size(), camera_.position, camera_.forward());
-                    vk_.set_shadow_scissors(cascades.scissor);
+                    // The cascades that changed (render/sun_shadow_pass.h).
+                    sun_shadows_->plan(
+                        vk_, shadow_view, glm::vec3(lighting.to_light), std::min(shadow_distance, lit.far_plane),
+                        *zone_renderer_, actor_renderer_.get(), objects, render::wind_at(t, weather_look_.storm),
+                        lighting);
                 } else {
-                    shadow_cache_.invalidate();
-                    shadow_cascades_drawn_ = 0;
+                    sun_shadows_->invalidate();
                 }
                 // Under the rain or snow, the zone seen from above: what is covered stays dry (render/cover_map.h).
                 const bool covering = modern && outdoor && vk_.shadows_enabled() && zone_renderer_ &&
@@ -294,7 +288,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                     render::cover_contents(watering ? zone_renderer_->id() : 0, vk_.shadow_generation(), 0),
                     watering && zone_renderer_->map_moves(render::kWaterLayer));
                 vk_.services().record_shadow_maps(vk_, *f, shadow_recorder_.get(), parallel_record_, zone_renderer_.get(),
-                                           actor_renderer_.get(), objects, shadows ? shadow_cascades_drawn_ : 0,
+                                           actor_renderer_.get(), objects, shadows ? &sun_shadows_->work() : nullptr,
                                            draw_cover, draw_water, &lap);
                 cover_drawn_ = covering;
                 vk_.gpu_pass(*f, "light shadows");

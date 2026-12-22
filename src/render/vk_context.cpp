@@ -4485,7 +4485,7 @@ bool VkContext::replace_shadow_map(std::uint32_t requested, bool point, std::uin
     ii.samples = VK_SAMPLE_COUNT_1_BIT;
     ii.tiling = VK_IMAGE_TILING_OPTIMAL;
     ii.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if (point) ii.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    ii.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // the cubes' caches, and what lies under the sun map's characters
     VkImageFormatProperties limits{};
     const VkResult format = vkGetPhysicalDeviceImageFormatProperties(physical_, ii.format, ii.imageType, ii.tiling,
                                                                      ii.usage, 0, &limits);
@@ -4624,17 +4624,23 @@ void VkContext::destroy_shadow_map() {
     shadow_size_ = 0;
 }
 
-void VkContext::begin_shadow_cascade(const FrameInfo& frame, std::uint32_t cascade, bool secondary) {
+void VkContext::begin_shadow_cascade(const FrameInfo& frame, std::uint32_t cascade, bool secondary, bool load) {
     VkCommandBuffer cmd = frame.cmd;
     shadow_open_ = cascade;
     // The previous frame's scene read this layer.
+    // Drawn over: the world pass's depth or the texels put back must be visible to the tests.
+    const VkPipelineStageFlags2 before =
+        load ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT | kDepthStages
+             : VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    const VkAccessFlags2 written =
+        load ? VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT : 0;
     shadow_barrier(cmd, shadow_image_, cascade, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                   VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, kDepthStages,
+                   VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, before, written, kDepthStages,
                    VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
     VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     depth.imageView = shadow_layer_views_[cascade];
     depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-    depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
     depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     depth.clearValue.depthStencil = {1.0f, 0};
     VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
@@ -4678,6 +4684,61 @@ void VkContext::end_shadow_cascade(const FrameInfo& frame) {
     shadow_barrier(frame.cmd, shadow_image_, shadow_open_, 1, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kDepthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+void VkContext::copy_shadow_rects(const FrameInfo& frame, std::span<const ShadowCopy> copies) {
+    if (copies.empty()) return;
+    VkCommandBuffer cmd = frame.cmd;
+    // The layers read and written, a bit each.
+    std::uint32_t sources = 0, targets = 0;
+    for (const ShadowCopy& c : copies) {
+        sources |= 1u << c.from;
+        targets |= 1u << c.to;
+    }
+    const auto barriers = [&](bool before) {
+        for (std::uint32_t layer = 0; layer < kShadowLayers; ++layer) {
+            const bool source = (sources >> layer & 1u) != 0;
+            if (!source && !(targets >> layer & 1u)) continue;
+            const VkImageLayout transfer =
+                source ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            const VkAccessFlags2 access = source ? VK_ACCESS_2_TRANSFER_READ_BIT : VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            if (before)
+                // After the scene that sampled the layer, and an earlier copy into it.
+                shadow_barrier(cmd, shadow_image_, layer, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, transfer,
+                               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT |
+                                   VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                               VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                               VK_PIPELINE_STAGE_2_COPY_BIT, access);
+            else
+                shadow_barrier(cmd, shadow_image_, layer, 1, transfer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_COPY_BIT, source ? 0 : access,
+                               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT | kDepthStages,
+                               VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                                   VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        }
+    };
+    barriers(true);
+    // One command a pair of layers.
+    std::vector<VkImageCopy> regions;
+    for (std::uint32_t from = 0; from < kShadowLayers; ++from)
+        for (std::uint32_t to = 0; to < kShadowLayers; ++to) {
+            regions.clear();
+            for (const ShadowCopy& c : copies) {
+                if (c.from != from || c.to != to) continue;
+                VkImageCopy region{};
+                region.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, from, 1};
+                region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, to, 1};
+                region.srcOffset = {static_cast<std::int32_t>(c.rect.x), static_cast<std::int32_t>(c.rect.y), 0};
+                region.dstOffset = {static_cast<std::int32_t>(c.x), static_cast<std::int32_t>(c.y), 0};
+                region.extent = {c.rect.width, c.rect.height, 1};
+                regions.push_back(region);
+            }
+            if (!regions.empty())
+                vkCmdCopyImage(cmd, shadow_image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shadow_image_,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<std::uint32_t>(regions.size()),
+                               regions.data());
+        }
+    barriers(false);
 }
 
 void VkContext::create_point_shadow_map(std::uint32_t size, std::uint32_t slots) {
