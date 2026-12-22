@@ -789,7 +789,7 @@ ZoneRenderer::~ZoneRenderer() {
         VkSampler sampler;
         std::vector<VkSampler> mip_samplers;
         std::vector<Texture> textures;
-    } o{{shadow_pipeline_, point_shadow_pipeline_, underwater_pipeline_, depth_pipeline_, opaque_equal_pipeline_,
+    } o{{shadow_pipeline_, shadow_solid_pipeline_, point_shadow_pipeline_, underwater_pipeline_, depth_pipeline_, opaque_equal_pipeline_,
          depth_solid_pipeline_, light_pipeline_, opaque_light_pipeline_},
         {layout_},
         pool_,
@@ -3837,7 +3837,6 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
     // The cascades in this frame's block; draw() writes it again later in the frame with the same cascades.
     upload_scene(frame.frame_slot);
     bind_geometry(cmd);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_pipeline_);
     VkDescriptorSet sets[3] = {texture_sets_[frame.frame_slot], scene_sets_[frame.frame_slot], vk_.shadow_set()};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0, nullptr);
     // Only the chunks in the layer's view, for a cascade cut down to its scissor. A cascade's box (render/shadows.h)
@@ -3857,9 +3856,19 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
     pc.tex2.w = cascade;
     static_assert(kShadowLodLevel.size() == kShadowCascades);
     const std::uint8_t min_level = cascade < kShadowCascades ? kShadowLodLevel[cascade] : std::uint8_t{0};
+    // Both pipelines share layout_, so the sets and the push constants stay valid across a switch. Bound only
+    // for a draw with something in view.
+    VkPipeline bound = VK_NULL_HANDLE;
+    const auto bind = [&](bool solid) {
+        const VkPipeline wanted = solid ? shadow_solid_pipeline_ : shadow_pipeline_;
+        if (wanted == bound) return;
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wanted);
+        bound = wanted;
+    };
     // The solid casters first, a cell at a time whatever their material: they need no texture.
     if (cascade != kWaterLayer)
         draw_chunks(cmd, solid_, Counted::Shadow, seen, [&] {
+            bind(true);
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
         });
@@ -3877,6 +3886,7 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
             if (cascade == kCoverLayer && !casts_instanced_cover(d)) continue;
         }
         draw_chunks(cmd, d, Counted::Shadow, seen, [&] {
+            bind(shadow_is_solid(d.alpha_ref));
             pc.tex.x = animated_texture_slot(d.frame_slots, 0, shadow_texture_ms_, d.frame_delay_ms);
             pc.params = glm::vec4(d.alpha_ref, 1.0f, 0.0f, 0.0f);
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
@@ -4052,6 +4062,12 @@ void ZoneRenderer::create_shadow_pipeline(const std::filesystem::path& shader_di
     info.layout = layout_;
     vk_check(make_pipeline(d, vk_.pipeline_cache(), info, point ? &point_shadow_pipeline_ : &shadow_pipeline_, "zone shadow"),
              "vkCreateGraphicsPipelines (zone shadow)");
+    // The casters' cubes keep one pipeline: their pixel shader writes the depth itself.
+    if (point) return;
+    // shadow_is_solid: the same state without the pixel shader, so the card writes depth without launching one.
+    info.stageCount = 1;
+    vk_check(make_pipeline(d, vk_.pipeline_cache(), info, &shadow_solid_pipeline_, "zone shadow (solid)"),
+             "vkCreateGraphicsPipelines (zone shadow, solid)");
 }
 
 float effect_scroll_seconds(std::uint64_t scene_ms) {

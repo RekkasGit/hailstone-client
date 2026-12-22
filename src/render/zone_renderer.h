@@ -353,6 +353,9 @@ public:
     void set_depth_prepass(bool on) { depth_prepass_on_ = on; }
     // Whether a frame draws the pre-pass (draw_depth): switched on, its pipelines built, in the modern lighting.
     static bool prepass_draws(bool on, bool built, bool modern) { return on && built && modern; }
+    // Whether zone_shadow.frag would keep every texel of a caster: it has no alpha test. A NaN counts as solid, as in
+    // the shader's own comparison.
+    static bool shadow_is_solid(float alpha_ref) { return !(alpha_ref > 0.0f); }
     // Whether zone_depth.frag would keep every pixel of a draw: no alpha test (a NaN reference tests nothing), no
     // fading level of detail, and no isometric cut this frame. The pre-pass draws such a draw with no pixel shader.
     static bool depth_is_solid(float alpha_ref, bool banded, bool cut) {
@@ -696,6 +699,7 @@ private:
     VkPipeline depth_solid_pipeline_ = VK_NULL_HANDLE; // depth_is_solid: depth_pipeline_ with no pixel shader
     VkPipeline opaque_equal_pipeline_ = VK_NULL_HANDLE;
     VkPipeline shadow_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline shadow_solid_pipeline_ = VK_NULL_HANDLE; // shadow_is_solid: shadow_pipeline_ with no pixel shader
     VkPipeline point_shadow_pipeline_ = VK_NULL_HANDLE;
     VkPipeline underwater_pipeline_ = VK_NULL_HANDLE;
     HorizonLand horizon_;

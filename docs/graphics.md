@@ -3055,6 +3055,10 @@ Sampled with a 1.5-texel normal offset and a 3 x 3 filtered comparison (taken as
 `shaders/shadow_filter.glsl`, after Castaño 2013), fading over the last 15 %, it multiplies the sun term. The light
 cubes use the same filter.
 
+A zone caster without an alpha test (`ZoneRenderer::shadow_is_solid`) is drawn into the cascades, the cover map and the
+water map with no pixel shader: `zone_shadow.frag` would keep every texel, and without it the card writes depth without
+launching a wave. The lights' cubes keep one pipeline, as their shader writes the depth.
+
 Each cascade's casters are drawn only inside a scissor (`ShadowCascades::scissor`, `VkContext::set_shadow_scissors`):
 the rectangle of the cascade's map that the view can read. It is the rectangle round the slice's eight corners (the
 view's edges widened by the temporal upscaler's jitter; the first cascade also from the camera on, for the air's

@@ -43,6 +43,7 @@
 - Fixed: buffs no longer keep the previous caster’s identity when a slot changes spells or a refresh identifies a different caster.
 - Options → Graphics (Lighting) has two new sliders for dark armour dyes, both off by default. Armor Minimum Brightness sets how dark worn armour may look, keeping its colour and pattern, so a dark red dye no longer reads black in dim places; skin and faces stay as they are. Dye Boost brightens the darkest dyes, keeping their colour.
 - Old-format zones use less video memory with Smooth Ground on.
+- Sun shadows of solid scenery are drawn faster. The picture is the same.
 - Sun shadows are a little faster: scenery, characters and objects that cannot reach the part of the shadow map in use are no longer drawn into it.
 - With Depth Pre-pass on, solid zone geometry is drawn a little faster. The picture is the same.
 - Coarse Lamp Light now stays off in views where it would cost more than it saves, such as very detailed zones. Lamp light there is sharper.
