@@ -261,6 +261,30 @@ try {
         if (what === 'wait') await sleep(+value * 1000);
         else if (what === 'shot') await shoot(value);
         else if (what === 'eval') evals.push((await cdp.send('Runtime.evaluate', { expression: value, awaitPromise: true, returnByValue: true })).result.value);
+        else if (what === 'trace') { // SECONDS,PATH: what Chromium's own processes do, for ui.perfetto.dev
+            const [length, path] = value.split(',');
+            const events = [];
+            browserCDP.on('Tracing.dataCollected', ({ value: some }) => { for (const e of some) events.push(e); });
+            const done = new Promise(resolve => browserCDP.on('Tracing.tracingComplete', resolve));
+            await browserCDP.send('Tracing.start', { transferMode: 'ReportEvents',
+                categories: 'gpu,gpu.angle,viz,cc,blink,toplevel,disabled-by-default-gpu.service' });
+            await sleep(+length * 1000);
+            await browserCDP.send('Tracing.end');
+            await done;
+            await writeFile(path, JSON.stringify({ traceEvents: events }));
+        }
+        else if (what === 'hide') { // SECONDS with another tab in front
+            const other = await browserCDP.send('Target.createTarget', { url: 'about:blank' });
+            await browserCDP.send('Target.activateTarget', { targetId: other.targetId });
+            const state = async () => (await cdp.send('Runtime.evaluate', { returnByValue: true,
+                expression: '[document.visibilityState, window.hailstoneFrames || 0]' })).result.value;
+            const before = await state();
+            await sleep(+value * 1000);
+            const after = await state();
+            evals.push({ hidden: before[0] + ' to ' + after[0], framesPerSecond: +((after[1] - before[1]) / +value).toFixed(1) });
+            await browserCDP.send('Target.activateTarget', { targetId });
+            await browserCDP.send('Target.closeTarget', { targetId: other.targetId });
+        }
         else if (what === 'gateway') serverProc.kill(value === 'stop' ? 'SIGKILL' : value); // the network goes
         else if (what === 'sound') { // the loudest sample SDL hands the browser (0 to 1), and whether it plays
             const { result } = await cdp.send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => {

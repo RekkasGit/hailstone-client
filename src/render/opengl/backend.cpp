@@ -37,6 +37,10 @@
 #include "opengl/smaa_weights_shader.h"
 #include "opengl/surface_shader.h"
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten/html5_webgl.h>
+#endif
+
 #include "build_info.inc" // generated: this module's own stamp
 #include "platform/opengl.h"
 
@@ -357,6 +361,8 @@ struct Renderer {
     std::unordered_map<std::uint64_t, GLuint> textures;
     std::uint64_t next_id = 1;
     bool lost = false;
+    static constexpr unsigned kUncheckedFrames = 600;
+    unsigned unchecked = kUncheckedFrames; // frames since check_often last read the errors; the first one reads them
     GLenum (GL_APIENTRY* reset_status)() = nullptr; // null: the driver cannot tell
     Program classic, caster, surface, water, post;
     Target shadow, mirror, scene, capture;
@@ -498,6 +504,18 @@ struct Renderer {
         return error.status;
     }
 
+    // For what happens in every frame. In a browser glGetError waits until the graphics process has drawn all it was
+    // given, so the program and the card would take turns. Only the loss of the context is asked each time there, which
+    // costs nothing; any other error waits in GL's queue for the next frame that looks.
+    Status check_often(Error& error) {
+#if defined(__EMSCRIPTEN__)
+        if (!emscripten_is_webgl_context_lost(emscripten_webgl_get_current_context()) && unchecked < kUncheckedFrames)
+            return Status::Ok;
+        unchecked = 0;
+#endif
+        return check(error);
+    }
+
     static Buffer upload_buffer(void* self, BufferKind kind, const void* data, std::uint64_t bytes, Error& error) {
         auto& r = *static_cast<Renderer*>(self);
         if (!r.activate(error)) return {};
@@ -518,7 +536,7 @@ struct Renderer {
             if (slot == GL_ELEMENT_ARRAY_BUFFER) r.gl.BindVertexArray(0);
             r.gl.BindBuffer(slot, item.object);
             r.gl.BufferData(slot, static_cast<GLsizeiptr>(bytes), data, GL_STATIC_DRAW);
-            if (r.check(error) == Status::Ok) return {id};
+            if (r.check_often(error) == Status::Ok) return {id};
             release_buffer(self, {id});
         } catch (...) {
             report(error, "Could not allocate buffer record");
@@ -559,7 +577,7 @@ struct Renderer {
                 w = std::max(1u, w / 2);
                 h = std::max(1u, h / 2);
             }
-            if (r.check(error) == Status::Ok) return {id};
+            if (r.check_often(error) == Status::Ok) return {id};
             release_texture(self, {id});
         } catch (...) {
             report(error, "Could not allocate texture record");
@@ -965,7 +983,8 @@ struct Renderer {
         gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         gl.BlitFramebuffer(0, 0, width, height, 0, window_h, window_w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
         gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
-        if (const auto status = check(error); status != Status::Ok) return status;
+        ++unchecked;
+        if (const auto status = check_often(error); status != Status::Ok) return status;
         if (!context.present()) {
             if (const auto status = check(error); status != Status::Ok) return status;
             report(error, context.error());

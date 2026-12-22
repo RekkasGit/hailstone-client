@@ -83,6 +83,11 @@ client. After each frame the worker lets the browser run its waiting tasks (JSPI
 frame's graphics memory comes back, and without it every frame stays there until the computer has none left. The
 program's own memory does not show such a leak, so watch the graphics card's when this part changes.
 
+**No waiting for the graphics process.** WebGL calls are queued for another process. A call that returns something
+(`glGetError`, `glReadPixels`, a `glGet`) waits until that process has drawn all it was given, a whole frame's time at
+a large window. So the renderer reads GL's errors every 600 frames there, not in every one, and none of these calls
+belongs in a frame. `trace:` below shows them as `WaitForCmd` on the worker's thread.
+
 **`picked_folder`.** The player picks a folder on the page. The browser's `File` objects stay on the main thread.
 On the worker side they become read-only files in a custom wasmfs backend (`PickedFolder`). Reads are proxied back
 to the main thread via `ProxyingQueue`; small reads fetch a block of 256 KB from the `File` object
@@ -123,12 +128,15 @@ Options:
 | `--shot <path>` | (none) | Write a PNG screenshot to this path. |
 | `--arg <word>` (repeated) | (none) | Extra command-line words for the client. |
 | `--keys <string>` | (none) | Characters; each is pressed and released with a 2 s gap. |
-| `--do <step>` (repeated) | (none) | After the frame rate: `wait:<seconds>`, `fps:<seconds>` (the frame rate meanwhile, in `stepRates`), `sound:<seconds>` (the loudest sample meanwhile, in `sound`), `gateway:stop` (ends the gateway), `eval:<JavaScript>` (its value, in `evals`), `click:<x>,<y>`, `rclick:<x>,<y>`, `drag:<x>,<y>,<x>,<y>` (right button), `wheel:<pixels>`, `text:<characters>`, `key:<name>`, `hold:<name>,<seconds>`, `ctrl:<letter>`, `shot:<path>`. |
+| `--do <step>` (repeated) | (none) | After the frame rate: `wait:<seconds>`, `fps:<seconds>` (the frame rate meanwhile, in `stepRates`), `sound:<seconds>` (the loudest sample meanwhile, in `sound`), `gateway:stop` (ends the gateway), `hide:<seconds>` (another tab in front; the frame rate meanwhile, in `evals`), `trace:<seconds>,<path>` (what Chromium's processes do, for ui.perfetto.dev), `eval:<JavaScript>` (its value, in `evals`), `click:<x>,<y>`, `rclick:<x>,<y>`, `drag:<x>,<y>,<x>,<y>` (right button), `wheel:<pixels>`, `text:<characters>`, `key:<name>`, `hold:<name>,<seconds>`, `ctrl:<letter>`, `shot:<path>`. |
 | `--log <n>` | `25` | How many of the client's last log lines to print. |
 | `--chromium <path>` | `/usr/bin/chromium` | Path to the Chromium binary. |
 | `--size <w>,<h>` | `1280,720` | The browser window's size. |
 | `--window` | off | A window on the desktop with Chromium's own graphics settings, not headless. |
 | `--gpu` | off | Use ANGLE/Vulkan instead of SwiftShader. |
+
+Headless Chromium copies every frame back from the graphics card, which a window does not: about 17 ms a frame at
+5120 x 1440. Frame rates measured headless at a large size are lower than a player's.
 
 The script prints a JSON object. `"ok": true` means at least one frame was rendered and no uncaught exceptions
 occurred. The exit code is 0 when ok, 1 otherwise.
