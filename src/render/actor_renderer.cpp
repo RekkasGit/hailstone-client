@@ -1361,53 +1361,6 @@ bool ActorRenderer::cached_bone_world(const ActorDraw& a, int bone, BonePoseCach
     return true;
 }
 
-void ActorRenderer::pose_instances(std::span<const ActorDraw> actors, std::span<PoseJob> jobs,
-                                   std::span<glm::mat4> bones) {
-    core::parallel_for(jobs.size(), kPoseGrain, [&](std::size_t begin, std::size_t end) {
-        thread_local std::vector<assets::BonePose> local, previous;
-        thread_local std::vector<glm::mat4> world;
-        const ActorDraw* cached = nullptr;
-        const assets::CharacterMesh* cached_mesh = nullptr;
-        for (std::size_t j = begin; j < end; ++j) {
-            PoseJob& job = jobs[j];
-            job.posed = false;
-            const ActorDraw& a = actors[job.actor];
-            const glm::mat4 instance = instance_matrix(a);
-            if (job.reuse && job.local_cache && std::size_t{job.first} + job.count <= bones.size()) {
-                for (std::size_t b = 0; b < job.count; ++b)
-                    bones[job.first + b] = instance * job.local_cache[b];
-                job.posed = true;
-                continue;
-            }
-            // The worker's immediately preceding model-space skin is reusable for synchronised
-            // copies. Never share camera-driven bones, layered actions or moving equipment.
-            const bool simple = !a.upper_clip && !a.upper_previous_clip && !a.previous_clip &&
-                                a.model->live_bones.empty() && job.mesh->posed.empty();
-            if (!(simple && cached && cached_mesh == job.mesh && cached->model == a.model &&
-                  cached->clip == a.clip && cached->time == a.time && cached->loop == a.loop &&
-                  cached->global_ms == a.global_ms)) {
-                cached = nullptr;
-                pose_bones(a, local, previous, world);
-                a.model->skin(world);
-                assets::CharacterMesh::PoseClock clock;
-                clock.time_ms = a.global_ms;
-                clock.camera_view = a.camera_view ? &*a.camera_view : nullptr;
-                clock.instance = instance;
-                if (!job.mesh->append_skin_bones(world, job.mesh->posed.empty() ? nullptr : &clock)) continue;
-                if (simple) {
-                    cached = &a;
-                    cached_mesh = job.mesh;
-                }
-            }
-            if (world.size() != job.count || std::size_t{job.first} + job.count > bones.size()) continue;
-            if (job.local_cache) std::copy(world.begin(), world.end(), job.local_cache);
-            glm::mat4* out = bones.data() + job.first;
-            for (std::size_t b = 0; b < world.size(); ++b) out[b] = instance * world[b];
-            job.posed = true;
-        }
-    });
-}
-
 bool ActorRenderer::drawn_transform(std::uint32_t id, glm::mat4& world) const {
     auto it = last_draws_.find(id);
     if (it == last_draws_.end() || !it->second.model) return false;
@@ -1520,32 +1473,6 @@ void ActorRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, con
     record(frame, view_proj, camera_pos, view);
 }
 
-std::uint32_t ActorRenderer::fit_poses(std::span<PoseJob> jobs, std::uint32_t capacity) {
-    std::uint32_t used = 0;
-    // The ordinary case stays a single linear pass. Under pressure, assign only the slices in priority
-    // order. Keep the instance order stable for mounts, translucency and history.
-    for (auto& job : jobs) {
-        if (job.count > capacity - used) {
-            used = 0;
-            for (auto priority : {PosePriority::Focus, PosePriority::Visible, PosePriority::Equipment, PosePriority::Shadow}) {
-                for (auto& candidate : jobs) {
-                    if (candidate.priority != priority) continue;
-                    if (candidate.count > capacity - used) {
-                        candidate.first = capacity;
-                        continue;
-                    }
-                    candidate.first = used;
-                    used += candidate.count;
-                }
-            }
-            return used;
-        }
-        job.first = used;
-        used += job.count;
-    }
-    return used;
-}
-
 void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> actors) {
     // The modern model viewer prepares shadow casters before draw_prepared receives the camera.
     if (lighting_.camera.w > 0.0f) stream_eye_ = glm::vec3(lighting_.camera);
@@ -1591,17 +1518,12 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
 
     // The frame's bones are built on the CPU and copied into the mapped buffer at once: it is write-only memory to the
     // CPU, and reading it back (the last frame's bones for the motion) is slow.
-    staged_bones_.clear();
-    // The temporal upscaler's motion: a new frame makes this frame's bones the last frame's.
+    // The temporal upscaler's motion: palette_ keeps the last frame's bones beside this frame's.
     const bool motion = scene_ && vk_.scene_motion();
-    if (motion)
-        bone_history_.begin_frame(vk_.frames_begun());
-    else if (bone_history_.size())
-        bone_history_.clear();
+    palette_.begin_frame(motion, vk_.frames_begun());
     // Planned here (the culling, the bone budget, each instance's slice of the frame's bones), posed and skinned on
-    // the workers (core::parallel_for), each instance into its own slice, then the motion history here, in order.
+    // the workers (render/actor_palette.h), each instance into its own slice, then the motion history, in order.
     // An instance whose skin bindings fail leaves its slice unused.
-    pose_jobs_.clear();
     for (std::size_t i = 0; i < actors.size(); ++i) {
         const auto& a = actors[i];
         if (!prepared_[i].gpu) continue;
@@ -1627,87 +1549,49 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
             prepared_[i].fallback = visible;
             continue;
         }
+        using Priority = ActorPalette::Priority;
         const auto id = i < prepared_ids_.size() ? prepared_ids_[i] : 0u;
         const bool focus = id && (id == player_id_ || id == target_id_);
-        auto priority = !visible ? PosePriority::Shadow : focus ? PosePriority::Focus : PosePriority::Visible;
-        if (priority == PosePriority::Visible && pose_view_ && prepared_[i].radius > prepared_[i].body_radius &&
+        auto priority = !visible ? Priority::Shadow : focus ? Priority::Focus : Priority::Visible;
+        if (priority == Priority::Visible && pose_view_ && prepared_[i].radius > prepared_[i].body_radius &&
             !box_in_frustum(*pose_view_, sphere_box(a.position, prepared_[i].body_radius)))
-            priority = PosePriority::Equipment;
-        pose_jobs_.push_back({i, &mesh, 0, static_cast<std::uint32_t>(count), false, priority});
+            priority = Priority::Equipment;
+        palette_.add(i, &mesh, static_cast<std::uint32_t>(count), priority);
     }
-    const std::uint32_t used = fit_poses(pose_jobs_, kMaxBones);
-    std::erase_if(pose_jobs_, [&](const PoseJob& job) {
+    const auto unposed = [&](const ActorPalette::Job& job) {
         Prepared& p = prepared_[job.actor];
-        if (job.first < kMaxBones) {
-            p.bone_offset = job.first;
-            return false;
-        }
         p.gpu = nullptr;
-        p.fallback = job.priority != PosePriority::Shadow;
-        return true;
-    });
-    if (scene_ && vk_.scene_options().quality.animation_lod) {
-        const auto serial = vk_.frames_begun();
-        // A cache is valid only for a continuously visible looping action with unchanged bindings.
-        std::erase_if(distant_poses_, [&](const auto& kv) { return kv.second.frame + 1 < serial; });
-        for (auto& job : pose_jobs_) {
+        p.fallback = job.priority != ActorPalette::Priority::Shadow;
+    };
+    const std::uint32_t used = palette_.fit(unposed);
+    for (const auto& job : palette_.jobs()) prepared_[job.actor].bone_offset = job.first;
+    if (scene_ && vk_.scene_options().quality.animation_lod)
+        palette_.reuse_distant(actors, [&](const ActorPalette::Job& job) {
             const auto& a = actors[job.actor];
-            if (!a.motion_key || !a.loop || a.attached || a.upper_clip || a.previous_clip || a.upper_previous_clip ||
-                !a.model->live_bones.empty() || !job.mesh->posed.empty()) continue;
-            const auto& p = prepared_[job.actor];
             const auto id = job.actor < prepared_ids_.size() ? prepared_ids_[job.actor] : 0u;
             const bool focus = id && (id == player_id_ || id == target_id_);
-            const auto interval = pose_interval_ms(glm::distance(a.position, stream_eye_), p.radius, focus);
-            if (!interval) continue;
-            auto& cache = distant_poses_[a.motion_key];
-            if (cache.frame == serial) continue; // a duplicate key never shares writable storage
-            job.reuse = cache.frame + 1 == serial && cache.model == a.model && cache.mesh == job.mesh &&
-                        cache.clip == a.clip && cache.bones.size() == job.count && a.global_ms - cache.sampled < interval;
-            cache.frame = serial;
-            if (!job.reuse) {
-                cache.model = a.model;
-                cache.mesh = job.mesh;
-                cache.clip = a.clip;
-                cache.sampled = a.global_ms;
-                cache.bones.resize(job.count);
-            }
-            job.local_cache = cache.bones.data();
-        }
-    }
-    staged_bones_.resize(used);
-    pose_instances(actors, pose_jobs_, staged_bones_);
-    if (used) ensure_bones(frame.frame_slot, used);
-    auto* bones = static_cast<glm::mat4*>(bones_mapped_[frame.frame_slot]);
-    for (const PoseJob& job : pose_jobs_) {
-        if (!job.posed) {
-            if (job.local_cache) distant_poses_.erase(actors[job.actor].motion_key);
-            prepared_[job.actor].gpu = nullptr;
-            prepared_[job.actor].fallback = job.priority != PosePriority::Shadow;
-            continue;
-        }
+            return pose_interval_ms(glm::distance(a.position, stream_eye_), prepared_[job.actor].radius, focus);
+        });
+    palette_.pose(actors, [&](const ActorPalette::Job& job, std::span<const glm::mat4> posed) {
         // The broad sphere admits an item in any animation. Draw and shadow passes now have the actual pose.
         auto& p = prepared_[job.actor];
-        p.radius = posed_radius(p.gpu->equipment, std::span(staged_bones_).subspan(job.first, job.count),
-                                p.center, p.body_radius, p.radius);
-        // A frame ago, beside them (the same bones, or this frame's for an instance new or changed since).
-        if (motion) {
-            const glm::mat4* now = staged_bones_.data() + job.first;
-            const auto key = actors[job.actor].motion_key;
-            const std::vector<glm::mat4>* before = key ? bone_history_.keep(key, now, job.count) : nullptr;
-            glm::mat4* out = bones + kMaxBones + job.first;
-            if (before && before->size() == job.count) std::copy(before->begin(), before->end(), out);
-            else std::copy(now, now + job.count, out);
-        }
+        p.radius = posed_radius(p.gpu->equipment, posed, p.center, p.body_radius, p.radius);
         ++stats_.instances;
-    }
+    }, unposed);
     if (used) {
-        std::memcpy(bones, staged_bones_.data(), sizeof(glm::mat4) * used);
+        // Built on the CPU and copied in at once: the buffer is write-only memory to the CPU, and reading it back (the
+        // last frame's bones for the motion) is slow.
+        ensure_bones(frame.frame_slot, used);
+        auto* bones = static_cast<glm::mat4*>(bones_mapped_[frame.frame_slot]);
+        std::memcpy(bones, palette_.bones().data(), sizeof(glm::mat4) * used);
         vk_check(vmaFlushAllocation(vk_.allocator(), bones_[frame.frame_slot].allocation, 0, sizeof(glm::mat4) * used),
                  "flush actor bones");
-        if (motion)
+        if (motion) {
+            std::memcpy(bones + kMaxBones, palette_.previous().data(), sizeof(glm::mat4) * used);
             vk_check(vmaFlushAllocation(vk_.allocator(), bones_[frame.frame_slot].allocation,
                                         sizeof(glm::mat4) * kMaxBones, sizeof(glm::mat4) * used),
                      "flush actor motion");
+        }
     }
     // One table per unique visible mesh, shared by its instances. Slot zero keeps every pre-existing material path
     // unchanged. The table is in the existing lighting SSBO; no new sampled-image or buffer descriptors are needed.
@@ -2328,7 +2212,7 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         // its death clip (below) instead of falling again.
         const bool fresh = spawn_state_fresh(st, model, s.incarnation);
         if (fresh) {
-            if (!same_spawn) bone_history_.forget(std::uint64_t{id} + 1);
+            if (!same_spawn) palette_.forget(std::uint64_t{id} + 1);
             // A new state's first look drops the old ready result and supersedes or cancels pending work.
             st = SpawnState{model, s.incarnation};
         }

@@ -38,7 +38,7 @@
 #include "render/actor_layers.h"
 #include "render/actor_model.h"
 #include "render/actor_surface.h"
-#include "render/bone_history.h"
+#include "render/actor_palette.h"
 #include "render/culling.h"
 #include "render/gpu.h"
 #include "render/point_shadows.h"
@@ -407,9 +407,6 @@ public:
     static bool cached_bone_world(const ActorDraw& a, int bone, BonePoseCache& cache,
                                   std::vector<assets::BonePose>& local, std::vector<assets::BonePose>& previous,
                                   glm::mat4& world);
-    // One instance of prepare's to pose: actors[actor] with `mesh`, into its slice [first, first + count) of the
-    // frame's bones.
-    enum class PosePriority { Focus, Visible, Equipment, Shadow };
     // Equipment vertices in the input space of each bone they follow. Built once per GPU mesh.
     struct EquipmentBox {
         std::uint16_t bone;
@@ -418,21 +415,6 @@ public:
     static std::vector<EquipmentBox> equipment_boxes(const assets::CharacterMesh& mesh);
     static float posed_radius(std::span<const EquipmentBox> boxes, std::span<const glm::mat4> bones,
                               glm::vec3 center, float body, float broad);
-    struct PoseJob {
-        std::size_t actor = 0;
-        const assets::CharacterMesh* mesh = nullptr;
-        std::uint32_t first = 0, count = 0;
-        bool posed = false;
-        PosePriority priority = PosePriority::Visible;
-        glm::mat4* local_cache = nullptr;
-        bool reuse = false;
-    };
-    // Assign slices within capacity. A rejected job gets first == capacity and no slice.
-    static std::uint32_t fit_poses(std::span<PoseJob> jobs, std::uint32_t capacity);
-    // Poses, skins (the mesh's skin bones after the skeleton's) and places each job's instance into its own slice of
-    // `bones`, on the workers (core::parallel_for). A job whose skin bindings fail, or that makes other than `count`
-    // bones, is left posed false and its slice unwritten.
-    static void pose_instances(std::span<const ActorDraw> actors, std::span<PoseJob> jobs, std::span<glm::mat4> bones);
     // Whether it stands: drawn in its stand (P01) or idle (O01) clip, or the rest pose; eqgame's STND and IDLE
     // animations (app/actor_emitters.h: the model emitters those start). False when it was not drawn.
     static bool standing(const ActorDraw& a) { return actor_standing(a); }
@@ -790,26 +772,11 @@ private:
     std::array<std::uint32_t, VkContext::kFramesInFlight> descriptor_textures_{}; // textures written into each set
 
     // Each frame's bones, then from kMaxBones on each instance's bones a frame ago at the same place (actor.vert's
-    // motion; this frame's where none were kept).
-    static constexpr std::uint32_t kMaxBones = 65536;
+    // motion; this frame's where none were kept), built by palette_ (render/actor_palette.h) and copied in.
+    static constexpr std::uint32_t kMaxBones = ActorPalette::kMaxBones;
     std::array<Buffer, VkContext::kFramesInFlight> bones_{};
-    // The bones drawn per motion_key, this frame's and the last frame's, and the frame's two halves of the buffer
-    // built on the CPU before they are copied in (kept from frame to frame, so they are not reallocated).
-    BoneHistory bone_history_;
-    struct DistantPose {
-        const assets::CharacterModel* model = nullptr;
-        const assets::CharacterMesh* mesh = nullptr;
-        const assets::AnimationClip* clip = nullptr;
-        std::uint64_t frame = 0;
-        std::uint32_t sampled = 0;
-        std::vector<glm::mat4> bones;
-    };
-    std::unordered_map<std::uint64_t, DistantPose> distant_poses_;
-    std::vector<glm::mat4> staged_bones_;
-    // prepare's instances to pose, each with its slice of staged_bones_ (kept for its memory).
-    std::vector<PoseJob> pose_jobs_;
+    ActorPalette palette_;
     std::uint32_t player_id_ = 0, target_id_ = 0;
-    static constexpr std::size_t kPoseGrain = 4; // instances a worker takes at a time
     bool scene_ = true;
     std::array<void*, VkContext::kFramesInFlight> bones_mapped_{};
 
