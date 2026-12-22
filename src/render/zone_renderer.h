@@ -266,6 +266,11 @@ public:
     // (SceneOptions::depth_prepass): the colour pass then tests equal and writes no depth.
     virtual bool gpu_visibility();
     virtual void cull_opaque(const FrameInfo& frame);
+    // Right after cull_opaque, in the scene's rendering: the depth of the blocks the pre-pass left out as hidden last
+    // time and that show in this frame's test. Only where depth_late_pending.
+    virtual bool depth_late_pending() const { return late_pending_; }
+    virtual void draw_depth_late(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
+                                 const game::ViewDistance& view, double time_seconds);
     virtual void draw_depth(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                             const game::ViewDistance& view, double time_seconds);
     // The zone's light in a pass of its own (render/zone_light_pass.h, SceneOptions::zone_light): after draw_depth and
@@ -393,18 +398,7 @@ public:
     void set_lod_scale(float scale) { lod_scale_ = std::clamp(scale, 0.25f, 4.0f); }
     // Forgets what the Adaptive culling and the light pass chose and weighed, as in a new renderer (the viewer's
     // --tour, between stops).
-    virtual void restart_choices() {
-        choice_ = {};
-        depth_load_ = {};
-        cull_result_.reset();
-        light_frame_ = visibility_frame_ = 0;
-        choices_from_ = vk_.frames_begun();
-        light_pays_ = false;
-        light_work_ = 0.0f;
-        light_switched_ = {};
-        light_pays_frame_ = std::numeric_limits<std::uint64_t>::max();
-        std::fill(cell_levels_.begin(), cell_levels_.end(), std::uint8_t{0});
-    }
+    virtual void restart_choices();
     // Leaves the placed objects' flame meshes out of draw (the modern lighting draws its own: render/fire_renderer.h).
     void set_hide_flames(bool hide) { hide_flames_ = hide; }
     // A texture pack's height maps drawn in relief (zone.frag; display.relief), from the next draw.
@@ -451,6 +445,7 @@ private:
         std::uint32_t first_chunk = 0; // its chunks in chunks_
         std::uint32_t chunk_count = 0;
         bool wrote_depth = false; // the material had at least one run in this frame's depth prepass
+        bool skipped = false;     // the pre-pass left a block of it out: draw_depth_late draws the shown ones
         glm::vec3 box_min{0.0f}, box_max{0.0f}; // round all of them: a draw wholly out of view tests no chunk
         // A replacement model's level of detail (render/lod_bands.h): its chunks show only within its band
         // (lod_shows).
@@ -585,6 +580,13 @@ private:
     std::vector<glm::vec3> instance_origins_;
     // Binds the vertex, instance and index buffers.
     void bind_geometry(VkCommandBuffer cmd) const;
+    // HAILSTONE_EARLY_CULL: "off" draws the whole pre-pass at once; "stale" keeps the first culling result for ever
+    // (every frame then starts from a wrong list, as after a jump of the camera).
+    static bool early_stale();
+    // Whether this frame's pre-pass leaves out hidden blocks; reads the last culling result back.
+    bool start_early(const FrameInfo& frame);
+    bool early_drawn(std::size_t chunk) const { return (early_bits_[chunk / 32] >> (chunk % 32) & 1u) != 0; }
+    bool in_prepass_round(const Draw& d, bool solid, bool cut) const;
     // Writes the animated objects' motions at animation_ms_, and as they were a frame ago, into frame slot
     // `frame_slot`'s motion buffer; once per frame (VkContext::frames_begun).
     void animate_instances(std::uint32_t frame_slot);
@@ -702,6 +704,12 @@ private:
     // The Adaptive setting's choice and what it weighs: the last pre-pass's load, the last finished selection, and the
     // frame the light pass last drew the selection in.
     CullChoice choice_;
+    // Two-round occlusion culling: each block's last frame as shown (by chunk number), a bit per block this frame's
+    // pre-pass drew early, and whether it left any out.
+    std::vector<std::uint64_t> last_seen_;
+    std::vector<std::uint32_t> early_bits_;
+    bool early_ = false, late_pending_ = false;
+    std::uint64_t stale_result_ = 0;
     CullLoad depth_load_;
     std::uint64_t depth_sum_ = 0;
     std::optional<CullResult> cull_result_;

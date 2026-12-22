@@ -124,6 +124,7 @@ public:
             if (!zone_ || !modern || !scene_.viewer->scene.depth_prepass) return;
             zone_->draw_depth(*frame_, vp, camera.position, view, t);
             if (zone_->gpu_visibility()) zone_->cull_opaque(*frame_);
+            zone_->draw_depth_late(*frame_, vp, camera.position, view, t);
         };
         const auto colour = [&] {
             if (zone_) zone_->draw(*frame_, vp, camera.position, view, t,

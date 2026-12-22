@@ -110,16 +110,16 @@ TEST_CASE("cull choice: on stays on for 29 poor results and stops at 30") {
     CullChoice choice;
     REQUIRE(choice.next(kLive, kChunks, 1, std::nullopt, 1, 0.0));
     REQUIRE(choice.next(kLive, kChunks, 1, CullResult{1, kLive.triangles, kLiveKept}, 4, 0.0));
-    std::uint64_t frame = 5;
+    std::uint64_t frame = 5, asked = 8; // each call a frame of its own
     const auto poor = [&] {
         const CullResult result{frame, kLive.triangles, kLive.triangles - 1000};
-        const bool on = choice.next(kLive, kChunks, 1, result, frame + 3, 1.0);
+        const bool on = choice.next(kLive, kChunks, 1, result, asked++, 1.0);
         ++frame;
         return on;
     };
     for (int i = 0; i < 29; ++i) CHECK(poor());
     // The same result twice counts once.
-    CHECK(choice.next(kLive, kChunks, 1, CullResult{frame - 1, kLive.triangles, kLive.triangles}, frame + 3, 1.0));
+    CHECK(choice.next(kLive, kChunks, 1, CullResult{frame - 1, kLive.triangles, kLive.triangles}, asked++, 1.0));
     CHECK_FALSE(poor());
     CHECK(choice.event() == CullChoice::Event::Off);
 }
@@ -137,4 +137,33 @@ TEST_CASE("cull choice: a steady load between stop and start keeps it on") {
 TEST_CASE("cull choice: only a zone that could ever pay gets the buffers") {
     CHECK(render::cull_can_pay(14196787, kChunks));
     CHECK_FALSE(render::cull_can_pay(100000, kChunks));
+}
+
+TEST_CASE("cull choice: the second round counts the pre-pass's saving and its own cost") {
+    constexpr std::size_t chunks = 1000;
+    const CullLoad load{100000, 1000000};
+    // 40,000 hidden: too few for the colour pass alone, enough with what the pre-pass saves too.
+    const CullResult result{10, load.triangles, 60000};
+    CullChoice one;
+    REQUIRE(one.next(load, chunks, 1, std::nullopt, 10, 1.0));
+    CHECK_FALSE(one.next(load, chunks, 1, result, 13, 1.02));
+    CullChoice two;
+    REQUIRE(two.next(load, chunks, 1, std::nullopt, 10, 1.0, true));
+    CHECK(two.next(load, chunks, 1, result, 13, 1.02, true));
+    // 33,000 hidden: the second round's own cost keeps it off.
+    CullChoice three;
+    REQUIRE(three.next(load, chunks, 1, std::nullopt, 10, 1.0, true));
+    CHECK_FALSE(three.next(load, chunks, 1, CullResult{10, load.triangles, 67000}, 13, 1.02, true));
+}
+
+TEST_CASE("cull choice: asked twice in a frame it answers the same and moves once") {
+    CullChoice choice;
+    REQUIRE(choice.next(kLive, kChunks, 1, std::nullopt, 100, 1.0));
+    // The same frame again: a result that would end the try is not looked at.
+    const CullResult poor{100, kLive.triangles, kLive.triangles};
+    CHECK(choice.next(kLive, kChunks, 1, poor, 100, 1.0));
+    CHECK(choice.event() == CullChoice::Event::None);
+    CHECK_FALSE(choice.next(kLive, kChunks, 1, poor, 101, 1.01));
+    CHECK_FALSE(choice.next(kLive, kChunks, 1, poor, 101, 1.01));
+    CHECK(choice.event() == CullChoice::Event::None);
 }

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Old-format zones draw faster where much is hidden behind other scenery, with Vulkan and GPU culling: the Depth Pre-pass draws what was seen last first, then only what has come into view. The picture is the same.
 - The zone flora's lawn takes about a third less GPU time under modern lighting with Vulkan, except in the isometric camera. It looks the same.
 - Old-format zones draw faster with Smooth Ground and Vulkan: ground far off is drawn with fewer triangles, less than a pixel from its full shape.
 - Fixed: with Smooth Ground on, grass was missing in parts of very large zones. It costs the grass's usual GPU time there; Grass Density and Flora Distance set it.

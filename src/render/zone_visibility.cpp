@@ -16,7 +16,8 @@ struct Push {
     glm::uvec4 pass;
 };
 static_assert(sizeof(Push) == 112);
-constexpr unsigned kBindings = 6; // the depth, then the chunks, tiles, commands, counts and ground levels
+// The depth, then the chunks, tiles, commands, counts, ground levels, early and seen bits.
+constexpr unsigned kBindings = 8;
 
 Buffer storage(VmaAllocator allocator, VkDeviceSize bytes, VkBufferUsageFlags extra, void** mapped = nullptr) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -60,6 +61,8 @@ ZoneVisibility::~ZoneVisibility() {
             s.commands.destroy(a);
             s.counts.destroy(a);
             s.levels.destroy(a);
+            s.early.destroy(a);
+            s.seen.destroy(a);
         }
     });
 }
@@ -93,6 +96,7 @@ void ZoneVisibility::create(std::span<const VisibilityChunk> chunks, const std::
         log::debug("zone dispatch: {} materials, {} max chunks, {} batches", ranges.size(), largest, groups_);
         chunks = packed;
     }
+    list_size_ = static_cast<unsigned>(chunks.size());
     VkDevice d = vk_.device();
     constexpr unsigned frames = VkContext::kFramesInFlight;
     VkDescriptorSetLayoutBinding bindings[kBindings]{};
@@ -127,8 +131,14 @@ void ZoneVisibility::create(std::span<const VisibilityChunk> chunks, const std::
     alloc.pSetLayouts = &set_layout_;
     for (auto& s : slots_) {
         vk_check(vkAllocateDescriptorSets(d, &alloc, &s.set), "visibility descriptors");
-        s.commands = storage(vk_.allocator(), chunks.size() * sizeof(VkDrawIndexedIndirectCommand),
-                             VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+        // The main list and the late one.
+        s.commands = storage(vk_.allocator(), 2 * chunks.size() * sizeof(VkDrawIndexedIndirectCommand),
+                             VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        void *early = nullptr, *seen = nullptr;
+        s.early = storage(vk_.allocator(), bit_words() * sizeof(std::uint32_t), 0, &early);
+        s.seen = storage(vk_.allocator(), bit_words() * sizeof(std::uint32_t), 0, &seen);
+        s.mapped_early = static_cast<std::uint32_t*>(early);
+        s.mapped_seen = static_cast<std::uint32_t*>(seen);
         s.counts = storage(vk_.allocator(), sizeof(VisibilityCounts), 0, &s.mapped);
         void* levels = nullptr;
         s.levels = storage(vk_.allocator(), std::max<std::size_t>(cells, 1) * sizeof(std::uint32_t), 0, &levels);
@@ -140,19 +150,32 @@ void ZoneVisibility::create(std::span<const VisibilityChunk> chunks, const std::
     upload.submit();
 }
 
+VisibilityResult ZoneVisibility::collect(const FrameInfo& frame) {
+    auto& s = slots_[frame.frame_slot];
+    // The frame fence already covered this slot. Never wait for this frame's counts.
+    if (!s.written) return s.last;
+    auto a = vk_.allocator();
+    vk_check(vmaInvalidateAllocation(a, s.counts.allocation, 0, VK_WHOLE_SIZE), "visibility counters");
+    std::memcpy(&s.last.counts, s.mapped, sizeof(s.last.counts));
+    s.last.sent = s.sent;
+    s.last.frame = s.frame;
+    vk_check(vmaInvalidateAllocation(a, s.seen.allocation, 0, VK_WHOLE_SIZE), "visibility seen bits");
+    seen_.assign(s.mapped_seen, s.mapped_seen + bit_words());
+    s.written = false;
+    return s.last;
+}
+
 VisibilityResult ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorImageInfo depth, const glm::mat4& vp,
                                           glm::vec3 eye, float scale, unsigned flags, std::uint64_t sent,
-                                          std::uint64_t stamp, std::span<const std::uint8_t> levels) {
+                                          std::uint64_t stamp, std::span<const std::uint8_t> levels,
+                                          std::span<const std::uint32_t> early) {
+    const VisibilityResult last = collect(frame);
     auto& s = slots_[frame.frame_slot];
     auto a = vk_.allocator();
-    VisibilityResult last{};
-    // The frame fence already covered this slot. Never wait for this frame's counts.
-    if (s.written) {
-        vk_check(vmaInvalidateAllocation(a, s.counts.allocation, 0, VK_WHOLE_SIZE), "visibility counters");
-        std::memcpy(&last.counts, s.mapped, sizeof(last.counts));
-        last.sent = s.sent;
-        last.frame = s.frame;
-    }
+    for (std::size_t i = 0; i < bit_words(); ++i) s.mapped_early[i] = i < early.size() ? early[i] : 0u;
+    vk_check(vmaFlushAllocation(a, s.early.allocation, 0, VK_WHOLE_SIZE), "early blocks");
+    std::memset(s.mapped_seen, 0, bit_words() * sizeof(std::uint32_t));
+    vk_check(vmaFlushAllocation(a, s.seen.allocation, 0, VK_WHOLE_SIZE), "reset visibility seen bits");
     std::memset(s.mapped, 0, sizeof(last.counts));
     s.sent = sent;
     s.frame = stamp;
@@ -171,7 +194,8 @@ VisibilityResult ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorIm
     }
     VkDescriptorBufferInfo buffers[] = {{chunks_.buffer, 0, chunks_.size}, {s.tiles.buffer, 0, bytes},
                                         {s.commands.buffer, 0, s.commands.size}, {s.counts.buffer, 0, s.counts.size},
-                                        {s.levels.buffer, 0, s.levels.size}};
+                                        {s.levels.buffer, 0, s.levels.size}, {s.early.buffer, 0, s.early.size},
+                                        {s.seen.buffer, 0, s.seen.size}};
     VkWriteDescriptorSet writes[kBindings]{};
     for (unsigned i = 0; i < kBindings; ++i) {
         auto& write = writes[i];
@@ -187,7 +211,9 @@ VisibilityResult ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorIm
     const auto cmd = frame.cmd;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &s.set, 0, nullptr);
-    Push pc{vp, glm::vec4(eye, scale), {w, h, x, y}, {0, count_, flags, groups_}};
+    // kLate in the shader.
+    constexpr unsigned kLate = 4u;
+    Push pc{vp, glm::vec4(eye, scale), {w, h, x, y}, {0, count_, flags | (early.empty() ? 0u : kLate), groups_}};
     auto run = [&](unsigned pass, unsigned gx, unsigned gy) {
         pc.pass.x = pass;
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
@@ -208,7 +234,8 @@ VisibilityResult ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorIm
     return last;
 }
 
-unsigned ZoneVisibility::draw(const FrameInfo& frame, unsigned first, unsigned count) const {
+unsigned ZoneVisibility::draw_list(const FrameInfo& frame, unsigned base, unsigned first,
+                                   unsigned count) const {
     unsigned calls = 0;
     constexpr unsigned stride = sizeof(VkDrawIndexedIndirectCommand);
     const auto buffer = slots_[frame.frame_slot].commands.buffer;
@@ -216,16 +243,25 @@ unsigned ZoneVisibility::draw(const FrameInfo& frame, unsigned first, unsigned c
     while (count) {
         const unsigned n = std::min(count, limit);
         if (groups_) {
-            const auto offset = VkDeviceSize{count_ + group_for_first_[first]} * stride;
-            vkCmdDrawIndexedIndirectCount(frame.cmd, buffer, VkDeviceSize{first} * stride, buffer, offset, n, stride);
+            const auto offset = VkDeviceSize{base + count_ + group_for_first_[first]} * stride;
+            vkCmdDrawIndexedIndirectCount(frame.cmd, buffer, VkDeviceSize{base + first} * stride, buffer, offset,
+                                          n, stride);
         } else {
-            vkCmdDrawIndexedIndirect(frame.cmd, buffer, VkDeviceSize{first} * stride, n, stride);
+            vkCmdDrawIndexedIndirect(frame.cmd, buffer, VkDeviceSize{base + first} * stride, n, stride);
         }
         first += n;
         count -= n;
         ++calls;
     }
     return calls;
+}
+
+unsigned ZoneVisibility::draw(const FrameInfo& frame, unsigned first, unsigned count) const {
+    return draw_list(frame, 0, first, count);
+}
+
+unsigned ZoneVisibility::draw_late(const FrameInfo& frame, unsigned first, unsigned count) const {
+    return draw_list(frame, list_size_, first, count);
 }
 
 } // namespace hailstone::render

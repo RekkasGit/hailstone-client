@@ -182,9 +182,18 @@ HAILSTONE_GPU_CULL=1 HAILSTONE_LIGHTING_PLUS=1 HAILSTONE_ACTOR_STREAM=1 \
 
 `HAILSTONE_GPU_CULL=1` moves opaque zone colour draw selection to compute. It needs modern lighting, the depth
 prepass, single-sample depth, multi-draw indirect and indirect first instances. Other configurations keep CPU draws.
-The prepass, transparent surfaces, water and shadows still use the CPU path.
+Transparent surfaces, water and shadows still use the CPU path.
 
-The prepass supplies this frame's depth, including cutouts. The two reductions store the minimum reverse depth in
+**Two rounds** (with indirect draw counts). The pre-pass draws first only the blocks the last read result showed, or
+one at most 8 frames before it (`early_block`). The selection tests every block against that depth; what shows goes
+to the light and colour passes, and what shows and was not drawn also into a late list, which `draw_depth_late`
+draws into the depth right after ("zone depth late"). The first round's depth is never nearer than the final one,
+so it hides nothing that shows: a wrong first list (a turn, a jump) costs time, not pixels. The selection's result
+is 2 frames old. Without a result of the last 3 frames (a zone's or a try's first frames), without GPU culling, with
+MSAA or classic lighting, the pre-pass draws everything at once as before. `HAILSTONE_EARLY_CULL=off` turns the
+first round off; `stale` keeps the first result for ever, to test a wrong list.
+
+The pre-pass supplies this frame's depth, including cutouts. The two reductions store the minimum reverse depth in
 8 by 8 and 64 by 64 pixel tiles. A clear pixel prevents that tile from hiding geometry. Each chunk tests the view
 planes, its placement's distance band including the fade, and the tiles under its projected bounds. Near-plane
 intersections and very large rectangles skip occlusion. With indirect draw counts, the renderer splits each material into
@@ -196,7 +205,8 @@ more than 65,535 runs, rejected draws have zero instances and calls split at the
 counts, not frame times, so it works at a frame cap and with VSync. The selection's cost, in triangles of one pass, is
 `0.018 x pixels + 5.8 x chunks`, from Umbral at 4K on an RX 7900 GRE (0.122 ms with 40,803 chunks, 0.32 ns a hidden
 triangle; on other cards the constants are a guess). The triangles saved are the hidden ones times the passes that draw
-them: 2 where the zone's light pass ran, else 1.
+them: 2 where the zone's light pass ran, else 1. With two rounds the pre-pass saves them too, weighed 0.6 of a pass,
+and the second round adds `3.1 x chunks` to the cost.
 
 - While off, nothing is tried until the pre-pass's triangles times the passes reach twice the cost.
 - A try uses the GPU until its first counts arrive, about 3 frames. It stays on if what was hidden reaches twice the
