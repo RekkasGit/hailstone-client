@@ -44,14 +44,22 @@ struct VisibilityCounts {
     std::uint32_t triangles, hidden, visible;
 };
 
+// What a frame slot's previous use selected: its counts, and the pre-pass's triangles and the frame it was made with
+// (frame 0: the slot was not used yet).
+struct VisibilityResult {
+    VisibilityCounts counts{};
+    std::uint64_t sent = 0, frame = 0;
+};
+
 class ZoneVisibility {
 public:
     explicit ZoneVisibility(VkContext& vk) : vk_(vk) {}
     ~ZoneVisibility();
     void create(std::span<const VisibilityChunk> chunks, const std::filesystem::path& shaders,
                 std::span<const glm::uvec2> ranges = {});
-    VisibilityCounts dispatch(const FrameInfo& frame, VkDescriptorImageInfo depth, const glm::mat4& vp,
-                              glm::vec3 eye, float scale, unsigned flags);
+    VisibilityResult dispatch(const FrameInfo& frame, VkDescriptorImageInfo depth, const glm::mat4& vp,
+                              glm::vec3 eye, float scale, unsigned flags, std::uint64_t sent = 0,
+                              std::uint64_t stamp = 0);
     unsigned draw(const FrameInfo& frame, unsigned first, unsigned count) const;
 
 private:
@@ -64,6 +72,7 @@ private:
         Buffer tiles, commands, counts;
         VkDescriptorSet set{};
         void* mapped = nullptr;
+        std::uint64_t sent = 0, frame = 0;
         bool written = false;
     };
     std::array<Slot, VkContext::kFramesInFlight> slots_{};

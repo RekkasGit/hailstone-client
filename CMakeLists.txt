@@ -2162,6 +2162,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zoning_vectors_test.cpp
     tests/zone_liquid_test.cpp
     tests/depth_prepass_test.cpp
+    tests/detail_reach_test.cpp
+    tests/cull_choice_test.cpp
     tests/actor_constants_test.cpp
     tests/armor_light_test.cpp
     tests/gpu_limits_test.cpp

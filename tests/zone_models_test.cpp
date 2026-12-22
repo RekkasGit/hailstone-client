@@ -85,7 +85,7 @@ TEST_CASE("West Karana: only the floating willows share an extended generated mo
     const auto prepared = render::ZoneRenderer::prepare(zone, {}, 16);
     REQUIRE(prepared);
     const auto counts = render::ZoneRenderer::prepared_counts(*prepared);
-    CHECK(counts.vertices == (split ? 24 : 12));
+    CHECK(counts.vertices == (split ? 6 : 4)); // the extended willow shares its top corners with the plain one
     CHECK(counts.instances == 4);
     CHECK(tree.vertices.front().position.z == -2.0f);
 }
@@ -109,7 +109,7 @@ TEST_CASE("zone models: a replacement mesh is stored once and drawn at each plac
     const auto prepared = render::ZoneRenderer::prepare(zone_with(5, 3), {}, 16);
     REQUIRE(prepared);
     const auto n = render::ZoneRenderer::prepared_counts(*prepared);
-    CHECK(n.vertices == 12); // three levels of four corners, once
+    CHECK(n.vertices == 4); // the three levels' corners hold the same bytes (first_equal_vertex)
     CHECK(n.indices == 18);
     CHECK(n.instances == 5);
     CHECK(n.triangles == 30); // each level's two triangles at each of the five
@@ -133,6 +133,142 @@ TEST_CASE("zone models: nearby glass placements keep independent sort ranges") {
     const auto counts = render::ZoneRenderer::prepared_counts(*prepared);
     CHECK(counts.triangles == 4);
     CHECK(counts.chunks == chunks);
+}
+
+namespace {
+
+// The quad with a vertex of its own at every triangle corner, as Smooth Ground makes them.
+assets::Zone zone_with_split_quad(assets::BlendMode blend) {
+    auto zone = zone_with(1, 1);
+    auto& mesh = zone.draw_objects.at("TREE_ACTORDEF");
+    const auto shared = mesh.vertices;
+    const auto corners = mesh.indices;
+    mesh.vertices.clear();
+    mesh.indices.clear();
+    for (const auto corner : corners) {
+        mesh.indices.push_back(static_cast<std::uint32_t>(mesh.vertices.size()));
+        auto v = shared[corner];
+        v.uv = {v.position.x, v.position.z / 5.0f};
+        mesh.vertices.push_back(v);
+    }
+    mesh.materials.front().blend = blend;
+    zone.objects.at("TREE_ACTORDEF") = mesh;
+    zone.placements.front().vertex_colors.assign(mesh.vertices.size(), 0xff808080u);
+    return zone;
+}
+
+} // namespace
+
+TEST_CASE("zone vertices: equal corners are stored once, but not those of a sorted alpha draw") {
+    auto blend = assets::BlendMode::Opaque;
+    std::size_t vertices = 4;
+    SUBCASE("solid") {}
+    SUBCASE("glass") {
+        blend = assets::BlendMode::Transparent50;
+        vertices = 6;
+    }
+    const auto prepared = render::ZoneRenderer::prepare(zone_with_split_quad(blend), {}, 16);
+    REQUIRE(prepared);
+    const auto counts = render::ZoneRenderer::prepared_counts(*prepared);
+    CHECK(counts.vertices == vertices);
+    CHECK(counts.triangles == 2);
+}
+
+TEST_CASE("first_equal_vertex: the lowest vertex with the same bytes, apart in any one field") {
+    using render::ZoneGpuVertex;
+    const auto first = [](const ZoneGpuVertex& third) {
+        const std::vector<ZoneGpuVertex> vertices{ZoneGpuVertex{}, [] {
+                                                      ZoneGpuVertex v{};
+                                                      v.position.x = 100.0f;
+                                                      return v;
+                                                  }(), third};
+        return render::first_equal_vertex(vertices);
+    };
+    CHECK(first(ZoneGpuVertex{}) == std::vector<std::uint32_t>{0, 1, 0});
+    const std::vector<void (*)(ZoneGpuVertex&)> changes{
+        [](ZoneGpuVertex& v) { v.position.y = 1.0f; },    [](ZoneGpuVertex& v) { v.normal.x = 1; },
+        [](ZoneGpuVertex& v) { v.uv.x = 1.0f; },          [](ZoneGpuVertex& v) { v.color = 1; },
+        [](ZoneGpuVertex& v) { v.uv2.x = 1.0f; },         [](ZoneGpuVertex& v) { v.color2 = 1; },
+        [](ZoneGpuVertex& v) { v.light_or_sway.x = 1.0f; }, [](ZoneGpuVertex& v) { v.tangent = 1; },
+        [](ZoneGpuVertex& v) { v.position.x = -0.0f; },
+    };
+    for (std::size_t i = 0; i < changes.size(); ++i) {
+        INFO("change " << i);
+        ZoneGpuVertex v{};
+        changes[i](v);
+        CHECK(first(v) == std::vector<std::uint32_t>{0, 1, 2});
+    }
+    CHECK(render::first_equal_vertex({}).empty());
+}
+
+TEST_CASE("optimize_opaque_ranges: the same order as one thread makes, and only inside the ranges") {
+    using namespace hailstone::render;
+    constexpr std::uint32_t kSide = 40, kGrids = 24;
+    std::vector<std::uint32_t> indices;
+    std::vector<IndexRange> ranges;
+    for (std::uint32_t g = 0; g < kGrids; ++g) {
+        // Grids of different sizes, triangles column after column, with a gap between them that no range holds.
+        const std::uint32_t side = 4 + g * (kSide - 4) / kGrids, base = g * kSide * kSide;
+        const auto first = static_cast<std::uint32_t>(indices.size());
+        for (std::uint32_t x = 0; x + 1 < side; ++x)
+            for (std::uint32_t y = 0; y + 1 < side; ++y) {
+                const std::uint32_t a = base + y * side + x;
+                for (std::uint32_t i : {a, a + 1, a + side, a + side, a + 1, a + side + 1}) indices.push_back(i);
+            }
+        ranges.push_back({first, static_cast<std::uint32_t>(indices.size()) - first});
+        for (std::uint32_t i : {base + 2u, base + 1u, base}) indices.push_back(i);
+    }
+    auto expected = indices;
+    ZoneVertexOrder order(kGrids * kSide * kSide);
+    for (const auto& r : ranges) order.optimize_opaque(std::span(expected).subspan(r.first, r.count));
+    REQUIRE(expected != indices);
+    optimize_opaque_ranges(indices, ranges, kGrids * kSide * kSide);
+    CHECK(indices == expected);
+}
+
+TEST_CASE("first_equal_vertex: many vertices over every share keep the lowest of each") {
+    using namespace hailstone::render;
+    constexpr std::uint32_t kDistinct = 70001, kCount = kDistinct * 3;
+    std::vector<ZoneGpuVertex> vertices(kCount);
+    for (std::uint32_t i = 0; i < kCount; ++i) vertices[i].color = i % kDistinct;
+    const auto first = first_equal_vertex(vertices);
+    REQUIRE(first.size() == kCount);
+    std::size_t wrong = 0;
+    for (std::uint32_t i = 0; i < kCount; ++i) wrong += first[i] != i % kDistinct;
+    CHECK(wrong == 0);
+}
+
+TEST_CASE("first_equal_vertex: welded and reordered, every triangle keeps its three vertices' data") {
+    using namespace hailstone::render;
+    // A strip of 64 quads with a vertex of its own at every triangle corner.
+    std::vector<ZoneGpuVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    for (std::uint32_t q = 0; q < 64; ++q)
+        for (const std::uint32_t corner : {0u, 1u, 3u, 0u, 3u, 2u}) {
+            ZoneGpuVertex v{};
+            v.position = {static_cast<float>(q + corner % 2), static_cast<float>(corner / 2), 0.0f};
+            v.uv = {v.position.x, v.position.y};
+            indices.push_back(static_cast<std::uint32_t>(vertices.size()));
+            vertices.push_back(v);
+        }
+    const auto triangles = [&] {
+        std::vector<std::array<std::array<float, 5>, 3>> result(indices.size() / 3);
+        for (std::size_t i = 0; i < indices.size(); ++i) {
+            const ZoneGpuVertex& v = vertices.at(indices[i]);
+            result[i / 3][i % 3] = {v.position.x, v.position.y, v.position.z, v.uv.x, v.uv.y};
+        }
+        for (auto& triangle : result) std::sort(triangle.begin(), triangle.end());
+        std::sort(result.begin(), result.end());
+        return result;
+    };
+    const auto before = triangles();
+    const auto first = first_equal_vertex(vertices);
+    for (auto& index : indices) index = first[index];
+    ZoneVertexOrder order(vertices.size());
+    order.optimize_opaque(indices);
+    order.optimize_fetch(vertices, indices);
+    CHECK(vertices.size() == 130); // two rows of 65 corners
+    CHECK(triangles() == before);
 }
 
 TEST_CASE("heightmap duplicate scenery only drops exact static opaque copies from rendering") {

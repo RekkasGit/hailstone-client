@@ -24,7 +24,9 @@
 
 #include "assets/object_animation.h"
 #include "assets/zone_flora.h"
+#include "render/cull_choice.h"
 #include "render/culling.h"
+#include "render/detail_reach.h"
 #include "render/gpu.h"
 #include "render/horizon.h"
 #include "render/light_grid.h"
@@ -235,6 +237,9 @@ public:
     static PreparedLand prepared_land(const Prepared& prepared);
     // Opaque cover-map triangles before culling, counting every placement.
     static std::size_t prepared_cover_triangles(const Prepared& prepared);
+    // The detail layers' triangles that draw() would not leave out as too far from `eye` (detail_shows), before the
+    // frustum.
+    static std::size_t prepared_detail_triangles(const Prepared& prepared, glm::vec2 eye, float fog_end);
 
     ZoneRenderer(VkContext& vk, const assets::Zone& zone, const std::filesystem::path& shader_dir,
                  const ZoneRenderOptions& options = {});
@@ -348,6 +353,11 @@ public:
     void set_depth_prepass(bool on) { depth_prepass_on_ = on; }
     // Whether a frame draws the pre-pass (draw_depth): switched on, its pipelines built, in the modern lighting.
     static bool prepass_draws(bool on, bool built, bool modern) { return on && built && modern; }
+    // Whether zone_depth.frag would keep every pixel of a draw: no alpha test (a NaN reference tests nothing), no
+    // fading level of detail, and no isometric cut this frame. The pre-pass draws such a draw with no pixel shader.
+    static bool depth_is_solid(float alpha_ref, bool banded, bool cut) {
+        return !(alpha_ref > 0.0f) && !banded && !cut;
+    }
     // Whether draw's opaque phase may come after the opaque objects and characters: over the pre-pass it tests equal
     // and writes no depth, so what covers the zone fails the test and is not shaded. Not where the details blend over
     // the background (opaque_blends_background): they write no depth, and an object behind one would gain its blend.
@@ -519,6 +529,7 @@ private:
         bool sways = false; // some of its vertices sway in the wind
         std::uint32_t instance = 0; // in the instance buffer (0: the identity, the zone's own geometry)
         std::uint32_t instance_count = 1; // neighbouring identical static props may share a culling box
+        DetailBox detail; // a detail layer's chunk: round its batches' boxes
     };
     static void collect_point_reach(const Draw& solid, std::span<const Draw> draws, std::span<const Chunk> chunks,
                                     const glm::vec3& light, float radius, PointReach& out, bool cached);
@@ -559,9 +570,9 @@ private:
     Draw solid_;
     // Records draw `d`'s chunks that `keep` (a predicate on a Chunk) passes, a run of neighbouring chunks in one
     // vkCmdDrawIndexed; `first` runs once before the first, so a draw with nothing to show sets up nothing.
-    // `counted`: where its triangles and calls go in drawn_. The depth pre-pass counts none: the colour pass draws
-    // the same triangles.
-    enum class Counted : std::uint8_t { Scene, Shadow, None };
+    // `counted`: where its triangles and calls go in drawn_. The depth pre-pass's triangles go in depth_sum_ only: the
+    // colour pass draws the same ones.
+    enum class Counted : std::uint8_t { Scene, Shadow, Depth, None };
     // `lod`: which level of a banded draw (lod_shows).
     template <class Keep, class First>
     void draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted counted, Keep&& keep, First&& first, LodPick lod = {});
@@ -650,8 +661,13 @@ private:
     bool depth_prepass_on_ = false; // set_depth_prepass
     std::unique_ptr<class RayLighting> ray_light_;
     std::unique_ptr<class ZoneVisibility> visibility_;
-    CullTrial trial_;
-    std::chrono::steady_clock::time_point last_trial_{};
+    // The Adaptive setting's choice and what it weighs: the last pre-pass's load, the last finished selection, and the
+    // frame the light pass last drew the selection in.
+    CullChoice choice_;
+    CullLoad depth_load_;
+    std::uint64_t depth_sum_ = 0;
+    std::optional<CullResult> cull_result_;
+    std::uint64_t light_frame_ = 0;
     bool visibility_frame_reported_ = false;
     std::uint64_t visibility_frame_ = 0;
     bool depth_drawn_ = false; // draw_depth wrote this frame's depth: the next opaque draw may test equal
@@ -677,6 +693,7 @@ private:
     // The flags draw's push constants give `d` (`copies`: kWaterCopies where the water reads the copies).
     std::uint32_t draw_flags(const Draw& d, std::uint32_t copies) const;
     VkPipeline depth_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline depth_solid_pipeline_ = VK_NULL_HANDLE; // depth_is_solid: depth_pipeline_ with no pixel shader
     VkPipeline opaque_equal_pipeline_ = VK_NULL_HANDLE;
     VkPipeline shadow_pipeline_ = VK_NULL_HANDLE;
     VkPipeline point_shadow_pipeline_ = VK_NULL_HANDLE;

@@ -152,21 +152,24 @@ Both UI packs offer a rendering preset and individual overrides in Display. Rest
 The original preset keeps the experiments off. Presets leave the existing lighting mode, MSAA, depth prepass,
 ambient occlusion, clouds and upscaler choices alone.
 
-| Preset | Culling | Character detail | Modern lighting additions |
-| --- | --- | --- | --- |
-| Original | CPU | Full | None |
-| Economy | Adaptive | Stream textures, reduce distant animation rate | None |
-| Balanced | Adaptive | As Economy | Horizon AO and surface detail |
-| Cinematic | CPU | Stream textures, full animation rate | All except ray lighting |
+| Preset | Character detail | Modern lighting additions |
+| --- | --- | --- |
+| Original | Full | None |
+| Economy | Stream textures, reduce distant animation rate | None |
+| Balanced | As Economy | Horizon AO and surface detail |
+| Cinematic | Stream textures, full animation rate | All except ray lighting |
 
-In the configuration, `display.render_preset` accepts 0 through 3 in that order. `display.gpu_culling` takes
-0 for preset, 1 for CPU, 2 for adaptive and 3 for GPU. The other `display.` keys take 0 for preset, 1 for off
+In the configuration, `display.render_preset` accepts 0 through 3 in that order. No preset changes GPU culling:
+`display.gpu_culling` takes 1 for CPU, 2 for Adaptive (the default; 0 also means it) and 3 for GPU. It needs modern
+lighting, the depth prepass and single-sample depth; without one of them the CPU path runs. The other `display.` keys take 0 for preset, 1 for off
 and 2 for on. They are `actor_stream`, `animation_lod`, `horizon_ao`, `indirect_light`, `planar_water`,
 `light_shafts` (including cloud shadows), `surface_detail` (including plants and characters), `world_light`
 and `world_fx`. Only Cinematic enables the last two by default.
 The broker requires a separate process and session credentials. No preset starts it.
 
-Environment settings override those choices. The standalone viewer uses just the environment settings.
+Environment settings override those choices. The standalone viewer takes none of them from the configuration, only
+from the environment; without `HAILSTONE_GPU_CULL` it culls as the game does by default, Adaptive (`0` CPU, `1` GPU,
+`auto` Adaptive). Set `0` to repeat the measurements below that name CPU culling.
 For a comparison on Linux with a local game folder, use the same camera and time for each run.
 
 ```sh
@@ -189,9 +192,20 @@ consecutive runs of at most 1,024 chunks or the device's indirect draw limit, wh
 packs each run in order. Submitting the runs in that order preserves depth ties. Without indirect counts or with
 more than 65,535 runs, rejected draws have zero instances and calls split at the device's limit. The CPU skips materials that drew nothing in the prepass.
 
-With `HAILSTONE_GPU_CULL=auto`, four alternating 60-frame CPU and GPU windows skip the first 12 frames each.
-GPU selection must beat CPU selection by over 3% in mean frame time with at least 80 valid samples per path.
-The renderer holds the result for 1,800 frames before sampling again. VSync and frame caps can mask a speedup.
+**Adaptive** (`HAILSTONE_GPU_CULL=auto`, `render/cull_choice.h`) picks the CPU or the GPU each frame from triangle
+counts, not frame times, so it works at a frame cap and with VSync. The selection's cost, in triangles of one pass, is
+`0.018 x pixels + 5.8 x chunks`, from Umbral at 4K on an RX 7900 GRE (0.122 ms with 40,803 chunks, 0.32 ns a hidden
+triangle; on other cards the constants are a guess). The triangles saved are the hidden ones times the passes that draw
+them: 2 where the zone's light pass ran, else 1.
+
+- While off, nothing is tried until the pre-pass's triangles times the passes reach twice the cost.
+- A try uses the GPU until its first counts arrive, about 3 frames. It stays on if what was hidden reaches twice the
+  cost. A try with no counts after 8 frames has failed.
+- After a failed try or turning off, the next try waits 2 seconds, or 0.25 seconds once the load is 1.25 times that of the failed one.
+- While on, 30 results in a row under 1.25 times the cost turn it off.
+- A zone too small to ever pay (its whole pre-pass at 1280 x 720) makes no visibility buffers.
+
+Switching changes no pixel. The log names each change at info level, with the triangles sent and kept.
 The triangle counter comes from the previous use of the same frame slot, so it lags a moving camera.
 
 ### Character detail
@@ -414,7 +428,7 @@ population and did not exercise a dense group of players.
 | GPU, split runs with animation LOD and character streaming | 3.383 | 3.762 | 5.615 | 757.3 |
 
 Splitting the work cut the selection pass from 0.080 to 0.033 ms. CPU culling still gave the lowest
-mean frame time and GPU allocation here, so it remains the default.
+mean frame time and GPU allocation here, so it was the default until Adaptive took its place.
 
 ## Shared GPU textures (experimental, Windows and Linux)
 
@@ -1260,6 +1274,8 @@ pixel is shaded once.
 
 - The pre-pass uses the colour pass's alpha test and discards every pixel `zone.frag` does (the isometric cut-away
   included); `zone.vert`'s position is `invariant`. Otherwise depths and edges would disagree between passes.
+- A draw for which that shader would decide nothing (no alpha test, no fading level of detail, no isometric cut this
+  frame; `ZoneRenderer::depth_is_solid`) is drawn with no pixel shader, and all such draws go first.
 - Zone geometry only: water stays out; objects, flora and characters keep their single pass.
 - The colour pass comes after the opaque objects, characters and spawn boxes (`ZoneRenderer::colour_after_opaque`):
   where they cover the zone, its equal test fails and the zone is not shaded there. Not where WLD details blend over
@@ -1301,9 +1317,12 @@ Lamp Light (either UI pack) switches it at once (the scene targets are made agai
   (`sphere_screen_share`, the rectangle its points can project to), a dynamic light at 0.15 of a lamp
   (`zone_light_work`): in the single pass a lamp costs the zone row 0.05 to 0.08 ms for each screen it covers (the
   light grid's loop and its shadow look-ups), a carried or spell light 0.005 to 0.01 ms. The sum is about the lamps an
-  average pixel loops over. The pass starts at 2 and stops below 1.5; between them it keeps the last frame's choice, so
-  a view on the edge does not switch back and forth, and a choice holds for at least a second (the sum can jump by a
-  whole lamp when a lamp's sphere reaches the camera's plane). Where it is skipped the light is exactly the single
+  average pixel loops over. The pass draws the zone's lit triangles once more (about 0.25 ns each), so the sum it
+  needs grows with them: 2.5 plus 60 for each triangle a pixel, the triangles being what the GPU kept where it chose
+  the frame's chunks, else the pre-pass's. Running, it stays down to three quarters of that; between the two it keeps
+  the last frame's choice, so a view on the edge does not switch back and forth, and a choice holds for at least a
+  second (the sum can jump by a whole lamp when a lamp's sphere reaches the camera's plane). A zone's first frame,
+  before any pre-pass, leaves it off. Where it is skipped the light is exactly the single
   pass's; the frame it switches, the picture steps by what the coarse rate changes (below). The log says when it
   switches, with the sum, and the viewer's `--frames` run ends with how many timed frames ran it. Coarse Lamp Light is
   the switch for the whole of it: there is no setting of its own.
@@ -1311,8 +1330,9 @@ Lamp Light (either UI pack) switches it at once (the scene targets are made agai
   it, RX 7900 GRE): Umbral Plains' forest weighs 0.56 (1.16 with 4 carried lights) and the pass costs 0.51 to 0.55 ms
   more than it saves; West Commonlands 5.6, 0.03 ms more; the Bazaar without its crowd 3.5, 0.20 ms less, with 40
   carried lights 9.5, 0.43 ms less; East Freeport at night 10, 0.37 ms less (with a crowd of 60, 0.19 ms); the Plane
-  of Knowledge at night 17.6, 0.05 ms less; Greater Faydark at night 25.9, 0.21 ms less. The sum does not say how much
-  the pass costs, which grows with the zone's triangles (0.09 ms in the Bazaar, 0.55 ms in the forest).
+  of Knowledge at night 17.6, 0.05 ms less; Greater Faydark at night 25.9, 0.21 ms less. What the pass costs grows with
+  the zone's triangles (0.09 ms in the Bazaar, 0.55 ms in the forest): in Jaggedpine's village, 8.6 lamps a pixel over
+  3.3 million triangles, it loses 0.71 ms, and there the sum it needs is 27.5.
 - The upscaler does not matter. Under FSR 1, TAA, FSR 3.1 or an add-on upscaler the pass runs at the render size
   (the target is made again with the scene targets when the render scale or the window changes), with the frame's
   jittered projection, so the colour pass reads light shaded under its own jitter. The motion vectors and the reactive
@@ -2080,10 +2100,14 @@ Plants keep the foot, bend and flutter in the same four floats that other vertic
 detail batch's bounds or an animation node. Negative w marks the latter uses. Positions, both UVs and these
 shared values stay full precision.
 
-Meshoptimizer reorders triangles for vertex cache reuse within each opaque chunk of at least 32 triangles, or
-once per opaque instanced draw. It leaves blended and additive triangles in order. After the merged shadow
-indices are appended, one remap puts vertices in first-use order and drops unused vertices. The zone's source
-meshes, collision and picking are unchanged.
+Meshoptimizer reorders triangles for vertex cache reuse within each opaque chunk of at least 32 triangles, or once
+per opaque instanced draw, the ranges spread over up to 4 threads. It leaves blended and additive triangles in
+order. After the merged shadow indices are appended, one remap puts vertices in first-use order and drops unused
+vertices. The zone's source meshes, collision and picking are unchanged.
+
+Before the chunks are built, vertices with the same 60 bytes become one (`first_equal_vertex`, on up to 4 threads
+split by the bytes' hash): Smooth Ground gives every source triangle vertices of its own. Sorted alpha draws keep
+theirs, as their chunks are cut by vertex number. The zone log gives the count before and after.
 
 Sharing adds draws per material. The batching estimate keeps the original 80-byte vertex weight so the smaller
 GPU layout does not expand previously shared meshes. To keep small props in the merged batches, a model needs at least four copies
@@ -2099,7 +2123,10 @@ effects still see every placement.
 Each pass draws only chunks whose box can reach its view (`render/culling.h`); a run of kept chunks is one
 `vkCmdDrawIndexed`. Draw order and push constants are unchanged.
 
-- **The scene:** the camera's frustum.
+- **The scene:** the camera's frustum. A classic region's detail layer is also left out past its reach
+  (`render/detail_reach.h`): `zone.vert` gives it alpha 0 at every vertex once the camera is 600 units, or
+  `FogEnd x 1.414` where that is less, outside its batch's box (x plus y). The CPU makes the same test on the box
+  round a chunk's batches, with 1 unit of margin.
 - **The sun's cascades:** each cascade's clip volume (its box already reaches `kShadowCasterReach` towards the light,
   and there is no depth clamp, so the volume is exactly what can land in the layer).
 - **The cover and water maps**: their square of the zone round the camera, through their depth range.
