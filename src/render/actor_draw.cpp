@@ -7,6 +7,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "assets/m2/m2.h"
+#include "game/coords.h"
+#include "game/world_state.h"
 #include "game/sine_table.h"
 #include "game/spawn_heights.h"
 
@@ -121,6 +123,17 @@ bool actor_seat_rider(const ActorDraw& mount, ActorDraw& rider, const game::Heig
     rider.attached = true;
     rider.position = glm::vec3(rider.parent[3]); // bounds and culling
     return true;
+}
+
+ActorDraw actor_spawn_draw(const game::Spawn& spawn, const assets::CharacterModel& model,
+                           const game::HeightTables* tables) {
+    ActorDraw actor;
+    actor.model = &model;
+    actor.scale = spawn.heights.model_scale;
+    const auto position = spawn.display_valid ? spawn.display_position : spawn.position;
+    actor.position = position + glm::vec3(0.0f, 0.0f, actor_model_z_offset(model, actor.scale, tables));
+    actor.yaw = game::heading_to_yaw(spawn.display_valid ? spawn.display_heading : spawn.heading);
+    return actor;
 }
 
 float actor_model_z_offset(const assets::CharacterModel& model, float scale, const game::HeightTables* tables) {

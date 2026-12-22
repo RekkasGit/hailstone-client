@@ -11,7 +11,7 @@
 #include "assets/character.h"
 #include "render/actor_layers.h"
 
-namespace hailstone::game { struct HeightTables; }
+namespace hailstone::game { struct HeightTables; struct Spawn; }
 
 namespace hailstone::render {
 
@@ -76,5 +76,9 @@ bool actor_playing(const assets::CharacterModel* model, const PoseInput& pose, b
 bool actor_bone_world(const ActorDraw& a, int bone, glm::mat4& world);
 bool actor_seat_rider(const ActorDraw& mount, ActorDraw& rider, const game::HeightTables* tables);
 float actor_model_z_offset(const assets::CharacterModel& model, float scale, const game::HeightTables* tables);
+// A spawn's model placed where the spawn stands, turned its way, at its scale, with no clip yet: the pose a caller
+// fills in to sample one (ActorRenderer::render_pose; the first-person sitting camera with either renderer).
+ActorDraw actor_spawn_draw(const game::Spawn& spawn, const assets::CharacterModel& model,
+                           const game::HeightTables* tables);
 
 } // namespace hailstone::render

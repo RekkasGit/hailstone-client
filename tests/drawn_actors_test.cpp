@@ -14,7 +14,7 @@
 
 #include "app/actor_emitters.h"
 #include "app/actor_glows.h"
-#include "app/actor_effects.h"
+#include "app/drawn_actors.h"
 #include "assets/character.h"
 #include "core/byte_io.h"
 #include "core/game_dir.h"
@@ -83,7 +83,7 @@ glm::mat4 view_proj() {
 constexpr float kClear[4]{};
 
 // Stands in for a renderer's actors: what each spawn was drawn with.
-class FakeActors final : public app::EffectActors {
+class FakeActors final : public app::DrawnActors {
 public:
     std::unordered_map<std::uint32_t, Drawn> drawn_;
     bool drawn(std::uint32_t id, Drawn& out) const override {
@@ -92,6 +92,12 @@ public:
         out = it->second;
         return out.mesh != nullptr;
     }
+    render::ActorModelQueue::Choice choose_model(const game::Spawn&) const override { return {}; }
+    Model ready_model(const game::Spawn&) const override { return nullptr; }
+    const assets::CharacterModel* drawn_model(std::uint32_t) const override { return nullptr; }
+    bool drawn_bone(std::uint32_t, int, glm::mat4&) const override { return false; }
+    bool name_position(std::uint32_t, glm::vec3&) const override { return false; }
+    bool rider_top(std::uint32_t, glm::vec3&) const override { return false; }
     bool bounds(std::uint32_t, glm::vec3&, float&) const override { return false; }
     bool bone(std::uint32_t, int, glm::mat4& world) const override {
         world = glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -4));

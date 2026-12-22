@@ -7,10 +7,12 @@
 #include <utility>
 #include <vector>
 
+#include <glm/gtc/constants.hpp>
+
 #include "assets/character.h"
 #include "game/world_state.h"
 #include "game_files.h"
-#include "app/actor_effects.h"
+#include "app/drawn_actors.h"
 #include "render/actor_draw.h"
 #include "render/portable_actors.h"
 #include "portable_actor_fixtures.h"
@@ -159,8 +161,8 @@ TEST_CASE("Portable actors tell the actors' effects their dressed mesh, pose and
     world->spawns.at(1).heights.model_scale = 2;
     std::vector<rhi::Draw> draws;
     PortableActors actors(renderer, library());
-    const app::PortableEffectActors effects(actors);
-    app::EffectActors::Drawn drawn;
+    const app::PortableDrawnActors effects(actors);
+    app::DrawnActors::Drawn drawn;
     CHECK_FALSE(actors.drawn_mesh(1));
     CHECK_FALSE(effects.drawn(1, drawn));
     for (int i = 0; i < 3; ++i) {
@@ -194,6 +196,16 @@ TEST_CASE("Portable actors tell the actors' effects their dressed mesh, pose and
     CHECK(effects.bounds(1, center, radius));
     float into = -1;
     CHECK_FALSE(effects.playing(1, "ZZZ", into));
+
+    // What the rest of the client reads (DrawnActors): the model, now or when ready, the name's place and a rider's head.
+    CHECK(effects.choose_model(world->spawns.at(1)).model.get() == actors.drawn_model(1));
+    CHECK(effects.ready_model(world->spawns.at(1)).get() == actors.drawn_model(1));
+    CHECK(effects.drawn_model(1) == actors.drawn_model(1));
+    glm::vec3 name{};
+    REQUIRE(actors.drawn_model(1)->name_bone < 0); // the fixture's mesh-only actor has no name bone
+    CHECK_FALSE(effects.name_position(1, name));    // as Vulkan answers for such a model
+    glm::vec3 top{};
+    CHECK_FALSE(effects.rider_top(1, top)); // not riding
 
     // Gone from the world: nothing to hang effects on.
     world->spawns.clear();
@@ -262,4 +274,31 @@ TEST_CASE("Portable actors animate a dressed game character" * doctest::skip(!te
     }
     CHECK(trace.buffers == 0);
     CHECK(trace.textures == 0);
+}
+
+TEST_CASE("A spawn's model is placed where it stands, turned its way, for a pose sampled from it") {
+    auto world = std::make_unique<game::WorldState>();
+    human(*world, 1);
+    auto& spawn = world->spawns.at(1);
+    spawn.position = {10, 20, 30};
+    spawn.heading = 128; // a quarter turn
+    spawn.heights.model_scale = 1.5f;
+    Trace trace;
+    auto renderer = trace.renderer();
+    PortableActors actors(renderer, library());
+    const auto model = actors.inspect(spawn).model;
+    REQUIRE(model);
+    auto draw = actor_spawn_draw(spawn, *model, nullptr);
+    CHECK(draw.model == model.get());
+    CHECK(draw.position == glm::vec3(10, 20, 30)); // a WLD model: its origin at the spawn's z
+    CHECK(draw.scale == 1.5f);
+    CHECK(draw.yaw == doctest::Approx(glm::half_pi<float>()));
+    CHECK_FALSE(draw.clip);
+    // Displayed elsewhere (smoothing): there.
+    spawn.display_valid = true;
+    spawn.display_position = {1, 2, 3};
+    spawn.display_heading = 0;
+    draw = actor_spawn_draw(spawn, *model, nullptr);
+    CHECK(draw.position == glm::vec3(1, 2, 3));
+    CHECK(draw.yaw == 0.0f);
 }

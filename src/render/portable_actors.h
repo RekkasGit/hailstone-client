@@ -53,6 +53,10 @@ public:
     // names: the dressed mesh (its emitters and glows), whether it stands, whether it plays clip `code` and how far
     // in, and its whole body's clip with its time, loop, scale and the M2 sequence it blends out of.
     const assets::CharacterMesh* drawn_mesh(std::uint32_t id) const;
+    // As render::ActorRenderer's: where the name hangs (the model's name bone), and a rider's head on its mount's
+    // seat (false when it is not seated this frame).
+    bool drawn_name_position(std::uint32_t id, glm::vec3& position) const;
+    bool drawn_rider_top(std::uint32_t id, glm::vec3& top) const;
     bool drawn_standing(std::uint32_t id) const;
     bool drawn_playing(std::uint32_t id, std::string_view code, float& time) const;
     bool drawn_clip(std::uint32_t id, const assets::AnimationClip*& clip, float& time, bool& loop, float& scale,

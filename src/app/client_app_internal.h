@@ -198,6 +198,7 @@
 #include "app/sound_events.h"
 #include "app/actor_emitters.h"
 #include "app/actor_glows.h"
+#include "app/drawn_actors.h"
 #include "app/spell_bolts.h"
 #include "app/spell_particles.h"
 #include "app/zone_particles.h"
@@ -1718,6 +1719,9 @@ private:
     void draw_nameplates(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& scene_view_proj,
                          render::Extent extent, float far_plane, float dt, double seconds);
     glm::vec3 actor_nameplate_head(const game::Spawn& spawn, glm::vec3 base) const;
+    // The characters as this frame's renderer drew them (app/drawn_actors.h): Vulkan's actor renderer or Direct3D 12's
+    // portable actors; null while neither exists (no zone, no character select). Valid while that renderer is.
+    const DrawnActors* drawn_actors() const;
     void receive_chat_bubble(const net::ChatEvent& event);
     void draw_chat_bubbles(const glm::mat4& view_proj, Clock::time_point now);
     void clear_chat_bubbles();
@@ -2110,6 +2114,9 @@ private:
     std::unique_ptr<render::PortableSky> portable_sky_;
     std::unique_ptr<render::PortableWeather> portable_weather_;
     std::unique_ptr<render::PortableActors> portable_actors_;
+    // drawn_actors' view of actor_renderer_ or portable_actors_ (a reference only), made again for a new renderer.
+    mutable std::optional<VulkanDrawnActors> vulkan_drawn_;
+    mutable std::optional<PortableDrawnActors> portable_drawn_;
     render::PortableEffects portable_effects_;
     std::unique_ptr<render::PortableFoliage> portable_foliage_;
     std::unique_ptr<render::PortableHorizon> portable_horizon_;

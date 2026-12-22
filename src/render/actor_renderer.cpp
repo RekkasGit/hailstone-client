@@ -1441,13 +1441,7 @@ bool ActorRenderer::render_attempt_transform(const std::unordered_map<std::uint3
 
 ActorDraw ActorRenderer::render_pose(const game::Spawn& spawn, const assets::CharacterModel& model,
                                     const game::HeightTables* tables) {
-    ActorDraw actor;
-    actor.model = &model;
-    actor.scale = spawn.heights.model_scale;
-    const auto position = spawn.display_valid ? spawn.display_position : spawn.position;
-    actor.position = position + glm::vec3(0.0f, 0.0f, model_z_offset(model, actor.scale, tables));
-    actor.yaw = game::heading_to_yaw(spawn.display_valid ? spawn.display_heading : spawn.heading);
-    return actor;
+    return actor_spawn_draw(spawn, model, tables);
 }
 
 bool ActorRenderer::name_position(const ActorDraw& actor, glm::vec3& position) {

@@ -2,7 +2,6 @@
 
 #include "app/client_app_internal.h"
 #include "app/overlay_warning.h"
-#include "app/actor_effects.h"
 #include "platform/message_box.h"
 #include "platform/process.h"
 #include "app/ui_visibility.h"
@@ -1227,16 +1226,26 @@ void ClientApp::report_world_geometry() {
     world_decals_recorded_.clear();
 }
 
+const DrawnActors* ClientApp::drawn_actors() const {
+    // Made again only when the renderer is another (a zone's load), so a view taken earlier in the frame stays good.
+    if (actor_renderer_) {
+        if (!vulkan_drawn_ || vulkan_drawn_->renderer() != actor_renderer_.get()) vulkan_drawn_.emplace(*actor_renderer_);
+        return &*vulkan_drawn_;
+    }
+    if (portable_actors_) {
+        if (!portable_drawn_ || portable_drawn_->renderer() != portable_actors_.get())
+            portable_drawn_.emplace(*portable_actors_);
+        return &*portable_drawn_;
+    }
+    return nullptr;
+}
+
 void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, const glm::vec3& eye) {
     update_particle_set(in_game); // Hailstone: the particle set that follows the player's grouping
     if (actor_emitters_ && (actor_renderer_ || portable_actors_) && ((in_game && conn_) || pre_game)) {
         const auto& world = pre_game ? *pre_game_world_ : conn_->world();
-        // Either renderer's actors as drawn this frame: Vulkan's, or Direct3D 12's (app/actor_effects.h).
-        std::optional<VulkanEffectActors> vulkan_actors;
-        std::optional<PortableEffectActors> portable_actors;
-        const EffectActors* actors = nullptr;
-        if (actor_renderer_) actors = &vulkan_actors.emplace(*actor_renderer_);
-        else actors = &portable_actors.emplace(*portable_actors_);
+        // Either renderer's actors as drawn this frame: Vulkan's, or Direct3D 12's (app/drawn_actors.h).
+        const DrawnActors* actors = drawn_actors();
         // Widen model bounds to keep particles in view beyond the actor. Missiles and objects always emit.
         constexpr float kEmitterViewMargin = 30.0f;
         const bool hold = particle_offscreen_hold_ && emitter_view_proj_.has_value();

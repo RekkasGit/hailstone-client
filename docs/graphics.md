@@ -71,9 +71,11 @@ The tests and the GPU lab link the module directly.
 Vulkan is what to compare it with. It never starts a Vulkan device.
 
 The client builds the frame as a list of `rhi::Draw` (`src/app/client_app_portable.cpp` and `src/render/portable_*`):
-textured zones and props, actors skinned on the CPU, particles, weather, foliage, the horizon and the UI. The effects on
-characters (`app/actor_emitters.h`, `app/actor_glows.h`) hang from the bones the portable actors drew, through
-`app/actor_effects.h`, as they hang from the Vulkan actor renderer's. With modern
+textured zones and props, actors skinned on the CPU, particles, weather, foliage, the horizon and the UI. What the client
+reads of the characters as drawn (a model, a bone, where a name hangs, a rider's seat, the effects' meshes and clips) it
+asks through `app/drawn_actors.h`, which either renderer's actors answer: the portable actors or the Vulkan actor
+renderer. Nameplates, missiles, the camera on a mount or sitting, `/facepick`, the ring's size and the effects on
+characters work the same with both. With modern
 lighting, `portable_effects.cpp` puts the shadow and reflection draws first and fills in `rhi::Effects`. The module
 (`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades, planar
 reflections, water that refracts the scene, the Vulkan renderer's sky, volumetric clouds, ambient occlusion, bloom, SMAA,

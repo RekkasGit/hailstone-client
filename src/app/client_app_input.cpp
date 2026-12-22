@@ -447,16 +447,18 @@ game::CameraTarget ClientApp::camera_target(const glm::vec3& feet) const {
         // 0x58c8a0(mount, 0xe): the mount's seat as drawn (eye_position's).
         t.riding = true;
         auto it = conn_->world().spawns.find(me->mount_id);
-        auto rider = actor_renderer_ ? actor_renderer_->choose_model(*me).model : nullptr;
-        if (actor_renderer_ && it != conn_->world().spawns.end() && rider) {
-            const auto* mm = actor_renderer_->drawn_model(it->first);
+        const DrawnActors* actors = drawn_actors();
+        auto rider = actors ? actors->choose_model(*me).model : nullptr;
+        if (actors && it != conn_->world().spawns.end() && rider) {
+            const auto* mm = actors->drawn_model(it->first);
             int bone = mm ? mm->mount_point_bone(rider->code) : -1;
             glm::mat4 w;
-            if (bone >= 0 && actor_renderer_->drawn_bone(it->first, bone, w)) t.mount_seat_z = w[3].z;
+            if (bone >= 0 && actors->drawn_bone(it->first, bone, w)) t.mount_seat_z = w[3].z;
         }
     }
     glm::mat4 root;
-    if (t.sitting && actor_renderer_ && actor_renderer_->drawn_bone(me->id, 0, root)) t.root_bone_z = root[3].z;
+    if (const DrawnActors* actors = t.sitting ? drawn_actors() : nullptr; actors && actors->drawn_bone(me->id, 0, root))
+        t.root_bone_z = root[3].z;
     return t;
 }
 
@@ -499,12 +501,13 @@ glm::vec3 ClientApp::eye_position(bool first_person_view) const {
         if (auto it = conn_->world().spawns.find(me->mount_id); it != conn_->world().spawns.end()) m = &it->second;
         glm::vec3 at = m ? (m->display_valid ? m->display_position : m->position) : feet_ + glm::vec3(0, 0, floor_offset_);
         float seat = at.z + 3.5f;
-        auto rider = actor_renderer_ ? actor_renderer_->choose_model(*me).model : nullptr;
-        if (actor_renderer_ && m) {
-            const auto* mm = actor_renderer_->drawn_model(m->id);
+        const DrawnActors* actors = drawn_actors();
+        auto rider = actors ? actors->choose_model(*me).model : nullptr;
+        if (actors && m) {
+            const auto* mm = actors->drawn_model(m->id);
             int bone = mm && rider ? mm->mount_point_bone(rider->code) : -1;
             glm::mat4 w;
-            if (bone >= 0 && actor_renderer_->drawn_bone(m->id, bone, w)) seat = w[3].z;
+            if (bone >= 0 && actors->drawn_bone(m->id, bone, w)) seat = w[3].z;
         }
         const auto& tables = conn_->world().height_tables;
         float forward = rider && tables ? tables->fpc_offset(rider->code) : 0.0f;
@@ -520,7 +523,8 @@ glm::vec3 ClientApp::eye_position(bool first_person_view) const {
 
 std::optional<glm::vec3> ClientApp::first_person_sit_position(float dt) {
     const game::Spawn* actor = camera_type_ == game::kCameraFirstPerson ? view_actor() : nullptr;
-    if (!actor || actor->mount_id || !actor_renderer_) {
+    const DrawnActors* actors = drawn_actors();
+    if (!actor || actor->mount_id || !actors) {
         sit_camera_animation_ = {};
         return std::nullopt;
     }
@@ -530,19 +534,19 @@ std::optional<glm::vec3> ClientApp::first_person_sit_position(float dt) {
 
     // EQCamera_FirstPerson_UpdateFromActor @0x797931 follows dag 0 during the classic sit/stand animation (0x21).
     // The first-person actor is hidden, so sample P02 from this frame's interpolated transform before rendering.
-    const auto choice = actor_renderer_->choose_model(*actor);
+    const auto choice = actors->choose_model(*actor);
     const auto* model = choice.model.get();
     const bool classic = model && !(model->eqg && game::is_new_style_model_race(actor->race));
     const auto* clip = classic && !choice.human_fallback ? model->clip("P02", game::holds_item(actor->appearance)) : nullptr;
     const auto time = sit_camera_animation_.sample_time(clip ? clip->duration_seconds() : 0.0f);
     if (!clip || !time) return std::nullopt;
 
-    auto pose = choice_.scene().services().render_pose(*actor, *model, conn_->world().height_tables.get());
+    auto pose = render::actor_spawn_draw(*actor, *model, conn_->world().height_tables.get());
     pose.clip = clip;
     pose.time = *time;
     pose.loop = false;
     glm::mat4 root;
-    if (!render::ActorRenderer::bone_world(pose, 0, root)) return std::nullopt;
+    if (!render::actor_bone_world(pose, 0, root)) return std::nullopt;
     return glm::vec3(root[3]);
 }
 
@@ -664,9 +668,10 @@ void ClientApp::player_customization_key() {
     // the Luclin or Planes of Power expansion (bits 0x4 / 0x8; a PcClient vtable +0x8c answer and a non-English
     // client pass too, docs/unknowns.md); a model neither Luclin nor new-style gets 12377 (colour 0xd), else the
     // player customization window shows (vtable +0x90: shown, never toggled off, as 0xde0a2c is always 1).
-    if (!conn_ || !ui_api_ || !actor_renderer_) return;
+    const DrawnActors* actors = drawn_actors();
+    if (!conn_ || !ui_api_ || !actors) return;
     const game::Spawn* me = conn_->world().player();
-    auto model = me ? actor_renderer_->model_for(*me) : nullptr;
+    auto model = me ? actors->choose_model(*me).model : nullptr;
     if (!model) return;
     const std::uint32_t expansions = conn_->profile() ? conn_->profile()->expansions : 0;
     if (!(expansions & 0xc)) return;

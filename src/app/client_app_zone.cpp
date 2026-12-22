@@ -1550,8 +1550,9 @@ void ClientApp::update_local_animation() {
         std::uint32_t clip_ms = 0;
         if (anim != 0xfe && anim != 0x4f) {
             conn_->play_animation(spawn->id, anim);
-            if (cmd.range && actor_renderer_) {
-                if (const auto model = actor_renderer_->model_for(*spawn)) {
+            const DrawnActors* actors = drawn_actors();
+            if (cmd.range && actors) {
+                if (const auto model = actors->choose_model(*spawn).model) {
                     const auto code = game::action_clip(
                         anim, [&](std::string_view c) { return model->clip(c) != nullptr; }, new_style && model->eqg,
                         {spawn->player_state, 0, spawn->weapon_animation_columns[0], spawn->mount_id != 0});
@@ -1583,8 +1584,8 @@ void ClientApp::update_missiles() {
                 game::missile_launch_animation(p.skill, p.item_type, p.range, s.race, static_cast<std::uint8_t>(game::rules_class(s.class_id)), body_wet, new_style);
             if (anim != 0xfe && anim != 0x4f) conn_->play_animation(s.id, anim);
             const assets::AnimationClip* anim_clip = nullptr;
-            if (actor_renderer_) {
-                if (auto model = actor_renderer_->model_for(s)) {
+            if (const DrawnActors* actors = drawn_actors()) {
+                if (auto model = actors->choose_model(s).model) {
                     // CalcAnimLength: the clip's length (a new-style model's first variant).
                     std::string code = game::action_clip(
                         anim, [&](std::string_view c) { return model->clip(c) != nullptr; },
@@ -1610,7 +1611,8 @@ void ClientApp::update_missiles() {
     mw.spell = [this](std::uint32_t id) { return conn_->spell_table().get(id); };
     mw.launch_point = [this](std::uint32_t id) -> std::optional<glm::vec3> {
         glm::vec3 point(0.0f);
-        return actor_renderer_ && actor_renderer_->drawn_name_position(id, point) ? std::optional(point) : std::nullopt;
+        const DrawnActors* actors = drawn_actors();
+        return actors && actors->name_position(id, point) ? std::optional(point) : std::nullopt;
     };
     mw.effect = [this](const game::Missile& m, int stage) {
         if (spell_particles_ && spell_effects_) missile_particle_cues_.emplace_back(MissileParticleEffect{m, stage});

@@ -412,6 +412,7 @@ struct Actor {
     float heading = 0;
     float radius = 0;
     float scale = 1; // the spawn's model scale
+    bool seated = false; // on its mount's seat this frame (seat)
 };
 
 glm::vec3 origin(const game::Spawn& spawn) {
@@ -700,6 +701,7 @@ struct PortableActors::State {
             actor.heading = s.display_valid ? s.display_heading : s.heading;
             actor.matrix = transform(s, *actor.geometry->model, tables.get());
             actor.scale = s.heights.model_scale;
+            actor.seated = false;
             actor.radius = actor.geometry->radius * s.heights.model_scale;
         }
         std::erase_if(uploads, [&](const Upload& item) {
@@ -724,6 +726,7 @@ struct PortableActors::State {
         // Attach to the mount's animated point before inverse bind. Its matrix includes scale.
         rider.matrix = mount.matrix * bones[static_cast<std::size_t>(bone)];
         rider.matrix[3] -= rider.matrix[2] * root_drop(body, tables.get(), 1.0f);
+        rider.seated = true;
         rider.radius = rider.geometry->radius * std::max({glm::length(rider.matrix[0]),
             glm::length(rider.matrix[1]), glm::length(rider.matrix[2])});
     }
@@ -912,6 +915,23 @@ bool PortableActors::drawn_bone(std::uint32_t id, int bone, glm::mat4& world) co
 const assets::CharacterMesh* PortableActors::drawn_mesh(std::uint32_t id) const {
     if (!drawn_model(id)) return nullptr;
     return state_->actors.at(id).geometry->mesh.get();
+}
+
+bool PortableActors::drawn_name_position(std::uint32_t id, glm::vec3& position) const {
+    const auto* model = drawn_model(id);
+    glm::mat4 world;
+    if (!model || !drawn_bone(id, model->name_bone, world)) return false;
+    position = glm::vec3(world[3]);
+    return true;
+}
+
+bool PortableActors::drawn_rider_top(std::uint32_t id, glm::vec3& top) const {
+    const auto* model = drawn_model(id);
+    if (!model) return false;
+    const auto& actor = state_->actors.at(id);
+    if (!actor.seated) return false;
+    top = glm::vec3(actor.matrix * glm::vec4(0.0f, 0.0f, model->bounds_max.z, 1.0f));
+    return true;
 }
 
 bool PortableActors::drawn_standing(std::uint32_t id) const {
