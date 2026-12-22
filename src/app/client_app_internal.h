@@ -624,6 +624,8 @@ public:
         perf_ui_.set_log_hitches(config_.get_bool("ui.perf_log_hitches", false));
         automation_->hooks().add_command(plugin::Hooks::kClient, "/perf", [this](std::string_view) { perf_ui_.toggle(); });
         automation_->hooks().add_command(plugin::Hooks::kClient, "/screenshot", [this](std::string_view) { take_screenshot(); });
+        // /hsbox attach | detach | camp | close | close-all: the box set's windows from the chat line (app/hsbox_command.h).
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/hsbox", [this](std::string_view args) { hsbox_command(args); });
         // /debug_weather_show <kind> [1-10] | off: a weather forced on this client alone, through the same path as
         // OP_Weather (game::Weather::force); `off` or `clear` plays the server's last weather again. A zone change
         // ends it.
@@ -1439,6 +1441,10 @@ private:
     void reuse_zone_for_box();
     void start_box_window(std::size_t i, Clock::time_point now);
     void box_launch_action(ui::BoxLaunchAction action, int index);
+    void hsbox_command(std::string_view args); // /hsbox (app/hsbox_command.h)
+    // /hsbox's actions, run at the next update_box_launch as the Box Set window's buttons are: the command runs inside a
+    // line's handling on conn_, which attaching to another box (or detaching) replaces.
+    std::vector<std::pair<ui::BoxLaunchAction, int>> hsbox_actions_;
     // The in-game Box Set window's sets (ui::BoxPickView): the picked set's characters, ticked for this run only, and
     // Start, which adds the ticked ones to this window's launch (BoxLauncher::add) while this window plays.
     void update_box_pick(Clock::time_point now);

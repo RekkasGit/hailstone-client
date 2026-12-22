@@ -14,6 +14,7 @@
 
 #include "app/box_view_input.h"
 #include "app/box_windows.h"
+#include "app/hsbox_command.h"
 #include "app/client_app_internal.h"
 #include "app/updater.h"
 #include "app/world_click.h"
@@ -146,6 +147,7 @@ void ClientApp::update_box_launch() {
     ui_host_.box_launch = launch;
     if (auto act = std::exchange(ui_host_.box_launch_action, std::nullopt))
         box_launch_action(static_cast<ui::BoxLaunchAction>(act->first), act->second);
+    for (const auto& [action, index] : std::exchange(hsbox_actions_, {})) box_launch_action(action, index);
     for (const auto& [process, code] : box_clients_.poll()) {
         const auto i = box_launcher_.find_process(process);
         if (box_launcher_.exited(process, code))
@@ -1317,6 +1319,83 @@ void ClientApp::box_launch_action(ui::BoxLaunchAction action, int index) {
         break;
     }
     box_poll_at_ = {}; // (the panel shows it at once)
+}
+
+void ClientApp::hsbox_command(std::string_view args) {
+    // (in the chat of what this window shows: its own character, the box shown, or the log at the login screen)
+    const auto say = [this](const std::string& text) {
+        if (conn_) conn_->ui_message("[hsbox] " + text);
+        else log::info("hsbox: {}", text);
+    };
+    using K = HsboxCommand::Kind;
+    using A = ui::BoxLaunchAction;
+    // (queued, never run here: see hsbox_actions_)
+    const auto act = [this](A action, int index) { hsbox_actions_.emplace_back(action, index); };
+    const HsboxCommand c = parse_hsbox(args);
+    if (c.kind == K::Usage) return say(std::string(kHsboxUsage));
+    if (c.kind == K::Detach) {
+        if (!showing_box()) return say("Not showing a box.");
+        say("Detached from " + box_shown_character_ + ": it plays on.");
+        act(A::Hide, -1);
+        return;
+    }
+    if (box_launcher_.empty()) return say("No box set runs from this window.");
+    if (c.kind == K::CloseAll) {
+        say("Closing every other window of " + box_launcher_.set().name + ".");
+        act(A::CloseAll, -1);
+        return;
+    }
+    const auto& ws = box_launcher_.windows();
+    if (c.kind == K::CampAll) {
+        // The set's boxes in the world (a window of the set camps there: it takes no camp from here).
+        int camped = 0;
+        for (std::size_t k = 0; k < ws.size(); ++k) {
+            if (!ws[k].entry.headless || !ws[k].running() || ws[k].state != BoxWindowState::InWorld) continue;
+            act(A::Camp, static_cast<int>(k));
+            ++camped;
+        }
+        if (camped == 0) return say("No box of " + box_launcher_.set().name + " is in the world.");
+        return say(std::format("Camping {} box{} of {} to character select.", camped, camped == 1 ? "" : "es",
+                               box_launcher_.set().name));
+    }
+    const auto found = find_box_window(ws, c.name);
+    if (!found) return say("No " + c.name + " in this window's box set (" + box_launcher_.set().name + ").");
+    const BoxLauncher::Window& w = ws[*found];
+    const std::string who = !w.character.empty() ? w.character : !w.entry.character.empty() ? w.entry.character
+                                                                                               : w.entry.username;
+    const int index = static_cast<int>(*found);
+    const bool in_world = w.state == BoxWindowState::InWorld || w.state == BoxWindowState::Camping;
+    switch (c.kind) {
+    case K::Attach: {
+        if (!w.entry.headless) return say(who + " plays in a window of its own: /hsbox attach shows boxes.");
+        if (!w.running()) return say(who + "'s box is not running.");
+        if (const auto why = cannot_show_box(); why && plays_own_character())
+            return say("Cannot attach: " + *why + ".");
+        if (!in_world) return say(who + " is not in the world: nothing to show.");
+        if (const auto refusal = box_display_refusals_.find(w.entry.username); refusal != box_display_refusals_.end())
+            return say(who + ": " + refusal->second);
+        const auto b = std::ranges::find(box_display_boxes_, w.entry.username, &BoxCopies::Box::account);
+        if (b == box_display_boxes_.end()) return say(who + "'s box has no stream link yet: try again in a moment.");
+        if (box_shown_ && *box_shown_ == b->epoch) return say("Already showing " + who + ".");
+        say("Attaching to " + who + ".");
+        act(A::Focus, index);
+        return;
+    }
+    case K::Camp:
+        if (!w.entry.headless) return say(who + " plays in a window of its own: camp it there.");
+        if (!w.running() || w.state != BoxWindowState::InWorld) return say(who + " is not in the world.");
+        say("Camping " + who + " to character select.");
+        act(A::Camp, index);
+        return;
+    case K::Close:
+        if (w.self) return say(who + " is this window: /exit closes it.");
+        if (!w.running()) return say(who + " is not running.");
+        say("Closing " + who + ".");
+        act(A::Close, index);
+        return;
+    default:
+        return;
+    }
 }
 
 BoxStatus ClientApp::own_box_status() const {
