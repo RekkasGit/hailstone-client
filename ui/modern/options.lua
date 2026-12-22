@@ -492,9 +492,9 @@ local function displayTab()
       end, "resolution")
     end
     combo("renderer", "Renderer on next start", API.settings.OptionChoices("renderer"),
-      "What draws the game. It changes the next time the game starts. Direct3D 12 and OpenGL are experimental: they "
-      .. "leave out some effects (ray-traced lighting, shadows from lamps, FSR 3, item previews), OpenGL the most. If one "
-      .. "cannot start, Hailstone uses Vulkan.")
+      "What draws the game. It changes the next time the game starts. Every one but Vulkan is experimental: they "
+      .. "leave out some effects (ray-traced lighting, shadows from lamps, FSR 3, item previews), OpenGL and Metal the "
+      .. "most. If one cannot start, Hailstone uses Vulkan.")
     combo("vsync", "Vertical Sync", { "Off", "On", "Adaptive" },
       "On: no tearing, the frame rate follows the monitor. Off: lowest latency, may tear. "
       .. "Adaptive: syncs, but tears instead of stuttering when a frame is late (where the driver supports it).")

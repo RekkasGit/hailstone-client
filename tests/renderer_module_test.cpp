@@ -170,6 +170,24 @@ TEST_CASE("Renderer module: OpenGL gets its own kind of window, and no OpenGL is
 }
 #endif
 
+#ifdef HAILSTONE_METAL_MODULE
+TEST_CASE("Renderer module: Metal opens a plain window, which SDL turns into a Metal one") {
+    const RendererChoice choice("metal", HAILSTONE_RENDERER_TREE);
+    REQUIRE(choice.portable());
+    CHECK(choice.name() == "metal");
+    CHECK(choice.notice().empty());
+    CHECK(choice.window({}).surface == platform::WindowSurface::Native);
+    CHECK(std::ranges::any_of(choice.menu(), [](const auto& option) { return option.key == "metal"; }));
+}
+#else
+TEST_CASE("Renderer module: a build without Metal does not offer it, and a saved choice of it falls back") {
+    const RendererChoice choice("metal", HAILSTONE_RENDERER_TREE);
+    CHECK(choice.name() == "vulkan");
+    CHECK(choice.notice().find("metal") != std::string::npos);
+    CHECK_FALSE(std::ranges::any_of(choice.menu(), [](const auto& option) { return option.key == "metal"; }));
+}
+#endif
+
 TEST_CASE("Renderer module: scene scheduling preserves opaque depth, colour and water dependencies") {
     const RendererChoice choice("vulkan", HAILSTONE_RENDERER_TREE);
     const auto* api = &choice.scene();

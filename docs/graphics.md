@@ -50,6 +50,7 @@ Two kinds of renderer:
 | `vulkan` (default) | `hailstone_scene`, `src/render/scene_abi.h` | The whole scene: its passes are C++ classes the client shares |
 | `dx12` (Windows, experimental) | `hailstone_draws`, `src/render/rhi.h` | One list of draws a frame, behind a C interface |
 | `opengl` (experimental) | the same | The same list |
+| `metal` (macOS, experimental, not in a default build) | the same | The same list |
 
 The parts:
 
@@ -130,6 +131,36 @@ Where the driver can report a reset, a lost context is replaced as a lost Direct
 
 **Building it.** `HAILSTONE_RENDER_OPENGL`, on except on macOS. **Testing it.** As above, with
 `HAILSTONE_TEST_RENDERER=opengl`; it runs on Linux as well.
+
+### Metal
+
+**Nobody has built or run this renderer on a Mac yet.** It is here for whoever takes up macOS (docs/ci.md "macOS arm64"),
+and is off by default. macOS otherwise draws with the Vulkan renderer through MoltenVK, which stays the default there.
+
+`renderers/hailstone_metal.dylib` draws the same list with the same shared scene shader as OpenGL, so the OpenGL table
+above holds for it too. The module is `src/render/metal/backend.mm`, Objective-C++ with ARC: one command queue, up to three
+frames in flight, and an SDL Metal view on the host's window (`src/platform/metal.h`).
+
+**Shaders.** `shaders/rhi.vert`, `rhi.frag`, `rhi_shadow.*` and `rhi_post.*` are the entry points around the shared
+`shaders/rhi_*.glsl`. `cmake/MetalShaders.cmake` compiles them to SPIR-V, translates that with SPIRV-Cross and compiles the
+result with Xcode's `metal` and `metallib`. The library goes into the module, so nothing is compiled or looked up on
+the player's machine. The renderer counts on the binding numbers of the GLSL, and on the push constants being buffer 0.
+Metal cannot sample a depth texture as a colour one, so `src/render/metal/depth.metal` copies each depth map that a
+shader reads.
+
+**Building it.** On a Mac with Xcode's Metal toolchain (`xcrun --sdk macosx --find metal` finds it; from Xcode 26,
+`xcodebuild -downloadComponent MetalToolchain` installs it). SPIRV-Cross is built when `HAILSTONE_SPIRV_CROSS` names none.
+
+```sh
+cmake -S . -B build-metal -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DHAILSTONE_RENDER_METAL=ON
+cmake --build build-metal
+HAILSTONE_TEST_RENDERER=metal MTL_DEBUG_LAYER=1 build-metal/hailstone_tests -tc="Portable renderer GPU*"
+build-metal/hailstone/hailstone --renderer metal
+```
+
+`MTL_DEBUG_LAYER=1` turns on Metal's API checks (`--validation` does nothing here), `MTL_SHADER_VALIDATION=1` the shaders'.
+The macOS workflow builds it too and tries that test. Then look at a Retina screen, resizing, minimizing, full screen,
+`/debug_gpulost`, zoning and a long session, and compare with Vulkan using `tools/renderer_parity.py --renderer metal`.
 
 ## Experimental rendering options
 

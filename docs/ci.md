@@ -862,12 +862,15 @@ build comes with one. The workflow is kept, so it can be started as below.
 4. an ad hoc signature on every Mach-O file of the install (Apple Silicon runs no unsigned code, and rpath edits can
    leave the linker's signature stale).
 
-It fails when the binary needs a library outside the system's and its own folder. The artifact,
+It fails when the binary or a renderer needs a library outside the system's and its own folder. The artifact,
 `hailstone-macos-arm64`, is the installed folder as a tar (which keeps the executable bits a zip drops).
 
 Start it from the Actions tab, with `gh workflow run macos.yml -f ref=<commit or tag>`, or by pushing a
 `macos/<topic>` branch; then `gh run download <run> -n hailstone-macos-arm64` and `tar xf` it. The repository is
 public, so its minutes are free.
+
+It also builds the experimental Metal renderer (docs/graphics.md "Metal"; `-f metal=false` leaves it out) and tries its
+drawing test, which cannot fail the run: the runner's GPU is a virtual one. Read that step's log.
 
 The build:
 

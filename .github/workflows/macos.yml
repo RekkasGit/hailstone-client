@@ -12,6 +12,10 @@ on:
         description: The commit, tag or branch to build
         required: false
         default: ''
+      metal:
+        description: Build the experimental Metal renderer too, and try its drawing test
+        type: boolean
+        default: true
   push:
     branches: ['macos/**']
 
@@ -19,8 +23,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-${{ github.ref }}-${{ inputs.ref }}
+  group: macos-${{ github.ref }}-${{ inputs.ref }}-${{ inputs.metal }}
   cancel-in-progress: true
+
+env:
+  # A push has no inputs: it builds Metal.
+  METAL: ${{ github.event_name == 'workflow_dispatch' && !inputs.metal && 'OFF' || 'ON' }}
 
 jobs:
   build:
@@ -43,7 +51,7 @@ jobs:
         run: brew install ninja glslang
 
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DHAILSTONE_RENDER_METAL=$METAL
 
       - name: Build
         run: cmake --build build -- -k 0 # every error in one run
@@ -51,6 +59,16 @@ jobs:
       # No game folder or recorded vectors here: the tests that need them pass without checking anything.
       - name: Test
         run: build/hailstone_tests
+
+      # In a hidden window, with Metal's own API checks. The runner's GPU is a virtual one, so a failure here is worth
+      # reading but does not fail the build.
+      - name: Try the Metal renderer
+        if: env.METAL == 'ON'
+        continue-on-error: true
+        env:
+          HAILSTONE_TEST_RENDERER: metal
+          MTL_DEBUG_LAYER: 1
+        run: build/hailstone_tests -tc="Portable renderer GPU*"
 
       - name: Install
         run: cmake --install build --prefix dist/hailstone
@@ -67,14 +85,16 @@ jobs:
             fi
           done
 
-      # Every library the client loads at start is the system's or one beside it.
-      - name: Check the binary's libraries
+      # Every library the client and its renderers load is the system's or one beside it.
+      - name: Check the binaries' libraries
         run: |
-          otool -L dist/hailstone/hailstone
-          if otool -L dist/hailstone/hailstone | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/|@rpath/|@executable_path/)'; then
-            echo "a library outside the system and the folder"; exit 1
-          fi
-          ls -l dist/hailstone
+          for binary in dist/hailstone/hailstone dist/hailstone/renderers/*.dylib; do
+            otool -L "$binary"
+            if otool -L "$binary" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/|@rpath/|@executable_path/|@loader_path/)'; then
+              echo "$binary: a library outside the system and the folder"; exit 1
+            fi
+          done
+          ls -l dist/hailstone dist/hailstone/renderers
 
       # A tar, since an artifact's zip drops the files' Unix permissions (the executable bit).
       - name: Pack
