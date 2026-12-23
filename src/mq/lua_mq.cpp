@@ -1100,12 +1100,16 @@ void ScriptHost::Impl::check_saves() {
         bool& told = it->second.told;
         if (state == State::Retrying && !std::exchange(told, true))
             news.emplace_back(it->first, "could not be saved (disk full, or the folder is read only?). Trying again.");
-        else if (state == State::Lost) {
+        else if (state == State::Lost)
             news.emplace_back(it->first, "was not saved. The file keeps what it held before.");
-            config_usage.clear(); // (it counted there)
-        } else if (state == State::Done && told) news.emplace_back(it->first, "is saved now.");
-        if (state == State::Done || state == State::Lost) it = saves.erase(it);
-        else ++it;
+        else if (state == State::Overtaken)
+            news.emplace_back(it->first,
+                              "was not saved: another client or program has changed the file since, and that is kept.");
+        else if (state == State::Done && told)
+            news.emplace_back(it->first, "is saved now.");
+        if (state == State::Lost || state == State::Overtaken) config_usage.clear(); // (it counted there)
+        if (state == State::Waiting || state == State::Retrying) ++it;
+        else it = saves.erase(it);
     }
     if (news.empty() || !env.print) return;
     std::error_code ec;
@@ -1355,7 +1359,8 @@ std::optional<fs::path> saved_path(const ScriptHost::Impl& host, const fs::path&
 // A save from the script's side: everything that can be refused is refused here, at once (the path, the limits, a
 // folder that takes no files, a disk without the room), and the text goes to the file thread, which saves it whole
 // or keeps the old file (core/file_writer.h). The script does not wait for the disk: it reads the text back from
-// `saves` (l_load_config), and check_saves tells the player when the write itself fails.
+// `saves` (l_load_config), and check_saves tells the player when the write itself fails. The script was told that it
+// is saved, so such a write is tried until it is, unless the file has changed since.
 enum class ConfigResult { Saved, Outside, Failed, Full };
 ConfigResult save_config(ScriptHost::Impl& host, const fs::path& base, std::string_view given, std::string text) {
     const auto path = saved_path(host, base, given);
@@ -1393,7 +1398,7 @@ ConfigResult save_config(ScriptHost::Impl& host, const fs::path& base, std::stri
         return ConfigResult::Failed;
     ScriptHost::Impl::PendingSave& save = host.saves[*path];
     save.text = text;
-    if (!host.files().replace(*path, std::move(text))) {
+    if (!host.files().replace(*path, std::move(text), core::FileWriter::Retries::UntilSaved)) {
         host.saves.erase(*path);
         return ConfigResult::Failed;
     }
