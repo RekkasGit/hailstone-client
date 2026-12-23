@@ -219,8 +219,9 @@ Where the driver can report a reset, a lost context is replaced as a lost Direct
 
 ### Metal
 
-**Nobody has played with this renderer on a Mac yet.** GitHub's Mac builds it (docs/ci.md "macOS arm64"). It is here for
-whoever takes up macOS, and is off by default. macOS otherwise draws with the Vulkan renderer through MoltenVK, which stays the default there.
+**Nobody has played with this renderer on a Mac yet.** GitHub's Mac builds it, and its drawing test passes there
+with Metal's API checks on (docs/ci.md "macOS arm64"; a virtual GPU and a hidden window). It is here for whoever takes up
+macOS, and is off by default. macOS otherwise draws with the Vulkan renderer through MoltenVK, which stays the default there.
 
 `renderers/hailstone_metal.dylib` draws the same list with the same shared scene shader as OpenGL, so the OpenGL table
 above holds for it too. The module is `src/render/metal/backend.mm`, Objective-C++ with ARC: one command queue, up to three

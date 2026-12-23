@@ -222,9 +222,9 @@ Short entries stay on one line.
     only drivers that report one can recover from it.
 
 - **Metal** `player`
-  - Unknown: whether the experimental renderer (docs/graphics.md "Metal") draws correctly. GitHub's Mac builds it, but
-    nobody has seen it draw.
-  - Settle: on a Mac, run the drawing test with Metal's checks on, then play: Retina, resizing, full screen, zoning,
+  - Unknown: how the experimental renderer (docs/graphics.md "Metal") does in play. Its drawing test passes on GitHub's
+    Mac, a virtual GPU with a hidden window; nobody has seen the game with it.
+  - Settle: play on a Mac: Retina, resizing, full screen, zoning,
     colours beside MoltenVK's.
 
 ## Experimental rendering presets
