@@ -8,8 +8,10 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -102,6 +104,36 @@ TEST_CASE("Profiler: a lap's block changes no section") {
     REQUIRE(sections.size() == 2);
     CHECK(sections[0].first == kFirst);
     CHECK(sections[1].first == kSecond);
+}
+
+TEST_CASE("Profiler: a lock with a mark locks as the standard's") {
+    std::mutex mutex;
+    int count = 0;
+    constexpr int kRounds = 20'000;
+    const auto add = [&] {
+        for (int i = 0; i < kRounds; ++i) {
+            if (i % 2) {
+                const core::profile::LockGuard lock(mutex, "wait for the test");
+                ++count;
+            } else {
+                auto lock = core::profile::unique_lock(mutex, "wait for the test");
+                if (lock.owns_lock()) ++count;
+            }
+        }
+    };
+    std::thread other(add);
+    add();
+    other.join();
+    CHECK(count == 2 * kRounds);
+    CHECK(mutex.try_lock()); // let go
+    mutex.unlock();
+
+    std::recursive_mutex again;
+    const core::profile::LockGuard outer(again, "wait for the test");
+    const core::profile::LockGuard inner(again, "wait for the test"); // its own thread never waits
+#ifndef HAILSTONE_TRACY
+    static_assert(sizeof(core::profile::LockGuard<std::mutex>) == sizeof(std::lock_guard<std::mutex>));
+#endif
 }
 
 TEST_CASE("Profiler: a packet's name has its kind and nothing else") {

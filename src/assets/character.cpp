@@ -1263,7 +1263,8 @@ std::shared_ptr<const CharacterLibrary> CharacterArchiveCache::library_for_zone(
     memory(zone, zone_list);
     auto lib = std::make_shared<CharacterLibrary>(globals_, std::move(zone_list));
     {
-        std::lock_guard lock(*mutex_); // the last zone's library may still be in use on another thread
+        // the last zone's library may still be in use on another thread
+        const core::profile::LockGuard lock(*mutex_, "wait for the character library");
         own_->next_zone();
         shared_->next_zone();
         eqg_->next_zone(); // after the shared cache has released its cold model references

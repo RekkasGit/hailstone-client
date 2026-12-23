@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "core/profile.h"
+
 namespace hailstone::render {
 
 // Shared by the worker and the main thread.
@@ -29,7 +31,7 @@ public:
         return acquire(key).has_value();
     }
     std::optional<std::uint64_t> acquire(const std::string& key) {
-        std::lock_guard lock(mutex_);
+        const Lock lock(mutex_);
         if (keys_.contains(key)) return std::nullopt;
         const auto generation = ++generation_;
         keys_.emplace(key, generation);
@@ -37,13 +39,13 @@ public:
     }
     // A claim given up before its texture was installed: the next claim gets it. An installed key stays.
     void release(const std::string& key, std::uint64_t generation) {
-        std::lock_guard lock(mutex_);
+        const Lock lock(mutex_);
         auto it = keys_.find(key);
         if (it != keys_.end() && it->second == generation && !installed_.contains(key)) keys_.erase(it);
     }
     // The texture has its slot.
     void installed(const std::string& key) {
-        std::lock_guard lock(mutex_);
+        const Lock lock(mutex_);
         if (!keys_.contains(key)) keys_.emplace(key, ++generation_);
         installed_.insert(key);
     }
@@ -51,17 +53,20 @@ public:
     // Generations keep an old result's later destruction from giving back a
     // replacement job's claim for the same key.
     void evicted(const std::string& key) {
-        std::lock_guard lock(mutex_);
+        const Lock lock(mutex_);
         installed_.erase(key);
         keys_.erase(key);
     }
     // Claimed by a job whose texture is not installed yet.
     bool pending(const std::string& key) const {
-        std::lock_guard lock(mutex_);
+        const Lock lock(mutex_);
         return keys_.contains(key) && !installed_.contains(key);
     }
 
 private:
+    struct Lock : core::profile::LockGuard<std::mutex> {
+        explicit Lock(std::mutex& mutex) : LockGuard(mutex, "wait for the texture claims") {}
+    };
     mutable std::mutex mutex_;
     std::unordered_map<std::string, std::uint64_t> keys_;
     std::unordered_set<std::string> installed_;

@@ -484,7 +484,7 @@ void write(Level level, std::string_view message) {
     std::string escaped; // empty, so no allocation, unless the message has a control character
     message = escape_controls(message, escaped);
     core::profile::message(severity(level), message); // before the lock: it needs none
-    std::lock_guard lock(g_mutex);
+    const core::profile::LockGuard lock(g_mutex, "wait for the log");
     char when[kStampSize];
     stamp(when);
     remember_line(when, tag(level), message);

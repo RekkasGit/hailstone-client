@@ -1911,6 +1911,9 @@ What the timeline shows:
   shorter than its plot. The client's `zone draw` and `flora draw` sections are the renderer's own zones of that name.
 - **Uploads to the GPU**: `upload texture` (in it `mip levels`, `image memory` and `upload staging`), `upload buffer` and
   `upload submit`, and the plot `uploaded a frame`.
+- **Waits for a lock**, only when another thread had it: `wait for the character library`, `wait for the texture
+  claims`, `wait for the file writer's queue`, `wait for a file being written` and `wait for the log`. Another lock
+  gets one with `core::profile::LockGuard` or `unique_lock` in place of the standard's.
 - **Files**: `wait for the file writer` on the thread that waits; on the writer's `save file` (in it `synced write`),
   `append to file`, `flush files` and `file job`. No file names.
 - **Pipelines**: each one made, by its family, and a message for one that was not in the pipeline cache.

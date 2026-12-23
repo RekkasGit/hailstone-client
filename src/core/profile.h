@@ -7,6 +7,7 @@
 // With a profiler built in but no viewer connected, each call is one check. Any thread may use Zone and plot.
 
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -85,6 +86,30 @@ private:
     bool sent_ = false; // the viewer of connection_ was told the beginning
 };
 
+// Takes `mutex`, with a zone `what` ("wait for ...") only when another thread has it.
+template <class Mutex>
+void take(Mutex& mutex, const char* what) {
+    if (mutex.try_lock()) return;
+    const Zone zone(what);
+    mutex.lock();
+}
+
+// std::lock_guard, and what makes a std::unique_lock, for a lock whose wait shows on the timeline.
+template <class Mutex>
+class LockGuard {
+public:
+    LockGuard(Mutex& mutex, const char* what) : lock_((take(mutex, what), mutex), std::adopt_lock) {}
+
+private:
+    std::lock_guard<Mutex> lock_;
+};
+
+template <class Mutex>
+std::unique_lock<Mutex> unique_lock(Mutex& mutex, const char* what) {
+    take(mutex, what);
+    return std::unique_lock<Mutex>(mutex, std::adopt_lock);
+}
+
 #else
 
 inline constexpr bool kEnabled = false;
@@ -120,6 +145,20 @@ public:
     Period& operator=(const Period&) = delete;
     void set(const char*) {}
 };
+
+template <class Mutex>
+class LockGuard {
+public:
+    LockGuard(Mutex& mutex, const char*) : lock_(mutex) {}
+
+private:
+    std::lock_guard<Mutex> lock_;
+};
+
+template <class Mutex>
+std::unique_lock<Mutex> unique_lock(Mutex& mutex, const char*) {
+    return std::unique_lock<Mutex>(mutex);
+}
 
 #endif
 
