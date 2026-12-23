@@ -109,7 +109,9 @@ std::optional<FrameTarget> Display::acquire(bool timing) {
     }
     const auto size = swapchain_extent();
     if (!size.width || !size.height) return std::nullopt;
-    // As Vulkan's acquire: the module's frame latency waited for before the frame is built (the Wait phase).
+    // As Vulkan's acquire: the module's frame latency waited for before the frame is built (the Wait phase), and its
+    // passes timed while `timing` (the performance window open).
+    renderer_->set_gpu_timing(timing);
     renderer_->wait_frame();
     draws_.clear();
     return FrameTarget{size, nullptr, &draws_};
@@ -146,12 +148,14 @@ const UpscalerProvider* Display::upscaler_provider() const {
 const UpscalerProvider* Display::active_upscaler_provider() const {
     return scene_ ? scene_->vk().active_upscaler_provider() : nullptr;
 }
-std::uint64_t Display::gpu_sections_serial() const { return scene_ ? scene_->vk().gpu_sections_serial() : 0; }
+std::uint64_t Display::gpu_sections_serial() const {
+    return scene_ ? scene_->vk().gpu_sections_serial() : renderer_ ? renderer_->gpu_sections_serial() : 0;
+}
 FrameGenStats Display::frame_gen_stats() const {
     return scene_ ? scene_->vk().frame_gen_stats() : FrameGenStats{};
 }
 std::span<const GpuSection> Display::gpu_sections() const {
-    return scene_ ? scene_->vk().gpu_sections() : std::span<const GpuSection>{};
+    return scene_ ? scene_->vk().gpu_sections() : renderer_ ? renderer_->gpu_sections() : std::span<const GpuSection>{};
 }
 // A module's (rhi::kCachesHud, Renderer::hud_cache_valid) or the Vulkan context's.
 bool Display::hud_cache_supported() const {
@@ -161,7 +165,8 @@ bool Display::hud_cache_valid() const {
     return renderer_ ? renderer_->hud_cache_valid() : scene_ && scene_->vk().hud_cache_valid();
 }
 bool Display::hud_cache_refresh_pending() const { return scene_ && scene_->vk().hud_cache_refresh_pending(); }
-bool Display::timestamp_capable() const { return scene_ && scene_->vk().timestamp_capable(); }
+// A module's: whether it times its passes shows only in what it hands back (Renderer::gpu_sections).
+bool Display::timestamp_capable() const { return scene_ ? scene_->vk().timestamp_capable() : renderer_ != nullptr; }
 bool Display::memory_budget() const { return scene_ && scene_->vk().caps().memory_budget; }
 void Display::invalidate_hud_cache() {
     if (renderer_) renderer_->invalidate_hud_cache();

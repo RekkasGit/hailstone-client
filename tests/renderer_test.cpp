@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -104,6 +105,8 @@ struct Recorder {
     float present_interval = 0.0f, present_refreshes = 0.0f; // the timings it reports
     bool waits_for_frames = false; // offers Device::wait_frame
     int dumps = 0; // frames that asked for a dump (Frame::dump); each is given a line and a 2 x 2 image
+    bool timed = false;      // the last frame asked for its passes' times (Frame::gpu_passes)
+    GpuPasses passes{};      // what it hands back there
     int frame_waits = 0;
     std::vector<Texture> particle_textures;
     std::vector<std::byte> raw; // the last raw buffer's bytes
@@ -208,6 +211,8 @@ struct Recorder {
         r.parallel_context = frame.parallel_context;
         r.parallel_lanes = frame.parallel_lanes;
         r.hud = frame.hud;
+        r.timed = frame.gpu_passes != nullptr;
+        if (frame.gpu_passes) *frame.gpu_passes = r.passes;
         if (frame.dump) {
             ++r.dumps;
             constexpr std::string_view line = "module line";
@@ -2541,6 +2546,53 @@ TEST_CASE("Portable renderer zone: far Smooth Ground is drawn at its coarser lev
     CHECK(far != finest);
     frame.height = 0;
     CHECK(ranges() == finest);
+}
+
+TEST_CASE("Renderer: the module's GPU passes reach the performance window while it asks, their names kept") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    const auto pass = [&](std::uint32_t i, const char* name, float ms) {
+        std::snprintf(recorder.passes.names[i], GpuPasses::kNameBytes, "%s", name);
+        recorder.passes.ms[i] = ms;
+    };
+    pass(0, "frame start, uploads", 0.25f);
+    pass(1, "actors", 2.5f);
+    recorder.passes.count = 2;
+    recorder.passes.serial = 1;
+    // Not asked: the module is given no table, and nothing is taken.
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK_FALSE(recorder.timed);
+    CHECK(renderer.gpu_sections().empty());
+    CHECK(renderer.gpu_sections_serial() == 0);
+
+    renderer.set_gpu_timing(true);
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(recorder.timed);
+    REQUIRE(renderer.gpu_sections().size() == 2);
+    CHECK(std::string_view(renderer.gpu_sections()[1].name) == "actors");
+    CHECK(renderer.gpu_sections()[1].ms == doctest::Approx(2.5f));
+    CHECK(renderer.gpu_sections_serial() == 1);
+    const char* actors = renderer.gpu_sections()[1].name;
+    // The same table again (no frame read back since): no new frame of sections.
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(renderer.gpu_sections_serial() == 1);
+    // A new one: the same name at the same address, a name without its zero cut at its size, no negative time.
+    pass(1, "actors", 3.0f);
+    std::memset(recorder.passes.names[2], 'x', GpuPasses::kNameBytes);
+    recorder.passes.ms[2] = -1.0f;
+    recorder.passes.count = 3;
+    recorder.passes.serial = 2;
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(renderer.gpu_sections_serial() == 2);
+    REQUIRE(renderer.gpu_sections().size() == 3);
+    CHECK(renderer.gpu_sections()[1].name == actors);
+    CHECK(renderer.gpu_sections()[1].ms == doctest::Approx(3.0f));
+    CHECK(std::string_view(renderer.gpu_sections()[2].name).size() == GpuPasses::kNameBytes);
+    CHECK(renderer.gpu_sections()[2].ms == 0.0f);
+    // Off again: the module is given no table.
+    renderer.set_gpu_timing(false);
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK_FALSE(recorder.timed);
 }
 
 TEST_CASE("Renderer: /debug_framedump asks the module for the next frame alone and writes what it gives") {

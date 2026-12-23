@@ -63,6 +63,8 @@ bool Renderer::scene_hooks(UINT index) {
     bool ran = false;
     // /debug_framedump: each hook as it runs, and the list it starts in.
     const auto hook = [&](const char* name, UINT count = 0) {
+        // The performance window's passes: the scene's own draws since the last mark, then this hook's (done()).
+        gpu_mark("scene draws");
         if (dump_)
             dump_line(std::format("hook {} at draw {} ({} items, list {}, chunks {})", name, index, count,
                                   run_order_.size(), count ? chunks_for(count) : 0u));
@@ -82,58 +84,69 @@ bool Renderer::scene_hooks(UINT index) {
         hook("zone opaque", zone_->opaque.count);
         if (zone_->opaque.count) split(zone_->opaque, [&](const ZoneRange& r) { draw_zone(r); });
         zone_opaque_drawn_ = ran = true;
+        gpu_mark("zone");
     }
     if (objects_ && !objects_opaque_drawn_ && index >= objects_->opaque_at) {
         hook("objects opaque", objects_->opaque.count);
         if (objects_->opaque.count) split(objects_->opaque, [&](const ObjectRange& r) { draw_objects(r); });
         objects_opaque_drawn_ = ran = true;
+        gpu_mark("objects");
     }
     if (rings_ && !ring_snapshot_ && index >= rings_->world_end) {
         hook("ring snapshot");
         snapshot_ring_depth();
         ring_snapshot_ = ran = true;
+        gpu_mark("rings");
     }
     if (actors_ && !actors_opaque_drawn_ && index >= actors_->opaque_at) {
         hook("actors opaque", actors_->opaque.count);
         if (actors_->opaque.count) split(actors_->opaque, [&](const ActorRange& r) { draw_actors(r); });
         actors_opaque_drawn_ = ran = true;
+        gpu_mark("actors");
     }
     if (rings_ && !rings_drawn_ && index >= rings_->draw_at) {
         hook("rings");
         draw_rings();
         rings_drawn_ = ran = true;
+        gpu_mark("rings");
     }
     if (zone_ && !zone_copied_ && index >= zone_->translucent_at) {
         hook("zone copies");
         if (zone_->water_copies && zone_->translucent.count) copy_zone_scene();
         zone_copied_ = ran = true;
+        gpu_mark("depth copy, translucent");
     }
     if (flora_ && !flora_drawn_ && index >= flora_->draw_at) {
         hook("flora");
         draw_flora();
         flora_drawn_ = ran = true;
+        gpu_mark("flora");
     }
     if (objects_ && !objects_translucent_drawn_ && index >= objects_->translucent_at) {
         hook("objects translucent", objects_->translucent.count);
         if (objects_->translucent.count)
             split(objects_->translucent, [&](const ObjectRange& r) { draw_objects(r); });
         objects_translucent_drawn_ = ran = true;
+        gpu_mark("objects translucent");
     }
     if (actors_ && !actors_translucent_drawn_ && index >= actors_->translucent_at) {
         hook("actors translucent", actors_->translucent.count);
         if (actors_->translucent.count) split(actors_->translucent, [&](const ActorRange& r) { draw_actors(r); });
         actors_translucent_drawn_ = ran = true;
+        gpu_mark("actors translucent");
     }
     if (zone_ && !zone_translucent_drawn_ && index >= zone_->translucent_at) {
         hook("zone translucent", zone_->translucent.count);
         dump_image("depth_before_water", scene_bind_.depth->image.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
         if (zone_->translucent.count) split(zone_->translucent, [&](const ZoneRange& r) { draw_zone(r); });
         zone_translucent_drawn_ = ran = true;
+        gpu_mark("zone translucent");
     }
     if (particles_due(index)) {
         hook("particles");
         draw_particles(index);
         ran = true;
+        gpu_mark("particles, fire, weather");
     }
     if (ran) restore_scene();
     return ran;

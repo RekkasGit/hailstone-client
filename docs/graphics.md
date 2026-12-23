@@ -125,7 +125,10 @@ GPU's lag, asleep on a fence event), "module prepare", "module record" and "modu
 vsync, the wait for the display). Two more say how frames reach the screen: "module GPU frame" (the GPU's time for
 the last frame it finished, from timestamps at its first and last command) and "module refreshes per shown frame
 (count)" (DXGI's frame statistics: 1 when every refresh showed a new frame, more when frames stayed up for extra
-refreshes, the stutter an overlay's 1% low counts while the main loop runs steadily).
+refreshes, the stutter an overlay's 1% low counts while the main loop runs steadily). While the performance window is
+open the module also times each of its passes (`rhi::GpuPasses`: a timestamp after each, `Renderer::gpu_mark`, read
+back with the frame's), shown in the window's "GPU passes" as Vulkan's are, under the same names where the work is the
+same (docs/dev-ui.md).
 With vsync the Direct3D 12 module waits for the display as Vulkan does: its swap chain is frame-latency waitable
 with at most two frames queued (Vulkan's frames in flight; DXGI's default is three), and the host waits on it when it
 acquires the frame (`rhi::Device::wait_frame`), before building it, so that wait is the Wait phase and `Present` does

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Direct3D 12 (experimental): the performance window's **GPU passes** now show the GPU time of each pass (shadows, reflection, sky, zone, characters, grass, post and the rest), as with Vulkan, and `/debug_perfdump` writes them while the window is open.
 - Direct3D 12 (experimental): with **Keep Far Shadows** on, the sun's shadows now know what stands in each shadow map, as with Vulkan. A map nothing moves in is kept, the near ones too, so a still view draws its sun shadows far less often. A map where a character walks, a plant sways in the wind, a door swings or an animated cut-out changes frame is drawn again.
 - Direct3D 12 (experimental): with Smooth Ground, ground far off is drawn with fewer triangles, less than a pixel from its full shape, as with Vulkan, in the view, the water's reflection and the sun's shadows. Before, Direct3D 12 drew every block of ground at its finest.
 - `/debug_timeday 14` draws the light and sky at a set hour (a 24-hour time) to test the sun and shadows; `/debug_timeday off` goes back to the game's time. The game's own clock is unchanged.

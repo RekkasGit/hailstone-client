@@ -657,6 +657,17 @@ private:
     // first and last command, read once its fence passed), and DXGI's frame statistics after each present.
     ComPtr<ID3D12QueryHeap> timestamps_;
     ComPtr<ID3D12Resource> timestamp_readback_;
+    // Frame::gpu_passes (rhi::GpuPasses): a timestamp after each pass (gpu_mark), besides the frame's start and end,
+    // in each slot's run of kSlotQueries; the names of the slot's marks, and the last table read back.
+    static constexpr UINT kPassMarks = GpuPasses::kMax - 1; // the table's last row: the frame's end
+    static constexpr UINT kSlotQueries = kPassMarks + 2;
+    void gpu_mark(const char* name);
+    void read_gpu_passes(UINT index, const UINT64* ticks);
+    bool pass_timing_ = false; // this frame's (Frame::gpu_passes given)
+    std::array<std::array<const char*, kPassMarks>, kFrames> marks_{};
+    std::array<UINT, kFrames> mark_counts_{};
+    std::array<bool, kFrames> passes_timed_{};
+    GpuPasses passes_{};
     double tick_ms_ = 0.0;
     std::array<bool, kFrames> timed_{};
     float gpu_ms_ = 0.0f, refreshes_ = 0.0f;
@@ -801,9 +812,9 @@ Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(opt
     check(device_->CreateCommandQueue(&queue, IID_PPV_ARGS(&queue_)), "create command queue");
     check(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)), "create frame fence");
     if (UINT64 frequency = 0; SUCCEEDED(queue_->GetTimestampFrequency(&frequency)) && frequency) {
-        D3D12_QUERY_HEAP_DESC queries{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 2 * kFrames, 0};
+        D3D12_QUERY_HEAP_DESC queries{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kSlotQueries * kFrames, 0};
         if (SUCCEEDED(device_->CreateQueryHeap(&queries, IID_PPV_ARGS(&timestamps_)))) {
-            timestamp_readback_ = allocate(buffer_desc(2 * kFrames * sizeof(UINT64)), D3D12_HEAP_TYPE_READBACK,
+            timestamp_readback_ = allocate(buffer_desc(kSlotQueries * kFrames * sizeof(UINT64)), D3D12_HEAP_TYPE_READBACK,
                                            D3D12_RESOURCE_STATE_COPY_DEST);
             tick_ms_ = 1000.0 / static_cast<double>(frequency);
         }
@@ -1251,6 +1262,42 @@ void Renderer::retire(Slot& slot) {
     }
 }
 
+void Renderer::gpu_mark(const char* name) {
+    // On the frame's main list alone, between passes (never inside record_parallel's jobs): the lists run in order.
+    if (!pass_timing_ || !recording_slot_ || worker_list) return;
+    const auto index = static_cast<UINT>(recording_slot_ - slots_.data());
+    auto& count = mark_counts_[index];
+    if (count >= kPassMarks) return;
+    list()->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, kSlotQueries * index + 1 + count);
+    marks_[index][count++] = name;
+}
+
+void Renderer::read_gpu_passes(UINT index, const UINT64* ticks) {
+    // Each mark's pass: the time since the one before it (the frame's start for the first); the same name twice adds
+    // up. Then what follows the last mark to the frame's end.
+    const UINT count = mark_counts_[index];
+    GpuPasses out;
+    std::array<const char*, GpuPasses::kMax> names{};
+    const auto add = [&](const char* name, UINT64 from, UINT64 to) {
+        const float ms = to > from ? static_cast<float>(static_cast<double>(to - from) * tick_ms_) : 0.0f;
+        for (UINT i = 0; i < out.count; ++i)
+            if (names[i] == name) {
+                out.ms[i] += ms;
+                return;
+            }
+        if (out.count == GpuPasses::kMax) return;
+        names[out.count] = name;
+        const std::size_t size = std::min<std::size_t>(std::strlen(name), GpuPasses::kNameBytes - 1);
+        std::memcpy(out.names[out.count], name, size);
+        out.names[out.count][size] = '\0';
+        out.ms[out.count++] = ms;
+    };
+    for (UINT i = 0; i < count; ++i) add(marks_[index][i], ticks[i], ticks[i + 1]);
+    add("frame end", ticks[count], ticks[count + 1]);
+    out.serial = passes_.serial + 1;
+    passes_ = out;
+}
+
 void Renderer::copy_uploads() {
     for (const auto& job : pending_) {
         const auto& resource = resources_[job.index];
@@ -1407,7 +1454,12 @@ void Renderer::prepare(const Frame& frame) {
 void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     ID3D12DescriptorHeap* heaps[] = {views_.Get(), samplers_.Get()};
     list()->SetDescriptorHeaps(2, heaps);
-    if (sky_.volume) compute_clouds(*frame.effects);
+    // The performance window's passes (gpu_mark): named as the Vulkan renderer's where the work is the same.
+    gpu_mark("frame start, uploads");
+    if (sky_.volume) {
+        compute_clouds(*frame.effects);
+        gpu_mark("sky prepare (clouds)");
+    }
     list()->SetGraphicsRootSignature(pipelines_.root.Get());
     list()->SetGraphicsRootDescriptorTable(8, sky_.volume ? sky_.reads[Shade] : null_color_);
     list()->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1477,8 +1529,10 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
         scene_bind_ = {samples > 1 ? ms_color_.attachment : slot.view, &depth, samples, false, 0, {}, {}, {}, &slot};
         scene_bind_.shade = sky_.volume ? sky_.reads[Shade] : null_color_;
         draw_batches(batches_, pipelines_.classic.at(samples));
+        gpu_mark("scene draws");
         if (samples > 1) resolve(slot.color.Get(), render, render);
         overlay();
+        gpu_mark("UI");
         return;
     }
 
@@ -1538,6 +1592,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
         });
         restore_root(slot, shade);
         transition(list(), shadow_.image.Get(), depth_write, sampled);
+        gpu_mark("sun shadows");
     }
     list()->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
     // The mirror uses the same surface shader as the scene. Never bind its colour output
@@ -1576,17 +1631,22 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
         transition(list(), mirror_.image.Get(), render, sampled);
         list()->SetGraphicsRootDescriptorTable(4, mirror_.sample);
         dump_image("mirror_depth", mirror_depth_.image.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        gpu_mark("reflection");
     }
 
     if (samples == 1) transition(list(), scene_.image.Get(), sampled, render);
     viewport(width_, height_);
     begin_color(samples > 1 ? ms_color_.attachment : scene_.attachment, depth, linear);
-    if (sky_.enabled) draw_sky(slot, effects, samples);
+    if (sky_.enabled) {
+        draw_sky(slot, effects, samples);
+        gpu_mark("sky");
+    }
     scene_bind_ = {samples > 1 ? ms_color_.attachment : scene_.attachment, &depth, samples, true,
                    slot.environment.gpu->GetGPUVirtualAddress(), shadows ? shadow_.sample : null_depth_,
                    reflects ? mirror_.sample : null_color_,
                    sky_.volume ? sky_.reads[Shade] : null_color_, &slot};
     draw_batches(batches_, pipelines_.surface.at(samples));
+    gpu_mark("scene draws");
     if (!water_.empty()) {
         const auto& modes = pipelines_.surface.at(samples);
         if (samples > 1 || water_copy_.image) {
@@ -1617,9 +1677,11 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
             draw_batches(water_, modes);
         }
         draw_batches(translucent_, modes);
+        gpu_mark("water, translucent draws");
     }
     if (samples > 1) resolve(scene_.image.Get(), sampled, sampled);
     else transition(list(), scene_.image.Get(), render, sampled);
+    gpu_mark("scene end (resolve)");
 
     list()->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
     dump_image("depth_scene_end", depth.image.Get(), depth_write);
@@ -1627,6 +1689,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     finish_scene(frame, slot, samples, depth.sample);
     transition(list(), depth.image.Get(), sampled, depth_write);
     overlay();
+    gpu_mark("UI");
 }
 
 void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& modes, Phase phase) {
@@ -1947,12 +2010,15 @@ Status Renderer::submit(const Frame& frame) {
     retire(slot); // the frame this slot held three frames ago: the GPU's lag behind the CPU
     const auto prepared = Clock::now();
     if (timestamps_ && timestamp_readback_ && timed_[index]) {
-        // That frame's time on the GPU, its fence passed.
-        const D3D12_RANGE read{2 * index * sizeof(UINT64), 2 * (index + 1) * sizeof(UINT64)};
+        // That frame's time on the GPU, its fence passed: its start, its marks, its end.
+        const UINT base = kSlotQueries * index, count = mark_counts_[index];
+        const D3D12_RANGE read{base * sizeof(UINT64), (base + count + 2) * sizeof(UINT64)};
         void* mapped = nullptr;
         if (SUCCEEDED(timestamp_readback_->Map(0, &read, &mapped))) {
-            const auto* ticks = static_cast<const UINT64*>(mapped) + 2 * index;
-            if (ticks[1] > ticks[0]) gpu_ms_ = static_cast<float>(static_cast<double>(ticks[1] - ticks[0]) * tick_ms_);
+            const auto* ticks = static_cast<const UINT64*>(mapped) + base;
+            if (ticks[count + 1] > ticks[0])
+                gpu_ms_ = static_cast<float>(static_cast<double>(ticks[count + 1] - ticks[0]) * tick_ms_);
+            if (passes_timed_[index]) read_gpu_passes(index, ticks);
             const D3D12_RANGE none{};
             timestamp_readback_->Unmap(0, &none);
         }
@@ -2020,7 +2086,10 @@ Status Renderer::submit(const Frame& frame) {
     auto* cmd = commands_.Get();
     check(cmd->Reset(slot.allocator.Get(), nullptr), "reset command list");
     main_ = cmd;
-    if (timestamps_ && timestamp_readback_) cmd->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * index);
+    mark_counts_[index] = 0;
+    pass_timing_ = passes_timed_[index] = frame.gpu_passes != nullptr && timestamps_ && timestamp_readback_;
+    if (timestamps_ && timestamp_readback_)
+        cmd->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, kSlotQueries * index);
     run_order_.clear();
     recording_slot_ = &slot;
     slot.recordings_used = 0;
@@ -2049,9 +2118,10 @@ Status Renderer::submit(const Frame& frame) {
     }
     transition(cmd, color, state, D3D12_RESOURCE_STATE_PRESENT);
     if (timestamps_ && timestamp_readback_) {
-        cmd->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * index + 1);
-        cmd->ResolveQueryData(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * index, 2, timestamp_readback_.Get(),
-                              2 * index * sizeof(UINT64));
+        const UINT base = kSlotQueries * index, count = mark_counts_[index];
+        cmd->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, base + count + 1);
+        cmd->ResolveQueryData(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, base, count + 2,
+                              timestamp_readback_.Get(), base * sizeof(UINT64));
         timed_[index] = true;
     }
     check(cmd->Close(), "close command list");
@@ -2080,6 +2150,8 @@ Status Renderer::submit(const Frame& frame) {
         last_present_count_ = stats.PresentCount;
         last_sync_refresh_ = stats.SyncRefreshCount;
     }
+    pass_timing_ = false;
+    if (frame.gpu_passes) *frame.gpu_passes = passes_;
     if (frame.timings) {
         frame.timings[kTimingGpu] = gpu_ms_;
         frame.timings[kTimingRefreshes] = refreshes_;

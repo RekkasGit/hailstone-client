@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 25; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 26; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -411,6 +411,18 @@ struct FrameDump {
                   std::uint32_t pitch) = nullptr;
 };
 
+// Optional (the performance window open): the module times this frame's passes on the GPU and fills this, before
+// submit returns, with those of the last frame the GPU finished that was timed: each pass the GPU time since the one
+// before it, in the order drawn (the first holds the frame's start and uploads), named as the Vulkan renderer's
+// gpu_mark sections where the work is the same. `serial` changes with each frame read back; `count` 0 until one is.
+struct GpuPasses {
+    static constexpr std::uint32_t kMax = 64, kNameBytes = 48; // a frame with every pass takes about 40
+    std::uint64_t serial = 0;
+    std::uint32_t count = 0;
+    char names[kMax][kNameBytes]{}; // each ends with a zero
+    float ms[kMax]{};
+};
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -437,6 +449,7 @@ struct Frame {
     float* timings = nullptr;
     Hud hud{}; // with kCachesHud
     const FrameDump* dump = nullptr; // optional (FrameDump), for one frame
+    GpuPasses* gpu_passes = nullptr; // optional (GpuPasses), written by the module
 };
 // Frame::timings' entries: waiting for the GPU to finish the frame whose resources this one reuses; preparing (the
 // targets, the passes' buffers, views and pipelines); recording the commands; executing and presenting; the GPU's time

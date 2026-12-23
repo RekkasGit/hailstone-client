@@ -6,9 +6,12 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <cmath>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -127,6 +130,31 @@ struct Renderer::State {
     // dump_next_frame's request, taken by the next present.
     std::filesystem::path dump_folder;
     std::vector<std::string> dump_header;
+    // set_gpu_timing, the module's last table, and the sections made from it with their names kept.
+    bool gpu_timing = false;
+    rhi::GpuPasses gpu_passes;
+    std::uint64_t gpu_passes_seen = 0, gpu_serial = 0;
+    std::vector<GpuSection> gpu_sections;
+    std::set<std::string, std::less<>> gpu_names;
+    // A new table from the module (gpu_passes' serial changed): its passes as sections, each name kept in gpu_names.
+    void take_gpu_passes() {
+        const auto& t = gpu_passes;
+        if (t.serial == gpu_passes_seen || !t.count) return;
+        gpu_passes_seen = t.serial;
+        gpu_sections.clear();
+        for (std::uint32_t i = 0; i < std::min(t.count, rhi::GpuPasses::kMax); ++i) {
+            const std::string_view name(t.names[i], strnlen_bounded(t.names[i], rhi::GpuPasses::kNameBytes));
+            auto it = gpu_names.find(name);
+            if (it == gpu_names.end()) it = gpu_names.emplace(name).first;
+            gpu_sections.push_back({it->c_str(), std::isfinite(t.ms[i]) ? std::max(t.ms[i], 0.0f) : 0.0f});
+        }
+        ++gpu_serial;
+    }
+    static std::size_t strnlen_bounded(const char* text, std::size_t most) {
+        std::size_t n = 0;
+        while (n < most && text[n]) ++n;
+        return n;
+    }
     ResourceTable resources;
     std::vector<rhi::Draw> commands;
 
@@ -610,6 +638,9 @@ bool Renderer::dump_pending() const { return !state_->dump_folder.empty(); }
 void Renderer::dump_note(std::string line) {
     if (!state_->dump_folder.empty()) state_->dump_header.push_back(std::move(line));
 }
+void Renderer::set_gpu_timing(bool on) { state_->gpu_timing = on; }
+std::span<const GpuSection> Renderer::gpu_sections() const { return state_->gpu_sections; }
+std::uint64_t Renderer::gpu_sections_serial() const { return state_->gpu_serial; }
 bool Renderer::keeps_shadows() const { return (state_->backend.features & rhi::kKeepsShadows) != 0; }
 std::uint64_t Renderer::shadow_epoch() const { return state_->shadow_epoch; }
 
@@ -802,6 +833,7 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
     frame.count = static_cast<std::uint32_t>(draws.size());
     float timings[rhi::kTimings]{};
     frame.timings = timings;
+    if (s.gpu_timing) frame.gpu_passes = &s.gpu_passes;
     // dump_next_frame: this frame's log and images, written once submit has returned.
     struct Dump {
         std::filesystem::path folder;
@@ -866,6 +898,7 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
             sections::add("module record", timings[rhi::kTimingRecord]);
             sections::add("module execute and present", timings[rhi::kTimingPresent]);
             if (timings[rhi::kTimingGpu] > 0.0f) sections::add("module GPU frame", timings[rhi::kTimingGpu]);
+            if (frame.gpu_passes) s.take_gpu_passes();
             if (const float interval = timings[rhi::kTimingInterval]; interval > 0.0f) {
                 auto& p = s.presents;
                 ++p.presents;
