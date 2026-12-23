@@ -1,7 +1,10 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <format>
 #include <limits>
+#include <string>
+#include <vector>
 
 #include "achievement_test_packets.h"
 #include "net/opcodes.h"
@@ -84,6 +87,69 @@ TEST_CASE("achievement packets: exact compressed catalog retains received indice
     CHECK_FALSE(decode_achievement_catalog(graph(8, 7))); // parent cycle
     CHECK_FALSE(decode_achievement_catalog(graph(999, kAchievementRootCategory)));
     CHECK_FALSE(decode_achievement_catalog(graph(kAchievementRootCategory, 7))); // child list inconsistent
+}
+
+TEST_CASE("achievement packets: a refused catalog says which check, entry and byte") {
+    const auto reason = [](const AppPacket& packet) {
+        std::string text;
+        CHECK_FALSE(decode_achievement_catalog(packet, &text));
+        return text;
+    };
+    CHECK(reason(graph(999, kAchievementRootCategory)) ==
+          "category 1 of 2 (id 7) has parent 999, which is not in the list");
+    CHECK(reason(graph(8, 7)) == "category 2 of 2 (id 8) has parent 7, which is below it");
+    CHECK(reason(graph(kAchievementRootCategory, 7)) ==
+          "category 2 of 2 (id 8) is not among the children of its parent 7");
+
+    // One root category, 7, with these associations and children, and one achievement, 42.
+    const auto list = [](const std::vector<std::uint32_t>& associations, const std::vector<std::uint32_t>& children,
+                         std::uint8_t persistent = 0, std::uint8_t second_type = 0, std::uint32_t second_id = 101,
+                         std::uint32_t reward = 0) {
+        ByteWriter w; w.le<std::uint32_t>(1);
+        w.le<std::uint32_t>(7); w.le(kAchievementRootCategory);
+        for (int i = 0; i < 3; ++i) fixture::string(w, "");
+        w.le<std::uint32_t>(0); w.le(static_cast<std::uint32_t>(associations.size()));
+        for (const auto id : associations) { w.le(id); fixture::string(w, ""); w.le<std::uint32_t>(0); }
+        w.le(static_cast<std::uint32_t>(children.size()));
+        for (const auto id : children) w.le(id);
+        w.le<std::uint32_t>(1); w.le<std::uint32_t>(42);
+        fixture::string(w, "Name"); fixture::string(w, "");
+        w.le<std::uint32_t>(0); w.le(persistent); w.le<std::uint32_t>(1);
+        w.le<std::uint32_t>(2); // two components of type 0
+        for (const bool second : {false, true}) {
+            w.le<std::uint32_t>(second ? second_id : 100); w.le<std::uint8_t>(second ? second_type : 0);
+            w.le<std::uint32_t>(1); fixture::string(w, ""); fixture::string(w, ""); w.le<std::uint8_t>(0);
+        }
+        for (int type = 1; type < 4; ++type) w.le<std::uint32_t>(0);
+        w.le<std::uint32_t>(5); w.le(reward);
+        return w.take();
+    };
+    const auto valid = list({42}, {});
+    std::string untouched = "untouched";
+    CHECK(decode_achievement_catalog(compressed(valid), &untouched));
+    CHECK(untouched == "untouched");
+    CHECK(reason(compressed(list({42, 43}, {}))) ==
+          "category 1 of 1 (id 7) names achievement 43, which is not in the list");
+    CHECK(reason(compressed(list({42, 42}, {}))) == "category 1 of 1 (id 7) names achievement 42 twice");
+    CHECK(reason(compressed(list({42}, {8}))) ==
+          "category 1 of 1 (id 7) names child category 8, which is not in the list");
+    CHECK(reason(compressed(list({42}, {7}))) ==
+          "category 1 of 1 (id 7) names child category 7, whose parent is 4294967295");
+    const auto size = valid.size();
+    CHECK(reason(compressed(list({42}, {}, 2))) ==
+          std::format("achievement flag is 2, not 0 or 1 in achievement 1 of 1 (id 42), byte 55 of {}", size));
+    CHECK(reason(compressed(list({42}, {}, 0, 3))) ==
+          std::format("achievement component says it is of type 3 in achievement 1 of 1 (id 42), "
+                      "type 0 component 2 of 2 (id 101), byte 80 of {}", size));
+    CHECK(reason(compressed(list({42}, {}, 0, 0, 100))) ==
+          std::format("duplicate achievement component id in achievement 1 of 1 (id 42), "
+                      "type 0 component 2 of 2 (id 100), byte 80 of {}", size));
+    CHECK(reason(compressed(list({42}, {}, 0, 0, 101, 2))) ==
+          std::format("achievement reward flag is 2, not 0 or 1 in achievement 1 of 1 (id 42), byte {} of {}",
+                      size, size));
+    auto trailing = valid; trailing.push_back(std::byte{0});
+    CHECK(reason(compressed(trailing)) ==
+          std::format("trailing achievement catalog bytes, byte {} of {}", size, size + 1));
 }
 
 TEST_CASE("achievement packets: state word boundaries use buckets one two zero and no type-three state") {

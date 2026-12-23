@@ -1035,6 +1035,8 @@ Catalog decode is atomic and validates unique ids, category parent/child consist
 
 Limits are Hailstone's, not the original's.
 
+A refused catalog is named in the log: the warning gives the check, the entry (its place in the list and its id) and, where an entry could not be read, the byte in the inflated catalog. It holds numbers only, none of the server's text.
+
 ##### Achievement notifications
 
 Earned notifications require a matching received PC spawn/name.

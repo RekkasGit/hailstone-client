@@ -113,7 +113,9 @@ struct AchievementGuild {
 };
 struct AchievementWindow {};
 
-std::optional<AchievementCatalog> decode_achievement_catalog(const AppPacket& p);
+// `reason`, when given, gets why a list was refused: the check, the entry's number and id, and for an entry that could
+// not be read its byte in the inflated list. Numbers only, never the server's text.
+std::optional<AchievementCatalog> decode_achievement_catalog(const AppPacket& p, std::string* reason = nullptr);
 std::optional<AchievementPrimary> decode_achievement_primary(const AppPacket& p,
                                                            const AchievementCatalog* catalog = nullptr);
 std::optional<std::vector<AchievementProgress>> decode_achievement_progress(const AppPacket& p);
