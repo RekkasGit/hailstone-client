@@ -400,8 +400,14 @@ As MacroQuest's emulator build reads RoF2's links (eqlib's `ExtractLink` and `Pa
 
 `mq.pickle` and `dofile` / `loadfile` work on files under `mq.configDir` (`scripts/config/<script>/`, above).
 
-- `mq.pickle` is an explicit save. It waits for the file writer to confirm atomic replacement or raises an error.
-  An immediate read sees the saved value. A failed save leaves the previous file in place. Avoid saving every frame.
+- `mq.pickle` is an explicit save. It raises an error at once for a path outside the folder, data it cannot save, a
+  folder that takes no files, a full folder (below) or a disk without the room. The file itself is written on the
+  client's file thread, so the script goes on without waiting for the disk. The file is replaced whole or not at all.
+- `dofile` and `loadfile` see the saved value at once, also after a restart of the script. `lfs`, `lsqlite3` and
+  `mq.CreateTexture` wait for the script's saves still on their way. So do a script's start and the client's exit.
+- A write that fails later is tried again for about half a minute. While the client runs, the player gets a chat line at
+  the first failure and another when it is saved or given up (at exit only the log has it); the previous file then stays. Several saves of one file in a row may be
+  written as one, the latest. Avoid saving every frame.
 - Keys may be strings, booleans or finite numbers. Values may also be nested tables up to 64 levels including
   the outer table. Cycles, functions, threads, userdata and unsupported keys fail before writing. Shared tables
   reload as separate copies. Only stored fields are saved, without metatables.

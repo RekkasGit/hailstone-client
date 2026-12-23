@@ -50,7 +50,8 @@ public:
     void close(const std::filesystem::path& path);
 
     // `path` gets `text` as its whole content (see above), after the lines appended to it before. Copies only.
-    void replace(const std::filesystem::path& path, std::string text);
+    // False when it was not taken: a read-only folder's file, or (once stopped, when it saves here) a failed save.
+    bool replace(const std::filesystem::path& path, std::string text);
 
     // replace(), waiting for the save: true once the file holds `text`. From a job on the file thread (or once
     // stopped) it saves there and then, so a job can compute a file's text and save it in one step. Not retried.
@@ -94,11 +95,16 @@ public:
     // when it had none, or the text was there). The thread works in order, so the jobs handed over before `path`'s
     // still go first.
     bool flush(const std::filesystem::path& path);
+    // How `path`'s last replace stands, without waiting: for a caller that hands a save over and reports a failure
+    // later. Done also when there was none.
+    enum class SaveState : std::uint8_t { Done, Waiting, Retrying, Lost };
+    SaveState save_state(const std::filesystem::path& path) const;
     // Before reading `path`: flush(path), so a load never reads the text from before a save that is on its way.
     // Costs a lock when nothing for it is pending.
     void settle(const std::filesystem::path& path);
     // The text `path` will hold once the queue reaches it, when that is known without waiting: its last pending
     // change is a replace still in the queue (not appended lines, a job of its own, or one the thread is writing).
+    // A save that failed and is tried again counts as in the queue.
     // Then a read takes it instead of settle(), so a load right after a save waits for nothing.
     std::optional<std::string> queued_text(const std::filesystem::path& path) const;
 
