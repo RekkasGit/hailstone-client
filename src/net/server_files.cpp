@@ -400,6 +400,7 @@ void ServerFileSync::start(Clock::time_point now) {
     list_.clear();
     list_id_ = total_ = 0;
     last_reply_ = now;
+    core::file_writer().settle(record_file()); // note_late's save may still be queued
     std::error_code ec;
     list_timeout_ = fs::exists(record_file(), ec) ? Clock::duration(kKnownListTimeout) : Clock::duration(kListTimeout);
     send_(encode_server_files_list_request(0));
@@ -416,12 +417,13 @@ void ServerFileSync::end_unanswered() {
 
 void ServerFileSync::note_late(const ServerFilesReply& reply) {
     const auto* page = std::get_if<ServerFilesPage>(&reply);
-    std::error_code ec;
-    if (state_ != State::NoAnswer || !page || page->total == 0 || fs::exists(record_file(), ec)) return;
+    // The known list's timeout: there is a record already (start), or this has made one.
+    const bool recorded = list_timeout_ == Clock::duration(kKnownListTimeout);
+    if (state_ != State::NoAnswer || !page || page->total == 0 || recorded) return;
     log::warn("server files: the server's list came too late; the next login waits longer for it");
-    fs::create_directories(dir_, ec);
+    list_timeout_ = kKnownListTimeout;
     record_.clear();
-    save_record();
+    core::file_writer().replace(record_file(), record_text()); // in play: the frame does not wait for the disk
 }
 
 void ServerFileSync::fail(std::string message) {
@@ -613,15 +615,19 @@ void ServerFileSync::load_record() {
     }
 }
 
+std::string ServerFileSync::record_text() const {
+    std::string text(kRecordHeader);
+    text += "\n# The files Hailstone downloaded from this server: SHA-256, size, modification time, path.\n";
+    for (const auto& [key, r] : record_) text += std::format("{} {} {} {}\n", to_hex(r.sha256), r.size, r.time, r.path);
+    return text;
+}
+
 void ServerFileSync::save_record() const {
     fs::path tmp = record_file();
     tmp += ".tmp";
     {
         std::ofstream out(tmp, std::ios::trunc);
-        out << kRecordHeader
-            << "\n# The files Hailstone downloaded from this server: SHA-256, size, modification time, path.\n";
-        for (const auto& [key, r] : record_)
-            out << to_hex(r.sha256) << ' ' << r.size << ' ' << r.time << ' ' << r.path << '\n';
+        out << record_text();
     }
     std::error_code ec;
     fs::rename(tmp, record_file(), ec);

@@ -711,6 +711,31 @@ TEST_CASE("server files: a list that comes after the wait is remembered for the 
     CHECK(read(dir.path / "profile/assets/spells_us.txt") == "the server's spells");
 }
 
+TEST_CASE("server files: a list that comes in play makes the next login wait for it") {
+    test::ScratchDir profile("late_list_login");
+    auto options = test::quick_options();
+    options.server_files_dir = profile.path();
+    {
+        ConnectingZone zone; // answers the tributes alone, so the wait ends early
+        test::Rig rig(test::MockConfig::standard(), options);
+        serve(rig, zone);
+        REQUIRE(rig.to_character_select());
+        rig.conn.enter_world("Gennro");
+        REQUIRE(rig.until_state(net::ConnectionState::InZone, kNoWait));
+        CHECK_FALSE(fs::exists(profile.path() / "server_files.txt"));
+        net::ServerFilesPage page{1, 1, 0, {{4, sha256("abcd"), "spells_us.txt"}}};
+        rig.server.zone.send_reliable(net::encode(page));
+        REQUIRE(rig.until([&] {
+            core::file_writer().settle(profile.path() / "server_files.txt");
+            return fs::exists(profile.path() / "server_files.txt");
+        }));
+        CHECK_FALSE(rig.conn.take_server_files_changed());
+    }
+    ServerFileSync next(profile.path(), [](net::AppPacket) {});
+    next.start(ServerFileSync::Clock::now());
+    CHECK_FALSE(next.may_end_early());
+}
+
 TEST_CASE("server files: packets round trip") {
     net::ServerFilesPage page{3, 5, 1, {{4, sha256("abcd"), "Resources/SkillCaps.txt"}}};
     auto p = net::encode(page);

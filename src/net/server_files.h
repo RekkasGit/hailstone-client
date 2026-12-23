@@ -226,6 +226,7 @@ private:
     void load_hash_cache();
     void save_hash_cache() const;
     void load_record();
+    std::string record_text() const;
     void save_record() const;
     std::filesystem::path links_file() const { return dir_ / "asset_folder_files.txt"; }
     void save_links() const;
