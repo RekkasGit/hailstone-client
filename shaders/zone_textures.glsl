@@ -10,6 +10,12 @@
 layout(set = 0, binding = 0) uniform texture2D zone_images[HAILSTONE_ZONE_IMAGES];
 layout(set = 0, binding = 1) uniform sampler zone_sampler;
 #define ZONE_TEXTURE(i) sampler2D(zone_images[i], zone_sampler)
+#ifdef HAILSTONE_FXC
+// Every slot the zone's shaders read comes from the push block or the Scene block, the same for the whole draw: in
+// Direct3D 12's build they are not marked non-uniform (NonUniformResourceIndex), which may cost a loop round each
+// read where the driver cannot see the index is the same across a wave.
+#define nonuniformEXT(i) (i)
+#endif
 #else
 layout(set = 0, binding = 0) uniform sampler2D textures[];
 #define ZONE_TEXTURE(i) textures[i]

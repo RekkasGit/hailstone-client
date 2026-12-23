@@ -776,6 +776,19 @@ vec3 terrain_detail(uint slot, vec2 uv) {
         vec2 grid = v_world.xy * 0.043;
         vec2 cell = floor(grid), f = fract(grid);
         float side = step(1.0, f.x + f.y);
+#ifdef HAILSTONE_FXC
+        // The three corners written out (Direct3D 12's build): FXC keeps a loop over a local array, in indexable
+        // memory, at each of this function's places.
+        vec3 w = abs(vec3(1.0 - f.x - f.y, f.x - side, f.y - side));
+        if (side > 0.5) w.yz = w.zy;
+        w *= w;
+        w /= dot(w, vec3(1.0));
+        vec2 dx = dFdx(uv) * exp2(far_mix), dy = dFdy(uv) * exp2(far_mix);
+        const mat2 jitter = mat2(0.273, 0.413, 0.677, 0.317);
+        return w.x * textureGrad(ZONE_TEXTURE(nonuniformEXT(slot)), uv + fract((cell + side) * jitter), dx, dy).rgb +
+               w.y * textureGrad(ZONE_TEXTURE(nonuniformEXT(slot)), uv + fract((cell + vec2(1, 0)) * jitter), dx, dy).rgb +
+               w.z * textureGrad(ZONE_TEXTURE(nonuniformEXT(slot)), uv + fract((cell + vec2(0, 1)) * jitter), dx, dy).rgb;
+#else
         vec2 corners[3] = vec2[3](cell + side, cell + vec2(1, 0), cell + vec2(0, 1));
         vec3 w = abs(vec3(1.0 - f.x - f.y, f.x - side, f.y - side));
         if (side > 0.5) w.yz = w.zy;
@@ -788,6 +801,7 @@ vec3 terrain_detail(uint slot, vec2 uv) {
             result += w[i] * textureGrad(ZONE_TEXTURE(nonuniformEXT(slot)), uv + shift, dx, dy).rgb;
         }
         return result;
+#endif
     }
     vec3 base = texture(ZONE_TEXTURE(nonuniformEXT(slot)), uv, far_mix).rgb;
     vec2 rotated = mat2(0.6, 0.8, -0.8, 0.6) * uv * 0.72;

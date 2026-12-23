@@ -157,7 +157,11 @@ one-pass `do { } while (false)` blocks set them off in every shader. A pixel sha
 vertex shader writes, in the same registers: Direct3D 12 refuses the pipeline otherwise (E_INVALIDARG), where Vulkan
 takes a fragment shader that reads fewer. SPIRV-Cross keeps only the inputs a shader reads, so one that reads fewer
 than its pair (`zone_depth.frag`, built with `HAILSTONE_ALL_ZONE_INPUTS`) reads the rest into an output nothing writes.
-The module makes each pipeline at its first draw, so such a fault shows only in a scene that draws with it. The register
+The module makes each pipeline at its first draw, so such a fault shows only in a scene that draws with it. FXC
+compiles some GLSL far worse than glslang and the drivers' SPIR-V compilers: a local array it keeps in indexable
+memory, and a loop over one. The zone's shaders are built for it with `HAILSTONE_FXC`, which writes those spots
+another way for the same picture (the isometric cut's dither from its bits, the terrain detail's three corners
+without a loop) and leaves their texture slots, all the same across a draw, unmarked as non-uniform. The register
 layout in `src/render/d3d12/post_pipelines.inc` follows the GLSL bindings. The target ring is drawn the same way, from
 `shaders/target_ring.vert` and `target_ring.frag` (built again with `HAILSTONE_CONVENTIONAL_DEPTH`, since the module's
 depth is conventional, 1 far): the client hands the module the rings with the frame (`rhi::Rings`) and two places in the
