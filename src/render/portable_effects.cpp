@@ -246,13 +246,16 @@ const rhi::Effects* PortableEffects::compose(
                                                         : kShadowDistance;
         // What stands in each kept view, as the Vulkan renderer's SunShadows::plan asks it (without its characters
         // drawn over the kept maps: a character makes its cascades busy). Busy before the first drawing, without a
-        // query, and with a posed instance among the draws (where it stands is not known here).
+        // query, and with a posed instance among the draws (where it stands is not known here). The objects are asked
+        // about then too: a number made up for such a frame would count as a change to them when the instance leaves.
         const bool instance_casters = std::any_of(scene.begin() + static_cast<std::ptrdiff_t>(
                                                       std::min(first_instance, scene.size())),
                                                   scene.end(), [](const rhi::Draw& d) { return solid(d); });
         const auto stands = [&](const glm::mat4& kept) {
-            if (!shadow_casters_ || instance_casters) return ShadowCasters{true, 0};
-            return shadow_casters_(frustum_from(kept));
+            if (!shadow_casters_) return ShadowCasters{true, 0};
+            ShadowCasters now = shadow_casters_(frustum_from(kept));
+            now.busy = now.busy || instance_casters;
+            return now;
         };
         std::array<ShadowCasters, kShadowCascades> casters;
         casters.fill({true, 0});
