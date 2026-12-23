@@ -1376,7 +1376,8 @@ and to have its callbacks only queue work, never wait.
 
 **Exceptions.** A C++ plugin must not let an exception out of anything the client calls (callbacks, commands, TLOs,
 hooks, UI functions, options). The client catches what it can: the call counts as unanswered (a TLO is NULL, a hook
-gives the stock answer), chat and log say so once, and one out of `InitializePlugin` or `hailstone_plugin_hooks`
+gives the stock answer), chat and log say so once (the plugin's own chat callback is not called with that line, nor
+with one about a permission it lacks), and one out of `InitializePlugin` or `hailstone_plugin_hooks`
 unloads the plugin with everything it registered. That is best effort: an exception crossing a C interface is
 undefined behaviour, and one from another compiler or runtime may end the client.
 

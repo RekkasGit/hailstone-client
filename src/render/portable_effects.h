@@ -1,7 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -37,7 +40,25 @@ struct PortableSkyFrame {
 // storage is reused until the next frame. Append display-space UI afterwards.
 class PortableEffects {
 public:
+    PortableEffects() { shadow_cache_.set_enabled(false); }
     void set_zone_post_effects(const std::array<float, 6>& levels, std::uint32_t tint);
+    // What stands in a kept cascade's view (render/shadows.h ShadowCasters): `busy` when a caster there moves this
+    // frame (a character, a swaying plant, an animated object), `still` a number that changes when what stands there
+    // does (the placed objects, render/object_plan.h object_shadow_hash). After the characters are posed and the
+    // objects placed, as the Vulkan renderer's SunShadows asks.
+    using CasterQuery = std::function<ShadowCasters(const Frustum& view)>;
+    // Before compose: keep the cascades between frames as the Vulkan renderer does (render/shadows.h
+    // ShadowCascadeCache), for a module that keeps its atlas (Renderer::keeps_shadows). A kept cascade gets no casters
+    // and no shadow view; rhi::Effects::shadow_keep names it. `contents`: what the atlas shows (the zone and
+    // Renderer::shadow_epoch); a change draws every cascade. `casters`: what stands in each kept view, called during
+    // compose only; without it every cascade counts as busy (drawn every kShadowCascadeInterval frames), and so does
+    // every cascade on a frame whose posed instances (compose's draws past first_instance) include a solid one, whose
+    // bounds compose does not know. A cascade whose objects changed counts as busy for kShadowSettleFrames. Off until
+    // asked.
+    void keep_shadows(bool on, std::uint64_t contents, CasterQuery casters = {});
+    // An animated cut-out among the casters shows its next frame (PortableZone::set_shadow_time): every cascade is
+    // drawn afresh next time.
+    void redraw_shadows() { shadow_cache_.invalidate(); }
     // The posed instances (props, characters) begin at first_instance; the shadow
     // and reflection passes draw them again from their own viewpoints.
     const rhi::Effects* compose(std::vector<rhi::Draw>& scene, PortableZone& zone,
@@ -52,6 +73,12 @@ public:
         return index < order_.size() ? order_[index] : static_cast<std::uint32_t>(order_.size() + prefix());
     }
     std::uint32_t blended_begin() const { return blended_begin_; }
+    // After compose: the scene's side in pixels for `n` of the view at this frame's render scale, rounded as the
+    // module rounds it (d3d12 post_plan). The shaders' screen terms (render::set_screen) take this size, as Vulkan's
+    // take its scaled scene extent: gl_FragCoord counts the scene's pixels.
+    std::uint32_t scene_pixels(std::uint32_t n) const {
+        return std::max(1u, static_cast<std::uint32_t>(static_cast<float>(n) * effects_.render_scale + 0.5f));
+    }
     // After compose: where something drawn before the scene draw at `index` goes among the solid draws (after the
     // solid ones before it): the characters' opaque parts (rhi::Actors::opaque_at).
     std::uint32_t composed_before(std::size_t index) const;
@@ -64,9 +91,11 @@ public:
     // casters are: `view_proj` the cascade's matrix moved into its quarter, `cull` the cascade's own (what can reach
     // it), the scissor in atlas pixels. None when no shadow is drawn. `actor_casters` (compose) asks for the atlas
     // even when the draws cast nothing into it: the characters' and a zone the module draws (rhi::Zone) cast there.
+    // A kept cascade (keep_shadows) has none, so `cascade` names the cascade each is (its layer, 0..3).
     struct ShadowView {
         glm::mat4 view_proj{1.0f}, cull{1.0f};
         std::uint32_t x = 0, y = 0, width = 0, height = 0;
+        std::uint32_t cascade = 0;
     };
     std::span<const ShadowView> shadow_views() const {
         return atlas_shadows_ ? std::span<const ShadowView>(shadow_views_.data(), shadow_view_count_)
@@ -110,6 +139,10 @@ private:
     std::optional<AtlasShadows> atlas_shadows_; // compose's, when it drew the sun's shadow
     std::array<ShadowView, kShadowCascades> shadow_views_{};
     std::size_t shadow_view_count_ = 0;
+    ShadowCascadeCache shadow_cache_;   // the far cascades kept between frames (keep_shadows)
+    std::uint64_t shadow_contents_ = 0; // keep_shadows' contents, with the zone compose is given
+    CasterQuery shadow_casters_;         // keep_shadows' casters
+    std::array<ShadowSettle, kShadowCascades> shadow_settle_{}; // the placed objects in each kept view
     std::optional<MirrorView> mirror_view_;
     std::uint32_t blended_begin_ = 0;
     std::uint32_t prefix() const { return effects_.shadow_count + effects_.reflection_count; }

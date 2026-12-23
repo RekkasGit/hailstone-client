@@ -274,6 +274,7 @@ add_library(hailstone_runtime SHARED
   src/render/object_build.cpp
   src/render/object_plan.cpp
   src/render/particle_geometry.cpp
+  src/render/particle_build.cpp
   src/render/particle_textures.cpp
   src/render/point_shadows.cpp
   src/render/readback.cpp
@@ -630,6 +631,7 @@ add_library(hailstone_engine STATIC
   src/app/fast_camp_option.cpp
   src/app/qol_policy.cpp
   src/app/frame_bench.cpp
+  src/app/perf_gather.cpp
   src/app/viewer_crowd.cpp
   src/app/view_tour.cpp
   src/app/stats_ui.cpp
@@ -670,6 +672,7 @@ add_library(hailstone_engine STATIC
   src/platform/credentials.cpp
   src/platform/child_processes.cpp
   src/platform/helper_process.cpp
+  src/platform/gpu_power.cpp
   src/render/renderer.cpp
   src/render/display.cpp
   src/render/renderer_choice.cpp
@@ -680,6 +683,7 @@ add_library(hailstone_engine STATIC
   src/render/portable_horizon.cpp
   src/render/portable_objects.cpp
   src/render/portable_objects_gpu.cpp
+  src/render/portable_particle_frame.cpp
   src/render/portable_particles.cpp
   src/render/portable_sky.cpp
   src/render/portable_weather.cpp
@@ -1051,6 +1055,9 @@ set_property(SOURCE src/core/asset_folder_choice.cpp APPEND PROPERTY COMPILE_DEF
 option(HAILSTONE_WINHTTP_WEBSOCKET "Plugins' WebSocket connections on Windows (WinHTTP back end)" ON)
 set_property(SOURCE src/platform/websocket.cpp APPEND PROPERTY COMPILE_DEFINITIONS
              HAILSTONE_WINHTTP_WEBSOCKET=$<BOOL:${HAILSTONE_WINHTTP_WEBSOCKET}>)
+# AMD's ADLX interfaces (third_party/adlx, MIT), for the graphics card's power on Windows; the library is the driver's.
+set_property(SOURCE src/platform/gpu_power.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+             ${CMAKE_CURRENT_SOURCE_DIR}/third_party/adlx/include)
 set(HAILSTONE_UPDATE_KEY_DEFAULT "")
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/update-key.pub)
   file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/update-key.pub HAILSTONE_UPDATE_KEY_DEFAULT REGEX "^[0-9a-fA-F]+$" LIMIT_COUNT 1)
@@ -1239,7 +1246,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/plugins/projecttriune/CMakeLists.txt)
   set(HAILSTONE_HAS_TRIUNE ON)
 endif()
 
-add_executable(hailstone src/app/main.cpp src/app/client_app.cpp src/app/client_app_ui.cpp src/app/client_app_draw.cpp src/app/target_ring.cpp src/app/client_app_input.cpp src/app/client_app_testdrive.cpp src/app/client_app_pick.cpp src/app/client_app_iso.cpp src/app/client_app_items.cpp src/app/client_app_player.cpp src/app/client_app_zone.cpp src/app/client_app_device.cpp src/app/client_app_pregame.cpp src/app/client_app_options.cpp src/app/client_app_commands.cpp src/app/client_app_info.cpp src/app/client_app_web.cpp src/app/client_app_login.cpp src/app/client_app_gamepad.cpp src/app/client_app_bugreport.cpp src/app/client_app_update.cpp src/app/client_app_addons.cpp src/app/client_app_server_index.cpp src/app/client_app_addon_upscaler.cpp src/app/input_script.cpp src/app/model_viewer.cpp src/app/model_viewer_vulkan.cpp src/app/portable_model.cpp src/app/model_batch.cpp src/app/model_batch_spells.cpp ${HAILSTONE_WIN_MANIFEST} ${HAILSTONE_WIN_CLIENT_RESOURCES})
+add_executable(hailstone src/app/main.cpp src/app/client_app.cpp src/app/client_app_ui.cpp src/app/client_app_draw.cpp src/app/target_ring.cpp src/app/client_app_input.cpp src/app/client_app_testdrive.cpp src/app/client_app_pick.cpp src/app/client_app_iso.cpp src/app/client_app_items.cpp src/app/client_app_player.cpp src/app/client_app_zone.cpp src/app/client_app_device.cpp src/app/client_app_pregame.cpp src/app/client_app_options.cpp src/app/client_app_commands.cpp src/app/client_app_info.cpp src/app/client_app_web.cpp src/app/client_app_login.cpp src/app/client_app_gamepad.cpp src/app/client_app_bugreport.cpp src/app/client_app_update.cpp src/app/client_app_addons.cpp src/app/client_app_server_index.cpp src/app/client_app_addon_upscaler.cpp src/app/client_app_perf_gather.cpp src/app/input_script.cpp src/app/model_viewer.cpp src/app/model_viewer_vulkan.cpp src/app/portable_model.cpp src/app/model_batch.cpp src/app/model_batch_spells.cpp ${HAILSTONE_WIN_MANIFEST} ${HAILSTONE_WIN_CLIENT_RESOURCES})
 target_sources(hailstone PRIVATE src/app/client_app_chat_bubbles.cpp
   src/app/client_app_vulkan.cpp src/app/client_app_portable.cpp
   src/app/zone_viewer.cpp src/app/zone_viewer_vulkan.cpp)
@@ -1970,6 +1977,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/social_editor_test.cpp
     tests/app_frame_work_test.cpp
     tests/frame_bench_test.cpp
+    tests/perf_gather_test.cpp
     tests/viewer_crowd_test.cpp
     tests/view_tour_test.cpp
     tests/frame_pace_test.cpp
@@ -2211,6 +2219,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/sound_files_test.cpp
     tests/spirv_file_test.cpp
     tests/environment_presets_test.cpp
+    tests/particle_build_test.cpp
     tests/particle_textures_test.cpp
     tests/xmi_test.cpp
     tests/zone_emitters_test.cpp
@@ -2233,6 +2242,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/use_skill_vectors_test.cpp
     tests/picking_vectors_test.cpp
     tests/zoning_vectors_test.cpp
+    tests/client_restart_test.cpp
     tests/object_plan_test.cpp
     tests/zone_draw_plan_test.cpp
     tests/zone_liquid_test.cpp
@@ -2346,6 +2356,8 @@ if(HAILSTONE_BUILD_TESTS)
   add_library(HostProbe MODULE tests/plugins/HostProbe.cpp)
   add_library(HostProbeThrow MODULE tests/plugins/HostProbe.cpp)
   target_compile_definitions(HostProbeThrow PRIVATE HAILSTONE_PROBE_THROW_INIT)
+  add_library(HostProbeChat MODULE tests/plugins/HostProbe.cpp)
+  target_compile_definitions(HostProbeChat PRIVATE HAILSTONE_PROBE_CHAT)
   # A C++ test plugin built with the SDK's C++ wrapper (tests/plugins/CppWrapper.cpp, sdk/hailstone_plugin.hpp), with
   # the client's warnings: the header must compile cleanly in a plugin.
   add_library(CppWrapper MODULE tests/plugins/CppWrapper.cpp)
@@ -2363,7 +2375,7 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_options(Sdk4Plugin PRIVATE ${HAILSTONE_WARNINGS})
   set_target_properties(Sdk4Plugin PROPERTIES PREFIX "")
   add_dependencies(hailstone_tests Sdk4Plugin)
-  foreach(p ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow CppWrapper)
+  foreach(p ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow HostProbeChat CppWrapper)
     target_include_directories(${p} PRIVATE sdk)
     set_target_properties(${p} PROPERTIES PREFIX "")
   endforeach()
@@ -2403,13 +2415,14 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_definitions(TestUpscaler_newer PRIVATE EXAMPLE_ABI=99)
   target_compile_definitions(TestUpscaler_nodevice PRIVATE EXAMPLE_REFUSE_DEVICE)
   target_compile_definitions(TestUpscaler_failing PRIVATE EXAMPLE_FAIL_EVALUATE)
-  add_dependencies(hailstone_tests MQ2Example ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow CppWrapper
+  add_dependencies(hailstone_tests MQ2Example ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow HostProbeChat CppWrapper
                    hailstone_mock_web_helper)
     
   target_compile_definitions(hailstone_tests PRIVATE 
     HAILSTONE_EXAMPLE_PLUGIN="$<TARGET_FILE:MQ2Example>"
     HAILSTONE_PROBE_PLUGIN="$<TARGET_FILE:HostProbe>" 
     HAILSTONE_PROBE_THROW_PLUGIN="$<TARGET_FILE:HostProbeThrow>"
+    HAILSTONE_PROBE_CHAT_PLUGIN="$<TARGET_FILE:HostProbeChat>"
     HAILSTONE_CPP_PLUGIN="$<TARGET_FILE:CppWrapper>"
     HAILSTONE_SDK071_PLUGIN="$<TARGET_FILE:Sdk071Plugin>"
     HAILSTONE_SDK4_PLUGIN="$<TARGET_FILE:Sdk4Plugin>"

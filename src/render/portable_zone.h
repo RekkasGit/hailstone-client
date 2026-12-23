@@ -21,6 +21,7 @@ class Renderer;
 enum class ScenePass { Classic, Lit, Shadow, Reflection };
 struct FlyCamera;
 struct SceneLighting;
+struct ParticleLampGrid;
 struct ZoneRenderOptions;
 
 // A frame of the zone as the module draws it (PortableZone::finish, rhi::Zone), as the Vulkan renderer's ZoneRenderer
@@ -43,7 +44,13 @@ struct PortableZoneScene {
     bool materials = false, atmosphere = false, reflections = false, cloud_shadows = false;
     bool relief = true, hide_flames = false, unlit = false;
     bool classic_smooth = false; // LightingMode::SmoothClassic (ZoneRenderer::set_classic_smooth)
+    // SceneOptions::depth_prepass: in the modern lighting the zone's opaque draws go into the depth first, then are
+    // coloured testing equal (rhi::Zone::depth), as ZoneRenderer::draw_depth and draw do.
+    bool depth_prepass = false;
     float lod_scale = 1.0f;
+    // The scene's height in rendered pixels (PortableEffects::scene_pixels), for the ground's levels
+    // (render/ground_levels.h); 0 draws level 0 everywhere.
+    std::uint32_t height = 0;
 };
 
 // Convert the client's reverse depth projection to the RHI clip volume.
@@ -68,6 +75,15 @@ public:
     bool draws_itself() const { return gpu_ != nullptr; }
     // The frame's zone (the GPU path; null otherwise), valid until the next call.
     const rhi::Zone* finish(const PortableZoneScene& scene);
+    // The GPU path's lamps as the particles light by them (ZoneRenderer::share_light_grid's particle_lamps), at
+    // `strength` (the lighting's vision.w); null without a build or a grid.
+    const ParticleLampGrid* particle_lamps(float strength);
+    // For the sun cascades kept between frames (PortableEffects::keep_shadows), as ZoneRenderer answers them: whether
+    // a caster in `view` (a kept cascade's) moves this frame with `wind` (SceneLighting::wind; render/zone_draw_plan.h
+    // ZoneMovingCasters), and whether an animated cut-out among the casters shows another frame at `seconds` than at
+    // the last call (then every cascade is drawn afresh). Without the GPU path every view moves and no frame changes.
+    bool shadow_casters_move(const Frustum& view, const glm::vec4& wind) const;
+    bool set_shadow_time(double seconds);
 
     struct Gpu;
 

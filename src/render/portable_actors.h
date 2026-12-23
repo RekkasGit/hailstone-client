@@ -93,6 +93,9 @@ public:
     // The shadow clip (ActorRenderer::set_shadow_reach): only characters within `reach` of `from` cast, and with the
     // sun's shadows drawn (`sun`) those out of view within it are posed too. Unset: none out of view.
     void set_shadow_reach(const glm::vec3& from, float reach, bool sun);
+    // After append: whether a character posed this frame within the shadow clip stands in `view` (a kept sun
+    // cascade's), as ActorRenderer::casts_in.
+    bool casts_in(const Frustum& view) const;
     // The zone's lights (assets::Zone::lights), each frame: the characters' lamps' grid (render/light_grid.h), built
     // again when they change.
     void set_zone_lights(std::span<const assets::PointLight> lights);

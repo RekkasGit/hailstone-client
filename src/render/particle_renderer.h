@@ -28,6 +28,7 @@
 
 #include "core/latest_jobs.h"
 #include "render/gpu.h"
+#include "render/particle_build.h"
 #include "render/particle_geometry.h"
 #include "render/particle_textures.h"
 #include "render/vk_context.h"
@@ -37,47 +38,10 @@ namespace hailstone::game { class ParticleSystem; }
 
 namespace hailstone::render {
 
-struct SceneLighting;
-
-// The modern light on a puff of smoke or dust (or a plant, render/flora_renderer.h) at `p`, as the objects' shading
-// without a normal; and shaders/lighting.glsl apply_haze there: what shows through, the colour in front, and under
-// water what the water absorbs on the way.
-glm::vec3 particle_light(const SceneLighting& l, const glm::vec3& p);
-// particle_light with the frame's part worked out once (the ambient and the lights' linear colours): the same light,
-// for drawing many particles or plants under one SceneLighting.
-class ParticleLight {
-public:
-    explicit ParticleLight(const SceneLighting& l, const ParticleLampGrid* grid = nullptr);
-    glm::vec3 at(const glm::vec3& p) const;
-
-private:
-    struct Light {
-        glm::vec3 position{0.0f};
-        float radius = 0.0f;
-        glm::vec3 color{0.0f}; // linear
-    };
-    glm::vec3 base_{0.0f};
-    float floor_ = 0.0f;
-    glm::vec3 camera_{0.0f};
-    float range_ = 0.0f, stacking_ = 1.0f;
-    const ParticleLampGrid* grid_ = nullptr;
-    std::size_t carried_ = 0;
-    std::vector<Light> lights_;
-};
-struct ParticleHaze {
-    glm::vec3 color{0.0f};
-    float through = 1.0f;
-    glm::vec3 absorb{1.0f};
-};
-ParticleHaze haze_at(const SceneLighting& l, const glm::vec3& p);
-
-// The modern lighting's scale for additive (glowing) particles: spells and fires light up past white and bloom.
-constexpr float kParticleGlow = 2.5f;
-
 class ParticleRenderer {
 public:
     static constexpr std::uint32_t kMaxTextures = kMaxParticleTextures; // fewer where the device allows fewer
-    static constexpr std::uint32_t kMaxVertices = 6 * kMaxParticleQuads;
+    static constexpr std::uint32_t kMaxVertices = ParticleStreamBuilder::kMaxVertices;
 
     // scene=false targets a single-colour preview image, without the scene's motion/reactive attachments or depth copy.
     ParticleRenderer(VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir, bool scene = true);
@@ -146,27 +110,11 @@ private:
     VkPipeline pipelines_[2]{}; // classic: 1 additive
     VkPipeline modern_pipeline_ = VK_NULL_HANDLE; // premultiplied: both kinds in one sorted stream, no depth write
 
-    // draw()'s lists, kept so their memory is reused frame to frame: the modern stream's particles in order, each
-    // definition's texture slot and flipbook grid (`skip`: its texture is not up yet, missing, unnamed or past the
-    // limit, so its particles are not drawn rather than drawn white; particle_texture_slot), and whether its particles
-    // are lit (-1 not known yet).
-    struct OrderItem { float dist2; std::uint32_t emitter, particle; };
-    struct FrameLook { std::uint32_t tex = 0; bool skip = false, rows_bottom_up = false; };
-    struct DefinitionLook {
-        std::vector<FrameLook> frames;
-        glm::uvec2 grid{1};
-        bool known = false, separate_frames = false;
-    };
-    struct Batch { std::uint32_t first, count; int pipeline; };
-    std::vector<OrderItem> order_;
-    // Per emitter, the particles it shows and the first one's place: the classic path's quads and first vertex, the
-    // modern path's items in order_ (draw gives the places out before the workers fill them).
-    std::vector<std::uint32_t> emitter_quads_, emitter_firsts_;
-    static constexpr std::size_t kQuadGrain = 256;  // modern particles a worker builds at a time
-    static constexpr std::size_t kEmitterGrain = 8; // emitters a worker takes at a time
-    std::vector<DefinitionLook> looks_;
-    std::vector<std::int8_t> lit_by_definition_;
-    std::vector<Batch> batches_;
+    // draw()'s: each definition's texture slots and flipbook grid (ParticleDefinitionLook), the stream's builder and
+    // its runs, kept so their memory is reused frame to frame.
+    std::vector<ParticleDefinitionLook> looks_;
+    ParticleStreamBuilder builder_;
+    std::vector<ParticleBatch> batches_;
 
     // Textures asked for and not put up yet (lower case), and the thread reading and decoding them
     // (load_particle_texture). Last, so it stops first: its jobs use game_.

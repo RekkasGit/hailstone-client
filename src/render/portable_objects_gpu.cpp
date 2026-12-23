@@ -92,7 +92,7 @@ bool PortableObjects::Gpu::install(Loading& job) {
                 if (auto ready = prepare_texture_image(*image, TextureUse::Data, false)) image = std::move(ready);
             if (textures.size() < rhi::Objects::kMaxTextures && texture_image_complete(*image)) {
                 slots[key] = static_cast<std::uint32_t>(textures.size());
-                textures.push_back(renderer.image(*image));
+                textures.push_back(renderer.image(std::move(*image)));
             }
             image.reset();
         };
@@ -247,7 +247,8 @@ const rhi::Objects* gpu_finish(PortableObjects::Gpu& g, const PortableObjectsSce
         const auto& view = s.cascades[c];
         ObjectPush cull{};
         cull.view_proj = view.cull;
-        plan_object_layer_casters(g.plan.prepared, lighting, static_cast<std::uint32_t>(c), cull, g.casters);
+        plan_object_layer_casters(g.plan.prepared, lighting, std::min(view.cascade, Objects::kMaxCascades - 1), cull,
+                                  g.casters);
         first = parts.size();
         ObjectPush pc{};
         pc.view_proj = view.view_proj;

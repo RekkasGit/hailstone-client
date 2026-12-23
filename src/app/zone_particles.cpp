@@ -178,9 +178,10 @@ bool ZoneParticles::update(float dt, const glm::vec3& viewer) {
 }
 
 void ZoneParticles::append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj,
-                           const glm::mat4& view, bool modern) {
+                           const glm::mat4& view, bool modern, render::PortableParticleFrame* frame) {
     if (portable_)
-        portable_->append(draws, view_proj, view, particles_, modern, modern ? flame_ : std::span<const std::uint8_t>{});
+        portable_->append(draws, view_proj, view, particles_, modern, modern ? flame_ : std::span<const std::uint8_t>{},
+                          frame, true);
 }
 
 void ZoneParticles::draw(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& view,

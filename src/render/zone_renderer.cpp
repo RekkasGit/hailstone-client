@@ -310,7 +310,7 @@ void ZoneRenderer::upload(Prepared& p) {
     chunks_ = std::move(p.chunks);
     cells_ = std::move(p.ground_cells);
     cell_levels_.assign(cells_.size(), 0);
-    if (const char* limit = std::getenv("HAILSTONE_GROUND_PIXELS")) ground_limit_ = static_cast<float>(std::atof(limit));
+    ground_limit_ = ground_pixel_limit();
     instance_origins_ = zone_instance_origins(p.instances);
     solid_ = p.solid;
     list_moving_casters();
@@ -555,9 +555,7 @@ void ZoneRenderer::refresh_light_grid(const assets::Zone& zone) {
 void ZoneRenderer::choose_ground_levels(const glm::vec3& eye, std::uint32_t height) {
     // Before the first frame the view is not known.
     if (scene_.view_proj == glm::mat4(1.0f)) return;
-    const float pixels = pixels_per_unit(scene_.view_proj, static_cast<float>(height));
-    for (std::size_t i = 0; i < cells_.size(); ++i)
-        cell_levels_[i] = ground_level(cells_[i], eye, pixels, ground_limit_, cell_levels_[i]);
+    render::choose_ground_levels(cells_, eye, scene_.view_proj, static_cast<float>(height), ground_limit_, cell_levels_);
 }
 
 void ZoneRenderer::stream_textures(const FrameInfo& frame, glm::vec3 eye) {
@@ -1574,10 +1572,7 @@ bool ZoneRenderer::start_early(const FrameInfo& frame) {
 }
 
 bool ZoneRenderer::in_prepass_round(const Draw& d, bool solid, bool cut) const {
-    if (d.flame && hide_flames_) return false;
-    if (!in_depth_prepass(d) || depth_is_solid(d.alpha_ref, d.lod.banded(), cut) != solid) return false;
-    // The colour pass tests equal: it must draw the same.
-    return show_distant_ || !(d.distant || d.land_trees);
+    return zone_in_prepass_round(d, solid, cut, hide_flames_, show_distant_);
 }
 
 void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
@@ -1900,26 +1895,10 @@ bool ZoneRenderer::water_in_view(const glm::mat4& view_proj) const {
     return false;
 }
 
-void ZoneRenderer::list_moving_casters() {
-    moving_casters_.clear();
-    swaying_casters_.clear();
-    const auto add = [&](const Draw& d) {
-        for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
-            const Chunk& chunk = chunks_[i];
-            if (d.moving) moving_casters_.push_back({chunk.box_min, chunk.box_max});
-            else if (chunk.sways) swaying_casters_.push_back({chunk.box_min, chunk.box_max});
-        }
-    };
-    add(solid_);
-    for (const Draw& d : draws_)
-        if (casts_shadow(d) && !casts_untextured(d)) add(d);
-}
+void ZoneRenderer::list_moving_casters() { moving_casters_ = zone_moving_casters(solid_, draws_, chunks_); }
 
 bool ZoneRenderer::shadow_casters_move(const Frustum& view, const glm::vec4& wind) const {
-    const auto seen = [&](const Box& box) { return box_in_frustum(view, box); };
-    // zone_shadow.vert moves the swaying vertices only with wind (lighting.glsl wind_offset).
-    return std::any_of(moving_casters_.begin(), moving_casters_.end(), seen) ||
-           (wind.z > 0.0f && std::any_of(swaying_casters_.begin(), swaying_casters_.end(), seen));
+    return moving_casters_.in(view, wind);
 }
 
 bool ZoneRenderer::set_shadow_time(double time_seconds) {

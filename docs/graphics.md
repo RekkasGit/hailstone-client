@@ -36,7 +36,12 @@ services both sides use, so there is one copy of their state) and `imgui`, besid
   different uncommitted changes have the same line; a build always makes both, so mix nothing by hand.
 - **Choosing.** `--renderer NAME`, else `display.renderer` in `hailstone.ini` (shared by all characters), else `vulkan`.
   The setting is under Settings on the login screen (More options on the gamepad pack) and in the display options, and
-  applies at the next start. It lists the modules that are installed, and is hidden while that is Vulkan alone.
+  applies at the next start. It lists the modules that are installed, and is hidden while that is Vulkan alone. In
+  the world, Options then offers **Restart** (the gamepad pack's "Change the renderer" row), which warns first, in a
+  modal, then starts Hailstone again and closes this one (`app/client_restart.h`). The new one logs in again with the
+  saved server, account and the password saved in the system keyring, and enters the world as the same character,
+  as a box set's windows start; with no saved password, or after a launcher ticket, it stops at the login screen. A
+  box set's window does not offer it (its launcher starts it again).
 - **Falling back.** When another renderer is asked for and its module is missing or refused, or its window or device cannot start
   (`render::RendererStartError`), the client uses Vulkan, logs why and says so on the login screen. The setting is left
   as it is. When the Vulkan module cannot be used, the start
@@ -87,14 +92,15 @@ module skins it on the GPU and draws it with Vulkan's actor shaders (below). Wit
 lighting, `portable_effects.cpp` puts the shadow and reflection draws first and fills in `rhi::Effects`. The module
 (`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades,
 planar reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere marched at each pixel,
-without the table), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA, FSR 1 and a
+without the table; with the depth pre-pass drawn after the zone's depth, only where it leaves the far plane, as
+Vulkan's is), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA, FSR 1 and a
 temporal resolve that follows the camera, and hardware MSAA.
 
 What it leaves out or does more simply:
 
 | Area | With Direct3D 12 |
 | --- | --- |
-| Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light, no depth pre-pass or zone light pass |
+| Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light, no zone light pass. The depth pre-pass as with Vulkan ("Depth pre-pass") |
 | Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
@@ -110,10 +116,35 @@ to GPU memory.
 
 `/perf`'s frame sections split the client's half the way the Vulkan renderer's are split, under the same names where
 the work is the same: "actors animate_spawns" (the animation), "actors prepare_spawns" (posing the bones), "actors
-draw", "attached particles step", "particles", "flora draw", "actors finish" (the frame's parts, Direct3D 12's own),
-"scene other".
+draw", "attached particles step", "particles", "world finish" (Direct3D 12's own: the flora's plants and the
+characters', zone's and objects' parts for the frame, planned at once on the worker threads, each reading the
+lighting, cascades and mirror and writing only its own state; what goes through the host's `Renderer`, the flora's
+pushers and the objects' light grid, is done on the frame's thread before), "scene other". Handing the frame over
+is timed in parts too (`rhi::Frame::timings`): "renderer checks" (the host's checks of the frame and the translation of
+its handles), then the module's "module wait for GPU" (for the frame three back, whose resources this one reuses: the
+GPU's lag, asleep on a fence event), "module prepare", "module record" and "module execute and present" (with
+vsync, the wait for the display). Two more say how frames reach the screen: "module GPU frame" (the GPU's time for
+the last frame it finished, from timestamps at its first and last command) and "module refreshes per shown frame
+(count)" (DXGI's frame statistics: 1 when every refresh showed a new frame, more when frames stayed up for extra
+refreshes, the stutter an overlay's 1% low counts while the main loop runs steadily). While the performance window is
+open the module also times each of its passes (`rhi::GpuPasses`: a timestamp after each, `Renderer::gpu_mark`, read
+back with the frame's), shown in the window's "GPU passes" as Vulkan's are, under the same names where the work is the
+same (docs/dev-ui.md).
+With vsync the Direct3D 12 module waits for the display as Vulkan does: its swap chain is frame-latency waitable
+with at most two frames queued (Vulkan's frames in flight; DXGI's default is three), and the host waits on it when it
+acquires the frame (`rhi::Device::wait_frame`), before building it, so that wait is the Wait phase and `Present` does
+not block. Before, with three queued and the wait inside `Present`, frame-rate overlays showed a 1% low near 100 at
+144 Hz once the CPU had time to spare (the HUD kept between refreshes), while the main loop and the presents ran
+steadily.
 Recording the commands happens later in Direct3D 12 (in the module's submit), so the Vulkan sections that record
-("scene record", "translucent, weather, particles") have no Direct3D 12 twin.
+("scene record", "translucent, weather, particles") have no Direct3D 12 twin. The module records on the host's
+worker threads as Vulkan's lanes do: `rhi::Frame::parallel` lends it the frame's `core::WorkerPool`, and the module
+cuts its command list where a large piece can be recorded apart (`record_parallel`), records each piece into a list of
+its own on the workers and runs the lists in order. The sun's casters go that way (the draws', each zone cascade's,
+the objects' and the characters' a list each: depth alone, in any order), and so do the zone's runs and the objects'
+and characters' parts in the scene when a range is large (chunks of a few hundred draws, in their order). The host
+finds a handle by its slot (a handle is its slot and the slot's generation, so a released one is never found again):
+the checks and the translation before the module's submit look up every run, part and draw.
 
 **Building it.** `HAILSTONE_RENDER_DX12` (on for Windows when `fxc` is found; `tools/docker/msvc_build.sh` insists on it). `cmake/D3D12Shaders.cmake` translates the compiled GLSL to HLSL
 with SPIRV-Cross (built for the host when `HAILSTONE_SPIRV_CROSS` names none, with one fault mended:
@@ -121,7 +152,11 @@ with SPIRV-Cross (built for the host when `HAILSTONE_SPIRV_CROSS` names none, wi
 `fxc` (`HAILSTONE_FXC`; `tools/docker/fxc.sh` runs it under Wine). The shaders end up inside the module. FXC takes less than
 glslang does, so a change to a shared shader can pass on Linux and fail there: build the module after one. Each
 translation starts with a pragma that turns off FXC's X3557 and X3570 (`cmake/D3D12Warnings.cmake`): SPIRV-Cross's
-one-pass `do { } while (false)` blocks set them off in every shader. The register
+one-pass `do { } while (false)` blocks set them off in every shader. A pixel shader must take every output its
+vertex shader writes, in the same registers: Direct3D 12 refuses the pipeline otherwise (E_INVALIDARG), where Vulkan
+takes a fragment shader that reads fewer. SPIRV-Cross keeps only the inputs a shader reads, so one that reads fewer
+than its pair (`zone_depth.frag`, built with `HAILSTONE_ALL_ZONE_INPUTS`) reads the rest into an output nothing writes.
+The module makes each pipeline at its first draw, so such a fault shows only in a scene that draws with it. The register
 layout in `src/render/d3d12/post_pipelines.inc` follows the GLSL bindings. The target ring is drawn the same way, from
 `shaders/target_ring.vert` and `target_ring.frag` (built again with `HAILSTONE_CONVENTIONAL_DEPTH`, since the module's
 depth is conventional, 1 far): the client hands the module the rings with the frame (`rhi::Rings`) and two places in the
@@ -180,7 +215,17 @@ reflection; the scene's parts take the frame's jitter in their push block's view
 (`PortableObjects` with a module that has the flag, `render/portable_objects_gpu.cpp`): read and decoded on the file
 thread, the most urgent first, the textures uploaded with their slots, and each frame's parts planned as
 `ObjectRenderer` plans its passes, the casters by each cascade's own volume, with the zone's light grid for the lamps
-(no lamp shadows). `append` then adds none of their draws; it still streams them and collects their flames. The scene's own shaders are in
+(no lamp shadows). `append` then adds none of their draws; it still streams them and collects their flames. The
+particles likewise (`rhi::Particles`, with `rhi::kDrawsParticles`): each layer (the zone's, the switches', the
+characters' emitters and clouds, their glows, the spells') defers its stream when it is appended
+(`render/portable_particle_frame.h`), and once the frame's lighting is known the client builds every layer's with the
+Vulkan renderer's `ParticleStreamBuilder` (light and haze per particle, the zone's lamp grid, on the worker threads),
+each layer's textures at their own base in the frame's table. The module draws each stream in one draw (a run each for
+the classic quads' blended and additive emitters) with `particle.vert` and `particle.frag` (built with
+`HAILSTONE_PARTICLE_IMAGES`, `HAILSTONE_DISPLAY_CLASSIC` and `HAILSTONE_CONVENTIONAL_DEPTH`;
+`d3d12/particle_pipelines.inc`, `particle_passes.inc`), where its draws would have gone, the modern stream soft against
+the same reverse-Z copy of the opaque depth the zone's water reads (made at the first that needs it). Before, every
+texture change in a layer's back-to-front order was a draw of its own, shaded by the surface shader. The scene's own shaders are in
 `src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
 machine but the driver's own pipelines.
 
@@ -948,7 +993,9 @@ The settings the renderer takes only when it is made (the MSAA sample count, the
 quality set and ray-traced indirect lighting) are saved at once when changed. They show at the next start, or at
 once with **Apply** (Modern's Options footer, Gamepad's **Apply graphics changes** row), which makes the renderer
 again as after a lost device, behind the loading screen, with every such change made since the start or the last
-Apply (`app/graphics_apply.h`). An Apply on a healthy device is not a loss: it counts toward neither give-up limit.
+Apply (`app/graphics_apply.h`). With a renderer module (Direct3D 12, OpenGL) Apply restarts the module, which puts
+back what it holds, without loading the zone again; a module takes neither ray-traced lighting nor an upscaler
+add-on, so a change in those alone offers no Apply there. An Apply on a healthy device is not a loss: it counts toward neither give-up limit.
 A loss during its rebuild, or within 20 seconds after, puts the settings back as they were before it (in
 `hailstone.ini` too, so the next start does not lose the device the same way) and is then counted as usual.
 An upscaler add-on is unloaded with the old device and loaded again for the new one, from its first call, so Apply
@@ -1390,10 +1437,11 @@ view twice in a row (opaque then translucent, a light's six faces) reuses its re
 
 #### Depth pre-pass
 
-`display.depth_prepass` is off by default. The Options window's Depth Pre-pass (either UI pack) switches it from the
-next frame; the viewer has `--depth-prepass`. The zone's opaque and alpha-tested geometry is then drawn depth-only
-(`ZoneRenderer::draw_depth`, `shaders/zone_depth.frag`), then coloured with depth test equal and no depth write, so a
-pixel is shaded once.
+`display.depth_prepass` is on by default in the client (off before 2026-12; with Direct3D 12 it saved about 150 W of
+the graphics card's power in a busy view of Freeport's temple, measured with `/debug_perf_gather`). The Options
+window's Depth Pre-pass (either UI pack) switches it from the next frame. The viewers leave it off unless given
+`--depth-prepass`. The zone's opaque and alpha-tested geometry is then drawn depth-only (`ZoneRenderer::draw_depth`,
+`shaders/zone_depth.frag`), then coloured with depth test equal and no depth write, so a pixel is shaded once.
 
 - The pre-pass uses the colour pass's alpha test and discards every pixel `zone.frag` does (the isometric cut-away
   included); `zone.vert`'s position is `invariant`. Otherwise depths and edges would disagree between passes.
@@ -1408,6 +1456,14 @@ pixel is shaded once.
   greater-or-equal; it now goes to the zone, whose equal test passes there too, and to a blended overlay on it.
 - A zone builds both pipelines either way, so the switch needs no reload. Without the optional shader the zone draws
   the single pass, with a log warning.
+- The Direct3D 12 module draws it the same way, under the same switch (`PortableZoneScene::depth_prepass`): the client
+  plans the pre-pass's runs with the Vulkan renderer's rules (`render/zone_draw_plan.h` `zone_in_prepass_round`,
+  `zone_colour_after_opaque`) into `rhi::Zone::depth` (the solid ones first, `rhi::kZonePassDepthSolid` with no
+  pixel shader, then `kZonePassDepth` with `zone_depth.frag`), and marks the opaque runs it covers
+  `kZonePassEqual`. The module draws the depth where the zone's opaque runs went, and their colour after the opaque
+  objects and characters when `rhi::Zone::colour_after_opaque` (`d3d12/ring_passes.inc`), else right after the depth.
+  It has no GPU culling, world decals or isometric silhouette, so neither the pre-pass's two rounds nor the late
+  colour's exceptions for those apply. The performance window's "GPU passes" show it as "zone depth prepass".
 
 #### The zone's light pass
 
@@ -1709,6 +1765,10 @@ adding its colour. Additive smoke (a texture with "smoke" in its name, such as `
 does not glow at night.
 
 Each renderer sorts only its own particles; the clouds', actors' and spells' renderers draw one after another.
+
+The stream itself (gathering what is in view, the order, each particle's light and haze, the quads) is built without
+the GPU by `render::ParticleStreamBuilder` (`render/particle_build.h`), on the worker threads; `ParticleRenderer`
+looks up its own texture slots for it and draws what it writes.
 
 #### Particles: billboard modes
 
@@ -2279,17 +2339,23 @@ Each pass draws only chunks whose box can reach its view (`render/culling.h`); a
 
 #### Far Smooth Ground is drawn coarser
 
-`render/ground_levels.h`. Vulkan only: the Direct3D 12 and OpenGL renderers draw level 0. Each 128-unit block with
-refined ground carries its indices three times: Smooth Ground's full mesh (level 0) and two coarser levels of it
-(`assets::Zone::draw_terrain_levels`). Each frame a block takes the coarsest level that lies off level 0 by at most
-one rendered pixel (`HAILSTONE_GROUND_PIXELS`; 0 draws level 0 everywhere), going coarser only at 0.9 of that. With
-the eye in the block's box it is level 0, and a block under a detail layer stays at level 0 as long as the layer can
-show (by the distance over the ground, as the layer fades), as the layer repeats level 0's triangles.
+`render/ground_levels.h`. Vulkan and Direct3D 12; OpenGL and Metal draw level 0 (their zone is drawn as draws). Each
+128-unit block with refined ground carries its indices three times: Smooth Ground's full mesh (level 0) and two
+coarser levels of it (`assets::Zone::draw_terrain_levels`). Each frame a block takes the coarsest level that lies off
+level 0 by at most one rendered pixel (`HAILSTONE_GROUND_PIXELS`; 0 draws level 0 everywhere), going coarser only at
+0.9 of that. With the eye in the block's box it is level 0, and a block under a detail layer stays at level 0 as long
+as the layer can show (by the distance over the ground, as the layer fades), as the layer repeats level 0's triangles.
 
 The pre-pass, light, colour and mirror passes and the sun's cascades take the block's level, on the CPU
 (`draw_chunks`) and in the GPU culling (`zone_visibility.comp`, a level a block in binding 5). The cover map and the
 lights' cubes take level 0, as they outlive the frame. A far cascade kept from earlier frames can hold a level up to
 4 frames old. Water, cut-outs, detail layers and placed models have no levels.
+
+The Direct3D 12 module's zone (`render/portable_zone_gpu.cpp`) chooses the levels the same way, with the same
+`choose_ground_levels`, from the frame's view, the scene's height in rendered pixels (`PortableZoneScene::height`)
+and `HAILSTONE_GROUND_PIXELS`. Its scene, mirror and sun cascades' runs take the block's level; it has no pre-pass,
+light pass, cover map or lights' cubes. The zone viewer and the model viewer still give the module the zone as
+draws, at level 0.
 
 #### Culling: cover and water map redraws
 
@@ -2335,6 +2401,21 @@ map and the view it was drawn with, and the shaders read it with that view. A ma
   the map that is most over its limit is drawn in a frame, so a shadow's edge lags the sun by about a quarter texel,
   more when several wait. It waits a frame more while cascade 3 is drawn for the sun.
 - Any cascade after `kShadowKeepFrames` (240), in that same one-a-frame turn.
+- The Direct3D 12 module keeps them the same way (`PortableEffects::keep_shadows`, with a module that has
+  `rhi::kKeepsShadows`): a kept cascade gets no casters from the zone, objects, characters or draws, and
+  `rhi::Effects::shadow_keep` names it, so the module neither clears nor draws its quarter of the atlas. The host's
+  `Renderer::shadow_epoch` changes when a device is made again or a frame is not drawn, which draws them all afresh;
+  so does a classic frame, and an atlas the module had to make again is cleared whole. OpenGL clears its atlas every
+  frame and draws every cascade.
+- What stands in a kept view is asked as the Vulkan renderer asks it (`PortableEffects::CasterQuery`, given by the
+  client): a character posed within the shadow clip makes it busy (`PortableActors::casts_in`), so does a moving or,
+  with wind, swaying caster of the zone (`render::ZoneMovingCasters`, shared with `ZoneRenderer`), and the placed
+  objects give its signature (`render::object_shadow_signature`; `PortableObjects::shadow_signature` reads the frame's
+  placements before they are planned). An animated cut-out's next frame draws them all afresh
+  (`PortableZone::set_shadow_time`). There are no characters drawn over the kept maps, so a cascade a character
+  stands in is busy. Without a query, and on a frame whose draws hold a posed instance (`compose`'s draws past
+  `first_instance`, whose bounds it does not know), every cascade counts as busy: drawn every
+  `kShadowCascadeInterval` frames.
 
 The viewer logs at its end how often each cascade was drawn and why ("sun shadows: cascade ..."), and what the
 characters cost: passes a frame by kind and texels saved and put back.
@@ -4427,7 +4508,7 @@ labels.
 | `display.dynamic_lights` | 0, 1 | 1 | spawns' own lights (`/dynamiclights`); zone load |
 | `display.ao` | 0, 1 | 1 | screen-space ambient occlusion; modern only; viewer `--no-ao` |
 | `display.ao_half` | 0, 1 | 1 | that AO worked out for one pixel of every 2 x 2 block and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; 0 the sharper full-size AO; with `display.ao` on; modern only; viewer `--no-ao-half` (`--ao-half` sets it on) |
-| `display.depth_prepass` | 0, 1 | 0 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
+| `display.depth_prepass` | 0, 1 | 1 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
 | `display.zone_light` | off, 1x1, 2x1, 2x2 | off | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off and a GPU with fragment shading rate; any upscaler; modern only; viewer `--zone-light` |
 | `display.actor_lamps` | exact, fast | fast | zone lamps on characters: every lamp at every pixel, or the far lamps without a shadow summed once per character and frame, the near and shadowed ones per pixel (Character Lamp Light); applied at once; modern only; viewer `--actor-lamps` |
 | `display.shadow_keep` | 0, 1 | 1 | the sun cascades kept between frames, drawn when their picture changes ("Culling: kept sun cascades"; Keep Sun Shadows); from the next frame; viewer `--no-shadow-keep` |

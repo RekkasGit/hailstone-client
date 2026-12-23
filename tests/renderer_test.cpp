@@ -1,11 +1,17 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -19,9 +25,14 @@
 
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include "render/portable_effects.h"
+#include "core/file_writer.h"
+#include "core/frame_sections.h"
+#include "core/worker_pool.h"
+#include "render/particle_build.h"
 #include "assets/sky.h"
 #include "assets/texture.h"
 #include "assets/zone.h"
@@ -33,6 +44,7 @@
 #include "core/png_write.h"
 #include "game/scene_light.h"
 #include "render/camera.h"
+#include "scratch_dir.h"
 #include "render/portable_zone.h"
 #include "render/post_settings.h"
 #include "render/renderer.h"
@@ -84,9 +96,24 @@ struct Recorder {
     std::optional<Objects> objects; // and its objects, with their parts and textures copied
     std::vector<ObjectPart> object_parts;
     std::vector<Texture> object_textures;
+    std::optional<Particles> particles; // and its particles, with their textures copied
+    // and the host's workers it was lent (Frame::parallel)
+    void (*parallel)(void*, std::uint32_t, void (*)(void*, std::uint32_t), void*) = nullptr;
+    void* parallel_context = nullptr;
+    std::uint32_t parallel_lanes = 0;
+    Hud hud{}; // and its HUD's (Frame::hud)
+    float present_interval = 0.0f, present_refreshes = 0.0f; // the timings it reports
+    bool waits_for_frames = false; // offers Device::wait_frame
+    int dumps = 0; // frames that asked for a dump (Frame::dump); each is given a line and a 2 x 2 image
+    bool timed = false;      // the last frame asked for its passes' times (Frame::gpu_passes)
+    std::uint32_t skip = 0;  // the last frame's Frame::skip
+    GpuPasses passes{};      // what it hands back there
+    int frame_waits = 0;
+    std::vector<Texture> particle_textures;
     std::vector<std::byte> raw; // the last raw buffer's bytes
     Buffer raw_buffer{};
     bool images = false; // offers Device::image
+    std::uint32_t features = kDrawsActors | kDrawsZone | kDrawsObjects; // Backend::features
     int image_calls = 0;
     TextureFormat image_format{};
     std::uint32_t image_width = 0;
@@ -180,6 +207,30 @@ struct Recorder {
             r.object_textures.assign(frame.objects->textures,
                                      frame.objects->textures + frame.objects->texture_count);
         }
+        r.particles = frame.particles ? std::optional<Particles>(*frame.particles) : std::nullopt;
+        r.parallel = frame.parallel;
+        r.parallel_context = frame.parallel_context;
+        r.parallel_lanes = frame.parallel_lanes;
+        r.hud = frame.hud;
+        r.timed = frame.gpu_passes != nullptr;
+        r.skip = frame.skip;
+        if (frame.gpu_passes) *frame.gpu_passes = r.passes;
+        if (frame.dump) {
+            ++r.dumps;
+            constexpr std::string_view line = "module line";
+            frame.dump->line(frame.dump->context, line.data(), line.size());
+            const float pixels[6]{1, 2, 99, 3, 4, 99}; // two rows of three floats, two used
+            frame.dump->image(frame.dump->context, "depth", 2, 2, pixels, 3);
+        }
+        if (frame.timings) { // what a module reports of its submit
+            frame.timings[kTimingRecord] = 2.5f;
+            frame.timings[kTimingInterval] = r.present_interval;
+            frame.timings[kTimingRefreshes] = r.present_refreshes;
+        }
+        r.particle_textures.clear();
+        if (frame.particles)
+            r.particle_textures.assign(frame.particles->textures,
+                                       frame.particles->textures + frame.particles->texture_count);
         const auto result = index < r.results.size() ? r.results[index] : Status::Ok;
         if (result == Status::Ok && frame.capture) frame.capture[0] = 42;
         return result;
@@ -199,14 +250,14 @@ struct Recorder {
             r.incomplete ? nullptr : submit
         };
         if (r.images) r.device.image = image_call;
+        if (r.waits_for_frames) r.device.wait_frame = [](void* p) { ++static_cast<Recorder*>(p)->frame_waits; };
         return &r.device;
     }
 
     static void destroy(Device* d) { ++static_cast<Recorder*>(d->self)->destroys; }
 
     render::Renderer open() {
-        constexpr Backend api{kVersion, "test", "record", create, destroy, Surface::Native,
-                              kDrawsActors | kDrawsZone | kDrawsObjects};
+        const Backend api{kVersion, "test", "record", create, destroy, Surface::Native, features};
         return render::Renderer(api,
                                 {.sdl_window = this});
     }
@@ -375,6 +426,21 @@ TEST_CASE("Portable renderer: an image goes up in its own format where the modul
         CHECK(renderer.has_texture(texture));
         CHECK(r.image_calls == 0);
         CHECK((r.texels == std::vector<std::uint8_t>(64, 255)));
+    }
+    SUBCASE("a moved image goes up as a copied one, its levels kept for a reset without a copy") {
+        Recorder r;
+        r.images = true;
+        auto renderer = r.open();
+        auto moved = bc;
+        const auto texture = renderer.image(std::move(moved));
+        CHECK(renderer.has_texture(texture));
+        CHECK(r.image_calls == 1);
+        CHECK(r.image_format == TextureFormat::BC1);
+        REQUIRE(r.image_levels.size() == 3);
+        renderer.restart(false); // replayed from the levels it took
+        CHECK(r.image_calls == 2);
+        REQUIRE(r.image_levels.size() == 3);
+        CHECK(r.image_levels[0][0] == 0xff);
     }
     SUBCASE("a module with it gets the blocks, again after a reset") {
         Recorder r;
@@ -626,6 +692,340 @@ TEST_CASE("Portable renderer UI: a focused text field keeps its draft and input 
     CHECK(io.WantTextInput);
     CHECK(std::string_view(draft) == "draft kept");
     CHECK_FALSE(r.commands.empty());
+}
+
+TEST_CASE("Portable renderer: kept cascades only for a module that keeps its atlas, and the atlas's epoch") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    CHECK_FALSE(renderer.keeps_shadows());
+    std::array draws{upload(renderer)};
+    Effects fx{};
+    fx.shadow_size = 128;
+    fx.shadow_keep = 4;
+    const auto submit = [&](render::Renderer& to) { return to.present(64, 64, draws, clear, {}, &fx); };
+    CHECK_THROWS_AS(submit(renderer), std::invalid_argument); // the module clears its atlas each frame
+
+    Recorder keeping;
+    keeping.features |= kKeepsShadows;
+    keeping.results = {Status::Ok, Status::Skip, Status::Ok, Status::Ok};
+    auto kept = keeping.open();
+    std::array more{upload(kept)};
+    draws = more;
+    REQUIRE(kept.keeps_shadows());
+    const auto made = kept.shadow_epoch();
+    REQUIRE(submit(kept));
+    CHECK(kept.shadow_epoch() == made); // drawn: the atlas holds what was planned
+    CHECK_FALSE(submit(kept));
+    const auto skipped = kept.shadow_epoch();
+    CHECK(skipped != made); // a frame not drawn
+    fx.shadow_keep = 16;
+    CHECK_THROWS_AS(submit(kept), std::invalid_argument);
+    CHECK(kept.shadow_epoch() != skipped);
+    fx.shadow_keep = 15;
+    fx.shadow_size = 0;
+    CHECK_THROWS_AS(submit(kept), std::invalid_argument);
+    fx.shadow_size = 128;
+    const auto before = kept.shadow_epoch();
+    REQUIRE(submit(kept));
+    CHECK(kept.shadow_epoch() == before);
+    kept.restart(false);
+    CHECK(kept.shadow_epoch() != before); // a new device
+}
+
+TEST_CASE("Portable effects: the far cascades kept between frames when asked, with their quarters' views") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    assets::Zone zone;
+    render::PortableZone scene(renderer, zone);
+    render::FlyCamera camera;
+    camera.position = {3, 4, 5};
+    render::SceneOptions options;
+    options.shadow_size = 2048;
+    render::SceneLighting light;
+    light.light = glm::vec4(1.0f);
+    light.to_light = glm::vec4(glm::normalize(glm::vec3(0.3f, 0.2f, 1.0f)), 0.0f);
+    const auto projection = render::scene_projection(camera, 640, 360, 1200);
+    std::vector<Draw> draws(1);
+    draws[0].light[15] = 4; // a posed instance: a caster in every cascade
+    draws[0].vertices.id = 1;
+    render::PortableEffects passes;
+    const auto compose = [&] {
+        auto list = draws;
+        return passes.compose(list, scene, 0, camera, projection, 640, 360, 0, options, light, {}, {}, 0);
+    };
+    const auto rows = [](const Effects& fx, std::uint32_t c) {
+        return std::vector<float>(&fx.data[52 + c * 3][0], &fx.data[52 + c * 3][0] + 12);
+    };
+    // Off until asked: every cascade every frame.
+    CHECK(compose()->shadow_keep == 0);
+    CHECK(compose()->shadow_keep == 0);
+    CHECK(passes.shadow_views().size() == 4);
+
+    passes.keep_shadows(true, 7);
+    const auto* fx = compose(); // turned on: all drawn afresh
+    CHECK(fx->shadow_keep == 0);
+    CHECK(passes.shadow_views().size() == 4);
+    std::array<std::vector<float>, 4> drawn_rows;
+    for (std::uint32_t c = 0; c < 4; ++c) drawn_rows[c] = rows(*fx, c);
+    std::array<std::uint32_t, 4> kept_for{};
+    std::uint32_t kept_any = 0;
+    for (int frame = 0; frame < 8; ++frame) {
+        fx = compose();
+        CHECK((fx->shadow_keep & 3u) == 0); // the near cascades every frame
+        CHECK(fx->shadow_size == 4096);
+        CHECK(passes.shadow_views().size() == 4u - static_cast<std::size_t>(std::popcount(fx->shadow_keep)));
+        kept_any |= fx->shadow_keep;
+        for (const auto& view : passes.shadow_views()) CHECK((fx->shadow_keep & (1u << view.cascade)) == 0u);
+        for (std::uint32_t c = 0; c < 4; ++c) {
+            if (fx->shadow_keep & (1u << c)) {
+                CHECK(rows(*fx, c) == drawn_rows[c]); // the kept quarter's view, as it was drawn
+                CHECK(++kept_for[c] < render::kShadowCascadeInterval[c]);
+            } else {
+                drawn_rows[c] = rows(*fx, c);
+                kept_for[c] = 0;
+            }
+        }
+    }
+    CHECK(kept_any == 12u); // each far cascade kept on some frames
+    // What the atlas shows changed (a device made again, a frame not drawn): every cascade drawn afresh.
+    passes.keep_shadows(true, 8);
+    CHECK(compose()->shadow_keep == 0);
+    CHECK(compose()->shadow_keep != 0);
+    // The camera moved past what a kept map covers.
+    camera.position += glm::vec3(900.0f, 0.0f, 0.0f);
+    CHECK(compose()->shadow_keep == 0);
+    // A frame without the atlas: the next draws them all.
+    light.light = glm::vec4(0.0f);
+    fx = compose();
+    CHECK(fx->shadow_keep == 0);
+    CHECK(fx->shadow_size == 0);
+    light.light = glm::vec4(1.0f);
+    CHECK(compose()->shadow_keep == 0);
+    passes.keep_shadows(false, 8);
+    CHECK(compose()->shadow_keep == 0);
+    CHECK(passes.shadow_views().size() == 4);
+}
+
+TEST_CASE("Portable effects: a kept cascade is drawn again when what stands in it moves or changes, as Vulkan's") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    assets::Zone zone;
+    render::PortableZone scene(renderer, zone);
+    render::FlyCamera camera;
+    camera.position = {3, 4, 5};
+    render::SceneOptions options;
+    options.shadow_size = 2048;
+    render::SceneLighting light;
+    light.light = glm::vec4(1.0f);
+    light.to_light = glm::vec4(glm::normalize(glm::vec3(0.3f, 0.2f, 1.0f)), 0.0f);
+    const auto projection = render::scene_projection(camera, 640, 360, 1200);
+    std::vector<Draw> draws;
+    std::size_t first_instance = 0;
+    render::PortableEffects passes;
+    // The characters' and the zone's casters ask for the atlas (rhi::Actors, rhi::Zone); no draw casts.
+    const auto keep = [&] {
+        auto list = draws;
+        return passes.compose(list, scene, first_instance, camera, projection, 640, 360, 0, options, light, {}, {}, 0,
+                              {}, true)
+            ->shadow_keep;
+    };
+    // What stands in every kept view.
+    render::ShadowCasters stands{false, 1};
+    int asked = 0;
+    passes.keep_shadows(true, 7, [&](const render::Frustum&) {
+        ++asked;
+        return stands;
+    });
+    const auto settle = [&](int frames) {
+        for (int i = 0; i < frames; ++i) keep();
+    };
+    CHECK(keep() == 0); // all drawn afresh
+    CHECK(asked > 0);   // what each map was drawn with
+    // Nothing moves: the near cascades are kept too, with room in their scissors.
+    settle(4);
+    CHECK(keep() == 15u);
+    CHECK(keep() == 15u);
+    // A character walks in it: the near ones every frame, the far ones on their turns.
+    stands.busy = true;
+    for (int i = 0; i < 8; ++i) CHECK((keep() & 3u) == 0u);
+    // It stopped: drawn once more, then kept again.
+    stands.busy = false;
+    CHECK((keep() & 3u) == 0u);
+    settle(4);
+    CHECK(keep() == 15u);
+    // An object in it moved: drawn, then busy while it settles (kShadowSettleFrames), then kept again.
+    stands.still = 2;
+    CHECK(keep() == 0u);
+    for (std::uint32_t i = 0; i + 2 < render::kShadowSettleFrames; ++i) CHECK((keep() & 3u) == 0u);
+    settle(8);
+    CHECK(keep() == 15u);
+    // An animated cut-out's next frame (PortableZone::set_shadow_time): all drawn afresh.
+    passes.redraw_shadows();
+    CHECK(keep() == 0u);
+    settle(4);
+    CHECK(keep() == 15u);
+    // A posed instance among the draws, whose bounds compose does not know: every cascade busy.
+    draws.resize(1);
+    draws[0].light[15] = 4;
+    draws[0].vertices.id = 1;
+    first_instance = 0;
+    for (int i = 0; i < 4; ++i) CHECK((keep() & 3u) == 0u);
+    // Past the posed instances (the zone's draws), it is not one.
+    first_instance = 1;
+    settle(4);
+    CHECK(keep() == 15u);
+}
+
+TEST_CASE("Portable renderer: the module is lent the frame's workers, each job run once") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    std::array draws{upload(renderer)};
+    REQUIRE(renderer.present(64, 64, draws, clear));
+    CHECK_FALSE(recorder.parallel); // no pool: the module records on one thread
+    CHECK(recorder.parallel_lanes == 1);
+    {
+        core::WorkerPool pool(2);
+        core::set_workers(&pool);
+        REQUIRE(renderer.present(64, 64, draws, clear));
+        core::set_workers(nullptr);
+        REQUIRE(recorder.parallel);
+        CHECK(recorder.parallel_lanes == 3);
+        core::set_workers(&pool);
+        std::array<std::atomic<int>, 40> runs{};
+        recorder.parallel(
+            recorder.parallel_context, 40,
+            [](void* data, std::uint32_t i) { ++(*static_cast<std::array<std::atomic<int>, 40>*>(data))[i]; }, &runs);
+        core::set_workers(nullptr);
+        for (const auto& run : runs) CHECK(run.load() == 1);
+    }
+}
+
+TEST_CASE("Portable renderer: the module's timings and the host's checks reach the frame sections") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    std::array draws{upload(renderer)};
+    (void)core::frame_sections::take();
+    REQUIRE(renderer.present(64, 64, draws, clear));
+    const auto sections = core::frame_sections::take();
+    const auto find = [&](std::string_view name) -> const core::frame_sections::Entry* {
+        for (const auto& e : sections)
+            if (name == e.first) return &e;
+        return nullptr;
+    };
+    REQUIRE(find("module record"));
+    CHECK(find("module record")->second == 2.5f);
+    CHECK(find("module wait for GPU"));
+    CHECK(find("module prepare"));
+    CHECK(find("module execute and present"));
+    REQUIRE(find("renderer checks"));
+    CHECK(find("renderer checks")->second >= 0.0f);
+}
+
+TEST_CASE("Portable renderer: the kept HUD reaches a module that caches it, reused only while it is good") {
+    Recorder plain;
+    auto without = plain.open();
+    CHECK_FALSE(without.caches_hud());
+    std::array plain_draws{upload(without)};
+    plain_draws[0].blend = Blend::Overlay;
+    CHECK_THROWS_AS(without.present(64, 64, plain_draws, clear, {}, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                    nullptr, nullptr, {kHudRepaint, 0, 1}),
+                    std::invalid_argument);
+
+    Recorder recorder;
+    recorder.features |= kCachesHud;
+    auto renderer = recorder.open();
+    REQUIRE(renderer.caches_hud());
+    CHECK_FALSE(renderer.hud_cache_valid());
+    std::array draws{upload(renderer), upload(renderer), upload(renderer)};
+    for (auto& d : draws) d.blend = Blend::Overlay; // the world's live overlay, the HUD, the live foreground
+    const auto submit = [&](Hud hud, std::uint32_t width = 64) {
+        return renderer.present(width, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                nullptr, hud);
+    };
+    // Reused before anything was painted: no HUD this frame.
+    REQUIRE(submit({kHudReuse, 1, 0}));
+    CHECK(recorder.hud.mode == kHudDirect);
+    REQUIRE(submit({kHudRepaint, 1, 1}));
+    CHECK(recorder.hud.mode == kHudRepaint);
+    CHECK(recorder.hud.first == 1);
+    CHECK(recorder.hud.count == 1);
+    CHECK(renderer.hud_cache_valid());
+    REQUIRE(submit({kHudReuse, 1, 0}));
+    CHECK(recorder.hud.mode == kHudReuse);
+    // Another size: what was kept no longer fits.
+    REQUIRE(submit({kHudReuse, 1, 0}, 48));
+    CHECK(recorder.hud.mode == kHudDirect);
+    CHECK_FALSE(renderer.hud_cache_valid());
+    REQUIRE(submit({kHudRepaint, 1, 1}));
+    renderer.invalidate_hud_cache();
+    CHECK_FALSE(renderer.hud_cache_valid());
+    REQUIRE(submit({kHudRepaint, 1, 1}));
+    renderer.restart(false); // a new device keeps nothing
+    CHECK_FALSE(renderer.hud_cache_valid());
+    // The HUD's draws must be overlays, and so must every draw after them; a reuse brings none.
+    const auto refused = [&](Hud hud) { CHECK_THROWS_AS(submit(hud), std::invalid_argument); };
+    refused({kHudRepaint, 2, 2});
+    refused({kHudReuse, 1, 1});
+    refused({3, 1, 0});
+    draws[2].blend = Blend::Alpha;
+    refused({kHudRepaint, 1, 1});
+}
+
+TEST_CASE("Portable renderer: the module's presents since the last take, as an overlay counts them") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    std::array draws{upload(renderer)};
+    REQUIRE(renderer.present(64, 64, draws, clear)); // the first present has no interval
+    CHECK(renderer.take_present_stats().presents == 0);
+    recorder.present_interval = 6.94f;
+    recorder.present_refreshes = 1.0f;
+    REQUIRE(renderer.present(64, 64, draws, clear));
+    recorder.present_interval = 14.0f;
+    recorder.present_refreshes = 2.0f; // held for a second refresh
+    REQUIRE(renderer.present(64, 64, draws, clear));
+    const auto stats = renderer.take_present_stats();
+    CHECK(stats.presents == 2);
+    CHECK(stats.intervals[69] == 1);
+    CHECK(stats.intervals[140] == 1);
+    CHECK(stats.slowest_ms == 14.0f);
+    CHECK(stats.held == 1);
+    CHECK(stats.most_refreshes == 2.0f);
+    REQUIRE(stats.slow_count == 2); // the slowest first, each with its submit's times
+    CHECK(stats.slowest[0].interval == 14.0f);
+    CHECK(stats.slowest[0].record == 2.5f);
+    CHECK(stats.slowest[0].refreshes == 2.0f);
+    CHECK(stats.slowest[1].interval == 6.94f);
+    CHECK(renderer.take_present_stats().presents == 0); // counted again from here
+}
+
+TEST_CASE("Portable renderer: the frame's latency waited for where the module offers it") {
+    Recorder plain;
+    auto without = plain.open();
+    without.wait_frame(); // nothing to wait for
+    Recorder recorder;
+    recorder.waits_for_frames = true;
+    auto renderer = recorder.open();
+    renderer.wait_frame();
+    renderer.wait_frame();
+    CHECK(recorder.frame_waits == 2);
+}
+
+TEST_CASE("Portable renderer: a released handle stays refused after its slot is reused") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    const auto first = renderer.texture(1, 1, pixel);
+    REQUIRE(renderer.has_texture(first));
+    renderer.release(first);
+    CHECK_FALSE(renderer.has_texture(first));
+    const auto second = renderer.texture(1, 1, pixel); // takes the freed slot
+    CHECK(second.id != first.id);
+    CHECK(renderer.has_texture(second));
+    CHECK_FALSE(renderer.has_texture(first));
+    CHECK_FALSE(renderer.has_texture({0}));
+    CHECK_FALSE(renderer.has_texture({999999}));
+    std::array draws{upload(renderer)};
+    draws[0].texture = first;
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear), std::logic_error);
 }
 
 TEST_CASE("Portable renderer: pass ranges, caster types and trailing overlays are validated") {
@@ -1023,6 +1423,10 @@ TEST_CASE("Portable renderer zone: independent water and shadow passes reset on 
     fx = build();
     CHECK(fx->temporal == 1);
     CHECK(fx->render_scale == 0.67f);
+    // The shaders' screen terms take the scene's size as the module rounds it (d3d12 post_plan), not the window's:
+    // the water reads its depth copy at gl_FragCoord times them.
+    CHECK(passes.scene_pixels(640) == 429u);
+    CHECK(passes.scene_pixels(360) == 241u);
     CHECK(fx->smaa == 0);
     CHECK(fx->reset_history == 1);
     const auto jitter = fx->jitter[0];
@@ -1955,6 +2359,78 @@ TEST_CASE("Portable renderer: a module without rhi::kDrawsObjects is never given
     CHECK(renderer.present(64, 64, draws, clear));
 }
 
+TEST_CASE("Portable renderer: the particles reach the module as the device names their textures, checked") {
+    Recorder recorder;
+    recorder.features |= kDrawsParticles;
+    auto renderer = recorder.open();
+    REQUIRE(renderer.draws_particles());
+    std::array draws{upload(renderer)};
+    const auto picture = renderer.texture(1, 1, pixel);
+    const auto native = recorder.image.id;
+    REQUIRE(native != picture.id);
+    std::array<render::ParticleVertex, 12> vertices{};
+    for (auto& v : vertices) v.texture = 1u | render::kParticleAdditiveBit; // slot 1, the bits besides
+    std::array textures{draws[0].texture, picture};
+    std::array runs{ParticleRun{0, 6, 0}, ParticleRun{6, 6, 2}};
+    Particles particles{};
+    particles.vertices = vertices.data();
+    particles.vertex_count = 12;
+    particles.runs = runs.data();
+    particles.run_count = 2;
+    particles.textures = textures.data();
+    particles.texture_count = 2;
+    particles.streams[0] = {0, 1, 1, {}};
+    particles.streams[1] = {1, 1, 0, {}};
+    particles.stream_count = 2;
+    const auto submit = [&] {
+        return renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                &particles);
+    };
+    REQUIRE(submit());
+    REQUIRE(recorder.particles);
+    CHECK(recorder.particles->stream_count == 2);
+    CHECK(recorder.particles->streams[1].draw_at == 0);
+    REQUIRE(recorder.particle_textures.size() == 2);
+    CHECK(recorder.particle_textures[1].id == native);
+    // None to draw: the module is given none.
+    particles.stream_count = 0;
+    REQUIRE(submit());
+    CHECK_FALSE(recorder.particles);
+    particles.stream_count = 2;
+    const auto refused = [&] { CHECK_THROWS_AS(submit(), std::invalid_argument); };
+    runs[1].count = 9; // past the vertices
+    refused();
+    runs[1].count = 4; // not whole triangles
+    refused();
+    runs[1] = {6, 6, 3}; // no such pass
+    refused();
+    runs[1].pass = 1;
+    particles.streams[1].run_count = 2; // past the runs
+    refused();
+    particles.streams[1].run_count = 1;
+    particles.streams[0].draw_at = 2; // past the list
+    refused();
+    particles.streams[0].draw_at = 1;
+    vertices[7].texture = 2u; // a slot past the textures
+    refused();
+    vertices[7].texture = 1u;
+    textures[1].id = 999999; // not a texture the renderer holds
+    refused();
+    textures[1] = picture;
+    REQUIRE(submit());
+
+    // A module without the flag is never given them.
+    Recorder plain;
+    auto without = plain.open();
+    CHECK_FALSE(without.draws_particles());
+    std::array plain_draws{upload(without)};
+    std::array plain_textures{plain_draws[0].texture, plain_draws[0].texture};
+    particles.textures = plain_textures.data();
+    CHECK_THROWS_AS(without.present(64, 64, plain_draws, clear, {}, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                    nullptr, &particles),
+                    std::invalid_argument);
+}
+
 TEST_CASE("Portable renderer zone: a module that draws the zone gets the Vulkan renderer's build as runs") {
     Recorder r;
     auto renderer = r.open();
@@ -2011,4 +2487,214 @@ TEST_CASE("Portable renderer zone: a module that draws the zone gets the Vulkan 
         // Its height for the reflection is the water's (the build's own water draws).
         CHECK(scene.water_height(glm::mat4(1), glm::vec3(0, 0, 2)).value_or(0.0f) == doctest::Approx(0.5f));
     }
+    SUBCASE("modern with the depth pre-pass: the floor's depth first, its colour tested equal after the characters") {
+        lighting.params.x = 1.0f;
+        frame.modern = true;
+        frame.depth_prepass = true;
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        REQUIRE(z->depth.count == 1); // the floor, solid; neither the glass nor the water
+        CHECK(z->runs[z->depth.first].pass == kZonePassDepthSolid);
+        REQUIRE(z->opaque.count == 1);
+        CHECK(z->runs[z->opaque.first].pass == kZonePassEqual);
+        CHECK(z->runs[z->opaque.first].index_count == z->runs[z->depth.first].index_count);
+        CHECK(z->colour_after_opaque == 1);
+        CHECK(z->translucent.count == 2); // as without it
+        Effects fx{};
+        REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+        CHECK(r.zone->depth.count == 1);
+        // The host refuses a colour run among the depth runs, and a depth run among the scene's.
+        auto bad = *z;
+        auto runs = std::vector<ZoneRun>(z->runs, z->runs + z->run_count);
+        bad.runs = runs.data();
+        runs[z->depth.first].pass = 0;
+        CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, &bad),
+                        std::invalid_argument);
+        runs[z->depth.first].pass = kZonePassDepthSolid;
+        runs[z->opaque.first].pass = kZonePassDepth;
+        CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, &bad),
+                        std::invalid_argument);
+        runs[z->opaque.first].pass = kZonePassEqual;
+        // Without effects (the classic scene) there is no pre-pass.
+        CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, &bad),
+                        std::invalid_argument);
+        REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, &bad));
+    }
+    SUBCASE("classic with the pre-pass asked: none") {
+        frame.depth_prepass = true;
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        CHECK(z->depth.count == 0);
+        CHECK(z->colour_after_opaque == 0);
+        CHECK(z->runs[z->opaque.first].pass == 0);
+    }
+}
+
+TEST_CASE("Portable renderer zone: far Smooth Ground is drawn at its coarser levels, as the Vulkan renderer draws it") {
+    Recorder r;
+    auto renderer = r.open();
+    // Two quads of refined ground in two blocks, each level the same triangles at indices of its own
+    // (assets::Zone::draw_terrain_levels).
+    assets::Zone zone;
+    assets::Mesh ground;
+    ground.materials.emplace_back().frames = {"grass.dds"}; // absent from the zone: slot 0 drawn
+    for (const float x : {0.0f, 130.0f}) {
+        const auto base = static_cast<std::uint32_t>(ground.vertices.size());
+        for (glm::vec3 p : {glm::vec3(x, 0, 0), glm::vec3(x + 10, 0, 0), glm::vec3(x + 10, 10, 0), glm::vec3(x, 10, 0)}) {
+            assets::Vertex v;
+            v.position = p;
+            v.normal = {0, 0, 1};
+            ground.vertices.push_back(v);
+        }
+        for (std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) ground.indices.push_back(base + i);
+    }
+    ground.parts.emplace_back().index_count = static_cast<std::uint32_t>(ground.indices.size());
+    zone.terrain = {ground};
+    zone.draw_terrain = {ground};
+    zone.draw_terrain_source = {{0, 1, 2, 3}};
+    zone.draw_terrain_levels.resize(1);
+    for (auto& level : zone.draw_terrain_levels[0]) level = {ground.indices, {0, 1, 2, 3}, ground.parts};
+    zone.draw_terrain_error = {std::vector<std::array<float, 2>>(4, {0.2f, 0.9f})};
+    const render::ZoneRenderOptions options;
+    render::PortableZone scene(renderer, zone, &options);
+    REQUIRE(scene.draws_itself());
+
+    render::SceneLighting lighting{};
+    render::PortableZoneScene frame;
+    frame.lighting = &lighting;
+    // 5,000 units off, on a picture 2053 pixels high: 0.9 units of error is under a pixel (render/ground_levels.h).
+    frame.eye = glm::vec3(70, -5000, 500);
+    frame.view_proj = glm::perspective(glm::radians(40.0f), 16.0f / 9.0f, 1.0f, 100000.0f) *
+                      glm::lookAt(frame.eye, glm::vec3(70, 5, 0), glm::vec3(0, 0, 1));
+    const auto ranges = [&] {
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+        for (std::uint32_t i = 0; i < z->opaque.count; ++i)
+            out.emplace_back(z->runs[z->opaque.first + i].first_index, z->runs[z->opaque.first + i].index_count);
+        return out;
+    };
+    const auto indices = [](const auto& runs) {
+        std::uint32_t n = 0;
+        for (const auto& run : runs) n += run.second;
+        return n;
+    };
+    // No picture height: level 0 everywhere.
+    const auto finest = ranges();
+    REQUIRE_FALSE(finest.empty());
+    CHECK(indices(finest) == 12);
+    frame.height = 2053;
+    const auto far = ranges();
+    CHECK(indices(far) == 12); // the same triangles, from the coarsest level's indices
+    CHECK(far != finest);
+    frame.height = 0;
+    CHECK(ranges() == finest);
+}
+
+TEST_CASE("Renderer: the module's GPU passes reach the performance window while it asks, their names kept") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    const auto pass = [&](std::uint32_t i, const char* name, float ms) {
+        std::snprintf(recorder.passes.names[i], GpuPasses::kNameBytes, "%s", name);
+        recorder.passes.ms[i] = ms;
+    };
+    pass(0, "frame start, uploads", 0.25f);
+    pass(1, "actors", 2.5f);
+    recorder.passes.count = 2;
+    recorder.passes.serial = 1;
+    // Not asked: the module is given no table, and nothing is taken.
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK_FALSE(recorder.timed);
+    CHECK(renderer.gpu_sections().empty());
+    CHECK(renderer.gpu_sections_serial() == 0);
+
+    renderer.set_gpu_timing(true);
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(recorder.timed);
+    REQUIRE(renderer.gpu_sections().size() == 2);
+    CHECK(std::string_view(renderer.gpu_sections()[1].name) == "actors");
+    CHECK(renderer.gpu_sections()[1].ms == doctest::Approx(2.5f));
+    CHECK(renderer.gpu_sections_serial() == 1);
+    const char* actors = renderer.gpu_sections()[1].name;
+    // The same table again (no frame read back since): no new frame of sections.
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(renderer.gpu_sections_serial() == 1);
+    // A new one: the same name at the same address, a name without its zero cut at its size, no negative time.
+    pass(1, "actors", 3.0f);
+    std::memset(recorder.passes.names[2], 'x', GpuPasses::kNameBytes);
+    recorder.passes.ms[2] = -1.0f;
+    recorder.passes.count = 3;
+    recorder.passes.serial = 2;
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(renderer.gpu_sections_serial() == 2);
+    REQUIRE(renderer.gpu_sections().size() == 3);
+    CHECK(renderer.gpu_sections()[1].name == actors);
+    CHECK(renderer.gpu_sections()[1].ms == doctest::Approx(3.0f));
+    CHECK(std::string_view(renderer.gpu_sections()[2].name).size() == GpuPasses::kNameBytes);
+    CHECK(renderer.gpu_sections()[2].ms == 0.0f);
+    // Off again: the module is given no table.
+    renderer.set_gpu_timing(false);
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK_FALSE(recorder.timed);
+}
+
+TEST_CASE("Renderer: /debug_gpu_skip's passes, by name, go to the module with every frame until changed") {
+    using render::Renderer;
+    CHECK(Renderer::gpu_skip_bit("actors") == kSkipActors);
+    CHECK(Renderer::gpu_skip_bit("actor_shadows") == kSkipActorShadows);
+    CHECK(Renderer::gpu_skip_bit("reflection") == kSkipReflection);
+    CHECK(Renderer::gpu_skip_bit("Actors") == 0); // as the command takes them
+    CHECK(Renderer::gpu_skip_bit("") == 0);
+    // Every switch named once, each its own bit.
+    std::uint32_t all = 0;
+    for (const auto& [name, bit] : Renderer::gpu_skip_names()) {
+        CHECK(std::popcount(bit) == 1);
+        CHECK((all & bit) == 0);
+        all |= bit;
+    }
+    CHECK(all == 2047u);
+
+    Recorder recorder;
+    auto renderer = recorder.open();
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(recorder.skip == 0);
+    renderer.set_gpu_skip(kSkipActors | kSkipSky);
+    CHECK(renderer.gpu_skip() == (kSkipActors | kSkipSky));
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(recorder.skip == (kSkipActors | kSkipSky));
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(recorder.skip == (kSkipActors | kSkipSky));
+    renderer.set_gpu_skip(0);
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(recorder.skip == 0);
+}
+
+TEST_CASE("Renderer: /debug_framedump asks the module for the next frame alone and writes what it gives") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    test::ScratchDir scratch("renderer_framedump");
+    const auto folder = scratch.path() / "framedump";
+    CHECK_FALSE(renderer.dump_pending());
+    renderer.dump_note("ignored: no dump pending");
+    renderer.dump_next_frame(folder, {"host header"});
+    CHECK(renderer.dump_pending());
+    renderer.dump_note("frame note");
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK_FALSE(renderer.dump_pending());
+    CHECK(recorder.dumps == 1);
+    CHECK(renderer.present(4, 4, {}, clear)); // the next frame is not asked
+    CHECK(recorder.dumps == 1);
+    core::file_writer().flush();
+    std::ifstream text_file(folder / "frame.txt", std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(text_file), {}};
+    CHECK(text == "host header\nframe note\nmodule line\nimage depth 2 2 depth.f32\n");
+    std::ifstream image_file(folder / "depth.f32", std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(image_file), {}};
+    REQUIRE(bytes.size() == 4 * sizeof(float));
+    float pixels[4];
+    std::memcpy(pixels, bytes.data(), sizeof(pixels));
+    CHECK(pixels[0] == 1.0f);
+    CHECK(pixels[1] == 2.0f);
+    CHECK(pixels[2] == 3.0f); // the second row, past the first's unused float
+    CHECK(pixels[3] == 4.0f);
 }

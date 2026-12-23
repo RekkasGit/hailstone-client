@@ -197,6 +197,7 @@ int ClientApp::run() {
         float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;
         if (config_save_.take_due(now)) config_.save(config_path_); // the Options window's changes, once they stop
+        if (perf_gather_.active()) update_perf_gather(now, frame_ms);
         double t = std::chrono::duration<double>(now - start).count();
         if (opts_.soak) {
             const bool ready = screen_ == Screen::InGame && player_ready_ && conn_ && !zone_settling();
@@ -668,6 +669,8 @@ int ClientApp::run() {
             if (environment_overrides_applied_)
                 if (const auto hour = environment_overrides_applied_->lighting_hour()) sky_hour = static_cast<float>(*hour);
         }
+        // /debug_timeday: the light and sky at a set hour, for testing; the game's clock goes on.
+        if (debug_sky_hour_) sky_hour = *debug_sky_hour_;
         sky_hour_ = sky_clock_.valid() ? world_hour : -1.0f;
         moon_phase_ = opts_.moon_phase >= 0.0f ? opts_.moon_phase : sky_clock_.moon_phase(t);
         {
@@ -838,7 +841,7 @@ int ClientApp::run() {
             const auto surface_size = display_.swapchain_extent();
             view_area_ = render::window_view(logical_window_, {surface_size.width, surface_size.height},
                                              presented_area.offset.x, presented_area.offset.y, {presented_area.extent.width, presented_area.extent.height});
-            if (!display_.portable()) ui_.start_live_overlays(cached_hud);
+            ui_.start_live_overlays(cached_hud);
             lap = core::frame_sections::Lap();
         };
         const auto scene = [&](render::FrameTarget& target) {
@@ -848,7 +851,7 @@ int ClientApp::run() {
         const auto overlay = [&](render::FrameTarget& target) {
             if (draw_hud && in_game && ui_.visible()) draw_nameplate_personal(ui_host_);
             const auto ui_record_start = opts_.bench_frames ? Clock::now() : Clock::time_point{};
-            if (target.draws) ui_.render(*target.draws);
+            if (target.draws) target.hud = ui_.render(*target.draws, cached_hud);
             else ui_.render(*target.recording, cached_hud);
             if (draw_hud && lua_ui_ && ui_.visible()) {
                 lua_ui_->after_render();
@@ -889,7 +892,8 @@ int ClientApp::run() {
         std::optional<render::FrameOutcome> outcome;
         try {
             outcome = display_.frame(cadence.due(pace, now) || screenshot_frame,
-                                     perf_ui_.open() || opts_.bench_frames > 0, prepare, scene, overlay);
+                                     perf_ui_.open() || opts_.bench_frames > 0 || perf_gather_.active(), prepare,
+                                     scene, overlay);
         } catch (...) {
             retire_world_geometry();
             throw;
@@ -917,6 +921,11 @@ int ClientApp::run() {
         if (recovering) throw;
         display_.note_device_lost(error.what());
         retire_world_geometry();
+    }
+    // A /debug_perf_gather still running: its changes put back before the settings are saved for the last time.
+    if (perf_gather_.active()) {
+        perf_gather_.stop();
+        finish_perf_gather();
     }
     if (ui_api_) ui_api_->save_layout();
     flush_config();

@@ -52,7 +52,8 @@ public:
     ZoneParticles(render::Renderer& renderer, const GameDir& game, const std::filesystem::path& shader_dir,
                   const assets::Zone& zone);
     ~ZoneParticles();
-    void append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view, bool modern);
+    void append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view, bool modern,
+                render::PortableParticleFrame* frame = nullptr);
 
     bool empty() const { return particles_.emitters().empty(); }
     std::size_t emitters() const { return particles_.emitters().size(); }

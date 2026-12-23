@@ -8,6 +8,7 @@
 #include <exception>
 
 #include "app/chat_channel.h"
+#include "app/client_restart.h"
 #include "app/updater.h"
 #include "app/frame_pace.h"
 #include "app/config_save_debounce.h"
@@ -170,6 +171,7 @@
 #include "render/display.h"
 #include "render/scene_bindings.h"
 #include "render/portable_effects.h"
+#include "render/portable_particle_frame.h"
 #include "render/portable_flora.h"
 #include "render/portable_fx.h"
 #include "render/portable_horizon.h"
@@ -186,6 +188,7 @@
 #include "app/spell_ui.h"
 #include "app/item_ui.h"
 #include "app/item_preview_view.h"
+#include "app/perf_gather.h"
 #include "app/perf_ui.h"
 #include "app/shared_memory_options.h"
 #include "app/stats_ui.h"
@@ -1269,6 +1272,95 @@ public:
                 if (conn_) conn_->ui_message("[debug_hudstats] " + line);
             }
         });
+        // /debug_perfdump: everything the performance window measures of where the time goes, into the log in one go
+        // (app/perf_ui.h perf_report_lines): the renderer, the frame rate and 1% low, the main loop's phases, every
+        // frame section with its slowest frame, and the GPU's passes when timed. Chat says where it went.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_perfdump", [this](std::string_view) {
+            auto* module = display_.portable();
+            auto lines = perf_ui_.report(module ? std::string(module->name()) : std::string("vulkan"),
+                                         zone_ ? zone_->name : std::string(), conn_ ? conn_->world().spawns.size() : 0);
+            if (module)
+                for (auto& line : present_report_lines(module->take_present_stats())) lines.push_back(std::move(line));
+            for (const auto& line : lines) log::info("/debug_perfdump: {}", line);
+            if (conn_)
+                conn_->ui_message(std::format("[debug_perfdump] {} lines written to the log", lines.size()));
+        });
+        // /debug_timeday [hour[:minute] | off]: the light and sky drawn at that hour of a 24-hour day, for testing the
+        // sun and shadows; the game's clock, /time and the music keep the server's time. Without an argument, or with
+        // off, back to the game's hour.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_timeday", [this](std::string_view args) {
+            if (!game::parse_sky_hour(args, debug_sky_hour_)) {
+                if (conn_) conn_->ui_message("[debug_timeday] usage: /debug_timeday 14, /debug_timeday 6:30 or off");
+                return;
+            }
+            if (!conn_) return;
+            if (debug_sky_hour_) {
+                const int minutes = static_cast<int>(std::lround(*debug_sky_hour_ * 60.0f)) % 1440;
+                conn_->ui_message(std::format("[debug_timeday] the light and sky at {}:{:02} (/debug_timeday off to undo)",
+                                              minutes / 60, minutes % 60));
+            } else {
+                conn_->ui_message("[debug_timeday] the light and sky follow the game's time again");
+            }
+        });
+        // /debug_framedump: the next frame as the Direct3D 12 module drew it (render::Renderer::dump_next_frame), under
+        // <data>/debug/framedump-<time>: its log (frame.txt: the passes' order, the zone's runs, the scene's draws, where
+        // each depth image was read) and the depth images read back (.f32), for a renderer bug a picture cannot show.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_framedump", [this](std::string_view) {
+            auto* module = display_.portable();
+            if (!module) {
+                if (conn_) conn_->ui_message("[debug_framedump] only with the Direct3D 12 or OpenGL renderer");
+                return;
+            }
+            const auto now = std::chrono::system_clock::now();
+            const auto folder = platform::data_dir() / "debug" /
+                                std::format("framedump-{:%Y%m%d-%H%M%S}",
+                                            std::chrono::floor<std::chrono::seconds>(now));
+            module->dump_next_frame(folder,
+                                    {std::format("zone {}", zone_ ? zone_->name : std::string()),
+                                     std::format("camera position {} {} {} yaw {} pitch {} near {}", camera_.position.x,
+                                                 camera_.position.y, camera_.position.z, camera_.yaw, camera_.pitch,
+                                                 camera_.near_plane)});
+            log::info("/debug_framedump: the next frame into {}", path_utf8(folder));
+            if (conn_) conn_->ui_message("[debug_framedump] the next frame goes to " + path_utf8(folder));
+        });
+        // /debug_gpu_skip [pass ...|off] (temporary, to find what costs the GPU's power): each named pass of the
+        // Direct3D 12 module switched off or on again (render::Renderer::gpu_skip_names, rhi::Frame::skip), off for
+        // all drawn again; no argument names those left out and those there are.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_gpu_skip", [this](std::string_view args) {
+            auto* module = display_.portable();
+            if (!module) {
+                if (conn_) conn_->ui_message("[debug_gpu_skip] only with the Direct3D 12 renderer");
+                return;
+            }
+            std::uint32_t skip = module->gpu_skip();
+            std::string unknown;
+            std::size_t at = 0;
+            while (at < args.size()) {
+                const auto end = std::min(args.find(' ', at), args.size());
+                const auto word = args.substr(at, end - at);
+                at = end + 1;
+                if (word.empty()) continue;
+                if (word == "off") skip = 0;
+                else if (const auto bit = render::Renderer::gpu_skip_bit(word)) skip ^= bit;
+                else unknown += std::string(unknown.empty() ? "" : ", ") + std::string(word);
+            }
+            module->set_gpu_skip(skip);
+            std::string left_out, names;
+            for (const auto& [name, bit] : render::Renderer::gpu_skip_names()) {
+                if (skip & bit) left_out += std::string(left_out.empty() ? "" : " ") + std::string(name);
+                names += std::string(names.empty() ? "" : " ") + std::string(name);
+            }
+            log::info("/debug_gpu_skip: {}", left_out.empty() ? "nothing left out" : left_out);
+            if (!conn_) return;
+            if (!unknown.empty())
+                conn_->ui_message("[debug_gpu_skip] no such pass: " + unknown + " (passes: " + names + ")");
+            conn_->ui_message(left_out.empty() ? "[debug_gpu_skip] every pass drawn (passes: " + names + ")"
+                                               : "[debug_gpu_skip] left out: " + left_out + " (/debug_gpu_skip off)");
+        });
+        // /debug_perf_gather [quick|stop] (temporary): the steps of app/perf_gather.h, each measured with the card's
+        // power, the results to the log and <data>/debug/perf-gather-<renderer>-<time>.txt.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_perf_gather",
+                                         [this](std::string_view args) { start_perf_gather(args); });
         // /web [address]: the in-game browser (docs/browser.md; a client extension), on the address in a new tab.
         // The player's own: a script or plugin opens pages with /url, under its 'web' permission.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/web", [this](std::string_view args) {
@@ -1844,6 +1936,10 @@ private:
     // and as the Options window changes them.
     std::optional<int> video_option(std::string_view name) const;
     bool set_video_option(std::string_view name, int value);
+    // The login a restart logs in with again (app/client_restart.h), and the restart itself: this client's
+    // arguments for a new process, which is started before this one closes. False (said in chat) when it cannot.
+    RestartLogin restart_login() const;
+    bool restart_client();
     // The window's mode at start (display.window_mode, display.resolution: shared, so only then).
     void apply_video_options();
     // A box set's other window, its character's file attached: the window as that character keeps it (its mode, and
@@ -1965,7 +2061,7 @@ private:
         scene.ambient_occlusion = config_.get_bool("display.ao", true);
         scene.ao_half = config_.get_bool("display.ao_half", true);
         scene.distance_blur = config_.get_bool("display.distance_blur", true);
-        scene.depth_prepass = config_.get_bool("display.depth_prepass", false);
+        scene.depth_prepass = config_.get_bool("display.depth_prepass", true);
         scene.zone_light = render::parse_zone_light_rate(config_.get_string("display.zone_light", "off"))
                                .value_or(render::ZoneLightRate::Off);
         scene.actor_lamps = render::parse_actor_lamp_light(config_.get_string("display.actor_lamps", "fast"))
@@ -2109,6 +2205,9 @@ private:
     ServerProfile server_profile_;
     std::filesystem::path config_path_;
     Config config_;
+    // display.renderer as saved at start (not --renderer's, which is this run's alone): Options offers to restart when
+    // the saved one changes (Option "renderer_restart", restart_client).
+    std::string renderer_saved_at_start_ = config_.get_string("display.renderer", std::string(render::kDefaultRenderer));
     render::DeviceOptions device_options_;
     std::filesystem::path shader_dir_;
     render::RendererChoice choice_;
@@ -2126,6 +2225,9 @@ private:
     mutable std::optional<VulkanDrawnActors> vulkan_drawn_;
     mutable std::optional<PortableDrawnActors> portable_drawn_;
     render::PortableEffects portable_effects_;
+    // The particle layers' streams for a module that draws them (rhi::Particles), deferred as they are appended and
+    // built once the frame's lighting is known (render/portable_particle_frame.h).
+    render::PortableParticleFrame particle_frame_;
     std::unique_ptr<render::PortableFlora> portable_flora_; // the flora for the renderer module (Direct3D 12)
     std::unique_ptr<render::PortableHorizon> portable_horizon_;
     std::unique_ptr<render::PortableFx> portable_fire_;
@@ -2411,6 +2513,21 @@ private:
     std::unique_ptr<ItemUi> item_ui_;   // inventory, bags, loot, item info (app/item_ui.h)
     std::unique_ptr<StatsUi> stats_ui_; // character / stats window (app/stats_ui.h)
     PerfUi perf_ui_;                    // performance window (app/perf_ui.h)
+    // /debug_perf_gather (app/perf_gather.h): the run, the card's power reader while it runs, the settings it began
+    // with (each step starts from them, and they are put back at the end), and the GPU frames read so far.
+    PerfGather perf_gather_;
+    std::unique_ptr<platform::GpuPowerMonitor> perf_gather_power_;
+    std::vector<std::pair<std::string, int>> perf_gather_saved_;
+    // Each changed option's own settings entry as it was (absent: none), written back as it was at the end.
+    std::vector<std::pair<std::string, std::optional<std::string>>> perf_gather_saved_keys_;
+    std::uint32_t perf_gather_saved_skip_ = 0;
+    std::uint64_t perf_gather_gpu_serial_ = 0;
+    std::chrono::system_clock::time_point perf_gather_started_{};
+    void start_perf_gather(std::string_view args);
+    void update_perf_gather(std::chrono::steady_clock::time_point now, float frame_ms);
+    // Puts the run's settings back (Options' Apply where one of them needs it).
+    void restore_perf_gather_settings();
+    void finish_perf_gather();
     std::unique_ptr<ui::lua::LuaUi> lua_ui_; // the Lua script windows (ui/<name>, src/ui/lua)
     std::vector<ui::UiPack> ui_packs_;      // the user interfaces installed (ui/ui_packs.h)
     std::optional<ui::UiPack> loaded_ui_pack_;
@@ -2589,6 +2706,7 @@ private:
     // body, lighting the carrier evenly (shaders/carried_even.glsl). Old: inside the body by its facing, as before
     // (the hair flickered as the character ran). Not saved.
     DebugCarriedLight debug_carried_light_ = DebugCarriedLight::Above;
+    std::optional<float> debug_sky_hour_; // /debug_timeday: the light and sky's hour (game::SkyClock::hour's scale)
     int debug_carried_light_even_ = static_cast<int>(render::kCarriedLightEven * 100.0f + 0.5f);
     void poll_debug_animtrace();
     std::unique_ptr<render::WorldGeometryRenderer> world_geometry_renderer_;

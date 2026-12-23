@@ -100,6 +100,14 @@ void Renderer::prepare_sky(const Frame& frame, Slot& slot, UINT samples) {
         pso.SampleDesc.Count = samples;
         pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
         check(device_->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&pipeline)), "create atmosphere");
+        // Behind what is drawn: atmosphere.vert puts the triangle at depth 0, Vulkan's reverse-Z far plane; here the
+        // viewport's depth range of [1, 1] (draw_sky) puts it at this module's far plane, and an equal test passes
+        // only where the depth is still the clear's. Nothing is written to the depth.
+        pso.DepthStencilState.DepthEnable = TRUE;
+        pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
+        check(device_->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&sky.behind[samples / 2])),
+              "create atmosphere behind");
     }
     constexpr UINT bytes = (18 + 2 + 768) * 16;
     if (!slot.skyline.gpu) slot.skyline = acquire_buffer(bytes, D3D12_HEAP_TYPE_UPLOAD);
@@ -133,7 +141,7 @@ void Renderer::prepare_sky(const Frame& frame, Slot& slot, UINT samples) {
 }
 
 void Renderer::compute_clouds(const Effects& e) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     auto& sky = sky_;
     cmd->SetComputeRootSignature(sky.root.Get());
     const auto access = [&](UINT image, bool write) {
@@ -170,10 +178,15 @@ void Renderer::compute_clouds(const Effects& e) {
     sky.valid = true;
 }
 
-void Renderer::draw_sky(const Slot& slot, const Effects& effects, UINT samples) {
-    auto* cmd = commands_.Get();
+void Renderer::draw_sky(const Slot& slot, const Effects& effects, UINT samples, bool behind) {
+    auto* cmd = list();
     const UINT current = sky_.next == CloudsA ? CloudsB : CloudsA;
-    cmd->SetPipelineState(sky_.atmosphere[samples / 2].Get());
+    cmd->SetPipelineState((behind ? sky_.behind : sky_.atmosphere)[samples / 2].Get());
+    if (behind) {
+        // (Not named "far": Windows' headers make that word an empty macro.)
+        const D3D12_VIEWPORT at_far_plane{0, 0, static_cast<float>(width_), static_cast<float>(height_), 1, 1};
+        cmd->RSSetViewports(1, &at_far_plane);
+    }
     cmd->SetGraphicsRootDescriptorTable(4, sky_.volume ? sky_.reads[current] : sky_.clear);
     cmd->SetGraphicsRootConstantBufferView(2, slot.skyline.gpu->GetGPUVirtualAddress());
     cmd->SetGraphicsRoot32BitConstants(0, 16, effects.clouds.inverse_view_proj, 0);
@@ -181,6 +194,10 @@ void Renderer::draw_sky(const Slot& slot, const Effects& effects, UINT samples) 
     D3D12_RECT rect{0, 0, static_cast<LONG>(width_), static_cast<LONG>(height_)};
     cmd->RSSetScissorRects(1, &rect);
     cmd->DrawInstanced(3, 1, 0, 0);
+    if (behind) {
+        const D3D12_VIEWPORT view{0, 0, static_cast<float>(width_), static_cast<float>(height_), 0, 1};
+        cmd->RSSetViewports(1, &view);
+    }
     cmd->SetGraphicsRootDescriptorTable(4, effects.reflection_count ? mirror_.sample : null_color_);
     cmd->SetGraphicsRootConstantBufferView(2, slot.environment.gpu->GetGPUVirtualAddress());
 }

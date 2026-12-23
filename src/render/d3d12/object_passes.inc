@@ -142,10 +142,7 @@ void Renderer::prepare_objects(const Frame& frame, Slot& slot, UINT samples) {
 
     // t0, t3, t4 space1: the sun's atlas as a one-slice array, the water map and the lights' cubes (none here). Made
     // again only when the atlas changes, after the frames that read the old views.
-    const bool atlas = modern && (frame.effects->shadow_count || o->cascade_count ||
-                                  (frame.actors && frame.actors->part_count && frame.actors->cascade_count) ||
-                                  (frame.zone && frame.zone->run_count && frame.zone->cascade_count));
-    ID3D12Resource* shadow = atlas ? shadow_.image.Get() : nullptr;
+    ID3D12Resource* shadow = modern && atlas_ ? shadow_.image.Get() : nullptr;
     if (!object_shadow_made_ || shadow != object_shadow_) {
         wait(sequence_);
         for (UINT i = 0; i < ObjectPipelines::kShadowViews; ++i) {
@@ -166,7 +163,7 @@ void Renderer::prepare_objects(const Frame& frame, Slot& slot, UINT samples) {
 // The objects' root signature and tables. `lit`: the colour passes' space1 and space2 too (the shadow pass draws into
 // the atlas those views read, and its shaders read neither).
 void Renderer::bind_objects(const Slot& slot, bool lit) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const UINT index = static_cast<UINT>(&slot - slots_.data());
     const auto gpu = [&](UINT at) {
         auto handle = views_->GetGPUDescriptorHandleForHeapStart();
@@ -187,7 +184,7 @@ void Renderer::bind_objects(const Slot& slot, bool lit) {
 // (`jittered`: its view moved by the frame's jitter, as the scene's draws are).
 void Renderer::draw_object_parts(const ObjectRange& range, ID3D12PipelineState* pipeline, bool jittered, bool modern,
                                  UINT samples) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& o = *objects_;
     ID3D12PipelineState* bound = nullptr;
     UINT64 bound_vertices = 0, bound_indices = 0;
@@ -237,7 +234,7 @@ void Renderer::draw_object_parts(const ObjectRange& range, ID3D12PipelineState* 
 
 // The scene's parts at a hook (scene_hooks): the opaque or the blended and additive ones, into the scene's targets.
 void Renderer::draw_objects(const ObjectRange& range) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& bind = scene_bind_;
     const D3D12_VIEWPORT viewport{0, 0, static_cast<float>(width_), static_cast<float>(height_), 0, 1};
     const D3D12_RECT full{0, 0, static_cast<LONG>(width_), static_cast<LONG>(height_)};
@@ -251,7 +248,7 @@ void Renderer::draw_objects(const ObjectRange& range) {
 // The casters into the sun's atlas, after the zone's (draw): each cascade within its scissor, its push block's matrix
 // already moved into its quarter by the host.
 void Renderer::draw_object_shadows(const Slot& slot) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& o = *objects_;
     bind_objects(slot, false);
     for (UINT c = 0; c < o.cascade_count; ++c) {
@@ -266,7 +263,7 @@ void Renderer::draw_object_shadows(const Slot& slot) {
 
 // The reflection, after the zone's reflected draws (draw), into the mirror's targets as they are bound.
 void Renderer::draw_object_mirror(const Slot& slot) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const D3D12_RECT full{0, 0, static_cast<LONG>(std::max(1u, width_ / 2)),
                           static_cast<LONG>(std::max(1u, height_ / 2))};
     cmd->RSSetScissorRects(1, &full);
