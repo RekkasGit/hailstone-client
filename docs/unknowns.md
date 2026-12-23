@@ -210,6 +210,12 @@ Short entries stay on one line.
   - Settle: the same play as for Direct3D 12, on cards that stop at OpenGL 3.3 or 4.x. A driver reset matters most:
     only drivers that report one can recover from it.
 
+- **Metal** `player`
+  - Unknown: whether the experimental renderer (docs/graphics.md "Metal") draws correctly. GitHub's Mac builds it, but
+    nobody has seen it draw.
+  - Settle: on a Mac, run the drawing test with Metal's checks on, then play: Retina, resizing, full screen, zoning,
+    colours beside MoltenVK's.
+
 ## Experimental rendering presets
 
 - **Local light and environmental marks** `player`

@@ -1371,6 +1371,30 @@ if(NOT APPLE)
   endif()
 endif()
 
+# The Metal renderer: the same kind of module. macOS only, and off until someone has played with it on a Mac (docs/graphics.md
+# "Metal").
+if(APPLE)
+  option(HAILSTONE_RENDER_METAL "Build the Metal renderer module (needs Xcode's Metal toolchain)" OFF)
+  if(HAILSTONE_RENDER_METAL)
+    include(cmake/MetalShaders.cmake)
+    # Objective-C++ under CMake's C++, as clang tells by the .mm. Enabling OBJCXX here breaks the dependencies' .mm files.
+    add_library(hailstone_metal MODULE src/render/metal/backend.mm)
+    target_compile_options(hailstone_metal PRIVATE ${HAILSTONE_WARNINGS} -fobjc-arc)
+    target_include_directories(hailstone_metal PRIVATE src ${PROJECT_BINARY_DIR}/generated)
+    target_link_libraries(hailstone_metal PRIVATE SDL3::SDL3 "-framework CoreGraphics" "-framework Foundation"
+      "-framework Metal" "-framework QuartzCore")
+    # CMake's suffix for a module is .so here; the client looks for the system's .dylib.
+    set_target_properties(hailstone_metal PROPERTIES PREFIX "" SUFFIX ".dylib" INSTALL_RPATH "@loader_path/.."
+      LIBRARY_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}/renderers$<0:>)
+    hailstone_metal_shaders(hailstone_metal)
+    add_dependencies(hailstone hailstone_metal)
+    add_dependencies(hailstone_metal hailstone_build_info)
+    set_source_files_properties(src/render/metal/backend.mm
+      PROPERTIES OBJECT_DEPENDS ${PROJECT_BINARY_DIR}/generated/build_info.inc)
+    install(TARGETS hailstone_metal LIBRARY DESTINATION renderers)
+  endif()
+endif()
+
 # The Direct3D 12 renderer: the same kind of module. Windows only.
 if(WIN32)
   # Its shaders need the Windows SDK's compiler, which a cross-build with xwin does not have.
@@ -2243,7 +2267,10 @@ if(HAILSTONE_BUILD_TESTS)
   if(TARGET hailstone_opengl)
     set_property(SOURCE tests/renderer_module_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAILSTONE_OPENGL_MODULE)
   endif()
-  foreach(renderer hailstone_dx12 hailstone_opengl)
+  if(TARGET hailstone_metal)
+    set_property(SOURCE tests/renderer_module_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAILSTONE_METAL_MODULE)
+  endif()
+  foreach(renderer hailstone_dx12 hailstone_opengl hailstone_metal)
     if(TARGET ${renderer})
       add_dependencies(hailstone_tests ${renderer})
     endif()
