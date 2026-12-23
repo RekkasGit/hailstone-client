@@ -2266,3 +2266,28 @@ TEST_CASE("carried light: invalid arguments preserve the previous mode and perce
     CHECK(app::parse_carried_light("above 100", mode, share));
     CHECK(share == 100);
 }
+
+TEST_CASE("Sky clock: /debug_timeday reads a 24-hour time as the sky's hour") {
+    std::optional<float> hour;
+    CHECK(game::parse_sky_hour("14", hour));
+    REQUIRE(hour);
+    CHECK(*hour == doctest::Approx(14.0f));
+    CHECK(game::parse_sky_hour(" 6:30 ", hour));
+    CHECK(*hour == doctest::Approx(6.5f));
+    CHECK(game::parse_sky_hour("0", hour)); // midnight is the clock's 24
+    CHECK(*hour == doctest::Approx(24.0f));
+    CHECK(game::parse_sky_hour("0:15", hour));
+    CHECK(*hour == doctest::Approx(24.25f));
+    CHECK(game::parse_sky_hour("24", hour));
+    CHECK(*hour == doctest::Approx(24.0f));
+    for (const char* bad : {"25", "24:30", "12:60", "noon", "1:2:3", "-1", "123"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(game::parse_sky_hour(bad, hour));
+        CHECK(*hour == doctest::Approx(24.0f)); // left as it was
+    }
+    CHECK(game::parse_sky_hour("off", hour));
+    CHECK_FALSE(hour);
+    hour = 12.0f;
+    CHECK(game::parse_sky_hour("", hour));
+    CHECK_FALSE(hour);
+}

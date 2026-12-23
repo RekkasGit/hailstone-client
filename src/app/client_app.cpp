@@ -665,6 +665,8 @@ int ClientApp::run() {
             if (environment_overrides_applied_)
                 if (const auto hour = environment_overrides_applied_->lighting_hour()) sky_hour = static_cast<float>(*hour);
         }
+        // /debug_timeday: the light and sky at a set hour, for testing; the game's clock goes on.
+        if (debug_sky_hour_) sky_hour = *debug_sky_hour_;
         sky_hour_ = sky_clock_.valid() ? world_hour : -1.0f;
         moon_phase_ = opts_.moon_phase >= 0.0f ? opts_.moon_phase : sky_clock_.moon_phase(t);
         {

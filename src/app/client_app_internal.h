@@ -1283,6 +1283,23 @@ public:
             if (conn_)
                 conn_->ui_message(std::format("[debug_perfdump] {} lines written to the log", lines.size()));
         });
+        // /debug_timeday [hour[:minute] | off]: the light and sky drawn at that hour of a 24-hour day, for testing the
+        // sun and shadows; the game's clock, /time and the music keep the server's time. Without an argument, or with
+        // off, back to the game's hour.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_timeday", [this](std::string_view args) {
+            if (!game::parse_sky_hour(args, debug_sky_hour_)) {
+                if (conn_) conn_->ui_message("[debug_timeday] usage: /debug_timeday 14, /debug_timeday 6:30 or off");
+                return;
+            }
+            if (!conn_) return;
+            if (debug_sky_hour_) {
+                const int minutes = static_cast<int>(std::lround(*debug_sky_hour_ * 60.0f)) % 1440;
+                conn_->ui_message(std::format("[debug_timeday] the light and sky at {}:{:02} (/debug_timeday off to undo)",
+                                              minutes / 60, minutes % 60));
+            } else {
+                conn_->ui_message("[debug_timeday] the light and sky follow the game's time again");
+            }
+        });
         // /debug_framedump: the next frame as the Direct3D 12 module drew it (render::Renderer::dump_next_frame), under
         // <data>/debug/framedump-<time>: its log (frame.txt: the passes' order, the zone's runs, the scene's draws, where
         // each depth image was read) and the depth images read back (.f32), for a renderer bug a picture cannot show.
@@ -2634,6 +2651,7 @@ private:
     // body, lighting the carrier evenly (shaders/carried_even.glsl). Old: inside the body by its facing, as before
     // (the hair flickered as the character ran). Not saved.
     DebugCarriedLight debug_carried_light_ = DebugCarriedLight::Above;
+    std::optional<float> debug_sky_hour_; // /debug_timeday: the light and sky's hour (game::SkyClock::hour's scale)
     int debug_carried_light_even_ = static_cast<int>(render::kCarriedLightEven * 100.0f + 0.5f);
     void poll_debug_animtrace();
     std::unique_ptr<render::WorldGeometryRenderer> world_geometry_renderer_;
