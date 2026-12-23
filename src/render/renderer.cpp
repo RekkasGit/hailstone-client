@@ -4,6 +4,8 @@
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <format>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -12,6 +14,7 @@
 #include <vector>
 
 #include "assets/texture.h"
+#include "core/file_writer.h"
 #include "core/frame_sections.h"
 #include "core/worker_pool.h"
 #include "render/device_status.h"
@@ -121,6 +124,9 @@ struct Renderer::State {
     bool hud_valid = false;
     std::uint32_t hud_width = 0, hud_height = 0;
     PresentStats presents; // since the last take_present_stats
+    // dump_next_frame's request, taken by the next present.
+    std::filesystem::path dump_folder;
+    std::vector<std::string> dump_header;
     ResourceTable resources;
     std::vector<rhi::Draw> commands;
 
@@ -593,6 +599,17 @@ bool Renderer::caches_hud() const { return (state_->backend.features & rhi::kCac
 bool Renderer::hud_cache_valid() const { return state_->hud_valid; }
 void Renderer::invalidate_hud_cache() { state_->hud_valid = false; }
 PresentStats Renderer::take_present_stats() { return std::exchange(state_->presents, {}); }
+
+void Renderer::dump_next_frame(std::filesystem::path folder, std::vector<std::string> header) {
+    state_->dump_folder = std::move(folder);
+    state_->dump_header = std::move(header);
+}
+
+bool Renderer::dump_pending() const { return !state_->dump_folder.empty(); }
+
+void Renderer::dump_note(std::string line) {
+    if (!state_->dump_folder.empty()) state_->dump_header.push_back(std::move(line));
+}
 bool Renderer::keeps_shadows() const { return (state_->backend.features & rhi::kKeepsShadows) != 0; }
 std::uint64_t Renderer::shadow_epoch() const { return state_->shadow_epoch; }
 
@@ -785,6 +802,42 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
     frame.count = static_cast<std::uint32_t>(draws.size());
     float timings[rhi::kTimings]{};
     frame.timings = timings;
+    // dump_next_frame: this frame's log and images, written once submit has returned.
+    struct Dump {
+        std::filesystem::path folder;
+        std::string text;
+    } dump;
+    rhi::FrameDump dump_calls;
+    if (!s.dump_folder.empty()) {
+        dump.folder = std::exchange(s.dump_folder, {});
+        for (const auto& line : std::exchange(s.dump_header, {})) dump.text += line + '\n';
+        dump_calls.context = &dump;
+        dump_calls.line = [](void* context, const char* text, std::uint64_t size) {
+            auto& d = *static_cast<Dump*>(context);
+            d.text.append(text, static_cast<std::size_t>(size));
+            d.text += '\n';
+        };
+        dump_calls.image = [](void* context, const char* name, std::uint32_t w, std::uint32_t h, const float* rows,
+                              std::uint32_t pitch) {
+            auto& d = *static_cast<Dump*>(context);
+            if (!name || !rows || !w || !h || pitch < w) return;
+            std::string bytes(static_cast<std::size_t>(w) * h * sizeof(float), '\0');
+            for (std::uint32_t y = 0; y < h; ++y)
+                std::memcpy(bytes.data() + static_cast<std::size_t>(y) * w * sizeof(float),
+                            rows + static_cast<std::size_t>(y) * pitch, static_cast<std::size_t>(w) * sizeof(float));
+            const std::string file = std::string(name) + ".f32";
+            d.text += std::format("image {} {} {} {}\n", name, w, h, file);
+            core::file_writer().replace(d.folder / file, std::move(bytes));
+        };
+        frame.dump = &dump_calls;
+    }
+    // The log once the frame is done, whatever became of it.
+    struct WriteDump {
+        Dump& dump;
+        ~WriteDump() {
+            if (!dump.folder.empty()) core::file_writer().replace(dump.folder / "frame.txt", std::move(dump.text));
+        }
+    } write_dump{dump};
     for (int attempt = 0;; ++attempt) {
         if (!s.loss.empty()) throw DeviceLost(s.loss);
         if (!s.device) throw DeviceLost("Renderer device is unavailable");

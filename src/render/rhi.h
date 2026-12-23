@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 23; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 24; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -400,6 +400,17 @@ struct Hud {
     std::uint32_t first = 0, count = 0;
 };
 
+// Optional, for debugging (/debug_framedump): what the module can show of how it drew one frame, given back on submit's
+// thread before submit returns (the module waits for the GPU for it). `line` one line of its log, without a newline;
+// `image` a single-channel float image the module read back (a depth buffer, a copy of one), `height` rows of `pitch`
+// floats, `width` of them used. A module that dumps nothing ignores it.
+struct FrameDump {
+    void* context = nullptr;
+    void (*line)(void* context, const char* text, std::uint64_t size) = nullptr;
+    void (*image)(void* context, const char* name, std::uint32_t width, std::uint32_t height, const float* rows,
+                  std::uint32_t pitch) = nullptr;
+};
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -425,6 +436,7 @@ struct Frame {
     // Optional, kTimings floats: where submit spent the frame's time, in milliseconds (the host's performance window).
     float* timings = nullptr;
     Hud hud{}; // with kCachesHud
+    const FrameDump* dump = nullptr; // optional (FrameDump), for one frame
 };
 // Frame::timings' entries: waiting for the GPU to finish the frame whose resources this one reuses; preparing (the
 // targets, the passes' buffers, views and pipelines); recording the commands; executing and presenting; the GPU's time

@@ -3,10 +3,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "render/rhi.h"
 
@@ -69,6 +71,14 @@ public:
     void invalidate_hud_cache();
     // The presents since the last call (PresentStats), the count started again.
     PresentStats take_present_stats();
+    // /debug_framedump: the next frame drawn asks the module for what it can show of it (rhi::FrameDump), written
+    // under `folder` through the file thread: frame.txt (its log, then a line per image) and <name>.f32 per image
+    // (width x height little-endian floats, rows top first). A module that dumps nothing leaves frame.txt with the
+    // host's lines alone. `header`: lines the caller puts first (the camera, the frame's terms).
+    void dump_next_frame(std::filesystem::path folder, std::vector<std::string> header = {});
+    bool dump_pending() const;
+    // While a dump is pending: a line for its header, from the code building the frame (the frame's own terms).
+    void dump_note(std::string line);
     rhi::Buffer vertices(std::span<const rhi::Vertex> data);
     rhi::Buffer indices(std::span<const std::uint32_t> data);
     // Made again each frame (rhi::BufferKind::FrameVertex, FrameIndex). No copy of the vertices is kept here: after a

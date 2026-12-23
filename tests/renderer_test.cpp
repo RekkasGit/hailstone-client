@@ -8,6 +8,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -24,6 +27,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "render/portable_effects.h"
+#include "core/file_writer.h"
 #include "core/frame_sections.h"
 #include "core/worker_pool.h"
 #include "render/particle_build.h"
@@ -38,6 +42,7 @@
 #include "core/png_write.h"
 #include "game/scene_light.h"
 #include "render/camera.h"
+#include "scratch_dir.h"
 #include "render/portable_zone.h"
 #include "render/post_settings.h"
 #include "render/renderer.h"
@@ -97,6 +102,7 @@ struct Recorder {
     Hud hud{}; // and its HUD's (Frame::hud)
     float present_interval = 0.0f, present_refreshes = 0.0f; // the timings it reports
     bool waits_for_frames = false; // offers Device::wait_frame
+    int dumps = 0; // frames that asked for a dump (Frame::dump); each is given a line and a 2 x 2 image
     int frame_waits = 0;
     std::vector<Texture> particle_textures;
     std::vector<std::byte> raw; // the last raw buffer's bytes
@@ -201,6 +207,13 @@ struct Recorder {
         r.parallel_context = frame.parallel_context;
         r.parallel_lanes = frame.parallel_lanes;
         r.hud = frame.hud;
+        if (frame.dump) {
+            ++r.dumps;
+            constexpr std::string_view line = "module line";
+            frame.dump->line(frame.dump->context, line.data(), line.size());
+            const float pixels[6]{1, 2, 99, 3, 4, 99}; // two rows of three floats, two used
+            frame.dump->image(frame.dump->context, "depth", 2, 2, pixels, 3);
+        }
         if (frame.timings) { // what a module reports of its submit
             frame.timings[kTimingRecord] = 2.5f;
             frame.timings[kTimingInterval] = r.present_interval;
@@ -2339,4 +2352,34 @@ TEST_CASE("Portable renderer zone: a module that draws the zone gets the Vulkan 
         // Its height for the reflection is the water's (the build's own water draws).
         CHECK(scene.water_height(glm::mat4(1), glm::vec3(0, 0, 2)).value_or(0.0f) == doctest::Approx(0.5f));
     }
+}
+
+TEST_CASE("Renderer: /debug_framedump asks the module for the next frame alone and writes what it gives") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    test::ScratchDir scratch("renderer_framedump");
+    const auto folder = scratch.path() / "framedump";
+    CHECK_FALSE(renderer.dump_pending());
+    renderer.dump_note("ignored: no dump pending");
+    renderer.dump_next_frame(folder, {"host header"});
+    CHECK(renderer.dump_pending());
+    renderer.dump_note("frame note");
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK_FALSE(renderer.dump_pending());
+    CHECK(recorder.dumps == 1);
+    CHECK(renderer.present(4, 4, {}, clear)); // the next frame is not asked
+    CHECK(recorder.dumps == 1);
+    core::file_writer().flush();
+    std::ifstream text_file(folder / "frame.txt", std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(text_file), {}};
+    CHECK(text == "host header\nframe note\nmodule line\nimage depth 2 2 depth.f32\n");
+    std::ifstream image_file(folder / "depth.f32", std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(image_file), {}};
+    REQUIRE(bytes.size() == 4 * sizeof(float));
+    float pixels[4];
+    std::memcpy(pixels, bytes.data(), sizeof(pixels));
+    CHECK(pixels[0] == 1.0f);
+    CHECK(pixels[1] == 2.0f);
+    CHECK(pixels[2] == 3.0f); // the second row, past the first's unused float
+    CHECK(pixels[3] == 4.0f);
 }

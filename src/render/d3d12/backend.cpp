@@ -22,7 +22,9 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <format>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -687,6 +689,24 @@ private:
     std::vector<ID3D12CommandList*> run_order_;
     Slot* recording_slot_ = nullptr;
     ID3D12GraphicsCommandList* list() const { return worker_list ? worker_list : main_; }
+    // /debug_framedump (rhi::FrameDump): this frame's log, and the images copied into readback buffers as it recorded,
+    // handed to the host at the end of submit once the GPU has finished the frame.
+    struct DumpImage {
+        std::string name;
+        ComPtr<ID3D12Resource> buffer;
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+        UINT width = 0, height = 0;
+    };
+    const FrameDump* dump_ = nullptr;
+    std::vector<std::string> dump_lines_;
+    std::vector<DumpImage> dump_images_;
+    std::mutex dump_mutex_;
+    void dump_line(std::string line);
+    // A copy of `image` (subresource 0, one 32-bit channel: a depth buffer or an R32 float target) in `state`, recorded
+    // into the calling thread's list at this point of the frame and left in `state` again.
+    void dump_image(const char* name, ID3D12Resource* image, D3D12_RESOURCE_STATES state);
+    void dump_frame(const Frame& frame, UINT samples);
+    void dump_give(const Slot& slot);
     // The host's workers for this frame (Frame::parallel), and how many run at once.
     void (*parallel_)(void*, std::uint32_t, void (*)(void*, std::uint32_t), void*) = nullptr;
     void* parallel_context_ = nullptr;
@@ -1555,6 +1575,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
         }
         transition(list(), mirror_.image.Get(), render, sampled);
         list()->SetGraphicsRootDescriptorTable(4, mirror_.sample);
+        dump_image("mirror_depth", mirror_depth_.image.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
     }
 
     if (samples == 1) transition(list(), scene_.image.Get(), sampled, render);
@@ -1601,6 +1622,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     else transition(list(), scene_.image.Get(), render, sampled);
 
     list()->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    dump_image("depth_scene_end", depth.image.Get(), depth_write);
     transition(list(), depth.image.Get(), depth_write, sampled);
     finish_scene(frame, slot, samples, depth.sample);
     transition(list(), depth.image.Get(), sampled, depth_write);
@@ -1762,9 +1784,154 @@ template <class Job> void Renderer::record_parallel(UINT jobs, Job&& job) {
         if (error) std::rethrow_exception(error);
 }
 
+void Renderer::dump_line(std::string line) {
+    if (!dump_) return;
+    const std::lock_guard lock(dump_mutex_);
+    dump_lines_.push_back(std::move(line));
+}
+
+void Renderer::dump_image(const char* name, ID3D12Resource* image, D3D12_RESOURCE_STATES state) {
+    if (!dump_ || !image) return;
+    const auto desc = image->GetDesc();
+    if (desc.SampleDesc.Count > 1) {
+        dump_line(std::format("image {}: multisampled, not read back", name));
+        return;
+    }
+    DumpImage out;
+    out.name = name;
+    out.width = static_cast<UINT>(desc.Width);
+    out.height = desc.Height;
+    UINT64 bytes = 0;
+    device_->GetCopyableFootprints(&desc, 0, 1, 0, &out.footprint, nullptr, nullptr, &bytes);
+    out.buffer = allocate(buffer_desc(bytes), D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+    if (!out.buffer) {
+        dump_line(std::format("image {}: no readback memory", name));
+        return;
+    }
+    auto* cmd = list();
+    constexpr auto source = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    if (state != source) transition(cmd, image, state, source);
+    D3D12_TEXTURE_COPY_LOCATION from{};
+    from.pResource = image;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    D3D12_TEXTURE_COPY_LOCATION to{};
+    to.pResource = out.buffer.Get();
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint = out.footprint;
+    cmd->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+    if (state != source) transition(cmd, image, source, state);
+    dump_line(std::format("image {} read here ({}x{}, format {}, list {}{})", name, out.width, out.height,
+                          static_cast<int>(desc.Format), run_order_.size(), worker_list ? ", a worker's" : ""));
+    const std::lock_guard lock(dump_mutex_);
+    dump_images_.push_back(std::move(out));
+}
+
+// What the frame asks for, before recording: the sizes, where each pass goes among the draws, the zone's runs and the
+// scene's own draws (the ones drawn between the hooks, in order).
+void Renderer::dump_frame(const Frame& frame, UINT samples) {
+    if (!dump_) return;
+    dump_line(std::format("module dx12: frame {}x{}, scene {}x{}, samples {}, msaa asked {}, modern {}, temporal {}, "
+                          "draws {}, recording lanes {}",
+                          frame.width, frame.height, width_, height_, samples, frame.msaa, frame.effects != nullptr,
+                          plan_.temporal, frame.count, lanes_));
+    if (frame.rings) dump_line(std::format("rings: {} world_end {} draw_at {}", frame.rings->count,
+                                           frame.rings->world_end, frame.rings->draw_at));
+    if (frame.flora) dump_line(std::format("flora: {} draws, draw_at {}", frame.flora->draw_count, frame.flora->draw_at));
+    if (frame.actors) dump_line(std::format("actors: {} parts, opaque {}+{} at {}, translucent {}+{} at {}",
+                                            frame.actors->part_count, frame.actors->opaque.first,
+                                            frame.actors->opaque.count, frame.actors->opaque_at,
+                                            frame.actors->translucent.first, frame.actors->translucent.count,
+                                            frame.actors->translucent_at));
+    if (frame.objects) dump_line(std::format("objects: {} parts, opaque {}+{} at {}, translucent {}+{} at {}",
+                                             frame.objects->part_count, frame.objects->opaque.first,
+                                             frame.objects->opaque.count, frame.objects->opaque_at,
+                                             frame.objects->translucent.first, frame.objects->translucent.count,
+                                             frame.objects->translucent_at));
+    if (frame.particles)
+        for (UINT i = 0; i < frame.particles->stream_count && i < Particles::kMaxStreams; ++i)
+            dump_line(std::format("particles: stream {} draw_at {} runs {}+{}", i, frame.particles->streams[i].draw_at,
+                                  frame.particles->streams[i].first_run, frame.particles->streams[i].run_count));
+    if (const Zone* z = frame.zone) {
+        dump_line(std::format("zone: {} runs, opaque {}+{} at {}, translucent {}+{} at {}, water_copies {}, mirror {}+{} "
+                              "slot {}, cascades {}",
+                              z->run_count, z->opaque.first, z->opaque.count, z->opaque_at, z->translucent.first,
+                              z->translucent.count, z->translucent_at, z->water_copies, z->mirror.first, z->mirror.count,
+                              z->mirror_slot, z->cascade_count));
+        if (z->scene && z->scene_bytes >= 64) {
+            float m[16];
+            std::memcpy(m, z->scene, sizeof(m));
+            dump_line(std::format("zone scene view_proj (columns): {} {} {} {} | {} {} {} {} | {} {} {} {} | {} {} {} {}",
+                                  m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12],
+                                  m[13], m[14], m[15]));
+        }
+        const auto range_of = [&](UINT i) -> const char* {
+            const auto in = [&](const ZoneRange& r) { return i >= r.first && i < r.first + r.count; };
+            if (in(z->opaque)) return "opaque";
+            if (in(z->translucent)) return "translucent";
+            if (in(z->mirror)) return "mirror";
+            for (UINT c = 0; c < z->cascade_count && c < Zone::kMaxCascades; ++c)
+                if (in(z->cascades[c].runs)) return "caster";
+            return "none";
+        };
+        if (z->mirror.count) {
+            // The reflection's push block (render::ZoneMirrorPush): its view (the scene's times the mirror), plane, slot.
+            float m[20];
+            std::memcpy(m, z->runs[z->mirror.first].push, sizeof(m));
+            dump_line(std::format("zone mirror view_proj (columns): {} {} {} {} | {} {} {} {} | {} {} {} {} | {} {} {} {} "
+                                  "plane {} slot {}",
+                                  m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12],
+                                  m[13], m[14], m[15], m[16], m[17]));
+        }
+        for (UINT i = 0; i < z->run_count; ++i) {
+            const auto& r = z->runs[i];
+            // The scene's push block (render::ZonePush): tex2.y the mode, tex2.z the flags, params.x the alpha test.
+            dump_line(std::format("zone run {} {}: pass {} two_sided {} front_ccw {} indices {}+{} instances {}+{} "
+                                  "mode {} flags {} alpha_ref {}",
+                                  i, range_of(i), r.pass, r.two_sided, r.front_ccw, r.first_index, r.index_count,
+                                  r.first_instance, r.instance_count, r.push[5], r.push[6],
+                                  std::bit_cast<float>(r.push[8])));
+        }
+    }
+    for (const auto& b : batches_)
+        dump_line(std::format("scene draw {}: blend {} kind {} indices {}+{} offset {}", b.index,
+                              static_cast<int>(b.draw->blend), b.draw->light[15], b.draw->first_index, b.count,
+                              b.draw->vertex_offset));
+    dump_line(std::format("reflected draws {}, caster draws {}, water draws {}, translucent draws {}", reflected_.size(),
+                          casters_.size(), water_.size(), translucent_.size()));
+}
+
+// After the frame is submitted: wait for it, then hand the host the images and the log.
+void Renderer::dump_give(const Slot& slot) {
+    if (!dump_) return;
+    wait(slot.fence);
+    for (auto& image : dump_images_) {
+        const auto& f = image.footprint;
+        const UINT64 bytes = UINT64{f.Footprint.RowPitch} * image.height;
+        D3D12_RANGE range{0, static_cast<SIZE_T>(bytes)};
+        void* mapped = nullptr;
+        if (FAILED(image.buffer->Map(0, &range, &mapped))) {
+            dump_lines_.push_back(std::format("image {}: map failed", image.name));
+            continue;
+        }
+        if (dump_->image)
+            dump_->image(dump_->context, image.name.c_str(), image.width, image.height,
+                         static_cast<const float*>(mapped), f.Footprint.RowPitch / 4);
+        D3D12_RANGE none{};
+        image.buffer->Unmap(0, &none);
+    }
+    if (dump_->line)
+        for (const auto& line : dump_lines_) dump_->line(dump_->context, line.data(), line.size());
+    dump_images_.clear();
+    dump_lines_.clear();
+    dump_ = nullptr;
+}
+
 Status Renderer::submit(const Frame& frame) {
     if (!frame.width || !frame.height) return Status::Skip;
     if (!valid_size(frame.width, frame.height)) fail("invalid frame dimensions");
+    dump_ = frame.dump;
+    dump_lines_.clear();
+    dump_images_.clear();
     // Reject bad handles or ranges before opening a command list. A corrected frame can still use pending uploads.
     plan_ = post_plan(frame);
     targets(frame.width, frame.height);
@@ -1860,6 +2027,7 @@ Status Renderer::submit(const Frame& frame) {
     parallel_ = frame.parallel;
     parallel_context_ = frame.parallel_context;
     lanes_ = frame.parallel && frame.parallel_lanes > 1 ? std::min(frame.parallel_lanes, 16u) : 1u;
+    dump_frame(frame, samples);
     copy_uploads();
     auto* color = slot.color.Get();
     transition(cmd, color, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -1889,6 +2057,7 @@ Status Renderer::submit(const Frame& frame) {
     check(cmd->Close(), "close command list");
     const auto executing = Clock::now();
     run_order_.push_back(cmd);
+    dump_line(std::format("executed: {} command lists, in the order their numbers above give", run_order_.size()));
     queue_->ExecuteCommandLists(static_cast<UINT>(run_order_.size()), run_order_.data());
     main_ = commands_.Get();
     recording_slot_ = nullptr;
@@ -1934,6 +2103,7 @@ Status Renderer::submit(const Frame& frame) {
         D3D12_RANGE no_write{};
         readback->Unmap(0, &no_write);
     }
+    dump_give(slot);
     check(present, "present");
     if (validation_) {
         if (validation_->GetNumStoredMessagesAllowedByRetrievalFilter()) {

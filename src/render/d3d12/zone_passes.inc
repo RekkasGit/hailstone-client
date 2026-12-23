@@ -280,6 +280,7 @@ void Renderer::draw_zone(const ZoneRange& range) {
 void Renderer::copy_zone_scene() {
     auto* cmd = list();
     const auto& bind = scene_bind_;
+    dump_image("depth_before_copy", bind.depth->image.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
     constexpr auto sampled = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     constexpr auto render = D3D12_RESOURCE_STATE_RENDER_TARGET;
     cmd->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
@@ -297,7 +298,9 @@ void Renderer::copy_zone_scene() {
         transition(cmd, water_copy_.image.Get(), D3D12_RESOURCE_STATE_COPY_DEST, sampled);
         transition(cmd, scene_.image.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, render);
     }
+    dump_image("zone_depth_before", post_.images[ZoneDepth].image.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     copy_scene_depth();
+    dump_image("zone_depth_copy", post_.images[ZoneDepth].image.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 }
 
 // The opaque scene's depth as reverse Z (rhi_reverse.frag) in ZoneDepth, the copy the zone's water and the particles
@@ -330,6 +333,17 @@ void Renderer::copy_scene_depth() {
     transition(cmd, copy.image.Get(), render, sampled);
     transition(cmd, depth.image.Get(), sampled, depth_write);
     depth_copied_ = true;
+    if (dump_) {
+        const auto d = depth.image->GetDesc();
+        const auto c = copy.image->GetDesc();
+        dump_line(std::format("copy_scene_depth (list {}): from depth {} ({}x{} format {}, view {}) into ZoneDepth {} "
+                              "({}x{} format {}, target {}), filter {}, pipeline {}",
+                              run_order_.size(), static_cast<const void*>(depth.image.Get()), d.Width, d.Height,
+                              static_cast<int>(d.Format), depth.sample.ptr, static_cast<const void*>(copy.image.Get()),
+                              c.Width, c.Height, static_cast<int>(c.Format), copy.attachment.ptr,
+                              bind.samples > 1 ? "DepthCopyMs" : "DepthCopy",
+                              static_cast<const void*>(filters_.programs[bind.samples > 1 ? DepthCopyMs : DepthCopy].Get())));
+    }
 }
 
 // The casters into the sun's atlas, after the world's draws there and before the characters': each cascade within
