@@ -188,6 +188,7 @@
 #include "app/spell_ui.h"
 #include "app/item_ui.h"
 #include "app/item_preview_view.h"
+#include "app/perf_gather.h"
 #include "app/perf_ui.h"
 #include "app/shared_memory_options.h"
 #include "app/stats_ui.h"
@@ -1356,6 +1357,10 @@ public:
             conn_->ui_message(left_out.empty() ? "[debug_gpu_skip] every pass drawn (passes: " + names + ")"
                                                : "[debug_gpu_skip] left out: " + left_out + " (/debug_gpu_skip off)");
         });
+        // /debug_perf_gather [quick|stop] (temporary): the steps of app/perf_gather.h, each measured with the card's
+        // power, the results to the log and <data>/debug/perf-gather-<renderer>-<time>.txt.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_perf_gather",
+                                         [this](std::string_view args) { start_perf_gather(args); });
         // /web [address]: the in-game browser (docs/browser.md; a client extension), on the address in a new tab.
         // The player's own: a script or plugin opens pages with /url, under its 'web' permission.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/web", [this](std::string_view args) {
@@ -2508,6 +2513,21 @@ private:
     std::unique_ptr<ItemUi> item_ui_;   // inventory, bags, loot, item info (app/item_ui.h)
     std::unique_ptr<StatsUi> stats_ui_; // character / stats window (app/stats_ui.h)
     PerfUi perf_ui_;                    // performance window (app/perf_ui.h)
+    // /debug_perf_gather (app/perf_gather.h): the run, the card's power reader while it runs, the settings it began
+    // with (each step starts from them, and they are put back at the end), and the GPU frames read so far.
+    PerfGather perf_gather_;
+    std::unique_ptr<platform::GpuPowerMonitor> perf_gather_power_;
+    std::vector<std::pair<std::string, int>> perf_gather_saved_;
+    // Each changed option's own settings entry as it was (absent: none), written back as it was at the end.
+    std::vector<std::pair<std::string, std::optional<std::string>>> perf_gather_saved_keys_;
+    std::uint32_t perf_gather_saved_skip_ = 0;
+    std::uint64_t perf_gather_gpu_serial_ = 0;
+    std::chrono::system_clock::time_point perf_gather_started_{};
+    void start_perf_gather(std::string_view args);
+    void update_perf_gather(std::chrono::steady_clock::time_point now, float frame_ms);
+    // Puts the run's settings back (Options' Apply where one of them needs it).
+    void restore_perf_gather_settings();
+    void finish_perf_gather();
     std::unique_ptr<ui::lua::LuaUi> lua_ui_; // the Lua script windows (ui/<name>, src/ui/lua)
     std::vector<ui::UiPack> ui_packs_;      // the user interfaces installed (ui/ui_packs.h)
     std::optional<ui::UiPack> loaded_ui_pack_;

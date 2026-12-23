@@ -197,6 +197,7 @@ int ClientApp::run() {
         float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;
         if (config_save_.take_due(now)) config_.save(config_path_); // the Options window's changes, once they stop
+        if (perf_gather_.active()) update_perf_gather(now, frame_ms);
         double t = std::chrono::duration<double>(now - start).count();
         if (opts_.soak) {
             const bool ready = screen_ == Screen::InGame && player_ready_ && conn_ && !zone_settling();
@@ -891,7 +892,8 @@ int ClientApp::run() {
         std::optional<render::FrameOutcome> outcome;
         try {
             outcome = display_.frame(cadence.due(pace, now) || screenshot_frame,
-                                     perf_ui_.open() || opts_.bench_frames > 0, prepare, scene, overlay);
+                                     perf_ui_.open() || opts_.bench_frames > 0 || perf_gather_.active(), prepare,
+                                     scene, overlay);
         } catch (...) {
             retire_world_geometry();
             throw;
@@ -919,6 +921,11 @@ int ClientApp::run() {
         if (recovering) throw;
         display_.note_device_lost(error.what());
         retire_world_geometry();
+    }
+    // A /debug_perf_gather still running: its changes put back before the settings are saved for the last time.
+    if (perf_gather_.active()) {
+        perf_gather_.stop();
+        finish_perf_gather();
     }
     if (ui_api_) ui_api_->save_layout();
     flush_config();

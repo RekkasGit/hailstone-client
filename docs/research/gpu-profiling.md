@@ -263,6 +263,7 @@ account data. Never put one in the repository or an issue. Share your steps and 
 | RGP | what the card waits for | real times |
 | `RADV_DEBUG=shaderstats` | the size of each compiled shader, on Linux with AMD | how often it runs |
 | `power1_average` in the card's `hwmon` folder | power in microwatts, on Linux with AMD | which pass uses it |
+| `/debug_perf_gather` in the client ([commands](../commands.md)) | the card's power, clock and frame against a list of settings and, with Direct3D 12, passes left out, all in one run (AMD's ADLX on Windows, `hwmon` on Linux) | why a setting costs what it does |
 
 - **Another moment:** set `MESA_VK_TRACE_TRIGGER` to a file name, and RGP recording starts when that file appears.
 - **No graphics card at hand:** in a script, `capture.GetStructuredData()` lists every recorded call without a replay.
