@@ -65,6 +65,7 @@ struct Trace {
     std::uint64_t next = 1;
     int buffers = 0, textures = 0, raw = 0;
     std::vector<rhi::Vertex> vertices;
+    std::vector<std::uint32_t> indices; // the last index upload
     // The last frame's characters as the device was given them (rhi::Actors), copied; `actor_frames` the frames that
     // had any.
     int actor_frames = 0;
@@ -82,6 +83,10 @@ struct Trace {
                 if (kind == rhi::BufferKind::Vertex || kind == rhi::BufferKind::FrameVertex) {
                     t.vertices.resize(static_cast<std::size_t>(bytes / sizeof(rhi::Vertex)));
                     std::memcpy(t.vertices.data(), data, static_cast<std::size_t>(bytes));
+                }
+                if (kind == rhi::BufferKind::Index || kind == rhi::BufferKind::FrameIndex) {
+                    t.indices.resize(static_cast<std::size_t>(bytes / sizeof(std::uint32_t)));
+                    std::memcpy(t.indices.data(), data, static_cast<std::size_t>(bytes));
                 }
                 if (kind == rhi::BufferKind::Raw) ++t.raw;
                 ++t.buffers;

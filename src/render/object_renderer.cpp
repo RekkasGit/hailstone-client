@@ -635,8 +635,24 @@ void ObjectRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, c
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, mirror ? mirror_pipeline_ : shadow_pipeline_);
     PushConstants pc = object_layer_push(lighting_, cascade, mirror, height);
-    plan_object_layer_casters(plan_.prepared, lighting_, cascade, pc, casters_);
+    // A cascade's casters are those that reach its scissor, as the zone's chunks (ZoneRenderer::draw_shadow).
+    PushConstants cull = pc;
+    if (!mirror && cascade < kShadowCascades)
+        cull.view_proj = shadow_rect_view(pc.view_proj, vk_.shadow_scissor(cascade), vk_.shadow_size());
+    plan_object_layer_casters(plan_.prepared, lighting_, cascade, cull, casters_);
     for (const ObjectPrepared* p : casters_) draw_casters(cmd, *p, pc, cascade == kCoverLayer);
+}
+
+std::uint64_t ObjectRenderer::shadow_signature(const Frustum& view) const {
+    std::uint64_t signature = 0;
+    for (const ObjectPrepared& p : plan_.prepared) {
+        if (!p.casts() || !box_in_frustum(view, sphere_box(p.bounds.center, p.bounds.radius))) continue;
+        std::uint64_t h = reinterpret_cast<std::uintptr_t>(p.model);
+        for (const auto& part : p.model->parts)
+            if (part.casts(false) && part.alpha_ref > 0.0f) h = (h ^ object_frame_texture(part, time_ms_)) * 1099511628211ull;
+        signature += object_placement_hash(h, p.transform);
+    }
+    return signature;
 }
 
 std::uint64_t ObjectRenderer::cover_signature() const {

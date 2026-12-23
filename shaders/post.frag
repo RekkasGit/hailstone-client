@@ -8,6 +8,9 @@ layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform usampler2D ao_map;   // shaders/ao.frag: the term and its depth (ao_pack.glsl)
 layout(set = 0, binding = 2) uniform sampler2D depth_map; // the scene's depth (sample 0)
 layout(set = 0, binding = 3) uniform sampler2D bloom_map; // shaders/bloom_up.frag: the sum of 6 levels, half size
+#ifndef HAILSTONE_SHAFT_MARCH
+layout(set = 0, binding = 6) uniform sampler2D shafts_map; // shaders/sun_shafts.frag, quarter size
+#endif
 
 layout(push_constant) uniform Push {
     float exposure; // linear scale
@@ -99,6 +102,8 @@ float hash(vec2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+#ifdef HAILSTONE_SHAFT_MARCH
+// The variant without the quarter-size passes, for Direct3D 12 (cmake/D3D12Shaders.cmake).
 // God rays: from the pixel toward the sun, 40 steps over the depth, adding the light of the open sky near the sun
 // (a glow round it) and fading with each step; what blocks the sky (trees, walls) leaves dark gaps, the shafts between
 // them. The start is jittered per pixel and frame against banding.
@@ -120,15 +125,22 @@ vec3 sun_shafts(ivec2 p) {
     }
     return pc.sun_color.rgb * (sum / float(kSteps)) * pc.sun.z;
 }
+#else
+// God rays (shaders/sun_shafts.frag, marched at a quarter of the scene's size) in the sun's colour.
+vec3 sun_shafts(ivec2 p) {
+    vec2 uv = (vec2(p) + 0.5) / vec2(textureSize(scene, 0));
+    return pc.sun_color.rgb * pc.sun.z * texture(shafts_map, uv).r;
+}
+#endif
 
 vec3 zone_color_effects(vec3 color) {
-    const uint effects = pc.zone_effects.x;
-    const vec4 strength = vec4(effects & 255u, (effects >> 8) & 255u, (effects >> 16) & 255u, effects >> 24) / 255.0;
+    uint effects = pc.zone_effects.x;
+    vec4 strength = vec4(effects & 255u, (effects >> 8) & 255u, (effects >> 16) & 255u, effects >> 24) / 255.0;
     const vec3 mono = vec3(0.2125, 0.7154, 0.0721);
     if (strength.x > 0.0)
         color = mix(color, vec3(dot(color, mono)), strength.x);
     if (strength.y > 0.0) {
-        const uint tint = pc.zone_effects.z;
+        uint tint = pc.zone_effects.z;
         vec3 tint_rgb = vec3((tint >> 16) & 255u, (tint >> 8) & 255u, tint & 255u) / 255.0;
         color = mix(color, dot(color, mono) * tint_rgb, strength.y);
     }

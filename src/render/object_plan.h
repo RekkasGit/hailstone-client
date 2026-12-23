@@ -163,6 +163,10 @@ inline void object_caster_push(ObjectPush& pc, const ObjectPart& part, const Obj
     pc.fog.z = part.alpha_ref;
 }
 
+// `seed` (what the instance is) with where it stands, mixed so that signatures can be added up: submission order is
+// immaterial, but duplicates must still count and exchanging transforms between models must change the result.
+std::uint64_t object_placement_hash(std::uint64_t seed, const glm::mat4& transform);
+
 // What the casters draw into the cover map, as a number that changes when it does: the casters in the map's box, their
 // models and where they stand.
 std::uint64_t object_cover_signature(std::span<const ObjectPrepared> prepared, const SceneLighting& lighting);

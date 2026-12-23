@@ -166,23 +166,25 @@ void plan_object_layer_casters(std::span<const ObjectPrepared> prepared, const S
     }
 }
 
+std::uint64_t object_placement_hash(std::uint64_t seed, const glm::mat4& transform) {
+    std::uint64_t h = seed;
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r) {
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, &transform[c][r], sizeof(bits));
+            h = (h ^ bits) * 1099511628211ull;
+        }
+    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull;
+    h = (h ^ (h >> 27)) * 0x94d049bb133111ebull;
+    return h ^ (h >> 31);
+}
+
 std::uint64_t object_cover_signature(std::span<const ObjectPrepared> prepared, const SceneLighting& lighting) {
     const Box area = cover_box(lighting.cover, lighting.cover_params);
     std::uint64_t signature = 0;
     for (const ObjectPrepared& p : prepared) {
         if (!p.casts(true) || !boxes_overlap(sphere_box(p.bounds.center, p.bounds.radius), area)) continue;
-        std::uint64_t h = p.model->cover_id;
-        for (int c = 0; c < 4; ++c)
-            for (int r = 0; r < 4; ++r) {
-                std::uint32_t bits = 0;
-                std::memcpy(&bits, &p.transform[c][r], sizeof(bits));
-                h = (h ^ bits) * 1099511628211ull;
-            }
-        // Mix each placement before adding. Submission order is immaterial, but duplicates must still count and
-        // exchanging transforms between models must change the result.
-        h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull;
-        h = (h ^ (h >> 27)) * 0x94d049bb133111ebull;
-        signature += h ^ (h >> 31);
+        signature += object_placement_hash(p.model->cover_id, p.transform);
     }
     return signature;
 }

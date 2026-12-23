@@ -13,6 +13,7 @@ set(HAILSTONE_SHADER_RUN ${PROJECT_BINARY_DIR}/hailstone/shaders)
 # Files the shaders #include (GL_GOOGLE_include_directive): a change rebuilds every shader.
 set(HAILSTONE_SHADER_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lighting.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/light_grid.glsl
+                          ${CMAKE_CURRENT_SOURCE_DIR}/shaders/blade_shadow.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lawn_shape.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/local_light.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/texture_indexing.glsl
@@ -34,6 +35,9 @@ set(HAILSTONE_SHADER_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lighting.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/indirect.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ao_pack.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ao_half.glsl
+                          ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky_scatter.glsl
+                          ${CMAKE_CURRENT_SOURCE_DIR}/shaders/cloud_mask.glsl
+                          ${CMAKE_CURRENT_SOURCE_DIR}/shaders/zone_fog_span.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/motion.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/reactive.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coverage.glsl

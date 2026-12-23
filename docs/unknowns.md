@@ -221,6 +221,12 @@ Short entries stay on one line.
   - Settle: the same play as for Direct3D 12, on cards that stop at OpenGL 3.3 or 4.x. A driver reset matters most:
     only drivers that report one can recover from it.
 
+- **Metal** `player`
+  - Unknown: how the experimental renderer (docs/graphics.md "Metal") does in play. Its drawing test passes on GitHub's
+    Mac, a virtual GPU with a hidden window; nobody has seen the game with it.
+  - Settle: play on a Mac: Retina, resizing, full screen, zoning,
+    colours beside MoltenVK's.
+
 ## Experimental rendering presets
 
 - **Local light and environmental marks** `player`
@@ -239,8 +245,9 @@ Short entries stay on one line.
     with actual Hailstone materials, including frame time, resident memory and quality on other drivers.
 - **Adaptive culling and texture budgets** `player`
   - The live Plane of Knowledge measurement averaged 22 actor instances despite 401 zone spawns. Compare fixed
-    and adaptive selection in dense player crowds and on more drivers. Movement and frame caps affect the trial.
-    Check the combined texture budget and distant poses while zoning.
+    and adaptive selection in dense player crowds and on more drivers. Adaptive GPU culling weighs the triangles it
+    saves against two cost constants (`render/cull_choice.h`) measured on one card (RX 7900 GRE); other GPUs would
+    settle them. Check the combined texture budget and distant poses while zoning.
 - **Temporal lighting and reflections** `player`
   - Temporal lighting relies on the selected resolve. Check disocclusion, ghosting and reflected moving characters
     during play, including a renderer restart. The water view covers one height and only draws prepared actors.

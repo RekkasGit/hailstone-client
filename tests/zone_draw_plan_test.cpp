@@ -1,5 +1,8 @@
 #include <doctest/doctest.h>
 
+#include <array>
+#include <cstdint>
+#include <span>
 #include <vector>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -75,6 +78,53 @@ TEST_CASE("Zone draw plan: neighbouring chunks in view join into one run, and pl
     CHECK(runs[0].instance_count == 2);
     CHECK(runs[1].instance == 4);
     CHECK(runs[1].triangles() == 4);
+}
+
+TEST_CASE("Zone draw plan: a ground block at a coarser level draws that level's indices") {
+    ZoneDraw d = draw(ZonePass::Opaque);
+    d.first_chunk = 0;
+    d.chunk_count = 3;
+    d.box_min = {0, -1, -1};
+    d.box_max = {3, 1, 1};
+    std::vector<ZoneChunk> chunks{chunk(0, 0, 60, 0), chunk(0, 60, 60, 1), chunk(0, 120, 60, 2)};
+    // The first two are ground blocks 0 and 1, their level 1 and 2 indices after the draw's; the third is no ground.
+    chunks[0].cell = 0;
+    chunks[0].coarse = {IndexRange{180, 30}, IndexRange{240, 6}};
+    chunks[1].cell = 1;
+    chunks[1].coarse = {IndexRange{210, 30}, IndexRange{246, 6}};
+    std::vector<ZoneRun> runs;
+    std::vector<const ZoneChunk*> asked;
+    const auto keep = [&](const ZoneChunk& c) {
+        asked.push_back(&c);
+        return true;
+    };
+    const auto plan = [&](std::span<const std::uint8_t> levels) {
+        runs.clear();
+        asked.clear();
+        ZoneLod lod;
+        lod.ground_levels = levels;
+        zone_draw_runs(d, chunks, lod, {}, keep, [&](const ZoneRun& r) { runs.push_back(r); });
+    };
+    // No levels given (the draw-list modules): level 0 in one run.
+    plan({});
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0].index_count == 180);
+    // Neighbouring blocks at one level join.
+    const std::vector<std::uint8_t> same{1, 1}, mixed{2, 0};
+    plan(same);
+    REQUIRE(runs.size() == 2);
+    CHECK(runs[0].first_index == 180);
+    CHECK(runs[0].index_count == 60);
+    CHECK(runs[1].first_index == 120);
+    // The predicate is given the chunks themselves after the draw's box: the pre-pass takes their numbers from them.
+    REQUIRE(asked.size() == 4);
+    for (std::size_t i = 0; i < chunks.size(); ++i) CHECK(asked[i + 1] == &chunks[i]);
+    plan(mixed);
+    REQUIRE(runs.size() == 2);
+    CHECK(runs[0].first_index == 240);
+    CHECK(runs[0].index_count == 6);
+    CHECK(runs[1].first_index == 60);
+    CHECK(runs[1].index_count == 120);
 }
 
 TEST_CASE("Zone draw plan: blended chunks go back to front with either depth convention") {

@@ -564,11 +564,14 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [ ] Direct3D 12: play it on real Windows machines, then close the gaps in its table that matter (docs/unknowns.md
   "Experimental rendering").
 - [x] An experimental OpenGL renderer for Windows and Linux, with the same fallback (docs/graphics.md "OpenGL").
-- [ ] OpenGL: draw the grass, the target ring and the characters (`rhi::Flora`, `rhi::Rings`, `rhi::Actors`). It lost its
-  grass when the plants moved from the draw list into the module; its characters are still skinned on the CPU
-  (`PortableActors::draws`), the one place left that does, until it has `rhi::kDrawsActors`. The shared shaders read
+- [x] OpenGL: draw the grass and the target ring (`rhi::Flora`, `rhi::Rings`), in the browser too.
+- [x] An experimental Metal renderer for macOS, off by default (docs/graphics.md "Metal").
+- [ ] Metal: play with it on a Mac (docs/unknowns.md "Experimental rendering"), then decide whether macOS builds have it.
+- [ ] OpenGL and Metal: draw the characters as `rhi::Actors`. They are still skinned on the CPU
+  (`PortableActors::draws`), the one place left that does, until they have `rhi::kDrawsActors`. The shared shaders read
   storage buffers, which OpenGL 3.3 does not have.
-- [ ] A Metal renderer (pull request #513), once macOS has a maintainer.
+- [ ] Metal: draw the grass and the target ring (`rhi::Flora`, `rhi::Rings`), lost when the plants moved from the draw
+  list into the module.
 - [ ] Compare the 21 recovered Dranik's Catacombs A banner placements and their lighting with a reference.
   - Open: heightmap lighting colour, glow maps in the classic look, moving-camera reflections with TAA.
 - [x] Experimental GPU zone colour draws, hierarchical depth culling and distance bands on single-sample prepass depth.
@@ -1016,6 +1019,18 @@ The lists below name only what is still missing (checked against the registered 
   map and the minimap; the minimap's closer zoom steps (40 to 100).
 - [x] Spell Slot Details: damage per mana, the resist type, an item's proc rate and required level, the damage/delay
   ratio; the item window's generated effect slots follow the switch too.
+
+## Browser build (docs/web.md)
+- [x] The client compiled to WebAssembly, its zone viewer in Chromium on WebGL 2, reading the player's own folder.
+- [x] A gateway between the browser and a server's UDP (`web/serve.py`), and `platform::UdpSocket` over it; login and play.
+- [x] Resizing the page, full screen, a hidden tab, the clipboard, a lost gateway and 16 zones in a row in a browser.
+- [x] Crowds: characters drawn in batches by texture, skinned on the worker threads.
+- [ ] A real gamepad in a browser (only a made-up one was tried), and a session of several hours.
+- [ ] The gateway in front of players on other computers (HTTPS through a proxy, `--allow`): not tried.
+- [x] Remember the picked folder between visits where the browser can (Chromium's directory picker).
+- [ ] Memory: `render::Renderer` keeps a copy of every texture for a lost device. Measure the largest zones and raids.
+- [ ] Firefox, Safari and Windows: not tried.
+- [ ] `-DHAILSTONE_M2=OFF` does not link (any platform to be checked): `actor_draw.cpp` and `actor_layers.cpp` call M2 functions.
 
 ## Isometric camera (docs/isometric.md)
 - [x] The camera (type 7): pitch, field of view, free turn, zoom, easing; fog, far plane, region and shadow cascades measured from the player; `/camera`.

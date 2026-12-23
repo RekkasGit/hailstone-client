@@ -22,6 +22,8 @@
 #include "assets/texture.h"
 #include "assets/texture_overrides.h"
 #include "assets/zone_flora.h"
+#include "render/detail_reach.h"
+#include "render/ground_levels.h"
 #include "render/horizon.h"
 #include "render/light_grid.h"
 #include "render/lod_bands.h"
@@ -183,6 +185,7 @@ struct ZoneDraw {
     std::uint32_t first_chunk = 0; // its chunks in ZoneBuild::chunks
     std::uint32_t chunk_count = 0;
     bool wrote_depth = false; // the material had at least one run in this frame's depth prepass
+    bool skipped = false; // the pre-pass left out blocks of it this frame, for draw_depth_late
     glm::vec3 box_min{0.0f}, box_max{0.0f}; // round all of them: a draw wholly out of view tests no chunk
     // A replacement model's level of detail (render/lod_bands.h): its chunks show only within its band
     // (lod_shows).
@@ -190,6 +193,7 @@ struct ZoneDraw {
     // An instanced model's number + 1 (0: expanded geometry). A chunk uses all the draw's indices and
     // a consecutive range of placements starting at Chunk::instance.
     std::uint32_t instanced = 0;
+    std::int32_t ground = -1; // while building: the refined ground's coarser levels, -1 none
 };
 
 // Each draw's triangles in pieces of the zone with their bounding box, in draw order and, within a draw, in index
@@ -203,6 +207,11 @@ struct ZoneChunk {
     bool sways = false; // some of its vertices sway in the wind
     std::uint32_t instance = 0; // in the instance buffer (0: the identity, the zone's own geometry)
     std::uint32_t instance_count = 1; // neighbouring identical static props may share a culling box
+    DetailBox detail; // a detail layer's chunk: round its batches' boxes
+    // The ground block it stands in (ZoneBuild::ground_cells), and its indices at levels 1 and 2
+    // (render/ground_levels.h). Without levels they are its own.
+    std::uint32_t cell = kNoGroundCell;
+    std::array<IndexRange, 2> coarse{};
 };
 
 // An animated object's moving node (assets/object_animation.h): motion k (>= 1) is node motions[k - 1].node of
@@ -248,6 +257,7 @@ struct ZoneBuild {
     // (render/shadow_chunks.h): its chunks follow the draws' in `chunks`, its indices the draws'. Only its chunk
     // fields are set.
     ZoneDraw solid;
+    std::vector<GroundCell> ground_cells; // the blocks with refined ground, by ZoneChunk::cell
     struct Image {
         assets::Image image;
         TextureUse use = TextureUse::Data;

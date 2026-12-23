@@ -81,9 +81,10 @@ struct ZoneRun {
     std::uint32_t first_index = 0, index_count = 0, instance = 0, instance_count = 1;
     std::size_t triangles() const { return std::size_t{index_count / 3} * instance_count; }
 };
-// Whether chunk `c` continues `run`: the zone's own geometry end to end in the index buffer, or an instanced model's
+// Whether `c` (a chunk, or the run of one) continues `run`: the zone's own geometry end to end in the index buffer, or an instanced model's
 // next placement. Grows the run.
-inline bool zone_extends_run(const ZoneChunk& c, ZoneRun& run) {
+template <class Next>
+bool zone_extends_run(const Next& c, ZoneRun& run) {
     if (c.instance == 0 && run.instance == 0 && c.first_index == run.first_index + run.index_count) {
         run.index_count += c.index_count;
         return true;
@@ -103,6 +104,11 @@ struct ZoneLod {
     std::span<const glm::vec3> origins; // each instance's translation (ZoneGpuInstance's)
     glm::vec3 eye{0.0f};
     float scale = 1.0f; // the tree detail setting
+    // The level each ground block is drawn at (ZoneChunk::cell; render/ground_levels.h); empty: level 0 everywhere.
+    std::span<const std::uint8_t> ground_levels{};
+    std::uint8_t ground_level(const ZoneChunk& c) const {
+        return c.cell < ground_levels.size() ? ground_levels[c.cell] : std::uint8_t{0};
+    }
     bool shows(const ZoneDraw& d, const ZoneChunk& c, LodPick pick = {}) const {
         if (!d.lod.banded()) return true;
         const glm::vec3 at = c.instance < origins.size() ? origins[c.instance] : (c.box_min + c.box_max) * 0.5f;
@@ -114,7 +120,9 @@ std::vector<glm::vec3> zone_instance_origins(std::span<const ZoneGpuInstance> in
 
 // Draw `d`'s runs of the chunks that `keep` (a predicate on a ZoneChunk) passes and the level `pick` shows, in index
 // order, to `emit(const ZoneRun&)`. The draw's own box first: a draw wholly out of view tests no chunk. Skipping
-// chunks keeps the order of the rest, which the blended draws need.
+// chunks keeps the order of the rest, which the blended draws need. `keep` is given the chunk in `chunks` itself (a
+// caller may take its number from its address), or the draw's box with no indices. A ground block at a coarser level
+// (ZoneLod::ground_levels) draws that level's indices.
 template <class Keep, class Emit>
 void zone_draw_runs(const ZoneDraw& d, std::span<const ZoneChunk> chunks, const ZoneLod& lod, LodPick pick,
                     Keep&& keep, Emit&& emit) {
@@ -127,9 +135,12 @@ void zone_draw_runs(const ZoneDraw& d, std::span<const ZoneChunk> chunks, const 
     for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
         const ZoneChunk& c = chunks[i];
         if (!lod.shows(d, c, pick) || !keep(c)) continue;
-        if (run.index_count > 0 && zone_extends_run(c, run)) continue;
+        IndexRange range{c.first_index, c.index_count};
+        if (const std::uint8_t level = lod.ground_level(c); level > 0) range = c.coarse[level - 1];
+        const ZoneRun next{range.first, range.count, c.instance, c.instance_count};
+        if (run.index_count > 0 && zone_extends_run(next, run)) continue;
         if (run.index_count > 0) emit(run);
-        run = {c.first_index, c.index_count, c.instance, c.instance_count};
+        run = next;
     }
     if (run.index_count > 0) emit(run);
 }

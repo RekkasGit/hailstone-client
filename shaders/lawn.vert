@@ -126,10 +126,10 @@ vec3 blade_at(float sec, vec3 root, float height, float lean_turn, float lean, f
 }
 
 void main() {
-    const int pieces = max(int(pc.lod.y + 0.5), 1);
-    const int per_blade = (pieces - 1) * 6 + 3;
-    const int blade = int(uint(gl_VertexIndex) / uint(per_blade)); // unsigned: no signed divide (FXC X3556)
-    const int vertex = gl_VertexIndex - blade * per_blade;
+    int pieces = max(int(pc.lod.y + 0.5), 1);
+    int per_blade = (pieces - 1) * 6 + 3;
+    int blade = int(uint(gl_VertexIndex) / uint(per_blade)); // unsigned: no signed divide (FXC X3556)
+    int vertex = gl_VertexIndex - blade * per_blade;
 
     // The blade's own draws, from where the patch stands (the same blade every frame, in every draw) and its number.
     vec3 centre = i_position_turn.xyz;
