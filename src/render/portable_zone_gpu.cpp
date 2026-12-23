@@ -70,6 +70,7 @@ std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zo
         if (d.animated_cutout) gpu->cutouts.push_back({d.frame_delay_ms, d.frame_slots.size()});
     }
     gpu->moving_casters = zone_moving_casters(b.solid, b.draws, b.chunks);
+    gpu->blends_background = std::any_of(b.draws.begin(), b.draws.end(), zone_blends_background);
     std::vector<ZoneGpuVertex>().swap(b.vertices);
     std::vector<std::uint32_t>().swap(b.indices);
     std::vector<ZoneGpuInstance>().swap(b.instances);
@@ -138,21 +139,27 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
     choose_ground_levels(b.ground_cells, s.eye, s.view_proj, static_cast<float>(s.height), gpu.ground_limit,
                          gpu.ground_levels);
     const ZoneLod lod{gpu.origins, s.eye, s.lod_scale, gpu.ground_levels};
-    const auto add = [&](const ZoneDraw& d, const ZoneRun& r, const void* push, std::size_t bytes, ZonePass pass) {
+    const auto add = [&](const ZoneDraw& d, const ZoneRun& r, const void* push, std::size_t bytes, std::uint32_t pass) {
         auto& out = runs.emplace_back();
         out.first_index = r.first_index;
         out.index_count = r.index_count;
         out.first_instance = r.instance;
         out.instance_count = r.instance_count;
         std::memcpy(out.push, push, bytes);
-        out.pass = static_cast<std::uint32_t>(pass);
+        out.pass = pass;
         out.two_sided = d.two_sided ? 1u : 0u;
         out.front_ccw = d.front_ccw ? 1u : 0u;
     };
     bool water_copies = false;
+    // The depth pre-pass (ZoneRenderer::draw_depth), in the modern lighting: what it draws is coloured testing equal.
+    // reveal_discard's test (lighting.glsl): whether the isometric camera cuts this frame.
+    const bool prepass = s.modern && s.depth_prepass;
+    const bool cut = l.reveal_origin.w > 0.0f || l.reveal_roof.w > 0.0f;
     const auto scene_run = [&](const ZoneDraw& d, const ZoneRun& r, std::uint32_t copies) {
         const ZonePush push = zone_push(d, zone_draw_flags(d, s.unlit, copies), ms, s.lod_scale, s.relief);
-        add(d, r, &push, sizeof(push), zone_pipeline_pass(d, s.modern));
+        const bool equal = prepass && zone_in_depth_prepass(d);
+        add(d, r, &push, sizeof(push),
+            equal ? rhi::kZonePassEqual : static_cast<std::uint32_t>(zone_pipeline_pass(d, s.modern)));
         if (copies && d.liquid == ZoneLiquid::Water) water_copies = true;
     };
     // The scene's phases as ZoneRenderer::draw orders them (render/zone_draw_plan.h), the module's depth conventional.
@@ -176,6 +183,21 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
     z.opaque = phase(s.modern ? ZonePhase::Opaque : ZonePhase::All, 0);
     if (s.modern) z.translucent = phase(ZonePhase::Translucent, zone_flags::kWaterCopies);
     z.water_copies = water_copies ? 1u : 0u;
+    if (prepass) {
+        // The solid draws first (no pixel shader), so more of the cut-outs behind them fail the depth test before
+        // they are shaded; each at the level and in the chunks its colour pass draws.
+        const auto first = static_cast<std::uint32_t>(runs.size());
+        for (const bool solid : {true, false})
+            for (const auto& d : b.draws) {
+                if (!zone_in_prepass_round(d, solid, cut, s.hide_flames, false)) continue;
+                const ZonePush push = zone_push(d, zone_flags::kDepthOnlyFlags, ms, s.lod_scale, s.relief);
+                const auto pass = solid ? rhi::kZonePassDepthSolid : rhi::kZonePassDepth;
+                zone_draw_runs(d, b.chunks, lod, kSceneLod, seen,
+                               [&](const ZoneRun& r) { add(d, r, &push, sizeof(push), pass); });
+            }
+        z.depth = {first, static_cast<std::uint32_t>(runs.size()) - first};
+        z.colour_after_opaque = zone_colour_after_opaque(true, gpu.blends_background) ? 1u : 0u;
+    }
 
     // The sun's cascades (ZoneRenderer::draw_shadow): the untextured casters, then the textured ones.
     for (std::size_t c = 0; c < cascades; ++c) {
@@ -187,13 +209,13 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
         if (zone_shadow_solid(layer)) {
             const ZonePush push = zone_shadow_push(nullptr, layer, ms);
             zone_draw_runs(b.solid, b.chunks, lod, {}, keep,
-                           [&](const ZoneRun& r) { add(b.solid, r, &push, sizeof(push), ZonePass::Opaque); });
+                           [&](const ZoneRun& r) { add(b.solid, r, &push, sizeof(push), 0u); });
         }
         for (const auto& d : b.draws) {
             if (!zone_shadow_draw(d, layer)) continue;
             const ZonePush push = zone_shadow_push(&d, layer, ms);
             zone_draw_runs(d, b.chunks, lod, zone_shadow_lod(layer), keep,
-                           [&](const ZoneRun& r) { add(d, r, &push, sizeof(push), ZonePass::Opaque); });
+                           [&](const ZoneRun& r) { add(d, r, &push, sizeof(push), 0u); });
         }
         z.cascades[c] = {{first, static_cast<std::uint32_t>(runs.size()) - first}, view.x, view.y, view.width,
                          view.height};
@@ -213,7 +235,7 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
                                       daylight};
             zone_draw_runs(d, b.chunks, lod, kSceneLod,
                            [&](const ZoneChunk& c) { return zone_mirror_chunk(c, height, volume); },
-                           [&](const ZoneRun& r) { add(d, r, &push, sizeof(push), ZonePass::Opaque); });
+                           [&](const ZoneRun& r) { add(d, r, &push, sizeof(push), 0u); });
         }
         z.mirror = {first, static_cast<std::uint32_t>(runs.size()) - first};
         if (z.mirror.count) z.mirror_slot = gpu.mirror_slot;

@@ -414,7 +414,7 @@ struct Renderer::State {
             (z.motions && (!z.motion_bytes || z.motion_bytes % 16)) || !z.textures || !z.texture_count ||
             z.texture_count > Z::kMaxTextures || z.opaque_at > draws || z.translucent_at > draws ||
             z.opaque_at > z.translucent_at || !range(z.opaque) || !range(z.translucent) || !range(z.mirror) ||
-            z.water_copies > 1 || z.cascade_count > Z::kMaxCascades || (z.mirror.count && !effects) ||
+            !range(z.depth) || z.colour_after_opaque > 1 || (z.depth.count && !effects) || z.water_copies > 1 || z.cascade_count > Z::kMaxCascades || (z.mirror.count && !effects) ||
             z.mirror_slot >= z.texture_count || (z.cascade_count && (!effects || !effects->shadow_size)) ||
             (z.cascade_count && (!z.caster_scene || !z.caster_scene_bytes || z.caster_scene_bytes % 16 ||
                                  z.caster_scene_bytes > Z::kMaxSceneBytes)))
@@ -442,7 +442,7 @@ struct Renderer::State {
         const auto indices = x->data.size() / sizeof(std::uint32_t);
         for (std::uint32_t i = 0; i < z.run_count; ++i) {
             const auto& r = z.runs[i];
-            if (r.pass > 2 || r.two_sided > 1 || r.front_ccw > 1 || !r.instance_count ||
+            if (r.pass >= rhi::kZonePasses || r.two_sided > 1 || r.front_ccw > 1 || !r.instance_count ||
                 std::uint64_t{r.first_index} + r.index_count > indices ||
                 std::uint64_t{r.first_instance} + r.instance_count > instances)
                 return false;
@@ -455,7 +455,15 @@ struct Renderer::State {
                 }
             }
         }
-        return true;
+        // The pre-pass's runs draw depth alone, and only they; a scene's run draws colour.
+        const auto passes = [&](const rhi::ZoneRange& r, bool depth) {
+            for (std::uint32_t i = r.first; i < r.first + r.count; ++i) {
+                const auto pass = z.runs[i].pass;
+                if ((pass == rhi::kZonePassDepth || pass == rhi::kZonePassDepthSolid) != depth) return false;
+            }
+            return true;
+        };
+        return passes(z.depth, true) && passes(z.opaque, false) && passes(z.translucent, false);
     }
 
     // The objects' parts, buffers and textures, as the device names them, after the checks present made.

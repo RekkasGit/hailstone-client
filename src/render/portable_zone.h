@@ -44,6 +44,9 @@ struct PortableZoneScene {
     bool materials = false, atmosphere = false, reflections = false, cloud_shadows = false;
     bool relief = true, hide_flames = false, unlit = false;
     bool classic_smooth = false; // LightingMode::SmoothClassic (ZoneRenderer::set_classic_smooth)
+    // SceneOptions::depth_prepass: in the modern lighting the zone's opaque draws go into the depth first, then are
+    // coloured testing equal (rhi::Zone::depth), as ZoneRenderer::draw_depth and draw do.
+    bool depth_prepass = false;
     float lod_scale = 1.0f;
     // The scene's height in rendered pixels (PortableEffects::scene_pixels), for the ground's levels
     // (render/ground_levels.h); 0 draws level 0 everywhere.

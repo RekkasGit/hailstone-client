@@ -1572,10 +1572,7 @@ bool ZoneRenderer::start_early(const FrameInfo& frame) {
 }
 
 bool ZoneRenderer::in_prepass_round(const Draw& d, bool solid, bool cut) const {
-    if (d.flame && hide_flames_) return false;
-    if (!in_depth_prepass(d) || depth_is_solid(d.alpha_ref, d.lod.banded(), cut) != solid) return false;
-    // The colour pass tests equal: it must draw the same.
-    return show_distant_ || !(d.distant || d.land_trees);
+    return zone_in_prepass_round(d, solid, cut, hide_flames_, show_distant_);
 }
 
 void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,

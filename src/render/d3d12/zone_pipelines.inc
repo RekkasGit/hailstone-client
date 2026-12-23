@@ -27,6 +27,9 @@
 #include "dx12/zone_additive1.h"
 #include "dx12/zone_additive2.h"
 #include "dx12/zone_additive4.h"
+#include "dx12/zone_depth1.h"
+#include "dx12/zone_depth2.h"
+#include "dx12/zone_depth4.h"
 
 // The Scene block's copy in a slot: constant buffers start at multiples of 256 bytes.
 constexpr UINT kZoneSceneStride = (Zone::kMaxSceneBytes + 255) & ~255u;
@@ -36,9 +39,10 @@ struct ZonePipelines {
     enum : UINT { Push, Scene, Images, Grid, Copies, Shade, Parameters };
     static constexpr UINT kGridViews = 6, kCopyViews = 5, kShadeViews = 2;
     ComPtr<ID3D12RootSignature> root;
-    // The colour passes by pass (opaque, blended, additive), scene format (classic UNORM, modern HDR), sample count
-    // (1, 2, 4) and culling (cull()).
-    std::array<ComPtr<ID3D12PipelineState>, 3 * 2 * 3 * 3> programs;
+    // The scene's passes by pass (opaque, blended, additive, and the depth pre-pass's: rhi::kZonePassDepth,
+    // kZonePassDepthSolid and kZonePassEqual), scene format (classic UNORM, modern HDR), sample count (1, 2, 4) and
+    // culling (cull()).
+    std::array<ComPtr<ID3D12PipelineState>, kZonePasses * 2 * 3 * 3> programs;
     ComPtr<ID3D12PipelineState> shadow;
     // The reflection's, by a run's culling (cull()).
     std::array<ComPtr<ID3D12PipelineState>, 3> mirror;
@@ -168,12 +172,15 @@ struct ZonePipelines {
 
     static D3D12_SHADER_BYTECODE pixel(UINT pass, UINT samples) {
         // zone.frag's constants: the opaque pass's coverage over the scene's samples, a level of detail's fade by them
-        // in every pass.
-        static const D3D12_SHADER_BYTECODE table[3][3] = {
+        // in every pass. The pre-pass's zone_depth.frag takes the opaque pass's, so an edge covers the same samples;
+        // its solid draws have no pixel shader, and the colour over it is the opaque pass's.
+        static const D3D12_SHADER_BYTECODE table[4][3] = {
             {code(dxbc_zone_opaque1), code(dxbc_zone_opaque2), code(dxbc_zone_opaque4)},
             {code(dxbc_zone_blended1), code(dxbc_zone_blended2), code(dxbc_zone_blended4)},
-            {code(dxbc_zone_additive1), code(dxbc_zone_additive2), code(dxbc_zone_additive4)}};
-        return table[pass][samples / 2];
+            {code(dxbc_zone_additive1), code(dxbc_zone_additive2), code(dxbc_zone_additive4)},
+            {code(dxbc_zone_depth1), code(dxbc_zone_depth2), code(dxbc_zone_depth4)}};
+        if (pass == kZonePassDepthSolid) return {};
+        return table[pass == kZonePassEqual ? 0u : pass][samples / 2];
     }
 
     ID3D12PipelineState* ensure(ID3D12Device* device, UINT pass, bool modern, UINT samples, UINT culling) {
@@ -188,7 +195,14 @@ struct ZonePipelines {
         desc.RasterizerState.CullMode = culling ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
         desc.RasterizerState.FrontCounterClockwise = culling == 2 ? TRUE : FALSE;
         auto& color = desc.BlendState.RenderTarget[0];
-        if (pass != 0) {
+        if (pass == kZonePassDepth || pass == kZonePassDepthSolid) {
+            // ZoneRenderer::create_pipelines's pre-pass: depth alone, with the colour target bound and written none.
+            color.RenderTargetWriteMask = 0;
+        } else if (pass == kZonePassEqual) {
+            // The colour over it: the depth is already the nearest, so test equal and write none.
+            desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+            desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
+        } else if (pass != 0) {
             // ZoneRenderer::create_pipelines: blended straight alpha, additive one plus one; neither writes depth.
             desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
             color.BlendEnable = TRUE;

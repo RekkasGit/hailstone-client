@@ -190,6 +190,24 @@ void zone_phase_walk(std::span<const ZoneDraw* const> order, std::span<const Zon
     for (; it != order.end(); ++it) ordinary(**it);
 }
 
+// The depth pre-pass (ZoneRenderer::draw_depth, SceneOptions::depth_prepass), in the modern lighting: the opaque and
+// alpha-tested draws (zone_in_depth_prepass) into the scene's depth, then their colour tested equal, writing none.
+// Whether zone_depth.frag would keep every pixel of a draw: no alpha test (a NaN reference tests nothing), no fading
+// level of detail, and no isometric cut this frame (`cut`). The pre-pass draws such a draw with no pixel shader, and
+// all of them first, so more of the cut-outs behind them fail the depth test before they are shaded.
+inline bool zone_depth_is_solid(float alpha_ref, bool banded, bool cut) { return !(alpha_ref > 0.0f) && !banded && !cut; }
+// Whether the pre-pass's round of solid (or other) draws draws `d`: not a flame the fire renderer draws
+// (`hide_flames`), and only what the colour pass draws, which tests equal (`show_distant`: the land round the zone).
+inline bool zone_in_prepass_round(const ZoneDraw& d, bool solid, bool cut, bool hide_flames, bool show_distant) {
+    if (d.flame && hide_flames) return false;
+    if (!zone_in_depth_prepass(d) || zone_depth_is_solid(d.alpha_ref, d.lod.banded(), cut) != solid) return false;
+    return show_distant || !(d.distant || d.land_trees);
+}
+// Whether the opaque phase's colour may come after the opaque objects and characters: over the pre-pass it tests
+// equal and writes no depth, so what covers the zone fails the test and is not shaded. Not where the details blend
+// over the background (zone_blends_background): they write no depth, and an object behind one would gain its blend.
+inline bool zone_colour_after_opaque(bool prepass, bool blends_background) { return prepass && !blends_background; }
+
 // The shadow passes (ZoneRenderer::draw_shadow): layer `layer` is a sun cascade (below kShadowCascades), the cover
 // map (kCoverLayer) or the water map (kWaterLayer). The untextured casters (ZoneBuild::solid) go into every layer but
 // the water map; then, with their textures, the draws zone_shadow_draw passes, at the level zone_shadow_lod picks.

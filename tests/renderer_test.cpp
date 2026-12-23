@@ -2485,6 +2485,47 @@ TEST_CASE("Portable renderer zone: a module that draws the zone gets the Vulkan 
         // Its height for the reflection is the water's (the build's own water draws).
         CHECK(scene.water_height(glm::mat4(1), glm::vec3(0, 0, 2)).value_or(0.0f) == doctest::Approx(0.5f));
     }
+    SUBCASE("modern with the depth pre-pass: the floor's depth first, its colour tested equal after the characters") {
+        lighting.params.x = 1.0f;
+        frame.modern = true;
+        frame.depth_prepass = true;
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        REQUIRE(z->depth.count == 1); // the floor, solid; neither the glass nor the water
+        CHECK(z->runs[z->depth.first].pass == kZonePassDepthSolid);
+        REQUIRE(z->opaque.count == 1);
+        CHECK(z->runs[z->opaque.first].pass == kZonePassEqual);
+        CHECK(z->runs[z->opaque.first].index_count == z->runs[z->depth.first].index_count);
+        CHECK(z->colour_after_opaque == 1);
+        CHECK(z->translucent.count == 2); // as without it
+        Effects fx{};
+        REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+        CHECK(r.zone->depth.count == 1);
+        // The host refuses a colour run among the depth runs, and a depth run among the scene's.
+        auto bad = *z;
+        auto runs = std::vector<ZoneRun>(z->runs, z->runs + z->run_count);
+        bad.runs = runs.data();
+        runs[z->depth.first].pass = 0;
+        CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, &bad),
+                        std::invalid_argument);
+        runs[z->depth.first].pass = kZonePassDepthSolid;
+        runs[z->opaque.first].pass = kZonePassDepth;
+        CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, &bad),
+                        std::invalid_argument);
+        runs[z->opaque.first].pass = kZonePassEqual;
+        // Without effects (the classic scene) there is no pre-pass.
+        CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, &bad),
+                        std::invalid_argument);
+        REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, &bad));
+    }
+    SUBCASE("classic with the pre-pass asked: none") {
+        frame.depth_prepass = true;
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        CHECK(z->depth.count == 0);
+        CHECK(z->colour_after_opaque == 0);
+        CHECK(z->runs[z->opaque.first].pass == 0);
+    }
 }
 
 TEST_CASE("Portable renderer zone: far Smooth Ground is drawn at its coarser levels, as the Vulkan renderer draws it") {

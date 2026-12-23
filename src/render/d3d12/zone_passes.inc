@@ -8,7 +8,7 @@
 
 void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     zone_ = nullptr;
-    zone_opaque_drawn_ = zone_copied_ = zone_translucent_drawn_ = false;
+    zone_opaque_drawn_ = zone_colour_drawn_ = zone_copied_ = zone_translucent_drawn_ = false;
     const Zone* z = frame.zone;
     if (!z || !z->run_count) return;
     if (!actor_supported_) {
@@ -35,7 +35,8 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
         z->scene_bytes > Zone::kMaxSceneBytes || (z->motions && (!z->motion_bytes || z->motion_bytes % 16)) ||
         !z->textures || !z->texture_count || z->texture_count > Zone::kMaxTextures || z->opaque_at > frame.count ||
         z->translucent_at > frame.count || z->opaque_at > z->translucent_at || !range(z->opaque) ||
-        !range(z->translucent) || !range(z->mirror) || z->cascade_count > Zone::kMaxCascades ||
+        !range(z->translucent) || !range(z->mirror) || !range(z->depth) || z->colour_after_opaque > 1 ||
+        (z->depth.count && !frame.effects) || z->cascade_count > Zone::kMaxCascades ||
         (z->mirror.count && !frame.effects) || z->mirror_slot >= z->texture_count ||
         (z->cascade_count && (!frame.effects || !frame.effects->shadow_size || !z->caster_scene ||
                               !z->caster_scene_bytes || z->caster_scene_bytes % 16 ||
@@ -51,7 +52,7 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     const UINT64 instance_count = instances.size / Zone::kInstanceBytes;
     for (UINT i = 0; i < z->run_count; ++i) {
         const auto& run = z->runs[i];
-        if (run.pass > 2 || run.two_sided > 1 || run.front_ccw > 1 || !run.instance_count || UINT64{run.first_index} + run.index_count > indices.size / sizeof(UINT) ||
+        if (run.pass >= kZonePasses || run.two_sided > 1 || run.front_ccw > 1 || !run.instance_count || UINT64{run.first_index} + run.index_count > indices.size / sizeof(UINT) ||
             UINT64{run.first_instance} + run.instance_count > instance_count)
             fail("invalid zone run");
     }
@@ -64,7 +65,7 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     }
 
     const bool modern = frame.effects != nullptr;
-    for (const auto* r : {&z->opaque, &z->translucent})
+    for (const auto* r : {&z->opaque, &z->translucent, &z->depth})
         for (UINT i = r->first; i < r->first + r->count; ++i)
             zone_pipelines_.ensure(device_.Get(), z->runs[i].pass, modern, samples, ZonePipelines::cull(z->runs[i]));
     if (z->cascade_count) zone_pipelines_.ensure_shadow(device_.Get());

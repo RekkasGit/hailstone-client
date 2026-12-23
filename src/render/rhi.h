@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 26; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 27; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -239,7 +239,7 @@ struct ZoneRun {
     // The push block: render::ZonePush (zone.frag's) for a scene run, render::zone_shadow_push's for a cascade's, the
     // mirror's (its view, plane and slot, daylight) for the reflection's.
     std::uint32_t push[32]{};
-    std::uint32_t pass = 0; // the scene's pipeline: 0 opaque (depth written), 1 blended, 2 additive
+    std::uint32_t pass = 0; // the scene's pipeline: 0 opaque (depth written), 1 blended, 2 additive, or kZonePass*
     std::uint32_t two_sided = 0; // no culling; else the back faces culled
     std::uint32_t front_ccw = 0; // the front faces wound counter-clockwise (the EQG meshes'), else clockwise
     std::uint32_t reserved = 0;
@@ -247,6 +247,9 @@ struct ZoneRun {
 struct ZoneRange {
     std::uint32_t first = 0, count = 0; // into Zone::runs
 };
+// The depth pre-pass's runs (Zone::depth: zone_depth.frag, no colour; with no pixel shader where it would keep every
+// pixel), and an opaque run over it (zone.frag testing depth equal, writing none).
+inline constexpr std::uint32_t kZonePassDepth = 3, kZonePassDepthSolid = 4, kZonePassEqual = 5, kZonePasses = 6;
 // A sun cascade's casters (zone_shadow.vert reads the cascade's matrix from the scene block, push tex2.w its number),
 // drawn into the shadow atlas within its scissor (top-left atlas pixels), as Actors::cascades.
 struct ZoneCascade {
@@ -289,6 +292,12 @@ struct Zone {
     ZoneRange opaque, translucent;
     std::uint32_t opaque_at = 0, translucent_at = 0;
     std::uint32_t water_copies = 0;
+    // The depth pre-pass (render/zone_draw_plan.h zone_in_prepass_round): its runs (kZonePassDepthSolid ones first,
+    // then kZonePassDepth) where the opaque runs would go, before draws[opaque_at]; the opaque runs it covers are
+    // kZonePassEqual. With `colour_after_opaque` the opaque runs go after the characters' opaque parts instead (their
+    // equal test fails where something nearer covers them), else at opaque_at after the depth.
+    ZoneRange depth;
+    std::uint32_t colour_after_opaque = 0;
     // The sun's shadow (with Effects::shadow_size) and the reflection (with Frame::effects).
     ZoneCascade cascades[kMaxCascades]{};
     std::uint32_t cascade_count = 0;

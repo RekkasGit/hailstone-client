@@ -80,11 +80,22 @@ bool Renderer::scene_hooks(UINT index) {
             draw(part);
         });
     };
-    if (zone_ && !zone_opaque_drawn_ && index >= zone_->opaque_at) {
+    // The zone's colour: at its place among the opaque draws, or over its pre-pass after the opaque objects and
+    // characters (rhi::Zone::colour_after_opaque), where what covers it fails its equal test and is not shaded.
+    const auto zone_colour = [&] {
         hook("zone opaque", zone_->opaque.count);
         if (zone_->opaque.count) split(zone_->opaque, [&](const ZoneRange& r) { draw_zone(r); });
-        zone_opaque_drawn_ = ran = true;
+        zone_colour_drawn_ = ran = true;
         gpu_mark("zone");
+    };
+    if (zone_ && !zone_opaque_drawn_ && index >= zone_->opaque_at) {
+        if (zone_->depth.count) {
+            hook("zone depth", zone_->depth.count);
+            split(zone_->depth, [&](const ZoneRange& r) { draw_zone(r); });
+            gpu_mark("zone depth prepass");
+        }
+        zone_opaque_drawn_ = ran = true;
+        if (!zone_->colour_after_opaque) zone_colour();
     }
     if (objects_ && !objects_opaque_drawn_ && index >= objects_->opaque_at) {
         hook("objects opaque", objects_->opaque.count);
@@ -104,6 +115,9 @@ bool Renderer::scene_hooks(UINT index) {
         actors_opaque_drawn_ = ran = true;
         gpu_mark("actors");
     }
+    if (zone_ && zone_opaque_drawn_ && !zone_colour_drawn_ && (!objects_ || objects_opaque_drawn_) &&
+        (!actors_ || actors_opaque_drawn_))
+        zone_colour();
     if (rings_ && !rings_drawn_ && index >= rings_->draw_at) {
         hook("rings");
         draw_rings();

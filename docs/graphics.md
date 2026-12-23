@@ -99,7 +99,7 @@ What it leaves out or does more simply:
 
 | Area | With Direct3D 12 |
 | --- | --- |
-| Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light, no depth pre-pass or zone light pass |
+| Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light, no zone light pass. The depth pre-pass as with Vulkan ("Depth pre-pass") |
 | Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
@@ -1450,6 +1450,14 @@ pixel is shaded once.
   greater-or-equal; it now goes to the zone, whose equal test passes there too, and to a blended overlay on it.
 - A zone builds both pipelines either way, so the switch needs no reload. Without the optional shader the zone draws
   the single pass, with a log warning.
+- The Direct3D 12 module draws it the same way, under the same switch (`PortableZoneScene::depth_prepass`): the client
+  plans the pre-pass's runs with the Vulkan renderer's rules (`render/zone_draw_plan.h` `zone_in_prepass_round`,
+  `zone_colour_after_opaque`) into `rhi::Zone::depth` (the solid ones first, `rhi::kZonePassDepthSolid` with no
+  pixel shader, then `kZonePassDepth` with `zone_depth.frag`), and marks the opaque runs it covers
+  `kZonePassEqual`. The module draws the depth where the zone's opaque runs went, and their colour after the opaque
+  objects and characters when `rhi::Zone::colour_after_opaque` (`d3d12/ring_passes.inc`), else right after the depth.
+  It has no GPU culling, world decals or isometric silhouette, so neither the pre-pass's two rounds nor the late
+  colour's exceptions for those apply. The performance window's "GPU passes" show it as "zone depth prepass".
 
 #### The zone's light pass
 

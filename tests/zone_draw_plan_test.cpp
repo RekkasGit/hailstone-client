@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -224,4 +225,39 @@ TEST_CASE("Zone draw plan: the sun casters that move, and those that sway only w
     REQUIRE(plants.swaying.size() == 1);
     CHECK_FALSE(plants.in(view(-3.0f, 2.0f), calm));
     CHECK(plants.in(view(-3.0f, 2.0f), windy));
+}
+
+TEST_CASE("Zone draw plan: the depth pre-pass takes the opaque draws, the solid ones in a round of their own") {
+    ZoneDraw ground = draw(ZonePass::Opaque);
+    ZoneDraw leaves = draw(ZonePass::Opaque);
+    leaves.alpha_ref = 0.5f;
+    ZoneDraw tree = draw(ZonePass::Opaque);
+    tree.lod.far = 300.0f; // a fading level of detail decides discards
+    const ZoneDraw glass = draw(ZonePass::Blended);
+    const ZoneDraw water = draw(ZonePass::Opaque, zone_mode::kWater, ZoneLiquid::Water);
+    ZoneDraw flame = draw(ZonePass::Opaque);
+    flame.flame = true;
+    ZoneDraw distant = draw(ZonePass::Opaque);
+    distant.distant = true;
+    CHECK(zone_in_prepass_round(ground, true, false, false, false));
+    CHECK_FALSE(zone_in_prepass_round(ground, false, false, false, false));
+    CHECK(zone_in_prepass_round(leaves, false, false, false, false));
+    CHECK(zone_in_prepass_round(tree, false, false, false, false));
+    // The isometric camera's cut decides discards everywhere: nothing is solid.
+    CHECK(zone_in_prepass_round(ground, false, true, false, false));
+    CHECK_FALSE(zone_in_prepass_round(ground, true, true, false, false));
+    for (const bool solid : {true, false}) {
+        CHECK_FALSE(zone_in_prepass_round(glass, solid, false, false, false));
+        CHECK_FALSE(zone_in_prepass_round(water, solid, false, false, false));
+    }
+    // A flame the fire renderer draws, and the land round the zone where its colour is not drawn: neither.
+    CHECK(zone_in_prepass_round(flame, true, false, false, false));
+    CHECK_FALSE(zone_in_prepass_round(flame, true, false, true, false));
+    CHECK_FALSE(zone_in_prepass_round(distant, true, false, false, false));
+    CHECK(zone_in_prepass_round(distant, true, false, false, true));
+    CHECK(zone_depth_is_solid(std::numeric_limits<float>::quiet_NaN(), false, false));
+    // The colour after the characters only over the pre-pass, and not where details blend over the background.
+    CHECK(zone_colour_after_opaque(true, false));
+    CHECK_FALSE(zone_colour_after_opaque(true, true));
+    CHECK_FALSE(zone_colour_after_opaque(false, false));
 }

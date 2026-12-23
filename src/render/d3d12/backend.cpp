@@ -592,7 +592,9 @@ private:
     void draw_zone_mirror(const Slot& slot);
     ZonePipelines zone_pipelines_;
     const Zone* zone_ = nullptr; // this frame's, until drawn
-    bool zone_opaque_drawn_ = false, zone_copied_ = false, zone_translucent_drawn_ = false;
+    // zone_opaque_drawn_: the zone's place among the opaque draws passed (its pre-pass's depth, and its colour unless
+    // that goes after the characters, rhi::Zone::colour_after_opaque); zone_colour_drawn_: its opaque colour.
+    bool zone_opaque_drawn_ = false, zone_colour_drawn_ = false, zone_copied_ = false, zone_translucent_drawn_ = false;
     bool zone_refusal_logged_ = false;
     std::array<std::array<UINT64, Zone::kMaxTextures>, kFrames> zone_images_{}; // each slot's textures' views
     std::array<UINT, kFrames> zone_image_counts_{};
