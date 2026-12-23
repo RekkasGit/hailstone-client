@@ -336,8 +336,8 @@ void PortableZone::append(std::vector<rhi::Draw>& draws, const glm::mat4& vp, co
     for (const auto& entry : d.translucent) draw(*entry.batch);
 }
 
-bool PortableZone::shadow_casters_move(const Frustum& view, const glm::vec4& wind) const {
-    return !gpu_ || gpu_->moving_casters.in(view, wind);
+ShadowMotion PortableZone::shadow_casters_move(const Frustum& view, const glm::vec4& wind) const {
+    return gpu_ ? gpu_->moving_casters.motion(view, wind) : ShadowMotion::Busy;
 }
 
 bool PortableZone::set_shadow_time(double seconds) {

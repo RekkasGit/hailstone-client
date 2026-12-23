@@ -570,7 +570,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
       Vulkan's GPU cycles (after `HAILSTONE_FXC`).
     - [x] Ground that reads its own detail layers (`render/ground_layers.h`, `zone.frag` `kGroundLayers`): the
       layers are no longer drawn over it (Jaggedpine's zone pass 0.94 -> 0.49 ms with Vulkan).
-    - [ ] Swaying plants' sun cascades drawn every few frames (`ShadowMotion`): the module treats swaying as busy.
+    - [x] Swaying plants' sun cascades drawn every few frames (`ShadowMotion::Sway`), at the wind's pace.
     - [ ] Characters wholly behind a wall not drawn while the view stands still (`render/depth_tiles.h`).
     - [ ] The clouds' mask of the tiles that show sky; the clouds are marched over the whole image.
     - [ ] The sun shafts in passes of their own; the post pass marches them at full size.

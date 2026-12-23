@@ -106,7 +106,7 @@ What it leaves out or does more simply:
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground (footprints, ripples: the client writes them, the module draws none) or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No 3D item previews. Nameplates are hidden by the cached line of sight, not by depth. The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
-| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The zone is culled on the CPU alone, without Vulkan's GPU visibility culling, and without texture streaming (every texture whole); characters animate at full rate however far (no animation detail by distance), and those wholly behind a wall are drawn (no depth tiles, `render/depth_tiles.h`). A sun cascade where only plants sway is drawn every frame, not every few. Back faces are culled per draw as with Vulkan (the zone's runs, the characters' and objects' parts) |
+| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The zone is culled on the CPU alone, without Vulkan's GPU visibility culling, and without texture streaming (every texture whole); characters animate at full rate however far (no animation detail by distance), and those wholly behind a wall are drawn (no depth tiles, `render/depth_tiles.h`). Back faces are culled per draw as with Vulkan (the zone's runs, the characters' and objects' parts) |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
 (docs/research/device-loss.md). The exceptions are each frame's own buffers (`rhi::BufferKind::FrameVertex` and
@@ -2562,8 +2562,10 @@ map and the view it was drawn with, and the shaders read it with that view. A ma
   so does a classic frame, and an atlas the module had to make again is cleared whole. OpenGL clears its atlas every
   frame and draws every cascade.
 - What stands in a kept view is asked as the Vulkan renderer asks it (`PortableEffects::CasterQuery`, given by the
-  client): a character posed within the shadow clip makes it busy (`PortableActors::casts_in`), so does a moving or,
-  with wind, swaying caster of the zone (`render::ZoneMovingCasters`, shared with `ZoneRenderer`), and the placed
+  client): a character posed within the shadow clip makes it busy (`PortableActors::casts_in`), so does a moving
+  caster of the zone, while one where only plants sway in the wind is a swaying cascade, drawn at the wind's pace as
+  with Vulkan (`render::ZoneMovingCasters::motion`, shared with `ZoneRenderer`; the scene clock's step is the frame's
+  seconds for that pace), and the placed
   objects give its signature (`render::object_shadow_signature`; `PortableObjects::shadow_signature` reads the frame's
   placements before they are planned). An animated cut-out's next frame draws them all afresh
   (`PortableZone::set_shadow_time`). There are no characters drawn over the kept maps, so a cascade a character

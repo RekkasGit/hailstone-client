@@ -162,8 +162,10 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                 keep, renderer ? renderer->shadow_epoch() : 0,
                 [zone, characters, objects, wind, seconds](const render::Frustum& view) {
                     render::ShadowCasters out;
-                    out.motion = render::busy_or_none((characters && characters->casts_in(view)) ||
-                                                      (zone && zone->shadow_casters_move(view, wind)));
+                    // The strongest motion counts: a character makes it busy, swaying plants alone keep its pace.
+                    out.motion = characters && characters->casts_in(view) ? render::ShadowMotion::Busy
+                                 : zone                                   ? zone->shadow_casters_move(view, wind)
+                                                                          : render::ShadowMotion::None;
                     out.still = objects ? objects->portable_shadow_signature(view, seconds) : 0;
                     return out;
                 });

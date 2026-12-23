@@ -219,12 +219,18 @@ TEST_CASE("Zone draw plan: the sun casters that move, and those that sway only w
     const glm::vec4 calm(0.0f), windy(0.0f, 0.0f, 1.0f, 0.0f);
     CHECK(casters.in(view(9.0f, 12.0f), calm));
     CHECK_FALSE(casters.in(view(-3.0f, 2.0f), windy)); // the still solid block
+    CHECK(casters.motion(view(9.0f, 12.0f), calm) == ShadowMotion::Busy);
+    CHECK(casters.motion(view(-3.0f, 2.0f), windy) == ShadowMotion::None);
 
     chunks[0].sways = true; // a swaying plant among the solid casters
     const auto plants = zone_moving_casters(solid, draws, chunks);
     REQUIRE(plants.swaying.size() == 1);
     CHECK_FALSE(plants.in(view(-3.0f, 2.0f), calm));
     CHECK(plants.in(view(-3.0f, 2.0f), windy));
+    // For the kept cascades (both renderers): plants alone sway, a moving part with them is busy.
+    CHECK(plants.motion(view(-3.0f, 2.0f), calm) == ShadowMotion::None);
+    CHECK(plants.motion(view(-3.0f, 2.0f), windy) == ShadowMotion::Sway);
+    CHECK(plants.motion(view(-3.0f, 12.0f), windy) == ShadowMotion::Busy);
 }
 
 TEST_CASE("Zone draw plan: the depth pre-pass takes the opaque draws, the solid ones in a round of their own") {

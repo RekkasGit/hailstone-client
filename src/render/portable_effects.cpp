@@ -270,7 +270,12 @@ const rhi::Effects* PortableEffects::compose(
         // A kept one has the view its quarter was drawn with.
         const std::uint64_t contents =
             (std::uint64_t{reinterpret_cast<std::uintptr_t>(&zone)} * 1099511628211ull) ^ shadow_contents_;
-        const auto drawn = shadow_cache_.plan(maps, light.to_light, tile, contents, casters);
+        // The wind sets a swaying cascade's pace, counted in seconds (the scene clock's step since the last frame;
+        // none on a jump, which leaves the average as it was), as SunShadows::plan gives it.
+        const double step = shadow_seconds_ >= 0.0 ? seconds - shadow_seconds_ : 0.0;
+        shadow_seconds_ = seconds;
+        const float frame_dt = step > 0.0 && step < 1.0 ? static_cast<float>(step) : 0.0f;
+        const auto drawn = shadow_cache_.plan(maps, light.to_light, tile, contents, casters, light.wind.z, frame_dt);
         if (shadow_cache_.enabled())
             for (std::uint32_t c = 0; c < kShadowCascades; ++c) {
                 if (!(drawn & (1u << c))) continue;

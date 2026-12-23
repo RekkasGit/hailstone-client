@@ -143,6 +143,7 @@ private:
     std::uint64_t shadow_contents_ = 0; // keep_shadows' contents, with the zone compose is given
     CasterQuery shadow_casters_;         // keep_shadows' casters
     std::array<ShadowSettle, kShadowCascades> shadow_settle_{}; // the placed objects in each kept view
+    double shadow_seconds_ = -1.0; // compose's clock at its last sun shadow: the frame's seconds, for the sway pace
     std::optional<MirrorView> mirror_view_;
     std::uint32_t blended_begin_ = 0;
     std::uint32_t prefix() const { return effects_.shadow_count + effects_.reflection_count; }

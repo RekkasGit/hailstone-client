@@ -257,6 +257,9 @@ struct ZoneMovingCasters {
     // Whether one in `view` moves this frame: the swaying ones only with wind (`wind`.z above 0; zone_shadow.vert moves
     // them only then, lighting.glsl wind_offset).
     bool in(const Frustum& view, const glm::vec4& wind) const;
+    // What moves in `view` for the sun cascades kept between frames (render/shadows.h): Busy with a moving one in it,
+    // Sway with only swaying ones moving, else None (both renderers').
+    ShadowMotion motion(const Frustum& view, const glm::vec4& wind) const;
 };
 // Those of `solid` (ZoneBuild::solid) and of the textured casters among `draws`.
 ZoneMovingCasters zone_moving_casters(const ZoneDraw& solid, std::span<const ZoneDraw> draws,

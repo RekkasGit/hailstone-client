@@ -173,4 +173,10 @@ bool ZoneMovingCasters::in(const Frustum& view, const glm::vec4& wind) const {
            (wind.z > 0.0f && std::any_of(swaying.begin(), swaying.end(), seen));
 }
 
+ShadowMotion ZoneMovingCasters::motion(const Frustum& view, const glm::vec4& wind) const {
+    const auto seen = [&](const Box& box) { return box_in_frustum(view, box); };
+    if (std::any_of(moving.begin(), moving.end(), seen)) return ShadowMotion::Busy;
+    return in(view, wind) ? ShadowMotion::Sway : ShadowMotion::None;
+}
+
 } // namespace hailstone::render

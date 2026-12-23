@@ -847,6 +847,15 @@ TEST_CASE("Portable effects: a kept cascade is drawn again when what stands in i
     settle(4);
     CHECK(keep() == 15u);
     CHECK(keep() == 15u);
+    // Only plants sway in it: the nearest on its turns (kShadowSwayInterval), not every frame, as with Vulkan.
+    stands.motion = render::ShadowMotion::Sway;
+    int near_kept = 0, near_drawn = 0;
+    for (int i = 0; i < 8; ++i) ++((keep() & 1u) ? near_kept : near_drawn);
+    CHECK(near_kept > 0);
+    CHECK(near_drawn > 0);
+    stands.motion = render::ShadowMotion::None;
+    settle(16);
+    CHECK(keep() == 15u);
     // A character walks in it: the near ones every frame, the far ones on their turns.
     stands.motion = render::ShadowMotion::Busy;
     for (int i = 0; i < 8; ++i) CHECK((keep() & 3u) == 0u);
