@@ -44,6 +44,11 @@ is a sorted vector of fragment indices, which makes every parsed WLD smaller.
     index.
   - A blob found on disk is hashed once per instance before mapping (`load`), or compared with the caller's bytes
     (`store`). A blob this instance wrote is trusted.
+  - An inflated character WLD is hashed once per opened archive: its loader keeps the key (`stored_once`), and a WLD
+    decoded again after it was released (the 128 MiB decode budget) is taken by that key (`find`), without inflating
+    or hashing it. When the blob is gone it is inflated, hashed and stored again. The key stands for
+    the bytes first read, which the archive's index was made from; a changed file is opened as another archive with
+    new loaders.
   - A blob that fails is never replaced (another client may map it); the load is private until a trim removes it.
 - **Bounded wait.** A client that finds another publishing waits at most 250 ms, then loads privately.
 - **Private by default.** The directory must be owned by the user and private (0700, or a protected DACL naming only

@@ -738,11 +738,13 @@ std::shared_ptr<const CharacterArchive> load_character_archive(const GameDir& ga
     for (const auto& member : out->archive->names()) {
         if (!member.ends_with(".wld")) continue;
         auto source = out->archive;
-        out->wlds.push_back(wld::WldFile::deferred([source, member, cache]() -> ImmutableFileBytes {
+        // Decoded again whenever its room is needed: the member is unpacked and hashed only the first time. The key
+        // stands for the bytes this archive's index was made from; a changed file is another archive, with its own.
+        out->wlds.push_back(wld::WldFile::deferred(stored_once(cache, [source, member] {
             auto bytes = source->read(member);
             if (!bytes) throw std::runtime_error("missing character WLD " + member);
-            return cache ? cache->store(std::move(*bytes)) : ImmutableFileBytes::owned(std::move(*bytes));
-        }, source->label() + ":" + member));
+            return std::move(*bytes);
+        }), source->label() + ":" + member));
     }
     return out;
 }

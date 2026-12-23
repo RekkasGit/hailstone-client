@@ -307,7 +307,8 @@ What it shares:
 Model geometry, collision, other inflated members, textures and game state stay per client.
 
 Cache files are named by their content's SHA-256, written once (0400 on POSIX) and never changed. A client checks a
-file it did not write once before trusting it, and loads privately (as with the cache off) when the cache cannot
+file it did not write once before trusting it, asks for a character WLD it decodes again by its key, without inflating
+and hashing it once more, and loads privately (as with the cache off) when the cache cannot
 serve: unavailable, unsafe permissions or links, a damaged file, a full budget, or another client publishing for more
 than 250 ms.
 
@@ -321,8 +322,8 @@ deletes the cache's files (finished and temporary) and removes the key, whatever
 another running client maps stays on Windows; on Linux and macOS only its name goes, as with a trim. The log says
 whether all of it went (`app/shared_memory_options.h`, `SharedFileCache::clear`).
 
-The performance window (Ctrl+Shift+P) shows the mapped backing and the cache's hit, build, fallback and eviction
-counts (mapped bytes are address space, not resident memory). Design and measurements:
+The performance window (Ctrl+Shift+P) shows the mapped backing and the cache's hit, build, fallback, eviction
+and hash counts (mapped bytes are address space, not resident memory). Design and measurements:
 [Shared asset memory](research/shared-asset-memory.md). The Windows experiment that shares GPU textures is in
 [graphics.md](graphics.md#shared-gpu-textures-experimental-windows).
 
