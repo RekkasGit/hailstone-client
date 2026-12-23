@@ -101,11 +101,12 @@ What it leaves out or does more simply:
 | Area | With Direct3D 12 |
 | --- | --- |
 | Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
+| Sky | The atmosphere worked out at each sky pixel, without Vulkan's table; with the depth pre-pass only where the zone leaves the far plane. The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. The sun shafts marched in the post pass, at full size, without Vulkan's passes of their own |
 | Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
-| Effects | No marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
-| UI | No cached HUD, no 3D item previews. Nameplates are hidden by the cached line of sight, not by depth |
-| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The zone and the characters are drawn without Vulkan's culling of back faces, and the zone without its GPU visibility culling or texture streaming (every texture whole) |
+| Effects | No marks on the ground (footprints, ripples: the client writes them, the module draws none) or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
+| UI | No 3D item previews. Nameplates are hidden by the cached line of sight, not by depth. The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
+| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The zone is culled on the CPU alone, without Vulkan's GPU visibility culling, and without texture streaming (every texture whole); characters animate at full rate however far (no animation detail by distance). Back faces are culled per draw as with Vulkan (the zone's runs, the characters' and objects' parts) |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
 (docs/research/device-loss.md). The exceptions are each frame's own buffers (`rhi::BufferKind::FrameVertex` and
