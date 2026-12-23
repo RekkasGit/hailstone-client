@@ -1345,6 +1345,9 @@ if(APPLE)
 elseif(UNIX)
   set_target_properties(hailstone_vulkan PROPERTIES INSTALL_RPATH "$ORIGIN/..")
 endif()
+if(HAILSTONE_TRACY)
+  target_sources(hailstone_vulkan PRIVATE src/render/pass_counters.cpp)
+endif()
 hailstone_separate_symbols(hailstone_vulkan)
 if(NOT EMSCRIPTEN)
   add_dependencies(hailstone hailstone_vulkan)
@@ -1852,6 +1855,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/thread_name_test.cpp
     tests/profile_test.cpp
     tests/gpu_memory_test.cpp
+    tests/pass_counts_test.cpp
     tests/precise_sleep_test.cpp
     tests/scene_lanes_test.cpp
     tests/animation_track_test.cpp

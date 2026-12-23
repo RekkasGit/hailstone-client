@@ -30,6 +30,7 @@
 #include "render/gpu_timer.h"
 #include "render/graphics_tier.h"
 #include "render/fsr3_upscaler.h"
+#include "render/pass_counters.h"
 #include "render/pipeline_cache.h"
 #include "render/point_shadows.h"
 #include "render/post_settings.h"
@@ -314,6 +315,9 @@ public:
     // when gpu_mark would write nothing); write_gpu_mark writes it into a secondary buffer, from any thread.
     virtual int reserve_gpu_mark(const FrameInfo& frame, const char* name);
     virtual void write_gpu_mark(VkCommandBuffer cmd, int query) const;
+    // The triangles and pixels of each pass, a profiler's build only (render/pass_counters.h). For the parts of a
+    // secondary buffer.
+    PassCounters& pass_counters() { return pass_counters_; }
     std::span<const GpuSection> gpu_sections() const { return gpu_sections_; }
     std::uint64_t gpu_sections_serial() const { return gpu_sections_serial_; }
     // The real frames presented so far and when the last one's vkQueuePresentKHR returned (frame generation's
@@ -844,6 +848,7 @@ private:
     void profile_memory(); // the profiler's memory plots and the bytes uploaded since the last frame
     std::uint64_t uploaded_bytes_ = 0;
     bool gpu_clock_ = false; // the extension is on: a profiler's build only
+    [[no_unique_address]] PassCounters pass_counters_;
     PassLabel pass_label_; // gpu_pass's open label
     // Ends gpu_pass's label at the mark `name` (nullptr: the frame's end); a label that does not match its mark is
     // logged once, to keep the capture's groups the timer's rows.

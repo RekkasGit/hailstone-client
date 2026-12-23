@@ -12,6 +12,11 @@
 
 namespace hailstone::render {
 
+namespace {
+constexpr const char* kSunPass = "sun shadows";
+constexpr const char* kCoverPass = "cover and water maps";
+} // namespace
+
 void record_shadow_maps(VkContext& vk, const FrameInfo& frame, SceneRecorder* recorder, bool parallel,
                         ZoneRenderer* zone, ActorRenderer* actors, ObjectRenderer* objects, const ShadowMoverPlan* sun,
                         bool draw_cover, bool draw_water, core::frame_sections::Lap* lap) {
@@ -37,7 +42,8 @@ void record_shadow_maps(VkContext& vk, const FrameInfo& frame, SceneRecorder* re
             const std::uint32_t layer = pass.layer;
             const bool movers = pass.kind == ShadowPassKind::Movers;
             recorder->add_target({[&vk] { return vk.shadow_inheritance(); },
-                                  [&vk, layer](VkCommandBuffer c) { vk.set_shadow_state(c, layer); }});
+                                  [&vk, layer](VkCommandBuffer c) { vk.set_shadow_state(c, layer); },
+                                  layer < kShadowCascades ? kSunPass : kCoverPass});
             if (zone && draws_zone(pass))
                 recorder->add(frame, zone, [=](const FrameInfo& fr) { zone->draw_shadow(fr, layer); });
             if (actors && draws_actors(pass))
@@ -65,7 +71,7 @@ void record_shadow_maps(VkContext& vk, const FrameInfo& frame, SceneRecorder* re
     // The capture tools' label of each timed pass (VkContext::gpu_pass), closed by its mark. The copies are outside
     // the renderings: what the characters covered goes back first, what they will cover is saved before they are drawn.
     if (lap) lap->begin("sun shadows");
-    vk.gpu_pass(frame, "sun shadows");
+    vk.gpu_pass(frame, kSunPass);
     if (sun) {
         vk.copy_shadow_rects(frame, sun->restore);
         for (std::size_t i = 0; i < sun_passes; ++i) {
@@ -75,12 +81,12 @@ void record_shadow_maps(VkContext& vk, const FrameInfo& frame, SceneRecorder* re
         if (sun->first_movers == sun_passes) vk.copy_shadow_rects(frame, sun->save);
     }
     if (lap) lap->mark("sun shadows", "cover and water maps");
-    vk.gpu_mark(frame, "sun shadows");
-    vk.gpu_pass(frame, "cover and water maps");
+    vk.gpu_mark(frame, kSunPass);
+    vk.gpu_pass(frame, kCoverPass);
     for (std::size_t i = sun_passes; i < count; ++i) draw_pass(i);
     if (recorded) recorder->reset();
     if (lap) lap->mark("cover and water maps");
-    vk.gpu_mark(frame, "cover and water maps");
+    vk.gpu_mark(frame, kCoverPass);
 }
 
 } // namespace hailstone::render

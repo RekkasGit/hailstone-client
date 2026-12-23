@@ -1942,6 +1942,11 @@ What the timeline shows:
 - **GPU passes** (Vulkan only): the performance window's "GPU passes", placed on the CPU's timeline through
   `VK_EXT_calibrated_timestamps`. They are timed while a viewer is connected. They are handed over a frame or two late,
   so the "CPU" times Tracy gives a GPU zone, and its delay between the two, mean nothing here; the GPU times do.
+- **Pixels and triangles a pass** (Vulkan only): the plots `pixels: <pass>` and `triangles: <pass>`, under the GPU
+  passes' names, while a viewer is connected. Pixels are the fragment shader's runs: a pixel drawn over is counted each
+  time, a multisampled one once. Triangles are those sent in, before any is thrown away. Work outside a rendering
+  (compute, copies) has none. They come a frame or two late, as the passes do. What the
+  client's worker threads record after the scene's last mark (the target ring) has no pass and is not counted.
 
 **Which function takes the processor's time** is an option of its own, as it costs time with no viewer connected too.
 Add `-DHAILSTONE_TRACY_SAMPLING=ON`: each thread is looked at 1,000 times a second (`TRACY_SAMPLING_HZ=<n>` in the
