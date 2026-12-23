@@ -33,7 +33,9 @@ function(hailstone_shader_text name file)
     string(REGEX REPLACE "layout\\(std430, set = [0-9], binding = [0-9]\\) readonly buffer" "layout(std140) uniform" text "${text}")
     string(REGEX REPLACE "layout\\((set = [0-9], )?binding = [0-9]\\) uniform ([A-Z])" "layout(std140) uniform \\2" text "${text}")
     string(REGEX REPLACE "layout\\((set = [0-9], )?binding = [0-9]\\) " "" text "${text}")
-    string(REGEX REPLACE "layout\\(location = [0-9]\\) (flat )?(in|out) ([a-z0-9]+ v_)" "\\1\\2 \\3" text "${text}")
+    # Two steps: the release containers' older CMake refuses a reference to an optional group that matched nothing.
+    string(REGEX REPLACE "layout\\(location = [0-9]\\) flat (in|out) ([a-z0-9]+ v_)" "flat \\1 \\2" text "${text}")
+    string(REGEX REPLACE "layout\\(location = [0-9]\\) (in|out) ([a-z0-9]+ v_)" "\\1 \\2" text "${text}")
     string(REGEX REPLACE "layout\\(constant_id = [0-9]\\) const" "const" text "${text}") # its default
     string(REPLACE "gl_VertexIndex" "gl_VertexID" text "${text}")
     string(REPLACE "unpackUnorm4x8" "unpack_unorm4x8" text "${text}") # the module's own, as the next two
