@@ -14,6 +14,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -1372,6 +1373,95 @@ TEST_CASE("actor appearance jobs: one preparation serves a crowd across cancella
     queue.poll();
     CHECK(ready.empty());
     CHECK_FALSE(queue.prioritize_pending(1, JobPriority::Normal));
+}
+
+TEST_CASE("actor appearance jobs: a look that misses textures waits, then goes back to the worker, and ends") {
+    using render::DressStep;
+    CHECK(render::dress_step(false, false, 0, 0) == DressStep::Install);
+    CHECK(render::dress_step(false, true, 0, 0) == DressStep::Wait);
+    CHECK(render::dress_step(true, false, 0, 0) == DressStep::Fetch); // nobody reads it: no use waiting
+    CHECK(render::dress_step(true, true, 0, 0) == DressStep::Fetch);
+    // The other job never has it installed: this look reads its own.
+    CHECK(render::dress_step(false, true, render::kMaxDressDefer, 0) == DressStep::Fetch);
+    // Whatever keeps going missing, it is installed in the end.
+    for (const bool unclaimed : {false, true}) {
+        CAPTURE(unclaimed);
+        int deferred = 0, fetches = 0;
+        for (;;) {
+            const auto step = render::dress_step(unclaimed, !unclaimed, deferred, fetches);
+            if (step == DressStep::Install) break;
+            ++(step == DressStep::Wait ? deferred : fetches);
+            REQUIRE(deferred + fetches <= render::kMaxDressDefer + render::kMaxDressFetches);
+        }
+        CHECK(fetches == render::kMaxDressFetches);
+    }
+}
+
+TEST_CASE("actor appearance jobs: a finished look sent back serves every subscriber once more") {
+    using Queue = render::ActorDressQueue<int>;
+    using core::JobPriority;
+    const auto model = std::make_shared<CharacterModel>();
+    const game::Appearance look;
+    Queue::Ready ready;
+    Queue queue(ready);
+    const auto finish = [&] {
+        queue.wait_idle();
+        queue.poll();
+    };
+    queue.redo(1, [] { return 9; }, JobPriority::Normal); // nothing asked for: nothing happens
+    queue.submit(1, model, look, [] { return 1; }, JobPriority::Normal);
+    queue.submit(2, model, look, [] { return 1; }, JobPriority::Normal);
+    finish();
+    REQUIRE(ready.size() == 2);
+    queue.redo(1, [value = *ready.at(1)] { return value + 1; }, JobPriority::Normal);
+    CHECK(ready.empty());
+    CHECK(queue.prioritize_pending(2, JobPriority::High)); // still on its way for the other
+    queue.submit(3, model, look, [] { return 9; }, JobPriority::Normal); // a late one joins it
+    queue.cancel(1);
+    finish();
+    CHECK(ready.size() == 2);
+    CHECK(*ready.at(2) == 2);
+    CHECK(ready.at(2) == ready.at(3));
+    // The job fails: the spawn is no longer pending, and its look can be asked for anew.
+    queue.redo(2, []() -> int { throw std::runtime_error("no memory"); }, JobPriority::Normal);
+    finish();
+    CHECK(ready.empty());
+    CHECK_FALSE(queue.prioritize_pending(2, JobPriority::Normal));
+    CHECK_FALSE(queue.prioritize_pending(3, JobPriority::Normal));
+    queue.submit(2, model, look, [] { return 5; }, JobPriority::Normal);
+    finish();
+    CHECK(*ready.at(2) == 5);
+}
+
+TEST_CASE("actor appearance jobs: a look finds the textures free that one replaced while it was made had claimed") {
+    using Queue = render::ActorDressQueue<render::ClaimHold>;
+    using core::JobPriority;
+    const auto model = std::make_shared<CharacterModel>();
+    game::Appearance first, second;
+    second.tint[1] = 1; // an equipment packet: the same textures, another tint
+    const auto claims = std::make_shared<render::TextureClaims>();
+    Queue::Ready ready;
+    Queue queue(ready);
+    std::promise<void> started, replaced;
+    const auto is_started = started.get_future();
+    const auto is_replaced = replaced.get_future();
+    std::size_t got = 0;
+    queue.submit(1, model, first, [&] {
+        render::ClaimHold hold(claims);
+        hold.claim_all({"body", "arms"});
+        started.set_value();
+        is_replaced.wait();
+        return hold;
+    }, JobPriority::Normal);
+    is_started.wait();
+    queue.submit(1, model, second, [&] {
+        render::ClaimHold hold(claims);
+        got = hold.claim_all({"body", "arms"}).size();
+        return hold;
+    }, JobPriority::Normal);
+    replaced.set_value();
+    queue.wait_idle();
+    CHECK(got == 2); // read on the worker, not left to the render thread
 }
 
 TEST_CASE("actor models: player and target first, then in-range actors, keeping hidden geometry requests") {

@@ -522,6 +522,7 @@ private:
         std::optional<MeshPlan> plan;
         ClaimHold held;    // the textures this job claimed: given back if it is dropped before they are installed
         int deferred = 0;  // frames it waited for a texture another job is reading
+        int fetches = 0;   // times it went back to the worker for textures it missed (textures_ready)
         bool applied = false; // the first subscriber already paid for this install
         std::optional<std::uint64_t> deferred_frame; // a crowd waiting for a texture counts once per frame
     };
@@ -530,9 +531,21 @@ private:
                                      std::shared_ptr<const assets::CharacterModel> model,
                                      const game::Appearance& appearance, std::shared_ptr<TextureClaims> claims,
                                      std::shared_ptr<const assets::CharacterMesh> cached, bool stream);
-    // A texture the plan needs that has no slot, is not in the plan and is pending with another job (TextureClaims):
-    // installing now would decode it here, on the main thread.
-    bool waits_for_claimed(const MeshPlan& plan) const;
+    // fn(ref) for every texture the plan's parts name; one named twice comes twice.
+    template <class Fn>
+    static void for_each_texture(const MeshPlan& plan, Fn&& fn);
+    // The textures the plan needs that have no slot and are not in it, each once: installing now would decode them
+    // here, on the main thread. Claimed: pending with another job (TextureClaims).
+    struct MissingTextures {
+        std::vector<TextureRef> unclaimed, claimed;
+    };
+    MissingTextures missing_textures(const MeshPlan& plan) const;
+    // The worker's job for a look that misses textures: reads `refs` into its plan.
+    static Dressing fetch_textures(const assets::CharacterLibrary& library, Dressing d,
+                                   const std::vector<TextureRef>& refs, bool stream);
+    // Whether `id`'s finished look can be installed without reading textures here (dress_step). If not, it waits a
+    // frame, or goes back to the worker: `d` is moved from then.
+    bool textures_ready(std::uint32_t id, Dressing& d, core::JobPriority priority);
     // Asks the worker (started on first use) for a spawn's appearance; supersedes the spawn's request before.
     void request_dress(std::uint32_t id, const std::shared_ptr<const assets::CharacterModel>& model,
                        const game::Appearance& appearance, core::JobPriority priority,

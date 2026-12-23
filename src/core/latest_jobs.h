@@ -47,7 +47,9 @@ public:
         }
         wake_.notify_one();
     }
-    // Drops the key's job: not started, it is skipped; running or done, its result is not handed back.
+    // Drops the key's job: not started, it is skipped; running or done, its result is not handed back. The result of
+    // one dropped while it runs goes on the thread that made it, before that thread's next job: what it holds is free
+    // for that job.
     void cancel(const Key& key) {
         std::lock_guard lock(mutex_);
         current_.erase(key);
@@ -185,8 +187,15 @@ private:
         Job job = std::move(*next);
         queue_.erase(next);
         if (auto it = current_.find(job.key); it == current_.end() || it->second.ticket != job.ticket) {
+            // Superseded or cancelled before it started. What it holds can be large (an appearance's images): it goes
+            // without the lock, which the owner may want.
+            ++running_;
+            lock.unlock();
+            job.work = nullptr;
+            lock.lock();
+            --running_;
             if (idle()) idle_.notify_all();
-            return; // superseded or cancelled before it started
+            return;
         }
         burst_ = queue_.empty() || job.priority == JobPriority::Normal ? 0 : burst_ + 1;
         ++running_;
@@ -200,12 +209,18 @@ private:
         }
         job.work = nullptr; // what it held goes here, on this thread, before the owner can stop()
         lock.lock();
-        --running_;
-        if (ok) {
+        auto it = current_.find(job.key);
+        const bool current = it != current_.end() && it->second.ticket == job.ticket;
+        if (ok && current) {
             done_.push_back({std::move(job.key), job.ticket, std::move(result)});
-        } else if (auto it = current_.find(job.key); it != current_.end() && it->second.ticket == job.ticket) {
+        } else if (current) {
             current_.erase(it);
+        } else if (ok) { // superseded or cancelled while it ran: nobody takes it
+            lock.unlock();
+            result = Result{};
+            lock.lock();
         }
+        --running_;
         if (idle()) idle_.notify_all();
     }
     bool idle() const { return queue_.empty() && running_ == 0; } // with the mutex held

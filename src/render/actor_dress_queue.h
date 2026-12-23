@@ -52,6 +52,26 @@ private:
 inline constexpr unsigned kMaxDressHelpers = 3;
 inline unsigned dress_helper_count(unsigned pool_workers) { return std::min(pool_workers / 2, kMaxDressHelpers); }
 
+// What a finished look does next about the textures it needs that are neither on the GPU nor in its plan: another job
+// claimed them first (TextureClaims) and has not had them installed, or that job was dropped, or they were evicted.
+// Reading them on the render thread would hold the frame for as long as they take: tens of milliseconds for some.
+enum class DressStep {
+    Install, // all there (or, as a last resort, the render thread reads the rest)
+    Wait,    // another job has them: look again next frame
+    Fetch,   // back to the worker, which reads them
+};
+// Frames a look may wait for a texture another job is reading, about half a second; then it reads its own.
+inline constexpr int kMaxDressDefer = 30;
+// Times it may go back to the worker. One is enough unless a texture it counted on goes meanwhile.
+inline constexpr int kMaxDressFetches = 3;
+// `unclaimed`, `claimed`: whether such textures are missing that no job has, and that another job has; `deferred` and
+// `fetches`: the frames it waited and the times it went back so far.
+inline DressStep dress_step(bool unclaimed, bool claimed, int deferred, int fetches) {
+    if (!unclaimed && !claimed) return DressStep::Install;
+    if (!unclaimed && deferred < kMaxDressDefer) return DressStep::Wait;
+    return fetches < kMaxDressFetches ? DressStep::Fetch : DressStep::Install;
+}
+
 // A request belongs to a model and its effective look, not to the first spawn that asked for it.
 // The render thread alone manages subscribers, even while the worker holds the request as an opaque key.
 // Keep the group together through the wait for upload budget, so late arrivals join the same result.
@@ -127,6 +147,18 @@ public:
             job->result = std::make_shared<Result>(std::move(result));
             for (auto id : job->subscribers) ready_[id] = job->result;
         }
+        start_helpers();
+    }
+
+    // Sends `id`'s finished request back to the worker for `work`, whose result takes the old one's place for every
+    // subscriber. The caller takes what it needs of the old result along in `work`.
+    void redo(std::uint32_t id, typename Worker::Work work, core::JobPriority priority) {
+        auto it = requests_.find(id);
+        if (it == requests_.end() || !it->second->result) return;
+        const Job job = it->second;
+        job->result.reset();
+        for (auto subscriber : job->subscribers) ready_.erase(subscriber);
+        worker_.submit(job, std::move(work), priority);
         start_helpers();
     }
 

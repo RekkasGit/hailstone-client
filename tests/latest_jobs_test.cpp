@@ -117,6 +117,35 @@ TEST_CASE("latest jobs: a key's newer job supersedes the one before (the appeara
     CHECK(runs == 1);
 }
 
+TEST_CASE("latest jobs: what a job dropped while it ran held is free before the next job starts") {
+    // An appearance holds the textures it claimed (render::ClaimHold): the next one must find them free.
+    LatestJobs<int, std::shared_ptr<int>> jobs;
+    for (const bool cancelled : {false, true}) {
+        CAPTURE(cancelled);
+        Gate gate;
+        std::weak_ptr<int> held;
+        bool free = false;
+        jobs.submit(1, [&] {
+            auto result = std::make_shared<int>(10);
+            held = result;
+            gate.pass();
+            return result;
+        });
+        gate.wait_entered();
+        if (cancelled) jobs.cancel(1);
+        jobs.submit(cancelled ? 2 : 1, [&] {
+            free = held.expired();
+            return std::make_shared<int>(11);
+        });
+        gate.release();
+        jobs.wait_idle();
+        CHECK(free);
+        const auto out = jobs.take();
+        REQUIRE(out.size() == 1);
+        CHECK(*out[0].second == 11);
+    }
+}
+
 TEST_CASE("latest jobs: a cancelled key's result is dropped (the spawn left)") {
     LatestJobs<int, int> jobs;
     Gate gate;

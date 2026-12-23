@@ -1037,6 +1037,11 @@ it).
   time (the character library's mutex); reading, decoding and the mips run side by side. In play there are no
   helpers, so no worker is missing from a frame. They are put up in the spawns' order, whichever finishes first.
   Direct3D 12 and OpenGL (`render::PortableActors`) keep their one thread.
+- **A look's textures in play** (Vulkan, `render::dress_step`): each texture is read by the job that claimed it first
+  (`render::TextureClaims`). A look replaced or dropped while it is made gives its claims back before that
+  thread's next job starts. A finished look that still misses a texture waits up to 30 frames for the job that has it. When nobody has
+  it, or the wait is over, it goes back to the worker, which reads what is missing, and the character stays as it was
+  shown. Only after three such rounds does the render thread read the rest.
 
 #### Scene particle timing
 

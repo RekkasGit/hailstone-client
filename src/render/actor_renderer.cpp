@@ -9,6 +9,7 @@
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -54,9 +55,6 @@ namespace {
 constexpr std::uint32_t kLampRecordsBinding = 2;
 constexpr std::uint32_t kTexturesBinding = 3;
 constexpr std::uint32_t kActorSetBindings = kActorSetBuffers + 1;
-
-// Frames an appearance may wait for a texture another appearance job is reading (prepare_spawns), about half a second.
-constexpr int kMaxDressDefer = 30;
 
 
 // The push block and the view records: render/actor_constants.h, shaders/actor_view.glsl. AMD keeps a push block of
@@ -719,8 +717,8 @@ std::uint32_t ActorRenderer::slot_for(const TextureRef& ref, MeshPlan& plan, Upl
     if (auto it = plan.textures.find(key); it != plan.textures.end()) {
         t = std::move(it->second);
     } else {
-        // Read here: a default mesh, the model viewer's draws, or (after prepare_spawns waited its frames for it) a
-        // texture another job claimed.
+        // Read here: a default mesh, the model viewer's draws, or a look that went back to the worker for its textures
+        // kMaxDressFetches times and still misses one.
         t = read_texture(*library_, ref, stream_actors_);
     }
     if (claims_) claims_->installed(key); // has its slot from here on: no job reads it again
@@ -814,20 +812,30 @@ const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMes
     return &models_.emplace(&model, std::move(g)).first->second;
 }
 
-bool ActorRenderer::waits_for_claimed(const MeshPlan& plan) const {
-    if (!claims_) return false;
-    auto waits = [&](const TextureRef& ref) {
-        const std::string key = ref.key();
-        return !texture_slots_.contains(key) && !plan.textures.contains(key) && claims_->pending(key);
-    };
+template <class Fn>
+void ActorRenderer::for_each_texture(const MeshPlan& plan, Fn&& fn) {
     for (const auto& pp : plan.parts) {
-        if (std::any_of(pp.frames.begin(), pp.frames.end(), waits) ||
-            (pp.texture2 && waits(*pp.texture2)) || waits(pp.normal) || waits(pp.rough) ||
-            (pp.native_normal && waits(*pp.native_normal)) || (pp.auxiliary_surface && waits(*pp.auxiliary_surface)) ||
-            (pp.coverage && waits(*pp.coverage)) || (pp.secondary && waits(*pp.secondary)))
-            return true;
+        for (const auto& frame : pp.frames) fn(frame);
+        if (pp.texture2) fn(*pp.texture2);
+        fn(pp.normal);
+        fn(pp.rough);
+        if (pp.native_normal) fn(*pp.native_normal);
+        if (pp.auxiliary_surface) fn(*pp.auxiliary_surface);
+        if (pp.coverage) fn(*pp.coverage);
+        if (pp.secondary) fn(*pp.secondary);
     }
-    return false;
+}
+
+ActorRenderer::MissingTextures ActorRenderer::missing_textures(const MeshPlan& plan) const {
+    MissingTextures missing;
+    std::unordered_set<std::string> seen;
+    for_each_texture(plan, [&](const TextureRef& ref) {
+        std::string key = ref.key();
+        if (texture_slots_.contains(key) || plan.textures.contains(key)) return;
+        const bool claimed = claims_ && claims_->pending(key);
+        if (seen.insert(std::move(key)).second) (claimed ? missing.claimed : missing.unclaimed).push_back(ref);
+    });
+    return missing;
 }
 
 ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterLibrary& library,
@@ -856,20 +864,46 @@ ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterL
         refs.push_back(&ref);
         keys.push_back(ref.key());
     };
-    for (const auto& pp : d.plan->parts) {
-        for (const auto& frame : pp.frames) need(frame);
-        if (pp.texture2) need(*pp.texture2);
-        need(pp.normal);
-        need(pp.rough);
-        if (pp.native_normal) need(*pp.native_normal);
-        if (pp.auxiliary_surface) need(*pp.auxiliary_surface);
-        if (pp.coverage) need(*pp.coverage);
-        if (pp.secondary) need(*pp.secondary);
-    }
+    for_each_texture(*d.plan, need);
     // All claimed before the first is read (ClaimHold::claim_all): other jobs run beside this one.
     for (const std::size_t i : d.held.claim_all(keys))
         d.plan->textures.emplace(std::move(keys[i]), read_texture(library, *refs[i], stream));
     return d;
+}
+
+ActorRenderer::Dressing ActorRenderer::fetch_textures(const assets::CharacterLibrary& library, Dressing d,
+                                                      const std::vector<TextureRef>& refs, bool stream) {
+    std::vector<std::string> keys;
+    keys.reserve(refs.size());
+    for (const auto& ref : refs) keys.push_back(ref.key());
+    // Claimed where they can be, so later jobs leave them to this one. One claimed elsewhere is read all the same: this
+    // look waited for it long enough, or it was free a moment ago. Whichever is installed first gets the slot.
+    d.held.claim_all(keys);
+    for (std::size_t i = 0; i < refs.size(); ++i)
+        d.plan->textures.emplace(std::move(keys[i]), read_texture(library, refs[i], stream));
+    return d;
+}
+
+bool ActorRenderer::textures_ready(std::uint32_t id, Dressing& d, core::JobPriority priority) {
+    MissingTextures missing = missing_textures(*d.plan);
+    switch (dress_step(!missing.unclaimed.empty(), !missing.claimed.empty(), d.deferred, d.fetches)) {
+    case DressStep::Install: return true;
+    case DressStep::Wait:
+        ++d.deferred;
+        d.deferred_frame = current_render_frame_;
+        return false;
+    case DressStep::Fetch: break;
+    }
+    ++d.fetches;
+    auto refs = std::move(missing.unclaimed);
+    if (d.deferred >= kMaxDressDefer)
+        refs.insert(refs.end(), std::make_move_iterator(missing.claimed.begin()),
+                    std::make_move_iterator(missing.claimed.end()));
+    dresser_->redo(id, [library = library_, look = std::make_shared<Dressing>(std::move(d)), refs = std::move(refs),
+                        stream = stream_actors_] {
+        return fetch_textures(*library, std::move(*look), refs, stream);
+    }, priority);
+    return false;
 }
 
 void ActorRenderer::request_dress(std::uint32_t id, const std::shared_ptr<const assets::CharacterModel>& model,
@@ -2075,13 +2109,9 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         if (auto r = ready_.find(id); r != ready_.end()) {
             const auto result = r->second;
             auto& d = *result;
-            // All subscribers share the plan, including the wait for a texture another job claimed.
+            // All subscribers share the plan, including the wait for its textures.
             if (!d.applied && budget.may_start() && d.deferred_frame != current_render_frame_ &&
-                d.deferred < kMaxDressDefer && d.plan && waits_for_claimed(*d.plan)) {
-                ++d.deferred;
-                d.deferred_frame = current_render_frame_;
-            }
-            if (!d.applied && budget.may_start() && d.deferred_frame != current_render_frame_) {
+                textures_ready(id, d, priority)) {
                 ++stats_.dressed;
                 auto d0 = std::chrono::steady_clock::now();
                 const auto& ap = s.appearance;
@@ -2103,7 +2133,8 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
                 budget.done(ms);
                 stats_.dress_ms += ms;
             }
-            // Once installed, even a zero budget can give this mesh to every spawn wearing it this frame.
+            // Once installed, even a zero budget can give this mesh to every spawn wearing it this frame. (A look sent
+            // back for its textures is not applied.)
             if (d.applied) {
                 st.mesh = d.mesh;
                 st.dressed = true;

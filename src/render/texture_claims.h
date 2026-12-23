@@ -7,7 +7,8 @@
 // result that is dropped (the spawn changed again or left, the job was superseded) gives its claims back through its
 // ClaimHold, so the next job that needs the texture reads it rather than the main thread. A key whose texture has a
 // slot is installed: claimed until eviction. A key claimed but not installed is pending: some job is reading it or
-// holds it read, and an appearance that needs it can wait a frame for it (ActorRenderer::prepare_spawns).
+// holds it read, and an appearance that needs it can wait a frame for it. One it needs that nobody has any more sends
+// it back to the worker (render::dress_step).
 
 #include <cstddef>
 #include <cstdint>
