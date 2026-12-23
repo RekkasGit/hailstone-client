@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Direct3D 12 (experimental): the modern sky now reads its colours from a small table worked out once a frame, as with Vulkan, instead of working out the atmosphere at every sky pixel. Open zones with a lot of sky in view take less GPU time and power.
 - Direct3D 12 (experimental): **Coarse Lamp Light** now works, as with Vulkan: in a lit view the light of the zone's lamps, torches and spells is worked out once per 2 x 1 or 2 x 2 pixels, while sunlight, its shadows and the textures stay sharp. With Vulkan in Freeport's temple it saves about 0.3 ms of GPU time a frame and 30 W. It needs MSAA off and a graphics card with variable-rate shading.
 - **Depth Pre-pass** is now on by default (Options > Graphics). The zone is drawn into depth first and then lit only where it shows. With Direct3D 12 in a busy view of Freeport's temple, the graphics card drew about 150 W with it and 310 W without; with Vulkan it saves GPU time too. A setting already saved stays as it was.
 - Direct3D 12 (experimental): **Depth Pre-pass** now works, as with Vulkan: the zone is drawn into depth first and then coloured once per pixel, after the characters and objects, so what they cover is not shaded. In a busy view of Freeport's temple the zone's GPU time a frame went from 1.8 to 0.9 ms. With it on, the sky is also drawn only where the zone leaves it showing, instead of over the whole picture first.

@@ -5,7 +5,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/SpirvCross.cmake")
 function(hailstone_dx12_shaders target)
   hailstone_spirv_cross(cross cross_dependency)
   set(dir "${PROJECT_BINARY_DIR}/generated/dx12")
-  set(passes rhi_reverse rhi_reverse_ms ao post temporal_camera clouds cloud_noise atmosphere atmosphere_vs bloom_down bloom_up smaa_blend fsr_easu fsr_rcas taa_camera target_ring_conventional target_ring_vs
+  set(passes rhi_reverse rhi_reverse_ms ao post temporal_camera clouds cloud_noise sky_lut atmosphere atmosphere_vs bloom_down bloom_up smaa_blend fsr_easu fsr_rcas taa_camera target_ring_conventional target_ring_vs
               flora_portable flora_vs lawn_portable lawn_vs hud_cache)
   foreach(preset low medium high ultra)
     list(APPEND passes smaa_edges_${preset} smaa_weights_${preset})
@@ -22,10 +22,8 @@ function(hailstone_dx12_shaders target)
   hailstone_compile_shader(flora_portable.frag shaders/flora.frag -DHAILSTONE_FLORA_TEXTURES=64
                            -DHAILSTONE_DISPLAY_CLASSIC=1)
   hailstone_compile_shader(lawn_portable.frag shaders/lawn.frag -DHAILSTONE_DISPLAY_CLASSIC=1)
-  # The sky here marches the atmosphere at each pixel and its clouds over the whole image: no table and no sky mask,
-  # so the variants without them.
-  hailstone_compile_shader(atmosphere_march.frag shaders/atmosphere.frag -DHAILSTONE_SKY_MARCH_ONLY=1)
-  hailstone_compile_shader(atmosphere_march.vert shaders/atmosphere.vert -DHAILSTONE_SKY_MARCH_ONLY=1)
+  # The sky reads the scattering table as Vulkan's does (Vulkan's own atmosphere.frag / .vert and sky_lut.comp), and
+  # marches its clouds over the whole image: no sky mask, so the clouds' variant without one.
   hailstone_compile_shader(clouds_unmasked.comp shaders/clouds.comp -DHAILSTONE_NO_CLOUD_MASK=1)
   # Direct3D 12 has no sun shaft passes of its own yet: its post pass marches the shafts itself.
   hailstone_compile_shader(post_march.frag shaders/post.frag -DHAILSTONE_SHAFT_MARCH=1)
@@ -49,10 +47,13 @@ function(hailstone_dx12_shaders target)
     elseif(pass MATCHES "^cloud")
       set(input "${HAILSTONE_SHADER_OUT}/${pass}.comp.spv")
       set(profile cs_5_0)
+    elseif(pass STREQUAL "sky_lut")
+      set(input "${HAILSTONE_SHADER_OUT}/sky_lut.comp.spv")
+      set(profile cs_5_0)
     elseif(pass STREQUAL "atmosphere")
-      set(input "${HAILSTONE_SHADER_OUT}/atmosphere_march.frag.spv")
+      set(input "${HAILSTONE_SHADER_OUT}/atmosphere.frag.spv")
     elseif(pass STREQUAL "atmosphere_vs")
-      set(input "${HAILSTONE_SHADER_OUT}/atmosphere_march.vert.spv")
+      set(input "${HAILSTONE_SHADER_OUT}/atmosphere.vert.spv")
       set(profile vs_5_0)
     elseif(pass STREQUAL "target_ring_vs")
       set(input "${HAILSTONE_SHADER_OUT}/target_ring.vert.spv")

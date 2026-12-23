@@ -91,9 +91,9 @@ light grid (`render/light_grid.h`) are the same code with both renderers too. Ea
 module skins it on the GPU and draws it with Vulkan's actor shaders (below). With modern
 lighting, `portable_effects.cpp` puts the shadow and reflection draws first and fills in `rhi::Effects`. The module
 (`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades,
-planar reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere marched at each pixel,
-without the table; with the depth pre-pass drawn after the zone's depth, only where it leaves the far plane, as
-Vulkan's is), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA, FSR 1 and a
+planar reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere read from the scattering
+table worked out each frame, `shaders/sky_lut.comp`, as Vulkan's; with the depth pre-pass drawn after the zone's depth,
+only where it leaves the far plane, as Vulkan's is), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA, FSR 1 and a
 temporal resolve that follows the camera, and hardware MSAA.
 
 What it leaves out or does more simply:
@@ -101,7 +101,7 @@ What it leaves out or does more simply:
 | Area | With Direct3D 12 |
 | --- | --- |
 | Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
-| Sky | The atmosphere worked out at each sky pixel, without Vulkan's table; with the depth pre-pass only where the zone leaves the far plane. The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. The sun shafts marched in the post pass, at full size, without Vulkan's passes of their own |
+| Sky | The atmosphere from Vulkan's scattering table (64 x 128, worked out each frame before the scene, "sky prepare (clouds)"; its two images at t3 and t4 of the shared root signature while the sky draws). The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. The sun shafts marched in the post pass, at full size, without Vulkan's passes of their own |
 | Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground (footprints, ripples: the client writes them, the module draws none) or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |

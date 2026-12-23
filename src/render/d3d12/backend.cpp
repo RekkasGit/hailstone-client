@@ -140,7 +140,8 @@ struct Pipelines {
 
     void create(ID3D12Device* device) {
         // b0: the draw transform and light. t0: its texture. b1: frame lighting and matrices.
-        // t1..5 are the shadow, mirror, resolved colour, opaque depth and cloud shade.
+        // t1..5 are the shadow, mirror, resolved colour, opaque depth and cloud shade; the atmosphere reads its
+        // clouds at t2 (s2) and its scattering table at t3 and t4 (s3, s4).
         D3D12_DESCRIPTOR_RANGE textures[6]{};
         D3D12_ROOT_PARAMETER params[9]{};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
@@ -163,8 +164,8 @@ struct Pipelines {
         params[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[6].DescriptorTable = {1, &material};
         params[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-        D3D12_STATIC_SAMPLER_DESC samplers[2]{};
-        for (UINT i = 0; i < 2; ++i) {
+        D3D12_STATIC_SAMPLER_DESC samplers[4]{};
+        for (UINT i = 0; i < 4; ++i) {
             auto& sampler = samplers[i];
             sampler.ShaderRegister = i + 1;
             sampler.Filter = i ? D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT : D3D12_FILTER_MIN_MAG_MIP_POINT;
@@ -173,7 +174,7 @@ struct Pipelines {
             sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
             sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         }
-        D3D12_ROOT_SIGNATURE_DESC signature{9, params, 2, samplers,
+        D3D12_ROOT_SIGNATURE_DESC signature{9, params, 4, samplers,
                                             D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         ComPtr<ID3DBlob> blob;
         check(D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr),
@@ -465,7 +466,10 @@ struct Target {
 
 enum class Phase { Scene, Shadow, Water };
 
-enum SkyImage : UINT { Shape, Detail, Weather, CloudsA, CloudsB, Shade, SkyImages };
+// The clouds' noise, march and shade; the sky's scattering table (Vulkan's render/sky_lut.h: the Rayleigh and Mie sums
+// for this frame's sun, kSkyTableWidth x kSkyTableHeight, one after the other for one UAV table).
+enum SkyImage : UINT { Shape, Detail, Weather, CloudsA, CloudsB, Shade, SkyRayleigh, SkyMie, SkyImages };
+constexpr UINT kSkyTableWidth = 64, kSkyTableHeight = 128; // shaders/sky_scatter.glsl kSkyLutSize
 constexpr UINT kSkyViews = kViewCount + static_cast<UINT>(ImageCount) + 1;
 // The flora's views (flora_passes.inc): each slot's lighting and frame buffers, the pictures, the shadow array.
 constexpr UINT kFloraViews = kSkyViews + 2 * SkyImages;
@@ -495,6 +499,9 @@ struct SkyPass {
     // atmosphere: over the whole scene, before it; behind: only where the depth is still the clear's (the far plane),
     // after the zone's depth pre-pass.
     ComPtr<ID3D12PipelineState> noise, march, atmosphere[3], behind[3];
+    // The scattering table's kernel (shaders/sky_lut.comp) and its root signature (u0..u1 the two sums, b0 the sun).
+    ComPtr<ID3D12RootSignature> table_root;
+    ComPtr<ID3D12PipelineState> table;
     ComPtr<ID3D12Resource> images[SkyImages];
     Srv reads[SkyImages]{}, writes[SkyImages]{}, clear{};
     UINT next = CloudsA, width{}, height{};
@@ -532,6 +539,8 @@ private:
     void prepare_sky(const Frame& frame, Slot& slot, UINT samples);
     void sky_image(UINT image, UINT width, UINT height, UINT depth, DXGI_FORMAT format);
     void compute_clouds(const Effects& effects);
+    // This frame's scattering table (SkyRayleigh, SkyMie) for the sun where it stands, before the atmosphere reads it.
+    void compute_sky_table(const Effects& effects);
     // `behind`: only where nothing is drawn yet (the depth still the clear's), as the Vulkan renderer draws the sky
     // after its depth pre-pass. sky_late_: this frame's sky goes after the zone's depth (scene_hooks), sky_effects_
     // its effects.
@@ -1492,10 +1501,12 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     list()->SetDescriptorHeaps(2, heaps);
     // The performance window's passes (gpu_mark): named as the Vulkan renderer's where the work is the same.
     gpu_mark("frame start, uploads");
-    if (sky_.volume && !skipped(kSkipClouds)) {
-        compute_clouds(*frame.effects);
-        gpu_mark("sky prepare (clouds)");
-    }
+    // The sky's scattering table, then the clouds' march: Vulkan's prepare before the scene.
+    const bool table = sky_.enabled && !skipped(kSkipSky);
+    if (table) compute_sky_table(*frame.effects);
+    const bool clouds = sky_.volume && !skipped(kSkipClouds);
+    if (clouds) compute_clouds(*frame.effects);
+    if (table || clouds) gpu_mark("sky prepare (clouds)");
     list()->SetGraphicsRootSignature(pipelines_.root.Get());
     list()->SetGraphicsRootDescriptorTable(8, sky_.volume ? sky_.reads[Shade] : null_color_);
     list()->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
