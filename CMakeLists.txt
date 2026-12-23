@@ -267,6 +267,7 @@ add_library(hailstone_runtime SHARED
   src/render/gpu_share_link.cpp
   src/render/horizon.cpp
   src/render/horizon_scenery.cpp
+  src/render/leaf_sheets.cpp
   src/render/light_grid.cpp
   src/render/object_build.cpp
   src/render/object_plan.cpp
@@ -2303,6 +2304,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/texpack_trees_test.cpp
     tests/lod_bands_test.cpp
     tests/zone_models_test.cpp
+    tests/leaf_sheets_test.cpp
     tests/addon_tool_test.cpp
     tests/addon_upscaler_test.cpp
     tests/addon_hosted_test.cpp

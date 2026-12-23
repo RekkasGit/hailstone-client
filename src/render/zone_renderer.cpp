@@ -417,7 +417,8 @@ std::uint32_t zone_texture_layout_count(std::uint32_t textures, std::uint32_t ma
 ZoneRenderer::ZoneRenderer(VkContext& vk, const assets::Zone& zone, const std::filesystem::path& shader_dir,
                            const ZoneRenderOptions& options)
     : ZoneRenderer(vk, prepare(zone, options, vk.caps().max_sampled_images, texture_stream_limits(vk),
-                               zone_gpu_mips(vk)), shader_dir) {}
+                               zone_gpu_mips(vk), vk.scene_samples() == VK_SAMPLE_COUNT_1_BIT),
+                   shader_dir) {}
 
 ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::filesystem::path& shader_dir)
     : ZoneRenderer(vk) {
@@ -587,9 +588,10 @@ ZoneRenderer::~ZoneRenderer() {
 }
 
 ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const ZoneRenderOptions& options,
-                                                std::uint32_t max_images, ZoneStreamLimits limits, bool gpu_mips) {
+                                                std::uint32_t max_images, ZoneStreamLimits limits, bool gpu_mips,
+                                                bool drop_empty_leaves) {
     PreparedPtr prepared(new Prepared);
-    if (!build_zone(*prepared, zone, options, max_images, limits)) return nullptr;
+    if (!build_zone(*prepared, zone, options, max_images, limits, drop_empty_leaves)) return nullptr;
     prepare_zone_texture_levels(prepared->images, gpu_mips);
     zone_build_mark("texture levels", prepared->started);
     return prepared;

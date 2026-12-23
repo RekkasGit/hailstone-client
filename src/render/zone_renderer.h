@@ -131,9 +131,9 @@ public:
     using PreparedPtr = std::unique_ptr<Prepared, PreparedDeleter>;
     // `max_images`: the device's sampled image limit (VkContext::caps().max_sampled_images).
     // `gpu_mips`: the GPU may build opaque power-of-two colour chains (the device can blit an sRGB view and no shared
-    // cache needs the CPU chain).
+    // cache needs the CPU chain). `drop_empty_leaves`: for a scene of one sample a pixel (render/leaf_sheets.h).
     static PreparedPtr prepare(const assets::Zone& zone, const ZoneRenderOptions& options, std::uint32_t max_images,
-                               ZoneStreamLimits limits = {}, bool gpu_mips = true);
+                               ZoneStreamLimits limits = {}, bool gpu_mips = true, bool drop_empty_leaves = false);
     // The prepared data's size in bytes (vertices, indices, textures as uploaded), for the logs.
     static std::size_t prepared_bytes(const Prepared& prepared);
     // What a prepare built: the vertices and indices in the buffers, the instances (the identity not counted), the

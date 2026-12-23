@@ -29,6 +29,7 @@
 - OpenGL (experimental) and the browser build: the modern look is now close to Vulkan's, by the same shaders: volumetric clouds and their shade on the ground, the night sky, distant storms and birds, ambient occlusion, bloom, dither, sun shafts, SMAA (also used when MSAA or TAA is chosen), and water that shows what lies under it, with foam at the shore.
 - OpenGL (experimental) and the browser build: crowds draw faster. Characters wearing the same textures are drawn together, and their shadows in a few draws instead of thousands. With OpenGL, a view with 142 characters went from about 57 to 154 frames a second.
 - OpenGL (experimental) and the browser build: grass, flowers, the lawn and the target ring now show, as with Vulkan, by the same shaders. Ground seen at a slant stays sharp (8x anisotropic filtering); before, it smeared.
+- Jaggedpine Forest's woods draw faster without MSAA, with Vulkan: the parts of its leaf sheets that hold no leaf, over a quarter of their triangles, are no longer drawn. The picture is the same.
 - Old-format zones draw faster where much is hidden behind other scenery, with Vulkan and GPU culling: the Depth Pre-pass draws what was seen last first, then only what has come into view. The picture is the same.
 - The zone flora's lawn takes about a third less GPU time under modern lighting with Vulkan, except in the isometric camera. It looks the same.
 - Old-format zones draw faster with Smooth Ground and Vulkan: ground far off is drawn with fewer triangles, less than a pixel from its full shape.

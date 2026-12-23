@@ -282,9 +282,9 @@ struct ZoneBuild {
 };
 
 // Builds `zone` into `out` (empty), on any thread. `max_images`: the device's sampled image limit. False when
-// options.cancelled stopped it.
+// options.cancelled stopped it. `drop_empty_leaves`: for a scene of one sample a pixel (render/leaf_sheets.h).
 bool build_zone(ZoneBuild& out, const assets::Zone& zone, const ZoneRenderOptions& options, std::uint32_t max_images,
-                ZoneStreamLimits limits = {});
+                ZoneStreamLimits limits = {}, bool drop_empty_leaves = false);
 // The light grid of `zone`'s lights into `out` (lights, lamp_keys, particle_lamps); `shadow_keys` as
 // ZoneRenderOptions::light_shadow_keys.
 void build_zone_light_grid(ZoneBuild& out, const assets::Zone& zone, bool shadow_keys);

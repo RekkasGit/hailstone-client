@@ -41,6 +41,7 @@
 #include "render/cover_map.h"
 #include "render/culling.h"
 #include "render/horizon_scenery.h"
+#include "render/leaf_sheets.h"
 #include "render/light_grid.h"
 #include "render/material_state.h"
 #include "render/point_shadows.h"
@@ -356,7 +357,7 @@ bool has_mpl_triple(const assets::Mesh& mesh, const assets::Material& m) {
 } // namespace
 
 bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptions& options, std::uint32_t max_images,
-                ZoneStreamLimits limits) {
+                ZoneStreamLimits limits, bool drop_empty_leaves) {
     zone_build_mark("prepare start", prep.started);
     auto& vertices = prep.vertices;
     std::map<MaterialKey, std::vector<std::uint32_t>> by_material;
@@ -1750,6 +1751,15 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         if (const auto ground = ground_lists.find(key); ground != ground_lists.end() && d.pass == Pass::Opaque) {
             d.ground = static_cast<std::int32_t>(ground_of.size());
             ground_of.push_back(&ground->second);
+        }
+        // Leaf sheets with one still texture: without the triangles that hold no leaf, before the welding, the chunks
+        // and the shadows' lists see them.
+        if (drop_empty_leaves && d.pass == Pass::Opaque && d.alpha_ref > 0.0f && d.mode == kClassic && d.ground < 0 &&
+            d.frame_slots.size() == 1 && d.frame_slots.front() != 0 && !d.flame && !d.land_trees && !d.land_splat &&
+            d.liquid == Liquid::None && d.slide == glm::vec4(0.0f) &&
+            !(d.instanced && models[d.instanced - 1].reach > 0.0f)) {
+            drop_empty_leaf_triangles(vertices, list, prep.images[d.frame_slots.front()].image, d.alpha_ref);
+            d.index_count = static_cast<std::uint32_t>(list.size());
         }
         indices.insert(indices.end(), list.begin(), list.end());
         prep.draws.push_back(std::move(d));

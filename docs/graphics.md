@@ -2344,6 +2344,29 @@ Each pass draws only chunks whose box can reach its view (`render/culling.h`); a
 - **The cover and water maps**: their square of the zone round the camera, through their depth range.
 - **The lights' cubes:** the opaque chunks in the light's sphere, on the face's side of it.
 
+#### Leaf sheets: empty triangles
+
+A leaf sheet cut into small triangles has some whose piece of the texture is wholly clear. The alpha test throws away
+all their pixels, but only after the depth pre-pass, the colour pass and every shadow map have drawn them.
+`render/leaf_sheets.h` takes them out while the zone is prepared, before the vertices are welded, so the chunks and the
+shadow lists never hold them.
+
+- **Only without MSAA:** with several samples a pixel, a sample on a triangle's edge reads the texture at the pixel's
+  middle, just past the triangle, and can show a leaf from there. With one sample the middle is always inside.
+- **Only with Vulkan:** the Direct3D 12 renderer builds its zone with the same code and keeps every triangle.
+- **Which draws:** opaque with an alpha test, one still texture that repeats with power-of-two sides, no moving
+  texture coordinates or animated part, and at least 16384 triangles (`kLeafListMin`).
+- **What counts as leaf:** the levels the card gets, 0 to 6, on a grid of at most 512 cells a side. A cell is marked
+  where the filtered alpha comes within 0.05 of the reference anywhere in it. Where it does so at the cell's middle, or
+  at a texel of a level as fine as the grid, the cells round it are marked too. A triangle goes only when it meets no
+  marked cell. At the smaller levels the whole sheet is a few pixels, so they are not looked at.
+- **In doubt it stays:** a triangle larger than the tile, a texture of another size or with a level missing.
+- **Cost:** a sample of 256 triangles against level 0 comes first. A list with fewer than 16 empty ones among them is
+  left alone, which is nearly every list there is. The rest is split over up to 4 threads.
+
+Jaggedpine's trees lose 393,457 of 1,399,076 triangles. The zone log names the number and the time. Collision, picking
+and what plugins read come from the source meshes and keep every triangle.
+
 #### Far Smooth Ground is drawn coarser
 
 `render/ground_levels.h`. Vulkan and Direct3D 12; OpenGL and Metal draw level 0 (their zone is drawn as draws). Each
