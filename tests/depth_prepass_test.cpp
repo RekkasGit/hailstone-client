@@ -307,6 +307,23 @@ TEST_CASE("depth pre-pass: the ways the depth shader drops or masks a pixel are 
     CHECK(sample_mask_writes(source).size() == 1);
 }
 
+// A new way for zone.vert to move a vertex with time must also be weighed in ZoneRenderer::list_unsteady_chunks: the
+// hidden characters are tested against a depth of an earlier frame.
+TEST_CASE("depth pre-pass: the ways the zone's vertices move by themselves are the known three") {
+    const std::string code = strip_comments(read_shader("zone.vert"));
+    const std::regex call(R"((\w+)\([^()]*scene\.time\b)");
+    std::set<std::string> movers;
+    std::size_t calls = 0, uses = 0;
+    for (auto it = std::sregex_iterator(code.begin(), code.end(), call); it != std::sregex_iterator(); ++it, ++calls)
+        movers.insert((*it)[1].str());
+    for (auto at = code.find("scene.time"); at != std::string::npos; at = code.find("scene.time", at + 1)) ++uses;
+    CHECK(movers == std::set<std::string>{"scenery_position", "wind_offset"});
+    CHECK(calls == uses);
+    // The third: an animated object's rows, written each frame (animate_instances).
+    CHECK(code.find("instance_point(motion_point(in_position, motion, 0)") != std::string::npos);
+    CHECK(code.find("gl_Position = scene.view_proj * vec4(p, 1.0);") != std::string::npos);
+}
+
 TEST_CASE("depth pre-pass: a solid draw's sample mask is every sample, as with no pixel shader") {
     for (int count : {1, 2, 4, 8}) {
         for (int y = 0; y < 16; ++y)

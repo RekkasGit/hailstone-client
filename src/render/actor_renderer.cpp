@@ -175,6 +175,7 @@ ActorRenderer::~ActorRenderer() {
     if (set_layout_) vkDestroyDescriptorSetLayout(d, set_layout_, nullptr);
     if (view_pool_) vkDestroyDescriptorPool(d, view_pool_, nullptr);
     if (view_set_layout_) vkDestroyDescriptorSetLayout(d, view_set_layout_, nullptr);
+    if (check_queries_) vkDestroyQueryPool(d, check_queries_, nullptr);
     if (sampler_) vkDestroySampler(d, sampler_, nullptr);
     if (!detail_.empty()) {
         const auto full = std::count_if(detail_.begin(), detail_.end(), [](const auto& pair) {
@@ -763,6 +764,7 @@ const assets::CharacterMesh& ActorRenderer::default_mesh(const assets::Character
 ActorRenderer::MeshPlan ActorRenderer::plan_mesh(const assets::CharacterMesh& model) {
     MeshPlan plan;
     plan.equipment = equipment_boxes(model);
+    plan.bones = bone_boxes(model.vertices);
     plan.vertices = actor_vertex_bytes(model);
     plan.parts = plan_actor_parts(model);
     return plan;
@@ -795,6 +797,7 @@ const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMes
     if (model.parts.empty()) return nullptr;
     GpuModel g;
     g.equipment = std::move(plan.equipment);
+    g.bones = std::move(plan.bones);
     const auto resolve = [&](const TextureRef& ref) {
         const auto slot = slot_for(ref, plan, upload);
         g.capacity_blocked = g.capacity_blocked || texture_slots_.at(ref.key()).capacity_blocked;
@@ -1069,29 +1072,9 @@ float ActorRenderer::draw_radius(const ActorDraw& a) {
 }
 
 std::vector<ActorRenderer::EquipmentBox> ActorRenderer::equipment_boxes(const assets::CharacterMesh& mesh) {
-    std::vector<EquipmentBox> boxes;
-    if (!(mesh.held_reach > 0.0f) || mesh.first_held_vertex >= mesh.vertices.size()) return boxes;
-    std::unordered_map<std::uint16_t, std::size_t> indices;
-    for (const auto& v : std::span(mesh.vertices).subspan(mesh.first_held_vertex)) {
-        // Positive weights in actor.vert put the result in the convex hull of the transformed boxes.
-        // Retain the full clip bound if a vertex cannot be bounded that way.
-        if (v.weights.x < 0.0f) return {};
-        bool influenced = false;
-        for (std::size_t k = 0; k < v.bones.size(); ++k) {
-            if (!(v.weights[static_cast<glm::length_t>(k)] > 0.0f)) continue;
-            influenced = true;
-            const auto bone = v.bones[k];
-            const auto [it, added] = indices.try_emplace(bone, boxes.size());
-            if (added) boxes.push_back({bone, v.position, v.position});
-            else {
-                auto& box = boxes[it->second];
-                box.lo = glm::min(box.lo, v.position);
-                box.hi = glm::max(box.hi, v.position);
-            }
-        }
-        if (!influenced) return {};
-    }
-    return boxes;
+    if (!(mesh.held_reach > 0.0f) || mesh.first_held_vertex >= mesh.vertices.size()) return {};
+    // Empty where a vertex cannot be bounded: the full clip bound stays.
+    return bone_boxes(std::span(mesh.vertices).subspan(mesh.first_held_vertex));
 }
 
 float ActorRenderer::posed_radius(std::span<const EquipmentBox> boxes, std::span<const glm::mat4> bones,
@@ -1330,8 +1313,13 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
     stats_.draws = 0;
     stats_.unposed = 0;
     stats_.own_surface_tables = 0;
+    stats_.hidden = stats_.hidden_draws = 0;
+    stats_.hidden_tested = false;
+    last_scene_draws_ = std::exchange(scene_draws_, std::size_t{0});
     prepared_.assign(actors.size(), Prepared{});
     seen_view_.reset();
+    zone_depth_ = nullptr;
+    if (scene_ && hidden_actors() == HiddenActors::Check) restart_checks(frame);
     // Upload new models first: that may add textures, and the descriptor
     // sets must be complete before they are bound.
     for (std::size_t i = 0; i < actors.size(); ++i)
@@ -1406,7 +1394,10 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
         p.fallback = job.priority != ActorPalette::Priority::Shadow;
     };
     const std::uint32_t used = palette_.fit(unposed);
-    for (const auto& job : palette_.jobs()) prepared_[job.actor].bone_offset = job.first;
+    for (const auto& job : palette_.jobs()) {
+        prepared_[job.actor].bone_offset = job.first;
+        prepared_[job.actor].bone_count = job.count;
+    }
     if (scene_ && vk_.scene_options().quality.animation_lod)
         palette_.reuse_distant(actors, [&](const ActorPalette::Job& job) {
             const auto& a = actors[job.actor];
@@ -1671,10 +1662,7 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
     // Only what can show in this view (posed for a shadow is not seen), tested once for the passes.
     if (!seen_view_ || *seen_view_ != view_proj) {
         seen_view_ = view_proj;
-        const Frustum frustum = frustum_from(view_proj);
-        seen_.resize(prepared_.size());
-        for (std::size_t i = 0; i < prepared_.size(); ++i)
-            seen_[i] = prepared_[i].gpu && box_in_frustum(frustum, sphere_box(prepared_[i].center, prepared_[i].radius));
+        find_seen(view_proj);
     }
     // The opaque pass front to back (opaque_order): a character behind another is not shaded where it is covered.
     // Its pipeline writes depth without blending, so only depth ties between characters can tell the orders apart.
@@ -1716,36 +1704,109 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
                            &pc);
         vkCmdDrawIndexed(cmd, part.index_count, 1, part.first_index, 0, 0);
         ++stats_.draws;
+        ++scene_draws_;
     };
-    for (int pass = first_pass; pass < end_pass; ++pass) {
-        // The opaque pass once per state group (opaque_state_group), the others once, as before.
-        const int groups = pass == 0 ? kOpaqueStateGroups : 1;
-        for (int group = 0; group < groups; ++group) {
-            for (std::size_t n = 0; n < prepared_.size(); ++n) {
-                const std::size_t i = pass == 0 ? opaque_order_[n] : n;
-                if (!seen_[i]) continue;
-                const Prepared& p = prepared_[i];
-                static_assert(static_cast<int>(Pass::Opaque) == 0 && static_cast<int>(Pass::Blended) == 1);
-                const bool faded = p.alpha < 1.0f;
-                const auto [first_part, end_part] =
-                    pass_part_range(p.gpu->pass_offsets, pass, faded, p.surface_offset != 0);
-                bool any = false;
-                for (std::size_t part_index = first_part; part_index < end_part; ++part_index) {
-                    const auto& part = p.gpu->parts[part_index];
-                    if (part_hidden(p, part_index)) continue;
-                    if (!part_in_pass(pass, part.pass == Pass::Opaque, faded, part_faded(p, part_index))) continue;
-                    if (pass == 0 && opaque_state_group(part.two_sided, p.eqg) != group) continue;
-                    if (!any) {
-                        VkDeviceSize offset = 0;
-                        vkCmdBindVertexBuffers(cmd, 0, 1, &p.gpu->vertices.buffer, &offset);
-                        vkCmdBindIndexBuffer(cmd, p.gpu->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
-                        any = true;
+    const auto draw_passes = [&](Seen which) {
+        for (int pass = first_pass; pass < end_pass; ++pass) {
+            // The opaque pass once per state group (opaque_state_group), the others once, as before.
+            const int groups = pass == 0 ? kOpaqueStateGroups : 1;
+            for (int group = 0; group < groups; ++group) {
+                for (std::size_t n = 0; n < prepared_.size(); ++n) {
+                    const std::size_t i = pass == 0 ? opaque_order_[n] : n;
+                    if (seen_[i] != which) continue;
+                    const Prepared& p = prepared_[i];
+                    static_assert(static_cast<int>(Pass::Opaque) == 0 && static_cast<int>(Pass::Blended) == 1);
+                    const bool faded = p.alpha < 1.0f;
+                    const auto [first_part, end_part] =
+                        pass_part_range(p.gpu->pass_offsets, pass, faded, p.surface_offset != 0);
+                    bool any = false;
+                    for (std::size_t part_index = first_part; part_index < end_part; ++part_index) {
+                        const auto& part = p.gpu->parts[part_index];
+                        if (part_hidden(p, part_index)) continue;
+                        if (!part_in_pass(pass, part.pass == Pass::Opaque, faded, part_faded(p, part_index))) continue;
+                        if (pass == 0 && opaque_state_group(part.two_sided, p.eqg) != group) continue;
+                        if (!any) {
+                            VkDeviceSize offset = 0;
+                            vkCmdBindVertexBuffers(cmd, 0, 1, &p.gpu->vertices.buffer, &offset);
+                            vkCmdBindIndexBuffer(cmd, p.gpu->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+                            any = true;
+                        }
+                        draw_part(pass, p, part_index);
                     }
-                    draw_part(pass, p, part_index);
                 }
             }
         }
+    };
+    // The hidden ones first, while the depth holds the zone (and the objects) alone.
+    const std::uint32_t query = frame.frame_slot * kCheckQueries + (first_pass == 0 ? 0u : 1u);
+    if (check_queries_ && std::find(seen_.begin(), seen_.end(), Seen::Checked) != seen_.end()) {
+        vkCmdBeginQuery(cmd, check_queries_, query, 0);
+        draw_passes(Seen::Checked);
+        vkCmdEndQuery(cmd, check_queries_, query);
+        check_begun_[frame.frame_slot][query % kCheckQueries] = true;
     }
+    draw_passes(Seen::Yes);
+}
+
+bool ActorRenderer::behind_zone(const Prepared& p) const {
+    // Most that show do so at their feet: one point settles it before the box is made.
+    if (!zone_depth_->hides(Box{p.center, p.center})) return false;
+    // More than the vertex shader's rounding can move a vertex, far from the zone's middle too.
+    constexpr float kMargin = 0.25f;
+    const auto bones = palette_.bones().subspan(p.bone_offset, p.bone_count);
+    const auto box = posed_box(p.gpu->bones, bones, kMargin);
+    return box && zone_depth_->hides(*box);
+}
+
+void ActorRenderer::find_seen(const glm::mat4& view_proj) {
+    const Frustum frustum = frustum_from(view_proj);
+    const HiddenActors mode = hidden_actors();
+    const bool test = zone_depth_ && mode != HiddenActors::Off && zone_depth_->view_proj() == view_proj;
+    stats_.hidden = stats_.hidden_draws = 0;
+    stats_.hidden_tested = test;
+    seen_.assign(prepared_.size(), Seen::No);
+    for (std::size_t i = 0; i < prepared_.size(); ++i) {
+        const Prepared& p = prepared_[i];
+        if (!p.gpu || !box_in_frustum(frustum, sphere_box(p.center, p.radius))) continue;
+        seen_[i] = Seen::Yes;
+        if (!test || !behind_zone(p)) continue;
+        std::size_t draws = 0;
+        for (std::size_t part = 0; part < p.gpu->parts.size(); ++part) draws += !part_hidden(p, part);
+        ++stats_.hidden;
+        stats_.hidden_draws += draws;
+        if (mode == HiddenActors::Check) seen_[i] = Seen::Checked;
+        if (mode != HiddenActors::On) continue;
+        seen_[i] = Seen::No;
+        scene_draws_ += draws;
+    }
+}
+
+void ActorRenderer::restart_checks(const FrameInfo& frame) {
+    VkDevice d = vk_.device();
+    if (!check_queries_) {
+        VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qi.queryType = VK_QUERY_TYPE_OCCLUSION;
+        qi.queryCount = kCheckQueries * VkContext::kFramesInFlight;
+        check_created(vkCreateQueryPool(d, &qi, nullptr, &check_queries_), check_queries_, "hidden character queries");
+    }
+    // The slot's last frame is done (its fence), so its results are there if it ran.
+    const std::uint32_t first = frame.frame_slot * kCheckQueries;
+    auto& begun = check_begun_[frame.frame_slot];
+    for (std::uint32_t i = 0; i < kCheckQueries; ++i) {
+        std::uint64_t samples = 0;
+        if (!begun[i] || vkGetQueryPoolResults(d, check_queries_, first + i, 1, sizeof(samples), &samples,
+                                               sizeof(samples), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
+            continue;
+        if (i == 0 && ++checked_frames_ % kCheckReportFrames == 0)
+            log::info("hidden characters: {} frames checked, {} with a sample that showed", checked_frames_,
+                      failed_checks_);
+        if (samples == 0) continue;
+        ++failed_checks_;
+        // Not a precise query: any count above zero says only that some show.
+        log::error("hidden characters: samples of characters taken as hidden show ({})", i == 0 ? "opaque" : "blended");
+    }
+    begun = {};
+    vkCmdResetQueryPool(frame.cmd, check_queries_, first, kCheckQueries);
 }
 
 void ActorRenderer::draw_silhouette(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,

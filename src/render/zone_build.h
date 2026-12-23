@@ -205,6 +205,7 @@ struct ZoneChunk {
     std::uint32_t index_count = 0;
     glm::vec3 box_min{0.0f}, box_max{0.0f};
     bool sways = false; // some of its vertices sway in the wind
+    bool scenery = false; // the land's moving scenery (zone.vert scenery_position)
     std::uint32_t instance = 0; // in the instance buffer (0: the identity, the zone's own geometry)
     std::uint32_t instance_count = 1; // neighbouring identical static props may share a culling box
     DetailBox detail; // a detail layer's chunk: round its batches' boxes

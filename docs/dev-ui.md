@@ -1847,6 +1847,8 @@ requests show as timed requests, about two a second. **Update every refresh** dr
   preparation, depth tile construction and draw command generation.
 - The client's `bench-crowd:` line averages zone spawns, actor instances supplied to the renderer before pose
   culling and actor draw calls over the same settled frames. None of these counts measures visible players.
+  It ends with the characters and draws left out behind the zone, and the share of frames that tested for them
+  (docs/graphics.md, "Hidden characters").
 
 #### Lua garbage collection
 

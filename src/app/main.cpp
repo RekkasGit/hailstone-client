@@ -345,6 +345,7 @@ void usage() {
         "                     TAG.png (or TAG-N.png) without dither\n"
         "  --pan D            viewer: the camera turns D degrees a second (positive to the left; with --frame-dt,\n"
         "                     the sky's clouds carried over from frame to frame as the view turns)\n"
+        "  --hold N           viewer: --fly and --pan start after N frames (a view that leaves its stop)\n"
         "  --crowd N          viewer, --lighting modern: N NPCs (at most 1000) in rows in front of the camera, drawn\n"
         "                     as the client draws its spawns (animation, shadows); --frames and --bench count\n"
         "                     from when they are dressed, and the log gives their CPU time (\"crowd cpu:\")\n"
@@ -752,6 +753,9 @@ Options parse_args(int argc, char** argv) {
             } else if (arg("--pan")) {
                 need(1);
                 o.pan = std::strtof(argv[++i], nullptr);
+            } else if (arg("--hold")) {
+                need(1);
+                o.hold = std::max(0, std::atoi(argv[++i]));
             } else if (arg("--tour")) {
                 need(1);
                 o.tour = argv[++i];

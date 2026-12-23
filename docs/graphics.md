@@ -2528,12 +2528,42 @@ Other casters are culled by their bounding spheres (as boxes) with the same test
 - **Spawns in the scene pass** are drawn only when the sphere can reach the frustum. One is posed at all only when it
   can show: in the view, or within the shadow reach while the sun's or a light's shadows can take it
   (`actor_needs_pose`). Its animation runs either way, as the mechanics read it.
+  Behind the zone: "Hidden characters" below.
 - **Particles** (`ParticleRenderer::draw`) are lit, sorted and built only when the sphere a quad may turn in can reach
   the frustum.
 
 The tests are conservative, so frames with and without culling are identical to the pixel (the viewer's `--frame-dt` holds the clock to the frame count, so wind,
 water and sky match). The viewer's `--no-vsync` with `--frames N` logs the mean frame time and the last frame's zone
 triangles and draw calls.
+
+#### Hidden characters
+
+A character has about 25 draws, and one wholly behind a wall costs the GPU all of them. While the view stands still
+they are left out (Vulkan, modern lighting with the depth pre-pass, no MSAA, no temporal upscaler: its jitter moves
+the view each frame).
+
+- **The depth** (`render/depth_tiles.h`, `depth_tiles_pass.h`, `shaders/depth_tiles.comp`): while the view stands
+  still, the pre-pass writes the same depth every frame. After 4 such frames, with at least 400 character draws and
+  at most 4 times a second, the farthest depth of each 8 by 8 pixels is read back once, 2 frames later. Doors and
+  objects are not in it, so they hide nobody.
+- **The box** (`render/bone_boxes.h`): per bone a box round the vertices it moves, held items too, put through the
+  frame's own bones and grown by 0.25 units. A mesh with a negative weight, or a vertex without one, is always drawn.
+- **The test** (`ActorRenderer::find_seen`): hidden when every tile under the box, one pixel wider, is nearer than the
+  box's nearest point. The box is this frame's and the depth is exact, so a character who steps out is drawn in the
+  same frame.
+- **Dropped at once** (`StillDepth`), with everything drawn as before, when anything the depth depends on changes: the
+  view, the eye, the size, Tree Detail, the land round the zone, the flames, a texture's finer mips, a ground block's
+  level. The isometric camera's cut never counts as standing still.
+- **What moves by itself** (`ZoneRenderer::list_unsteady_chunks`): swaying plants, animated objects, levels of detail,
+  cut-outs with an animated texture, the land's sails and boats. The tiles they can reach hide nothing, unless a wall
+  stands wholly in front. With more than 4,096 such blocks (a forest) the zone has no test.
+- Shadows, names, targets, clicks, sounds and particles do not read the result.
+
+For developers, `HAILSTONE_HIDDEN_ACTORS`: `0` off; `count` tests and counts but draws everyone; `check` draws the
+hidden ones first inside an occlusion query, and logs an error if one of their samples shows and a line every 500
+frames checked. The count is in the performance window (Actors), the client's `bench-crowd:` line and the viewer's
+`crowd hidden:` line. The viewer's `--hold N` starts `--fly` and `--pan` after N frames, to look at a view that leaves
+its stop.
 
 ## Sky
 

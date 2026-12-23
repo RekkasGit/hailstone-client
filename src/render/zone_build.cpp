@@ -1913,7 +1913,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         for (std::uint32_t t = 0; t < count; ++t) {
             const std::uint32_t* idx = &indices[d.first_index + t * 3];
             glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
-            bool sways = false;
+            bool sways = false, travels = false;
             for (int k = 0; k < 3; ++k) {
                 const ZoneGpuVertex& v = vertices[idx[k]];
                 float r = sway_reach(v.sway());
@@ -1921,6 +1921,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                 // Bound the full excursion in zone.vert, including the opposite tip of a turning sail.
                 if (d.land_splat && v.light_or_sway.w == -2.0f) r = 186.0f;
                 if (d.land_splat && v.light_or_sway.w == -3.0f) r = 74.0f;
+                travels |= d.land_splat && (v.light_or_sway.w == -2.0f || v.light_or_sway.w == -3.0f);
                 lo = glm::min(lo, v.position - r);
                 hi = glm::max(hi, v.position + r);
             }
@@ -1956,6 +1957,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             Chunk& c = prep.chunks.back();
             c.index_count += 3;
             c.sways |= sways;
+            c.scenery |= travels;
             c.box_min = glm::min(c.box_min, lo);
             c.box_max = glm::max(c.box_max, hi);
             if (d.mode == kWldDetail) c.detail = join_detail(c.detail, detail);

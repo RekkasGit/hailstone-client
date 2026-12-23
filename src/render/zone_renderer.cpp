@@ -6,6 +6,7 @@
 #include "render/ray_lighting.h"
 #include "render/actor_renderer.h"
 #include "render/object_renderer.h"
+#include "render/depth_tiles_pass.h"
 #include "render/zone_visibility.h"
 #include "render/lighting_plus.h"
 #include "render/gpu_shared_cache.h"
@@ -526,6 +527,16 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
             log::warn("GPU visibility unavailable: {}", e.what());
         }
     }
+    list_unsteady_chunks();
+    if (hidden_actors() != HiddenActors::Off && unsteady_chunks_.size() <= kMostUnsteadyChunks) {
+        try {
+            tiles_pass_ = std::make_unique<DepthTilesPass>(vk_, shader_dir);
+        } catch (const DeviceLost&) {
+            throw;
+        } catch (const std::exception& e) {
+            log::warn("Hidden characters are drawn: {}", e.what());
+        }
+    }
 }
 
 ZoneRenderer::ZoneRenderer(VkContext& vk) : vk_(vk) {}
@@ -634,7 +645,8 @@ void ZoneRenderer::refresh_light_grid(const assets::Zone& zone) {
 void ZoneRenderer::choose_ground_levels(const glm::vec3& eye, std::uint32_t height) {
     // Before the first frame the view is not known.
     if (scene_.view_proj == glm::mat4(1.0f)) return;
-    render::choose_ground_levels(cells_, eye, scene_.view_proj, static_cast<float>(height), ground_limit_, cell_levels_);
+    depth_changes_ += render::choose_ground_levels(cells_, eye, scene_.view_proj, static_cast<float>(height),
+                                                   ground_limit_, cell_levels_);
 }
 
 void ZoneRenderer::stream_textures(const FrameInfo& frame, glm::vec3 eye) {
@@ -734,6 +746,7 @@ void ZoneRenderer::stream_textures(const FrameInfo& frame, glm::vec3 eye) {
             write.pImageInfo = &info;
             vkUpdateDescriptorSets(vk_.device(), 1, &write, 0, nullptr);
             entry.dirty[frame.frame_slot] = false;
+            ++depth_changes_; // a cut-out's other mip has other holes
         }
         if (!s.read.valid() && item.wanted && !item.resident && !item.failed && s.resident + item.bytes <= s.budget) {
             s.pending = i;
@@ -1574,6 +1587,7 @@ void ZoneRenderer::restart_choices() {
     light_switched_ = {};
     light_pays_frame_ = std::numeric_limits<std::uint64_t>::max();
     std::fill(cell_levels_.begin(), cell_levels_.end(), std::uint8_t{0});
+    ++depth_changes_;
 }
 
 bool ZoneRenderer::gpu_visibility() {
@@ -1613,6 +1627,63 @@ void ZoneRenderer::cull_opaque(const FrameInfo& frame) {
         }
         visibility_frame_ = vk_.frames_begun();
     });
+}
+
+void ZoneRenderer::list_unsteady_chunks() {
+    unsteady_chunks_.clear();
+    unsteady_flames_.clear();
+    std::size_t in_prepass = 0;
+    for (const Draw& d : draws_) {
+        if (!in_depth_prepass(d)) continue;
+        in_prepass += d.chunk_count;
+        // The alpha test reads a texture that changes or slides, or an effect's (zone_depth.frag).
+        const bool cutout = !shadow_is_solid(d.alpha_ref) &&
+                            (d.frame_slots.size() > 1 || d.slide != glm::vec4(0.0f) || d.mode != kClassic);
+        const bool whole = d.moving || d.flame || d.lod.banded() || cutout;
+        auto& list = d.flame ? unsteady_flames_ : unsteady_chunks_;
+        for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i)
+            if (const Chunk& c = chunks_[i]; whole || c.sways || c.scenery)
+                list.push_back({c.box_min, c.box_max});
+    }
+    log::debug("hidden characters: {} of {} zone blocks may move{}", unsteady_chunks_.size(), in_prepass,
+               unsteady_chunks_.size() > kMostUnsteadyChunks ? ", not tested here" : "");
+}
+
+bool ZoneRenderer::wants_depth_tiles(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& eye,
+                                     std::size_t actor_draws) {
+    // The resolved depth of MSAA is one sample's: it cannot prove that the others are covered.
+    if (!tiles_pass_ || draws_.empty() || vk_.scene_samples() != VK_SAMPLE_COUNT_1_BIT ||
+        !prepass_draws(depth_prepass_on_, depth_prepass_built_, modern_lighting())) {
+        still_.drop();
+        return false;
+    }
+    const StillView view{view_proj, eye, lod_scale_, frame.extent.width, frame.extent.height, show_distant_,
+                         hide_flames_, depth_changes_};
+    // The isometric camera's cut follows what it shows.
+    const bool cut = scene_.lighting.reveal_origin.w > 0.0f || scene_.lighting.reveal_roof.w > 0.0f;
+    const std::chrono::duration<double> now = std::chrono::steady_clock::now().time_since_epoch();
+    const auto step = still_.next(view, cut, vk_.frames_begun(), now.count(), actor_draws);
+    if (step == StillDepth::Step::Collect) {
+        const auto result = tiles_pass_->collect(frame, still_.pending(), tiles_);
+        if (result == DepthTilesPass::Result::Taken) {
+            for (const Box& box : unsteady_chunks_) tiles_.forget(box);
+            if (!hide_flames_)
+                for (const Box& box : unsteady_flames_) tiles_.forget(box);
+            tiles_.finish();
+        }
+        if (result != DepthTilesPass::Result::Waiting) still_.collected(result == DepthTilesPass::Result::Taken);
+    }
+    return step == StillDepth::Step::Capture;
+}
+
+void ZoneRenderer::capture_depth_tiles(const FrameInfo& frame, const glm::mat4& view_proj) {
+    if (!tiles_pass_) return;
+    const auto reduce = [&](VkDescriptorImageInfo depth) { tiles_pass_->record(frame, depth, view_proj); };
+    if (!vk_.after_zone_depth(frame, reduce)) still_.collected(false);
+}
+
+const DepthTiles* ZoneRenderer::still_depth() const {
+    return still_.holds(vk_.frames_begun()) ? &tiles_ : nullptr;
 }
 
 bool ZoneRenderer::early_stale() {

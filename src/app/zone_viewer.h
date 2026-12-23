@@ -86,6 +86,7 @@ struct Options {
     float frame_dt = 0.0f; // > 0: the clock moves this many seconds a frame, not with the wall clock
     glm::vec3 fly{0.0f};   // viewer: the camera moves this many units a second (--fly)
     float pan = 0.0f;      // viewer: the camera turns this many degrees a second to its left (--pan)
+    int hold = 0;          // viewer: --fly and --pan wait this many frames (--hold)
     std::string tour;      // viewer: a file of stops, drawn one after the other (--tour, app/view_tour.h)
     int crowd = 0;         // viewer: --crowd N, N NPCs drawn by the client's spawn path (app/viewer_crowd.h); 0 none
     int crowd_lights = 0;  // viewer: --crowd-lights N, the first N of them carry a light; 0 none

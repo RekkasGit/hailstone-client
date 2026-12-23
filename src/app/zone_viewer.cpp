@@ -339,8 +339,10 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
                                std::chrono::duration<double>(now - start).count();
         if (!limit && !opts.bench_frames)
             update_camera(camera, window, dt, !layer || !layer->wants_mouse(), !layer || !layer->wants_keyboard());
-        camera.position += opts.fly * dt;
-        camera.yaw += glm::radians(opts.pan) * dt;
+        if (frame >= opts.hold) {
+            camera.position += opts.fly * dt;
+            camera.yaw += glm::radians(opts.pan) * dt;
+        }
         std::uint32_t width = 0, height = 0;
         window.framebuffer_size(width, height);
         if (!width || !height) continue;

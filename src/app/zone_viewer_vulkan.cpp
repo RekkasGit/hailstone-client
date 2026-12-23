@@ -102,6 +102,7 @@ struct SceneCrowd : CrowdScene {
     double lamp_sum = 0.0;
     hailstone::render::ActorLampCounts lamp_counts;
     int timed_frames = 0;
+    std::uint64_t hidden_sum = 0, hidden_draws_sum = 0, hidden_tested = 0, hidden_frames = 0;
 
     // The client's calls before the lighting: the actor clip, the shadows' reach, the camera, then animate_spawns.
     void animate(hailstone::render::VkContext& vk, const hailstone::render::FlyCamera& camera,
@@ -161,6 +162,14 @@ struct SceneCrowd : CrowdScene {
         lamp_counts.add(actors->stats().lamps);
         ++timed_frames;
     }
+    // After a timed frame's draws: what the zone hid (render/depth_tiles.h).
+    void count_hidden() {
+        const auto& s = actors->stats();
+        hidden_sum += s.hidden;
+        hidden_draws_sum += s.hidden_draws;
+        hidden_tested += s.hidden_tested;
+        ++hidden_frames;
+    }
     void log_time() const {
         using namespace hailstone;
         if (timed_frames == 0) return;
@@ -180,6 +189,10 @@ struct SceneCrowd : CrowdScene {
         const auto& s = actors->stats();
         log::info("crowd: the last frame prepared {} instances ({} not posed) in {} draws, {} meshes on the GPU",
                   s.instances, s.unposed, s.draws, s.models);
+        const double drawn = static_cast<double>(std::max<std::uint64_t>(hidden_frames, 1));
+        log::info("crowd hidden: {:.1f} characters and {:.1f} draws a frame, tested in {:.1f} % of the frames",
+                  static_cast<double>(hidden_sum) / drawn, static_cast<double>(hidden_draws_sum) / drawn,
+                  100.0 * static_cast<double>(hidden_tested) / drawn);
     }
 };
 
@@ -630,8 +643,10 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
         // moves while the window has the focus would move the camera.
         if (!opts.frames && !opts.bench_frames && tour.empty())
             update_camera(camera, window, dt, !ui_mouse || window.input().right_button, !ui_keys);
-        camera.position += opts.fly * dt;
-        camera.yaw += glm::radians(opts.pan) * dt;
+        if (frame >= opts.hold) {
+            camera.position += opts.fly * dt;
+            camera.yaw += glm::radians(opts.pan) * dt;
+        }
 
         if (ui_layer) {
             ui_layer->new_frame();
@@ -976,6 +991,11 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
                     zone_renderer->draw_depth_late(*f, vp, camera.position, draw_view, t);
                     vk.gpu_mark(*f, "zone depth late");
                 }
+                if (crowd) {
+                    if (zone_renderer->wants_depth_tiles(*f, vp, camera.position, crowd->actors->scene_draws()))
+                        zone_renderer->capture_depth_tiles(*f, vp);
+                    crowd->actors->set_zone_depth(zone_renderer->still_depth());
+                }
                 if (clouds_after_depth && sky_renderer->clouds_waiting())
                     vk.after_zone_depth(
                         *f, [&](VkDescriptorImageInfo scene_depth) { sky_renderer->march_clouds(*f, scene_depth); });
@@ -1085,6 +1105,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
             plate_ui->render(*f);
         }
         if (ui_layer) ui_layer->render(*f);
+        if (crowd && !crowd_waiting && (!opts.frames || frame >= timed_from)) crowd->count_hidden();
         const auto outcome = vk.end_frame(*f);
         if (opts.frames && frame >= timed_from && outcome.generated) ++generated_frames;
         // The frames read back since (a frame or two behind), from the timed ones on.

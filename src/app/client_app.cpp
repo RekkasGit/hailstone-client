@@ -227,6 +227,9 @@ int ClientApp::run() {
             if (actor_renderer_) {
                 crowd.instances += actor_renderer_->stats().instances;
                 crowd.draws += actor_renderer_->stats().draws;
+                crowd.hidden += actor_renderer_->stats().hidden;
+                crowd.hidden_draws += actor_renderer_->stats().hidden_draws;
+                crowd.hidden_tested += actor_renderer_->stats().hidden_tested;
             }
             bench_ui.add(bench_ui_frame);
             add_bench_gpu_passes(bench_gpu_passes, bench_gpu_frame);

@@ -27,6 +27,7 @@
 #include "render/ground_levels.h"
 #include "render/cull_choice.h"
 #include "render/culling.h"
+#include "render/depth_tiles.h"
 #include "render/detail_reach.h"
 #include "render/gpu.h"
 #include "render/horizon.h"
@@ -188,6 +189,14 @@ public:
     // (SceneOptions::depth_prepass): the colour pass then tests equal and writes no depth.
     virtual bool gpu_visibility();
     virtual void cull_opaque(const FrameInfo& frame);
+    // For the hidden characters (render/depth_tiles.h), once a frame, after the pre-pass has been queued and before the
+    // characters are: whether this frame's depth, drawn with `view_proj` from `eye`, must be read back
+    // (capture_depth_tiles, once the whole pre-pass is recorded). `actor_draws`: the characters' last frame
+    // (ActorRenderer::scene_draws). After it still_depth gives the tiles that hold in this frame, or null.
+    virtual bool wants_depth_tiles(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& eye,
+                                   std::size_t actor_draws);
+    virtual void capture_depth_tiles(const FrameInfo& frame, const glm::mat4& view_proj);
+    virtual const DepthTiles* still_depth() const;
     // Right after cull_opaque, in the scene's rendering: the depth of the blocks the pre-pass left out as hidden last
     // time and that show in this frame's test. Only where depth_late_pending.
     virtual bool depth_late_pending() const { return late_pending_; }
@@ -546,6 +555,15 @@ private:
     bool depth_prepass_on_ = false; // set_depth_prepass
     std::unique_ptr<class RayLighting> ray_light_;
     std::unique_ptr<class ZoneVisibility> visibility_;
+    // The hidden characters' test: the pre-pass's chunks whose depth changes while the view stands still, and the
+    // count of the changes elsewhere (a texture's finer mips, a ground block's level).
+    std::unique_ptr<class DepthTilesPass> tiles_pass_;
+    DepthTiles tiles_;
+    StillDepth still_{VkContext::kFramesInFlight};
+    std::vector<Box> unsteady_chunks_, unsteady_flames_; // the flames': only where they are drawn (set_hide_flames)
+    std::uint64_t depth_changes_ = 0;
+    static constexpr std::size_t kMostUnsteadyChunks = 4096; // more, as in a forest: no test in this zone
+    void list_unsteady_chunks();
     // The Adaptive setting's choice and what it weighs: the last pre-pass's load, the last finished selection, and the
     // frame the light pass last drew the selection in.
     CullChoice choice_;
