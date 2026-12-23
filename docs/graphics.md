@@ -1044,6 +1044,9 @@ The frame hands some loops to a worker pool (`core/worker_pool.h`): one fewer th
 inside a worker it runs inline. `core::parallel_for_nested` also splits from inside a worker (the particle loops use
 it).
 
+The client's own threads have names (`platform/thread_name.h`: `worker 1`, `flora growth`, `network`, `file writer`), which
+a debugger, `top -H` and `perf` show. The main thread keeps the process's.
+
 #### Worker threads: characters and particles
 
 - **Posing and skinning** (`render::ActorRenderer::prepare`): bone slices are given out on the main thread in order;

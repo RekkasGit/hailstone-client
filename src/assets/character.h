@@ -43,6 +43,7 @@
 #include "assets/texture.h"
 #include "assets/texture_overrides.h"
 #include "core/game_dir.h"
+#include "core/profile.h"
 #include "assets/wld.h"
 
 namespace hailstone { class GameDir; }
@@ -1075,7 +1076,9 @@ private:
         CharacterLookups::Names lookups;
     };
     std::shared_ptr<std::recursive_mutex> mutex_ = std::make_shared<std::recursive_mutex>(); // set_mutex
-    using Lock = std::lock_guard<std::recursive_mutex>;
+    struct Lock : core::profile::LockGuard<std::recursive_mutex> {
+        explicit Lock(std::recursive_mutex& mutex) : LockGuard(mutex, "wait for the character library") {}
+    };
     struct CachedModel {
         std::shared_ptr<const CharacterModel> value;
         CharacterLookups::Names lookups;

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <bit>
 
+#include "core/profile.h"
+
 namespace hailstone::render {
 
 bool texture_image_complete(const assets::Image& image) {
@@ -39,6 +41,7 @@ std::optional<assets::Image> prepare_texture_image(const assets::Image& source, 
         // (blitted on an sRGB view, in linear light), so it goes up as it is and the chain is never held in host
         // memory. Anything else (a colour key, coverage to keep, an odd size) gets the CPU's chain.
         if (gpu_mips && gpu_builds_mips(source, use)) return std::nullopt;
+        const core::profile::Zone timed("mip levels");
         assets::Image converted = assets::to_rgba8(source);
         if (use == TextureUse::OpaqueColor) assets::make_opaque(converted);
         else assets::remove_color_key(converted);
@@ -50,6 +53,7 @@ std::optional<assets::Image> prepare_texture_image(const assets::Image& source, 
          source.format == assets::PixelFormat::RGBA8)) {
         // A game DDS with alpha and its own mips: built again from level 0 when it is painted on a colour key, as
         // its stored mips carry the key into the edges. (A pack's BC7 has its key out already, in its .k variant.)
+        const core::profile::Zone timed("mip levels");
         assets::Image level0 = source;
         level0.mips.resize(1);
         level0 = assets::to_rgba8(level0);

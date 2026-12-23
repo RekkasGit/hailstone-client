@@ -1,5 +1,6 @@
 // Scene submission through the renderer module API.
 #include "app/client_app_internal.h"
+#include "core/profile.h"
 #include "core/worker_pool.h"
 #include "render/horizon.h"
 #include "render/portable_objects.h"
@@ -9,6 +10,7 @@ namespace hailstone::app::client_internal {
 // The sections are marked as record_scene marks Vulkan's (client_app_vulkan.cpp), so that /perf's "ImGui render"
 // is the UI's alone with either renderer.
 void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& target, core::frame_sections::Lap& lap) {
+    lap.begin("scene setup");
     const bool in_game = input.in_game, pre_game = input.pre_game;
     const float dt = input.dt, sky_hour = input.sky_hour, far_plane = input.view.far_plane;
     const double seconds = input.seconds;
@@ -31,12 +33,13 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
     const render::rhi::Effects* passes = nullptr;
     lap.mark("scene setup");
     if (in_game || pre_game) {
+        lap.begin("sky");
         const auto projection = render::scene_projection(camera_, width, height, far_plane);
         const auto vp = projection * camera_.view();
         if (show_sky && portable_sky_)
             portable_sky_->append(draws, projection, camera_.view(), sky_hour, seconds, weather_look_.storm,
                                   input.modern);
-        lap.mark("sky");
+        lap.mark("sky", "zone draw");
         const auto zone_at = draws.size(); // where the zone's opaque runs go when the module draws it (rhi::Zone)
         const bool zone_runs = portable_zone_ && portable_zone_->draws_itself();
         if (portable_zone_)
@@ -49,10 +52,12 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         render::SceneLighting world_lighting{};
         const bool distant = in_game && input.modern && input.outdoor && horizon_hills_ && portable_horizon_;
         if (distant && !assets::is_water_type(camera_region_)) {
+            lap.begin("horizon");
             portable_horizon_->append(draws, vp, camera_.position, input.haze.length, weather_look_.storm);
             skyline = portable_horizon_->skyline();
             lap.mark("horizon");
         }
+        lap.begin("objects draw");
         const auto instances = draws.size();
         if (grass_ && portable_flora_) {
             // The flora (render/portable_flora.h): the Vulkan renderer's plants and shaders, drawn by the module after
@@ -82,8 +87,10 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             portable_actors_->set_shadow_reach(camera_.position, game::shadow_clip_distance(shadow_clip_plane_), sun);
             portable_actors_->set_zone_lights(zone_ ? std::span<const assets::PointLight>(zone_->lights)
                                                     : std::span<const assets::PointLight>{});
+            lap.begin("actors animate_spawns");
             portable_actors_->append(vp, camera_.position, world, pre_game ? pre_game_hidden_id() : hidden_spawn(),
                                      seconds, &lap);
+            lap.begin("actors draw");
             portable_actors_->draws(draws, input.modern); // a module without rhi::Actors: skinned on the CPU
         }
         // Their first blended draw (the CPU path's; with rhi::Actors there are none): the rings' place.
@@ -91,10 +98,10 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         while (actors_blended < draws.size() && (draws[actors_blended].blend == render::rhi::Blend::Opaque ||
                                                   draws[actors_blended].blend == render::rhi::Blend::Cutout))
             ++actors_blended;
-        lap.mark("actors draw");
+        lap.mark("actors draw", "attached particles step");
         emitter_view_proj_ = vp; // the actors' effects: whether each is in view
         update_scene_particles(dt, in_game, pre_game, camera_.position);
-        lap.mark("attached particles step");
+        lap.mark("attached particles step", "particles");
         if (zone_particles_) zone_particles_->append(draws, vp, camera_.view(), input.modern, &particle_frame_);
         if (in_game && switch_particles_)
             switch_particles_->append(draws, vp, camera_.view(), input.modern, &particle_frame_);
@@ -118,12 +125,14 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         if (in_game) {
             const auto proj = camera_.projection(width, height, far_plane);
             if (portable_weather_ && !weather_.particles().active().empty()) {
+                lap.begin("weather");
                 const float pixel = 2.0f / (static_cast<float>(width) * proj[0][0]);
                 portable_weather_->append(draws, vp, camera_.position, camera_.forward(), pixel, weather_.particles(),
                                           1.0f + weather_look_.flash, lighting_mode_ == render::LightingMode::Modern
                                               ? render::kModernPrecipitation : render::kClassicPrecipitation);
                 lap.mark("weather");
             }
+            lap.begin("nameplates and text overlay");
             const auto view_proj = proj * camera_.view();
             if (ui_.visible()) {
                 if (nav_ && nav_->overlay())
@@ -161,6 +170,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             if (keep && portable_zone_ && portable_zone_->set_shadow_time(seconds)) portable_effects_.redraw_shadows();
         }
         if (input.modern && portable_zone_) {
+            lap.begin("lighting and effects");
             const float ambient = static_cast<float>(ambient_light_) / 100.0f;
             auto sky = render::daylight(sky_hour, input.outdoor, moon_phase_, blood_moon_, ambient,
                                         static_cast<float>(baked_lamp_light_) / 100.0f);
@@ -208,6 +218,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         }
         // The module draws the rings as Vulkan does (render/target_ring.h). Modern lighting moved the draws: every
         // solid one first, so the rings go after them all, as Vulkan's go before its translucent pass.
+        lap.begin("target rings");
         std::uint32_t world_end = static_cast<std::uint32_t>(actors_begin);
         std::uint32_t draw_at = static_cast<std::uint32_t>(actors_blended);
         if (passes) {
@@ -218,6 +229,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         lap.mark("target rings");
         const bool flora = grass_ && portable_flora_;
         const bool particle_streams = !particle_frame_.empty();
+        if (flora || actors || zone_runs || object_parts) lap.begin("world finish");
         if (flora || actors || zone_runs || object_parts || particle_streams) {
             // The flora's and the characters' lighting block as the Vulkan frame fills it (client_app_vulkan.cpp):
             // the modern lighting with its wind, clock, shadows and marks; in the classic lighting the scene's one
@@ -336,19 +348,34 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         core::parallel_for(plan_count, 1, [&](std::size_t begin, std::size_t end) {
             for (std::size_t i = begin; i < end; ++i) {
                 switch (plans[i]) {
-                case Plan::Flora:
+                case Plan::Flora: {
+                    const core::profile::Zone zone("flora draw");
                     target.flora =
                         portable_flora_->build(vp, camera_.position, seconds, world_lighting, input.modern, materials);
                     break;
-                case Plan::Actors: target.actors = portable_actors_->finish(actor_scene); break;
-                case Plan::Zone: target.zone = portable_zone_->finish(zone_scene); break;
-                case Plan::Objects: target.objects = world_objects_->finish_portable(object_scene); break;
+                }
+                case Plan::Actors: {
+                    const core::profile::Zone zone("actors finish");
+                    target.actors = portable_actors_->finish(actor_scene);
+                    break;
+                }
+                case Plan::Zone: {
+                    const core::profile::Zone zone("zone finish");
+                    target.zone = portable_zone_->finish(zone_scene);
+                    break;
+                }
+                case Plan::Objects: {
+                    const core::profile::Zone zone("objects finish");
+                    target.objects = world_objects_->finish_portable(object_scene);
+                    break;
+                }
                 }
             }
         });
         if (flora) portable_flora_->set_draw_at(draw_at); // with the rings: after the opaque characters
         if (plan_count) lap.mark("world finish");
         if (particle_streams) {
+            lap.begin("particles build");
             // The particle layers' streams (rhi::Particles), each where its draws would have gone: among the blended
             // draws once the modern lighting has put every solid one first. The modern stream only in a frame drawn
             // the modern way (with the effects); the zone's lamps light it as Vulkan's.
@@ -363,6 +390,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             lap.mark("particles build");
         }
     }
+    lap.begin("scene other");
     target.effects = passes;
     if (in_game || pre_game) {
         const auto color = input.view.fog_color;

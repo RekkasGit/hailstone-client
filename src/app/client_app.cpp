@@ -13,6 +13,7 @@
 #include "core/build_info.h"
 #include "core/file_writer.h"
 #include "core/frame_sections.h"
+#include "core/profile.h"
 #include "core/ui_revision.h"
 #include "ui/lua/window_replay.h"
 #include "core/wipe.h"
@@ -86,6 +87,8 @@ void add_bench_gpu_passes(std::vector<BenchGpuPass>& totals, std::span<const ren
 
 int ClientApp::run() {
     if (quit_) return 0; // the asset-folder picker was quit: nothing else was set up
+    core::profile::Steps start_steps;
+    start_steps.next("start add-ons");
     // Check after Vulkan has loaded its layers, before the first frame or any frame timers.
     const auto overlays = loaded_overlays(platform::loaded_dll);
     if (!overlays.empty()) {
@@ -99,6 +102,7 @@ int ClientApp::run() {
     login_view_.version = build_version();
     start_updater();
     start_addons();
+    start_steps.end();
     auto last = Clock::now();
     auto start = last;
     DrawCadence cadence;
@@ -157,6 +161,7 @@ int ClientApp::run() {
         if (display_.portable() && ui_textures_) ui_textures_->collect();
         retired_ui_textures_.reset(); // the last frame, which may have drawn it, is submitted (waits for the GPU)
         perf_ui_.begin_frame();
+        tell_play_section();
         // The frame cap (display.max_fps, --max-fps), and display.background_fps while another window has the focus:
         // below 30 there, the loop runs on at 30 a second and draws only some frames, or none (app/frame_pace.h). A
         // minimised window runs at 30 a second whatever the settings say: nothing can be drawn.
@@ -290,7 +295,7 @@ int ClientApp::run() {
         update_box_shown(); // (before update_connection: an attached box's copy goes into conn_ here)
         // The Update phase's sections, for the hitch log: a zone's load runs in update_connection, a new race's
         // model is built in the spawns' smoothing (CreatePlayerActor's model choice).
-        core::frame_sections::Lap update_lap;
+        core::frame_sections::Lap update_lap("update login, updater, add-ons");
         update_box_launch();
         update_box_child();
         update_updater();
@@ -304,10 +309,10 @@ int ClientApp::run() {
         }
         update_login();
         follow_ui_pack_screen();
-        update_lap.mark("update login, updater, add-ons");
+        update_lap.mark("update login, updater, add-ons", "update connection");
         update_connection();
         if (display_.device_lost()) continue; // a partial scene must not reach the game or UI
-        update_lap.mark("update connection");
+        update_lap.mark("update connection", "browser, window");
         close_orphan_tabs();
         if (browser_)
             browser_->poll(static_cast<std::uint64_t>(
@@ -321,7 +326,7 @@ int ClientApp::run() {
         // ProcessMouseInput @0x5f9e30: without MouseRightHanded (0xddf744) the buttons trade places (from the next
         // events on).
         window_.set_swap_mouse_buttons(conn_ && !conn_->client_option(game::ClientOption::MouseRightHanded));
-        update_lap.mark("browser, window");
+        update_lap.mark("browser, window", "automation");
         if (actions_ui_) {
             const bool ready = screen_ == Screen::InGame && player_ready_ && !zone_settling() &&
                                conn_ && !conn_->waiting_for_port();
@@ -331,7 +336,7 @@ int ClientApp::run() {
         if (conn_ && screen_ == Screen::InGame && player_ready_ &&
             (conn_->state() == net::ConnectionState::InZone || conn_->state() == net::ConnectionState::Camping))
             show_zone_client_messages(true);
-        update_lap.mark("automation");
+        update_lap.mark("automation", "world objects update");
         if (conn_ && screen_ == Screen::InGame && player_ready_) update_local_animation();
         if (conn_ && world_objects_ && screen_ == Screen::InGame && player_ready_) {
             world_objects_->update(*conn_, collision_ ? &*collision_ : nullptr, &hidden_objects_);
@@ -343,7 +348,7 @@ int ClientApp::run() {
             update_missiles();
             update_flora_cover();
         }
-        update_lap.mark("world objects update");
+        update_lap.mark("world objects update", "gamepad, UI new frame");
         // Presentation hiding is local to play. Loading and pregame screens remain usable, and returning to
         // character selection/login starts with the interface visible again.
         if (screen_ != Screen::InGame && screen_ != Screen::Loading) ui_hidden_ = false;
@@ -442,7 +447,7 @@ int ClientApp::run() {
             display_.invalidate_hud_cache();
         }
         if (draw_hud) ui_.new_frame();
-        update_lap.mark("gamepad, UI new frame");
+        update_lap.mark("gamepad, UI new frame", "player update");
         // The boats move first: the player is carried by, and collides with, a boat where it is drawn this frame.
         if (conn_) {
             // The other spawns' and the vehicles' physics runs once per step of the game clock (core/step_clock.h).
@@ -466,7 +471,7 @@ int ClientApp::run() {
             }
             player_pose = pose;
         }
-        update_lap.mark("player update");
+        update_lap.mark("player update", "spawn smoothing");
         if (conn_) {
             // Moving spawns follow the floor between server updates.
             game::WorldState::FloorFn floor;
@@ -531,7 +536,7 @@ int ClientApp::run() {
             conn_->smooth(dt, floor, actor_model, region, vehicle_under, ground_floor, remote_collision, true);
             trace_spawn(dt);
         }
-        update_lap.mark("spawn smoothing");
+        update_lap.mark("spawn smoothing", "in-game UI state");
         // Game requests and player stats must be serviced at scene cadence, even when their window is cached. A request
         // draws every window live, on a frame that was going to paint anyway too (a routine refresh would keep them).
         AbilityView ability;
@@ -549,25 +554,27 @@ int ClientApp::run() {
             if (lua_ui_) lua_ui_->set_show_control(game_view_.dev_windows);
         }
         perf_ui_.mark(FramePhase::Update);
-        core::frame_sections::Lap lap;
+        core::frame_sections::Lap lap("item preview sync");
         sync_item_preview();
-        lap.mark("item preview sync");
+        lap.mark("item preview sync", "draw_ui");
         loading_under_question_ = automation_ && automation_->plugin_consent().has_value();
         // A plugin's timed request is met by this paint: cleared before any callback runs, so what a callback asks
         // for its next draw is kept (core/ui_revision.h refresh_done).
         if (draw_hud) core::ui_revision::refresh_done(now);
         if (draw_hud && ui_.visible()) draw_ui(perf_ui_.real_fps(), ability);
-        lap.mark("draw_ui");
+        lap.mark("draw_ui", "hs host update");
         // UiHost's state (its connection, the session) every frame, whether or not a Lua UI draws: the stock
         // windows' state, /notify's actions and the scripts' Window reads use it with no UI (a pack that failed to
         // load or is being reloaded; a client that draws nothing).
         update_ui_host();
         lap.mark("hs host update");
         if (lua_ui_) {
+            static constexpr const char* kLuaFrame = "Lua UI frame"; // one address for all (names match by it)
+            lap.begin("hs plugin windows sync");
             sync_plugin_windows();
-            lap.mark("hs plugin windows sync");
+            lap.mark("hs plugin windows sync", "hs api begin_frame");
             ui_api_->begin_frame(draw_hud);
-            lap.mark("hs api begin_frame");
+            lap.mark("hs api begin_frame", kLuaFrame);
             const auto lua_start = opts_.bench_frames ? Clock::now() : Clock::time_point{};
             const std::size_t lua_bytes = lua_ui_->allocated_bytes();
             // The cached HUD's Lua windows: what each reads is recorded, and a routine refresh keeps those whose
@@ -580,7 +587,6 @@ int ClientApp::run() {
             lua_ui_->set_paint_cache(cached_hud, hud_replay_allowed(frame_reason, previous_paint), reached);
             lua_ui_->frame(draw_hud && ui_.visible());
             if (draw_hud) ui_host_.close_top_window = false; // (a press no window took this frame)
-            static constexpr const char* kLuaFrame = "Lua UI frame"; // one address for both (names match by it)
             lap.mark(kLuaFrame);
             const auto allocated = lua_ui_->allocated_bytes() - lua_bytes;
             core::frame_sections::add_bytes(kLuaFrame, allocated);
@@ -589,6 +595,7 @@ int ClientApp::run() {
                 bench_ui_frame.lua_bytes = allocated;
             }
         }
+        lap.begin("market confirmation, loading overlay");
         if (draw_hud && ui_.visible() && screen_ == Screen::InGame && conn_) market_ui_.draw_confirmation_fallback(*conn_);
         if (draw_hud)
             // a page that has the keys, or a shown box's field (app/box_remote_input.h)
@@ -597,9 +604,9 @@ int ClientApp::run() {
         if (draw_hud && screen_ == Screen::InGame && zone_settling() && !loading_under_question_)
             ui::loading_overlay(loading_view_);
         // Its own rows: the scripts' and plugins' windows (and theirs inside it, "Script ..." and "Plugin ...").
-        lap.mark("market confirmation, loading overlay");
+        lap.mark("market confirmation, loading overlay", "plugins and scripts imgui");
         if (draw_hud && automation_ && ui_.visible()) automation_->imgui(game_view_.dev_windows);
-        lap.mark("plugins and scripts imgui");
+        lap.mark("plugins and scripts imgui", "client questions, input script");
         if (draw_hud && ui_.visible()) addon_policy_window();
         // A permanent action asked under an interface Hailstone does not ship: the client's own question, drawn
         // whether or not the interface draws ConfirmationDialogBox (UiHost::client_confirm).
@@ -623,7 +630,7 @@ int ClientApp::run() {
                                  link_death_since_
                                      ? std::chrono::duration<double>(Clock::now() - *link_death_since_).count()
                                      : -1.0);
-        lap.mark("client questions, input script");
+        lap.mark("client questions, input script", "perf window");
         {
             PerfInputs perf;
             if (zone_renderer_) perf.zone = &zone_renderer_->stats();
@@ -644,10 +651,16 @@ int ClientApp::run() {
             perf.ui_refresh_fps = ui_refresh_fps_;
             perf.hud_cached = cached_hud;
             if (draw_hud && ui_.visible()) perf_ui_.draw(perf);
+            if (core::profile::sampling() && perf.actors) {
+                core::profile::plot("characters", static_cast<float>(perf.actors->instances + perf.actors->unposed));
+                core::profile::plot("characters posed", static_cast<float>(perf.actors->instances));
+                core::profile::plot("character draws", static_cast<float>(perf.actors->draws));
+            }
             lap.mark("perf window");
         }
         perf_ui_.mark(FramePhase::Ui);
 
+        lap.begin("sky clock");
         if (conn_) {
             const auto& tod = conn_->time_of_day();
             if (tod && (!sky_time_seen_ || tod->hour != sky_time_seen_->hour || tod->minute != sky_time_seen_->minute ||
@@ -657,7 +670,7 @@ int ClientApp::run() {
                 sky_time_seen_ = tod;
             }
         }
-        lap.mark("sky clock");
+        lap.mark("sky clock", "pre-game");
         bool in_world = screen_ == Screen::InGame && player_ready_;
         // Character select and creation: clz with the model player at noon (app/client_app_pregame.cpp).
         update_pre_game(dt);
@@ -666,7 +679,7 @@ int ClientApp::run() {
             continue;
         }
         const bool pre_game = pre_game_scene();
-        lap.mark("pre-game");
+        lap.mark("pre-game", "sky hour, environment");
         const float world_hour = pre_game ? 12.0f : sky_clock_.hour(t);
         float sky_hour = world_hour;
         if (in_world) {
@@ -685,7 +698,7 @@ int ClientApp::run() {
                 conn_->show_chat("The moon turns the color of blood.");
             blood_moon_ = blood;
         }
-        lap.mark("sky hour, environment");
+        lap.mark("sky hour, environment", "weather");
         // Run weather before the mixer even when no frame will be drawn. The destination can send its initial
         // weather before scenery loads, so wait until the game is ready to consume it.
         const bool outdoor = time_type_ == 1 || time_type_ == 2 || time_type_ == 5;
@@ -712,7 +725,7 @@ int ClientApp::run() {
             weather_look_.update(weather_, dt, zone_id);
             weather_look_.flash *= game::screen_effect_scale(accessibility_.screen_effects);
         }
-        lap.mark("weather");
+        lap.mark("weather", "audio");
         if (audio_) {
             auto now_ms = static_cast<std::uint32_t>(t * 1000.0) + 1;
             if (in_world && conn_) {
@@ -728,7 +741,7 @@ int ClientApp::run() {
             audio_->set_focused(window_.focused());
             audio_->update(now_ms);
         }
-        lap.mark("audio");
+        lap.mark("audio", "fire lights");
         if (zone_particles_ && (in_world || pre_game)) {
             fire_lights_dirty_ |= zone_particles_->update(dt, camera_.position);
             if (fire_lights_dirty_ && zone_ && (zone_renderer_ || portable_zone_)) {
@@ -747,7 +760,7 @@ int ClientApp::run() {
                 fire_lights_dirty_ = false;
             }
         }
-        lap.mark("fire lights");
+        lap.mark("fire lights", "particles");
         if (switch_particles_ && in_world && conn_) {
             if (hidden_objects_.empty()) {
                 switch_particles_->reconcile(conn_->doors());
@@ -763,7 +776,7 @@ int ClientApp::run() {
             update_guide();
             spell_particles_->prepare();
         }
-        lap.mark("particles");
+        lap.mark("particles", "actor emitters");
         if (actor_emitters_ && (actor_renderer_ || portable_actors_) && ((in_world && conn_) || pre_game)) {
             // The reader is set when the zone's library changes, not every frame; it reads in the texture loader's job.
             if (emitter_reader_library_ != actor_library_) {
@@ -776,7 +789,7 @@ int ClientApp::run() {
             actor_emitters_->prepare();
             if (actor_glows_) actor_glows_->prepare();
         }
-        lap.mark("actor emitters");
+        lap.mark("actor emitters", "fog, view");
         float brightness = (in_world || pre_game) && outdoor_light_ ? render::outdoor_brightness(sky_hour) : 1.0f;
         std::optional<game::SceneFogFrame> fog_frame;
         if (in_world || pre_game) {
@@ -786,7 +799,7 @@ int ClientApp::run() {
             // player (game::iso_view), so as much of the zone shows round them as in the other cameras.
             if (iso()) view_ = game::iso_view(view_, iso_focus_distance_);
         }
-        lap.mark("fog, view");
+        lap.mark("fog, view", "scene light, haze");
         const auto frame_light = [&] {
             game::SceneLightInput light;
             light.time_type = time_type_;
@@ -818,7 +831,7 @@ int ClientApp::run() {
                                       dt);
             modern_view = render::modern_view(view_, view_distance_, haze.extend);
         }
-        lap.mark("scene light, haze");
+        lap.mark("scene light, haze", "view area, previews");
         const game::ViewDistance& lit = modern_view.view;
         const SceneFrame scene_frame{now, t, dt, sky_hour, brightness, haze_scale, in_world, pre_game, outdoor, modern,
                                      !fog_frame || fog_frame->sky, lit, haze, frame_light()};
@@ -847,13 +860,14 @@ int ClientApp::run() {
             view_area_ = render::window_view(logical_window_, {surface_size.width, surface_size.height},
                                              presented_area.offset.x, presented_area.offset.y, {presented_area.extent.width, presented_area.extent.height});
             ui_.start_live_overlays(cached_hud);
-            lap = core::frame_sections::Lap();
+            lap.restart();
         };
         const auto scene = [&](render::FrameTarget& target) {
             if (target.draws) draw_portable(scene_frame, target, lap);
             else record_scene(scene_frame, *target.recording, lap);
         };
         const auto overlay = [&](render::FrameTarget& target) {
+            lap.begin("ImGui render");
             if (draw_hud && in_game && ui_.visible()) draw_nameplate_personal(ui_host_);
             const auto ui_record_start = opts_.bench_frames ? Clock::now() : Clock::time_point{};
             if (target.draws) target.hud = ui_.render(*target.draws, cached_hud);
@@ -1448,6 +1462,8 @@ int run_client(ClientOptions& options, std::optional<platform::ScopedFileLock> r
         // (choose_asset_folder). On the heap: a Windows crash dump holds the threads' stacks, and the client's
         // members (the login fields, the session key) must not be in it.
         std::unique_ptr<client_internal::ClientApp> app;
+        core::profile::Steps start_steps;
+        start_steps.next("client start");
         try {
             app = std::make_unique<client_internal::ClientApp>(options);
         } catch (const render::RendererStartError& e) {
@@ -1457,6 +1473,7 @@ int run_client(ClientOptions& options, std::optional<platform::ScopedFileLock> r
             options.renderer = render::kDefaultRenderer;
             app = std::make_unique<client_internal::ClientApp>(options);
         }
+        start_steps.end();
         core::wipe(options.auto_password);
         core::wipe(options.login_launch.ticket);
         code = app->run();

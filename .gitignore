@@ -18,3 +18,5 @@ __pycache__/
 /.docker/
 # luac -p writes this in the folder it runs in
 luac.out
+# Tracy captures (docs/dev-ui.md "A Tracy build"): they hold the user's and the computer's name.
+*.tracy

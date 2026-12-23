@@ -1853,6 +1853,128 @@ requests show as timed requests, about two a second. **Update every refresh** dr
   It ends with the characters and draws left out behind the zone, and the share of frames that tested for them
   (docs/graphics.md, "Hidden characters").
 
+#### A Tracy build
+
+For one timeline of the frames, the client's sections, the worker threads' jobs and the GPU's passes, build the client
+with the [Tracy](https://github.com/wolfpld/tracy) profiler in it:
+
+```sh
+cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo -DHAILSTONE_TRACY=ON build && cmake --build build
+```
+
+Build it optimized (`RelWithDebInfo` or `Release`): without a build type CMake optimizes nothing, and the times mean
+little.
+
+Then start the client or the zone viewer, and connect Tracy's viewer to `127.0.0.1`, or record to a file:
+
+```sh
+tracy-capture -a 127.0.0.1 -o hailstone.tracy -s 30     # 30 seconds
+tracy-csvexport hailstone.tracy                         # each zone's count, mean, least and most; -g: the GPU's
+tracy-csvexport -F -S hailstone.tracy                   # the frames' figures, once more for each section
+```
+
+A build records only while a viewer is connected, so the first moments are missed even by one that waits already. To
+record the start whole, let the client wait for the viewer, here 20 seconds at most (60 is the most):
+
+```sh
+HAILSTONE_TRACY_WAIT=20 build/hailstone/hailstone
+```
+
+The viewer and the command line tools must be **version 0.15.1**, the version `cmake/Dependencies.cmake` pins; another
+one refuses the connection. A second client on the computer takes the next port (8087; `-p 8087`).
+
+**Never share such a build.** Any program on the computer can connect to it and read what it does. The option is off
+by default, releases are built with it off, and a build with it on says so at the top of its log. With it off nothing
+of Tracy is downloaded or in the binaries (`tests/profile_test.cpp` looks).
+
+What the timeline shows:
+
+- **Frames**: the main loop's, as the performance window counts them.
+- **Zones**: `core::frame_sections::Timed` (scripts' and plugins' pulses), the waits for the GPU and the display
+  (`vkWaitForFences (frame)`, `vkAcquireNextImageKHR`), the submit, and the larger parts of drawing (`zone draw`,
+  `actors prepare`, `shadow maps`). With Direct3D 12 and OpenGL `module frame`: a renderer module has no zones of
+  its own. Direct3D 12 also has `module wait for frame`, and the parts of its frame as plots (`module record` and the
+  others).
+- **The load of a zone**: `zone load` and the steps in it (`zone files`, `smooth ground`, the zone renderer's, `navmesh`,
+  `zone flora`, `sky` and more); the workers' `collision`; and what a character or an object waits for (`character
+  dress`, `object textures`).
+- **A new look put up in play**: `new look`, in it `character texture on the spot` (a texture that has to be read there
+  and then; in it `character file` and `decode texture`), `mip levels`, `upload texture` and `upload buffer`. The same
+  names on the threads that prepare a look; `character textures again` is a look that went back to one for textures it
+  missed. The plot `looks waiting for a texture` counts, each frame, the finished looks held back because another job is
+  reading a texture of theirs.
+- **Packets from the server**: each one's handling as `packet <kind>`, with the plugins' hooks on it. The names are
+  those of `net/opcodes_rof2.inc`; one that is not there, such as Hailstone's own, is `packet of another kind`. Never
+  what is in it.
+- **Sections**, stretches of many frames that the viewer's statistics, its comparison of two traces and
+  `tracy-csvexport -F -S` can be limited to. Two kinds, which overlap:
+  - *Where the player is* (`app/play_stage.h`): `login` (the login screens and the connecting up to character select,
+    also after a camp), `character select` (creation too), `loading` (from the moment a character enters or leaves a
+    zone until the loading screen goes) and `zone <short name>`. The zone viewer has its zone, and
+    `loading` when Tracy was connected before the load (`HAILSTONE_TRACY_WAIT`).
+  - *Waiting for the server*: each `wait: ...` (`net::server_wait`). The client works meanwhile too: what it did is in
+    the zones below it.
+
+  A section begins just after a frame does, so the frame in which it ends counts for both. Its exact length is in a
+  message at its end (`tracy-csvexport -m`). A viewer that connects halfway gets the section from that moment on, and
+  one still open when the capture stops runs to its end. No section names a character or a server.
+- **The start**: `client start`, `start add-ons`, `add-ons changed`, `add-on lists`, `scan Lua folder`, `load Lua
+  script` and `character select scene`.
+- **Jobs**: on each worker `parallel loop`, `background task` and the scene's recording jobs under their pass's name,
+  and on the job threads (`flora growth`, `appearances`) each job. Threads have their names.
+- **Plots**: every frame section, one point each time it is timed (`frame_sections::add`, which `Timed` and `Lap` call).
+- **Laps** (`frame_sections::Lap`, the stretches of Update, UI, Prepare and Record) are zones too, under the section's
+  name. The zone needs its name at the start, so the code tells it there (`Lap::mark(name, next)`, `Lap::begin`); the
+  section's time runs from mark to mark as ever, so where a condition decides what comes next a zone can be a little
+  shorter than its plot. The client's `zone draw` and `flora draw` sections are the renderer's own zones of that name.
+- **Uploads to the GPU**: `upload texture` (in it `mip levels`, `image memory` and `upload staging`), `upload buffer` and
+  `upload submit`, and the plot `uploaded a frame`.
+- **Waits for a lock**, only when another thread had it: `wait for the character library`, `wait for the texture
+  claims`, `wait for the file writer's queue`, `wait for a file being written` and `wait for the log`. Another lock
+  gets one with `core::profile::LockGuard` or `unique_lock` in place of the standard's.
+- **Files**: `wait for the file writer` on the thread that waits; on the writer's `save file` (in it `synced write`),
+  `append to file`, `flush files` and `file job`. No file names.
+- **Pipelines**: each one made, by its family, and a message for one that was not in the pipeline cache.
+- **Video memory by kind** (Vulkan only): each thing the renderer holds on the card is in one of Tracy's memory pools,
+  `video memory: characters`, `zone`, `plants`, `objects`, `sky`, `effects` (particles, weather, spells), `interface`,
+  `shadow maps`, `targets` (what is drawn into) and `swapchain` (the driver's size of its images); what no code named
+  is in `other textures` and `other buffers`. `main memory for the GPU` is not on the card. A viewer that connects late
+  gets everything that lives, so two captures hours apart show what grew. The plots `video memory by kind` (their sum)
+  and `video memory kept unused` (free room in the allocator's blocks) come close to `video memory`, the driver's own
+  figure; the rest is the driver's, and textures shared between clients. Name what new code takes with a
+  `core::profile::GpuMemoryScope` (`core/gpu_memory.h`).
+- **Memory and counts**, ten times a second: `resident memory`, `video memory`, `UI Lua heap`, and the `characters` in
+  range, those posed and their draws.
+- **Messages**: the log's lines, each at its moment. The capture's trace information names the build it came from.
+- **GPU passes** (Vulkan only): the performance window's "GPU passes", placed on the CPU's timeline through
+  `VK_EXT_calibrated_timestamps`. They are timed while a viewer is connected. They are handed over a frame or two late,
+  so the "CPU" times Tracy gives a GPU zone, and its delay between the two, mean nothing here; the GPU times do.
+- **Pixels and triangles a pass** (Vulkan only): the plots `pixels: <pass>` and `triangles: <pass>`, under the GPU
+  passes' names, while a viewer is connected. Pixels are the fragment shader's runs: a pixel drawn over is counted each
+  time, a multisampled one once. Triangles are those sent in, before any is thrown away. Work outside a rendering
+  (compute, copies) has none. They come a frame or two late, as the passes do. What the
+  client's worker threads record after the scene's last mark (the target ring) has no pass and is not counted.
+
+**Which function takes the processor's time** is an option of its own, as it costs time with no viewer connected too.
+Add `-DHAILSTONE_TRACY_SAMPLING=ON`: each thread is looked at 1,000 times a second (`TRACY_SAMPLING_HZ=<n>` in the
+environment sets another number), and Tracy's statistics list the functions, also those without a zone. The build keeps
+frame pointers for it, so compare its times only with its own. With Tracy connected the zone viewer takes 0.1 to 0.2
+GiB more memory for it, and the client about 0.9 GiB after a minute in a zone, still growing slowly.
+
+- **Linux** needs no root where `/proc/sys/kernel/perf_event_paranoid` is 2 or lower: it then sees the client's own
+  code, not the kernel's.
+- **Windows** needs the client started as an administrator; without that there are no samples.
+- What the system would add as root (thread switches, the kernel's functions) is not needed for it.
+
+**Share a capture only where you would share the log.** The log's lines name characters and servers, and Tracy itself
+stores your user name, your full name where the system knows it, and the computer's name. `tracy-update -s m` takes the
+messages off the timeline, but their text stays in the file.
+
+A new mark is one line, `const core::profile::Zone zone("name");` (`core/profile.h`), which is empty in every other
+build; in long code without scopes of its own `Steps` names one step after the other, and `Section` is for what lasts
+many frames. Compare measurements only between builds with the same setting: the marks cost time while a viewer is
+connected.
+
 #### Lua garbage collection
 
 The Lua UI's collector runs in generational mode; `LuaUi::frame`'s first collection after loading switches it and makes the scripts' state the old generation.

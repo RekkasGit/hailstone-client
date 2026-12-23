@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "core/frame_sections.h"
+#include "core/profile.h"
 #include "core/ui_revision.h"
 #include "ui/lua/lua_host.h"
 #include "ui/lua/window_replay.h"
@@ -349,6 +350,7 @@ FrameRates frame_rates(const std::vector<float>& ms, const std::vector<render::F
 }
 
 void PerfUi::begin_frame() {
+    core::profile::frame_mark();
     auto now = clock_();
     // Measure the cadence of real presents, including elapsed time on skipped iterations. The HUD's cadence
     // remains independent of the performance window's Pause button and of generated images.

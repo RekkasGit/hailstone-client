@@ -71,6 +71,7 @@ struct ActorRenderStats {
     std::size_t own_surface_tables = 0;
     std::size_t models = 0;   // meshes (models and appearances) uploaded so far
     std::size_t dressed = 0;  // appearances applied this frame
+    std::size_t awaiting_textures = 0; // finished looks held back this frame: another job reads a texture of theirs
     std::size_t undressed = 0; // in-range spawns still waiting for their model or appearance
     double dress_ms = 0.0;    // main-thread time installing distinct appearances for the GPU
     double upload_ms = 0.0;   // the frame's one upload submission of new meshes and textures (its fence wait)

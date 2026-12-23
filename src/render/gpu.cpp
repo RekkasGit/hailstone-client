@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "assets/texture.h"
+#include "core/profile.h"
 #include "render/gpu_shared_cache.h"
 #include "render/vk_context.h"
 #include "render/vk_util.h"
@@ -72,6 +73,7 @@ void UploadBatch::discard() {
 }
 
 template <class Write> Buffer UploadBatch::staging(std::size_t bytes, Write write) {
+    const core::profile::Zone timed("upload staging");
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = std::max<VkDeviceSize>(bytes, 4);
     info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -110,6 +112,7 @@ void UploadBatch::stage_buffer(std::span<const std::byte> bytes, Buffer target, 
 }
 
 Buffer UploadBatch::buffer(std::span<const std::byte> data, VkBufferUsageFlags usage) {
+    const core::profile::Zone timed("upload buffer");
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = std::max<VkDeviceSize>(data.size(), 4);
     info.usage = usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -128,6 +131,7 @@ Buffer UploadBatch::buffer(std::span<const std::byte> data, VkBufferUsageFlags u
 }
 
 Buffer UploadBatch::buffer_pieces(std::span<const std::byte> data, VkBufferUsageFlags usage, std::size_t piece_bytes) {
+    const core::profile::Zone timed("upload buffer");
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = std::max<VkDeviceSize>(data.size(), 4);
     info.usage = usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -165,6 +169,7 @@ Buffer UploadBatch::buffer_pieces(std::span<const std::byte> data, VkBufferUsage
 }
 
 Texture UploadBatch::texture(const assets::Image& source, TextureUse use) {
+    const core::profile::Zone timed("upload texture");
     if (!texture_image_complete(source)) return texture(fallback_texture());
     const assets::Image* image = &source;
     assets::Image converted;
@@ -246,7 +251,10 @@ Texture UploadBatch::texture(const assets::Image& source, TextureUse use) {
     VmaAllocationCreateInfo ai{};
     ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     Texture t;
-    vk_check(vmaCreateImage(vk_.allocator(), &info, &ai, &t.image, &t.allocation, nullptr), "create texture image");
+    {
+        const core::profile::Zone timed_memory("image memory");
+        vk_check(vmaCreateImage(vk_.allocator(), &info, &ai, &t.image, &t.allocation, nullptr), "create texture image");
+    }
     try {
         t.view = create_image_view(vk_.device(), t.image, format, VK_IMAGE_ASPECT_COLOR_BIT, levels);
         t.width = image->width;
@@ -292,6 +300,7 @@ Texture UploadBatch::immutable_texture(const assets::Image& source, TextureUse u
 
 void UploadBatch::submit() {
     if (buffers_.empty() && textures_.empty()) return;
+    const core::profile::Zone timed("upload submit");
     // Allocate both the owner and its queue entry before submission. On failure the batch still owns staging.
     std::vector<Buffer> staging_buffers;
     staging_buffers.reserve(buffers_.size() + textures_.size());
