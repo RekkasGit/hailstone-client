@@ -116,7 +116,8 @@ Recording the commands happens later in Direct3D 12 (in the module's submit), so
 ("scene record", "translucent, weather, particles") have no Direct3D 12 twin.
 
 **Building it.** `HAILSTONE_RENDER_DX12` (on for Windows when `fxc` is found; `tools/docker/msvc_build.sh` insists on it). `cmake/D3D12Shaders.cmake` translates the compiled GLSL to HLSL
-with SPIRV-Cross (built for the host when `HAILSTONE_SPIRV_CROSS` names none) and compiles that with the Windows SDK's
+with SPIRV-Cross (built for the host when `HAILSTONE_SPIRV_CROSS` names none, with one fault mended:
+`cmake/SpirvCrossArrayLoad.cmake`; with a SPIRV-Cross of your own, compile the GLSL with `glslc`) and compiles that with the Windows SDK's
 `fxc` (`HAILSTONE_FXC`; `tools/docker/fxc.sh` runs it under Wine). The shaders end up inside the module. FXC takes less than
 glslang does, so a change to a shared shader can pass on Linux and fail there: build the module after one. Each
 translation starts with a pragma that turns off FXC's X3557 and X3570 (`cmake/D3D12Warnings.cmake`): SPIRV-Cross's

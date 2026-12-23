@@ -20,6 +20,7 @@ function(hailstone_spirv_cross program dependency)
     GIT_TAG d8e3e2b141b8c8a167b2e3984736a6baacff316c # vulkan-sdk-1.4.321.0
     GIT_SUBMODULES ""
     PREFIX "${PROJECT_BINARY_DIR}/spirv-cross"
+    PATCH_COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/SpirvCrossArrayLoad.cmake"
     CMAKE_ARGS ${host_compiler} -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17
       "-DCMAKE_INSTALL_PREFIX=${PROJECT_BINARY_DIR}/spirv-cross"
       -DSPIRV_CROSS_ENABLE_TESTS=OFF -DSPIRV_CROSS_ENABLE_C_API=OFF
