@@ -64,6 +64,7 @@ void record_shadow_maps(VkContext& vk, const FrameInfo& frame, SceneRecorder* re
     };
     // The capture tools' label of each timed pass (VkContext::gpu_pass), closed by its mark. The copies are outside
     // the renderings: what the characters covered goes back first, what they will cover is saved before they are drawn.
+    if (lap) lap->begin("sun shadows");
     vk.gpu_pass(frame, "sun shadows");
     if (sun) {
         vk.copy_shadow_rects(frame, sun->restore);
@@ -73,7 +74,7 @@ void record_shadow_maps(VkContext& vk, const FrameInfo& frame, SceneRecorder* re
         }
         if (sun->first_movers == sun_passes) vk.copy_shadow_rects(frame, sun->save);
     }
-    if (lap) lap->mark("sun shadows");
+    if (lap) lap->mark("sun shadows", "cover and water maps");
     vk.gpu_mark(frame, "sun shadows");
     vk.gpu_pass(frame, "cover and water maps");
     for (std::size_t i = sun_passes; i < count; ++i) draw_pass(i);

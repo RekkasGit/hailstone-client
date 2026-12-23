@@ -2170,7 +2170,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
         dl->AddLine(at(a + d * t0), at(a + d * t1), col, width);
     };
     // Its parts' time in the frame's sections (the hitch log), inside the window's own.
-    core::frame_sections::Lap lap;
+    core::frame_sections::Lap lap("map marker collection");
     auto& v = s.view;
     // Another zone's map (an atlas zone link, hs.ShowZoneMap) is drawn without the player, the find path and the
     // height fade, which belong to the player's zone.
@@ -2189,7 +2189,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
         ? map_markers(h, h.map_filters, v.active_layer, v.show_group, true,
                       r > 0.0f ? std::function<bool(const glm::vec3&)>(in_circle) : nullptr)
         : MapMarkers{};
-    lap.mark("map marker collection");
+    lap.mark("map marker collection", "map view lines");
     const auto draw_line = [&](const game::MapLine& l) {
         if (!out_of_reach(l.start, l.end) && v.line_shown(l, feet))
             seg(zv.P(l.start.x, l.start.y), zv.P(l.end.x, l.end.y), faded(ink(l.color), v.z_fade(l.start.z, l.end.z, feet)), w);
@@ -2199,7 +2199,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
     } else {
         for (const auto& line : v.lines) draw_line(line);
     }
-    lap.mark("map view lines");
+    lap.mark("map view lines", "map filter geometry");
     const ImVec2 mouse = ImGui::GetMousePos();
     const ImVec2 clip_min = dl->GetClipRectMin(), clip_max = dl->GetClipRectMax();
     const auto in_clip = [&](ImVec2 p) {
@@ -2258,7 +2258,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
             }
         }
     }
-    lap.mark("map filter geometry");
+    lap.mark("map filter geometry", "map view labels, path, compass");
     const float label_hit_radius = std::max(5.0f, 2.5f * w);
     std::optional<ImVec2> selected_at;
     if (zv.labels && normal_labels) {
@@ -2326,7 +2326,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
             dl->AddQuadFilled(ImVec2(c.x, c.y - d), ImVec2(c.x + d, c.y), ImVec2(c.x, c.y + d), ImVec2(c.x - d, c.y),
                               IM_COL32(64, 255, 64, 255));
         }
-    lap.mark("map view labels, path, compass");
+    lap.mark("map view labels, path, compass", "map view filter marks");
     auto draw_filtered_mark = [&](const auto& mk) {
         if (!mark_shown(v, mk, feet)) return;
         const glm::vec2 p = zv.P(mk.at.x, mk.at.y);
@@ -2349,7 +2349,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
     };
     for (const auto& mk : markers.filtered) draw_filtered_mark(mk);
     for (const auto& mk : markers.ground) draw_filtered_mark(mk);
-    lap.mark("map view filter marks");
+    lap.mark("map view filter marks", "map view spawn marks");
 
     // Not while a button is held: the canvas pans or drags then, and the tooltip would follow the pointer.
     const bool hover_markers = zv.hovered && !zv.labels && in_clip(mouse) && !ImGui::IsMouseDown(ImGuiMouseButton_Left) &&

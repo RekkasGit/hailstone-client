@@ -123,15 +123,38 @@ private:
 };
 
 // Times a run of code in laps: mark(name) charges the time since the last mark (or the Lap's start) to `name`.
+//
+// On a profiler's timeline a lap is a block only when its name is told at its start: to the constructor, as mark's
+// `next`, or to begin() where a condition decides what comes next. That name changes no time and no section. Blocks
+// nest with the zones round them: a function that makes a zone and then marks a caller's Lap needs that Lap without an
+// open block when it is called, and leaves it so.
 class Lap {
 public:
+    Lap() = default;
+    explicit Lap(const char* first) { block_.next(first); }
+    // The block from here to the next mark or begin, which end it; null: none.
+    void begin(const char* name) {
+        block_.end();
+        if (name) block_.next(name);
+    }
+    // As a new Lap: the time since the last mark is nobody's.
+    void restart() {
+        block_.end();
+        last_ = std::chrono::steady_clock::now();
+    }
     void mark(const char* name) {
+        block_.end();
         auto now = std::chrono::steady_clock::now();
         add(name, std::chrono::duration<float, std::milli>(now - last_).count());
         last_ = now;
     }
+    void mark(const char* name, const char* next) {
+        mark(name);
+        block_.next(next);
+    }
 
 private:
+    [[no_unique_address]] profile::Steps block_;
     std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
 };
 

@@ -1905,7 +1905,10 @@ What the timeline shows:
 - **Jobs**: on each worker `parallel loop`, `background task` and the scene's recording jobs under their pass's name,
   and on the job threads (`flora growth`, `appearances`) each job. Threads have their names.
 - **Plots**: every frame section, one point each time it is timed (`frame_sections::add`, which `Timed` and `Lap` call).
-  A `Lap` gives its name at the end of a stretch, and a zone needs it at the start, so laps are plots alone.
+- **Laps** (`frame_sections::Lap`, the stretches of Update, UI, Prepare and Record) are zones too, under the section's
+  name. The zone needs its name at the start, so the code tells it there (`Lap::mark(name, next)`, `Lap::begin`); the
+  section's time runs from mark to mark as ever, so where a condition decides what comes next a zone can be a little
+  shorter than its plot. The client's `zone draw` and `flora draw` sections are the renderer's own zones of that name.
 - **Uploads to the GPU**: `upload texture` (in it `mip levels`, `image memory` and `upload staging`), `upload buffer` and
   `upload submit`, and the plot `uploaded a frame`.
 - **Files**: `wait for the file writer` on the thread that waits; on the writer's `save file` (in it `synced write`),

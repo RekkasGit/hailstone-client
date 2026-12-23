@@ -871,7 +871,7 @@ struct PortableActors::State {
             frame_draws.push_back(actor.draw);
             frame_draws.back().mesh = geometry.mesh.get();
         }
-        if (lap) lap->mark("actors animate_spawns");
+        if (lap) lap->mark("actors animate_spawns", "actors prepare_spawns");
         pose();
         if (lap) lap->mark("actors prepare_spawns");
     }

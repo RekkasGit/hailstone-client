@@ -85,6 +85,25 @@ TEST_CASE("Profiler: the marks change nothing of what they time") {
     CHECK(sum == 4950);
 }
 
+TEST_CASE("Profiler: a lap's block changes no section") {
+    namespace fs = core::frame_sections;
+    constexpr const char* kFirst = "profile lap one"; // sections match by address
+    constexpr const char* kSecond = "profile lap two";
+    (void)fs::take();
+    fs::Lap lap(kFirst);
+    lap.mark(kFirst, kSecond);
+    lap.begin("announced, never marked");
+    lap.begin(nullptr);
+    lap.mark(kSecond);
+    lap.restart();
+    lap.begin(kFirst);
+    lap.mark(kFirst);
+    const auto sections = fs::take();
+    REQUIRE(sections.size() == 2);
+    CHECK(sections[0].first == kFirst);
+    CHECK(sections[1].first == kSecond);
+}
+
 TEST_CASE("Profiler: a packet's name has its kind and nothing else") {
     using net::Op;
     CHECK(std::string_view(net::packet_mark(net::to_wire(Op::ClientUpdate))) == "packet ClientUpdate");

@@ -187,14 +187,14 @@ std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_
     const std::uint32_t count = picked.plants, total = picked.total;
     if (total == 0) return 0;
     std::optional<core::frame_sections::Lap> lap;
-    if (sections) lap.emplace();
+    if (sections) lap.emplace("grass upload");
     vk_check(vmaFlushAllocation(vk_.allocator(), instances_[frame.frame_slot].allocation, 0, sizeof(GpuPlant) * total),
              "flush flora instances");
     lighting_buffers_->write(frame.frame_slot, &lighting, sizeof(SceneLighting));
     const FloraFrame ff = selection_.frame(lighting, modern, materials ? static_cast<std::uint32_t>(vk_.scene_samples()) : 0u);
     frame_buffers_->write(frame.frame_slot, &ff, sizeof(ff));
     Push pc = selection_.push(view_proj, seconds, seconds_before_);
-    if (lap) lap->mark("grass upload");
+    if (lap) lap->mark("grass upload", "grass draw");
     VkCommandBuffer cmd = frame.cmd;
     VkDeviceSize offset = 0;
     VkDescriptorSet sets[2] = {sets_[frame.frame_slot], vk_.shadow_set()};
