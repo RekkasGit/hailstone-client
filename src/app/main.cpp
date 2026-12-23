@@ -46,6 +46,7 @@
 #include "core/game_dir.h"
 #include "core/log.h"
 #include "core/wipe.h"
+#include "core/worker_pool.h"
 #include "game/scene_fog.h"
 #include "game/option_commands.h"
 #if defined(__EMSCRIPTEN__)
@@ -350,6 +351,8 @@ void usage() {
         "                     from when they are dressed, and the log gives their CPU time (\"crowd cpu:\")\n"
         "  --crowd-lights N   viewer, with --crowd: its first N NPCs (the nearest rows) carry a light, the carried\n"
         "                     light types 1 to 15 in turn, lit as the client lights other carriers' lights\n"
+        "  --worker-threads N viewer: the frame's worker threads, as display.worker_threads (-1 as many as the\n"
+        "                     client takes); 0, the default: none\n"
         "  --verbose          debug logging\n"
         "viewer controls: hold right mouse to look, WASD move, Space/Ctrl up/down, Shift faster, Esc quit\n");
 }
@@ -761,6 +764,9 @@ Options parse_args(int argc, char** argv) {
             } else if (arg("--crowd-lights")) {
                 need(1);
                 o.crowd_lights = std::clamp(std::atoi(argv[++i]), 0, hailstone::app::kMaxCrowd);
+            } else if (arg("--worker-threads")) {
+                need(1);
+                o.worker_threads = std::clamp(std::atoi(argv[++i]), -1, hailstone::core::kMaxWorkerThreads);
             } else if (arg("--auto-accept")) {
                 o.auto_accept_invite = true;
             } else if (arg("--max-fps")) {

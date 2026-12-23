@@ -33,6 +33,7 @@ While zoning (`LoginInfo::zoning = true`), world skips the guild list and charac
 3. Hailstone waits for its own spawn and `OP_Weather` in either order, plus any server file sync, then sends `OP_ReqClientSpawn` (empty).
    - First come `OP_SendAATable` / `OP_UpdateAA` (empty; the server answers with AA data).
    - On the **first zone-in of the session only**: `OP_SendTributes` then `OP_RequestGuildTributes` (4 bytes each, unused; the guild list is asked for in a guild or not). Later zone-ins keep the lists. EQEmu answers both only while the client is connecting (`ConnectingOpcodes`).
+     While the client waits for a server's file list it sends `OP_HailstoneSettingsRequest` and these two earlier, once `OP_NewZone` is in, to learn whether the zone runs Hailstone's script ([layout](../layout.md), "Server files").
    - The stock opcode table omits zone entry variants `0x2B8E`, `0x3A02` (8-byte payload), `0x4F05` and `0x7273`.
    - **`OP_ReqNewZone` is never sent by the RoF2 client.**
 4. Z→C (`Handle_Connect_OP_ReqClientSpawn`): doors, objects, zone points, `OP_SendAAStats`, `OP_SendExpZonein`, `OP_ClientReady`, `OP_WorldObjectsSent` (all empty). `OP_ZoneServerReady` has no RoF2 opcode and is dropped.

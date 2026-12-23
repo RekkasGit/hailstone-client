@@ -728,12 +728,16 @@ A file of `assets/` that the asset folder already has, the same size and SHA-256
 
 A broken-off download keeps the complete files for the next try and leaves the folder as it was.
 
-A server without the script does not answer. After 5 s (30 s for a server that sent files before, whose zone may be
-hashing new ones) the zone-in goes on with what is there.
+A server without the script does not answer. The client finds that out from the order of the zone's other answers
+(`GameConnection::probe_server_script`): after the list it asks for the script's settings, then for the tributes, which
+EQEmu itself answers. A tribute answer with no list and no settings before it means no script, and the zone-in goes on
+at once. Otherwise it goes on after 5 s, with what is there: a server without tributes, or one whose world sent
+Hailstone's handshake. A server that sent files before always gets 30 s, since its zone may be hashing new ones. A list
+that comes after the wait has ended is not used, but the next login waits the 30 s for it.
 
 A login without a saved server (a `--user` test login, or a launcher's login) downloads nothing but the server's
 `hailstone.cfg`, at most 1 MB, into `servers/<profile>/.admission/`, only to read `[client] deny` (docs/plugins.md). It
-waits for the list as above, so on a server without the script its first zone-in also takes the 5 s. `hailstone.cfg`
+waits for the list as above. `hailstone.cfg`
 is hashed again at every login, so a copy edited by hand is replaced by the server's.
 
 #### What it trusts

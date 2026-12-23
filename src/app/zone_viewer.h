@@ -89,6 +89,7 @@ struct Options {
     std::string tour;      // viewer: a file of stops, drawn one after the other (--tour, app/view_tour.h)
     int crowd = 0;         // viewer: --crowd N, N NPCs drawn by the client's spawn path (app/viewer_crowd.h); 0 none
     int crowd_lights = 0;  // viewer: --crowd-lights N, the first N of them carry a light; 0 none
+    int worker_threads = 0; // viewer: --worker-threads N, the frame's workers as display.worker_threads; 0 none
 };
 
 // The viewer's --lighting as the client's lighting mode (none, full-bright, counts as classic).
