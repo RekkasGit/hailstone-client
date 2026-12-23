@@ -232,7 +232,8 @@ ZonePush zone_shadow_push(const ZoneDraw* d, std::uint32_t layer, std::uint64_t 
 
 // The lamp light the zone's light pass would move in a frame (render/zone_light_pass.h zone_light_work): the zone's
 // lamps (`lamps`, the grid's) and the dynamic lights the shaders loop over (`lighting`'s first params.z) that reach
-// into `view_proj`'s frustum, each by the share of the screen its sphere can cover (sphere_screen_share).
+// into `view_proj`'s frustum, each by the share of the screen its sphere can cover (sphere_screen_share), weighed by
+// kZoneLightWeight.
 float zone_light_in_view(const glm::mat4& view_proj, std::span<const assets::PointLight> lamps,
                          const SceneLighting& lighting);
 // Whether a draw over the pre-pass is in the light pass, and so reads its light in its colour pass (as

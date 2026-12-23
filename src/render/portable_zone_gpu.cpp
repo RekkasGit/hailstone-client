@@ -121,9 +121,7 @@ void plan_light_pass(PortableZone::Gpu& gpu, const PortableZoneScene& s, const S
         triangles += std::uint64_t{runs[i].index_count / 3} * runs[i].instance_count;
     const float per_pixel = static_cast<float>(triangles) / static_cast<float>(pixels);
     float needed = 0.0f;
-    // Weighed heavier than Vulkan's: the module's per-pixel light costs more (kZoneLightModuleWeight).
-    const float work =
-        kZoneLightModuleWeight * zone_light_in_view(s.view_proj, gpu.build.particle_lamps.lights, lighting);
+    const float work = zone_light_in_view(s.view_proj, gpu.build.particle_lamps.lights, lighting);
     if (gpu.light_switch.weigh(work, per_pixel, std::chrono::steady_clock::now(), &needed))
         log::info("zone light pass {}: {:.2f} lamps a pixel in view, {:.2f} needed",
                   gpu.light_switch.pays ? "on" : "off", work, needed);
