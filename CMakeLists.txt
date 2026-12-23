@@ -2353,6 +2353,8 @@ if(HAILSTONE_BUILD_TESTS)
   add_library(HostProbe MODULE tests/plugins/HostProbe.cpp)
   add_library(HostProbeThrow MODULE tests/plugins/HostProbe.cpp)
   target_compile_definitions(HostProbeThrow PRIVATE HAILSTONE_PROBE_THROW_INIT)
+  add_library(HostProbeChat MODULE tests/plugins/HostProbe.cpp)
+  target_compile_definitions(HostProbeChat PRIVATE HAILSTONE_PROBE_CHAT)
   # A C++ test plugin built with the SDK's C++ wrapper (tests/plugins/CppWrapper.cpp, sdk/hailstone_plugin.hpp), with
   # the client's warnings: the header must compile cleanly in a plugin.
   add_library(CppWrapper MODULE tests/plugins/CppWrapper.cpp)
@@ -2370,7 +2372,7 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_options(Sdk4Plugin PRIVATE ${HAILSTONE_WARNINGS})
   set_target_properties(Sdk4Plugin PROPERTIES PREFIX "")
   add_dependencies(hailstone_tests Sdk4Plugin)
-  foreach(p ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow CppWrapper)
+  foreach(p ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow HostProbeChat CppWrapper)
     target_include_directories(${p} PRIVATE sdk)
     set_target_properties(${p} PROPERTIES PREFIX "")
   endforeach()
@@ -2410,13 +2412,14 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_definitions(TestUpscaler_newer PRIVATE EXAMPLE_ABI=99)
   target_compile_definitions(TestUpscaler_nodevice PRIVATE EXAMPLE_REFUSE_DEVICE)
   target_compile_definitions(TestUpscaler_failing PRIVATE EXAMPLE_FAIL_EVALUATE)
-  add_dependencies(hailstone_tests MQ2Example ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow CppWrapper
+  add_dependencies(hailstone_tests MQ2Example ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow HostProbeChat CppWrapper
                    hailstone_mock_web_helper)
     
   target_compile_definitions(hailstone_tests PRIVATE 
     HAILSTONE_EXAMPLE_PLUGIN="$<TARGET_FILE:MQ2Example>"
     HAILSTONE_PROBE_PLUGIN="$<TARGET_FILE:HostProbe>" 
     HAILSTONE_PROBE_THROW_PLUGIN="$<TARGET_FILE:HostProbeThrow>"
+    HAILSTONE_PROBE_CHAT_PLUGIN="$<TARGET_FILE:HostProbeChat>"
     HAILSTONE_CPP_PLUGIN="$<TARGET_FILE:CppWrapper>"
     HAILSTONE_SDK071_PLUGIN="$<TARGET_FILE:Sdk071Plugin>"
     HAILSTONE_SDK4_PLUGIN="$<TARGET_FILE:Sdk4Plugin>"
