@@ -1,7 +1,6 @@
 #include "render/particle_renderer.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -37,6 +36,7 @@ ParticleRenderer::ParticleRenderer(VkContext& vk, const GameDir& game, const std
     vk_.check_device("ParticleRenderer construction");
     VkDevice d = vk_.device();
     max_textures_ = std::min(kMaxTextures, vk_.caps().max_sampled_images);
+    names_.set_max_slots(max_textures_);
     {
         UploadBatch upload(vk_);
         assets::Image white;
@@ -101,10 +101,9 @@ ParticleRenderer::ParticleRenderer(VkContext& vk, const GameDir& game, const std
     create_pipelines(shader_dir);
 }
 
-ParticleRenderer::ParticleRenderer(VkContext& vk, const GameDir& game) : vk_(vk), game_(game) {}
+ParticleRenderer::ParticleRenderer(VkContext& vk, const GameDir& game) : vk_(vk), names_(game) {}
 
 ParticleRenderer::~ParticleRenderer() {
-    if (loader_) loader_->stop();
     VkDevice d = vk_.device();
     vk_.wait_idle();
     for (VkPipeline p : pipelines_)
@@ -119,13 +118,8 @@ ParticleRenderer::~ParticleRenderer() {
 }
 
 void ParticleRenderer::set_texture_reader(TextureReader reader, bool any_thread) {
-    // The same filename (including a cached miss) may resolve differently in the next zone. LatestJobs
-    // cancels by ticket, so even work already running cannot supply a result to the replacement reader.
-    if (loader_)
-        for (const auto& name : loading_) loader_->cancel(name);
-    loading_.clear();
-    slots_.clear();
-    colors_.clear();
+    // The same filename (including a cached miss) may resolve differently in the next zone.
+    names_.set_reader(std::move(reader), any_thread);
     if (textures_.size() > 1) {
         std::vector<Texture> old(textures_.begin() + 1, textures_.end());
         vk_.retire([d = vk_.device(), allocator = vk_.allocator(), old = std::move(old)]() mutable {
@@ -134,29 +128,10 @@ void ParticleRenderer::set_texture_reader(TextureReader reader, bool any_thread)
         textures_.resize(1); // permanent white texture
         ++version_;
     }
-    reader_ = std::move(reader);
-    reader_any_thread_ = any_thread;
-}
-
-const std::string& ParticleRenderer::lowered(std::string_view name) const {
-    // assign keeps the buffer's capacity, so the lookups made every frame allocate nothing once it has grown.
-    lower_scratch_.assign(name);
-    for (char& c : lower_scratch_) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return lower_scratch_;
 }
 
 std::optional<glm::vec3> ParticleRenderer::texture_color(const std::string& name) const {
-    // Only successful uploads enter colors_. Missing, over-limit and pending sprites have no light.
-    auto it = colors_.find(lowered(name));
-    if (it == colors_.end()) return std::nullopt;
-    return it->second;
-}
-
-void prepare_particle_levels(LoadedParticleTexture& texture, bool gpu_mips) {
-    if (!texture.image) return;
-    if (auto prepared = prepare_texture_image(*texture.image, TextureUse::Color, gpu_mips))
-        texture.image = std::move(prepared);
-    texture.levels_final = texture.image->mips.size() > 1;
+    return names_.color(name);
 }
 
 void ParticleRenderer::prepare(const game::ParticleSystem& particles) {
@@ -165,80 +140,23 @@ void ParticleRenderer::prepare(const game::ParticleSystem& particles) {
 }
 
 void ParticleRenderer::request_textures(const game::ParticleSystem& particles) {
-    // The loader decodes the textures, averages their colours and builds their mip levels. A texture can come from the
-    // zone's archives.
-    std::vector<std::string>& wanted = wanted_;
-    wanted.clear();
-    auto request = [&](std::string_view texture) {
-        // Every live emitter's definition asks each frame; only a name not yet loaded or loading is copied.
-        const std::string& name = lowered(texture);
-        if (!name.empty() && !slots_.contains(name) && !loading_.contains(name) &&
-            std::find(wanted.begin(), wanted.end(), name) == wanted.end())
-            wanted.push_back(name);
-    };
-    // Once per definition with a live emitter: the same names as asking per emitter, in the same order.
-    if (++request_pass_ == 0) {
-        std::fill(def_pass_.begin(), def_pass_.end(), 0u);
-        request_pass_ = 1;
-    }
-    if (def_pass_.size() < particles.definitions().size()) def_pass_.resize(particles.definitions().size(), 0u);
-    for (const auto& e : particles.emitters()) {
-        if (def_pass_[e.definition] == request_pass_) continue;
-        def_pass_[e.definition] = request_pass_;
-        const auto& d = particles.definitions()[e.definition];
-        if (d.texture_frames.empty()) request(d.texture);
-        else for (const auto& name : d.texture_frames) request(name);
-    }
-    if (wanted.empty()) return;
-    if (!loader_) loader_ = std::make_unique<core::LatestJobs<std::string, LoadedParticleTexture>>("particle images");
     // The shared cache takes finished levels only (UploadBatch::immutable_texture).
     const auto* cache = vk_.gpu_shared_cache();
     const bool gpu_mips = vk_.caps().srgb_mip_blit && !(cache && cache->active());
-    for (const std::string& name : wanted) {
-        std::optional<std::vector<std::byte>> zone_bytes;
-        TextureReader late; // read in the job (reader_any_thread_)
-        if (reader_ && reader_any_thread_) late = reader_;
-        else if (reader_) zone_bytes = reader_(name);
-        loading_.insert(name);
-        const GameDir* game = &game_;
-        // A job that throws would hand back no result, and the name would stay in loading_ for the session; failing
-        // here, it comes back empty and counts as a missing texture.
-        loader_->submit(name, [name, bytes = std::move(zone_bytes), late = std::move(late), game, gpu_mips]() mutable {
-            try {
-                if (late) bytes = late(name);
-                auto loaded = load_particle_texture(name, std::move(bytes), *game);
-                prepare_particle_levels(loaded, gpu_mips);
-                return loaded;
-            } catch (...) {
-                return LoadedParticleTexture{};
-            }
-        });
-    }
+    names_.set_levels(gpu_mips ? ParticleLevels::GpuBuilds : ParticleLevels::All);
+    names_.request(particles);
 }
 
 void ParticleRenderer::upload_textures() {
     const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Effects);
-    if (!loader_) return;
-    auto done = loader_->take();
-    if (done.empty()) return;
-    UploadBatch upload(vk_);
-    for (auto& [name, t] : done) {
-        loading_.erase(name);
-        // A missing texture's particles are not drawn (particle_texture_slot), nor are those of one past the limit.
-        const std::uint32_t slot = particle_upload_slot(t.image.has_value(), textures_.size(), max_textures_);
-        if (slot != kMissingParticleTexture) {
-            colors_[name] = t.color;
-            const TextureUse use = t.levels_final ? TextureUse::Data : TextureUse::Color;
-            textures_.push_back(upload.immutable_texture(*t.image, use));
-            bmp_slots_[slot] = t.bmp;
-        } else if (!t.image) {
-            log::debug("particle texture {} not found", name);
-        } else {
-            log::debug("particle texture {} past the limit of {}", name, max_textures_);
-        }
-        slots_.emplace(name, slot);
-    }
-    upload.submit();
+    std::optional<UploadBatch> upload;
+    const bool finished = names_.install([&](std::uint32_t, const std::string&, LoadedParticleTexture& t) {
+        if (!upload) upload.emplace(vk_);
+        const TextureUse use = t.levels_final ? TextureUse::Data : TextureUse::Color;
+        textures_.push_back(upload->immutable_texture(*t.image, use)); // at its slot: they come up in slot order
+    });
+    if (!finished) return;
+    if (upload) upload->submit();
     ++version_;
 }
 
@@ -264,30 +182,8 @@ void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, 
     }
     // The definitions' texture slots and flipbook grids, looked up once a frame rather than once a particle (the
     // builder asks on this thread, before its workers read them).
-    std::vector<ParticleDefinitionLook>& looks = looks_;
-    looks.resize(particles.definitions().size());
-    for (auto& l : looks) l.known = false;
-    auto look = [&](std::size_t definition) -> const ParticleDefinitionLook& {
-        ParticleDefinitionLook& l = looks[definition];
-        if (!l.known) {
-            const auto& d = particles.definitions()[definition];
-            l.known = true;
-            l.separate_frames = !d.texture_frames.empty();
-            const auto frame_count = std::max<std::size_t>(d.texture_frames.size(), 1);
-            l.frames.clear();
-            l.frames.reserve(frame_count);
-            for (std::size_t i = 0; i < frame_count; ++i) {
-                const auto texture_frame_info = particle_texture_frame(d, static_cast<std::uint32_t>(i));
-                l.grid = texture_frame_info.grid;
-                // Lowered once into the scratch buffer for both lookups, no string made.
-                const std::string& name = lowered(texture_frame_info.texture);
-                const auto texture_slot = particle_texture_slot(name, slots_, loading_);
-                const bool bottom_up = texture_slot && particle_rows_bottom_up(d, bmp_slots_[*texture_slot]);
-                l.frames.push_back({texture_slot.value_or(0u), !texture_slot, bottom_up});
-            }
-        }
-        return l;
-    };
+    names_.begin_looks(particles);
+    auto look = [this](std::size_t definition) -> const ParticleDefinitionLook& { return names_.look(definition); };
     ParticleStreamScene scene;
     scene.view_proj = view_proj;
     scene.view = view;

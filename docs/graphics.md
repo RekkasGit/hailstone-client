@@ -1090,10 +1090,14 @@ a debugger, `top -H` and `perf` show. The main thread keeps the process's.
 The scene prepares character poses and world object and missile transforms before it steps the actor and spell
 particles. In both lighting modes, this gives attached particles the current frame's transforms before lighting and
 shadow planning and before drawing. A loop without a drawable frame still steps the particles once, using the latest
-available transforms. Particle textures are prepared outside the Vulkan frame: the loader thread decodes each one
-and builds the mip levels the GPU does not make itself (`render::prepare_particle_levels`), so the main thread builds
-none. Direct3D 12, which draws the particles itself (`rhi::Particles`), builds the full chain on its loader thread
-too (`render::PortableParticles::request`); OpenGL uploads only the decoded image's top level.
+available transforms. Particle textures are prepared outside the frame, by one registry and loader both renderers
+share (`render::ParticleTextures`, `render/particle_textures.h`): it asks for each live definition's textures once,
+its loader thread reads, decodes and prepares them, and it gives each one that comes up the next slot, to the
+texture limit (one missing, undecodable or past the limit is not drawn), with its colour and the definitions' looks
+for the stream builder. The renderer only puts a finished image up at its slot. Vulkan's loader builds the mip levels
+the GPU does not make itself (`render::ParticleLevels::GpuBuilds`), so the main thread builds none; Direct3D 12, which
+draws the particles itself (`rhi::Particles`), gets the full chain (`ParticleLevels::All`); OpenGL uploads only the
+decoded image's top level (`ParticleLevels::FirstRgba8`).
 
 First person keeps a pose for effects on the local player's two hands. The body and held geometry stay out of
 drawing, picking and shadow passes. Only the hands' effect entries keep running when the camera changes, so

@@ -577,17 +577,17 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     - [ ] GPU visibility culling of the zone, and texture streaming.
     - [ ] Animation detail by distance (`animation_lod`).
   - Shared code, not GPU work, that each renderer still does its own way:
-    - [ ] Characters' looks: the Vulkan renderer's appearance jobs (`render/actor_dress_queue.h`,
+    - [x] Characters' looks: the Vulkan renderer's appearance jobs (`render/actor_dress_queue.h`,
       `render/texture_claims.h`: up to four threads behind the loading screen, missing textures in the background,
       textures read without waiting for models) against `render/portable_actors.cpp`'s own single-thread loader.
       - [x] Step 1: the CPU half moved out of `ActorRenderer` into `render/actor_looks.h` (`render::ActorLooks`).
       - [x] Step 2: `PortableActors` takes its looks from `ActorLooks` and puts the plans up through the module
         (the GPU path; OpenGL's CPU-skinned path and the model viewers keep their own loader).
-      - [ ] Step 3: one particle texture registry and loader for both renderers.
+      - [x] Step 3: one particle texture registry and loader for both renderers (`render::ParticleTextures`).
     - [ ] Zone texture mip levels made during the zone build, on the workers; the module's zone prepares them as it
       uploads (`render/portable_zone_gpu.cpp` `make_gpu`).
-    - [ ] Particle textures: one registry and loader for both (`render/particle_renderer.cpp`,
-      `render/portable_particles.cpp`); both read and prepare off the frame already.
+    - [x] Particle textures: one registry and loader for both (`render/particle_textures.h`
+      `render::ParticleTextures`); each renderer only puts the finished images up.
   - The picture, what Vulkan draws that Direct3D 12 does not:
     - [ ] Lamp shadows, with the characters' whole shadow by a fire and the grass and plants taking them.
     - [ ] The light probe grid and ray-traced light.
