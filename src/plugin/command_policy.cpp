@@ -32,6 +32,7 @@ constexpr ExtendedCommand kExtended[] = {
     {"/debug_anipack_list", "List the animations the packs' files hold for your model."},
     {"/debug_anipack_play", "Play an animation of the packs' files on your model, without a manifest naming it."},
     {"/debug_framedump", "Write the next frame as the Direct3D 12 renderer drew it (its passes, depth images) to a folder."},
+    {"/debug_gpu_skip", "Direct3D 12: leave out passes (actors, sky, shadows...) to compare the GPU's power; off for none."},
     {"/debug_gpulost", "Take the GPU device as lost, to test recovery."},
     {"/debug_hide", "Hide or show doors and ground objects by type."},
     {"/debug_hudstats", "Show how often the HUD redraws and which windows it keeps."},

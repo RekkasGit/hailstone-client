@@ -129,6 +129,7 @@ void Renderer::draw_particles(UINT index) {
         const auto& s = p.streams[i];
         if ((particle_streams_drawn_ & (1u << i)) || index < s.draw_at) continue;
         particle_streams_drawn_ |= 1u << i;
+        if (skipped(kSkipParticles)) continue; // /debug_gpu_skip: due, and left out
         float push[24];
         std::copy_n(s.push, 24, push);
         if (plan_.temporal) {

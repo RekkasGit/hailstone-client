@@ -84,14 +84,14 @@ bool Renderer::scene_hooks(UINT index) {
     // characters (rhi::Zone::colour_after_opaque), where what covers it fails its equal test and is not shaded.
     const auto zone_colour = [&] {
         hook("zone opaque", zone_->opaque.count);
-        if (zone_->opaque.count) split(zone_->opaque, [&](const ZoneRange& r) { draw_zone(r); });
+        if (zone_->opaque.count && !skipped(kSkipZone)) split(zone_->opaque, [&](const ZoneRange& r) { draw_zone(r); });
         zone_colour_drawn_ = ran = true;
         gpu_mark("zone");
     };
     if (zone_ && !zone_opaque_drawn_ && index >= zone_->opaque_at) {
         if (zone_->depth.count) {
             hook("zone depth", zone_->depth.count);
-            split(zone_->depth, [&](const ZoneRange& r) { draw_zone(r); });
+            if (!skipped(kSkipZone)) split(zone_->depth, [&](const ZoneRange& r) { draw_zone(r); });
             gpu_mark("zone depth prepass");
         }
         zone_opaque_drawn_ = ran = true;
@@ -99,7 +99,8 @@ bool Renderer::scene_hooks(UINT index) {
     }
     if (objects_ && !objects_opaque_drawn_ && index >= objects_->opaque_at) {
         hook("objects opaque", objects_->opaque.count);
-        if (objects_->opaque.count) split(objects_->opaque, [&](const ObjectRange& r) { draw_objects(r); });
+        if (objects_->opaque.count && !skipped(kSkipObjects))
+            split(objects_->opaque, [&](const ObjectRange& r) { draw_objects(r); });
         objects_opaque_drawn_ = ran = true;
         gpu_mark("objects");
     }
@@ -111,7 +112,8 @@ bool Renderer::scene_hooks(UINT index) {
     }
     if (actors_ && !actors_opaque_drawn_ && index >= actors_->opaque_at) {
         hook("actors opaque", actors_->opaque.count);
-        if (actors_->opaque.count) split(actors_->opaque, [&](const ActorRange& r) { draw_actors(r); });
+        if (actors_->opaque.count && !skipped(kSkipActors))
+            split(actors_->opaque, [&](const ActorRange& r) { draw_actors(r); });
         actors_opaque_drawn_ = ran = true;
         gpu_mark("actors");
     }
@@ -132,27 +134,29 @@ bool Renderer::scene_hooks(UINT index) {
     }
     if (flora_ && !flora_drawn_ && index >= flora_->draw_at) {
         hook("flora");
-        draw_flora();
+        if (!skipped(kSkipFlora)) draw_flora();
         flora_drawn_ = ran = true;
         gpu_mark("flora");
     }
     if (objects_ && !objects_translucent_drawn_ && index >= objects_->translucent_at) {
         hook("objects translucent", objects_->translucent.count);
-        if (objects_->translucent.count)
+        if (objects_->translucent.count && !skipped(kSkipObjects))
             split(objects_->translucent, [&](const ObjectRange& r) { draw_objects(r); });
         objects_translucent_drawn_ = ran = true;
         gpu_mark("objects translucent");
     }
     if (actors_ && !actors_translucent_drawn_ && index >= actors_->translucent_at) {
         hook("actors translucent", actors_->translucent.count);
-        if (actors_->translucent.count) split(actors_->translucent, [&](const ActorRange& r) { draw_actors(r); });
+        if (actors_->translucent.count && !skipped(kSkipActors))
+            split(actors_->translucent, [&](const ActorRange& r) { draw_actors(r); });
         actors_translucent_drawn_ = ran = true;
         gpu_mark("actors translucent");
     }
     if (zone_ && !zone_translucent_drawn_ && index >= zone_->translucent_at) {
         hook("zone translucent", zone_->translucent.count);
         dump_image("depth_before_water", scene_bind_.depth->image.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
-        if (zone_->translucent.count) split(zone_->translucent, [&](const ZoneRange& r) { draw_zone(r); });
+        if (zone_->translucent.count && !skipped(kSkipZone))
+            split(zone_->translucent, [&](const ZoneRange& r) { draw_zone(r); });
         zone_translucent_drawn_ = ran = true;
         gpu_mark("zone translucent");
     }

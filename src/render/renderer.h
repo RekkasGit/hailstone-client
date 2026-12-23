@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "render/gpu_timer.h"
@@ -84,6 +85,12 @@ public:
     // `on` (the window open). gpu_sections is the last frame the module read back, a frame or two old, its names
     // kept for the renderer's life (GpuSection's are compared by address); gpu_sections_serial counts the frames read.
     void set_gpu_timing(bool on);
+    // /debug_gpu_skip (temporary): every frame from now on asks the module to leave out rhi::Frame::skip's passes.
+    // gpu_skip_bit: the switch a pass's name (as the command takes it) names, 0 for none.
+    void set_gpu_skip(std::uint32_t passes);
+    std::uint32_t gpu_skip() const;
+    static std::uint32_t gpu_skip_bit(std::string_view name);
+    static std::span<const std::pair<std::string_view, std::uint32_t>> gpu_skip_names();
     std::span<const GpuSection> gpu_sections() const;
     std::uint64_t gpu_sections_serial() const;
     rhi::Buffer vertices(std::span<const rhi::Vertex> data);

@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 27; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 28; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -459,7 +459,14 @@ struct Frame {
     Hud hud{}; // with kCachesHud
     const FrameDump* dump = nullptr; // optional (FrameDump), for one frame
     GpuPasses* gpu_passes = nullptr; // optional (GpuPasses), written by the module
+    std::uint32_t skip = 0;          // kSkip* (/debug_gpu_skip): passes left out, to compare power; 0 for players
 };
+// Frame::skip's passes (temporary, for finding what costs the GPU's power): the characters in the scene, in the sun's
+// shadows and in the reflection; the sky's atmosphere and its clouds' march; the zone's, objects', flora's and
+// particles' scene passes; every sun shadow caster; the whole reflection. A module draws the rest as it would.
+inline constexpr std::uint32_t kSkipActors = 1, kSkipActorShadows = 2, kSkipActorMirror = 4, kSkipSky = 8,
+                               kSkipClouds = 16, kSkipZone = 32, kSkipObjects = 64, kSkipFlora = 128,
+                               kSkipParticles = 256, kSkipShadows = 512, kSkipReflection = 1024;
 // Frame::timings' entries: waiting for the GPU to finish the frame whose resources this one reuses; preparing (the
 // targets, the passes' buffers, views and pipelines); recording the commands; executing and presenting; the GPU's time
 // for the last frame it finished (0: not timed); the display refreshes each frame shown lately stayed on screen (1:

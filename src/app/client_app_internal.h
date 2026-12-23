@@ -1322,6 +1322,40 @@ public:
             log::info("/debug_framedump: the next frame into {}", path_utf8(folder));
             if (conn_) conn_->ui_message("[debug_framedump] the next frame goes to " + path_utf8(folder));
         });
+        // /debug_gpu_skip [pass ...|off] (temporary, to find what costs the GPU's power): each named pass of the
+        // Direct3D 12 module switched off or on again (render::Renderer::gpu_skip_names, rhi::Frame::skip), off for
+        // all drawn again; no argument names those left out and those there are.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_gpu_skip", [this](std::string_view args) {
+            auto* module = display_.portable();
+            if (!module) {
+                if (conn_) conn_->ui_message("[debug_gpu_skip] only with the Direct3D 12 renderer");
+                return;
+            }
+            std::uint32_t skip = module->gpu_skip();
+            std::string unknown;
+            std::size_t at = 0;
+            while (at < args.size()) {
+                const auto end = std::min(args.find(' ', at), args.size());
+                const auto word = args.substr(at, end - at);
+                at = end + 1;
+                if (word.empty()) continue;
+                if (word == "off") skip = 0;
+                else if (const auto bit = render::Renderer::gpu_skip_bit(word)) skip ^= bit;
+                else unknown += std::string(unknown.empty() ? "" : ", ") + std::string(word);
+            }
+            module->set_gpu_skip(skip);
+            std::string left_out, names;
+            for (const auto& [name, bit] : render::Renderer::gpu_skip_names()) {
+                if (skip & bit) left_out += std::string(left_out.empty() ? "" : " ") + std::string(name);
+                names += std::string(names.empty() ? "" : " ") + std::string(name);
+            }
+            log::info("/debug_gpu_skip: {}", left_out.empty() ? "nothing left out" : left_out);
+            if (!conn_) return;
+            if (!unknown.empty())
+                conn_->ui_message("[debug_gpu_skip] no such pass: " + unknown + " (passes: " + names + ")");
+            conn_->ui_message(left_out.empty() ? "[debug_gpu_skip] every pass drawn (passes: " + names + ")"
+                                               : "[debug_gpu_skip] left out: " + left_out + " (/debug_gpu_skip off)");
+        });
         // /web [address]: the in-game browser (docs/browser.md; a client extension), on the address in a new tab.
         // The player's own: a script or plugin opens pages with /url, under its 'web' permission.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/web", [this](std::string_view args) {

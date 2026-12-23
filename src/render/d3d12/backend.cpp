@@ -666,6 +666,9 @@ private:
     void gpu_mark(const char* name);
     void read_gpu_passes(UINT index, const UINT64* ticks);
     bool pass_timing_ = false; // this frame's (Frame::gpu_passes given)
+    // This frame's Frame::skip (/debug_gpu_skip): the passes left out, to compare the GPU's power.
+    std::uint32_t skip_ = 0;
+    bool skipped(std::uint32_t pass) const { return (skip_ & pass) != 0; }
     std::array<std::array<const char*, kPassMarks>, kFrames> marks_{};
     std::array<UINT, kFrames> mark_counts_{};
     std::array<bool, kFrames> passes_timed_{};
@@ -1458,7 +1461,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     list()->SetDescriptorHeaps(2, heaps);
     // The performance window's passes (gpu_mark): named as the Vulkan renderer's where the work is the same.
     gpu_mark("frame start, uploads");
-    if (sky_.volume) {
+    if (sky_.volume && !skipped(kSkipClouds)) {
         compute_clouds(*frame.effects);
         gpu_mark("sky prepare (clouds)");
     }
@@ -1571,12 +1574,14 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
         enum class Casters : UINT { Draws, Zone, Objects, Actors };
         std::array<std::pair<Casters, UINT>, 3 + Zone::kMaxCascades> jobs{};
         UINT job_count = 0;
-        if (!casters_.empty()) jobs[job_count++] = {Casters::Draws, 0};
-        if (zone_casters)
-            for (UINT c = 0; c < std::min(zone_->cascade_count, Zone::kMaxCascades); ++c)
-                jobs[job_count++] = {Casters::Zone, c};
-        if (object_casters) jobs[job_count++] = {Casters::Objects, 0};
-        if (actor_casters) jobs[job_count++] = {Casters::Actors, 0};
+        if (!skipped(kSkipShadows)) {
+            if (!casters_.empty()) jobs[job_count++] = {Casters::Draws, 0};
+            if (zone_casters)
+                for (UINT c = 0; c < std::min(zone_->cascade_count, Zone::kMaxCascades); ++c)
+                    jobs[job_count++] = {Casters::Zone, c};
+            if (object_casters) jobs[job_count++] = {Casters::Objects, 0};
+            if (actor_casters && !skipped(kSkipActorShadows)) jobs[job_count++] = {Casters::Actors, 0};
+        }
         record_parallel(job_count, [&](UINT i) {
             auto* own = list();
             const D3D12_VIEWPORT atlas{0, 0, static_cast<float>(shadow_size_), static_cast<float>(shadow_size_), 0, 1};
@@ -1602,8 +1607,9 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     list()->SetGraphicsRootDescriptorTable(4, null_color_);
     const auto* c = frame.clear;
     const float linear[4]{c[0] * c[0], c[1] * c[1], c[2] * c[2], c[3]};
-    const bool reflects = effects.reflection_count || (zone_ && zone_->mirror.count) ||
-                          (objects_ && objects_->mirror.count) || (actors_ && actors_->mirror.count);
+    const bool reflects = !skipped(kSkipReflection) &&
+                          (effects.reflection_count || (zone_ && zone_->mirror.count) ||
+                           (objects_ && objects_->mirror.count) || (actors_ && actors_->mirror.count));
     if (reflects) {
         transition(list(), mirror_.image.Get(), sampled, render);
         viewport(std::max(1u, width_ / 2), std::max(1u, height_ / 2));
@@ -1624,7 +1630,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
             list()->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
             list()->SetGraphicsRootDescriptorTable(4, null_color_);
         }
-        if (actors_ && actors_->mirror.count) {
+        if (actors_ && actors_->mirror.count && !skipped(kSkipActorMirror)) {
             draw_actor_mirror(slot);
             restore_root(slot, shade);
             list()->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
@@ -1639,7 +1645,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     if (samples == 1) transition(list(), scene_.image.Get(), sampled, render);
     viewport(width_, height_);
     begin_color(samples > 1 ? ms_color_.attachment : scene_.attachment, depth, linear);
-    if (sky_.enabled) {
+    if (sky_.enabled && !skipped(kSkipSky)) {
         draw_sky(slot, effects, samples);
         gpu_mark("sky");
     }
@@ -1995,6 +2001,7 @@ Status Renderer::submit(const Frame& frame) {
     if (!frame.width || !frame.height) return Status::Skip;
     if (!valid_size(frame.width, frame.height)) fail("invalid frame dimensions");
     dump_ = frame.dump;
+    skip_ = frame.skip;
     dump_lines_.clear();
     dump_images_.clear();
     // Reject bad handles or ranges before opening a command list. A corrected frame can still use pending uploads.

@@ -132,6 +132,7 @@ struct Renderer::State {
     std::vector<std::string> dump_header;
     // set_gpu_timing, the module's last table, and the sections made from it with their names kept.
     bool gpu_timing = false;
+    std::uint32_t gpu_skip = 0; // set_gpu_skip
     rhi::GpuPasses gpu_passes;
     std::uint64_t gpu_passes_seen = 0, gpu_serial = 0;
     std::vector<GpuSection> gpu_sections;
@@ -647,6 +648,23 @@ void Renderer::dump_note(std::string line) {
     if (!state_->dump_folder.empty()) state_->dump_header.push_back(std::move(line));
 }
 void Renderer::set_gpu_timing(bool on) { state_->gpu_timing = on; }
+void Renderer::set_gpu_skip(std::uint32_t passes) { state_->gpu_skip = passes; }
+std::uint32_t Renderer::gpu_skip() const { return state_->gpu_skip; }
+std::span<const std::pair<std::string_view, std::uint32_t>> Renderer::gpu_skip_names() {
+    static constexpr std::array<std::pair<std::string_view, std::uint32_t>, 11> kNames{{
+        {"actors", rhi::kSkipActors},       {"actor_shadows", rhi::kSkipActorShadows},
+        {"actor_mirror", rhi::kSkipActorMirror}, {"sky", rhi::kSkipSky},
+        {"clouds", rhi::kSkipClouds},       {"zone", rhi::kSkipZone},
+        {"objects", rhi::kSkipObjects},     {"flora", rhi::kSkipFlora},
+        {"particles", rhi::kSkipParticles}, {"shadows", rhi::kSkipShadows},
+        {"reflection", rhi::kSkipReflection}}};
+    return kNames;
+}
+std::uint32_t Renderer::gpu_skip_bit(std::string_view name) {
+    for (const auto& [n, bit] : gpu_skip_names())
+        if (n == name) return bit;
+    return 0;
+}
 std::span<const GpuSection> Renderer::gpu_sections() const { return state_->gpu_sections; }
 std::uint64_t Renderer::gpu_sections_serial() const { return state_->gpu_serial; }
 bool Renderer::keeps_shadows() const { return (state_->backend.features & rhi::kKeepsShadows) != 0; }
@@ -842,6 +860,7 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
     float timings[rhi::kTimings]{};
     frame.timings = timings;
     if (s.gpu_timing) frame.gpu_passes = &s.gpu_passes;
+    frame.skip = s.gpu_skip;
     // dump_next_frame: this frame's log and images, written once submit has returned.
     struct Dump {
         std::filesystem::path folder;

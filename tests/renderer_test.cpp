@@ -106,6 +106,7 @@ struct Recorder {
     bool waits_for_frames = false; // offers Device::wait_frame
     int dumps = 0; // frames that asked for a dump (Frame::dump); each is given a line and a 2 x 2 image
     bool timed = false;      // the last frame asked for its passes' times (Frame::gpu_passes)
+    std::uint32_t skip = 0;  // the last frame's Frame::skip
     GpuPasses passes{};      // what it hands back there
     int frame_waits = 0;
     std::vector<Texture> particle_textures;
@@ -212,6 +213,7 @@ struct Recorder {
         r.parallel_lanes = frame.parallel_lanes;
         r.hud = frame.hud;
         r.timed = frame.gpu_passes != nullptr;
+        r.skip = frame.skip;
         if (frame.gpu_passes) *frame.gpu_passes = r.passes;
         if (frame.dump) {
             ++r.dumps;
@@ -2634,6 +2636,37 @@ TEST_CASE("Renderer: the module's GPU passes reach the performance window while 
     renderer.set_gpu_timing(false);
     CHECK(renderer.present(4, 4, {}, clear));
     CHECK_FALSE(recorder.timed);
+}
+
+TEST_CASE("Renderer: /debug_gpu_skip's passes, by name, go to the module with every frame until changed") {
+    using render::Renderer;
+    CHECK(Renderer::gpu_skip_bit("actors") == kSkipActors);
+    CHECK(Renderer::gpu_skip_bit("actor_shadows") == kSkipActorShadows);
+    CHECK(Renderer::gpu_skip_bit("reflection") == kSkipReflection);
+    CHECK(Renderer::gpu_skip_bit("Actors") == 0); // as the command takes them
+    CHECK(Renderer::gpu_skip_bit("") == 0);
+    // Every switch named once, each its own bit.
+    std::uint32_t all = 0;
+    for (const auto& [name, bit] : Renderer::gpu_skip_names()) {
+        CHECK(std::popcount(bit) == 1);
+        CHECK((all & bit) == 0);
+        all |= bit;
+    }
+    CHECK(all == 2047u);
+
+    Recorder recorder;
+    auto renderer = recorder.open();
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(recorder.skip == 0);
+    renderer.set_gpu_skip(kSkipActors | kSkipSky);
+    CHECK(renderer.gpu_skip() == (kSkipActors | kSkipSky));
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(recorder.skip == (kSkipActors | kSkipSky));
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(recorder.skip == (kSkipActors | kSkipSky));
+    renderer.set_gpu_skip(0);
+    CHECK(renderer.present(4, 4, {}, clear));
+    CHECK(recorder.skip == 0);
 }
 
 TEST_CASE("Renderer: /debug_framedump asks the module for the next frame alone and writes what it gives") {
