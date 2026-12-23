@@ -67,6 +67,11 @@ bool is_hitch(float frame_ms, float typical_ms) {
     return typical_ms > 0.0f && frame_ms >= std::max(kHitchFloorMs, typical_ms * kHitchScale);
 }
 
+bool is_held_hitch(float frame_ms, float slept_ms, float held_ms, float typical_ms) {
+    const float late = frame_ms - std::min(slept_ms, held_ms);
+    return late > held_ms && is_hitch(late, typical_ms > 0.0f ? typical_ms : held_ms);
+}
+
 bool HitchBaseline::add(float frame_ms) {
     if (!std::isfinite(frame_ms) || frame_ms < 0.0f) return false;
     if (is_hitch(frame_ms, typical_ms)) {
@@ -368,7 +373,9 @@ void PerfUi::begin_frame() {
         core::frame_sections::take_into(taken_sections_);
         core::frame_sections::take_bytes_into(taken_bytes_);
         const float typical = baseline_.typical_ms;
-        if (baseline_.add(frame) && log_hitches_)
+        const float slept = current_[static_cast<std::size_t>(FramePhase::Sleep)];
+        const bool hitch = held_ms_ > 0.0f ? is_held_hitch(frame, slept, held_ms_, typical) : baseline_.add(frame);
+        if (hitch && log_hitches_)
             log::info("perf: {}", hitch_text(frame, typical, current_, taken_sections_));
         if (!paused_) {
             frame_ms_[head_] = frame;
@@ -381,6 +388,7 @@ void PerfUi::begin_frame() {
     }
     current_.fill(0.0f);
     current_outcome_ = {};
+    held_ms_ = 0.0f;
     frame_start_ = last_mark_ = now;
 }
 

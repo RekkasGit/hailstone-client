@@ -13,6 +13,7 @@
 #include "core/byte_io.h"
 #include "game_files.h"
 #include "render/gpu.h"
+#include "render/particle_renderer.h"
 #include "render/particle_textures.h"
 #include "render/zone_renderer.h"
 #include "scratch_dir.h"
@@ -1226,6 +1227,96 @@ TEST_CASE("Immutable external textures finish colour mips before the UNORM uploa
     CHECK(decoded->format == hailstone::assets::PixelFormat::RGBA8);
     CHECK(decoded->mips == hailstone::assets::to_rgba8(bc).mips);
     CHECK(bc.format == hailstone::assets::PixelFormat::BC1);
+}
+
+TEST_CASE("A particle texture's levels come out of the loader as the upload would have made them") {
+    using namespace hailstone::render;
+    const auto with_alpha = [](Image image, auto alpha) {
+        for (std::size_t i = 3; i < image.mips[0].size(); i += 4)
+            image.mips[0][i] = static_cast<std::byte>(alpha(i / 4));
+        return image;
+    };
+    const auto cutout = [](std::size_t texel) { return texel % 3 ? 255 : 0; };
+    const auto see_through = [](std::size_t texel) { return static_cast<int>(texel * 7 % 256); };
+    // Its own levels: kept as they are, unless it is painted on a colour key (cyan) that has to come out of them.
+    const auto own_levels = [](Image image) {
+        image.mips.push_back(std::vector<std::byte>(image.mips[0].size() / 4, std::byte{0x55}));
+        return image;
+    };
+    auto keyed = opaque_image(16, 8, 7);
+    for (std::size_t i = 0; i < 16 * 4; i += 4) {
+        keyed.mips[0][i] = std::byte{0};
+        keyed.mips[0][i + 1] = keyed.mips[0][i + 2] = std::byte{0xff};
+        keyed.mips[0][i + 3] = std::byte{0};
+    }
+    // BC3, 8x4: a clear block in one colour beside an opaque red one, and one block for its own 4x2 level.
+    const auto bc3 = [](std::uint16_t clear_color, bool levels) {
+        ByteWriter blocks;
+        const auto block = [&](std::uint8_t alpha, std::uint16_t color) {
+            blocks.le(alpha);
+            blocks.le(alpha);
+            blocks.zeros(6);
+            blocks.le(color);
+            blocks.le(color);
+            blocks.zeros(4);
+        };
+        block(0, clear_color);
+        block(255, 0xf800);
+        Image image;
+        image.width = 8;
+        image.height = 4;
+        image.format = PixelFormat::BC3;
+        image.mips.push_back(blocks.take());
+        if (levels) image.mips.push_back({image.mips[0].begin(), image.mips[0].begin() + 16});
+        return image;
+    };
+    const Image bc_keyed = bc3(0x07ff, true), bc_plain = bc3(0, true);
+    for (const Image& image : {keyed, bc_keyed}) {
+        Image level0 = image;
+        level0.mips.resize(1);
+        level0 = to_rgba8(level0);
+        REQUIRE(remove_color_key(level0));
+    }
+    const std::vector<std::pair<const char*, Image>> images{
+        {"opaque", opaque_image(16, 8, 1)},
+        {"opaque, odd size", opaque_image(13, 7, 2)},
+        {"cut-out", with_alpha(opaque_image(16, 8, 3), cutout)},
+        {"cut-out, odd size", with_alpha(opaque_image(13, 7, 4), cutout)},
+        {"see-through", with_alpha(opaque_image(16, 8, 5), see_through)},
+        {"see-through, odd size", with_alpha(opaque_image(13, 7, 6), see_through)},
+        {"colour key", keyed},
+        {"colour key, own levels", own_levels(keyed)},
+        {"own levels", own_levels(with_alpha(opaque_image(16, 8, 8), see_through))},
+        {"BC3, one level", bc3(0, false)},
+        {"BC3, colour key, own levels", bc_keyed},
+        {"BC3, own levels", bc_plain},
+        {"one texel", opaque_image(1, 1, 9)},
+    };
+    for (const auto& entry : images) {
+        const char* name = entry.first;
+        const Image& image = entry.second;
+        for (const bool gpu_mips : {true, false}) {
+            CAPTURE(name);
+            CAPTURE(gpu_mips);
+            const Image expected = prepare_texture_image(image, TextureUse::Color, gpu_mips).value_or(image);
+            LoadedParticleTexture texture;
+            texture.image = image;
+            prepare_particle_levels(texture, gpu_mips);
+            REQUIRE(texture.image);
+            CHECK(texture.image->format == expected.format);
+            CHECK(texture.image->width == expected.width);
+            CHECK(texture.image->height == expected.height);
+            CHECK(texture.image->mips == expected.mips);
+            // Nothing is left for the upload to build on the main thread: only the GPU's own levels.
+            const auto use = texture.levels_final ? TextureUse::Data : TextureUse::Color;
+            CHECK_FALSE(prepare_texture_image(*texture.image, use).has_value());
+            CHECK(gpu_builds_mips(*texture.image, use) == (gpu_mips && gpu_builds_mips(image, TextureUse::Color)));
+        }
+    }
+    LoadedParticleTexture missing;
+    prepare_particle_levels(missing, true);
+    CHECK_FALSE(missing.image);
+    CHECK_FALSE(missing.levels_final);
 }
 
 TEST_CASE("An sRGB blit chain of an opaque texture matches assets::build_color_mips") {

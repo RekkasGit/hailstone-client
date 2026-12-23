@@ -871,6 +871,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   - right click: Find a path here (`hs.FindMapLocation`), the cursor's /loc and distance; Edit opens the map toolbar;
   - the side panel's Find page is Hailstone's Find window (`app/lua_ui_find.cpp`, docs/navigation.md "Find"); its NPCs button marks the listed NPCs on the map.
   - `/mapfilter` draws MQ2Map-style spawn and ground marks directly in the shared C++ map view, on the large map and minimap; there are no pack-owned filter controls.
+  - The places of mobs, corpses and ground objects on every map are looked up every 0.25 seconds (`kMapLook`, `app/lua_ui_map.cpp` `map_markers`), at once after a new target, filter, layer, zone or server policy. In between the marks move with the map. You, your group and the target line's start move at every draw, and what the server hides goes at the next draw.
 
 - **Pack1..10, BankPack1..24, SharedBankPack1..2** (`bags.lua`): one window per bag slot (Pack<n> is general slot 22 + n, BankPack<n> bank slot n - 1, SharedBankPack<n> shared bank slot n - 1), so a bag always opens in its slot's window, with the place, size and Esc setting it was left with; a larger bank needs only longer lists. A bag whose slot is picked up or swapped for another bag closes. Rows of up to five. Resizable (Hailstone's): a set size (`hud.size.Bag<n>`) fits as many slots to a row as its width holds.
 
@@ -1774,7 +1775,7 @@ submissions with an accepted in-between image, repeats at cuts and camera snaps,
 image count, pacing waits and GPU time where available. The GPU pass, frame generation and FSR 3 timers all
 account for wrap at the queue's timestamp bit count.
 
-**Log hitches** (`ui.perf_log_hitches=1`) logs every frame of 1.5 times the typical frame time or more (10 ms at least: at 144 Hz a frame that misses one refresh is a stutter) as `perf: hitch ...`, phases longest first, then sections of 1 ms or more (`; in it: ...`). The typical frame time is a running average of the frames that were not hitches; after 30 hitches in a row it starts again from the latest frame, so a lasting drop in frame rate (a heavier zone, a slower power state) is not logged as a hitch every frame.
+**Log hitches** (`ui.perf_log_hitches=1`) logs every frame of 1.5 times the typical frame time or more (10 ms at least: at 144 Hz a frame that misses one refresh is a stutter) as `perf: hitch ...`, phases longest first, then sections of 1 ms or more (`; in it: ...`). The typical frame time is a running average of the frames that were not hitches; after 30 hitches in a row it starts again from the latest frame, so a lasting drop in frame rate (a heavier zone, a slower power state) is not logged as a hitch every frame. The wait of a frame held back in the background (`display.background_fps`) or minimised does not count, and such frames stay out of the typical time; one whose work alone (or a late wake) takes longer than that cap allows, and is a hitch by the rule above, is still logged.
 
 **Frame sections** are laps marked by the main loop and `LuaUi::frame` (`core/frame_sections.h`): the Update, UI, Prepare and Record phases' main calls (Update: connection, automation, world objects, player, spawn smoothing; Prepare: the sky clock, pre-game, sky hour and environment, weather, audio, fire lights, particles, actor emitters, fog and view, scene light and haze, view area and previews), the Record phase's cover and water maps and the scene's parts (the same names with Vulkan and Direct3D 12 where they do the same work: "sky", "zone draw", "actors draw", "flora draw", "scene other"; "ImGui render" is the UI's alone), the grass work (grass tiles, grass plants, grass upload, grass draw), each Lua window and the map views' parts, the script scan and Lua GC. The "Frame sections" table shows each one's 60-frame average and slowest frame, with a filter (`app::SectionAverages`).
 
@@ -1798,7 +1799,9 @@ Besides the average over every frame, the table gives "per run", the average in 
 - The table is rebuilt twice a second (`app::kSectionsRefresh`) and on a filter change, drawing only rows in view: rebuilding every frame cost the time it measured.
 - Sections nest: "Lua UI frame" holds every "Lua window ..." row.
 - The Minimap's row includes "map marker collection", "map view lines", and "map filter geometry". The line
-  draw keeps a nearby candidate list until the view moves beyond its margin or the map lines change.
+  draw keeps a nearby candidate list until the view moves beyond its margin or the map lines change. The marker
+  collection goes over every spawn four times a second; in between it reads the group and, with a server plugin's map
+  hooks, asks about the marked spawns again. A cached minimap draws again when that look is due (`note_redraw_in`).
 - "KB/frame" is what the Lua state allocated in "Lua UI frame" and each window (`LuaUi::allocated_bytes`; `core::frame_sections::add_bytes`): the collector's future work. Short strings (40 bytes or less) are interned and free on reuse; per-frame tables, closures and long strings are what it counts.
 - The Actors row counts instances not posed this frame.
 

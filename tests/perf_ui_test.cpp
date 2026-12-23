@@ -291,6 +291,44 @@ TEST_CASE("perf: a phase marked twice in a frame adds up, as Prepare does before
     CHECK(ms == doctest::Approx(30.0f)); // both 15 ms marks: an overwrite would show 15 ms
 }
 
+TEST_CASE("perf: a frame held back in the background is no hitch, a slow one there is") {
+    using std::chrono::milliseconds;
+    hailstone::test::ManualClock clock;
+    clock.hold();
+    PerfUi ui;
+    ui.set_clock(clock.source());
+    ui.set_log_hitches(true);
+    const auto last_lines = [] {
+        std::vector<char> recent(4096);
+        return std::string(recent.data(), hailstone::log::copy_recent_lines(recent.data(), recent.size()));
+    };
+    // Whether one frame, its wait and then its work, was logged.
+    const auto logged = [&](int cap, int wait, int work) {
+        const std::string before = last_lines();
+        ui.set_held_cap(cap);
+        clock.advance(milliseconds(wait));
+        ui.mark(FramePhase::Sleep);
+        clock.advance(milliseconds(work));
+        ui.mark(FramePhase::Update);
+        ui.begin_frame();
+        return last_lines() != before;
+    };
+    ui.begin_frame();
+    for (int i = 0; i < 5; ++i) CHECK_FALSE(logged(0, 0, 7));
+    for (int i = 0; i < 5; ++i) CHECK_FALSE(logged(30, 30, 3));
+    for (int i = 0; i < 40; ++i) CHECK_FALSE(logged(30, 8, 25)); // drawn slower than in front, but in time
+    CHECK(logged(30, 0, 60));     // work
+    CHECK(logged(30, 90, 3));     // woken late
+    CHECK(logged(0, 0, 18));      // to the front again: measured against the front's frames
+    CHECK(logged(0, 30, 3));      // the player's own cap: as before
+}
+
+TEST_CASE("perf: a window that never had the focus logs its hitches against the cap") {
+    CHECK_FALSE(is_held_hitch(34.0f, 30.0f, 33.0f, 0.0f));
+    CHECK_FALSE(is_held_hitch(45.0f, 0.0f, 33.0f, 0.0f));
+    CHECK(is_held_hitch(100.0f, 0.0f, 33.0f, 0.0f));
+}
+
 TEST_CASE("perf: a section's kind is its name's prefix, and a timed run is charged to it") {
     namespace fsec = hailstone::core::frame_sections;
     CHECK(fsec::kind_of("Plugin hsmono pulse") == fsec::Kind::Plugin);

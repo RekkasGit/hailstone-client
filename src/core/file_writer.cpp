@@ -198,10 +198,10 @@ void FileWriter::close(const std::filesystem::path& path) {
     wake_.notify_all();
 }
 
-void FileWriter::replace(const std::filesystem::path& path, std::string text) {
+bool FileWriter::replace(const std::filesystem::path& path, std::string text) {
     {
         std::unique_lock lock(mutex_);
-        if (refused_locked(path)) return;
+        if (refused_locked(path)) return false;
         // A newer text supersedes one waiting for a retry.
         std::erase_if(failed_, [&](const Failed& f) { return f.path == path; });
         if (stopped_) {
@@ -213,7 +213,7 @@ void FileWriter::replace(const std::filesystem::path& path, std::string text) {
                 ok = do_replace(job.path, job.text);
             }
             finish_replace(job, ok);
-            return;
+            return ok;
         }
         // Lines appended to the file before go in first (the new text replaces them with the file).
         if (std::any_of(staged_.begin(), staged_.end(), [&](const Staged& s) { return s.path == path; }))
@@ -225,11 +225,12 @@ void FileWriter::replace(const std::filesystem::path& path, std::string text) {
             it->text = std::move(text);
             it->attempt = 0;
             ++stats_.coalesced;
-            return;
+            return true;
         }
         push_locked({Kind::Replace, path, std::move(text), {}, 0});
     }
     wake_.notify_all();
+    return true;
 }
 
 bool FileWriter::replace_now(const std::filesystem::path& path, std::string text) {
@@ -238,8 +239,7 @@ bool FileWriter::replace_now(const std::filesystem::path& path, std::string text
         if (refused_locked(path)) return false;
         if (!stopped_ && std::this_thread::get_id() != thread_id_) {
             lock.unlock();
-            replace(path, std::move(text));
-            return flush(path);
+            return replace(path, std::move(text)) && flush(path);
         }
         std::erase_if(failed_, [&](const Failed& f) { return f.path == path; });
     }
@@ -309,6 +309,14 @@ bool FileWriter::flush(const std::filesystem::path& path) {
     return std::none_of(failed_.begin(), failed_.end(), [&](const Failed& f) { return f.path == path; });
 }
 
+FileWriter::SaveState FileWriter::save_state(const std::filesystem::path& path) const {
+    std::lock_guard lock(mutex_);
+    if (last_job_locked(path) > done_) return SaveState::Waiting;
+    const auto it = std::find_if(failed_.begin(), failed_.end(), [&](const Failed& f) { return f.path == path; });
+    if (it == failed_.end()) return SaveState::Done;
+    return it->given_up ? SaveState::Lost : SaveState::Retrying;
+}
+
 void FileWriter::settle(const std::filesystem::path& path) { (void)flush(path); }
 
 std::optional<std::string> FileWriter::queued_text(const std::filesystem::path& path) const {
@@ -320,8 +328,10 @@ std::optional<std::string> FileWriter::queued_text(const std::filesystem::path& 
     const Job* last = nullptr;
     for (const Job& j : queue_)
         if (j.kind != Kind::Close && j.path == path) last = &j;
-    if (!last || last->kind != Kind::Replace) return std::nullopt;
-    return last->text;
+    if (last) return last->kind == Kind::Replace ? std::optional(last->text) : std::nullopt;
+    const auto failed = std::find_if(failed_.begin(), failed_.end(), [&](const Failed& f) { return f.path == path; });
+    if (failed == failed_.end() || failed->given_up) return std::nullopt;
+    return failed->text;
 }
 
 // ---------------------------------------------------------------- the thread
