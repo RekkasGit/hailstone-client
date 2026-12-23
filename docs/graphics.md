@@ -2132,9 +2132,12 @@ In the modern lighting the land round an outdoor zone (Horizon hills) grows the 
 past the zone's terrain (`render::horizon_lawn_ground`: its ground there, not rock, sand or the sea), so the lawn does
 not stop in a line at the zone's edge; the fog past it takes over.
 
-During zone load, the zone renderer supplies that extra ground before `assets::add_zone_flora` bins both
-surfaces in one pass. This keeps rules, donor archives and terrain setup off the first frame. The extra
-ground extends only a zone that already grows plants by Hailstone's rules. An EQG zone keeps its own flora.
+During zone load, `assets::ZoneFloraTask` bins both surfaces in one pass on a worker thread. It starts when the zone
+renderer's build says the land is final (`ZoneRenderOptions::land_ready`; with Direct3D 12 and OpenGL, whose plants do
+not grow on the land, before that build), runs beside the rest of it, and its result is put into the zone before the
+load ends. Without worker threads the plants are made there, after the build has given its memory back. This keeps
+rules, donor archives and terrain setup off the first frame. The extra ground extends only a zone that already grows
+plants by Hailstone's rules. An EQG zone keeps its own flora.
 Changing Horizon hills or lighting regrows just the tiles touching the land on the background thread.
 
 #### Zone flora: growing tiles

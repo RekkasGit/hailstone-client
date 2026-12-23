@@ -127,10 +127,10 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
                     fire_renderer_ = display_.make_resource<render::FireRenderer>(shader_dir_);
                 })) return;
         }
-        // The zone's CPU-only builds (collision, walking routes, moving parts, ladders, baked light) read the finished zone and nothing
-        // else: they run on the worker threads while this thread makes the zone's GPU objects below, which only read
-        // it too, and are waited for where they are used. Nothing changes the zone until then. On an exception the
-        // tasks' handles wait in their destructors, before the zone is unloaded.
+        // The zone's CPU-only builds (collision, walking routes, moving parts, ladders, baked light, plants) read the
+        // finished zone and nothing else: they run on the worker threads while this thread makes the zone's GPU objects
+        // below, which only read it too, and are waited for where they are used. Nothing changes the zone until then.
+        // On an exception the tasks' handles wait in their destructors, before the zone is unloaded.
         const assets::Zone& built_from = *zone_;
         std::optional<game::CollisionMesh> built_collision, built_visual;
         std::optional<game::AnimatedObjects> built_animated;
@@ -147,9 +147,10 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         // navigator is copied here.
         std::optional<Navigator::RouteOptions> route_options;
         if (nav_)
-            route_options = nav_->route_options(platform::cache_dir() / "navmesh" /
-                                                (server_profile_.id.empty() ? std::string("default") : server_profile_.id) /
-                                                nav::ZoneNav::cache_name(short_name));
+            route_options = nav_->route_options(
+                platform::cache_dir() / "navmesh" /
+                (server_profile_.id.empty() ? std::string("default") : server_profile_.id) /
+                nav::ZoneNav::cache_name(short_name));
         collision_task = start([&built_from, &tested_collision, &built_collision, &built_routes, route_options] {
             if (!tested_collision) built_collision = game::CollisionMesh::build(built_from);
             if (route_options)
@@ -161,7 +162,24 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         animated_task = start([&] { built_animated = game::AnimatedObjects::build(built_from); });
         ladders_task = start([&] { built_ladders = game::zone_ladders(built_from); });
         probe_task = start([&] { built_probe.emplace(built_from); });
+        // The plants too, from the moment the land they also grow on is there (ZoneRenderOptions::land_ready; the
+        // portable renderers grow none on it).
+        assets::ZoneFloraTask flora_task(workers_.get());
+        const bool wants_flora = config_.get_bool("display.zone_flora", true);
+        // flora/default.txt only where the server calls the zone outdoor (OP_NewZone's time type 1, 2 or 5), so a
+        // dungeon's mossy floor stays bare.
+        bool outdoor = false;
+        if (conn_)
+            if (const auto& z = conn_->zone_info())
+                outdoor = z->time_type == 1 || z->time_type == 2 || z->time_type == 5;
+        const auto start_flora = [&](const std::shared_ptr<const render::HorizonBuild>& land) {
+            if (!wants_flora) return;
+            std::shared_ptr<const assets::FloraExtraGround> lawn;
+            if (land) lawn = {land, &land->lawn};
+            flora_task.start(game_, built_from, platform::flora_dir(), outdoor, std::move(lawn));
+        };
         if (auto* renderer = display_.portable()) {
+            start_flora(nullptr);
             // A module that draws the zone (rhi::kDrawsZone) is given the Vulkan renderer's build of it.
             auto options = render::zone_render_options(game_);
             options.terrain_cache = terrain_cache_path(server_profile_.id, zone_->name);
@@ -171,6 +189,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
                 auto options = choice_.scene().services().zone_render_options(game_);
                 options.terrain_cache = terrain_cache_path(server_profile_.id, zone_->name);
                 options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
+                options.land_ready = start_flora;
                 if (!render::build_for_device(display_, "ZoneRenderer", [&] {
                         zone_renderer_ = display_.make_resource<render::ZoneRenderer>(*zone_, shader_dir_, options);
                     })) return;
@@ -229,18 +248,8 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         mark("ambient probe");
         probe_blend_.reset();
         world_detail_ = {};
-        // The workers have finished reading the zone. Bin its ground and the land built by the renderer
-        // together, so the first frame needn't read the rules and donors and set up the whole zone again.
-        if (config_.get_bool("display.zone_flora", true)) {
-            // flora/default.txt only where the server calls the zone outdoor (OP_NewZone's time type 1, 2 or 5), so
-            // a dungeon's mossy floor stays bare.
-            bool outdoor = false;
-            if (conn_)
-                if (const auto& z = conn_->zone_info()) outdoor = z->time_type == 1 || z->time_type == 2 || z->time_type == 5;
-            const auto* land = zone_renderer_ && zone_renderer_->horizon_build()
-                                   ? &zone_renderer_->horizon_build()->lawn : nullptr;
-            assets::add_zone_flora(game_, *zone_, platform::flora_dir(), outdoor, land);
-        }
+        // The last worker that reads the zone: from here on it may change again.
+        flora_task.finish(*zone_);
         mark("flora");
         flora_renderer_.reset();
         portable_flora_.reset();

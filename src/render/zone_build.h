@@ -96,6 +96,9 @@ struct ZoneRenderOptions {
     // The current zone: where its land's worn terrain is cached (render::horizon_terrain; cache/terrain/<server>/
     // <zone>.bin, app::terrain_cache_path); empty: worn on every load, not kept.
     std::filesystem::path terrain_cache;
+    // Called once while preparing, on the preparing thread, when the land round the zone is final (null: none), so what
+    // grows on it can be made while the rest is prepared.
+    std::function<void(const std::shared_ptr<const HorizonBuild>&)> land_ready;
     // Share large repeated static meshes with identical baked light. Off keeps the per-placement geometry.
     bool instance_static_props = true;
 };

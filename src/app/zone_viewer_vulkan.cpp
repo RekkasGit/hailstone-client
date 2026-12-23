@@ -271,15 +271,21 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
         options.land_trees = !opts.no_land_trees;
         options.terrain_cache = app::terrain_cache_path("viewer", zone->name);
         options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
+        // The plants as the client makes them: on a worker (--worker-threads) once the land they grow on is there.
+        assets::ZoneFloraTask flora_task(core::workers());
+        if (opts.modern && !opts.no_grass)
+            options.land_ready = [&](const std::shared_ptr<const render::HorizonBuild>& land) {
+                const int tt = opts.time_type >= 0 ? opts.time_type : (opts.sky > 0 ? 1 : 0); // as the fog below
+                std::shared_ptr<const assets::FloraExtraGround> lawn;
+                if (land) lawn = {land, &land->lawn};
+                flora_task.start(game, *zone, platform::flora_dir(), tt == 1 || tt == 2 || tt == 5, std::move(lawn));
+            };
         zone_renderer = render::make_scene_resource<render::ZoneRenderer>(vk, *zone, shader_dir, options);
         zone_renderer->set_hide_flames(opts.modern);
         zone_renderer->set_lod_scale(opts.tree_detail);
         zone_renderer->set_relief(!opts.no_relief);
         if (opts.modern && !opts.no_grass) {
-            const int tt = opts.time_type >= 0 ? opts.time_type : (opts.sky > 0 ? 1 : 0); // as the fog below
-            const auto& land = zone_renderer->horizon_build();
-            assets::add_zone_flora(game, *zone, platform::flora_dir(), tt == 1 || tt == 2 || tt == 5,
-                                   land ? &land->lawn : nullptr);
+            flora_task.finish(*zone);
             if (!zone->flora.empty()) make_flora();
         }
         assets::release_drawn_ground(*zone); // the renderer and the flora have read it

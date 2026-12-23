@@ -1523,6 +1523,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                       : pick.ground                 ? ""
                                                     : ", no plain ground material");
         decltype(horizon_triangles){}.swap(horizon_triangles); // the rest of the load needs the room
+        if (options.land_ready) options.land_ready(prep.horizon_build);
     }
 
     steps.next("zone tangents");

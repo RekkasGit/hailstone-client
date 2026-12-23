@@ -87,9 +87,9 @@ public:
     // is cached as `cache_file`.
     void zone_loaded(const game::CollisionMesh& collision, const assets::ZoneRegions* regions,
                      std::filesystem::path cache_file);
-    // The same in two steps, so the first can run on a worker thread while the rest of the zone loads: make_routes reads
-    // only what it is given (`collision` until it returns, `regions` as long as the result lives), and take_routes puts
-    // its result in place on the main thread. The threads that build missing tiles start only then.
+    // The same in two steps, so the first can run on a worker thread while the rest of the zone loads: make_routes
+    // reads only what it is given (`collision` until it returns, `regions` as long as the result lives), and
+    // take_routes puts its result in place on the main thread. The threads that build missing tiles start only then.
     struct RouteOptions {
         std::filesystem::path cache_file;
         int threads = 2;
