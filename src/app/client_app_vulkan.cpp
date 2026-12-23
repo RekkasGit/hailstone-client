@@ -514,6 +514,15 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                         scene_mark(*f, "zone depth late");
                     }
                 }
+                if (actor_renderer_) {
+                    // The characters the zone hides are not drawn while the view stands still (render/depth_tiles.h).
+                    if (prepass && zone_renderer_->wants_depth_tiles(*f, vp, camera_.position,
+                                                                     actor_renderer_->scene_draws())) {
+                        rec.flush(*f);
+                        zone_renderer_->capture_depth_tiles(*f, vp);
+                    }
+                    actor_renderer_->set_zone_depth(zone_renderer_->still_depth());
+                }
                 if (clouds_after_depth && sky_renderer_->clouds_waiting()) {
                     rec.flush(*f);
                     vk_.after_zone_depth(

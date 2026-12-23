@@ -359,14 +359,38 @@ counts, not frame times, so it works at a frame cap and with VSync. The selectio
 `0.018 x pixels + 5.8 x chunks`, from Umbral at 4K on an RX 7900 GRE (0.122 ms with 40,803 chunks, 0.32 ns a hidden
 triangle; on other cards the constants are a guess). The triangles saved are the hidden ones times the passes that draw
 them: 2 where the zone's light pass ran, else 1. With two rounds the pre-pass saves them too, weighed 0.6 of a pass,
-and the second round adds `3.1 x chunks` to the cost.
+and the second round adds `3.1 x chunks` to the cost. Whether the GPU earns its place is decided by how much of what
+was sent it hid, and by the saving still reaching three quarters of the cost:
 
-- While off, nothing is tried until the pre-pass's triangles times the passes reach twice the cost.
-- A try uses the GPU until its first counts arrive, about 3 frames. It stays on if what was hidden reaches twice the
-  cost. A try with no counts after 8 frames has failed.
+- While off, nothing is tried until the pre-pass's triangles times the passes reach 1.5 times the cost.
+- A try uses the GPU until its first counts arrive, about 3 frames. It stays on if it hid at least half of what it sent
+  and what it hid weighs at least 0.75 times the cost. A try with no counts after 8 frames has failed.
 - After a failed try or turning off, the next try waits 2 seconds, or 0.25 seconds once the load is 1.25 times that of the failed one.
-- While on, 30 results in a row under 1.25 times the cost turn it off.
+- While on, 30 results in a row turn it off where it hid under 40 % of what it sent, or what it hid weighs under
+  0.75 times the cost.
 - A zone too small to ever pay (its whole pre-pass at 1280 x 720) makes no visibility buffers.
+
+The hidden share is the figure that picks right where the hidden triangles alone did not: in the table below the view
+that gains almost nothing (`long`) hides 16 % of the triangles sent, while the views that gain hide 62 % or more. The
+start and stay thresholds (50 % and 40 %) keep it from flickering near that edge, and the cost floor still keeps it off
+where there is too little to hide. The Bazaar never starts a try: its load is under 1.5 times the cost.
+
+Measured in the zone viewer at 3840x2053 on an RX 7900 GRE, 600 frames each, one run per row [M]. `off` forces the CPU,
+`on` the GPU. Hidden share is `(sent - kept) / sent` from the GPU's counts, except the Bazaar's, which is the last
+frame's drawn zone triangles of `off` against `on` (56,032 and 38,456) because it never tries on the GPU. The last
+column is the new rule's choice from those figures, not another run.
+
+| View | off (ms) | on (ms) | Hidden share | Adaptive |
+| --- | ---: | ---: | ---: | --- |
+| Jaggedpine live | 4.107 | 3.571 | 0.67 | on |
+| Jaggedpine entry | 4.318 | 3.430 | 0.78 | on |
+| Jaggedpine forest | 4.034 | 3.202 | 0.76 | on |
+| Jaggedpine long | 3.214 | 3.187 | 0.16 | off |
+| Umbral | 3.441 | 3.217 | 0.63 | on |
+| Bazaar, empty | 1.556 | 1.652 | 0.31 | off |
+| Bazaar, 40 characters | 2.249 | 2.352 | 0.31 | off |
+| Jaggedpine live, turning | 3.469 | 3.270 | 0.67 when on | on |
+| Umbral, turning | 2.274 | 2.249 | 0.62 when on | on |
 
 Switching changes no pixel. The log names each change at info level, with the triangles sent and kept.
 The triangle counter comes from the previous use of the same frame slot, so it lags a moving camera.
@@ -2363,6 +2387,29 @@ Each pass draws only chunks whose box can reach its view (`render/culling.h`); a
 - **The cover and water maps**: their square of the zone round the camera, through their depth range.
 - **The lights' cubes:** the opaque chunks in the light's sphere, on the face's side of it.
 
+#### Leaf sheets: empty triangles
+
+A leaf sheet cut into small triangles has some whose piece of the texture is wholly clear. The alpha test throws away
+all their pixels, but only after the depth pre-pass, the colour pass and every shadow map have drawn them.
+`render/leaf_sheets.h` takes them out while the zone is prepared, before the vertices are welded, so the chunks and the
+shadow lists never hold them.
+
+- **Only without MSAA:** with several samples a pixel, a sample on a triangle's edge reads the texture at the pixel's
+  middle, just past the triangle, and can show a leaf from there. With one sample the middle is always inside.
+- **Only with Vulkan:** the Direct3D 12 renderer builds its zone with the same code and keeps every triangle.
+- **Which draws:** opaque with an alpha test, one still texture that repeats with power-of-two sides, no moving
+  texture coordinates or animated part, and at least 16384 triangles (`kLeafListMin`).
+- **What counts as leaf:** the levels the card gets, 0 to 6, on a grid of at most 512 cells a side. A cell is marked
+  where the filtered alpha comes within 0.05 of the reference anywhere in it. Where it does so at the cell's middle, or
+  at a texel of a level as fine as the grid, the cells round it are marked too. A triangle goes only when it meets no
+  marked cell. At the smaller levels the whole sheet is a few pixels, so they are not looked at.
+- **In doubt it stays:** a triangle larger than the tile, a texture of another size or with a level missing.
+- **Cost:** a sample of 256 triangles against level 0 comes first. A list with fewer than 16 empty ones among them is
+  left alone, which is nearly every list there is. The rest is split over up to 4 threads.
+
+Jaggedpine's trees lose 393,457 of 1,399,076 triangles. The zone log names the number and the time. Collision, picking
+and what plugins read come from the source meshes and keep every triangle.
+
 #### Far Smooth Ground is drawn coarser
 
 `render/ground_levels.h`. Vulkan and Direct3D 12; OpenGL and Metal draw level 0 (their zone is drawn as draws). Each
@@ -2382,6 +2429,23 @@ The Direct3D 12 module's zone (`render/portable_zone_gpu.cpp`) chooses the level
 and `HAILSTONE_GROUND_PIXELS`. Its scene, mirror and sun cascades' runs take the block's level; it has no pre-pass,
 light pass, cover map or lights' cubes. The zone viewer and the model viewer still give the module the zone as
 draws, at level 0.
+
+#### Detail layers in the ground's own pixel
+
+`render/ground_layers.h`, `zone.frag` `ground_layers`. A classic region's detail layers (docs/formats/wld.md, "Detail
+textures") used to be drawn over the ground, which worked out the light, the shadows and the haze of those pixels
+twice. With Vulkan and modern lighting the ground's pixel now mixes its layers' textures into its own and lights the
+result once. Light and haze scale and add the same for both, so the picture is the same but for rounding.
+
+- **Table:** an entry for each batch of a layer (its box, texture and scale), a storage buffer in set 3, binding 2.
+- **Vertices:** a corner names up to three entries in `uv2`, two whole numbers a float holds exactly, and their weights
+  in `color2`. A corner between triangles with other layers is stored once for each. The coarser ground levels keep
+  plain vertices, as they show only where no layer does.
+- **Still drawn as layers:** on ground that is not solid, that has surface maps (its own or a texture pack's), that
+  holds water in the same material, or past the 65,535th batch; and everywhere in classic lighting, with Direct3D 12
+  and with OpenGL. The layers' draws are always built, as `/lighting` switches without building the zone again.
+- **Upscalers:** a drawn layer marks the ground as reactive. Ground that shows its layers itself keeps that mark, by
+  pipelines of its own (`SceneOutput::MotionMark`), as FSR's moving picture was a little better with it.
 
 #### Culling: cover and water map redraws
 
@@ -2500,12 +2564,42 @@ Other casters are culled by their bounding spheres (as boxes) with the same test
 - **Spawns in the scene pass** are drawn only when the sphere can reach the frustum. One is posed at all only when it
   can show: in the view, or within the shadow reach while the sun's or a light's shadows can take it
   (`actor_needs_pose`). Its animation runs either way, as the mechanics read it.
+  Behind the zone: "Hidden characters" below.
 - **Particles** (`ParticleRenderer::draw`) are lit, sorted and built only when the sphere a quad may turn in can reach
   the frustum.
 
 The tests are conservative, so frames with and without culling are identical to the pixel (the viewer's `--frame-dt` holds the clock to the frame count, so wind,
 water and sky match). The viewer's `--no-vsync` with `--frames N` logs the mean frame time and the last frame's zone
 triangles and draw calls.
+
+#### Hidden characters
+
+A character has about 25 draws, and one wholly behind a wall costs the GPU all of them. While the view stands still
+they are left out (Vulkan, modern lighting with the depth pre-pass, no MSAA, no temporal upscaler: its jitter moves
+the view each frame).
+
+- **The depth** (`render/depth_tiles.h`, `depth_tiles_pass.h`, `shaders/depth_tiles.comp`): while the view stands
+  still, the pre-pass writes the same depth every frame. After 4 such frames, with at least 400 character draws and
+  at most 4 times a second, the farthest depth of each 8 by 8 pixels is read back once, 2 frames later. Doors and
+  objects are not in it, so they hide nobody.
+- **The box** (`render/bone_boxes.h`): per bone a box round the vertices it moves, held items too, put through the
+  frame's own bones and grown by 0.25 units. A mesh with a negative weight, or a vertex without one, is always drawn.
+- **The test** (`ActorRenderer::find_seen`): hidden when every tile under the box, one pixel wider, is nearer than the
+  box's nearest point. The box is this frame's and the depth is exact, so a character who steps out is drawn in the
+  same frame.
+- **Dropped at once** (`StillDepth`), with everything drawn as before, when anything the depth depends on changes: the
+  view, the eye, the size, Tree Detail, the land round the zone, the flames, a texture's finer mips, a ground block's
+  level. The isometric camera's cut never counts as standing still.
+- **What moves by itself** (`ZoneRenderer::list_unsteady_chunks`): swaying plants, animated objects, levels of detail,
+  cut-outs with an animated texture, the land's sails and boats. The tiles they can reach hide nothing, unless a wall
+  stands wholly in front. With more than 4,096 such blocks (a forest) the zone has no test.
+- Shadows, names, targets, clicks, sounds and particles do not read the result.
+
+For developers, `HAILSTONE_HIDDEN_ACTORS`: `0` off; `count` tests and counts but draws everyone; `check` draws the
+hidden ones first inside an occlusion query, and logs an error if one of their samples shows and a line every 500
+frames checked. The count is in the performance window (Actors), the client's `bench-crowd:` line and the viewer's
+`crowd hidden:` line. The viewer's `--hold N` starts `--fly` and `--pan` after N frames, to look at a view that leaves
+its stop.
 
 ## Sky
 

@@ -261,7 +261,9 @@ add_library(hailstone_runtime SHARED
   src/render/atmosphere.cpp
   src/render/clouds.cpp
   src/render/cover_map.cpp
+  src/render/bone_boxes.cpp
   src/render/culling.cpp
+  src/render/depth_tiles.cpp
   src/render/flora_rules.cpp
   src/render/flora_selection.cpp
   src/render/fx_geometry.cpp
@@ -270,6 +272,7 @@ add_library(hailstone_runtime SHARED
   src/render/gpu_share_link.cpp
   src/render/horizon.cpp
   src/render/horizon_scenery.cpp
+  src/render/leaf_sheets.cpp
   src/render/light_grid.cpp
   src/render/object_build.cpp
   src/render/object_plan.cpp
@@ -339,6 +342,7 @@ set(HAILSTONE_VULKAN_SOURCES
   src/render/world_decal_renderer.cpp
   src/render/world_geometry_renderer.cpp
   src/render/zone_renderer.cpp
+  src/render/depth_tiles_pass.cpp
   src/render/zone_visibility.cpp
   src/ui/imgui_vk_textures.cpp
   ${imgui_vulkan_backend}
@@ -1171,6 +1175,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/fg_scatter.comp
   shaders/fg_fill.comp
   shaders/zone_visibility.comp
+  shaders/depth_tiles.comp
   shaders/zone_lamps.comp
   shaders/ray_lighting.comp
   shaders/cloud_noise.comp
@@ -1803,6 +1808,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/actor_surface_table_test.cpp
     tests/bone_history_test.cpp
     tests/culling_test.cpp
+    tests/depth_tiles_test.cpp
+    tests/ground_layers_test.cpp
     tests/ground_levels_test.cpp
     tests/shadow_chunks_test.cpp
     tests/wrap_math_test.cpp
@@ -2306,6 +2313,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/texpack_trees_test.cpp
     tests/lod_bands_test.cpp
     tests/zone_models_test.cpp
+    tests/leaf_sheets_test.cpp
     tests/addon_tool_test.cpp
     tests/addon_upscaler_test.cpp
     tests/addon_hosted_test.cpp
