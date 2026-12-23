@@ -131,6 +131,7 @@ PlantSway plant_sway(const assets::Mesh& mesh, float height);
 struct ZoneStreamLimits {
     std::uint32_t max_side = 0;
     std::uint64_t detail_bytes = 0;
+    bool operator==(const ZoneStreamLimits&) const = default;
 };
 
 // zone.frag's effects (ZoneDraw::mode).

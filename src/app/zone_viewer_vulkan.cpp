@@ -27,6 +27,7 @@
 #include "app/viewer_weather.h"
 #include "app/ui_demo.h"
 #include "app/zone_particles.h"
+#include "app/zone_prepare.h"
 #include "app/spell_bolts.h"
 #include "game/spells.h"
 #include "assets/ground_refine.h"
@@ -205,7 +206,31 @@ struct SceneCrowd : CrowdScene {
     }
 };
 
-int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optional<assets::Zone>& zone,
+// The zone as the client loads it (ClientApp::load_zone), with the plants on a worker (--worker-threads) once the land
+// they grow on is there.
+std::unique_ptr<PreparedZone> prepare_viewer_zone(render::VkContext& vk, const Options& opts, const GameDir& game) {
+    ZoneInputs in;
+    in.zone = opts.zone;
+    in.smooth_ground = !opts.no_smooth_ground;
+    in.world = false;
+    in.ambient_probe = opts.modern && opts.scene.quality.world_light;
+    in.device = vk.services().zone_device_inputs(vk);
+    in.options = vk.services().zone_render_options(game);
+    in.options.land_trees = !opts.no_land_trees;
+    in.options.terrain_cache = app::terrain_cache_path("viewer", opts.zone);
+    in.options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
+    ZonePrepareHooks hooks;
+    const int time_type = opts.time_type >= 0 ? opts.time_type : (opts.sky > 0 ? 1 : 0); // as viewer_fog_input
+    const bool outdoor = time_type == 1 || time_type == 2 || time_type == 5;
+    if (opts.modern && !opts.no_grass)
+        hooks.land_ready = [&](PreparedZone& p) { p.start_flora(game, platform::flora_dir(), outdoor); };
+    const auto began = std::chrono::steady_clock::now();
+    auto prepared = prepare_zone(in, game, vk.services().prepare_zone, core::workers(), hooks);
+    log_zone_loaded(*prepared->zone, std::chrono::steady_clock::now() - began);
+    return prepared;
+}
+
+int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::unique_ptr<assets::Zone>& zone,
                      platform::WindowDesc window_desc, const std::vector<app::TourStop>& tour) {
     // As the client's (ClientApp::tell_play_section): the load, then the zone from the first frame on.
     core::profile::Section section(core::profile::SectionKind::Stage);
@@ -232,10 +257,15 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
     const auto make_particles = [&] {
         zone_particles = std::make_unique<app::ZoneParticles>(vk, zone_fx_game, shader_dir, *zone);
     };
-    if (zone) {
-        make_particles();
-        auto fires = assets::merge_fires(assets::placement_fires(*zone), zone_particles->fires());
-        std::size_t lights = assets::add_fire_lights(*zone, fires);
+    // Its workers read the zone until each is waited for below; destroyed first, it waits for them.
+    std::unique_ptr<PreparedZone> prepared;
+    if (!opts.zone.empty()) {
+        prepared = prepare_viewer_zone(vk, opts, zone_fx_game);
+        zone = std::move(prepared->zone);
+        zone_particles = std::move(prepared->particles);
+        zone_particles->make_renderer(vk, zone_fx_game, shader_dir);
+        const auto fires = assets::merge_fires(prepared->mesh_fires, zone_particles->fires());
+        const auto lights = prepared->fire_lights;
         for (const auto& fire : fires) render::add_fire_sources(fire, opts.fires);
         log::info("zone fires: {} flames, {} lights added for them", fires.size(), lights);
         if (opts.modern && !opts.no_fire) fire_renderer = render::make_scene_resource<render::FireRenderer>(vk, shader_dir);
@@ -247,7 +277,10 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
     render::WorldDetail world_detail;
     render::ProbeBlend ambient_blend;
     render::AmbientProbe ambient;
-    if (zone && opts.modern && opts.scene.quality.world_light) ambient = render::AmbientProbe(*zone);
+    if (prepared) {
+        prepared->probe_task.wait();
+        if (prepared->probe) ambient = std::move(*prepared->probe);
+    }
     std::unique_ptr<render::ZoneRenderer> zone_renderer;
     std::shared_ptr<const render::HorizonBuild> zone_fog_build; // the land its fog field was made from
     render::ZoneFogField zone_fog_field;                        // that field
@@ -266,28 +299,15 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
         }
     };
     if (zone) {
-        const GameDir game = open_game_dir(opts.game_dir, opts.classic_dir);
-        auto options = pipeline.services().zone_render_options(game);
-        options.land_trees = !opts.no_land_trees;
-        options.terrain_cache = app::terrain_cache_path("viewer", zone->name);
-        options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
-        // The plants as the client makes them: on a worker (--worker-threads) once the land they grow on is there.
-        assets::ZoneFloraTask flora_task(core::workers());
-        if (opts.modern && !opts.no_grass)
-            options.land_ready = [&](const std::shared_ptr<const render::HorizonBuild>& land) {
-                const int tt = opts.time_type >= 0 ? opts.time_type : (opts.sky > 0 ? 1 : 0); // as the fog below
-                std::shared_ptr<const assets::FloraExtraGround> lawn;
-                if (land) lawn = {land, &land->lawn};
-                flora_task.start(game, *zone, platform::flora_dir(), tt == 1 || tt == 2 || tt == 5, std::move(lawn));
-            };
-        zone_renderer = render::make_scene_resource<render::ZoneRenderer>(vk, *zone, shader_dir, options);
+        zone_renderer = render::make_scene_resource<render::ZoneRenderer>(vk, std::move(prepared->build), shader_dir);
         zone_renderer->set_hide_flames(opts.modern);
         zone_renderer->set_lod_scale(opts.tree_detail);
         zone_renderer->set_relief(!opts.no_relief);
         if (opts.modern && !opts.no_grass) {
-            flora_task.finish(*zone);
+            prepared->flora.finish(*zone);
             if (!zone->flora.empty()) make_flora();
         }
+        prepared.reset();
         assets::release_drawn_ground(*zone); // the renderer and the flora have read it
         const auto& s = zone_renderer->stats();
         log::info("zone renderer: {} triangles, {} draws in {} chunks, {} textures ({} missing)", s.triangles,

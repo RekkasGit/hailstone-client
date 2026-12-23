@@ -129,13 +129,30 @@ public:
     // The CPU half of the build (geometry, chunks, decoded textures with their mip chains): ZoneRenderer::prepare,
     // on any thread; the constructor taking it uploads it.
     struct Prepared;
-    struct PreparedDeleter { void operator()(Prepared* p) const; };
+    // Carries the renderer's own function, so a caller outside the renderer's module can let the data go.
+    struct PreparedDeleter {
+        void (*destroy)(Prepared*) = nullptr;
+        void operator()(Prepared* p) const { destroy(p); }
+    };
     using PreparedPtr = std::unique_ptr<Prepared, PreparedDeleter>;
     // `max_images`: the device's sampled image limit (VkContext::caps().max_sampled_images).
     // `gpu_mips`: the GPU may build opaque power-of-two colour chains (the device can blit an sRGB view and no shared
     // cache needs the CPU chain). `drop_empty_leaves`: for a scene of one sample a pixel (render/leaf_sheets.h).
     static PreparedPtr prepare(const assets::Zone& zone, const ZoneRenderOptions& options, std::uint32_t max_images,
                                ZoneStreamLimits limits = {}, bool gpu_mips = true, bool drop_empty_leaves = false);
+    // What prepare() takes from the device, as values: read on the thread that owns the device, the build itself runs
+    // on any. Data built with other values than the device's now must not become a renderer.
+    struct DeviceInputs {
+        std::uint32_t max_images = 0;
+        ZoneStreamLimits limits;
+        bool gpu_mips = true;
+        bool drop_empty_leaves = false;
+        bool operator==(const DeviceInputs&) const = default;
+    };
+    static DeviceInputs device_inputs(VkContext& vk);
+    // As the constructor from a zone prepares it.
+    static PreparedPtr prepare(const assets::Zone& zone, const ZoneRenderOptions& options, const DeviceInputs& device);
+    using Prepare = PreparedPtr (*)(const assets::Zone&, const ZoneRenderOptions&, const DeviceInputs&);
     // The prepared data's size in bytes (vertices, indices, textures as uploaded), for the logs.
     static std::size_t prepared_bytes(const Prepared& prepared);
     // What a prepare built: the vertices and indices in the buffers, the instances (the identity not counted), the

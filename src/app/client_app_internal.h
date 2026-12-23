@@ -209,6 +209,7 @@
 #include "app/spell_bolts.h"
 #include "app/spell_particles.h"
 #include "app/zone_particles.h"
+#include "app/zone_prepare.h"
 #include "app/switch_particles.h"
 #include "audio/audio_system.h"
 #include "audio/listener.h"
@@ -1720,6 +1721,8 @@ private:
     // and sounds go on, as they would have had the device not been lost.
     void load_zone(const std::string& short_name, bool gpu_reload = false);
     void unload_zone(bool gpu_reload = false);
+    // What a load of `zone` is made from now. On the main thread, with a device.
+    ZoneInputs zone_inputs(const std::string& zone);
     // The zone the server is sending us to, before it answers for it (GameConnection::take_announced_zone).
     void zone_announced(const std::string& zone);
     // A lost GPU device (docs/research/device-loss.md, app/client_app_device.cpp): everything holding the device's
@@ -2506,7 +2509,7 @@ private:
     bool creating_ = false;
     bool auto_enter_sent_ = false;
 
-    std::optional<assets::Zone> zone_;
+    std::unique_ptr<assets::Zone> zone_;
     std::string loaded_zone_name_; // load_zone's short name while its zone is loaded (recover_device loads it again)
     std::unique_ptr<render::ZoneRenderer> zone_renderer_;
     render::SkyRenderer::Cache sky_cache_;

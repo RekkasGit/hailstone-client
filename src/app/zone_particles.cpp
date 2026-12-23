@@ -92,17 +92,25 @@ ZoneParticles::ZoneParticles(const assets::Zone& zone)
 ZoneParticles::ZoneParticles(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir,
                              const assets::Zone& zone)
     : ZoneParticles(zone) {
-    if (empty()) return;
-    renderer_ = render::make_scene_resource<render::ParticleRenderer>(vk, game, shader_dir);
-    renderer_->set_texture_reader([&zone](const std::string& name) { return zone.read_file(name); });
+    make_renderer(vk, game, shader_dir);
 }
 
-ZoneParticles::ZoneParticles(render::Renderer& renderer, const GameDir& game, const std::filesystem::path&,
+void ZoneParticles::make_renderer(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir) {
+    if (empty() && replaced_.empty()) return; // one a script stopped may start again
+    renderer_ = render::make_scene_resource<render::ParticleRenderer>(vk, game, shader_dir);
+    renderer_->set_texture_reader([&zone = zone_](const std::string& name) { return zone.read_file(name); });
+}
+
+ZoneParticles::ZoneParticles(render::Renderer& renderer, const GameDir& game, const std::filesystem::path& shader_dir,
                              const assets::Zone& zone)
     : ZoneParticles(zone) {
-    if (empty()) return;
+    make_renderer(renderer, game, shader_dir);
+}
+
+void ZoneParticles::make_renderer(render::Renderer& renderer, const GameDir& game, const std::filesystem::path&) {
+    if (empty() && replaced_.empty()) return; // one a script stopped may start again
     portable_ = std::make_unique<render::PortableParticles>(renderer, game,
-        [&zone](const std::string& name) { return zone.read_file(name); });
+        [&zone = zone_](const std::string& name) { return zone.read_file(name); });
 }
 
 void ZoneParticles::restore(const Replacements& changes) {

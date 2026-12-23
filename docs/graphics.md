@@ -1117,8 +1117,11 @@ inline.
 - **Other spawns' movement** (`game::WorldState::smooth`): vehicles' riders step first on the main thread, then every
   other spawn on the workers, each wholly on one thread, so the result does not depend on which. Probes only read the
   zone and its doors.
-- **Zone load** (`ClientApp::load_zone`) builds the movement mesh, visual mesh, moving parts, ladders and ambient
-  probe as background tasks while the main thread makes the GPU objects. The visual mesh uses the same refined
+- **Zone load** (`ClientApp::load_zone`) has two halves. `app::prepare_zone` (`app/zone_prepare.h`) needs no graphics
+  device and runs on any thread: the zone's files, the smoothed ground, the flames' lights and
+  `ZoneRenderer::prepare`, with the movement mesh and walking routes, visual mesh, moving parts, ladders and ambient
+  probe as background tasks beside it. Then the main thread makes the GPU objects from what it built. What the load
+  depends on goes in by value (`app::ZoneInputs`). The zone viewer loads the same way. The visual mesh uses the same refined
   terrain and replacements as the renderer. It omits the movement ground index and ambient light samples. The
   client waits for both meshes and the upload before publishing the scene.
 
@@ -2357,7 +2360,7 @@ later: no undressed spawns, missing objects or empty HUD.
 The zone build logs its cost as it goes, so a heavy zone shows in the log.
 
 - **Debug level**: `memory checkpoint: zone load: <phase>: resident <N> MiB` (plus private commit on Windows, and the
-  GPU heaps) after the zone data, the zone renderer, the collision, the navigation, the ambient probe, the flora and
+  GPU heaps) after the zone is prepared, the zone renderer, the collision, the navigation, the ambient probe, the flora and
   the flora renderer; and `zone build: <phase>: <N> MB resident (+<T>s)` through the zone renderer's own build.
 - **Info level**, once per zone: `zone renderer prepared: N textures (X MB), N vertices (X MB), N indices (X MB)`,
   and the settled zone-in's `memory checkpoint: zone-in: settled appearances` lines.
