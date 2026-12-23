@@ -537,7 +537,10 @@ struct Renderer {
             item.count = bytes / stride;
             r.gl.GenBuffers(1, &item.object);
             // WebGL keeps a buffer to the kind it was first bound as. An index binding belongs to the vertex array.
-            const GLenum slot = kWeb && kind == BufferKind::Index ? GL_ELEMENT_ARRAY_BUFFER : GL_ARRAY_BUFFER;
+            GLenum slot = GL_ARRAY_BUFFER;
+            if constexpr (kWeb) {
+                if (kind == BufferKind::Index) slot = GL_ELEMENT_ARRAY_BUFFER;
+            }
             if (slot == GL_ELEMENT_ARRAY_BUFFER) r.gl.BindVertexArray(0);
             r.gl.BindBuffer(slot, item.object);
             r.gl.BufferData(slot, static_cast<GLsizeiptr>(bytes), data,
