@@ -102,6 +102,7 @@ namespace {
 void plan_light_pass(PortableZone::Gpu& gpu, const PortableZoneScene& s, const SceneLighting& lighting) {
     auto& runs = gpu.runs;
     auto& z = gpu.zone;
+    gpu.light_switch.force = s.zone_light_force;
     ZoneLightConditions frame;
     frame.rate = s.zone_light;
     frame.shading_rate = s.shades_coarse;
@@ -124,7 +125,7 @@ void plan_light_pass(PortableZone::Gpu& gpu, const PortableZoneScene& s, const S
     if (gpu.light_switch.weigh(work, per_pixel, std::chrono::steady_clock::now(), &needed))
         log::info("zone light pass {}: {:.2f} lamps a pixel in view, {:.2f} needed",
                   gpu.light_switch.pays ? "on" : "off", work, needed);
-    if (!gpu.light_switch.pays) return;
+    if (!gpu.light_switch.runs()) return;
     const auto first = static_cast<std::uint32_t>(runs.size());
     for (const std::uint32_t i : gpu.lit_runs) {
         runs[i].pass = rhi::kZonePassFetched;

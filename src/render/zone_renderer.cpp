@@ -1424,7 +1424,7 @@ bool ZoneRenderer::light_pass_ready(const glm::mat4& view_proj) {
             log::info("zone light pass {}: {:.2f} lamps a pixel in view, {:.2f} needed",
                       light_switch_.pays ? "on" : "off", light_switch_.work, needed);
     }
-    frame.light_pays = light_switch_.pays;
+    frame.light_pays = light_switch_.runs();
     return zone_light_pass_runs(frame);
 }
 

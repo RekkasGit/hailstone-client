@@ -59,6 +59,7 @@ struct PortableZoneScene {
     bool shades_coarse = false;
     std::uint32_t samples = 1;
     std::uint32_t width = 0;
+    ZoneLightForce zone_light_force = ZoneLightForce::Auto; // /debug_zone_light (temporary)
 };
 
 // Convert the client's reverse depth projection to the RHI clip volume.

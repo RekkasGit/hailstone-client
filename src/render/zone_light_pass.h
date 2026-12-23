@@ -161,9 +161,16 @@ inline bool zone_light_pays(float light_work, bool running, float triangles_per_
 // the Direct3D 12 module's planner, render/portable_zone_gpu.cpp): whether the pass runs, the lamp light it last
 // weighed and when the choice last changed. Where the pass cannot run at all, reset(): the next frame it can starts
 // from off and must reach the upper threshold.
+// /debug_zone_light (temporary): the choice left to zone_light_pays (Auto), or the pass made to run or not wherever
+// it can run at all, to compare a view's cost with it and without it.
+enum class ZoneLightForce : std::uint8_t { Auto, On, Off };
+
 struct ZoneLightSwitch {
     using Clock = std::chrono::steady_clock;
     bool pays = false;
+    ZoneLightForce force = ZoneLightForce::Auto;
+    // Whether the pass runs this frame: as weighed, or as forced.
+    bool runs() const { return force == ZoneLightForce::On || (force == ZoneLightForce::Auto && pays); }
     float work = 0.0f;
     Clock::time_point switched{};
 
@@ -179,7 +186,7 @@ struct ZoneLightSwitch {
         switched = now;
         return true;
     }
-    void reset() { pays = false; }
+    void reset() { pays = false; } // keeps `force`
 };
 
 } // namespace hailstone::render

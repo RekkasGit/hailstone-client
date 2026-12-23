@@ -19,6 +19,7 @@
 
 #include "platform/gpu_power.h"
 #include "render/gpu_timer.h"
+#include "render/zone_light_pass.h"
 
 namespace hailstone::app {
 
@@ -32,7 +33,12 @@ struct PerfGatherStep {
     std::string name;
     std::vector<std::pair<std::string, int>> options; // ClientApp::set_display_option(name, value)
     std::uint32_t skip = 0;                          // rhi::kSkip* (the Direct3D 12 module alone)
+    // Coarse Lamp Light's pass forced on or off (/debug_zone_light), or left to the lamp light in view.
+    render::ZoneLightForce zone_light = render::ZoneLightForce::Auto;
     bool apply = false; // its options take effect with Options' Apply alone (the renderer made again)
+    PerfGatherStep(std::string n, std::vector<std::pair<std::string, int>> o = {}, std::uint32_t s = 0, bool a = false,
+                   render::ZoneLightForce z = render::ZoneLightForce::Auto)
+        : name(std::move(n)), options(std::move(o)), skip(s), zone_light(z), apply(a) {}
 };
 
 // The steps the run takes: the same option steps with either renderer, then, with a renderer module (`module`), each

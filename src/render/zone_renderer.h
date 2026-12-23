@@ -196,6 +196,8 @@ public:
     virtual bool light_pass_ready(const glm::mat4& view_proj);
     // The lamp light the last weighing found (light_pass_ready; zone_light_work), 0 before the first.
     float light_work_weighed() const { return light_switch_.work; }
+    // /debug_zone_light (temporary): the light pass as weighed, or forced on or off where it can run.
+    void set_light_force(ZoneLightForce force) { light_switch_.force = force; }
     virtual bool draw_light(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                             const game::ViewDistance& view, double time_seconds);
     // The opaque and alpha-tested geometry into shadow cascade `cascade`, between VkContext::begin_shadow_cascade and

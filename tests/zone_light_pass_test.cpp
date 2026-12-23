@@ -196,6 +196,20 @@ TEST_CASE("zone light pass: the switch keeps its choice from frame to frame, as 
     CHECK_FALSE(light.pays);
 }
 
+TEST_CASE("zone light pass: /debug_zone_light's force overrides the weighing, and survives a reset") {
+    ZoneLightSwitch light;
+    CHECK_FALSE(light.runs());
+    light.force = ZoneLightForce::On;
+    CHECK(light.runs()); // nothing weighed, still on
+    light.reset();
+    CHECK(light.runs());
+    light.force = ZoneLightForce::Off;
+    light.pays = true;
+    CHECK_FALSE(light.runs());
+    light.force = ZoneLightForce::Auto;
+    CHECK(light.runs());
+}
+
 TEST_CASE("zone light pass: the triangles it draws count against it") {
     constexpr float kPixels4k = 3840.0f * 2053.0f, kPixels1080 = 1920.0f * 1026.0f;
     // Jaggedpine's live view, all its triangles, then those the GPU kept; the Bazaar; Umbral's forest.

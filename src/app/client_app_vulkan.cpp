@@ -239,6 +239,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                     zone_renderer_->set_lighting(lighting);
                     zone_renderer_->share_light_grid(*f);
                     zone_renderer_->set_depth_prepass(vk_.scene_options().depth_prepass);
+                    zone_renderer_->set_light_force(zone_light_force_);
                     zone_renderer_->set_lod_scale(static_cast<float>(tree_detail_) / 100.0f);
                     zone_renderer_->set_relief(relief_);
                 }

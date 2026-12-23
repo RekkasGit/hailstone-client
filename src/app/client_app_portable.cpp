@@ -312,6 +312,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             zone_scene.shades_coarse = zone_module && zone_module->shades_coarse();
             zone_scene.samples = std::max(options.msaa, 1u);
             zone_scene.width = passes ? portable_effects_.scene_pixels(size.width) : size.width;
+            zone_scene.zone_light_force = zone_light_force_;
         }
         render::PortableObjectsScene object_scene;
         if (object_parts) {
