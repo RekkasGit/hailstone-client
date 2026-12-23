@@ -2887,6 +2887,10 @@ The zone's lights, the player's carried light and the spells cast shadows in the
   - The face mapping is this client's own (+x, -x, +y, -y, +z, -z), a little over 90 degrees so the filter's taps stay
     on the face (`point_shadow_face` in `shaders/lighting.glsl`).
   - Casters within 3 units of the light (its lantern, the torch's head) are left out.
+  - A character beside a zone light casts from half a unit on (`render::actor_shadow_near`), so whoever stands close to
+    a campfire has a whole shadow (a human from about 2 units on; nearer, the distance slides back to 3 units). One
+    that stands in the light keeps the 3 units, or its body would black out all round it; so do the lights that move,
+    whose carrier holds things beside them.
 
 #### Light shadows: static cubes and placed objects
 

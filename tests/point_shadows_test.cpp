@@ -50,6 +50,32 @@ TEST_CASE("point shadow faces: the major axis picks the face, the other two over
     CHECK(std::abs(edge.ndc.y) < 1.0f);
 }
 
+TEST_CASE("point shadows: a character beside a light casts from nearer than one standing in it") {
+    const glm::vec3 light(10.0f, -20.0f, 5.0f);
+    const float inside = 3.5f; // a human's
+    const auto near_at = [&](float apart, float up) {
+        return actor_shadow_near(light, light + glm::vec3(0.6f * apart, 0.8f * apart, up), inside);
+    };
+    // In the light, at any height: the lamps' own distance.
+    CHECK(near_at(0.0f, 0.0f) == kPointShadowNear);
+    CHECK(near_at(kActorShadowInside * inside * 0.99f, -4.0f) == kPointShadowNear);
+    // Two units from a campfire and further: the small one.
+    CHECK(near_at(2.0f, -1.0f) == doctest::Approx(kActorShadowNear));
+    CHECK(near_at(40.0f, 0.0f) == doctest::Approx(kActorShadowNear));
+    // Walking up to it nothing jumps.
+    float last = near_at(3.0f, 0.0f);
+    for (float apart = 3.0f; apart >= 0.0f; apart -= 0.01f) {
+        const float now = near_at(apart, 0.0f);
+        CHECK(now >= last - 1e-5f);
+        CHECK(now - last < 0.06f);
+        last = now;
+    }
+    // A model with no size, or none that can be measured, keeps the lamps' distance.
+    CHECK(actor_shadow_near(light, light + glm::vec3(9.0f, 0.0f, 0.0f), 0.0f) == kPointShadowNear);
+    CHECK(actor_shadow_near(light, light + glm::vec3(9.0f, 0.0f, 0.0f), std::numeric_limits<float>::quiet_NaN()) ==
+          kPointShadowNear);
+}
+
 TEST_CASE("point shadow faces: a box must reach the padded projection on each face") {
     glm::vec3 light(0, 0, 0);
     // A box east of the light, above and below it.

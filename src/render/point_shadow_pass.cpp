@@ -115,7 +115,8 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
         for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
             vk.begin_point_shadow(frame, live, face, false);
             zone.draw_point_shadow(frame, l.position, l.radius, s.moving, face, &touched);
-            if (actors) actors->draw_point_shadow(frame, l.position, l.radius, face, 0, false, occluder, &touched);
+            if (actors)
+                actors->draw_point_shadow(frame, l.position, l.radius, face, 0, false, occluder, &touched, true);
             if (objects) objects->draw_point_shadow(frame, l.position, l.radius, face, &touched);
             vk.end_point_shadow(frame);
         }

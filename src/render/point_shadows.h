@@ -45,6 +45,14 @@ inline constexpr std::uint32_t kPointShadowFaces = 6;
 inline constexpr float kPointShadowFaceScale = 0.97f;
 // Casters nearer the light than this are left out: the lamp's own glass, the torch's head.
 inline constexpr float kPointShadowNear = 3.0f;
+// A character beside a zone light casts from this near, so whoever stands by a campfire has a shadow.
+inline constexpr float kActorShadowNear = 0.5f;
+// The shares of its radius (ActorRenderer::inside_radius) a character's middle stands from the light, across the
+// ground: up to the first the light is in its body and it keeps kPointShadowNear, or the body would black out all
+// round it; from the second it takes kActorShadowNear; between them the distance slides, so nothing jumps.
+inline constexpr float kActorShadowInside = 0.3f, kActorShadowBeside = 0.55f;
+// The distance from the zone light at `light` within which a character about `center`, of `inside` radius, casts none.
+float actor_shadow_near(const glm::vec3& light, const glm::vec3& center, float inside);
 // How far from the camera (to the light's sphere) a light can have a shadow; it fades out over the last quarter.
 inline constexpr float kPointShadowRange = 360.0f;
 // New cubes of the zone drawn a frame at most: each is six passes over the zone round the light, the frame's longest
