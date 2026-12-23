@@ -561,8 +561,36 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   (docs/graphics.md "Renderer modules").
 - [x] An experimental Direct3D 12 renderer for Windows, chosen in the settings, with a fallback to Vulkan when its device
   cannot start (docs/graphics.md "Direct3D 12").
-- [ ] Direct3D 12: play it on real Windows machines, then close the gaps in its table that matter (docs/unknowns.md
-  "Experimental rendering").
+- [ ] Direct3D 12: parity with Vulkan (docs/graphics.md "Direct3D 12", its table of gaps; docs/unknowns.md
+  "Experimental rendering"). Measure each with `/debug_perf_gather` on both renderers in the same place. Done so far:
+  the depth pre-pass, the late sky, pass timings, Coarse Lamp Light, the sky's scattering table, kept sun cascades,
+  coarser far ground, empty leaf triangles left out.
+  - Performance, what Vulkan does to save GPU time that Direct3D 12 does not:
+    - [ ] The zone's shaders through DXC at shader model 6: FXC's build of zone.frag still takes about 1.4 times
+      Vulkan's GPU cycles (after `HAILSTONE_FXC`).
+    - [ ] Ground that reads its own detail layers (`render/ground_layers.h`, `zone.frag` `kGroundLayers`): the planner
+      still draws the layers over it (Jaggedpine's zone pass 0.94 -> 0.49 ms with Vulkan).
+    - [ ] Swaying plants' sun cascades drawn every few frames (`ShadowMotion`): the module treats swaying as busy.
+    - [ ] Characters wholly behind a wall not drawn while the view stands still (`render/depth_tiles.h`).
+    - [ ] The clouds' mask of the tiles that show sky; the clouds are marched over the whole image.
+    - [ ] The sun shafts in passes of their own; the post pass marches them at full size.
+    - [ ] GPU visibility culling of the zone, and texture streaming.
+    - [ ] Animation detail by distance (`animation_lod`).
+  - Shared code, not GPU work, that each renderer still does its own way:
+    - [ ] Characters' looks: the Vulkan renderer's appearance jobs (`render/actor_dress_queue.h`,
+      `render/texture_claims.h`: up to four threads behind the loading screen, missing textures in the background,
+      textures read without waiting for models) against `render/portable_actors.cpp`'s own single-thread loader.
+    - [ ] Zone texture mip levels made during the zone build, on the workers; the module's zone prepares them as it
+      uploads (`render/portable_zone_gpu.cpp` `make_gpu`).
+    - [ ] Particle textures: one registry and loader for both (`render/particle_renderer.cpp`,
+      `render/portable_particles.cpp`); both read and prepare off the frame already.
+  - The picture, what Vulkan draws that Direct3D 12 does not:
+    - [ ] Lamp shadows, with the characters' whole shadow by a fire and the grass and plants taking them.
+    - [ ] The light probe grid and ray-traced light.
+    - [ ] Motion for each character (TAA follows the camera alone), FSR 3 and frame generation.
+    - [ ] Marks on the ground (footprints, ripples) and add-on geometry.
+    - [ ] The world's objects' and doors' full materials and wetness.
+    - [ ] First-person items' particles and glows; 3D item previews; nameplates hidden by depth.
 - [x] An experimental OpenGL renderer for Windows and Linux, with the same fallback (docs/graphics.md "OpenGL").
 - [x] OpenGL: draw the grass and the target ring (`rhi::Flora`, `rhi::Rings`), in the browser too.
 - [x] An experimental Metal renderer for macOS, off by default (docs/graphics.md "Metal").

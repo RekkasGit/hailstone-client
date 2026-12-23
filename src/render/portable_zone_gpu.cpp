@@ -29,7 +29,10 @@ std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zo
     o.land_trees = false;        // the land round the zone is PortableHorizon's
     try {
         // A slot kept for the reflection (Zone::mirror_slot).
-        if (!build_zone(b, zone, o, rhi::Zone::kMaxTextures - 1)) return nullptr;
+        // Leaf sheets' triangles that hold no leaf left out, as the Vulkan renderer's build does with one sample a
+        // pixel (render/leaf_sheets.h); with more a sample on an edge can read just outside its triangle.
+        const bool drop_empty_leaves = renderer.msaa() <= 1;
+        if (!build_zone(b, zone, o, rhi::Zone::kMaxTextures - 1, {}, drop_empty_leaves)) return nullptr;
     } catch (const std::exception& e) {
         log::warn("zone build for the renderer module failed: {}", e.what());
         return nullptr;

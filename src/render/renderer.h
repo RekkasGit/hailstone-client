@@ -132,6 +132,7 @@ public:
     void defer_recovery();
     const std::string& device_lost_reason() const;
     void set_msaa(std::uint32_t samples) { msaa_ = samples; }
+    std::uint32_t msaa() const { return msaa_; } // as asked; the module may draw with fewer
 
 private:
     std::uint32_t msaa_ = 1;

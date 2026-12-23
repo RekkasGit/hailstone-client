@@ -102,11 +102,11 @@ What it leaves out or does more simply:
 | --- | --- |
 | Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
 | Sky | The atmosphere from Vulkan's scattering table (64 x 128, worked out each frame before the scene, "sky prepare (clouds)"; its two images at t3 and t4 of the shared root signature while the sky draws). The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. The sun shafts marched in the post pass, at full size, without Vulkan's passes of their own |
-| Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness |
+| Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness. Old-format ground keeps its detail layers as draws over it, each pixel lit twice, where Vulkan's ground reads them itself (`render/ground_layers.h`) |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground (footprints, ripples: the client writes them, the module draws none) or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No 3D item previews. Nameplates are hidden by the cached line of sight, not by depth. The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
-| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The zone is culled on the CPU alone, without Vulkan's GPU visibility culling, and without texture streaming (every texture whole); characters animate at full rate however far (no animation detail by distance). Back faces are culled per draw as with Vulkan (the zone's runs, the characters' and objects' parts) |
+| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The zone is culled on the CPU alone, without Vulkan's GPU visibility culling, and without texture streaming (every texture whole); characters animate at full rate however far (no animation detail by distance), and those wholly behind a wall are drawn (no depth tiles, `render/depth_tiles.h`). A sun cascade where only plants sway is drawn every frame, not every few. The characters' looks are loaded by `render/portable_actors.cpp`'s own single-thread loader, not Vulkan's appearance jobs. Back faces are culled per draw as with Vulkan (the zone's runs, the characters' and objects' parts) |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
 (docs/research/device-loss.md). The exceptions are each frame's own buffers (`rhi::BufferKind::FrameVertex` and
@@ -2431,7 +2431,8 @@ shadow lists never hold them.
 
 - **Only without MSAA:** with several samples a pixel, a sample on a triangle's edge reads the texture at the pixel's
   middle, just past the triangle, and can show a leaf from there. With one sample the middle is always inside.
-- **Only with Vulkan:** the Direct3D 12 renderer builds its zone with the same code and keeps every triangle.
+- **Both renderers:** the Direct3D 12 module's zone is built with the same code and leaves them out too, when the
+  client asks it for one sample (`render::Renderer::msaa`, `render/portable_zone_gpu.cpp` `make_gpu`).
 - **Which draws:** opaque with an alpha test, one still texture that repeats with power-of-two sides, no moving
   texture coordinates or animated part, and at least 16384 triangles (`kLeafListMin`).
 - **What counts as leaf:** the levels the card gets, 0 to 6, on a grid of at most 512 cells a side. A cell is marked
