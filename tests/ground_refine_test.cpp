@@ -1039,10 +1039,11 @@ TEST_CASE("large zones' smoothed ground stays near its curve" * doctest::skip(!h
 }
 
 TEST_CASE("large zones' smoothed ground has no cracks at any level" * doctest::skip(!hailstone::test::game_dir())) {
-    // Edges that one triangle uses, by their ends on the weld's grid of 1/128 unit.
-    const auto open_edges = [](const std::vector<Mesh>& meshes) {
-        using Point = std::array<std::int32_t, 3>;
-        std::vector<std::pair<Point, Point>> edges;
+    using Point = std::array<std::int32_t, 3>;
+    using Edges = std::vector<std::pair<Point, Point>>;
+    // Every triangle's edges, by their ends on the weld's grid of 1/128 unit, sorted.
+    const auto all_edges = [](const std::vector<Mesh>& meshes) {
+        Edges edges;
         const auto point = [](const glm::vec3& p) {
             const auto on_grid = [](float v) {
                 return static_cast<std::int32_t>(std::lround(static_cast<double>(v) * 128.0));
@@ -1057,11 +1058,16 @@ TEST_CASE("large zones' smoothed ground has no cracks at any level" * doctest::s
                     if (a != b) edges.push_back(std::minmax(a, b));
                 }
         std::ranges::sort(edges);
+        return edges;
+    };
+    // The edges that one triangle uses. Not those more than two triangles share in the file: where something stands on
+    // an edge between two ground triangles, the ground curves away together and leaves the other's straight edge alone.
+    const auto open_edges = [](const Edges& edges, const Edges& file) {
         std::size_t once = 0;
         for (std::size_t i = 0, last; i < edges.size(); i = last) {
             last = i + 1;
             while (last < edges.size() && edges[last] == edges[i]) ++last;
-            once += last - i == 1 ? 1 : 0;
+            if (last - i == 1 && std::ranges::equal_range(file, edges[i]).size() <= 2) ++once;
         }
         return once;
     };
@@ -1070,11 +1076,12 @@ TEST_CASE("large zones' smoothed ground has no cracks at any level" * doctest::s
         if (!hailstone::test::game_file(name + ".s3d")) continue;
         Zone z = load_classic_zone(*hailstone::test::game_dir(), name);
         const auto s = refine_ground(z);
-        const std::size_t in_file = open_edges(z.terrain), at_level0 = open_edges(z.draw_terrain);
-        const std::size_t mixed = open_edges(mixed_levels(z, [](const ZoneCell& cell) {
+        const Edges file = all_edges(z.terrain);
+        const std::size_t in_file = open_edges(file, file), at_level0 = open_edges(all_edges(z.draw_terrain), file);
+        const std::size_t mixed = open_edges(all_edges(mixed_levels(z, [](const ZoneCell& cell) {
             return static_cast<int>((static_cast<std::uint32_t>(cell.x) * 73856093u ^
                                      static_cast<std::uint32_t>(cell.y) * 19349663u) % 3u);
-        }).draw_terrain);
+        }).draw_terrain), file);
         const std::size_t turned = turned_over(z);
         MESSAGE(name, ": ", s.ground_triangles, " ground triangles drawn as ", s.triangles, ", ", s.coarse_triangles[0],
                 " and ", s.coarse_triangles[1], "; edges used once ", in_file, " in the file, ", at_level0,
