@@ -1479,9 +1479,9 @@ The client builds its fonts again when the player changes the UI face or scale, 
 
 `ui_icon` (added later in ABI 4) gives such a plugin the stock UI's icons from the player's game folder, the same
 textures the client's own windows draw: `HAILSTONE_UI_ICON_SPELL` for a cell of A_SpellIcons (a spell's
-`spell_icon`, MacroQuest's `SpellIcon`; `HailstoneSpell` carries it since ABI 4) and `HAILSTONE_UI_ICON_GEM` for
-A_SpellGems (its `gem_icon`). It needs `ui`, returns 0 for a cell or sheet that is not there, and the texture is for
-the same `OnUpdateImGui` only:
+`spell_icon`, MacroQuest's `SpellIcon`; `HailstoneSpell` carries it since ABI 4), `HAILSTONE_UI_ICON_GEM` for
+A_SpellGems (its `gem_icon`) and `HAILSTONE_UI_ICON_ITEM` for A_DragItem (an item's `icon`). It needs `ui`, returns 0
+for a cell or sheet that is not there, and the texture is for the same `OnUpdateImGui` only:
 
 ```c
 HailstoneUiImage icon = {sizeof icon};

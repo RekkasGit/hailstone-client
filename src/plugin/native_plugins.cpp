@@ -1012,13 +1012,14 @@ void* h_imgui_context(void* h) {
 
 static_assert(HAILSTONE_UI_ICON_SPELL == static_cast<int>(UiIconKind::Spell));
 static_assert(HAILSTONE_UI_ICON_GEM == static_cast<int>(UiIconKind::Gem));
+static_assert(HAILSTONE_UI_ICON_ITEM == static_cast<int>(UiIconKind::Item));
 
 // For the plugin's own ImGui drawing: so the same gate as imgui_context, which that drawing needs.
 int h_ui_icon(void* h, std::int32_t kind, std::int32_t icon, HailstoneUiImage* out) {
     Loaded& l = Loaded::of(h);
     if (!out || out->size < sizeof(HailstoneUiImage) || !l.can(kCapUi) || !l.imgui_compatible()) return 0;
     if (!l.host->env.ui_icon) return 0;
-    if (kind != HAILSTONE_UI_ICON_SPELL && kind != HAILSTONE_UI_ICON_GEM) return 0;
+    if (kind != HAILSTONE_UI_ICON_SPELL && kind != HAILSTONE_UI_ICON_GEM && kind != HAILSTONE_UI_ICON_ITEM) return 0;
     const auto image = l.host->env.ui_icon(static_cast<UiIconKind>(kind), icon);
     if (!image || !image->texture) return 0;
     *out = {sizeof(HailstoneUiImage), image->texture, image->u0, image->v0, image->u1, image->v1};

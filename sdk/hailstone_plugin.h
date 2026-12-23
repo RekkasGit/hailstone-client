@@ -754,6 +754,7 @@ typedef struct HailstoneSpell {
 /* ui_icon's kinds: which of the stock UI's icon sheets. */
 #define HAILSTONE_UI_ICON_SPELL 1 /* A_SpellIcons (spells01.tga ..., 40 x 40 cells): a spell's spell_icon */
 #define HAILSTONE_UI_ICON_GEM 2   /* A_SpellGems (gemicons01.tga ..., 24 x 24 cells): a spell's gem_icon */
+#define HAILSTONE_UI_ICON_ITEM 3  /* A_DragItem (dragitemN.dds ..., 6 x 6 cells of 40 px): an item's Icon */
 
 /* ui_font's kinds. */
 #define HAILSTONE_UI_FONT_EQ 1 /* EverQuest's font table, 0 .. 10 (MacroQuest's GetEQImFont) */
