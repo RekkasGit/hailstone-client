@@ -871,6 +871,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   - right click: Find a path here (`hs.FindMapLocation`), the cursor's /loc and distance; Edit opens the map toolbar;
   - the side panel's Find page is Hailstone's Find window (`app/lua_ui_find.cpp`, docs/navigation.md "Find"); its NPCs button marks the listed NPCs on the map.
   - `/mapfilter` draws MQ2Map-style spawn and ground marks directly in the shared C++ map view, on the large map and minimap; there are no pack-owned filter controls.
+  - The places of mobs, corpses and ground objects on every map are looked up every 0.25 seconds (`kMapLook`, `app/lua_ui_map.cpp` `map_markers`), at once after a new target, filter, layer, zone or server policy. In between the marks move with the map. You, your group and the target line's start move at every draw, and what the server hides goes at the next draw.
 
 - **Pack1..10, BankPack1..24, SharedBankPack1..2** (`bags.lua`): one window per bag slot (Pack<n> is general slot 22 + n, BankPack<n> bank slot n - 1, SharedBankPack<n> shared bank slot n - 1), so a bag always opens in its slot's window, with the place, size and Esc setting it was left with; a larger bank needs only longer lists. A bag whose slot is picked up or swapped for another bag closes. Rows of up to five. Resizable (Hailstone's): a set size (`hud.size.Bag<n>`) fits as many slots to a row as its width holds.
 
@@ -1798,7 +1799,9 @@ Besides the average over every frame, the table gives "per run", the average in 
 - The table is rebuilt twice a second (`app::kSectionsRefresh`) and on a filter change, drawing only rows in view: rebuilding every frame cost the time it measured.
 - Sections nest: "Lua UI frame" holds every "Lua window ..." row.
 - The Minimap's row includes "map marker collection", "map view lines", and "map filter geometry". The line
-  draw keeps a nearby candidate list until the view moves beyond its margin or the map lines change.
+  draw keeps a nearby candidate list until the view moves beyond its margin or the map lines change. The marker
+  collection goes over every spawn four times a second; in between it reads the group and, with a server plugin's map
+  hooks, asks about the marked spawns again. A cached minimap draws again when that look is due (`note_redraw_in`).
 - "KB/frame" is what the Lua state allocated in "Lua UI frame" and each window (`LuaUi::allocated_bytes`; `core::frame_sections::add_bytes`): the collector's future work. Short strings (40 bytes or less) are interned and free on reuse; per-frame tables, closures and long strings are what it counts.
 - The Actors row counts instances not posed this frame.
 
