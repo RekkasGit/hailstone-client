@@ -26,7 +26,7 @@ int lod_fade_samples(bool fading, float dist, vec4 band, vec2 frag) {
     int keep_below = clamp(int(floor(fade_out * float(count) + n)), 0, count);
     int keep_from = clamp(int(floor((1.0 - fade_in) * float(count) + n)), 0, count);
     int mask = ((1 << keep_below) - 1) & ~((1 << keep_from) - 1);
-    int turn = int(fract(n * 7.0) * float(count)) % count;
+    int turn = int(uint(fract(n * 7.0) * float(count)) % uint(count)); // unsigned: no signed modulus (FXC X3556)
     int all = (1 << count) - 1;
     return ((mask << turn) | (mask >> (count - turn))) & all;
 }

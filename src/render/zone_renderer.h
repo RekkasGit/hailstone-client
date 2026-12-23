@@ -24,7 +24,10 @@
 
 #include "assets/object_animation.h"
 #include "assets/zone_flora.h"
+#include "render/ground_levels.h"
+#include "render/cull_choice.h"
 #include "render/culling.h"
+#include "render/detail_reach.h"
 #include "render/gpu.h"
 #include "render/horizon.h"
 #include "render/light_grid.h"
@@ -32,6 +35,8 @@
 #include "render/point_shadows.h"
 #include "render/scene_lighting.h"
 #include "render/vk_context.h"
+#include "render/zone_build.h"
+#include "render/zone_draw_plan.h"
 
 namespace hailstone { class GameDir; }
 namespace hailstone::assets {
@@ -72,86 +77,6 @@ struct ZoneLightBuffers {
     }
 };
 
-// One of the land's materials (render/horizon.h): the zone's plain material it borrows, mapped flat with the zone's
-// own texture scale and wound as the zone winds its own, under one colour (the level ground's median baked light).
-struct HorizonLook {
-    std::vector<std::string> frames;
-    std::uint32_t delay = 0;
-    bool two_sided = false;
-    bool front_ccw = false;
-    float density = 0.0f; // texture units a world unit
-    bool flip = false;    // the zone's own faces up the other way round
-    std::uint32_t color = 0xffffffffu;
-    bool valid() const { return !frames.empty() && density > 0.0f; }
-};
-
-// What the land round a zone was built from (ZoneRenderer::horizon_build): the field (its grid and lines; how far
-// each square lies past the zone's edge), its ground and rock materials.
-struct HorizonBuild {
-    HorizonField field;
-    HorizonSkyline skyline;
-    // Its ground near the zone's edge that grows the zone's grass (render::horizon_lawn_ground), drawn with `ground`.
-    assets::FloraExtraGround lawn;
-    HorizonLook ground, rock;
-};
-
-// Whether a placed object is a plant the wind moves (the modern look's sway): assets::is_plant.
-using assets::is_plant;
-// How tall a mesh stands (its vertices' highest z less their lowest), 0 for none.
-float mesh_height(const assets::Mesh& mesh);
-// A placed plant at least this tall (its mesh's height times its placement's scale) is a tree: the land's trees are
-// the zone's own (render::horizon_trees).
-inline constexpr float kLandTreeMinHeight = 20.0f;
-
-struct ZoneRenderOptions {
-    // initial.Defaults.MultiPassLighting (render::read_multipass_lighting):
-    // the zone's point lights shade zone geometry whose effect has a
-    // multi-pass (MPL) triple. Off draws the single-pass path, where the
-    // region shaders' point lights are zero.
-    bool multipass_lighting = false;
-    // The current zone, whose lights the point shadows (render/point_shadows.h) are made for: each light carries its
-    // shadow key (render::point_shadow_keys), so the shaders find its shadow without searching. Off, its lights take no
-    // shadow.
-    bool light_shadow_keys = false;
-
-    // The classic regions' detail passes, and a texture pack's normal and roughness maps.
-    bool details = true;
-    bool material_maps = true;
-    // Asked between meshes and materials while preparing: true stops it, and prepare() returns null. Unset: never.
-    std::function<bool()> cancelled;
-    // The current zone: trees on its land's woods (render::horizon_trees), the zone's own drawn far.
-    bool land_trees = true;
-    // The current zone: where its land's worn terrain is cached (render::horizon_terrain; cache/terrain/<server>/
-    // <zone>.bin, app::terrain_cache_path); empty: worn on every load, not kept.
-    std::filesystem::path terrain_cache;
-    // Share large repeated static meshes with identical baked light. Off keeps the per-placement geometry.
-    bool instance_static_props = true;
-};
-
-// CRender::ReadIniRenderSettings @0x10098350 and CDisplay::InitWorld: true
-// when initial.Defaults.MultiPassLighting starts with t, T or 1. The
-// original also needs a ps_1_1 card with a stencil depth format, which every
-// Vulkan device here is taken to have.
-bool multipass_lighting_setting(std::string_view value);
-// The shared options captured at startup.
-ZoneRenderOptions zone_render_options(const GameDir& game);
-
-// The EQG effects' scroll time k for a scene time in ms: a_fTime =
-// (T mod 100000) x 0.001 s (CRender::SetEffectSceneConstants @0x10088c70),
-// k = fmod(a_fTime, 100). A slide offset is k x e_fSlide texture units.
-float effect_scroll_seconds(std::uint64_t scene_ms);
-
-// How much a placed plant of `height` units bends in the wind at its top (world units at full strength; lighting.glsl
-// wind_offset) and how much its leaves flutter. A replacement with levels of detail (a generated tree,
-// docs/graphics.md "Generated trees") does not flutter, and sways only with its sway heights (assets::Mesh::
-// sway_heights: each branch with its needle sprays and clump moves as one piece), else stands still: its crown is many
-// small crisp sprays crossing each other, and a sway by each vertex's own height (or a flutter) moved crossing cards
-// apart, leaves flipping back and forth up close; the game's few big soft cards hide the same motion.
-struct PlantSway {
-    float bend = 0.0f, flutter = 0.0f;
-};
-PlantSway plant_sway(const assets::Mesh& mesh, float height);
-
 struct ZoneRenderStats {
     std::size_t triangles = 0;
     std::size_t draws = 0;
@@ -180,16 +105,7 @@ struct ZoneDrawn {
     std::size_t shadow_calls = 0;
 };
 
-// Supply the device limits when preparing a zone with private BC textures. Zero keeps complete images.
-struct ZoneStreamLimits {
-    std::uint32_t max_side = 0;
-    std::uint64_t detail_bytes = 0;
-};
-
-// Which of the zone's draws a draw() call makes. The modern lighting splits the scene around
-// VkContext::begin_translucent: Opaque before it (without the water), Translucent after (the water first, reading
-// the copies, then the blended and additive draws). All draws everything in one go, the water without the copies.
-enum class ZonePhase : std::uint8_t { All, Opaque, Translucent };
+// ZonePhase: render/zone_draw_plan.h.
 
 // Draws a zone's static geometry: terrain plus every placed object, merged into
 // one vertex and index buffer and grouped into one draw per material. Each draw
@@ -233,8 +149,21 @@ public:
         std::size_t tree_kinds = 0;       // of how many of the zone's trees
     };
     static PreparedLand prepared_land(const Prepared& prepared);
+    // The draws' chunks as built, for the ground levels: each one's block (or kNoGroundCell) and its index range at
+    // levels 0, 1 and 2, with the indices and the vertices' places they point into.
+    struct PreparedGround {
+        std::size_t blocks = 0;
+        std::vector<std::uint32_t> block;
+        std::vector<std::array<IndexRange, 3>> ranges;
+        std::vector<std::uint32_t> indices;
+        std::vector<glm::vec3> positions;
+    };
+    static PreparedGround prepared_ground(const Prepared& prepared);
     // Opaque cover-map triangles before culling, counting every placement.
     static std::size_t prepared_cover_triangles(const Prepared& prepared);
+    // The detail layers' triangles that draw() would not leave out as too far from `eye` (detail_shows), before the
+    // frustum.
+    static std::size_t prepared_detail_triangles(const Prepared& prepared, glm::vec2 eye, float fog_end);
 
     ZoneRenderer(VkContext& vk, const assets::Zone& zone, const std::filesystem::path& shader_dir,
                  const ZoneRenderOptions& options = {});
@@ -250,6 +179,11 @@ public:
     // (SceneOptions::depth_prepass): the colour pass then tests equal and writes no depth.
     virtual bool gpu_visibility();
     virtual void cull_opaque(const FrameInfo& frame);
+    // Right after cull_opaque, in the scene's rendering: the depth of the blocks the pre-pass left out as hidden last
+    // time and that show in this frame's test. Only where depth_late_pending.
+    virtual bool depth_late_pending() const { return late_pending_; }
+    virtual void draw_depth_late(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
+                                 const game::ViewDistance& view, double time_seconds);
     virtual void draw_depth(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                             const game::ViewDistance& view, double time_seconds);
     // The zone's light in a pass of its own (render/zone_light_pass.h, SceneOptions::zone_light): after draw_depth and
@@ -268,6 +202,9 @@ public:
     // (render/cover_map.h): the opaque geometry only; with kWaterLayer, the water map: the water surfaces only. Only
     // the chunks in the layer's view, from the same set_lighting (the cascade's matrix, the maps' square).
     void draw_shadow(const FrameInfo& frame, std::uint32_t cascade);
+    // Whether something draw_shadow draws into a cascade with view volume `view` moves from frame to frame: the
+    // animated objects' parts, and with `wind` the swaying plants.
+    bool shadow_casters_move(const Frustum& view, const glm::vec4& wind) const;
     // Before the shadow passes, with the same time as draw(). True when a cutout changes the sun's casters.
     virtual bool set_shadow_time(double time_seconds);
     std::uint64_t shadow_texture_ms() const { return shadow_texture_ms_; }
@@ -348,6 +285,14 @@ public:
     void set_depth_prepass(bool on) { depth_prepass_on_ = on; }
     // Whether a frame draws the pre-pass (draw_depth): switched on, its pipelines built, in the modern lighting.
     static bool prepass_draws(bool on, bool built, bool modern) { return on && built && modern; }
+    // Whether zone_shadow.frag would keep every texel of a caster: it has no alpha test. A NaN counts as solid, as in
+    // the shader's own comparison.
+    static bool shadow_is_solid(float alpha_ref) { return !(alpha_ref > 0.0f); }
+    // Whether zone_depth.frag would keep every pixel of a draw: no alpha test (a NaN reference tests nothing), no
+    // fading level of detail, and no isometric cut this frame. The pre-pass draws such a draw with no pixel shader.
+    static bool depth_is_solid(float alpha_ref, bool banded, bool cut) {
+        return !(alpha_ref > 0.0f) && !banded && !cut;
+    }
     // Whether draw's opaque phase may come after the opaque objects and characters: over the pre-pass it tests equal
     // and writes no depth, so what covers the zone fails the test and is not shaded. Not where the details blend over
     // the background (opaque_blends_background): they write no depth, and an object behind one would gain its blend.
@@ -370,87 +315,38 @@ public:
     // How far the replacement models' levels of detail reach (render/lod_bands.h), times their own distances: the
     // tree detail setting (display.tree_detail). 0.25 to 4.
     void set_lod_scale(float scale) { lod_scale_ = std::clamp(scale, 0.25f, 4.0f); }
+    // Forgets what the Adaptive culling and the light pass chose and weighed, as in a new renderer (the viewer's
+    // --tour, between stops).
+    virtual void restart_choices();
     // Leaves the placed objects' flame meshes out of draw (the modern lighting draws its own: render/fire_renderer.h).
     void set_hide_flames(bool hide) { hide_flames_ = hide; }
     // A texture pack's height maps drawn in relief (zone.frag; display.relief), from the next draw.
     void set_relief(bool on) { relief_ = on; }
 
 private:
-    enum class Pass : std::uint8_t { Opaque, Blended, Additive };
-    // A surface on a water or lava region's top (classic zones, by the regions under and over each triangle), or
-    // an EQG water effect: the modern lighting draws them as liquids.
-    enum class Liquid : std::uint8_t { None, Water, Lava };
+    using Pass = ZonePass;
+    using Liquid = ZoneLiquid;
+    using Draw = ZoneDraw;
+    using Chunk = ZoneChunk;
+    using Motion = ZoneMotion;
 
-    struct Draw {
-        std::uint32_t first_index = 0;
-        std::uint32_t index_count = 0;
-        std::vector<std::uint32_t> frame_slots; // texture slots; more than one = animated
-        std::uint32_t frame_delay_ms = 0;
-        bool animated_cutout = false;
-        std::array<std::uint32_t, 4> extra_slots{}; // the effect's other textures (shader slots 1..4)
-        std::uint32_t mode = 0;                    // zone.frag's effect
-        std::uint32_t maps = 0; // a texture pack's normal map slot | roughness map slot << 16 (kClassic; 0 = none)
-        std::uint32_t height_slot = 0; // a texture pack's height map (kClassic, opaque, with maps; 0 = none)
-        Pass pass = Pass::Opaque;
-        float alpha_ref = 0.0f;
-        float opacity = 1.0f;
-        bool two_sided = false;
-        bool front_ccw = false;
-        bool fog = true;
-        bool lit = true;
-        bool multipass = false; // add the point lights (MPL path)
-        Liquid liquid = Liquid::None;
-        bool flame = false; // a placed object's flame mesh: set_hide_flames leaves it out
-        bool distant = false; // the land round the zone: no shadows; set_distant
-        // The land's trees (render::horizon_trees, render/tree_impostor.h): an instanced model drawn as the land is,
-        // with no shadows and shown by set_distant, but from the shared index buffer.
-        bool land_trees = false;
-        bool cover_prop = false; // static instance or a stationary replacement
-        bool moving = false; // an instanced object's animated parts, with bounds spanning all its poses
-        // The current zone's land splatted with rock and sand by its vertices' weights (uv2; zone.frag kLandSplat):
-        // extra_slots[0] the rock's texture, [1] the sand's.
-        bool land_splat = false;
-        glm::vec4 slide{0.0f}, extra{0.0f}, extra2{0.0f}, extra3{0.0f}, extra4{0.0f};
-        float param_z = 0.0f;
-        std::uint32_t surface = 0; // the modern lighting's surface maps (kNormalMap, kSpecular, kReflective)
-        std::uint32_t first_chunk = 0; // its chunks in chunks_
-        std::uint32_t chunk_count = 0;
-        bool wrote_depth = false; // the material had at least one run in this frame's depth prepass
-        glm::vec3 box_min{0.0f}, box_max{0.0f}; // round all of them: a draw wholly out of view tests no chunk
-        // A replacement model's level of detail (render/lod_bands.h): its chunks show only within its band
-        // (lod_shows).
-        LodBand lod;
-        // An instanced model's number + 1 (0: expanded geometry). A chunk uses all the draw's indices and
-        // a consecutive range of placements starting at Chunk::instance.
-        std::uint32_t instanced = 0;
-    };
-
-    // Classic water can have an opaque source material. Like the depth prepass, shadow casters exclude it.
-    static bool casts_shadow(const Draw& d) {
-        return in_depth_prepass(d) && !d.flame && !d.distant && !d.land_trees;
-    }
-    // These draws go into solid_. A level of detail is drawn on its own so its shadow changes level with it.
-    static bool casts_untextured(const Draw& d) {
-        return casts_shadow(d) && !(d.alpha_ref > 0.0f) && !d.lod.banded() && d.instanced == 0;
-    }
-    static bool casts_instanced_cover(const Draw& d) {
-        // The cached map outlives changes to the camera's scene LOD. Use the finest roof once.
-        return d.cover_prop && casts_shadow(d) && !(d.alpha_ref > 0.0f) && d.lod.level == 0;
-    }
+    // render/zone_build.h's predicates.
+    static bool casts_shadow(const Draw& d) { return zone_casts_shadow(d); }
+    static bool casts_untextured(const Draw& d) { return zone_casts_untextured(d); }
+    static bool casts_instanced_cover(const Draw& d) { return zone_casts_instanced_cover(d); }
     float lod_scale_ = 1.0f; // set_lod_scale
     // The camera's position the levels of detail are chosen by: the last begin_draw's (the shadow passes, drawn
     // before it in a frame, take the frame before's).
     glm::vec3 lod_eye_{0.0f};
-    // Whether the depth pre-pass draws `d`, and the colour pass then tests it equal: the opaque pass's draws but the
-    // water, which the modern lighting draws blended after VkContext::begin_translucent.
-    static bool in_depth_prepass(const Draw& d) { return d.pass == Pass::Opaque && d.liquid != Liquid::Water; }
+    static bool in_depth_prepass(const Draw& d) { return zone_in_depth_prepass(d); }
     // The modern lighting (set_lighting), not the classic.
     virtual bool modern_lighting() const;
-    static bool blends_background(const Draw& draw);
-    static bool blended_ground(const Draw& draw);
-    static bool sort_alpha(const Draw& draw);
+    static bool blends_background(const Draw& d) { return zone_blends_background(d); }
+    static bool blended_ground(const Draw& d) { return zone_blended_ground(d); }
+    static bool sort_alpha(const Draw& d) { return zone_sort_alpha(d); }
 
     void upload(Prepared& prepared);
+    void list_moving_casters();
     void create_descriptors();
     void write_texture_set(VkDescriptorSet set);
     void create_pipelines(const std::filesystem::path& shader_dir);
@@ -503,68 +399,61 @@ private:
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> scene_sets_{};
     std::uint64_t shadow_texture_ms_ = 0;
     std::vector<ShadowCutout> shadow_cutouts_;
+    std::vector<Box> moving_casters_, swaying_casters_; // the sun casters' chunks that move (shadow_casters_move)
     std::vector<Draw> draws_;
     std::vector<const Draw*> water_draws_; // draws_ is fixed once the zone's geometry has been uploaded
     std::vector<const Draw*> draw_order_; // draw()'s order of draws, reused from call to call
     bool opaque_blends_background_ = false; // opaque_blends_background, worked out once draws_ is set
-    // Each draw's triangles in pieces of the zone with their bounding box (build), in draw order and, within a draw,
-    // in index order: the culling's unit. The opaque draws' are by 128-unit cell; the blended and additive draws keep
-    // their triangles' order, cut into runs that stay within a cell's size. The boxes take in how far the plants
-    // sway.
-    struct Chunk {
-        std::uint32_t draw = 0;
-        std::uint32_t first_index = 0;
-        std::uint32_t index_count = 0;
-        glm::vec3 box_min{0.0f}, box_max{0.0f};
-        bool sways = false; // some of its vertices sway in the wind
-        std::uint32_t instance = 0; // in the instance buffer (0: the identity, the zone's own geometry)
-        std::uint32_t instance_count = 1; // neighbouring identical static props may share a culling box
-    };
     static void collect_point_reach(const Draw& solid, std::span<const Draw> draws, std::span<const Chunk> chunks,
                                     const glm::vec3& light, float radius, PointReach& out, bool cached);
-    // Whether chunk `c` continues the run drawn from `first` (`count` indices) as instances `instance` on (`instances`
-    // of them): the zone's own geometry end to end in the index buffer, or an instanced model's next placement. Grows
-    // the run.
+    // render/zone_draw_plan.h zone_extends_run, on a run held in its parts.
     static bool extends_run(const Chunk& c, std::uint32_t first, std::uint32_t& count, std::uint32_t instance,
                             std::uint32_t& instances) {
-        if (c.instance == 0 && instance == 0 && c.first_index == first + count) {
-            count += c.index_count;
-            return true;
-        }
-        if (c.instance != 0 && c.instance == instance + instances && c.first_index == first && c.index_count == count) {
-            instances += c.instance_count;
-            return true;
-        }
-        return false;
+        ZoneRun run{first, count, instance, instances};
+        const bool joined = zone_extends_run(c, run);
+        count = run.index_count;
+        instances = run.instance_count;
+        return joined;
     }
-    // Whether chunk `c` of `d` shows by `pick` at its distance from lod_eye_. A banded draw is an instanced model's,
-    // its chunks its placements: the distance to where the placement stands, the one zone.vert fades it by
-    // (v_lod_distance), so every level of a tree changes together.
-    bool lod_shows(const Draw& d, const Chunk& c, LodPick pick = {}) const;
+    // The levels of detail as the scene picks them: by lod_eye_ and the tree detail (render/zone_draw_plan.h ZoneLod).
+    ZoneLod lod() const { return {instance_origins_, lod_eye_, lod_scale_}; }
+    bool lod_shows(const Draw& d, const Chunk& c, LodPick pick = {}) const { return lod().shows(d, c, pick); }
     // Where each instance stands (GpuInstance's translation), for lod_shows.
     std::vector<glm::vec3> instance_origins_;
     // Binds the vertex, instance and index buffers.
     void bind_geometry(VkCommandBuffer cmd) const;
+    // HAILSTONE_EARLY_CULL: "off" draws the whole pre-pass at once; "stale" keeps the first culling result for ever
+    // (every frame then starts from a wrong list, as after a jump of the camera).
+    static bool early_stale();
+    // Whether this frame's pre-pass leaves out hidden blocks; reads the last culling result back.
+    bool start_early(const FrameInfo& frame);
+    bool early_drawn(std::size_t chunk) const { return (early_bits_[chunk / 32] >> (chunk % 32) & 1u) != 0; }
+    bool in_prepass_round(const Draw& d, bool solid, bool cut) const;
     // Writes the animated objects' motions at animation_ms_, and as they were a frame ago, into frame slot
     // `frame_slot`'s motion buffer; once per frame (VkContext::frames_begun).
     void animate_instances(std::uint32_t frame_slot);
     std::vector<Chunk> chunks_;
-    struct AlphaChunk {
-        std::uint32_t index;
-        float depth;
-    };
-    std::vector<AlphaChunk> alpha_chunks_; // camera order, reused across frames
+    // The blocks with refined ground, the level each is drawn at this frame, and the limit in rendered pixels
+    // (HAILSTONE_GROUND_PIXELS; 0 draws level 0 everywhere).
+    std::vector<GroundCell> cells_;
+    std::vector<std::uint8_t> cell_levels_;
+    float ground_limit_ = kGroundPixelError;
+    void choose_ground_levels(const glm::vec3& eye, std::uint32_t height);
+    std::vector<ZoneAlphaChunk> alpha_chunks_; // camera order, reused across frames
     // The casts_untextured draws merged for the shadow passes, one chunk a cell (render/shadow_chunks.h): its chunks
     // follow the draws' in chunks_, its indices the draws' in the index buffer. Only its chunk fields are set.
     Draw solid_;
     // Records draw `d`'s chunks that `keep` (a predicate on a Chunk) passes, a run of neighbouring chunks in one
     // vkCmdDrawIndexed; `first` runs once before the first, so a draw with nothing to show sets up nothing.
-    // `counted`: where its triangles and calls go in drawn_. The depth pre-pass counts none: the colour pass draws
-    // the same triangles.
-    enum class Counted : std::uint8_t { Scene, Shadow, None };
+    // `counted`: where its triangles and calls go in drawn_. The depth pre-pass's triangles go in depth_sum_ only: the
+    // colour pass draws the same ones.
+    enum class Counted : std::uint8_t { Scene, Shadow, Depth, None };
     // `lod`: which level of a banded draw (lod_shows).
     template <class Keep, class First>
-    void draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted counted, Keep&& keep, First&& first, LodPick lod = {});
+    // `ground_levels`: draw each ground block at its level this frame (cell_levels_); the maps that outlive the frame
+    // take level 0.
+    void draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted counted, Keep&& keep, First&& first, LodPick lod = {},
+                     bool ground_levels = true);
     ZoneDrawn drawn_;
     // The zone's lights for the modern lighting's per-pixel pass (render/light_grid.h): the lights with the grid's
     // header, the cells, the cells' light numbers (zone.frag's set 1, bindings 1 to 3).
@@ -594,10 +483,6 @@ private:
     // animations_[motions_[k - 1].animation]; an instance's normal_row[1].w names the motion its object space goes
     // through before its placement (0: none). Each frame in flight has its motions' rows, now and a frame ago, in a
     // storage buffer (zone.vert's and the shadow shaders' set 1 binding 4), written by animate_instances.
-    struct Motion {
-        std::uint32_t animation = 0;
-        std::uint16_t node = 0;
-    };
     std::vector<Motion> motions_;
     std::vector<assets::ObjectAnimation> animations_;
     std::vector<std::vector<glm::mat4>> animation_poses_; // per animation, the last animate_instances' motion
@@ -650,10 +535,22 @@ private:
     bool depth_prepass_on_ = false; // set_depth_prepass
     std::unique_ptr<class RayLighting> ray_light_;
     std::unique_ptr<class ZoneVisibility> visibility_;
-    CullTrial trial_;
-    std::chrono::steady_clock::time_point last_trial_{};
+    // The Adaptive setting's choice and what it weighs: the last pre-pass's load, the last finished selection, and the
+    // frame the light pass last drew the selection in.
+    CullChoice choice_;
+    // Two-round occlusion culling: each block's last frame as shown (by chunk number), a bit per block this frame's
+    // pre-pass drew early, and whether it left any out.
+    std::vector<std::uint64_t> last_seen_;
+    std::vector<std::uint32_t> early_bits_;
+    bool early_ = false, late_pending_ = false;
+    std::uint64_t stale_result_ = 0;
+    CullLoad depth_load_;
+    std::uint64_t depth_sum_ = 0;
+    std::optional<CullResult> cull_result_;
+    std::uint64_t light_frame_ = 0;
     bool visibility_frame_reported_ = false;
     std::uint64_t visibility_frame_ = 0;
+    std::uint64_t choices_from_ = 0; // restart_choices: selections made up to this frame are not taken
     bool depth_drawn_ = false; // draw_depth wrote this frame's depth: the next opaque draw may test equal
     bool light_drawn_ = false; // draw_light wrote this frame's light: the next opaque draw reads it
     // draw_light's pipeline (zone.frag kLightOnly: into VkContext::zone_light_rendering, depth equal, the shading rate
@@ -677,14 +574,15 @@ private:
     // The flags draw's push constants give `d` (`copies`: kWaterCopies where the water reads the copies).
     std::uint32_t draw_flags(const Draw& d, std::uint32_t copies) const;
     VkPipeline depth_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline depth_solid_pipeline_ = VK_NULL_HANDLE; // depth_is_solid: depth_pipeline_ with no pixel shader
     VkPipeline opaque_equal_pipeline_ = VK_NULL_HANDLE;
     VkPipeline shadow_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline shadow_solid_pipeline_ = VK_NULL_HANDLE; // shadow_is_solid: shadow_pipeline_ with no pixel shader
     VkPipeline point_shadow_pipeline_ = VK_NULL_HANDLE;
     VkPipeline underwater_pipeline_ = VK_NULL_HANDLE;
     HorizonLand horizon_;
     std::shared_ptr<const HorizonBuild> horizon_build_;
-    // The land round the zone's chunks are cells this size.
-    static constexpr float kDistantChunk = 256.0f;
+    static constexpr float kDistantChunk = kZoneDistantChunk;
     bool show_distant_ = false;
 };
 

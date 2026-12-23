@@ -91,6 +91,7 @@ NOTES = {"dx12": {
     "smaa": {"fallback": "An edge filter stands in for SMAA. The depth prepass and separate zone-light pass are omitted."},
     "plates": {"fallback": "The nameplate depth probe is unavailable. The scene omits the test plates."},
 }}
+NOTES["metal"] = NOTES["opengl"]  # the same scene shader and passes
 
 
 def probe_notes(renderer, scene):
@@ -106,8 +107,9 @@ def probe_html(entry):
 
 
 def renderer_note(renderer):
-    if renderer == "opengl":
-        return ("OpenGL is experimental. It has no hardware MSAA, TAA or upscaling: one sample and an edge filter. "
+    if renderer in ("opengl", "metal"):
+        name = {"opengl": "OpenGL", "metal": "Metal"}[renderer]
+        return (f"{name} is experimental. It has no hardware MSAA, TAA or upscaling: one sample and an edge filter. "
                 "Sky, clouds and water are simpler.")
     if renderer != "dx12":
         return ""
@@ -396,7 +398,7 @@ def main(argv=None):
     parser.add_argument("--game-dir", required=True, type=Path, help="read-only asset folder")
     parser.add_argument("--out", required=True, type=Path, help="new or empty directory for report.html and captures")
     parser.add_argument("--renderer", default="vulkan",
-                        help="candidate renderer, vulkan (default), dx12 or opengl")
+                        help="candidate renderer, vulkan (default), dx12, opengl or metal")
     parser.add_argument("--scene", type=str.lower, choices=SCENES, action="append",
                         help="repeat to select scenes (default: the eight cross-backend scenes)")
     parser.add_argument("--bench", type=int, metavar="N", help="also time N frames per run")

@@ -34,6 +34,7 @@ function(hailstone_shader_text name file)
     string(REGEX REPLACE "layout\\((set = [0-9], )?binding = [0-9]\\) uniform ([A-Z])" "layout(std140) uniform \\2" text "${text}")
     string(REGEX REPLACE "layout\\((set = [0-9], )?binding = [0-9]\\) " "" text "${text}")
     string(REGEX REPLACE "layout\\(location = [0-9]\\) (flat )?(in|out) ([a-z0-9]+ v_)" "\\1\\2 \\3" text "${text}")
+    string(REGEX REPLACE "layout\\(constant_id = [0-9]\\) const" "const" text "${text}") # its default
     string(REPLACE "gl_VertexIndex" "gl_VertexID" text "${text}")
     string(REPLACE "unpackUnorm4x8" "unpack_unorm4x8" text "${text}") # the module's own, as the next two
     string(REPLACE "textureGather" "gather_corner" text "${text}")
@@ -61,9 +62,9 @@ hailstone_shader_text(lawn_frag lawn.frag blade_shadow.glsl VULKAN SKIP lighting
 hailstone_shader_text(ring_vert target_ring.vert VULKAN)
 hailstone_shader_text(ring_frag target_ring.frag VULKAN SKIP reactive.glsl)
 # The sky, its clouds and the passes after the scene.
-hailstone_shader_text(atmosphere_vert atmosphere.vert VULKAN)
-hailstone_shader_text(atmosphere_frag atmosphere.frag VULKAN)
-hailstone_shader_text(clouds clouds.comp VULKAN)
+hailstone_shader_text(atmosphere_vert atmosphere.vert sky_scatter.glsl VULKAN)
+hailstone_shader_text(atmosphere_frag atmosphere.frag sky_scatter.glsl VULKAN)
+hailstone_shader_text(clouds clouds.comp VULKAN SKIP cloud_mask.glsl)
 hailstone_shader_text(cloud_noise cloud_noise.comp VULKAN)
 hailstone_shader_text(reverse rhi_reverse.frag VULKAN)
 hailstone_shader_text(ao ao.frag ao_kernel.glsl ao_depth_mips.glsl ao_half.glsl ao_pack.glsl VULKAN)

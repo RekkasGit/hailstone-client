@@ -296,10 +296,11 @@ void main() {
 
 // The Vulkan renderer's own shaders for the flora, the lawn and the target ring (cmake/OpenGLShaders.cmake writes them
 // for GLSL 3.30 and GLSL ES 3.00). Their clip space is the RHI's, so each vertex shader's main is called by one that
-// turns it to this module's.
+// turns it to this module's. The sky's scattering and the sun shafts are marched at each pixel, as with Direct3D 12: no
+// table and no quarter-size pass here.
 #define HAILSTONE_SHARED_SHADER                                                                                        \
     "#version 330 core\n#define HAILSTONE_OPENGL\n#define HAILSTONE_CONVENTIONAL_DEPTH\n"                              \
-    "#define HAILSTONE_DISPLAY_CLASSIC\n"
+    "#define HAILSTONE_DISPLAY_CLASSIC\n#define HAILSTONE_SKY_MARCH_ONLY\n#define HAILSTONE_SHAFT_MARCH\n"
 #define HAILSTONE_SHARED_VERTEX HAILSTONE_SHARED_SHADER                                                                \
     "vec4 unpack_unorm4x8(uint v) {\n"                                                                                 \
     "    return vec4(v & 255u, (v >> 8) & 255u, (v >> 16) & 255u, v >> 24) / 255.0;\n"                                 \
@@ -519,6 +520,10 @@ struct Renderer {
     static Buffer upload_buffer(void* self, BufferKind kind, const void* data, std::uint64_t bytes, Error& error) {
         auto& r = *static_cast<Renderer*>(self);
         if (!r.activate(error)) return {};
+        // A frame's buffer (FrameVertex, FrameIndex) is an ordinary one here, only hinted as streamed.
+        const bool frame = kind == BufferKind::FrameVertex || kind == BufferKind::FrameIndex;
+        if (kind == BufferKind::FrameVertex) kind = BufferKind::Vertex;
+        if (kind == BufferKind::FrameIndex) kind = BufferKind::Index;
         const auto stride = kind == BufferKind::Vertex ? sizeof(Vertex) : sizeof(std::uint32_t);
         if ((kind != BufferKind::Vertex && kind != BufferKind::Index) || !data || !bytes || bytes % stride ||
             bytes > static_cast<std::uint64_t>(std::numeric_limits<GLsizeiptr>::max())) {
@@ -535,7 +540,8 @@ struct Renderer {
             const GLenum slot = kWeb && kind == BufferKind::Index ? GL_ELEMENT_ARRAY_BUFFER : GL_ARRAY_BUFFER;
             if (slot == GL_ELEMENT_ARRAY_BUFFER) r.gl.BindVertexArray(0);
             r.gl.BindBuffer(slot, item.object);
-            r.gl.BufferData(slot, static_cast<GLsizeiptr>(bytes), data, GL_STATIC_DRAW);
+            r.gl.BufferData(slot, static_cast<GLsizeiptr>(bytes), data,
+                            frame ? GL_STREAM_DRAW : GL_STATIC_DRAW);
             if (r.check_often(error) == Status::Ok) return {id};
             release_buffer(self, {id});
         } catch (...) {

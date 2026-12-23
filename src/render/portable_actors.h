@@ -11,18 +11,41 @@
 
 #include <glm/glm.hpp>
 
+#include "game/view_distance.h"
+#include "render/actor_lamps.h"
 #include "render/actor_model.h"
+#include "render/portable_effects.h"
 #include "render/rhi.h"
 
-namespace hailstone::assets { struct AnimationClip; struct SequenceBlend; }
+namespace hailstone::assets { struct AnimationClip; struct SequenceBlend; struct PointLight; }
+namespace hailstone::core::frame_sections { class Lap; }
 
 namespace hailstone::render {
 
 class Renderer;
 struct ActorDraw;
+struct SceneLighting;
+
+// What the frame's characters are drawn with (PortableActors::finish), as Vulkan's ActorRenderer has it.
+struct ActorScene {
+    const SceneLighting* lighting = nullptr; // the frame's lighting, modern or classic; null: none drawn
+    game::ViewDistance view;                 // the fog
+    // Indices into the frame's draws: the opaque parts before draws[opaque_at], the blended and additive ones before
+    // draws[translucent_at] (rhi::Actors).
+    std::uint32_t opaque_at = 0, translucent_at = 0;
+    // After PortableEffects::compose: the sun's cascades and the reflection (none in the classic scene).
+    std::span<const PortableEffects::ShadowView> cascades;
+    std::optional<PortableEffects::MirrorView> mirror;
+    ActorLampLight lamps = ActorLampLight::Fast; // display.actor_lamps
+    int dye_boost = 0;                           // display.dye_boost, percent
+    bool materials = false;                      // the modern materials (SceneOptions::quality.materials)
+};
 
 // One per zone. The renderer must outlive the actors. Models, appearances and texture
-// pixels are prepared on a worker. Only the renderer thread creates and releases handles.
+// pixels are prepared on a worker. Only the renderer thread creates and releases handles. The characters are skinned on
+// the GPU and drawn by the module with the Vulkan renderer's actor shaders (rhi::Actors): each mesh goes up once, and
+// each frame its bones (render/actor_palette.h) and its parts (render/actor_parts.h). A module without rhi::Actors
+// (rhi::kDrawsActors: the OpenGL one) is given them as draws instead, skinned on the CPU (draws).
 class PortableActors {
 public:
     PortableActors(Renderer& renderer, std::shared_ptr<const assets::CharacterLibrary> library);
@@ -53,6 +76,8 @@ public:
     // names: the dressed mesh (its emitters and glows), whether it stands, whether it plays clip `code` and how far
     // in, and its whole body's clip with its time, loop, scale and the M2 sequence it blends out of.
     const assets::CharacterMesh* drawn_mesh(std::uint32_t id) const;
+    // How opaque it was drawn (ActorRenderer::drawn_alpha: its fade), 0 to 1; 0 when it was not.
+    float drawn_alpha(std::uint32_t id) const;
     // As render::ActorRenderer's: where the name hangs (the model's name bone), and a rider's head on its mount's
     // seat (false when it is not seated this frame).
     bool drawn_name_position(std::uint32_t id, glm::vec3& position) const;
@@ -65,14 +90,28 @@ public:
     bool spawn_pose(std::uint32_t id, SpawnPose& out) const;
     bool spawn_local_triangles(std::uint32_t id, std::vector<glm::vec3>& out) const;
 
-    // Absolute scene time. Submit the draws before the next append, which retires the
-    // previous frame's skinned vertex buffer.
-    void append(std::vector<rhi::Draw>& draws, const glm::mat4& view_proj, const glm::vec3& eye,
-                const game::WorldState& world, std::uint32_t hidden_id, double seconds, bool modern = false);
-    // Model tools only. Resolve explicit immutable meshes and materials synchronously, retaining
-    // their uploads for this batch. As with append, submit the draws before the next call.
-    void append_models(std::vector<rhi::Draw>& draws, const glm::mat4& view_proj,
-                       std::span<const ActorDraw> models, double seconds, bool modern);
+    // The shadow clip (ActorRenderer::set_shadow_reach): only characters within `reach` of `from` cast, and with the
+    // sun's shadows drawn (`sun`) those out of view within it are posed too. Unset: none out of view.
+    void set_shadow_reach(const glm::vec3& from, float reach, bool sun);
+    // The zone's lights (assets::Zone::lights), each frame: the characters' lamps' grid (render/light_grid.h), built
+    // again when they change.
+    void set_zone_lights(std::span<const assets::PointLight> lights);
+
+    // Absolute scene time: animates and poses the frame's characters. `lap`, when given, is marked as Vulkan's
+    // ActorRenderer steps are (client_app_vulkan.cpp): "actors animate_spawns" after the animation, "actors
+    // prepare_spawns" after the posing; the caller marks the rest.
+    void append(const glm::mat4& view_proj, const glm::vec3& eye, const game::WorldState& world,
+                std::uint32_t hidden_id, double seconds, core::frame_sections::Lap* lap = nullptr);
+    // Model tools only. Resolve explicit immutable meshes and materials synchronously.
+    void append_models(const glm::mat4& view_proj, const glm::vec3& eye, std::span<const ActorDraw> models,
+                       double seconds);
+    // After append, for a module that does not draw rhi::Actors (Renderer::draws_actors false: the OpenGL one): the
+    // characters as draws, skinned here on the CPU, appended to `draws`; their frame buffer is released by the next
+    // append, so submit them first. Nothing for a module that draws rhi::Actors.
+    void draws(std::vector<rhi::Draw>& draws, bool modern);
+    // After append: the frame's characters for the module, valid (with everything it points to) until the next append;
+    // null when none are drawn, or the module draws them as draws (above).
+    const rhi::Actors* finish(const ActorScene& scene);
     bool ready() const; // All requested looks settled, including absent models.
     std::size_t instances() const; // Visible actors emitted by the last append.
     void wait_idle(); // Loading tools and tests only. The next append collects completed work.

@@ -1,11 +1,15 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
 
+#include "game/view_distance.h"
+#include "render/portable_effects.h"
 #include "render/rhi.h"
 
 namespace hailstone::game { struct SceneLight; }
@@ -16,6 +20,31 @@ namespace hailstone::render {
 class Renderer;
 enum class ScenePass { Classic, Lit, Shadow, Reflection };
 struct FlyCamera;
+struct SceneLighting;
+struct ZoneRenderOptions;
+
+// A frame of the zone as the module draws it (PortableZone::finish, rhi::Zone), as the Vulkan renderer's ZoneRenderer
+// draws it: its lighting, view, places among the frame's draws, and the passes compose planned.
+struct PortableZoneScene {
+    // The frame's lighting (render/scene_lighting.h; the sun's cascades as the atlas holds them,
+    // PortableEffects::atlas_shadows). Its classic fields are replaced by set_scene_light's, as ZoneRenderer's are.
+    const SceneLighting* lighting = nullptr;
+    glm::mat4 view_proj{1.0f}; // the module's (scene_projection)
+    glm::vec3 eye{0.0f};
+    double seconds = 0.0;
+    game::ViewDistance view; // the fog
+    bool modern = false;
+    // The opaque runs before Frame::draws[opaque_at], the translucent ones (modern) before draws[translucent_at].
+    std::uint32_t opaque_at = 0, translucent_at = 0;
+    std::span<const PortableEffects::ShadowView> cascades; // PortableEffects::shadow_views
+    std::optional<PortableEffects::MirrorView> mirror;     // PortableEffects::mirror_view
+    // The scene options ZoneRenderer reads (SceneOptions::quality: materials, atmosphere, reflections), the clouds'
+    // shade drawn, a texture pack's relief, the flames left to the fire renderer, the full-bright view, the tree detail.
+    bool materials = false, atmosphere = false, reflections = false, cloud_shadows = false;
+    bool relief = true, hide_flames = false, unlit = false;
+    bool classic_smooth = false; // LightingMode::SmoothClassic (ZoneRenderer::set_classic_smooth)
+    float lod_scale = 1.0f;
+};
 
 // Convert the client's reverse depth projection to the RHI clip volume.
 glm::mat4 scene_projection(const FlyCamera& camera, int width, int height, float far_plane);
@@ -24,7 +53,10 @@ glm::mat4 scene_projection(const FlyCamera& camera, int width, int height, float
 // All module backends receive the same vertices, textures and draw order.
 class PortableZone {
 public:
-    PortableZone(Renderer& renderer, const assets::Zone& zone);
+    // With `gpu` (the build's options) and a module that draws the zone (rhi::kDrawsZone): the Vulkan renderer's
+    // build (render/zone_build.h) uploaded once, drawn by the module with its shaders from finish's rhi::Zone; append
+    // then adds nothing. Else the zone as draws (append), as every module drew it before.
+    PortableZone(Renderer& renderer, const assets::Zone& zone, const ZoneRenderOptions* gpu = nullptr);
     ~PortableZone();
     PortableZone(const PortableZone&) = delete;
     PortableZone& operator=(const PortableZone&) = delete;
@@ -32,10 +64,17 @@ public:
     void append(std::vector<rhi::Draw>& draws, const glm::mat4& view_projection, const glm::vec3& eye,
                 std::uint64_t time_ms, ScenePass pass = ScenePass::Classic);
     std::optional<float> water_height(const glm::mat4& view_projection, const glm::vec3& eye) const;
+    // The module draws this zone (the GPU path): give it finish's rhi::Zone.
+    bool draws_itself() const { return gpu_ != nullptr; }
+    // The frame's zone (the GPU path; null otherwise), valid until the next call.
+    const rhi::Zone* finish(const PortableZoneScene& scene);
+
+    struct Gpu;
 
 private:
     struct Data;
     std::unique_ptr<Data> data_;
+    std::unique_ptr<Gpu> gpu_;
 };
 
 } // namespace hailstone::render

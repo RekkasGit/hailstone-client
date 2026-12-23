@@ -565,7 +565,13 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   "Experimental rendering").
 - [x] An experimental OpenGL renderer for Windows and Linux, with the same fallback (docs/graphics.md "OpenGL").
 - [x] OpenGL: draw the grass and the target ring (`rhi::Flora`, `rhi::Rings`), in the browser too.
-- [ ] A Metal renderer (pull request #513), once macOS has a maintainer.
+- [x] An experimental Metal renderer for macOS, off by default (docs/graphics.md "Metal").
+- [ ] Metal: play with it on a Mac (docs/unknowns.md "Experimental rendering"), then decide whether macOS builds have it.
+- [ ] OpenGL and Metal: draw the characters as `rhi::Actors`. They are still skinned on the CPU
+  (`PortableActors::draws`), the one place left that does, until they have `rhi::kDrawsActors`. The shared shaders read
+  storage buffers, which OpenGL 3.3 does not have.
+- [ ] Metal: draw the grass and the target ring (`rhi::Flora`, `rhi::Rings`), lost when the plants moved from the draw
+  list into the module.
 - [ ] Compare the 21 recovered Dranik's Catacombs A banner placements and their lighting with a reference.
   - Open: heightmap lighting colour, glow maps in the classic look, moving-camera reflections with TAA.
 - [x] Experimental GPU zone colour draws, hierarchical depth culling and distance bands on single-sample prepass depth.

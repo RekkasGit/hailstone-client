@@ -12,6 +12,7 @@
 
 #include "assets/texture.h"
 #include "render/device_status.h"
+#include "render/texture_prepare.h"
 
 namespace hailstone::render {
 namespace {
@@ -29,14 +30,22 @@ std::size_t image_bytes(std::uint32_t w, std::uint32_t h) {
     throw std::runtime_error(message);
 }
 
+bool vertex_kind(rhi::BufferKind kind) {
+    return kind == rhi::BufferKind::Vertex || kind == rhi::BufferKind::FrameVertex;
+}
+
 struct Resource {
-    std::vector<std::byte> data;
+    std::vector<std::byte> data; // empty for a FrameVertex buffer
+    std::uint64_t bytes = 0;     // a buffer's
     std::uint32_t width = 0, height = 0; // A nonzero width denotes a texture.
     rhi::BufferKind kind = rhi::BufferKind::Vertex;
     std::uint64_t native = 0;
     bool material = false;
     std::uint32_t lowest = 0, highest = 0;
+    assets::Image image; // Renderer::image's, its levels in place of `data`
 };
+
+bool block_format(assets::PixelFormat format) { return format != assets::PixelFormat::RGBA8; }
 
 } // namespace
 
@@ -55,8 +64,32 @@ struct Renderer::State {
         create();
     }
 
+    static void upload_image(rhi::Device& target, Resource& r, rhi::Error& error) {
+        const assets::Image* image = &r.image;
+        const bool blocks = block_format(image->format);
+        assets::Image decoded;
+        // D3D12 takes a block format only when level zero is whole blocks; anything else is decoded first.
+        if (blocks && (!target.image || r.width % 4 || r.height % 4)) {
+            decoded = assets::to_rgba8(*image);
+            image = &decoded;
+        }
+        std::array<const std::uint8_t*, 32> levels{};
+        for (std::size_t i = 0; i < image->mips.size(); ++i)
+            levels[i] = reinterpret_cast<const std::uint8_t*>(image->mips[i].data());
+        const auto count = static_cast<std::uint32_t>(image->mips.size());
+        if (target.image)
+            r.native = target.image(target.self, static_cast<rhi::TextureFormat>(image->format), r.width, r.height,
+                                    levels.data(), count, error).id;
+        else if (count > 1 && target.mipped_texture)
+            r.native = target.mipped_texture(target.self, r.width, r.height, levels.data(), count, error).id;
+        else
+            r.native = target.texture(target.self, r.width, r.height, levels[0], error).id;
+    }
+
     static void upload(rhi::Device& target, Resource& r, rhi::Error& error) {
-        if (r.material && target.mipped_texture && (r.width > 1 || r.height > 1)) {
+        if (!r.image.mips.empty()) {
+            upload_image(target, r, error);
+        } else if (r.material && target.mipped_texture && (r.width > 1 || r.height > 1)) {
             // Use the same linear-light filter and cutout coverage as full Vulkan.
             // Retain only level zero for a device restart.
             assets::Image image;
@@ -72,9 +105,32 @@ struct Renderer::State {
         } else if (r.width) {
             const auto* pixels = reinterpret_cast<const std::uint8_t*>(r.data.data());
             r.native = target.texture(target.self, r.width, r.height, pixels, error).id;
+        } else if (r.data.empty()) {
+            // A frame's vertices, not kept: zeros draw nothing until the next frame replaces them.
+            const std::vector<std::byte> zeros(static_cast<std::size_t>(r.bytes));
+            r.native = target.buffer(target.self, r.kind, zeros.data(), r.bytes, error).id;
         } else {
             r.native = target.buffer(target.self, r.kind, r.data.data(), r.data.size(), error).id;
         }
+    }
+
+    // As add, but uploading `bytes` without keeping them (a frame's vertices).
+    std::uint64_t add_unkept(Resource r, std::span<const std::byte> bytes) {
+        if (!device && loss.empty()) throw DeviceLost("Renderer device is unavailable");
+        auto it = resources.emplace(next++, std::move(r)).first;
+        if (!loss.empty()) return it->first;
+        rhi::Error error{};
+        it->second.native = device->buffer(device->self, it->second.kind, bytes.data(), bytes.size(), error).id;
+        if (!it->second.native) {
+            // As add: a lost device keeps the handle (replayed as zeros) for the client's recovery.
+            if (error.status == rhi::Status::DeviceLost && defer_recovery) {
+                loss = "Device lost uploading renderer frame buffer";
+                return it->first;
+            }
+            resources.erase(it);
+            fail("Uploading renderer frame buffer", error);
+        }
+        return it->first;
     }
 
     void create() {
@@ -146,21 +202,261 @@ struct Renderer::State {
         return &flora_commands;
     }
 
+    // The characters' parts and textures, as the device names them, after the checks present made.
+    rhi::Actors actor_commands{};
+    std::vector<rhi::ActorPart> actor_parts;
+    std::vector<rhi::Texture> actor_textures;
+    const rhi::Actors* record(const rhi::Actors* actors) {
+        if (!actors || !actors->part_count) return nullptr;
+        actor_commands = *actors;
+        actor_parts.assign(actors->parts, actors->parts + actors->part_count);
+        for (auto& part : actor_parts) {
+            part.vertices.id = resources.at(part.vertices.id).native;
+            part.indices.id = resources.at(part.indices.id).native;
+        }
+        actor_textures.assign(actors->textures, actors->textures + actors->texture_count);
+        for (auto& texture : actor_textures) texture.id = resources.at(texture.id).native;
+        for (auto& buffer : actor_commands.grid)
+            if (buffer.id) buffer.id = resources.at(buffer.id).native;
+        actor_commands.parts = actor_parts.data();
+        actor_commands.textures = actor_textures.data();
+        return &actor_commands;
+    }
+
+    // Whether `actors` is a frame's characters the device can draw: its buffers and textures live and of their kinds,
+    // its parts' index ranges and vertices in their buffers, its records and ranges within their counts.
+    bool valid(const rhi::Actors& a, std::size_t draws, const rhi::Effects* effects) const {
+        using A = rhi::Actors;
+        const auto buffer = [&](rhi::Buffer b, rhi::BufferKind kind) -> const Resource* {
+            const auto it = resources.find(b.id);
+            return it != resources.end() && !it->second.width && it->second.kind == kind ? &it->second : nullptr;
+        };
+        const auto range = [&](const rhi::ActorRange& r) { return std::uint64_t{r.first} + r.count <= a.part_count; };
+        if (!a.parts || !a.bones || !a.bone_bytes || a.bone_bytes % A::kBoneBytes ||
+            a.bone_bytes > std::uint64_t{A::kBoneBytes} * A::kMaxBones || !a.lighting || !a.lighting_bytes ||
+            a.lighting_bytes % 16 || (a.lamps && (!a.lamp_bytes || a.lamp_bytes % 4)) || !a.views ||
+            !a.view_count || a.view_count > A::kMaxViews || !a.textures || !a.texture_count ||
+            a.texture_count > A::kMaxTextures || a.opaque_at > draws || a.translucent_at > draws ||
+            a.opaque_at > a.translucent_at || !range(a.opaque) || !range(a.translucent) || !range(a.mirror) ||
+            a.cascade_count > A::kMaxCascades || (a.mirror.count && !effects) ||
+            (a.cascade_count && (!effects || !effects->shadow_size)))
+            return false;
+        if (a.grid[0].id) {
+            for (const auto& g : a.grid)
+                if (!buffer(g, rhi::BufferKind::Raw)) return false;
+            if (!a.lamp_shadows || !a.lamp_shadow_bytes || a.lamp_shadow_bytes % 4 || !a.lamp_constants ||
+                !a.lamp_constant_bytes || a.lamp_constant_bytes % 16)
+                return false;
+        } else if (a.grid[1].id || a.grid[2].id) {
+            return false;
+        }
+        for (std::uint32_t i = 0; i < a.cascade_count; ++i) {
+            const auto& c = a.cascades[i];
+            if (!range(c.parts) || std::uint64_t{c.x} + c.width > effects->shadow_size ||
+                std::uint64_t{c.y} + c.height > effects->shadow_size)
+                return false;
+        }
+        for (std::uint32_t i = 0; i < a.texture_count; ++i) {
+            const auto it = resources.find(a.textures[i].id);
+            if (it == resources.end() || !it->second.width) return false;
+        }
+        for (std::uint32_t i = 0; i < a.part_count; ++i) {
+            const auto& part = a.parts[i];
+            const auto* v = buffer(part.vertices, rhi::BufferKind::Raw);
+            const auto* x = buffer(part.indices, rhi::BufferKind::Index);
+            if (!v || !x || part.view >= a.view_count || part.pass > 2 || part.two_sided > 1 || part.front_ccw > 1 ||
+                v->bytes % A::kVertexBytes ||
+                std::uint64_t{part.first_index} + part.index_count > x->data.size() / sizeof(std::uint32_t))
+                return false;
+            // As a draw's: the whole buffer's bounds prove most parts, a part's own indices the rest.
+            const auto count = v->bytes / A::kVertexBytes;
+            if (x->highest >= count) {
+                for (std::size_t j = 0; j < part.index_count; ++j) {
+                    std::uint32_t index;
+                    std::memcpy(&index, x->data.data() + (part.first_index + j) * sizeof(index), sizeof(index));
+                    if (index >= count) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    // The zone's buffers and textures, as the device names them, after the checks present made.
+    rhi::Zone zone_commands{};
+    std::vector<rhi::Texture> zone_textures;
+    const rhi::Zone* record(const rhi::Zone* zone) {
+        if (!zone || !zone->run_count) return nullptr;
+        zone_commands = *zone;
+        for (auto* b : {&zone_commands.vertices, &zone_commands.instances, &zone_commands.indices})
+            b->id = resources.at(b->id).native;
+        for (auto& buffer : zone_commands.grid)
+            if (buffer.id) buffer.id = resources.at(buffer.id).native;
+        zone_textures.assign(zone->textures, zone->textures + zone->texture_count);
+        for (auto& texture : zone_textures) texture.id = resources.at(texture.id).native;
+        zone_commands.textures = zone_textures.data();
+        return &zone_commands;
+    }
+
+    // Whether `z` is a frame's zone the device can draw: its buffers and textures live and of their kinds, its runs'
+    // indices, vertices and instances in their buffers, its blocks and ranges within their limits.
+    bool valid(const rhi::Zone& z, std::size_t draws, const rhi::Effects* effects) const {
+        using Z = rhi::Zone;
+        const auto buffer = [&](rhi::Buffer b, rhi::BufferKind kind) -> const Resource* {
+            const auto it = resources.find(b.id);
+            return it != resources.end() && !it->second.width && it->second.kind == kind ? &it->second : nullptr;
+        };
+        const auto range = [&](const rhi::ZoneRange& r) { return std::uint64_t{r.first} + r.count <= z.run_count; };
+        const auto* v = buffer(z.vertices, rhi::BufferKind::Raw);
+        const auto* n = buffer(z.instances, rhi::BufferKind::Raw);
+        const auto* x = buffer(z.indices, rhi::BufferKind::Index);
+        if (!v || !n || !x || !v->bytes || v->bytes % Z::kVertexBytes || !n->bytes || n->bytes % Z::kInstanceBytes ||
+            !z.runs || !z.scene || !z.scene_bytes || z.scene_bytes % 16 || z.scene_bytes > Z::kMaxSceneBytes ||
+            (z.motions && (!z.motion_bytes || z.motion_bytes % 16)) || !z.textures || !z.texture_count ||
+            z.texture_count > Z::kMaxTextures || z.opaque_at > draws || z.translucent_at > draws ||
+            z.opaque_at > z.translucent_at || !range(z.opaque) || !range(z.translucent) || !range(z.mirror) ||
+            z.water_copies > 1 || z.cascade_count > Z::kMaxCascades || (z.mirror.count && !effects) ||
+            z.mirror_slot >= z.texture_count || (z.cascade_count && (!effects || !effects->shadow_size)) ||
+            (z.cascade_count && (!z.caster_scene || !z.caster_scene_bytes || z.caster_scene_bytes % 16 ||
+                                 z.caster_scene_bytes > Z::kMaxSceneBytes)))
+            return false;
+        if (z.grid[0].id) {
+            for (const auto& g : z.grid)
+                if (!buffer(g, rhi::BufferKind::Raw)) return false;
+            if (!z.lamp_shadows || !z.lamp_shadow_bytes || z.lamp_shadow_bytes % 4 || !z.lamp_constants ||
+                !z.lamp_constant_bytes || z.lamp_constant_bytes % 16)
+                return false;
+        } else if (z.grid[1].id || z.grid[2].id) {
+            return false;
+        }
+        for (std::uint32_t i = 0; i < z.cascade_count; ++i) {
+            const auto& c = z.cascades[i];
+            if (!range(c.runs) || std::uint64_t{c.x} + c.width > effects->shadow_size ||
+                std::uint64_t{c.y} + c.height > effects->shadow_size)
+                return false;
+        }
+        for (std::uint32_t i = 0; i < z.texture_count; ++i) {
+            const auto it = resources.find(z.textures[i].id);
+            if (it == resources.end() || !it->second.width) return false;
+        }
+        const auto vertices = v->bytes / Z::kVertexBytes, instances = n->bytes / Z::kInstanceBytes;
+        const auto indices = x->data.size() / sizeof(std::uint32_t);
+        for (std::uint32_t i = 0; i < z.run_count; ++i) {
+            const auto& r = z.runs[i];
+            if (r.pass > 2 || r.two_sided > 1 || r.front_ccw > 1 || !r.instance_count ||
+                std::uint64_t{r.first_index} + r.index_count > indices ||
+                std::uint64_t{r.first_instance} + r.instance_count > instances)
+                return false;
+            // As a draw's: the whole buffer's bounds prove most runs, a run's own indices the rest.
+            if (x->highest >= vertices) {
+                for (std::size_t j = 0; j < r.index_count; ++j) {
+                    std::uint32_t index;
+                    std::memcpy(&index, x->data.data() + (r.first_index + j) * sizeof(index), sizeof(index));
+                    if (index >= vertices) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    // The objects' parts, buffers and textures, as the device names them, after the checks present made.
+    rhi::Objects object_commands{};
+    std::vector<rhi::ObjectPart> object_parts;
+    std::vector<rhi::Texture> object_textures;
+    const rhi::Objects* record(const rhi::Objects* objects) {
+        if (!objects || !objects->part_count) return nullptr;
+        object_commands = *objects;
+        object_parts.assign(objects->parts, objects->parts + objects->part_count);
+        for (auto& part : object_parts) {
+            part.vertices.id = resources.at(part.vertices.id).native;
+            part.indices.id = resources.at(part.indices.id).native;
+        }
+        object_textures.assign(objects->textures, objects->textures + objects->texture_count);
+        for (auto& texture : object_textures) texture.id = resources.at(texture.id).native;
+        for (auto& buffer : object_commands.grid)
+            if (buffer.id) buffer.id = resources.at(buffer.id).native;
+        object_commands.parts = object_parts.data();
+        object_commands.textures = object_textures.data();
+        return &object_commands;
+    }
+
+    // Whether `o` is a frame's objects the device can draw: its buffers and textures live and of their kinds, its
+    // parts' indices and vertices in their buffers, the matrices and texture slots their push blocks name within the
+    // frame's, its blocks and ranges within their limits.
+    bool valid(const rhi::Objects& o, std::size_t draws, const rhi::Effects* effects) const {
+        using O = rhi::Objects;
+        const auto buffer = [&](rhi::Buffer b, rhi::BufferKind kind) -> const Resource* {
+            const auto it = resources.find(b.id);
+            return it != resources.end() && !it->second.width && it->second.kind == kind ? &it->second : nullptr;
+        };
+        const auto range = [&](const rhi::ObjectRange& r) { return std::uint64_t{r.first} + r.count <= o.part_count; };
+        if (!o.parts || !o.matrices || !o.matrix_bytes || o.matrix_bytes % O::kMatrixBytes ||
+            o.matrix_bytes > std::uint64_t{O::kMatrixBytes} * O::kMaxInstances || !o.lighting || !o.lighting_bytes ||
+            o.lighting_bytes % 16 || !o.textures || !o.texture_count || o.texture_count > O::kMaxTextures ||
+            o.opaque_at > draws || o.translucent_at > draws || o.opaque_at > o.translucent_at || !range(o.opaque) ||
+            !range(o.translucent) || !range(o.mirror) || o.cascade_count > O::kMaxCascades ||
+            (o.mirror.count && !effects) ||
+            (o.cascade_count && (!effects || !effects->shadow_size)))
+            return false;
+        if (o.grid[0].id) {
+            for (const auto& g : o.grid)
+                if (!buffer(g, rhi::BufferKind::Raw)) return false;
+            if (!o.lamp_shadows || !o.lamp_shadow_bytes || o.lamp_shadow_bytes % 4 || !o.lamp_constants ||
+                !o.lamp_constant_bytes || o.lamp_constant_bytes % 16)
+                return false;
+        } else if (o.grid[1].id || o.grid[2].id) {
+            return false;
+        }
+        for (std::uint32_t i = 0; i < o.cascade_count; ++i) {
+            const auto& c = o.cascades[i];
+            if (!range(c.parts) || std::uint64_t{c.x} + c.width > effects->shadow_size ||
+                std::uint64_t{c.y} + c.height > effects->shadow_size)
+                return false;
+        }
+        for (std::uint32_t i = 0; i < o.texture_count; ++i) {
+            const auto it = resources.find(o.textures[i].id);
+            if (it == resources.end() || !it->second.width) return false;
+        }
+        const auto matrices = o.matrix_bytes / O::kMatrixBytes;
+        const auto slot = [&](std::uint32_t word) {
+            return (word & 0xffffu) < o.texture_count && (word >> 16) < o.texture_count;
+        };
+        for (std::uint32_t i = 0; i < o.part_count; ++i) {
+            const auto& part = o.parts[i];
+            const auto* v = buffer(part.vertices, rhi::BufferKind::Raw);
+            const auto* x = buffer(part.indices, rhi::BufferKind::Index);
+            if (!v || !x || !v->bytes || v->bytes % O::kVertexBytes || part.pass > 2 || part.two_sided > 1 ||
+                part.front_ccw > 1 || part.push[O::kPushInstance] >= matrices || !slot(part.push[O::kPushTexture]) ||
+                !slot(part.push[O::kPushMaps]) ||
+                std::uint64_t{part.first_index} + part.index_count > x->data.size() / sizeof(std::uint32_t))
+                return false;
+            // As a draw's: the whole buffer's bounds prove most parts, a part's own indices the rest.
+            const auto count = v->bytes / O::kVertexBytes;
+            if (x->highest >= count) {
+                for (std::size_t j = 0; j < part.index_count; ++j) {
+                    std::uint32_t index;
+                    std::memcpy(&index, x->data.data() + (part.first_index + j) * sizeof(index), sizeof(index));
+                    if (index >= count) return false;
+                }
+            }
+        }
+        return true;
+    }
+
     void record(std::span<const rhi::Draw> draws) {
         commands.assign(draws.begin(), draws.end());
         for (auto& d : commands) {
             const auto& v = resources.at(d.vertices.id);
             const auto& i = resources.at(d.indices.id);
             const auto& t = resources.at(d.texture.id);
-            if (v.width || i.width || !t.width || v.kind != rhi::BufferKind::Vertex ||
-                i.kind != rhi::BufferKind::Index || d.blend > rhi::Blend::Overlay ||
+            if (v.width || i.width || !t.width || !vertex_kind(v.kind) || vertex_kind(i.kind) ||
+                d.blend > rhi::Blend::Overlay ||
                 std::uint64_t(d.first_index) + d.index_count > i.data.size() / sizeof(std::uint32_t))
                 throw std::invalid_argument("Invalid renderer draw");
             // Bounds for an entire mesh normally prove every sub-draw. For a sub-mesh
             // with a signed base vertex, check only its own range if needed.
             const auto fits = [&](std::uint32_t index) {
                 const auto actual = std::int64_t(index) + d.vertex_offset;
-                return actual >= 0 && static_cast<std::size_t>(actual) < v.data.size() / sizeof(rhi::Vertex);
+                return actual >= 0 && static_cast<std::uint64_t>(actual) < v.bytes / sizeof(rhi::Vertex);
             };
             if (!fits(i.lowest) || !fits(i.highest)) {
                 for (std::size_t j = 0; j < d.index_count; ++j) {
@@ -180,11 +476,15 @@ Renderer::Renderer(const rhi::Backend& backend, const rhi::DeviceOptions& option
     : state_(std::make_unique<State>(backend, options)) {}
 Renderer::~Renderer() = default;
 std::string_view Renderer::name() const { return state_->backend.name; }
+bool Renderer::draws_actors() const { return (state_->backend.features & rhi::kDrawsActors) != 0; }
+bool Renderer::draws_zone() const { return (state_->backend.features & rhi::kDrawsZone) != 0; }
+bool Renderer::draws_objects() const { return (state_->backend.features & rhi::kDrawsObjects) != 0; }
 
 rhi::Buffer Renderer::buffer(rhi::BufferKind kind, std::span<const std::byte> bytes) {
     if (bytes.empty()) throw std::invalid_argument("Empty renderer buffer");
     Resource r;
     r.kind = kind;
+    r.bytes = bytes.size();
     r.data.assign(bytes.begin(), bytes.end());
     return {state_->add(std::move(r))};
 }
@@ -198,6 +498,27 @@ rhi::Buffer Renderer::indices(std::span<const std::uint32_t> data) {
     resource.lowest = *bounds.first;
     resource.highest = *bounds.second;
     return handle;
+}
+rhi::Buffer Renderer::frame_vertices(std::span<const rhi::Vertex> data) {
+    if (data.empty()) throw std::invalid_argument("Empty renderer buffer");
+    Resource r;
+    r.kind = rhi::BufferKind::FrameVertex;
+    r.bytes = data.size_bytes();
+    return {state_->add_unkept(std::move(r), std::as_bytes(data))};
+}
+rhi::Buffer Renderer::frame_indices(std::span<const std::uint32_t> data) {
+    // The indices are kept: a draw's bounds are checked against them (record), and they are few.
+    const auto handle = buffer(rhi::BufferKind::FrameIndex, std::as_bytes(data));
+    auto& resource = state_->resources.at(handle.id);
+    const auto bounds = std::minmax_element(data.begin(), data.end());
+    resource.lowest = *bounds.first;
+    resource.highest = *bounds.second;
+    return handle;
+}
+
+rhi::Buffer Renderer::raw(std::span<const std::byte> bytes) {
+    if (bytes.size() % 4) throw std::invalid_argument("Renderer raw buffer is not whole words");
+    return buffer(rhi::BufferKind::Raw, bytes);
 }
 
 rhi::Texture Renderer::texture(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba) {
@@ -215,6 +536,15 @@ rhi::Texture Renderer::material_texture(std::uint32_t width, std::uint32_t heigh
     r.height = height;
     r.material = true;
     r.data.assign(rgba.begin(), rgba.end());
+    return {state_->add(std::move(r))};
+}
+rhi::Texture Renderer::image(const assets::Image& image) {
+    if (!texture_image_complete(image)) throw std::invalid_argument("Incomplete renderer image");
+    static_assert(static_cast<std::uint32_t>(assets::PixelFormat::BC7) == static_cast<std::uint32_t>(rhi::TextureFormat::BC7));
+    Resource r;
+    r.width = image.width;
+    r.height = image.height;
+    r.image = image;
     return {state_->add(std::move(r))};
 }
 bool Renderer::has_texture(rhi::Texture texture) const {
@@ -241,7 +571,8 @@ const std::string& Renderer::device_lost_reason() const { return state_->loss; }
 
 bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<const rhi::Draw> draws,
                        const float (&clear)[4], std::span<std::uint8_t> capture, const rhi::Effects* effects,
-                       const rhi::Rings* rings, const rhi::Flora* flora) {
+                       const rhi::Rings* rings, const rhi::Flora* flora, const rhi::Actors* actors,
+                       const rhi::Zone* zone, const rhi::Objects* objects) {
     if (!width || !height) return false;
     if (draws.size() > std::numeric_limits<std::uint32_t>::max() ||
         (!capture.empty() && capture.size() != image_bytes(width, height)))
@@ -277,6 +608,12 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         }
         if (!valid) throw std::invalid_argument("Invalid renderer flora");
     }
+    if (actors && actors->part_count && (!draws_actors() || !s.valid(*actors, draws.size(), effects)))
+        throw std::invalid_argument("Invalid renderer actors");
+    if (zone && zone->run_count && (!draws_zone() || !s.valid(*zone, draws.size(), effects)))
+        throw std::invalid_argument("Invalid renderer zone");
+    if (objects && objects->part_count && (!draws_objects() || !s.valid(*objects, draws.size(), effects)))
+        throw std::invalid_argument("Invalid renderer objects");
     frame.effects = effects;
     frame.rings = rings && rings->count ? rings : nullptr;
     frame.msaa = msaa_;
@@ -291,6 +628,9 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         s.record(draws);
         frame.draws = s.commands.data();
         frame.flora = s.record(flora);
+        frame.actors = s.record(actors);
+        frame.zone = s.record(zone);
+        frame.objects = s.record(objects);
         rhi::Error error{};
         const auto result = s.device->submit(s.device->self, frame, error);
         if (result == rhi::Status::Ok) return true;

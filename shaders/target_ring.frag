@@ -49,6 +49,7 @@ const float kTau = 6.28318530718;
 #endif
 
 vec3 to_linear(vec3 c) {
+    c = max(c, vec3(0.0)); // as lighting.glsl's; FXC warns of a pow of a negative value (X3571) without it
     return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
 }
 

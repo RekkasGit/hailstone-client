@@ -1,15 +1,16 @@
 #pragma once
 
-// The interface of a renderer module that takes the scene as one list of draws (Direct3D 12, OpenGL). The host works out the
-// list (render/portable_*.h) and owns the window, paths and memory passed to a call. No STL containers, driver objects
-// or exceptions cross the boundary. The module still belongs to one build (renderer_module.h).
+// rhi: the render hardware interface, the usual name for this layer. The interface of a renderer module that takes
+// the scene as one list of draws (Direct3D 12, OpenGL, Metal). The host works out the list (render/portable_*.h) and owns
+// the window, paths and memory passed to a call. No STL containers, driver objects or exceptions cross the boundary.
+// The module still belongs to one build (renderer_module.h).
 
 #include <cstdint>
 #include <type_traits>
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 8; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 16; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -19,7 +20,14 @@ struct Error {
     Status status = Status::Failed;
 };
 static_assert(sizeof(Error) == 512);
-enum class BufferKind : std::uint32_t { Vertex, Index };
+// FrameVertex and FrameIndex are made again each frame (particles, the UI): the module may draw them from the memory it
+// copied them to, with no copy of its own on the GPU. Like any buffer they stay valid until released. Raw is bytes the
+// module's shaders read as they are (a multiple of four): a character mesh's vertices (render::ActorVertex,
+// Actors::kVertexBytes each), the zone's light grid (Actors::grid).
+enum class BufferKind : std::uint32_t { Vertex, Index, FrameVertex, FrameIndex, Raw };
+// An image's pixels (Device::image): RGBA8, or a block format of 4x4 texels, each level rows of blocks, tightly packed
+// (BC1 and BC4 eight bytes a block, the others sixteen). The values are assets::PixelFormat's.
+enum class TextureFormat : std::uint32_t { RGBA8, BC1, BC2, BC3, BC4, BC5, BC7 };
 enum class Blend : std::uint32_t { Opaque, Cutout, Alpha, Additive, Overlay };
 
 struct DeviceOptions {
@@ -133,13 +141,13 @@ static_assert(sizeof(Ring) == 64 && std::is_trivially_copyable_v<Rings>);
 // lawn.frag, as the Vulkan renderer draws them (render/flora_renderer.h): opaque, writing depth, after the opaque
 // characters and the rings at the same place. The host chooses the plants (render::FloraSelection); the module draws.
 struct FloraDraw {
-    std::uint32_t lawn = 0;     // 0: the pictured plants (flora.vert); 1: a lawn level (lawn.vert)
+    std::uint32_t lawn = 0;     // 0: the pictured plants (flora.vert); 1: a lawn step (lawn.vert)
     std::uint32_t vertices = 0; // each instance's
     std::uint32_t first = 0, count = 0; // instances
     float lod[4]{};             // the push block's lod for a lawn level (render::FloraPush)
 };
 struct Flora {
-    static constexpr std::uint32_t kMaxTextures = 64, kMaxDraws = 4, kPlantBytes = 40;
+    static constexpr std::uint32_t kMaxTextures = 64, kMaxDraws = 10, kPlantBytes = 40;
     const void* lighting = nullptr; // render::SceneLighting (shaders/lighting.glsl's std430 layout)
     std::uint32_t lighting_bytes = 0;
     const void* frame = nullptr;    // render::FloraFrame; with `coverage`, the module puts its scene's sample count
@@ -157,6 +165,196 @@ struct Flora {
 };
 static_assert(std::is_trivially_copyable_v<Flora>);
 
+// The characters (render/actor_parts.h, render/portable_actors.h), skinned on the GPU and drawn by the module with the
+// Vulkan renderer's actor shaders (actor.vert / actor.frag, actor_shadow.*, actor_mirror.*), as its ActorRenderer draws
+// them: each part one draw with its push block, of a view's record. The host poses the bones and picks the parts and
+// their order; the module draws. Everything is borrowed until submit returns.
+struct ActorPart {
+    Buffer vertices;            // BufferKind::Raw: render::ActorVertex, Actors::kVertexBytes each
+    Buffer indices;             // BufferKind::Index
+    std::uint32_t first_index = 0, index_count = 0;
+    std::uint32_t push[8]{};    // render::ActorPush (actor_view.glsl's push block)
+    std::uint32_t view = 0;     // its record in Actors::views
+    // The pipeline: 0 opaque (depth written), 1 blended, 2 additive. The shadow and mirror ranges draw theirs.
+    std::uint32_t pass = 0;
+    std::uint32_t two_sided = 0; // the scene's: no culling; else the back faces culled
+    std::uint32_t front_ccw = 0; // the front faces wound counter-clockwise (an EQG model's), else clockwise
+};
+struct ActorRange {
+    std::uint32_t first = 0, count = 0; // into Actors::parts
+};
+// A sun cascade's casters, drawn with its view into the shadow atlas within its scissor (top-left atlas pixels), as the
+// host draws the zone's casters there (Effects::shadow_size).
+struct ActorCascade {
+    ActorRange parts;
+    std::uint32_t x = 0, y = 0, width = 0, height = 0;
+};
+struct Actors {
+    static constexpr std::uint32_t kVertexBytes = 68, kViewBytes = 112, kBoneBytes = 64;
+    static constexpr std::uint32_t kMaxViews = 128, kMaxTextures = 4096, kMaxCascades = 4, kMaxBones = 65536;
+    const void* bones = nullptr;     // the frame's bone matrices (render::ActorPalette), kBoneBytes each
+    std::uint32_t bone_bytes = 0;
+    const void* lighting = nullptr;  // render::SceneLighting and the frame's surface table (render::ActorSurfaceTable)
+    std::uint32_t lighting_bytes = 0;
+    // Character Lamp Light's records (render/actor_lamps.h, kActorLampBufferBytes at most); null: none, the exact
+    // pipelines (every lamp at every pixel).
+    const void* lamps = nullptr;
+    std::uint32_t lamp_bytes = 0;
+    // The zone's light grid (render/light_grid.h, shaders/light_grid.glsl): its lights, cells and light numbers as
+    // BufferKind::Raw, and this frame's shadow entry of each light (int32, -1 none) and lamp constants
+    // (render::actor_lamp_constants). grid[0] 0: no grid (the shader then reads no lamps).
+    Buffer grid[3]{};
+    const void* lamp_shadows = nullptr;
+    std::uint32_t lamp_shadow_bytes = 0;
+    const void* lamp_constants = nullptr;
+    std::uint32_t lamp_constant_bytes = 0;
+    const void* views = nullptr;     // render::ActorView, kViewBytes each
+    std::uint32_t view_count = 0;
+    const Texture* textures = nullptr; // by slot (actor.frag's images); slot 0 drawn for a missing texture
+    std::uint32_t texture_count = 0;
+    const ActorPart* parts = nullptr;
+    std::uint32_t part_count = 0;
+    // The scene's parts: the opaque ones before Frame::draws[opaque_at], the blended and additive ones in their order
+    // before draws[translucent_at] (Frame::count: after the last; the module draws them before water and the first
+    // Overlay in any case). At one index: the rings' depth copy, the opaque parts, the rings, the flora, then the rest.
+    ActorRange opaque, translucent;
+    std::uint32_t opaque_at = 0, translucent_at = 0;
+    // The sun's shadow (with Effects::shadow_size) and the reflection (with Frame::effects: drawn when any of the
+    // world, the zone or the characters reflects), drawn with the shadow and mirror pipelines.
+    ActorCascade cascades[kMaxCascades]{};
+    std::uint32_t cascade_count = 0;
+    ActorRange mirror;
+};
+static_assert(sizeof(ActorPart) == 72 && std::is_trivially_copyable_v<Actors>);
+
+// The zone, drawn with the Vulkan renderer's zone shaders (shaders/zone.vert, zone.frag; zone_shadow.*, zone_mirror.*)
+// by a module with kDrawsZone: its geometry as the host built it (render/zone_build.h) and the frame's runs as the
+// host planned them (render/zone_draw_plan.h). A run is one indexed, instanced draw call.
+struct ZoneRun {
+    std::uint32_t first_index = 0, index_count = 0, first_instance = 0, instance_count = 1;
+    // The push block: render::ZonePush (zone.frag's) for a scene run, render::zone_shadow_push's for a cascade's, the
+    // mirror's (its view, plane and slot, daylight) for the reflection's.
+    std::uint32_t push[32]{};
+    std::uint32_t pass = 0; // the scene's pipeline: 0 opaque (depth written), 1 blended, 2 additive
+    std::uint32_t two_sided = 0; // no culling; else the back faces culled
+    std::uint32_t front_ccw = 0; // the front faces wound counter-clockwise (the EQG meshes'), else clockwise
+    std::uint32_t reserved = 0;
+};
+struct ZoneRange {
+    std::uint32_t first = 0, count = 0; // into Zone::runs
+};
+// A sun cascade's casters (zone_shadow.vert reads the cascade's matrix from the scene block, push tex2.w its number),
+// drawn into the shadow atlas within its scissor (top-left atlas pixels), as Actors::cascades.
+struct ZoneCascade {
+    ZoneRange runs;
+    std::uint32_t x = 0, y = 0, width = 0, height = 0;
+};
+struct Zone {
+    static constexpr std::uint32_t kVertexBytes = 60, kInstanceBytes = 112; // render::ZoneGpuVertex, ZoneGpuInstance
+    static constexpr std::uint32_t kMaxTextures = 4096, kMaxCascades = 4, kMaxSceneBytes = 65536;
+    Buffer vertices;  // BufferKind::Raw, kVertexBytes each
+    Buffer instances; // BufferKind::Raw, kInstanceBytes each: the identity first, then the instanced placements
+    Buffer indices;   // BufferKind::Index
+    // zone.vert / zone.frag's Scene block (std140: view_proj, fog colour, fog, camera, render::SceneLighting), a
+    // multiple of 16 bytes.
+    const void* scene = nullptr;
+    std::uint32_t scene_bytes = 0;
+    // The cascades' runs' Scene block, as `scene` but for the casters' matrices (shadow_view_proj each cascade's moved
+    // into its quarter of the atlas, as the host's casters are drawn there; `scene` holds the atlas's lookups). Null
+    // with no cascades.
+    const void* caster_scene = nullptr;
+    std::uint32_t caster_scene_bytes = 0;
+    // The animated objects' motion rows (shaders/zone_motion.glsl: each motion's 3 x 4 rows now, then a frame ago);
+    // null: none move.
+    const void* motions = nullptr;
+    std::uint32_t motion_bytes = 0;
+    // The zone's light grid, as Actors::grid with its lamp shadows and constants.
+    Buffer grid[3]{};
+    const void* lamp_shadows = nullptr;
+    std::uint32_t lamp_shadow_bytes = 0;
+    const void* lamp_constants = nullptr;
+    std::uint32_t lamp_constant_bytes = 0;
+    const Texture* textures = nullptr; // by slot (zone.frag's images), slot 0 white
+    std::uint32_t texture_count = 0;
+    const ZoneRun* runs = nullptr;
+    std::uint32_t run_count = 0;
+    // The scene's runs: the opaque ones before Frame::draws[opaque_at] (before the characters at the same index), the
+    // translucent ones (the water first, then the blended and additive draws) before draws[translucent_at]. With
+    // `water_copies` the water reads the copies of the opaque scene (zone.frag kWaterCopies, set in its push), which
+    // the module makes before the translucent runs.
+    ZoneRange opaque, translucent;
+    std::uint32_t opaque_at = 0, translucent_at = 0;
+    std::uint32_t water_copies = 0;
+    // The sun's shadow (with Effects::shadow_size) and the reflection (with Frame::effects).
+    ZoneCascade cascades[kMaxCascades]{};
+    std::uint32_t cascade_count = 0;
+    ZoneRange mirror;
+    // The slot zone.frag reads the reflection from (SceneLighting special_ambient.w): with mirror runs the module puts
+    // the reflection it drew there in place of textures[mirror_slot]. 0: none.
+    std::uint32_t mirror_slot = 0;
+};
+static_assert(sizeof(ZoneRun) == 160 && std::is_trivially_copyable_v<Zone>);
+
+// The world's objects (doors, ground objects), drawn with the Vulkan renderer's object shaders (shaders/object.vert,
+// object.frag; object_shadow.*, object_mirror.vert with dynamic_mirror.frag) by a module with kDrawsObjects: each
+// model's geometry as the host built it (render/object_build.h) and the frame's parts as the host planned them
+// (render/object_plan.h). A part is one indexed draw of one placed model.
+struct ObjectPart {
+    Buffer vertices; // BufferKind::Raw: render::ObjectVertex, Objects::kVertexBytes each
+    Buffer indices;  // BufferKind::Index
+    std::uint32_t first_index = 0, index_count = 0;
+    // The push block (render::ObjectPush): object.frag's for a scene part, its instance a matrix in Objects::matrices;
+    // a cascade's caster's (render::object_layer_push, its view_proj the cascade's moved into its quarter of the
+    // atlas); the reflection's (its view, sky colour and the water's height).
+    std::uint32_t push[32]{};
+    std::uint32_t pass = 0;      // the scene's pipeline: 0 opaque (depth written), 1 blended, 2 additive
+    std::uint32_t two_sided = 0; // no culling; else the back faces culled
+    std::uint32_t front_ccw = 0; // the front faces wound counter-clockwise (the EQG meshes'), else clockwise
+    std::uint32_t reserved = 0;
+};
+struct ObjectRange {
+    std::uint32_t first = 0, count = 0; // into Objects::parts
+};
+// A sun cascade's casters, drawn into the shadow atlas within its scissor (top-left atlas pixels), as
+// Actors::cascades.
+struct ObjectCascade {
+    ObjectRange parts;
+    std::uint32_t x = 0, y = 0, width = 0, height = 0;
+};
+struct Objects {
+    static constexpr std::uint32_t kVertexBytes = 36, kMatrixBytes = 64;
+    static constexpr std::uint32_t kMaxInstances = 8192, kMaxTextures = 4096, kMaxCascades = 4;
+    // ObjectPush's words: the slot of the texture (its low half; the native normal map's the high), the instance and
+    // a texture pack's maps (normal map's slot low, roughness map's high).
+    static constexpr std::uint32_t kPushTexture = 28, kPushInstance = 29, kPushMaps = 30;
+    const void* matrices = nullptr; // the placed models' matrices (object.vert's models[]), kMatrixBytes each
+    std::uint32_t matrix_bytes = 0;
+    const void* lighting = nullptr; // render::SceneLighting (object.frag's), a multiple of 16 bytes
+    std::uint32_t lighting_bytes = 0;
+    // The zone's light grid, as Actors::grid with its lamp shadows and constants.
+    Buffer grid[3]{};
+    const void* lamp_shadows = nullptr;
+    std::uint32_t lamp_shadow_bytes = 0;
+    const void* lamp_constants = nullptr;
+    std::uint32_t lamp_constant_bytes = 0;
+    const Texture* textures = nullptr; // by slot (object.frag's images), slot 0 white
+    std::uint32_t texture_count = 0;
+    const ObjectPart* parts = nullptr;
+    std::uint32_t part_count = 0;
+    // The scene's parts, in the Vulkan renderer's order: the opaque ones before Frame::draws[opaque_at] (after the
+    // zone's opaque runs and before the characters' opaque parts at the same index), the blended (back to front) and
+    // additive ones before draws[translucent_at] (before the characters' translucent parts and the zone's
+    // translucent runs at the same index).
+    ObjectRange opaque, translucent;
+    std::uint32_t opaque_at = 0, translucent_at = 0;
+    // The sun's shadow (with Effects::shadow_size) and the reflection (with Frame::effects), drawn with the shadow and
+    // mirror pipelines.
+    ObjectCascade cascades[kMaxCascades]{};
+    std::uint32_t cascade_count = 0;
+    ObjectRange mirror;
+};
+static_assert(sizeof(ObjectPart) == 168 && std::is_trivially_copyable_v<Objects>);
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -168,6 +366,9 @@ struct Frame {
     std::uint32_t msaa = 1; // Requested scene samples. Backends may reduce to a supported count.
     const Rings* rings = nullptr; // optional, borrowed until submit returns; count 0 draws none
     const Flora* flora = nullptr; // optional, its buffers borrowed until submit returns; draw_count 0 draws none
+    const Actors* actors = nullptr; // optional, borrowed until submit returns; part_count 0 draws none
+    const Zone* zone = nullptr;     // optional, borrowed until submit returns; run_count 0 draws none
+    const Objects* objects = nullptr; // optional, borrowed until submit returns; part_count 0 draws none
 };
 
 // Uploads copy the supplied bytes before returning. A zero handle reports failure.
@@ -188,6 +389,11 @@ struct Device {
     // Each dimension halves (floor), stopping at one. All data is borrowed.
     Texture (*mipped_texture)(void*, std::uint32_t width, std::uint32_t height,
                               const std::uint8_t* const* levels, std::uint32_t count, Error&) = nullptr;
+    // Optional: an image as it is stored, `count` levels in `format` (TextureFormat), level zero first, each dimension
+    // halving (floor) down to one; a block format's level zero is a multiple of four on both sides. The levels are
+    // drawn as they are (their chain built by the host). Without it the host decodes a block format to RGBA8.
+    Texture (*image)(void*, TextureFormat, std::uint32_t width, std::uint32_t height,
+                     const std::uint8_t* const* levels, std::uint32_t count, Error&) = nullptr;
 };
 
 // What the host opens the window for. It does so before the device exists.
@@ -201,7 +407,16 @@ struct Backend {
     Device* (*create)(const DeviceOptions&, Error&);
     void (*destroy)(Device*);
     Surface surface;
+    // What the module draws besides Frame::draws. Without kDrawsActors the host gives it the characters as draws,
+    // skinned on the CPU (render/portable_actors.h), and never an rhi::Actors.
+    std::uint32_t features = 0;
 };
+inline constexpr std::uint32_t kDrawsActors = 1;
+// Without kDrawsZone the host gives it the zone as draws (render/portable_zone.h), and never an rhi::Zone.
+inline constexpr std::uint32_t kDrawsZone = 2;
+// Without kDrawsObjects the host gives it the world's objects as draws (render/portable_objects.h), and never an
+// rhi::Objects.
+inline constexpr std::uint32_t kDrawsObjects = 4;
 using Entry = const Backend* (*)() noexcept;
 static_assert(std::is_standard_layout_v<Backend> && std::is_standard_layout_v<Device>);
 static_assert(std::is_trivially_copyable_v<Frame> && std::is_trivially_copyable_v<Draw>);

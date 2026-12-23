@@ -835,6 +835,15 @@ void WorldObjects::append(std::vector<render::rhi::Draw>& draws, const glm::mat4
     publish_emitters();
 }
 
+bool WorldObjects::portable_draws_itself() const { return portable_ && portable_->draws_itself(); }
+
+const render::rhi::Objects* WorldObjects::finish_portable(const render::PortableObjectsScene& scene,
+                                                          std::span<const assets::PointLight> zone_lights) {
+    if (!portable_) return nullptr;
+    portable_->set_zone_lights(zone_lights);
+    return portable_->finish(scene);
+}
+
 void WorldObjects::prepared_fires(std::vector<assets::ZoneFire>& out) const {
     if (renderer_) renderer_->prepared_fires(out);
     else if (portable_) portable_->prepared_fires(out);

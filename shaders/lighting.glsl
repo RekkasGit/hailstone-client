@@ -3,6 +3,16 @@
 
 #include "shadow_filter.glsl"
 
+// A comparison in a shadow map: hardware filtered, as texture() gives it. With HAILSTONE_SHADOW_LEVEL_ZERO (the Direct3D
+// 12 module's characters, cmake/D3D12Shaders.cmake) at level zero (GL_EXT_texture_shadow_lod): FXC refuses a comparison
+// that takes derivatives (SampleCmp) in a loop of varying length, such as the lamps', and the maps have one level, so
+// the result is the same. The includer enables the extension.
+#ifdef HAILSTONE_SHADOW_LEVEL_ZERO
+#define SHADOW_COMPARE(map, coord) textureLod(map, coord, 0.0)
+#else
+#define SHADOW_COMPARE(map, coord) texture(map, coord)
+#endif
+
 // render::kMaxSceneLights: the scene's lights (SCENE_LIGHTING_FIELDS lights[]).
 const int kMaxSceneLights = 128;
 
@@ -310,10 +320,10 @@ vec3 point_light_modern(PointLightGpu l, vec3 p, vec3 n, float wrap) {
 // `inv_size` across, against `ref`: in four lookups (shaders/shadow_filter.glsl).
 float shadow_pcf(sampler2DArrayShadow map, vec2 uv, float layer, float ref, float inv_size) {
     ShadowTaps t = shadow_taps(uv, inv_size);
-    return (t.near_w.x * t.near_w.y * texture(map, vec4(t.near_uv, layer, ref)) +
-            t.far_w.x * t.near_w.y * texture(map, vec4(t.far_uv.x, t.near_uv.y, layer, ref)) +
-            t.near_w.x * t.far_w.y * texture(map, vec4(t.near_uv.x, t.far_uv.y, layer, ref)) +
-            t.far_w.x * t.far_w.y * texture(map, vec4(t.far_uv, layer, ref))) /
+    return (t.near_w.x * t.near_w.y * SHADOW_COMPARE(map, vec4(t.near_uv, layer, ref)) +
+            t.far_w.x * t.near_w.y * SHADOW_COMPARE(map, vec4(t.far_uv.x, t.near_uv.y, layer, ref)) +
+            t.near_w.x * t.far_w.y * SHADOW_COMPARE(map, vec4(t.near_uv.x, t.far_uv.y, layer, ref)) +
+            t.far_w.x * t.far_w.y * SHADOW_COMPARE(map, vec4(t.far_uv, layer, ref))) /
            9.0;
 }
 
@@ -474,7 +484,7 @@ float sky_open(sampler2DArrayShadow map, vec4 cover, vec4 params, float texel, v
     for (int y = 0; y < 2; ++y)
         for (int x = 0; x < 2; ++x) {
             vec2 at = uv + (vec2(x, y) - 0.5) * texel;
-            sum += min(texture(map, vec4(at, 4.0, z)) + 1.0 - texture(map, vec4(at, 4.0, reach)), 1.0);
+            sum += min(SHADOW_COMPARE(map, vec4(at, 4.0, z)) + 1.0 - SHADOW_COMPARE(map, vec4(at, 4.0, reach)), 1.0);
         }
     return sum * 0.25;
 }
@@ -510,12 +520,13 @@ float caustic_noise(vec2 p) {
 
 // Caustics: the sunlight the waves focus on what lies under them, a web of bright lines drifting and changing, at
 // world point `p` (xy) and time `t`. Two ridged noise fields over a slowly warped plane, their crests where the noise
-// crosses its middle; 0 .. about 2.
+// crosses its middle; 0 .. about 2. The ridges lie in 0 .. 1; max says so to FXC, which warns of a pow of a negative
+// value (X3571) where it cannot prove the base is not one.
 float caustics(vec2 p, float t) {
     vec2 q = p * 0.07;
     q += 0.8 * vec2(caustic_noise(q * 0.6 + vec2(t * 0.05, 0.0)), caustic_noise(q * 0.6 + vec2(5.2, -t * 0.04)));
-    float a = 1.0 - abs(caustic_noise(q + vec2(t * 0.13, t * 0.07)) * 2.0 - 1.0);
-    float b = 1.0 - abs(caustic_noise(q * 1.43 + vec2(3.7 - t * 0.09, t * 0.11)) * 2.0 - 1.0);
+    float a = max(1.0 - abs(caustic_noise(q + vec2(t * 0.13, t * 0.07)) * 2.0 - 1.0), 0.0);
+    float b = max(1.0 - abs(caustic_noise(q * 1.43 + vec2(3.7 - t * 0.09, t * 0.11)) * 2.0 - 1.0), 0.0);
     return pow(a, 7.0) + pow(b, 7.0);
 }
 

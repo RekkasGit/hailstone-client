@@ -204,11 +204,28 @@ Short entries stay on one line.
   - Settle: play on Windows with AMD, Intel and NVIDIA: login, zoning, crowds, resizing, full screen, a driver reset,
     and frame times beside Vulkan's.
 
+- **Direct3D 12 faces culled** `player`
+  - Unknown: none left for the winding. The module culls the back faces of the one-sided zone runs, object parts and
+    character parts as Vulkan does, per run and part (`two_sided`, `front_ccw` in `rhi::ZoneRun`, `rhi::ObjectPart`,
+    `rhi::ActorPart`; `d3d12/zone_pipelines.inc`, `object_pipelines.inc`, `actor_pipelines.inc`). Vulkan's scene
+    viewport is flipped so that clip +Y is up, as the module's clip space is with Direct3D's viewport, so a triangle
+    lands on the target the same way and both read its winding there: Vulkan's clockwise front is
+    `FrontCounterClockwise` false. Seen on Windows for the zone (2026-12-22): drawn both sides, an armour shelf's chest
+    plate showed dark, spiky patches moving with the camera; culled, it matches Vulkan. Shadows and reflections still
+    draw both sides (Vulkan's reflections cull by the mirrored winding).
+  - Settle: a translucent cloak and an EQG character seen from behind, beside Vulkan, then this row can go.
+
 - **OpenGL** `player`
   - Unknown: how the experimental renderer (docs/graphics.md "OpenGL") does on the old graphics cards it is for, and on
     Windows drivers.
   - Settle: the same play as for Direct3D 12, on cards that stop at OpenGL 3.3 or 4.x. A driver reset matters most:
     only drivers that report one can recover from it.
+
+- **Metal** `player`
+  - Unknown: how the experimental renderer (docs/graphics.md "Metal") does in play. Its drawing test passes on GitHub's
+    Mac, a virtual GPU with a hidden window; nobody has seen the game with it.
+  - Settle: play on a Mac: Retina, resizing, full screen, zoning,
+    colours beside MoltenVK's.
 
 ## Experimental rendering presets
 
@@ -228,8 +245,9 @@ Short entries stay on one line.
     with actual Hailstone materials, including frame time, resident memory and quality on other drivers.
 - **Adaptive culling and texture budgets** `player`
   - The live Plane of Knowledge measurement averaged 22 actor instances despite 401 zone spawns. Compare fixed
-    and adaptive selection in dense player crowds and on more drivers. Movement and frame caps affect the trial.
-    Check the combined texture budget and distant poses while zoning.
+    and adaptive selection in dense player crowds and on more drivers. Adaptive GPU culling weighs the triangles it
+    saves against two cost constants (`render/cull_choice.h`) measured on one card (RX 7900 GRE); other GPUs would
+    settle them. Check the combined texture budget and distant poses while zoning.
 - **Temporal lighting and reflections** `player`
   - Temporal lighting relies on the selected resolve. Check disocclusion, ghosting and reflected moving characters
     during play, including a renderer restart. The water view covers one height and only draws prepared actors.

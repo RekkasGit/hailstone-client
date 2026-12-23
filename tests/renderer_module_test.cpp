@@ -153,7 +153,8 @@ TEST_CASE("Renderer module: OpenGL gets its own kind of window, and no OpenGL is
     CHECK(choice.window({}).surface == platform::WindowSurface::OpenGL);
     CHECK(std::ranges::any_of(choice.menu(), [](const auto& option) { return option.key == "opengl"; }));
 
-    // No library: SDL has no window for OpenGL. A machine with no display fails in the same way, before that.
+    // No library: SDL has no window for OpenGL. A machine with no display fails in the same way, before that. Wayland
+    // and SDL's offscreen driver load OpenGL through EGL, whose library has a hint of its own.
     struct Hint {
         Hint() {
             SDL_SetHint(SDL_HINT_OPENGL_LIBRARY, "hailstone-has-no-such-library");
@@ -173,6 +174,24 @@ TEST_CASE("Renderer module: OpenGL gets its own kind of window, and no OpenGL is
         failed = e.name;
     }
     CHECK(failed == "opengl");
+}
+#endif
+
+#ifdef HAILSTONE_METAL_MODULE
+TEST_CASE("Renderer module: Metal opens a plain window, which SDL turns into a Metal one") {
+    const RendererChoice choice("metal", HAILSTONE_RENDERER_TREE);
+    REQUIRE(choice.portable());
+    CHECK(choice.name() == "metal");
+    CHECK(choice.notice().empty());
+    CHECK(choice.window({}).surface == platform::WindowSurface::Native);
+    CHECK(std::ranges::any_of(choice.menu(), [](const auto& option) { return option.key == "metal"; }));
+}
+#else
+TEST_CASE("Renderer module: a build without Metal does not offer it, and a saved choice of it falls back") {
+    const RendererChoice choice("metal", HAILSTONE_RENDERER_TREE);
+    CHECK(choice.name() == "vulkan");
+    CHECK(choice.notice().find("metal") != std::string::npos);
+    CHECK_FALSE(std::ranges::any_of(choice.menu(), [](const auto& option) { return option.key == "metal"; }));
 }
 #endif
 

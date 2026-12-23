@@ -267,7 +267,7 @@ void PortableParticles::append(std::vector<rhi::Draw>& draws, const glm::mat4& v
     }
     if (s.stream.empty()) return;
     s.ensure_indices(s.stream.size() / 4);
-    s.vertices = s.renderer.vertices(s.stream);
+    s.vertices = s.renderer.frame_vertices(s.stream);
     for (std::size_t i = first; i < draws.size(); ++i) {
         draws[i].vertices = s.vertices;
         draws[i].indices = s.indices;
