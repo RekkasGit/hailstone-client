@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Direct3D 12 (experimental): a character coming into view no longer holds up a frame for 17 to 36 ms while their textures go up: the module now puts textures into memory it already has, as Vulkan does, instead of allocating each one on its own. Crowded places had their 1% lows pulled down by these frames.
 - Direct3D 12 (experimental): old-format ground with detail layers (Jaggedpine's, for example) now mixes them into its own pixel in the modern lighting, as with Vulkan, instead of drawing each layer over it and lighting those pixels twice. Such zones take less GPU time and power.
 - Direct3D 12 (experimental): with the sun's shadows kept between frames, a shadow cascade where only plants sway in the wind is redrawn every few frames, at the wind's pace, as with Vulkan, instead of every frame.
 - Direct3D 12 (experimental): characters' looks load as with Vulkan: behind the loading screen on up to four threads within a larger budget, each texture read once even when several looks need it, and a look that misses one gets it in the background rather than in a frame.

@@ -386,6 +386,185 @@ private:
     void advance() noexcept { next_ = (next_ + 1) % entries_.size(); }
 };
 
+// The uploads' bytes (Renderer::buffer, Renderer::texture), written into large mapped pages in order: an upload takes
+// the next bytes of the current page, and a page is written again once every upload in it has been copied and its
+// frame has finished (done). A character's look is 10 to 30 textures, and an upload buffer of their own each (a
+// committed resource, made and mapped on the frame's thread) took most of the 17 to 36 ms a look cost to put up; Vulkan
+// stages them in memory it already has. An upload over half a page, or past kMostPages, gets a buffer of its own.
+class StagingPages {
+public:
+    static constexpr UINT64 kPageBytes = 32ull * 1024 * 1024;
+    static constexpr std::size_t kMostPages = 8; // 256 MiB at most, as a crowd's looks go up behind the loading screen
+    static constexpr std::size_t kIdlePages = 2;  // kept when no upload is in them
+    struct Span {
+        ID3D12Resource* buffer = nullptr;
+        std::byte* mapped = nullptr; // the page's start
+        UINT64 offset = 0;           // the span's, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT aligned
+        UINT page = kNone;
+    };
+
+    // `bytes` in a page (`make` makes a new one: a mapped upload buffer of kPageBytes, or null), or a span with no
+    // buffer when it does not fit one.
+    template <class Make>
+    Span take(UINT64 bytes, Make&& make) {
+        if (!bytes || bytes > kPageBytes / 2) return {};
+        const auto fits = [&](const Page& page) {
+            return page.buffer && align(page.used) + bytes <= kPageBytes;
+        };
+        if (current_ == kNone || !fits(pages_[current_])) {
+            current_ = kNone;
+            // An empty page first (written again from its start), else a new one.
+            for (UINT i = 0; i < pages_.size() && current_ == kNone; ++i)
+                if (pages_[i].buffer && !pages_[i].users) {
+                    pages_[i].used = 0;
+                    current_ = i;
+                }
+            if (current_ == kNone) {
+                if (live() >= kMostPages) return {};
+                Page page;
+                if (!make(page.buffer, page.mapped)) return {};
+                current_ = slot_for(std::move(page));
+            }
+        }
+        auto& page = pages_[current_];
+        const UINT64 offset = align(page.used);
+        page.used = offset + bytes;
+        ++page.users;
+        return {page.buffer.Get(), static_cast<std::byte*>(page.mapped), offset, current_};
+    }
+    // An upload in `page` has been copied, and its frame has finished (or it was dropped before it was submitted).
+    void done(UINT page) noexcept {
+        if (page >= pages_.size() || !pages_[page].users) return;
+        if (--pages_[page].users || page == current_) return;
+        // Idle: keep a few for the next burst, release the rest.
+        std::size_t idle = 0;
+        for (const auto& p : pages_) idle += p.buffer && !p.users ? 1u : 0u;
+        if (idle > kIdlePages) pages_[page] = {};
+    }
+    // Every idle page released (memory is short).
+    void trim() noexcept {
+        for (UINT i = 0; i < pages_.size(); ++i)
+            if (pages_[i].buffer && !pages_[i].users) {
+                pages_[i] = {};
+                if (current_ == i) current_ = kNone;
+            }
+    }
+
+private:
+    struct Page {
+        ComPtr<ID3D12Resource> buffer;
+        void* mapped = nullptr;
+        UINT64 used = 0;
+        UINT users = 0; // uploads in it not yet done
+    };
+    static UINT64 align(UINT64 at) {
+        constexpr UINT64 a = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+        return (at + a - 1) & ~(a - 1);
+    }
+    std::size_t live() const {
+        return static_cast<std::size_t>(
+            std::count_if(pages_.begin(), pages_.end(), [](const Page& p) { return p.buffer != nullptr; }));
+    }
+    UINT slot_for(Page page) {
+        for (UINT i = 0; i < pages_.size(); ++i)
+            if (!pages_[i].buffer) {
+                pages_[i] = std::move(page);
+                return i;
+            }
+        pages_.push_back(std::move(page));
+        return static_cast<UINT>(pages_.size() - 1);
+    }
+    std::vector<Page> pages_;
+    UINT current_ = kNone;
+};
+
+// The textures uploaded (Renderer::texture), placed in large heaps rather than each a committed resource of its own:
+// making one costs no allocation from the system, as Vulkan's (VMA's blocks). First fit within a heap; a range freed
+// joins its neighbours, and a heap left empty is released while another empty one is kept. A texture over a quarter
+// of a heap is committed on its own.
+class TextureHeaps {
+public:
+    static constexpr UINT64 kHeapBytes = 64ull * 1024 * 1024;
+    struct Place {
+        UINT heap = kNone; // kNone: not placed (committed)
+        UINT64 offset = 0, bytes = 0;
+    };
+
+    // Room for `bytes` at `alignment` (`make` makes a new heap of kHeapBytes, or null); Place::heap kNone when none.
+    template <class Make>
+    Place take(UINT64 bytes, UINT64 alignment, Make&& make) {
+        if (!bytes || bytes > kHeapBytes / 4 || !alignment) return {};
+        for (UINT i = 0; i < heaps_.size(); ++i)
+            if (heaps_[i].heap)
+                if (const auto at = fit(heaps_[i], bytes, alignment); at != kFull) return {i, at, bytes};
+        Heap heap;
+        heap.heap = make();
+        if (!heap.heap) return {};
+        heap.free.push_back({0, kHeapBytes});
+        UINT index = kNone;
+        for (UINT i = 0; i < heaps_.size() && index == kNone; ++i)
+            if (!heaps_[i].heap) index = i;
+        if (index == kNone) {
+            heaps_.push_back({});
+            index = static_cast<UINT>(heaps_.size() - 1);
+        }
+        heaps_[index] = std::move(heap);
+        const auto at = fit(heaps_[index], bytes, alignment);
+        return at == kFull ? Place{} : Place{index, at, bytes};
+    }
+    ID3D12Heap* heap(UINT index) const { return heaps_[index].heap.Get(); }
+    // A placed texture's range, once the GPU is done with it.
+    void give_back(const Place& place) noexcept {
+        if (place.heap >= heaps_.size() || !heaps_[place.heap].heap) return;
+        auto& free = heaps_[place.heap].free;
+        const Range range{place.offset, place.bytes};
+        auto it = std::lower_bound(free.begin(), free.end(), range,
+                                   [](const Range& a, const Range& b) { return a.offset < b.offset; });
+        it = free.insert(it, range);
+        if (it + 1 != free.end() && it->offset + it->bytes == (it + 1)->offset) {
+            it->bytes += (it + 1)->bytes;
+            free.erase(it + 1);
+        }
+        if (it != free.begin() && (it - 1)->offset + (it - 1)->bytes == it->offset) {
+            (it - 1)->bytes += it->bytes;
+            free.erase(it);
+        }
+        if (free.size() == 1 && free.front().bytes == kHeapBytes) {
+            const bool another = std::any_of(heaps_.begin(), heaps_.end(), [&](const Heap& h) {
+                return &h != &heaps_[place.heap] && h.heap && h.free.size() == 1 &&
+                       h.free.front().bytes == kHeapBytes;
+            });
+            if (another) heaps_[place.heap] = {};
+        }
+    }
+
+private:
+    static constexpr UINT64 kFull = UINT64_MAX;
+    struct Range {
+        UINT64 offset = 0, bytes = 0;
+    };
+    struct Heap {
+        ComPtr<ID3D12Heap> heap;
+        std::vector<Range> free; // by offset, none touching
+    };
+    static UINT64 fit(Heap& heap, UINT64 bytes, UINT64 alignment) {
+        auto& free = heap.free;
+        for (std::size_t i = 0; i < free.size(); ++i) {
+            const auto range = free[i];
+            const UINT64 at = (range.offset + alignment - 1) / alignment * alignment;
+            if (at + bytes > range.offset + range.bytes) continue;
+            free.erase(free.begin() + static_cast<std::ptrdiff_t>(i));
+            auto where = free.begin() + static_cast<std::ptrdiff_t>(i);
+            if (at + bytes < range.offset + range.bytes)
+                where = free.insert(where, {at + bytes, range.offset + range.bytes - at - bytes});
+            if (at > range.offset) free.insert(where, {range.offset, at - range.offset});
+            return at;
+        }
+        return kFull;
+    }
+    std::vector<Heap> heaps_;
+};
+
 struct Resource {
     Allocation storage;
     UINT64 id = 0;
@@ -395,6 +574,7 @@ struct Resource {
     UINT next = kNone; // Free list or frame retirement list.
     bool mipped = false;
     bool frame = false; // BufferKind::FrameVertex / FrameIndex: drawn from its upload memory, no copy
+    TextureHeaps::Place place; // a texture's range in TextureHeaps (heap kNone: committed)
 };
 
 struct Upload {
@@ -404,6 +584,8 @@ struct Upload {
     std::unique_ptr<D3D12_PLACED_SUBRESOURCE_FOOTPRINT[]> chain;
     UINT levels = 1;
     UINT index = 0;
+    UINT page = kNone; // StagingPages' page holding the bytes (staging then names it, its capacity 0), or kNone
+    UINT64 offset = 0; // a buffer's bytes in the staging buffer (a texture's footprints hold theirs)
 };
 
 // A command list of the frame's own besides the first (record_parallel), with its allocator.
@@ -527,6 +709,13 @@ private:
                                    D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear = nullptr,
                                    bool optional = false);
     Allocation acquire_buffer(UINT64 bytes, D3D12_HEAP_TYPE heap_type);
+    // An upload's `bytes` (StagingPages, else a buffer of its own): `job`'s staging, page and offset set, and the
+    // bytes' start returned.
+    std::byte* stage(UINT64 bytes, Upload& job);
+    // A texture uploaded with `desc`, placed in TextureHeaps where it fits (resource.place), else committed.
+    ComPtr<ID3D12Resource> place_texture(const D3D12_RESOURCE_DESC& desc, Resource& resource);
+    // An upload's staging, once copied and its frame finished (or dropped before it was submitted).
+    void staged(Upload& job) noexcept;
     ComPtr<ID3D12DescriptorHeap> heap(D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count);
     D3D12_CPU_DESCRIPTOR_HANDLE attachment(ID3D12DescriptorHeap* table, D3D12_DESCRIPTOR_HEAP_TYPE type, UINT index);
     D3D12_GPU_DESCRIPTOR_HANDLE sample(ID3D12Resource* image, DXGI_FORMAT format, UINT index, UINT levels = 1,
@@ -777,6 +966,9 @@ private:
     float jitter_x_ = 0, jitter_y_ = 0;
     UINT output_width_ = 0, output_height_ = 0;
     bool temporal_ = false;
+    // Before the slots and the resources: their uploads name its pages, their textures lie in its heaps.
+    StagingPages pages_;
+    TextureHeaps texture_heaps_;
     std::array<Slot, kFrames> slots_;
     BufferPool staging_, geometry_;
     UINT width_ = 0, height_ = 0, swap_flags_ = 0, stride_ = 0;
@@ -962,6 +1154,7 @@ ComPtr<ID3D12Resource> Renderer::allocate(const D3D12_RESOURCE_DESC& desc, D3D12
     if (hr == E_OUTOFMEMORY && (!staging_.empty() || !geometry_.empty())) {
         staging_ = {};
         geometry_ = {};
+        pages_.trim();
         hr = create_resource();
     }
     // Optional water capture and MSAA can fall back to the regular scene.
@@ -986,6 +1179,87 @@ Allocation Renderer::acquire_buffer(UINT64 bytes, D3D12_HEAP_TYPE heap_type) {
         check(result.gpu->Map(0, &no_read, &result.mapped), "map upload");
     }
     return result;
+}
+
+std::byte* Renderer::stage(UINT64 bytes, Upload& job) {
+    const auto span = pages_.take(bytes, [&](ComPtr<ID3D12Resource>& buffer, void*& mapped) {
+        buffer = allocate(buffer_desc(StagingPages::kPageBytes), D3D12_HEAP_TYPE_UPLOAD,
+                          D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, true);
+        if (!buffer) return false;
+        D3D12_RANGE no_read{};
+        check(buffer->Map(0, &no_read, &mapped), "map upload page");
+        return true;
+    });
+    if (span.buffer) {
+        job.staging = {};
+        job.staging.gpu = span.buffer;
+        job.staging.mapped = span.mapped;
+        job.page = span.page;
+        job.offset = span.offset;
+        return span.mapped + span.offset;
+    }
+    job.staging = acquire_buffer(bytes, D3D12_HEAP_TYPE_UPLOAD);
+    job.page = kNone;
+    job.offset = 0;
+    return static_cast<std::byte*>(job.staging.mapped);
+}
+
+void Renderer::staged(Upload& job) noexcept {
+    if (job.page != kNone) {
+        pages_.done(job.page);
+        job.page = kNone;
+        job.staging = {};
+    } else {
+        staging_.put(std::move(job.staging));
+    }
+}
+
+ComPtr<ID3D12Resource> Renderer::place_texture(const D3D12_RESOURCE_DESC& desc, Resource& resource) {
+    resource.place = {};
+    // A small texture may take 4 KiB alignment: where its most detailed level spans at most 16 tiles of 4 KiB (the
+    // tile 32 x 32 texels of RGBA8, 32 x 16 blocks of BC1 and BC4, 16 x 16 blocks of the other BC formats), as
+    // D3D12MA works it out. Asked only then (a refused alignment is a validation error), and checked against what the
+    // device says.
+    D3D12_RESOURCE_DESC placed = desc;
+    const bool rgba = desc.Format == kColor;
+    const bool half_blocks = desc.Format == DXGI_FORMAT_BC1_UNORM || desc.Format == DXGI_FORMAT_BC4_UNORM;
+    const UINT64 across = rgba ? desc.Width : (desc.Width + 3) / 4;
+    const UINT64 down = rgba ? desc.Height : (UINT64{desc.Height} + 3) / 4;
+    const UINT64 tile_x = rgba || half_blocks ? 32 : 16, tile_y = rgba ? 32 : 16;
+    const UINT64 tiles = ((across + tile_x - 1) / tile_x) * ((down + tile_y - 1) / tile_y);
+    const bool small_tiles = desc.SampleDesc.Count == 1 && tiles <= 16;
+    D3D12_RESOURCE_ALLOCATION_INFO info{};
+    if (small_tiles) {
+        placed.Alignment = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
+        info = device_->GetResourceAllocationInfo(0, 1, &placed);
+    }
+    if (info.Alignment != D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT) {
+        placed.Alignment = 0;
+        info = device_->GetResourceAllocationInfo(0, 1, &placed);
+    }
+    if (info.SizeInBytes && info.SizeInBytes != UINT64_MAX) {
+        const auto where = texture_heaps_.take(info.SizeInBytes, info.Alignment, [&]() -> ComPtr<ID3D12Heap> {
+            D3D12_HEAP_DESC heap{};
+            heap.SizeInBytes = TextureHeaps::kHeapBytes;
+            heap.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+            heap.Properties.CreationNodeMask = heap.Properties.VisibleNodeMask = 1;
+            heap.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
+            ComPtr<ID3D12Heap> made;
+            if (FAILED(device_->CreateHeap(&heap, IID_PPV_ARGS(&made)))) return {};
+            return made;
+        });
+        if (where.heap != kNone) {
+            ComPtr<ID3D12Resource> result;
+            if (SUCCEEDED(device_->CreatePlacedResource(texture_heaps_.heap(where.heap), where.offset, &placed,
+                                                        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                        IID_PPV_ARGS(&result)))) {
+                resource.place = where;
+                return result;
+            }
+            texture_heaps_.give_back(where);
+        }
+    }
+    return allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
 }
 
 void Renderer::wait(UINT64 value) {
@@ -1181,7 +1455,7 @@ UINT64 Renderer::upload(Kind kind, const D3D12_RESOURCE_DESC& desc, Upload job) 
     resource.size = image ? free_views_.back() : static_cast<UINT>(desc.Width);
     if (image) {
         resource.mipped = desc.MipLevels > 1;
-        resource.storage.gpu = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
+        resource.storage.gpu = place_texture(desc, resource);
         sample(resource.storage.gpu.Get(), desc.Format, resource.size, desc.MipLevels);
     } else {
         resource.storage = acquire_buffer(desc.Width, D3D12_HEAP_TYPE_DEFAULT);
@@ -1226,8 +1500,7 @@ Buffer Renderer::buffer(BufferKind kind, const void* data, UINT64 bytes) {
         return {place(std::move(resource))};
     }
     Upload job{};
-    job.staging = acquire_buffer(bytes, D3D12_HEAP_TYPE_UPLOAD);
-    std::memcpy(job.staging.mapped, data, static_cast<std::size_t>(bytes));
+    std::memcpy(stage(bytes, job), data, static_cast<std::size_t>(bytes));
     const Kind stored = kind == BufferKind::Raw ? Kind::Raw : vertex ? Kind::Vertices : Kind::Indices;
     return {upload(stored, buffer_desc(bytes), std::move(job))};
 }
@@ -1252,11 +1525,12 @@ Texture Renderer::texture(DXGI_FORMAT format, UINT width, UINT height, const std
     UINT64 bytes = 0;
     device_->GetCopyableFootprints(&desc, 0, count, 0, layouts, rows.get(), row_bytes.get(), &bytes);
     if (!bytes || bytes == UINT64_MAX) fail("invalid texture copy layout");
-    job.staging = acquire_buffer(bytes, D3D12_HEAP_TYPE_UPLOAD);
+    std::byte* const to = stage(bytes, job);
     for (UINT i = 0; i < count; ++i) {
-        const auto& layout = layouts[i];
+        auto& layout = layouts[i];
         const auto row = static_cast<std::size_t>(row_bytes[i]);
-        auto* dst = static_cast<std::byte*>(job.staging.mapped) + layout.Offset;
+        auto* dst = to + layout.Offset;
+        layout.Offset += job.offset; // where the copy reads it in the staging buffer
         for (std::size_t y = 0; y < rows[i]; ++y)
             std::memcpy(dst + y * layout.Footprint.RowPitch, levels[i] + y * row, row);
     }
@@ -1265,8 +1539,13 @@ Texture Renderer::texture(DXGI_FORMAT format, UINT width, UINT height, const std
 
 void Renderer::recycle(UINT index) noexcept {
     auto& resource = resources_[index];
-    if (resource.kind == Kind::Texture) free_views_.push_back(resource.size);
-    else (resource.frame ? staging_ : geometry_).put(std::move(resource.storage));
+    if (resource.kind == Kind::Texture) {
+        free_views_.push_back(resource.size);
+        resource.storage = {}; // the placed resource before its heap's range is given out again
+        texture_heaps_.give_back(resource.place);
+    } else {
+        (resource.frame ? staging_ : geometry_).put(std::move(resource.storage));
+    }
     resource = {};
     resource.next = free_;
     free_ = index;
@@ -1280,7 +1559,7 @@ void Renderer::release(UINT64 id, bool texture) noexcept {
     if (resource.pending != kNone) {
         // Released before submission. Cancel its upload without waiting for unrelated work.
         const auto pos = resource.pending;
-        staging_.put(std::move(pending_[pos].staging));
+        staged(pending_[pos]);
         if (pos != pending_.size() - 1) {
             pending_[pos] = std::move(pending_.back());
             resources_[pending_[pos].index].pending = pos;
@@ -1298,7 +1577,7 @@ void Renderer::release(UINT64 id, bool texture) noexcept {
 void Renderer::retire(Slot& slot) {
     wait(slot.fence);
     // Until this fence completes, even a logically released handle can still be in use.
-    for (auto& job : slot.uploads) staging_.put(std::move(job.staging));
+    for (auto& job : slot.uploads) staged(job);
     slot.uploads.clear();
     while (slot.retired != kNone) {
         const auto index = slot.retired;
@@ -1364,7 +1643,7 @@ void Renderer::copy_uploads() {
         } else {
             // Buffers decay to COMMON after ExecuteCommandLists completes, even after an
             // explicit transition. The first copy promotes both new and recycled buffers.
-            list()->CopyBufferRegion(gpu, 0, job.staging.gpu.Get(), 0, resource.size);
+            list()->CopyBufferRegion(gpu, 0, job.staging.gpu.Get(), job.offset, resource.size);
             // A raw buffer is drawn from (a character's vertices) and read by the shaders (the light grid).
             state = resource.kind == Kind::Vertices ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
                     : resource.kind == Kind::Raw    ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |

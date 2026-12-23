@@ -263,7 +263,12 @@ struct Renderer::State {
         if (!loss.empty()) return it->first;
         try {
             rhi::Error error{};
+            // The module's own time for an upload (its memory, the copy into it): the hitch log's "module uploads".
+            const auto started = std::chrono::steady_clock::now();
             upload(*device, it->second, error);
+            core::frame_sections::add(
+                "module uploads",
+                std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count());
             if (!it->second.native) {
                 if (error.status != rhi::Status::DeviceLost) fail("Uploading renderer resource", error);
                 if (defer_recovery) {
