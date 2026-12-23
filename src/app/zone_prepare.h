@@ -40,6 +40,19 @@ struct ZoneInputs {
     // The Vulkan renderer's build. Without `device` the zone is left to a portable renderer, which builds it itself.
     std::optional<render::ZoneRenderer::DeviceInputs> device;
     render::ZoneRenderOptions options; // `cancelled` and `land_ready` are prepare_zone's own
+    // What the build reads by itself, to tell whether it changed: the game's files (GameDir::files_token) and the
+    // texture pack in use (assets::texture_overrides).
+    std::shared_ptr<const void> files;
+    std::uint64_t texture_pack = 0;
+    bool texture_pack_maps = true;
+    bool mesh_tangents = true; // assets::mesh_tangents_enabled
+
+    bool operator==(const ZoneInputs& o) const {
+        return zone == o.zone && smooth_ground == o.smooth_ground && particle_density == o.particle_density &&
+               routes == o.routes && world == o.world && ambient_probe == o.ambient_probe && device == o.device &&
+               options.same_build(o.options) && files == o.files && texture_pack == o.texture_pack &&
+               texture_pack_maps == o.texture_pack_maps && mesh_tangents == o.mesh_tangents;
+    }
 };
 
 struct PreparedZone {
@@ -79,9 +92,11 @@ struct ZonePrepareHooks {
     std::function<void(PreparedZone&)> land_ready;
 };
 
-// Throws what assets::load_zone throws. `build` (SceneServices::prepare_zone) may be null
-// without ZoneInputs::device. `game` and `pool` (null: no
-// workers) must outlive the result's tasks.
+// Into `out`, new and made with the same pool. Throws what assets::load_zone throws; `out` is then good for nothing.
+// `build` (SceneServices::prepare_zone) may be null without ZoneInputs::device. `game` and `pool` (null: no workers)
+// must outlive the result's tasks.
+void prepare_zone(PreparedZone& out, const ZoneInputs& inputs, const GameDir& game,
+                  render::ZoneRenderer::Prepare build, core::WorkerPool* pool, const ZonePrepareHooks& hooks = {});
 std::unique_ptr<PreparedZone> prepare_zone(const ZoneInputs& inputs, const GameDir& game,
                                            render::ZoneRenderer::Prepare build, core::WorkerPool* pool,
                                            const ZonePrepareHooks& hooks = {});

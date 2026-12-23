@@ -209,6 +209,7 @@
 #include "app/spell_bolts.h"
 #include "app/spell_particles.h"
 #include "app/zone_particles.h"
+#include "app/zone_ahead.h"
 #include "app/zone_prepare.h"
 #include "app/switch_particles.h"
 #include "audio/audio_system.h"
@@ -1723,6 +1724,7 @@ private:
     void unload_zone(bool gpu_reload = false);
     // What a load of `zone` is made from now. On the main thread, with a device.
     ZoneInputs zone_inputs(const std::string& zone);
+    void start_zone_ahead(const std::string& zone);
     // The zone the server is sending us to, before it answers for it (GameConnection::take_announced_zone).
     void zone_announced(const std::string& zone);
     // A lost GPU device (docs/research/device-loss.md, app/client_app_device.cpp): everything holding the device's
@@ -2682,6 +2684,8 @@ private:
     // Global character archives, kept between zones; the Luclin player
     // models load according to the shared UseLuclin* settings.
     assets::CharacterArchiveCache characters_{true};
+    // The next zone itself, prepared meanwhile (zone.load_ahead). After workers_ and choice_, which it needs to its end.
+    ZoneAhead zone_ahead_;
     // The next zone's models, built while the server moves the player there (display.models_ahead).
     assets::ModelsAhead models_ahead_;
     static std::filesystem::path model_list_path(std::string_view server, std::string_view zone);

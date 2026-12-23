@@ -91,6 +91,9 @@ public:
         std::filesystem::path path;
     };
     void set_overlay_links(std::vector<OverlayLink> links);
+    // The merged index as an opaque token: a holder that finds another one here later knows the files may have changed
+    // (a layer or rule set, a rescan). Copies share it.
+    std::shared_ptr<const void> files_token() const { return index(); }
     // Walks every layer again, to see files added or removed since.
     void rescan();
 

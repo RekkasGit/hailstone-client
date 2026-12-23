@@ -729,6 +729,7 @@ void ClientApp::leave_character() {
     // Nobody goes to the zone announced any more.
     models_ahead_.request_stop();
     characters_.drop_prepared();
+    zone_ahead_.drop("nobody goes there any more");
     // The character's UI settings are saved and let go: the next login's character writes its own, never these.
     if (actions_ui_) {
         actions_ui_->save_character(); // its hot buttons' last changes (ActionsUi::save_if_due)
@@ -1395,6 +1396,9 @@ void ClientApp::update_connection() {
         if (showing_box() && zone_ && *z == loaded_zone_name_) reuse_zone_for_box();
         else load_zone(*z);
     }
+    // Called off after all: the player stands in a zone, or is back at the characters.
+    if (conn_->state() == S::InZone || conn_->state() == S::CharacterSelect)
+        zone_ahead_.drop("the zone change was called off");
     // A box shown (step 3d): its own lines, the copy's let go of (docs/research/headless-boxes.md, "Chat").
     std::vector<net::ChatEvent> box_lines;
     std::size_t box_line = 0;

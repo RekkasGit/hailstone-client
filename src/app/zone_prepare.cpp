@@ -17,11 +17,16 @@ void PreparedZone::start_flora(const GameDir& game, std::filesystem::path rules_
 std::unique_ptr<PreparedZone> prepare_zone(const ZoneInputs& inputs, const GameDir& game,
                                            render::ZoneRenderer::Prepare build, core::WorkerPool* pool,
                                            const ZonePrepareHooks& hooks) {
+    auto out = std::make_unique<PreparedZone>(pool);
+    prepare_zone(*out, inputs, game, build, pool, hooks);
+    return out;
+}
+
+void prepare_zone(PreparedZone& p, const ZoneInputs& inputs, const GameDir& game, render::ZoneRenderer::Prepare build,
+                  core::WorkerPool* pool, const ZonePrepareHooks& hooks) {
     const auto check = [&] {
         if (hooks.cancelled && hooks.cancelled()) throw assets::ZoneLoadCancelled();
     };
-    auto out = std::make_unique<PreparedZone>(pool);
-    PreparedZone& p = *out;
     // A live folder's revamped .eqg loads when the server's safe point stands on its floor (game/revamped_zone.h). The
     // test's collision mesh is kept: nothing added to the zone after its files (flora, emitters) is collision geometry.
     std::optional<game::CollisionMesh> tested;
@@ -75,7 +80,7 @@ std::unique_ptr<PreparedZone> prepare_zone(const ZoneInputs& inputs, const GameD
     if (!inputs.device) {
         // The portable renderers grow no plants on the land.
         if (hooks.land_ready) hooks.land_ready(p);
-        return out;
+        return;
     }
     auto options = inputs.options;
     options.cancelled = hooks.cancelled;
@@ -85,7 +90,6 @@ std::unique_ptr<PreparedZone> prepare_zone(const ZoneInputs& inputs, const GameD
     };
     p.build = build(built_from, options, *inputs.device);
     if (!p.build) throw assets::ZoneLoadCancelled();
-    return out;
 }
 
 } // namespace hailstone::app

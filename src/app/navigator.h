@@ -94,6 +94,7 @@ public:
         std::filesystem::path cache_file;
         int threads = 2;
         bool prebuild = false;
+        bool operator==(const RouteOptions&) const = default;
     };
     struct Routes {
         Routes();

@@ -27,6 +27,7 @@
 #include "app/viewer_weather.h"
 #include "app/ui_demo.h"
 #include "app/zone_particles.h"
+#include "app/zone_ahead.h"
 #include "app/zone_prepare.h"
 #include "app/spell_bolts.h"
 #include "game/spells.h"
@@ -212,7 +213,7 @@ std::unique_ptr<PreparedZone> prepare_viewer_zone(render::VkContext& vk, const O
     ZoneInputs in;
     in.zone = opts.zone;
     in.smooth_ground = !opts.no_smooth_ground;
-    in.world = false;
+    in.world = opts.zone_ahead_ms >= 0; // the viewer needs none of it: the load's cost is what is wanted then
     in.ambient_probe = opts.modern && opts.scene.quality.world_light;
     in.device = vk.services().zone_device_inputs(vk);
     in.options = vk.services().zone_render_options(game);
@@ -225,7 +226,21 @@ std::unique_ptr<PreparedZone> prepare_viewer_zone(render::VkContext& vk, const O
     if (opts.modern && !opts.no_grass)
         hooks.land_ready = [&](PreparedZone& p) { p.start_flora(game, platform::flora_dir(), outdoor); };
     const auto began = std::chrono::steady_clock::now();
-    auto prepared = prepare_zone(in, game, vk.services().prepare_zone, core::workers(), hooks);
+    std::unique_ptr<PreparedZone> prepared;
+    if (opts.zone_ahead_ms >= 0) {
+        // --zone-ahead: the server's part of a zone change, with frames at about a game's rate, then the load.
+        constexpr auto kFrame = std::chrono::milliseconds(7);
+        ZoneAhead ahead;
+        ahead.start(in, game, vk.services().prepare_zone, core::workers());
+        const auto until = began + std::chrono::milliseconds(opts.zone_ahead_ms);
+        while (std::chrono::steady_clock::now() < until) {
+            if (const auto frame = vk.begin_frame(glm::vec4(0.0f))) vk.end_frame(*frame);
+            std::this_thread::sleep_for(kFrame);
+        }
+        prepared = ahead.take(in, hooks.land_ready);
+    } else {
+        prepared = prepare_zone(in, game, vk.services().prepare_zone, core::workers(), hooks);
+    }
     log_zone_loaded(*prepared->zone, std::chrono::steady_clock::now() - began);
     return prepared;
 }
@@ -259,7 +274,9 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::uniqu
     };
     // Its workers read the zone until each is waited for below; destroyed first, it waits for them.
     std::unique_ptr<PreparedZone> prepared;
+    std::chrono::steady_clock::time_point load_began;
     if (!opts.zone.empty()) {
+        load_began = std::chrono::steady_clock::now();
         prepared = prepare_viewer_zone(vk, opts, zone_fx_game);
         zone = std::move(prepared->zone);
         zone_particles = std::move(prepared->particles);
@@ -307,8 +324,19 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::uniqu
             prepared->flora.finish(*zone);
             if (!zone->flora.empty()) make_flora();
         }
+        if (opts.zone_ahead_ms >= 0) {
+            // What the client waits for, too.
+            prepared->collision_task.wait();
+            prepared->visual_task.wait();
+            prepared->animated_task.wait();
+            prepared->ladders_task.wait();
+        }
         prepared.reset();
         assets::release_drawn_ground(*zone); // the renderer and the flora have read it
+        if (opts.zone_ahead_ms >= 0)
+            log::info("zone ahead: {} loaded {} ms after the server's {} ms", opts.zone,
+                      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - load_began)
+                              .count() - opts.zone_ahead_ms, opts.zone_ahead_ms);
         const auto& s = zone_renderer->stats();
         log::info("zone renderer: {} triangles, {} draws in {} chunks, {} textures ({} missing)", s.triangles,
                   s.draws, s.chunks, s.textures, s.missing_textures);

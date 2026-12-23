@@ -14,6 +14,8 @@
 #include <SDL3/SDL_video.h>
 
 #include "assets/ground_refine.h"
+#include "assets/texture_overrides.h"
+#include "assets/mesh_tangents.h"
 #include "assets/zone_flora.h"
 #include "core/ascii_case.h"
 #include "core/atomic_file.h"
@@ -53,6 +55,10 @@ ZoneInputs ClientApp::zone_inputs(const std::string& zone) {
         in.options.terrain_cache = terrain_cache_path(server_profile_.id, zone);
         in.options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
     }
+    in.files = game_.files_token();
+    in.texture_pack = assets::texture_overrides().generation();
+    in.texture_pack_maps = assets::texture_overrides().material_maps();
+    in.mesh_tangents = assets::mesh_tangents_enabled();
     return in;
 }
 
@@ -84,8 +90,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
                 // dungeon's mossy floor stays bare.
                 outdoor = z->time_type == 1 || z->time_type == 2 || z->time_type == 5;
             }
-        if (gpu_reload) hooks.emitters = std::move(saved_emitters_);
-        saved_emitters_.clear();
+        if (gpu_reload) hooks.emitters = saved_emitters_; // kept until they are in: the load may end in between
         const bool wants_flora = config_.get_bool("display.zone_flora", true);
         hooks.land_ready = [&](PreparedZone& p) {
             if (wants_flora) p.start_flora(game_, platform::flora_dir(), outdoor);
@@ -93,13 +98,19 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         // The zone without its GPU objects (app/zone_prepare.h). Its workers go on reading the zone while this thread
         // makes those below, and are waited for where their results are used: nothing changes the zone until then. On
         // an exception they are waited for as `prepared` goes, before the zone is unloaded.
-        const auto prepared = prepare_zone(zone_inputs(short_name), game_,
-                                           display_.portable() ? nullptr : choice_.scene().services().prepare_zone,
-                                           workers_.get(),
-                                           hooks);
+        const auto inputs = zone_inputs(short_name);
+        std::unique_ptr<PreparedZone> prepared;
+        // Begun when the server named the zone (start_zone_ahead), if it is still the one wanted.
+        if (hooks.emitters.empty()) prepared = zone_ahead_.take(inputs, hooks.land_ready);
+        else zone_ahead_.drop("the zone in use is made again");
+        if (!prepared)
+            prepared = prepare_zone(inputs, game_,
+                                    display_.portable() ? nullptr : choice_.scene().services().prepare_zone,
+                                    workers_.get(), hooks);
         zone_ = std::move(prepared->zone);
         mark("zone prepared");
         zone_particles_ = std::move(prepared->particles);
+        saved_emitters_.clear();
         if (auto* renderer = display_.portable())
             zone_particles_->make_renderer(*renderer, game_, shader_dir_);
         else if (!render::build_for_device(display_, "ZoneParticles", [&] {
@@ -318,7 +329,23 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
 }
 
 void ClientApp::zone_announced(const std::string& zone) {
+    start_zone_ahead(zone); // first: its collision goes before the models in the workers' queue
     start_models_ahead(zone);
+}
+
+void ClientApp::start_zone_ahead(const std::string& zone) {
+    if (!config_.get_bool("zone.load_ahead", true)) return;
+    // Never beside a zone still held: two would need the memory of both.
+    if (zone_ || !display_.can_build_scene()) return;
+    if (conn_->state() != net::ConnectionState::Zoning) return; // a login: its files may still be replaced
+    if (assets::zone_needs_safe_point(game_, zone)) return;     // OP_NewZone picks between this zone's files
+    try {
+        if (!zone_ahead_.start(zone_inputs(zone), game_,
+                               display_.portable() ? nullptr : choice_.scene().services().prepare_zone, workers_.get()))
+            log::info("zone ahead: {} not begun, an earlier zone is still ending", zone);
+    } catch (const std::exception& e) {
+        log::warn("zone ahead: {}: {}", zone, e.what()); // load_zone prepares it then
+    }
 }
 
 std::filesystem::path ClientApp::model_list_path(std::string_view server, std::string_view zone) {

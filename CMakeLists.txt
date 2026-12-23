@@ -957,6 +957,7 @@ add_library(hailstone_engine STATIC
   src/app/spell_particles.cpp
   src/app/spell_bolts.cpp
   src/app/zone_particles.cpp
+  src/app/zone_ahead.cpp
   src/app/zone_prepare.cpp
   src/app/switch_particles.cpp
   src/audio/codec_impl.cpp
@@ -1906,6 +1907,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/ground_refine_test.cpp
     tests/mesh_tangents_test.cpp
     tests/zone_flora_test.cpp
+    tests/zone_ahead_test.cpp
     tests/zone_prepare_test.cpp
     tests/client_info_commands_test.cpp
     tests/gameplay_commands_test.cpp

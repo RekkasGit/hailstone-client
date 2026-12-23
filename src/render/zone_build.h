@@ -101,6 +101,14 @@ struct ZoneRenderOptions {
     std::function<void(const std::shared_ptr<const HorizonBuild>&)> land_ready;
     // Share large repeated static meshes with identical baked light. Off keeps the per-placement geometry.
     bool instance_static_props = true;
+
+    // The same zone gives the same build with both. The callbacks do not count.
+    bool same_build(const ZoneRenderOptions& o) const {
+        return multipass_lighting == o.multipass_lighting && light_shadow_keys == o.light_shadow_keys &&
+               details == o.details && material_maps == o.material_maps && ground_layers == o.ground_layers &&
+               land_trees == o.land_trees && terrain_cache == o.terrain_cache &&
+               instance_static_props == o.instance_static_props;
+    }
 };
 
 // CRender::ReadIniRenderSettings @0x10098350 and CDisplay::InitWorld: true

@@ -2304,6 +2304,26 @@ same spawn still plays the fall even if its model changes.
 A look no spawn has worn for five minutes is freed, with the GPU buffers and texture slots no surviving model
 references (`render/look_eviction.h`), so a hub's comings and goings do not keep every look until the zone changes.
 
+#### Loading screen: the next zone ahead
+
+When the server agrees to a zone change it still takes about two seconds to move the player, with the last zone gone.
+The next zone is prepared then (`zone.load_ahead`, on by default; `app::ZoneAhead`, `app/zone_ahead.h`):
+
+- once the last zone is unloaded, so two are never held, one thread runs `app::prepare_zone` (Worker threads: movement
+  and zone load) on copies of all it reads. It makes no GPU object;
+- when OP_NewZone is here, `ClientApp::load_zone` takes the result, waiting for what is left of it, and makes the GPU
+  objects. The plants need the zone's time type from OP_NewZone, so they start there;
+- it is dropped, and the zone loaded as without it, when the server names another zone or anything it was made from
+  has changed since: a setting, the texture pack, the device's limits, the game's files. A refused zone change, a camp
+  or a lost link drops it too. Nobody waits for a dropped one. While it ends, no other is begun.
+
+Not begun: at a login; for arena, bazaar, highpasshold, lavastorm and nektulos where a live game folder has the
+revamped `.eqg`, as the server's safe point picks between their files (`assets::zone_needs_safe_point`); for a box
+shown in the window. With Direct3D 12 and OpenGL the renderer's own build stays on the main thread.
+
+The log says `zone ahead: <zone> built in N ms, M ms of them waited for`, or why it was dropped. The zone viewer's
+`--zone-ahead MS` loads a zone this way, with MS milliseconds of loading screen in the server's place.
+
 #### Loading screen: models ahead
 
 A zone's character models are built one at a time, and an appearance waits for its model. When the server agrees to a
@@ -4723,6 +4743,7 @@ labels.
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
+| `zone.load_ahead` | 0, 1 | 1 | the next zone prepared while the server moves the player (The next zone ahead); next zone change; viewer `--zone-ahead MS` |
 | `display.models_ahead` | 0, 1 | 1 | a zone's character models of the last visits built while the server moves the player (Models ahead); next zone change |
 | `display.smooth_ground` | 0, 1 | 1 | classic zone's ground drawn smooth and curved (Smoothed ground); zone load; viewer `--no-smooth-ground` |
 | `display.tree_detail` | 50 to 200 | 100 | how far replacement models (generated trees) keep nearer levels of detail, % of their own distances (Tree Detail Distance); viewer `--tree-detail` |
