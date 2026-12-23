@@ -101,8 +101,11 @@ struct ZoneRenderOptions {
     std::function<void(const std::shared_ptr<const HorizonBuild>&)> land_ready;
     // Share large repeated static meshes with identical baked light. Off keeps the per-placement geometry.
     bool instance_static_props = true;
+    // The most threads the draws are cut into chunks on, the caller's among them. 0: up to 4, at most half the
+    // hardware's.
+    unsigned threads = 0;
 
-    // The same zone gives the same build with both. The callbacks do not count.
+    // The same zone gives the same build with both. The callbacks do not count, nor do the threads.
     bool same_build(const ZoneRenderOptions& o) const {
         return multipass_lighting == o.multipass_lighting && light_shadow_keys == o.light_shadow_keys &&
                details == o.details && material_maps == o.material_maps && ground_layers == o.ground_layers &&

@@ -2427,6 +2427,11 @@ per opaque instanced draw, the ranges spread over up to 4 threads. It leaves ble
 order. After the merged shadow indices are appended, one remap puts vertices in first-use order and drops unused
 vertices. The zone's source meshes, collision and picking are unchanged.
 
+The chunks are cut a draw at a time on up to 4 threads (`ZoneRenderOptions::threads`), the largest draws first: sorting
+a draw's triangles by cell reads nothing of another draw. Smooth Ground's coarser levels go behind the draws' indices, at
+places counted beforehand, and the draws' chunks are joined in the draws' order, so the zone does not depend on the
+threads.
+
 Before the chunks are built, vertices with the same 60 bytes become one (`first_equal_vertex`, on up to 4 threads
 split by the bytes' hash): Smooth Ground shares corners within a mesh only, so two meshes that meet hold the same
 ones, and other geometry repeats some too. Sorted alpha draws keep theirs, as their chunks are cut by vertex number.

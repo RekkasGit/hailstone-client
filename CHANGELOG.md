@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Large old-format zones load faster: their files are unpacked and read on up to four processor threads instead of one.
+- Large old-format zones load faster: their files are unpacked and read, and the zone is cut into the blocks it is drawn in, on up to four processor threads instead of one.
 - Zone changes into large zones are shorter: the next zone is read and built while the server still moves you, instead of after. The first zone after a login loads sooner the same way, unless files of the server's own are already here or you chose Return Home. `zone.load_ahead=0` in hailstone.ini turns it off.
 - Very busy zones dress their characters a little faster: while the loading screen is up, up to 32 MB more of the character files stays in memory, so that even a crowd of over 200 in the Bazaar needs none of them twice. It is freed when the loading screen goes.
 - With **Share Asset Memory** on, logging in is faster: the check of the character files against the shared cache uses the processor's own SHA-256 instructions where it has them (most PCs since 2017 to 2021). Other processors do as before.
