@@ -594,7 +594,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
       - [x] The zone lights' cached cubes of the zone, read by the zone, the characters and the objects.
       - [x] Live cubes: the characters, the world's objects and an animated object's moving parts drawn over the
         cache copied into the live cube.
-      - [ ] The lights that move (the carried light, the spells') in their own slots.
+      - [x] The lights that move (the carried light, the spells') in their own slots.
       - [ ] The occluder read back and the touched-rectangle copies; the grass and plants taking the shadows.
       - [ ] The moving fires' lights: the module's light grid is not made again when they change (Vulkan's
         `refresh_light_grid`), so a shadowed fire light can stand where it was.

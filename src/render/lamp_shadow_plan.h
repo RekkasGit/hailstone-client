@@ -10,7 +10,9 @@
 //
 // A lamp with characters, doors and objects or an animated object's moving parts in its reach is live: each frame its
 // cache is copied into its live cube (rhi::Effects::lamp_copies) and they are drawn over it (the zone's, the objects'
-// and the characters' lamp faces), and the scene reads that cube. The lights that move have no cubes yet.
+// and the characters' lamp faces), and the scene reads that cube. The lights that move (the carried light, the
+// spells') have slots of their own (PointShadows::set_dynamic) and no cache: their cube is drawn whole, the zone, the
+// objects and the characters round them, each frame their sphere touches the view.
 
 #include <cstddef>
 #include <cstdint>
@@ -37,12 +39,17 @@ struct LampCube {
     float radius = 0.0f;
 };
 
-// A lamp's live cube this frame: its cache copied into it, then what moves in the light's reach drawn over it.
+// A cube drawn this frame over what it holds, or whole: a lamp's live cube (its cache copied into it, then what moves
+// in the light's reach drawn over it), or a moving light's (`moving_light`: the zone round it, cleared first, then
+// the objects and the characters but those it leaves out).
 struct LampLive {
-    std::uint32_t slot = 0, cube = 0;
+    std::uint32_t slot = 0, cube = 0; // the lamp's slot, or the moving light's among PointShadows::dynamic_slots
     glm::vec3 light{0.0f};
     float radius = 0.0f;
     std::vector<PointShadowChunk> moving; // the zone's animated chunks in reach, which its cache leaves out
+    bool moving_light = false;
+    std::uint32_t skip_spawn = 0; // a moving light's: a character left out (its carrier; 0 none)
+    bool skip_around = false;     // a moving light's: leave out the characters it lies within (a spell's)
 };
 
 // The number PointShadows::sync takes for a module's map: it changes with the faces' size and with the renderer's
@@ -60,18 +67,22 @@ public:
     // a character, door or object stands in a light's reach (its position, its radius), asked for the lamps with a
     // cache; none without it. Picks the lights, plans the caches to draw (cubes()) and the live cubes (live(),
     // copies()), fills `lighting`'s point shadow entries from the caches drawn before (a live lamp's naming its live
-    // cube), and each light's entry (entries()). With no slots or lights, none of any.
+    // cube), and each light's entry (entries()). `moving_lights`: the lights that move this frame, exactly as the
+    // lighting's list has them (ClientApp::scene_lighting); their cubes are drawn (live(), moving_light) while their
+    // sphere touches `view_proj` (point_shadow_in_view; every frame without it). With no slots or lights, none of any.
     using Movers = std::function<bool(const glm::vec3& light, float radius)>;
     void plan(PointShadows& shadows, std::uint32_t slots, std::uint32_t size, std::uint64_t epoch,
               std::span<const assets::PointLight> lights, const glm::vec3& camera, float dt, const Daylight& sky,
-              std::uint64_t texture_ms, SceneLighting& lighting, const Movers& movers = {});
+              std::uint64_t texture_ms, SceneLighting& lighting, const Movers& movers = {},
+              const DynamicShadowLights& moving_lights = {}, const glm::mat4* view_proj = nullptr);
     // The caches plan picked for this frame; and, once the zone has planned their faces, that they are drawn this
     // frame (their shadow shows from the next): `cutouts` the animated cutouts in each one's reach and `moving` its
     // animated chunks (left out of it, drawn into its live cube), by cube.
     std::span<const LampCube> cubes() const { return cubes_; }
     void built(PointShadows& shadows, std::uint64_t texture_ms, std::span<const std::vector<ShadowCutout>> cutouts,
                std::span<const std::vector<PointShadowChunk>> moving = {});
-    // This frame's live cubes, and the copies of their caches into them (rhi::Effects::lamp_copies).
+    // This frame's live cubes and moving lights' cubes, and the copies of caches into live cubes
+    // (rhi::Effects::lamp_copies).
     std::span<const LampLive> live() const { return live_; }
     std::span<const rhi::LampCopy> copies() const { return copies_; }
 

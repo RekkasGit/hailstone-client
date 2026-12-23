@@ -319,10 +319,18 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
         for (std::uint32_t face = 0; face < kPointShadowFaces; ++face)
             lamp_face(reach.chunks, cube.slot, cube.light, cube.radius, face, true);
     }
-    for (const LampLive& live : s.lamp_live)
-        if (!live.moving.empty())
+    // A moving light's cube has no cache: the zone round it, its animated parts at this frame's pose, cleared first.
+    for (const LampLive& live : s.lamp_live) {
+        if (live.moving_light) {
+            auto& reach = gpu.lamp_reach;
+            zone_point_reach(b.solid, b.draws, b.chunks, live.light, live.radius, reach, false);
+            for (std::uint32_t face = 0; face < kPointShadowFaces; ++face)
+                lamp_face(reach.chunks, live.cube, live.light, live.radius, face, true);
+        } else if (!live.moving.empty()) {
             for (std::uint32_t face = 0; face < kPointShadowFaces; ++face)
                 lamp_face(live.moving, live.cube, live.light, live.radius, face, false);
+        }
+    }
 
     // The reflection (ZoneRenderer::prepare_reflection): the plain draws above the water, from its mirrored view.
     if (mirrored) {

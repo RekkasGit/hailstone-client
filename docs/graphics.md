@@ -100,7 +100,7 @@ What it leaves out or does more simply:
 
 | Area | With Direct3D 12 |
 | --- | --- |
-| Light | Every zone lamp on the zone, the characters and the world's objects and doors, through the light grid, as with Vulkan. The zone's lights cast the zone's, the characters' and the doors' and objects' shadows as with Vulkan ("Light shadows: a renderer module's"), but the lights that move cast none, and the grass and plants take none. No probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
+| Light | Every zone lamp on the zone, the characters and the world's objects and doors, through the light grid, as with Vulkan. The zone's lights, the carried light and the spells' cast the zone's, the characters' and the doors' and objects' shadows as with Vulkan ("Light shadows: a renderer module's"), but the grass and plants take none. No probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
 | Sky | The atmosphere from Vulkan's scattering table (64 x 128, worked out each frame before the scene, "sky prepare (clouds)"; its two images at t3 and t4 of the shared root signature while the sky draws). The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. The sun shafts marched in the post pass, at full size, without Vulkan's passes of their own |
 | Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness; the world's objects and doors Vulkan's object.frag with the same build and plan (their texture packs' maps, wetness, the baked local light). Old-format ground reads its detail layers itself in the modern lighting, as Vulkan's (`render/ground_layers.h`, "Detail layers in the ground's own pixel") |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
@@ -3170,10 +3170,15 @@ gets one (the same chunks and pushes, `render::zone_point_reach` and `zone_point
   it face by face (`rhi::Zone::lamp_faces` without `clear`, `rhi::Objects::lamp_faces`, `rhi::Actors::lamp_faces`)
   with Vulkan's `actor_point_shadow` and `object_point_shadow` shaders, a character from its near distance
   (`render::actor_shadow_near`). A character out of view in a drawn cache's reach and the shadow clip is posed for it.
+- **The lights that move:** the carried light and the spells' brightest take their own slots as with Vulkan
+  (`PointShadows::set_dynamic`, from the lights the frame's light list holds). Each frame its sphere touches the
+  module's view (`render::point_shadow_in_view`), the light's cube is drawn whole: the zone round it, cleared first, its
+  animated parts at this frame's pose, then the objects and the characters, from `kPointShadowNear`, but its carrier or
+  (a spell's) whoever it lies within.
 - **The readers:** the zone, the characters and the world's objects read the map where Vulkan's read it (t4 of their
   shadow views), with each zone light's entry in their light grid's table, a live lamp's naming its live cube.
 
-Not yet: no slots for the lights that move; the whole cube is copied each frame (Vulkan copies back only what the
+Not yet: the whole cube is copied each frame (Vulkan copies back only what the
 last frame's casters touched) and no occluder is read back, so a character hidden in a cache is still drawn; the
 grass and plants take none.
 

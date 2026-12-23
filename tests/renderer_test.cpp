@@ -2731,6 +2731,39 @@ TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into 
     CHECK(plan.copies().empty());
     CHECK(lighting.point_shadow_slot[0].x == static_cast<float>(slot * render::kPointShadowFaces));
 
+    // The light the player carries: a slot of its own and no cache, its cube drawn whole (the zone round it cleared
+    // first, its carrier left out) each frame its sphere touches the view, and read like any other.
+    render::DynamicShadowLights moving;
+    moving.carried = game::LightSource{{0.5f, 0.0f, 1.5f}, {1.0f, 0.9f, 0.7f}, 30.0f};
+    moving.carrier = 7;
+    const glm::mat4 projection = glm::perspective(glm::radians(60.0f), 1.0f, 1.0f, 1000.0f);
+    const glm::mat4 toward = projection * glm::lookAt(camera, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0, 0, 1));
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting, {}, moving, &toward);
+    REQUIRE(plan.live().size() == 1);
+    const auto& carried = plan.live()[0];
+    CHECK(carried.moving_light);
+    CHECK(carried.cube == shadows.dynamic_cube(0));
+    CHECK(carried.skip_spawn == 7u);
+    CHECK(carried.light == moving.carried->position);
+    CHECK(plan.copies().empty());
+    CHECK(lighting.point_shadow_params.x == 2.0f); // the zone light's and the carried light's
+    frame.lamp_cubes = plan.cubes();
+    frame.lamp_live = plan.live();
+    z = scene.finish(frame);
+    REQUIRE(z);
+    REQUIRE(z->lamp_face_count == render::kPointShadowFaces);
+    for (std::uint32_t f = 0; f < z->lamp_face_count; ++f) {
+        CHECK(z->lamp_faces[f].cube == carried.cube);
+        CHECK(z->lamp_faces[f].clear == 1u);
+    }
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+    // A view far off looking away: its cube is left as it is, its entry kept.
+    const glm::mat4 away =
+        projection * glm::lookAt(glm::vec3(0.0f, -200.0f, 2.0f), glm::vec3(0.0f, -400.0f, 2.0f), glm::vec3(0, 0, 1));
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting, {}, moving, &away);
+    CHECK(plan.live().empty());
+    CHECK(lighting.point_shadow_params.x == 2.0f);
+
     // A map made anew (a new device, a frame not drawn, another size) holds nothing: the cube is drawn again.
     plan.plan(shadows, 8, 256, epoch + 1, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
     CHECK(plan.cubes().size() == 1);

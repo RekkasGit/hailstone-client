@@ -1415,15 +1415,19 @@ struct PortableActors::State {
                     add_shadow_parts(p, view, true);
             frame.mirror.count = static_cast<std::uint32_t>(parts.size()) - frame.mirror.first;
         }
-        // The lamps' live cubes (ActorRenderer::draw_point_shadow, a zone light's): the light's view record, then
-        // face by face the characters within the shadow clip whose bounds reach the light and that face, each from
-        // its near distance (actor_shadow_near), its untextured parts joined as for the sun.
+        // The lamps' live cubes and the moving lights' (ActorRenderer::draw_point_shadow): the light's view record,
+        // then face by face the characters within the shadow clip whose bounds reach the light and that face, each
+        // from its near distance (a zone light's actor_shadow_near, else kPointShadowNear), its untextured parts
+        // joined as for the sun. A moving light leaves out its carrier, or (a spell's) whoever it lies within.
         frame.lamp_face_count = 0;
         for (const LampLive& live : scene.lamp_live) {
             lamp_casters.clear();
             for (std::size_t i = 0; i < instances.size(); ++i) {
                 const auto& p = instances[i];
-                if (!p.posed || glm::length(p.center - live.light) >= live.radius + p.radius) continue;
+                const float gap = glm::length(p.center - live.light);
+                if (!p.posed || gap >= live.radius + p.radius) continue;
+                if (live.skip_spawn != 0 && p.id == live.skip_spawn) continue;
+                if (live.skip_around && gap < p.inside) continue;
                 if (shadow_reach > 0.0f && glm::length(p.center - shadow_from) - p.radius > shadow_reach) continue;
                 lamp_casters.add(i, point_shadow_faces(live.light, p.center, p.radius));
             }
@@ -1443,7 +1447,8 @@ struct PortableActors::State {
                     const auto& p = instances[i];
                     const auto from = parts.size();
                     add_shadow_parts(p, view, false);
-                    const float shadow_near = actor_shadow_near(live.light, p.center, p.inside);
+                    const float shadow_near =
+                        live.moving_light ? kPointShadowNear : actor_shadow_near(live.light, p.center, p.inside);
                     for (auto k = from; k < parts.size(); ++k) {
                         ActorPush push;
                         std::memcpy(&push, parts[k].push, sizeof(push));

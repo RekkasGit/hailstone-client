@@ -266,8 +266,8 @@ const rhi::Objects* gpu_finish(PortableObjects::Gpu& g, const PortableObjectsSce
         o.mirror = range_from(first);
     }
 
-    // The lamps' live cubes (ObjectRenderer::draw_point_shadow): face by face the casters whose bounds reach the light
-    // and that face, their opaque and alpha-tested parts.
+    // The lamps' live cubes and the moving lights' (ObjectRenderer::draw_point_shadow): face by face the casters whose
+    // bounds reach the light and that face, their opaque and alpha-tested parts.
     for (const LampLive& live : s.lamp_live) {
         g.lamp_casters.clear();
         for (std::size_t i = 0; i < g.plan.prepared.size(); ++i) {

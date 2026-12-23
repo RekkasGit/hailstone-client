@@ -49,6 +49,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         const render::HorizonSkyline* skyline = nullptr;
         glm::vec4 ring_haze(0.0f); // the modern lighting's (Vulkan's draw_target_ring reads frame_lighting_'s)
         render::Daylight lamp_sky; // the modern lighting's, as Vulkan's frame gives it the lamps' shadows
+        render::DynamicShadowLights lamp_lights; // the lights that move, as the lighting's list has them
         // The modern lighting's, for the shaders written for the Vulkan renderer (the flora's and the characters').
         render::SceneLighting world_lighting{};
         const bool distant = in_game && input.modern && input.outdoor && horizon_hills_ && portable_horizon_;
@@ -189,7 +190,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             lamp_sky = sky;
             auto scene_light = input.light;
             scene_light.special_ambient *= ambient;
-            auto lighting = scene_lighting(scene_light, sky);
+            auto lighting = scene_lighting(scene_light, sky, &lamp_lights);
             if (in_game && assets::is_water_type(camera_region_))
                 render::set_underwater(lighting, camera_.position, render::underwater_color(sky));
             else
@@ -282,14 +283,17 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         if (lamp_shadows) {
             lap.begin("plan point shadows");
             const auto& options = display_.scene_options();
-            // A lamp goes live with a character or a placed object in its reach, as Vulkan's apply_point_shadows.
+            // A lamp goes live with a character or a placed object in its reach, as Vulkan's apply_point_shadows; the
+            // lights that move get their cubes while their sphere touches the module's view (vp: conventional depth,
+            // so point_shadow_in_view leaves out its near plane where Vulkan's leaves out the far; a sphere wholly
+            // past the far plane lights no pixel either, so the test is as sound).
             const auto movers = [&](const glm::vec3& light, float radius) {
                 return (actors && portable_actors_->in_lamp_reach(light, radius)) ||
                        (object_parts && world_objects_->portable_in_lamp_reach(light, radius));
             };
             lamp_plan_.plan(point_shadows_, options.light_shadows, std::clamp(options.light_shadow_size, 128u, 1024u),
                             lamp_module->shadow_epoch(), zone_->lights, camera_.position, dt, lamp_sky, lamp_ms,
-                            world_lighting, movers);
+                            world_lighting, movers, lamp_lights, &vp);
             portable_effects_.set_lamp_map(lamp_plan_.size(), lamp_plan_.map_cubes(), lamp_plan_.copies());
             lap.mark("plan point shadows");
         }

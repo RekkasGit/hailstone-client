@@ -1,6 +1,7 @@
 #include "render/lamp_shadow_plan.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "assets/model.h"
 #include "render/scene_lighting.h"
@@ -16,7 +17,8 @@ std::uint32_t lamp_map_number(std::uint32_t size, std::uint64_t epoch) {
 void LampShadowPlan::plan(PointShadows& shadows, std::uint32_t slots, std::uint32_t size, std::uint64_t epoch,
                           std::span<const assets::PointLight> lights, const glm::vec3& camera, float dt,
                           const Daylight& sky, std::uint64_t texture_ms, SceneLighting& lighting,
-                          const Movers& movers) {
+                          const Movers& movers, const DynamicShadowLights& moving_lights,
+                          const glm::mat4* view_proj) {
     cubes_.clear();
     live_.clear();
     copies_.clear();
@@ -36,6 +38,7 @@ void LampShadowPlan::plan(PointShadows& shadows, std::uint32_t slots, std::uint3
         return;
     }
     shadows.sync(slots, lamp_map_number(size_, epoch));
+    shadows.set_dynamic(moving_lights, camera);
     // As plan_point_shadows and draw_point_shadows: the new lights' cubes, then a cube whose cutouts changed.
     const std::vector<std::uint32_t> builds = shadows.update(lights, camera, dt, sky);
     std::vector<std::uint32_t> drawn = builds;
@@ -60,6 +63,17 @@ void LampShadowPlan::plan(PointShadows& shadows, std::uint32_t slots, std::uint3
         const auto& l = lights[static_cast<std::size_t>(s.light)];
         live_.push_back({i, shadows.cube_of(i), l.position, l.radius, s.moving});
         copies_.push_back({i, shadows.cube_of(i)});
+    }
+    // As draw_point_shadows: a moving light's whole cube while its sphere touches the view; out of view it keeps old
+    // depths until a pixel can read it again.
+    for (std::uint32_t k = 0; k < shadows.dynamic_slots().size(); ++k) {
+        const auto& d = shadows.dynamic_slots()[k];
+        if (!d.used || (view_proj && !point_shadow_in_view(*view_proj, d.position, d.radius))) continue;
+        LampLive cube{k, shadows.dynamic_cube(k), d.position, d.radius};
+        cube.moving_light = true;
+        cube.skip_spawn = d.skip_spawn;
+        cube.skip_around = d.skip_around;
+        live_.push_back(std::move(cube));
     }
     shadows.apply(lighting, lights, camera, size_);
     by_key_.fill(lighting, entries_, shadowed_);
