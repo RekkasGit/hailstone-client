@@ -3893,6 +3893,11 @@ private:
     // Through the plugins' outgoing packet hooks (ConnectionOptions::hooks).
     void send_world(const AppPacket& p);
     bool send_zone(const AppPacket& p, bool reliable = true, const std::function<bool()>& still_current = {});
+    // A message the other side waits for before its next step: that link hands its queue over now instead of at
+    // the next service pass and after the multi-buffer's hold (Session::send_queue_now), then holds as before.
+    // From the click on a zone line to the first spawn in the new zone every such step does, and the world login
+    // (docs/protocol/session.md).
+    void hand_over(Session* link);
     // The hook bus's game state, zoning and spawn events, from the state changes since the last update.
     void raise_hook_events();
     void send_checksums();
