@@ -431,7 +431,8 @@ and motion history. Previous matrices go directly into the current frame slot's 
   sun when sun shafts are active. Both have limited range and lack geometry outside the image.
 - Water rejects screen-space hits across depth discontinuities. One visible, nearly horizontal water height
   also gets a 512 by 512 mirrored view of static opaque classic-material scenery, including scenery outside the
-  main view. Prepared characters and moving objects contribute opaque and cutout parts above the water.
+  main view. Prepared characters and moving objects contribute opaque and cutout parts above the water, and the
+  fires their flames ("Fire"). Particles are not in it.
   The capture uses simplified lighting and resident textures. Other heights use screen and sky reflections.
 - Six samples of shadowed air along the view ray add light shafts behind gaps in scenery. The cloud pass projects
   its density and wind along the sun into a 128 by 128 shadow map for nearby scenery. It omits fine cloud detail.
@@ -1777,6 +1778,17 @@ Each flame is one camera-facing quad turning about the vertical, drawn additivel
 `VkContext::begin_translucent`, fading where it meets the scene (the depth copy) and into the haze. A wide fire
 (2 units across or more, and wider than half its height) burns as a middle flame with three smaller tongues round it
 (`render::add_fire_sources`).
+
+The water's planar reflection takes the flames too (`FireRenderer::draw_reflection`, last in
+`ZoneRenderer::prepare_reflection`'s pass): those whose quad reaches above the water, turned towards the mirrored eye,
+cut at the surface, tested against the reflection's depth, at the mirror's quarter scale, with no soft edge (the
+reflection has no depth copy). Hailstone's own: the original's water reflects nothing.
+
+The Direct3D 12 module does the same where it draws the zone (`rhi::kDrawsZone`): `PortableEffects::compose` adds a
+copy of `PortableFx`'s flame draw to the reflection, from the mirrored view, as surface 27, and the module draws those
+after its own mirror passes with the fire pipeline, whose `firePixel` cuts them at the water and writes a quarter of
+their light. The fire pipeline keeps the target's alpha, as Vulkan's, so the mirror's open air stays open round a
+flame. A zone given as draws (the other modules) reflects no flames.
 
 #### Fire: where flames come from
 

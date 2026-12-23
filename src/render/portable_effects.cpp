@@ -356,6 +356,17 @@ const rhi::Effects* PortableEffects::compose(
         zone.append(passes_, mirror, eye, ms, ScenePass::Reflection);
         // Even an empty-looking mirror can supply its clear colour to water.
         instances(mirror, nullptr);
+        // The fires' flames (PortableFx's draw, surface 11) from the mirrored view, as Vulkan's
+        // FireRenderer::draw_reflection, where the module draws the zone and so the mirror the water reads (zone.frag,
+        // its light a quarter): it draws them last there, cut at the water. Their quads turn about the vertical towards
+        // the eye, the same way round as towards the mirrored one.
+        if (zone.draws_itself())
+            for (const auto& d : scene) {
+                if (d.light[15] != 11.0f) continue;
+                auto& flame = passes_.emplace_back(d);
+                std::copy_n(glm::value_ptr(mirror), 16, flame.transform);
+                flame.light[15] += 16.0f;
+            }
         effects_.reflection_count = static_cast<std::uint32_t>(passes_.size()) - effects_.shadow_count;
         matrix(14, mirror);
         // The module draws the characters' and the zone's reflections into it too (rhi::Actors::mirror, Zone::mirror),

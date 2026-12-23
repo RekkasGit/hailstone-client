@@ -257,7 +257,13 @@ struct Pipelines {
                 variants(kWater, code(dxbc_water_ps), code(dxbc_water_ms_ps));
             }
             if (modern && mode == Blend::Additive) {
+                // The flames keep the target's alpha, as Vulkan's fire pipeline does: in the water's mirror it is what
+                // covers the open air, so the reflected sky still shows round a flame.
+                color.SrcBlendAlpha = D3D12_BLEND_ZERO;
+                color.DestBlendAlpha = D3D12_BLEND_ONE;
                 variants(kFire, code(dxbc_fire_ps));
+                color.SrcBlendAlpha = D3D12_BLEND_ONE;
+                color.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
                 variants(kSpell, code(dxbc_spell_ps));
             }
         }
@@ -1002,7 +1008,8 @@ private:
     std::vector<Resource> resources_;
     std::vector<UINT> free_views_;
     std::vector<Upload> pending_;
-    std::vector<Batch> batches_, casters_, reflected_, overlays_;
+    // reflected_flames_: the fires' flames in the reflection (surface 27), drawn after the module's own mirror passes.
+    std::vector<Batch> batches_, casters_, reflected_, reflected_flames_, overlays_;
     // The kept HUD (rhi::Hud, as VkContext's hud cache): its image at the window's size, whether it holds a painted
     // HUD, and the frame's overlays under it, its own and over it.
     Target hud_;
@@ -1777,6 +1784,7 @@ void Renderer::prepare(const Frame& frame) {
     batches_.clear();
     casters_.clear();
     reflected_.clear();
+    reflected_flames_.clear();
     overlays_.clear();
     water_.clear();
     translucent_.clear();
@@ -1805,7 +1813,7 @@ void Renderer::prepare(const Frame& frame) {
                 destination = &casters_;
                 width = height = effects->shadow_size;
             } else if (i < shadows + mirrors) {
-                destination = &reflected_;
+                destination = draw.light[15] == 27.0f ? &reflected_flames_ : &reflected_;
                 width = std::max(1u, width / 2);
                 height = std::max(1u, height / 2);
             } else if (!overlay && draw.light[15] == 3.0f && effects->data[48][1] < 0.0f) {
@@ -1817,7 +1825,7 @@ void Renderer::prepare(const Frame& frame) {
         if (!draw.index_count) continue;
         D3D12_RECT rect{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
         if (draw.width && draw.height) {
-            if (destination != &reflected_ && destination != &casters_ &&
+            if (destination != &reflected_ && destination != &reflected_flames_ && destination != &casters_ &&
                 (width != frame.width || height != frame.height)) {
                 if (draw.x >= frame.width || draw.y >= frame.height) continue;
                 const auto scale = [](UINT p, UINT src, UINT dst) {
@@ -2053,6 +2061,8 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
             list()->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
             list()->SetGraphicsRootDescriptorTable(4, null_color_);
         }
+        // The flames last, tested against everything mirrored, as Vulkan's FireRenderer::draw_reflection.
+        if (!reflected_flames_.empty()) draw_batches(reflected_flames_, pipelines_.surface.at(1));
         transition(list(), mirror_.image.Get(), render, sampled);
         list()->SetGraphicsRootDescriptorTable(4, mirror_.sample);
         dump_image("mirror_depth", mirror_depth_.image.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -2139,7 +2149,7 @@ void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& mode
             (item.light[15] == 7.0f || (sky_.skyline && item.light[15] == 13.0f))) continue;
         auto* pipeline = modes[phase == Phase::Water ? kWater : static_cast<UINT>(item.blend)].Get();
         if (phase == Phase::Scene && modes[kFire] && item.blend == Blend::Additive) {
-            if (item.light[15] == 11.0f) pipeline = modes[kFire].Get();
+            if (item.light[15] == 11.0f || item.light[15] == 27.0f) pipeline = modes[kFire].Get();
             if (item.light[15] == 12.0f) pipeline = modes[kSpell].Get();
         }
         if (pipeline != bound) {
@@ -2169,7 +2179,8 @@ void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& mode
         if (!previous || std::memcmp(previous->draw->transform, item.transform, sizeof(item.transform))) {
             // Only the visible scene is jittered. Leave the atlas, planar
             // projection and full-resolution UI in their own pixel grids.
-            if (plan_.temporal && !shadow && &batches != &reflected_ && !overlay_list(batches)) {
+            if (plan_.temporal && !shadow && &batches != &reflected_ && &batches != &reflected_flames_ &&
+                !overlay_list(batches)) {
                 float moved[16];
                 std::copy_n(item.transform, 16, moved);
                 for (int i = 0; i < 16; i += 4) {

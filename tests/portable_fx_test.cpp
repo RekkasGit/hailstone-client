@@ -4,6 +4,8 @@
 #include <cstring>
 #include <fstream>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include "app/spell_bolts.h"
 #include "assets/zone_fires.h"
 #include "core/game_dir.h"
@@ -124,6 +126,28 @@ TEST_CASE("Portable fire culls by view and reach, keeps magic tints and shares a
         CHECK(renderer.present(20, 20, draws, clear, {}, &effects));
     }
     CHECK(trace.alive == 0);
+}
+
+TEST_CASE("Fire pass: the flames in view, and those the water's reflection takes") {
+    const glm::vec3 eye(0.0f, 0.0f, 10.0f);
+    const auto vp = glm::perspective(glm::radians(60.0f), 1.0f, 1.0f, 1000.0f) *
+                    glm::lookAt(eye, eye + glm::vec3(1, 0, 0), glm::vec3(0, 0, 1));
+    const auto at = [](glm::vec3 base) {
+        FireSource f;
+        f.base = base;
+        f.height = 2.0f;
+        f.width = 1.0f;
+        return f;
+    };
+    CHECK(fire_in_view(at({50, 0, 0}), vp, eye, 1500.0f));
+    CHECK_FALSE(fire_in_view(at({50, 0, 0}), vp, eye, 40.0f)); // past the range
+    CHECK_FALSE(fire_in_view(at({-50, 0, 10}), vp, eye, 1500.0f)); // well behind the eye
+    CHECK(fire_in_view(at({-1, 0, 10}), vp, eye, 1500.0f)); // just behind, its quad reaching past the eye
+
+    // A torch on a wall above the water (one of freeporttemple's), and flames lower down.
+    CHECK(fire_reflected(at({767.0f, -54.0f, -28.0f}), -53.5f));
+    CHECK(fire_reflected(at({0, 0, -55.0f}), -53.5f)); // its foot under, its tongues above: fire.frag cuts the rest
+    CHECK_FALSE(fire_reflected(at({0, 0, -58.0f}), -53.5f)); // wholly under the surface
 }
 
 TEST_CASE("Portable spell bolt viewer launches a server missile locally, lights its flight and repeats") {

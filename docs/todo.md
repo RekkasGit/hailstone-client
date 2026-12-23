@@ -604,6 +604,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     - [x] The world's objects' and doors' full materials and wetness: they have had Vulkan's build, plan and
       object.frag, with the light grid, since `b0fcdf70` and `5295cdaf`; the gap table had not said so.
     - [ ] First-person items' particles and glows; 3D item previews; nameplates hidden by depth.
+    - [x] The fires in the water's planar reflection (Vulkan's `FireRenderer::draw_reflection`; the module's from
+      `PortableEffects::compose`'s mirrored flame draws, docs/graphics.md "Fire").
 - [x] An experimental OpenGL renderer for Windows and Linux, with the same fallback (docs/graphics.md "OpenGL").
 - [x] OpenGL: draw the grass and the target ring (`rhi::Flora`, `rhi::Rings`), in the browser too.
 - [x] An experimental Metal renderer for macOS, off by default (docs/graphics.md "Metal").

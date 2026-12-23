@@ -940,9 +940,15 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
             if (opts.frame_dt > 0.0f) vk.set_temporal_frame_seconds(opts.frame_dt);
             if (zone_renderer && opts.modern) {
                 const auto projection = camera.projection(width, height, draw_view.far_plane);
+                const auto fires_in_mirror = [&](const render::FrameInfo& fr, const glm::mat4& mirrored, float height) {
+                    if (fire_renderer)
+                        fire_renderer->draw_reflection(fr, mirrored, camera.position, t, opts.fires, frame_lighting,
+                                                       height, 1500.0f, render::kParticleGlow);
+                };
                 zone_renderer->prepare_reflection(*f, render::jittered(projection, vk.projection_jitter()) * camera.view(),
                                                   camera.position, sky_renderer && fog_frame.sky
-                                                                       ? sky_renderer->cloud_shade() : VkDescriptorImageInfo{});
+                                                                       ? sky_renderer->cloud_shade() : VkDescriptorImageInfo{},
+                                                  nullptr, nullptr, fires_in_mirror);
             }
         };
         const auto begin_scene = [&] {

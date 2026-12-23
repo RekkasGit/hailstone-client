@@ -1335,7 +1335,8 @@ void ZoneRenderer::draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted count
 }
 
 void ZoneRenderer::prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye,
-                                      VkDescriptorImageInfo clouds, ActorRenderer* actors, ObjectRenderer* objects) {
+                                      VkDescriptorImageInfo clouds, ActorRenderer* actors, ObjectRenderer* objects,
+                                      const MirrorDraw& also) {
     update_shade(frame.frame_slot, clouds);
     cloud_shadows_ = clouds.imageView != VK_NULL_HANDLE;
     if (!mirror_pipeline_) return;
@@ -1394,6 +1395,7 @@ void ZoneRenderer::prepare_reflection(const FrameInfo& frame, const glm::mat4& v
     }
     if (actors) actors->draw_reflection(frame, reflected, mirror_z_);
     if (objects) objects->draw_reflection(frame, reflected, mirror_z_);
+    if (also) also(frame, reflected, mirror_z_);
     vkCmdEndRendering(cmd);
     image_barrier(cmd, target.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, output, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,

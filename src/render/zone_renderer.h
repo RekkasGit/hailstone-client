@@ -240,10 +240,13 @@ public:
     void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
                            std::span<const PointShadowChunk> chunks, std::uint32_t face,
                            PointShadowTouched* touched = nullptr);
+    // What else the reflection shows, drawn last in its pass (its target and depth bound, its viewport set): the
+    // mirrored view and the water's height. The fires' (FireRenderer::draw_reflection).
+    using MirrorDraw = std::function<void(const FrameInfo& frame, const glm::mat4& view_proj, float height)>;
     // After sky and actor preparation, before recording the zone's drawing commands.
     virtual void prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye,
                                     VkDescriptorImageInfo clouds, class ActorRenderer* actors = nullptr,
-                                    class ObjectRenderer* objects = nullptr);
+                                    class ObjectRenderer* objects = nullptr, const MirrorDraw& also = {});
     // Whether the zone has water surfaces (the water map is worth drawing).
     bool has_water() const { return !water_draws_.empty(); }
     // Conservative test for the water pass's opaque-scene colour dependency. Use the same camera as draw().

@@ -1453,6 +1453,55 @@ TEST_CASE("Portable renderer zone: independent water and shadow passes reset on 
     CHECK(build()->reset_history == 1);
 }
 
+TEST_CASE("Portable effects: the fires' flames join the reflection of a zone the module draws") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    assets::Zone zone;
+    zone.terrain.push_back(panel(0.25f));
+    zone.terrain.push_back(panel(0.50f));
+    zone.terrain.back().materials.front().eqg_shader = assets::EqgShader::Water;
+    render::FlyCamera camera;
+    camera.position = {0.0f, 0.0f, 1.0f};
+    const glm::mat4 vp(1.0f);
+    render::SceneOptions options;
+    options.shadow_size = 0;
+    options.quality.reflections = true;
+    render::SceneLighting light;
+    light.light = glm::vec4(1.0f);
+    // The reflection's flames: each a copy of the fire's draw (PortableFx, surface 11) from the mirrored view.
+    const auto mirrored_flames = [&](render::PortableZone& scene) {
+        std::vector<Draw> draws;
+        scene.append(draws, vp, camera.position, 0, render::ScenePass::Lit);
+        const auto first = draws.size();
+        auto& fire = draws.emplace_back(upload(renderer));
+        fire.blend = Blend::Additive;
+        fire.light[15] = 11;
+        render::PortableEffects passes;
+        const auto* fx = passes.compose(draws, scene, first, camera, vp * glm::inverse(camera.view()), 640, 360, 0,
+                                        options, light, {}, {}, 0);
+        REQUIRE(fx);
+        REQUIRE(passes.mirror_view());
+        const auto& mirror = passes.mirror_view()->view_proj;
+        int flames = 0;
+        for (std::uint32_t i = fx->shadow_count; i < fx->shadow_count + fx->reflection_count; ++i) {
+            if (draws[i].light[15] != 27.0f) continue;
+            ++flames;
+            CHECK(draws[i].blend == Blend::Additive);
+            CHECK(glm::make_mat4(draws[i].transform) == mirror);
+        }
+        return flames;
+    };
+    const render::ZoneRenderOptions zone_options;
+    render::PortableZone module_zone(renderer, zone, &zone_options);
+    REQUIRE(module_zone.draws_itself());
+    CHECK(mirrored_flames(module_zone) == 1);
+    // A zone given as draws: its water reads the mirror at full light, through the shared surface shader, which has no
+    // mirrored flame; none is added.
+    render::PortableZone drawn_zone(renderer, zone);
+    REQUIRE_FALSE(drawn_zone.draws_itself());
+    CHECK(mirrored_flames(drawn_zone) == 0);
+}
+
 TEST_CASE("Portable effects: the flora's shadow cascades land in the atlas quarters the module's lookup reads") {
     Recorder recorder;
     auto renderer = recorder.open();

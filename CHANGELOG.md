@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Torches, braziers and campfires now burn in the water's reflection too, with Vulkan and Direct3D 12 (the modern lighting, with **Water reflections** on), where the water mirrors the scene. Spell and other particle effects are not reflected yet.
 - Direct3D 12 (experimental): the zone's lamps, torches and fires now cast shadows, as with Vulkan: walls, pillars and props block their light, and a character, door or object by a fire casts its whole shadow (**Point Light Shadows**, the modern lighting). The light you carry and spells cast none with Direct3D 12 yet.
 - Direct3D 12 (experimental): a character coming into view no longer holds up a frame for 17 to 36 ms while their textures go up: the module now puts textures into memory it already has, as Vulkan does, instead of allocating each one on its own. Crowded places had their 1% lows pulled down by these frames.
 - Direct3D 12 (experimental): old-format ground with detail layers (Jaggedpine's, for example) now mixes them into its own pixel in the modern lighting, as with Vulkan, instead of drawing each layer over it and lighting those pixels twice. Such zones take less GPU time and power.
