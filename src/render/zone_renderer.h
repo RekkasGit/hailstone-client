@@ -27,6 +27,7 @@
 #include "render/ground_levels.h"
 #include "render/cull_choice.h"
 #include "render/culling.h"
+#include "render/depth_tiles.h"
 #include "render/detail_reach.h"
 #include "render/gpu.h"
 #include "render/horizon.h"
@@ -131,9 +132,9 @@ public:
     using PreparedPtr = std::unique_ptr<Prepared, PreparedDeleter>;
     // `max_images`: the device's sampled image limit (VkContext::caps().max_sampled_images).
     // `gpu_mips`: the GPU may build opaque power-of-two colour chains (the device can blit an sRGB view and no shared
-    // cache needs the CPU chain).
+    // cache needs the CPU chain). `drop_empty_leaves`: for a scene of one sample a pixel (render/leaf_sheets.h).
     static PreparedPtr prepare(const assets::Zone& zone, const ZoneRenderOptions& options, std::uint32_t max_images,
-                               ZoneStreamLimits limits = {}, bool gpu_mips = true);
+                               ZoneStreamLimits limits = {}, bool gpu_mips = true, bool drop_empty_leaves = false);
     // The prepared data's size in bytes (vertices, indices, textures as uploaded), for the logs.
     static std::size_t prepared_bytes(const Prepared& prepared);
     // What a prepare built: the vertices and indices in the buffers, the instances (the identity not counted), the
@@ -188,6 +189,14 @@ public:
     // (SceneOptions::depth_prepass): the colour pass then tests equal and writes no depth.
     virtual bool gpu_visibility();
     virtual void cull_opaque(const FrameInfo& frame);
+    // For the hidden characters (render/depth_tiles.h), once a frame, after the pre-pass has been queued and before the
+    // characters are: whether this frame's depth, drawn with `view_proj` from `eye`, must be read back
+    // (capture_depth_tiles, once the whole pre-pass is recorded). `actor_draws`: the characters' last frame
+    // (ActorRenderer::scene_draws). After it still_depth gives the tiles that hold in this frame, or null.
+    virtual bool wants_depth_tiles(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& eye,
+                                   std::size_t actor_draws);
+    virtual void capture_depth_tiles(const FrameInfo& frame, const glm::mat4& view_proj);
+    virtual const DepthTiles* still_depth() const;
     // Right after cull_opaque, in the scene's rendering: the depth of the blocks the pre-pass left out as hidden last
     // time and that show in this frame's test. Only where depth_late_pending.
     virtual bool depth_late_pending() const { return late_pending_; }
@@ -489,6 +498,7 @@ private:
     LampShadowEntries lamp_shadows_;
     std::array<std::vector<std::uint32_t>, VkContext::kFramesInFlight> lamp_shadow_written_{};
     Buffer vertex_buffer_;
+    Buffer ground_layer_buffer_; // ZoneBuild::ground_layers
     Buffer instance_buffer_; // GpuInstance: the identity, then the instanced models' placements
     // The animated objects' moving nodes (assets/object_animation.h). Motion k (>= 1) is node motions_[k - 1].node of
     // animations_[motions_[k - 1].animation]; an instance's normal_row[1].w names the motion its object space goes
@@ -527,7 +537,10 @@ private:
     static constexpr std::uint32_t kShadeSet = 3; // its place in layout_ (begin_draw)
     static constexpr std::uint32_t kShadeCloudBinding = 0;
     static constexpr std::uint32_t kShadeLightBinding = 1;
-    static constexpr std::uint32_t kShadeBindings = 2;
+    // Binding 2: the ground's detail layers (render/ground_layers.h), ground_layer_buffer_, in both.
+    static constexpr std::uint32_t kShadeLayersBinding = 2;
+    static constexpr std::uint32_t kShadeImages = 2; // the bindings before it
+    static constexpr std::uint32_t kShadeBindings = 3;
     VkDescriptorSetLayout shade_layout_{};
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> shade_sets_{};
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> light_shade_sets_{};
@@ -546,6 +559,15 @@ private:
     bool depth_prepass_on_ = false; // set_depth_prepass
     std::unique_ptr<class RayLighting> ray_light_;
     std::unique_ptr<class ZoneVisibility> visibility_;
+    // The hidden characters' test: the pre-pass's chunks whose depth changes while the view stands still, and the
+    // count of the changes elsewhere (a texture's finer mips, a ground block's level).
+    std::unique_ptr<class DepthTilesPass> tiles_pass_;
+    DepthTiles tiles_;
+    StillDepth still_{VkContext::kFramesInFlight};
+    std::vector<Box> unsteady_chunks_, unsteady_flames_; // the flames': only where they are drawn (set_hide_flames)
+    std::uint64_t depth_changes_ = 0;
+    static constexpr std::size_t kMostUnsteadyChunks = 4096; // more, as in a forest: no test in this zone
+    void list_unsteady_chunks();
     // The Adaptive setting's choice and what it weighs: the last pre-pass's load, the last finished selection, and the
     // frame the light pass last drew the selection in.
     CullChoice choice_;
@@ -569,9 +591,14 @@ private:
     // pass can run on this device (light_pass_built).
     VkPipeline light_pipeline_ = VK_NULL_HANDLE;
     VkPipeline opaque_light_pipeline_ = VK_NULL_HANDLE;
+    // The opaque, equal and light reading pipelines for ground that shows its detail layers (ZoneDraw::ground_layers):
+    // they also mark it for the upscaler. Null without the scene's motion, where the plain ones do.
+    VkPipeline ground_pipeline_ = VK_NULL_HANDLE, ground_equal_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline ground_light_pipeline_ = VK_NULL_HANDLE;
     bool light_pass_built() const;
     void create_light_pipelines(const std::filesystem::path& shader_dir, VkGraphicsPipelineCreateInfo info,
-                                VkBool32& light_only, VkBool32& light_fetched);
+                                VkBool32& light_only, VkBool32& light_fetched,
+                                const std::function<void()>& light_read_made);
     // The lamp light the light pass would move this frame (render/zone_light_pass.h zone_light_work): the zone lamps
     // and dynamic lights that reach into `view_proj`'s frustum, each by the share of the screen it can cover.
     float light_work(const glm::mat4& view_proj) const;

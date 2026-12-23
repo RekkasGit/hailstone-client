@@ -848,8 +848,8 @@ void PerfUi::draw(const PerfInputs& in) {
             row("Objects", "%zu prepared, %zu over limit (%zu in view)", in.objects->prepared, in.objects->dropped,
                 in.objects->dropped_visible);
         if (in.actors) {
-            row("Actors", "%zu instances (%zu not posed), %zu draws, %.2f ms CPU", in.actors->instances,
-                in.actors->unposed, in.actors->draws, in.actors->cpu_ms);
+            row("Actors", "%zu instances (%zu not posed, %zu hidden), %zu draws, %.2f ms CPU", in.actors->instances,
+                in.actors->unposed, in.actors->hidden, in.actors->draws, in.actors->cpu_ms);
             row("  models", "%zu uploaded, %zu textures (%zu missing)", in.actors->models, in.actors->textures,
                 in.actors->missing_textures);
             const auto& lookups = in.actors->model_lookups;

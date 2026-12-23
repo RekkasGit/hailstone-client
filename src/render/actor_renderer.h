@@ -42,7 +42,9 @@
 #include "render/actor_palette.h"
 #include "render/actor_parts.h"
 #include "render/actor_surface_table.h"
+#include "render/bone_boxes.h"
 #include "render/culling.h"
+#include "render/depth_tiles.h"
 #include "render/gpu.h"
 #include "render/point_shadows.h"
 #include "render/scene_lighting.h"
@@ -61,6 +63,10 @@ struct ActorRenderStats {
     std::size_t instances = 0;
     std::size_t unposed = 0;  // instances in neither the view nor a shadow's reach: not posed (actor_needs_pose)
     std::size_t draws = 0;
+    // Hidden behind the zone, so not drawn (ActorRenderer::set_zone_depth): the characters and their draws; and
+    // whether the zone's depth was there to test them against.
+    std::size_t hidden = 0, hidden_draws = 0;
+    bool hidden_tested = false;
     // Spawns given a surface table of their own this frame (a clip changing their parts' alpha: an M2 creature's)
     std::size_t own_surface_tables = 0;
     std::size_t models = 0;   // meshes (models and appearances) uploaded so far
@@ -242,6 +248,13 @@ public:
     // Poses explicit instances into this frame's bone buffer, for draw_shadow and draw_prepared (draw in two halves).
     virtual void prepare(const FrameInfo& frame, std::span<const ActorDraw> actors);
 
+    // The zone's depth of this very view (ZoneRenderer::still_depth), or null: draw_prepared leaves out the characters
+    // wholly behind it. After prepare, which forgets it, and before the first draw_prepared is queued; it must stay
+    // as it is until that has run. Shadows and the mirror draw them all the same.
+    void set_zone_depth(const DepthTiles* depth) { zone_depth_ = depth; }
+    // The draws the last frame's draw_prepared made, with those it left out as hidden.
+    std::size_t scene_draws() const { return last_scene_draws_; }
+
     using PlayerMotion = render::PlayerMotion;
     void set_player_motion(const PlayerMotion& m) { player_motion_ = m; }
     // The animation object's vf24 on a spawn drawn with a model (game::mechanics::is_jump_animation on its +0x10c0
@@ -382,10 +395,7 @@ public:
                                   std::vector<assets::BonePose>& local, std::vector<assets::BonePose>& previous,
                                   glm::mat4& world);
     // Equipment vertices in the input space of each bone they follow. Built once per GPU mesh.
-    struct EquipmentBox {
-        std::uint16_t bone;
-        glm::vec3 lo, hi;
-    };
+    using EquipmentBox = BoneBox;
     static std::vector<EquipmentBox> equipment_boxes(const assets::CharacterMesh& mesh);
     static float posed_radius(std::span<const EquipmentBox> boxes, std::span<const glm::mat4> bones,
                               glm::vec3 center, float body, float broad);
@@ -437,6 +447,7 @@ private:
         Buffer vertices;
         Buffer indices;
         std::vector<EquipmentBox> equipment;
+        std::vector<BoneBox> bones; // round every vertex, for posed_box
         std::vector<Part> parts;
         std::array<std::size_t, 4> pass_offsets{}; // sorted part boundaries, including the final end
         // shadow_draws_of(parts): the shadow passes' draws, for an instance none of whose parts can be hidden.
@@ -503,6 +514,7 @@ private:
         using PartPlan = ActorPartPlan; // render/actor_parts.h
         std::vector<std::byte> vertices;
         std::vector<EquipmentBox> equipment;
+        std::vector<BoneBox> bones;
         std::vector<PartPlan> parts;
         std::unordered_map<std::string, ReadTexture> textures;
     };
@@ -604,6 +616,7 @@ private:
         const GpuModel* gpu = nullptr;
         bool fallback = false; // visible instance whose bones could not be drawn
         std::uint32_t bone_offset = 0;
+        std::uint32_t bone_count = 0;
         std::uint32_t surface_offset = 0; // the model's first record in this frame's surface table; 0: old path
         bool eqg = false;
         glm::vec3 center{0.0f}; // the model origin and its bounding radius at its scale
@@ -614,7 +627,23 @@ private:
     };
     std::vector<Prepared> prepared_;
     PointCasterLists point_casters_;
-    std::vector<std::uint8_t> seen_; // record's: which prepared_ show in its view
+    // record's: which prepared_ show in its view. Checked: hidden, but drawn first under a query (HiddenActors).
+    enum class Seen : std::uint8_t { No, Yes, Checked };
+    std::vector<Seen> seen_;
+    const DepthTiles* zone_depth_ = nullptr; // set_zone_depth
+    std::size_t scene_draws_ = 0, last_scene_draws_ = 0;
+    // Whether the zone's depth hides prepared_ instance `p`, by the box round its pose of this frame.
+    bool behind_zone(const Prepared& p) const;
+    // Sets seen_ for `view_proj`, and counts what the zone hides.
+    void find_seen(const glm::mat4& view_proj);
+    // HiddenActors::Check: a query for the opaque draws and one for the others in each frame slot, reset and read by
+    // prepare.
+    static constexpr std::uint32_t kCheckQueries = 2;
+    static constexpr std::size_t kCheckReportFrames = 500; // the log says so often how many it checked
+    VkQueryPool check_queries_ = VK_NULL_HANDLE;
+    std::array<std::array<bool, kCheckQueries>, VkContext::kFramesInFlight> check_begun_{};
+    std::size_t checked_frames_ = 0, failed_checks_ = 0;
+    void restart_checks(const FrameInfo& frame);
     // record's opaque_order input and result, kept so a frame allocates nothing for them.
     std::vector<glm::vec3> opaque_centers_;
     std::vector<std::size_t> opaque_order_;

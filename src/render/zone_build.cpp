@@ -12,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -41,6 +42,7 @@
 #include "render/cover_map.h"
 #include "render/culling.h"
 #include "render/horizon_scenery.h"
+#include "render/leaf_sheets.h"
 #include "render/light_grid.h"
 #include "render/material_state.h"
 #include "render/point_shadows.h"
@@ -323,11 +325,12 @@ struct MaterialKey {
     std::uint32_t instanced = 0; // an instanced model's number + 1 (ZoneRenderer::Draw::instanced)
     bool distant = false;        // the land round the zone (render/horizon.h)
     bool land_splat = false;     // ZoneRenderer::Draw::land_splat
+    bool in_ground = false;      // ZoneDraw::in_ground
     bool operator<(const MaterialKey& o) const {
         return std::tie(blend, eqg, two_sided, front_ccw, frames, delay, multipass, effect, liquid, flame, lod,
-                        instanced, distant, land_splat) <
+                        instanced, distant, land_splat, in_ground) <
                std::tie(o.blend, o.eqg, o.two_sided, o.front_ccw, o.frames, o.delay, o.multipass, o.effect, o.liquid,
-                        o.flame, o.lod, o.instanced, o.distant, o.land_splat);
+                        o.flame, o.lod, o.instanced, o.distant, o.land_splat, o.in_ground);
     }
 };
 
@@ -356,7 +359,7 @@ bool has_mpl_triple(const assets::Mesh& mesh, const assets::Material& m) {
 } // namespace
 
 bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptions& options, std::uint32_t max_images,
-                ZoneStreamLimits limits) {
+                ZoneStreamLimits limits, bool drop_empty_leaves) {
     zone_build_mark("prepare start", prep.started);
     auto& vertices = prep.vertices;
     std::map<MaterialKey, std::vector<std::uint32_t>> by_material;
@@ -392,10 +395,58 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
     // colour's; a palette layer's 0xff where the map gives the vertex the layer and 0 where it does not.
     std::map<std::string, std::optional<assets::wld::PaletteMap>> palette_maps;
     std::size_t detail_triangles = 0;
-    auto append_details = [&](const assets::Mesh& mesh, std::uint32_t base,
-                              const std::vector<std::vector<std::uint32_t>>& material_blocks) {
+    // A mesh's detail passes, by material. With options.ground_layers the ground of an `in_ground` one shows them
+    // itself (render/ground_layers.h): each batch has an entry in prep.ground_layers, from `first_number` on, and
+    // `triangles` holds the entries of each mesh triangle.
+    struct MaterialDetails {
+        bool passes = false; // the material has layers, and their palette
+        const assets::wld::PaletteMap* map = nullptr;
+        std::vector<assets::wld::DetailBatch> batches;
+        bool in_ground = false;
+        std::uint16_t first_number = 0;
+        std::vector<std::size_t> order; // the batch of first_number, the next one's, ...: as the layers are drawn
+    };
+    struct MeshDetails {
+        std::vector<MaterialDetails> materials;
+        std::vector<GroundLayerNumbers> triangles; // empty: no ground shows its layers
+    };
+    std::vector<std::string> layer_textures{1}; // by entry of prep.ground_layers
+    std::size_t layers_kept_drawn = 0;          // materials whose ground does not show them
+    // A texture pack's maps bend the ground's light and not its layers', so such ground keeps them as draws.
+    std::unordered_map<std::string, bool> mapped_textures;
+    const auto has_pack_map = [&](const std::string& name) {
+        const auto& pack = assets::texture_overrides();
+        if (!options.material_maps || !pack.material_maps() || pack.size() == 0) return false;
+        const auto [it, fresh] = mapped_textures.try_emplace(name, false);
+        if (fresh) {
+            const auto data = pack.has_hashed() ? zone.read_file(name) : std::nullopt;
+            const auto hash = data ? assets::texture_content_hash(*data) : 0;
+            for (const char* map : {".n", ".r", ".h"}) it->second |= pack.find(name, zone.name, hash, map).has_value();
+        }
+        return it->second;
+    };
+    // The materials whose detail passes the ground can show: solid, lit and hazed like the layer, no water on it.
+    const auto shows_layers = [&](const assets::Mesh& mesh, std::uint32_t mi, const std::vector<std::uint8_t>* liquid) {
+        const auto& m = mesh.materials[mi];
+        const auto st = material_state(m);
+        if (m.blend != assets::BlendMode::Opaque || m.eqg_shader != assets::EqgShader::None || !st.alpha_unused() ||
+            !st.fog || !st.lit || !m.effect.normal_map.empty() || !m.effect.coverage_map.empty() || m.effect.specular ||
+            m.effect.reflective || m.effect.glow)
+            return false;
+        if (liquid)
+            for (const auto& part : mesh.parts) {
+                if (part.material != mi) continue;
+                for (std::size_t t = part.first_index / 3, end = t + part.index_count / 3; t < end; ++t)
+                    if (t < liquid->size() && (*liquid)[t]) return false;
+            }
+        return std::none_of(m.frames.begin(), m.frames.end(), has_pack_map);
+    };
+    const auto mesh_details = [&](const assets::Mesh& mesh, const std::vector<std::uint8_t>* liquid) {
+        MeshDetails out;
+        out.materials.resize(mesh.materials.size());
         for (std::uint32_t mi = 0; mi < mesh.materials.size(); ++mi) {
             const auto& m = mesh.materials[mi];
+            MaterialDetails& details = out.materials[mi];
             if (m.detail_layers.empty() || m.blend == assets::BlendMode::Invisible || m.frames.empty() ||
                 !material_state(m).draw)
                 continue;
@@ -409,7 +460,52 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                 if (!it->second) continue;
                 map = &*it->second;
             }
-            const auto batches = assets::wld::detail_batches(mesh, mi, map);
+            details.passes = true;
+            details.map = map;
+            details.batches = assets::wld::detail_batches(mesh, mi, map);
+            const auto& batches = details.batches;
+            if (!options.ground_layers || batches.empty()) continue;
+            for (std::size_t b = 0; b < batches.size(); ++b)
+                if (!m.detail_layers[batches[b].layer].texture.empty()) details.order.push_back(b);
+            const auto texture = [&](std::size_t b) -> const std::string& {
+                return m.detail_layers[batches[b].layer].texture;
+            };
+            // The draws go by texture (MaterialKey), and a draw's batches as they come.
+            std::stable_sort(details.order.begin(), details.order.end(),
+                             [&](std::size_t a, std::size_t b) { return texture(a) < texture(b); });
+            details.in_ground = prep.ground_layers.size() + details.order.size() <= kMaxGroundLayers + 1 &&
+                                shows_layers(mesh, mi, liquid);
+            if (!details.in_ground) {
+                ++layers_kept_drawn;
+                continue;
+            }
+            if (out.triangles.empty()) out.triangles.resize(mesh.indices.size() / 3);
+            details.first_number = static_cast<std::uint16_t>(prep.ground_layers.size());
+            for (const std::size_t b : details.order) {
+                const auto number = static_cast<std::uint16_t>(prep.ground_layers.size());
+                const glm::vec4& box = batches[b].box; // min x, max x, min y, max y
+                prep.ground_layers.push_back(
+                    {{box.x, box.z, box.y, box.w}, 0, m.detail_layers[batches[b].layer].uv_scale});
+                layer_textures.push_back(texture(b));
+                for (const std::uint32_t t : batches[b].triangles) add_ground_layer(out.triangles[t], number);
+            }
+        }
+        return out;
+    };
+    // The weight of `layer` at a mesh vertex, 0 to 255.
+    const auto layer_weight = [](const assets::Mesh& mesh, const assets::Material& m, const MaterialDetails& details,
+                                 std::size_t layer, std::uint32_t v, std::uint32_t color) -> std::uint32_t {
+        if (!details.map) return color >> 24;
+        const int entry = assets::wld::palette_entry(*details.map, mesh.vertices[v].uv, m.detail_layers.size());
+        return entry == static_cast<int>(layer) ? 0xffu : 0u;
+    };
+    auto append_details = [&](const assets::Mesh& mesh, std::uint32_t base, const MeshDetails& mesh_passes,
+                              const std::vector<std::vector<std::uint32_t>>& material_blocks) {
+        for (std::uint32_t mi = 0; mi < mesh.materials.size(); ++mi) {
+            const auto& m = mesh.materials[mi];
+            const MaterialDetails& details = mesh_passes.materials[mi];
+            if (!details.passes) continue;
+            const auto& batches = details.batches;
             // A detail layer repeats level 0's triangles: their ground stays at level 0 as long as the layer shows.
             float largest = 0.0f;
             for (const auto& batch : batches)
@@ -430,13 +526,8 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                     if (fresh) {
                         ZoneGpuVertex g = vertices[base + v];
                         g.uv = mesh.vertices[v].uv * l.uv_scale;
-                        std::uint32_t alpha =
-                            map ? (assets::wld::palette_entry(*map, mesh.vertices[v].uv, m.detail_layers.size()) ==
-                                           static_cast<int>(batch.layer)
-                                       ? 0xffu
-                                       : 0u)
-                                : g.color >> 24;
-                        g.color2 = (g.color2 & 0x00ffffffu) | alpha << 24;
+                        const std::uint32_t alpha = layer_weight(mesh, m, details, batch.layer, v, g.color);
+                        g.color2 = (mesh.vertices[v].color2 & 0x00ffffffu) | alpha << 24;
                         g.uv2 = glm::vec2(batch.box.x, batch.box.z);
                         g.light_or_sway = glm::vec4(batch.box.y, batch.box.w, 0.0f, -1.0f);
                         vertices.push_back(g);
@@ -449,6 +540,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                 look.two_sided = m.two_sided;
                 look.eqg_shader = assets::EqgShader::WldDetail;
                 MaterialKey key{look.frames, 0, look.blend, look.two_sided, mesh.front_ccw, look.eqg_shader, false, {}};
+                key.in_ground = details.in_ground;
                 looks.try_emplace(key, look);
                 auto& out = by_material[key];
                 out.insert(out.end(), tris.begin(), tris.end());
@@ -554,6 +646,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         return last_block;
     };
     // `instanced`: an instanced model's number + 1, its mesh appended to model_vertices untransformed.
+    std::set<MaterialKey> layered_grounds; // ZoneDraw::ground_layers
     auto append = [&](const assets::Mesh& mesh, const glm::mat4& transform, const std::vector<std::uint32_t>& colors,
                       bool region, bool plant, const std::vector<std::uint8_t>* liquid = nullptr,
                       std::uint32_t instanced = 0, const TerrainLevels* terrain = nullptr) {
@@ -605,6 +698,42 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             if (part.lod_far > 0.0f) bands.push_back(part.lod_near);
         std::sort(bands.begin(), bands.end());
         bands.erase(std::unique(bands.begin(), bands.end()), bands.end());
+        const MeshDetails details = region && options.details ? mesh_details(mesh, liquid) : MeshDetails{};
+        GroundLayerCorners corners(details.triangles.empty() ? 0 : mesh.vertices.size());
+        // The vertices something else takes as they are: a triangle without layers, a coarser ground level. The others
+        // become their first corner themselves, which saves most of the copies.
+        std::vector<std::uint8_t> taken(details.triangles.empty() ? 0 : mesh.vertices.size());
+        if (!taken.empty()) {
+            const auto take = [&](std::uint32_t v) {
+                if (v < taken.size()) taken[v] = 1;
+            };
+            for (std::size_t t = 0; t < details.triangles.size(); ++t)
+                if (details.triangles[t][0] == 0)
+                    for (std::size_t k = 0; k < 3; ++k) take(mesh.indices[t * 3 + k]);
+            if (terrain)
+                for (const auto& level : terrain->levels)
+                    std::for_each(level.indices.begin(), level.indices.end(), take);
+        }
+        // Mesh vertex `v` as a corner of ground under the layers `numbers`.
+        const auto layered_corner = [&](std::uint32_t v, std::uint32_t mi, const GroundLayerNumbers& numbers) {
+            return corners.at(v, numbers, [&] {
+                const MaterialDetails& d = details.materials[mi];
+                ZoneGpuVertex g = vertices[base + v];
+                g.uv2 = pack_ground_layers(numbers);
+                g.color2 = 0;
+                for (std::size_t i = 0; i < numbers.size() && numbers[i] != 0; ++i) {
+                    const std::size_t layer = d.batches[d.order[numbers[i] - d.first_number]].layer;
+                    g.color2 |= layer_weight(mesh, mesh.materials[mi], d, layer, v, g.color) << (8 * i);
+                }
+                if (!taken[v]) {
+                    taken[v] = 1;
+                    vertices[base + v] = g;
+                    return base + v;
+                }
+                vertices.push_back(g);
+                return static_cast<std::uint32_t>(vertices.size() - 1);
+            });
+        };
         // The blocks each material's ground stands in, for its detail layers' least distance.
         std::vector<std::vector<std::uint32_t>> material_blocks(terrain ? mesh.materials.size() : 0);
         for (std::size_t part_index = 0; part_index < mesh.parts.size(); ++part_index) {
@@ -635,6 +764,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             const bool classify = region && liquid != nullptr;
             const auto default_liquid = key.liquid;
             std::vector<std::uint32_t>* batch = nullptr;
+            bool layered = false;              // the batch's: its ground shows its detail layers
             GroundList* ground_list = nullptr; // the batch's, looked up with it: the map compares whole materials
             HorizonUse* land_use = nullptr;
             for (std::uint32_t i = 0; i + 2 < part.index_count; i += 3) {
@@ -657,6 +787,8 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                     key.liquid = kind;
                     batch = &out_by_material[key];
                     looks.try_emplace(key, m);
+                    layered = !details.triangles.empty() && details.materials[part.material].in_ground;
+                    if (layered) layered_grounds.insert(key);
                     ground_list = terrain && kind == 0 && m.blend == assets::BlendMode::Opaque ? &ground_lists[key] : nullptr;
                     land_use = region && (kind != 0 || m.blend == assets::BlendMode::Opaque)
                                    ? &horizon_uses[key] : nullptr;
@@ -706,7 +838,9 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                         }
                     }
                 }
-                for (std::uint32_t k : t) batch->push_back(base + k);
+                const GroundLayerNumbers layers = layered ? details.triangles[drawn] : GroundLayerNumbers{};
+                for (std::uint32_t k : t)
+                    batch->push_back(layers[0] != 0 ? layered_corner(k, part.material, layers) : base + k);
                 // Solid ground alone has levels: water and cut-outs are drawn as they are.
                 if (ground_list) {
                     const std::size_t at = (part.first_index + i) / 3;
@@ -738,7 +872,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                 }
             }
         }
-        if (region && options.details) append_details(mesh, base, material_blocks);
+        if (region && options.details) append_details(mesh, base, details, material_blocks);
     };
 
     // Vertex colours are the WLD's, unchanged: RGB is baked light, alpha how
@@ -957,6 +1091,9 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         log::info("multi-pass lighting: {} lights reach {} zone vertices", zone.lights.size(), lit_vertices);
     if (liquid_triangles) log::info("zone renderer: {} water and lava surface triangles", liquid_triangles);
     if (detail_triangles) log::info("zone renderer: {} detail texture triangles", detail_triangles);
+    if (options.ground_layers && detail_triangles)
+        log::info("zone renderer: {} detail layer batches shown by the ground itself, {} materials keep them drawn",
+                  prep.ground_layers.size() - 1, layers_kept_drawn);
     zone_build_mark("mesh loop done", prep.started);
 
     // The land's uses counted (HorizonUse::level, slope): level ground under water (a harbour's floor, the sea bed) is
@@ -1634,6 +1771,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
 
     std::vector<std::uint32_t> indices;
     std::vector<GroundList*> ground_of; // Draw::ground
+    std::unordered_map<std::string, std::uint32_t> layer_slots; // the layers' textures (prep.ground_layers)
     for (auto& [key, list] : by_material) {
         if (cancelled()) return false; // (each material may decode its textures)
         const assets::Material& look = looks.at(key);
@@ -1647,6 +1785,8 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         d.instanced = key.instanced;
         d.land_trees = key.instanced != 0 && models[key.instanced - 1].land_trees;
         d.land_splat = key.land_splat;
+        d.ground_layers = layered_grounds.contains(key);
+        d.in_ground = key.in_ground;
         MaterialState st = material_state(look);
         d.mode = mode_of(look.eqg_shader);
         const auto& e = look.effect;
@@ -1671,6 +1811,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             }
             d.extra_slots[i] = slot_for(look, e.textures[i], false);
         }
+        if (d.in_ground) layer_slots[key.frames.front()] = d.frame_slots.front();
         d.slide = e.slide;
         if (d.mode == kClassic) {
             // The surface maps of the opaque, Alpha and Chroma classes (the modern lighting's): the normal map in
@@ -1751,9 +1892,20 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             d.ground = static_cast<std::int32_t>(ground_of.size());
             ground_of.push_back(&ground->second);
         }
+        // Leaf sheets with one still texture: without the triangles that hold no leaf, before the welding, the chunks
+        // and the shadows' lists see them.
+        if (drop_empty_leaves && d.pass == Pass::Opaque && d.alpha_ref > 0.0f && d.mode == kClassic && d.ground < 0 &&
+            d.frame_slots.size() == 1 && d.frame_slots.front() != 0 && !d.flame && !d.land_trees && !d.land_splat &&
+            d.liquid == Liquid::None && d.slide == glm::vec4(0.0f) &&
+            !(d.instanced && models[d.instanced - 1].reach > 0.0f)) {
+            drop_empty_leaf_triangles(vertices, list, prep.images[d.frame_slots.front()].image, d.alpha_ref);
+            d.index_count = static_cast<std::uint32_t>(list.size());
+        }
         indices.insert(indices.end(), list.begin(), list.end());
         prep.draws.push_back(std::move(d));
     }
+    for (std::size_t i = 1; i < prep.ground_layers.size(); ++i)
+        prep.ground_layers[i].slot = layer_slots.at(layer_textures[i]);
     if (prep.streaming) {
         auto& stream = *prep.streaming;
         stream.limit = limit;
@@ -1903,7 +2055,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         for (std::uint32_t t = 0; t < count; ++t) {
             const std::uint32_t* idx = &indices[d.first_index + t * 3];
             glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
-            bool sways = false;
+            bool sways = false, travels = false;
             for (int k = 0; k < 3; ++k) {
                 const ZoneGpuVertex& v = vertices[idx[k]];
                 float r = sway_reach(v.sway());
@@ -1911,6 +2063,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                 // Bound the full excursion in zone.vert, including the opposite tip of a turning sail.
                 if (d.land_splat && v.light_or_sway.w == -2.0f) r = 186.0f;
                 if (d.land_splat && v.light_or_sway.w == -3.0f) r = 74.0f;
+                travels |= d.land_splat && (v.light_or_sway.w == -2.0f || v.light_or_sway.w == -3.0f);
                 lo = glm::min(lo, v.position - r);
                 hi = glm::max(hi, v.position + r);
             }
@@ -1946,6 +2099,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             Chunk& c = prep.chunks.back();
             c.index_count += 3;
             c.sways |= sways;
+            c.scenery |= travels;
             c.box_min = glm::min(c.box_min, lo);
             c.box_max = glm::max(c.box_max, hi);
             if (d.mode == kWldDetail) c.detail = join_detail(c.detail, detail);

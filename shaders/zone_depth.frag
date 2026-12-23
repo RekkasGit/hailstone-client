@@ -38,7 +38,7 @@ layout(push_constant) uniform Push {
 // reach no input here; they are kept, since one vertex shader for both passes is what keeps their depth identical.
 layout(location = 0) in vec2 v_uv;
 layout(location = 2) in vec3 v_world; // zone.vert
-layout(location = 10) flat in float v_lod_distance;
+layout(location = 10) flat in vec3 v_flat; // x: the distance a level of detail fades by
 #ifdef HAILSTONE_ALL_ZONE_INPUTS
 // Direct3D 12 (cmake/D3D12Shaders.cmake) links a vertex shader's outputs to the pixel shader's inputs register by
 // register, so it refuses a pipeline whose pixel shader takes only some of them. There, the rest of zone.vert's outputs
@@ -66,7 +66,7 @@ void main() {
     if (reveal_discard(v_world, gl_FragCoord.xy, scene.reveal_origin, scene.reveal_axis, scene.reveal_shape,
                        scene.reveal_roof))
         discard;
-    int lod_samples = lod_fade_samples((pc.tex2.z & kFlagLodFade) != 0u, v_lod_distance, pc.extra3, gl_FragCoord.xy);
+    int lod_samples = lod_fade_samples((pc.tex2.z & kFlagLodFade) != 0u, v_flat.x, pc.extra3, gl_FragCoord.xy);
     if (lod_samples == 0) discard;
     // The alpha zone.frag tests, for the effects the opaque pass draws (render/material_state.h): 1 for the lava and
     // the region terrain, else the texture's. The waterfall, the water and the detail pass, whose alpha is another,

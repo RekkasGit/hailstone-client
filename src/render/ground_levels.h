@@ -63,12 +63,19 @@ inline std::uint8_t ground_level(const GroundCell& cell, const glm::vec3& eye, f
 
 // Each block's level this frame into `levels` (by block, as `cells`; each holds the level drawn before), seen from
 // `eye` with `view_proj` on a `height` pixels high picture. Both renderers choose them so (ZoneRenderer, the
-// renderer modules' zone: render/portable_zone_gpu.cpp).
-inline void choose_ground_levels(std::span<const GroundCell> cells, const glm::vec3& eye, const glm::mat4& view_proj,
-                                 float height, float limit, std::span<std::uint8_t> levels) {
+// renderer modules' zone: render/portable_zone_gpu.cpp). Returns how many changed: their ground's depth is another.
+inline std::size_t choose_ground_levels(std::span<const GroundCell> cells, const glm::vec3& eye,
+                                        const glm::mat4& view_proj, float height, float limit,
+                                        std::span<std::uint8_t> levels) {
     const float pixels = pixels_per_unit(view_proj, height);
     const std::size_t count = std::min(cells.size(), levels.size());
-    for (std::size_t i = 0; i < count; ++i) levels[i] = ground_level(cells[i], eye, pixels, limit, levels[i]);
+    std::size_t changed = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::uint8_t level = ground_level(cells[i], eye, pixels, limit, levels[i]);
+        changed += level != levels[i];
+        levels[i] = level;
+    }
+    return changed;
 }
 
 } // namespace hailstone::render
