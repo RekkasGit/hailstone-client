@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The Achievements window works again on servers whose achievement list has a slip in it, such as two objectives with the same number. One such entry made the client refuse the whole list, and the window stayed empty. Odd entries are now shown or left out as the original client does.
 - When the client cannot read a server's achievement list, so that the Achievements window stays empty, the log now says why: which check failed, and at which category or achievement.
 - A plugin that fails in its chat callback, or asks there for something the server does not permit, no longer crashes the client: it was called again with the client's own line about it, without end. (#530)
 - **Depth Pre-pass** is now on by default (Options > Graphics). The zone is drawn into depth first and then lit only where it shows. With Direct3D 12 in a busy view of Freeport's temple, the graphics card drew about 150 W with it and 310 W without; with Vulkan it saves GPU time too. A setting already saved stays as it was.

@@ -1025,7 +1025,15 @@ Catalog replacement retires selection, linked detail and comparison views; all d
 
 ##### Achievement limits
 
-Catalog decode is atomic and validates unique ids, category parent/child consistency, cycles and association references. Host ceilings:
+RoF2 checks nothing in the catalog (list reader 0x4064d0, category 0x7af9f0, definition 0x405ac0). Hailstone keeps and leaves out the same entries, so an odd one never costs the rest:
+
+- Two components of one vector, or two definitions, with one id: both keep their place, which state bits and link counts go by. A lookup by id finds the first (0x4026e0, and 0x403020 for progress).
+- Categories: the tree starts at those with parent `0xffffffff` and follows the child ids (0x60ece0, 0x60e9b0), not the parent ids. An unknown child is passed over, a category nobody names is not shown, and of two with one id the first counts (0x405140). Hailstone shows a category once, which also ends a loop RoF2 would follow for ever.
+- An association with an unknown achievement gets no row (0x402570, 0x60da30).
+- A component's own type byte is ignored: its vector decides. The persistent and reward flags are set by any value but 0.
+- A text that is too long is cut and stepped over (RoF2 keeps 4095 bytes).
+
+A catalog that ends too early, has bytes left over or exceeds a ceiling is refused whole. Host ceilings:
 
 - 8 MiB per packet, 64 MiB inflated catalog;
 - 8192 categories, 65536 definitions;
