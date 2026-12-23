@@ -2337,6 +2337,83 @@ TEST_CASE("mock server: zone lines and server-requested zoning go through world 
     CHECK(conn.error().empty());
 }
 
+TEST_CASE("mock server: the next zone is announced before OP_NewZone, once, and called off when the way there ends") {
+    Rig rig;
+    auto& conn = rig.conn;
+    auto& server = rig.server;
+    REQUIRE(rig.to_character_select());
+    CHECK_FALSE(conn.zone_announced());
+
+    // A login: the character's zone from the list, once world has given the zone's address.
+    conn.enter_world("Gennro");
+    CHECK_FALSE(conn.zone_announced()); // (world may still refuse)
+    REQUIRE(rig.until([&] { return conn.zone_announced(); }));
+    CHECK_FALSE(conn.zone_to_load_pending());
+    CHECK(conn.take_announced_zone() == std::optional<std::string>("qeynos2"));
+    CHECK_FALSE(conn.take_announced_zone());
+    CHECK(conn.zone_announced()); // taken, and still on the way
+    REQUIRE(rig.until_state(ConnectionState::InZone));
+    CHECK_FALSE(conn.zone_announced()); // OP_NewZone: take_zone_to_load names it now
+    CHECK(conn.take_zone_to_load() == std::optional<std::string>("qeynos2"));
+
+    // A refused zone change announces nothing.
+    server.zone_change_answers = {-2};
+    REQUIRE(conn.request_zone_change(1, 0, glm::vec3(10.0f, 20.0f, 3.0f)));
+    REQUIRE(rig.until([&] { return !conn.zone_change_pending(); }));
+    CHECK_FALSE(conn.zone_announced());
+    CHECK_FALSE(conn.take_announced_zone());
+
+    // An agreed one: the zone's name at the server's yes. Not taken in time, it goes when OP_NewZone comes.
+    server.zone_change_answers = {1};
+    REQUIRE(conn.request_zone_change(1, 0, glm::vec3(10.0f, 20.0f, 3.0f)));
+    REQUIRE(rig.until([&] { return conn.zone_announced(); }));
+    CHECK(conn.state() == ConnectionState::Zoning);
+    REQUIRE(rig.until([&] { return server.zone_entries == 2 && conn.state() == ConnectionState::InZone; }));
+    CHECK_FALSE(conn.zone_announced());
+    CHECK_FALSE(conn.take_announced_zone());
+    CHECK(conn.take_zone_to_load() == std::optional<std::string>("qeynos"));
+
+    // The connection given up on the way: called off.
+    REQUIRE(rig.until([&] { return MockEqServer::count(server.zone_log, Op::ClientReady) == 2; }));
+    server.zone_change_answers = {1};
+    REQUIRE(conn.request_zone_change(2, 0, glm::vec3(10.0f, 20.0f, 3.0f)));
+    REQUIRE(rig.until([&] { return conn.zone_announced(); }));
+    conn.disconnect();
+    CHECK_FALSE(conn.zone_announced());
+    CHECK_FALSE(conn.take_announced_zone());
+}
+
+TEST_CASE("mock server: a zone the client has no name for, and Return Home's, are not announced") {
+    bool announced = false;
+    SUBCASE("Return Home: not the zone in the character list") {
+        Rig rig;
+        REQUIRE(rig.to_character_select());
+        rig.conn.enter_world("Gennro", true);
+        REQUIRE(rig.until([&] {
+            announced |= rig.conn.zone_announced();
+            return rig.conn.state() == ConnectionState::InZone;
+        }));
+    }
+    SUBCASE("an id outside the zone table") {
+        constexpr std::uint16_t kUnknownZone = 64999;
+        MockConfig config = MockConfig::standard();
+        config.characters.front().zone_id = kUnknownZone;
+        MockZone& zone = config.zones[kUnknownZone];
+        zone.id = kUnknownZone;
+        zone.short_name = "homemade";
+        zone.long_name = "Homemade";
+        Rig rig(std::move(config));
+        REQUIRE(rig.to_character_select());
+        rig.conn.enter_world("Gennro");
+        REQUIRE(rig.until([&] {
+            announced |= rig.conn.zone_announced();
+            return rig.conn.state() == ConnectionState::InZone;
+        }));
+        CHECK(rig.conn.take_zone_to_load() == std::optional<std::string>("homemade"));
+    }
+    CHECK_FALSE(announced);
+}
+
 TEST_CASE("mock server: East Freeport reports the mapped source X before zoning to North Ro") {
     MockConfig config = MockConfig::standard();
     config.characters.front().zone_id = 10;

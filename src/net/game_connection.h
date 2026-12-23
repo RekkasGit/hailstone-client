@@ -876,6 +876,12 @@ public:
     std::optional<std::string> take_zone_to_load();
     // A zone the server put us in that take_zone_to_load has not handed over yet.
     bool zone_to_load_pending() const { return zone_to_load_.has_value(); }
+    // The zone the server agreed to send us to, once, before OP_NewZone: from OP_ZoneChange's success, or at a login
+    // from world's OP_ZoneServerInfo with the character's zone in the list. Only a hint to work ahead: OP_NewZone may
+    // name another zone, and take_zone_to_load alone decides.
+    std::optional<std::string> take_announced_zone();
+    // True from then (also once taken) until OP_NewZone, or until it is called off: refused, link lost, disconnected.
+    bool zone_announced() const { return zone_announced_; }
     // The server's client files coming at the first zone-in (ConnectionOptions::server_files_dir), for the loading
     // screen: null when they are not coming now.
     const ServerFileSync* server_files_download() const {
@@ -4525,6 +4531,10 @@ private:
     // OP_ClientReady, when the server would ignore the packet; it is published once the zone is ready.
     bool instrument_published_ = false;
     std::optional<std::string> zone_to_load_;
+    std::optional<std::string> announced_zone_; // take_announced_zone
+    bool zone_announced_ = false;
+    void announce_zone(std::uint32_t zone_id);
+    void call_off_zone();
     // The server's client files (net/server_files.h): asked at the first zone-in; the zone-in waits for them.
     std::unique_ptr<ServerFileSync> server_files_;
     bool server_files_changed_ = false;

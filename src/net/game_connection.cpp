@@ -282,6 +282,7 @@ void GameConnection::fail(std::string message) {
     reset_resume();
     log::warn("connection: {}", message);
     capture_bank();
+    call_off_zone();
     error_ = std::move(message);
     state_ = ConnectionState::Disconnected;
     spell_id_limit_ = game::kRof2StockMaxSpellId;
@@ -515,6 +516,7 @@ void GameConnection::connect_world(bool zoning) {
     world_login_sent_ = false;
     pending_zone_assignment_.reset();
     world_entry_request_.reset();
+    if (!zoning) call_off_zone();
     world_session_ = Session::create(options_.session);
     world_session_->connect(ticket_.world_host, ticket_.world_port);
     state_ = zoning ? ConnectionState::Zoning : ConnectionState::WorldConnecting;
@@ -1046,6 +1048,7 @@ void GameConnection::reject_zone_admission(std::string message) {
     if (state_ == ConnectionState::EnteringWorld && world_session_ && !zone_reentry_) {
         pending_zone_assignment_.reset();
         world_entry_request_.reset();
+        call_off_zone();
         error_ = std::move(message);
         state_ = ConnectionState::CharacterSelect;
         return;
@@ -1357,6 +1360,7 @@ void GameConnection::handle_world(const AppPacket& p) {
         characters_ = std::move(*list);
         characters_serial_ = core::next_process_serial();
         bool first = state_ == ConnectionState::WorldAuth;
+        call_off_zone();
         state_ = ConnectionState::CharacterSelect;
         zone_reentry_ = false;
         status_.clear();
@@ -1435,6 +1439,12 @@ void GameConnection::handle_world(const AppPacket& p) {
         }
         auto info = decode_zone_server_info(p);
         if (!info) { fail("could not read the zone server address"); return; }
+        // A login: the character's zone from the list. Return Home goes to another one, which nothing names yet.
+        const bool login = state_ == ConnectionState::EnteringWorld && !zone_reentry_;
+        if (login && world_entry_request_ && world_entry_request_->return_home == 0) {
+            const auto entry = std::ranges::find(characters_, world_entry_request_->name, &CharacterSelectEntry::name);
+            if (entry != characters_.end()) announce_zone(entry->zone);
+        }
         pending_zone_assignment_.reset();
         world_entry_request_.reset();
         if (state_ == ConnectionState::Zoning) zone_reentry_ = true;
@@ -3161,6 +3171,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
         if (auto file = decode_zone_mp3(p)) zone_mp3_ = std::move(*file);
         break;
     case Op::NewZone:
+        call_off_zone(); // the zone itself is here: take_zone_to_load has its name
         new_zone_ = decode_new_zone(p);
         if (new_zone_ && !is_zone_short_name(new_zone_->zone_short_name)) {
             // It names the zone's files (archives, map layers, the navmesh cache): a path here could reach outside
@@ -3907,6 +3918,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
                 status_ = "Leaving the zone";
                 zone_exit_ = ZoneExit::Zoning;
                 zone_exit_deadline_ = Clock::now() + kZoneDropWait;
+                announce_zone(z->zone_id);
             } else if (z->success < 0) {
                 chat(ChatEvent::Kind::System, "You can't go there right now.");
             }
@@ -3923,6 +3935,24 @@ std::optional<std::string> GameConnection::take_zone_to_load() {
     auto z = std::move(zone_to_load_);
     zone_to_load_.reset();
     return z;
+}
+
+std::optional<std::string> GameConnection::take_announced_zone() {
+    return std::exchange(announced_zone_, std::nullopt);
+}
+
+void GameConnection::announce_zone(std::uint32_t zone_id) {
+    call_off_zone();
+    if (observing_) return; // a box's copy: the box's own process zones, this one loads what it shows
+    auto name = game::zone_short_name(zone_id);
+    if (!is_zone_short_name(name)) return; // unknown here, or a server's row that is no file name
+    announced_zone_ = std::move(name);
+    zone_announced_ = true;
+}
+
+void GameConnection::call_off_zone() {
+    announced_zone_.reset();
+    zone_announced_ = false;
 }
 
 void GameConnection::set_combat_report_range(float range) {
@@ -4375,6 +4405,7 @@ std::optional<Session::Rebind> GameConnection::simulate_zone_rebind() {
 
 void GameConnection::disconnect() {
     cancel_local_fling();
+    call_off_zone();
     spell_table_ = file_spell_table_;
     ++content_revision_;
     reset_content_feed();

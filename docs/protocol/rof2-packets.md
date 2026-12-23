@@ -78,6 +78,11 @@ Z→C `OP_RequestClientZoneChange` (#zone, #goto, summons; zone dword = zone | i
 
 The player's own zone dword takes its instance from the player profile (`zoneInstance`), not `OP_NewZone` (stock EQEmu leaves that 0).
 
+#### The next zone's name, ahead of `OP_NewZone`
+
+Hailstone knows where it goes before the zone answers: from the zone id in `OP_ZoneChange` with success 1, or at a login from the character list when world sends `OP_ZoneServerInfo` (not with Return Home, which goes elsewhere).
+`GameConnection::take_announced_zone` gives that name once, as a hint to prepare the zone's files. `OP_NewZone` alone decides which zone is loaded.
+
 #### Zone lines
 
 Client-initiated: `game/zone_lines.{h,cpp}`, `GameConnection::move_to_zone`.
