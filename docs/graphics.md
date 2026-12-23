@@ -1532,7 +1532,7 @@ Lamp Light (either UI pack) switches it at once (the scene targets are made agai
   tier 1, `rhi::kShadesCoarse`), with one sample, the pre-pass and the modern lighting, it hands over the lit opaque
   runs over the pre-pass once more as light runs (`rhi::kZonePassLight`, drawn with `zone_light1`, `zone.frag` built
   with `HAILSTONE_ZONE_LIGHT` and `kLightOnly`) and marks the runs themselves `rhi::kZonePassFetched`
-  (`zone_fetched1`, `kLightFetched`). The triangles a pixel it would draw are the pre-pass's over the scene's pixels.
+  (`zone_fetched1`, `kLightFetched`). The triangles a pixel it would draw are the pre-pass's over the scene's pixels, and the lamp light weighs twice what it does with Vulkan (`kZoneLightModuleWeight`): the module's zone shader spends 1.4 to 1.7 times Vulkan's cycles on a pixel's light, so the pass pays with less in view. In Freeport's temple at 2 lamps a pixel, below the shared threshold, it took the card from 185 to 103 W.
   The module draws the light runs into an RGBA16F target of the scene's size (`ZoneLight`, made the first frame that
   needs it, about 30 MB at 2560 x 1440), testing the scene's depth equal, at `RSSetShadingRate`'s 2 x 1 or 2 x 2,
   right before the zone's colour (`d3d12/ring_passes.inc`); the colour pass reads it through the zone's shade table

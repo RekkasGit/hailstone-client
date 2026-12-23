@@ -196,6 +196,15 @@ TEST_CASE("zone light pass: the switch keeps its choice from frame to frame, as 
     CHECK_FALSE(light.pays);
 }
 
+TEST_CASE("zone light pass: the Direct3D 12 module's heavier weight turns it on with less lamp light") {
+    // Freeport's temple at about 2 lamps a pixel and few triangles: Vulkan's weighing keeps it off, the module's on.
+    const float lamps = 2.0f, triangles = 0.01f;
+    CHECK_FALSE(zone_light_pays(lamps, false, triangles));
+    CHECK(zone_light_pays(kZoneLightModuleWeight * lamps, false, triangles));
+    // Umbral Plains' forest stays off either way.
+    CHECK_FALSE(zone_light_pays(kZoneLightModuleWeight * 0.56f, false, 0.0f));
+}
+
 TEST_CASE("zone light pass: /debug_zone_light's force overrides the weighing, and survives a reset") {
     ZoneLightSwitch light;
     CHECK_FALSE(light.runs());

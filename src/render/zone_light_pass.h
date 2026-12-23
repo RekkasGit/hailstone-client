@@ -144,6 +144,13 @@ inline constexpr float kZoneLightWorkPerTriangle = 60.0f;
 inline constexpr float kZoneLightStay = 0.75f;
 inline constexpr float kZoneLightHoldSeconds = 1.0f;
 
+// The Direct3D 12 module weighs the lamp light at this many times its zone_light_work (render/portable_zone_gpu.cpp):
+// its zone shader (FXC's build of zone.frag) spends about 1.4 to 1.7 times Vulkan's GPU cycles on the light a pixel
+// works out, while the pass's extra triangles cost the same, so the pass pays with less lamp light in view. Measured
+// (/debug_zone_light, Freeport's temple at 2560 x 1440, RX 7900 XT): at 2.0 lamps a pixel, below the shared
+// threshold, the pass took the zone from 1.10 to 0.40 + 0.24 ms and the card from 185 to 103 W.
+inline constexpr float kZoneLightModuleWeight = 2.0f;
+
 // The zone_light_work the pass needs where it draws `triangles_per_pixel` (negative or NaN: none).
 inline float zone_light_needed(float triangles_per_pixel, bool running) {
     const float needed = kZoneLightWorkOn + kZoneLightWorkPerTriangle * std::max(0.0f, triangles_per_pixel);
