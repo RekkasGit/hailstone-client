@@ -154,6 +154,7 @@
 #include "platform/child_processes.h"
 #include "platform/credentials.h"
 #include "platform/paths.h"
+#include "platform/thread_name.h"
 #include "platform/window.h"
 #include "render/ambient_probe.h"
 #include "render/atmosphere.h"
@@ -185,6 +186,7 @@
 #include "app/movement_test.h"
 #include "app/player_movement.h"
 #include "app/player_step.h"
+#include "app/play_stage.h"
 #include "app/spell_ui.h"
 #include "app/item_ui.h"
 #include "app/item_preview_view.h"
@@ -415,6 +417,7 @@ public:
         if (opts_.login_launch.token_requested) {
             start_token_login(named_server, eqhost);
             token_login_worker.thread = std::thread([pending = login_.get(), &token_login_worker] {
+                platform::name_thread("token login");
                 try {
                     while (!token_login_worker.stop.load(std::memory_order_relaxed)) {
                         pending->update();
@@ -2048,7 +2051,8 @@ private:
     // 0 off; the modern lighting only), display.ao (screen-space ambient occlusion, the modern lighting only),
     // display.ao_half (that AO worked out at half size; on by default), display.distance_blur,
     // display.depth_prepass (the zone's depth pre-pass, the modern lighting only; switched from the next frame),
-    // display.zone_light (off | 1x1 | 2x1 | 2x2: the zone's light in a pass of its own, render/zone_light_pass.h),
+    // display.zone_light (off | 1x1 | 2x1 | 2x2, 2x2 by default: the zone's light in a pass of its own,
+    // render/zone_light_pass.h),
     // display.actor_lamps (exact | fast: Character Lamp Light, render/actor_lamps.h),
     // display.shadow_keep (the sun cascades kept between frames: render/shadows.h ShadowCascadeCache),
     // display.bloom (0 off .. 1), display.brightness / contrast / gamma (the grade after the
@@ -2083,8 +2087,9 @@ private:
         scene.ao_half = config_.get_bool("display.ao_half", true);
         scene.distance_blur = config_.get_bool("display.distance_blur", true);
         scene.depth_prepass = config_.get_bool("display.depth_prepass", true);
-        scene.zone_light = render::parse_zone_light_rate(config_.get_string("display.zone_light", "off"))
-                               .value_or(render::ZoneLightRate::Off);
+        scene.zone_light =
+            render::parse_zone_light_rate(config_.get_string("display.zone_light", render::kZoneLightDefaultName))
+                .value_or(render::ZoneLightRate::Off);
         scene.actor_lamps = render::parse_actor_lamp_light(config_.get_string("display.actor_lamps", "fast"))
                                 .value_or(render::ActorLampLight::Fast);
         scene.shadow_keep = config_.get_bool("display.shadow_keep", true);
@@ -2334,6 +2339,9 @@ private:
     CloseCamp close_camp_;       // a window close request's camp, made again when a zone change ended it
 
     Screen screen_ = Screen::Login;
+    // Where the player is, on a profiler's timeline: told at each frame's start, so that a section begins with a frame.
+    [[no_unique_address]] core::profile::Section play_section_{core::profile::SectionKind::Stage};
+    void tell_play_section();
     ui::LoginView login_view_;
     ui::ServerSelectView server_view_;
     ui::CharacterSelectView char_view_;
@@ -3096,6 +3104,7 @@ private:
     // The server plugins' consent question waited when this frame's UI began: the loading screen is drawn beneath
     // it, after the other windows (ClientApp::run), in draw_ui and the settling alike, even if it is answered meanwhile.
     bool loading_under_question_ = false;
+    void set_dressing_behind_loading_screen(bool behind);
     void begin_zone_settle();
     void update_zone_settle();
     // When the character select screen last appeared (the input script's "c<seconds>" clock); unset off it.

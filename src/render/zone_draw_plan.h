@@ -38,6 +38,8 @@ inline constexpr std::uint32_t kWaterCopies = 32;  // the copies of the opaque s
 inline constexpr std::uint32_t kLodFading = 4096;  // a level of detail: extra3 its band (coverage.glsl lod_fade_samples)
 // The current zone's land splatted with rock (slot 1) and sand (slot 2) by uv2 (render::HorizonMesh::splat).
 inline constexpr std::uint32_t kLandSplat = 2097152;
+// The modern lighting's ground that reads its detail layers itself (render/ground_layers.h).
+inline constexpr std::uint32_t kGroundLayers = 16777216;
 // The depth pre-pass's flags: none of the shading's (zone_push adds kLodFading, which decides discards, to both).
 inline constexpr std::uint32_t kDepthOnlyFlags = 0;
 } // namespace zone_flags
@@ -67,6 +69,12 @@ inline bool zone_modern_water(const ZoneDraw& d, bool modern) { return modern &&
 // Drawn in the translucent phase: the blended and additive draws but the ground's detail passes, and the water.
 inline bool zone_late(const ZoneDraw& d, bool modern) {
     return (d.pass != ZonePass::Opaque && !zone_blended_ground(d)) || zone_modern_water(d, modern);
+}
+// A detail layer that the ground under it shows, so it is not drawn: in the modern lighting (zone_ground_layers).
+inline bool zone_layer_in_ground(const ZoneDraw& d, bool modern) { return modern && d.in_ground; }
+// The flag of the ground that shows its layers itself, for the colour pass.
+inline std::uint32_t zone_ground_layers(const ZoneDraw& d, bool modern) {
+    return modern && d.ground_layers ? zone_flags::kGroundLayers : 0u;
 }
 // The pipeline's pass for `d`: its own, the modern water's blended.
 inline ZonePass zone_pipeline_pass(const ZoneDraw& d, bool modern) {
@@ -99,7 +107,7 @@ bool zone_extends_run(const Next& c, ZoneRun& run) {
 }
 
 // The levels of detail by where the camera stands: a banded draw's chunks are an instanced model's placements, each
-// at the distance to where it stands (zone.vert fades it by the same, v_lod_distance), so every level of a tree
+// at the distance to where it stands (zone.vert fades it by the same, v_flat.x), so every level of a tree
 // changes together.
 struct ZoneLod {
     std::span<const glm::vec3> origins; // each instance's translation (ZoneGpuInstance's)

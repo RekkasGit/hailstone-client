@@ -54,6 +54,7 @@
 #include "core/file_writer.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "core/path_utf8.h"
 #include "core/server_profile.h"
 #include "core/wipe.h"
@@ -2305,6 +2306,7 @@ int run_box(const BoxOptions& options) {
     }
     if (!log::open_run_log(platform::logs_dir(), "box"))
         log::warn("could not create a log file in {}", path_utf8(platform::logs_dir()));
+    core::profile::log_start();
     platform::install_crash_handler(platform::logs_dir());
 
     Config config;

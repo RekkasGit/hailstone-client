@@ -10,10 +10,12 @@
 #include "assets/texture.h"
 #include "assets/texture_overrides.h"
 #include "core/game_dir.h"
+#include "core/gpu_memory.h"
 #include "core/log.h"
 #include "core/worker_pool.h"
 #include "game/particles.h"
 #include "render/culling.h"
+#include "render/gpu_shared_cache.h"
 #include "render/light_grid.h"
 #include "render/scene_lighting.h"
 #include "render/pipeline_objects.h"
@@ -30,6 +32,7 @@ constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADE
 
 ParticleRenderer::ParticleRenderer(VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir, bool scene)
     : ParticleRenderer(vk, game) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Effects);
     scene_ = scene;
     vk_.check_device("ParticleRenderer construction");
     VkDevice d = vk_.device();
@@ -149,13 +152,21 @@ std::optional<glm::vec3> ParticleRenderer::texture_color(const std::string& name
     return it->second;
 }
 
+void prepare_particle_levels(LoadedParticleTexture& texture, bool gpu_mips) {
+    if (!texture.image) return;
+    if (auto prepared = prepare_texture_image(*texture.image, TextureUse::Color, gpu_mips))
+        texture.image = std::move(prepared);
+    texture.levels_final = texture.image->mips.size() > 1;
+}
+
 void ParticleRenderer::prepare(const game::ParticleSystem& particles) {
     upload_textures();
     request_textures(particles);
 }
 
 void ParticleRenderer::request_textures(const game::ParticleSystem& particles) {
-    // The loader decodes the textures and averages their colours. A texture can come from the zone's archives.
+    // The loader decodes the textures, averages their colours and builds their mip levels. A texture can come from the
+    // zone's archives.
     std::vector<std::string>& wanted = wanted_;
     wanted.clear();
     auto request = [&](std::string_view texture) {
@@ -178,7 +189,11 @@ void ParticleRenderer::request_textures(const game::ParticleSystem& particles) {
         if (d.texture_frames.empty()) request(d.texture);
         else for (const auto& name : d.texture_frames) request(name);
     }
-    if (!wanted.empty() && !loader_) loader_ = std::make_unique<core::LatestJobs<std::string, LoadedParticleTexture>>();
+    if (wanted.empty()) return;
+    if (!loader_) loader_ = std::make_unique<core::LatestJobs<std::string, LoadedParticleTexture>>("particle images");
+    // The shared cache takes finished levels only (UploadBatch::immutable_texture).
+    const auto* cache = vk_.gpu_shared_cache();
+    const bool gpu_mips = vk_.caps().srgb_mip_blit && !(cache && cache->active());
     for (const std::string& name : wanted) {
         std::optional<std::vector<std::byte>> zone_bytes;
         TextureReader late; // read in the job (reader_any_thread_)
@@ -188,10 +203,12 @@ void ParticleRenderer::request_textures(const game::ParticleSystem& particles) {
         const GameDir* game = &game_;
         // A job that throws would hand back no result, and the name would stay in loading_ for the session; failing
         // here, it comes back empty and counts as a missing texture.
-        loader_->submit(name, [name, bytes = std::move(zone_bytes), late = std::move(late), game]() mutable {
+        loader_->submit(name, [name, bytes = std::move(zone_bytes), late = std::move(late), game, gpu_mips]() mutable {
             try {
                 if (late) bytes = late(name);
-                return load_particle_texture(name, std::move(bytes), *game);
+                auto loaded = load_particle_texture(name, std::move(bytes), *game);
+                prepare_particle_levels(loaded, gpu_mips);
+                return loaded;
             } catch (...) {
                 return LoadedParticleTexture{};
             }
@@ -200,6 +217,7 @@ void ParticleRenderer::request_textures(const game::ParticleSystem& particles) {
 }
 
 void ParticleRenderer::upload_textures() {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Effects);
     if (!loader_) return;
     auto done = loader_->take();
     if (done.empty()) return;
@@ -210,7 +228,8 @@ void ParticleRenderer::upload_textures() {
         const std::uint32_t slot = particle_upload_slot(t.image.has_value(), textures_.size(), max_textures_);
         if (slot != kMissingParticleTexture) {
             colors_[name] = t.color;
-            textures_.push_back(upload.immutable_texture(*t.image, TextureUse::Color));
+            const TextureUse use = t.levels_final ? TextureUse::Data : TextureUse::Color;
+            textures_.push_back(upload.immutable_texture(*t.image, use));
             bmp_slots_[slot] = t.bmp;
         } else if (!t.image) {
             log::debug("particle texture {} not found", name);

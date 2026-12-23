@@ -246,20 +246,24 @@ const rhi::Effects* PortableEffects::compose(
                                                         : kShadowDistance;
         // What stands in each kept view, as the Vulkan renderer's SunShadows::plan asks it (without its characters
         // drawn over the kept maps: a character makes its cascades busy). Busy before the first drawing, without a
-        // query, and with a posed instance among the draws (where it stands is not known here).
+        // query, and with a posed instance among the draws (where it stands is not known here). The objects are asked
+        // about then too: a number made up for such a frame would count as a change to them when the instance leaves.
         const bool instance_casters = std::any_of(scene.begin() + static_cast<std::ptrdiff_t>(
                                                       std::min(first_instance, scene.size())),
                                                   scene.end(), [](const rhi::Draw& d) { return solid(d); });
         const auto stands = [&](const glm::mat4& kept) {
-            if (!shadow_casters_ || instance_casters) return ShadowCasters{true, 0};
-            return shadow_casters_(frustum_from(kept));
+            if (!shadow_casters_) return ShadowCasters{ShadowMotion::Busy, 0};
+            ShadowCasters now = shadow_casters_(frustum_from(kept));
+            if (instance_casters) now.motion = ShadowMotion::Busy;
+            return now;
         };
         std::array<ShadowCasters, kShadowCascades> casters;
-        casters.fill({true, 0});
+        casters.fill({ShadowMotion::Busy, 0});
         if (shadow_cache_.enabled() && shadow_cache_.valid())
             for (std::uint32_t c = 0; c < kShadowCascades; ++c) {
                 const auto now = stands(shadow_cache_.kept_view(c));
-                casters[c] = {shadow_settle_[c].step(now.still) || now.busy, now.still};
+                const bool unsettled = shadow_settle_[c].step(now.still);
+                casters[c] = {unsettled ? ShadowMotion::Busy : now.motion, now.still};
             }
         auto maps = fit_shadow_cascades(view, light.to_light, std::min(kShadowDistance, far_plane),
                                         kShadowCasterReach, tile, shadow_cache_.padding(), shadow_cache_.room(casters));
@@ -273,7 +277,8 @@ const rhi::Effects* PortableEffects::compose(
                 // Drawn with a new view: what stands in it now, which is no change.
                 const auto now = stands(shadow_cache_.kept_view(c));
                 shadow_settle_[c].redrawn(now.still);
-                shadow_cache_.note_drawn(c, {shadow_settle_[c].unsettled() || now.busy, now.still});
+                const bool unsettled = shadow_settle_[c].unsettled();
+                shadow_cache_.note_drawn(c, {unsettled ? ShadowMotion::Busy : now.motion, now.still});
             }
         effects_.shadow_keep = shadow_cache_.enabled() ? ~drawn & ((1u << kShadowCascades) - 1u) : 0u;
         put(10, maps.splits);

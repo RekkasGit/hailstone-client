@@ -1,4 +1,5 @@
 #include "platform/udp_socket.h"
+#include "platform/thread_name.h"
 
 #include <algorithm>
 #include <atomic>
@@ -302,6 +303,7 @@ public:
         e.done = done;
         // The thread holds the queue's state, not this, so a thread left running at exit outlives it safely.
         e.thread = std::thread([fn = std::move(fn), done, shared = shared_]() mutable {
+            name_thread("name lookup");
             for (;;) {
                 fn();
                 std::lock_guard held(shared->mutex);

@@ -162,7 +162,7 @@ struct PortableParticles::State {
         if (sprites.size() >= kMaxParticleTextures) return nullptr;
         auto& sprite = sprites[name];
         sprite.smoke = name.find("smoke") != std::string::npos;
-        if (!loader) loader = std::make_unique<core::LatestJobs<std::string, LoadedParticleTexture>>();
+        if (!loader) loader = std::make_unique<core::LatestJobs<std::string, LoadedParticleTexture>>("particle images");
         // For the module's stream the image goes up as the Vulkan renderer's does (TextureUse::Color: its colour
         // mips built, a compressed one kept so); for the draws, level zero as RGBA8.
         const bool chain = renderer.draws_particles();

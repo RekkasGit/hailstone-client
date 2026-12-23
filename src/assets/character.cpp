@@ -36,6 +36,7 @@
 #include "core/ini_file.h"
 #include "core/msvc_atoi.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "game/appearance_data.h"
 #include "game/race_models.h"
 
@@ -1202,6 +1203,7 @@ std::shared_ptr<const game::AppearanceData> load_appearance_data(const GameDir& 
 }
 
 CharacterLibrary CharacterLibrary::load(const GameDir& game, std::string_view zone, bool luclin) {
+    const core::profile::Zone timed("character archives");
     auto list = open_archives(game, global_character_archives(game, luclin), long_track_archives(game, luclin));
     auto zone_list = open_archives(game, zone_character_archives(game, zone));
     std::vector<int> levels = levels_of(list, global_archive_levels(game));
@@ -1217,6 +1219,7 @@ CharacterLibrary CharacterLibrary::load(const GameDir& game, std::string_view zo
 
 std::shared_ptr<const CharacterLibrary> CharacterArchiveCache::library_for_zone(const GameDir& game,
                                                                                std::string_view zone) {
+    const core::profile::Zone timed("character archives");
     auto memory = [](std::string_view group, const auto& archives) {
         if (auto rss = platform::resident_memory())
             log::debug("memory checkpoint: character archives {}: resident {:.2f} MiB", group, double(*rss) / (1024.0 * 1024.0));
@@ -1260,7 +1263,8 @@ std::shared_ptr<const CharacterLibrary> CharacterArchiveCache::library_for_zone(
     memory(zone, zone_list);
     auto lib = std::make_shared<CharacterLibrary>(globals_, std::move(zone_list));
     {
-        std::lock_guard lock(*mutex_); // the last zone's library may still be in use on another thread
+        // the last zone's library may still be in use on another thread
+        const core::profile::LockGuard lock(*mutex_, "wait for the character library");
         own_->next_zone();
         shared_->next_zone();
         eqg_->next_zone(); // after the shared cache has released its cold model references
@@ -1353,29 +1357,37 @@ const CharacterLibrary::TrackLoc* CharacterLibrary::track(const std::string& nam
 
 std::optional<std::vector<std::byte>> CharacterLibrary::read_file(std::string_view name,
                                                                 std::string_view item_archive) const {
-    Lock lock(*mutex_);
-    const std::size_t* index = files().find(lower(name));
+    const core::profile::Zone timed("character file");
     // An extension item model's texture (.blp): where it came from, for the log (--verbose).
     const bool item_texture = lower(name).ends_with(".blp");
-    if (!index) {
-        if (eqg_)
-            if (auto data = eqg_->read_file(name, item_archive)) {
-                if (item_texture) log::debug("character file {}: from the EQG models", name);
-                return data;
-            }
-        if (own_)
-            if (auto data = own_->read_file(name)) {
-                if (item_texture) log::debug("character file {}: from Hailstone's own models", name);
-                return data;
-            }
-        // The textures of an extension's item models (assets/item_model_hooks.h), then of its spawn models
-        // (assets/actor_model_hooks.h).
-        if (auto data = read_extra_item_file(name)) return data;
-        return read_extra_actor_file(name);
+    // The name tables and the archives never change once the library is made, so a file of theirs is unpacked without
+    // the mutex: a crowd's textures do not wait for the models built meanwhile.
+    if (const std::size_t* index = files().find(lower(name))) {
+        if (item_texture) log::debug("character file {}: from the game's archives", name);
+        return archives_[*index]->archive->read(name);
     }
-
-    if (item_texture) log::debug("character file {}: from the game's archives", name);
-    return archives_[*index]->archive->read(name);
+    if (eqg_) {
+        // Which archive has it is looked up with the mutex; unpacking needs only the archive.
+        std::shared_ptr<const PfsArchive> archive;
+        {
+            Lock lock(*mutex_);
+            archive = eqg_->file_archive(name, item_archive);
+        }
+        if (archive) {
+            if (item_texture) log::debug("character file {}: from the EQG models", name);
+            return archive->read(name);
+        }
+    }
+    Lock lock(*mutex_);
+    if (own_)
+        if (auto data = own_->read_file(name)) {
+            if (item_texture) log::debug("character file {}: from Hailstone's own models", name);
+            return data;
+        }
+    // The textures of an extension's item models (assets/item_model_hooks.h), then of its spawn models
+    // (assets/actor_model_hooks.h).
+    if (auto data = read_extra_item_file(name)) return data;
+    return read_extra_actor_file(name);
 }
 
 bool CharacterLibrary::has_file(std::string_view name) const {
@@ -1426,6 +1438,7 @@ std::shared_ptr<const CharacterModel> CharacterLibrary::model(std::string_view c
 }
 
 CharacterModel CharacterLibrary::build(std::string_view code_view) const {
+    const core::profile::Zone timed("character model");
     Lock lock(*mutex_);
     wld::WldFile::ReadScope wld_reads;
     std::string code = upper(code_view);

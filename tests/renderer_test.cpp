@@ -832,7 +832,7 @@ TEST_CASE("Portable effects: a kept cascade is drawn again when what stands in i
             ->shadow_keep;
     };
     // What stands in every kept view.
-    render::ShadowCasters stands{false, 1};
+    render::ShadowCasters stands{render::ShadowMotion::None, 1};
     int asked = 0;
     passes.keep_shadows(true, 7, [&](const render::Frustum&) {
         ++asked;
@@ -848,10 +848,10 @@ TEST_CASE("Portable effects: a kept cascade is drawn again when what stands in i
     CHECK(keep() == 15u);
     CHECK(keep() == 15u);
     // A character walks in it: the near ones every frame, the far ones on their turns.
-    stands.busy = true;
+    stands.motion = render::ShadowMotion::Busy;
     for (int i = 0; i < 8; ++i) CHECK((keep() & 3u) == 0u);
     // It stopped: drawn once more, then kept again.
-    stands.busy = false;
+    stands.motion = render::ShadowMotion::None;
     CHECK((keep() & 3u) == 0u);
     settle(4);
     CHECK(keep() == 15u);

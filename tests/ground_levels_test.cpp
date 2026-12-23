@@ -85,11 +85,12 @@ TEST_CASE("ground levels: each block of a frame is chosen from the level it was 
     // Both 660 units away: under 0.9 of the limit for level 1, over the limit itself.
     std::array<std::uint8_t, 2> levels{0, 1};
     const glm::vec3 eye{128.0f + 660.0f, 64.0f, 5.0f};
-    choose_ground_levels(cells, eye, view_proj, kHeight, kGroundPixelError, levels);
+    CHECK(choose_ground_levels(cells, eye, view_proj, kHeight, kGroundPixelError, levels) == 0);
     CHECK(levels[0] == 0); // not yet coarser
     CHECK(levels[1] == 1); // stays where it was
     // Far off both go to level 2; with no picture both to level 0.
-    choose_ground_levels(cells, {128.0f + 5000.0f, 64.0f, 5.0f}, view_proj, kHeight, kGroundPixelError, levels);
+    CHECK(choose_ground_levels(cells, {128.0f + 5000.0f, 64.0f, 5.0f}, view_proj, kHeight, kGroundPixelError,
+                               levels) == 2);
     CHECK(levels == std::array<std::uint8_t, 2>{2, 2});
     choose_ground_levels(cells, eye, view_proj, 0.0f, kGroundPixelError, levels);
     CHECK(levels == std::array<std::uint8_t, 2>{0, 0});

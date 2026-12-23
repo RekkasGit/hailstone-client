@@ -50,6 +50,10 @@ using PhaseTimes = std::array<float, kFramePhases>;
 // kHitchScale times the typical frame, kHitchFloorMs at least.
 inline constexpr float kHitchScale = 1.5f, kHitchFloorMs = 10.0f;
 bool is_hitch(float frame_ms, float typical_ms);
+// The same for a frame the background's cap held to `held_ms`: its wait does not count, but no more of it than the cap
+// asks for, so a wake that came late does. A frame that keeps the cap's pace is none. Such frames stay out of the
+// typical time (0, no other frame yet: the cap's own).
+bool is_held_hitch(float frame_ms, float slept_ms, float held_ms, float typical_ms);
 // The typical frame time hitches are measured against: a running average of the frames that were not hitches. A run
 // of kHitchRunReset hitches in a row means the frame time itself changed (a heavier zone, a slower power state, a
 // lower refresh): the average starts again from the frame that ends the run, so it does not call every frame a hitch
@@ -180,6 +184,9 @@ public:
     void set_clock(std::function<Clock::time_point()> clock) { clock_ = std::move(clock); }
     // At the end of `phase`: the time since the last mark (or begin_frame) is charged to it.
     void mark(FramePhase phase);
+    // This frame is held to `cap` a second by the background's or a minimised window's cap, not the player's own
+    // (0: it is not): that wait does not make it a hitch (is_held_hitch).
+    void set_held_cap(int cap) { held_ms_ = cap > 0 ? 1000.0f / static_cast<float>(cap) : 0.0f; }
     void set_outcome(const render::FrameOutcome& outcome) { current_outcome_ = outcome; }
     float real_fps() const { return real_fps_; }
     float real_frame_ms() const { return real_frame_ms_; }
@@ -208,6 +215,7 @@ private:
     bool paused_ = false;
     bool log_hitches_ = false;
     HitchBaseline baseline_;
+    float held_ms_ = 0.0f; // set_held_cap's frame time, for the frame under way
     std::function<Clock::time_point()> clock_ = Clock::now;
     Clock::time_point frame_start_{}, last_mark_{};
     std::uint64_t frames_ = 0;

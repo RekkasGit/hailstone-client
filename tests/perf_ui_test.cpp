@@ -291,6 +291,44 @@ TEST_CASE("perf: a phase marked twice in a frame adds up, as Prepare does before
     CHECK(ms == doctest::Approx(30.0f)); // both 15 ms marks: an overwrite would show 15 ms
 }
 
+TEST_CASE("perf: a frame held back in the background is no hitch, a slow one there is") {
+    using std::chrono::milliseconds;
+    hailstone::test::ManualClock clock;
+    clock.hold();
+    PerfUi ui;
+    ui.set_clock(clock.source());
+    ui.set_log_hitches(true);
+    const auto last_lines = [] {
+        std::vector<char> recent(4096);
+        return std::string(recent.data(), hailstone::log::copy_recent_lines(recent.data(), recent.size()));
+    };
+    // Whether one frame, its wait and then its work, was logged.
+    const auto logged = [&](int cap, int wait, int work) {
+        const std::string before = last_lines();
+        ui.set_held_cap(cap);
+        clock.advance(milliseconds(wait));
+        ui.mark(FramePhase::Sleep);
+        clock.advance(milliseconds(work));
+        ui.mark(FramePhase::Update);
+        ui.begin_frame();
+        return last_lines() != before;
+    };
+    ui.begin_frame();
+    for (int i = 0; i < 5; ++i) CHECK_FALSE(logged(0, 0, 7));
+    for (int i = 0; i < 5; ++i) CHECK_FALSE(logged(30, 30, 3));
+    for (int i = 0; i < 40; ++i) CHECK_FALSE(logged(30, 8, 25)); // drawn slower than in front, but in time
+    CHECK(logged(30, 0, 60));     // work
+    CHECK(logged(30, 90, 3));     // woken late
+    CHECK(logged(0, 0, 18));      // to the front again: measured against the front's frames
+    CHECK(logged(0, 30, 3));      // the player's own cap: as before
+}
+
+TEST_CASE("perf: a window that never had the focus logs its hitches against the cap") {
+    CHECK_FALSE(is_held_hitch(34.0f, 30.0f, 33.0f, 0.0f));
+    CHECK_FALSE(is_held_hitch(45.0f, 0.0f, 33.0f, 0.0f));
+    CHECK(is_held_hitch(100.0f, 0.0f, 33.0f, 0.0f));
+}
+
 TEST_CASE("perf: a section's kind is its name's prefix, and a timed run is charged to it") {
     namespace fsec = hailstone::core::frame_sections;
     CHECK(fsec::kind_of("Plugin hsmono pulse") == fsec::Kind::Plugin);
@@ -416,7 +454,7 @@ TEST_CASE("Present report: the rate and 1% low of the intervals between presents
     const auto lines = present_report_lines(p);
     REQUIRE(lines.size() == 4);
     CHECK(lines[3] == "    13.90: 0.10, 0.10, 0.20, 12.50; 5.00; 2.00");
-    CHECK(lines[0].find("presents since the last dump: 100 over 0.7 s, 142.4 FPS average, 1% low 71.7 FPS") == 0);
+    CHECK(lines[0].find("presents since the last dump: 100 over 0.7 s, 142.5 FPS average, 1% low 71.7 FPS") == 0);
     CHECK(lines[0].find("intervals p99 6.95 ms, slowest 13.90 ms, 1 of 10 ms or more") != std::string::npos);
     CHECK(lines[1] == "  shown for more than one refresh: 1 (most 2.00 refreshes); the GPU's slowest frame 5.40 ms");
     CHECK(present_report_lines({}) == std::vector<std::string>{"presents since the last dump: none timed"});

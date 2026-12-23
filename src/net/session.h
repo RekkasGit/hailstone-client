@@ -177,7 +177,7 @@ public:
 
     // A bulk download (net/server_files.h): the small packets out, acks and requests, go at the next service pass
     // instead of waiting out the multi-buffer's hold_time, so the server's pieces are asked for and acknowledged
-    // at once. Off: the original's hold.
+    // at once. Also a world link's last packet (GameConnection::reset_for_zone_change). Off: the original's hold.
     virtual void set_no_hold(bool) {}
     // Sends what waits in the multi-buffer now, without waiting out its hold (Hailstone's: the stop's position
     // update, GameConnection::set_send_stop_at_once).

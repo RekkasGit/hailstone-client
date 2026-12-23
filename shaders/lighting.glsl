@@ -423,6 +423,27 @@ float scene_light_shadow(sampler2DArrayShadow map, vec4 lights[8], vec4 slots[8]
     return point_shadow_at(map, lights, slots, params, int(l.color.w + 0.5) - 1, l.position_radius, p, n);
 }
 
+// The lamps' shadows on the grass and the plants (lawn.vert, flora.vert): looked up once a blade or plant, this far
+// over its root, clear of ground a little higher than the slope it stands on. They fade out between these distances
+// from the camera, so no line shows where they end.
+const float kPlantShadowLift = 0.5;
+const float kPlantShadowFade = 60.0;
+const float kPlantShadowEnd = 90.0;
+
+// The share of a lamp's shadow a plant takes at distance `d` from the camera: 1 near, 0 from kPlantShadowEnd.
+float plant_shadow_share(float d) {
+    return 1.0 - smoothstep(kPlantShadowFade, kPlantShadowEnd, d);
+}
+
+// Scene light `l`'s light `c` on a plant rooted at `root`, less `share` (plant_shadow_share) of what its shadow takes.
+// No lookup where the light adds nothing, has no shadow, or the plant is too far off.
+vec3 plant_shadowed_light(vec3 c, sampler2DArrayShadow map, vec4 lights[8], vec4 slots[8], vec4 params,
+                          PointLightGpu l, vec3 root, float share) {
+    if (share <= 0.0 || l.color.w < 0.5 || c == vec3(0.0)) return c;
+    const vec3 up = vec3(0.0, 0.0, 1.0);
+    return c * mix(1.0, scene_light_shadow(map, lights, slots, params, l, root + up * kPlantShadowLift, up), share);
+}
+
 // Scene light `i`'s radius squared (SceneLighting::light_reach, filled with it in make_scene_lighting; 0 none), from
 // the light_reach array of `block`.
 #define scene_light_reach(block, i) (block).light_reach[(i) >> 2][(i) & 3]

@@ -17,6 +17,7 @@
 #include "assets/zone_flora.h"
 #include "core/ascii_case.h"
 #include "core/ini_file.h"
+#include "core/profile.h"
 #include "core/server_profile.h"
 #include "game/eq_names.h"
 #include "mq/lua_mq.h"
@@ -35,6 +36,7 @@
 namespace hailstone::app::client_internal {
 
 void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
+    const core::profile::Zone timed("zone load");
     log_memory("zone load: before unload");
     unload_zone(gpu_reload);
     loaded_zone_name_ = short_name; // unload_zone clears it again, a failed load included
@@ -388,13 +390,21 @@ void ClientApp::update_zone_environment_emitters() {
     fire_lights_dirty_ |= fires_changed;
 }
 
-namespace {
-// The time a frame behind the loading screen spends on new appearances (render::ActorRenderer::kBuildBudgetMs in the
-// open): nobody sees the frame that builds them, so a crowd is dressed in a few. 100 ms keeps the loading screen's
-// bar moving about ten times a second, while the rest of each frame (about 10 to 20 ms in the bazaar) stays a small
-// part of the time. The bazaar's 327 appearances took 12 frames of 32 each, up to 800 ms a frame.
-constexpr double kSettleBuildBudgetMs = 100.0;
-} // namespace
+void ClientApp::set_dressing_behind_loading_screen(bool behind) {
+    if (!actor_renderer_) return;
+    using render::ActorRenderer;
+    actor_renderer_->set_build_budget_ms(behind ? ActorRenderer::kLoadingBuildBudgetMs : ActorRenderer::kBuildBudgetMs);
+    actor_renderer_->set_dress_helpers(behind);
+}
+
+void ClientApp::tell_play_section() {
+    if (!core::profile::connected()) return;
+    const bool entered = showing_box() || (conn_ && !conn_->character_name().empty());
+    const PlayStage stage = play_stage(screen_ == Screen::InGame && !zone_settling(),
+                                       screen_ == Screen::Login || screen_ == Screen::Servers,
+                                       screen_ == Screen::Characters || screen_ == Screen::Create, entered);
+    play_section_.set(stage_name(stage, loaded_zone_name_).c_str());
+}
 
 void ClientApp::begin_zone_settle() {
     auto now = Clock::now();
@@ -403,7 +413,7 @@ void ClientApp::begin_zone_settle() {
     zone_settle_.begin(std::chrono::duration<double>(now - start_time_).count());
     log::info("zone-in: the loading screen waits for the appearances{}", showing_box() ? " (a box shown)" : "");
     settle_frame_ = {};
-    if (actor_renderer_) actor_renderer_->set_build_budget_ms(kSettleBuildBudgetMs);
+    set_dressing_behind_loading_screen(true);
     loading_view_.detail = zone_settle_.detail();
     loading_view_.progress = 0.5f;
 }
@@ -416,7 +426,7 @@ void ClientApp::update_zone_settle() {
         log::info("zone-in: the loading screen's wait cancelled ({})",
                   screen_ != Screen::InGame ? "the game screen went" : "the player is not ready");
         zone_settle_.cancel();
-        if (actor_renderer_) actor_renderer_->set_build_budget_ms(render::ActorRenderer::kBuildBudgetMs);
+        set_dressing_behind_loading_screen(false);
         return;
     }
     auto now = Clock::now();
@@ -428,7 +438,7 @@ void ClientApp::update_zone_settle() {
     loading_view_.detail = zone_settle_.detail();
     loading_view_.progress = 0.5f + 0.5f * zone_settle_.progress();
     if (!done) return;
-    if (actor_renderer_) actor_renderer_->set_build_budget_ms(render::ActorRenderer::kBuildBudgetMs);
+    set_dressing_behind_loading_screen(false);
     auto ms = [](Clock::duration d) { return std::chrono::duration_cast<std::chrono::milliseconds>(d).count(); };
     std::int64_t total = loading_since_ ? ms(now - *loading_since_) : -1;
     log::info("zone-in: loading screen up {} ms (zone loaded at {} ms, zone-in done at {} ms, then {} frames in {} ms, "
@@ -1216,10 +1226,11 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "graphics_reverted") return graphics_reverted_ ? 1 : 0;
     // The zone's depth pre-pass (render/zone_renderer.h set_depth_prepass), on by default; switched at once.
     if (name == "depth_prepass") return config_.get_bool("display.depth_prepass", true) ? 1 : 0;
-    // Hailstone: the zone's light in a pass of its own (render/zone_light_pass.h), off by default; applied at once.
+    // Hailstone: the zone's light in a pass of its own (render/zone_light_pass.h), 2x2 by default; applied at once.
     if (name == "zone_light")
-        return render::zone_light_choice(render::parse_zone_light_rate(config_.get_string("display.zone_light", "off"))
-                                             .value_or(render::ZoneLightRate::Off));
+        return render::zone_light_choice(
+            render::parse_zone_light_rate(config_.get_string("display.zone_light", render::kZoneLightDefaultName))
+                .value_or(render::ZoneLightRate::Off));
     // Hailstone: Character Lamp Light (render/actor_lamps.h), Fast by default; applied at once.
     if (name == "actor_lamps")
         return render::actor_lamp_choice(

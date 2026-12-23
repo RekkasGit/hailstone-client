@@ -47,7 +47,8 @@
 //   /<name>buf ... (the plugin's own name, lower case, so two copies loaded at once each have theirs): the bulk
 //   buffer, acquire_bulk_buffer / release_bulk_buffer; see probe_buffer
 // Built again with HAILSTONE_PROBE_THROW_INIT (HostProbeThrow): InitializePlugin registers a command and a TLO, then
-// throws.
+// throws. With HAILSTONE_PROBE_CHAT (HostProbeChat): OnIncomingChat asks for a command, then throws; ${ProbeChats}
+// is how often it was called.
 #include <cstddef>
 #include <array>
 #include <cctype>
@@ -1690,8 +1691,24 @@ int probe_tlo(void*, const char*, const char* member, const char*, HailstoneValu
     return 1;
 }
 
+#ifdef HAILSTONE_PROBE_CHAT
+int chats = 0;
+int probe_chats_tlo(void*, const char*, const char*, const char*, HailstoneValue* out) {
+    out->kind = HAILSTONE_INT;
+    out->i = chats;
+    return 1;
+}
+#endif
+
 } // namespace
 
+#ifdef HAILSTONE_PROBE_CHAT
+HAILSTONE_API int OnIncomingChat(const char*, std::uint32_t) {
+    ++chats;
+    AddCommand("/probechatcommand", probe_throw, nullptr);
+    throw std::runtime_error("OnIncomingChat threw");
+}
+#endif
 HAILSTONE_API void InitializePlugin(void) {
     AddCommand("/probesettings", probe_settings, nullptr);
     AddCommand("/probebus", probe_bus, nullptr);
@@ -1757,6 +1774,9 @@ HAILSTONE_API void InitializePlugin(void) {
     for (const char* what : buffer_commands)
         AddCommand(own_command(what).c_str(), probe_buffer, const_cast<char*>(what));
     AddTopLevelObject("Probe", probe_tlo, nullptr);
+#ifdef HAILSTONE_PROBE_CHAT
+    AddTopLevelObject("ProbeChats", probe_chats_tlo, nullptr);
+#endif
 #ifdef HAILSTONE_PROBE_THROW_INIT
     throw std::runtime_error("InitializePlugin threw");
 #endif
@@ -1814,6 +1834,10 @@ HAILSTONE_API void ShutdownPlugin(void) {
     RemoveCommand("/probescriptsdir");
     for (const char* what : buffer_commands) RemoveCommand(own_command(what).c_str());
     RemoveTopLevelObject("Probe");
+#ifdef HAILSTONE_PROBE_CHAT
+    RemoveCommand("/probechatcommand");
+    RemoveTopLevelObject("ProbeChats");
+#endif
 }
 HAILSTONE_API void OnUpdateImGui(void) {
     // Let the test host open a window in its ImGui instance before this callback fails.

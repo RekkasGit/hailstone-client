@@ -24,6 +24,7 @@
 #include "core/float_chars.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "core/profile.h"
 
 namespace hailstone::assets {
 
@@ -1396,6 +1397,7 @@ std::optional<FloraDonor> open_flora_donor(const GameDir& game, std::string_view
 std::size_t add_zone_flora(const GameDir& game, Zone& zone, const std::filesystem::path& rules_dir, bool outdoor,
                            const FloraExtraGround* extra) {
     if (!zone.flora.empty()) return 0;
+    const core::profile::Zone timed("zone flora");
     std::string source;
     auto rules = load_zone_flora_rules(rules_dir, zone.name, outdoor, &source);
     if (!rules) return 0;

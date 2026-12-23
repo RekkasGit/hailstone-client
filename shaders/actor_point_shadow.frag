@@ -24,6 +24,6 @@ void main() {
         actor_shadow_alpha(ACTOR_IMAGE(pc.texture_index), uint(pc.material.z), v_uv) < pc.material.x)
         discard;
     float dist = length(v_from_light);
-    if (dist < actor_view.camera_pos.y) discard;
+    if (dist < pc.material.y) discard;
     gl_FragDepth = dist / actor_view.fog_color.w;
 }

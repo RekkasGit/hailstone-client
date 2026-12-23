@@ -64,6 +64,8 @@ struct Host {
     mq::Registry reg;
     mq::Context ctx;
     std::vector<std::string> printed, sent;
+    bool print_is_chat = false; // printed lines run the chat hooks
+    int print_depth = 0;
     std::vector<std::string> printed_by; // plugin::caller_name() for each printed line
     std::vector<std::pair<int, std::string>> used, checked; // use_ability, ability_state (kind and name)
     bool ability_ready = true;
@@ -106,6 +108,13 @@ struct Host {
         ne.print = [this](const std::string& t, std::uint32_t) {
             printed.push_back(t);
             printed_by.emplace_back(plugin::caller_name());
+            // As the client's: a line of its own is chat too (net::GameConnection::ui_message). The depth is a guard:
+            // a loop fails the test, not the stack.
+            if (!print_is_chat || print_depth >= 20) return;
+            ++print_depth;
+            plugin::ChatLine line{t, 0, 0};
+            hooks.chat(line);
+            --print_depth;
         };
         ne.run = ce.run;
         ne.send = [this](plugin::Stream s, const net::AppPacket& p) { packets.emplace_back(s, p); };
@@ -2515,6 +2524,41 @@ TEST_CASE("native plugins: an exception out of a plugin is caught; out of Initia
     CHECK(h.plugins->loaded("HostProbe"));
     REQUIRE(h.plugins->unload("HostProbe"));
     CHECK_FALSE(h.reg.has_tlo("Probe"));
+}
+
+// #530: the client's line about a failure or a refusal is chat, which called the same callback again without end.
+TEST_CASE("native plugins: a chat callback that throws or is refused is not called with the line that says so") {
+    const auto said = [](const Host& h, std::string_view part) {
+        return std::count_if(h.printed.begin(), h.printed.end(),
+                             [&](const std::string& t) { return t.find(part) != std::string::npos; });
+    };
+    SUBCASE("throws") {
+        Host h(false, nullptr, HAILSTONE_PROBE_CHAT_PLUGIN);
+        h.approve(plugin::kCapAll);
+        REQUIRE(h.plugins->load("HostProbeChat"));
+        h.print_is_chat = true;
+        plugin::ChatLine line{"Bob says, 'hi'", 0, 0};
+        CHECK(h.hooks.chat(line) == plugin::Flow::Continue);
+        CHECK(h.p("${ProbeChats}") == "1");
+        CHECK(said(h, "failed with an error") == 1);
+        // Another line reaches it as before; its failure is not said twice.
+        CHECK(h.hooks.chat(line) == plugin::Flow::Continue);
+        CHECK(h.p("${ProbeChats}") == "2");
+        CHECK(said(h, "failed with an error") == 1);
+        CHECK(h.plugins->unload("HostProbeChat"));
+    }
+    SUBCASE("is refused a command, then throws") {
+        Host h(false, nullptr, HAILSTONE_PROBE_CHAT_PLUGIN);
+        h.approve(plugin::kCapAll & ~plugin::kCapCommands);
+        REQUIRE(h.plugins->load("HostProbeChat"));
+        h.printed.clear();
+        h.print_is_chat = true;
+        plugin::ChatLine line{"Bob says, 'hi'", 0, 0};
+        CHECK(h.hooks.chat(line) == plugin::Flow::Continue);
+        CHECK(h.p("${ProbeChats}") == "1");
+        CHECK(said(h, "AddCommand needs the server's") == 1);
+        CHECK(said(h, "failed with an error") == 1);
+    }
 }
 
 namespace {

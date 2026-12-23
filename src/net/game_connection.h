@@ -37,6 +37,7 @@
 #include "core/character_files.h"
 #include "core/process_serial.h"
 #include "core/server_profile.h"
+#include "core/profile.h"
 #include "core/ui_revision.h"
 #include "game/alt_adv.h"
 #include "game/animation_types.h"
@@ -284,6 +285,20 @@ enum class ConnectionState : std::uint8_t {
 };
 
 const char* to_string(ConnectionState state);
+
+// What the client waits for from the server in `state`, as a section of a profiler's timeline (core::profile::Section);
+// null: nothing. The client works in these too (ZoneEntering handles what comes in), so it is the longest it waited.
+constexpr const char* server_wait(ConnectionState state) {
+    switch (state) {
+    case ConnectionState::WorldConnecting: return "wait: world server";
+    case ConnectionState::WorldAuth: return "wait: character list";
+    case ConnectionState::EnteringWorld: return "wait: zone server's address";
+    case ConnectionState::ZoneConnecting: return "wait: zone server";
+    case ConnectionState::ZoneEntering: return "wait: zone entry";
+    case ConnectionState::Zoning: return "wait: leaving the zone";
+    default: return nullptr;
+    }
+}
 
 // Something the client plays a sound for (audio/; the wave each gets is
 // game/sound_rules.h). Taken once a frame with take_sound_cues().
@@ -4413,6 +4428,7 @@ private:
     std::vector<std::uint32_t> hook_spawns_; // the spawn ids last raised, sorted
     std::vector<std::uint32_t> hook_spawns_scratch_; // raise_hook_events' buffer for the next list
     ConnectionState state_ = ConnectionState::Idle;
+    [[no_unique_address]] core::profile::Section server_wait_{core::profile::SectionKind::ServerWait};
     std::string error_;
     std::string status_;
 
@@ -4455,6 +4471,7 @@ private:
     void leave_zone_dropped();
     std::optional<Membership> membership_;
     std::optional<MembershipDetails> membership_details_;
+    void request_tributes();
     bool tributes_requested_ = false; // Tribute_SendPendingRequests' flags (+0x1c, +0x60): once per session
 
     std::vector<CharacterSelectEntry> characters_;
@@ -4507,6 +4524,10 @@ private:
     std::unique_ptr<ServerFileSync> server_files_;
     bool server_files_changed_ = false;
     void finish_server_files();
+    // Finds out whether the zone runs Hailstone's script, so that a login there does not wait for files in vain.
+    void probe_server_script();
+    void note_connecting_answer();
+    bool script_probe_sent_ = false;
     std::deque<ChatEvent> chat_;
     std::size_t queued_chat_bytes_ = 0;
     std::uint64_t skipped_chat_events_ = 0;

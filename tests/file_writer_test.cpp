@@ -337,3 +337,30 @@ TEST_CASE("file writer: a save that fails reports it, and a newer text replaces 
     CHECK(writer.flush(path));
     CHECK(read_file(path) == "newer\n");
 }
+
+TEST_CASE("file writer: how a save stands is known without waiting for it") {
+    using State = core::FileWriter::SaveState;
+    test::ScratchDir dir("hailstone_file_writer_state");
+    const std::filesystem::path good = dir.path() / "good", bad = dir.path() / "bad";
+    std::filesystem::create_directories(bad / "inside");
+    core::FileWriter writer;
+    CHECK(writer.save_state(good) == State::Done);
+    std::promise<void> go;
+    writer.post([held = go.get_future().share()] { held.wait(); });
+    CHECK(writer.replace(good, "text\n"));
+    CHECK(writer.replace(bad, "text\n"));
+    CHECK(writer.save_state(good) == State::Waiting);
+    CHECK(writer.save_state(bad) == State::Waiting);
+    go.set_value();
+    writer.flush();
+    CHECK(writer.save_state(good) == State::Done);
+    CHECK(writer.save_state(bad) == State::Retrying);
+    CHECK(writer.queued_text(bad) == "text\n"); // (what it will hold: not the text from before)
+    writer.stop(); // tries once more, then gives up
+    CHECK(writer.save_state(bad) == State::Lost);
+    CHECK_FALSE(writer.queued_text(bad));
+    CHECK_FALSE(writer.replace(bad, "text\n")); // (stopped: it saves here, and says so)
+    writer.set_read_only_folder(dir.path());
+    CHECK_FALSE(writer.replace(good, "other\n"));
+    CHECK(read_file(good) == "text\n");
+}

@@ -19,7 +19,8 @@
 //      longer lists. Files the player added by hand that the server does not list stay.
 // Nothing changes until every file has come, so a failed or broken-off download leaves the old files.
 // A server without Hailstone's script does not answer, and after kListTimeout the zone-in goes on as it was (after
-// kKnownListTimeout for a server that sent its files before: its zone may be hashing new files).
+// kKnownListTimeout for a server that sent its files before: its zone may be hashing new files). The connection ends
+// the wait sooner when the zone's other answers show there is no script (GameConnection::probe_server_script).
 // Paths are checked (core rules in is_safe_server_file_path); programs are refused, except Lua in scripts/ and in a
 // plugin's ui/, and this platform's libraries in plugins/.
 
@@ -152,6 +153,15 @@ public:
     void start(Clock::time_point now);
     void handle(const ServerFilesReply& reply, Clock::time_point now);
     void update(Clock::time_point now);
+    // Whether the wait for the list may end before its time: nothing of a list has come, and this server never sent
+    // files before.
+    bool may_end_early() const;
+    // Ends the wait with NoAnswer: at its time, or sooner because the zone runs no script that would answer (then only
+    // while may_end_early()).
+    void end_unanswered();
+    // A reply after NoAnswer. A list with files in it is remembered with a record of no files, so the next login
+    // waits kKnownListTimeout for it. Nothing else changes: the zone-in has gone on.
+    void note_late(const ServerFilesReply& reply);
 
     State state() const { return state_; }
     // Done, NoAnswer or Failed: the zone-in may go on.
@@ -216,6 +226,7 @@ private:
     void load_hash_cache();
     void save_hash_cache() const;
     void load_record();
+    std::string record_text() const;
     void save_record() const;
     std::filesystem::path links_file() const { return dir_ / "asset_folder_files.txt"; }
     void save_links() const;

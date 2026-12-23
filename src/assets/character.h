@@ -43,6 +43,7 @@
 #include "assets/texture.h"
 #include "assets/texture_overrides.h"
 #include "core/game_dir.h"
+#include "core/profile.h"
 #include "assets/wld.h"
 
 namespace hailstone { class GameDir; }
@@ -964,8 +965,9 @@ public:
     bool shares(const void* p) const;
     // Thread safety: every call that reads or fills a cache (this library's, the shared cache, the EQG and
     // model-archive stores) holds this mutex, the others read only what the constructor made. So a library may be
-    // used from several threads (render::ActorRenderer dresses on a worker thread), one such call at a time. The
-    // libraries CharacterArchiveCache makes share one, as they share the caches and stores.
+    // used from several threads (render::ActorRenderer dresses on worker threads), one such call at a time. read_file
+    // and the texture calls hold it only to find the file: unpacking and decoding run side by side. The libraries
+    // CharacterArchiveCache makes share one, as they share the caches and stores.
     void set_mutex(std::shared_ptr<std::recursive_mutex> m) { mutex_ = std::move(m); }
     // The appearance tables (hero's forge, customization, NPC tints); may be null.
     void set_appearance_data(std::shared_ptr<const game::AppearanceData> data) { appearance_ = std::move(data); }
@@ -1074,7 +1076,9 @@ private:
         CharacterLookups::Names lookups;
     };
     std::shared_ptr<std::recursive_mutex> mutex_ = std::make_shared<std::recursive_mutex>(); // set_mutex
-    using Lock = std::lock_guard<std::recursive_mutex>;
+    struct Lock : core::profile::LockGuard<std::recursive_mutex> {
+        explicit Lock(std::recursive_mutex& mutex) : LockGuard(mutex, "wait for the character library") {}
+    };
     struct CachedModel {
         std::shared_ptr<const CharacterModel> value;
         CharacterLookups::Names lookups;

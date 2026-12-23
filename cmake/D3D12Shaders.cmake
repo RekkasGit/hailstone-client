@@ -18,10 +18,13 @@ function(hailstone_dx12_shaders target)
   # The target ring writes the portable scene's conventional depth.
   hailstone_compile_shader(target_ring_conventional.frag shaders/target_ring.frag -DHAILSTONE_CONVENTIONAL_DEPTH=1)
   # The flora: its pictures as a fixed array with one sampler (shader model 5.1), and the classic scene's display
-  # values. The vertex shaders are the Vulkan renderer's own.
+  # values. The vertex shaders are the Vulkan renderer's own, without the lamps' shadows: this module has no light
+  # shadow cubes.
   hailstone_compile_shader(flora_portable.frag shaders/flora.frag -DHAILSTONE_FLORA_TEXTURES=64
                            -DHAILSTONE_DISPLAY_CLASSIC=1)
   hailstone_compile_shader(lawn_portable.frag shaders/lawn.frag -DHAILSTONE_DISPLAY_CLASSIC=1)
+  hailstone_compile_shader(flora_portable.vert shaders/flora.vert -DHAILSTONE_NO_LAMP_SHADOWS=1)
+  hailstone_compile_shader(lawn_portable.vert shaders/lawn.vert -DHAILSTONE_NO_LAMP_SHADOWS=1)
   # The sky reads the scattering table as Vulkan's does (Vulkan's own atmosphere.frag / .vert and sky_lut.comp), and
   # marches its clouds over the whole image: no sky mask, so the clouds' variant without one.
   hailstone_compile_shader(clouds_unmasked.comp shaders/clouds.comp -DHAILSTONE_NO_CLOUD_MASK=1)
@@ -64,7 +67,7 @@ function(hailstone_dx12_shaders target)
       set(profile ps_5_1)
       if(pass MATCHES "_vs$")
         string(REGEX REPLACE "_vs$" "" stage "${pass}")
-        set(input "${HAILSTONE_SHADER_OUT}/${stage}.vert.spv")
+        set(input "${HAILSTONE_SHADER_OUT}/${stage}_portable.vert.spv")
         set(profile vs_5_1)
       endif()
     endif()

@@ -1658,6 +1658,20 @@ TEST_CASE("mock server: the update that says the player stopped skips the multi-
     CHECK(updates.back().motion.animation == 0);
 }
 
+TEST_CASE("mock server: OP_WorldComplete skips the multi-buffer's hold") {
+    ManualClock clock;
+    ConnectionOptions options = quick_options();
+    options.session.clock = clock.source();
+    options.session.hold_time = 150ms; // the world's, as the original's
+    Rig rig(MockConfig::standard(), options);
+    REQUIRE(rig.to_character_select());
+    rig.conn.enter_world("Gennro");
+    REQUIRE(rig.until_state(ConnectionState::ZoneConnecting));
+    // On the wire with the clock held, so with none of the hold waited out.
+    clock.hold();
+    CHECK(rig.until([&] { return MockEqServer::count(rig.server.world_log, Op::WorldComplete) == 1; }, 2s));
+}
+
 TEST_CASE("mock server: the update that says the player stopped goes out at once, not at the next 280 ms slot") {
     // A deliberate change (GameConnection::set_send_stop_at_once): other clients step the player on at its last
     // SpeedRun until an update says it stopped, so held for the interval they saw it run past where it stopped.

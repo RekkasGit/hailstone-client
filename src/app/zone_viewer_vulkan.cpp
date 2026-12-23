@@ -43,6 +43,7 @@
 #include "core/frame_sections.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "game/scene_fog.h"
 #include "game/light_list.h"
 #include "game/option_commands.h"
@@ -79,6 +80,7 @@
 #include "app/nameplate_layer.h"
 #include "ui/scene_services.h"
 #include "app/plate_test.h"
+#include "app/play_stage.h"
 #include "game/collision.h"
 #include "game/zone_names.h"
 #include "game/sky_colours.h"
@@ -102,6 +104,7 @@ struct SceneCrowd : CrowdScene {
     double lamp_sum = 0.0;
     hailstone::render::ActorLampCounts lamp_counts;
     int timed_frames = 0;
+    std::uint64_t hidden_sum = 0, hidden_draws_sum = 0, hidden_tested = 0, hidden_frames = 0;
 
     // The client's calls before the lighting: the actor clip, the shadows' reach, the camera, then animate_spawns.
     void animate(hailstone::render::VkContext& vk, const hailstone::render::FlyCamera& camera,
@@ -135,6 +138,13 @@ struct SceneCrowd : CrowdScene {
         actors->upload_lighting(f);
         light_ms = Ms(Clock::now() - t0).count();
     }
+    // The crowd is dressed as the client dresses one behind its loading screen, then drawn as in play.
+    void set_dressing(bool on) {
+        using hailstone::render::ActorRenderer;
+        dressing = on;
+        actors->set_build_budget_ms(on ? ActorRenderer::kLoadingBuildBudgetMs : ActorRenderer::kBuildBudgetMs);
+        actors->set_dress_helpers(on);
+    }
     // After the frame's actor work: whether the crowd is dressed now, and its time when the frame is `timed`.
     void end_frame(bool timed) {
         using namespace hailstone;
@@ -143,10 +153,10 @@ struct SceneCrowd : CrowdScene {
             const auto& s = actors->stats();
             const double waited = std::chrono::duration<double>(Clock::now() - dress_start).count();
             if (app::crowd_dressed(s.instances, s.undressed, s.model_lookups.pending)) {
-                dressing = false;
-                log::info("crowd: dressed after {} frames ({:.1f} s)", dress_frames, waited);
+                set_dressing(false);
+                log::info("crowd: dressed after {} frames ({:.2f} s)", dress_frames, waited);
             } else if (waited > kCrowdDressSeconds) {
-                dressing = false;
+                set_dressing(false);
                 log::warn("crowd: after {:.0f} s, {} spawns still wait for their look and {} model lookups are pending; "
                           "timing starts anyway",
                           waited, s.undressed, s.model_lookups.pending);
@@ -160,6 +170,14 @@ struct SceneCrowd : CrowdScene {
         lamp_sum += actors->stats().lamp_ms;
         lamp_counts.add(actors->stats().lamps);
         ++timed_frames;
+    }
+    // After a timed frame's draws: what the zone hid (render/depth_tiles.h).
+    void count_hidden() {
+        const auto& s = actors->stats();
+        hidden_sum += s.hidden;
+        hidden_draws_sum += s.hidden_draws;
+        hidden_tested += s.hidden_tested;
+        ++hidden_frames;
     }
     void log_time() const {
         using namespace hailstone;
@@ -180,11 +198,20 @@ struct SceneCrowd : CrowdScene {
         const auto& s = actors->stats();
         log::info("crowd: the last frame prepared {} instances ({} not posed) in {} draws, {} meshes on the GPU",
                   s.instances, s.unposed, s.draws, s.models);
+        const double drawn = static_cast<double>(std::max<std::uint64_t>(hidden_frames, 1));
+        log::info("crowd hidden: {:.1f} characters and {:.1f} draws a frame, tested in {:.1f} % of the frames",
+                  static_cast<double>(hidden_sum) / drawn, static_cast<double>(hidden_draws_sum) / drawn,
+                  100.0 * static_cast<double>(hidden_tested) / drawn);
     }
 };
 
 int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optional<assets::Zone>& zone,
                      platform::WindowDesc window_desc, const std::vector<app::TourStop>& tour) {
+    // As the client's (ClientApp::tell_play_section): the load, then the zone from the first frame on.
+    core::profile::Section section(core::profile::SectionKind::Stage);
+    section.set("loading");
+    core::profile::Steps load;
+    load.next("zone load");
     platform::Window window(window_desc);
     app::apply_window_icon(window);
     const auto& api = pipeline.services();
@@ -271,6 +298,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
             return render::make_scene_resource<render::ActorRenderer>(vk, library, shader_dir);
         });
         else log::warn("--crowd needs --lighting modern; no crowd is drawn");
+        if (crowd) crowd->set_dressing(crowd->dressing);
     }
 
     // Without a server: --zone-fog's OP_NewZone values, else the client's no-fog fallback (no fog clips:
@@ -506,7 +534,11 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
         gpu_serial = vk.gpu_sections_serial();
     };
 
+    load.end();
     for (int frame = 0; window.poll_events(); ++frame) {
+        core::profile::frame_mark();
+        if (core::profile::connected())
+            section.set(app::stage_name(app::PlayStage::Zone, opts.zone).c_str());
         // --tour: between two stops the frame count stays at 0 and the clock still, until the last stop's GPU times
         // are read back and the frame patterns stand as at a new run's start.
         if (tour_holding) {
@@ -630,8 +662,10 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
         // moves while the window has the focus would move the camera.
         if (!opts.frames && !opts.bench_frames && tour.empty())
             update_camera(camera, window, dt, !ui_mouse || window.input().right_button, !ui_keys);
-        camera.position += opts.fly * dt;
-        camera.yaw += glm::radians(opts.pan) * dt;
+        if (frame >= opts.hold) {
+            camera.position += opts.fly * dt;
+            camera.yaw += glm::radians(opts.pan) * dt;
+        }
 
         if (ui_layer) {
             ui_layer->new_frame();
@@ -826,7 +860,8 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
                         shadow_view.jitter_ndc = vk.projection_jitter();
                         sun_shadows->plan(
                             vk, shadow_view, sky.to_light, std::min(render::kShadowDistance, draw_view.far_plane),
-                            *zone_renderer, crowd ? crowd->actors.get() : nullptr, nullptr, lighting.wind, lighting);
+                            *zone_renderer, crowd ? crowd->actors.get() : nullptr, nullptr, lighting.wind, dt,
+                            lighting);
                     }
                     // After the sun shadows, whose set_shadows would drop the soft edges it asks for.
                     world_detail.update(lighting, ambient, camera.position, opts.scene.quality, outdoor, dt);
@@ -976,6 +1011,11 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
                     zone_renderer->draw_depth_late(*f, vp, camera.position, draw_view, t);
                     vk.gpu_mark(*f, "zone depth late");
                 }
+                if (crowd) {
+                    if (zone_renderer->wants_depth_tiles(*f, vp, camera.position, crowd->actors->scene_draws()))
+                        zone_renderer->capture_depth_tiles(*f, vp);
+                    crowd->actors->set_zone_depth(zone_renderer->still_depth());
+                }
                 if (clouds_after_depth && sky_renderer->clouds_waiting())
                     vk.after_zone_depth(
                         *f, [&](VkDescriptorImageInfo scene_depth) { sky_renderer->march_clouds(*f, scene_depth); });
@@ -1085,6 +1125,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
             plate_ui->render(*f);
         }
         if (ui_layer) ui_layer->render(*f);
+        if (crowd && !crowd_waiting && (!opts.frames || frame >= timed_from)) crowd->count_hidden();
         const auto outcome = vk.end_frame(*f);
         if (opts.frames && frame >= timed_from && outcome.generated) ++generated_frames;
         // The frames read back since (a frame or two behind), from the timed ones on.

@@ -379,6 +379,7 @@ struct Loaded {
     net::AppPacket* current_packet = nullptr;
     CallbackProfile profile;
     int busy = 0;              // inside one of its callbacks
+    int saying = 0;            // inside a line of the client's about it (notice)
     // Its own bulk buffer (acquire_bulk_buffer): HS_BULK_BUFFER_SIZE bytes, made at its first acquire, never zeroed,
     // freed with it. bulk_held_at is the callback depth (busy) it was acquired at, 0 while not held: a release in a
     // deeper (nested) callback leaves it held, and it goes back when the callback it was acquired in returns (Busy).
@@ -417,14 +418,28 @@ struct Loaded {
     bool can(std::uint32_t cap) const { return (caps & cap) == cap; }
     // Dear ImGui's 1.92 changed the context a plugin shares with the client: ABI 4 is the first built for it.
     bool imgui_compatible() const { return built_abi >= 4 && imgui_layout_matches; }
-    void denied(const char* what, std::uint32_t cap) const {
-        host->say(std::format("[Plugin] {}: {} needs the server's '{}' permission", name, what, caps_text(cap)));
+    // A line of the client's own about this plugin. It is shown at once, and the chat hooks run on it: this plugin is
+    // not called with it (load_file), as a chat callback that fails or is refused something would bring on the
+    // next line from inside itself until the stack ran out. The plugin counts as busy meanwhile, so another one's
+    // callback cannot unload it under the call that said the line.
+    void notice(const std::string& text) {
+        struct Saying {
+            Loaded& l;
+            explicit Saying(Loaded& of) : l(of) { ++l.busy, ++l.saying; }
+            ~Saying() { --l.saying, --l.busy; }
+        } said{*this};
+        host->say(text);
+    }
+    void denied(const char* what, std::uint32_t cap) {
+        notice(std::format("[Plugin] {}: {} needs the server's '{}' permission", name, what, caps_text(cap)));
     }
     void threw(const char* where, const char* what) {
         if (std::find(threw_at.begin(), threw_at.end(), where) != threw_at.end()) return;
-        if (threw_at.empty()) host->say(std::format("[Plugin] {}: {} failed with an error (see the log)", name, where));
+        // Noted before the line: it runs other plugins' and scripts' callbacks, which may call this one again.
         threw_at.emplace_back(where);
         log::warn("plugin {}: {} let an exception out: {}", name, where, what);
+        if (threw_at.size() == 1)
+            notice(std::format("[Plugin] {}: {} failed with an error (see the log)", name, where));
     }
 };
 
@@ -883,7 +898,7 @@ int h_add_command(void* h, const char* name, HailstoneCommandFn fn, void* user) 
         return 0;
     }
     if (l.host->env.hooks->reserved_command(name)) {
-        l.host->say(std::format("[Plugin] {}: AddCommand({}) refused: it is the client's own command", l.name, name));
+        l.notice(std::format("[Plugin] {}: AddCommand({}) refused: it is the client's own command", l.name, name));
         return 0;
     }
     Loaded* lp = &l;
@@ -3560,7 +3575,7 @@ std::uint32_t h_web_open(void* h, const char* url, int width, int height) {
     if (!w || !url) return 0;
     std::string why;
     const std::uint32_t id = w->open(web_owner(l), l.caps, url, width, height, &why);
-    if (!id) l.host->say(std::format("[Plugin] {}: {}", l.name, why));
+    if (!id) l.notice(std::format("[Plugin] {}: {}", l.name, why));
     return id;
 }
 int h_web_navigate(void* h, std::uint32_t tab, const char* url) {
@@ -3569,7 +3584,7 @@ int h_web_navigate(void* h, std::uint32_t tab, const char* url) {
     if (!w || !url) return 0;
     std::string why;
     if (w->navigate(web_owner(l), l.caps, tab, url, &why)) return 1;
-    l.host->say(std::format("[Plugin] {}: {}", l.name, why));
+    l.notice(std::format("[Plugin] {}: {}", l.name, why));
     return 0;
 }
 int h_web_nav(void* h, std::uint32_t tab, const char* action) {
@@ -4529,7 +4544,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     if (p.incoming_chat || p.filter_chat || p.plugin_script_chat) {
         if (p.can(kCapEvents)) {
             hooks.on_chat(p.owner, scoped([lp](ChatLine& line) {
-                if (!lp->can(kCapEvents)) return Flow::Continue;
+                if (!lp->can(kCapEvents) || lp->saying) return Flow::Continue; // (Loaded::notice)
                 // A line a script or plugin wrote is not incoming chat: a plugin that acts on "Bob tells you, ..."
                 // would act on whatever another add-on printed. It goes to OnIncomingPluginScriptChat instead, as
                 // MQ's own lines go to OnWriteChatColor: the plugin's own lines too, as there, but not one it writes

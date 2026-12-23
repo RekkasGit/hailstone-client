@@ -66,6 +66,20 @@ endforeach()
 
 option(HAILSTONE_BUILD_TESTS "Build unit tests" ON)
 option(HAILSTONE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
+# For a developer's own measurements (docs/dev-ui.md "A Tracy build"). Never in a release: it opens a port into the
+# client.
+option(HAILSTONE_TRACY "Build the Tracy profiler into the client (developers only)" OFF)
+# Apart, as it samples with no viewer connected too.
+option(HAILSTONE_TRACY_SAMPLING "Let a HAILSTONE_TRACY build sample which function each thread is in" OFF)
+if(HAILSTONE_TRACY_SAMPLING)
+  if(NOT HAILSTONE_TRACY)
+    message(FATAL_ERROR "HAILSTONE_TRACY_SAMPLING needs HAILSTONE_TRACY=ON")
+  endif()
+  if(NOT MSVC)
+    # The samples' call stacks are walked by frame pointers. For every target, as a library without them ends the walk.
+    add_compile_options(-fno-omit-frame-pointer)
+  endif()
+endif()
 option(HAILSTONE_LIBFUZZER "Build libFuzzer targets (needs Clang; turns on HAILSTONE_SANITIZE)" OFF)
 if(HAILSTONE_LIBFUZZER)
   set(HAILSTONE_SANITIZE ON)
@@ -73,7 +87,10 @@ endif()
 
 if(HAILSTONE_SANITIZE AND NOT MSVC)
   # Applies to every target, including the fetched libraries, so the runtime is consistent.
-  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g)
+  # Not the vptr check: each virtual call would name its class's typeinfo, and the renderers' classes have theirs only
+  # in the renderer module, which the client loads at run time and never links.
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize=vptr -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer -g)
   add_link_options(-fsanitize=address,undefined)
   # Let the executable provide the sanitizer runtime to SDL and both shared libraries.
   set(SDL_SHARED ON CACHE BOOL "" FORCE)
@@ -245,6 +262,7 @@ add_library(hailstone_runtime SHARED
   src/platform/process.cpp
   src/platform/shared_file.cpp
   src/platform/shared_library.cpp
+  src/platform/thread_name.cpp
   src/render/actor_lamps.cpp
   src/render/actor_layers.cpp
   src/render/actor_packs.cpp
@@ -258,7 +276,9 @@ add_library(hailstone_runtime SHARED
   src/render/atmosphere.cpp
   src/render/clouds.cpp
   src/render/cover_map.cpp
+  src/render/bone_boxes.cpp
   src/render/culling.cpp
+  src/render/depth_tiles.cpp
   src/render/flora_rules.cpp
   src/render/flora_selection.cpp
   src/render/fx_geometry.cpp
@@ -267,6 +287,7 @@ add_library(hailstone_runtime SHARED
   src/render/gpu_share_link.cpp
   src/render/horizon.cpp
   src/render/horizon_scenery.cpp
+  src/render/leaf_sheets.cpp
   src/render/light_grid.cpp
   src/render/object_build.cpp
   src/render/object_plan.cpp
@@ -336,6 +357,7 @@ set(HAILSTONE_VULKAN_SOURCES
   src/render/world_decal_renderer.cpp
   src/render/world_geometry_renderer.cpp
   src/render/zone_renderer.cpp
+  src/render/depth_tiles_pass.cpp
   src/render/zone_visibility.cpp
   src/ui/imgui_vk_textures.cpp
   ${imgui_vulkan_backend}
@@ -1168,6 +1190,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/fg_scatter.comp
   shaders/fg_fill.comp
   shaders/zone_visibility.comp
+  shaders/depth_tiles.comp
   shaders/zone_lamps.comp
   shaders/ray_lighting.comp
   shaders/cloud_noise.comp
@@ -1299,6 +1322,13 @@ else()
 endif()
 set_target_properties(hailstone_runtime imgui PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
+if(HAILSTONE_TRACY)
+  # Public, so that every module agrees on what core/profile.h is. Tracy itself stays inside the runtime.
+  target_compile_definitions(hailstone_runtime PUBLIC HAILSTONE_TRACY=1)
+  target_sources(hailstone_runtime PRIVATE src/core/profile.cpp src/core/gpu_memory.cpp)
+  target_link_libraries(hailstone_runtime PRIVATE hailstone_tracy)
+endif()
+
 hailstone_separate_symbols(imgui)
 hailstone_separate_symbols(hailstone_runtime)
 
@@ -1322,6 +1352,9 @@ if(APPLE)
   set_target_properties(hailstone_vulkan PROPERTIES SUFFIX ".dylib" INSTALL_RPATH "@loader_path/..")
 elseif(UNIX)
   set_target_properties(hailstone_vulkan PROPERTIES INSTALL_RPATH "$ORIGIN/..")
+endif()
+if(HAILSTONE_TRACY)
+  target_sources(hailstone_vulkan PRIVATE src/render/pass_counters.cpp)
 endif()
 hailstone_separate_symbols(hailstone_vulkan)
 if(NOT EMSCRIPTEN)
@@ -1529,6 +1562,9 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE DESTINATION . RENAME LICENSE.t
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/NOTICE.md ${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY.md DESTINATION .)
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/licenses/nameplate-manager.txt
               ${CMAKE_CURRENT_SOURCE_DIR}/licenses/meshoptimizer.txt DESTINATION licenses)
+if(HAILSTONE_TRACY)
+  install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/licenses/tracy.txt DESTINATION licenses)
+endif()
 if(HAILSTONE_MOLTENVK_DYLIB)
   # macOS: Vulkan itself, beside the binary (platform/paths.h bundled_vulkan_library), with its licence.
   install(FILES ${HAILSTONE_MOLTENVK_DYLIB} DESTINATION .)
@@ -1800,6 +1836,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/actor_surface_table_test.cpp
     tests/bone_history_test.cpp
     tests/culling_test.cpp
+    tests/depth_tiles_test.cpp
+    tests/ground_layers_test.cpp
     tests/ground_levels_test.cpp
     tests/shadow_chunks_test.cpp
     tests/wrap_math_test.cpp
@@ -1824,6 +1862,10 @@ if(HAILSTONE_BUILD_TESTS)
     tests/work_budget_test.cpp
     tests/latest_jobs_test.cpp
     tests/worker_pool_test.cpp
+    tests/thread_name_test.cpp
+    tests/profile_test.cpp
+    tests/gpu_memory_test.cpp
+    tests/pass_counts_test.cpp
     tests/precise_sleep_test.cpp
     tests/scene_lanes_test.cpp
     tests/animation_track_test.cpp
@@ -2303,6 +2345,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/texpack_trees_test.cpp
     tests/lod_bands_test.cpp
     tests/zone_models_test.cpp
+    tests/leaf_sheets_test.cpp
     tests/addon_tool_test.cpp
     tests/addon_upscaler_test.cpp
     tests/addon_hosted_test.cpp
@@ -2325,6 +2368,8 @@ if(HAILSTONE_BUILD_TESTS)
     endif()
   endforeach()
   set_property(SOURCE tests/renderer_module_test.cpp tests/renderer_gpu_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAILSTONE_RENDERER_TREE="${HAILSTONE_TREE_DIR}")
+  set_property(SOURCE tests/profile_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    HAILSTONE_RUNTIME_FILE="$<TARGET_FILE:hailstone_runtime>" HAILSTONE_VULKAN_FILE="$<TARGET_FILE:hailstone_vulkan>")
   target_compile_definitions(hailstone_tests PRIVATE HAILSTONE_RENDERER_FIXTURE="$<TARGET_FILE:hailstone_fixture>")
   if(WIN32)
     # Run the real install and rollback from a disposable copy with its own loaded runtime libraries.
@@ -2353,6 +2398,8 @@ if(HAILSTONE_BUILD_TESTS)
   add_library(HostProbe MODULE tests/plugins/HostProbe.cpp)
   add_library(HostProbeThrow MODULE tests/plugins/HostProbe.cpp)
   target_compile_definitions(HostProbeThrow PRIVATE HAILSTONE_PROBE_THROW_INIT)
+  add_library(HostProbeChat MODULE tests/plugins/HostProbe.cpp)
+  target_compile_definitions(HostProbeChat PRIVATE HAILSTONE_PROBE_CHAT)
   # A C++ test plugin built with the SDK's C++ wrapper (tests/plugins/CppWrapper.cpp, sdk/hailstone_plugin.hpp), with
   # the client's warnings: the header must compile cleanly in a plugin.
   add_library(CppWrapper MODULE tests/plugins/CppWrapper.cpp)
@@ -2370,7 +2417,7 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_options(Sdk4Plugin PRIVATE ${HAILSTONE_WARNINGS})
   set_target_properties(Sdk4Plugin PROPERTIES PREFIX "")
   add_dependencies(hailstone_tests Sdk4Plugin)
-  foreach(p ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow CppWrapper)
+  foreach(p ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow HostProbeChat CppWrapper)
     target_include_directories(${p} PRIVATE sdk)
     set_target_properties(${p} PROPERTIES PREFIX "")
   endforeach()
@@ -2410,13 +2457,14 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_definitions(TestUpscaler_newer PRIVATE EXAMPLE_ABI=99)
   target_compile_definitions(TestUpscaler_nodevice PRIVATE EXAMPLE_REFUSE_DEVICE)
   target_compile_definitions(TestUpscaler_failing PRIVATE EXAMPLE_FAIL_EVALUATE)
-  add_dependencies(hailstone_tests MQ2Example ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow CppWrapper
+  add_dependencies(hailstone_tests MQ2Example ExtendTest ExtendTestV1 ExtendTestNew ExtendRetired HostProbe HostProbeThrow HostProbeChat CppWrapper
                    hailstone_mock_web_helper)
     
   target_compile_definitions(hailstone_tests PRIVATE 
     HAILSTONE_EXAMPLE_PLUGIN="$<TARGET_FILE:MQ2Example>"
     HAILSTONE_PROBE_PLUGIN="$<TARGET_FILE:HostProbe>" 
     HAILSTONE_PROBE_THROW_PLUGIN="$<TARGET_FILE:HostProbeThrow>"
+    HAILSTONE_PROBE_CHAT_PLUGIN="$<TARGET_FILE:HostProbeChat>"
     HAILSTONE_CPP_PLUGIN="$<TARGET_FILE:CppWrapper>"
     HAILSTONE_SDK071_PLUGIN="$<TARGET_FILE:Sdk071Plugin>"
     HAILSTONE_SDK4_PLUGIN="$<TARGET_FILE:Sdk4Plugin>"

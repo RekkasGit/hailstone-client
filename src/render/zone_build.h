@@ -23,6 +23,7 @@
 #include "assets/texture_overrides.h"
 #include "assets/zone_flora.h"
 #include "render/detail_reach.h"
+#include "render/ground_layers.h"
 #include "render/ground_levels.h"
 #include "render/horizon.h"
 #include "render/light_grid.h"
@@ -84,6 +85,10 @@ struct ZoneRenderOptions {
     // The classic regions' detail passes, and a texture pack's normal and roughness maps.
     bool details = true;
     bool material_maps = true;
+    // The modern lighting's ground reads its detail layers itself (render/ground_layers.h); the layers' draws stay for
+    // the classic lighting, which /lighting switches to without building the zone again. For a renderer whose shaders
+    // read ZoneBuild::ground_layers.
+    bool ground_layers = false;
     // Asked between meshes and materials while preparing: true stops it, and prepare() returns null. Unset: never.
     std::function<bool()> cancelled;
     // The current zone: trees on its land's woods (render::horizon_trees), the zone's own drawn far.
@@ -179,6 +184,10 @@ struct ZoneDraw {
     // The current zone's land splatted with rock and sand by its vertices' weights (uv2; zone.frag kLandSplat):
     // extra_slots[0] the rock's texture, [1] the sand's.
     bool land_splat = false;
+    // Classic ground whose corners name its detail layers (ZoneRenderOptions::ground_layers), and a layer that such
+    // ground shows (zone_draw_plan.h zone_layer_in_ground).
+    bool ground_layers = false;
+    bool in_ground = false;
     glm::vec4 slide{0.0f}, extra{0.0f}, extra2{0.0f}, extra3{0.0f}, extra4{0.0f};
     float param_z = 0.0f;
     std::uint32_t surface = 0; // the modern lighting's surface maps (kNormalMap, kSpecular, kReflective)
@@ -205,6 +214,7 @@ struct ZoneChunk {
     std::uint32_t index_count = 0;
     glm::vec3 box_min{0.0f}, box_max{0.0f};
     bool sways = false; // some of its vertices sway in the wind
+    bool scenery = false; // the land's moving scenery (zone.vert scenery_position)
     std::uint32_t instance = 0; // in the instance buffer (0: the identity, the zone's own geometry)
     std::uint32_t instance_count = 1; // neighbouring identical static props may share a culling box
     DetailBox detail; // a detail layer's chunk: round its batches' boxes
@@ -238,6 +248,17 @@ struct ZoneStreamPlan {
     std::uint64_t limit = 0;
 };
 
+// One zone texture image waiting for its upload, and whether its final mip levels are already in `image`.
+// `use` stays the material's; the upload uses TextureUse::Data when levels_final (prepare_zone_texture_levels,
+// render/zone_renderer.h; build_zone leaves both fields below as they are). `ray_tint` is the colour ray lighting
+// measures from the decoded image before its mip levels are prepared: its own 1x1 last mip, else grey.
+struct ZoneTextureImage {
+    assets::Image image;
+    TextureUse use = TextureUse::Data;
+    bool levels_final = false;
+    unsigned ray_tint = 0x808080;
+};
+
 // The land round the zone's chunks are cells this size.
 inline constexpr float kZoneDistantChunk = 256.0f;
 
@@ -258,10 +279,8 @@ struct ZoneBuild {
     // fields are set.
     ZoneDraw solid;
     std::vector<GroundCell> ground_cells; // the blocks with refined ground, by ZoneChunk::cell
-    struct Image {
-        assets::Image image;
-        TextureUse use = TextureUse::Data;
-    };
+    std::vector<GroundLayer> ground_layers{1}; // by a corner's number (render/ground_layers.h); 0 is none
+    using Image = ZoneTextureImage;
     std::unique_ptr<ZoneStreamPlan> streaming; // null: every image complete
     std::vector<Image> images; // by texture slot; slot 0 plain white
     std::size_t pack_map_lookups = 0;
@@ -274,9 +293,9 @@ struct ZoneBuild {
 };
 
 // Builds `zone` into `out` (empty), on any thread. `max_images`: the device's sampled image limit. False when
-// options.cancelled stopped it.
+// options.cancelled stopped it. `drop_empty_leaves`: for a scene of one sample a pixel (render/leaf_sheets.h).
 bool build_zone(ZoneBuild& out, const assets::Zone& zone, const ZoneRenderOptions& options, std::uint32_t max_images,
-                ZoneStreamLimits limits = {});
+                ZoneStreamLimits limits = {}, bool drop_empty_leaves = false);
 // The light grid of `zone`'s lights into `out` (lights, lamp_keys, particle_lamps); `shadow_keys` as
 // ZoneRenderOptions::light_shadow_keys.
 void build_zone_light_grid(ZoneBuild& out, const assets::Zone& zone, bool shadow_keys);

@@ -138,7 +138,7 @@ Every protocol packet sent after the handshake (acks, new and resent reliable pa
 
 Hold time is UdpManager Params 0x15 (`SessionOptions::hold_time`): **150 ms** for world and zone, **0** for login. Hold size is min(max packet, Params 0x16); 0x16 defaults to −1, meaning the max packet size, so 512.
 
-Hailstone's exception (docs/mechanics.md, `game.send_stop_at_once`): the position update that says the player stopped flushes the multi-buffer at once (`Session::flush_held`), with whatever waits there.
+Hailstone's exception (docs/mechanics.md, `game.send_stop_at_once`): the position update that says the player stopped flushes the multi-buffer at once (`Session::flush_held`), with whatever waits there. And `OP_WorldComplete`, the last packet to world at a login's zone-in and each zone change, goes without the hold (`Session::set_no_hold`), so world drops the link and the zone is connected up to 150 ms sooner.
 
 #### Server resends
 

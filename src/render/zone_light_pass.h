@@ -41,8 +41,10 @@ inline constexpr FragmentSize zone_light_fragment_size(ZoneLightRate rate) {
 }
 
 // The setting's words (the viewer's --zone-light; display.zone_light): off, 1x1, 2x1 and 2x2, in ZoneLightRate's
-// order.
+// order. The client's default is kZoneLightDefaultName (Options: Automatic (2 x 2)); the viewer's own default stays
+// off. A saved word, off too, is kept.
 inline constexpr std::array<std::string_view, 4> kZoneLightRateNames{"off", "1x1", "2x1", "2x2"};
+inline constexpr std::string_view kZoneLightDefaultName = "2x2";
 
 inline std::string_view zone_light_rate_name(ZoneLightRate rate) {
     return kZoneLightRateNames[static_cast<std::size_t>(rate)];
@@ -55,8 +57,9 @@ inline std::optional<ZoneLightRate> parse_zone_light_rate(std::string_view text)
     return std::nullopt;
 }
 
-// The Options window's choices (both UI packs' "zone_light"), in order: Off, 2 x 1, 2 x 2. Full is a developer's
-// comparison (the viewer's --zone-light 1x1, or the setting's word): the window shows it as Off.
+// The Options window's choices (both UI packs' "zone_light"), in order: Off, Automatic, fine (2 x 1) and
+// Automatic (2 x 2). The automatic rates run the pass only where the lamp light pays for it (zone_light_pays). Full
+// is a developer's comparison (the viewer's --zone-light 1x1, or the setting's word): the window shows it as Off.
 inline constexpr std::array<ZoneLightRate, 3> kZoneLightChoices{ZoneLightRate::Off, ZoneLightRate::Wide,
                                                                  ZoneLightRate::Quad};
 

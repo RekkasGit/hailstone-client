@@ -67,7 +67,10 @@ public:
     // run's settings back and write report().
     enum class Event { None, Enter, Measure, EndStep, Finish };
 
-    void start(std::vector<PerfGatherStep> steps, Clock::time_point now, Timing timing = {});
+    void start(std::vector<PerfGatherStep> steps, Clock::time_point now, Timing timing);
+    // With the usual times. (Not a default argument: Timing's own defaults are not known until the class is complete,
+    // and GCC and Clang refuse them there.)
+    void start(std::vector<PerfGatherStep> steps, Clock::time_point now) { start(std::move(steps), now, Timing{}); }
     bool active() const { return active_; }
     void stop() { active_ = false; }
     Event tick(Clock::time_point now);

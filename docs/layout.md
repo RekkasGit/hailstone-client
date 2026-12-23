@@ -276,7 +276,8 @@ changed. A read of a file with a save on its way takes the queued text, or waits
 known yet (lines still to append, a job of its own). Only an editor's explicit save and the exit wait for the
 thread, and a save waits only for its own file's jobs (and those handed over before them), not for later ones or
 other files' lines; the saves made while playing (hot buttons and their sets, chat filters and colours, autosplit,
-the account notes at character select) are handed over and a failure is logged and tried again. `/debug_hudstats`
+the account notes at character select, a script's `mq.pickle`) are handed over and a failure is logged and tried again
+(for `mq.pickle` the player is told in the chat too). `/debug_hudstats`
 shows the threads' counts and any save still made on the frame's thread.
 
 Modern saves **Full right-click menus** in the character's `UI.ini` under `[ChatManager]`. With
@@ -728,12 +729,16 @@ A file of `assets/` that the asset folder already has, the same size and SHA-256
 
 A broken-off download keeps the complete files for the next try and leaves the folder as it was.
 
-A server without the script does not answer. After 5 s (30 s for a server that sent files before, whose zone may be
-hashing new ones) the zone-in goes on with what is there.
+A server without the script does not answer. The client finds that out from the order of the zone's other answers
+(`GameConnection::probe_server_script`): after the list it asks for the script's settings, then for the tributes, which
+EQEmu itself answers. A tribute answer with no list and no settings before it means no script, and the zone-in goes on
+at once. Otherwise it goes on after 5 s, with what is there: a server without tributes, or one whose world sent
+Hailstone's handshake. A server that sent files before always gets 30 s, since its zone may be hashing new ones. A list
+that comes after the wait has ended is not used, but the next login waits the 30 s for it.
 
 A login without a saved server (a `--user` test login, or a launcher's login) downloads nothing but the server's
 `hailstone.cfg`, at most 1 MB, into `servers/<profile>/.admission/`, only to read `[client] deny` (docs/plugins.md). It
-waits for the list as above, so on a server without the script its first zone-in also takes the 5 s. `hailstone.cfg`
+waits for the list as above. `hailstone.cfg`
 is hashed again at every login, so a copy edited by hand is replaced by the server's.
 
 #### What it trusts

@@ -38,6 +38,11 @@ namespace hailstone::game { class ParticleSystem; }
 
 namespace hailstone::render {
 
+// The CPU half of a particle texture's upload, for the loader's job: its image gets the mip levels it is drawn with
+// (prepare_texture_image), so putting it up only copies them. levels_final stays false for an image without levels of
+// its own that needs none from the CPU: the GPU builds them, where `gpu_mips` allows that (gpu_builds_mips).
+void prepare_particle_levels(LoadedParticleTexture& texture, bool gpu_mips);
+
 class ParticleRenderer {
 public:
     static constexpr std::uint32_t kMaxTextures = kMaxParticleTextures; // fewer where the device allows fewer
@@ -60,7 +65,7 @@ public:
     // Asks for the textures the live emitters need, and puts up those the loader thread has finished (a frame or
     // more later: until then their particles are not drawn); call outside a frame.
     virtual void prepare(const game::ParticleSystem& particles);
-    // Queue reads and decoding for the current emitters. This does no Vulkan work.
+    // Queue reads, decoding and mip building for the current emitters. This does no Vulkan work.
     virtual void request_textures(const game::ParticleSystem& particles);
     // Put up completed textures. Call outside a frame.
     virtual void upload_textures();
@@ -116,8 +121,8 @@ private:
     ParticleStreamBuilder builder_;
     std::vector<ParticleBatch> batches_;
 
-    // Textures asked for and not put up yet (lower case), and the thread reading and decoding them
-    // (load_particle_texture). Last, so it stops first: its jobs use game_.
+    // Textures asked for and not put up yet (lower case), and the thread reading, decoding and preparing
+    // them (load_particle_texture, prepare_particle_levels). Last, so it stops first: its jobs use game_.
     std::unordered_set<std::string> loading_;
     std::unique_ptr<core::LatestJobs<std::string, LoadedParticleTexture>> loader_;
 };
