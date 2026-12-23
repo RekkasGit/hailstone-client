@@ -457,6 +457,12 @@ void ClientApp::set_dressing_behind_loading_screen(bool behind) {
     actor_renderer_->set_dress_helpers(behind);
 }
 
+void ClientApp::update_character_file_room() {
+    using assets::wld::WldFile;
+    const auto room = character_file_room(screen_ == Screen::Loading, zone_settling());
+    if (room != WldFile::retain_budget()) WldFile::set_retain_budget(room);
+}
+
 void ClientApp::tell_play_section() {
     if (!core::profile::connected()) return;
     const bool entered = showing_box() || (conn_ && !conn_->character_name().empty());

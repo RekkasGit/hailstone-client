@@ -3100,6 +3100,7 @@ private:
     void set_dressing_behind_loading_screen(bool behind);
     void begin_zone_settle();
     void update_zone_settle();
+    void update_character_file_room();
     // When the character select screen last appeared (the input script's "c<seconds>" clock); unset off it.
     std::optional<Clock::time_point> select_shown_;
     // When the link death's disconnected screen appeared (update_link_death; the input script's "d<seconds>" clock).

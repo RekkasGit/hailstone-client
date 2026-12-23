@@ -535,6 +535,9 @@ public:
     // CharacterLibrary (a model, a dressing) does not inflate and parse global_chr.wld once more for each model. A
     // WLD that is destroyed leaves the set. 0 turns retention off (released as the last lease ends).
     static constexpr std::size_t kDefaultRetainBudget = std::size_t{128} << 20;
+    // While a loading screen is up: the models and looks of the Bazaar's crowd use 146 MiB, so with this none of it is
+    // decoded twice in one load.
+    static constexpr std::size_t kLoadingRetainBudget = std::size_t{160} << 20;
     static void set_retain_budget(std::size_t bytes); // releases at once what no longer fits
     static std::size_t retain_budget();
     static std::size_t retained_total(); // the estimated bytes held by the retained set now
