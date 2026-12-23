@@ -238,6 +238,17 @@ struct ZoneStreamPlan {
     std::uint64_t limit = 0;
 };
 
+// One zone texture image waiting for its upload, and whether its final mip levels are already in `image`.
+// `use` stays the material's; the upload uses TextureUse::Data when levels_final (prepare_zone_texture_levels,
+// render/zone_renderer.h; build_zone leaves both fields below as they are). `ray_tint` is the colour ray lighting
+// measures from the decoded image before its mip levels are prepared: its own 1x1 last mip, else grey.
+struct ZoneTextureImage {
+    assets::Image image;
+    TextureUse use = TextureUse::Data;
+    bool levels_final = false;
+    unsigned ray_tint = 0x808080;
+};
+
 // The land round the zone's chunks are cells this size.
 inline constexpr float kZoneDistantChunk = 256.0f;
 
@@ -258,10 +269,7 @@ struct ZoneBuild {
     // fields are set.
     ZoneDraw solid;
     std::vector<GroundCell> ground_cells; // the blocks with refined ground, by ZoneChunk::cell
-    struct Image {
-        assets::Image image;
-        TextureUse use = TextureUse::Data;
-    };
+    using Image = ZoneTextureImage;
     std::unique_ptr<ZoneStreamPlan> streaming; // null: every image complete
     std::vector<Image> images; // by texture slot; slot 0 plain white
     std::size_t pack_map_lookups = 0;

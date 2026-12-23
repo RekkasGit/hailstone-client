@@ -1647,6 +1647,12 @@ A texture shared through the broker ("Shared GPU textures" above) gets its colou
 (`render::prepare_immutable_texture_image`), since the broker's image is UNORM. Data images keep their ordinary mip
 recipe; BC formats the device lacks are decoded first.
 
+At a zone's load, `ZoneRenderer::prepare` calls `render::prepare_zone_texture_levels` once: the CPU chains are built
+there in groups of a few images on up to four worker threads (`core::WorkerPool`, as the opaque triangle order),
+before the main thread uploads them in slot order. An image whose levels are final goes up as `TextureUse::Data`.
+Opaque power-of-two colour images on a device that can blit an sRGB view, with no shared cache active, still leave
+their chain to the GPU.
+
 #### Textures: alpha and colour keys
 
 A material that never reads its texture's alpha (opaque, no alpha test: EQG `Opaque_*` classes and the classic opaque
