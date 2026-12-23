@@ -39,6 +39,8 @@
 #include "assets/object_animation.h"
 #include "core/shared_file_cache.h"
 
+namespace hailstone::core { class WorkerPool; }
+
 namespace hailstone::assets::wld {
 
 constexpr std::uint32_t kMagic = 0x54503d02;
@@ -490,7 +492,10 @@ public:
     // Throws std::runtime_error when the header or the fragment framing is
     // malformed. A fragment whose payload does not fit its declared size is
     // kept as an empty entry and listed in errors().
-    static WldFile parse(std::span<const std::byte> data, std::string label = "<memory>");
+    // With a `pool` the meshes (0x36), nearly all of a zone's bytes, are decoded on its workers too; the result is the
+    // same.
+    static WldFile parse(std::span<const std::byte> data, std::string label = "<memory>",
+                         core::WorkerPool* pool = nullptr);
     // A mapped snapshot (the shared cache's) keeps its encoded tracks as read-only views into the mapping. Private
     // bytes are decoded as parse(span) does and freed on return, unless `keep_private` (the fuzzers, to reach the
     // encoded-key reader without a cache).
@@ -580,7 +585,8 @@ public:
 private:
     std::shared_ptr<Deferred> deferred_;
     const WldFile& decoded() const;
-    static WldFile parse_impl(std::span<const std::byte> data, std::string label, ImmutableFileBytes backing);
+    static WldFile parse_impl(std::span<const std::byte> data, std::string label, ImmutableFileBytes backing,
+                              core::WorkerPool* pool = nullptr);
     ImmutableFileBytes backing_;
     std::string label_;
     bool new_format_ = false;

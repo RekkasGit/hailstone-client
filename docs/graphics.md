@@ -1117,6 +1117,11 @@ inline.
 - **Other spawns' movement** (`game::WorldState::smooth`): vehicles' riders step first on the main thread, then every
   other spawn on the workers, each wholly on one thread, so the result does not depend on which. Probes only read the
   zone and its doors.
+- **A classic zone's files** (`assets::load_classic_zone`) are unpacked and read on up to 4 threads (at most half the
+  hardware's), in a pool of the load's own that ends with it. An archive member is a run of 8 KB zlib streams, so each
+  thread takes blocks and writes its own range (`PfsArchive::read` with a pool). `wld::WldFile::parse` walks the
+  fragments on one thread and has the meshes decoded on all; the region meshes are then built the same way, each in
+  its place in the file's order. What is loaded does not depend on the threads.
 - **Zone load** (`ClientApp::load_zone`) has two halves. `app::prepare_zone` (`app/zone_prepare.h`) needs no graphics
   device and runs on any thread: the zone's files, the smoothed ground, the flames' lights and
   `ZoneRenderer::prepare`, with the movement mesh and walking routes, visual mesh, moving parts, ladders and ambient
