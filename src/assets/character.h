@@ -939,7 +939,8 @@ public:
     // Models built before a spawn asks for them (assets/models_ahead.h). build_ahead builds and caches one that is
     // not here yet, without counting it as worn: model() does that when a spawn first asks. finish_ahead, once the
     // zone's spawns have their models, lets go of those nobody asked for, except what the last zone had already
-    // (the shared cache drops that at the next zone change, as ever).
+    // (the shared cache drops that at the next zone change, as ever). The EQG store keeps
+    // those built new here longer: through the next zone change, to the one after.
     void build_ahead(std::string_view code) const;
     struct AheadUse {
         std::size_t worn = 0;   // built ahead and worn

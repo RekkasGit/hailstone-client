@@ -2314,7 +2314,9 @@ The models are built then (`display.models_ahead`, on by default; `assets/models
   (`CharacterArchiveCache::prepare`) and one thread builds the list. It stops when the zone's renderer is made: from
   there the spawns ask for what is missing. At a login this begins when world names the zone server, beside character
   select's scene, unless the server has files of its own, which are checked first and may replace the zone's;
-- when the loading screen goes, models nobody wore are dropped and the list is written again. The log says
+- when the loading screen goes, the zone's library lets go of the models nobody wore and the list is written again.
+  An EQG model built new for this zone stays in the shared EQG store through the next zone change and is dropped at
+  the one after; one the last zone had already goes at the next change (unless asked for or still held). The log says
   `models ahead: N of M were there, K not worn`.
 
 OP_NewZone may name another zone: the library made ahead is then dropped and the load is the usual one. The models and
