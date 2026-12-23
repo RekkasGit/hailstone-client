@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Zone changes into large zones are shorter: the next zone is read and built while the server still moves you, instead of after. The first zone after a login loads sooner the same way, unless files of the server's own are already here or you chose Return Home. `zone.load_ahead=0` in hailstone.ini turns it off.
+- With **Share Asset Memory** on, logging in is faster: the check of the character files against the shared cache uses the processor's own SHA-256 instructions where it has them (most PCs since 2017 to 2021). Other processors do as before.
 - With **Share Asset Memory** on, busy zones dress their characters faster: a character file whose data had to make room is taken straight from the shared cache when it is needed again, instead of being unpacked and checked once more. The models are the same.
 - Busy zones you have been in before load faster: the character models worn there last time are built while the server still moves you or logs you in, instead of after. The first visit is as before. `display.models_ahead=0` in hailstone.ini turns it off.
 - Large zones load faster: the walking routes are read and the plants are laid out while the rest of the zone loads, instead of after it. Routes and plants are the same.

@@ -50,6 +50,9 @@ is a sorted vector of fragment indices, which makes every parsed WLD smaller.
     the bytes first read, which the archive's index was made from; a changed file is opened as another archive with
     new loaders.
   - A blob that fails is never replaced (another client may map it); the load is private until a trim removes it.
+- **Hashed by the processor.** SHA-256 uses x86-64's SHA instructions where the processor has them (with SSSE3 and
+  SSE4.1), chosen once at run time (`core/sha256.cpp`); every other machine and the browser build run the plain code.
+  Only one function holds these instructions, so the build's minimum processor stays the same.
 - **Bounded wait.** A client that finds another publishing waits at most 250 ms, then loads privately.
 - **Private by default.** The directory must be owned by the user and private (0700, or a protected DACL naming only
   the user); links, reparse points and non-regular files are refused.
