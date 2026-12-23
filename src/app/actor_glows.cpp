@@ -15,6 +15,8 @@ ActorGlows::~ActorGlows() = default;
 ActorGlows::ActorGlows(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir)
     : vk_(&vk), game_(&game), shader_dir_(shader_dir) {}
 
+ActorGlows::ActorGlows(render::Renderer& renderer, const GameDir& game) : portable_renderer_(&renderer), game_(&game) {}
+
 std::uint32_t ActorGlows::take_key() {
     if (!free_keys_.empty()) {
         const std::uint32_t key = free_keys_.back();
@@ -129,19 +131,33 @@ void ActorGlows::update(float dt, std::span<const ActorEmitters::Actor> actors,
         renderer_->set_texture_reader([](const std::string& name) { return game::read_extra_effect_texture(name); },
                                       true);
     }
+    if (!portable_ && portable_renderer_ && game_ && !live_.empty())
+        portable_ = std::make_unique<render::PortableParticles>(
+            *portable_renderer_, *game_, [](const std::string& name) { return game::read_extra_effect_texture(name); });
 }
 
 void ActorGlows::prepare() {
     if (renderer_) renderer_->upload_textures();
+    if (portable_) portable_->upload_textures();
 }
 
 void ActorGlows::request_textures() {
     if (renderer_) renderer_->request_textures(particles_);
+    if (portable_) portable_->request_textures(particles_);
 }
 
 void ActorGlows::draw(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& view, float glow,
                       const render::SceneLighting* modern) {
     if (renderer_ && !live_.empty()) renderer_->draw(frame, view_proj, view, particles_, glow, {}, modern);
+}
+
+void ActorGlows::append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view,
+                        bool modern) {
+    if (portable_ && !live_.empty()) portable_->append(draws, view_proj, view, particles_, modern);
+}
+
+void ActorGlows::wait_idle() {
+    if (portable_) portable_->wait_idle();
 }
 
 void ActorGlows::clear() {

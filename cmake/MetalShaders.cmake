@@ -20,7 +20,7 @@ function(hailstone_metal_shaders target)
 
   set(dir "${PROJECT_BINARY_DIR}/generated/metal")
   set(sources "${PROJECT_SOURCE_DIR}/src/render/metal/depth.metal")
-  set(shared rhi_shared.glsl rhi_atmosphere.glsl rhi_fx.glsl rhi_foliage.glsl) # what they include
+  set(shared rhi_shared.glsl rhi_atmosphere.glsl rhi_fx.glsl) # what they include
   list(TRANSFORM shared PREPEND "${PROJECT_SOURCE_DIR}/shaders/")
   foreach(file rhi.vert rhi.frag rhi_post.vert rhi_post.frag rhi_shadow.vert rhi_shadow.frag)
     hailstone_compile_shader(${file} shaders/${file})

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -10,6 +11,7 @@
 #include "render/culling.h"
 #include "render/clouds.h"
 #include "render/rhi.h"
+#include "render/shadows.h"
 
 namespace hailstone::render {
 struct FlyCamera;
@@ -36,14 +38,25 @@ struct PortableSkyFrame {
 class PortableEffects {
 public:
     void set_zone_post_effects(const std::array<float, 6>& levels, std::uint32_t tint);
-    // Foliage is the first group at first_instance. Draws beyond the supplied
-    // bounds are never culled on the basis of another instance's mesh.
+    // The posed instances (props, characters) begin at first_instance; the shadow
+    // and reflection passes draw them again from their own viewpoints.
     const rhi::Effects* compose(std::vector<rhi::Draw>& scene, PortableZone& zone,
                                 std::size_t first_instance, const FlyCamera& camera,
                                 const glm::mat4& projection, int width, int height, double seconds,
                                 const SceneOptions& options, const SceneLighting& light,
                                 const ColorGrade& grade, const Daylight& sky, float storm,
-                                std::span<const Box> foliage_bounds = {}, PortableSkyFrame atmosphere = {});
+                                PortableSkyFrame atmosphere = {});
+    // After compose: where it put the scene draw that was at `index` (Frame::count past the last), and where the
+    // blended draws begin, after every solid one. The target rings' indices (rhi::Rings) follow the draws this way.
+    std::uint32_t composed_index(std::size_t index) const {
+        return index < order_.size() ? order_[index] : static_cast<std::uint32_t>(order_.size() + prefix());
+    }
+    std::uint32_t blended_begin() const { return blended_begin_; }
+    // After compose: the sun's cascades as this frame's shadow atlas holds them, for the shaders written for the
+    // Vulkan renderer's array of maps (the flora's blade_shadow, render/portable_flora.h): each cascade's matrix lands
+    // in its quarter of the atlas (q.xy * 0.5 + 0.5 its place there; conventional depth). None (shadow_params.x 0)
+    // when no shadow was drawn.
+    void atlas_shadows(SceneLighting& lighting) const;
 
 private:
     void prepare_sky(const PortableSkyFrame& frame, const PortableZone& zone, const FlyCamera& camera,
@@ -66,6 +79,15 @@ private:
     const PortableZone* previous_zone_ = nullptr;
     std::uint64_t phase_ = 0;
     std::vector<rhi::Draw> passes_;
+    std::vector<std::uint32_t> order_; // compose's: each scene draw's new index, by its old one
+    struct AtlasShadows {
+        ShadowCascades cascades;
+        std::uint32_t tile = 0;
+        glm::vec3 camera{0.0f}, forward{0.0f};
+    };
+    std::optional<AtlasShadows> atlas_shadows_; // compose's, when it drew the sun's shadow
+    std::uint32_t blended_begin_ = 0;
+    std::uint32_t prefix() const { return effects_.shadow_count + effects_.reflection_count; }
 };
 
 } // namespace hailstone::render

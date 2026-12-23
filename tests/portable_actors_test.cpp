@@ -7,105 +7,21 @@
 #include <utility>
 #include <vector>
 
+#include <glm/gtc/constants.hpp>
+
 #include "assets/character.h"
 #include "game/world_state.h"
 #include "game_files.h"
-#include "pfs_fixtures.h"
+#include "app/drawn_actors.h"
 #include "render/actor_draw.h"
 #include "render/portable_actors.h"
+#include "portable_actor_fixtures.h"
 #include "render/renderer.h"
-#include "wld_fixtures.h"
 
 using namespace hailstone;
 using namespace hailstone::render;
 
-namespace {
-
-// A one-bone actor with an animated material. The absent bitmaps exercise the white fallback.
-std::shared_ptr<const assets::CharacterLibrary> library() {
-    using namespace test::wld_fixtures;
-    WldBuilder b;
-    auto a = b.add(kBitmapName, b.str("A_SPRITE"), bitmap_name("a.bmp"));
-    auto z = b.add(kBitmapName, b.str("Z_SPRITE"), bitmap_name("z.bmp"));
-    ByteWriter info;
-    info.le(std::uint32_t{0x18});
-    info.le(std::uint32_t{2});
-    info.le(std::uint32_t{150});
-    info.le(a);
-    info.le(z);
-    auto bitmap = b.add(kBitmapInfo, b.str("A_SPRITEINFO"), info);
-    ByteWriter sprite;
-    sprite.le(bitmap);
-    sprite.le(std::uint32_t{0});
-    auto ref = b.add(kSimpleSprite, 0, sprite);
-    auto mat = b.add(kMaterialDef, b.str("A_MDF"), material(kOpaqueRenderMethod, ref));
-    auto list = b.add(kMaterialPalette, b.str("A_MP"), refs({mat, mat, mat}));
-    auto m = b.add(kMeshDef, b.str("HUM_DMSPRITEDEF"), mesh(list, false));
-    ByteWriter mesh_ref;
-    mesh_ref.le(m);
-    mesh_ref.le(std::uint32_t{0});
-    auto mesh_id = b.add(kMeshRef, 0, mesh_ref);
-    ByteWriter actor;
-    actor.zeros(12);
-    actor.le(std::uint32_t{1});
-    actor.le(std::uint32_t{0});
-    actor.le(mesh_id);
-    b.add(kActorDef, b.str("HUM_ACTORDEF"), actor);
-    auto bytes = test::pfs_fixtures::make_pfs({{"global_chr.wld", b.build()}});
-    auto archive = std::make_shared<assets::CharacterArchive>();
-    archive->archive = std::make_shared<assets::PfsArchive>(
-        assets::PfsArchive::from_memory(std::move(bytes), "global_chr.s3d"));
-    archive->wlds.push_back(assets::wld::WldFile::parse(*archive->archive->read("global_chr.wld"), "global_chr.wld"));
-    return std::make_shared<assets::CharacterLibrary>(
-        std::vector<std::shared_ptr<const assets::CharacterArchive>>{archive});
-}
-
-struct Trace {
-    std::uint64_t next = 1;
-    int buffers = 0, textures = 0;
-    std::vector<rhi::Vertex> vertices;
-
-    static rhi::Device* create(const rhi::DeviceOptions& options, rhi::Error&) {
-        return new rhi::Device{
-            options.sdl_window,
-            [](void* p, rhi::BufferKind kind, const void* data, std::uint64_t bytes, rhi::Error&) {
-                auto& t = *static_cast<Trace*>(p);
-                if (kind == rhi::BufferKind::Vertex) {
-                    t.vertices.resize(static_cast<std::size_t>(bytes / sizeof(rhi::Vertex)));
-                    std::memcpy(t.vertices.data(), data, static_cast<std::size_t>(bytes));
-                }
-                ++t.buffers;
-                return rhi::Buffer{t.next++};
-            },
-            [](void* p, std::uint32_t, std::uint32_t, const std::uint8_t*, rhi::Error&) {
-                auto& t = *static_cast<Trace*>(p);
-                ++t.textures;
-                return rhi::Texture{t.next++};
-            },
-            [](void* p, rhi::Buffer) { --static_cast<Trace*>(p)->buffers; },
-            [](void* p, rhi::Texture) { --static_cast<Trace*>(p)->textures; },
-            [](void*, const rhi::Frame&, rhi::Error&) { return rhi::Status::Ok; }
-        };
-    }
-
-    Renderer renderer() {
-        const rhi::Backend backend{rhi::kVersion, "test", "actor", create,
-                                   [](rhi::Device* device) { delete device; }};
-        rhi::DeviceOptions options{};
-        options.sdl_window = this;
-        return Renderer(backend, options);
-    }
-};
-
-void human(game::WorldState& world, std::uint32_t id) {
-    auto& spawn = world.spawns[id];
-    spawn.id = id;
-    spawn.race = 1;
-    spawn.heights.model_scale = 1;
-    spawn.stand_state = 100;
-}
-
-} // namespace
+using namespace hailstone::test::portable_actor_fixtures;
 
 TEST_CASE("Portable actor jobs share a dressed mesh and retire resources on despawn") {
     Trace trace;
@@ -237,6 +153,69 @@ TEST_CASE("Portable model tools pose explicit meshes synchronously and share the
     CHECK(trace.textures == 0);
 }
 
+TEST_CASE("Portable actors tell the actors' effects their dressed mesh, pose and bones") {
+    Trace trace;
+    auto renderer = trace.renderer();
+    auto world = std::make_unique<game::WorldState>();
+    human(*world, 1);
+    world->spawns.at(1).heights.model_scale = 2;
+    std::vector<rhi::Draw> draws;
+    PortableActors actors(renderer, library());
+    const app::PortableDrawnActors effects(actors);
+    app::DrawnActors::Drawn drawn;
+    CHECK_FALSE(actors.drawn_mesh(1));
+    CHECK_FALSE(effects.drawn(1, drawn));
+    for (int i = 0; i < 3; ++i) {
+        draws.clear();
+        actors.append(draws, glm::mat4(1), glm::vec3(0), *world, 0, 0.1 * i);
+        actors.wait_idle();
+    }
+    REQUIRE(actors.drawn_model(1));
+    const auto* mesh = actors.drawn_mesh(1);
+    REQUIRE(mesh);
+    REQUIRE(effects.drawn(1, drawn));
+    CHECK(drawn.mesh == mesh);
+    CHECK(drawn.standing == actors.drawn_standing(1));
+    CHECK(drawn.standing); // standing still, in its rest or stand clip
+    CHECK(drawn.alpha == 1.0f);
+    CHECK_FALSE(drawn.hands);
+
+    const assets::AnimationClip* clip = nullptr;
+    float time = -1, scale = 0;
+    bool loop = false;
+    std::optional<assets::SequenceBlend> from;
+    REQUIRE(effects.clip(1, clip, time, loop, scale, from));
+    CHECK(clip);
+    CHECK(scale == 2.0f);
+    glm::mat4 a(0), b(1);
+    REQUIRE(effects.bone(1, 0, a));
+    REQUIRE(actors.drawn_bone(1, 0, b));
+    CHECK(a == b);
+    glm::vec3 center{};
+    float radius = 0;
+    CHECK(effects.bounds(1, center, radius));
+    float into = -1;
+    CHECK_FALSE(effects.playing(1, "ZZZ", into));
+
+    // What the rest of the client reads (DrawnActors): the model, now or when ready, the name's place and a rider's head.
+    CHECK(effects.choose_model(world->spawns.at(1)).model.get() == actors.drawn_model(1));
+    CHECK(effects.ready_model(world->spawns.at(1)).get() == actors.drawn_model(1));
+    CHECK(effects.drawn_model(1) == actors.drawn_model(1));
+    glm::vec3 name{};
+    REQUIRE(actors.drawn_model(1)->name_bone < 0); // the fixture's mesh-only actor has no name bone
+    CHECK_FALSE(effects.name_position(1, name));    // as Vulkan answers for such a model
+    glm::vec3 top{};
+    CHECK_FALSE(effects.rider_top(1, top)); // not riding
+
+    // Gone from the world: nothing to hang effects on.
+    world->spawns.clear();
+    draws.clear();
+    actors.append(draws, glm::mat4(1), glm::vec3(0), *world, 0, 1);
+    CHECK_FALSE(actors.drawn_mesh(1));
+    CHECK_FALSE(actors.drawn_standing(1));
+    CHECK_FALSE(effects.clip(1, clip, time, loop, scale, from));
+}
+
 TEST_CASE("Portable actor jobs ignore cancelled spawns and settle missing models") {
     Trace trace;
     auto renderer = trace.renderer();
@@ -295,4 +274,31 @@ TEST_CASE("Portable actors animate a dressed game character" * doctest::skip(!te
     }
     CHECK(trace.buffers == 0);
     CHECK(trace.textures == 0);
+}
+
+TEST_CASE("A spawn's model is placed where it stands, turned its way, for a pose sampled from it") {
+    auto world = std::make_unique<game::WorldState>();
+    human(*world, 1);
+    auto& spawn = world->spawns.at(1);
+    spawn.position = {10, 20, 30};
+    spawn.heading = 128; // a quarter turn
+    spawn.heights.model_scale = 1.5f;
+    Trace trace;
+    auto renderer = trace.renderer();
+    PortableActors actors(renderer, library());
+    const auto model = actors.inspect(spawn).model;
+    REQUIRE(model);
+    auto draw = actor_spawn_draw(spawn, *model, nullptr);
+    CHECK(draw.model == model.get());
+    CHECK(draw.position == glm::vec3(10, 20, 30)); // a WLD model: its origin at the spawn's z
+    CHECK(draw.scale == 1.5f);
+    CHECK(draw.yaw == doctest::Approx(glm::half_pi<float>()));
+    CHECK_FALSE(draw.clip);
+    // Displayed elsewhere (smoothing): there.
+    spawn.display_valid = true;
+    spawn.display_position = {1, 2, 3};
+    spawn.display_heading = 0;
+    draw = actor_spawn_draw(spawn, *model, nullptr);
+    CHECK(draw.position == glm::vec3(1, 2, 3));
+    CHECK(draw.yaw == 0.0f);
 }

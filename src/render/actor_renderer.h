@@ -30,6 +30,7 @@
 #include "core/latest_jobs.h"
 #include "game/spawn_animation.h"
 #include "game/world_state.h"
+#include "render/actor_packs.h"
 #include "render/actor_constants.h"
 #include "render/actor_draw.h"
 #include "render/actor_dress_queue.h"
@@ -193,9 +194,16 @@ public:
                                  std::span<const std::uint32_t> ids, const glm::vec4& color);
     // The prepared instances' opaque and alpha-tested parts into shadow cascade `cascade` (the cascades from the
     // last set_lighting), between VkContext::begin_shadow_cascade and end_shadow_cascade.
-    void draw_shadow(const FrameInfo& frame, std::uint32_t cascade);
+    // `apart`: each instance inside its own rectangle of the map (render::shadow_touch_rect of the sphere list_casters
+    // gives), as characters are drawn over a kept map.
+    void draw_shadow(const FrameInfo& frame, std::uint32_t cascade, bool apart = false);
+    // Appends the spheres (centre, radius) of what draw_shadow draws into a cascade with view volume `view`.
+    void list_casters(const Frustum& view, std::vector<glm::vec4>& out) const;
+    // Whether draw_shadow draws a prepared instance into a cascade with view volume `view`.
+    bool casts_in(const Frustum& view) const;
     void draw_reflection(const FrameInfo& frame, const glm::mat4& vp, float height);
-    void draw_layer(const FrameInfo& frame, std::uint32_t cascade, const glm::mat4* mirror, float height);
+    void draw_layer(const FrameInfo& frame, std::uint32_t cascade, const glm::mat4* mirror, float height,
+                    bool apart = false);
     // Whether a prepared instance stands within `radius` of `light`; and those that do into face `face` of the
     // light's shadow cube (render/point_shadows.h), between VkContext::begin_point_shadow and end_point_shadow, but
     // spawn `skip_spawn` (prepare_spawns' ids; 0 none) and, with `skip_around`, those whose bounds hold the light: a
@@ -519,24 +527,6 @@ private:
         assets::CharacterLookups::Names lookups;
         bool capacity_blocked = false;
         std::shared_ptr<const assets::PackMipSource> source{};
-    };
-    // A spawn's plays of the slots an animation pack gives sets (docs/research/animation-packs.md "Variety"): one
-    // play per OP_Animation the spawn receives (Spawn::action_seq), the choice the same however often it is asked
-    // during that play. Each slot keeps its own count; a Hailstone extension, look-only.
-    class SpawnPackPlays final : public assets::PackChooser {
-    public:
-        explicit SpawnPackPlays(std::minstd_rand& rng) : rng_(&rng) {}
-        void set_play(std::uint32_t seq) { seq_ = seq; }
-        const std::string* choose(std::string_view slot, const assets::PackSet& set) const override;
-    private:
-        struct Slot {
-            bool started = false;
-            std::uint32_t seq = 0, singles = 0, next_combo = 0, sequence = 0;
-            std::string chosen;
-        };
-        std::minstd_rand* rng_;
-        std::uint32_t seq_ = 0;
-        mutable std::map<std::string, Slot, std::less<>> slots_;
     };
     struct DebugClip {
         std::shared_ptr<const assets::AnimationClip> clip;

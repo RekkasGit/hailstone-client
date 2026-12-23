@@ -119,6 +119,8 @@ public:
     std::optional<glm::mat4> spell_point_world(const render::ActorRenderer& actors, std::uint32_t id, int point) {
         return point_world(&actors, id, point);
     }
+    // The same from the portable actors set_portable_actors gave (Direct3D 12).
+    std::optional<glm::mat4> spell_point_world(std::uint32_t id, int point) { return point_world(nullptr, id, point); }
     // The strongest lights round the camera (game::particle_lights).
     std::vector<game::LightSource> lights(std::size_t max, const glm::vec3& camera) const;
     // The Find window's guide path (app/guide_path.h) to draw, the player first; empty: none.

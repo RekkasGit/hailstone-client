@@ -16,6 +16,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "assets/character.h"
+#include "assets/m2/m2.h"
 #include "assets/texture.h"
 #include "core/latest_jobs.h"
 #include "core/log.h"
@@ -31,6 +32,8 @@
 #include "game/view_distance.h"
 #include "render/actor_draw.h"
 #include "render/actor_layers.h"
+#include "render/actor_packs.h"
+#include "render/actor_surface.h"
 #include "render/corpse_pose.h"
 #include "render/culling.h"
 #include "render/material_state.h"
@@ -59,6 +62,10 @@ struct Part {
     std::uint32_t first, count, delay_ms;
     rhi::Blend blend;
     std::vector<std::shared_ptr<Texture>> frames;
+    // An M2 batch's colour, transparency and texture motion (assets::Material::animation), applied to its vertices,
+    // which are its own: [vertex_first, vertex_first + vertex_count).
+    std::shared_ptr<const assets::MaterialAnimation> animation{};
+    std::uint32_t vertex_first = 0, vertex_count = 0;
 };
 
 struct VertexSource {
@@ -75,6 +82,7 @@ struct Geometry {
     std::vector<VertexSource> vertices;
     std::vector<std::uint32_t> indices;
     std::vector<Part> parts;
+    bool animated = false; // a part has an animation
     float radius = 0;
     rhi::Buffer handle;
 };
@@ -199,7 +207,7 @@ struct Loader {
             const auto rgb = tint_rgb(material.tint_layer.empty() ? tint : 0u);
             const auto alpha = static_cast<std::uint8_t>(std::lround(255.f * state.opacity));
             Part p{static_cast<std::uint32_t>(result->indices.size()), part.index_count,
-                   material.frame_delay_ms, blend, {}};
+                   material.frame_delay_ms, blend, {}, material.animation};
             for (const auto& frame : material.frames)
                 p.frames.push_back(read(library, material, state, frame, tint));
             const auto base = result->vertices.size();
@@ -212,6 +220,9 @@ struct Loader {
                 }
                 result->indices.push_back(static_cast<std::uint32_t>(remap[index]));
             }
+            p.vertex_first = static_cast<std::uint32_t>(base);
+            p.vertex_count = static_cast<std::uint32_t>(result->vertices.size() - base);
+            result->animated = result->animated || p.animation;
             result->parts.push_back(std::move(p));
         }
         if (result->parts.empty()) return {};
@@ -223,8 +234,13 @@ struct Animation {
     ActorLayers layers;
     game::SpawnAnimState motion;
     std::minstd_rand random;
+    // An animation pack's sets' plays (render/actor_packs.h), made when the model first has a set.
+    std::shared_ptr<SpawnPackPlays> pack_plays;
     std::uint32_t action_seq = 0;
     bool new_style = false;
+    // What the last step chose its clips by: the actors' effects ask by clip code (drawn_standing, drawn_playing).
+    bool drawn_holding = false;
+    assets::PackState drawn_pack;
 
     PoseInput step(const Geometry& geometry, const game::Spawn& s, const game::WorldState& world,
                    const PlayerMotion& player, float dt, std::uint32_t ms) {
@@ -236,7 +252,17 @@ struct Animation {
             action_seq = s.action_seq; // Do not replay an action from before this actor was drawn.
         }
         const bool holding = game::holds_item(s.appearance);
-        auto clip = [&](std::string_view code) { return model.clip(code, holding); };
+        // An animation pack's rules choose a slot's clip by what the spawn holds and whether it is aggressive, as the
+        // Vulkan renderer's (render/actor_packs.h).
+        assets::PackState pack = spawn_pack_state(s);
+        if (!model.pack_sets.empty()) {
+            if (!pack_plays) pack_plays = std::make_shared<SpawnPackPlays>(s.id);
+            pack_plays->set_play(s.action_seq);
+            pack.chooser = pack_plays.get();
+        }
+        drawn_holding = holding;
+        drawn_pack = pack;
+        auto clip = [&](std::string_view code) { return model.clip(code, holding, pack); };
         auto has = [&](std::string_view code) { return clip(code) != nullptr; };
         auto rand_int = [&] { return static_cast<int>(random() & 0x7fff); };
         auto mount = s.mount_id ? world.spawns.find(s.mount_id) : world.spawns.end();
@@ -385,6 +411,8 @@ struct Actor {
     glm::vec3 position{};
     float heading = 0;
     float radius = 0;
+    float scale = 1; // the spawn's model scale
+    bool seated = false; // on its mount's seat this frame (seat)
 };
 
 glm::vec3 origin(const game::Spawn& spawn) {
@@ -406,6 +434,12 @@ glm::mat4 transform(const game::Spawn& spawn, const Model& model, const game::He
     return {{c, s, 0, 0}, {-s, c, 0, 0}, {0, 0, scale, 0}, {position, 1}};
 }
 
+// An animated part's look this frame: its texels' colour and alpha, and its texture coordinates' transform.
+struct PartLook {
+    glm::vec4 color{1.0f};
+    glm::mat3 uv{1.0f};
+};
+
 struct Instance {
     const Geometry* geometry;
     const Model* model;
@@ -418,7 +452,61 @@ struct Instance {
     float alpha = 1.0f;
     const glm::mat4* camera_view = nullptr;
     bool posed = false;
+    PartLook* looks = nullptr; // one per part of an animated geometry (Geometry::animated), written by skin
 };
+
+// Whether the clip the pose plays (or blends out of) changes the part of `animation` (AnimationClip::part_looks), as
+// ActorRenderer::clip_names_part: the part is then drawn on the clip's M2 sequence.
+bool clip_names_part(const PoseInput& pose, const assets::MaterialAnimation* animation) {
+    auto names = [&](const assets::AnimationClip* clip) {
+        return clip && std::any_of(clip->part_looks.begin(), clip->part_looks.end(),
+                                   [&](const assets::ClipPartLook& p) { return p.animation == animation; });
+    };
+    return names(pose.clip) || (pose.blend < 1.0f && names(pose.previous));
+}
+
+// Each animated part's look at the pose's time, as ActorRenderer samples its surface records: on the scene's clock,
+// or on the clip's M2 sequence when the clip names the part.
+void sample_looks(const Geometry& geometry, const PoseInput& pose, PartLook* looks) {
+    for (std::size_t k = 0; k < geometry.parts.size(); ++k) {
+        const auto& part = geometry.parts[k];
+        auto& look = looks[k];
+        look = {};
+        if (!part.animation) continue;
+        part.animation->sample(pose.global_ms, look.color, look.uv);
+        if (pose.clip && pose.clip->source_sequence >= 0 && clip_names_part(pose, part.animation.get())) {
+            const auto sequence = static_cast<std::size_t>(pose.clip->source_sequence);
+            const auto sequence_ms = assets::clip_source_time_ms(*pose.clip, pose.time, pose.loop);
+            const auto from = assets::clip_blend_from(pose.previous, pose.previous_time, pose.previous_loop, pose.blend);
+            glm::vec4 color(1.0f);
+            glm::mat3 uv(1.0f);
+            if (part.animation->sample_in(sequence, sequence_ms, pose.global_ms, from ? &*from : nullptr, color, uv))
+                look = {color, uv};
+        }
+    }
+}
+
+// The looks on the part's skinned vertices: the colour and alpha multiply the vertex's, the transform moves its
+// texture coordinates (glm::vec2(uv * glm::vec3(u, v, 1)), as actor.frag reads ActorSurface::uv_u / uv_v).
+void apply_looks(const Geometry& geometry, const PartLook* looks, rhi::Vertex* out) {
+    auto scale = [](std::uint8_t value, float by) {
+        return static_cast<std::uint8_t>(std::lround(std::clamp(static_cast<float>(value) * by, 0.0f, 255.0f)));
+    };
+    for (std::size_t k = 0; k < geometry.parts.size(); ++k) {
+        const auto& part = geometry.parts[k];
+        if (!part.animation) continue;
+        const auto& look = looks[k];
+        for (auto* v = out + part.vertex_first, *end = v + part.vertex_count; v != end; ++v) {
+            const auto uv = look.uv * glm::vec3(v->u, v->v, 1.0f);
+            v->u = uv.x;
+            v->v = uv.y;
+            v->r = scale(v->r, look.color.r);
+            v->g = scale(v->g, look.color.g);
+            v->b = scale(v->b, look.color.b);
+            v->a = scale(v->a, look.color.a);
+        }
+    }
+}
 
 // The same palettes and weights as actor.vert, including the equipment palette after
 // the body. Produce disjoint ranges of one vertex upload for the entire crowd.
@@ -457,6 +545,10 @@ void skin(Instance& instance, rhi::Vertex* out, bool modern) {
         *out++ = {p.x, p.y, p.z, v.uv.x, v.uv.y, rgb.r, rgb.g, rgb.b, alpha,
                   normal.x, normal.y, normal.z, src.lit ? 1.0f : 0.0f};
     }
+    if (instance.looks) {
+        sample_looks(geometry, *instance.pose, instance.looks);
+        apply_looks(geometry, instance.looks, out - geometry.vertices.size());
+    }
     instance.posed = true;
 }
 
@@ -468,10 +560,13 @@ struct PortableActors::State {
     std::shared_ptr<const game::HeightTables> tables;
     ActorModelQueue models;
     PlayerMotion player;
+    // The camera's view (set_camera_view): M2 billboards turn to it, an item's own bones and a creature's live ones.
+    std::optional<glm::mat4> camera_view;
     float clip = 0;
     const std::unordered_set<std::uint32_t>* hidden_ids = nullptr;
     std::unordered_map<std::uint32_t, Actor> actors;
     std::vector<Instance> visible;
+    std::vector<PartLook> looks; // the animated instances' parts this frame (Instance::looks)
     std::vector<rhi::Vertex> vertices;
     rhi::Buffer positions;
     std::size_t count = 0;
@@ -605,6 +700,8 @@ struct PortableActors::State {
             actor.position = origin(s);
             actor.heading = s.display_valid ? s.display_heading : s.heading;
             actor.matrix = transform(s, *actor.geometry->model, tables.get());
+            actor.scale = s.heights.model_scale;
+            actor.seated = false;
             actor.radius = actor.geometry->radius * s.heights.model_scale;
         }
         std::erase_if(uploads, [&](const Upload& item) {
@@ -629,6 +726,7 @@ struct PortableActors::State {
         // Attach to the mount's animated point before inverse bind. Its matrix includes scale.
         rider.matrix = mount.matrix * bones[static_cast<std::size_t>(bone)];
         rider.matrix[3] -= rider.matrix[2] * root_drop(body, tables.get(), 1.0f);
+        rider.seated = true;
         rider.radius = rider.geometry->radius * std::max({glm::length(rider.matrix[0]),
             glm::length(rider.matrix[1]), glm::length(rider.matrix[2])});
     }
@@ -648,12 +746,16 @@ struct PortableActors::State {
             const auto& s = world.spawns.at(id);
             const auto& geometry = *actor.geometry;
             if (s.mount_id) seat(actor, s.mount_id);
+            // As actor_pose_input: an M2 creature's billboards face the camera from where the actor is placed.
+            if (camera_view && !geometry.model->live_bones.empty())
+                actor.pose.view = assets::m2_camera_frame(*camera_view, actor.matrix);
             const glm::vec3 center(actor.matrix[3]);
             if (!box_in_frustum(frustum, sphere_box(center, actor.radius))) continue;
             if (total > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
                 throw std::runtime_error("Actor vertex offset exceeds renderer limit");
             visible.push_back({&geometry, geometry.model.get(), geometry.mesh.get(), &actor.pose,
-                               &actor.matrix, id, total, glm::distance(eye, center)});
+                               &actor.matrix, id, total, glm::distance(eye, center), 1.0f,
+                               camera_view ? &*camera_view : nullptr});
             total += geometry.vertices.size();
         }
         emit(draws, vp, ms, total, modern);
@@ -699,6 +801,16 @@ struct PortableActors::State {
     void emit(std::vector<rhi::Draw>& draws, const glm::mat4& vp, std::uint64_t ms, std::size_t total, bool modern) {
         if (visible.empty()) return;
         vertices.resize(total);
+        std::size_t animated = 0;
+        for (const auto& instance : visible)
+            if (instance.geometry->animated) animated += instance.geometry->parts.size();
+        looks.resize(animated);
+        animated = 0;
+        for (auto& instance : visible) {
+            if (!instance.geometry->animated) continue;
+            instance.looks = looks.data() + animated;
+            animated += instance.geometry->parts.size();
+        }
         core::parallel_for(visible.size(), 4, [&](std::size_t begin, std::size_t end) {
             for (auto i = begin; i < end; ++i)
                 skin(visible[i], vertices.data() + visible[i].offset, modern);
@@ -721,9 +833,17 @@ struct PortableActors::State {
                 const auto& shape = *instance.geometry;
                 draw.indices = shape.handle;
                 draw.vertex_offset = static_cast<std::int32_t>(instance.offset);
-                for (const auto& part : shape.parts) {
-                    const auto blend = instance.alpha < 1.0f && part.blend != rhi::Blend::Additive
-                                           ? rhi::Blend::Alpha : part.blend;
+                for (std::size_t k = 0; k < shape.parts.size(); ++k) {
+                    const auto& part = shape.parts[k];
+                    auto blend = instance.alpha < 1.0f && part.blend != rhi::Blend::Additive
+                                     ? rhi::Blend::Alpha : part.blend;
+                    if (instance.looks && part.animation) {
+                        // As ActorRenderer: an M2 batch faded out is not drawn (CM2Scene::Animate), and an opaque
+                        // one fading is drawn blended.
+                        const float alpha = instance.looks[k].color.a;
+                        if (!(alpha >= kActorSurfaceUnseenAlpha)) continue;
+                        if (alpha < kActorSurfaceFadedAlpha && blend != rhi::Blend::Additive) blend = rhi::Blend::Alpha;
+                    }
                     const int layer = blend == rhi::Blend::Additive ? 2 : blend == rhi::Blend::Alpha ? 1 : 0;
                     if (pass != layer) continue;
                     draw.blend = blend;
@@ -746,6 +866,7 @@ void PortableActors::set_hidden_spawns(const std::unordered_set<std::uint32_t>* 
 }
 
 void PortableActors::set_actor_clip(float distance) { state_->clip = distance; }
+void PortableActors::set_camera_view(const glm::mat4& view) { state_->camera_view = view; }
 void PortableActors::set_player_motion(const PlayerMotion& motion) { state_->player = motion; }
 
 void PortableActors::poll_models(const std::shared_ptr<const game::HeightTables>& tables) {
@@ -788,6 +909,55 @@ bool PortableActors::drawn_bone(std::uint32_t id, int bone, glm::mat4& world) co
     const auto index = static_cast<std::size_t>(bone);
     if (index >= actor.attachment_bones.size()) return false;
     world = actor.matrix * actor.attachment_bones[index];
+    return true;
+}
+
+const assets::CharacterMesh* PortableActors::drawn_mesh(std::uint32_t id) const {
+    if (!drawn_model(id)) return nullptr;
+    return state_->actors.at(id).geometry->mesh.get();
+}
+
+bool PortableActors::drawn_name_position(std::uint32_t id, glm::vec3& position) const {
+    const auto* model = drawn_model(id);
+    glm::mat4 world;
+    if (!model || !drawn_bone(id, model->name_bone, world)) return false;
+    position = glm::vec3(world[3]);
+    return true;
+}
+
+bool PortableActors::drawn_rider_top(std::uint32_t id, glm::vec3& top) const {
+    const auto* model = drawn_model(id);
+    if (!model) return false;
+    const auto& actor = state_->actors.at(id);
+    if (!actor.seated) return false;
+    top = glm::vec3(actor.matrix * glm::vec4(0.0f, 0.0f, model->bounds_max.z, 1.0f));
+    return true;
+}
+
+bool PortableActors::drawn_standing(std::uint32_t id) const {
+    const auto* model = drawn_model(id);
+    if (!model) return false;
+    const auto& actor = state_->actors.at(id);
+    return actor_standing(model, actor.pose.clip, actor.animation.drawn_holding, actor.animation.drawn_pack);
+}
+
+bool PortableActors::drawn_playing(std::uint32_t id, std::string_view code, float& time) const {
+    const auto* model = drawn_model(id);
+    if (!model) return false;
+    const auto& actor = state_->actors.at(id);
+    return actor_playing(model, actor.pose, actor.animation.drawn_holding, actor.animation.drawn_pack, code, time);
+}
+
+bool PortableActors::drawn_clip(std::uint32_t id, const assets::AnimationClip*& clip, float& time, bool& loop,
+                                float& scale, std::optional<assets::SequenceBlend>& from) const {
+    if (!drawn_model(id)) return false;
+    const auto& actor = state_->actors.at(id);
+    const auto& pose = actor.pose;
+    clip = pose.clip;
+    time = pose.time;
+    loop = pose.loop;
+    scale = actor.scale;
+    from = assets::clip_blend_from(pose.previous, pose.previous_time, pose.previous_loop, pose.blend);
     return true;
 }
 

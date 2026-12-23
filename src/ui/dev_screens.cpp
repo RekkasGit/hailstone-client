@@ -1602,6 +1602,25 @@ bool box_ready(const LoginView& view) {
     return any && box_missing_passwords(view).empty();
 }
 
+int box_attach_row(const BoxLaunchView& view, std::string_view character) {
+    if (!view.can_show || character.empty()) return -1;
+    for (std::size_t i = 0; i < view.rows.size(); ++i) {
+        const BoxLaunchRow& r = view.rows[i];
+        if (r.self || !r.headless || !r.running || r.shown || !iequals(r.character, character)) continue;
+        if (r.state != "inWorld" && r.state != "camping") continue;
+        return static_cast<int>(i);
+    }
+    return -1;
+}
+
+std::vector<std::string> box_attachable_names(const BoxLaunchView& view) {
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < view.rows.size(); ++i)
+        out.push_back(box_attach_row(view, view.rows[i].character) == static_cast<int>(i) ? view.rows[i].character
+                                                                                          : std::string());
+    return out;
+}
+
 bool box_online(const LoginView& view, std::string_view username) {
     std::string lower(username);
     for (char& c : lower) c = ascii_lower(c);

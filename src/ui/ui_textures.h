@@ -28,6 +28,7 @@ namespace hailstone::render { class Renderer; class VkContext; }
 
 namespace hailstone::ui {
 
+class TextureNames;
 // The renderer keeps a stable name across device resets. Present it to ImGui and the Lua live-ID registry
 // exactly as the Vulkan backend presents its descriptor set, and return it to the renderer on destruction.
 class PortableUiTexture {
@@ -73,6 +74,9 @@ public:
     static constexpr std::uintmax_t kMaxInterfaceImageBytes = 64ull * 1024 * 1024;
 
     UiTextures(render::VkContext& vk, const GameDir& game);
+    // A headless box's (ui/texture_names.h): nothing is uploaded; each picture is decoded for its size alone and its
+    // id names it (TextureNames::id), for the display to load (resolve). The cells and UVs come out as the display's.
+    UiTextures(const GameDir& game, TextureNames& names);
     UiTextures(render::Renderer& renderer, const GameDir& game);
     ~UiTextures();
     // Before starting the next portable UI frame. An evicted texture may be in this frame's draw list.
@@ -118,6 +122,10 @@ public:
         int x = 0, y = 0, w = 0, h = 0;
     };
     std::optional<Rect> screen_rect(std::string_view screen);
+    // The display's side of a box's named texture: the picture `name` (TextureNames' name: what the box's
+    // UiTextures loaded, "f:" a UI file, "g:" a game file, "u:" a UI package file, "p:" a picture of the disk)
+    // loaded here; null when it cannot be (a plugin's scoped content, "c:", is not resolved).
+    const Texture* resolve(std::string_view name);
 
 private:
     struct Entry;
@@ -125,14 +133,18 @@ private:
     const Texture* load(const std::string& key, const std::string& path);
     void make_room();
     // Decodes and uploads; null (with a warning naming `what`) when it cannot.
-    std::unique_ptr<Entry> make(std::span<const std::byte> data, const std::string& what);
-    std::unique_ptr<Entry> upload(assets::Image rgba, const std::string& what);
+    // `name`: what a box names it by (TextureNames; resolve's forms).
+    std::unique_ptr<Entry> make(std::span<const std::byte> data, const std::string& name, const std::string& what);
+    std::unique_ptr<Entry> upload(assets::Image rgba, const std::string& name, const std::string& what);
+    // A file's name for a box, from its key in files_ (load's, interface_file's, content_key's).
+    static std::string file_name(std::string_view key);
     // Lets the entry's texture go once no frame may draw it (VkContext::retire); the Lua bindings stop drawing its
     // ID at once.
     void retire(std::unique_ptr<Entry> e);
 
-    render::VkContext* vk_ = nullptr;
-    render::Renderer* renderer_ = nullptr;
+    render::VkContext* vk_ = nullptr;     // the Vulkan renderer's
+    render::Renderer* renderer_ = nullptr; // another renderer's (PortableUiTexture)
+    TextureNames* names_ = nullptr;        // a box's: none of them, names only
     const GameDir& game_;
     void* sampler_ = nullptr; // VkSampler
     struct File {

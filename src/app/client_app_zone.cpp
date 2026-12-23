@@ -229,11 +229,11 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         }
         mark("flora");
         flora_renderer_.reset();
-        portable_foliage_.reset();
+        portable_flora_.reset();
         if (auto* renderer = display_.portable()) {
             if (!zone_->flora.empty()) {
-                portable_foliage_ = std::make_unique<render::PortableFoliage>(*renderer, *zone_);
-                portable_foliage_->set_cover([this](glm::vec2 lo, glm::vec2 hi) { return flora_cover(lo, hi); });
+                portable_flora_ = std::make_unique<render::PortableFlora>(*renderer, *zone_);
+                portable_flora_->set_cover([this](glm::vec2 lo, glm::vec2 hi) { return flora_cover(lo, hi); });
             }
         } else if (!zone_->flora.empty() && !render::build_for_device(display_, "FloraRenderer", [&] {
                 flora_renderer_ = display_.make_resource<render::FloraRenderer>(*zone_, shader_dir_);
@@ -254,6 +254,9 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
                       b.tag, b.region, b.box_lo_z, b.box_hi_z, b.ground_lo, b.ground_hi, b.covered, b.samples, b.top_z);
         // --load-stall: a slow disk or a busy machine; the network must ride it out.
         if (opts_.load_stall_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(opts_.load_stall_ms));
+        // The renderer, the visual collision mesh and the flora have read the smoothed ground; nothing reads it
+        // after this. Here, at the end of the load, as handing its memory back takes some milliseconds.
+        assets::release_drawn_ground(*zone_);
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
         log::info("zone {} loaded from {}.{} in {} ms ({} triangles)", short_name, zone_->name,
                   zone_->from_eqg ? "eqg" : "s3d", ms, zone_renderer_ ? zone_renderer_->stats().triangles : 0);
@@ -394,6 +397,7 @@ void ClientApp::begin_zone_settle() {
     if (loading_since_)
         zone_in_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(now - *loading_since_).count();
     zone_settle_.begin(std::chrono::duration<double>(now - start_time_).count());
+    log::info("zone-in: the loading screen waits for the appearances{}", showing_box() ? " (a box shown)" : "");
     settle_frame_ = {};
     if (actor_renderer_) actor_renderer_->set_build_budget_ms(kSettleBuildBudgetMs);
     loading_view_.detail = zone_settle_.detail();
@@ -404,6 +408,9 @@ void ClientApp::begin_zone_settle() {
 void ClientApp::update_zone_settle() {
     if (!zone_settling()) return;
     if (screen_ != Screen::InGame || !player_ready_) { // gone meanwhile (the link died, zoning again)
+        // Said, as a zone-in drawn before its appearances are built shows placeholder boxes for the spawns.
+        log::info("zone-in: the loading screen's wait cancelled ({})",
+                  screen_ != Screen::InGame ? "the game screen went" : "the player is not ready");
         zone_settle_.cancel();
         if (actor_renderer_) actor_renderer_->set_build_budget_ms(render::ActorRenderer::kBuildBudgetMs);
         return;
@@ -425,6 +432,7 @@ void ClientApp::update_zone_settle() {
               total, zone_loaded_ms_, zone_in_ms_, zone_settle_.frames(),
               zone_in_ms_ >= 0 && total >= 0 ? total - zone_in_ms_ : -1, zone_settle_.most_waiting(),
               zone_settle_.timed_out() ? "; timed out: " + zone_settle_.detail() : std::string());
+    if (showing_box()) log_box_shown_time(total);
     log_memory("zone-in: settled appearances", true);
     if (actor_library_) {
         std::size_t loaded = 0, count = 0, bytes = 0, decodes = 0, releases = 0;
@@ -472,6 +480,7 @@ void ClientApp::unload_zone(bool gpu_reload) {
     }
     close_character_import();
     retire_world_geometry();
+    if (zone_settling()) log::info("zone-in: the loading screen's wait cancelled (the zone unloaded)");
     zone_settle_.cancel();
     target_view_projection_.reset();
     if (pre_game_loaded_) {
@@ -504,7 +513,7 @@ void ClientApp::unload_zone(bool gpu_reload) {
     ui_host_.zone_exits_zone = 0;
     portable_sky_.reset();
     portable_horizon_.reset();
-    portable_foliage_.reset();
+    portable_flora_.reset();
     portable_zone_.reset();
     if (spell_particles_) spell_particles_->set_portable_actors(nullptr);
     portable_actors_.reset();
@@ -748,29 +757,8 @@ void ClientApp::enter_zone() {
         conn_->report_zone_view_distances({static_cast<std::uint32_t>(actor_clip),
                                            static_cast<std::uint32_t>(zone_clip)});
     }
-    // AvatarHeight (+0x138): EQPlayer::SetHeights' moddat.ini ROffset (3.125 for the player races, which have
-    // none) times the classic model scale (size x 0.2); the spawn's z is the feet plus this. (Measuring it from
-    // the server's z over the floor kept any offset a saved position carried, and the collision sphere sits on it.)
-    // CreatePlayerActor's in-world test: the spawn's position (its own OP_ZoneEntry record), raised by 2 up to four
-    // times while it is outside the world's regions, else the zone's safe point; no horizontal push-out. The
-    // feet are AvatarHeight below it (game/spawn_heights.h); the first landing check stands it on the floor.
-    glm::vec3 position = me->position;
-    if (zone_ && !zone_->regions.empty()) {
-        std::array<float, 3> safe{position.x, position.y, position.z};
-        if (const auto& nz = conn_->zone_info()) {
-            glm::vec3 sp = game::server_to_world({nz->safe_x, nz->safe_y, nz->safe_z});
-            safe = {sp.x, sp.y, sp.z};
-        }
-        auto placed = game::place_in_world({position.x, position.y, position.z}, safe, [&](const std::array<float, 3>& p) {
-            return zone_->regions.in_world(glm::vec3(p[0], p[1], p[2]));
-        });
-        if (placed[2] != position.z || placed[0] != position.x)
-            log::info("zone-in: ({:.2f} {:.2f} {:.2f}) is outside the world; placed at ({:.2f} {:.2f} {:.2f})", position.x,
-                      position.y, position.z, placed[0], placed[1], placed[2]);
-        position = glm::vec3(placed[0], placed[1], placed[2]);
-    }
-    floor_offset_ = me->heights.avatar_height;
-    feet_ = position - glm::vec3(0, 0, floor_offset_);
+    // The body at the spawn, inside the world's regions (app/player_step.h: CreatePlayerActor's in-world test).
+    player_step_.enter_zone(*conn_, zone_ ? &zone_->regions : nullptr);
     // The last zone's last step is not drawn across into this one: the body and camera are drawn between steps
     // (update_player), and a frame before the first step here would offset them by it.
     step_move_ = glm::vec3(0.0f);
@@ -782,16 +770,13 @@ void ClientApp::enter_zone() {
         music_dead_ = false;
     }
     listener_ceiling_.reset();
-    head_wet_ = 0;
+    head_wet_ = 0; // (the listener's; the body's own is player_step_'s)
     if (audio_ && special_room_) audio_->set_special_room(std::nullopt);
     special_room_ = false;
     stun_room_ = false;
-    yaw_ = game::heading_to_yaw(me->heading);
-    pitch_ = wheel_follow_pitch_offset_ = 0.0f;
-    movement_.reset(feet_, yaw_);
+    wheel_follow_pitch_offset_ = 0.0f;
     target_manager_ = {};
     zone_entered_ = Clock::now();
-    zone_line_.reset();
     // The character's own files: servers/<profile>/characters/<world>/<name>/ (core/character_files.h).
     std::string profile = files_profile();
     const auto character = game::display_name(me->name);
@@ -800,7 +785,9 @@ void ClientApp::enter_zone() {
     // the chat log is (GameConnection::open_chat_log: the server's short name, sanitize_file_name), so each client of
     // a box set is plain to see. The start's lines are copied in; at the same character's next zone-in nothing
     // happens.
-    if (const std::string server = conn_->mail_server(); !conn_->character_name().empty() && !server.empty()) {
+    // (Not for a box shown, step 3d: its log is the box's; this window's stays its own.)
+    if (const std::string server = conn_->mail_server();
+        !showing_box() && !conn_->character_name().empty() && !server.empty()) {
         const std::string log_name = sanitize_file_name(conn_->character_name() + "_" + server);
         const std::filesystem::path log_was = log::file_path();
         if (!log::switch_run_log(log_name))
@@ -813,7 +800,8 @@ void ClientApp::enter_zone() {
     use_character_settings(files.dir); // (taken over at the entry into the world: the same, unless the name differs)
     actions_ui_->enter_zone(files.hot_buttons());
     // The character's autorun scripts (the Scripts window; the same file at each zone-in starts nothing again).
-    if (automation_) automation_->set_zone_autorun_file(files.scripts_ini());
+    // (Not for a box shown: its scripts run in the box.)
+    if (automation_ && !showing_box()) automation_->set_zone_autorun_file(files.scripts_ini());
     // The UI's window layout is the character's (ui-<pack>.txt), its other settings shared.
     ui_character_dir_ = files.dir;
     const auto& ticket = conn_->ticket();
@@ -849,8 +837,13 @@ void ClientApp::enter_zone() {
             auto seed = game_.find("UI_" + game::display_name(me->name) + "_" + char_view_.server_name + ".ini");
             std::error_code ui_ec;
             bool first_entry = !files.empty() && !seed && !std::filesystem::exists(files.ui_ini(), ui_ec);
+            // A box shown: its character's UI.ini is the box's to write (it saves it at its exit and camp), so this
+            // window's copy is read only from here until it loads a character of its own; written, it put the
+            // window's idea of the box's windows (the group window shown) over what the box had saved.
+            if (!showing_box()) ui_api_->set_layout_read_only(false); // (a box's changes dropped, not written)
             ui_api_->load_layout(defaults ? *defaults : std::filesystem::path(), files.ui_ini(),
                                  seed ? *seed : std::filesystem::path());
+            if (showing_box()) ui_api_->set_layout_read_only(true);
             // CDisplay::InitGameUI: the story window when there is a new story and Automatic is on, above level 1.
             if (conn_->player_status().level > 1) ui_api_->activate_window("StoryWnd", 0);
             // Hailstone: a character with no layout of its own yet is offered another character's (the layout copy
@@ -1161,7 +1154,7 @@ void ClientApp::apply_particle_densities() {
 
 std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (const int limit = render::quality_limit(name); limit >= 0)
-        return std::clamp(config_.get_int("display." + std::string(name), 0), 0, limit);
+        return render::shown_quality_choice(name, std::clamp(config_.get_int("display." + std::string(name), 0), 0, limit));
     // The advanced display window's shadow clip plane slider (0..100) and Radial Flora box (ShowGrass).
     if (name == "shadow_clip_plane") return shadow_clip_plane_;
     if (name == "grass") return grass_ ? 1 : 0;
@@ -1228,7 +1221,7 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
         return render::actor_lamp_choice(
             render::parse_actor_lamp_light(config_.get_string("display.actor_lamps", "fast"))
                 .value_or(render::ActorLampLight::Fast));
-    // Hailstone: the far sun cascades kept between frames (render/shadows.h ShadowCascadeCache), on by default.
+    // Hailstone: the sun cascades kept between frames (render/shadows.h ShadowCascadeCache), on by default.
     if (name == "shadow_keep") return config_.get_bool("display.shadow_keep", true) ? 1 : 0;
     if (name == "color_grade") return config_.get_bool("display.color_grade", true) ? 1 : 0;
     if (name == "horizon_hills") return horizon_hills_ ? 1 : 0;
@@ -1560,8 +1553,9 @@ void ClientApp::update_local_animation() {
         std::uint32_t clip_ms = 0;
         if (anim != 0xfe && anim != 0x4f) {
             conn_->play_animation(spawn->id, anim);
-            if (cmd.range && actor_renderer_) {
-                if (const auto model = actor_renderer_->model_for(*spawn)) {
+            const DrawnActors* actors = drawn_actors();
+            if (cmd.range && actors) {
+                if (const auto model = actors->choose_model(*spawn).model) {
                     const auto code = game::action_clip(
                         anim, [&](std::string_view c) { return model->clip(c) != nullptr; }, new_style && model->eqg,
                         {spawn->player_state, 0, spawn->weapon_animation_columns[0], spawn->mount_id != 0});
@@ -1593,8 +1587,8 @@ void ClientApp::update_missiles() {
                 game::missile_launch_animation(p.skill, p.item_type, p.range, s.race, static_cast<std::uint8_t>(game::rules_class(s.class_id)), body_wet, new_style);
             if (anim != 0xfe && anim != 0x4f) conn_->play_animation(s.id, anim);
             const assets::AnimationClip* anim_clip = nullptr;
-            if (actor_renderer_) {
-                if (auto model = actor_renderer_->model_for(s)) {
+            if (const DrawnActors* actors = drawn_actors()) {
+                if (auto model = actors->choose_model(s).model) {
                     // CalcAnimLength: the clip's length (a new-style model's first variant).
                     std::string code = game::action_clip(
                         anim, [&](std::string_view c) { return model->clip(c) != nullptr; },
@@ -1620,7 +1614,8 @@ void ClientApp::update_missiles() {
     mw.spell = [this](std::uint32_t id) { return conn_->spell_table().get(id); };
     mw.launch_point = [this](std::uint32_t id) -> std::optional<glm::vec3> {
         glm::vec3 point(0.0f);
-        return actor_renderer_ && actor_renderer_->drawn_name_position(id, point) ? std::optional(point) : std::nullopt;
+        const DrawnActors* actors = drawn_actors();
+        return actors && actors->name_position(id, point) ? std::optional(point) : std::nullopt;
     };
     mw.effect = [this](const game::Missile& m, int stage) {
         if (spell_particles_ && spell_effects_) missile_particle_cues_.emplace_back(MissileParticleEffect{m, stage});
@@ -1726,10 +1721,44 @@ void ClientApp::apply_missile_particle_cues() {
 }
 
 
+void ClientApp::update_flora_pushers(bool in_game) {
+    // The grass bends away from the spawns standing in it (Hailstone's own): the nearest to the camera
+    // (in the isometric camera, which stands far off, to the player) within 150 units, by their feet,
+    // round them by their size.
+    auto& near = flora_near_;
+    near.clear();
+    const glm::vec3 near_to = iso() ? feet_ : camera_.position;
+    if (in_game)
+        for (const auto& [id, s] : conn_->world().spawns) {
+            const glm::vec3 at = s.display_valid ? s.display_position : s.position;
+            const glm::vec2 off = glm::vec2(at) - glm::vec2(near_to);
+            if (!(glm::dot(off, off) <= 150.0f * 150.0f)) continue;
+            const glm::vec3 feet = at - glm::vec3(0.0f, 0.0f, s.heights.avatar_height);
+            near.emplace_back(glm::length(off), glm::vec4(feet, std::clamp(s.size * 0.7f, 3.0f, 12.0f)));
+        }
+    // The nearest kMaxPushers, nearest first.
+    const auto take = std::min(near.size(), render::kMaxFloraPushers);
+    const auto nearer = [](const auto& a, const auto& b) { return a.first < b.first; };
+    std::partial_sort(near.begin(), near.begin() + static_cast<std::ptrdiff_t>(take), near.end(), nearer);
+    flora_pushers_.clear();
+    for (std::size_t i = 0; i < take; ++i) flora_pushers_.push_back(near[i].second);
+}
+
+void ClientApp::write_world_marks(render::SceneLighting& lighting) {
+    world_detail_.track(0, feet_, 6.0f);
+    for (const auto& [id, s] : conn_->world().spawns) {
+        const auto p = s.display_valid ? s.display_position : s.position;
+        if (id == conn_->world().player_id || s.is_corpse || id == conn_->standing_on() ||
+            glm::distance(p, camera_.position) > 65.0f) continue;
+        world_detail_.track(id, p - glm::vec3(0, 0, s.heights.avatar_height), s.size);
+    }
+    world_detail_.write_marks(lighting);
+}
+
 void ClientApp::update_flora_cover() {
-    if (!flora_renderer_ && !portable_foliage_) return;
+    if (!flora_renderer_ && !portable_flora_) return;
     auto regrow = [&](glm::vec2 lo, glm::vec2 hi) {
-        if (portable_foliage_) portable_foliage_->regrow(lo, hi);
+        if (portable_flora_) portable_flora_->regrow(lo, hi);
         else flora_renderer_->regrow(lo, hi);
     };
     // The doors and objects that came, went or moved: the grass round them grows again.

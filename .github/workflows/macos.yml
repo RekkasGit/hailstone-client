@@ -54,6 +54,7 @@ jobs:
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DHAILSTONE_RENDER_METAL=$METAL
 
       - name: Build
+        id: build
         run: cmake --build build -- -k 0 # every error in one run
 
       # No game folder or recorded vectors here: the tests that need them pass without checking anything.
@@ -63,7 +64,7 @@ jobs:
       # In a hidden window, with Metal's own API checks. The runner's GPU is a virtual one, so a failure here is worth
       # reading but does not fail the build.
       - name: Try the Metal renderer
-        if: env.METAL == 'ON'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.METAL == 'ON' }} # also when a test above failed
         continue-on-error: true
         env:
           HAILSTONE_TEST_RENDERER: metal

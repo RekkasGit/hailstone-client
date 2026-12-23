@@ -6,12 +6,14 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 
 #include "assets/texture.h"
 #include "assets/texture_overrides.h"
 #include "assets/zone.h"
 #include "assets/zone_flora.h"
+#include "core/frame_sections.h"
 #include "core/log.h"
 #include "render/lighting_plus.h"
 #include "render/scene_lighting.h"
@@ -24,36 +26,12 @@ namespace {
 
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
-// flora.vert / flora.frag's and lawn.vert / lawn.frag's push block.
-struct Push {
-    glm::mat4 view_proj;
-    glm::vec4 time; // x seconds (wrapped)
-    glm::vec4 lod;    // the lawn's draw: x its blades (LawnLod), y segments, z kLawnCell, w kLawnBladeWidth
-    glm::vec4 curve;  // lawn_blades: x kLawnFull, y kLawnNear, z kLawnMid
-    glm::vec4 counts; // lawn_blades: xyz kLawnLods' blades at Grass Density (lawn_lod_blades)
-};
-static_assert(sizeof(Push) <= 128);
+using Push = FloraPush; // flora_selection.h
+using GpuPlant = FloraPlant;
 
 } // namespace
 
-// One plant as the vertex shader takes it, per instance (40 bytes: the light and haze are the shaders'). A lawn
-// patch: size x its square's side, y the blades' height, zw the ground's slope (dz/dx, dz/dy); color the ground's;
-// flags bits 0..7 the share of its blades that stand (FloraInstance::cover, of 255).
-struct FloraRenderer::GpuPlant {
-    glm::vec4 position_turn; // xyz the foot, w its turn (radians)
-    glm::vec4 size;          // x width, y height, z the sway's reach (fraction of the height), w its period (s; 0 none)
-    std::uint32_t color = 0x80808080u; // the ground's colour (RGBA8) for *INHERITVERTEXCOLOR, 0x80 neutral
-    std::uint32_t flags = 0;           // bits 0..7 the texture slot, 8..10 the quarter (4 the whole), 11 crossed
-};
-
 namespace {
-
-// flora.vert / flora.frag's Frame buffer.
-struct FloraFrame {
-    glm::vec4 classic{0.0f}; // rgb the classic lighting's one light (linear), w 1 modern
-    glm::vec4 params{0.0f};  // x the pushers, y the enhanced cutout sample count
-    std::array<glm::vec4, FloraRenderer::kMaxPushers> pushers{};
-};
 
 constexpr std::uint32_t kSets = VkContext::kFramesInFlight;
 
@@ -61,25 +39,13 @@ VkShaderModule load_shader(VkDevice device, const std::filesystem::path& path) {
     return create_shader_module(device, path);
 }
 
-glm::vec3 to_linear(const glm::vec3& c) {
-    auto one = [](float v) {
-        v = std::max(v, 0.0f);
-        return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
-    };
-    return {one(c.r), one(c.g), one(c.b)};
-}
-
 } // namespace
 
-void FloraRenderer::set_reach(float reach) { reach_ = std::clamp(reach, kFloraReach, kMaxFloraReach); }
+void FloraRenderer::set_reach(float reach) { selection_.set_reach(reach); }
 
-void FloraRenderer::set_density(float density) {
-    density_ = std::isnan(density) ? 1.0f : std::clamp(density, kMinGrassDensity, kMaxGrassDensity);
-}
+void FloraRenderer::set_density(float density) { selection_.set_density(density); }
 
-void FloraRenderer::set_pushers(std::span<const glm::vec4> pushers) {
-    pushers_.assign(pushers.begin(), pushers.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(pushers.size(), kMaxPushers)));
-}
+void FloraRenderer::set_pushers(std::span<const glm::vec4> pushers) { selection_.set_pushers(pushers); }
 
 FloraRenderer::FloraRenderer(VkContext& vk, const assets::Zone& zone, const std::filesystem::path& shader_dir)
     : FloraRenderer(vk, zone) {
@@ -92,33 +58,10 @@ FloraRenderer::FloraRenderer(VkContext& vk, const assets::Zone& zone, const std:
         white.width = white.height = 1;
         white.mips.push_back(std::vector<std::byte>(4, std::byte{0xff}));
         textures_.push_back(upload.immutable_texture(white));
-        // Each definition's texture, once per name.
-        std::vector<std::pair<std::string, std::uint32_t>> loaded;
-        for (const auto& def : zone_.flora.definitions) {
-            std::uint32_t slot = 0;
-            auto it = std::find_if(loaded.begin(), loaded.end(), [&](const auto& l) { return l.first == def.texture; });
-            if (it != loaded.end()) {
-                slot = it->second;
-            } else if (textures_.size() < max_textures_) {
-                std::optional<std::vector<std::byte>> data;
-                for (const auto& donor : zone_.flora.donors)
-                    if ((data = donor->read(def.texture))) break;
-                if (!zone_.flora.grower) data = zone_.read_file(def.texture);
-                std::optional<std::span<const std::byte>> bytes;
-                if (data) bytes = std::span<const std::byte>(*data);
-                if (auto image = assets::decode_game_texture(def.texture, bytes, {.reads_alpha = true})) {
-                    slot = static_cast<std::uint32_t>(textures_.size());
-                    textures_.push_back(upload.immutable_texture(*image, TextureUse::Color));
-                } else {
-                    log::debug("flora texture {} not found", def.texture);
-                    // Hailstone's zone flora leaves out a donor's plant without its picture (elddar.eqg's flowers
-                    // name a texture it does not hold) rather than drawing it white; an EQG zone's own keeps slot 0.
-                    if (zone_.flora.grower) slot = kNoTexture;
-                }
-                loaded.emplace_back(def.texture, slot);
-            }
-            definition_slot_.push_back(slot);
-        }
+        // Each definition's texture, once per name (FloraSelection::texture_slots).
+        selection_.set_definition_slots(FloraSelection::texture_slots(zone_, max_textures_, [&](const assets::Image& image) {
+            textures_.push_back(upload.immutable_texture(image, TextureUse::Color));
+        }));
         upload.submit();
         vk_.check_device("FloraRenderer upload");
     }
@@ -205,13 +148,14 @@ FloraRenderer::FloraRenderer(VkContext& vk, const assets::Zone& zone, const std:
     create_pipelines(shader_dir);
 }
 
-FloraRenderer::FloraRenderer(VkContext& vk, const assets::Zone& zone) : vk_(vk), zone_(zone) {}
+FloraRenderer::FloraRenderer(VkContext& vk, const assets::Zone& zone) : vk_(vk), zone_(zone), selection_(zone) {}
 
 FloraRenderer::~FloraRenderer() {
     VkDevice d = vk_.device();
     vk_.wait_idle();
     if (pipeline_) vkDestroyPipeline(d, pipeline_, nullptr);
     if (lawn_pipeline_) vkDestroyPipeline(d, lawn_pipeline_, nullptr);
+    if (lawn_cut_pipeline_) vkDestroyPipeline(d, lawn_cut_pipeline_, nullptr);
     if (layout_) vkDestroyPipelineLayout(d, layout_, nullptr);
     if (pool_) vkDestroyDescriptorPool(d, pool_, nullptr);
     if (set_layout_) vkDestroyDescriptorSetLayout(d, set_layout_, nullptr);
@@ -220,67 +164,12 @@ FloraRenderer::~FloraRenderer() {
     for (auto& b : instances_) b.destroy(vk_.allocator());
 }
 
-void FloraRenderer::set_distant(bool show) {
-    if (distant_ == show) return;
-    distant_ = show;
-    if (const auto& grower = zone_.flora.grower)
-        growth_.regrow([&](std::uint32_t tile) { return grower->has_land(tile); });
-}
+void FloraRenderer::set_distant(bool show) { selection_.set_distant(show); }
 
-void FloraRenderer::grow_tiles(const glm::vec3& camera) {
-    const auto& flora = zone_.flora;
-    // Let go of the tiles well out of reach (a tile's width past it), so the memory follows the reach.
-    const float keep = reach_ + flora.tile_size * 2.0f;
-    const glm::vec2 c(camera);
-    const auto in_keep = [&](std::uint32_t t) {
-        const auto& tile = flora.tiles[t];
-        const glm::vec2 nearest = glm::clamp(c, tile.min, tile.min + glm::vec2(flora.tile_size));
-        return glm::dot(nearest - c, nearest - c) <= keep * keep;
-    };
-    // Queue the missing and stale ones nearest first, a few at a time, so the queue follows the camera. Growing a
-    // tile takes milliseconds (its lawn's squares, their cover, the edge softening): on the frame it stalled the
-    // scene's recording each time a new tile came into reach. The cover test is made here, on the frame's side,
-    // since it reads the world objects; it holds no reference to them.
-    growth_.update(near_tiles_, in_keep, [&](std::uint32_t tile) -> FloraGrowth<Grown>::Job {
-        const glm::vec2 lo = flora.tiles[tile].min, hi = lo + glm::vec2(flora.tile_size);
-        CoverTest extra = cover_ ? cover_(lo - assets::kFloraCoverMargin, hi + assets::kFloraCoverMargin)
-                                 : CoverTest{};
-        return [grower = flora.grower, tile, extra = std::move(extra), distant = distant_] {
-            return grow_tile(*grower, tile, extra, distant);
-        };
-    });
-}
-
-FloraRenderer::Grown FloraRenderer::grow_tile(const assets::ZoneFloraGrower& grower, std::uint32_t t,
-                                              const CoverTest& extra, bool distant) {
-    Grown g;
-    grower.grow(t, g.plants, nullptr, extra, distant);
-    // The lawn first, by the coarsest stride that keeps each patch; the order within each part kept.
-    auto lawn_at = [](std::uint32_t at_least) {
-        return [at_least](const assets::FloraInstance& p) {
-            return p.definition == assets::kLawnDefinition && lawn_patch_stride(glm::vec2(p.position)) >= at_least;
-        };
-    };
-    auto begin = g.plants.begin();
-    auto four = std::stable_partition(begin, g.plants.end(), lawn_at(4));
-    auto two = std::stable_partition(four, g.plants.end(), lawn_at(2));
-    auto lawn = std::stable_partition(two, g.plants.end(), lawn_at(1));
-    g.lawn_end = {static_cast<std::uint32_t>(four - begin), static_cast<std::uint32_t>(two - begin),
-                  static_cast<std::uint32_t>(lawn - begin)};
-    return g;
-}
-
-void FloraRenderer::regrow(glm::vec2 lo, glm::vec2 hi) {
-    const auto& flora = zone_.flora;
-    growth_.regrow([&](std::uint32_t t) {
-        const glm::vec2 tile_lo = flora.tiles[t].min - assets::kFloraCoverMargin;
-        const glm::vec2 tile_hi = flora.tiles[t].min + glm::vec2(flora.tile_size) + assets::kFloraCoverMargin;
-        return tile_lo.x <= hi.x && tile_lo.y <= hi.y && tile_hi.x >= lo.x && tile_hi.y >= lo.y;
-    });
-}
+void FloraRenderer::regrow(glm::vec2 lo, glm::vec2 hi) { selection_.regrow(lo, hi); }
 
 std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera,
-                                  double seconds, const SceneLighting& lighting, bool modern) {
+                                  double seconds, const SceneLighting& lighting, bool modern, bool sections) {
     const auto& flora = zone_.flora;
     if (flora.empty() || !pipeline_) return 0;
     if (seconds_frame_ != vk_.frames_begun()) {
@@ -289,137 +178,22 @@ std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_
         seconds_ = seconds;
         seconds_frame_ = vk_.frames_begun();
     }
-    for (auto& level : lawn_) level.clear();
-    std::size_t lawn_count = 0;
-    static_assert(sizeof(GpuPlant) == 40);
     auto* out = static_cast<GpuPlant*>(mapped_[frame.frame_slot]);
-    std::uint32_t count = 0;
-    const float reach = reach_;
-    const float reach2 = reach * reach;
-    const Frustum frustum = frustum_from(view_proj);
-    const float widest_blade = lawn_blade_width(kLawnMid, density_);
-    // The tiles within reach of the camera (in the plane), nearest first, so the plants near the camera are never the
-    // ones kMaxPlants leaves out.
-    near_tiles_.clear();
-    const glm::vec2 c(camera);
-    for (std::uint32_t t = 0; t < flora.tiles.size(); ++t) {
-        const auto& tile = flora.tiles[t];
-        glm::vec2 nearest = glm::clamp(c, tile.min, tile.min + glm::vec2(flora.tile_size));
-        float d2 = glm::dot(nearest - c, nearest - c);
-        if (d2 <= reach2) near_tiles_.emplace_back(d2, t);
-    }
-    std::sort(near_tiles_.begin(), near_tiles_.end());
-    if (flora.grower) grow_tiles(camera);
-    for (const auto& [tile_d2, t] : near_tiles_) {
-        const auto& tile = flora.tiles[t];
-        if (count + lawn_count >= kMaxPlants) break;
-        // A grown zone's tile (assets::ZoneFloraGrower), or the zone's own plants.
-        std::span<const assets::FloraInstance> plants;
-        // The lawn's patches a far tile may skip: [skip_from, skip_to), those no stride at its nearest point keeps.
-        std::uint32_t skip_from = 0, skip_to = 0;
-        if (flora.grower) {
-            auto it = growth_.grown().find(t);
-            if (it == growth_.grown().end()) continue; // not grown yet: next frame
-            plants = it->second.plants;
-            const std::uint32_t stride = lawn_stride(std::sqrt(tile_d2));
-            const auto& ends = it->second.lawn_end;
-            skip_from = stride >= 4 ? ends[0] : stride >= 2 ? ends[1] : ends[2];
-            skip_to = ends[2];
-        } else {
-            plants = std::span<const assets::FloraInstance>(flora.instances).subspan(tile.first, tile.count);
-        }
-        for (std::uint32_t j = 0; j < plants.size() && count + lawn_count < kMaxPlants; ++j) {
-            if (j == skip_from && skip_to > skip_from) {
-                j = skip_to - 1;
-                continue;
-            }
-            const auto& p = plants[j];
-            const std::uint32_t i = flora.grower ? t * 65537u + j : tile.first + j; // the plant's own key
-            glm::vec3 d = p.position - camera;
-            float dist2 = glm::dot(d, d);
-            if (dist2 > reach2) continue;
-            if (p.definition == assets::kLawnDefinition) {
-                if (!lawn_pipeline_) continue;
-                const float dist = std::sqrt(dist2);
-                // Further out fewer patches, the ones kept wider: the same cover (lawn_patch_fade, lawn_patch_side).
-                const std::uint32_t own = lawn_patch_stride(glm::vec2(p.position));
-                const float thin = lawn_patch_fade(own, dist);
-                if (thin <= 0.0f) continue;
-                const float side = lawn_patch_side(own, dist) * (p.width / assets::kLawnCell);
-                // Grow tiles in all directions for camera turns. Only visible patches need the draw's
-                // instance budget and up to 735 vertices each at the default density.
-                if (!box_in_frustum(frustum, lawn_patch_bounds(p, side, widest_blade))) continue;
-                float fade = std::clamp((reach - dist) / (reach * 0.2f), 0.0f, 1.0f);
-                if (fade <= 0.0f) continue;
-                GpuPlant g;
-                g.position_turn = glm::vec4(p.position, 0.0f);
-                g.size = glm::vec4(side, p.height * fade * thin, p.slope.x, p.slope.y);
-                g.color = p.color;
-                g.flags = static_cast<std::uint32_t>(std::lround(std::clamp(p.cover, 0.0f, 1.0f) * 255.0f));
-                lawn_[lawn_lod(dist)].push_back(g);
-                ++lawn_count;
-                continue;
-            }
-            // Past kFloraReach, a share of the plants by distance, the same ones from frame to frame (by index).
-            float coverage = 1.0f;
-            if (dist2 > kFloraReach * kFloraReach) {
-                const float rank = static_cast<float>((i * 2654435761u) >> 8 & 0xffffu) / 65536.0f;
-                const float keep = flora_keep(std::sqrt(dist2));
-                if (rank >= keep) continue;
-                if (modern && vk_.scene_options().quality.materials)
-                    coverage = flora_coverage(keep, rank);
-            }
-            // Behind the camera, out of reach of the view.
-            glm::vec4 clip = view_proj * glm::vec4(p.position + glm::vec3(0.0f, 0.0f, p.height * 0.5f), 1.0f);
-            if (clip.w < -std::max(p.width, p.height)) continue;
-            const auto& def = flora.definitions[p.definition];
-            // Into the ground over the last fifth of the reach.
-            float fade = std::clamp((reach - std::sqrt(dist2)) / (reach * 0.2f), 0.0f, 1.0f);
-            if (fade <= 0.0f) continue;
-            std::uint32_t quarter = 4;
-            if (def.quad_texture) quarter = static_cast<std::uint32_t>(std::clamp(def.texture_index, 0, 3));
-            GpuPlant g;
-            g.position_turn = glm::vec4(p.position, glm::radians(p.rotation));
-            fade *= coverage;
-            g.size = glm::vec4(p.width * fade, p.height * fade, def.sway ? def.sway_displacement : 0.0f,
-                               def.sway ? std::max(def.sway_period, 0.1f) : 0.0f);
-            if (def.inherit_vertex_color) g.color = p.color; // the terrain's colour (RGBA bytes), 0x80 the neutral grey
-            const std::uint32_t slot = p.definition < definition_slot_.size() ? definition_slot_[p.definition] : 0;
-            if (slot == kNoTexture) continue;
-            g.flags = (slot & 0xffu) | quarter << 8 | (def.cross ? 0x800u : 0u);
-            out[count++] = g;
-        }
-    }
-    // The lawn after the pictured plants, by level.
-    std::array<std::uint32_t, kLawnLods.size()> lawn_first{};
-    std::uint32_t total = count;
-    for (std::size_t k = 0; k < lawn_.size(); ++k) {
-        lawn_first[k] = total;
-        if (!lawn_[k].empty()) std::memcpy(out + total, lawn_[k].data(), lawn_[k].size() * sizeof(GpuPlant));
-        total += static_cast<std::uint32_t>(lawn_[k].size());
-    }
+    const bool materials = modern && vk_.scene_options().quality.materials;
+    const auto picked = selection_.select(view_proj, camera, materials, lawn_pipeline_ != VK_NULL_HANDLE,
+                                          std::span<GpuPlant>(out, kMaxPlants), sections);
+    const std::uint32_t count = picked.plants, total = picked.total;
     if (total == 0) return 0;
+    std::optional<core::frame_sections::Lap> lap;
+    if (sections) lap.emplace();
     vk_check(vmaFlushAllocation(vk_.allocator(), instances_[frame.frame_slot].allocation, 0, sizeof(GpuPlant) * total),
              "flush flora instances");
-    // The light is the shaders' (flora.vert, flora.frag): the frame's lighting as the zone took it, and for the classic
-    // lighting the scene's ambient and half its sun (display values), the same for every plant.
     lighting_buffers_->write(frame.frame_slot, &lighting, sizeof(SceneLighting));
-    FloraFrame ff;
-    ff.classic = glm::vec4(
-        to_linear(glm::min(glm::vec3(lighting.ambient) + glm::vec3(lighting.directional) * 0.5f, glm::vec3(1.0f))),
-        modern ? 1.0f : 0.0f);
-    ff.params.x = static_cast<float>(pushers_.size());
-    if (modern && vk_.scene_options().quality.materials) ff.params.y = static_cast<float>(vk_.scene_samples());
-    std::copy(pushers_.begin(), pushers_.end(), ff.pushers.begin());
+    const FloraFrame ff = selection_.frame(lighting, modern, materials ? static_cast<std::uint32_t>(vk_.scene_samples()) : 0u);
     frame_buffers_->write(frame.frame_slot, &ff, sizeof(ff));
+    Push pc = selection_.push(view_proj, seconds, seconds_before_);
+    if (lap) lap->mark("grass upload");
     VkCommandBuffer cmd = frame.cmd;
-    // The clock wraps: across the wrap the last frame's time is taken as this frame's (no motion for that frame).
-    const double wrapped = std::fmod(seconds, 4096.0);
-    const double wrapped_before = std::fmod(seconds_before_, 4096.0) <= wrapped ? std::fmod(seconds_before_, 4096.0) : wrapped;
-    Push pc{view_proj, glm::vec4(static_cast<float>(wrapped), static_cast<float>(wrapped_before), 0.0f, 0.0f), glm::vec4(0.0f),
-            glm::vec4(kLawnFull, kLawnNear, kLawnMid, 0.0f),
-            glm::vec4(static_cast<float>(lawn_lod_blades(0, density_)), static_cast<float>(lawn_lod_blades(1, density_)),
-                      static_cast<float>(lawn_lod_blades(2, density_)), 0.0f)};
     VkDeviceSize offset = 0;
     VkDescriptorSet sets[2] = {sets_[frame.frame_slot], vk_.shadow_set()};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
@@ -429,17 +203,20 @@ std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_
         vkCmdPushConstants(cmd, layout_, kPushStages, 0, sizeof(pc), &pc);
         vkCmdDraw(cmd, 12, count, 0, 0);
     }
-    if (lawn_count > 0) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, lawn_pipeline_);
-        for (std::size_t k = 0; k < kLawnLods.size(); ++k) {
-            if (lawn_[k].empty()) continue;
-            const LawnLod lod{lawn_lod_blades(k, density_), kLawnLods[k].segments}; // at Grass Density
+    if (total > count) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          lawn_needs_cut(lighting) ? lawn_cut_pipeline_ : lawn_pipeline_);
+        const bool same_eye = glm::vec3(lighting.camera) == camera;
+        for (std::size_t k = 0; k < kLawnStepCount; ++k) {
+            if (!picked.lawn_count[k]) continue;
+            const LawnLod lod = selection_.lawn_draw_of(k, same_eye);
             pc.lod = glm::vec4(static_cast<float>(lod.blades), static_cast<float>(lod.segments), assets::kLawnCell,
                                kLawnBladeWidth);
             vkCmdPushConstants(cmd, layout_, kPushStages, 0, sizeof(pc), &pc);
-            vkCmdDraw(cmd, lod.vertices(), static_cast<std::uint32_t>(lawn_[k].size()), 0, lawn_first[k]);
+            vkCmdDraw(cmd, lod.vertices(), picked.lawn_count[k], 0, picked.lawn_first[k]);
         }
     }
+    if (lap) lap->mark("grass draw");
     return total;
 }
 
@@ -458,8 +235,13 @@ void FloraRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     // The lawn only where the zone grows one (Hailstone's zone flora); without its shaders the lawn is left out.
     if (zone_.flora.grower) {
         try {
-            lawn_pipeline_ = create_pipeline(scene_shader(vk_, shader_dir, "lawn.vert.spv"),
-                                             scene_shader(vk_, shader_dir, "lawn.frag.spv"));
+            const auto lawn = [&](VkBool32 cut) {
+                return create_pipeline(scene_shader(vk_, shader_dir, "lawn.vert.spv"),
+                                       scene_shader(vk_, shader_dir, "lawn.frag.spv"), &cut);
+            };
+            // The plain one last: it alone says whether there is a lawn.
+            lawn_cut_pipeline_ = lawn(VK_TRUE);
+            lawn_pipeline_ = lawn(VK_FALSE);
         } catch (const DeviceLost&) {
             throw;
         } catch (const std::exception& e) {
@@ -468,7 +250,8 @@ void FloraRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     }
 }
 
-VkPipeline FloraRenderer::create_pipeline(const std::filesystem::path& vert, const std::filesystem::path& frag) {
+VkPipeline FloraRenderer::create_pipeline(const std::filesystem::path& vert, const std::filesystem::path& frag,
+                                          const VkBool32* cut) {
     VkDevice d = vk_.device();
     VkShaderModule vs = load_shader(d, vert);
     VkShaderModule fs = VK_NULL_HANDLE;
@@ -482,6 +265,9 @@ VkPipeline FloraRenderer::create_pipeline(const std::filesystem::path& vert, con
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr},
     };
+    const VkSpecializationMapEntry constant{0, 0, sizeof(VkBool32)};
+    const VkSpecializationInfo specialization{1, &constant, sizeof(VkBool32), cut};
+    if (cut) stages[1].pSpecializationInfo = &specialization;
     VkVertexInputBindingDescription binding{0, sizeof(GpuPlant), VK_VERTEX_INPUT_RATE_INSTANCE};
     VkVertexInputAttributeDescription attrs[] = {
         {0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuPlant, position_turn)},

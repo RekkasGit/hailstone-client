@@ -98,11 +98,11 @@ glm::vec3 ClientApp::actor_nameplate_head(const game::Spawn& spawn, glm::vec3 ba
     // Rider poses must be read after the actor draw. The eye height also covers a meshless skeleton.
     std::optional<float> body_top;
     std::optional<glm::vec3> seat;
-    if (actor_renderer_) {
-        if (auto model = actor_renderer_->ready_model(spawn); model && model->bounds_max.z > model->bounds_min.z)
+    if (const DrawnActors* actors = drawn_actors()) {
+        if (auto model = actors->ready_model(spawn); model && model->bounds_max.z > model->bounds_min.z)
             body_top = model->standing_top() * spawn.heights.model_scale +
-                       render::ActorRenderer::model_z_offset(*model, spawn.heights.model_scale, conn_->world().height_tables.get());
-        if (glm::vec3 seated; actor_renderer_->drawn_rider_top(spawn.id, seated)) seat = seated;
+                       render::actor_model_z_offset(*model, spawn.heights.model_scale, conn_->world().height_tables.get());
+        if (glm::vec3 seated; actors->rider_top(spawn.id, seated)) seat = seated;
     }
     return nameplate_head(base, body_top, spawn.heights.view_height - spawn.heights.avatar_height, seat);
 }
@@ -779,12 +779,20 @@ void ClientApp::update_ui_host() {
         };
         h.end_guide = [this] { guide_.stop(); };
         h.walk_to = [this](std::uint32_t id) -> std::string {
+            // A box shown: its navigator walks its body (the walk worked out here, from this window's map or find).
+            if (showing_box() && send_box_call({"WalkTo", {{UiCallArg::Kind::Number, static_cast<double>(id), {}}}}))
+                return {};
             if (!nav_ || !ui_host_.guide_to || !ui_host_.guide_to(id)) return "no such NPC";
             // Close enough to talk to (within the guide path's arrival, so it says "You have reached").
             return nav_->go_to_spawn_guarded(id, 10.0f,
                 find_walk_eligibility([this] { return conn_.get(); }, *conn_, id));
         };
         h.walk_to_point = [this](const glm::vec3& world) -> std::string {
+            if (showing_box() &&
+                send_box_call({"WalkToPoint",
+                               {{UiCallArg::Kind::Number, world.x, {}}, {UiCallArg::Kind::Number, world.y, {}},
+                                {UiCallArg::Kind::Number, world.z, {}}}}))
+                return {};
             if (!nav_) return "walking is not available";
             // A map click knows no height (the player's is given): arrival ignores it (`flat`).
             return nav_->go_to_point(world, 4.0f, "the spot on the map", false, true);
@@ -802,11 +810,22 @@ void ClientApp::update_ui_host() {
     h.item_display_ids = item_ui_ ? &item_ui_->item_display_ids() : nullptr;
     if (!h.press_hot_button) {
         h.press_hot_button = [this](int bar, int button, bool mouse) {
+            // A box shown: its button pressed there (step 4c); the copy's would act on nothing.
+            if (showing_box()) {
+                if (!send_box_hot_button(bar, button)) refuse_box_input();
+                return;
+            }
             if (conn_ && actions_ui_) actions_ui_->hot_button(*conn_, stats_ui_ ? stats_ui_->character() : nullptr,
                                                               ability_view(), bar, button, mouse);
         };
         h.hot_button_menu = [this](int bar, int button) {
+            if (showing_box()) return refuse_box_input(); // (a right click: not sent yet)
             if (conn_ && actions_ui_) actions_ui_->hot_button_right_click(*conn_, bar, button);
+        };
+        h.box_key = [this](int command) {
+            if (!showing_box()) return false;
+            if (command < 0 || !send_box_key({net::box::CommandKind::Key, {}, {command, 0, 0}})) refuse_box_input();
+            return true;
         };
         {
             // DoHotButton's reach outside the actions code (game/hot_button_press.h).
@@ -899,7 +918,9 @@ void ClientApp::update_ui_host() {
         h.game = &game_;
         h.chat = &game_view_.chat;
         h.submit_chat = [this](const std::string& line) {
-            if (conn_) conn_->send_command(line);
+            // A box shown: to the box, or the display's own commands here (step 4a, submit_box_line).
+            if (showing_box()) submit_box_line(line);
+            else if (conn_) conn_->send_command(line);
         };
         h.click_link = [this](const game::ItemLink& link) {
             if (conn_ && item_ui_) item_ui_->link_clicked(*conn_, link);
@@ -924,36 +945,23 @@ void ClientApp::update_ui_host() {
         };
         h.play_sound_test = [this](std::string_view o) { return play_sound_test(o); };
         h.run_command = [this](int command) {
-            if (conn_) key_command({command, true});
+            if (!conn_) return;
+            // A box shown: as its key would (the EQ menu's Inventory opens the box's, a character's command runs
+            // there, the display's own windows open here: route_box_key).
+            if (showing_box() && box_shown_taken_) {
+                bool refused = false, acted = false;
+                route_box_key({command, true}, false, refused, acted);
+                if (acted) core::ui_revision::bump(core::ui_revision::Source::Ui);
+                if (refused) refuse_box_input();
+                return;
+            }
+            key_command({command, true});
         };
         h.close_item_display = [this](int index) {
             if (item_ui_) item_ui_->close_item_display(index);
         };
     }
     wire_bug_reports(h);
-}
-
-// /luasocial [n | new]: opens the Lua social editor (the UI pack's window takes UiHost::lua_social_edit).
-void ClientApp::lua_social_command(std::string_view args) {
-    while (!args.empty() && args.front() == ' ') args.remove_prefix(1);
-    auto say = [this](const std::string& text) {
-        if (conn_) conn_->ui_message(text);
-    };
-    if (!actions_ui_) return;
-    game::HotButtonStore& store = actions_ui_->hot_buttons();
-    constexpr int kSocials = game::kSocialPages * game::kSocialButtons;
-    int social = -1;
-    if (args.empty() || args == "new") {
-        for (int i = 0; i < kSocials && social < 0; ++i)
-            if (store.social(i).empty()) social = i;
-        if (social < 0) return say("[Lua] every social is in use");
-    } else {
-        int n = 0;
-        auto [p, ec] = std::from_chars(args.data(), args.data() + args.size(), n);
-        if (ec != std::errc() || n < 1 || n > kSocials) return say("[Lua] usage: /luasocial [1..120 | new]");
-        social = n - 1;
-    }
-    ui_host_.lua_social_edit = social;
 }
 
 } // namespace hailstone::app::client_internal
