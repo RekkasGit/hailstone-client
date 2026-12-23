@@ -810,6 +810,63 @@ TEST_CASE("Portable renderer zone: atmosphere uses the native sky rays, star rot
     }
 }
 
+TEST_CASE("Portable renderer zone: a crowd's opaque batches are one draw in each shadow cascade") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    assets::Zone zone;
+    render::PortableZone scene(renderer, zone);
+    render::FlyCamera camera;
+    render::PortableEffects passes;
+    render::SceneOptions options;
+    options.shadow_size = 1024;
+    const auto day = render::daylight(12.0f, true);
+    render::SceneLighting light;
+    light.to_light = glm::vec4(day.to_light, 0.0f);
+    light.light = glm::vec4(day.light, 0.0f);
+    const auto projection = render::scene_projection(camera, 1280, 720, 2000.0f);
+    const auto batch = [](std::uint32_t first, std::uint32_t count, std::uint64_t texture, Blend blend) {
+        Draw d{};
+        d.vertices.id = 1;
+        d.indices.id = 2;
+        d.texture.id = texture;
+        d.first_index = first;
+        d.index_count = count;
+        d.blend = blend;
+        d.light[15] = 4.0f;
+        return d;
+    };
+    const auto shadows = [&](std::vector<Draw> draws) {
+        const auto* fx = passes.compose(draws, scene, 0, camera, projection, 1280, 720, 0, options, light, {}, day, 0,
+                                        render::PortableSkyFrame{1, false, 12.0f, 0, 0, 2000});
+        REQUIRE(fx->shadow_count > 0);
+        draws.resize(fx->shadow_count); // compose puts the passes before the scene
+        return draws;
+    };
+    // Three opaque batches in a row, then two cutouts, which each need their picture: three draws a cascade.
+    const std::vector<Draw> crowd{batch(0, 30, 3, Blend::Opaque), batch(30, 60, 4, Blend::Opaque),
+                                  batch(90, 9, 5, Blend::Opaque), batch(99, 6, 6, Blend::Cutout),
+                                  batch(105, 3, 7, Blend::Cutout)};
+    auto drawn = shadows(crowd);
+    REQUIRE(drawn.size() % 3 == 0);
+    for (std::size_t i = 0; i < drawn.size(); i += 3) {
+        CHECK(drawn[i].first_index == 0);
+        CHECK(drawn[i].index_count == 99);
+        CHECK(drawn[i + 1].index_count == 6);
+        CHECK(drawn[i + 2].index_count == 3);
+    }
+    const auto cascades = drawn.size() / 3;
+    // Not joined: a gap between them, another vertex buffer, another first vertex.
+    auto apart = std::vector<Draw>{batch(0, 30, 3, Blend::Opaque), batch(33, 60, 4, Blend::Opaque)};
+    CHECK(shadows(apart).size() == 2 * cascades);
+    apart[1].first_index = 30;
+    CHECK(shadows(apart).size() == cascades);
+    apart[1].vertices.id = 9;
+    CHECK(shadows(apart).size() == 2 * cascades);
+    apart[1].vertices.id = 1;
+    apart[1].vertex_offset = 12;
+    CHECK(shadows(apart).size() == 2 * cascades);
+}
+
 TEST_CASE("Portable renderer zone: cloud cover, scaled targets, wind and history independent of temporal AA") {
     Recorder recorder;
     auto renderer = recorder.open();

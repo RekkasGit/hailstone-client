@@ -196,22 +196,26 @@ A new `rhi` field or call raises `rhi::kVersion`.
 
 `renderers/hailstone_opengl` (Windows and Linux) needs OpenGL 3.3 Core only, so it is the one to try on an old graphics
 card with neither a usable Vulkan nor Direct3D 12 driver. It is experimental. It draws the same list as Direct3D 12, so
-everything in that table holds, and it leaves out more:
+everything in that table holds, except for these:
 
 | Area | With OpenGL |
 | --- | --- |
-| Edges | One sample and an edge filter, on when MSAA or SMAA is chosen. No MSAA, SMAA or TAA |
+| Edges | SMAA. It also stands in for MSAA and TAA, at its High preset. It mixes display values, not linear light |
 | Scale | Always drawn at full size: no FSR |
-| Sky and clouds | The shared shader's simpler ones, without the cloud march |
-| Water | Reflections and waves, but nothing of the scene behind it |
-| Ground | No grass, flowers or lawn, and no ring under the target: the module does not draw `rhi::Flora` or `rhi::Rings` yet (nor does Metal's) |
-| Characters | Skinned on the CPU and drawn as draws, as Direct3D 12 drew them before its character pass: one texture a part (the dye layer baked in), the light in the vertex. The module does not draw `rhi::Actors` yet (nor does Metal's; it has no `rhi::kDrawsActors`) |
-| Post | A small bloom, and a simple darkening where surfaces meet in place of ambient occlusion. No dither |
+| Characters | Skinned on the CPU, on the worker threads, and drawn as draws: one texture a part (the dye layer baked in), the light in the vertex. Opaque and cutout parts are drawn in one batch per texture (`PortableActors::append_solid`), and a shadow cascade draws all the opaque ones at once. The module does not draw `rhi::Actors` yet (nor does Metal's; it has no `rhi::kDrawsActors`) |
 
 The module (`src/render/opengl/backend.cpp`) draws in a buffer of its own and copies that to the window. It links no
 OpenGL library: `src/platform/opengl.h` makes the context on the host's window and looks every function up. That window
 has to be opened for OpenGL (`rhi::Surface`), so `RendererChoice::open` makes it, and a machine without OpenGL gets
 Vulkan. The shared shaders are compiled by the player's driver: `cmake/OpenGLShaders.cmake` puts their text in the module.
+Every target holds its top row first, as with the other renderers: the vertex shaders draw upside down for OpenGL, and the
+copy to the window turns the picture over.
+The grass, the lawn, the target ring, the sky, its clouds, ambient occlusion, bloom, the final pass and SMAA use the Vulkan
+renderer's own shaders. That CMake file rewrites their text for
+GLSL 3.30 and WebGL's GLSL ES 3.00: storage buffers and push constants become uniform blocks (`SceneLighting` is about
+13 KB of the 16 KB every driver allows). `HAILSTONE_OPENGL` marks what differs in a shader. One such difference is that a
+draw has one picture, so the module sorts the plants by picture and draws each picture's in turn. Another is that there are
+no compute shaders, so the clouds' noise and march are drawn as images.
 Where the driver can report a reset, a lost context is replaced as a lost Direct3D device is.
 
 **Building it.** `HAILSTONE_RENDER_OPENGL`, on except on macOS. **Testing it.** As above, with
@@ -224,7 +228,9 @@ with Metal's API checks on (docs/ci.md "macOS arm64"; a virtual GPU and a hidden
 macOS, and is off by default. macOS otherwise draws with the Vulkan renderer through MoltenVK, which stays the default there.
 
 `renderers/hailstone_metal.dylib` draws the same list with the same shared scene shader as OpenGL, so the OpenGL table
-above holds for it too. The module is `src/render/metal/backend.mm`, Objective-C++ with ARC: one command queue, up to three
+above holds for it too, with less: it does not use the Vulkan renderer's shaders. It has one sample and an edge filter
+(no SMAA), the shared shader's simpler sky and clouds, water that shows nothing of the scene behind it, no grass, lawn or
+target ring, a small bloom, a simple darkening in place of ambient occlusion, and no dither. The module is `src/render/metal/backend.mm`, Objective-C++ with ARC: one command queue, up to three
 frames in flight, and an SDL Metal view on the host's window (`src/platform/metal.h`).
 
 **Shaders.** `shaders/rhi.vert`, `rhi.frag`, `rhi_shadow.*` and `rhi_post.*` are the entry points around the shared
@@ -876,6 +882,9 @@ build/hailstone/hailstone --zone bazaar --pos X Y Z --stand --look YAW 0 --light
   draws it with the client's calls in its order: `animate_spawns`, the pose once the point shadows' reach is known,
   the lighting with the ambient probe, the sun cascades and the light cubes, the opaque parts after the zone, the
   blended ones after the flora.
+- **With OpenGL and Direct3D 12** (`render::PortableActors`) the viewer starts the client's worker threads, which pose
+  the characters and, for OpenGL, skin them. Measured with OpenGL in North Qeynos (`qeynos2`, 142 characters, 1280x720, RX 7900 GRE): 17.4 ms a
+  frame and 19138 draws before the batches and without the workers, 6.5 ms and 4022 draws with both; Vulkan 2.2 ms.
 - **Carried lights:** `--crowd-lights N` gives the first N NPCs (the nearest rows) a light, the carried light types
   1 to 15 (`game::carried_light`) in turn, so the dynamic-light loops have work as in a busy zone (about 40 in a live
   Bazaar frame). They are made and ordered as the client makes another carrier's light

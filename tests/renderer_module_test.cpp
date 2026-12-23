@@ -158,7 +158,7 @@ TEST_CASE("Renderer module: OpenGL gets its own kind of window, and no OpenGL is
     struct Hint {
         Hint() {
             SDL_SetHint(SDL_HINT_OPENGL_LIBRARY, "hailstone-has-no-such-library");
-            SDL_SetHint(SDL_HINT_EGL_LIBRARY, "hailstone-has-no-such-library");
+            SDL_SetHint(SDL_HINT_EGL_LIBRARY, "hailstone-has-no-such-library"); // what Wayland's windows load
         }
         ~Hint() {
             SDL_ResetHint(SDL_HINT_OPENGL_LIBRARY);

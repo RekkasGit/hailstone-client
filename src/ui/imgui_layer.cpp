@@ -20,6 +20,9 @@
 ImGuiKey ImGui_ImplSDL3_KeyEventToImGuiKey(SDL_Keycode keycode, SDL_Scancode scancode);
 
 #include "core/log.h"
+#if defined(__EMSCRIPTEN__)
+#include "platform/web/web_clipboard.h"
+#endif
 #include "platform/window.h"
 #include "render/scene_services.h"
 #include "render/vk_context.h"
@@ -483,6 +486,17 @@ void ImGuiLayer::init(const ImGuiLayerDesc& desc) {
     const bool sdl = vulkan_ ? ImGui_ImplSDL3_InitForVulkan(window_.sdl_window())
                              : ImGui_ImplSDL3_InitForOther(window_.sdl_window());
     if (!sdl) throw std::runtime_error("ImGui SDL3 initialisation failed");
+#if defined(__EMSCRIPTEN__)
+    platform::start_web_clipboard();
+    ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) {
+        platform::set_web_clipboard(text);
+    };
+    ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext*) {
+        static std::string text; // ImGui reads it before the next call
+        text = platform::web_clipboard();
+        return text.c_str();
+    };
+#endif
     window_.set_event_listener([this](const SDL_Event& ev) {
         if (!offered_to_takers(ev)) ImGui_ImplSDL3_ProcessEvent(&ev);
         switch (ev.type) {

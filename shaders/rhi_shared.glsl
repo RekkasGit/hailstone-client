@@ -297,7 +297,7 @@ vec4 shadeSurface(vec4 sampled, vec4 tint, vec3 world, vec4 normalSky, float kin
         vec2 uv = 0.5 + (delta.z * env[1].xy / max(env[1].z, 0.1) - delta.xy) / 6000.0;
         float edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
         float weight = (1.0 - smoothstep(0.4, 0.5, edge)) * smoothstep(0.02, 0.18, env[1].z);
-        shadow *= mix(1.0, cloudShade.SampleLevel(linearClamp, uv, 0.0).r, 0.35 * weight);
+        shadow *= mix(1.0, readCloudShade(uv), 0.35 * weight);
     }
 #endif
     vec3 sunlight = env[2].rgb * (facing * shadow);

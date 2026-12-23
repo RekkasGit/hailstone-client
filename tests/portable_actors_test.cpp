@@ -345,11 +345,22 @@ TEST_CASE("Portable actors skin on the CPU for a module that does not draw rhi::
     REQUIRE(actors.instances() == 2);
     REQUIRE_FALSE(draws.empty());
     CHECK(trace.raw == 0);
-    CHECK(trace.buffers == 2); // one shared index buffer, the frame's skinned vertices
+    CHECK(trace.buffers == 3); // the mesh's own indices, the frame's skinned vertices and the crowd's indices
     CHECK(trace.textures == 2); // the white fallbacks of the fixture's two absent bitmaps
-    CHECK(draws.front().vertices.id == draws.back().vertices.id);
-    CHECK(draws.front().indices.id == draws.back().indices.id);
-    CHECK(draws.front().vertex_offset != draws.back().vertex_offset);
+    // Both wear the same picture: one draw, the second character's indices after the first's, on its own vertices.
+    REQUIRE(draws.size() == 1);
+    CHECK(draws.front().vertex_offset == 0);
+    CHECK(draws.front().first_index == 0);
+    REQUIRE(draws.front().index_count == trace.indices.size());
+    REQUIRE(trace.indices.size() % 2 == 0);
+    const auto each = trace.indices.size() / 2, body = trace.vertices.size() / 2;
+    const bool ascending = trace.indices[0] < trace.indices[each];
+    for (std::size_t i = 0; i < each; ++i) {
+        const auto low = trace.indices[ascending ? i : each + i], high = trace.indices[ascending ? each + i : i];
+        CHECK(low < body);
+        CHECK(high == low + body);
+    }
+    const auto texture = draws.front().texture;
     const float clear[4]{};
     CHECK(renderer.present(16, 16, draws, clear));
     const auto vertex = trace.vertices.front();
@@ -361,9 +372,56 @@ TEST_CASE("Portable actors skin on the CPU for a module that does not draw rhi::
     frame(0.2);
     REQUIRE(actors.instances() == 1);
     CHECK(trace.vertices.front().x == doctest::Approx(vertex.x + 2));
+    REQUIRE(draws.size() == 1);
+    CHECK(draws.front().index_count == each);
+    CHECK(draws.front().texture.id != texture.id); // the picture's next frame
+    CHECK(trace.buffers == 3);
+    spawn.display_position.x = 10000;
+    frame(0.3);
+    CHECK(draws.empty());
+    CHECK(trace.buffers == 1); // offscreen keeps its mesh's indices
     world->spawns.clear();
     frame(0.4);
     CHECK(draws.empty());
+    CHECK(trace.buffers == 0);
+    CHECK(trace.textures == 0);
+}
+
+TEST_CASE("Portable models on the CPU: a faded one is drawn blended from its own mesh's indices") {
+    Trace trace;
+    auto renderer = trace.renderer(false);
+    auto world = std::make_unique<game::WorldState>();
+    human(*world, 1);
+    {
+        PortableActors actors(renderer, library());
+        const auto model = actors.inspect(world->spawns.at(1)).model;
+        REQUIRE(model);
+        const auto mesh = model->default_mesh();
+        ActorDraw first;
+        first.model = model.get();
+        first.mesh = &mesh;
+        first.clip = &model->first_clip({"P01", "O01"});
+        std::array<ActorDraw, 2> subjects{first, first};
+        subjects[1].attached = true;
+        subjects[1].parent[3].x = 3.0f;
+        subjects[1].alpha = 0.5f;
+        std::vector<rhi::Draw> draws;
+        actors.append_models(glm::mat4(1), glm::vec3(0), subjects, 0);
+        actors.draws(draws, true);
+        REQUIRE(actors.instances() == 2);
+        REQUIRE(draws.size() >= 2);
+        CHECK(draws.front().light[15] == 4.0f);
+        CHECK(draws.front().indices.id != draws.back().indices.id);
+        CHECK(draws.front().vertex_offset == 0);
+        CHECK(draws.front().blend == rhi::Blend::Opaque);
+        CHECK(draws.back().blend == rhi::Blend::Alpha);
+        const auto offset = static_cast<std::size_t>(draws.back().vertex_offset);
+        REQUIRE(offset > 0);
+        REQUIRE(offset < trace.vertices.size());
+        CHECK(trace.vertices[offset].x == doctest::Approx(trace.vertices.front().x + 3.0f));
+        CHECK(trace.vertices[offset].a == 128);
+        CHECK(trace.buffers == 3);
+    }
     CHECK(trace.buffers == 0);
     CHECK(trace.textures == 0);
 }

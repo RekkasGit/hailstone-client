@@ -8,6 +8,7 @@
 #include "core/atomic_file.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
+#include "core/program_thread.h"
 #include "platform/process.h"
 
 namespace hailstone::core {
@@ -21,8 +22,6 @@ constexpr int kMaxAttempts = 5;
 
 std::size_t text_hash(std::string_view text) { return std::hash<std::string_view>{}(text); }
 
-// The thread that started the program (taken before main runs): the frame's.
-const std::thread::id g_program_thread = std::this_thread::get_id();
 std::mutex g_frame_writes_mutex;
 FrameThreadWrites g_frame_writes;
 std::vector<std::string> g_frame_writes_named; // the files already named in the log
@@ -30,7 +29,7 @@ constexpr std::size_t kNamedLimit = 64;
 } // namespace
 
 void note_file_write(const std::filesystem::path& path) {
-    if (std::this_thread::get_id() != g_program_thread) return;
+    if (!on_program_thread()) return;
     const std::string name = path_utf8(path);
     bool first = false;
     {

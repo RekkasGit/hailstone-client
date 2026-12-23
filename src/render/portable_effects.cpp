@@ -27,6 +27,16 @@ bool solid(const rhi::Draw& d) {
     return d.blend == rhi::Blend::Opaque || d.blend == rhi::Blend::Cutout;
 }
 
+// Whether `next` draws on from where `before` ends, both opaque and otherwise alike but for the picture.
+bool joins(const rhi::Draw& before, const rhi::Draw& next) {
+    return before.blend == rhi::Blend::Opaque && next.blend == rhi::Blend::Opaque &&
+           before.vertices.id == next.vertices.id && before.indices.id == next.indices.id &&
+           before.vertex_offset == next.vertex_offset &&
+           std::uint64_t{before.first_index} + before.index_count == next.first_index &&
+           std::equal(std::begin(before.transform), std::end(before.transform), std::begin(next.transform)) &&
+           std::equal(std::begin(before.light), std::end(before.light), std::begin(next.light));
+}
+
 // Remap the scissor (bottom left origin) to full clip space. The cascade's
 // projection covers a larger sphere. Only texels in this rectangle can be
 // written. Keep an extra texel around the edges for rounding.
@@ -201,6 +211,7 @@ const rhi::Effects* PortableEffects::compose(
     // World geometry is culled again from each pass's viewpoint. Reuse the
     // posed buffers of visible actors and props without another skin or upload.
     auto instances = [&](const glm::mat4& view, const Frustum* shadow) {
+        const auto first_pass = passes_.size();
         for (auto i = first_instance; i < scene.size(); ++i) {
             if (!solid(scene[i])) continue;
             auto& d = passes_.emplace_back(scene[i]);
@@ -212,6 +223,15 @@ const rhi::Effects* PortableEffects::compose(
             const auto transform = view * model;
             std::copy_n(glm::value_ptr(transform), 16, d.transform);
             if (!shadow) d.light[15] += 16.0f;
+            // A shadow reads no picture of an opaque draw, so neighbours that carry on in the same buffers (a crowd's
+            // batches, PortableActors) are one.
+            if (shadow && passes_.size() > first_pass + 1) {
+                auto& before = passes_[passes_.size() - 2];
+                if (joins(before, d)) {
+                    before.index_count += d.index_count;
+                    passes_.pop_back();
+                }
+            }
         }
     };
     for (auto& d : scene)

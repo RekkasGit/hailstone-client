@@ -27,6 +27,15 @@ if(APPLE)
   set(CMAKE_SHARED_MODULE_SUFFIX ".dylib")
 endif()
 
+# A browser runs one program: every library is linked into it, the shared ones too.
+if(EMSCRIPTEN)
+  set_property(GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS FALSE)
+  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+  add_compile_options(-pthread -fwasm-exceptions -msimd128)
+  # The shared classes name Vulkan's handles. On a 32-bit target those are integers unless asked for as pointers.
+  add_compile_definitions(VK_USE_64_BIT_PTR_DEFINES=1)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -167,6 +176,7 @@ add_library(hailstone_runtime SHARED
   src/core/config.cpp
   src/core/ed25519.cpp
   src/core/file_writer.cpp
+  src/core/program_thread.cpp
   src/core/frame_sections.cpp
   src/core/game_dir.cpp
   src/core/ini_file.cpp
@@ -1249,14 +1259,19 @@ if(MSVC)
 endif()
 set_target_properties(hailstone PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}$<0:>)
 hailstone_separate_symbols(hailstone)
-# A box: one character played without a window or GPU (docs/research/headless-boxes.md), beside the client.
-add_executable(hailstone_box src/app/box_main.cpp ${HAILSTONE_WIN_MANIFEST})
-target_compile_options(hailstone_box PRIVATE ${HAILSTONE_WARNINGS})
-if(HAILSTONE_CLANG_TIDY)
-  set_target_properties(hailstone_box PROPERTIES CXX_CLANG_TIDY "${HAILSTONE_TIDY_COMMAND}")
+if(EMSCRIPTEN)
+  include(WebClient)
 endif()
-target_link_libraries(hailstone_box PRIVATE hailstone_engine)
-set_target_properties(hailstone_box PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}$<0:>)
+if(NOT EMSCRIPTEN)
+  # A box: one character played without a window or GPU (docs/research/headless-boxes.md), beside the client.
+  add_executable(hailstone_box src/app/box_main.cpp ${HAILSTONE_WIN_MANIFEST})
+  target_compile_options(hailstone_box PRIVATE ${HAILSTONE_WARNINGS})
+  if(HAILSTONE_CLANG_TIDY)
+    set_target_properties(hailstone_box PROPERTIES CXX_CLANG_TIDY "${HAILSTONE_TIDY_COMMAND}")
+  endif()
+  target_link_libraries(hailstone_box PRIVATE hailstone_engine)
+  set_target_properties(hailstone_box PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}$<0:>)
+endif()
 
 set_target_properties(meshoptimizer PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hailstone_runtime PRIVATE src sdk ${PROJECT_BINARY_DIR}/generated)
@@ -1282,7 +1297,7 @@ hailstone_separate_symbols(hailstone_runtime)
 
 # SDL and ImGui each own process-wide state. Modules share both with the host.
 get_target_property(HAILSTONE_SDL_TYPE SDL3::SDL3 TYPE)
-if(HAILSTONE_SDL_TYPE STREQUAL "STATIC_LIBRARY")
+if(HAILSTONE_SDL_TYPE STREQUAL "STATIC_LIBRARY" AND NOT EMSCRIPTEN) # the browser build is one program
   message(FATAL_ERROR "Renderer modules need shared SDL3. Configure SDL_SHARED=ON.")
 endif()
 # The renderer module, private to the installation and separate from gameplay plugins. The client loads it from
@@ -1302,7 +1317,9 @@ elseif(UNIX)
   set_target_properties(hailstone_vulkan PROPERTIES INSTALL_RPATH "$ORIGIN/..")
 endif()
 hailstone_separate_symbols(hailstone_vulkan)
-add_dependencies(hailstone hailstone_vulkan)
+if(NOT EMSCRIPTEN)
+  add_dependencies(hailstone hailstone_vulkan)
+endif()
 install(TARGETS hailstone_vulkan LIBRARY DESTINATION renderers RUNTIME DESTINATION renderers)
 # The client and the module each carry the build they were compiled in, and must agree (render/renderer_module.cpp).
 add_dependencies(hailstone_engine hailstone_build_info)
@@ -1367,9 +1384,15 @@ if(NOT APPLE)
   option(HAILSTONE_RENDER_OPENGL "Build the OpenGL renderer module" ON)
   if(HAILSTONE_RENDER_OPENGL)
     include(cmake/OpenGLShaders.cmake)
-    add_library(hailstone_opengl MODULE src/render/opengl/backend.cpp)
+    if(EMSCRIPTEN)
+      add_library(hailstone_opengl STATIC src/render/opengl/backend.cpp) # no modules in a browser: linked in
+      target_link_libraries(hailstone PRIVATE hailstone_opengl)
+    else()
+      add_library(hailstone_opengl MODULE src/render/opengl/backend.cpp)
+    endif()
     target_compile_options(hailstone_opengl PRIVATE ${HAILSTONE_WARNINGS})
     target_include_directories(hailstone_opengl PRIVATE src ${PROJECT_BINARY_DIR}/generated)
+    target_include_directories(hailstone_opengl SYSTEM PRIVATE third_party/smaa)
     target_link_libraries(hailstone_opengl PRIVATE SDL3::SDL3)
     set_target_properties(hailstone_opengl PROPERTIES PREFIX "" INSTALL_RPATH "$ORIGIN/.."
       LIBRARY_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}/renderers$<0:>)

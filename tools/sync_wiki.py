@@ -75,6 +75,7 @@ PAGES = [
     ("Game rules and rendering", [
         ("docs/mechanics.md", "Mechanics"),
         ("docs/graphics.md", "Graphics"),
+        ("docs/web.md", "Browser build"),
     ]),
     ("Network protocol", [
         ("docs/protocol/session.md", "Protocol-Session"),
