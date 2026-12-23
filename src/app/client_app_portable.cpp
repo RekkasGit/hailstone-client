@@ -209,7 +209,11 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             // light.
             if (input.modern) {
                 world_lighting.wind = render::wind_at(seconds, weather_look_.storm);
-                render::set_screen(world_lighting, camera_.near_plane, far_plane, size.width, size.height, seconds);
+                // The scene's pixels, not the window's: at a render scale below 1 the module draws the scene smaller
+                // (the water reads its depth copy by gl_FragCoord times these terms).
+                const auto scene_w = passes ? portable_effects_.scene_pixels(size.width) : size.width;
+                const auto scene_h = passes ? portable_effects_.scene_pixels(size.height) : size.height;
+                render::set_screen(world_lighting, camera_.near_plane, far_plane, scene_w, scene_h, seconds);
                 portable_effects_.atlas_shadows(world_lighting);
                 if (in_game && display_.scene_options().quality.world_fx) write_world_marks(world_lighting);
             } else {

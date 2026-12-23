@@ -581,7 +581,9 @@ private:
     // known), then drawn at its places in the scene's draws, into the sun's cascades and the mirror.
     void prepare_zone(const Frame& frame, Slot& slot, UINT samples);
     void bind_zone(const Slot& slot, bool casters);
-    void draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipeline, bool modern, UINT samples);
+    // `pipeline` for every run (the casters'), else each run's own by its culling: the reflection's with `mirror`.
+    void draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipeline, bool modern, UINT samples,
+                        bool mirror = false);
     void draw_zone(const ZoneRange& range);
     void copy_zone_scene();
     void draw_zone_shadows(const Slot& slot, UINT first = 0, UINT count = Zone::kMaxCascades);
@@ -694,8 +696,9 @@ private:
     std::vector<std::exception_ptr> record_errors_;
     // Runs job(i) for i below `jobs`, each recording into a list of its own on the host's workers, the lists run in
     // order after what the main list recorded so far; the main list then goes on in a fresh list (its descriptor heaps
-    // set, nothing else: the caller sets what it draws with next). Without workers, or for one job, they record into
-    // the main list in order. A job reads the frame's state and writes only its list.
+    // and the frame's triangle-list topology set, nothing else: the caller sets what it draws with next). Without
+    // workers, or for one job, they record into the main list in order. A job reads the frame's state and writes only
+    // its list.
     template <class Job> void record_parallel(UINT jobs, Job&& job);
     // How many chunks to record `count` items of one range in (record_parallel): one for a small range.
     UINT chunks_for(UINT count) const;
@@ -1527,7 +1530,10 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     if (reflects) {
         transition(list(), mirror_.image.Get(), sampled, render);
         viewport(std::max(1u, width_ / 2), std::max(1u, height_ / 2));
-        begin_color(mirror_.attachment, mirror_depth_, linear);
+        // Transparent black, as Vulkan's reflection clears it (ZoneRenderer::prepare_reflection): zone.frag and the
+        // surface shader read the mirror premultiplied, its alpha what covers the open air.
+        constexpr float open_air[4]{0.0f, 0.0f, 0.0f, 0.0f};
+        begin_color(mirror_.attachment, mirror_depth_, open_air);
         draw_batches(reflected_, pipelines_.surface.at(1));
         if (zone_ && zone_->mirror.count) {
             draw_zone_mirror(slot);
@@ -1748,6 +1754,10 @@ template <class Job> void Renderer::record_parallel(UINT jobs, Job&& job) {
     for (auto* own : record_lists_) run_order_.push_back(own);
     main_ = next_recording().list.Get();
     main_->SetDescriptorHeaps(2, heaps);
+    // A new list starts with no topology, and a draw without one draws nothing: the frame's own (draw sets it once on
+    // the first list), so what records next draws as it would have in one list. The zone's water copies, the first
+    // draw after the characters were split, drew nothing here, and the water read an older frame's depth.
+    main_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     for (const auto& error : record_errors_)
         if (error) std::rethrow_exception(error);
 }

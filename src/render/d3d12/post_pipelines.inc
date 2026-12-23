@@ -147,6 +147,8 @@ struct PostPipelines {
         cmd->RSSetViewports(1, &view);
         cmd->RSSetScissorRects(1, &full);
         cmd->OMSetRenderTargets(1, &destination, FALSE, nullptr);
+        // Its own topology: a filter may be the first draw in a list (record_parallel's continuation), which has none.
+        cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         cmd->SetGraphicsRootSignature(root.Get());
         cmd->SetPipelineState(programs[shader].Get());
         cmd->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(sizeof(push) / 4), &push, 0);

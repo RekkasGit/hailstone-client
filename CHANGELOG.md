@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Direct3D 12 (experimental): water no longer vanishes in patches that move as the camera turns, with many characters in the zone. The copy of the scene's depth the water reads was sometimes not drawn at all, so the water used an older frame's and took itself for too shallow to show. The zone's reflection now also hides the back faces of what it mirrors, as with Vulkan.
+- Direct3D 12 (experimental): at a Render Scale below 100, water no longer vanishes in a band across the screen as the camera tilts, and the scene's other screen-space effects (soft particles, the water's reflections) line up with the scene again. The shaders read the opaque scene at the window's size instead of the smaller size the scene is drawn at.
 - Direct3D 12 (experimental): a character appearing (or changing its look), a door or object model and a zone hand their textures to the renderer without copying them once more on the game's main thread, so a crowd with large texture packs stutters less as characters come into view.
 - Direct3D 12 (experimental): with vsync on, the game now waits for the display before building each frame and keeps at most two frames queued, as with Vulkan, instead of three queued and the wait inside presenting. Input lag is a frame shorter too.
 - Direct3D 12 (experimental): the HUD is kept as an image between refreshes, as with Vulkan, so **UI Refresh Rate** applies: the UI's windows are drawn only at that rate or when something changes, not every frame. In a busy UI that takes about 2 ms a frame off the game's main thread.

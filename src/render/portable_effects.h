@@ -1,7 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
@@ -58,6 +60,12 @@ public:
         return index < order_.size() ? order_[index] : static_cast<std::uint32_t>(order_.size() + prefix());
     }
     std::uint32_t blended_begin() const { return blended_begin_; }
+    // After compose: the scene's side in pixels for `n` of the view at this frame's render scale, rounded as the
+    // module rounds it (d3d12 post_plan). The shaders' screen terms (render::set_screen) take this size, as Vulkan's
+    // take its scaled scene extent: gl_FragCoord counts the scene's pixels.
+    std::uint32_t scene_pixels(std::uint32_t n) const {
+        return std::max(1u, static_cast<std::uint32_t>(static_cast<float>(n) * effects_.render_scale + 0.5f));
+    }
     // After compose: where something drawn before the scene draw at `index` goes among the solid draws (after the
     // solid ones before it): the characters' opaque parts (rhi::Actors::opaque_at).
     std::uint32_t composed_before(std::size_t index) const;

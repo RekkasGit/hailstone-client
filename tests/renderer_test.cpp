@@ -1275,6 +1275,10 @@ TEST_CASE("Portable renderer zone: independent water and shadow passes reset on 
     fx = build();
     CHECK(fx->temporal == 1);
     CHECK(fx->render_scale == 0.67f);
+    // The shaders' screen terms take the scene's size as the module rounds it (d3d12 post_plan), not the window's:
+    // the water reads its depth copy at gl_FragCoord times them.
+    CHECK(passes.scene_pixels(640) == 429u);
+    CHECK(passes.scene_pixels(360) == 241u);
     CHECK(fx->smaa == 0);
     CHECK(fx->reset_history == 1);
     const auto jitter = fx->jitter[0];

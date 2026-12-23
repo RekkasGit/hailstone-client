@@ -94,9 +94,7 @@ void PortableEffects::prepare_sky(const PortableSkyFrame& frame, const PortableZ
     }
     // Match post_plan's rounded scene dimensions before halving, rounding
     // up, for the cloud image. Temporal AA and cloud history are independent.
-    const auto pixels = [&](int n) {
-        return std::max(1u, static_cast<std::uint32_t>(static_cast<float>(n) * effects_.render_scale + 0.5f));
-    };
+    const auto pixels = [&](int n) { return scene_pixels(static_cast<std::uint32_t>(n)); };
     const auto extent = cloud_extent(pixels(width), pixels(height));
     auto& last = clouds_;
     if (last.zone != &zone || last.index != frame.index || seconds < last.seconds) last = {};

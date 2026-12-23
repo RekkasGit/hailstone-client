@@ -39,7 +39,9 @@ struct ZonePipelines {
     // The colour passes by pass (opaque, blended, additive), scene format (classic UNORM, modern HDR), sample count
     // (1, 2, 4) and culling (cull()).
     std::array<ComPtr<ID3D12PipelineState>, 3 * 2 * 3 * 3> programs;
-    ComPtr<ID3D12PipelineState> shadow, mirror;
+    ComPtr<ID3D12PipelineState> shadow;
+    // The reflection's, by a run's culling (cull()).
+    std::array<ComPtr<ID3D12PipelineState>, 3> mirror;
 
     void create(ID3D12Device* device) {
         if (root) return;
@@ -150,7 +152,7 @@ struct ZonePipelines {
         desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
         // No culling here: the shadow pipeline draws both sides as Vulkan's (thin walls and cards shadow from either
-        // side), and the mirror's too (Vulkan's culls by the mirrored winding); ensure sets the scene's per run.
+        // side); ensure and ensure_mirror set the scene's and the reflection's per run.
         desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
         desc.RasterizerState.DepthClipEnable = TRUE;
         desc.DepthStencilState.DepthEnable = TRUE;
@@ -211,14 +213,20 @@ struct ZonePipelines {
         return shadow.Get();
     }
 
-    // The reflection: opaque into the mirror's HDR target and its depth, one sample.
-    ID3D12PipelineState* ensure_mirror(ID3D12Device* device) {
-        if (mirror) return mirror.Get();
+    // The reflection: opaque into the mirror's HDR target and its depth, one sample, its back faces culled per run
+    // (the scene's culling, cull()). The mirror (a reflection through the water's plane) turns every triangle's winding
+    // round, so a run's front faces are wound the other way here: the scene's front face, culled, hid the room's own
+    // walls and ceiling (/debug_framedump's mirror_depth showed what lay beyond them).
+    ID3D12PipelineState* ensure_mirror(ID3D12Device* device, UINT culling) {
+        auto& program = mirror[culling];
+        if (program) return program.Get();
         create(device);
         auto desc = descriptor(root.Get(), code(dxbc_zone_mirror_vs), code(dxbc_zone_mirror_ps));
+        desc.RasterizerState.CullMode = culling ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
+        desc.RasterizerState.FrontCounterClockwise = culling == 1 ? TRUE : FALSE; // the scene's turned round
         desc.NumRenderTargets = 1;
         desc.RTVFormats[0] = kHdr;
-        check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&mirror)), "create zone mirror pipeline");
-        return mirror.Get();
+        check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&program)), "create zone mirror pipeline");
+        return program.Get();
     }
 };

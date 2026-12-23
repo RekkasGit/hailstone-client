@@ -68,7 +68,8 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
         for (UINT i = r->first; i < r->first + r->count; ++i)
             zone_pipelines_.ensure(device_.Get(), z->runs[i].pass, modern, samples, ZonePipelines::cull(z->runs[i]));
     if (z->cascade_count) zone_pipelines_.ensure_shadow(device_.Get());
-    if (z->mirror.count) zone_pipelines_.ensure_mirror(device_.Get());
+    for (UINT i = z->mirror.first; i < z->mirror.first + z->mirror.count; ++i)
+        zone_pipelines_.ensure_mirror(device_.Get(), ZonePipelines::cull(z->runs[i]));
     if (z->water_copies && z->translucent.count) {
         ensure_depth_copy(samples);
         if (samples == 1 && !water_copy_.image && !water_copy_failed_) {
@@ -237,16 +238,18 @@ void Renderer::bind_zone(const Slot& slot, bool casters) {
 }
 
 // `range`'s runs, each with its pipeline (`pipeline` for all of them when given) and its push block.
-void Renderer::draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipeline, bool modern, UINT samples) {
+void Renderer::draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipeline, bool modern, UINT samples,
+                              bool mirror) {
     auto* cmd = list();
     const auto& z = *zone_;
     ID3D12PipelineState* bound = nullptr;
     for (UINT i = range.first; i < range.first + range.count; ++i) {
         const auto& run = z.runs[i];
         if (!run.index_count) continue;
+        const UINT culling = ZonePipelines::cull(run);
         auto* program = pipeline ? pipeline
-                                 : zone_pipelines_.programs[ZonePipelines::slot(run.pass, modern, samples,
-                                                                                ZonePipelines::cull(run))]
+                        : mirror ? zone_pipelines_.mirror[culling].Get()
+                                 : zone_pipelines_.programs[ZonePipelines::slot(run.pass, modern, samples, culling)]
                                        .Get();
         if (program != bound) {
             cmd->SetPipelineState(program);
@@ -352,5 +355,5 @@ void Renderer::draw_zone_mirror(const Slot& slot) {
                           static_cast<LONG>(std::max(1u, height_ / 2))};
     cmd->RSSetScissorRects(1, &full);
     bind_zone(slot, false);
-    draw_zone_runs(zone_->mirror, zone_pipelines_.mirror.Get(), true, 1);
+    draw_zone_runs(zone_->mirror, nullptr, true, 1, true);
 }

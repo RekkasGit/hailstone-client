@@ -429,8 +429,10 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
                                          lighting, grade, day, look.storm, atmosphere, crowd != nullptr);
                 // The flora's and the characters' lighting as the client's (client_app_portable.cpp).
                 lighting.wind = render::wind_at(seconds, look.storm);
-                render::set_screen(lighting, camera.near_plane, far_plane, static_cast<std::uint32_t>(w),
-                                   static_cast<std::uint32_t>(h), seconds);
+                // The scene's pixels at the render scale (PortableEffects::scene_pixels), not the window's.
+                render::set_screen(lighting, camera.near_plane, far_plane,
+                                   effects.scene_pixels(static_cast<std::uint32_t>(w)),
+                                   effects.scene_pixels(static_cast<std::uint32_t>(h)), seconds);
                 effects.atlas_shadows(lighting);
                 if (foliage) {
                     // The flora as the client draws it (render/portable_flora.h), after every solid draw.
