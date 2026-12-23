@@ -399,11 +399,18 @@ if(HAILSTONE_TRACY)
   set_target_properties(hailstone_tracy PROPERTIES POSITION_INDEPENDENT_CODE ON)
   target_include_directories(hailstone_tracy SYSTEM PUBLIC ${tracy_SOURCE_DIR}/public)
   # Nothing is recorded until a viewer connects, only this computer can connect, and nobody is told of the port. The
-  # crash handler is the client's own (platform/crash_log.h). No call stacks, no sampling and no system trace, which
-  # cost time with no viewer connected too, and no reading of the source files.
+  # crash handler is the client's own (platform/crash_log.h). No reading of the source files.
   target_compile_definitions(hailstone_tracy PUBLIC TRACY_ENABLE TRACY_ON_DEMAND TRACY_ONLY_LOCALHOST
-    TRACY_NO_BROADCAST TRACY_NO_CRASH_HANDLER TRACY_NO_CALLSTACK TRACY_NO_SAMPLING TRACY_NO_SYSTEM_TRACING
-    TRACY_NO_CODE_TRANSFER TRACY_NO_FRAME_IMAGE)
+    TRACY_NO_BROADCAST TRACY_NO_CRASH_HANDLER TRACY_NO_CODE_TRANSFER TRACY_NO_FRAME_IMAGE)
+  if(HAILSTONE_TRACY_SAMPLING)
+    # 1,000 times a second in place of Tracy's 10,000; TRACY_SAMPLING_HZ in the environment sets another. The
+    # processor's own counters (instructions, cache and branch misses) cost more and stay out.
+    target_compile_definitions(hailstone_tracy PRIVATE TRACY_SAMPLING_HZ=1000 TRACY_NO_SAMPLE_RETIREMENT
+      TRACY_NO_SAMPLE_CACHE TRACY_NO_SAMPLE_BRANCH)
+  else()
+    # No call stacks, no sampling and no system trace, which cost time with no viewer connected too.
+    target_compile_definitions(hailstone_tracy PUBLIC TRACY_NO_CALLSTACK TRACY_NO_SAMPLING TRACY_NO_SYSTEM_TRACING)
+  endif()
   # On Linux Tracy replaces dlclose for the whole process with one that does nothing, for names inside a library that
   # goes. Ours are copied or stay loaded, and a plugin's reload needs the real one: its replacement gets another name.
   target_compile_definitions(hailstone_tracy PRIVATE $<$<PLATFORM_ID:Linux>:dlclose=hailstone_tracy_dlclose>)

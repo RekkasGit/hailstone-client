@@ -1943,6 +1943,17 @@ What the timeline shows:
   `VK_EXT_calibrated_timestamps`. They are timed while a viewer is connected. They are handed over a frame or two late,
   so the "CPU" times Tracy gives a GPU zone, and its delay between the two, mean nothing here; the GPU times do.
 
+**Which function takes the processor's time** is an option of its own, as it costs time with no viewer connected too.
+Add `-DHAILSTONE_TRACY_SAMPLING=ON`: each thread is looked at 1,000 times a second (`TRACY_SAMPLING_HZ=<n>` in the
+environment sets another number), and Tracy's statistics list the functions, also those without a zone. The build keeps
+frame pointers for it, so compare its times only with its own. With Tracy connected the zone viewer takes 0.1 to 0.2
+GiB more memory for it, and the client about 0.9 GiB after a minute in a zone, still growing slowly.
+
+- **Linux** needs no root where `/proc/sys/kernel/perf_event_paranoid` is 2 or lower: it then sees the client's own
+  code, not the kernel's.
+- **Windows** needs the client started as an administrator; without that there are no samples.
+- What the system would add as root (thread switches, the kernel's functions) is not needed for it.
+
 **Share a capture only where you would share the log.** The log's lines name characters and servers, and Tracy itself
 stores your user name, your full name where the system knows it, and the computer's name. `tracy-update -s m` takes the
 messages off the timeline, but their text stays in the file.

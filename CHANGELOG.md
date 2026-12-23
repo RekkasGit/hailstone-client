@@ -118,7 +118,7 @@
 - `/stick` no longer walks into a shut door between you and the target: it walks there over the navigation mesh and opens the door, as `/nav` does.
 - Fixed: frame generation around characters during fast camera turns: holes follow the camera's turn at the chosen depth, background and edge choices are steadier, and turns past 12 degrees a frame fall back to the real frame shown twice.
 - Modern: the Combat Abilities list (the "S" on the combat ability window) is now a table with column heads: name, level, duration, reuse and reuse timer. Click a head to sort by it. Abilities on the same timer as the selected one (they share a reuse) have their timer marked.
-- For developers: a build with the Tracy profiler (`HAILSTONE_TRACY`, off in every release) shows what the video memory holds, by kind.
+- For developers: a build with the Tracy profiler (`HAILSTONE_TRACY`, off in every release) shows what the video memory holds, by kind, and with `HAILSTONE_TRACY_SAMPLING` which function takes the processor's time.
 
 ## 0.7.8-beta (2026-12-19)
 - On supporting servers, the Modern Server Management window can submit a quest text change or NPC rename for web review.

@@ -69,6 +69,17 @@ option(HAILSTONE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSani
 # For a developer's own measurements (docs/dev-ui.md "A Tracy build"). Never in a release: it opens a port into the
 # client.
 option(HAILSTONE_TRACY "Build the Tracy profiler into the client (developers only)" OFF)
+# Apart, as it samples with no viewer connected too.
+option(HAILSTONE_TRACY_SAMPLING "Let a HAILSTONE_TRACY build sample which function each thread is in" OFF)
+if(HAILSTONE_TRACY_SAMPLING)
+  if(NOT HAILSTONE_TRACY)
+    message(FATAL_ERROR "HAILSTONE_TRACY_SAMPLING needs HAILSTONE_TRACY=ON")
+  endif()
+  if(NOT MSVC)
+    # The samples' call stacks are walked by frame pointers. For every target, as a library without them ends the walk.
+    add_compile_options(-fno-omit-frame-pointer)
+  endif()
+endif()
 option(HAILSTONE_LIBFUZZER "Build libFuzzer targets (needs Clang; turns on HAILSTONE_SANITIZE)" OFF)
 if(HAILSTONE_LIBFUZZER)
   set(HAILSTONE_SANITIZE ON)
