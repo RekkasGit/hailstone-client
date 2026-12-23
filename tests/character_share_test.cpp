@@ -3,22 +3,34 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
+#include <cstring>
 #include <fstream>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
+#include <string>
 #include <thread>
+#include <type_traits>
+#include <unordered_set>
 
 #include "assets/character.h"
 #include "assets/character_hands.h"
 #include "assets/item_model_hooks.h"
 #include "assets/texture_overrides.h"
+#include "core/worker_pool.h"
 #include "game/appearance.h"
 #include "game/appearance_data.h"
 #include "game/spawn_heights.h"
+#include "render/actor_dress_queue.h"
 #include "render/actor_renderer.h"
+#include "render/gpu.h"
+#include "render/texture_claims.h"
 #include "game_files.h"
 #include "pfs_fixtures.h"
 #include "scratch_dir.h"
@@ -674,6 +686,332 @@ TEST_CASE("character libraries: without a texture pack no map is looked for, and
     texture_overrides().set_material_maps(true);
     texture_overrides().set_folder({});
     CHECK_FALSE(texture_maps_possible());
+}
+
+namespace {
+
+// FNV-1a over everything a look is made of, so two makings of it can be compared byte for byte.
+class Digest {
+public:
+    void bytes(const void* data, std::size_t size) {
+        const auto* p = static_cast<const unsigned char*>(data);
+        for (std::size_t i = 0; i < size; ++i) hash_ = (hash_ ^ p[i]) * 0x100000001b3ull;
+    }
+    template <class T> void value(const T& v) requires(std::is_arithmetic_v<T> || std::is_enum_v<T>) {
+        bytes(&v, sizeof v);
+    }
+    void text(const std::string& s) {
+        value(s.size());
+        bytes(s.data(), s.size());
+    }
+    template <class T> void list(const std::vector<T>& v) {
+        value(v.size());
+        bytes(v.data(), v.size() * sizeof(T));
+    }
+    std::uint64_t get() const { return hash_; }
+
+private:
+    std::uint64_t hash_ = 0xcbf29ce484222325ull;
+};
+
+std::uint64_t mesh_digest(const CharacterMesh& mesh) {
+    static_assert(sizeof(SkinnedVertex) == 80); // no padding
+    Digest d;
+    d.list(mesh.vertices);
+    d.list(mesh.indices);
+    d.list(mesh.tints);
+    d.value(mesh.held_reach);
+    d.value(mesh.first_held_vertex);
+    d.value(mesh.parts.size());
+    for (const auto& p : mesh.parts) {
+        d.value(p.first_index);
+        d.value(p.index_count);
+        d.value(p.material);
+    }
+    d.value(mesh.materials.size());
+    for (const auto& m : mesh.materials) {
+        d.text(m.name);
+        d.text(m.tint_layer);
+        d.value(m.blend);
+        d.value(m.frames.size());
+        for (const auto& f : m.frames) d.text(f);
+    }
+    d.value(mesh.skin_bindings.size());
+    for (const auto& b : mesh.skin_bindings) {
+        d.value(b.host_bone);
+        d.bytes(&b.local, sizeof b.local);
+    }
+    d.value(mesh.emitters.size());
+    for (const auto& e : mesh.emitters) {
+        d.value(e.bone);
+        d.bytes(&e.local, sizeof e.local);
+        d.value(e.held_item);
+        d.text(e.model_code);
+        d.text(e.emitter.point);
+        d.value(e.secondary);
+        d.value(e.cloud != nullptr);
+    }
+    return d.get();
+}
+
+struct MadeLook {
+    std::uint64_t mesh = 0;
+    std::map<std::string, std::uint64_t> textures; // those this look claimed, ready for the GPU
+};
+
+// What render::ActorRenderer::dress_off_thread does to the library, digested.
+MadeLook make_look(const CharacterLibrary& lib, const CharacterModel& model, const game::Appearance& look,
+                   render::TextureClaims& claims) {
+    MadeLook made;
+    const auto mesh = lib.dress(model, look);
+    if (!mesh) return made;
+    made.mesh = mesh_digest(*mesh);
+    std::vector<std::string> keys;
+    std::vector<std::pair<std::string, bool>> textures; // the file, and whether its palette index 0 is cut out
+    for (const auto& m : mesh->materials)
+        for (const auto& frame : m.frames) {
+            textures.emplace_back(frame, m.blend == BlendMode::Masked);
+            keys.push_back(frame + (textures.back().second ? "#m" : ""));
+        }
+    for (const auto& [i, generation] : claims.acquire_all(keys)) {
+        auto image = lib.texture(textures[i].first, textures[i].second);
+        if (image)
+            if (auto ready = render::prepare_texture_image(*image, render::TextureUse::Color)) image = std::move(ready);
+        Digest d;
+        d.value(image.has_value());
+        if (image) {
+            d.value(image->width);
+            d.value(image->height);
+            d.value(image->format);
+            for (const auto& mip : image->mips) d.list(mip);
+        }
+        made.textures.emplace(keys[i], d.get());
+    }
+    return made;
+}
+
+struct MadeCrowd {
+    std::vector<std::uint64_t> meshes; // by look, in the order asked for
+    std::map<std::string, std::uint64_t> textures;
+    std::size_t repeated = 0; // textures made more than once
+    bool operator==(const MadeCrowd&) const = default;
+};
+
+// `codes` in `looks` each from a fresh cache, through the renderer's queue with a pool of `workers` helping it.
+MadeCrowd make_crowd(const GameDir& game, const char* zone, bool luclin, std::span<const char* const> codes,
+                     std::span<const game::Appearance> looks, unsigned workers) {
+    using Queue = render::ActorDressQueue<MadeLook>;
+    CharacterArchiveCache cache(luclin);
+    const auto lib = cache.library_for_zone(game, zone);
+    core::WorkerPool pool(workers);
+    core::set_workers(&pool); // until the pool goes
+    const auto claims = std::make_shared<render::TextureClaims>();
+    Queue::Ready ready;
+    Queue queue(ready);
+    queue.set_helpers(render::dress_helper_count(workers));
+    std::uint32_t id = 0;
+    for (const char* code : codes) {
+        const auto model = lib->model(code); // while the looks before it are made
+        if (!model) continue;
+        for (const auto& look : looks)
+            queue.submit(id++, model, look,
+                         [lib, model, look, claims] { return make_look(*lib, *model, look, *claims); },
+                         core::JobPriority::Normal);
+    }
+    queue.wait_idle();
+    queue.poll();
+    MadeCrowd out;
+    std::unordered_set<const MadeLook*> seen; // two looks alike share one
+    for (std::uint32_t i = 0; i < id; ++i) {
+        const auto it = ready.find(i);
+        out.meshes.push_back(it == ready.end() ? 0 : it->second->mesh);
+        if (it == ready.end() || !seen.insert(it->second.get()).second) continue;
+        for (const auto& t : it->second->textures)
+            if (!out.textures.insert(t).second) ++out.repeated;
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("character looks: the same from one thread and from several, on made-up archives") {
+    test::ScratchDir dir("chr-looks");
+    auto bytes = archive_bytes("global_chr.s3d", {"AAA", "BBB", "CCC", "IT5"}, {"a.bmp"}, std::byte{1});
+    std::ofstream(dir.path() / "global_chr.s3d", std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    GameDir game(dir.path());
+    std::vector<game::Appearance> looks(20);
+    for (std::size_t i = 0; i < looks.size(); ++i) looks[i].texture = static_cast<std::uint8_t>(i);
+    const char* const codes[] = {"AAA", "BBB", "CCC"};
+    const auto one = make_crowd(game, "tst", false, codes, looks, 0);
+    REQUIRE(one.meshes.size() == 60);
+    CHECK(std::none_of(one.meshes.begin(), one.meshes.end(), [](std::uint64_t m) { return m == 0; }));
+    CHECK(one.repeated == 0);
+    for (unsigned workers : {1u, 3u, 6u}) CHECK(make_crowd(game, "tst", false, codes, looks, workers) == one);
+}
+
+TEST_CASE("character looks: the game's own, the same from one thread and from several" *
+          doctest::skip(!hailstone::test::game_dir())) {
+    const auto& game = *hailstone::test::game_dir();
+    constexpr std::array<std::uint32_t, 5> kHeld{0, 1, 10, 27, 63};
+    constexpr std::array<std::uint32_t, 3> kOffhand{0, 200, 202};
+    std::vector<game::Appearance> looks(8);
+    for (std::size_t i = 0; i < looks.size(); ++i) {
+        auto& look = looks[i];
+        look.texture = static_cast<std::uint8_t>(i % 4);
+        look.helm = look.face = look.texture;
+        for (std::size_t slot = game::kSlotChest; slot < game::kSlotPrimary; ++slot) {
+            look.material[slot] = static_cast<std::uint32_t>(i % 4);
+            look.tint[slot] = i < 4 ? 0u : 0xff000000u | static_cast<std::uint32_t>(i * 0x1b2d17u);
+        }
+        look.material[game::kSlotPrimary] = kHeld[i % kHeld.size()];
+        look.material[game::kSlotSecondary] = kOffhand[i % kOffhand.size()];
+    }
+    const char* const codes[] = {"HUM", "HUF", "ELM", "DAF", "BAM", "BAF", "OGF", "TRM", "GNM", "IKM", "KEM", "SKE"};
+    const auto one = make_crowd(game, "qeynos2", true, codes, looks, 0);
+    CHECK(one.meshes.size() >= 80);
+    CHECK(one.textures.size() > 50);
+    for (unsigned workers : {1u, 3u, 6u}) CHECK(make_crowd(game, "qeynos2", true, codes, looks, workers) == one);
+}
+
+TEST_CASE("character libraries: two threads asking at once for a model and its look get the same ones") {
+    test::ScratchDir dir("chr-at-once");
+    auto bytes = archive_bytes("global_chr.s3d", {"AAA"}, {"a.bmp"}, std::byte{1});
+    std::ofstream(dir.path() / "global_chr.s3d", std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    GameDir game(dir.path());
+    for (int round = 0; round < 20; ++round) {
+        CharacterArchiveCache cache(false);
+        const auto lib = cache.library_for_zone(game, "tst");
+        std::atomic<int> waiting{2};
+        auto ask = [&] {
+            --waiting;
+            while (waiting > 0) std::this_thread::yield();
+            auto model = lib->model("AAA");
+            return std::pair{model, model ? lib->dress(*model, {}) : nullptr};
+        };
+        auto other = std::async(std::launch::async, ask);
+        const auto mine = ask();
+        const auto theirs = other.get();
+        REQUIRE(mine.first);
+        REQUIRE(mine.second);
+        CHECK(mine == theirs);
+    }
+}
+
+TEST_CASE("texture claims: of two jobs claiming the same textures at once, only the later waits") {
+    // Each job lists the shared textures in the opposite order. Claimed one by one, each could hold what the other
+    // needs, and both would wait for as long as an appearance may.
+    std::vector<std::string> forward, backward;
+    for (int i = 0; i < 64; ++i) forward.push_back("t" + std::to_string(i));
+    backward.assign(forward.rbegin(), forward.rend());
+    for (int round = 0; round < 200; ++round) {
+        const auto claims = std::make_shared<render::TextureClaims>();
+        std::atomic<int> waiting{2};
+        auto job = [&](const std::vector<std::string>& keys) {
+            render::ClaimHold hold(claims);
+            --waiting;
+            while (waiting > 0) std::this_thread::yield();
+            auto mine = hold.claim_all(keys);
+            return std::pair{std::move(mine), std::move(hold)};
+        };
+        auto other = std::async(std::launch::async, [&] { return job(backward); });
+        auto a = job(forward);
+        auto b = other.get();
+        const bool one_has_all = (a.first.size() == 64 && b.first.empty()) || (b.first.size() == 64 && a.first.empty());
+        CHECK(one_has_all);
+    }
+    // A key listed twice is claimed once; given back, the next job gets it.
+    const auto claims = std::make_shared<render::TextureClaims>();
+    {
+        render::ClaimHold hold(claims);
+        CHECK(hold.claim_all({"a", "b", "a"}) == std::vector<std::size_t>{0, 1});
+        CHECK(claims->pending("a"));
+        CHECK(render::ClaimHold(claims).claim_all({"b", "c"}) == std::vector<std::size_t>{1});
+    }
+    CHECK_FALSE(claims->pending("a"));
+    CHECK(claims->claim("b"));
+}
+
+TEST_CASE("actor appearance jobs: workers help only while they may, half of the pool at most") {
+    CHECK(render::dress_helper_count(0) == 0);
+    CHECK(render::dress_helper_count(1) == 0); // two hardware threads: as before
+    CHECK(render::dress_helper_count(3) == 1);
+    CHECK(render::dress_helper_count(6) == 3);
+    CHECK(render::dress_helper_count(16) == 3);
+
+    using Queue = render::ActorDressQueue<int>;
+    core::WorkerPool pool(6);
+    core::set_workers(&pool);
+    const auto model = std::make_shared<CharacterModel>();
+    std::atomic<int> running{0}, most{0};
+    Queue::Ready ready;
+    Queue queue(ready);
+    std::uint32_t id = 0;
+    auto submit = [&](int jobs) {
+        for (int i = 0; i < jobs; ++i) {
+            game::Appearance look;
+            look.tint[game::kSlotChest] = ++id;
+            queue.submit(id, model, look, [&] {
+                const int now = ++running;
+                for (int seen = most; now > seen && !most.compare_exchange_weak(seen, now);) {}
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                --running;
+                return 1;
+            }, core::JobPriority::Normal);
+        }
+    };
+    submit(20); // no helpers unless asked for: one at a time
+    queue.wait_idle();
+    CHECK(most == 1);
+    queue.set_helpers(3);
+    submit(60);
+    queue.wait_idle();
+    CHECK(most > 1);
+    CHECK(most <= 4);
+    submit(60);
+    queue.set_helpers(0); // the loading screen went with looks still queued
+    // Each helper ends with the job it has; from then on the queue's own thread is alone.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    submit(20);
+    most = 0;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    most = 0;
+    queue.wait_idle();
+    CHECK(most <= 1);
+    queue.poll();
+    CHECK(ready.size() == 160);
+}
+
+TEST_CASE("actor appearance jobs: a queue dropped with jobs waiting runs none of them on the owner's thread") {
+    using Queue = render::ActorDressQueue<int>;
+    core::WorkerPool pool(3);
+    core::set_workers(&pool);
+    // The pool's workers are held, so the queue's helpers are still waiting for one when the queue goes.
+    std::promise<void> open;
+    const auto opened = open.get_future().share();
+    std::vector<core::WorkerPool::Task> busy;
+    for (int i = 0; i < 3; ++i) busy.push_back(pool.run([opened] { opened.wait(); }));
+    const auto model = std::make_shared<CharacterModel>();
+    const auto owner = std::this_thread::get_id();
+    std::atomic<int> here{0}, elsewhere{0};
+    {
+        Queue::Ready ready;
+        Queue queue(ready);
+        queue.set_helpers(3);
+        for (std::uint32_t id = 1; id <= 200; ++id) {
+            game::Appearance look;
+            look.tint[game::kSlotChest] = id;
+            queue.submit(id, model, look, [&] {
+                ++(std::this_thread::get_id() == owner ? here : elsewhere);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                return 1;
+            }, core::JobPriority::Normal);
+        }
+    }
+    CHECK(here == 0);
+    CHECK(elsewhere < 200);
+    open.set_value();
 }
 
 TEST_CASE("Only items the rig can attach distinguish a shared appearance") {

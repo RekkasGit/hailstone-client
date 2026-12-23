@@ -92,6 +92,8 @@ private:
 // The number of workers for this machine: one fewer than its hardware threads (the frame's own thread), leaving room
 // for the loader, dresser, audio and network threads, at most 6.
 unsigned default_worker_count();
+// The most display.worker_threads and the viewer's --worker-threads take.
+inline constexpr int kMaxWorkerThreads = 16;
 
 // The frame's pool, or nullptr: set by its owner for the pool's lifetime (main thread, before the frame loop).
 WorkerPool* workers();

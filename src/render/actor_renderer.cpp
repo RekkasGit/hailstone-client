@@ -850,20 +850,25 @@ ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterL
         d.mesh = std::make_shared<const assets::CharacterMesh>(std::move(body));
     }
     d.plan = plan_mesh(*d.mesh);
-    auto read = [&](const TextureRef& ref) {
-        std::string key = ref.key();
-        if (!d.plan->textures.contains(key) && d.held.claim(key)) d.plan->textures.emplace(key, read_texture(library, ref, stream));
+    std::vector<const TextureRef*> refs;
+    std::vector<std::string> keys;
+    auto need = [&](const TextureRef& ref) {
+        refs.push_back(&ref);
+        keys.push_back(ref.key());
     };
     for (const auto& pp : d.plan->parts) {
-        for (const auto& frame : pp.frames) read(frame);
-        if (pp.texture2) read(*pp.texture2);
-        read(pp.normal);
-        read(pp.rough);
-        if (pp.native_normal) read(*pp.native_normal);
-        if (pp.auxiliary_surface) read(*pp.auxiliary_surface);
-        if (pp.coverage) read(*pp.coverage);
-        if (pp.secondary) read(*pp.secondary);
+        for (const auto& frame : pp.frames) need(frame);
+        if (pp.texture2) need(*pp.texture2);
+        need(pp.normal);
+        need(pp.rough);
+        if (pp.native_normal) need(*pp.native_normal);
+        if (pp.auxiliary_surface) need(*pp.auxiliary_surface);
+        if (pp.coverage) need(*pp.coverage);
+        if (pp.secondary) need(*pp.secondary);
     }
+    // All claimed before the first is read (ClaimHold::claim_all): other jobs run beside this one.
+    for (const std::size_t i : d.held.claim_all(keys))
+        d.plan->textures.emplace(std::move(keys[i]), read_texture(library, *refs[i], stream));
     return d;
 }
 
@@ -874,6 +879,7 @@ void ActorRenderer::request_dress(std::uint32_t id, const std::shared_ptr<const 
         claims_ = std::make_shared<TextureClaims>();
         for (const auto& kv : texture_slots_) claims_->installed(kv.first); // the textures kept from the last zone
         dresser_ = std::make_unique<ActorDressQueue<Dressing>>(ready_);
+        dresser_->set_helpers(dress_helpers_);
     }
     // The job holds its own references (the library, the model, the claims), never the renderer.
     dresser_->submit(id, model, appearance, [library = library_, model, appearance, claims = claims_, cached, stream = stream_actors_] {
@@ -881,9 +887,15 @@ void ActorRenderer::request_dress(std::uint32_t id, const std::shared_ptr<const 
     }, priority);
 }
 
+void ActorRenderer::set_dress_helpers(bool loading) {
+    const core::WorkerPool* pool = core::workers();
+    dress_helpers_ = loading && pool ? dress_helper_count(pool->workers()) : 0;
+    if (dresser_) dresser_->set_helpers(dress_helpers_);
+}
+
 void ActorRenderer::stop_dresser() {
     model_queue_.stop();
-    dresser_.reset(); // joins its worker
+    dresser_.reset(); // joins its worker and waits for its helpers
     ready_.clear();
 }
 

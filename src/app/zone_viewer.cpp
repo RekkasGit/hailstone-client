@@ -48,6 +48,7 @@
 #include "core/frame_sections.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "core/worker_pool.h"
 #include "game/scene_fog.h"
 #include "game/light_list.h"
 #include "game/option_commands.h"
@@ -538,6 +539,10 @@ std::vector<app::TourStop> read_tour(const Options& o) {
 int run_zone(Options& opts, render::RendererChoice& choice) {
     const std::vector<app::TourStop> tour = read_tour(opts); // before the zone's load: a bad file fails at once
     if (!tour.empty() && choice.portable()) throw std::runtime_error("--tour needs the Vulkan renderer.");
+    // --worker-threads: the client's pool (ClientApp::run). Made first, so it outlives the renderers.
+    core::WorkerPool workers(opts.worker_threads < 0 ? core::default_worker_count()
+                                                     : static_cast<unsigned>(opts.worker_threads));
+    if (workers.workers() > 0) core::set_workers(&workers);
     std::optional<assets::Zone> zone;
     if (!opts.zone.empty()) {
         if (opts.game_dir.empty()) throw std::runtime_error("--zone needs --game-dir or EQ_GAME_DIR");

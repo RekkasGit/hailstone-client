@@ -110,7 +110,8 @@ int ClientApp::run() {
         // The frame's worker threads: display.worker_threads, -1 (the default) for core::default_worker_count, 0 for
         // none (every loop on the main thread, as before they came).
         const int wanted = config_.get_int("display.worker_threads", -1);
-        const unsigned count = wanted < 0 ? core::default_worker_count() : static_cast<unsigned>(std::min(wanted, 16));
+        const unsigned count = wanted < 0 ? core::default_worker_count()
+                                          : static_cast<unsigned>(std::min(wanted, core::kMaxWorkerThreads));
         workers_ = std::make_unique<core::WorkerPool>(count);
         core::set_workers(workers_.get());
         log::info("worker threads: {}", count);

@@ -936,11 +936,12 @@ build/hailstone/hailstone --zone bazaar --pos X Y Z --stand --look YAW 0 --light
   (`game::spawn_carried_light`, then `game::select_carried_lights` ahead of the effects and the zone's lights, the
   default Carried Light Stacking), without a player's light. The log adds `crowd: K carry a light`.
 - **Waiting:** `--frames` and `--bench` count from when the crowd is dressed (every model and look in), at most 60
-  seconds.
+  seconds. With Vulkan it is dressed as behind the client's loading screen; `--worker-threads N` gives the viewer the
+  client's worker threads (`display.worker_threads`; default 0, none), which then help with it as they do there.
 - **Exact comparisons:** give `--no-dither` too. The dither pattern moves with a frame counter the dressing wait also
   advances, so without it two runs differ by the pattern alone.
 - **Log lines:** `crowd: N NPCs placed of M (...), K of L races skipped (no model)` at the start, `crowd: dressed after
-  F frames`, and at the end `crowd cpu: X ms mean (animate A, pose P)` (the lighting upload is in X) with the last
+  F frames (S s)`, and at the end `crowd cpu: X ms mean (animate A, pose P)` (the lighting upload is in X) with the last
   frame's instances and draws. `--gpu-timing` adds the rows `actors` (the opaque parts) and `depth copy, actors
   translucent`; then `depth copy, translucent` holds the zone's translucent parts alone. The actors' shadows are in
   `sun shadows` and `light shadows`.
@@ -1030,6 +1031,12 @@ it).
 - **Particle quads** (`render::ParticleRenderer::draw`): modern gathers particles in view on the workers and sorts on
   the calling thread; classic counts per emitter on the workers, gives out places in order, then builds quads on the
   workers. A particle that turns out to show nothing is written as six vertices at one point.
+
+- **Appearances behind the loading screen** (Vulkan, `render::ActorDressQueue`): half of the workers, at most 3, take jobs
+  beside the queue's own thread (`render::dress_helper_count`: none with one worker). Dressing itself stays one at a
+  time (the character library's mutex); reading, decoding and the mips run side by side. In play there are no
+  helpers, so no worker is missing from a frame. They are put up in the spawns' order, whichever finishes first.
+  Direct3D 12 and OpenGL (`render::PortableActors`) keep their one thread.
 
 #### Scene particle timing
 
@@ -2212,8 +2219,9 @@ you leave the raid or zone. The ring moves with that spawn while it remains the 
 As the classic client, the loading screen stays until what it shows is built. The zone, objects, doors, sky and flora
 are built before the zone-in ends (`load_zone`); some things only as the world is first drawn:
 
-- spawns' appearances, built on a worker thread and put up a few milliseconds' worth a frame
-  (`ActorRenderer::kBuildBudgetMs`). A new visible spawn can use the placeholder box until its first appearance
+- spawns' appearances, built on a worker thread, behind the loading screen with some of the frame's workers beside it
+  (Vulkan only; Worker threads), and put up a few milliseconds' worth a frame (`ActorRenderer::kBuildBudgetMs`; up to
+  `kLoadingBuildBudgetMs` behind the loading screen). A new visible spawn can use the placeholder box until its first appearance
   is installed. If two changes supersede the first outfit, a shared unarmed body finishes under the
   same budget while the latest equipment loads. This fallback never runs in the hands-only view.
   A change keeps the previous mesh while the replacement loads. Even a failed appearance's

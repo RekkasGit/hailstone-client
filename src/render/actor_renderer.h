@@ -142,7 +142,15 @@ public:
     // and textures up for the GPU. The time a frame may spend applying them, in milliseconds; the rest wait for the
     // next frame (drawn as they were). The first one of a frame is always applied. 4 ms: a quarter of a 60 Hz frame.
     static constexpr double kBuildBudgetMs = 4.0;
+    // Behind the loading screen nobody sees the frame that builds them, so a crowd is dressed in a few. 100 ms keeps
+    // the loading screen's bar moving about ten times a second, while the rest of each frame (about 10 to 20 ms in the
+    // bazaar) stays a small part of the time. The bazaar's 327 appearances took 12 frames of 32 each, up to 800 ms a
+    // frame.
+    static constexpr double kLoadingBuildBudgetMs = 100.0;
     void set_build_budget_ms(double ms) { build_budget_ms_ = ms; }
+    // Behind the loading screen (`loading`) some of the frame's workers build appearances too (dress_helper_count of
+    // core::workers). In play only the worker thread does, so they never take a worker from the frame.
+    virtual void set_dress_helpers(bool loading);
     // The camera's actor clip distance (game::actor_clip_distance): spawns farther from the camera are not drawn,
     // and draw_spawns / draw_prepared still count them as the actor renderer's. 0 (the default): no clip.
     void set_actor_clip(float distance) { actor_clip_ = distance; }
@@ -627,6 +635,7 @@ private:
     std::unordered_map<const assets::CharacterMesh*, std::shared_ptr<const assets::CharacterMesh>> mesh_refs_;
     std::unordered_map<const assets::CharacterModel*, std::shared_ptr<const assets::CharacterMesh>> default_meshes_;
     double build_budget_ms_ = kBuildBudgetMs;
+    unsigned dress_helpers_ = 0;
     ActorModelQueue model_queue_;
     virtual std::optional<ModelChoice> lookup_model(const game::Spawn& spawn, bool defer,
                                                     core::JobPriority urgency = core::JobPriority::Normal);

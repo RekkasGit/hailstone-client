@@ -3073,6 +3073,7 @@ private:
     // The server plugins' consent question waited when this frame's UI began: the loading screen is drawn beneath
     // it, after the other windows (ClientApp::run), in draw_ui and the settling alike, even if it is answered meanwhile.
     bool loading_under_question_ = false;
+    void set_dressing_behind_loading_screen(bool behind);
     void begin_zone_settle();
     void update_zone_settle();
     // When the character select screen last appeared (the input script's "c<seconds>" clock); unset off it.

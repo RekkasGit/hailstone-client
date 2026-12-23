@@ -3,14 +3,15 @@
 // Which character textures are read already or being read (render::ActorRenderer's appearance jobs and its main
 // thread), so each is decoded once, on the worker where it can be.
 //
-// A job claims a key before it reads the texture; the claim holds while its result waits to be installed. A result
-// that is dropped (the spawn changed again or left, the job was superseded) gives its claims back through its
+// A job claims all its keys before it reads their textures; the claim holds while its result waits to be installed. A
+// result that is dropped (the spawn changed again or left, the job was superseded) gives its claims back through its
 // ClaimHold, so the next job that needs the texture reads it rather than the main thread. A key whose texture has a
-// slot is installed: claimed until eviction. A key claimed but not installed is pending: some job is reading it or holds it
-// read, and an appearance that needs it can wait a frame for it (ActorRenderer::prepare_spawns).
+// slot is installed: claimed until eviction. A key claimed but not installed is pending: some job is reading it or
+// holds it read, and an appearance that needs it can wait a frame for it (ActorRenderer::prepare_spawns).
 
-#include <memory>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -34,6 +35,14 @@ public:
         const auto generation = ++generation_;
         keys_.emplace(key, generation);
         return generation;
+    }
+    // Claims those of `keys` not claimed yet, all at once: their positions in it and their generations.
+    std::vector<std::pair<std::size_t, std::uint64_t>> acquire_all(const std::vector<std::string>& keys) {
+        std::vector<std::pair<std::size_t, std::uint64_t>> got;
+        std::lock_guard lock(mutex_);
+        for (std::size_t i = 0; i < keys.size(); ++i)
+            if (keys_.try_emplace(keys[i], generation_ + 1).second) got.emplace_back(i, ++generation_);
+        return got;
     }
     // A claim given up before its texture was installed: the next claim gets it. An installed key stays.
     void release(const std::string& key, std::uint64_t generation) {
@@ -98,6 +107,18 @@ public:
         if (!generation) return false;
         keys_.emplace_back(key, *generation);
         return true;
+    }
+
+    // Claims every one of `keys` it can in one step and returns their positions. A job claims all it needs this way:
+    // it then waits only for jobs that claimed before it, so no two jobs made side by side wait for each other.
+    std::vector<std::size_t> claim_all(const std::vector<std::string>& keys) {
+        std::vector<std::size_t> mine;
+        if (!claims_) return mine;
+        for (const auto& [index, generation] : claims_->acquire_all(keys)) {
+            keys_.emplace_back(keys[index], generation);
+            mine.push_back(index);
+        }
+        return mine;
     }
 
 private:
