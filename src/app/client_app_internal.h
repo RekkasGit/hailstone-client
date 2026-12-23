@@ -2027,7 +2027,8 @@ private:
     // 0 off; the modern lighting only), display.ao (screen-space ambient occlusion, the modern lighting only),
     // display.ao_half (that AO worked out at half size; on by default), display.distance_blur,
     // display.depth_prepass (the zone's depth pre-pass, the modern lighting only; switched from the next frame),
-    // display.zone_light (off | 1x1 | 2x1 | 2x2: the zone's light in a pass of its own, render/zone_light_pass.h),
+    // display.zone_light (off | 1x1 | 2x1 | 2x2, 2x2 by default: the zone's light in a pass of its own,
+    // render/zone_light_pass.h),
     // display.actor_lamps (exact | fast: Character Lamp Light, render/actor_lamps.h),
     // display.shadow_keep (the sun cascades kept between frames: render/shadows.h ShadowCascadeCache),
     // display.bloom (0 off .. 1), display.brightness / contrast / gamma (the grade after the
@@ -2062,8 +2063,9 @@ private:
         scene.ao_half = config_.get_bool("display.ao_half", true);
         scene.distance_blur = config_.get_bool("display.distance_blur", true);
         scene.depth_prepass = config_.get_bool("display.depth_prepass", true);
-        scene.zone_light = render::parse_zone_light_rate(config_.get_string("display.zone_light", "off"))
-                               .value_or(render::ZoneLightRate::Off);
+        scene.zone_light =
+            render::parse_zone_light_rate(config_.get_string("display.zone_light", render::kZoneLightDefaultName))
+                .value_or(render::ZoneLightRate::Off);
         scene.actor_lamps = render::parse_actor_lamp_light(config_.get_string("display.actor_lamps", "fast"))
                                 .value_or(render::ActorLampLight::Fast);
         scene.shadow_keep = config_.get_bool("display.shadow_keep", true);

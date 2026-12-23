@@ -2090,8 +2090,10 @@ bool ZoneRenderer::water_in_view(const glm::mat4& view_proj) const {
 
 void ZoneRenderer::list_moving_casters() { moving_casters_ = zone_moving_casters(solid_, draws_, chunks_); }
 
-bool ZoneRenderer::shadow_casters_move(const Frustum& view, const glm::vec4& wind) const {
-    return moving_casters_.in(view, wind);
+ShadowMotion ZoneRenderer::shadow_casters_move(const Frustum& view, const glm::vec4& wind) const {
+    const auto seen = [&](const Box& box) { return box_in_frustum(view, box); };
+    if (std::any_of(moving_casters_.moving.begin(), moving_casters_.moving.end(), seen)) return ShadowMotion::Busy;
+    return moving_casters_.in(view, wind) ? ShadowMotion::Sway : ShadowMotion::None;
 }
 
 bool ZoneRenderer::set_shadow_time(double time_seconds) {

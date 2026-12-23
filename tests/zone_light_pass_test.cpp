@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "core/config.h"
 #include "render/zone_light_pass.h"
 
 #include <cmath>
@@ -43,6 +44,21 @@ TEST_CASE("zone light pass: the fragment size of each rate") {
     CHECK(size(ZoneLightRate::Full) == std::pair{1u, 1u});
     CHECK(size(ZoneLightRate::Wide) == std::pair{2u, 1u});
     CHECK(size(ZoneLightRate::Quad) == std::pair{2u, 2u});
+}
+
+TEST_CASE("zone light pass: the client's default is 2 x 2 and a saved value is kept") {
+    CHECK(kZoneLightDefaultName == "2x2");
+    CHECK(parse_zone_light_rate(kZoneLightDefaultName) == ZoneLightRate::Quad);
+    CHECK(zone_light_choice(parse_zone_light_rate(kZoneLightDefaultName).value_or(ZoneLightRate::Off)) == 2);
+    hailstone::Config config;
+    CHECK(parse_zone_light_rate(config.get_string("display.zone_light", kZoneLightDefaultName)) ==
+          ZoneLightRate::Quad);
+    config.set("display.zone_light", "off");
+    CHECK(parse_zone_light_rate(config.get_string("display.zone_light", kZoneLightDefaultName)) ==
+          ZoneLightRate::Off);
+    config.set("display.zone_light", "2x1");
+    CHECK(parse_zone_light_rate(config.get_string("display.zone_light", kZoneLightDefaultName)) ==
+          ZoneLightRate::Wide);
 }
 
 TEST_CASE("zone light pass: the Options window's choices") {
@@ -191,5 +207,12 @@ TEST_CASE("zone light pass: both UI packs' Options windows offer the choice") {
         const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
         INFO(pack);
         CHECK(text.find("\"zone_light\"") != std::string::npos);
+        CHECK(text.find("Automatic, fine (2 x 1)") != std::string::npos);
+        CHECK(text.find("Automatic (2 x 2)") != std::string::npos);
     }
+    std::ifstream modern(std::string(HAILSTONE_SOURCE_DIR "/ui/modern/options.lua"), std::ios::binary);
+    REQUIRE(modern);
+    const std::string text{std::istreambuf_iterator<char>(modern), std::istreambuf_iterator<char>()};
+    CHECK(text.find("where many lamps shine") != std::string::npos);
+    CHECK(text.find("the depth pre-pass") != std::string::npos);
 }

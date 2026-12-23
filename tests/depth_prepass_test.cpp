@@ -8,6 +8,7 @@
 #include <regex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/common.hpp>
@@ -245,6 +246,22 @@ TEST_CASE("lawn: a zero-height blade does not divide by its height") {
     // No other division by the height.
     const std::regex divide(R"(/\s*height\b)");
     CHECK(std::distance(std::sregex_iterator(code.begin(), code.end(), divide), std::sregex_iterator()) == 1);
+}
+
+// The lamps' shadows on the grass and the plants: one place a blade or plant, its root, so its vertices agree, and the
+// Direct3D 12 build, which has no light shadow cubes, never names the map.
+TEST_CASE("plants: the lamps' shadow is looked up at the root, and left out without the cubes") {
+    const std::regex off(R"(#ifndef HAILSTONE_NO_LAMP_SHADOWS[\s\S]*?#endif)");
+    for (const auto& plant : {std::pair{"lawn.vert", "root"}, std::pair{"flora.vert", "foot"}}) {
+        const char* name = plant.first;
+        const char* root = plant.second;
+        CAPTURE(name);
+        const std::string code = strip_comments(read_shader(name));
+        const std::regex lookup(std::string(R"(plant_shadowed_light\(c, point_map,[^;]*)") +
+                                R"(lighting\.lights\[i\],\s*)" + root + R"(,\s*shadow_share\);)");
+        CHECK(std::regex_search(code, lookup));
+        CHECK(std::regex_replace(code, off, "").find("point_map") == std::string::npos);
+    }
 }
 
 // display.depth_prepass is switched in the game (the Options window, ZoneRenderer::set_depth_prepass) from one frame

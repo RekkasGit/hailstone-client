@@ -1626,7 +1626,8 @@ bool ActorRenderer::any_in_reach(const glm::vec3& light, float radius, std::span
 
 void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
                                       std::uint32_t face, std::uint32_t skip_spawn, bool skip_around,
-                                      std::span<const float> occluder, PointShadowTouched* touched) {
+                                      std::span<const float> occluder, PointShadowTouched* touched,
+                                      bool zone_light) {
     if (!point_shadow_pipeline_ || prepared_.empty()) return;
     if (face == 0) {
         point_casters_.clear();
@@ -1649,13 +1650,14 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
     // The light's view: its six faces share it (bind_view), the face goes with each draw.
     ActorView view;
     view.fog_color = glm::vec4(light, radius);
-    view.camera_pos = glm::vec4(kPointShadowFaceScale, kPointShadowNear, 0.0f, 0.0f);
+    view.camera_pos = glm::vec4(kPointShadowFaceScale, 0.0f, 0.0f, 0.0f);
     if (!bind_view(frame, view)) return;
     for (const std::size_t i : point_casters_[face]) {
         const Prepared& p = prepared_[i];
         // Its bounds, grown as point_shadow_hidden grows them for the shaders' rounding.
         if (touched) touched->add(face, p.center - light - (p.radius + kPointShadowOccluderPad),
                                   p.center - light + (p.radius + kPointShadowOccluderPad));
+        const float shadow_near = zone_light ? actor_shadow_near(light, p.center, p.inside_radius) : kPointShadowNear;
         bool bound = false;
         // A part's index range [first, first + count), pushed with its texture and alpha test.
         const auto draw_range = [&](std::size_t part_index, std::uint32_t first, std::uint32_t count) {
@@ -1669,7 +1671,7 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
             const auto surface = p.surface_offset ? p.surface_offset + static_cast<std::uint32_t>(part_index) : 0u;
             ActorPush pc = actor_shadow_push(part, p.bone_offset, surface, texture_time_ms_);
             pc.tint = face;
-            pc.material.y = 0.0f; // actor_point_shadow.frag reads no opacity
+            pc.material.y = shadow_near; // the near distance, in the opacity's slot (actor_point_shadow.frag)
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
             vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
