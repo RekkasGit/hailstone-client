@@ -15,6 +15,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "app/play_stage.h"
 #include "core/frame_sections.h"
 #include "core/profile.h"
 #include "core/worker_pool.h"
@@ -49,7 +50,7 @@ TEST_CASE("Profiler: a build without it holds nothing of it") {
     CHECK_FALSE(core::profile::connected());
     static_assert(std::is_empty_v<core::profile::Zone>);
     static_assert(std::is_empty_v<core::profile::Steps>);
-    static_assert(std::is_empty_v<core::profile::Period>);
+    static_assert(std::is_empty_v<core::profile::Section>);
     CHECK_FALSE(file_holds(runtime, kSymbol));
 #endif
 }
@@ -151,12 +152,32 @@ TEST_CASE("Profiler: what the client waits for from the server") {
                              ConnectionState::InZone, ConnectionState::Camping, ConnectionState::Disconnected})
         CHECK(net::server_wait(state) == nullptr);
     CHECK(net::server_wait(ConnectionState::ZoneConnecting) == std::string_view("wait: zone server"));
-    core::profile::Period wait; // with no viewer connected none of this does anything
+    // With no viewer connected none of this does anything.
+    core::profile::Section wait(core::profile::SectionKind::ServerWait);
     wait.set(net::server_wait(ConnectionState::ZoneConnecting));
     wait.set(net::server_wait(ConnectionState::ZoneConnecting));
     wait.set(net::server_wait(ConnectionState::ZoneEntering));
     wait.set(nullptr);
     wait.set(nullptr);
+}
+
+TEST_CASE("Profiler: where the player is") {
+    using app::PlayStage;
+    // zone shown, login screen, character screen, a character on its way in
+    CHECK(app::play_stage(false, true, false, false) == PlayStage::Login);
+    CHECK(app::play_stage(false, true, false, true) == PlayStage::Login); // back from a zone
+    CHECK(app::play_stage(false, false, false, false) == PlayStage::Login); // "Logging in to ..."
+    CHECK(app::play_stage(false, false, true, false) == PlayStage::CharacterSelect);
+    CHECK(app::play_stage(false, false, true, true) == PlayStage::CharacterSelect); // the server let nobody in
+    CHECK(app::play_stage(false, false, false, true) == PlayStage::Loading);
+    CHECK(app::play_stage(true, false, false, true) == PlayStage::Zone);
+
+    CHECK(app::stage_name(PlayStage::Login, "bazaar") == "login");
+    CHECK(app::stage_name(PlayStage::CharacterSelect, "bazaar") == "character select");
+    CHECK(app::stage_name(PlayStage::Loading, "bazaar") == "loading");
+    CHECK(app::stage_name(PlayStage::Zone, "Bazaar") == "zone bazaar");
+    CHECK(app::stage_name(PlayStage::Zone, "") == "no zone");
+    CHECK(app::stage_name(PlayStage::Zone, "loading") == "zone loading"); // a zone of that name is not the load
 }
 
 TEST_CASE("GPU times: ticks placed on the CPU's clock") {

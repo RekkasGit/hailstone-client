@@ -79,6 +79,9 @@ void log_start() {
               "to it and read what the client does. It is for a developer's own use: do not share it.");
     const std::string build = std::format("Hailstone {}", build_version());
     ___tracy_emit_message_appinfo(build.data(), build.size());
+    // The rows of the sections' kinds. Tracy keeps them for a viewer that connects later.
+    ___tracy_section_setup(static_cast<std::uint16_t>(SectionKind::Stage), "%s", "Where the player is");
+    ___tracy_section_setup(static_cast<std::uint16_t>(SectionKind::ServerWait), "%s", "Waiting for the server");
     wait_for_viewer();
 }
 
@@ -163,22 +166,22 @@ Zone::~Zone() {
     ___tracy_emit_zone_end(zone);
 }
 
-void Period::set(const char* name) {
-    if (!name && !name_) return;
-    const bool viewer = connected();
-    const bool told = viewer && sent_ && connection_ == connection(); // Tracy fails on an end without its beginning
-    if (name == name_ && (told || !viewer)) return;
-    const std::int64_t now = steady_ns();
-    if (told) {
-        ___tracy_emit_frame_mark_end(name_);
-        message(Severity::Info, std::format("{}: {:.1f} ms", name_, static_cast<double>(now - start_ns_) * 1e-6));
+void Section::set(const char* name) {
+    if (!connected()) return; // what was open ended with its viewer: the next one has another connection
+    const std::uint64_t viewer = connection();
+    if (id_ != 0 && connection_ != viewer) id_ = 0; // this viewer never heard of it
+    if (id_ != 0) {
+        if (name && name_ == name) return;
+        ___tracy_section_leave(id_);
+        id_ = 0;
+        message(Severity::Info,
+                std::format("{}: {:.1f} ms", name_, static_cast<double>(steady_ns() - start_ns_) * 1e-6));
     }
-    if (name != name_) start_ns_ = now;
+    if (!name) return;
     name_ = name;
-    sent_ = name && viewer;
-    if (!sent_) return;
-    connection_ = connection();
-    ___tracy_emit_frame_mark_start(name);
+    connection_ = viewer;
+    start_ns_ = steady_ns();
+    id_ = ___tracy_section_enter(static_cast<std::uint16_t>(kind_), "%s", name);
 }
 
 } // namespace hailstone::core::profile

@@ -398,6 +398,15 @@ namespace {
 constexpr double kSettleBuildBudgetMs = 100.0;
 } // namespace
 
+void ClientApp::tell_play_section() {
+    if (!core::profile::connected()) return;
+    const bool entered = showing_box() || (conn_ && !conn_->character_name().empty());
+    const PlayStage stage = play_stage(screen_ == Screen::InGame && !zone_settling(),
+                                       screen_ == Screen::Login || screen_ == Screen::Servers,
+                                       screen_ == Screen::Characters || screen_ == Screen::Create, entered);
+    play_section_.set(stage_name(stage, loaded_zone_name_).c_str());
+}
+
 void ClientApp::begin_zone_settle() {
     auto now = Clock::now();
     if (loading_since_)

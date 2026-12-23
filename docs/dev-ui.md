@@ -1865,6 +1865,7 @@ Then start the client or the zone viewer, and connect Tracy's viewer to `127.0.0
 ```sh
 tracy-capture -a 127.0.0.1 -o hailstone.tracy -s 30     # 30 seconds
 tracy-csvexport hailstone.tracy                         # each zone's count, mean, least and most; -g: the GPU's
+tracy-csvexport -F -S hailstone.tracy                   # the frames' figures, once more for each section
 ```
 
 A build records only while a viewer is connected, so the first moments are missed even by one that waits already. To
@@ -1898,8 +1899,18 @@ What the timeline shows:
 - **Packets from the server**: each one's handling as `packet <kind>`, with the plugins' hooks on it. The names are
   those of `net/opcodes_rof2.inc`; one that is not there, such as Hailstone's own, is `packet of another kind`. Never
   what is in it.
-- **Waiting for the server**: a line of its own for each `wait: ...` (`net::server_wait`), from the frame it begins to
-  the one it ends, and a message with its length. The client works meanwhile too: what it did is in the zones below it.
+- **Sections**, stretches of many frames that the viewer's statistics, its comparison of two traces and
+  `tracy-csvexport -F -S` can be limited to. Two kinds, which overlap:
+  - *Where the player is* (`app/play_stage.h`): `login` (the login screens and the connecting up to character select,
+    also after a camp), `character select` (creation too), `loading` (from the moment a character enters or leaves a
+    zone until the loading screen goes) and `zone <short name>`. The zone viewer has its zone, and
+    `loading` when Tracy was connected before the load (`HAILSTONE_TRACY_WAIT`).
+  - *Waiting for the server*: each `wait: ...` (`net::server_wait`). The client works meanwhile too: what it did is in
+    the zones below it.
+
+  A section begins just after a frame does, so the frame in which it ends counts for both. Its exact length is in a
+  message at its end (`tracy-csvexport -m`). A viewer that connects halfway gets the section from that moment on, and
+  one still open when the capture stops runs to its end. No section names a character or a server.
 - **The start**: `client start`, `start add-ons`, `add-ons changed`, `add-on lists`, `scan Lua folder`, `load Lua
   script` and `character select scene`.
 - **Jobs**: on each worker `parallel loop`, `background task` and the scene's recording jobs under their pass's name,
@@ -1929,8 +1940,9 @@ stores your user name, your full name where the system knows it, and the compute
 messages off the timeline, but their text stays in the file.
 
 A new mark is one line, `const core::profile::Zone zone("name");` (`core/profile.h`), which is empty in every other
-build; in long code without scopes of its own `Steps` names one step after the other. Compare measurements only between
-builds with the same setting: the marks cost time while a viewer is connected.
+build; in long code without scopes of its own `Steps` names one step after the other, and `Section` is for what lasts
+many frames. Compare measurements only between builds with the same setting: the marks cost time while a viewer is
+connected.
 
 #### Lua garbage collection
 

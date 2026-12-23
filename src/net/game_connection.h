@@ -286,7 +286,7 @@ enum class ConnectionState : std::uint8_t {
 
 const char* to_string(ConnectionState state);
 
-// What the client waits for from the server in `state`, as a line on a profiler's timeline (core::profile::Period);
+// What the client waits for from the server in `state`, as a section of a profiler's timeline (core::profile::Section);
 // null: nothing. The client works in these too (ZoneEntering handles what comes in), so it is the longest it waited.
 constexpr const char* server_wait(ConnectionState state) {
     switch (state) {
@@ -4428,7 +4428,7 @@ private:
     std::vector<std::uint32_t> hook_spawns_; // the spawn ids last raised, sorted
     std::vector<std::uint32_t> hook_spawns_scratch_; // raise_hook_events' buffer for the next list
     ConnectionState state_ = ConnectionState::Idle;
-    [[no_unique_address]] core::profile::Period server_wait_;
+    [[no_unique_address]] core::profile::Section server_wait_{core::profile::SectionKind::ServerWait};
     std::string error_;
     std::string status_;
 

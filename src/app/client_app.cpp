@@ -160,6 +160,7 @@ int ClientApp::run() {
         if (display_.portable() && ui_textures_) ui_textures_->collect();
         retired_ui_textures_.reset(); // the last frame, which may have drawn it, is submitted (waits for the GPU)
         perf_ui_.begin_frame();
+        tell_play_section();
         // The frame cap (display.max_fps, --max-fps), and display.background_fps while another window has the focus:
         // below 30 there, the loop runs on at 30 a second and draws only some frames, or none (app/frame_pace.h). A
         // minimised window runs at 30 a second whatever the settings say: nothing can be drawn.

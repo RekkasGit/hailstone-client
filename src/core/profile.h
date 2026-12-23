@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace hailstone::core::profile {
@@ -67,23 +68,28 @@ private:
     std::optional<Zone> zone_;
 };
 
-// What lasts over many frames, too long for a zone: a line of its own on the timeline for each name, and a message with
-// its length at its end. One thread at a time.
-class Period {
+// What a section tells of: Tracy keeps the sections of one kind together.
+enum class SectionKind : std::uint8_t { Stage = 1, ServerWait = 2 };
+
+// A stretch of many frames, too long for a zone, that statistics and the comparison of two traces can be limited to:
+// Tracy's sections. Sections of two objects may overlap. At its end a message gives the length, which Tracy's command
+// line tools print for no section. Only what a viewer saw counts: one that connects halfway gets the section from the
+// next set on. One thread at a time.
+class Section {
 public:
-    Period() = default;
-    ~Period() { set(nullptr); }
-    Period(const Period&) = delete;
-    Period& operator=(const Period&) = delete;
-    // It is `name` (a literal, known by its address) from here on; null: nothing. Called each frame: the same name
-    // goes on, and begins again for a viewer that connected meanwhile.
+    explicit Section(SectionKind kind) : kind_(kind) {}
+    ~Section() { set(nullptr); }
+    Section(const Section&) = delete;
+    Section& operator=(const Section&) = delete;
+    // It is `name` (copied) from here on; null: nothing. Called each frame: the same name goes on.
     void set(const char* name);
 
 private:
-    const char* name_ = nullptr;
+    std::string name_;
     std::int64_t start_ns_ = 0;
     std::uint64_t connection_ = 0;
-    bool sent_ = false; // the viewer of connection_ was told the beginning
+    std::uint32_t id_ = 0; // Tracy's; 0: no section is open
+    SectionKind kind_;
 };
 
 // Takes `mutex`, with a zone `what` ("wait for ...") only when another thread has it.
@@ -138,11 +144,13 @@ public:
     void end() {}
 };
 
-class [[maybe_unused]] Period {
+enum class SectionKind : std::uint8_t { Stage = 1, ServerWait = 2 };
+
+class [[maybe_unused]] Section {
 public:
-    Period() = default;
-    Period(const Period&) = delete;
-    Period& operator=(const Period&) = delete;
+    explicit Section(SectionKind) {}
+    Section(const Section&) = delete;
+    Section& operator=(const Section&) = delete;
     void set(const char*) {}
 };
 
