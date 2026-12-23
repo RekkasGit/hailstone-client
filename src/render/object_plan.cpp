@@ -189,4 +189,21 @@ std::uint64_t object_cover_signature(std::span<const ObjectPrepared> prepared, c
     return signature;
 }
 
+
+std::uint64_t object_shadow_hash(const ObjectModel& model, const glm::mat4& transform, std::uint64_t time_ms) {
+    std::uint64_t h = reinterpret_cast<std::uintptr_t>(&model);
+    for (const auto& part : model.parts)
+        if (part.casts(false) && part.alpha_ref > 0.0f) h = (h ^ object_frame_texture(part, time_ms)) * 1099511628211ull;
+    return object_placement_hash(h, transform);
+}
+
+std::uint64_t object_shadow_signature(std::span<const ObjectPrepared> prepared, const Frustum& view,
+                                      std::uint64_t time_ms) {
+    std::uint64_t signature = 0;
+    for (const ObjectPrepared& p : prepared)
+        if (p.casts() && box_in_frustum(view, sphere_box(p.bounds.center, p.bounds.radius)))
+            signature += object_shadow_hash(*p.model, p.transform, time_ms);
+    return signature;
+}
+
 } // namespace hailstone::render

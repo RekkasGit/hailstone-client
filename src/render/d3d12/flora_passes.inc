@@ -72,10 +72,8 @@ void Renderer::prepare_flora(const Frame& frame, Slot& slot, UINT samples) {
     }
 
     // The sun's shadow: the atlas as a one-slice array, so the cascade blade_shadow picks is the host's quarter of it.
-    // Drawn when the zone or the characters cast (draw).
-    const bool actor_casters =
-        actor_supported_ && frame.actors && frame.actors->part_count && frame.actors->cascade_count;
-    ID3D12Resource* shadow = modern && (frame.effects->shadow_count || actor_casters) ? shadow_.image.Get() : nullptr;
+    // Drawn when the atlas is used (atlas_: drawn into or kept).
+    ID3D12Resource* shadow = modern && atlas_ ? shadow_.image.Get() : nullptr;
     if (!flora_shadow_made_ || shadow != flora_shadow_) {
         wait(sequence_);
         D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
@@ -92,7 +90,7 @@ void Renderer::prepare_flora(const Frame& frame, Slot& slot, UINT samples) {
 }
 
 void Renderer::draw_flora() {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& f = *flora_;
     const auto& bind = scene_bind_;
     const UINT slot = static_cast<UINT>(bind.slot - slots_.data());

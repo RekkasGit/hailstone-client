@@ -2,15 +2,24 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <format>
+#include <cmath>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "assets/texture.h"
+#include "core/file_writer.h"
+#include "core/frame_sections.h"
+#include "core/worker_pool.h"
 #include "render/device_status.h"
 #include "render/texture_prepare.h"
 
@@ -47,16 +56,107 @@ struct Resource {
 
 bool block_format(assets::PixelFormat format) { return format != assets::PixelFormat::RGBA8; }
 
+// The live resources by handle. A handle names its slot (the low 32 bits) and the slot's generation (the high ones,
+// from 1, so no handle is 0 and none comes back after its release), so finding one is an index and a compare: the
+// frame's checks and translations look up every zone run, object part, character part and draw. The interface is the
+// map's that this replaced (find/end/->first/->second), entries by pointer.
+class ResourceTable {
+public:
+    struct Entry {
+        std::uint64_t first = 0; // the handle; 0 in a free slot
+        Resource second;
+    };
+    using iterator = Entry*;
+
+    iterator end() const { return nullptr; }
+    iterator find(std::uint64_t id) {
+        const auto slot = static_cast<std::uint32_t>(id);
+        return id && slot < entries_.size() && entries_[slot].first == id ? &entries_[slot] : nullptr;
+    }
+    const Entry* find(std::uint64_t id) const { return const_cast<ResourceTable*>(this)->find(id); }
+    Resource& at(std::uint64_t id) {
+        auto* e = find(id);
+        if (!e) throw std::out_of_range("Unknown renderer handle");
+        return e->second;
+    }
+    const Resource& at(std::uint64_t id) const { return const_cast<ResourceTable*>(this)->at(id); }
+    // The new entry, valid until the next emplace.
+    iterator emplace(Resource r) {
+        std::uint32_t slot;
+        if (!free_.empty()) {
+            slot = free_.back();
+            free_.pop_back();
+        } else {
+            if (entries_.size() >= 0xffffffffu) throw std::length_error("Too many renderer resources");
+            slot = static_cast<std::uint32_t>(entries_.size());
+            entries_.emplace_back();
+            generations_.push_back(0);
+        }
+        auto& e = entries_[slot];
+        e.first = (std::uint64_t{++generations_[slot]} << 32) | slot;
+        e.second = std::move(r);
+        return &e;
+    }
+    void erase(iterator e) {
+        const auto slot = static_cast<std::uint32_t>(e->first);
+        e->first = 0;
+        e->second = {};
+        free_.push_back(slot);
+    }
+    template <class Fn> void each(Fn&& fn) {
+        for (auto& e : entries_)
+            if (e.first) fn(e.first, e.second);
+    }
+
+private:
+    std::vector<Entry> entries_;
+    std::vector<std::uint32_t> generations_;
+    std::vector<std::uint32_t> free_;
+};
+
 } // namespace
 
 struct Renderer::State {
     rhi::Backend backend;
     rhi::DeviceOptions options;
     std::unique_ptr<rhi::Device, void (*)(rhi::Device*)> device;
-    std::uint64_t next = 1;
     bool defer_recovery = false;
     std::string loss;
-    std::unordered_map<std::uint64_t, Resource> resources;
+    std::uint64_t shadow_epoch = 0; // Renderer::shadow_epoch
+    // The module's kept HUD (Renderer::hud_cache_valid): painted, at this size, on this device.
+    bool hud_valid = false;
+    std::uint32_t hud_width = 0, hud_height = 0;
+    PresentStats presents; // since the last take_present_stats
+    // dump_next_frame's request, taken by the next present.
+    std::filesystem::path dump_folder;
+    std::vector<std::string> dump_header;
+    // set_gpu_timing, the module's last table, and the sections made from it with their names kept.
+    bool gpu_timing = false;
+    std::uint32_t gpu_skip = 0; // set_gpu_skip
+    rhi::GpuPasses gpu_passes;
+    std::uint64_t gpu_passes_seen = 0, gpu_serial = 0;
+    std::vector<GpuSection> gpu_sections;
+    std::set<std::string, std::less<>> gpu_names;
+    // A new table from the module (gpu_passes' serial changed): its passes as sections, each name kept in gpu_names.
+    void take_gpu_passes() {
+        const auto& t = gpu_passes;
+        if (t.serial == gpu_passes_seen || !t.count) return;
+        gpu_passes_seen = t.serial;
+        gpu_sections.clear();
+        for (std::uint32_t i = 0; i < std::min(t.count, rhi::GpuPasses::kMax); ++i) {
+            const std::string_view name(t.names[i], strnlen_bounded(t.names[i], rhi::GpuPasses::kNameBytes));
+            auto it = gpu_names.find(name);
+            if (it == gpu_names.end()) it = gpu_names.emplace(name).first;
+            gpu_sections.push_back({it->c_str(), std::isfinite(t.ms[i]) ? std::max(t.ms[i], 0.0f) : 0.0f});
+        }
+        ++gpu_serial;
+    }
+    static std::size_t strnlen_bounded(const char* text, std::size_t most) {
+        std::size_t n = 0;
+        while (n < most && text[n]) ++n;
+        return n;
+    }
+    ResourceTable resources;
     std::vector<rhi::Draw> commands;
 
     State(const rhi::Backend& b, const rhi::DeviceOptions& opts)
@@ -117,7 +217,7 @@ struct Renderer::State {
     // As add, but uploading `bytes` without keeping them (a frame's vertices).
     std::uint64_t add_unkept(Resource r, std::span<const std::byte> bytes) {
         if (!device && loss.empty()) throw DeviceLost("Renderer device is unavailable");
-        auto it = resources.emplace(next++, std::move(r)).first;
+        auto it = resources.emplace(std::move(r));
         if (!loss.empty()) return it->first;
         rhi::Error error{};
         it->second.native = device->buffer(device->self, it->second.kind, bytes.data(), bytes.size(), error).id;
@@ -136,6 +236,8 @@ struct Renderer::State {
     void create() {
         // Release the old swapchain before creating another for the same window. Publish the
         // new device only after every live handle has been restored, including a failed upload.
+        ++shadow_epoch; // a new device keeps nothing an earlier frame drew
+        hud_valid = false;
         device.reset();
         rhi::Error error{};
         decltype(device) replacement(backend.create(options, error), backend.destroy);
@@ -143,19 +245,18 @@ struct Renderer::State {
         if (!replacement->buffer || !replacement->texture || !replacement->release_buffer ||
             !replacement->release_texture || !replacement->submit)
             throw std::runtime_error("Incomplete renderer device");
-        for (auto& [id, r] : resources) {
-            (void)id;
+        resources.each([&](std::uint64_t, Resource& r) {
             rhi::Error replay{};
             upload(*replacement, r, replay);
             if (!r.native) fail("Restoring renderer resource", replay);
-        }
+        });
         device = std::move(replacement);
         loss.clear();
     }
 
     std::uint64_t add(Resource r) {
         if (!device && loss.empty()) throw DeviceLost("Renderer device is unavailable");
-        auto it = resources.emplace(next++, std::move(r)).first;
+        auto it = resources.emplace(std::move(r));
         // Keep building the logical scene after a loss. The next restart
         // uploads all live handles, including the rest of this zone load.
         if (!loss.empty()) return it->first;
@@ -314,7 +415,7 @@ struct Renderer::State {
             (z.motions && (!z.motion_bytes || z.motion_bytes % 16)) || !z.textures || !z.texture_count ||
             z.texture_count > Z::kMaxTextures || z.opaque_at > draws || z.translucent_at > draws ||
             z.opaque_at > z.translucent_at || !range(z.opaque) || !range(z.translucent) || !range(z.mirror) ||
-            z.water_copies > 1 || z.cascade_count > Z::kMaxCascades || (z.mirror.count && !effects) ||
+            !range(z.depth) || z.colour_after_opaque > 1 || (z.depth.count && !effects) || z.water_copies > 1 || z.cascade_count > Z::kMaxCascades || (z.mirror.count && !effects) ||
             z.mirror_slot >= z.texture_count || (z.cascade_count && (!effects || !effects->shadow_size)) ||
             (z.cascade_count && (!z.caster_scene || !z.caster_scene_bytes || z.caster_scene_bytes % 16 ||
                                  z.caster_scene_bytes > Z::kMaxSceneBytes)))
@@ -342,7 +443,7 @@ struct Renderer::State {
         const auto indices = x->data.size() / sizeof(std::uint32_t);
         for (std::uint32_t i = 0; i < z.run_count; ++i) {
             const auto& r = z.runs[i];
-            if (r.pass > 2 || r.two_sided > 1 || r.front_ccw > 1 || !r.instance_count ||
+            if (r.pass >= rhi::kZonePasses || r.two_sided > 1 || r.front_ccw > 1 || !r.instance_count ||
                 std::uint64_t{r.first_index} + r.index_count > indices ||
                 std::uint64_t{r.first_instance} + r.instance_count > instances)
                 return false;
@@ -355,10 +456,61 @@ struct Renderer::State {
                 }
             }
         }
-        return true;
+        // The pre-pass's runs draw depth alone, and only they; a scene's run draws colour.
+        const auto passes = [&](const rhi::ZoneRange& r, bool depth) {
+            for (std::uint32_t i = r.first; i < r.first + r.count; ++i) {
+                const auto pass = z.runs[i].pass;
+                if ((pass == rhi::kZonePassDepth || pass == rhi::kZonePassDepthSolid) != depth) return false;
+            }
+            return true;
+        };
+        return passes(z.depth, true) && passes(z.opaque, false) && passes(z.translucent, false);
     }
 
     // The objects' parts, buffers and textures, as the device names them, after the checks present made.
+    // The particles' textures, as the device names them (the vertices and runs go as they are).
+    rhi::Particles particle_commands{};
+    std::vector<rhi::Texture> particle_textures;
+    const rhi::Particles* record(const rhi::Particles* particles) {
+        if (!particles || !particles->stream_count) return nullptr;
+        particle_commands = *particles;
+        particle_textures.assign(particles->textures, particles->textures + particles->texture_count);
+        for (auto& texture : particle_textures) texture.id = resources.at(texture.id).native;
+        particle_commands.textures = particle_textures.data();
+        return &particle_commands;
+    }
+
+    // Whether `p` is a frame's particles the device can draw: its textures live, its runs within the vertices (whole
+    // triangles) and its streams within the runs and the draws, and every vertex's texture slot within the textures.
+    static bool valid_slots(const rhi::Particles& p) {
+        const auto* bytes = static_cast<const std::byte*>(p.vertices);
+        for (std::uint32_t i = 0; i < p.vertex_count; ++i) {
+            std::uint32_t texture;
+            std::memcpy(&texture, bytes + std::size_t{i} * rhi::Particles::kVertexBytes + 36, sizeof(texture));
+            if ((texture & 0x0fffffffu) >= p.texture_count) return false;
+        }
+        return true;
+    }
+    bool valid(const rhi::Particles& p, std::size_t draws) const {
+        using P = rhi::Particles;
+        if (p.stream_count > P::kMaxStreams || !p.vertices || !p.vertex_count || p.vertex_count > P::kMaxVertices ||
+            !p.runs || !p.run_count || !p.textures || !p.texture_count || p.texture_count > P::kMaxTextures)
+            return false;
+        for (std::uint32_t i = 0; i < p.run_count; ++i) {
+            const auto& r = p.runs[i];
+            if (r.pass > 2 || r.count % 3 || std::uint64_t{r.first} + r.count > p.vertex_count) return false;
+        }
+        for (std::uint32_t i = 0; i < p.stream_count; ++i) {
+            const auto& stream = p.streams[i];
+            if (stream.draw_at > draws || std::uint64_t{stream.first_run} + stream.run_count > p.run_count) return false;
+        }
+        for (std::uint32_t i = 0; i < p.texture_count; ++i) {
+            const auto it = resources.find(p.textures[i].id);
+            if (it == resources.end() || !it->second.width) return false;
+        }
+        return valid_slots(p);
+    }
+
     rhi::Objects object_commands{};
     std::vector<rhi::ObjectPart> object_parts;
     std::vector<rhi::Texture> object_textures;
@@ -479,6 +631,44 @@ std::string_view Renderer::name() const { return state_->backend.name; }
 bool Renderer::draws_actors() const { return (state_->backend.features & rhi::kDrawsActors) != 0; }
 bool Renderer::draws_zone() const { return (state_->backend.features & rhi::kDrawsZone) != 0; }
 bool Renderer::draws_objects() const { return (state_->backend.features & rhi::kDrawsObjects) != 0; }
+bool Renderer::draws_particles() const { return (state_->backend.features & rhi::kDrawsParticles) != 0; }
+bool Renderer::caches_hud() const { return (state_->backend.features & rhi::kCachesHud) != 0; }
+bool Renderer::hud_cache_valid() const { return state_->hud_valid; }
+void Renderer::invalidate_hud_cache() { state_->hud_valid = false; }
+PresentStats Renderer::take_present_stats() { return std::exchange(state_->presents, {}); }
+
+void Renderer::dump_next_frame(std::filesystem::path folder, std::vector<std::string> header) {
+    state_->dump_folder = std::move(folder);
+    state_->dump_header = std::move(header);
+}
+
+bool Renderer::dump_pending() const { return !state_->dump_folder.empty(); }
+
+void Renderer::dump_note(std::string line) {
+    if (!state_->dump_folder.empty()) state_->dump_header.push_back(std::move(line));
+}
+void Renderer::set_gpu_timing(bool on) { state_->gpu_timing = on; }
+void Renderer::set_gpu_skip(std::uint32_t passes) { state_->gpu_skip = passes; }
+std::uint32_t Renderer::gpu_skip() const { return state_->gpu_skip; }
+std::span<const std::pair<std::string_view, std::uint32_t>> Renderer::gpu_skip_names() {
+    static constexpr std::array<std::pair<std::string_view, std::uint32_t>, 11> kNames{{
+        {"actors", rhi::kSkipActors},       {"actor_shadows", rhi::kSkipActorShadows},
+        {"actor_mirror", rhi::kSkipActorMirror}, {"sky", rhi::kSkipSky},
+        {"clouds", rhi::kSkipClouds},       {"zone", rhi::kSkipZone},
+        {"objects", rhi::kSkipObjects},     {"flora", rhi::kSkipFlora},
+        {"particles", rhi::kSkipParticles}, {"shadows", rhi::kSkipShadows},
+        {"reflection", rhi::kSkipReflection}}};
+    return kNames;
+}
+std::uint32_t Renderer::gpu_skip_bit(std::string_view name) {
+    for (const auto& [n, bit] : gpu_skip_names())
+        if (n == name) return bit;
+    return 0;
+}
+std::span<const GpuSection> Renderer::gpu_sections() const { return state_->gpu_sections; }
+std::uint64_t Renderer::gpu_sections_serial() const { return state_->gpu_serial; }
+bool Renderer::keeps_shadows() const { return (state_->backend.features & rhi::kKeepsShadows) != 0; }
+std::uint64_t Renderer::shadow_epoch() const { return state_->shadow_epoch; }
 
 rhi::Buffer Renderer::buffer(rhi::BufferKind kind, std::span<const std::byte> bytes) {
     if (bytes.empty()) throw std::invalid_argument("Empty renderer buffer");
@@ -538,13 +728,16 @@ rhi::Texture Renderer::material_texture(std::uint32_t width, std::uint32_t heigh
     r.data.assign(rgba.begin(), rgba.end());
     return {state_->add(std::move(r))};
 }
-rhi::Texture Renderer::image(const assets::Image& image) {
+rhi::Texture Renderer::image(const assets::Image& image) { return this->image(assets::Image(image)); }
+rhi::Texture Renderer::image(assets::Image&& image) {
     if (!texture_image_complete(image)) throw std::invalid_argument("Incomplete renderer image");
     static_assert(static_cast<std::uint32_t>(assets::PixelFormat::BC7) == static_cast<std::uint32_t>(rhi::TextureFormat::BC7));
     Resource r;
     r.width = image.width;
     r.height = image.height;
-    r.image = image;
+    // Moved, not copied: a character's or a zone's textures with their mips are megabytes, uploaded on the frame's
+    // thread (the module copies them once more into its upload memory).
+    r.image = std::move(image);
     return {state_->add(std::move(r))};
 }
 bool Renderer::has_texture(rhi::Texture texture) const {
@@ -567,17 +760,33 @@ void Renderer::restart(bool vsync) {
 }
 
 void Renderer::defer_recovery() { state_->defer_recovery = true; }
+void Renderer::wait_frame() {
+    auto& s = *state_;
+    if (s.device && s.loss.empty() && s.device->wait_frame) s.device->wait_frame(s.device->self);
+}
 const std::string& Renderer::device_lost_reason() const { return state_->loss; }
 
 bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<const rhi::Draw> draws,
                        const float (&clear)[4], std::span<std::uint8_t> capture, const rhi::Effects* effects,
                        const rhi::Rings* rings, const rhi::Flora* flora, const rhi::Actors* actors,
-                       const rhi::Zone* zone, const rhi::Objects* objects) {
+                       const rhi::Zone* zone, const rhi::Objects* objects, const rhi::Particles* particles,
+                       const rhi::Hud& hud) {
+    auto& s = *state_;
+    // A frame that was not drawn (no surface, refused, lost) leaves the atlas without what the host planned for it.
+    struct Drawn {
+        State& state;
+        bool ok = false;
+        ~Drawn() {
+            if (ok) return;
+            ++state.shadow_epoch;
+            state.hud_valid = false;
+        }
+    } drawn{s};
     if (!width || !height) return false;
+    const auto checking = std::chrono::steady_clock::now();
     if (draws.size() > std::numeric_limits<std::uint32_t>::max() ||
         (!capture.empty() && capture.size() != image_bytes(width, height)))
         throw std::invalid_argument("Invalid renderer frame size");
-    auto& s = *state_;
     s.options.width = width;
     s.options.height = height;
     rhi::Frame frame{};
@@ -585,6 +794,8 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         const auto prefix = std::uint64_t{effects->shadow_count} + effects->reflection_count;
         if (prefix > draws.size() || (effects->shadow_count && !effects->shadow_size) || effects->shadow_size > 4096)
             throw std::invalid_argument("Invalid renderer pass range");
+        if (effects->shadow_keep && (!keeps_shadows() || effects->shadow_keep > 15 || !effects->shadow_size))
+            throw std::invalid_argument("Invalid renderer kept cascades");
         bool overlay = false;
         for (std::size_t i = 0; i < draws.size(); ++i) {
             const auto blend = draws[i].blend;
@@ -614,6 +825,21 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         throw std::invalid_argument("Invalid renderer zone");
     if (objects && objects->part_count && (!draws_objects() || !s.valid(*objects, draws.size(), effects)))
         throw std::invalid_argument("Invalid renderer objects");
+    if (particles && particles->stream_count && (!draws_particles() || !s.valid(*particles, draws.size())))
+        throw std::invalid_argument("Invalid renderer particles");
+    if (hud.mode != rhi::kHudDirect) {
+        // The HUD's draws are UI overlays, and so is everything after them (the live foreground).
+        bool valid = caches_hud() && hud.mode <= rhi::kHudReuse && hud.first <= draws.size() &&
+                     std::uint64_t{hud.first} + hud.count <= draws.size() && (hud.mode == rhi::kHudRepaint || !hud.count);
+        for (std::size_t i = hud.first; valid && i < draws.size(); ++i) valid = draws[i].blend == rhi::Blend::Overlay;
+        if (!valid) throw std::invalid_argument("Invalid renderer HUD");
+    }
+    frame.hud = hud;
+    if (hud.mode == rhi::kHudReuse && (!s.hud_valid || s.hud_width != width || s.hud_height != height)) {
+        // Nothing kept to show (a new device, a failed frame, another size): no HUD this frame, the next repaints.
+        frame.hud.mode = rhi::kHudDirect;
+        s.hud_valid = false;
+    }
     frame.effects = effects;
     frame.rings = rings && rings->count ? rings : nullptr;
     frame.msaa = msaa_;
@@ -621,7 +847,56 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
     frame.height = height;
     std::copy_n(clear, 4, frame.clear);
     frame.capture = capture.empty() ? nullptr : capture.data();
+    // The frame's workers (core/worker_pool.h), for the module's recording.
+    if (const core::WorkerPool* pool = core::workers(); pool && pool->workers() > 0) {
+        frame.parallel = [](void*, std::uint32_t count, void (*job)(void*, std::uint32_t), void* data) {
+            core::parallel_for(count, 1, [&](std::size_t begin, std::size_t end) {
+                for (std::size_t i = begin; i < end; ++i) job(data, static_cast<std::uint32_t>(i));
+            });
+        };
+        frame.parallel_lanes = pool->workers() + 1;
+    }
     frame.count = static_cast<std::uint32_t>(draws.size());
+    float timings[rhi::kTimings]{};
+    frame.timings = timings;
+    if (s.gpu_timing) frame.gpu_passes = &s.gpu_passes;
+    frame.skip = s.gpu_skip;
+    // dump_next_frame: this frame's log and images, written once submit has returned.
+    struct Dump {
+        std::filesystem::path folder;
+        std::string text;
+    } dump;
+    rhi::FrameDump dump_calls;
+    if (!s.dump_folder.empty()) {
+        dump.folder = std::exchange(s.dump_folder, {});
+        for (const auto& line : std::exchange(s.dump_header, {})) dump.text += line + '\n';
+        dump_calls.context = &dump;
+        dump_calls.line = [](void* context, const char* text, std::uint64_t size) {
+            auto& d = *static_cast<Dump*>(context);
+            d.text.append(text, static_cast<std::size_t>(size));
+            d.text += '\n';
+        };
+        dump_calls.image = [](void* context, const char* name, std::uint32_t w, std::uint32_t h, const float* rows,
+                              std::uint32_t pitch) {
+            auto& d = *static_cast<Dump*>(context);
+            if (!name || !rows || !w || !h || pitch < w) return;
+            std::string bytes(static_cast<std::size_t>(w) * h * sizeof(float), '\0');
+            for (std::uint32_t y = 0; y < h; ++y)
+                std::memcpy(bytes.data() + static_cast<std::size_t>(y) * w * sizeof(float),
+                            rows + static_cast<std::size_t>(y) * pitch, static_cast<std::size_t>(w) * sizeof(float));
+            const std::string file = std::string(name) + ".f32";
+            d.text += std::format("image {} {} {} {}\n", name, w, h, file);
+            core::file_writer().replace(d.folder / file, std::move(bytes));
+        };
+        frame.dump = &dump_calls;
+    }
+    // The log once the frame is done, whatever became of it.
+    struct WriteDump {
+        Dump& dump;
+        ~WriteDump() {
+            if (!dump.folder.empty()) core::file_writer().replace(dump.folder / "frame.txt", std::move(dump.text));
+        }
+    } write_dump{dump};
     for (int attempt = 0;; ++attempt) {
         if (!s.loss.empty()) throw DeviceLost(s.loss);
         if (!s.device) throw DeviceLost("Renderer device is unavailable");
@@ -631,9 +906,53 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         frame.actors = s.record(actors);
         frame.zone = s.record(zone);
         frame.objects = s.record(objects);
+        frame.particles = s.record(particles);
         rhi::Error error{};
+        const auto submitting = std::chrono::steady_clock::now();
         const auto result = s.device->submit(s.device->self, frame, error);
-        if (result == rhi::Status::Ok) return true;
+        if (result == rhi::Status::Ok) {
+            drawn.ok = true;
+            if (frame.hud.mode == rhi::kHudRepaint) {
+                s.hud_valid = true;
+                s.hud_width = width;
+                s.hud_height = height;
+            }
+            // /perf's frame sections (core/frame_sections.h): the host's checks and translation, then the module's.
+            namespace sections = core::frame_sections;
+            sections::add("renderer checks", std::chrono::duration<float, std::milli>(submitting - checking).count());
+            sections::add("module wait for GPU", timings[rhi::kTimingWait]);
+            sections::add("module prepare", timings[rhi::kTimingPrepare]);
+            sections::add("module record", timings[rhi::kTimingRecord]);
+            sections::add("module execute and present", timings[rhi::kTimingPresent]);
+            if (timings[rhi::kTimingGpu] > 0.0f) sections::add("module GPU frame", timings[rhi::kTimingGpu]);
+            if (frame.gpu_passes) s.take_gpu_passes();
+            if (const float interval = timings[rhi::kTimingInterval]; interval > 0.0f) {
+                auto& p = s.presents;
+                ++p.presents;
+                ++p.intervals[std::min<std::size_t>(PresentStats::kBuckets - 1, static_cast<std::size_t>(interval * 10.0f))];
+                p.total_ms += interval;
+                p.slowest_ms = std::max(p.slowest_ms, interval);
+                if (timings[rhi::kTimingRefreshes] > 1.01f) ++p.held;
+                p.most_refreshes = std::max(p.most_refreshes, timings[rhi::kTimingRefreshes]);
+                p.gpu_slowest_ms = std::max(p.gpu_slowest_ms, timings[rhi::kTimingGpu]);
+                // Among the slowest, in order: what this frame's submit spent its time on.
+                const PresentStats::Slow slow{interval, timings[rhi::kTimingWait], timings[rhi::kTimingPrepare],
+                                              timings[rhi::kTimingRecord], timings[rhi::kTimingPresent],
+                                              timings[rhi::kTimingGpu], timings[rhi::kTimingRefreshes]};
+                auto at = p.slow_count;
+                while (at > 0 && p.slowest[at - 1].interval < interval) --at;
+                if (at < PresentStats::kSlowest) {
+                    const auto last = std::min(p.slow_count, PresentStats::kSlowest - 1);
+                    for (auto i = last; i > at; --i) p.slowest[i] = p.slowest[i - 1];
+                    p.slowest[at] = slow;
+                    p.slow_count = std::min(p.slow_count + 1, PresentStats::kSlowest);
+                }
+            }
+            // Not milliseconds: the display's refreshes per shown frame, beside the times (its slowest: the worst).
+            if (timings[rhi::kTimingRefreshes] > 0.0f)
+                sections::add("module refreshes per shown frame (count)", timings[rhi::kTimingRefreshes]);
+            return true;
+        }
         if (result == rhi::Status::Skip) return false;
         if (result != rhi::Status::DeviceLost) fail("Presenting renderer frame", error);
         if (s.defer_recovery) s.loss = "Device lost presenting renderer frame";

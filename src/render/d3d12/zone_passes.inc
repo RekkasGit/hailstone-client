@@ -8,7 +8,7 @@
 
 void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     zone_ = nullptr;
-    zone_opaque_drawn_ = zone_copied_ = zone_translucent_drawn_ = false;
+    zone_opaque_drawn_ = zone_colour_drawn_ = zone_copied_ = zone_translucent_drawn_ = false;
     const Zone* z = frame.zone;
     if (!z || !z->run_count) return;
     if (!actor_supported_) {
@@ -35,7 +35,8 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
         z->scene_bytes > Zone::kMaxSceneBytes || (z->motions && (!z->motion_bytes || z->motion_bytes % 16)) ||
         !z->textures || !z->texture_count || z->texture_count > Zone::kMaxTextures || z->opaque_at > frame.count ||
         z->translucent_at > frame.count || z->opaque_at > z->translucent_at || !range(z->opaque) ||
-        !range(z->translucent) || !range(z->mirror) || z->cascade_count > Zone::kMaxCascades ||
+        !range(z->translucent) || !range(z->mirror) || !range(z->depth) || z->colour_after_opaque > 1 ||
+        (z->depth.count && !frame.effects) || z->cascade_count > Zone::kMaxCascades ||
         (z->mirror.count && !frame.effects) || z->mirror_slot >= z->texture_count ||
         (z->cascade_count && (!frame.effects || !frame.effects->shadow_size || !z->caster_scene ||
                               !z->caster_scene_bytes || z->caster_scene_bytes % 16 ||
@@ -51,7 +52,7 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     const UINT64 instance_count = instances.size / Zone::kInstanceBytes;
     for (UINT i = 0; i < z->run_count; ++i) {
         const auto& run = z->runs[i];
-        if (run.pass > 2 || run.two_sided > 1 || run.front_ccw > 1 || !run.instance_count || UINT64{run.first_index} + run.index_count > indices.size / sizeof(UINT) ||
+        if (run.pass >= kZonePasses || run.two_sided > 1 || run.front_ccw > 1 || !run.instance_count || UINT64{run.first_index} + run.index_count > indices.size / sizeof(UINT) ||
             UINT64{run.first_instance} + run.instance_count > instance_count)
             fail("invalid zone run");
     }
@@ -64,22 +65,14 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     }
 
     const bool modern = frame.effects != nullptr;
-    for (const auto* r : {&z->opaque, &z->translucent})
+    for (const auto* r : {&z->opaque, &z->translucent, &z->depth})
         for (UINT i = r->first; i < r->first + r->count; ++i)
             zone_pipelines_.ensure(device_.Get(), z->runs[i].pass, modern, samples, ZonePipelines::cull(z->runs[i]));
     if (z->cascade_count) zone_pipelines_.ensure_shadow(device_.Get());
-    if (z->mirror.count) zone_pipelines_.ensure_mirror(device_.Get());
+    for (UINT i = z->mirror.first; i < z->mirror.first + z->mirror.count; ++i)
+        zone_pipelines_.ensure_mirror(device_.Get(), ZonePipelines::cull(z->runs[i]));
     if (z->water_copies && z->translucent.count) {
-        filters_.ensure(device_.Get(), pipelines_, samples > 1 ? DepthCopyMs : DepthCopy);
-        auto& copy = post_.images[ZoneDepth];
-        if (!copy.image) {
-            auto desc = image_desc(width_, height_, DXGI_FORMAT_R32_FLOAT);
-            desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-            copy.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-            copy.attachment = attachment(rtv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kFrames + 3 + ZoneDepth);
-            device_->CreateRenderTargetView(copy.image.Get(), nullptr, copy.attachment);
-            copy.sample = sample(copy.image.Get(), DXGI_FORMAT_R32_FLOAT, kViewCount + static_cast<UINT>(ZoneDepth));
-        }
+        ensure_depth_copy(samples);
         if (samples == 1 && !water_copy_.image && !water_copy_failed_) {
             const auto desc = image_desc(width_, height_, kHdr);
             water_copy_.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -164,8 +157,7 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     // t0..t4 space2: the sun's atlas as a one-slice array, the copies (colour: the 1x copy or the multisampled
     // scene's resolve; depth: reverse Z), the water map and the lights' cubes (none here).
     const UINT copies = first + ZonePipelines::kGridViews;
-    const bool shadowed = modern && (frame.effects->shadow_count || z->cascade_count ||
-                                     (frame.actors && frame.actors->cascade_count));
+    const bool shadowed = modern && atlas_;
     image_view(shadowed ? shadow_.image.Get() : nullptr, DXGI_FORMAT_R32_FLOAT, copies, true);
     ID3D12Resource* color = z->water_copies ? (samples > 1 ? scene_.image.Get() : water_copy_.image.Get()) : nullptr;
     image_view(color, kHdr, copies + 1, false);
@@ -217,7 +209,7 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
 
 // The zone's root signature, tables, Scene block (`casters`: the cascades' runs' block) and buffers.
 void Renderer::bind_zone(const Slot& slot, bool casters) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& z = *zone_;
     const UINT index = static_cast<UINT>(&slot - slots_.data());
     const auto gpu = [&](UINT at) {
@@ -247,16 +239,18 @@ void Renderer::bind_zone(const Slot& slot, bool casters) {
 }
 
 // `range`'s runs, each with its pipeline (`pipeline` for all of them when given) and its push block.
-void Renderer::draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipeline, bool modern, UINT samples) {
-    auto* cmd = commands_.Get();
+void Renderer::draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipeline, bool modern, UINT samples,
+                              bool mirror) {
+    auto* cmd = list();
     const auto& z = *zone_;
     ID3D12PipelineState* bound = nullptr;
     for (UINT i = range.first; i < range.first + range.count; ++i) {
         const auto& run = z.runs[i];
         if (!run.index_count) continue;
+        const UINT culling = ZonePipelines::cull(run);
         auto* program = pipeline ? pipeline
-                                 : zone_pipelines_.programs[ZonePipelines::slot(run.pass, modern, samples,
-                                                                                ZonePipelines::cull(run))]
+                        : mirror ? zone_pipelines_.mirror[culling].Get()
+                                 : zone_pipelines_.programs[ZonePipelines::slot(run.pass, modern, samples, culling)]
                                        .Get();
         if (program != bound) {
             cmd->SetPipelineState(program);
@@ -269,7 +263,7 @@ void Renderer::draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipel
 
 // The scene's runs at a hook (scene_hooks): the opaque or the translucent ones, into the scene's targets.
 void Renderer::draw_zone(const ZoneRange& range) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& bind = scene_bind_;
     const D3D12_VIEWPORT viewport{0, 0, static_cast<float>(width_), static_cast<float>(height_), 0, 1};
     const D3D12_RECT full{0, 0, static_cast<LONG>(width_), static_cast<LONG>(height_)};
@@ -285,12 +279,11 @@ void Renderer::draw_zone(const ZoneRange& range) {
 // (the ring snapshot's filter). For a perspective projection 1 - d is the reversed depth of the same near and far
 // planes, which zone.frag's view_depth reads.
 void Renderer::copy_zone_scene() {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& bind = scene_bind_;
-    const auto& depth = *bind.depth;
+    dump_image("depth_before_copy", bind.depth->image.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
     constexpr auto sampled = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     constexpr auto render = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    constexpr auto depth_write = D3D12_RESOURCE_STATE_DEPTH_WRITE;
     cmd->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
     if (bind.samples > 1) {
         auto* source = ms_color_.image.Get();
@@ -306,6 +299,33 @@ void Renderer::copy_zone_scene() {
         transition(cmd, water_copy_.image.Get(), D3D12_RESOURCE_STATE_COPY_DEST, sampled);
         transition(cmd, scene_.image.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, render);
     }
+    dump_image("zone_depth_before", post_.images[ZoneDepth].image.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    copy_scene_depth();
+    dump_image("zone_depth_copy", post_.images[ZoneDepth].image.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+}
+
+// The opaque scene's depth as reverse Z (rhi_reverse.frag) in ZoneDepth, the copy the zone's water and the particles
+// read (Vulkan's begin_translucent copy): its image before the frame, then the copy at the first place that needs it.
+void Renderer::ensure_depth_copy(UINT samples) {
+    filters_.ensure(device_.Get(), pipelines_, samples > 1 ? DepthCopyMs : DepthCopy);
+    auto& copy = post_.images[ZoneDepth];
+    if (copy.image) return;
+    auto desc = image_desc(width_, height_, DXGI_FORMAT_R32_FLOAT);
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    copy.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    copy.attachment = attachment(rtv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kFrames + 3 + ZoneDepth);
+    device_->CreateRenderTargetView(copy.image.Get(), nullptr, copy.attachment);
+    copy.sample = sample(copy.image.Get(), DXGI_FORMAT_R32_FLOAT, kViewCount + static_cast<UINT>(ZoneDepth));
+}
+
+void Renderer::copy_scene_depth() {
+    auto* cmd = list();
+    const auto& bind = scene_bind_;
+    const auto& depth = *bind.depth;
+    constexpr auto sampled = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    constexpr auto render = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    constexpr auto depth_write = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    cmd->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
     auto& copy = post_.images[ZoneDepth];
     transition(cmd, depth.image.Get(), depth_write, sampled);
     transition(cmd, copy.image.Get(), sampled, render);
@@ -313,15 +333,27 @@ void Renderer::copy_zone_scene() {
     filters_.draw(cmd, bind.samples > 1 ? DepthCopyMs : DepthCopy, copy.attachment, width_, height_, push, depth.sample);
     transition(cmd, copy.image.Get(), render, sampled);
     transition(cmd, depth.image.Get(), sampled, depth_write);
+    depth_copied_ = true;
+    if (dump_) {
+        const auto d = depth.image->GetDesc();
+        const auto c = copy.image->GetDesc();
+        dump_line(std::format("copy_scene_depth (list {}): from depth {} ({}x{} format {}, view {}) into ZoneDepth {} "
+                              "({}x{} format {}, target {}), filter {}, pipeline {}",
+                              run_order_.size(), static_cast<const void*>(depth.image.Get()), d.Width, d.Height,
+                              static_cast<int>(d.Format), depth.sample.ptr, static_cast<const void*>(copy.image.Get()),
+                              c.Width, c.Height, static_cast<int>(c.Format), copy.attachment.ptr,
+                              bind.samples > 1 ? "DepthCopyMs" : "DepthCopy",
+                              static_cast<const void*>(filters_.programs[bind.samples > 1 ? DepthCopyMs : DepthCopy].Get())));
+    }
 }
 
 // The casters into the sun's atlas, after the world's draws there and before the characters': each cascade within
 // its scissor (zone_shadow.vert takes the cascade's matrix from the Scene block, moved into its quarter by the host).
-void Renderer::draw_zone_shadows(const Slot& slot) {
-    auto* cmd = commands_.Get();
+void Renderer::draw_zone_shadows(const Slot& slot, UINT first, UINT count) {
+    auto* cmd = list();
     const auto& z = *zone_;
     bind_zone(slot, true);
-    for (UINT c = 0; c < z.cascade_count; ++c) {
+    for (UINT c = first; c < std::min(z.cascade_count, first + count); ++c) {
         const auto& cascade = z.cascades[c];
         if (!cascade.runs.count || !cascade.width || !cascade.height) continue;
         const auto x = static_cast<LONG>(cascade.x), y = static_cast<LONG>(cascade.y);
@@ -333,10 +365,10 @@ void Renderer::draw_zone_shadows(const Slot& slot) {
 
 // The reflection, after the world's reflected draws and before the characters', into the mirror's targets as bound.
 void Renderer::draw_zone_mirror(const Slot& slot) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const D3D12_RECT full{0, 0, static_cast<LONG>(std::max(1u, width_ / 2)),
                           static_cast<LONG>(std::max(1u, height_ / 2))};
     cmd->RSSetScissorRects(1, &full);
     bind_zone(slot, false);
-    draw_zone_runs(zone_->mirror, zone_pipelines_.mirror.Get(), true, 1);
+    draw_zone_runs(zone_->mirror, nullptr, true, 1, true);
 }

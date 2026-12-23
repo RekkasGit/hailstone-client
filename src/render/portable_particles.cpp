@@ -12,11 +12,14 @@
 
 #include "core/game_dir.h"
 #include "core/latest_jobs.h"
+#include "core/worker_pool.h"
 #include "game/particles.h"
 #include "render/culling.h"
 #include "render/particle_geometry.h"
 #include "render/particle_textures.h"
+#include "render/portable_particle_frame.h"
 #include "render/renderer.h"
+#include "render/texture_prepare.h"
 
 namespace hailstone::render {
 namespace {
@@ -25,11 +28,15 @@ constexpr std::size_t kMaxQuads = kMaxParticleQuads;
 
 struct Sprite {
     rhi::Texture texture;
+    std::uint32_t slot = 0; // in the module's table (texture_table); 0: none (slot 0 is white)
     glm::vec3 color{};
     glm::vec2 inset{};
     bool bmp = false;
     bool smoke = false;
 };
+
+// Quads per chunk on the workers: a quad is a few dozen operations, so a chunk is worth handing over at this many.
+constexpr std::size_t kQuadGrain = 512;
 
 struct Item {
     float dist2;
@@ -50,7 +57,8 @@ std::uint8_t channel(float x) {
     return static_cast<std::uint8_t>(std::lround(std::min(1.0f, x) * 255.0f));
 }
 
-bool quad(const Item& item, const Camera& camera, bool modern, std::vector<rhi::Vertex>& vertices) {
+// Writes the item's four corners at `out`; false (and `out` untouched) when it shows nothing.
+bool quad(const Item& item, const Camera& camera, bool modern, rhi::Vertex* out) {
     const auto& p = *item.particle;
     const auto& d = *item.definition;
     const auto& sprite = *item.sprite;
@@ -95,7 +103,7 @@ bool quad(const Item& item, const Camera& camera, bool modern, std::vector<rhi::
         // The shared sampler repeats. Keep clamp-only sprites within the edge texels.
         if (!(d.wrap & 1u)) coord.x = std::clamp(coord.x, sprite.inset.x, 1.0f - sprite.inset.x);
         if (!(d.wrap & 2u)) coord.y = std::clamp(coord.y, sprite.inset.y, 1.0f - sprite.inset.y);
-        vertices.push_back({v.x, v.y, v.z, coord.x, coord.y, r, g, b, a});
+        out[i] = {v.x, v.y, v.z, coord.x, coord.y, r, g, b, a};
     }
     return true;
 }
@@ -110,6 +118,7 @@ struct PortableParticles::State {
         renderer.release(vertices);
         renderer.release(indices);
         for (const auto& entry : sprites) renderer.release(entry.second.texture);
+        if (!table.empty()) renderer.release(table.front());
     }
 
     Renderer& renderer;
@@ -126,8 +135,19 @@ struct PortableParticles::State {
     std::uint32_t pass = 0;
     std::vector<Item> order;
     std::vector<rhi::Vertex> stream;
+    std::vector<std::uint8_t> built; // append's: each item's quad made (else four zero corners: nothing drawn)
     rhi::Buffer vertices, indices;
     std::size_t quads = 0;
+    // The module's stream (rhi::Particles): the textures by slot, slot 0 white, the builder and its looks.
+    std::vector<rhi::Texture> table;
+    ParticleStreamBuilder builder;
+    std::vector<ParticleDefinitionLook> stream_looks;
+
+    void ensure_white() {
+        if (!table.empty()) return;
+        constexpr std::uint32_t white = 0xffffffffu;
+        table.push_back(renderer.texture(1, 1, std::as_bytes(std::span(&white, 1))));
+    }
 
     const std::string& lower(const std::string& name) {
         key.assign(name);
@@ -143,10 +163,17 @@ struct PortableParticles::State {
         auto& sprite = sprites[name];
         sprite.smoke = name.find("smoke") != std::string::npos;
         if (!loader) loader = std::make_unique<core::LatestJobs<std::string, LoadedParticleTexture>>();
-        loader->submit(name, [name, folder = &game, source = reader] {
+        // For the module's stream the image goes up as the Vulkan renderer's does (TextureUse::Color: its colour
+        // mips built, a compressed one kept so); for the draws, level zero as RGBA8.
+        const bool chain = renderer.draws_particles();
+        loader->submit(name, [name, folder = &game, source = reader, chain] {
             auto loaded = load_particle_texture(name, source ? source(name) : std::nullopt, *folder);
-            if (loaded.image && loaded.image->format != assets::PixelFormat::RGBA8)
+            if (loaded.image && chain) {
+                if (auto ready = prepare_texture_image(*loaded.image, TextureUse::Color, false))
+                    *loaded.image = std::move(*ready);
+            } else if (loaded.image && loaded.image->format != assets::PixelFormat::RGBA8) {
                 *loaded.image = assets::to_rgba8(*loaded.image);
+            }
             return loaded;
         });
         return &sprite;
@@ -196,12 +223,28 @@ void PortableParticles::upload_textures() {
     if (!s.loader) return;
     for (auto& [name, loaded] : s.loader->take()) {
         if (!loaded.image || loaded.image->mips.empty()) continue;
-        const auto& image = *loaded.image;
+        auto& image = *loaded.image;
         auto& sprite = s.sprites.at(name);
-        sprite.texture = s.renderer.texture(image.width, image.height, image.mips.front());
+        const glm::vec2 size(image.width, image.height);
+        if (s.renderer.draws_particles() && texture_image_complete(image)) {
+            sprite.texture = s.renderer.image(std::move(image));
+        } else if (image.format == assets::PixelFormat::RGBA8) {
+            sprite.texture = s.renderer.texture(image.width, image.height, image.mips.front());
+        } else {
+            const auto rgba = assets::to_rgba8(image);
+            sprite.texture = s.renderer.texture(rgba.width, rgba.height, rgba.mips.front());
+        }
+        if (s.renderer.draws_particles()) {
+            // Its slot in the module's table, up to the Vulkan renderer's limit; past it its particles are not drawn.
+            s.ensure_white();
+            if (s.table.size() < kMaxParticleTextures) {
+                sprite.slot = static_cast<std::uint32_t>(s.table.size());
+                s.table.push_back(sprite.texture);
+            }
+        }
         sprite.color = loaded.color;
         sprite.bmp = loaded.bmp;
-        sprite.inset = glm::vec2(0.5f) / glm::vec2(image.width, image.height);
+        sprite.inset = glm::vec2(0.5f) / size;
     }
 }
 
@@ -212,11 +255,50 @@ std::optional<glm::vec3> PortableParticles::texture_color(const std::string& nam
     return it->second.color;
 }
 
+std::span<const rhi::Texture> PortableParticles::texture_table() {
+    state_->ensure_white();
+    return state_->table;
+}
+
+std::uint32_t PortableParticles::build_stream(const ParticleStreamScene& scene, const game::ParticleSystem& particles,
+                                              ParticleVertex* out, std::vector<ParticleBatch>& batches) {
+    auto& s = *state_;
+    // Each definition's look as ParticleRenderer's draw makes it: its frames' slots in the table, skipped where the
+    // texture is not up (or was never asked for this pass, or came past the limit).
+    s.stream_looks.resize(particles.definitions().size());
+    for (auto& l : s.stream_looks) l.known = false;
+    const auto look = [&](std::size_t definition) -> const ParticleDefinitionLook& {
+        auto& l = s.stream_looks[definition];
+        if (l.known) return l;
+        const auto& d = particles.definitions()[definition];
+        const State::Look* asked =
+            definition < s.looks.size() && s.looks[definition].pass == s.pass ? &s.looks[definition] : nullptr;
+        l.known = true;
+        l.separate_frames = !d.texture_frames.empty();
+        l.frames.clear();
+        const auto frames = std::max<std::size_t>(d.texture_frames.size(), 1);
+        for (std::size_t i = 0; i < frames; ++i) {
+            const auto info = particle_texture_frame(d, static_cast<std::uint32_t>(i));
+            l.grid = info.grid;
+            const Sprite* sprite = asked && i < asked->frames.size() ? asked->frames[i] : nullptr;
+            const bool drawn = sprite && sprite->texture.id && sprite->slot;
+            l.frames.push_back({drawn ? sprite->slot : 0u, !drawn, drawn && particle_rows_bottom_up(d, sprite->bmp)});
+        }
+        return l;
+    };
+    return s.builder.build(scene, particles, look, out, batches);
+}
+
 void PortableParticles::append(std::vector<rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view,
                                const game::ParticleSystem& particles, bool modern,
-                               std::span<const std::uint8_t> hidden) {
+                               std::span<const std::uint8_t> hidden, PortableParticleFrame* frame, bool air) {
     auto& s = *state_;
     s.renderer.release(std::exchange(s.vertices, {}));
+    if (frame && s.renderer.draws_particles()) {
+        // The module draws them as Vulkan does: built with the frame's lighting (PortableParticleFrame::build).
+        frame->defer(*this, particles, view_proj, view, draws.size(), hidden, air);
+        return;
+    }
     s.stream.clear();
     s.order.clear();
     const auto frustum = frustum_from(view_proj);
@@ -250,22 +332,44 @@ void PortableParticles::append(std::vector<rhi::Draw>& draws, const glm::mat4& v
         if (!modern && s.order.size() == kMaxQuads) break;
     }
     if (modern) keep_nearest_back_to_front(s.order, kMaxQuads);
+    // Each item's quad in its own four corners, on the workers as the Vulkan renderer's (ParticleRenderer): one that
+    // shows nothing keeps four zero corners, a point, inside whichever draw it falls in.
+    s.stream.assign(s.order.size() * 4, rhi::Vertex{});
+    s.built.assign(s.order.size(), 0);
+    core::parallel_for(s.order.size(), kQuadGrain, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t i = begin; i < end; ++i)
+            s.built[i] = quad(s.order[i], camera, modern, s.stream.data() + i * 4) ? 1 : 0;
+    });
     const auto first = draws.size();
-    for (const auto& item : s.order) {
-        if (!quad(item, camera, modern, s.stream)) continue;
+    std::uint32_t gap = 0; // quads that show nothing since the last one that does
+    for (std::size_t i = 0; i < s.order.size(); ++i) {
+        if (!s.built[i]) {
+            ++gap;
+            continue;
+        }
+        const auto& item = s.order[i];
         const auto blend = item.definition->additive ? rhi::Blend::Additive : rhi::Blend::Alpha;
         const auto texture = item.sprite->texture;
         if (draws.size() == first || draws.back().texture.id != texture.id || draws.back().blend != blend) {
             auto& draw = draws.emplace_back();
             draw.texture = texture;
             draw.blend = blend;
-            draw.first_index = static_cast<std::uint32_t>((s.stream.size() / 4 - 1) * 6);
+            draw.first_index = static_cast<std::uint32_t>(i * 6);
             std::copy_n(glm::value_ptr(view_proj), 16, draw.transform);
             if (modern) draw.light[15] = item.definition->additive && !item.sprite->smoke ? 6.0f : 14.0f;
+        } else {
+            draws.back().index_count += gap * 6; // the points between keep the quads after them in place
         }
+        gap = 0;
         draws.back().index_count += 6;
     }
-    if (s.stream.empty()) return;
+    if (draws.size() == first) {
+        s.stream.clear();
+        return;
+    }
+    // The quads after the last draw show nothing.
+    const auto& last = draws.back();
+    s.stream.resize((last.first_index + last.index_count) / 6 * 4);
     s.ensure_indices(s.stream.size() / 4);
     s.vertices = s.renderer.frame_vertices(s.stream);
     for (std::size_t i = first; i < draws.size(); ++i) {

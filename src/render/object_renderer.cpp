@@ -644,15 +644,7 @@ void ObjectRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, c
 }
 
 std::uint64_t ObjectRenderer::shadow_signature(const Frustum& view) const {
-    std::uint64_t signature = 0;
-    for (const ObjectPrepared& p : plan_.prepared) {
-        if (!p.casts() || !box_in_frustum(view, sphere_box(p.bounds.center, p.bounds.radius))) continue;
-        std::uint64_t h = reinterpret_cast<std::uintptr_t>(p.model);
-        for (const auto& part : p.model->parts)
-            if (part.casts(false) && part.alpha_ref > 0.0f) h = (h ^ object_frame_texture(part, time_ms_)) * 1099511628211ull;
-        signature += object_placement_hash(h, p.transform);
-    }
-    return signature;
+    return object_shadow_signature(plan_.prepared, view, time_ms_);
 }
 
 std::uint64_t ObjectRenderer::cover_signature() const {

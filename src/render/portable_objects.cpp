@@ -290,6 +290,20 @@ void PortableObjects::place(int handle, const glm::mat4& transform, Preview prev
     data_->placements.push_back({static_cast<std::size_t>(handle), transform, preview, transient});
 }
 
+std::uint64_t PortableObjects::shadow_signature(const Frustum& view, double seconds) const {
+    if (!gpu_) return 0;
+    const auto ms = static_cast<std::uint64_t>(std::max(0.0, seconds) * 1000.0);
+    std::uint64_t signature = 0;
+    for (const auto& instance : gpu_->instances) {
+        const auto& model = gpu_->models[static_cast<std::size_t>(instance.model)];
+        if (instance.placement_preview != ObjectPlacementPreview::None || !model.casts) continue;
+        const auto bounds = transform_sphere(instance.transform, model.bounds);
+        if (box_in_frustum(view, sphere_box(bounds.center, bounds.radius)))
+            signature += object_shadow_hash(model, instance.transform, ms);
+    }
+    return signature;
+}
+
 void PortableObjects::append(std::vector<rhi::Draw>& draws, const glm::mat4& vp, const glm::vec3& eye, double seconds,
                              bool modern) {
     auto& d = *data_;

@@ -291,12 +291,14 @@ public:
     // Whether zone_depth.frag would keep every pixel of a draw: no alpha test (a NaN reference tests nothing), no
     // fading level of detail, and no isometric cut this frame. The pre-pass draws such a draw with no pixel shader.
     static bool depth_is_solid(float alpha_ref, bool banded, bool cut) {
-        return !(alpha_ref > 0.0f) && !banded && !cut;
+        return zone_depth_is_solid(alpha_ref, banded, cut);
     }
     // Whether draw's opaque phase may come after the opaque objects and characters: over the pre-pass it tests equal
     // and writes no depth, so what covers the zone fails the test and is not shaded. Not where the details blend over
     // the background (opaque_blends_background): they write no depth, and an object behind one would gain its blend.
-    static bool colour_after_opaque(bool prepass, bool blends_background) { return prepass && !blends_background; }
+    static bool colour_after_opaque(bool prepass, bool blends_background) {
+        return zone_colour_after_opaque(prepass, blends_background);
+    }
     bool colour_after_opaque() const {
         return !draws_.empty() &&
                colour_after_opaque(prepass_draws(depth_prepass_on_, depth_prepass_built_, modern_lighting()),
@@ -399,7 +401,7 @@ private:
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> scene_sets_{};
     std::uint64_t shadow_texture_ms_ = 0;
     std::vector<ShadowCutout> shadow_cutouts_;
-    std::vector<Box> moving_casters_, swaying_casters_; // the sun casters' chunks that move (shadow_casters_move)
+    ZoneMovingCasters moving_casters_; // the sun casters' chunks that move (shadow_casters_move)
     std::vector<Draw> draws_;
     std::vector<const Draw*> water_draws_; // draws_ is fixed once the zone's geometry has been uploaded
     std::vector<const Draw*> draw_order_; // draw()'s order of draws, reused from call to call

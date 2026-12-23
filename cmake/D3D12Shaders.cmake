@@ -6,7 +6,7 @@ function(hailstone_dx12_shaders target)
   hailstone_spirv_cross(cross cross_dependency)
   set(dir "${PROJECT_BINARY_DIR}/generated/dx12")
   set(passes rhi_reverse rhi_reverse_ms ao post temporal_camera clouds cloud_noise atmosphere atmosphere_vs bloom_down bloom_up smaa_blend fsr_easu fsr_rcas taa_camera target_ring_conventional target_ring_vs
-              flora_portable flora_vs lawn_portable lawn_vs)
+              flora_portable flora_vs lawn_portable lawn_vs hud_cache)
   foreach(preset low medium high ultra)
     list(APPEND passes smaa_edges_${preset} smaa_weights_${preset})
   endforeach()
@@ -118,6 +118,12 @@ function(hailstone_dx12_shaders target)
                            -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1)
   hailstone_compile_shader(zone_shadow_portable.frag shaders/zone_shadow.frag -DHAILSTONE_ZONE_IMAGES=4096)
   hailstone_compile_shader(zone_mirror_portable.frag shaders/zone_mirror.frag -DHAILSTONE_ZONE_IMAGES=4096)
+  # The depth pre-pass's pixels (ZoneRenderer::draw_depth): zone_depth.frag with the zone's images, its coverage as
+  # the opaque pass's (constant 0 over 1, the scene's samples), so an edge covers the same samples in both. It takes
+  # all of zone.vert's outputs that zone.frag takes (HAILSTONE_ALL_ZONE_INPUTS): Direct3D 12 refuses a pipeline whose
+  # pixel shader's inputs do not line up with its vertex shader's outputs.
+  hailstone_compile_shader(zone_depth_portable.frag shaders/zone_depth.frag -DHAILSTONE_ZONE_IMAGES=4096
+                           -DHAILSTONE_ALL_ZONE_INPUTS=1)
   list(APPEND actor_entries
     "zone_vs zone.vert vs_5_1" "zone_shadow_vs zone_shadow.vert vs_5_1" "zone_mirror_vs zone_mirror.vert vs_5_1"
     "zone_shadow_ps zone_shadow_portable.frag ps_5_1" "zone_mirror_ps zone_mirror_portable.frag ps_5_1")
@@ -137,6 +143,12 @@ function(hailstone_dx12_shaders target)
     "object_opaque2 object_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_0=true /DSPIRV_CROSS_CONSTANT_ID_1=2"
     "object_opaque4 object_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_0=true /DSPIRV_CROSS_CONSTANT_ID_1=4"
     "object_blended object_portable.frag ps_5_1" "object_additive object_portable.frag ps_5_1")
+  # The particles (render/d3d12/particle_pipelines.inc): particle.frag's textures as an array of images
+  # (HAILSTONE_PARTICLE_IMAGES, rhi::Particles::kMaxTextures) and one sampler, the classic scene's display values, and
+  # the module's conventional depth turned round against the reverse-Z copy it reads. particle.vert as it is.
+  hailstone_compile_shader(particle_portable.frag shaders/particle.frag -DHAILSTONE_PARTICLE_IMAGES=4096
+                           -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_CONVENTIONAL_DEPTH=1)
+  list(APPEND actor_entries "particle_vs particle.vert vs_5_1" "particle_ps particle_portable.frag ps_5_1")
   foreach(samples 1 2 4)
     set(coverage)
     if(samples GREATER 1)
@@ -145,7 +157,8 @@ function(hailstone_dx12_shaders target)
     list(APPEND actor_entries
       "zone_opaque${samples} zone_portable.frag ps_5_1 ${coverage} /DSPIRV_CROSS_CONSTANT_ID_1=${samples}"
       "zone_blended${samples} zone_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_1=${samples}"
-      "zone_additive${samples} zone_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_1=${samples}")
+      "zone_additive${samples} zone_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_1=${samples}"
+      "zone_depth${samples} zone_depth_portable.frag ps_5_1 ${coverage} /DSPIRV_CROSS_CONSTANT_ID_1=${samples}")
   endforeach()
   set(translated)
   foreach(entry IN LISTS actor_entries)

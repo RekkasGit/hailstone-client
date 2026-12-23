@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -188,4 +189,75 @@ TEST_CASE("Zone draw plan: flags and push blocks, the shadow layers' draws") {
     CHECK_FALSE(zone_shadow_draw(draw(ZonePass::Opaque), 0)); // untextured: ZoneBuild::solid
     CHECK(zone_shadow_push(&cut, 2, 0).params.x == 0.5f);
     CHECK(zone_shadow_push(nullptr, 2, 0).tex2.w == 2);
+}
+
+TEST_CASE("Zone draw plan: the sun casters that move, and those that sway only with wind") {
+    std::vector<ZoneChunk> chunks{chunk(0, 0, 3, 0.0f), chunk(1, 3, 3, 10.0f), chunk(1, 6, 3, 20.0f),
+                                  chunk(2, 9, 3, 30.0f), chunk(3, 12, 3, 40.0f)};
+    chunks[2].sways = true;
+    chunks[3].sways = true;
+    ZoneDraw solid = draw(ZonePass::Opaque);
+    solid.first_chunk = 0;
+    solid.chunk_count = 1;
+    std::vector<ZoneDraw> draws{draw(ZonePass::Opaque), draw(ZonePass::Opaque), draw(ZonePass::Opaque)};
+    draws[0].first_chunk = 1; // an animated object's parts, textured: chunks 1 and 2
+    draws[0].chunk_count = 2;
+    draws[0].moving = true;
+    draws[0].alpha_ref = 0.5f;
+    draws[1].first_chunk = 3; // untextured (its chunks are solid's): left out here
+    draws[1].chunk_count = 1;
+    draws[2].first_chunk = 4; // casts nothing
+    draws[2].chunk_count = 1;
+    draws[2].pass = ZonePass::Blended;
+    const auto casters = zone_moving_casters(solid, draws, chunks);
+    REQUIRE(casters.moving.size() == 2); // a moving draw's chunks move, swaying or not
+    CHECK(casters.swaying.empty());
+    // A box round x from `from` to `to` (an orthographic view of it).
+    const auto view = [](float from, float to) {
+        return frustum_from(glm::ortho(from, to, -5.0f, 5.0f, -5.0f, 5.0f));
+    };
+    const glm::vec4 calm(0.0f), windy(0.0f, 0.0f, 1.0f, 0.0f);
+    CHECK(casters.in(view(9.0f, 12.0f), calm));
+    CHECK_FALSE(casters.in(view(-3.0f, 2.0f), windy)); // the still solid block
+
+    chunks[0].sways = true; // a swaying plant among the solid casters
+    const auto plants = zone_moving_casters(solid, draws, chunks);
+    REQUIRE(plants.swaying.size() == 1);
+    CHECK_FALSE(plants.in(view(-3.0f, 2.0f), calm));
+    CHECK(plants.in(view(-3.0f, 2.0f), windy));
+}
+
+TEST_CASE("Zone draw plan: the depth pre-pass takes the opaque draws, the solid ones in a round of their own") {
+    ZoneDraw ground = draw(ZonePass::Opaque);
+    ZoneDraw leaves = draw(ZonePass::Opaque);
+    leaves.alpha_ref = 0.5f;
+    ZoneDraw tree = draw(ZonePass::Opaque);
+    tree.lod.far = 300.0f; // a fading level of detail decides discards
+    const ZoneDraw glass = draw(ZonePass::Blended);
+    const ZoneDraw water = draw(ZonePass::Opaque, zone_mode::kWater, ZoneLiquid::Water);
+    ZoneDraw flame = draw(ZonePass::Opaque);
+    flame.flame = true;
+    ZoneDraw distant = draw(ZonePass::Opaque);
+    distant.distant = true;
+    CHECK(zone_in_prepass_round(ground, true, false, false, false));
+    CHECK_FALSE(zone_in_prepass_round(ground, false, false, false, false));
+    CHECK(zone_in_prepass_round(leaves, false, false, false, false));
+    CHECK(zone_in_prepass_round(tree, false, false, false, false));
+    // The isometric camera's cut decides discards everywhere: nothing is solid.
+    CHECK(zone_in_prepass_round(ground, false, true, false, false));
+    CHECK_FALSE(zone_in_prepass_round(ground, true, true, false, false));
+    for (const bool solid : {true, false}) {
+        CHECK_FALSE(zone_in_prepass_round(glass, solid, false, false, false));
+        CHECK_FALSE(zone_in_prepass_round(water, solid, false, false, false));
+    }
+    // A flame the fire renderer draws, and the land round the zone where its colour is not drawn: neither.
+    CHECK(zone_in_prepass_round(flame, true, false, false, false));
+    CHECK_FALSE(zone_in_prepass_round(flame, true, false, true, false));
+    CHECK_FALSE(zone_in_prepass_round(distant, true, false, false, false));
+    CHECK(zone_in_prepass_round(distant, true, false, false, true));
+    CHECK(zone_depth_is_solid(std::numeric_limits<float>::quiet_NaN(), false, false));
+    // The colour after the characters only over the pre-pass, and not where details blend over the background.
+    CHECK(zone_colour_after_opaque(true, false));
+    CHECK_FALSE(zone_colour_after_opaque(true, true));
+    CHECK_FALSE(zone_colour_after_opaque(false, false));
 }

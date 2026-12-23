@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -235,4 +236,43 @@ TEST_CASE("Object plan: push blocks, shadow casters and the cover signature") {
     CHECK(signature != 0);
     prepared[1].transform = glm::translate(glm::mat4(1.0f), glm::vec3(0.5f, 0, 0));
     CHECK(object_cover_signature(prepared, lighting) != signature);
+}
+
+TEST_CASE("Object plan: a sun cascade's signature follows its casters, where they stand and their cut-outs' frames") {
+    ObjectModel m = model(true, false);
+    ObjectPart cutout;
+    cutout.texture = 3;
+    cutout.frames = {3, 4};
+    cutout.frame_delay_ms = 100;
+    cutout.alpha_ref = 0.5f;
+    m.parts = {cutout};
+    ObjectModel other = model(true, false);
+    const ObjectPrepared p{&m, 0, {glm::vec3(0.0f), 1.0f}, glm::mat4(1.0f), ObjectPlacementPreview::None, 0};
+    std::vector<ObjectPrepared> prepared{p, p};
+    prepared[1].transform = glm::translate(glm::mat4(1.0f), glm::vec3(2, 0, 0));
+    prepared[1].bounds.center = glm::vec3(2, 0, 0);
+    const Frustum view = frustum_from(glm::ortho(-10.0f, 10.0f, -10.0f, 10.0f, -10.0f, 10.0f));
+    const auto signature = object_shadow_signature(prepared, view, 0);
+    CHECK(signature != 0);
+    CHECK(object_shadow_signature(prepared, view, 50) == signature); // the same frame of the cut-out
+    CHECK(object_shadow_signature(prepared, view, 150) != signature); // its next frame
+    // The sum of each instance's hash: in any order, the same.
+    CHECK(signature == object_shadow_hash(m, prepared[0].transform, 0) + object_shadow_hash(m, prepared[1].transform, 0));
+    std::swap(prepared[0], prepared[1]);
+    CHECK(object_shadow_signature(prepared, view, 0) == signature);
+    // Moved, another model, a preview or out of view: another number.
+    auto moved = prepared;
+    moved[0].transform = glm::translate(glm::mat4(1.0f), glm::vec3(2.5f, 0, 0));
+    CHECK(object_shadow_signature(moved, view, 0) != signature);
+    auto swapped = prepared;
+    swapped[0].model = &other;
+    CHECK(object_shadow_signature(swapped, view, 0) != signature);
+    auto previewed = prepared;
+    previewed[0].placement_preview = ObjectPlacementPreview::Allowed;
+    CHECK(object_shadow_signature(previewed, view, 0) == object_shadow_hash(m, prepared[1].transform, 0));
+    auto away = prepared;
+    away[0].bounds.center = glm::vec3(100, 0, 0);
+    CHECK(object_shadow_signature(away, view, 0) == object_shadow_hash(m, prepared[1].transform, 0));
+    std::vector<ObjectPrepared> none;
+    CHECK(object_shadow_signature(none, view, 0) == 0);
 }

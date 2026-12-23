@@ -489,10 +489,10 @@ void ActorEmitters::draw(const render::FrameInfo& frame, const glm::mat4& view_p
 }
 
 void ActorEmitters::append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view,
-                           bool modern) {
+                           bool modern, render::PortableParticleFrame* frame) {
     finish();
-    if (portable_) portable_->append(draws, view_proj, view, particles_, modern);
-    if (cloud_portable_) cloud_portable_->append(draws, view_proj, view, clouds_, modern);
+    if (portable_) portable_->append(draws, view_proj, view, particles_, modern, {}, frame);
+    if (cloud_portable_) cloud_portable_->append(draws, view_proj, view, clouds_, modern, {}, frame);
 }
 
 void ActorEmitters::wait_idle() {
