@@ -288,6 +288,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             zone_scene.relief = relief_;
             zone_scene.hide_flames = input.modern && portable_fire_ != nullptr; // the fire renderer draws them
             zone_scene.lod_scale = std::clamp(static_cast<float>(tree_detail_) / 100.0f, 0.25f, 4.0f);
+            zone_scene.height = passes ? portable_effects_.scene_pixels(size.height) : size.height;
             zone_scene.classic_smooth = lighting_mode_ == render::LightingMode::SmoothClassic;
         }
         render::PortableObjectsScene object_scene;

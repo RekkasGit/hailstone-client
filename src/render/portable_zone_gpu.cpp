@@ -39,6 +39,8 @@ std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zo
     gpu->instances = renderer.raw(std::as_bytes(std::span(b.instances)));
     gpu->indices = renderer.indices(b.indices);
     gpu->origins = zone_instance_origins(b.instances);
+    gpu->ground_levels.assign(b.ground_cells.size(), 0);
+    gpu->ground_limit = ground_pixel_limit();
     // The textures as the Vulkan renderer prepares them (the colour key, the chain on the CPU), BC kept where the
     // module takes it (Renderer::image).
     const std::uint32_t white_pixel = 0xffffffffu;
@@ -128,7 +130,11 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
 
     auto& runs = gpu.runs;
     runs.clear();
-    const ZoneLod lod{gpu.origins, s.eye, s.lod_scale};
+    // Far Smooth Ground coarser, as ZoneRenderer draws it: the scene, the mirror and the sun's cascades take each
+    // block's level (a kept cascade holds the level it was drawn with).
+    choose_ground_levels(b.ground_cells, s.eye, s.view_proj, static_cast<float>(s.height), gpu.ground_limit,
+                         gpu.ground_levels);
+    const ZoneLod lod{gpu.origins, s.eye, s.lod_scale, gpu.ground_levels};
     const auto add = [&](const ZoneDraw& d, const ZoneRun& r, const void* push, std::size_t bytes, ZonePass pass) {
         auto& out = runs.emplace_back();
         out.first_index = r.first_index;

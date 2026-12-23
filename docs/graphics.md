@@ -2322,17 +2322,23 @@ Each pass draws only chunks whose box can reach its view (`render/culling.h`); a
 
 #### Far Smooth Ground is drawn coarser
 
-`render/ground_levels.h`. Vulkan only: the Direct3D 12 and OpenGL renderers draw level 0. Each 128-unit block with
-refined ground carries its indices three times: Smooth Ground's full mesh (level 0) and two coarser levels of it
-(`assets::Zone::draw_terrain_levels`). Each frame a block takes the coarsest level that lies off level 0 by at most
-one rendered pixel (`HAILSTONE_GROUND_PIXELS`; 0 draws level 0 everywhere), going coarser only at 0.9 of that. With
-the eye in the block's box it is level 0, and a block under a detail layer stays at level 0 as long as the layer can
-show (by the distance over the ground, as the layer fades), as the layer repeats level 0's triangles.
+`render/ground_levels.h`. Vulkan and Direct3D 12; OpenGL and Metal draw level 0 (their zone is drawn as draws). Each
+128-unit block with refined ground carries its indices three times: Smooth Ground's full mesh (level 0) and two
+coarser levels of it (`assets::Zone::draw_terrain_levels`). Each frame a block takes the coarsest level that lies off
+level 0 by at most one rendered pixel (`HAILSTONE_GROUND_PIXELS`; 0 draws level 0 everywhere), going coarser only at
+0.9 of that. With the eye in the block's box it is level 0, and a block under a detail layer stays at level 0 as long
+as the layer can show (by the distance over the ground, as the layer fades), as the layer repeats level 0's triangles.
 
 The pre-pass, light, colour and mirror passes and the sun's cascades take the block's level, on the CPU
 (`draw_chunks`) and in the GPU culling (`zone_visibility.comp`, a level a block in binding 5). The cover map and the
 lights' cubes take level 0, as they outlive the frame. A far cascade kept from earlier frames can hold a level up to
 4 frames old. Water, cut-outs, detail layers and placed models have no levels.
+
+The Direct3D 12 module's zone (`render/portable_zone_gpu.cpp`) chooses the levels the same way, with the same
+`choose_ground_levels`, from the frame's view, the scene's height in rendered pixels (`PortableZoneScene::height`)
+and `HAILSTONE_GROUND_PIXELS`. Its scene, mirror and sun cascades' runs take the block's level; it has no pre-pass,
+light pass, cover map or lights' cubes. The zone viewer and the model viewer still give the module the zone as
+draws, at level 0.
 
 #### Culling: cover and water map redraws
 

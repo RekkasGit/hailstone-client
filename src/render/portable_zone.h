@@ -45,6 +45,9 @@ struct PortableZoneScene {
     bool relief = true, hide_flames = false, unlit = false;
     bool classic_smooth = false; // LightingMode::SmoothClassic (ZoneRenderer::set_classic_smooth)
     float lod_scale = 1.0f;
+    // The scene's height in rendered pixels (PortableEffects::scene_pixels), for the ground's levels
+    // (render/ground_levels.h); 0 draws level 0 everywhere.
+    std::uint32_t height = 0;
 };
 
 // Convert the client's reverse depth projection to the RHI clip volume.

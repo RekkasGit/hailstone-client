@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 
 #include "game/scene_light.h"
+#include "render/ground_levels.h"
 #include "render/portable_zone.h"
 #include "render/rhi.h"
 #include "render/scene_lighting.h"
@@ -46,6 +47,9 @@ struct PortableZone::Gpu {
     ZoneBuild build;
     std::vector<const ZoneDraw*> water; // the water draws, in the build's order
     std::vector<glm::vec3> origins;     // each instance's place (ZoneLod)
+    // Each ground block's level (render/ground_levels.h), chosen each frame as ZoneRenderer chooses them.
+    std::vector<std::uint8_t> ground_levels;
+    float ground_limit = kGroundPixelError;
     rhi::Buffer vertices, instances, indices;
     rhi::Buffer grid[3]{};
     std::vector<rhi::Texture> textures; // by slot, then the reflection's slot (white until the module puts it there)

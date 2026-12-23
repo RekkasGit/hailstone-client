@@ -310,7 +310,7 @@ void ZoneRenderer::upload(Prepared& p) {
     chunks_ = std::move(p.chunks);
     cells_ = std::move(p.ground_cells);
     cell_levels_.assign(cells_.size(), 0);
-    if (const char* limit = std::getenv("HAILSTONE_GROUND_PIXELS")) ground_limit_ = static_cast<float>(std::atof(limit));
+    ground_limit_ = ground_pixel_limit();
     instance_origins_ = zone_instance_origins(p.instances);
     solid_ = p.solid;
     list_moving_casters();
@@ -555,9 +555,7 @@ void ZoneRenderer::refresh_light_grid(const assets::Zone& zone) {
 void ZoneRenderer::choose_ground_levels(const glm::vec3& eye, std::uint32_t height) {
     // Before the first frame the view is not known.
     if (scene_.view_proj == glm::mat4(1.0f)) return;
-    const float pixels = pixels_per_unit(scene_.view_proj, static_cast<float>(height));
-    for (std::size_t i = 0; i < cells_.size(); ++i)
-        cell_levels_[i] = ground_level(cells_[i], eye, pixels, ground_limit_, cell_levels_[i]);
+    render::choose_ground_levels(cells_, eye, scene_.view_proj, static_cast<float>(height), ground_limit_, cell_levels_);
 }
 
 void ZoneRenderer::stream_textures(const FrameInfo& frame, glm::vec3 eye) {

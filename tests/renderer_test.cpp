@@ -24,6 +24,7 @@
 
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include "render/portable_effects.h"
@@ -2409,6 +2410,67 @@ TEST_CASE("Portable renderer zone: a module that draws the zone gets the Vulkan 
         // Its height for the reflection is the water's (the build's own water draws).
         CHECK(scene.water_height(glm::mat4(1), glm::vec3(0, 0, 2)).value_or(0.0f) == doctest::Approx(0.5f));
     }
+}
+
+TEST_CASE("Portable renderer zone: far Smooth Ground is drawn at its coarser levels, as the Vulkan renderer draws it") {
+    Recorder r;
+    auto renderer = r.open();
+    // Two quads of refined ground in two blocks, each level the same triangles at indices of its own
+    // (assets::Zone::draw_terrain_levels).
+    assets::Zone zone;
+    assets::Mesh ground;
+    ground.materials.emplace_back().frames = {"grass.dds"}; // absent from the zone: slot 0 drawn
+    for (const float x : {0.0f, 130.0f}) {
+        const auto base = static_cast<std::uint32_t>(ground.vertices.size());
+        for (glm::vec3 p : {glm::vec3(x, 0, 0), glm::vec3(x + 10, 0, 0), glm::vec3(x + 10, 10, 0), glm::vec3(x, 10, 0)}) {
+            assets::Vertex v;
+            v.position = p;
+            v.normal = {0, 0, 1};
+            ground.vertices.push_back(v);
+        }
+        for (std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) ground.indices.push_back(base + i);
+    }
+    ground.parts.emplace_back().index_count = static_cast<std::uint32_t>(ground.indices.size());
+    zone.terrain = {ground};
+    zone.draw_terrain = {ground};
+    zone.draw_terrain_source = {{0, 1, 2, 3}};
+    zone.draw_terrain_levels.resize(1);
+    for (auto& level : zone.draw_terrain_levels[0]) level = {ground.indices, {0, 1, 2, 3}, ground.parts};
+    zone.draw_terrain_error = {std::vector<std::array<float, 2>>(4, {0.2f, 0.9f})};
+    const render::ZoneRenderOptions options;
+    render::PortableZone scene(renderer, zone, &options);
+    REQUIRE(scene.draws_itself());
+
+    render::SceneLighting lighting{};
+    render::PortableZoneScene frame;
+    frame.lighting = &lighting;
+    // 5,000 units off, on a picture 2053 pixels high: 0.9 units of error is under a pixel (render/ground_levels.h).
+    frame.eye = glm::vec3(70, -5000, 500);
+    frame.view_proj = glm::perspective(glm::radians(40.0f), 16.0f / 9.0f, 1.0f, 100000.0f) *
+                      glm::lookAt(frame.eye, glm::vec3(70, 5, 0), glm::vec3(0, 0, 1));
+    const auto ranges = [&] {
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+        for (std::uint32_t i = 0; i < z->opaque.count; ++i)
+            out.emplace_back(z->runs[z->opaque.first + i].first_index, z->runs[z->opaque.first + i].index_count);
+        return out;
+    };
+    const auto indices = [](const auto& runs) {
+        std::uint32_t n = 0;
+        for (const auto& run : runs) n += run.second;
+        return n;
+    };
+    // No picture height: level 0 everywhere.
+    const auto finest = ranges();
+    REQUIRE_FALSE(finest.empty());
+    CHECK(indices(finest) == 12);
+    frame.height = 2053;
+    const auto far = ranges();
+    CHECK(indices(far) == 12); // the same triangles, from the coarsest level's indices
+    CHECK(far != finest);
+    frame.height = 0;
+    CHECK(ranges() == finest);
 }
 
 TEST_CASE("Renderer: /debug_framedump asks the module for the next frame alone and writes what it gives") {
