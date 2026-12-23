@@ -2387,17 +2387,27 @@ map and the view it was drawn with, and the shaders read it with that view. A ma
 - When what the camera now reads of it falls outside the scissor its map was drawn in (less the read margin, "Modern
   lighting: shadows"). Cascades 2 and 3 have views 8 % wider than their slices (`kShadowCascadePadding`) and scissors as
   much wider; their texels are that much larger. Cascades 0 and 1 keep their texels and get the room in the scissor
-  alone (`kShadowKeepRoom`, 3.7 % of the map at each edge).
+  alone (`kShadowKeepRoom`, 3.7 % of the map at each edge) while they are not busy, swaying plants included.
 - When the zone, the shadow map or its size changed, after a frame that was recorded and never run, or when an animated
   cut-out of the zone shows its next frame (all four). A frame without shadows draws them all next time.
 - When what stands in it changes: the placed objects in the view the map was drawn with (their models, places and
   cut-out frames). From a change on, the cascade counts as busy for 60 frames (`kShadowSettleFrames`).
-- While something in it moves (busy: a character where they are not drawn apart, an object that changed, a plant swaying in the wind, a part of an
-  animated object): cascades 0 and 1 every frame, cascade 2 every second and cascade 3 every fourth, never both far ones
-  on their turn in one frame; and once more when it has stopped or left. A busy cascade 0 or 1 has no room in its
-  scissor. Moving casters far off so move in steps (at 144 frames a second, the farthest 36 times a second).
+- While something busy moves in it (a character where they are not drawn apart, an object that changed, a part of an
+  animated object, a crowd that did not fit): cascades 0 and 1 every frame, cascade 2 every second and cascade 3 every
+  fourth, never both far ones on their turn in one frame; and once more when it has stopped or left. A busy cascade 0
+  or 1 has no room in its scissor.
+- While only plants sway in it (`render::ShadowMotion::Sway`), the same turns use `kShadowSwayInterval` (cascades 0
+  to 3 every 2, 4, 8 and 16 frames) in calm air, or `kShadowStormInterval` (1, 2, 4 and 8) from `kShadowStrongWind`
+  (0.5) on, still with cascade c's turn when `frame + c` is a multiple of its interval. Cascades 2 and 3 do not share
+  a turn frame while cascade 2's interval is above 1: when their scaled turns meet, cascade 2 waits a frame. (When
+  cascade 2 is drawn every frame, in a storm at low frame rates, cascade 3 shares its turn.) The interval counts
+  seconds, not frames: it is scaled by the frame rate, averaged over about 30 frames
+  (`max(1, round(interval * fps / 144))`), and held between 1 and its list's value, so at 60 frames a second the calm
+  intervals are 1, 2, 3 and 7. A swaying cascade keeps the room, view, contents and sun-step rules of a kept one, and
+  its map shows the swaying plants at the time it was drawn. A cascade that stops swaying keeps its map until
+  something is due. Characters keep their own pace in all cascades (below). Moving casters far off so move in steps.
 - When the light has turned more than about a quarter of a degree (all of them, as when the moon takes over).
-- Cascade 3, whenever the light has turned at all, every fourth frame as when busy: its texels are so coarse that a
+- Cascade 3, whenever the light has turned at all, at its busy or swaying interval: its texels are so coarse that a
   redraw after a longer wait changes many shadow edges at once, which shows as a pulse.
 - Cascades 0 to 2 otherwise when the light has turned far enough to move the shadow of a 100 unit caster by a quarter
   texel (`shadow_sun_step`; with the sun 45 degrees high and 144 frames a second, every 5th, 10th and 26th frame). Only
@@ -2429,7 +2439,9 @@ A character moves every frame, so it would keep its cascade busy. Instead the wo
 characters are drawn over it (`render::ShadowMovers`, render/shadows.h):
 
 - Each character's sphere (the one it is culled by, `kPointShadowOccluderPad` added) gives a rectangle of the map on a
-  16 texel grid (`shadow_touch_rect`). Its draws are scissored to it, so nothing is written that is not saved.
+  16 texel grid (`shadow_touch_rect`). Its draws are scissored to it, so nothing is written that is not saved. Where
+  only plants sway, the world under them is drawn at a swaying cascade's pace too (every 2, 4, 8 and 16 frames in
+  calm air), while the characters' mover passes keep their own pace.
 - Under each rectangle the world's depth is saved in one more layer of the shadow map (`kUnderLayer`, a quarter a
   cascade) and put back before the characters are drawn again: every frame in cascades 0 and 1, every second in cascade
   2, every fourth in cascade 3, and after each drawing of the world. Characters that stand still are not saved again.

@@ -42,9 +42,9 @@ class PortableEffects {
 public:
     PortableEffects() { shadow_cache_.set_enabled(false); }
     void set_zone_post_effects(const std::array<float, 6>& levels, std::uint32_t tint);
-    // What stands in a kept cascade's view (render/shadows.h ShadowCasters): `busy` when a caster there moves this
-    // frame (a character, a swaying plant, an animated object), `still` a number that changes when what stands there
-    // does (the placed objects, render/object_plan.h object_shadow_hash). After the characters are posed and the
+    // What stands in a kept cascade's view (render/shadows.h ShadowCasters): `motion` Busy when a caster there moves
+    // this frame (a character, a swaying plant, an animated object), `still` a number that changes when what stands
+    // there does (the placed objects, render/object_plan.h object_shadow_hash). After the characters are posed and the
     // objects placed, as the Vulkan renderer's SunShadows asks.
     using CasterQuery = std::function<ShadowCasters(const Frustum& view)>;
     // Before compose: keep the cascades between frames as the Vulkan renderer does (render/shadows.h
