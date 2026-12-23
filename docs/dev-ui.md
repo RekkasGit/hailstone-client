@@ -1859,8 +1859,11 @@ For one timeline of the frames, the client's sections, the worker threads' jobs 
 with the [Tracy](https://github.com/wolfpld/tracy) profiler in it:
 
 ```sh
-cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo -DHAILSTONE_TRACY=ON build && cmake --build build
+cmake -S . -B build-tracy -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DHAILSTONE_TRACY=ON && cmake --build build-tracy
 ```
+
+Give it a build folder of its own, as here: the option stays on in a folder once set, and `tools/premerge.sh` refuses
+such a folder, since what ships is built without it.
 
 Build it optimized (`RelWithDebInfo` or `Release`): without a build type CMake optimizes nothing, and the times mean
 little.
@@ -1877,7 +1880,7 @@ A build records only while a viewer is connected, so the first moments are misse
 record the start whole, let the client wait for the viewer, here 20 seconds at most (60 is the most):
 
 ```sh
-HAILSTONE_TRACY_WAIT=20 build/hailstone/hailstone
+HAILSTONE_TRACY_WAIT=20 build-tracy/hailstone/hailstone
 ```
 
 The viewer and the command line tools must be **version 0.15.1**, the version `cmake/Dependencies.cmake` pins; another
