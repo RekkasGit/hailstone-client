@@ -239,7 +239,11 @@ add_library(hailstone_runtime SHARED
   src/render/actor_layers.cpp
   src/render/actor_packs.cpp
   src/render/actor_model.cpp
+  src/render/actor_animate.cpp
   src/render/actor_draw.cpp
+  src/render/actor_palette.cpp
+  src/render/actor_parts.cpp
+  src/render/actor_surface_table.cpp
   src/render/target_ring.cpp
   src/render/atmosphere.cpp
   src/render/clouds.cpp
@@ -254,6 +258,8 @@ add_library(hailstone_runtime SHARED
   src/render/horizon.cpp
   src/render/horizon_scenery.cpp
   src/render/light_grid.cpp
+  src/render/object_build.cpp
+  src/render/object_plan.cpp
   src/render/particle_geometry.cpp
   src/render/particle_textures.cpp
   src/render/point_shadows.cpp
@@ -265,10 +271,13 @@ add_library(hailstone_runtime SHARED
   src/render/spirv_file.cpp
   src/render/smaa.cpp
   src/render/temporal.cpp
+  src/render/texture_prepare.cpp
   src/render/tree_impostor.cpp
   src/render/upscaler_settings.cpp
   src/render/weather_look.cpp
   src/render/zone_fog.cpp
+  src/render/zone_build.cpp
+  src/render/zone_draw_plan.cpp
   src/render/zone_geometry.cpp
   src/render/zone_liquid.cpp
   src/ui/texture_ids.cpp
@@ -657,10 +666,12 @@ add_library(hailstone_engine STATIC
   src/render/portable_fx.cpp
   src/render/portable_horizon.cpp
   src/render/portable_objects.cpp
+  src/render/portable_objects_gpu.cpp
   src/render/portable_particles.cpp
   src/render/portable_sky.cpp
   src/render/portable_weather.cpp
   src/render/portable_zone.cpp
+  src/render/portable_zone_gpu.cpp
   src/render/renderer_module.cpp
   src/render/vk_context_io.cpp
   src/app/plate_test.cpp
@@ -1730,6 +1741,9 @@ if(HAILSTONE_BUILD_TESTS)
     tests/ao_pack_test.cpp
     tests/ao_half_test.cpp
     tests/shadows_test.cpp
+    tests/actor_animate_test.cpp
+    tests/actor_parts_test.cpp
+    tests/actor_surface_table_test.cpp
     tests/bone_history_test.cpp
     tests/culling_test.cpp
     tests/ground_levels_test.cpp
@@ -2169,6 +2183,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/use_skill_vectors_test.cpp
     tests/picking_vectors_test.cpp
     tests/zoning_vectors_test.cpp
+    tests/object_plan_test.cpp
+    tests/zone_draw_plan_test.cpp
     tests/zone_liquid_test.cpp
     tests/depth_prepass_test.cpp
     tests/detail_reach_test.cpp

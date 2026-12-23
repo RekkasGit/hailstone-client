@@ -63,6 +63,7 @@ void Renderer::prepare_flora(const Frame& frame, Slot& slot, UINT samples) {
                 const auto& texture = resources_[static_cast<UINT>(f->textures[i].id)];
                 image = texture.storage.gpu.Get();
                 desc.Texture2D.MipLevels = image->GetDesc().MipLevels;
+                desc.Format = image->GetDesc().Format; // RGBA8 or a block format (rhi::TextureFormat)
             }
             device_->CreateShaderResourceView(image, &desc, view(kFloraPictures + i));
             flora_pictures_[i] = i < f->texture_count ? f->textures[i].id : 0;
@@ -71,7 +72,10 @@ void Renderer::prepare_flora(const Frame& frame, Slot& slot, UINT samples) {
     }
 
     // The sun's shadow: the atlas as a one-slice array, so the cascade blade_shadow picks is the host's quarter of it.
-    ID3D12Resource* shadow = modern && frame.effects->shadow_count ? shadow_.image.Get() : nullptr;
+    // Drawn when the zone or the characters cast (draw).
+    const bool actor_casters =
+        actor_supported_ && frame.actors && frame.actors->part_count && frame.actors->cascade_count;
+    ID3D12Resource* shadow = modern && (frame.effects->shadow_count || actor_casters) ? shadow_.image.Get() : nullptr;
     if (!flora_shadow_made_ || shadow != flora_shadow_) {
         wait(sequence_);
         D3D12_SHADER_RESOURCE_VIEW_DESC desc{};

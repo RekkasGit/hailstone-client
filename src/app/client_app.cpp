@@ -842,7 +842,7 @@ int ClientApp::run() {
             lap = core::frame_sections::Lap();
         };
         const auto scene = [&](render::FrameTarget& target) {
-            if (target.draws) draw_portable(scene_frame, target);
+            if (target.draws) draw_portable(scene_frame, target, lap);
             else record_scene(scene_frame, *target.recording, lap);
         };
         const auto overlay = [&](render::FrameTarget& target) {

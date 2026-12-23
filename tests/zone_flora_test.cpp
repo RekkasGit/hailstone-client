@@ -1211,6 +1211,7 @@ namespace lawn_shape_test {
 using glm::clamp;
 using glm::mix;
 using glm::smoothstep;
+using glm::uint;
 #include "../shaders/lawn_shape.glsl"
 } // namespace lawn_shape_test
 

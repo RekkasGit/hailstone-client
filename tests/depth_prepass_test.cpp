@@ -27,6 +27,7 @@ using glm::clamp;
 using glm::dot;
 using glm::floor;
 using glm::fract;
+using glm::uint;
 #include "../shaders/sample_coverage.glsl"
 } // namespace sample_coverage_test
 

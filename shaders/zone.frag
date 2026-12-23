@@ -1,6 +1,9 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_GOOGLE_include_directive : require
+#ifdef HAILSTONE_SHADOW_LEVEL_ZERO
+#extension GL_EXT_texture_shadow_lod : require
+#endif
 
 #include "texture_indexing.glsl"
 
@@ -17,7 +20,7 @@
 //   6 a classic region's detail pass (RegionOldDetailSingle / RegionOldDetailPalette): texture x lit colour,
 //     alpha the pass's vertex alpha (v_color2.a), the texture's alpha not read
 
-layout(set = 0, binding = 0) uniform sampler2D textures[];
+#include "zone_textures.glsl"
 layout(set = 2, binding = 0) uniform sampler2DArrayShadow shadow_map; // render/vk_context.h shadow_set
 layout(set = 2, binding = 1) uniform sampler2D scene_color; // VkContext::begin_translucent's copies (kWaterCopies)
 layout(set = 2, binding = 2) uniform sampler2D scene_depth;
@@ -102,7 +105,7 @@ const uint kMplCoverage = 4194304u; // classic effect mode only, slot 4
 const uint kNaturalGround = 8388608u;
 const uint kLandSplat = 2097152u;   // render/zone_renderer.cpp: the land's rock (slot 1) and sand (slot 2) by v_uv2
 
-vec4 tex(uint i, vec2 uv) { return texture(textures[nonuniformEXT(i)], uv); }
+vec4 tex(uint i, vec2 uv) { return texture(ZONE_TEXTURE(nonuniformEXT(i)), uv); }
 
 // The light of the pixel: classic, the lit vertex colour v0 (display values); modern, the linear HDR light.
 bool g_modern;
@@ -198,7 +201,7 @@ vec3 scattered_sun(vec3 p) {
         int layer = z < splits.x ? 0 : z < splits.y ? 1 : z < splits.z ? 2 : 3;
         vec4 s = scene.shadow_view_proj[layer] * vec4(q, 1.0);
         vec3 ndc = s.xyz / s.w;
-        float lit = texture(shadow_map, vec4(ndc.xy * 0.5 + 0.5, float(layer), ndc.z));
+        float lit = SHADOW_COMPARE(shadow_map, vec4(ndc.xy * 0.5 + 0.5, float(layer), ndc.z));
         lit_air += cloud_light_at(q) * mix(lit, 1.0, smoothstep(splits.w * 0.85, splits.w, z));
     }
     return scene.light.rgb * (0.025 * phase * (1.0 - exp(-span * 0.009)) * lit_air / 6.0);
@@ -335,7 +338,7 @@ vec2 wave_slope(vec2 p, float t, float footprint) {
         float fi = float(i);
         float len = 18.0 * pow(0.73, fi);
         // Spread about the wind by the golden angle's fractions; every fourth runs across it.
-        float angle = (fract(fi * 0.618034 + 0.31) - 0.5) * 2.4 + (i % 4 == 3 ? 1.4 : 0.0);
+        float angle = (fract(fi * 0.618034 + 0.31) - 0.5) * 2.4 + ((i & 3) == 3 ? 1.4 : 0.0);
         vec2 d = wind * cos(angle) + across * sin(angle);
         float k = 6.2831853 / len;
         float fade = 1.0 - smoothstep(0.25, 1.0, footprint * 4.0 / len);
@@ -375,7 +378,7 @@ vec2 octahedral_uv(vec3 d) {
 // What a water reflects where the screen does not show it: its material's own environment (kEnvMap: a cave's, a
 // volcano's), else the sky.
 vec3 water_environment(vec3 r, uint flags) {
-    if ((flags & kEnvMap) != 0u) return to_linear(textureLod(textures[nonuniformEXT(pc.tex.z)], octahedral_uv(r), 0.5).rgb);
+    if ((flags & kEnvMap) != 0u) return to_linear(textureLod(ZONE_TEXTURE(nonuniformEXT(pc.tex.z)), octahedral_uv(r), 0.5).rgb);
     return sky_reflection(normalize(vec3(r.xy, max(r.z, 0.02))));
 }
 
@@ -521,7 +524,7 @@ vec3 modern_water(vec3 albedo, inout float alpha, uint flags, vec3 tint) {
             if (scene.special_ambient.w > 0.0 && abs(v_world.z - scene.direction.w) < 0.5) {
                 float clip_w;
                 vec2 uv = screen_uv(v_world, clip_w) + n.xy * 0.02;
-                vec4 mirror = textureLod(textures[nonuniformEXT(uint(scene.special_ambient.w))],
+                vec4 mirror = textureLod(ZONE_TEXTURE(nonuniformEXT(uint(scene.special_ambient.w))),
                                          clamp(uv, 0.002, 0.998), 0.0);
                 // Premultiplied against transparent black. Leave the sky in uncovered pixels.
                 reflected = reflected * (1.0 - mirror.a) + mirror.rgb * 4.0;
@@ -670,7 +673,7 @@ const float kReliefDepth = 0.6;
 const float kReliefNear = 120.0, kReliefFar = 260.0;
 const float kReliefShadow = 0.8; // the most of the sun a relief's own shadow takes
 float relief_height(uint slot, vec2 uv, vec2 dx, vec2 dy) {
-    return textureGrad(textures[nonuniformEXT(slot)], uv, dx, dy).r;
+    return textureGrad(ZONE_TEXTURE(nonuniformEXT(slot)), uv, dx, dy).r;
 }
 void relief(uint slot, vec3 n) {
     vec3 dp1 = dFdx(v_world), dp2 = dFdy(v_world);
@@ -782,14 +785,14 @@ vec3 terrain_detail(uint slot, vec2 uv) {
         vec3 result = vec3(0.0);
         for (int i = 0; i < 3; ++i) {
             vec2 shift = fract(corners[i] * mat2(0.273, 0.413, 0.677, 0.317));
-            result += w[i] * textureGrad(textures[nonuniformEXT(slot)], uv + shift, dx, dy).rgb;
+            result += w[i] * textureGrad(ZONE_TEXTURE(nonuniformEXT(slot)), uv + shift, dx, dy).rgb;
         }
         return result;
     }
-    vec3 base = texture(textures[nonuniformEXT(slot)], uv, far_mix).rgb;
+    vec3 base = texture(ZONE_TEXTURE(nonuniformEXT(slot)), uv, far_mix).rgb;
     vec2 rotated = mat2(0.6, 0.8, -0.8, 0.6) * uv * 0.72;
     float w = smoothstep(0.25, 0.75, value_noise(v_world.xy * 0.026));
-    return mix(base, texture(textures[nonuniformEXT(slot)], rotated, far_mix).rgb, w * mix(0.65, 0.32, far_mix));
+    return mix(base, texture(ZONE_TEXTURE(nonuniformEXT(slot)), rotated, far_mix).rgb, w * mix(0.65, 0.32, far_mix));
 }
 
 void main() {
@@ -885,8 +888,8 @@ void main() {
             // is clear (black in most falls) under a sheet the alpha says is there: dark curtains in the water. The
             // colour of the water is the texture's own where it shows, else its average; the sheet is a little
             // brighter where it is thick (white water) and glints.
-            vec3 average = textureLod(textures[nonuniformEXT(pc.tex.x)], v_uv, 14.0).rgb /
-                           max(textureLod(textures[nonuniformEXT(pc.tex.x)], v_uv, 14.0).a, 0.05);
+            vec3 average = textureLod(ZONE_TEXTURE(nonuniformEXT(pc.tex.x)), v_uv, 14.0).rgb /
+                           max(textureLod(ZONE_TEXTURE(nonuniformEXT(pc.tex.x)), v_uv, 14.0).a, 0.05);
             vec3 water = (c0.rgb * c0.a + c1.rgb * c1.a + min(average, vec3(1.0)) * 0.15) / (c0.a + c1.a + 0.15);
             color = lit(water) * (1.0 + 0.35 * c0.a * c1.a);
             vec3 view = normalize(scene.camera_pos.xyz - v_world);
@@ -902,7 +905,7 @@ void main() {
         vec3 d1 = tex(pc.tex.y, v_uv + pc.slide.zw * k).rgb;
         // The class draws lava and other slow-moving surfaces (energy, slime, mist): the modern lighting makes a
         // fire-coloured one lava (or one its texture's name calls lava, kMolten).
-        vec3 average = textureLod(textures[nonuniformEXT(pc.tex.x)], v_uv, 14.0).rgb;
+        vec3 average = textureLod(ZONE_TEXTURE(nonuniformEXT(pc.tex.x)), v_uv, 14.0).rgb;
         if (g_modern && ((flags & kMolten) != 0u || warm(average)))
             color = modern_lava(mix(min(2.0 * d1, vec3(1.0)), d0.rgb, d0.a), 1.0 - d0.a,
                                 v_world.xy * 0.045 + (pc.slide.xy + pc.slide.zw) * k * 0.5);
@@ -948,7 +951,7 @@ void main() {
             // The water's colour: its two water colours, or where both are black (bloodfalls) the diffuse map's.
             vec3 albedo = mix(pc.extra2.rgb, pc.extra3.rgb, 0.5);
             if (dot(albedo, vec3(1.0)) < 0.03 && pc.tex.x != pc.tex.y)
-                albedo = textureLod(textures[nonuniformEXT(pc.tex.x)], v_uv, 14.0).rgb;
+                albedo = textureLod(ZONE_TEXTURE(nonuniformEXT(pc.tex.x)), v_uv, 14.0).rgb;
             // The reflection colour, as strong as the material reflects (white, at least half, for plain water).
             vec3 tint = mix(vec3(1.0), pc.extra4.rgb, clamp(pc.extra4.a, 0.0, 1.0));
             // A steep surface is a fall, not a level body of water.
@@ -976,7 +979,7 @@ void main() {
         if ((flags & kLandSplat) != 0u) {
             if (enhanced() || scene.detail.x > 0.5) t.rgb = terrain_detail(pc.tex.x, v_uv);
             // The ground's repeat broken up: the texture over itself at a fifteenth of its scale, as a light and dark.
-            vec3 ground_average = max(textureLod(textures[nonuniformEXT(pc.tex.x)], v_uv, 14.0).rgb, vec3(0.02));
+            vec3 ground_average = max(textureLod(ZONE_TEXTURE(nonuniformEXT(pc.tex.x)), v_uv, 14.0).rgb, vec3(0.02));
             t.rgb *= mix(vec3(1.0), clamp(tex(pc.tex.x, v_uv * 0.067).rgb / ground_average, 0.6, 1.5), 0.55);
             // The rock at its own scale (params.z), mapped from all three axes and blended by how the surface faces each
             // (not switched between them: a switch drew a seam along every slope that turned past 45 degrees), twice, the
@@ -996,20 +999,20 @@ void main() {
                 vec3 w2 = vec3(turn * v_world.xy, v_world.z) * 0.63 + vec3(311.0, 173.0, 0.0);
                 vec3 w2x = vec3(turn * dwx.xy, dwx.z) * 0.63, w2y = vec3(turn * dwy.xy, dwy.z) * 0.63;
                 #define ROCK(w, gx, gy) \
-                    (textureGrad(textures[nonuniformEXT(pc.tex.y)], (w).yz * scale, (gx).yz * scale, (gy).yz * scale).rgb * tw.x + \
-                     textureGrad(textures[nonuniformEXT(pc.tex.y)], (w).xz * scale, (gx).xz * scale, (gy).xz * scale).rgb * tw.y + \
-                     textureGrad(textures[nonuniformEXT(pc.tex.y)], (w).xy * scale, (gx).xy * scale, (gy).xy * scale).rgb * tw.z)
+                    (textureGrad(ZONE_TEXTURE(nonuniformEXT(pc.tex.y)), (w).yz * scale, (gx).yz * scale, (gy).yz * scale).rgb * tw.x + \
+                     textureGrad(ZONE_TEXTURE(nonuniformEXT(pc.tex.y)), (w).xz * scale, (gx).xz * scale, (gy).xz * scale).rgb * tw.y + \
+                     textureGrad(ZONE_TEXTURE(nonuniformEXT(pc.tex.y)), (w).xy * scale, (gx).xy * scale, (gy).xy * scale).rgb * tw.z)
                 vec3 rock_a = ROCK(v_world, dwx, dwy);
                 vec3 rock_b = ROCK(w2, w2x, w2y);
                 #undef ROCK
                 float swirl = 0.5 + 0.5 * sin(v_world.x * 0.0017 + 1.3 * sin(v_world.y * 0.0011)) *
                                         sin(v_world.y * 0.0013 + 1.1 * sin(v_world.x * 0.0009));
                 rock = mix(rock_a, rock_b, smoothstep(0.25, 0.75, swirl));
-                vec3 rock_average = max(textureLod(textures[nonuniformEXT(pc.tex.y)], vec2(0.5), 14.0).rgb, vec3(0.02));
+                vec3 rock_average = max(textureLod(ZONE_TEXTURE(nonuniformEXT(pc.tex.y)), vec2(0.5), 14.0).rgb, vec3(0.02));
                 rock = mix(rock_average, rock, 0.55);
             }
             if (v_uv2.y > 0.05) {
-                sand = textureGrad(textures[nonuniformEXT(pc.tex.z)], v_uv, dFdx(v_uv), dFdy(v_uv)).rgb;
+                sand = textureGrad(ZONE_TEXTURE(nonuniformEXT(pc.tex.z)), v_uv, dFdx(v_uv), dFdy(v_uv)).rgb;
                 if (pc.tex.z == pc.tex.x) sand = vec3(dot(sand, vec3(0.33))) * vec3(1.55, 1.42, 1.15);
             }
             // The edges broken up by the light and dark between the ground and the rock (none where no rock was taken).
@@ -1068,7 +1071,7 @@ void main() {
         }
         if (g_modern && (flags & kWaterSurface) != 0u) {
             // The texture's average (its last mip) is the water's colour, a little of the texture itself kept.
-            vec3 average = textureLod(textures[nonuniformEXT(pc.tex.x)], v_uv, 14.0).rgb;
+            vec3 average = textureLod(ZONE_TEXTURE(nonuniformEXT(pc.tex.x)), v_uv, 14.0).rgb;
             color = modern_water(to_linear(mix(average, t.rgb, 0.3)), alpha, flags, vec3(1.0));
         } else if (g_modern && (flags & kLavaSurface) != 0u) {
             color = modern_lava(t.rgb, 0.0, v_world.xy * 0.045);
@@ -1131,7 +1134,10 @@ void main() {
                                    scene.light, scene.haze_color.rgb, scene.time.x, caustic_hash(gl_FragCoord.xy));
     } else {
         if ((flags & kNoFog) == 0u) color = mix(scene.fog_color.rgb, color, v_fog);
+#ifndef HAILSTONE_DISPLAY_CLASSIC
+        // The Direct3D 12 module's classic scene holds display values (lighting.glsl classic_output): left as they are.
         color = to_linear(color);
+#endif
     }
     o_color = vec4(color, out_alpha);
 #ifdef HAILSTONE_SCENE_MOTION

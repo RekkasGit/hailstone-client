@@ -122,9 +122,11 @@ const rhi::Effects* PortableEffects::compose(
     std::vector<rhi::Draw>& scene, PortableZone& zone, std::size_t first_instance,
     const FlyCamera& camera, const glm::mat4& projection, int width, int height, double seconds,
     const SceneOptions& options, const SceneLighting& light, const ColorGrade& grade,
-    const Daylight& sky, float storm, PortableSkyFrame atmosphere) {
+    const Daylight& sky, float storm, PortableSkyFrame atmosphere, bool actor_casters) {
     effects_ = {};
     atlas_shadows_.reset();
+    shadow_view_count_ = 0;
+    mirror_view_.reset();
     passes_.clear();
     auto put = [&](int i, const glm::vec4& value) { std::copy_n(glm::value_ptr(value), 4, effects_.data[i]); };
     auto matrix = [&](int i, const glm::mat4& m) {
@@ -241,21 +243,33 @@ const rhi::Effects* PortableEffects::compose(
             const auto x = c % 2, y = c / 2;
             // Keep the unscaled projection for culling, then move clip XY into
             // the tile. The source cascade scissor counts Y from the bottom.
+            const auto into_tile = [&](float* transform) {
+                for (int j = 0; j < 16; j += 4) {
+                    const float w = transform[j + 3];
+                    transform[j] = 0.5f * (transform[j] + (x ? w : -w));
+                    transform[j + 1] = 0.5f * (transform[j + 1] + (y ? -w : w));
+                }
+            };
             for (auto i = first; i < passes_.size(); ++i) {
                 auto& d = passes_[i];
                 d.x = x * tile + clip.x;
                 d.y = (y + 1) * tile - clip.y - clip.height;
                 d.width = clip.width;
                 d.height = clip.height;
-                for (int j = 0; j < 16; j += 4) {
-                    const float w = d.transform[j + 3];
-                    d.transform[j] = 0.5f * (d.transform[j] + (x ? w : -w));
-                    d.transform[j + 1] = 0.5f * (d.transform[j + 1] + (y ? -w : w));
-                }
+                into_tile(d.transform);
             }
+            // The characters' casters, drawn by the module with the same matrix and scissor (rhi::ActorCascade).
+            auto& caster = shadow_views_[shadow_view_count_++];
+            caster.cull = shadow;
+            caster.view_proj = shadow;
+            into_tile(glm::value_ptr(caster.view_proj));
+            caster.x = x * tile + clip.x;
+            caster.y = (y + 1) * tile - clip.y - clip.height;
+            caster.width = clip.width;
+            caster.height = clip.height;
         }
         effects_.shadow_count = static_cast<std::uint32_t>(passes_.size());
-        if (effects_.shadow_count) {
+        if (effects_.shadow_count || (actor_casters && shadow_view_count_)) {
             effects_.shadow_size = 2 * tile;
             atlas_shadows_ = AtlasShadows{maps, tile, camera.position, view.forward};
         }
@@ -277,6 +291,9 @@ const rhi::Effects* PortableEffects::compose(
         instances(mirror, nullptr);
         effects_.reflection_count = static_cast<std::uint32_t>(passes_.size()) - effects_.shadow_count;
         matrix(14, mirror);
+        // The module draws the characters' and the zone's reflections into it too (rhi::Actors::mirror, Zone::mirror),
+        // with or without the world's reflected draws.
+        mirror_view_ = MirrorView{mirror, *plane};
     }
 
     // Uniform indices match shaders/rhi_shared.glsl. Always clear the enable
@@ -333,6 +350,13 @@ const rhi::Effects* PortableEffects::compose(
         }
     scene.swap(passes_);
     return &effects_;
+}
+
+std::uint32_t PortableEffects::composed_before(std::size_t index) const {
+    std::uint32_t at = prefix();
+    for (std::size_t i = 0; i < std::min(index, order_.size()); ++i)
+        if (order_[i] < blended_begin_) ++at;
+    return at;
 }
 
 void PortableEffects::atlas_shadows(SceneLighting& lighting) const {

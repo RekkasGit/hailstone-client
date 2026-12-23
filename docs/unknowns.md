@@ -204,6 +204,17 @@ Short entries stay on one line.
   - Settle: play on Windows with AMD, Intel and NVIDIA: login, zoning, crowds, resizing, full screen, a driver reset,
     and frame times beside Vulkan's.
 
+- **Direct3D 12 faces culled** `player`
+  - Unknown: none left for the winding. The module culls the back faces of the one-sided zone runs, object parts and
+    character parts as Vulkan does, per run and part (`two_sided`, `front_ccw` in `rhi::ZoneRun`, `rhi::ObjectPart`,
+    `rhi::ActorPart`; `d3d12/zone_pipelines.inc`, `object_pipelines.inc`, `actor_pipelines.inc`). Vulkan's scene
+    viewport is flipped so that clip +Y is up, as the module's clip space is with Direct3D's viewport, so a triangle
+    lands on the target the same way and both read its winding there: Vulkan's clockwise front is
+    `FrontCounterClockwise` false. Seen on Windows for the zone (2026-12-22): drawn both sides, an armour shelf's chest
+    plate showed dark, spiky patches moving with the camera; culled, it matches Vulkan. Shadows and reflections still
+    draw both sides (Vulkan's reflections cull by the mirrored winding).
+  - Settle: a translucent cloak and an EQG character seen from behind, beside Vulkan, then this row can go.
+
 - **OpenGL** `player`
   - Unknown: how the experimental renderer (docs/graphics.md "OpenGL") does on the old graphics cards it is for, and on
     Windows drivers.

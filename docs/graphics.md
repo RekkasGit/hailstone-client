@@ -71,12 +71,18 @@ The tests and the GPU lab link the module directly.
 `renderers/hailstone_dx12.dll` is for Windows machines whose Vulkan driver is bad or missing. It is experimental, and
 Vulkan is what to compare it with. It never starts a Vulkan device.
 
-The client builds the frame as a list of `rhi::Draw` (`src/app/client_app_portable.cpp` and `src/render/portable_*`):
-textured zones and props, actors skinned on the CPU, particles, weather, the horizon and the UI. What the client
+The module's C interface is `rhi` (render hardware interface). The client builds the frame as a list of `rhi::Draw`
+(`src/app/client_app_portable.cpp` and `src/render/portable_*`):
+textured zones and props, particles, weather, the horizon and the UI; the characters go beside it (`rhi::Actors`). What
+the client
 reads of the characters as drawn (a model, a bone, where a name hangs, a rider's seat, the effects' meshes and clips) it
 asks through `app/drawn_actors.h`, which either renderer's actors answer: the portable actors or the Vulkan actor
 renderer. Nameplates, missiles, the camera on a mount or sitting, `/facepick`, the ring's size and the effects on
-characters work the same with both. With modern
+characters work the same with both. The characters' animation (`render/actor_animate.h`), their bone palette
+(`render/actor_palette.h`), their parts' animated looks (`render/actor_surface_table.h`), their meshes' vertices, parts,
+textures and push blocks (`render/actor_parts.h`), Character Lamp Light's records (`render/actor_lamps.h`) and the zone's
+light grid (`render/light_grid.h`) are the same code with both renderers too. Each dressed mesh goes up once, and the
+module skins it on the GPU and draws it with Vulkan's actor shaders (below). With modern
 lighting, `portable_effects.cpp` puts the shadow and reflection draws first and fills in `rhi::Effects`. The module
 (`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades,
 planar reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere marched at each pixel,
@@ -87,20 +93,33 @@ What it leaves out or does more simply:
 
 | Area | With Direct3D 12 |
 | --- | --- |
-| Light | The 13 nearest lamps. No shadows from lamps, no probe grid, no ray-traced light |
-| Surfaces | Simpler materials, wetness and reflections. The armour dye sliders have no effect |
+| Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light, no depth pre-pass or zone light pass |
+| Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No cached HUD, no 3D item previews. Nameplates are hidden by the cached line of sight, not by depth |
-| Cost | Characters are skinned on the CPU, so a crowd costs more. Textures are kept in memory for a lost device |
+| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The zone and the characters are drawn without Vulkan's culling of back faces, and the zone without its GPU visibility culling or texture streaming (every texture whole) |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
-(docs/research/device-loss.md).
+(docs/research/device-loss.md). The exceptions are each frame's own buffers (`rhi::BufferKind::FrameVertex` and
+`FrameIndex`: particles, spell effects, weather and the UI, from `Renderer::frame_vertices` /
+`frame_indices`). The client keeps no copy of their vertices, and a new device gets zeros in their place until the
+next frame makes them again. The module draws them straight from the upload memory it writes them to, with no copy
+to GPU memory.
+
+`/perf`'s frame sections split the client's half the way the Vulkan renderer's are split, under the same names where
+the work is the same: "actors animate_spawns" (the animation), "actors prepare_spawns" (posing the bones), "actors
+draw", "attached particles step", "particles", "flora draw", "actors finish" (the frame's parts, Direct3D 12's own),
+"scene other".
+Recording the commands happens later in Direct3D 12 (in the module's submit), so the Vulkan sections that record
+("scene record", "translucent, weather, particles") have no Direct3D 12 twin.
 
 **Building it.** `HAILSTONE_RENDER_DX12` (on for Windows when `fxc` is found; `tools/docker/msvc_build.sh` insists on it). `cmake/D3D12Shaders.cmake` translates the compiled GLSL to HLSL
 with SPIRV-Cross (built for the host when `HAILSTONE_SPIRV_CROSS` names none) and compiles that with the Windows SDK's
 `fxc` (`HAILSTONE_FXC`; `tools/docker/fxc.sh` runs it under Wine). The shaders end up inside the module. FXC takes less than
-glslang does, so a change to a shared shader can pass on Linux and fail there: build the module after one. The register
+glslang does, so a change to a shared shader can pass on Linux and fail there: build the module after one. Each
+translation starts with a pragma that turns off FXC's X3557 and X3570 (`cmake/D3D12Warnings.cmake`): SPIRV-Cross's
+one-pass `do { } while (false)` blocks set them off in every shader. The register
 layout in `src/render/d3d12/post_pipelines.inc` follows the GLSL bindings. The target ring is drawn the same way, from
 `shaders/target_ring.vert` and `target_ring.frag` (built again with `HAILSTONE_CONVENTIONAL_DEPTH`, since the module's
 depth is conventional, 1 far): the client hands the module the rings with the frame (`rhi::Rings`) and two places in the
@@ -111,7 +130,55 @@ array and one sampler, `HAILSTONE_DISPLAY_CLASSIC` writes the classic scene's di
 plants with the Vulkan renderer's own code (`render::FloraSelection`, `render/portable_flora.h`) and hands the module
 the instances, the frame's `SceneLighting` and the pictures (`rhi::Flora`); the module draws them after the rings. Its
 shadow atlas is read as a one-slice array, the cascade matrices the client gives landing in its quarters
-(`PortableEffects::atlas_shadows`), so `blade_shadow` needs no change (`src/render/d3d12/flora_passes.inc`). The scene's own shaders are in
+(`PortableEffects::atlas_shadows`), so `blade_shadow` needs no change (`src/render/d3d12/flora_passes.inc`). The
+characters are drawn the same way, from `shaders/actor.vert` / `actor.frag`, `actor_shadow.*` and `actor_mirror.*` at
+shader model 5.1 (`HAILSTONE_ACTOR_IMAGES` gives their textures a fixed array of `rhi::Actors::kMaxTextures` images and
+one sampler, `HAILSTONE_DISPLAY_CLASSIC` the classic scene's display values; actor.frag's specialisation constants are
+FXC defines, one bytecode per pass, sample count and Character Lamp Light mode). The client uploads each dressed mesh
+once (`rhi::BufferKind::Raw`, `render::ActorVertex`), and each frame hands the module the bones, the lighting with the
+surface table, the lamp records, the views and the parts, each with its push block (`rhi::Actors`): the opaque parts
+after the world's solid draws, the blended and additive ones after the flora, the casters into each sun cascade's
+quarter of the atlas with its scissor (`PortableEffects::shadow_views`) and the reflection
+(`src/render/d3d12/actor_passes.inc`, registers in `actor_pipelines.inc`). The zone's light grid is the Vulkan zone renderer's
+(`light_grid_lights`); its lamp constants, which Vulkan works out on the GPU (`zone_lamps.comp`), are worked out on the
+CPU (`actor_lamp_constants`). `HAILSTONE_SHADOW_LEVEL_ZERO` takes actor.frag's shadow comparisons at level zero
+(`GL_EXT_texture_shadow_lod`): FXC refuses one with derivatives in the lamps' loops, and the maps have one level. A
+module says it draws `rhi::Actors` with `rhi::kDrawsActors` (`rhi::Backend::features`); one without it (the OpenGL
+one) is given the characters as draws, skinned on the CPU (`PortableActors::draws`). The textures' range needs resource binding tier 2; on tier 1 the characters are not drawn
+(logged once). Their textures go up as the Vulkan renderer prepares them (`render/texture_prepare.h`: the colour key
+out, the mip chain built on the CPU) through `Renderer::image`, a texture pack's BC images in their own format
+(`rhi::Device::image`, `rhi::TextureFormat`); a module without that call, or a BC image whose top level is not whole
+4 x 4 blocks, gets it decoded to RGBA8. The zone is on its way to the same: its CPU build (`render/zone_build.h`) and each
+frame's plan (`render/zone_draw_plan.h`: the phases' draws, the runs in view, the blended chunks back to front, the
+push blocks, the shadow layers and the reflection) are the Vulkan renderer's own, `cmake/D3D12Shaders.cmake`
+translates zone.vert / zone.frag (`HAILSTONE_ZONE_IMAGES`), and `rhi::Zone` (with `rhi::kDrawsZone`) carries the
+geometry and the runs, checked by the host. The Direct3D 12 module draws it (`d3d12/zone_pipelines.inc`,
+`zone_passes.inc`, `rhi::kDrawsZone`): the opaque runs before the characters, the copies of the opaque scene where the
+translucent runs begin (its depth as `1 - d`, which for a perspective projection is the reversed depth zone.frag reads),
+the translucent runs after the translucent characters as Vulkan orders them, the casters into the sun's cascades and the
+reflection. The client builds the zone for it (`PortableZone` given its options, `render/portable_zone_gpu.cpp`),
+uploads it once and each frame hands it the runs (`PortableZone::finish`); `PortableEffects::compose` then has none
+of the zone's draws, the cascades' and the reflection's included. The Scene block is filled as `ZoneRenderer` fills
+it (the classic light, the wind's clock a frame ago, the scene options' switches), with a second one for the
+cascades' runs, whose matrices place the casters in their quarters of the atlas while the first holds its lookups.
+The reflection goes into a slot of the zone's textures the module fills with its mirror (`rhi::Zone::mirror_slot`).
+The land round the zone stays PortableHorizon's, and the lamp constants are worked out on the CPU
+(`actor_lamp_constants`, its `zone` half with `lamp_flicker`). The zone viewer and the model viewer still give the
+module the zone as draws. The world's objects (doors, ground objects) are on their way too: each model's build
+(`render/object_build.h`: the packed vertices, the textures it needs and their slots, the parts by pass) and each
+frame's plan (`render/object_plan.h`: the instances kept past the limit and their motion, those in view and the
+blended ones back to front, the push blocks, the casters of a shadow layer or the reflection) are `ObjectRenderer`'s
+own, `cmake/D3D12Shaders.cmake` translates object.vert / object.frag (`HAILSTONE_OBJECT_IMAGES`), and `rhi::Objects`
+(with `rhi::kDrawsObjects`) carries each part's model buffers and push block, the frame's matrices, lighting, light
+grid and textures, checked by the host (the instance and texture slots a push block names among the frame's too). The
+Direct3D 12 module draws it (`d3d12/object_pipelines.inc`, `object_passes.inc`, `rhi::kDrawsObjects`): the opaque
+parts after the zone's opaque runs and before the characters', the blended (back to front) and additive ones after the
+flora and before the translucent characters, as Vulkan orders them, the casters into the sun's cascades and the
+reflection; the scene's parts take the frame's jitter in their push block's view. The client builds each model for it
+(`PortableObjects` with a module that has the flag, `render/portable_objects_gpu.cpp`): read and decoded on the file
+thread, the most urgent first, the textures uploaded with their slots, and each frame's parts planned as
+`ObjectRenderer` plans its passes, the casters by each cascade's own volume, with the zone's light grid for the lamps
+(no lamp shadows). `append` then adds none of their draws; it still streams them and collects their flames. The scene's own shaders are in
 `src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
 machine but the driver's own pipelines.
 
@@ -136,6 +203,7 @@ everything in that table holds, and it leaves out more:
 | Sky and clouds | The shared shader's simpler ones, without the cloud march |
 | Water | Reflections and waves, but nothing of the scene behind it |
 | Ground | No grass, flowers or lawn, and no ring under the target: the module does not draw `rhi::Flora` or `rhi::Rings` yet |
+| Characters | Skinned on the CPU and drawn as draws, as Direct3D 12 drew them before its character pass: one texture a part (the dye layer baked in), the light in the vertex. The module does not draw `rhi::Actors` yet (it has no `rhi::kDrawsActors`) |
 | Post | A small bloom, and a simple darkening where surfaces meet in place of ambient occlusion. No dither |
 
 The module (`src/render/opengl/backend.cpp`) draws in a buffer of its own and copies that to the window. It links no

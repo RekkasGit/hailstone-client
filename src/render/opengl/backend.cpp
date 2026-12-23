@@ -343,6 +343,10 @@ struct Renderer {
     static Buffer upload_buffer(void* self, BufferKind kind, const void* data, std::uint64_t bytes, Error& error) {
         auto& r = *static_cast<Renderer*>(self);
         if (!r.activate(error)) return {};
+        // A frame's buffer (FrameVertex, FrameIndex) is an ordinary one here, only hinted as streamed.
+        const bool frame = kind == BufferKind::FrameVertex || kind == BufferKind::FrameIndex;
+        if (kind == BufferKind::FrameVertex) kind = BufferKind::Vertex;
+        if (kind == BufferKind::FrameIndex) kind = BufferKind::Index;
         const auto stride = kind == BufferKind::Vertex ? sizeof(Vertex) : sizeof(std::uint32_t);
         if ((kind != BufferKind::Vertex && kind != BufferKind::Index) || !data || !bytes || bytes % stride ||
             bytes > static_cast<std::uint64_t>(std::numeric_limits<GLsizeiptr>::max())) {
@@ -356,7 +360,8 @@ struct Renderer {
             item.count = bytes / stride;
             r.gl.GenBuffers(1, &item.object);
             r.gl.BindBuffer(GL_ARRAY_BUFFER, item.object);
-            r.gl.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(bytes), data, GL_STATIC_DRAW);
+            r.gl.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(bytes), data,
+                           frame ? GL_STREAM_DRAW : GL_STATIC_DRAW);
             if (r.check(error) == Status::Ok) return {id};
             release_buffer(self, {id});
         } catch (...) {

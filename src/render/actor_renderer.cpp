@@ -1,5 +1,6 @@
 #include "render/actor_renderer.h"
 #include "render/actor_packs.h"
+#include "render/actor_animate.h"
 #include "render/actor_capacity.h"
 
 #include <algorithm>
@@ -57,18 +58,6 @@ constexpr std::uint32_t kActorSetBindings = kActorSetBuffers + 1;
 // Frames an appearance may wait for a texture another appearance job is reading (prepare_spawns), about half a second.
 constexpr int kMaxDressDefer = 30;
 
-// OP_Animation's speed byte is in tenths (HandleWorldMessage's case 0x7177): the packet's 10 is a rate of 1.
-constexpr float kActionSpeedTenths = 10.0f;
-
-struct GpuVertex {
-    glm::vec3 position;
-    glm::vec3 normal;
-    glm::vec2 uv;
-    std::array<std::uint16_t, 4> bones;
-    glm::vec4 weights;
-    glm::vec2 uv2;
-    std::uint32_t tangent; // assets/mesh_tangents.h, packed (R8G8B8A8_SNORM), in the vertex's skin space; 0: none
-};
 
 // The push block and the view records: render/actor_constants.h, shaders/actor_view.glsl. AMD keeps a push block of
 // 13 dwords or less in registers; a larger one is copied to memory for every draw that changes it.
@@ -529,28 +518,19 @@ bool ActorRenderer::write_lamp_records(const FrameInfo& frame) {
     stats_.lamps = {};
     stats_.lamp_ms = 0.0;
     std::byte* mapped = lamp_mapped_[frame.frame_slot];
-    if (!mapped || vk_.scene_options().actor_lamps != ActorLampLight::Fast || !frame.particle_lamps ||
-        lighting_.params.x < 0.5f || !(lighting_.vision.w > 0.0f))
+    if (!mapped || !actor_lamp_records_apply(vk_.scene_options().actor_lamps, frame.particle_lamps != nullptr, lighting_))
         return false;
     const auto t0 = std::chrono::steady_clock::now();
     const ParticleLampGrid& zone = *frame.particle_lamps;
     const ActorLampScene scene = actor_lamp_scene(zone.grid, zone.lights,
                                                   lamp_sum_.linear_colors(zone.lights, lighting_.vision.w),
                                                   frame.shadowed_lamps, lighting_);
-    // The table is read only at the bone offsets drawn this frame, each written here: a record, or none.
-    auto* table = reinterpret_cast<std::uint32_t*>(mapped);
-    auto* records = reinterpret_cast<ActorLampRecord*>(mapped + kActorLampTableBytes);
-    std::uint32_t used = 0;
-    for (const Prepared& p : prepared_) {
-        if (!p.gpu || p.bone_offset >= kActorLampSlots) continue;
-        std::uint32_t record = kNoActorLampRecord;
-        if (used < kMaxActorLampRecords &&
-            lamp_sum_.build(scene, p.center, p.radius, p.bone_offset, lamp_record_, stats_.lamps)) {
-            std::memcpy(&records[used], &lamp_record_, sizeof(ActorLampRecord));
-            record = used++;
-        }
-        table[p.bone_offset] = record;
-    }
+    const std::uint32_t used = write_actor_lamp_records(
+        lamp_sum_, scene, reinterpret_cast<std::uint32_t*>(mapped), mapped + kActorLampTableBytes, lamp_record_,
+        stats_.lamps, [&](auto&& visit) {
+            for (const Prepared& p : prepared_)
+                if (p.gpu && p.bone_offset < kActorLampSlots) visit(p.center, p.radius, p.bone_offset);
+        });
     vk_check(vmaFlushAllocation(vk_.allocator(), lamp_buffers_[frame.frame_slot].allocation, 0,
                                 kActorLampTableBytes + sizeof(ActorLampRecord) * used),
              "flush actor lamp records");
@@ -688,18 +668,6 @@ std::optional<std::uint32_t> ActorRenderer::add_texture(UploadBatch& upload, con
     return static_cast<std::uint32_t>(textures_.size() - 1);
 }
 
-std::string ActorRenderer::TextureRef::key() const {
-    auto id = assets::texture_identity(name, item_archive);
-    if (map) id += *map == assets::TextureMap::Normal ? "#n" : "#r";
-    else if (environment) id += "#env";
-    else if (use == TextureUse::Data) id += "#data";
-    else {
-        if (masked) id += "#m";
-        if (use == TextureUse::OpaqueColor) id += "#o";
-    }
-    return id;
-}
-
 ActorRenderer::ReadTexture ActorRenderer::read_texture(const assets::CharacterLibrary& library, const TextureRef& ref, bool stream) {
     ReadTexture t;
     {
@@ -795,85 +763,8 @@ const assets::CharacterMesh& ActorRenderer::default_mesh(const assets::Character
 ActorRenderer::MeshPlan ActorRenderer::plan_mesh(const assets::CharacterMesh& model) {
     MeshPlan plan;
     plan.equipment = equipment_boxes(model);
-    std::vector<GpuVertex> vertices;
-    vertices.reserve(model.vertices.size());
-    for (const auto& v : model.vertices)
-        vertices.push_back({v.position, v.normal, v.uv, v.bones, v.weights, v.uv2, assets::pack_tangent(v.tangent)});
-    auto bytes = std::as_bytes(std::span(vertices));
-    plan.vertices.assign(bytes.begin(), bytes.end());
-    for (const auto& p : model.parts) {
-        const auto& m = model.materials[p.material];
-        if (m.blend == assets::BlendMode::Invisible || m.frames.empty()) continue;
-        MeshPlan::PartPlan pp;
-        Part& part = pp.part;
-        part.first_index = p.first_index;
-        part.index_count = p.index_count;
-        part.tint = p.material < model.tints.size() ? model.tints[p.material] : 0;
-        part.armor = m.armor;
-        part.two_sided = m.two_sided;
-        MaterialState st = material_state(m);
-        for (const auto& frame : m.frames)
-            pp.frames.push_back({frame, st.masked_texture,
-                                 st.alpha_unused() ? TextureUse::OpaqueColor : TextureUse::Color, std::nullopt});
-        part.frame_delay_ms = m.frame_delay_ms;
-        if (!m.tint_layer.empty()) pp.texture2 = TextureRef{m.tint_layer, false, TextureUse::Color, std::nullopt};
-        pp.normal = {m.frames.front(), false, TextureUse::Data, assets::TextureMap::Normal};
-        pp.rough = {m.frames.front(), false, TextureUse::Data, assets::TextureMap::Roughness};
-        const bool lava = actor_lava_surface(m.eqg_shader);
-        const bool lava2 = m.eqg_shader == assets::EqgShader::Lava2;
-        const bool banner = m.banner_base_tint != 0;
-        auto kind = ActorMaterial::Plain;
-        if (st.lit && m.blend == assets::BlendMode::Opaque && !banner && !lava &&
-            m.eqg_shader != assets::EqgShader::WaterFall) {
-            kind = actor_material(m.frames.front());
-            if (kind == ActorMaterial::Plain) kind = actor_material(m.name);
-        }
-        part.native_surface = has_actor_surface(m.effect) || m.eqg_shader == assets::EqgShader::WaterFall || lava ||
-                              banner || m.animation || m.additive_by_alpha;
-        if (part.native_surface || kind != ActorMaterial::Plain) {
-            part.surface = actor_surface(m.effect, 0, 0);
-            part.surface.slots.z |= static_cast<unsigned>(kind) << 11;
-            if (m.animation) {
-                part.surface.slots.z |= kActorSurfaceAnimated;
-                part.animation = m.animation;
-            }
-            if (m.additive_by_alpha) part.surface.slots.z |= kActorSurfaceAlphaAdd;
-            pp.packed_normal = m.effect.packed_normal || lava2;
-            pp.glow = m.effect.glow || lava2;
-            if (!m.effect.normal_map.empty())
-                pp.native_normal = TextureRef{m.effect.normal_map, false, TextureUse::Data, std::nullopt};
-            if (!lava2 && m.effect.reflective && !m.effect.textures.empty() && !m.effect.textures[0].empty())
-                pp.auxiliary_surface = TextureRef{m.effect.textures[0], false, TextureUse::Color, std::nullopt, true};
-            if (banner) {
-                part.surface.slots.z |= kActorSurfaceBanner;
-                part.surface.slots.w = m.banner_base_tint;
-            } else if (actor_takes_coverage(m)) {
-                pp.coverage = TextureRef{m.effect.coverage_map, false, TextureUse::OpaqueColor, std::nullopt};
-            }
-            if (m.eqg_shader == assets::EqgShader::WaterFall) part.surface.slots.z |= kActorSurfaceWaterFall;
-            if (lava) {
-                part.surface.slots.z |= lava2 ? kActorSurfaceLava2 : kActorSurfaceLava;
-                if (!m.effect.textures.empty() && !m.effect.textures[0].empty())
-                    pp.secondary = TextureRef{m.effect.textures[0], false, TextureUse::OpaqueColor, std::nullopt};
-                if (m.effect.textures.size() > 1 && !m.effect.textures[1].empty())
-                    pp.native_normal = TextureRef{m.effect.textures[1], false, TextureUse::Data, std::nullopt};
-                if (lava2 && m.effect.textures.size() > 2 && !m.effect.textures[2].empty())
-                    pp.auxiliary_surface = TextureRef{m.effect.textures[2], false, TextureUse::Data, std::nullopt};
-            }
-        }
-        if (m.item_archive) {
-            for (auto& frame : pp.frames) frame.item_archive = m.item_archive;
-            pp.normal.item_archive = pp.rough.item_archive = m.item_archive;
-            for (auto* ref : {&pp.texture2, &pp.native_normal, &pp.auxiliary_surface, &pp.coverage, &pp.secondary})
-                if (*ref) (*ref)->item_archive = m.item_archive;
-        }
-        part.pass = static_cast<Pass>(st.pass);
-        part.alpha_ref = st.alpha_ref;
-        part.opacity = st.opacity;
-        part.fog = st.fog;
-        part.lit = st.lit;
-        plan.parts.push_back(std::move(pp));
-    }
+    plan.vertices = actor_vertex_bytes(model);
+    plan.parts = plan_actor_parts(model);
     return plan;
 }
 
@@ -909,44 +800,11 @@ const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMes
         g.capacity_blocked = g.capacity_blocked || texture_slots_.at(ref.key()).capacity_blocked;
         return slot;
     };
-    for (auto& pp : plan.parts) {
-        Part part = pp.part;
-        for (const auto& frame : pp.frames) part.frames.push_back(resolve(frame));
-        part.texture = part.frames.front();
-        if (pp.texture2) {
-            const auto slot = resolve(*pp.texture2);
-            if (slot != 0 || (part.surface.slots.z & kActorSurfaceBanner) == 0) part.texture2 = slot;
-        }
-        part.normal_map = resolve(pp.normal);
-        part.rough_map = resolve(pp.rough);
-        if (pp.native_normal) part.surface.slots.x = resolve(*pp.native_normal);
-        if (pp.auxiliary_surface) part.surface.slots.y = resolve(*pp.auxiliary_surface);
-        if (pp.coverage) {
-            part.surface.slots.w = resolve(*pp.coverage);
-            if (part.surface.slots.w != 0) part.surface.slots.z |= kActorSurfaceCoverage;
-        }
-        if (pp.secondary) part.surface.slots.w = resolve(*pp.secondary);
-        if (part.surface.slots.x != 0) {
-            if (pp.packed_normal) part.surface.slots.z |= kActorSurfacePackedNormal | kActorSurfaceSpecular;
-            if (pp.glow) part.surface.slots.z |= kActorSurfaceGlow;
-        }
-        // A missing optional map keeps the pack normal / unreflected surface; slot zero is the white placeholder.
-        if (pp.auxiliary_surface && pp.auxiliary_surface->environment && part.surface.slots.y != 0 &&
-            part.surface.params.z > 0.0f)
-            part.surface.slots.z |= kActorSurfaceReflective;
-        g.parts.push_back(part);
-    }
+    for (auto& pp : plan.parts) g.parts.push_back(resolve_actor_part(pp, resolve));
     std::stable_sort(g.parts.begin(), g.parts.end(), [](const Part& a, const Part& b) { return a.pass < b.pass; });
     g.pass_offsets = pass_offsets_of(g.parts);
-    {
-        std::vector<ShadowPart> shadow_parts;
-        shadow_parts.reserve(g.parts.size());
-        for (const Part& part : g.parts)
-            shadow_parts.push_back({part.first_index, part.index_count, part.pass == Pass::Opaque, part.alpha_ref});
-        g.shadow_draws = shadow_draws_of(shadow_parts);
-        g.hides_parts =
-            std::any_of(g.parts.begin(), g.parts.end(), [](const Part& part) { return part.animation != nullptr; });
-    }
+    g.shadow_draws = actor_shadow_draws(g.parts);
+    g.hides_parts = std::any_of(g.parts.begin(), g.parts.end(), [](const Part& part) { return part.animation != nullptr; });
     g.used = true;
     g.last_frame = vk_.frames_begun();
     g.last_ms = now_ms_;
@@ -1306,17 +1164,10 @@ bool ActorRenderer::drawn_playing(std::uint32_t id, std::string_view code, float
     return it != last_draws_.end() && playing(it->second, code, time);
 }
 
-bool ActorRenderer::takes_clip_looks(const ActorDraw& a) {
-    if (a.clip && !a.clip->part_looks.empty()) return true;
-    return a.previous_clip && a.blend < 1.0f && !a.previous_clip->part_looks.empty();
-}
+bool ActorRenderer::takes_clip_looks(const ActorDraw& a) { return actor_takes_clip_looks(a); }
 
 bool ActorRenderer::clip_names_part(const ActorDraw& a, const assets::MaterialAnimation* animation) {
-    auto names = [&](const assets::AnimationClip* clip) {
-        return clip && std::any_of(clip->part_looks.begin(), clip->part_looks.end(),
-                                   [&](const assets::ClipPartLook& p) { return p.animation == animation; });
-    };
-    return names(a.clip) || (a.blend < 1.0f && names(a.previous_clip));
+    return actor_clip_names_part(a, animation);
 }
 
 bool ActorRenderer::drawn_clip(std::uint32_t id, const assets::AnimationClip*& clip, float& time, bool& loop,
@@ -1359,53 +1210,6 @@ bool ActorRenderer::cached_bone_world(const ActorDraw& a, int bone, BonePoseCach
     if (static_cast<std::size_t>(bone) >= c.bones.size()) return false;
     world = c.instance * c.bones[static_cast<std::size_t>(bone)];
     return true;
-}
-
-void ActorRenderer::pose_instances(std::span<const ActorDraw> actors, std::span<PoseJob> jobs,
-                                   std::span<glm::mat4> bones) {
-    core::parallel_for(jobs.size(), kPoseGrain, [&](std::size_t begin, std::size_t end) {
-        thread_local std::vector<assets::BonePose> local, previous;
-        thread_local std::vector<glm::mat4> world;
-        const ActorDraw* cached = nullptr;
-        const assets::CharacterMesh* cached_mesh = nullptr;
-        for (std::size_t j = begin; j < end; ++j) {
-            PoseJob& job = jobs[j];
-            job.posed = false;
-            const ActorDraw& a = actors[job.actor];
-            const glm::mat4 instance = instance_matrix(a);
-            if (job.reuse && job.local_cache && std::size_t{job.first} + job.count <= bones.size()) {
-                for (std::size_t b = 0; b < job.count; ++b)
-                    bones[job.first + b] = instance * job.local_cache[b];
-                job.posed = true;
-                continue;
-            }
-            // The worker's immediately preceding model-space skin is reusable for synchronised
-            // copies. Never share camera-driven bones, layered actions or moving equipment.
-            const bool simple = !a.upper_clip && !a.upper_previous_clip && !a.previous_clip &&
-                                a.model->live_bones.empty() && job.mesh->posed.empty();
-            if (!(simple && cached && cached_mesh == job.mesh && cached->model == a.model &&
-                  cached->clip == a.clip && cached->time == a.time && cached->loop == a.loop &&
-                  cached->global_ms == a.global_ms)) {
-                cached = nullptr;
-                pose_bones(a, local, previous, world);
-                a.model->skin(world);
-                assets::CharacterMesh::PoseClock clock;
-                clock.time_ms = a.global_ms;
-                clock.camera_view = a.camera_view ? &*a.camera_view : nullptr;
-                clock.instance = instance;
-                if (!job.mesh->append_skin_bones(world, job.mesh->posed.empty() ? nullptr : &clock)) continue;
-                if (simple) {
-                    cached = &a;
-                    cached_mesh = job.mesh;
-                }
-            }
-            if (world.size() != job.count || std::size_t{job.first} + job.count > bones.size()) continue;
-            if (job.local_cache) std::copy(world.begin(), world.end(), job.local_cache);
-            glm::mat4* out = bones.data() + job.first;
-            for (std::size_t b = 0; b < world.size(); ++b) out[b] = instance * world[b];
-            job.posed = true;
-        }
-    });
 }
 
 bool ActorRenderer::drawn_transform(std::uint32_t id, glm::mat4& world) const {
@@ -1504,46 +1308,11 @@ ActorPassRange actor_phase_passes(ActorPhase phase) {
     return {0, 3};
 }
 
-bool actor_needs_pose(const Frustum* view, const glm::vec3& center, float radius, bool sun,
-                      const glm::vec3& shadow_from, float shadow_reach, const PointShadowReach& points,
-                      bool* visible) {
-    const bool seen = !view || box_in_frustum(*view, sphere_box(center, radius));
-    if (visible) *visible = seen;
-    return seen || ((sun || points.reaches(center, radius)) &&
-                    (shadow_reach <= 0.0f || glm::length(center - shadow_from) - radius <= shadow_reach));
-}
-
 void ActorRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                          const game::ViewDistance& view, std::span<const ActorDraw> actors) {
     stream_eye_ = camera_pos;
     prepare(frame, actors);
     record(frame, view_proj, camera_pos, view);
-}
-
-std::uint32_t ActorRenderer::fit_poses(std::span<PoseJob> jobs, std::uint32_t capacity) {
-    std::uint32_t used = 0;
-    // The ordinary case stays a single linear pass. Under pressure, assign only the slices in priority
-    // order. Keep the instance order stable for mounts, translucency and history.
-    for (auto& job : jobs) {
-        if (job.count > capacity - used) {
-            used = 0;
-            for (auto priority : {PosePriority::Focus, PosePriority::Visible, PosePriority::Equipment, PosePriority::Shadow}) {
-                for (auto& candidate : jobs) {
-                    if (candidate.priority != priority) continue;
-                    if (candidate.count > capacity - used) {
-                        candidate.first = capacity;
-                        continue;
-                    }
-                    candidate.first = used;
-                    used += candidate.count;
-                }
-            }
-            return used;
-        }
-        job.first = used;
-        used += job.count;
-    }
-    return used;
 }
 
 void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> actors) {
@@ -1591,17 +1360,12 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
 
     // The frame's bones are built on the CPU and copied into the mapped buffer at once: it is write-only memory to the
     // CPU, and reading it back (the last frame's bones for the motion) is slow.
-    staged_bones_.clear();
-    // The temporal upscaler's motion: a new frame makes this frame's bones the last frame's.
+    // The temporal upscaler's motion: palette_ keeps the last frame's bones beside this frame's.
     const bool motion = scene_ && vk_.scene_motion();
-    if (motion)
-        bone_history_.begin_frame(vk_.frames_begun());
-    else if (bone_history_.size())
-        bone_history_.clear();
+    palette_.begin_frame(motion, vk_.frames_begun());
     // Planned here (the culling, the bone budget, each instance's slice of the frame's bones), posed and skinned on
-    // the workers (core::parallel_for), each instance into its own slice, then the motion history here, in order.
+    // the workers (render/actor_palette.h), each instance into its own slice, then the motion history, in order.
     // An instance whose skin bindings fail leaves its slice unused.
-    pose_jobs_.clear();
     for (std::size_t i = 0; i < actors.size(); ++i) {
         const auto& a = actors[i];
         if (!prepared_[i].gpu) continue;
@@ -1627,140 +1391,63 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
             prepared_[i].fallback = visible;
             continue;
         }
+        using Priority = ActorPalette::Priority;
         const auto id = i < prepared_ids_.size() ? prepared_ids_[i] : 0u;
         const bool focus = id && (id == player_id_ || id == target_id_);
-        auto priority = !visible ? PosePriority::Shadow : focus ? PosePriority::Focus : PosePriority::Visible;
-        if (priority == PosePriority::Visible && pose_view_ && prepared_[i].radius > prepared_[i].body_radius &&
+        auto priority = !visible ? Priority::Shadow : focus ? Priority::Focus : Priority::Visible;
+        if (priority == Priority::Visible && pose_view_ && prepared_[i].radius > prepared_[i].body_radius &&
             !box_in_frustum(*pose_view_, sphere_box(a.position, prepared_[i].body_radius)))
-            priority = PosePriority::Equipment;
-        pose_jobs_.push_back({i, &mesh, 0, static_cast<std::uint32_t>(count), false, priority});
+            priority = Priority::Equipment;
+        palette_.add(i, &mesh, static_cast<std::uint32_t>(count), priority);
     }
-    const std::uint32_t used = fit_poses(pose_jobs_, kMaxBones);
-    std::erase_if(pose_jobs_, [&](const PoseJob& job) {
+    const auto unposed = [&](const ActorPalette::Job& job) {
         Prepared& p = prepared_[job.actor];
-        if (job.first < kMaxBones) {
-            p.bone_offset = job.first;
-            return false;
-        }
         p.gpu = nullptr;
-        p.fallback = job.priority != PosePriority::Shadow;
-        return true;
-    });
-    if (scene_ && vk_.scene_options().quality.animation_lod) {
-        const auto serial = vk_.frames_begun();
-        // A cache is valid only for a continuously visible looping action with unchanged bindings.
-        std::erase_if(distant_poses_, [&](const auto& kv) { return kv.second.frame + 1 < serial; });
-        for (auto& job : pose_jobs_) {
+        p.fallback = job.priority != ActorPalette::Priority::Shadow;
+    };
+    const std::uint32_t used = palette_.fit(unposed);
+    for (const auto& job : palette_.jobs()) prepared_[job.actor].bone_offset = job.first;
+    if (scene_ && vk_.scene_options().quality.animation_lod)
+        palette_.reuse_distant(actors, [&](const ActorPalette::Job& job) {
             const auto& a = actors[job.actor];
-            if (!a.motion_key || !a.loop || a.attached || a.upper_clip || a.previous_clip || a.upper_previous_clip ||
-                !a.model->live_bones.empty() || !job.mesh->posed.empty()) continue;
-            const auto& p = prepared_[job.actor];
             const auto id = job.actor < prepared_ids_.size() ? prepared_ids_[job.actor] : 0u;
             const bool focus = id && (id == player_id_ || id == target_id_);
-            const auto interval = pose_interval_ms(glm::distance(a.position, stream_eye_), p.radius, focus);
-            if (!interval) continue;
-            auto& cache = distant_poses_[a.motion_key];
-            if (cache.frame == serial) continue; // a duplicate key never shares writable storage
-            job.reuse = cache.frame + 1 == serial && cache.model == a.model && cache.mesh == job.mesh &&
-                        cache.clip == a.clip && cache.bones.size() == job.count && a.global_ms - cache.sampled < interval;
-            cache.frame = serial;
-            if (!job.reuse) {
-                cache.model = a.model;
-                cache.mesh = job.mesh;
-                cache.clip = a.clip;
-                cache.sampled = a.global_ms;
-                cache.bones.resize(job.count);
-            }
-            job.local_cache = cache.bones.data();
-        }
-    }
-    staged_bones_.resize(used);
-    pose_instances(actors, pose_jobs_, staged_bones_);
-    if (used) ensure_bones(frame.frame_slot, used);
-    auto* bones = static_cast<glm::mat4*>(bones_mapped_[frame.frame_slot]);
-    for (const PoseJob& job : pose_jobs_) {
-        if (!job.posed) {
-            if (job.local_cache) distant_poses_.erase(actors[job.actor].motion_key);
-            prepared_[job.actor].gpu = nullptr;
-            prepared_[job.actor].fallback = job.priority != PosePriority::Shadow;
-            continue;
-        }
+            return pose_interval_ms(glm::distance(a.position, stream_eye_), prepared_[job.actor].radius, focus);
+        });
+    palette_.pose(actors, [&](const ActorPalette::Job& job, std::span<const glm::mat4> posed) {
         // The broad sphere admits an item in any animation. Draw and shadow passes now have the actual pose.
         auto& p = prepared_[job.actor];
-        p.radius = posed_radius(p.gpu->equipment, std::span(staged_bones_).subspan(job.first, job.count),
-                                p.center, p.body_radius, p.radius);
-        // A frame ago, beside them (the same bones, or this frame's for an instance new or changed since).
-        if (motion) {
-            const glm::mat4* now = staged_bones_.data() + job.first;
-            const auto key = actors[job.actor].motion_key;
-            const std::vector<glm::mat4>* before = key ? bone_history_.keep(key, now, job.count) : nullptr;
-            glm::mat4* out = bones + kMaxBones + job.first;
-            if (before && before->size() == job.count) std::copy(before->begin(), before->end(), out);
-            else std::copy(now, now + job.count, out);
-        }
+        p.radius = posed_radius(p.gpu->equipment, posed, p.center, p.body_radius, p.radius);
         ++stats_.instances;
-    }
+    }, unposed);
     if (used) {
-        std::memcpy(bones, staged_bones_.data(), sizeof(glm::mat4) * used);
+        // Built on the CPU and copied in at once: the buffer is write-only memory to the CPU, and reading it back (the
+        // last frame's bones for the motion) is slow.
+        ensure_bones(frame.frame_slot, used);
+        auto* bones = static_cast<glm::mat4*>(bones_mapped_[frame.frame_slot]);
+        std::memcpy(bones, palette_.bones().data(), sizeof(glm::mat4) * used);
         vk_check(vmaFlushAllocation(vk_.allocator(), bones_[frame.frame_slot].allocation, 0, sizeof(glm::mat4) * used),
                  "flush actor bones");
-        if (motion)
+        if (motion) {
+            std::memcpy(bones + kMaxBones, palette_.previous().data(), sizeof(glm::mat4) * used);
             vk_check(vmaFlushAllocation(vk_.allocator(), bones_[frame.frame_slot].allocation,
                                         sizeof(glm::mat4) * kMaxBones, sizeof(glm::mat4) * used),
                      "flush actor motion");
+        }
     }
-    // One table per unique visible mesh, shared by its instances. Slot zero keeps every pre-existing material path
-    // unchanged. The table is in the existing lighting SSBO; no new sampled-image or buffer descriptors are needed.
-    lighting_data_.resize(sizeof(SceneLighting) + sizeof(ActorSurface));
-    const ActorSurface plain;
-    std::memcpy(lighting_data_.data() + sizeof(SceneLighting), &plain, sizeof(plain));
-    surface_hidden_.assign(1, 0);
-    surface_faded_.assign(1, 0);
+    // One table per unique visible mesh, shared by its instances (render/actor_surface_table.h). Slot zero keeps every
+    // pre-existing material path unchanged. The table is in the existing lighting SSBO; no new sampled-image or buffer
+    // descriptors are needed.
+    surfaces_.begin();
     std::unordered_map<const GpuModel*, std::uint32_t>& surface_offsets = surface_offsets_; // kept, cleared each frame
     surface_offsets.clear();
-    std::size_t surfaces_used = 1;
     // A table of `gpu`'s parts at the end of the frame's, its animated parts sampled (a spawn playing `clip` draws the
     // parts the clip changes on the clip's M2 sequence: AnimationClip::part_looks). nullopt when it does not fit.
     auto add_table = [&](const GpuModel& gpu, const ActorDraw* clip_of) -> std::optional<std::uint32_t> {
-        const auto offset = actor_surface_range(surfaces_used, gpu.parts.size());
-        if (!offset) {
-            if (!surface_capacity_reported_) {
-                log::warn("actor armor surface table full; further meshes use their base material lighting");
-                surface_capacity_reported_ = true;
-            }
-            return std::nullopt;
-        }
-        surfaces_used += gpu.parts.size();
-        std::size_t at = lighting_data_.size();
-        lighting_data_.resize(sizeof(SceneLighting) + surfaces_used * sizeof(ActorSurface));
-        surface_hidden_.resize(surfaces_used, 0);
-        surface_faded_.resize(surfaces_used, 0);
-        for (std::size_t k = 0; k < gpu.parts.size(); ++k) {
+        return surfaces_.add(gpu.parts.size(), [&](std::size_t k) {
             const Part& part = gpu.parts[k];
-            ActorSurface now = part.surface;
-            if (part.animation) {
-                animate_actor_surface(now, *part.animation, texture_time_ms_);
-                if (clip_of && clip_of->clip && clip_of->clip->source_sequence >= 0 &&
-                    clip_names_part(*clip_of, part.animation.get())) {
-                    glm::vec4 color(1.0f);
-                    glm::mat3 uv(1.0f);
-                    const auto sequence = static_cast<std::size_t>(clip_of->clip->source_sequence);
-                    const std::uint32_t sequence_ms =
-                        assets::clip_source_time_ms(*clip_of->clip, clip_of->time, clip_of->loop);
-                    // Mixed with the clip it blends out of, track by track (CM2Model::AnimateMT's root bone blend).
-                    const auto from = assets::clip_blend_from(clip_of->previous_clip, clip_of->previous_time,
-                                                              clip_of->previous_loop, clip_of->blend);
-                    if (part.animation->sample_in(sequence, sequence_ms, texture_time_ms_, from ? &*from : nullptr,
-                                                  color, uv))
-                        set_actor_surface_look(now, color, uv);
-                }
-                surface_hidden_[*offset + k] = now.tint.a < kActorSurfaceUnseenAlpha ? 1 : 0;
-                surface_faded_[*offset + k] = part.pass == Pass::Opaque && now.tint.a < kActorSurfaceFadedAlpha ? 1 : 0;
-            }
-            std::memcpy(lighting_data_.data() + at, &now, sizeof(ActorSurface));
-            at += sizeof(ActorSurface);
-        }
-        return offset;
+            return ActorSurfaceTable::Part{&part.surface, part.animation.get(), part.pass == Pass::Opaque};
+        }, texture_time_ms_, clip_of);
     };
     for (std::size_t i = 0; i < prepared_.size(); ++i) {
         Prepared& prepared = prepared_[i];
@@ -1774,7 +1461,7 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
         // A spawn whose clip changes its parts' look (an M2 creature dying, say), or the clip it blends out of did,
         // has a table of its own; the rest of a mesh's spawns share one.
         const ActorDraw& a = actors[i];
-        if (takes_clip_looks(a))
+        if (actor_takes_clip_looks(a))
             if (const auto offset = add_table(*prepared.gpu, &a)) {
                 prepared.surface_offset = *offset;
                 ++stats_.own_surface_tables;
@@ -1785,6 +1472,9 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
             if (const auto offset = add_table(*prepared.gpu, nullptr)) entry->second = *offset;
         prepared.surface_offset = entry->second;
     }
+    const auto records = surfaces_.records();
+    lighting_data_.resize(sizeof(SceneLighting) + records.size_bytes());
+    std::memcpy(lighting_data_.data() + sizeof(SceneLighting), records.data(), records.size_bytes());
     if (!defer_lighting) upload_lighting(frame);
     stats_.cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (stats_.cpu_ms > 8.0)
@@ -1826,8 +1516,6 @@ void ActorRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, co
     }
     view.fog = glm::vec4(kNoFogStart, kNoFogEnd, kNoFogStart, kNoFogEnd);
     if (!bind_view(frame, view)) return;
-    ActorPush pc{};
-    pc.material.y = 1.0f; // opacity
     // Only the spawns that can reach the cascade (its clip volume cut down to its scissor, as the zone's chunks), with
     // the sphere the lights' cubes test them by.
     const Frustum frustum = frustum_from(
@@ -1855,10 +1543,8 @@ void ActorRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, co
                 vkCmdBindIndexBuffer(cmd, p.gpu->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
                 bound = true;
             }
-            pc.texture = animated_texture_slot(part.frames, part.texture, texture_time_ms_, part.frame_delay_ms);
-            pc.material.z = p.surface_offset ? static_cast<float>(p.surface_offset + part_index) : 0.0f;
-            pc.bone_offset = p.bone_offset;
-            pc.material.x = part.alpha_ref;
+            const auto surface = p.surface_offset ? p.surface_offset + static_cast<std::uint32_t>(part_index) : 0u;
+            const ActorPush pc = actor_shadow_push(part, p.bone_offset, surface, texture_time_ms_);
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
             vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
@@ -1928,8 +1614,6 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
     view.fog_color = glm::vec4(light, radius);
     view.camera_pos = glm::vec4(kPointShadowFaceScale, kPointShadowNear, 0.0f, 0.0f);
     if (!bind_view(frame, view)) return;
-    ActorPush pc{};
-    pc.tint = face;
     for (const std::size_t i : point_casters_[face]) {
         const Prepared& p = prepared_[i];
         // Its bounds, grown as point_shadow_hidden grows them for the shaders' rounding.
@@ -1945,10 +1629,10 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
                 vkCmdBindIndexBuffer(cmd, p.gpu->indices.buffer, 0, VK_INDEX_TYPE_UINT32);
                 bound = true;
             }
-            pc.texture = animated_texture_slot(part.frames, part.texture, texture_time_ms_, part.frame_delay_ms);
-            pc.material.z = p.surface_offset ? static_cast<float>(p.surface_offset + part_index) : 0.0f;
-            pc.bone_offset = p.bone_offset;
-            pc.material.x = part.alpha_ref;
+            const auto surface = p.surface_offset ? p.surface_offset + static_cast<std::uint32_t>(part_index) : 0u;
+            ActorPush pc = actor_shadow_push(part, p.bone_offset, surface, texture_time_ms_);
+            pc.tint = face;
+            pc.material.y = 0.0f; // actor_point_shadow.frag reads no opacity
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
             vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
@@ -1967,47 +1651,6 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
     }
 }
 
-std::vector<ActorRenderer::ShadowDraw> ActorRenderer::shadow_draws_of(std::span<const ShadowPart> parts) {
-    std::vector<ShadowDraw> out;
-    bool joinable = false; // the last draw is untextured and may take the next part
-    for (std::size_t i = 0; i < parts.size(); ++i) {
-        const ShadowPart& part = parts[i];
-        if (!part.opaque) {
-            joinable = false;
-            continue;
-        }
-        // The shaders' own test (pc.material.x > 0.0): a negative or NaN alpha_ref reads no texture either.
-        const bool textured = part.alpha_ref > 0.0f;
-        if (joinable && !textured && out.back().first_index + out.back().index_count == part.first_index) {
-            out.back().index_count += part.index_count;
-            continue;
-        }
-        out.push_back({part.first_index, part.index_count, static_cast<std::uint32_t>(i)});
-        joinable = !textured;
-    }
-    return out;
-}
-
-void ActorRenderer::opaque_order(std::span<const glm::vec3> centers, std::span<const std::uint32_t> ids,
-                                 const glm::vec3& camera, std::vector<std::size_t>& order) {
-    order.resize(centers.size());
-    std::iota(order.begin(), order.end(), std::size_t{0});
-    const bool by_id = ids.size() == centers.size();
-    // A NaN would break the sort's ordering: such a centre counts as infinitely far.
-    const auto distance2 = [&](std::size_t i) {
-        const glm::vec3 d = centers[i] - camera;
-        const float d2 = glm::dot(d, d);
-        return std::isfinite(d2) ? d2 : std::numeric_limits<float>::infinity();
-    };
-    // A total order (distance, id, index), so std::sort needs no stable buffer and gives one answer.
-    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-        const float da = distance2(a), db = distance2(b);
-        if (da != db) return da < db;
-        if (by_id && ids[a] != ids[b]) return ids[a] < ids[b];
-        return a < b;
-    });
-}
-
 void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                            const game::ViewDistance& view, int first_pass, int end_pass) {
     static_assert(static_cast<int>(Pass::Opaque) == 0 && static_cast<int>(Pass::Blended) == 1 &&
@@ -2021,7 +1664,6 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
     pass_view.fog = glm::vec4(view.fog_start, view.fog_end, kNoFogStart, kNoFogEnd);
     pass_view.camera_pos = glm::vec4(camera_pos, 0.0f);
     if (!bind_view(frame, pass_view)) return;
-    ActorPush pc{};
     bool bound_set = false;
     int bound_pipeline = -1;
     // Character Lamp Light, Fast: its pipelines in a frame whose records upload_lighting wrote.
@@ -2068,15 +1710,8 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
             vkCmdSetFrontFace(cmd, want_front);
             front = static_cast<int>(want_front);
         }
-        pc.texture = animated_texture_slot(part.frames, part.texture, texture_time_ms_, part.frame_delay_ms) |
-                     part.rough_map << 16;
-        pc.tint = part.armor ? boosted_dye(part.tint, dye_boost_) : part.tint;
-        pc.texture2 = (part.texture2 == 0xffffffffu ? 0xffffu : part.texture2) | part.normal_map << 16;
         const auto surface = p.surface_offset != 0 ? p.surface_offset + static_cast<std::uint32_t>(part_index) : 0u;
-        pc.bone_offset = p.bone_offset;
-        pc.material = glm::vec4(part.alpha_ref, part.opacity * p.alpha,
-                                actor_surface_token(surface, part.lit, part.fog),
-                                actor_part_flags(part.fog, part.armor));
+        const ActorPush pc = actor_part_push(part, p.bone_offset, surface, p.alpha, texture_time_ms_, dye_boost_);
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                            &pc);
         vkCmdDrawIndexed(cmd, part.index_count, 1, part.first_index, 0, 0);
@@ -2355,9 +1990,9 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         // its death clip (below) instead of falling again.
         const bool fresh = spawn_state_fresh(st, model, s.incarnation);
         if (fresh) {
-            if (!same_spawn) bone_history_.forget(std::uint64_t{id} + 1);
+            if (!same_spawn) palette_.forget(std::uint64_t{id} + 1);
             // A new state's first look drops the old ready result and supersedes or cancels pending work.
-            st = SpawnState{model, s.incarnation};
+            st = SpawnState{{}, model, s.incarnation};
         }
         st.seen = true;
         const bool dead = spawn_dead(s.is_corpse, s.stand_state);
@@ -2477,257 +2112,33 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             ++stats_.undressed;
         }
         if (!st.mesh && hands_only) continue; // the default body has no held effects
-        const auto* rm = game::find_race_model(s.race, s.gender);
-        const bool new_style = model->eqg && rm && (rm->flags & game::kNewStyleModel);
-        // A tunic-point model plays its holding variants while the spawn holds anything (CharacterModel::clip).
-        const bool holding = game::holds_item(s.appearance);
-        // An animation pack's rules choose a slot's clip by what the spawn holds and whether it is aggressive.
-        assets::PackState pack = spawn_pack_state(s);
-        if (!model->pack_sets.empty()) {
-            if (!st.pack_plays) st.pack_plays = std::make_shared<SpawnPackPlays>(rng_);
-            st.pack_plays->set_play(s.action_seq);
-            pack.chooser = st.pack_plays.get();
+        // The animation (render/actor_animate.h), as the Direct3D 12 path's actors play it too.
+        SpawnAnimationStep step;
+        step.id = id;
+        step.spawn = &s;
+        step.world = &world;
+        step.player = &player_motion_;
+        step.model = model.get();
+        step.mesh = st.mesh.get();
+        step.position = pos;
+        step.heading = heading;
+        step.fresh = fresh;
+        step.was_alive = was_alive;
+        step.dt = dt;
+        step.skipped = skipped;
+        step.now_ms = now_ms_;
+        step.global_ms = static_cast<std::uint32_t>(texture_time_ms_);
+        step.camera_view = camera_view_;
+        if (s.mount_id)
+            if (auto md = last_draws_.find(s.mount_id); md != last_draws_.end()) step.mount = &md->second;
+        step.bone_groups = &bone_groups(*model);
+        if (auto dc = debug_clips_.find(id); dc != debug_clips_.end() && dc->second.model == model.get()) {
+            step.debug_clip = dc->second.clip.get();
+            step.debug_restart = dc->second.fresh;
+            if (!dead) dc->second.fresh = false;
         }
-        auto find_clip = [&](std::string_view c) { return model->clip(c, holding, pack); };
-        auto has_clip = [&](std::string_view c) { return find_clip(c) != nullptr; };
-        auto rand_int = [this] { return static_cast<int>(rng_() & 0x7fff); }; // the C rand()'s range
-        const game::Spawn* mount = nullptr;
-        if (auto m = s.mount_id ? world.spawns.find(s.mount_id) : world.spawns.end(); m != world.spawns.end())
-            mount = &m->second;
-        const bool is_player = id == world.player_id;
-        // PlayerBase::HasProperty(1): the humanoid body type.
-        const bool humanoid = s.has_property(1);
-        ActorLayers& layers = st.layers;
-        if (skipped > 0.0f) layers.advance_skipped(skipped);
-        GroupTrack& lower = layers.group[game::kLowerBones];
-        // Keep one-shot actions and their classic follow-up queue in control during a correction.
-        const bool allow_correction = !is_player && !layers.action &&
-                                      (!st.action_seq_known || s.action_seq == st.action_seq);
-        const auto motion_input = is_player && player_motion_.valid
-                                      ? game::Spawn::AnimationMotion{player_motion_.velocity, player_motion_.speed_run}
-                                      : s.animation_motion(allow_correction);
-
-        // The movement / posture clip as the original chooses it (game/spawn_animation.h).
-        game::SpawnAnimInput in;
-        in.velocity = motion_input.velocity;
-        in.speed_run = motion_input.speed_run;
-        in.mounted = mount != nullptr;
-        if (mount && new_style) {
-            in.velocity = mount->stalled ? glm::vec3(0.0f) : mount->velocity;
-            in.speed_run = mount->stalled ? 0.0f : mount->speed_run;
-        }
-        in.feet_wet = is_player && player_motion_.valid ? player_motion_.feet_wet : s.feet_wet;
-        in.body_wet = is_player && player_motion_.valid ? player_motion_.body_wet : s.body_wet;
-        in.walk_speed = s.walk_speed;
-        in.run_speed = s.run_speed;
-        in.stand_state = s.stand_state;
-        in.npc = s.is_npc;
-        in.race = s.race;
-        in.gender = s.gender;
-        in.new_style = new_style;
-        st.new_style = new_style;
-        in.new_style_race = rm && (rm->flags & game::kNewStyleModel);
-        in.model_scale = scale;
-        in.local_player = is_player;
-        in.now_ms = now_ms_;
-        in.player_state = s.player_state;
-        in.speed_heading = is_player && player_motion_.valid ? player_motion_.speed_heading : s.speed_heading;
-        in.turning = in.speed_heading != 0.0f;
-        // 0x4b01dd reads the global auto-attack switch (0xe635aa) without a local-player check, and 0x509340
-        // updates every spawn: the fidget is suppressed for all actors while the player's auto attack is on.
-        in.attacking = player_motion_.attacking;
-        in.owner_id = s.pet_owner_id;
-        in.first_person = is_player && player_motion_.first_person;
-        in.suppress_fidgets = s.suppress_fidgets;
-        in.weapon_animation_column = s.weapon_animation_columns[0];
-        if (!new_style) in.follow_up = layers.follow_up;
-        in.colliding_type = is_player && player_motion_.valid ? player_motion_.colliding_type : s.colliding_type;
-        // 0x4afc90's flags: +0x129 (UseLuclinElementals) and the animation set's +0x34, which
-        // InitAnimationTracks @0x407800 sets for a model with a TUNIC_POINT dag.
-        in.luclin_elementals = world.luclin_elementals;
-        in.tunic_point = model->tunic_point;
-        const bool done = st.motion_clip && lower.clip == st.motion_clip && !lower.loop &&
-                          lower.time >= st.motion_clip->duration_seconds();
-        // The animation playing (+0x10c0) before the movement choice: 0x4b15b0's stand path reads it, not what
-        // the movement choice starts this frame.
-        const std::uint8_t playing_before = st.anim.anim;
-        game::SpawnAnimChoice choice = game::choose_spawn_animation(
-            st.anim, in, find_clip, done, [this] { return 1 + static_cast<int>(rng_() % 100); }, rand_int);
-        if (choice.restart && !s.is_npc) // players only: NPCs would flood the log
-            log::debug("animation: {} ({}) plays {} (rate {:.3f}{}{})", s.name, id, choice.clip, choice.rate,
-                       choice.reverse ? ", reversed" : "", choice.loop ? "" : ", once");
-        const assets::AnimationClip* motion = choice.clip.empty() ? nullptr : find_clip(choice.clip);
-        if (!motion) motion = &model->first_clip({"P01", "O01", "L01"}, holding);
-        st.motion_clip = motion;
-        // A stand request that played P08 from +0x10c4 leaves 0x20 or 0x47 there (0x4b15b0's idle path).
-        if (!new_style && layers.follow_up == static_cast<std::uint8_t>(AnimationType::StandAfter))
-            layers.follow_up = choice.follow_up;
-
-        // What both bone groups play without an action.
-        LayerRequest req;
-        req.new_style = new_style;
-        req.mounted = mount != nullptr;
-        req.humanoid = humanoid;
-        req.speed_run = motion_input.speed_run;
-        req.follow_up_after = choice.follow_up;
-        req.base_column = choice.column;
-        if (dead) {
-            corpse_request(req, model->first_clip({"D05", "D04", "P01"}, holding),
-                           corpse_starts_at_end(fresh, was_alive, dead));
-        } else if (mount && !new_style) {
-            // 0x4b15b0 on a rider: its movement and idle animations become the mount race's rider animation
-            // (racedata.txt's last field, empty in the shipped file: 0x4a, P09), or 0x4e (L10) while the mount runs
-            // at its run speed or faster. Hailstone provides a seated fallback for classic player models without
-            // a mounted animation. The rider animation is queued on the legs: an action plays on the upper body.
-            const bool full_run = !mount->stalled && mount->run_speed <= mount->speed_run;
-            req.base = &model->riding_clip(full_run, holding);
-            req.base_anim = full_run ? 0x4e : 0x4a;
-        } else {
-            req.base = motion;
-            req.base_anim = choice.anim;
-            req.rate = choice.rate;
-            // An M2 creature's walk or run keeps to the ground at the spawn's speed (game::own_stride_rate).
-            if (choice.loop)
-                if (const auto own = game::own_stride_rate(motion->move_speed, in.velocity, scale)) req.rate = *own;
-            req.loop = choice.loop;
-            req.reverse = choice.reverse;
-            // 0x4b15b0's stand path plays the follow-up +0x10c4 when the movement choice asked for a stand.
-            req.stand_request = choice.anim == static_cast<std::uint8_t>(AnimationType::Stand) ||
-                                choice.anim == static_cast<std::uint8_t>(AnimationType::StandAfter);
-            req.blend_ms = choice.blend_ms;
-            req.restart = choice.restart && lower.clip == motion;
-        }
-
-        // /debug_anipack_play: the clip asked for on the whole body, looping, and no action over it.
-        DebugClip* debug = nullptr;
-        if (auto dc = debug_clips_.find(id); dc != debug_clips_.end() && dc->second.model == model.get() && !dead) {
-            debug = &dc->second;
-            req.base = debug->clip.get();
-            req.rate = debug->clip->pack_speed;
-            req.loop = true;
-            req.reverse = false;
-            req.stand_request = false;
-            req.restart = debug->fresh && lower.clip == req.base;
-            debug->fresh = false;
-            layers.action = nullptr;
-            layers.action_on_legs = false;
-            layers.follow_clip = nullptr;
-        }
-
-        // A new OP_Animation action starts its one-shot clip (game/spawn_animation.h action_clip: a classic model's
-        // replacement for a clip it lacks, a new-style model's sequence track), at the packet's speed / 10
-        // (HandleWorldMessage's case 0x7177); it becomes the animation playing (+0x10c0), on the upper body alone
-        // or on the whole body (render/actor_layers.h).
-        if (!st.action_seq_known) {
-            st.action_seq = s.action_seq; // an action from before we drew it is not replayed
-            st.action_seq_known = true;
-        } else if (debug) {
-            st.action_seq = s.action_seq; // not played over the debug clip, nor afterwards
-        } else if (s.action_seq != st.action_seq) {
-            st.action_seq = s.action_seq;
-            game::ActionGate gate{static_cast<std::uint8_t>(game::rules_class(s.class_id)), in.stand_state, game::holds_instrument(s)};
-            game::NewStyleTrackInput track_in{s.player_state, st.anim.anim, in.weapon_animation_column, mount != nullptr};
-            std::uint8_t playing = s.action;
-            std::uint8_t normalized = s.action;
-            bool stand_request = false;
-            std::string code = game::action_clip(s.action, has_clip, new_style, track_in, rand_int, &playing,
-                                                 &stand_request, &normalized, &gate);
-            req.action_column = game::new_style_clip_column(code);
-            // A pack's slot asked again while its clip plays and the game would let it go on: the same clip, with
-            // no draw from the slot's set (ActorLayers::keeps_action; a Hailstone extension, look-only).
-            const bool kept = !code.empty() && model->pack_rules.contains(code) &&
-                              layers.keeps_action(s.action, playing, req.action_column, new_style);
-            const assets::AnimationClip* c =
-                kept ? layers.action : code.empty() ? nullptr : model->clip(code, holding, pack);
-            // 0x4b15b0 runs the action's rate through 0x4afc90 too (the packet's speed / 10 is its input), so a
-            // Luclin elemental's action and a styled model's D05 play at twice the rate. New-style models do not
-            // (0x58afa0 has no such call).
-            // An animation pack's clip setting (AnimationClip::pack_speed) scales the action's rate too, as it does
-            // a movement's (game::choose_spawn_animation), and a pack's clip skips the styled female's doubled
-            // attacks (game::pack_action_rate) unless it is the game's own at a pack's settings (pack_game); a
-            // Hailstone extension, look-only.
-            const auto classic_rate =
-                (c && c->from_pack && !c->pack_game) ? game::pack_action_rate : game::classic_action_rate;
-            const float rate =
-                (new_style ? s.action_speed / kActionSpeedTenths
-                           : classic_rate(playing, s.action_speed / kActionSpeedTenths, s.race, s.gender,
-                                          in.tunic_point, in.luclin_elementals)) *
-                (c ? c->pack_speed : 1.0f);
-            const bool started = c && layers.start_action(c, s.action, playing, rate, req, kept);
-            log::debug("animation: {} ({}) action {} speed {} -> {}{}", s.name, id, s.action, s.action_speed,
-                       code.empty() ? "nothing" : code,
-                       started ? (layers.action_on_legs ? "" : " (upper body)") : (c ? " (not played)" : ""));
-            if (started) st.anim.anim = playing;
-            // 0x4b15b0's stand path (a P01 request, or a clip and 0x4b1210 replacement both missing): P01 / P08
-            // on the base, looping and forward, or the follow-up +0x10c4 as an action. A corpse, a posture change
-            // and an unfinished action the stand may not interrupt keep what plays; the same clip keeps its phase.
-            else if (stand_request && !st.anim.posture) {
-                const game::ClassicStand stand =
-                    game::classic_stand_request(normalized, playing_before, in.stand_state, has_clip,
-                                                {s.action, s.race, in.local_player && in.first_person});
-                if (!stand.clip.empty()) {
-                    const assets::AnimationClip* stand_clip = model->clip(stand.clip, holding, pack);
-                    // The sit clip keeps the packet's speed; the stand fallback is 1.0 (0x4b1a70).
-                    const float speed = stand.sit ? s.action_speed / kActionSpeedTenths : 1.0f;
-                    const float stand_rate = game::classic_action_rate(stand.anim, speed, s.race, s.gender,
-                                                                      in.tunic_point, in.luclin_elementals) *
-                                             (stand_clip ? stand_clip->pack_speed : 1.0f);
-                    // 0x4b1a6a: the chosen P07 goes past the stand fallback as the packet's action (one-shot,
-                    // packet speed), without consuming the stand queue.
-                    const bool played = stand.sit
-                                            ? layers.start_action(stand_clip, s.action, stand.anim, stand_rate, req)
-                                            : layers.start_stand(stand_clip, s.action, stand.anim, stand_rate, req);
-                    if (played) {
-                        st.anim.anim = stand.anim;
-                        // 0x4b1a7e: after the follow-up plays, +0x10c4 becomes P01 or P08 from the animation
-                        // playing before the movement choice, never the action just played.
-                        if (!stand.sit) req.follow_up_after = game::classic_follow_up_after(playing_before);
-                    }
-                }
-            }
-        }
-        layers.step(req, dt);
-        // Classic models: 0x4b15b0 sets +0x10c0 only for a request it starts, so while the layers keep an
-        // action the action is the animation playing that the next stand and idle requests look at
-        // (game::classic_plain_stand_after); a walk or run the legs took under it is.
-        if (!new_style && layers.action && !layers.legs_took_motion) st.anim.anim = layers.action_anim;
-
-        ActorDraw a;
-        a.model = model.get();
-        a.mesh = st.mesh.get();
-        a.position = pos + glm::vec3(0.0f, 0.0f, model_z_offset(*model, scale, world.height_tables.get()));
-        a.yaw = game::heading_to_yaw(heading);
-        a.scale = scale;
-        a.clip = lower.clip;
-        a.holding = holding;
-        a.pack = pack;
-        a.pack_plays = st.pack_plays;
-        a.time = lower.shown_time();
-        a.loop = lower.loop;
-        a.previous_clip = lower.blend < 1.0f ? lower.previous : nullptr;
-        a.previous_time = lower.shown_previous_time();
-        a.previous_loop = lower.previous_loop;
-        a.blend = lower.weight();
-        if (layers.split()) {
-            const GroupTrack& upper = layers.group[game::kUpperBones];
-            a.upper_clip = upper.clip;
-            a.upper_time = upper.shown_time();
-            a.upper_loop = upper.loop;
-            a.upper_previous_clip = upper.blend < 1.0f ? upper.previous : nullptr;
-            a.upper_previous_time = upper.shown_previous_time();
-            a.upper_previous_loop = upper.previous_loop;
-            a.upper_blend = upper.weight();
-            a.bone_groups = &bone_groups(*model);
-        }
-        if (mount) {
-            // Seated on the mount's dag 0xe as it is drawn this frame (a mount without the dag, or not drawn,
-            // leaves the rider where its spawn is).
-            auto md = last_draws_.find(s.mount_id);
-            if (md != last_draws_.end()) seat_rider(md->second, a, world.height_tables.get());
-        }
-        a.global_ms = static_cast<std::uint32_t>(texture_time_ms_);
-        a.camera_view = camera_view_;
-        a.motion_key = std::uint64_t{id} + 1;
+        step.rng = &rng_;
+        ActorDraw a = animate_spawn(st, step);
         if (auto cached = bone_cache_.find(id); cached != bone_cache_.end()) cached->second.valid = false;
         if (hands_only) {
             if (pending) {
@@ -2809,15 +2220,15 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr},
     };
-    VkVertexInputBindingDescription vb{0, sizeof(GpuVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+    VkVertexInputBindingDescription vb{0, sizeof(ActorVertex), VK_VERTEX_INPUT_RATE_VERTEX};
     VkVertexInputAttributeDescription attrs[] = {
-        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GpuVertex, position)},
-        {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GpuVertex, normal)},
-        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GpuVertex, uv)},
-        {3, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(GpuVertex, bones)},
-        {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuVertex, weights)},
-        {5, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GpuVertex, uv2)},
-        {6, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(GpuVertex, tangent)},
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ActorVertex, position)},
+        {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ActorVertex, normal)},
+        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ActorVertex, uv)},
+        {3, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(ActorVertex, bones)},
+        {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ActorVertex, weights)},
+        {5, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ActorVertex, uv2)},
+        {6, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(ActorVertex, tangent)},
     };
     VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vi.vertexBindingDescriptionCount = 1;

@@ -6,7 +6,7 @@ Srv Renderer::lookup(const unsigned char* bytes, UINT width, UINT height, UINT c
     for (std::size_t p = 0; p < rgba.size() / 4; ++p)
         std::copy_n(bytes + components * p, components, rgba.data() + p * 4);
     const std::uint8_t* pixels = rgba.data();
-    const auto handle = texture(width, height, &pixels, 1);
+    const auto handle = texture(kColor, width, height, &pixels, 1);
     auto view = views_->GetGPUDescriptorHandleForHeapStart();
     view.ptr += static_cast<UINT64>(resources_[static_cast<UINT>(handle.id)].size) * stride_;
     return view;

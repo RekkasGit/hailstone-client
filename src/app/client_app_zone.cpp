@@ -27,6 +27,7 @@
 #include "nav/zone_nav.h"
 #include "platform/crash_log.h"
 #include "platform/process.h"
+#include "render/zone_build.h"
 #include "render/actor_surface.h"
 #include "render/device_recovery.h"
 #include <unordered_set>
@@ -147,7 +148,10 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         ladders_task = start([&] { built_ladders = game::zone_ladders(built_from); });
         probe_task = start([&] { built_probe.emplace(built_from); });
         if (auto* renderer = display_.portable()) {
-            portable_zone_ = std::make_unique<render::PortableZone>(*renderer, *zone_);
+            // A module that draws the zone (rhi::kDrawsZone) is given the Vulkan renderer's build of it.
+            auto options = render::zone_render_options(game_);
+            options.terrain_cache = terrain_cache_path(server_profile_.id, zone_->name);
+            portable_zone_ = std::make_unique<render::PortableZone>(*renderer, *zone_, &options);
         } else {
             {
                 auto options = choice_.scene().services().zone_render_options(game_);
