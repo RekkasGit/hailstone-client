@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Large zones load faster: the walking routes are read while the rest of the zone loads, instead of after it. Routes are the same.
 - A plugin that fails in its chat callback, or asks there for something the server does not permit, no longer crashes the client: it was called again with the client's own line about it, without end. (#530)
 - **Depth Pre-pass** is now on by default (Options > Graphics). The zone is drawn into depth first and then lit only where it shows. With Direct3D 12 in a busy view of Freeport's temple, the graphics card drew about 150 W with it and 310 W without; with Vulkan it saves GPU time too. A setting already saved stays as it was.
 - Direct3D 12 (experimental): **Depth Pre-pass** now works, as with Vulkan: the zone is drawn into depth first and then coloured once per pixel, after the characters and objects, so what they cover is not shaded. In a busy view of Freeport's temple the zone's GPU time a frame went from 1.8 to 0.9 ms. With it on, the sky is also drawn only where the zone leaves it showing, instead of over the whole picture first.

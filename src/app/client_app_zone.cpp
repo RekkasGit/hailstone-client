@@ -127,7 +127,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
                     fire_renderer_ = display_.make_resource<render::FireRenderer>(shader_dir_);
                 })) return;
         }
-        // The zone's CPU-only builds (collision, moving parts, ladders, baked light) read the finished zone and nothing
+        // The zone's CPU-only builds (collision, walking routes, moving parts, ladders, baked light) read the finished zone and nothing
         // else: they run on the worker threads while this thread makes the zone's GPU objects below, which only read
         // it too, and are waited for where they are used. Nothing changes the zone until then. On an exception the
         // tasks' handles wait in their destructors, before the zone is unloaded.
@@ -135,6 +135,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         std::optional<game::CollisionMesh> built_collision, built_visual;
         std::optional<game::AnimatedObjects> built_animated;
         std::vector<game::ZoneLadder> built_ladders;
+        std::optional<Navigator::Routes> built_routes;
         std::optional<render::AmbientProbe> built_probe;
         auto start = [pool = workers_.get()](std::function<void()> work) {
             if (pool) return pool->run(std::move(work));
@@ -142,8 +143,19 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
             return core::WorkerPool::Task{};
         };
         core::WorkerPool::Task collision_task, visual_task, animated_task, ladders_task, probe_task;
-        if (!tested_collision)
-            collision_task = start([&] { built_collision = game::CollisionMesh::build(built_from); });
+        // The walking routes come from the collision, so the same task makes them after it. What they need of the
+        // navigator is copied here.
+        std::optional<Navigator::RouteOptions> route_options;
+        if (nav_)
+            route_options = nav_->route_options(platform::cache_dir() / "navmesh" /
+                                                (server_profile_.id.empty() ? std::string("default") : server_profile_.id) /
+                                                nav::ZoneNav::cache_name(short_name));
+        collision_task = start([&built_from, &tested_collision, &built_collision, &built_routes, route_options] {
+            if (!tested_collision) built_collision = game::CollisionMesh::build(built_from);
+            if (route_options)
+                built_routes = Navigator::make_routes(tested_collision ? *tested_collision : *built_collision,
+                                                      &built_from.regions, *route_options);
+        });
         // Terrain refinement and replacement selection are final. Both builders read the same immutable mesh.
         visual_task = start([&] { built_visual = game::CollisionMesh::build_visual(built_from); });
         animated_task = start([&] { built_animated = game::AnimatedObjects::build(built_from); });
@@ -210,11 +222,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         if (conn_) conn_->reground(); // ground_npcs measured the spawns against no floor, or the last zone's
         ladders_task.wait();
         zone_ladders_ = std::move(built_ladders);
-        if (nav_)
-            nav_->zone_loaded(*collision_, &zone_->regions,
-                              platform::cache_dir() / "navmesh" /
-                                  (server_profile_.id.empty() ? std::string("default") : server_profile_.id) /
-                                  nav::ZoneNav::cache_name(short_name));
+        if (nav_ && built_routes) nav_->take_routes(*collision_, &zone_->regions, std::move(*built_routes));
         mark("navigation");
         probe_task.wait();
         ambient_probe_ = std::move(*built_probe);

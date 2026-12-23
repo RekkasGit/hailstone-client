@@ -42,7 +42,10 @@ class CollisionMesh;
 struct Door;
 struct Spawn;
 } // namespace hailstone::game
-namespace hailstone::nav { class ZoneNav; }
+namespace hailstone::nav {
+class InputGeometry;
+class ZoneNav;
+} // namespace hailstone::nav
 
 namespace hailstone::app {
 
@@ -84,6 +87,29 @@ public:
     // is cached as `cache_file`.
     void zone_loaded(const game::CollisionMesh& collision, const assets::ZoneRegions* regions,
                      std::filesystem::path cache_file);
+    // The same in two steps, so the first can run on a worker thread while the rest of the zone loads: make_routes reads
+    // only what it is given (`collision` until it returns, `regions` as long as the result lives), and take_routes puts
+    // its result in place on the main thread. The threads that build missing tiles start only then.
+    struct RouteOptions {
+        std::filesystem::path cache_file;
+        int threads = 2;
+        bool prebuild = false;
+    };
+    struct Routes {
+        Routes();
+        Routes(Routes&&) noexcept;
+        Routes& operator=(Routes&&) noexcept;
+        ~Routes();
+        std::filesystem::path cache_file;
+        std::shared_ptr<const nav::InputGeometry> geometry; // null: made when first wanted (RouteOptions::prebuild)
+        std::unique_ptr<nav::ZoneNav> mesh;
+    };
+    RouteOptions route_options(std::filesystem::path cache_file) const {
+        return {std::move(cache_file), env_.threads, env_.prebuild};
+    }
+    static Routes make_routes(const game::CollisionMesh& collision, const assets::ZoneRegions* regions,
+                              RouteOptions options);
+    void take_routes(const game::CollisionMesh& collision, const assets::ZoneRegions* regions, Routes routes);
     void zone_unloaded();
 
     struct Frame {
