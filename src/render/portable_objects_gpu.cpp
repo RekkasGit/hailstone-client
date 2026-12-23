@@ -266,6 +266,34 @@ const rhi::Objects* gpu_finish(PortableObjects::Gpu& g, const PortableObjectsSce
         o.mirror = range_from(first);
     }
 
+    // The lamps' live cubes (ObjectRenderer::draw_point_shadow): face by face the casters whose bounds reach the light
+    // and that face, their opaque and alpha-tested parts.
+    for (const LampLive& live : s.lamp_live) {
+        g.lamp_casters.clear();
+        for (std::size_t i = 0; i < g.plan.prepared.size(); ++i) {
+            const auto& p = g.plan.prepared[i];
+            if (!p.casts() || !sphere_in_reach(p.bounds, live.light, live.radius)) continue;
+            g.lamp_casters.add(i, point_shadow_faces(live.light, p.bounds.center, p.bounds.radius));
+        }
+        for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
+            if (g.lamp_casters[face].empty() || o.lamp_face_count == Objects::kMaxLampFaces) continue;
+            ObjectPush pc{};
+            pc.fog_color = glm::vec4(live.light, live.radius);
+            pc.camera_pos = glm::vec4(kPointShadowFaceScale, kPointShadowNear, static_cast<float>(face), 0.0f);
+            first = parts.size();
+            for (const std::size_t i : g.lamp_casters[face]) {
+                const auto& p = g.plan.prepared[i];
+                for (const auto& part : p.model->parts) {
+                    if (!part.casts(false)) continue;
+                    ObjectPush push = pc;
+                    object_caster_push(push, part, p, ms);
+                    add(part, p, push, ObjectPass::Opaque);
+                }
+            }
+            if (parts.size() > first) o.lamp_faces[o.lamp_face_count++] = {range_from(first), live.cube, face};
+        }
+    }
+
     // The zone's lamps, in the modern lighting (as the characters'): the grid and this frame's constants.
     if (modern && g.grid_buffers[0].id) {
         g.lamp_constants = actor_lamp_constants(g.zone_lights, lighting);

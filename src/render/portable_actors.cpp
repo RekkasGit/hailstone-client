@@ -480,6 +480,7 @@ struct Instance {
     std::uint32_t id;  // the spawn's (0 for a model tool's instance)
     glm::vec3 center;
     float radius;
+    float inside = 0.0f; // what of a light round it lies within its body (ActorRenderer::inside_radius)
     float alpha = 1.0f;
     bool visible = false;
     bool posed = false;
@@ -506,6 +507,8 @@ struct PortableActors::State {
     bool sun = false;
     glm::vec3 shadow_from{0.0f};
     float shadow_reach = 0.0f;
+    PointShadowReach lamp_reach; // set_lamp_reach: the drawn lamp caches' lights, who out of view is posed for them
+    PointCasterLists lamp_casters; // finish's: a live cube's characters by face, kept from frame to frame
     std::unordered_map<std::uint32_t, Actor> actors;
     std::vector<Instance> instances;
     std::vector<ActorDraw> frame_draws; // instances' draws, by index, for the palette
@@ -997,10 +1000,12 @@ struct PortableActors::State {
             // In the view, or (the sun's shadows drawn) within the shadow clip (ActorRenderer's actor_needs_pose).
             bool visible = false;
             // The CPU path draws the shadows of the instances skinned for the view alone (they are its draws).
-            if (!actor_needs_pose(&frustum, center, actor.radius, sun && gpu, shadow_from, shadow_reach, {}, &visible))
+            if (!actor_needs_pose(&frustum, center, actor.radius, sun && gpu, shadow_from, shadow_reach,
+                                  gpu ? lamp_reach : PointShadowReach{}, &visible))
                 continue;
             instances.push_back({&geometry, geometry.mesh.get(), id, center, actor.radius});
             instances.back().visible = visible;
+            if (actor.draw.model) instances.back().inside = actor_rest_radius(*actor.draw.model) * actor.draw.scale;
             instances.back().alpha = std::min(1.0f, actor.draw.alpha);
             frame_draws.push_back(actor.draw);
             frame_draws.back().mesh = geometry.mesh.get();
@@ -1410,6 +1415,49 @@ struct PortableActors::State {
                     add_shadow_parts(p, view, true);
             frame.mirror.count = static_cast<std::uint32_t>(parts.size()) - frame.mirror.first;
         }
+        // The lamps' live cubes (ActorRenderer::draw_point_shadow, a zone light's): the light's view record, then
+        // face by face the characters within the shadow clip whose bounds reach the light and that face, each from
+        // its near distance (actor_shadow_near), its untextured parts joined as for the sun.
+        frame.lamp_face_count = 0;
+        for (const LampLive& live : scene.lamp_live) {
+            lamp_casters.clear();
+            for (std::size_t i = 0; i < instances.size(); ++i) {
+                const auto& p = instances[i];
+                if (!p.posed || glm::length(p.center - live.light) >= live.radius + p.radius) continue;
+                if (shadow_reach > 0.0f && glm::length(p.center - shadow_from) - p.radius > shadow_reach) continue;
+                lamp_casters.add(i, point_shadow_faces(live.light, p.center, p.radius));
+            }
+            ActorView v;
+            v.fog_color = glm::vec4(live.light, live.radius);
+            v.camera_pos = glm::vec4(kPointShadowFaceScale, 0.0f, 0.0f, 0.0f);
+            std::uint32_t view = 0;
+            bool viewed = false;
+            for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
+                if (lamp_casters[face].empty() || frame.lamp_face_count == rhi::Actors::kMaxLampFaces) continue;
+                if (!viewed) {
+                    view = add_view(v);
+                    viewed = true;
+                }
+                const auto first = parts.size();
+                for (const std::size_t i : lamp_casters[face]) {
+                    const auto& p = instances[i];
+                    const auto from = parts.size();
+                    add_shadow_parts(p, view, false);
+                    const float shadow_near = actor_shadow_near(live.light, p.center, p.inside);
+                    for (auto k = from; k < parts.size(); ++k) {
+                        ActorPush push;
+                        std::memcpy(&push, parts[k].push, sizeof(push));
+                        push.tint = face;
+                        push.material.y = shadow_near; // in the opacity's slot (actor_point_shadow.frag)
+                        std::memcpy(parts[k].push, &push, sizeof(push));
+                    }
+                }
+                if (parts.size() == first) continue;
+                frame.lamp_faces[frame.lamp_face_count++] = {
+                    {static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(parts.size() - first)}, live.cube,
+                    face};
+            }
+        }
         if (parts.empty()) return nullptr;
 
         // The zone's lamps (modern lighting only): the grid, and Character Lamp Light's records where Fast can run.
@@ -1613,6 +1661,15 @@ bool PortableActors::casts_in(const Frustum& view) const {
     return std::any_of(s.instances.begin(), s.instances.end(), [&](const auto& p) {
         return p.posed && (s.shadow_reach <= 0.0f || glm::length(p.center - s.shadow_from) - p.radius <= s.shadow_reach) &&
                box_in_frustum(view, sphere_box(p.center, p.radius));
+    });
+}
+
+void PortableActors::set_lamp_reach(const PointShadowReach& reach) { state_->lamp_reach = reach; }
+bool PortableActors::in_lamp_reach(const glm::vec3& light, float radius) const {
+    const auto& s = *state_;
+    return s.gpu && std::any_of(s.instances.begin(), s.instances.end(), [&](const auto& p) {
+        return p.posed && glm::length(p.center - light) < radius + p.radius &&
+               (s.shadow_reach <= 0.0f || glm::length(p.center - s.shadow_from) - p.radius <= s.shadow_reach);
     });
 }
 

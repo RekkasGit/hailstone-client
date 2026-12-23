@@ -1,5 +1,6 @@
 // Included by backend.cpp after zone_pipelines.inc. The world's objects (rhi::Objects): object.vert / object.frag,
-// object_shadow.vert / .frag and object_mirror.vert with dynamic_mirror.frag from the same GLSL as the Vulkan
+// object_shadow.vert / .frag, object_point_shadow.vert / .frag (its clip y turned up, HAILSTONE_CLIP_Y_UP) and
+// object_mirror.vert with dynamic_mirror.frag from the same GLSL as the Vulkan
 // renderer's (the fragment shaders built with HAILSTONE_OBJECT_IMAGES, object.frag with the classic scene's
 // HAILSTONE_DISPLAY_CLASSIC and HAILSTONE_SHADOW_LEVEL_ZERO), through SPIRV-Cross at shader model 5.1
 // (cmake/D3D12Shaders.cmake). The registers are the Vulkan sets' bindings, a space a set, laid out as the characters':
@@ -15,6 +16,8 @@
 #include "dx12/object_shadow_vs.h"
 #include "dx12/object_mirror_vs.h"
 #include "dx12/object_shadow_ps.h"
+#include "dx12/object_point_vs.h"
+#include "dx12/object_point_ps.h"
 #include "dx12/object_mirror_ps.h"
 #include "dx12/object_opaque1.h"
 #include "dx12/object_opaque2.h"
@@ -31,6 +34,7 @@ struct ObjectPipelines {
     // (1, 2, 4) and culling (cull()).
     std::array<ComPtr<ID3D12PipelineState>, 3 * 2 * 3 * 3> programs;
     ComPtr<ID3D12PipelineState> shadow, mirror;
+    ComPtr<ID3D12PipelineState> lamp; // the lights' shadow cubes' faces (ensure_lamp)
 
     void create(ID3D12Device* device) {
         if (root) return;
@@ -177,6 +181,19 @@ struct ObjectPipelines {
         desc.RasterizerState.DepthBiasClamp = 0.0f;
         check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&shadow)), "create object shadow pipeline");
         return shadow.Get();
+    }
+
+    // A light's shadow cube (ObjectRenderer's point pipeline): the distance alone into a face of the lamp map, both
+    // sides drawn, no depth bias (the shader writes the distance).
+    ID3D12PipelineState* ensure_lamp(ID3D12Device* device) {
+        if (lamp) return lamp.Get();
+        create(device);
+        auto desc = descriptor(root.Get(), code(dxbc_object_point_vs), code(dxbc_object_point_ps));
+        desc.NumRenderTargets = 0;
+        desc.DSVFormat = kLampDepth;
+        desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&lamp)), "create object lamp shadow pipeline");
+        return lamp.Get();
     }
 
     // The reflection: opaque into the mirror's HDR target and its depth, one sample.

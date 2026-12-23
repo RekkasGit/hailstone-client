@@ -62,8 +62,10 @@ struct PortableZoneScene {
     std::uint32_t width = 0;
     ZoneLightForce zone_light_force = ZoneLightForce::Auto; // /debug_zone_light (temporary)
     // The zone lights' shadows (render/lamp_shadow_plan.h), with a module that draws them: the cubes of the zone to
-    // draw this frame (rhi::Zone::lamp_faces), and each zone light's shadow entry this frame (empty: none has one).
+    // draw this frame (rhi::Zone::lamp_faces), the live cubes (their animated parts drawn over the copied cache), and
+    // each zone light's shadow entry this frame (empty: none has one).
     std::span<const LampCube> lamp_cubes;
+    std::span<const LampLive> lamp_live;
     std::span<const std::int32_t> lamp_shadows;
 };
 
@@ -102,6 +104,8 @@ public:
     // After finish: the animated cutouts in the reach of each of its lamp cubes (PortableZoneScene::lamp_cubes), by
     // cube, for LampShadowPlan::built. Empty without the GPU path.
     std::span<const std::vector<ShadowCutout>> lamp_cutouts() const;
+    // ... and the animated chunks in each one's reach, which its cache leaves out (drawn into its live cube).
+    std::span<const std::vector<PointShadowChunk>> lamp_moving() const;
 
     struct Gpu;
 

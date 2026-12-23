@@ -97,9 +97,15 @@ function(hailstone_dx12_shaders target)
                            -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1)
   hailstone_compile_shader(actor_shadow_portable.frag shaders/actor_shadow.frag -DHAILSTONE_ACTOR_IMAGES=4096)
   hailstone_compile_shader(actor_mirror_portable.frag shaders/actor_mirror.frag -DHAILSTONE_ACTOR_IMAGES=4096)
+  # The lights' shadow cubes (rhi::Actors::lamp_faces): actor_point_shadow.frag with the images, its vertex shader with
+  # clip y turned up (HAILSTONE_CLIP_Y_UP), as the zone's.
+  hailstone_compile_shader(actor_point_shadow_portable.frag shaders/actor_point_shadow.frag
+                           -DHAILSTONE_ACTOR_IMAGES=4096)
+  hailstone_compile_shader(actor_point_shadow_portable.vert shaders/actor_point_shadow.vert -DHAILSTONE_CLIP_Y_UP=1)
   set(actor_entries
     "actor_vs actor.vert vs_5_1" "actor_shadow_vs actor_shadow.vert vs_5_1" "actor_mirror_vs actor_mirror.vert vs_5_1"
-    "actor_shadow_ps actor_shadow_portable.frag ps_5_1" "actor_mirror_ps actor_mirror_portable.frag ps_5_1")
+    "actor_shadow_ps actor_shadow_portable.frag ps_5_1" "actor_mirror_ps actor_mirror_portable.frag ps_5_1"
+    "actor_point_vs actor_point_shadow_portable.vert vs_5_1" "actor_point_ps actor_point_shadow_portable.frag ps_5_1")
   foreach(lamps 0 1)
     set(suffix)
     set(lamp_define)
@@ -154,7 +160,11 @@ function(hailstone_dx12_shaders target)
                            -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1)
   hailstone_compile_shader(object_shadow_portable.frag shaders/object_shadow.frag -DHAILSTONE_OBJECT_IMAGES=4096)
   hailstone_compile_shader(object_mirror_portable.frag shaders/dynamic_mirror.frag -DHAILSTONE_OBJECT_IMAGES=4096)
+  hailstone_compile_shader(object_point_shadow_portable.frag shaders/object_point_shadow.frag
+                           -DHAILSTONE_OBJECT_IMAGES=4096)
+  hailstone_compile_shader(object_point_shadow_portable.vert shaders/object_point_shadow.vert -DHAILSTONE_CLIP_Y_UP=1)
   list(APPEND actor_entries
+    "object_point_vs object_point_shadow_portable.vert vs_5_1" "object_point_ps object_point_shadow_portable.frag ps_5_1"
     "object_vs object.vert vs_5_1" "object_shadow_vs object_shadow.vert vs_5_1"
     "object_mirror_vs object_mirror.vert vs_5_1" "object_shadow_ps object_shadow_portable.frag ps_5_1"
     "object_mirror_ps object_mirror_portable.frag ps_5_1"

@@ -2037,6 +2037,7 @@ TEST_CASE("Portable renderer: the characters reach the module as the device name
     refused([&] { actors.view_count = Actors::kMaxViews + 1; });
     refused([&] { actors.cascade_count = 1; actors.cascades[0].parts = {0, 1}; }); // no shadow atlas
     refused([&] { actors.mirror = {0, 1}; });             // no effects, no reflection
+    refused([&] { actors.lamp_face_count = 1; actors.lamp_faces[0] = {{0, 1}, 0, 0}; }); // no lamp map
     refused([&] { actors.grid[0] = vertices; });          // a grid needs all three buffers and the frame's entries
     // A vertex buffer too short for the triangle's indices.
     const auto short_vertices = renderer.raw(std::array<std::byte, 2 * Actors::kVertexBytes>{});
@@ -2304,6 +2305,10 @@ TEST_CASE("Portable renderer: the objects reach the module as the device names t
     refused([](Objects&, Parts& c) { c[0].index_count = 6; });                // past the indices
     refused([](Objects&, Parts& c) { c[1].push[Objects::kPushInstance] = 2; }); // past the matrices
     refused([](Objects&, Parts& c) { c[1].push[Objects::kPushTexture] = 2; });  // past the textures
+    refused([](Objects& o, Parts&) {
+        o.lamp_face_count = 1;
+        o.lamp_faces[0] = {{0, 1}, 0, 0}; // no lamp map
+    });
     refused([](Objects&, Parts& c) { c[1].push[Objects::kPushTexture] = 2u << 16; }); // its normal map too
     refused([](Objects&, Parts& c) { c[2].push[Objects::kPushMaps] = 2u << 16; });
     refused([](Objects&, Parts& c) { c[2].pass = 3; });
@@ -2548,7 +2553,9 @@ TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into 
     auto renderer = r.open();
     REQUIRE(renderer.draws_lamp_shadows());
     assets::Zone zone;
-    zone.terrain.push_back(panel(0.25f));
+    auto floor = panel(0.25f);
+    floor.materials[0].frames = {"floor.bmp"}; // absent from the zone: slot 0 drawn
+    zone.terrain.push_back(floor);
     zone.lights.push_back({{0.0f, 0.0f, 2.0f}, {1.0f, 0.8f, 0.6f}, 20.0f}); // above the floor, reaching it
     const render::ZoneRenderOptions options;
     render::PortableZone scene(renderer, zone, &options);
@@ -2629,6 +2636,48 @@ TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into 
     z = scene.finish(frame);
     REQUIRE(z);
     CHECK(z->lamp_face_count == 0u);
+
+    // A character in the light's reach: the lamp goes live, its cache copied into its live cube, which the scene reads.
+    const auto movers = [&](const glm::vec3& light, float radius) {
+        return glm::distance(light, glm::vec3(1.0f, 0.0f, 0.5f)) < radius;
+    };
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting, movers);
+    REQUIRE(plan.live().size() == 1);
+    const auto slot = plan.live()[0].slot;
+    const auto live = plan.live()[0].cube;
+    CHECK(live == shadows.slot_count() + slot);
+    CHECK(plan.live()[0].light == zone.lights[0].position);
+    REQUIRE(plan.copies().size() == 1);
+    CHECK(plan.copies()[0].from == slot);
+    CHECK(plan.copies()[0].to == live);
+    CHECK(lighting.point_shadow_slot[0].x == static_cast<float>(live * render::kPointShadowFaces));
+    frame.lamp_cubes = plan.cubes();
+    frame.lamp_live = plan.live();
+    z = scene.finish(frame);
+    REQUIRE(z);
+    CHECK(z->lamp_face_count == 0u); // the zone has no animated parts to draw over the cache
+    fx.lamp_copy_count = 1;
+    fx.lamp_copies[0] = plan.copies()[0];
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+    // The host refuses a copy past the map, onto itself, or a cube in two copies.
+    for (const auto bad : {render::rhi::LampCopy{slot, fx.lamp_cubes}, render::rhi::LampCopy{slot, slot}}) {
+        Effects copy = fx;
+        copy.lamp_copies[0] = bad;
+        CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &copy, nullptr, nullptr, nullptr, z),
+                        std::invalid_argument);
+    }
+    Effects twice = fx;
+    twice.lamp_copy_count = 2;
+    twice.lamp_copies[1] = {live, slot + 1};
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &twice, nullptr, nullptr, nullptr, z),
+                    std::invalid_argument);
+    fx.lamp_copy_count = 0;
+    // Nobody near: back to the cache.
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting,
+              [](const glm::vec3&, float) { return false; });
+    CHECK(plan.live().empty());
+    CHECK(plan.copies().empty());
+    CHECK(lighting.point_shadow_slot[0].x == static_cast<float>(slot * render::kPointShadowFaces));
 
     // A map made anew (a new device, a frame not drawn, another size) holds nothing: the cube is drawn again.
     plan.plan(shadows, 8, 256, epoch + 1, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);

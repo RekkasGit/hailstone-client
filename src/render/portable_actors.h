@@ -14,6 +14,7 @@
 #include "game/view_distance.h"
 #include "render/actor_lamps.h"
 #include "render/actor_model.h"
+#include "render/lamp_shadow_plan.h"
 #include "render/portable_effects.h"
 #include "render/rhi.h"
 
@@ -43,6 +44,8 @@ struct ActorScene {
     // that have one (Character Lamp Light leaves them to each pixel, with their shadows). Empty: none has one.
     std::span<const std::int32_t> lamp_shadows;
     std::span<const std::uint32_t> lamp_shadowed;
+    // The lamps' live cubes this frame: the characters in each light's reach drawn into them (rhi::Actors::lamp_faces).
+    std::span<const LampLive> lamp_live;
 };
 
 // One per zone. The renderer must outlive the actors. Models, appearances and texture
@@ -104,6 +107,12 @@ public:
     // After append: whether a character posed this frame within the shadow clip stands in `view` (a kept sun
     // cascade's), as ActorRenderer::casts_in.
     bool casts_in(const Frustum& view) const;
+    // The lamps whose caches are drawn (PointShadows::caster_reach), before append: a character out of view within one
+    // of them, and the shadow clip, is posed too (actor_needs_pose), to cast into its live cube.
+    void set_lamp_reach(const PointShadowReach& reach);
+    // After append: whether a character posed this frame within the shadow clip stands in the reach of the light at
+    // `light` (`radius`), as ActorRenderer::any_in_reach (render/lamp_shadow_plan.h's movers).
+    bool in_lamp_reach(const glm::vec3& light, float radius) const;
     // The zone's lights (assets::Zone::lights), each frame: the characters' lamps' grid (render/light_grid.h), built
     // again when they change.
     void set_zone_lights(std::span<const assets::PointLight> lights);

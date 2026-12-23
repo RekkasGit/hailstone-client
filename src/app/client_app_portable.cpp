@@ -88,6 +88,12 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             portable_actors_->set_shadow_reach(camera_.position, game::shadow_clip_distance(shadow_clip_plane_), sun);
             portable_actors_->set_zone_lights(zone_ ? std::span<const assets::PointLight>(zone_->lights)
                                                     : std::span<const assets::PointLight>{});
+            // Those out of view in a drawn lamp cache's reach are posed too, to cast into its live cube.
+            const auto* lamp_renderer = display_.portable();
+            const bool lamp_reach = input.modern && zone_ && lamp_renderer && lamp_renderer->draws_lamp_shadows() &&
+                                    display_.scene_options().light_shadows > 0;
+            portable_actors_->set_lamp_reach(lamp_reach ? point_shadows_.caster_reach(zone_->lights)
+                                                        : render::PointShadowReach{});
             lap.begin("actors animate_spawns");
             portable_actors_->append(vp, camera_.position, world, pre_game ? pre_game_hidden_id() : hidden_spawn(),
                                      seconds, &lap);
@@ -276,10 +282,15 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         if (lamp_shadows) {
             lap.begin("plan point shadows");
             const auto& options = display_.scene_options();
+            // A lamp goes live with a character or a placed object in its reach, as Vulkan's apply_point_shadows.
+            const auto movers = [&](const glm::vec3& light, float radius) {
+                return (actors && portable_actors_->in_lamp_reach(light, radius)) ||
+                       (object_parts && world_objects_->portable_in_lamp_reach(light, radius));
+            };
             lamp_plan_.plan(point_shadows_, options.light_shadows, std::clamp(options.light_shadow_size, 128u, 1024u),
                             lamp_module->shadow_epoch(), zone_->lights, camera_.position, dt, lamp_sky, lamp_ms,
-                            world_lighting);
-            portable_effects_.set_lamp_map(lamp_plan_.size(), lamp_plan_.map_cubes());
+                            world_lighting, movers);
+            portable_effects_.set_lamp_map(lamp_plan_.size(), lamp_plan_.map_cubes(), lamp_plan_.copies());
             lap.mark("plan point shadows");
         }
         const bool materials = input.modern && display_.scene_options().quality.materials;
@@ -311,6 +322,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             if (lamp_shadows) {
                 actor_scene.lamp_shadows = lamp_plan_.entries();
                 actor_scene.lamp_shadowed = lamp_plan_.shadowed();
+                actor_scene.lamp_live = lamp_plan_.live();
             }
         }
         render::PortableZoneScene zone_scene;
@@ -350,6 +362,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             zone_scene.zone_light_force = zone_light_force_;
             if (lamp_shadows) {
                 zone_scene.lamp_cubes = lamp_plan_.cubes();
+                zone_scene.lamp_live = lamp_plan_.live();
                 zone_scene.lamp_shadows = lamp_plan_.entries();
             }
         }
@@ -371,7 +384,10 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                 object_scene.cascades = portable_effects_.shadow_views();
                 object_scene.mirror = portable_effects_.mirror_view();
             }
-            if (lamp_shadows) object_scene.lamp_shadows = lamp_plan_.entries();
+            if (lamp_shadows) {
+                object_scene.lamp_shadows = lamp_plan_.entries();
+                object_scene.lamp_live = lamp_plan_.live();
+            }
         }
         enum class Plan : std::uint8_t { Flora, Actors, Zone, Objects };
         std::array<Plan, 4> plans{};
@@ -409,7 +425,8 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         });
         // The cubes the zone planned are drawn this frame: their shadows show from the next (a frame not drawn
         // changes the renderer's shadow epoch, and every cube is drawn again).
-        if (lamp_shadows && target.zone) lamp_plan_.built(point_shadows_, lamp_ms, portable_zone_->lamp_cutouts());
+        if (lamp_shadows && target.zone)
+            lamp_plan_.built(point_shadows_, lamp_ms, portable_zone_->lamp_cutouts(), portable_zone_->lamp_moving());
         if (flora) portable_flora_->set_draw_at(draw_at); // with the rings: after the opaque characters
         if (plan_count) lap.mark("world finish");
         if (particle_streams) {

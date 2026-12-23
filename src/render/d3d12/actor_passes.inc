@@ -40,6 +40,14 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
             UINT64{c.y} + c.height > frame.effects->shadow_size)
             fail("invalid actor cascade");
     }
+    if (a->lamp_face_count > Actors::kMaxLampFaces ||
+        (a->lamp_face_count && (!frame.effects || !frame.effects->lamp_size || !frame.effects->lamp_cubes)))
+        fail("invalid actor lamp faces");
+    for (UINT i = 0; i < a->lamp_face_count; ++i) {
+        const auto& f = a->lamp_faces[i];
+        if (!range(f.parts) || f.cube >= frame.effects->lamp_cubes || f.face >= kLampFaces)
+            fail("invalid actor lamp face");
+    }
     for (UINT i = 0; i < a->part_count; ++i) {
         const auto& part = a->parts[i];
         const auto& vertices = resolve(part.vertices.id, Kind::Raw);
@@ -65,6 +73,7 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
             actor_pipelines_.ensure(device_.Get(), a->parts[i].pass, lamps, modern, samples,
                                     ActorPipelines::cull(a->parts[i]));
     if (a->cascade_count) actor_pipelines_.ensure_shadow(device_.Get());
+    if (a->lamp_face_count && lamp_map_) actor_pipelines_.ensure_lamp(device_.Get());
     if (a->mirror.count) actor_pipelines_.ensure_mirror(device_.Get());
 
     const auto view = [&](UINT index) {

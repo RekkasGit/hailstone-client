@@ -111,6 +111,11 @@ std::vector<ActorPartPlan> plan_actor_parts(const assets::CharacterMesh& model) 
     return parts;
 }
 
+float actor_rest_radius(const assets::CharacterModel& model) {
+    return std::max(model.bounding_radius,
+                    glm::length(glm::max(glm::abs(model.bounds_min), glm::abs(model.bounds_max))));
+}
+
 bool actor_needs_pose(const Frustum* view, const glm::vec3& center, float radius, bool sun,
                       const glm::vec3& shadow_from, float shadow_reach, const PointShadowReach& points,
                       bool* visible) {

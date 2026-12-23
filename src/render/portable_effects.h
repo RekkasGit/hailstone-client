@@ -109,10 +109,14 @@ public:
     };
     const std::optional<MirrorView>& mirror_view() const { return mirror_view_; }
     // After compose: the zone lights' shadow map this frame (rhi::Effects::lamp_size, render/lamp_shadow_plan.h), 0
-    // none.
-    void set_lamp_map(std::uint32_t size, std::uint32_t cubes) {
+    // none, and the copies of caches into live cubes (rhi::Effects::lamp_copies; past kMaxLampCopies left out).
+    void set_lamp_map(std::uint32_t size, std::uint32_t cubes, std::span<const rhi::LampCopy> copies = {}) {
         effects_.lamp_size = size;
         effects_.lamp_cubes = cubes;
+        effects_.lamp_copy_count = 0;
+        for (const auto& copy : copies)
+            if (effects_.lamp_copy_count < rhi::Effects::kMaxLampCopies)
+                effects_.lamp_copies[effects_.lamp_copy_count++] = copy;
     }
 
 private:

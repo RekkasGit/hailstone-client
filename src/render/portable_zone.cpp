@@ -353,6 +353,11 @@ std::span<const std::vector<ShadowCutout>> PortableZone::lamp_cutouts() const {
                 : std::span<const std::vector<ShadowCutout>>{};
 }
 
+std::span<const std::vector<PointShadowChunk>> PortableZone::lamp_moving() const {
+    return gpu_ ? std::span<const std::vector<PointShadowChunk>>(gpu_->lamp_moving)
+                : std::span<const std::vector<PointShadowChunk>>{};
+}
+
 const rhi::Zone* PortableZone::finish(const PortableZoneScene& scene) {
     return gpu_ ? gpu_finish(*gpu_, scene) : nullptr;
 }

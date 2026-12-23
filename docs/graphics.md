@@ -100,7 +100,7 @@ What it leaves out or does more simply:
 
 | Area | With Direct3D 12 |
 | --- | --- |
-| Light | Every zone lamp on the zone, the characters and the world's objects and doors, through the light grid, as with Vulkan. The zone's lights cast the zone's shadows as with Vulkan ("Light shadows: a renderer module's"), but the characters, the world's objects and doors and the lights that move cast none, and the grass and plants take none. No probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
+| Light | Every zone lamp on the zone, the characters and the world's objects and doors, through the light grid, as with Vulkan. The zone's lights cast the zone's, the characters' and the doors' and objects' shadows as with Vulkan ("Light shadows: a renderer module's"), but the lights that move cast none, and the grass and plants take none. No probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
 | Sky | The atmosphere from Vulkan's scattering table (64 x 128, worked out each frame before the scene, "sky prepare (clouds)"; its two images at t3 and t4 of the shared root signature while the sky draws). The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. The sun shafts marched in the post pass, at full size, without Vulkan's passes of their own |
 | Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness; the world's objects and doors Vulkan's object.frag with the same build and plan (their texture packs' maps, wetness, the baked local light). Old-format ground reads its detail layers itself in the modern lighting, as Vulkan's (`render/ground_layers.h`, "Detail layers in the ground's own pixel") |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
@@ -3148,15 +3148,22 @@ gets one (the same chunks and pushes, `render::zone_point_reach` and `zone_point
   face, the same count of cubes as Vulkan's. It is made again only for another size or count; a new device, or a
   frame that was not drawn, changes the renderer's shadow epoch (`Renderer::shadow_epoch`), and every cube is drawn
   again.
-- **The faces:** `PortableZone` plans each new cube's six faces (`rhi::Zone::lamp_faces`); the module draws them
-  before the sun's cascades with Vulkan's `zone_point_shadow` shaders, its vertex shader built with clip y turned up
-  (`HAILSTONE_CLIP_Y_UP`) so a face's rows lie as Vulkan's.
+- **The caches:** `PortableZone` plans each new cache's six faces (`rhi::Zone::lamp_faces`, cleared), the still
+  casters alone; the module draws them before the sun's cascades with Vulkan's `zone_point_shadow` shaders, its vertex
+  shader built with clip y turned up (`HAILSTONE_CLIP_Y_UP`) so a face's rows lie as Vulkan's.
+- **The live cubes:** a lamp with a character, a door or object, or an animated object's moving parts in its reach goes
+  live, as Vulkan decides it (`PointShadows::set_live`; the characters asked after they are posed, the objects as
+  placed this frame). Each frame its cache is copied whole into its live cube (`rhi::Effects::lamp_copies`, a depth
+  image's whole subresources), then the zone's moving parts, the objects and the characters in reach are drawn over
+  it face by face (`rhi::Zone::lamp_faces` without `clear`, `rhi::Objects::lamp_faces`, `rhi::Actors::lamp_faces`)
+  with Vulkan's `actor_point_shadow` and `object_point_shadow` shaders, a character from its near distance
+  (`render::actor_shadow_near`). A character out of view in a drawn cache's reach and the shadow clip is posed for it.
 - **The readers:** the zone, the characters and the world's objects read the map where Vulkan's read it (t4 of their
-  shadow views), with each zone light's entry in their light grid's table.
+  shadow views), with each zone light's entry in their light grid's table, a live lamp's naming its live cube.
 
-Not yet: no live cubes, so the characters, the world's objects and doors and an animated object's moving parts (drawn
-into the cube at the pose they had when it was drawn) cast no lamp shadows; no slots for the lights that move; no
-occluder read back; the grass and plants take none.
+Not yet: no slots for the lights that move; the whole cube is copied each frame (Vulkan copies back only what the
+last frame's casters touched) and no occluder is read back, so a character hidden in a cache is still drawn; the
+grass and plants take none.
 
 ## Water and lava
 

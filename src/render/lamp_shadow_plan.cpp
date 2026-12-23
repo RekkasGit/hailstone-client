@@ -15,8 +15,11 @@ std::uint32_t lamp_map_number(std::uint32_t size, std::uint64_t epoch) {
 
 void LampShadowPlan::plan(PointShadows& shadows, std::uint32_t slots, std::uint32_t size, std::uint64_t epoch,
                           std::span<const assets::PointLight> lights, const glm::vec3& camera, float dt,
-                          const Daylight& sky, std::uint64_t texture_ms, SceneLighting& lighting) {
+                          const Daylight& sky, std::uint64_t texture_ms, SceneLighting& lighting,
+                          const Movers& movers) {
     cubes_.clear();
+    live_.clear();
+    copies_.clear();
     slots = std::min(slots, kMaxPointShadows);
     size_ = slots && !lights.empty() ? size : 0u;
     map_cubes_ = size_ ? point_shadow_cubes(slots) : 0u;
@@ -43,17 +46,33 @@ void LampShadowPlan::plan(PointShadows& shadows, std::uint32_t slots, std::uint3
         const auto& l = lights[static_cast<std::size_t>(s.light)];
         cubes_.push_back({slot, l.position, l.radius});
     }
-    // No live cubes yet (no casters drawn over a cache): every slot's lookups read its cache.
-    for (std::uint32_t i = 0; i < shadows.slot_count(); ++i) shadows.set_live(i, false);
+    // As apply_point_shadows: a cache with movers in its light's reach (or the zone's animated chunks) goes live.
+    for (std::uint32_t i = 0; i < shadows.slot_count(); ++i) {
+        const auto& s = shadows.slots()[i];
+        const bool lit = s.light >= 0 && static_cast<std::size_t>(s.light) < lights.size();
+        bool movers_in_reach = false;
+        if (s.built && movers && lit) {
+            const auto& l = lights[static_cast<std::size_t>(s.light)];
+            movers_in_reach = movers(l.position, l.radius);
+        }
+        shadows.set_live(i, movers_in_reach);
+        if (!s.live || !lit) continue;
+        const auto& l = lights[static_cast<std::size_t>(s.light)];
+        live_.push_back({i, shadows.cube_of(i), l.position, l.radius, s.moving});
+        copies_.push_back({i, shadows.cube_of(i)});
+    }
     shadows.apply(lighting, lights, camera, size_);
     by_key_.fill(lighting, entries_, shadowed_);
 }
 
 void LampShadowPlan::built(PointShadows& shadows, std::uint64_t texture_ms,
-                           std::span<const std::vector<ShadowCutout>> cutouts) {
+                           std::span<const std::vector<ShadowCutout>> cutouts,
+                           std::span<const std::vector<PointShadowChunk>> moving) {
     for (std::size_t i = 0; i < cubes_.size(); ++i)
-        shadows.mark_built(cubes_[i].slot, texture_ms,
-                           i < cutouts.size() ? std::span<const ShadowCutout>(cutouts[i]) : std::span<const ShadowCutout>{});
+        shadows.mark_built(
+            cubes_[i].slot, texture_ms,
+            i < cutouts.size() ? std::span<const ShadowCutout>(cutouts[i]) : std::span<const ShadowCutout>{},
+            i < moving.size() ? std::span<const PointShadowChunk>(moving[i]) : std::span<const PointShadowChunk>{});
     cubes_.clear();
 }
 

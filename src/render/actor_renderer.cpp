@@ -954,20 +954,15 @@ std::string ActorRenderer::trace_animation(std::uint32_t id) const {
                               a.yaw);
 }
 
-static float rest_radius(const assets::CharacterModel& model) {
-    return std::max(model.bounding_radius,
-                    glm::length(glm::max(glm::abs(model.bounds_min), glm::abs(model.bounds_max))));
-}
-
 float ActorRenderer::bound_radius(const assets::CharacterModel& model, const assets::CharacterMesh* mesh) {
-    float r = rest_radius(model);
+    float r = actor_rest_radius(model);
     if (model.hover) r = std::max(r, model.hover->reach);
     return mesh ? std::max(r, mesh->held_reach) : r;
 }
 
 float ActorRenderer::inside_radius(const ActorDraw& a) {
     // A light in the empty space below a hovering actor is outside its body.
-    return a.model ? rest_radius(*a.model) * a.scale : 0.0f;
+    return a.model ? actor_rest_radius(*a.model) * a.scale : 0.0f;
 }
 
 bool ActorRenderer::casts_point_shadow(const glm::vec3& light, float light_radius, const glm::vec3& center,

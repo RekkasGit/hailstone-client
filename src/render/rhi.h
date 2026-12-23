@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 31; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 32; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -91,6 +91,11 @@ struct PostParams {
 };
 static_assert(sizeof(PostParams) == 148 && std::is_trivial_v<PostParams>);
 
+// A lamp cube's six faces copied whole into another cube of the lamp map (Effects::lamp_copies).
+struct LampCopy {
+    std::uint32_t from = 0, to = 0;
+};
+
 // Ordered passes over Frame::draws. Shadow and reflection are optional prefixes.
 // The rest is the HDR scene up to the first Overlay, then display-space UI.
 // All sampled targets have a top-left UV origin in the shared shader.
@@ -109,7 +114,14 @@ struct Effects {
     // keeps it between frames, so a cube drawn once is read until the host draws it again (Zone::lamp_faces); one
     // made anew (another size or count, a new device) holds 1 everywhere, and the host knows when (Renderer::
     // shadow_epoch). The scene's shaders read it as SceneLighting's point shadow entries name the cubes. 0: none.
+    // A frame's drawing into it, before the scene, in this order: the zone's faces that are cleared first
+    // (Zone::lamp_faces), the copies (lamp_copies: a lamp's cached cube into its live one), then the faces drawn over
+    // what they hold (the zone's without `clear`, Objects::lamp_faces, Actors::lamp_faces). Depth alone, nearest kept:
+    // the order within each step does not matter.
     std::uint32_t lamp_size = 0, lamp_cubes = 0;
+    static constexpr std::uint32_t kMaxLampCopies = 8;
+    LampCopy lamp_copies[kMaxLampCopies]{};
+    std::uint32_t lamp_copy_count = 0;
     // Optional post passes. A backend without temporal support must ignore
     // jitter as well, so the draw list itself always remains unjittered.
     std::uint32_t smaa = 0; // 0 off, 1 low .. 4 ultra
@@ -200,9 +212,17 @@ struct ActorCascade {
     ActorRange parts;
     std::uint32_t x = 0, y = 0, width = 0, height = 0;
 };
+// A face of a lamp's live cube (Effects::lamp_size): the characters in the light's reach on its side, drawn over what
+// it holds with actor_point_shadow.vert / .frag (each part's view record the light's: its position and radius in
+// fog_color, kPointShadowFaceScale in camera_pos.x; its push's tint the face, material.y the near distance).
+struct ActorLampFace {
+    ActorRange parts;
+    std::uint32_t cube = 0, face = 0;
+};
 struct Actors {
     static constexpr std::uint32_t kVertexBytes = 68, kViewBytes = 112, kBoneBytes = 64;
     static constexpr std::uint32_t kMaxViews = 128, kMaxTextures = 4096, kMaxCascades = 4, kMaxBones = 65536;
+    static constexpr std::uint32_t kMaxLampFaces = 6 * 16;
     const void* bones = nullptr;     // the frame's bone matrices (render::ActorPalette), kBoneBytes each
     std::uint32_t bone_bytes = 0;
     const void* lighting = nullptr;  // render::SceneLighting and the frame's surface table (render::ActorSurfaceTable)
@@ -235,6 +255,9 @@ struct Actors {
     ActorCascade cascades[kMaxCascades]{};
     std::uint32_t cascade_count = 0;
     ActorRange mirror;
+    // The lamps' live cubes (with Effects::lamp_cubes).
+    ActorLampFace lamp_faces[kMaxLampFaces]{};
+    std::uint32_t lamp_face_count = 0;
 };
 static_assert(sizeof(ActorPart) == 72 && std::is_trivially_copyable_v<Actors>);
 
@@ -270,7 +293,8 @@ struct ZoneCascade {
 };
 // A face of a zone light's shadow cube (Effects::lamp_size, render/point_shadows.h): its runs (zone_point_shadow.vert
 // / .frag, each run's push render::zone_point_shadow_push's: the face, the light and its radius) drawn into layer
-// 6 * cube + face of the lamp map, cleared to 1 first with `clear`, else over what it holds. In the order given.
+// 6 * cube + face of the lamp map, cleared to 1 first with `clear` (a cached cube's), else over what it holds (a live
+// cube's: an animated object's moving parts, Effects::lamp_size's order).
 struct ZoneLampFace {
     ZoneRange runs;
     std::uint32_t cube = 0, face = 0;
@@ -369,9 +393,17 @@ struct ObjectCascade {
     ObjectRange parts;
     std::uint32_t x = 0, y = 0, width = 0, height = 0;
 };
+// A face of a lamp's live cube (Effects::lamp_size): the doors and objects in the light's reach on its side, drawn over
+// what it holds with object_point_shadow.vert / .frag (each part's push: the light and its radius in fog_color,
+// kPointShadowFaceScale, kPointShadowNear and the face in camera_pos, its alpha test in fog.z).
+struct ObjectLampFace {
+    ObjectRange parts;
+    std::uint32_t cube = 0, face = 0;
+};
 struct Objects {
     static constexpr std::uint32_t kVertexBytes = 36, kMatrixBytes = 64;
     static constexpr std::uint32_t kMaxInstances = 8192, kMaxTextures = 4096, kMaxCascades = 4;
+    static constexpr std::uint32_t kMaxLampFaces = 6 * 16;
     // ObjectPush's words: the slot of the texture (its low half; the native normal map's the high), the instance and
     // a texture pack's maps (normal map's slot low, roughness map's high).
     static constexpr std::uint32_t kPushTexture = 28, kPushInstance = 29, kPushMaps = 30;
@@ -400,6 +432,9 @@ struct Objects {
     ObjectCascade cascades[kMaxCascades]{};
     std::uint32_t cascade_count = 0;
     ObjectRange mirror;
+    // The lamps' live cubes (with Effects::lamp_cubes).
+    ObjectLampFace lamp_faces[kMaxLampFaces]{};
+    std::uint32_t lamp_face_count = 0;
 };
 static_assert(sizeof(ObjectPart) == 168 && std::is_trivially_copyable_v<Objects>);
 

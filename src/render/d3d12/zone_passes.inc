@@ -435,33 +435,99 @@ void Renderer::draw_zone_shadows(const Slot& slot, UINT first, UINT count) {
     }
 }
 
-// The zone lights' shadow cubes (rhi::Zone::lamp_faces; Vulkan's draw_point_shadows with VkContext::
-// begin_point_shadow), before the scene and the sun's cascades: each face into its layer of the lamp map, cleared to 1
-// first where the host asks; a map made since the last frame cleared whole first. The zone's tables bound (the
-// cubes' vertices read the motion rows), its Scene block unread.
-void Renderer::draw_zone_lamps(const Slot& slot) {
+// The lights' shadow cubes (rhi::Effects::lamp_size's order; Vulkan's draw_point_shadows with VkContext::
+// begin_point_shadow and copy_point_shadow), before the scene and the sun's cascades: a map made since the last frame
+// cleared whole; the zone's faces cleared first (the caches drawn this frame); the copies, a cache into its live
+// cube; then the faces drawn over what they hold: the zone's moving parts, the objects, the characters. Each face into
+// its layer of the lamp map, each kind with its own tables bound (the zone's Scene block is not read).
+void Renderer::draw_lamps(const Slot& slot, const Effects& effects) {
     auto* cmd = list();
     constexpr auto sampled = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     constexpr auto depth_write = D3D12_RESOURCE_STATE_DEPTH_WRITE;
     const auto target = [&](UINT index) { return attachment(lamp_dsv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, index); };
+    const D3D12_VIEWPORT whole{0, 0, static_cast<float>(lamp_size_), static_cast<float>(lamp_size_), 0, 1};
+    const D3D12_RECT full{0, 0, static_cast<LONG>(lamp_size_), static_cast<LONG>(lamp_size_)};
+    // A face's layer bound, the viewport and scissor its own (a pass's binding leaves them as they were).
+    const auto face_target = [&](UINT cube, UINT face) {
+        const auto layer = target(cube * kLampFaces + face);
+        cmd->OMSetRenderTargets(0, nullptr, FALSE, &layer);
+        return layer;
+    };
     transition(cmd, lamp_map_.Get(), sampled, depth_write);
     if (lamp_fresh_) {
         cmd->ClearDepthStencilView(target(lamp_cubes_ * kLampFaces), D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         lamp_fresh_ = false;
     }
-    if (zone_ && zone_->lamp_face_count && zone_pipelines_.lamp) {
-        bind_zone(slot, false);
-        const D3D12_VIEWPORT face{0, 0, static_cast<float>(lamp_size_), static_cast<float>(lamp_size_), 0, 1};
-        const D3D12_RECT full{0, 0, static_cast<LONG>(lamp_size_), static_cast<LONG>(lamp_size_)};
-        cmd->RSSetViewports(1, &face);
-        cmd->RSSetScissorRects(1, &full);
+    cmd->RSSetViewports(1, &whole);
+    cmd->RSSetScissorRects(1, &full);
+    const bool zone_faces = zone_ && zone_->lamp_face_count && zone_pipelines_.lamp;
+    const auto zone_round = [&](bool cleared) {
+        if (!zone_faces) return;
+        bool bound = false;
         for (UINT i = 0; i < zone_->lamp_face_count; ++i) {
             const auto& f = zone_->lamp_faces[i];
-            if (f.cube >= lamp_cubes_) continue; // the map the host asked for could not be made
-            const auto layer = target(f.cube * kLampFaces + f.face);
-            cmd->OMSetRenderTargets(0, nullptr, FALSE, &layer);
+            if ((f.clear != 0) != cleared || f.cube >= lamp_cubes_) continue; // past a map that could not be made
+            if (!bound) {
+                bind_zone(slot, false);
+                bound = true;
+            }
+            const auto layer = face_target(f.cube, f.face);
             if (f.clear) cmd->ClearDepthStencilView(layer, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
             draw_zone_runs(f.runs, zone_pipelines_.lamp.Get(), true, 1);
+        }
+    };
+    zone_round(true);
+
+    // The copies, each cube's six faces whole (a depth image copies whole subresources): their layers out of depth
+    // writing, copied, and back. The host gives each cube once among them.
+    const UINT copies = std::min(effects.lamp_copy_count, Effects::kMaxLampCopies);
+    if (copies) {
+        std::array<D3D12_RESOURCE_BARRIER, 2 * kLampFaces * Effects::kMaxLampCopies> barriers{};
+        UINT count = 0;
+        const auto barrier = [&](UINT layer, D3D12_RESOURCE_STATES to) {
+            auto& b = barriers[count++];
+            b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b.Transition = {lamp_map_.Get(), layer, depth_write, to};
+        };
+        for (UINT c = 0; c < copies; ++c) {
+            const auto& copy = effects.lamp_copies[c];
+            for (UINT f = 0; f < kLampFaces; ++f) {
+                barrier(copy.from * kLampFaces + f, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                barrier(copy.to * kLampFaces + f, D3D12_RESOURCE_STATE_COPY_DEST);
+            }
+        }
+        cmd->ResourceBarrier(count, barriers.data());
+        for (UINT c = 0; c < copies; ++c) {
+            const auto& copy = effects.lamp_copies[c];
+            for (UINT f = 0; f < kLampFaces; ++f) {
+                D3D12_TEXTURE_COPY_LOCATION to{lamp_map_.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+                D3D12_TEXTURE_COPY_LOCATION from = to;
+                to.SubresourceIndex = copy.to * kLampFaces + f;
+                from.SubresourceIndex = copy.from * kLampFaces + f;
+                cmd->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+            }
+        }
+        for (UINT b = 0; b < count; ++b) std::swap(barriers[b].Transition.StateBefore, barriers[b].Transition.StateAfter);
+        cmd->ResourceBarrier(count, barriers.data());
+    }
+
+    zone_round(false);
+    if (objects_ && objects_->lamp_face_count && object_pipelines_.lamp) {
+        bind_objects(slot, false);
+        for (UINT i = 0; i < objects_->lamp_face_count; ++i) {
+            const auto& f = objects_->lamp_faces[i];
+            if (f.cube >= lamp_cubes_ || !f.parts.count) continue;
+            face_target(f.cube, f.face);
+            draw_object_parts(f.parts, object_pipelines_.lamp.Get(), false, true, 1);
+        }
+    }
+    if (actors_ && actors_->lamp_face_count && actor_pipelines_.lamp) {
+        bind_actors(slot, false);
+        for (UINT i = 0; i < actors_->lamp_face_count; ++i) {
+            const auto& f = actors_->lamp_faces[i];
+            if (f.cube >= lamp_cubes_ || !f.parts.count) continue;
+            face_target(f.cube, f.face);
+            draw_actor_parts(slot, f.parts, actor_pipelines_.lamp.Get(), false, true, 1);
         }
     }
     transition(cmd, lamp_map_.Get(), depth_write, sampled);

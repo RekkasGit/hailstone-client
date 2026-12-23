@@ -364,6 +364,14 @@ struct Renderer::State {
                 std::uint64_t{c.y} + c.height > effects->shadow_size)
                 return false;
         }
+        // The lamps' live cubes' faces: within the map (rhi::Effects::lamp_cubes, a module's that draws one).
+        if (a.lamp_face_count > A::kMaxLampFaces ||
+            (a.lamp_face_count && (!effects || !effects->lamp_size || !effects->lamp_cubes)))
+            return false;
+        for (std::uint32_t i = 0; i < a.lamp_face_count; ++i) {
+            const auto& f = a.lamp_faces[i];
+            if (!range(f.parts) || f.cube >= effects->lamp_cubes || f.face >= 6) return false;
+        }
         for (std::uint32_t i = 0; i < a.texture_count; ++i) {
             const auto it = resources.find(a.textures[i].id);
             if (it == resources.end() || !it->second.width) return false;
@@ -594,6 +602,14 @@ struct Renderer::State {
             if (!range(c.parts) || std::uint64_t{c.x} + c.width > effects->shadow_size ||
                 std::uint64_t{c.y} + c.height > effects->shadow_size)
                 return false;
+        }
+        // The lamps' live cubes' faces: within the map (rhi::Effects::lamp_cubes, a module's that draws one).
+        if (o.lamp_face_count > O::kMaxLampFaces ||
+            (o.lamp_face_count && (!effects || !effects->lamp_size || !effects->lamp_cubes)))
+            return false;
+        for (std::uint32_t i = 0; i < o.lamp_face_count; ++i) {
+            const auto& f = o.lamp_faces[i];
+            if (!range(f.parts) || f.cube >= effects->lamp_cubes || f.face >= 6) return false;
         }
         for (std::uint32_t i = 0; i < o.texture_count; ++i) {
             const auto it = resources.find(o.textures[i].id);
@@ -838,6 +854,18 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
             (!draws_lamp_shadows() || effects->lamp_size < 128 || effects->lamp_size > 1024 || !effects->lamp_cubes ||
              effects->lamp_cubes > 2 * kMaxPointShadows))
             throw std::invalid_argument("Invalid renderer lamp shadow map");
+        if (effects->lamp_copy_count > rhi::Effects::kMaxLampCopies ||
+            (effects->lamp_copy_count && !effects->lamp_cubes))
+            throw std::invalid_argument("Invalid renderer lamp shadow copies");
+        // Each cube once among them: the module moves a copy's layers out of depth writing and back.
+        std::uint32_t copied = 0;
+        for (std::uint32_t i = 0; i < effects->lamp_copy_count; ++i) {
+            const auto& c = effects->lamp_copies[i];
+            if (c.from >= effects->lamp_cubes || c.to >= effects->lamp_cubes || c.from == c.to ||
+                (copied & ((1u << c.from) | (1u << c.to))))
+                throw std::invalid_argument("Invalid renderer lamp shadow copy");
+            copied |= (1u << c.from) | (1u << c.to);
+        }
         bool overlay = false;
         for (std::size_t i = 0; i < draws.size(); ++i) {
             const auto blend = draws[i].blend;

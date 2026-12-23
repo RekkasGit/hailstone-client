@@ -8,17 +8,20 @@
 // readers (LampShadowEntries). The module keeps the map between frames (rhi::Effects::lamp_size); PortableZone plans
 // the cubes' faces (rhi::Zone::lamp_faces).
 //
-// No live cubes yet: the characters, the world's objects and the lights that move cast no lamp shadows, and an
-// animated object's parts are drawn into a cube at the pose they had when it was drawn.
+// A lamp with characters, doors and objects or an animated object's moving parts in its reach is live: each frame its
+// cache is copied into its live cube (rhi::Effects::lamp_copies) and they are drawn over it (the zone's, the objects'
+// and the characters' lamp faces), and the scene reads that cube. The lights that move have no cubes yet.
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
 
 #include "render/point_shadows.h"
+#include "render/rhi.h"
 
 namespace hailstone::assets { struct PointLight; }
 
@@ -34,6 +37,14 @@ struct LampCube {
     float radius = 0.0f;
 };
 
+// A lamp's live cube this frame: its cache copied into it, then what moves in the light's reach drawn over it.
+struct LampLive {
+    std::uint32_t slot = 0, cube = 0;
+    glm::vec3 light{0.0f};
+    float radius = 0.0f;
+    std::vector<PointShadowChunk> moving; // the zone's animated chunks in reach, which its cache leaves out
+};
+
 // The number PointShadows::sync takes for a module's map: it changes with the faces' size and with the renderer's
 // shadow epoch (Renderer::shadow_epoch: a new device, or a frame not drawn, whose cubes were never drawn).
 std::uint32_t lamp_map_number(std::uint32_t size, std::uint64_t epoch);
@@ -45,16 +56,24 @@ public:
 
     // This frame's: `slots` lights at most (SceneOptions::light_shadows, 0 none) with faces `size` texels a side,
     // `epoch` the renderer's (lamp_map_number), the zone's `lights`, the camera, the frame's step and daylight (as
-    // PointShadows::update takes them) and the zone's texture clock (its animated cutouts' frames). Picks the lights,
-    // plans the cubes to draw (cubes()), fills `lighting`'s point shadow entries from the cubes drawn before, and each
-    // light's entry (entries()). With no slots or lights, none of either.
+    // PointShadows::update takes them) and the zone's texture clock (its animated cutouts' frames). `movers`: whether
+    // a character, door or object stands in a light's reach (its position, its radius), asked for the lamps with a
+    // cache; none without it. Picks the lights, plans the caches to draw (cubes()) and the live cubes (live(),
+    // copies()), fills `lighting`'s point shadow entries from the caches drawn before (a live lamp's naming its live
+    // cube), and each light's entry (entries()). With no slots or lights, none of any.
+    using Movers = std::function<bool(const glm::vec3& light, float radius)>;
     void plan(PointShadows& shadows, std::uint32_t slots, std::uint32_t size, std::uint64_t epoch,
               std::span<const assets::PointLight> lights, const glm::vec3& camera, float dt, const Daylight& sky,
-              std::uint64_t texture_ms, SceneLighting& lighting);
-    // The cubes plan picked for this frame; and, once the zone has planned their faces, that they are drawn this
-    // frame (their shadow shows from the next): `cutouts` the animated cutouts in each one's reach, by cube.
+              std::uint64_t texture_ms, SceneLighting& lighting, const Movers& movers = {});
+    // The caches plan picked for this frame; and, once the zone has planned their faces, that they are drawn this
+    // frame (their shadow shows from the next): `cutouts` the animated cutouts in each one's reach and `moving` its
+    // animated chunks (left out of it, drawn into its live cube), by cube.
     std::span<const LampCube> cubes() const { return cubes_; }
-    void built(PointShadows& shadows, std::uint64_t texture_ms, std::span<const std::vector<ShadowCutout>> cutouts);
+    void built(PointShadows& shadows, std::uint64_t texture_ms, std::span<const std::vector<ShadowCutout>> cutouts,
+               std::span<const std::vector<PointShadowChunk>> moving = {});
+    // This frame's live cubes, and the copies of their caches into them (rhi::Effects::lamp_copies).
+    std::span<const LampLive> live() const { return live_; }
+    std::span<const rhi::LampCopy> copies() const { return copies_; }
 
     // The map for rhi::Effects: the faces' size and the cubes (point_shadow_cubes), 0 none.
     std::uint32_t size() const { return size_; }
@@ -65,6 +84,8 @@ public:
 
 private:
     std::vector<LampCube> cubes_;
+    std::vector<LampLive> live_;
+    std::vector<rhi::LampCopy> copies_;
     std::vector<std::int32_t> entries_;
     std::vector<std::uint32_t> shadowed_;
     LampShadowEntries by_key_;

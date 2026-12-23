@@ -292,29 +292,37 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
     }
     z.cascade_count = static_cast<std::uint32_t>(cascades);
 
-    // The zone lights' cubes drawn this frame (render/lamp_shadow_plan.h; Vulkan's draw_point_shadows): each face
-    // cleared, then the casters in the light's reach on its side, as ZoneRenderer::draw_point_shadow draws them. With
-    // no live cube to draw them into yet, an animated object's parts go into the cache at this frame's pose.
+    // The zone lights' cubes drawn this frame (render/lamp_shadow_plan.h; Vulkan's draw_point_shadows), as
+    // ZoneRenderer::draw_point_shadow draws them: each cache's faces cleared, then the still casters in the light's
+    // reach on their side (an animated object's parts left to the live cube); each live cube's faces, over the cache
+    // copied into it, the animated parts at this frame's pose.
+    const auto lamp_face = [&](std::span<const PointShadowChunk> chunks, std::uint32_t cube, const glm::vec3& light,
+                               float radius, std::uint32_t face, bool clear) {
+        if (z.lamp_face_count >= rhi::Zone::kMaxLampFaces) return;
+        const auto first = static_cast<std::uint32_t>(runs.size());
+        zone_point_face_runs(chunks, b.chunks, light, face, [&](std::uint32_t draw, const ZoneRun& r) {
+            const ZoneDraw* d = draw == kZoneSolidDraw ? nullptr : &b.draws[draw];
+            const ZonePush push = zone_point_shadow_push(d, face, light, radius, ms);
+            add(d ? *d : b.solid, r, &push, sizeof(push), 0u);
+        });
+        const auto count = static_cast<std::uint32_t>(runs.size()) - first;
+        if (clear || count) z.lamp_faces[z.lamp_face_count++] = {{first, count}, cube, face, clear ? 1u : 0u};
+    };
     gpu.lamp_cutouts.resize(s.lamp_cubes.size());
+    gpu.lamp_moving.resize(s.lamp_cubes.size());
     for (std::size_t i = 0; i < s.lamp_cubes.size(); ++i) {
         const LampCube& cube = s.lamp_cubes[i];
         auto& reach = gpu.lamp_reach;
         zone_point_reach(b.solid, b.draws, b.chunks, cube.light, cube.radius, reach, true);
         gpu.lamp_cutouts[i] = reach.cutouts;
-        for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
-            if (z.lamp_face_count >= rhi::Zone::kMaxLampFaces) break;
-            const auto first = static_cast<std::uint32_t>(runs.size());
-            const auto emit = [&](std::uint32_t draw, const ZoneRun& r) {
-                const ZoneDraw* d = draw == kZoneSolidDraw ? nullptr : &b.draws[draw];
-                const ZonePush push = zone_point_shadow_push(d, face, cube.light, cube.radius, ms);
-                add(d ? *d : b.solid, r, &push, sizeof(push), 0u);
-            };
-            zone_point_face_runs(reach.chunks, b.chunks, cube.light, face, emit);
-            zone_point_face_runs(reach.moving, b.chunks, cube.light, face, emit);
-            z.lamp_faces[z.lamp_face_count++] = {{first, static_cast<std::uint32_t>(runs.size()) - first}, cube.slot,
-                                                 face, 1u};
-        }
+        gpu.lamp_moving[i] = reach.moving;
+        for (std::uint32_t face = 0; face < kPointShadowFaces; ++face)
+            lamp_face(reach.chunks, cube.slot, cube.light, cube.radius, face, true);
     }
+    for (const LampLive& live : s.lamp_live)
+        if (!live.moving.empty())
+            for (std::uint32_t face = 0; face < kPointShadowFaces; ++face)
+                lamp_face(live.moving, live.cube, live.light, live.radius, face, false);
 
     // The reflection (ZoneRenderer::prepare_reflection): the plain draws above the water, from its mirrored view.
     if (mirrored) {

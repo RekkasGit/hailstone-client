@@ -813,12 +813,17 @@ private:
     const Zone* zone_ = nullptr; // this frame's, until drawn
     // The zone lights' shadow map (rhi::Effects::lamp_size, lamp_targets): lamp_cubes_ cubes of six D16 faces, kept
     // between frames, with a depth view a face and one of the whole array (the last); cleared to 1 by the first frame
-    // after it is made (lamp_fresh_); the zone's cubes drawn into it before the scene (draw_zone_lamps). Made again
+    // after it is made (lamp_fresh_); the cubes drawn into it before the scene (draw_lamps). Made again
     // only when the host asks for another size or count; lamp_generation_ counts the maps made, for the readers'
     // views. lamp_view: the map as the scene's shaders read it (t4 of their shadow views), a null view without it.
     void lamp_targets(const Effects& effects);
     void lamp_view(D3D12_CPU_DESCRIPTOR_HANDLE at, bool modern);
-    void draw_zone_lamps(const Slot& slot);
+    void draw_lamps(const Slot& slot, const Effects& effects);
+    // Whether this frame draws into the lamp map (draw_lamps).
+    bool lamps_due(const Effects& effects) const {
+        return lamp_map_ && (lamp_fresh_ || effects.lamp_copy_count || (zone_ && zone_->lamp_face_count) ||
+                             (objects_ && objects_->lamp_face_count) || (actors_ && actors_->lamp_face_count));
+    }
     ComPtr<ID3D12Resource> lamp_map_;
     ComPtr<ID3D12DescriptorHeap> lamp_dsv_;
     UINT lamp_size_ = 0, lamp_cubes_ = 0, lamp_generation_ = 0;
@@ -1466,6 +1471,17 @@ void Renderer::modern_targets(const Effects& effects, Slot& slot, bool atlas, bo
 }
 
 void Renderer::lamp_targets(const Effects& effects) {
+    // As the host checked them (render::Renderer::present): each cube once among the copies, within the map.
+    std::uint64_t copied = 0;
+    if (effects.lamp_copy_count > Effects::kMaxLampCopies || effects.lamp_cubes > 64) fail("invalid lamp copies");
+    for (UINT c = 0; c < effects.lamp_copy_count; ++c) {
+        const auto& copy = effects.lamp_copies[c];
+        if (copy.from >= effects.lamp_cubes || copy.to >= effects.lamp_cubes || copy.from == copy.to)
+            fail("invalid lamp copy");
+        const auto cubes = (std::uint64_t{1} << copy.from) | (std::uint64_t{1} << copy.to);
+        if (copied & cubes) fail("invalid lamp copy");
+        copied |= cubes;
+    }
     // Kept while a frame asks for none (a classic frame, the shadows off): the host's cubes stay drawn in it.
     if (!effects.lamp_size || !effects.lamp_cubes ||
         (effects.lamp_size == lamp_size_ && effects.lamp_cubes == lamp_cubes_))
@@ -1939,9 +1955,9 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     const auto& effects = *frame.effects;
     list()->SetGraphicsRootConstantBufferView(2, slot.environment.gpu->GetGPUVirtualAddress());
     const Srv shade = sky_.volume ? sky_.reads[Shade] : null_color_;
-    // The zone lights' cubes (rhi::Zone::lamp_faces) before anything reads them, a new map cleared first.
-    if (lamp_map_ && (lamp_fresh_ || (zone_ && zone_->lamp_face_count))) {
-        draw_zone_lamps(slot);
+    // The lights' cubes (rhi::Effects::lamp_size) before anything reads them, a new map cleared first.
+    if (lamps_due(effects)) {
+        draw_lamps(slot, effects);
         restore_root(slot, shade);
         gpu_mark("light shadows");
     }

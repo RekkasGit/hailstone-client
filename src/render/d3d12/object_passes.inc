@@ -40,6 +40,14 @@ void Renderer::prepare_objects(const Frame& frame, Slot& slot, UINT samples) {
             UINT64{c.y} + c.height > frame.effects->shadow_size)
             fail("invalid object cascade");
     }
+    if (o->lamp_face_count > Objects::kMaxLampFaces ||
+        (o->lamp_face_count && (!frame.effects || !frame.effects->lamp_size || !frame.effects->lamp_cubes)))
+        fail("invalid object lamp faces");
+    for (UINT i = 0; i < o->lamp_face_count; ++i) {
+        const auto& f = o->lamp_faces[i];
+        if (!range(f.parts) || f.cube >= frame.effects->lamp_cubes || f.face >= kLampFaces)
+            fail("invalid object lamp face");
+    }
     const UINT matrices = o->matrix_bytes / Objects::kMatrixBytes;
     for (UINT i = 0; i < o->part_count; ++i) {
         const auto& part = o->parts[i];
@@ -64,6 +72,7 @@ void Renderer::prepare_objects(const Frame& frame, Slot& slot, UINT samples) {
             object_pipelines_.ensure(device_.Get(), o->parts[i].pass, modern, samples,
                                      ObjectPipelines::cull(o->parts[i]));
     if (o->cascade_count) object_pipelines_.ensure_shadow(device_.Get());
+    if (o->lamp_face_count && lamp_map_) object_pipelines_.ensure_lamp(device_.Get());
     if (o->mirror.count) object_pipelines_.ensure_mirror(device_.Get());
 
     const auto view = [&](UINT index) {
