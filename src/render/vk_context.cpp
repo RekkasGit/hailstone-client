@@ -330,7 +330,7 @@ SceneBlends make_scene_blends(const VkPipelineColorBlendAttachmentState& color, 
     VkPipelineColorBlendAttachmentState motion{};
     // A see-through part with motion of its own also writes its depth in blue (kMotionFormat): it writes no depth.
     const bool see_through = output == SceneOutput::MotionReactive || output == SceneOutput::MotionReactiveWhereSeen;
-    const bool writes_motion = output == SceneOutput::Motion || see_through;
+    const bool writes_motion = output == SceneOutput::Motion || output == SceneOutput::MotionMark || see_through;
     motion.colorWriteMask = writes_motion ? VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT : 0u;
     if (see_through) motion.colorWriteMask |= VK_COLOR_COMPONENT_B_BIT;
     if (output == SceneOutput::MotionReactiveWhereSeen) {
@@ -344,7 +344,7 @@ SceneBlends make_scene_blends(const VkPipelineColorBlendAttachmentState& color, 
         motion.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendAttachmentState reactive{};
-    if (output == SceneOutput::Reactive || see_through) {
+    if (output == SceneOutput::Reactive || output == SceneOutput::MotionMark || see_through) {
         reactive.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
         reactive.blendEnable = VK_TRUE;
         reactive.srcColorBlendFactor = reactive.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;

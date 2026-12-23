@@ -11,6 +11,7 @@
 #include "coverage.glsl"
 #include "weather.glsl"
 #include "zone_surface.glsl"
+#include "detail_fade.glsl"
 
 // Zone geometry pixels by the original's effect:
 //   0 classic region effects (RegionC1 / RegionOld*): texture x lit colour
@@ -60,7 +61,7 @@ layout(location = 6) in vec3 v_normal;
 layout(location = 7) in float v_fog; // oFog (zone.vert)
 layout(location = 8) in vec3 v_point;
 layout(location = 9) in vec3 v_rest; // the plants at rest, as the lights' shadow cubes hold them (point_shadow_at)
-layout(location = 10) flat in float v_lod_distance; // zone.vert: a level of detail's fades
+layout(location = 10) flat in vec3 v_flat; // zone.vert: x a level of detail's fades, yz the ground's detail layers
 
 #ifdef HAILSTONE_SCENE_MOTION
 layout(location = 11) in vec4 v_now;
@@ -103,6 +104,7 @@ const uint kGlow = 262144u;         // blue channel of slot 1
 const uint kAdditiveGlow = 524288u; // AddAlpha surfaces emit into modern HDR
 const uint kMplCoverage = 4194304u; // classic effect mode only, slot 4
 const uint kNaturalGround = 8388608u;
+const uint kGroundLayers = 16777216u; // modern: the ground shows its detail layers itself (ground_layers)
 const uint kLandSplat = 2097152u;   // render/zone_renderer.cpp: the land's rock (slot 1) and sand (slot 2) by v_uv2
 
 vec4 tex(uint i, vec2 uv) { return texture(ZONE_TEXTURE(nonuniformEXT(i)), uv); }
@@ -795,6 +797,49 @@ vec3 terrain_detail(uint slot, vec2 uv) {
     return mix(base, texture(ZONE_TEXTURE(nonuniformEXT(slot)), rotated, far_mix).rgb, w * mix(0.65, 0.32, far_mix));
 }
 
+// The ground's detail layers in its own pixel (modern, kGroundLayers), so it is lit once: what drawing each layer over
+// it (mode 6) gives, as the light and the haze after it are the same for both. `ground` is the ground's own colour,
+// linear; `bare` what is left of it, `strongest` the largest weight (below 0: no layer shows). The Direct3D 12 module
+// (HAILSTONE_ZONE_IMAGES) has no table and draws the layers.
+#ifndef HAILSTONE_ZONE_IMAGES
+struct GroundLayer { // render/ground_layers.h
+    vec4 box;        // min x, min y, max x, max y
+    uint slot;
+    float uv_scale;
+    uint pad0, pad1;
+};
+layout(std430, set = 3, binding = 2) readonly buffer GroundLayers { GroundLayer layers[]; } ground_table;
+
+// pack_ground_layers undone.
+uvec3 ground_layer_numbers(vec2 numbers) {
+    uvec2 n = uvec2(numbers);
+    return uvec3(n.x & 0xffffu, (n.x >> 16) | ((n.y >> 16) << 8), n.y & 0xffffu);
+}
+
+vec3 ground_layers(vec3 ground, out float bare, out float strongest) {
+    bare = 1.0;
+    strongest = -1.0;
+    uvec3 numbers = ground_layer_numbers(v_flat.yz);
+    for (int i = 0; i < 3 && numbers[i] != 0u; ++i) {
+        GroundLayer l = ground_table.layers[numbers[i]];
+        float fade = detail_fade(l.box.xy, l.box.zw, scene.camera_pos.xy, scene.fog.y);
+        // Both conditions are the same over the whole triangle, so its pixels' differences still pick the mip level.
+        if (fade <= 0.0) continue;
+        float weight = v_color2[i] * fade;
+        ground = mix(ground, to_linear(tex(l.slot, v_uv * l.uv_scale).rgb), weight);
+        bare *= 1.0 - weight;
+        strongest = max(strongest, weight);
+    }
+    return ground;
+}
+#else
+vec3 ground_layers(vec3 ground, out float bare, out float strongest) {
+    bare = 1.0;
+    strongest = -1.0;
+    return ground;
+}
+#endif
+
 void main() {
     // The isometric camera's cut (game/iso_occlusion.h). The depth pre-pass (zone_depth.frag) must discard every pixel
     // this shader discards, here and at the alpha test below: the colour pass over it tests depth equal and writes
@@ -805,7 +850,7 @@ void main() {
         discard;
     // A level of detail in its fade into the next (render/lod_bands.h): each sample shows one of the two. Its mask
     // is combined with the alpha test below, as in zone_depth.frag.
-    int lod_samples = lod_fade_samples((pc.tex2.z & kFlagLodFade) != 0u, v_lod_distance, pc.extra3, gl_FragCoord.xy);
+    int lod_samples = lod_fade_samples((pc.tex2.z & kFlagLodFade) != 0u, v_flat.x, pc.extra3, gl_FragCoord.xy);
     if (!kLightOnly && lod_samples == 0) discard;
     uint mode = pc.tex2.y;
     uint flags = pc.tex2.z;
@@ -854,6 +899,8 @@ void main() {
     if (ground_fx && (mode == 1u || mode == 4u))
         grain_weight = 2.0 * fbm2(v_world.xy * 0.42) - 1.0;
     float alpha;
+    float bare_ground = 1.0; // the share of the ground its detail layers leave (ground_layers)
+    float strongest_layer = -1.0;
     if (mode == 1u) {
         // Terrain_*Detail: rgb = 2 v0 v1 ColorMap (detail blend), a = ColorMap.a.
         vec4 cmap = tex(pc.tex.x, v_uv);
@@ -1053,7 +1100,10 @@ void main() {
             float grain = value_noise(v_world.xy * 0.57) - 0.5;
             t.rgb *= 1.0 + cover * (vec3(0.20, 0.13, 0.065) * broad + 0.055 * grain);
         }
-        color = lit(t.rgb);
+        if ((flags & kGroundLayers) != 0u)
+            color = ground_layers(to_linear(t.rgb), bare_ground, strongest_layer) * g_light;
+        else
+            color = lit(t.rgb);
         alpha = t.a;
         // The sun's or moon's highlight, shadowed, by the sky's share of the light (v_color.a).
         if (mapped && pc.tex2.w != 0u) {
@@ -1089,7 +1139,8 @@ void main() {
             vec4 mark = scene.marks[i], axis = scene.mark_axes[i];
             vec3 d = v_world - mark.xyz;
             if (abs(d.z) > 0.65 || dot(d.xy, d.xy) > 9.0) continue;
-            float fade = (1.0 - smoothstep(0.2, 0.65, abs(d.z))) * (1.0 - smoothstep(0.0, 4.0, mark.w));
+            float fade = (1.0 - smoothstep(0.2, 0.65, abs(d.z))) * (1.0 - smoothstep(0.0, 4.0, mark.w)) *
+                         bare_ground; // the layers lie over the marks
             if (axis.w > 0.5) {
                 float r = length(d.xy) / axis.z;
                 float ring = r - smoothstep(0.0, 0.5, mark.w);
@@ -1148,5 +1199,8 @@ void main() {
     // A terrain overlay blends by its mask. Bright colour under zero alpha contributes nothing to the scene.
     vec4 visible = mode == 1u ? vec4(color * out_alpha, out_alpha) : o_color;
     o_reactive = reactive_of(visible) * (watery ? water_response : 1.0);
+    // Ground under a detail layer is marked as the drawn layer marked it (SceneOutput::MotionMark), bare ground not.
+    if ((flags & kGroundLayers) != 0u)
+        o_reactive = strongest_layer < 0.0 ? 0.0 : reactive_of(vec4(color, strongest_layer));
 #endif
 }

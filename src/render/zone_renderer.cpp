@@ -350,6 +350,9 @@ void ZoneRenderer::upload(Prepared& p) {
                                          kStagingBudget);
     vk_.check_device("ZoneRenderer index upload");
     name_buffer(vk_.device(), vertex_buffer_.buffer, "zone vertices");
+    ground_layer_buffer_ =
+        upload.buffer(std::as_bytes(std::span(p.ground_layers)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    name_buffer(vk_.device(), ground_layer_buffer_.buffer, "zone ground layers");
     name_buffer(vk_.device(), index_buffer_.buffer, "zone indices");
     if (p.instances.empty()) p.instances.emplace_back();
     motions_ = std::move(p.motions);
@@ -415,10 +418,19 @@ std::uint32_t zone_texture_layout_count(std::uint32_t textures, std::uint32_t ma
     return std::max(textures, std::max(1u, std::min(kZoneTextureBound, max_sampled_images)));
 }
 
+namespace {
+// This renderer's zone.frag reads the ground's detail layers itself (create_descriptors kShadeLayersBinding).
+ZoneRenderOptions with_ground_layers(ZoneRenderOptions options) {
+    options.ground_layers = true;
+    return options;
+}
+} // namespace
+
 ZoneRenderer::ZoneRenderer(VkContext& vk, const assets::Zone& zone, const std::filesystem::path& shader_dir,
                            const ZoneRenderOptions& options)
-    : ZoneRenderer(vk, prepare(zone, options, vk.caps().max_sampled_images, texture_stream_limits(vk),
-                               zone_gpu_mips(vk), vk.scene_samples() == VK_SAMPLE_COUNT_1_BIT),
+    : ZoneRenderer(vk, prepare(zone, with_ground_layers(options), vk.caps().max_sampled_images,
+                               texture_stream_limits(vk), zone_gpu_mips(vk),
+                               vk.scene_samples() == VK_SAMPLE_COUNT_1_BIT),
                    shader_dir) {}
 
 ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::filesystem::path& shader_dir)
@@ -554,7 +566,8 @@ ZoneRenderer::~ZoneRenderer() {
         std::vector<VkSampler> mip_samplers;
         std::vector<Texture> textures;
     } o{{shadow_pipeline_, shadow_solid_pipeline_, point_shadow_pipeline_, underwater_pipeline_, depth_pipeline_, opaque_equal_pipeline_,
-         depth_solid_pipeline_, light_pipeline_, opaque_light_pipeline_},
+         depth_solid_pipeline_, light_pipeline_, opaque_light_pipeline_, ground_pipeline_, ground_equal_pipeline_,
+         ground_light_pipeline_},
         {layout_},
         pool_,
         {set_layout_, shade_layout_},
@@ -579,6 +592,7 @@ ZoneRenderer::~ZoneRenderer() {
     if (lamp_pipeline_) o.pipelines.push_back(lamp_pipeline_);
     o.layouts.push_back(lamp_layout_);
     o.buffers.push_back(vertex_buffer_);
+    o.buffers.push_back(ground_layer_buffer_);
     o.buffers.push_back(instance_buffer_);
     for (const auto& b : motion_slots_) o.buffers.push_back(b);
     o.buffers.push_back(index_buffer_);
@@ -875,7 +889,8 @@ void ZoneRenderer::create_descriptors() {
 
     const VkDescriptorSetLayoutBinding shade_bindings[kShadeBindings]{
         {kShadeCloudBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-        {kShadeLightBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+        {kShadeLightBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {kShadeLayersBinding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
     VkDescriptorSetLayoutCreateInfo shade{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     shade.bindingCount = kShadeBindings;
     shade.pBindings = shade_bindings;
@@ -901,9 +916,9 @@ void ZoneRenderer::create_descriptors() {
     // The shade sets, two a frame in flight (shade_sets_, light_shade_sets_).
     constexpr std::uint32_t kShadeSets = 2 * VkContext::kFramesInFlight;
     VkDescriptorPoolSize sizes[3] = {
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * sets + kShadeSets * kShadeBindings},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * sets + kShadeSets * kShadeImages},
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VkContext::kFramesInFlight},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6 * VkContext::kFramesInFlight}};
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6 * VkContext::kFramesInFlight + kShadeSets}};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     // The texture set's flags; the scene sets (set 1) come from it too, as a plain layout may.
     pi.flags = vk_.texture_array_pool_flags();
@@ -935,8 +950,17 @@ void ZoneRenderer::create_descriptors() {
     for (unsigned i = 0; i < shade_sets_.size(); ++i) {
         vk_check(vkAllocateDescriptorSets(d, &sai_shade, &shade_sets_[i]), "cloud shade descriptors");
         vk_check(vkAllocateDescriptorSets(d, &sai_shade, &light_shade_sets_[i]), "zone light descriptors");
-        for (VkDescriptorSet set : {shade_sets_[i], light_shade_sets_[i]})
+        for (VkDescriptorSet set : {shade_sets_[i], light_shade_sets_[i]}) {
             write_shade_image(set, kShadeLightBinding, stand_in);
+            const VkDescriptorBufferInfo layers{ground_layer_buffer_.buffer, 0, VK_WHOLE_SIZE};
+            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w.dstSet = set;
+            w.dstBinding = kShadeLayersBinding;
+            w.descriptorCount = 1;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            w.pBufferInfo = &layers;
+            vkUpdateDescriptorSets(d, 1, &w, 0, nullptr);
+        }
         update_shade(i, {});
     }
     if (mirror_slot_) {
@@ -1101,6 +1125,17 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     info.pDynamicState = &ds;
     info.layout = layout_;
 
+    // `info`'s pipeline once more for ground that shows its detail layers.
+    const auto make_ground_pipeline = [&](VkPipeline& pipeline, const char* name) {
+        if (!vk_.scene_motion()) return;
+        VkPipelineColorBlendAttachmentState color{};
+        color.colorWriteMask = kAllChannels;
+        const SceneBlends marks = vk_.scene_blends(color, SceneOutput::MotionMark);
+        const VkPipelineColorBlendStateCreateInfo state = marks.info();
+        VkGraphicsPipelineCreateInfo ground = info;
+        ground.pColorBlendState = &state;
+        vk_check(make_pipeline(d, vk_.pipeline_cache(), ground, &pipeline, name), "vkCreateGraphicsPipelines (ground)");
+    };
     for (int pass = 0; pass < 3; ++pass) {
         spec_value.coverage = pass == 0 ? coverage : VK_FALSE;
         ms.alphaToCoverageEnable = VK_FALSE;
@@ -1137,6 +1172,7 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         info.pColorBlendState = &cb;
         vk_check(make_pipeline(d, vk_.pipeline_cache(), info, &pipelines_[pass], "zone"),
                  "vkCreateGraphicsPipelines");
+        if (pass == 0) make_ground_pipeline(ground_pipeline_, "zone ground");
     }
 
     // The depth pre-pass uses the same vertex shader and matching alpha/sample-mask tests, writes depth and no
@@ -1183,8 +1219,10 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         dss.depthCompareOp = VK_COMPARE_OP_EQUAL;
         vk_check(make_pipeline(d, vk_.pipeline_cache(), info, &opaque_equal_pipeline_, "zone opaque"),
                  "vkCreateGraphicsPipelines (equal)");
+        make_ground_pipeline(ground_equal_pipeline_, "zone ground (equal)");
         if (light_pass_built())
-            create_light_pipelines(shader_dir, info, spec_value.light_only, spec_value.light_fetched);
+            create_light_pipelines(shader_dir, info, spec_value.light_only, spec_value.light_fetched,
+                                   [&] { make_ground_pipeline(ground_light_pipeline_, "zone ground (light read)"); });
     }
     if (mirror_slot_) {
         PipelineShader mirror_vs(d, shader_dir / "zone_mirror.vert.spv");
@@ -1221,7 +1259,8 @@ bool ZoneRenderer::light_pass_built() const {
 }
 
 void ZoneRenderer::create_light_pipelines(const std::filesystem::path& shader_dir, VkGraphicsPipelineCreateInfo info,
-                                          VkBool32& light_only, VkBool32& light_fetched) {
+                                          VkBool32& light_only, VkBool32& light_fetched,
+                                          const std::function<void()>& light_read_made) {
     VkDevice d = vk_.device();
     // The light pass's own build of zone.frag (no sample mask write): an install without it draws one pass.
     const std::filesystem::path light_shader = shader_dir / "zone_light.frag.spv";
@@ -1234,6 +1273,7 @@ void ZoneRenderer::create_light_pipelines(const std::filesystem::path& shader_di
     light_fetched = VK_TRUE;
     vk_check(make_pipeline(d, vk_.pipeline_cache(), info, &opaque_light_pipeline_, "zone opaque (light read)"),
              "vkCreateGraphicsPipelines (light read)");
+    light_read_made();
     light_fetched = VK_FALSE;
     // The light pass: the same depth test into the light target alone, unblended, at the rate draw_light sets.
     const VkPipelineRenderingCreateInfo ri = vk_.zone_light_rendering();
@@ -1429,13 +1469,15 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
     VkPipeline bound = VK_NULL_HANDLE;
     const auto bind = [&](const Draw& d) {
         const int pass = static_cast<int>(zone_pipeline_pass(d, modern));
-        const VkPipeline equal = light_read && in_light_pass(d) ? opaque_light_pipeline_ : opaque_equal_pipeline_;
-        const VkPipeline pipeline = prepassed && in_depth_prepass(d) ? equal : pipelines_[pass];
+        const bool equal = prepassed && in_depth_prepass(d), light = equal && light_read && in_light_pass(d);
+        VkPipeline pipeline = light ? opaque_light_pipeline_ : equal ? opaque_equal_pipeline_ : pipelines_[pass];
+        if (zone_ground_layers(d, modern) != 0u && ground_pipeline_)
+            pipeline = light ? ground_light_pipeline_ : equal ? ground_equal_pipeline_ : ground_pipeline_;
         if (pipeline != bound) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             bound = pipeline;
         }
-        bind_draw(cmd, d, draw_flags(d, copies), time_ms);
+        bind_draw(cmd, d, draw_flags(d, copies) | zone_ground_layers(d, modern), time_ms);
     };
     const auto seen = [&](const Chunk& c) { return box_in_frustum(frustum, Box{c.box_min, c.box_max}); };
     // A detail layer past its reach has alpha 0 at every vertex (zone.vert): not drawn. The eye and the fog are
@@ -1444,6 +1486,7 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
     const auto detail_seen = [&](const Chunk& c) { return seen(c) && detail_shows(c.detail, eye, scene_.fog.y); };
     const auto ordinary_draw = [&](const Draw& d) {
         if ((d.distant || d.land_trees) && !show_distant_) return;
+        if (zone_layer_in_ground(d, modern)) return;
         if (prepassed && visibility_ && visibility_frame_ == vk_.frames_begun() && in_depth_prepass(d)) {
             if (d.wrote_depth) {
                 bind(d);

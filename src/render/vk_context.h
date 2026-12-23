@@ -110,7 +110,10 @@ VkExtent2D shafts_extent(VkExtent2D scene);
 // moves (a shield's glowing rim): its motion and depth are blended in by the fragment's alpha, which the shader sets
 // to 1 only where the glow adds something to see, so a faint glow spread past the body leaves what is behind it to
 // move as it does. The other attachments are masked off.
-enum class SceneOutput : std::uint8_t { Nothing, Motion, Reactive, MotionReactive, MotionReactiveWhereSeen };
+enum class SceneOutput : std::uint8_t {
+    Nothing, Motion, Reactive, MotionReactive, MotionReactiveWhereSeen, MotionMark
+};
+// MotionMark: an opaque draw's motion, and its reactive mark (the ground under its detail layers, zone.frag).
 
 // A scene pipeline's colour blend states, one per colour attachment of the scene (VkContext::scene_blends). info()
 // points into `states`: keep this object alive while the pipeline is made.

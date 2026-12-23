@@ -1806,6 +1806,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/bone_history_test.cpp
     tests/culling_test.cpp
     tests/depth_tiles_test.cpp
+    tests/ground_layers_test.cpp
     tests/ground_levels_test.cpp
     tests/shadow_chunks_test.cpp
     tests/wrap_math_test.cpp

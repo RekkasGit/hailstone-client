@@ -2411,6 +2411,23 @@ and `HAILSTONE_GROUND_PIXELS`. Its scene, mirror and sun cascades' runs take the
 light pass, cover map or lights' cubes. The zone viewer and the model viewer still give the module the zone as
 draws, at level 0.
 
+#### Detail layers in the ground's own pixel
+
+`render/ground_layers.h`, `zone.frag` `ground_layers`. A classic region's detail layers (docs/formats/wld.md, "Detail
+textures") used to be drawn over the ground, which worked out the light, the shadows and the haze of those pixels
+twice. With Vulkan and modern lighting the ground's pixel now mixes its layers' textures into its own and lights the
+result once. Light and haze scale and add the same for both, so the picture is the same but for rounding.
+
+- **Table:** an entry for each batch of a layer (its box, texture and scale), a storage buffer in set 3, binding 2.
+- **Vertices:** a corner names up to three entries in `uv2`, two whole numbers a float holds exactly, and their weights
+  in `color2`. A corner between triangles with other layers is stored once for each. The coarser ground levels keep
+  plain vertices, as they show only where no layer does.
+- **Still drawn as layers:** on ground that is not solid, that has surface maps (its own or a texture pack's), that
+  holds water in the same material, or past the 65,535th batch; and everywhere in classic lighting, with Direct3D 12
+  and with OpenGL. The layers' draws are always built, as `/lighting` switches without building the zone again.
+- **Upscalers:** a drawn layer marks the ground as reactive. Ground that shows its layers itself keeps that mark, by
+  pipelines of its own (`SceneOutput::MotionMark`), as FSR's moving picture was a little better with it.
+
 #### Culling: cover and water map redraws
 
 Their layers keep their depths between frames, so each map is redrawn only when one of these changes

@@ -498,6 +498,7 @@ private:
     LampShadowEntries lamp_shadows_;
     std::array<std::vector<std::uint32_t>, VkContext::kFramesInFlight> lamp_shadow_written_{};
     Buffer vertex_buffer_;
+    Buffer ground_layer_buffer_; // ZoneBuild::ground_layers
     Buffer instance_buffer_; // GpuInstance: the identity, then the instanced models' placements
     // The animated objects' moving nodes (assets/object_animation.h). Motion k (>= 1) is node motions_[k - 1].node of
     // animations_[motions_[k - 1].animation]; an instance's normal_row[1].w names the motion its object space goes
@@ -536,7 +537,10 @@ private:
     static constexpr std::uint32_t kShadeSet = 3; // its place in layout_ (begin_draw)
     static constexpr std::uint32_t kShadeCloudBinding = 0;
     static constexpr std::uint32_t kShadeLightBinding = 1;
-    static constexpr std::uint32_t kShadeBindings = 2;
+    // Binding 2: the ground's detail layers (render/ground_layers.h), ground_layer_buffer_, in both.
+    static constexpr std::uint32_t kShadeLayersBinding = 2;
+    static constexpr std::uint32_t kShadeImages = 2; // the bindings before it
+    static constexpr std::uint32_t kShadeBindings = 3;
     VkDescriptorSetLayout shade_layout_{};
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> shade_sets_{};
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> light_shade_sets_{};
@@ -587,9 +591,14 @@ private:
     // pass can run on this device (light_pass_built).
     VkPipeline light_pipeline_ = VK_NULL_HANDLE;
     VkPipeline opaque_light_pipeline_ = VK_NULL_HANDLE;
+    // The opaque, equal and light reading pipelines for ground that shows its detail layers (ZoneDraw::ground_layers):
+    // they also mark it for the upscaler. Null without the scene's motion, where the plain ones do.
+    VkPipeline ground_pipeline_ = VK_NULL_HANDLE, ground_equal_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline ground_light_pipeline_ = VK_NULL_HANDLE;
     bool light_pass_built() const;
     void create_light_pipelines(const std::filesystem::path& shader_dir, VkGraphicsPipelineCreateInfo info,
-                                VkBool32& light_only, VkBool32& light_fetched);
+                                VkBool32& light_only, VkBool32& light_fetched,
+                                const std::function<void()>& light_read_made);
     // The lamp light the light pass would move this frame (render/zone_light_pass.h zone_light_work): the zone lamps
     // and dynamic lights that reach into `view_proj`'s frustum, each by the share of the screen it can cover.
     float light_work(const glm::mat4& view_proj) const;
