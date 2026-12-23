@@ -580,6 +580,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     - [ ] Characters' looks: the Vulkan renderer's appearance jobs (`render/actor_dress_queue.h`,
       `render/texture_claims.h`: up to four threads behind the loading screen, missing textures in the background,
       textures read without waiting for models) against `render/portable_actors.cpp`'s own single-thread loader.
+      - [x] Step 1: the CPU half moved out of `ActorRenderer` into `render/actor_looks.h` (`render::ActorLooks`).
+      - [ ] Step 2: `PortableActors` takes its looks from `ActorLooks` and puts the plans up through the module.
+      - [ ] Step 3: one particle texture registry and loader for both renderers.
     - [ ] Zone texture mip levels made during the zone build, on the workers; the module's zone prepares them as it
       uploads (`render/portable_zone_gpu.cpp` `make_gpu`).
     - [ ] Particle textures: one registry and loader for both (`render/particle_renderer.cpp`,

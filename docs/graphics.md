@@ -1064,6 +1064,12 @@ a debugger, `top -H` and `perf` show. The main thread keeps the process's.
   the calling thread; classic counts per emitter on the workers, gives out places in order, then builds quads on the
   workers. A particle that turns out to show nothing is written as six vertices at one point.
 
+- **A look's CPU half** (`render/actor_looks.h`, `render::ActorLooks`), apart from any GPU: on the queue's jobs a look's
+  mesh is dressed and planned as the shaders take it (vertices, parts, equipment and bone boxes) and the textures its
+  parts name are read and prepared, each by one job; the queue, its helpers, the claims and what a finished look does
+  about a texture it still misses (below) are there too. The renderer says which textures it has up and installs a
+  finished look's plan: Vulkan's `render::ActorRenderer` uses it; `render::PortableActors` (Direct3D 12, OpenGL) still
+  has its own loader (docs/todo.md, "Direct3D 12: parity with Vulkan").
 - **Appearances behind the loading screen** (Vulkan, `render::ActorDressQueue`): half of the workers, at most 3, take jobs
   beside the queue's own thread (`render::dress_helper_count`: none with one worker). Dressing itself stays one at a
   time (the character library's mutex); reading, decoding and the mips run side by side. In play there are no
@@ -1082,7 +1088,8 @@ particles. In both lighting modes, this gives attached particles the current fra
 shadow planning and before drawing. A loop without a drawable frame still steps the particles once, using the latest
 available transforms. Particle textures are prepared outside the Vulkan frame: the loader thread decodes each one
 and builds the mip levels the GPU does not make itself (`render::prepare_particle_levels`), so the main thread builds
-none. Direct3D 12 and OpenGL upload only the decoded image's top level: their particle textures have no smaller ones.
+none. Direct3D 12, which draws the particles itself (`rhi::Particles`), builds the full chain on its loader thread
+too (`render::PortableParticles::request`); OpenGL uploads only the decoded image's top level.
 
 First person keeps a pose for effects on the local player's two hands. The body and held geometry stay out of
 drawing, picking and shadow passes. Only the hands' effect entries keep running when the camera changes, so

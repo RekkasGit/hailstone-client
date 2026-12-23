@@ -34,6 +34,7 @@
 #include "render/actor_constants.h"
 #include "render/actor_draw.h"
 #include "render/actor_dress_queue.h"
+#include "render/actor_looks.h"
 #include "render/actor_lamps.h"
 #include "render/actor_layers.h"
 #include "render/actor_model.h"
@@ -400,7 +401,9 @@ public:
                                   glm::mat4& world);
     // Equipment vertices in the input space of each bone they follow. Built once per GPU mesh.
     using EquipmentBox = BoneBox;
-    static std::vector<EquipmentBox> equipment_boxes(const assets::CharacterMesh& mesh);
+    static std::vector<EquipmentBox> equipment_boxes(const assets::CharacterMesh& mesh) {
+        return actor_equipment_boxes(mesh);
+    }
     static float posed_radius(std::span<const EquipmentBox> boxes, std::span<const glm::mat4> bones,
                               glm::vec3 center, float body, float broad);
     // Whether it stands: drawn in its stand (P01) or idle (O01) clip, or the rest pose; eqgame's STND and IDLE
@@ -503,64 +506,19 @@ private:
     static glm::mat4 instance_matrix(const ActorDraw& a) { return actor_draw_matrix(a); }
 
     using TextureRef = ActorTextureRef;
-    // A texture read for the GPU: the image as it goes up as `use` (a colour texture's mips built already), or
-    // nullopt with the reason; and the names reading it looked up in the library.
-    struct ReadTexture {
-        std::shared_ptr<const assets::PackMipSource> source;
-        std::optional<assets::Image> image;
-        TextureUse use = TextureUse::Data;
-        std::string error;
-        assets::CharacterLookups::Names lookups;
-    };
-    // The CPU half of putting a mesh on the GPU: its vertices as the shaders take them, its parts with the textures
-    // they name, and the textures read for it so far (by TextureRef::key).
-    struct MeshPlan {
-        using PartPlan = ActorPartPlan; // render/actor_parts.h
-        std::vector<std::byte> vertices;
-        std::vector<EquipmentBox> equipment;
-        std::vector<BoneBox> bones;
-        std::vector<PartPlan> parts;
-        std::unordered_map<std::string, ReadTexture> textures;
-    };
-    static MeshPlan plan_mesh(const assets::CharacterMesh& mesh);
-    // Reads a texture through the library's thread-safe calls (any thread).
-    static ReadTexture read_texture(const assets::CharacterLibrary& library, const TextureRef& ref, bool stream);
+    // The CPU half of a look (render/actor_looks.h, shared with the Direct3D 12 path's actors): a texture read for the
+    // GPU, a mesh's plan, and a new appearance built on a worker.
+    using ReadTexture = ActorReadTexture;
+    using MeshPlan = ActorMeshPlan;
+    using Dressing = ActorDressing;
+    static MeshPlan plan_mesh(const assets::CharacterMesh& mesh) { return plan_actor_mesh(mesh); }
     // The other half, on the main thread: the mesh's buffers and new textures join `upload`.
     const GpuModel* install(const assets::CharacterMesh& mesh, MeshPlan& plan, UploadBatch& upload);
     // A texture's slot: the one it has, else one for the plan's image, else read here.
     std::uint32_t slot_for(const TextureRef& ref, MeshPlan& plan, UploadBatch& upload);
 
-    // A new appearance built on the worker for a spawn: what it was asked for, the dressed mesh, and its plan.
-    struct Dressing {
-        std::shared_ptr<const assets::CharacterModel> model;
-        game::Appearance appearance;
-        std::shared_ptr<const assets::CharacterMesh> mesh;
-        std::optional<MeshPlan> plan;
-        ClaimHold held;    // the textures this job claimed: given back if it is dropped before they are installed
-        int deferred = 0;  // frames it waited for a texture another job is reading
-        int fetches = 0;   // times it went back to the worker for textures it missed (textures_ready)
-        bool applied = false; // the first subscriber already paid for this install
-        std::optional<std::uint64_t> deferred_frame; // a crowd waiting for a texture counts once per frame
-    };
-    // The worker's job: touches nothing of the renderer's but `claims`, and the library through its locked calls.
-    static Dressing dress_off_thread(const assets::CharacterLibrary& library,
-                                     std::shared_ptr<const assets::CharacterModel> model,
-                                     const game::Appearance& appearance, std::shared_ptr<TextureClaims> claims,
-                                     std::shared_ptr<const assets::CharacterMesh> cached, bool stream);
-    // fn(ref) for every texture the plan's parts name; one named twice comes twice.
-    template <class Fn>
-    static void for_each_texture(const MeshPlan& plan, Fn&& fn);
-    // The textures the plan needs that have no slot and are not in it, each once: installing now would decode them
-    // here, on the main thread. Claimed: pending with another job (TextureClaims).
-    struct MissingTextures {
-        std::vector<TextureRef> unclaimed, claimed;
-    };
-    MissingTextures missing_textures(const MeshPlan& plan) const;
-    // The worker's job for a look that misses textures: reads `refs` into its plan.
-    static Dressing fetch_textures(const assets::CharacterLibrary& library, Dressing d,
-                                   const std::vector<TextureRef>& refs, bool stream);
-    // Whether `id`'s finished look can be installed without reading textures here (dress_step). If not, it waits a
-    // frame, or goes back to the worker: `d` is moved from then.
+    // Whether `id`'s finished look can be installed without reading textures here (ActorLooks::textures_ready). If
+    // not, it waits a frame, or goes back to the worker: `d` is moved from then.
     bool textures_ready(std::uint32_t id, Dressing& d, core::JobPriority priority);
     // Asks the worker (started on first use) for a spawn's appearance; supersedes the spawn's request before.
     void request_dress(std::uint32_t id, const std::shared_ptr<const assets::CharacterModel>& model,
@@ -568,8 +526,6 @@ private:
                        std::shared_ptr<const assets::CharacterMesh> cached);
     // Stops the worker (waiting for the appearance it is building) and forgets what it finished.
     void stop_dresser();
-    std::shared_ptr<TextureClaims> claims_;
-    ActorDressQueue<Dressing>::Ready ready_; // done, waiting for a frame's budget
     // The appearances applied so far by model and look: a spawn asking for one again (coming back past the actor
     // clip, a crowd in the same uniform) takes it at once. Holds the model, its key's object.
     struct Looks {
@@ -589,8 +545,9 @@ private:
     std::uint32_t last_look_sweep_ms_ = 0;
     const std::shared_ptr<const assets::CharacterMesh>* applied_look(const assets::CharacterModel& model,
                                                                      const game::Appearance& a) const;
-    // Stopped (stop_dresser) first thing in the destructor and release_kept. Its jobs hold their own references.
-    std::unique_ptr<ActorDressQueue<Dressing>> dresser_;
+    // The looks' jobs, their queue and texture claims (render/actor_looks.h). Stopped (stop_dresser) first thing in
+    // the destructor and release_kept; its jobs hold their own references.
+    ActorLooks look_jobs_;
     // The mesh on the GPU; a new one's buffers and textures join `upload`, which the caller submits before the
     // frame's commands use them.
     const GpuModel* gpu_model(const assets::CharacterMesh& mesh, UploadBatch& upload);
@@ -681,7 +638,6 @@ private:
     std::unordered_map<const assets::CharacterMesh*, std::shared_ptr<const assets::CharacterMesh>> mesh_refs_;
     std::unordered_map<const assets::CharacterModel*, std::shared_ptr<const assets::CharacterMesh>> default_meshes_;
     double build_budget_ms_ = kBuildBudgetMs;
-    unsigned dress_helpers_ = 0;
     ActorModelQueue model_queue_;
     virtual std::optional<ModelChoice> lookup_model(const game::Spawn& spawn, bool defer,
                                                     core::JobPriority urgency = core::JobPriority::Normal);
