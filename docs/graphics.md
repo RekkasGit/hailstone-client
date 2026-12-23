@@ -359,14 +359,38 @@ counts, not frame times, so it works at a frame cap and with VSync. The selectio
 `0.018 x pixels + 5.8 x chunks`, from Umbral at 4K on an RX 7900 GRE (0.122 ms with 40,803 chunks, 0.32 ns a hidden
 triangle; on other cards the constants are a guess). The triangles saved are the hidden ones times the passes that draw
 them: 2 where the zone's light pass ran, else 1. With two rounds the pre-pass saves them too, weighed 0.6 of a pass,
-and the second round adds `3.1 x chunks` to the cost.
+and the second round adds `3.1 x chunks` to the cost. Whether the GPU earns its place is decided by how much of what
+was sent it hid, and by the saving still reaching three quarters of the cost:
 
-- While off, nothing is tried until the pre-pass's triangles times the passes reach twice the cost.
-- A try uses the GPU until its first counts arrive, about 3 frames. It stays on if what was hidden reaches twice the
-  cost. A try with no counts after 8 frames has failed.
+- While off, nothing is tried until the pre-pass's triangles times the passes reach 1.5 times the cost.
+- A try uses the GPU until its first counts arrive, about 3 frames. It stays on if it hid at least half of what it sent
+  and what it hid weighs at least 0.75 times the cost. A try with no counts after 8 frames has failed.
 - After a failed try or turning off, the next try waits 2 seconds, or 0.25 seconds once the load is 1.25 times that of the failed one.
-- While on, 30 results in a row under 1.25 times the cost turn it off.
+- While on, 30 results in a row turn it off where it hid under 40 % of what it sent, or what it hid weighs under
+  0.75 times the cost.
 - A zone too small to ever pay (its whole pre-pass at 1280 x 720) makes no visibility buffers.
+
+The hidden share is the figure that picks right where the hidden triangles alone did not: in the table below the view
+that gains almost nothing (`long`) hides 16 % of the triangles sent, while the views that gain hide 62 % or more. The
+start and stay thresholds (50 % and 40 %) keep it from flickering near that edge, and the cost floor still keeps it off
+where there is too little to hide. The Bazaar never starts a try: its load is under 1.5 times the cost.
+
+Measured in the zone viewer at 3840x2053 on an RX 7900 GRE, 600 frames each, one run per row [M]. `off` forces the CPU,
+`on` the GPU. Hidden share is `(sent - kept) / sent` from the GPU's counts, except the Bazaar's, which is the last
+frame's drawn zone triangles of `off` against `on` (56,032 and 38,456) because it never tries on the GPU. The last
+column is the new rule's choice from those figures, not another run.
+
+| View | off (ms) | on (ms) | Hidden share | Adaptive |
+| --- | ---: | ---: | ---: | --- |
+| Jaggedpine live | 4.107 | 3.571 | 0.67 | on |
+| Jaggedpine entry | 4.318 | 3.430 | 0.78 | on |
+| Jaggedpine forest | 4.034 | 3.202 | 0.76 | on |
+| Jaggedpine long | 3.214 | 3.187 | 0.16 | off |
+| Umbral | 3.441 | 3.217 | 0.63 | on |
+| Bazaar, empty | 1.556 | 1.652 | 0.31 | off |
+| Bazaar, 40 characters | 2.249 | 2.352 | 0.31 | off |
+| Jaggedpine live, turning | 3.469 | 3.270 | 0.67 when on | on |
+| Umbral, turning | 2.274 | 2.249 | 0.62 when on | on |
 
 Switching changes no pixel. The log names each change at info level, with the triangles sent and kept.
 The triangle counter comes from the previous use of the same frame slot, so it lags a moving camera.
