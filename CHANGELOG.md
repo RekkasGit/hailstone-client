@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Direct3D 12 (experimental): with **Keep Far Shadows** on, the sun's shadows now know what stands in each shadow map, as with Vulkan. A map nothing moves in is kept, the near ones too, so a still view draws its sun shadows far less often. A map where a character walks, a plant sways in the wind, a door swings or an animated cut-out changes frame is drawn again.
 - Direct3D 12 (experimental): with Smooth Ground, ground far off is drawn with fewer triangles, less than a pixel from its full shape, as with Vulkan, in the view, the water's reflection and the sun's shadows. Before, Direct3D 12 drew every block of ground at its finest.
 - `/debug_timeday 14` draws the light and sky at a set hour (a 24-hour time) to test the sun and shadows; `/debug_timeday off` goes back to the game's time. The game's own clock is unchanged.
 - Direct3D 12 (experimental): water no longer vanishes in patches that move as the camera turns, with many characters in the zone. The copy of the scene's depth the water reads was sometimes not drawn at all, so the water used an older frame's and took itself for too shallow to show. The zone's reflection now also hides the back faces of what it mirrors, as with Vulkan.

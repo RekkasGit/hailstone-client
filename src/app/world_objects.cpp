@@ -841,6 +841,10 @@ void WorldObjects::set_portable_zone_lights(std::span<const assets::PointLight> 
     if (portable_) portable_->set_zone_lights(zone_lights);
 }
 
+std::uint64_t WorldObjects::portable_shadow_signature(const render::Frustum& view, double seconds) const {
+    return portable_ ? portable_->shadow_signature(view, seconds) : 0;
+}
+
 const render::rhi::Objects* WorldObjects::finish_portable(const render::PortableObjectsScene& scene) {
     return portable_ ? portable_->finish(scene) : nullptr;
 }

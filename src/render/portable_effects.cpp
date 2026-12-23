@@ -1,7 +1,9 @@
 #include "render/portable_effects.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <numbers>
@@ -242,12 +244,37 @@ const rhi::Effects* PortableEffects::compose(
         const auto view = camera.shadow_camera(width, height);
         const float far_plane = projection[2][2] < -1.0f ? projection[3][2] / (1.0f + projection[2][2])
                                                         : kShadowDistance;
+        // What stands in each kept view, as the Vulkan renderer's SunShadows::plan asks it (without its characters
+        // drawn over the kept maps: a character makes its cascades busy). Busy before the first drawing, without a
+        // query, and with a posed instance among the draws (where it stands is not known here).
+        const bool instance_casters = std::any_of(scene.begin() + static_cast<std::ptrdiff_t>(
+                                                      std::min(first_instance, scene.size())),
+                                                  scene.end(), [](const rhi::Draw& d) { return solid(d); });
+        const auto stands = [&](const glm::mat4& kept) {
+            if (!shadow_casters_ || instance_casters) return ShadowCasters{true, 0};
+            return shadow_casters_(frustum_from(kept));
+        };
+        std::array<ShadowCasters, kShadowCascades> casters;
+        casters.fill({true, 0});
+        if (shadow_cache_.enabled() && shadow_cache_.valid())
+            for (std::uint32_t c = 0; c < kShadowCascades; ++c) {
+                const auto now = stands(shadow_cache_.kept_view(c));
+                casters[c] = {shadow_settle_[c].step(now.still) || now.busy, now.still};
+            }
         auto maps = fit_shadow_cascades(view, light.to_light, std::min(kShadowDistance, far_plane),
-                                        kShadowCasterReach, tile, shadow_cache_.padding());
-        // The far cascades every few frames; a kept one has the view its quarter was drawn with.
+                                        kShadowCasterReach, tile, shadow_cache_.padding(), shadow_cache_.room(casters));
+        // A kept one has the view its quarter was drawn with.
         const std::uint64_t contents =
             (std::uint64_t{reinterpret_cast<std::uintptr_t>(&zone)} * 1099511628211ull) ^ shadow_contents_;
-        const auto drawn = shadow_cache_.plan(maps, light.to_light, tile, contents);
+        const auto drawn = shadow_cache_.plan(maps, light.to_light, tile, contents, casters);
+        if (shadow_cache_.enabled())
+            for (std::uint32_t c = 0; c < kShadowCascades; ++c) {
+                if (!(drawn & (1u << c))) continue;
+                // Drawn with a new view: what stands in it now, which is no change.
+                const auto now = stands(shadow_cache_.kept_view(c));
+                shadow_settle_[c].redrawn(now.still);
+                shadow_cache_.note_drawn(c, {shadow_settle_[c].unsettled() || now.busy, now.still});
+            }
         effects_.shadow_keep = shadow_cache_.enabled() ? ~drawn & ((1u << kShadowCascades) - 1u) : 0u;
         put(10, maps.splits);
         put(11, maps.texel_world);
@@ -382,9 +409,10 @@ const rhi::Effects* PortableEffects::compose(
     return &effects_;
 }
 
-void PortableEffects::keep_shadows(bool on, std::uint64_t contents) {
+void PortableEffects::keep_shadows(bool on, std::uint64_t contents, CasterQuery casters) {
     shadow_cache_.set_enabled(on);
     shadow_contents_ = contents;
+    shadow_casters_ = std::move(casters);
 }
 
 std::uint32_t PortableEffects::composed_before(std::size_t index) const {

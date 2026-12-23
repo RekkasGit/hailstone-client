@@ -13,6 +13,7 @@
 
 #include "game/scene_light.h"
 #include "render/ground_levels.h"
+#include "render/point_shadows.h"
 #include "render/portable_zone.h"
 #include "render/rhi.h"
 #include "render/scene_lighting.h"
@@ -50,6 +51,11 @@ struct PortableZone::Gpu {
     // Each ground block's level (render/ground_levels.h), chosen each frame as ZoneRenderer chooses them.
     std::vector<std::uint8_t> ground_levels;
     float ground_limit = kGroundPixelError;
+    // The sun casters that move or sway (PortableZone::shadow_casters_move), the animated cut-outs among the draws and
+    // the clock their frames were last checked at (set_shadow_time).
+    ZoneMovingCasters moving_casters;
+    std::vector<ShadowCutout> cutouts;
+    std::uint64_t shadow_ms = 0;
     rhi::Buffer vertices, instances, indices;
     rhi::Buffer grid[3]{};
     std::vector<rhi::Texture> textures; // by slot, then the reflection's slot (white until the module puts it there)

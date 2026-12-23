@@ -65,8 +65,11 @@ std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zo
     gpu->grid[1] = renderer.raw(std::as_bytes(std::span(grid.cells)));
     gpu->grid[2] = renderer.raw(std::as_bytes(std::span(grid.indices)));
     gpu->lamp_shadows.assign(std::max<std::size_t>(b.particle_lamps.lights.size(), 1), -1);
-    for (const auto& d : b.draws)
+    for (const auto& d : b.draws) {
         if (d.liquid == ZoneLiquid::Water) gpu->water.push_back(&d);
+        if (d.animated_cutout) gpu->cutouts.push_back({d.frame_delay_ms, d.frame_slots.size()});
+    }
+    gpu->moving_casters = zone_moving_casters(b.solid, b.draws, b.chunks);
     std::vector<ZoneGpuVertex>().swap(b.vertices);
     std::vector<std::uint32_t>().swap(b.indices);
     std::vector<ZoneGpuInstance>().swap(b.instances);

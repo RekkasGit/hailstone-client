@@ -129,4 +129,27 @@ void zone_motion_rows(std::span<const ZoneMotion> motions, std::span<const asset
     }
 }
 
+
+ZoneMovingCasters zone_moving_casters(const ZoneDraw& solid, std::span<const ZoneDraw> draws,
+                                      std::span<const ZoneChunk> chunks) {
+    ZoneMovingCasters out;
+    const auto add = [&](const ZoneDraw& d) {
+        for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count && i < chunks.size(); ++i) {
+            const ZoneChunk& chunk = chunks[i];
+            if (d.moving) out.moving.push_back({chunk.box_min, chunk.box_max});
+            else if (chunk.sways) out.swaying.push_back({chunk.box_min, chunk.box_max});
+        }
+    };
+    add(solid);
+    for (const ZoneDraw& d : draws)
+        if (zone_casts_shadow(d) && !zone_casts_untextured(d)) add(d);
+    return out;
+}
+
+bool ZoneMovingCasters::in(const Frustum& view, const glm::vec4& wind) const {
+    const auto seen = [&](const Box& box) { return box_in_frustum(view, box); };
+    return std::any_of(moving.begin(), moving.end(), seen) ||
+           (wind.z > 0.0f && std::any_of(swaying.begin(), swaying.end(), seen));
+}
+
 } // namespace hailstone::render

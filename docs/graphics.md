@@ -2390,6 +2390,15 @@ map and the view it was drawn with, and the shaders read it with that view. A ma
   `Renderer::shadow_epoch` changes when a device is made again or a frame is not drawn, which draws them all afresh;
   so does a classic frame, and an atlas the module had to make again is cleared whole. OpenGL clears its atlas every
   frame and draws every cascade.
+- What stands in a kept view is asked as the Vulkan renderer asks it (`PortableEffects::CasterQuery`, given by the
+  client): a character posed within the shadow clip makes it busy (`PortableActors::casts_in`), so does a moving or,
+  with wind, swaying caster of the zone (`render::ZoneMovingCasters`, shared with `ZoneRenderer`), and the placed
+  objects give its signature (`render::object_shadow_signature`; `PortableObjects::shadow_signature` reads the frame's
+  placements before they are planned). An animated cut-out's next frame draws them all afresh
+  (`PortableZone::set_shadow_time`). There are no characters drawn over the kept maps, so a cascade a character
+  stands in is busy. Without a query, and on a frame whose draws hold a posed instance (`compose`'s draws past
+  `first_instance`, whose bounds it does not know), every cascade counts as busy: drawn every
+  `kShadowCascadeInterval` frames.
 
 The viewer logs at its end how often each cascade was drawn and why ("sun shadows: cascade ..."), and what the
 characters cost: passes a frame by kind and texels saved and put back.

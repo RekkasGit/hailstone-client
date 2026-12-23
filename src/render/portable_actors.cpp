@@ -1469,6 +1469,14 @@ void PortableActors::set_shadow_reach(const glm::vec3& from, float reach, bool s
     state_->shadow_reach = reach;
     state_->sun = sun;
 }
+bool PortableActors::casts_in(const Frustum& view) const {
+    const auto& s = *state_;
+    return std::any_of(s.instances.begin(), s.instances.end(), [&](const auto& p) {
+        return p.posed && (s.shadow_reach <= 0.0f || glm::length(p.center - s.shadow_from) - p.radius <= s.shadow_reach) &&
+               box_in_frustum(view, sphere_box(p.center, p.radius));
+    });
+}
+
 void PortableActors::set_zone_lights(std::span<const assets::PointLight> lights) { state_->set_zone_lights(lights); }
 
 void PortableActors::append(const glm::mat4& view_proj, const glm::vec3& eye, const game::WorldState& world,

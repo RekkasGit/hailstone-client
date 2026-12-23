@@ -399,7 +399,7 @@ private:
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> scene_sets_{};
     std::uint64_t shadow_texture_ms_ = 0;
     std::vector<ShadowCutout> shadow_cutouts_;
-    std::vector<Box> moving_casters_, swaying_casters_; // the sun casters' chunks that move (shadow_casters_move)
+    ZoneMovingCasters moving_casters_; // the sun casters' chunks that move (shadow_casters_move)
     std::vector<Draw> draws_;
     std::vector<const Draw*> water_draws_; // draws_ is fixed once the zone's geometry has been uploaded
     std::vector<const Draw*> draw_order_; // draw()'s order of draws, reused from call to call

@@ -211,6 +211,18 @@ inline LodPick zone_shadow_lod(std::uint32_t layer) {
 // the untextured casters).
 ZonePush zone_shadow_push(const ZoneDraw* d, std::uint32_t layer, std::uint64_t texture_ms);
 
+// The sun casters' chunks that move (an animated object's, bounds spanning its poses) or sway in the wind: a kept
+// cascade whose view holds one is busy (docs/graphics.md "Culling: kept sun cascades").
+struct ZoneMovingCasters {
+    std::vector<Box> moving, swaying;
+    // Whether one in `view` moves this frame: the swaying ones only with wind (`wind`.z above 0; zone_shadow.vert moves
+    // them only then, lighting.glsl wind_offset).
+    bool in(const Frustum& view, const glm::vec4& wind) const;
+};
+// Those of `solid` (ZoneBuild::solid) and of the textured casters among `draws`.
+ZoneMovingCasters zone_moving_casters(const ZoneDraw& solid, std::span<const ZoneDraw> draws,
+                                      std::span<const ZoneChunk> chunks);
+
 // The water's reflection (ZoneRenderer::prepare_reflection): the height of the water that shows most, its flat chunks
 // below the eye in `view_proj`'s frustum weighed by their area over their squared distance; false where none shows.
 bool zone_mirror_height(std::span<const ZoneDraw* const> water, std::span<const ZoneChunk> chunks,

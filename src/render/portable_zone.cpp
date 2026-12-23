@@ -336,6 +336,18 @@ void PortableZone::append(std::vector<rhi::Draw>& draws, const glm::mat4& vp, co
     for (const auto& entry : d.translucent) draw(*entry.batch);
 }
 
+bool PortableZone::shadow_casters_move(const Frustum& view, const glm::vec4& wind) const {
+    return !gpu_ || gpu_->moving_casters.in(view, wind);
+}
+
+bool PortableZone::set_shadow_time(double seconds) {
+    if (!gpu_) return false;
+    const auto before = gpu_->shadow_ms;
+    gpu_->shadow_ms = static_cast<std::uint64_t>(std::max(0.0, seconds) * 1000.0);
+    return std::any_of(gpu_->cutouts.begin(), gpu_->cutouts.end(),
+                       [&](const ShadowCutout& cutout) { return cutout.changed(before, gpu_->shadow_ms); });
+}
+
 const rhi::Zone* PortableZone::finish(const PortableZoneScene& scene) {
     return gpu_ ? gpu_finish(*gpu_, scene) : nullptr;
 }

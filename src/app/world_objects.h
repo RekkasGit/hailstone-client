@@ -106,6 +106,9 @@ public:
     bool portable_draws_itself() const;
     void set_portable_zone_lights(std::span<const assets::PointLight> zone_lights);
     const render::rhi::Objects* finish_portable(const render::PortableObjectsScene& scene);
+    // After append, before finish_portable: the placed casters in a kept sun cascade's `view`, as a number that changes
+    // when they do (render::PortableObjects::shadow_signature).
+    std::uint64_t portable_shadow_signature(const render::Frustum& view, double seconds) const;
     // Appends flames on this frame's prepared doors, dropped items and placement ghosts.
     void prepared_fires(std::vector<assets::ZoneFire>& out) const;
     void prepare(const render::FrameInfo& frame, const glm::mat4* view_proj = nullptr);

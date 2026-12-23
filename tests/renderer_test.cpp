@@ -799,6 +799,76 @@ TEST_CASE("Portable effects: the far cascades kept between frames when asked, wi
     CHECK(passes.shadow_views().size() == 4);
 }
 
+TEST_CASE("Portable effects: a kept cascade is drawn again when what stands in it moves or changes, as Vulkan's") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    assets::Zone zone;
+    render::PortableZone scene(renderer, zone);
+    render::FlyCamera camera;
+    camera.position = {3, 4, 5};
+    render::SceneOptions options;
+    options.shadow_size = 2048;
+    render::SceneLighting light;
+    light.light = glm::vec4(1.0f);
+    light.to_light = glm::vec4(glm::normalize(glm::vec3(0.3f, 0.2f, 1.0f)), 0.0f);
+    const auto projection = render::scene_projection(camera, 640, 360, 1200);
+    std::vector<Draw> draws;
+    std::size_t first_instance = 0;
+    render::PortableEffects passes;
+    // The characters' and the zone's casters ask for the atlas (rhi::Actors, rhi::Zone); no draw casts.
+    const auto keep = [&] {
+        auto list = draws;
+        return passes.compose(list, scene, first_instance, camera, projection, 640, 360, 0, options, light, {}, {}, 0,
+                              {}, true)
+            ->shadow_keep;
+    };
+    // What stands in every kept view.
+    render::ShadowCasters stands{false, 1};
+    int asked = 0;
+    passes.keep_shadows(true, 7, [&](const render::Frustum&) {
+        ++asked;
+        return stands;
+    });
+    const auto settle = [&](int frames) {
+        for (int i = 0; i < frames; ++i) keep();
+    };
+    CHECK(keep() == 0); // all drawn afresh
+    CHECK(asked > 0);   // what each map was drawn with
+    // Nothing moves: the near cascades are kept too, with room in their scissors.
+    settle(4);
+    CHECK(keep() == 15u);
+    CHECK(keep() == 15u);
+    // A character walks in it: the near ones every frame, the far ones on their turns.
+    stands.busy = true;
+    for (int i = 0; i < 8; ++i) CHECK((keep() & 3u) == 0u);
+    // It stopped: drawn once more, then kept again.
+    stands.busy = false;
+    CHECK((keep() & 3u) == 0u);
+    settle(4);
+    CHECK(keep() == 15u);
+    // An object in it moved: drawn, then busy while it settles (kShadowSettleFrames), then kept again.
+    stands.still = 2;
+    CHECK(keep() == 0u);
+    for (std::uint32_t i = 0; i + 2 < render::kShadowSettleFrames; ++i) CHECK((keep() & 3u) == 0u);
+    settle(8);
+    CHECK(keep() == 15u);
+    // An animated cut-out's next frame (PortableZone::set_shadow_time): all drawn afresh.
+    passes.redraw_shadows();
+    CHECK(keep() == 0u);
+    settle(4);
+    CHECK(keep() == 15u);
+    // A posed instance among the draws, whose bounds compose does not know: every cascade busy.
+    draws.resize(1);
+    draws[0].light[15] = 4;
+    draws[0].vertices.id = 1;
+    first_instance = 0;
+    for (int i = 0; i < 4; ++i) CHECK((keep() & 3u) == 0u);
+    // Past the posed instances (the zone's draws), it is not one.
+    first_instance = 1;
+    settle(4);
+    CHECK(keep() == 15u);
+}
+
 TEST_CASE("Portable renderer: the module is lent the frame's workers, each job run once") {
     Recorder recorder;
     auto renderer = recorder.open();

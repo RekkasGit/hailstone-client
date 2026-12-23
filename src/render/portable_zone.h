@@ -75,6 +75,12 @@ public:
     // The GPU path's lamps as the particles light by them (ZoneRenderer::share_light_grid's particle_lamps), at
     // `strength` (the lighting's vision.w); null without a build or a grid.
     const ParticleLampGrid* particle_lamps(float strength);
+    // For the sun cascades kept between frames (PortableEffects::keep_shadows), as ZoneRenderer answers them: whether
+    // a caster in `view` (a kept cascade's) moves this frame with `wind` (SceneLighting::wind; render/zone_draw_plan.h
+    // ZoneMovingCasters), and whether an animated cut-out among the casters shows another frame at `seconds` than at
+    // the last call (then every cascade is drawn afresh). Without the GPU path every view moves and no frame changes.
+    bool shadow_casters_move(const Frustum& view, const glm::vec4& wind) const;
+    bool set_shadow_time(double seconds);
 
     struct Gpu;
 

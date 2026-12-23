@@ -137,13 +137,28 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             set_pick_camera(width, height, proj, iso_reveal());
             lap.mark("nameplates and text overlay");
         }
-        // The far sun cascades kept between frames, as Vulkan keeps them (render/shadows.h ShadowCascadeCache), with
-        // a module that keeps its atlas; a classic frame draws them all afresh the next modern one.
+        // The sun cascades kept between frames, as Vulkan keeps them (render/shadows.h ShadowCascadeCache), with a
+        // module that keeps its atlas; a classic frame draws them all afresh the next modern one. What stands in a
+        // kept view is asked as Vulkan's SunShadows asks it: the characters posed above, the zone's moving and swaying
+        // casters, and the objects placed above.
         {
             const auto* renderer = display_.portable();
-            portable_effects_.keep_shadows(input.modern && renderer && renderer->keeps_shadows() &&
-                                               display_.scene_options().shadow_keep,
-                                           renderer ? renderer->shadow_epoch() : 0);
+            const bool keep = input.modern && renderer && renderer->keeps_shadows() &&
+                              display_.scene_options().shadow_keep;
+            const auto wind = render::wind_at(seconds, weather_look_.storm);
+            auto* zone = portable_zone_.get();
+            auto* characters = actors ? portable_actors_.get() : nullptr;
+            auto* objects = world_objects_.get();
+            portable_effects_.keep_shadows(
+                keep, renderer ? renderer->shadow_epoch() : 0,
+                [zone, characters, objects, wind, seconds](const render::Frustum& view) {
+                    render::ShadowCasters out;
+                    out.busy = (characters && characters->casts_in(view)) ||
+                               (zone && zone->shadow_casters_move(view, wind));
+                    out.still = objects ? objects->portable_shadow_signature(view, seconds) : 0;
+                    return out;
+                });
+            if (keep && portable_zone_ && portable_zone_->set_shadow_time(seconds)) portable_effects_.redraw_shadows();
         }
         if (input.modern && portable_zone_) {
             const float ambient = static_cast<float>(ambient_light_) / 100.0f;

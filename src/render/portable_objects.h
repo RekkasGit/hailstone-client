@@ -70,6 +70,9 @@ public:
     // The frame's objects, placed by the last append (the GPU path; null otherwise or with none), valid until the
     // next call.
     const rhi::Objects* finish(const PortableObjectsScene& scene);
+    // After append, before finish (the GPU path; 0 otherwise): what the placed casters in `view` (a kept sun cascade's)
+    // add up to at `seconds` (render/object_plan.h object_shadow_hash), as ObjectRenderer::shadow_signature.
+    std::uint64_t shadow_signature(const Frustum& view, double seconds) const;
 
     struct Gpu;
 
