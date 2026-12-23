@@ -1505,11 +1505,14 @@ window's Depth Pre-pass (either UI pack) switches it from the next frame. The vi
 
 #### The zone's light pass
 
-`display.zone_light` is `off` by default. Over the depth pre-pass, the zone's own light (its lamps, torches, carried
-and spell lights, sky, ambient and baked light: all but the sun's or moon's direct light) can be worked out in a pass
-of its own, at a coarser shading rate: once per 2 x 1 (`2x1`) or 2 x 2 (`2x2`) pixels. The Options window's Coarse
-Lamp Light (either UI pack) switches it at once (the scene targets are made again); the viewer and client have
-`--zone-light RATE`. `1x1`, the split at full rate, is for comparing and not in the Options window.
+`display.zone_light` is `2x2` by default in the client; the zone viewer's own default is `off`, and a saved value,
+`off` too, is kept. Over the depth pre-pass, the zone's own light (its lamps, torches, carried and spell lights, sky,
+ambient and baked light: all but the sun's or moon's direct light) can be worked out in a pass of its own, at a
+coarser shading rate: once per 2 x 1 (`2x1`) or 2 x 2 (`2x2`) pixels. The Options window's Coarse Lamp Light (either
+UI pack) offers Off, Automatic, fine (2 x 1) and Automatic (2 x 2). The Automatic rates run the pass only where
+enough lamp light is in view to pay for it (below); a choice in Options applies at once (the scene targets are made
+again). The viewer and client have `--zone-light RATE`. `1x1`, the split at full rate, is for comparing and not in the
+Options window.
 
 - The light pass (`ZoneRenderer::draw_light`, `VkContext::zone_light_pass`) draws into a float target (RGBA16F at
   the scene's size, about 63 MB at 4K) at the pipeline's own fragment shading rate (`VK_KHR_fragment_shading_rate`,
@@ -1541,8 +1544,8 @@ Lamp Light (either UI pack) switches it at once (the scene targets are made agai
   second (the sum can jump by a whole lamp when a lamp's sphere reaches the camera's plane). A zone's first frame,
   before any pre-pass, leaves it off. Where it is skipped the light is exactly the single
   pass's; the frame it switches, the picture steps by what the coarse rate changes (below). The log says when it
-  switches, with the sum, and the viewer's `--frames` run ends with how many timed frames ran it. Coarse Lamp Light is
-  the switch for the whole of it: there is no setting of its own.
+  switches, with the sum, and the viewer's `--frames` run ends with how many timed frames ran it. Coarse Lamp Light's
+  Automatic rates are the switch for the whole of it: there is no setting of its own.
 - The thresholds come from these viewer scenes (4K, `2x2`, the zone light and zone rows with the pass against without
   it, RX 7900 GRE): Umbral Plains' forest weighs 0.56 (1.16 with 4 carried lights) and the pass costs 0.51 to 0.55 ms
   more than it saves; West Commonlands 5.6, 0.03 ms more; the Bazaar without its crowd 3.5, 0.20 ms less, with 40
@@ -2047,6 +2050,12 @@ just beside it. This keeps the tufts visible even at 25% density. They sway with
 rib and lights the two sides of the fold differently. The rib and fold fade as the blade narrows on screen.
 Light comes through the blade against the sun. Blades cast no shadow.
 
+The lawn and the pictured plants take the shadows of the lamps and fires that have one (Light shadows), so a character
+by a campfire has its shadow on the grass as on the ground. The vertex shaders look the shadow up once a blade or
+plant, half a unit over its root (`plant_shadowed_light` in `shaders/lighting.glsl`), only for a light that has a
+shadow and reaches the plant. It fades out between 60 and 90 units from the camera, so no line shows where it ends.
+Vulkan only: Direct3D 12 and OpenGL have no light shadows, and their builds of the same shaders leave the lookup out.
+
 Only the isometric camera's cut throws blade pixels away, so the lawn has two pipelines (`render::lawn_needs_cut`):
 without the cut its shader has no `discard`, and the card can hide blades behind blades before shading them. The
 Direct3D 12 renderer keeps the one with the `discard`.
@@ -2474,17 +2483,27 @@ map and the view it was drawn with, and the shaders read it with that view. A ma
 - When what the camera now reads of it falls outside the scissor its map was drawn in (less the read margin, "Modern
   lighting: shadows"). Cascades 2 and 3 have views 8 % wider than their slices (`kShadowCascadePadding`) and scissors as
   much wider; their texels are that much larger. Cascades 0 and 1 keep their texels and get the room in the scissor
-  alone (`kShadowKeepRoom`, 3.7 % of the map at each edge).
+  alone (`kShadowKeepRoom`, 3.7 % of the map at each edge) while they are not busy, swaying plants included.
 - When the zone, the shadow map or its size changed, after a frame that was recorded and never run, or when an animated
   cut-out of the zone shows its next frame (all four). A frame without shadows draws them all next time.
 - When what stands in it changes: the placed objects in the view the map was drawn with (their models, places and
   cut-out frames). From a change on, the cascade counts as busy for 60 frames (`kShadowSettleFrames`).
-- While something in it moves (busy: a character where they are not drawn apart, an object that changed, a plant swaying in the wind, a part of an
-  animated object): cascades 0 and 1 every frame, cascade 2 every second and cascade 3 every fourth, never both far ones
-  on their turn in one frame; and once more when it has stopped or left. A busy cascade 0 or 1 has no room in its
-  scissor. Moving casters far off so move in steps (at 144 frames a second, the farthest 36 times a second).
+- While something busy moves in it (a character where they are not drawn apart, an object that changed, a part of an
+  animated object, a crowd that did not fit): cascades 0 and 1 every frame, cascade 2 every second and cascade 3 every
+  fourth, never both far ones on their turn in one frame; and once more when it has stopped or left. A busy cascade 0
+  or 1 has no room in its scissor.
+- While only plants sway in it (`render::ShadowMotion::Sway`), the same turns use `kShadowSwayInterval` (cascades 0
+  to 3 every 2, 4, 8 and 16 frames) in calm air, or `kShadowStormInterval` (1, 2, 4 and 8) from `kShadowStrongWind`
+  (0.5) on, still with cascade c's turn when `frame + c` is a multiple of its interval. Cascades 2 and 3 do not share
+  a turn frame while cascade 2's interval is above 1: when their scaled turns meet, cascade 2 waits a frame. (When
+  cascade 2 is drawn every frame, in a storm at low frame rates, cascade 3 shares its turn.) The interval counts
+  seconds, not frames: it is scaled by the frame rate, averaged over about 30 frames
+  (`max(1, round(interval * fps / 144))`), and held between 1 and its list's value, so at 60 frames a second the calm
+  intervals are 1, 2, 3 and 7. A swaying cascade keeps the room, view, contents and sun-step rules of a kept one, and
+  its map shows the swaying plants at the time it was drawn. A cascade that stops swaying keeps its map until
+  something is due. Characters keep their own pace in all cascades (below). Moving casters far off so move in steps.
 - When the light has turned more than about a quarter of a degree (all of them, as when the moon takes over).
-- Cascade 3, whenever the light has turned at all, every fourth frame as when busy: its texels are so coarse that a
+- Cascade 3, whenever the light has turned at all, at its busy or swaying interval: its texels are so coarse that a
   redraw after a longer wait changes many shadow edges at once, which shows as a pulse.
 - Cascades 0 to 2 otherwise when the light has turned far enough to move the shadow of a 100 unit caster by a quarter
   texel (`shadow_sun_step`; with the sun 45 degrees high and 144 frames a second, every 5th, 10th and 26th frame). Only
@@ -2516,7 +2535,9 @@ A character moves every frame, so it would keep its cascade busy. Instead the wo
 characters are drawn over it (`render::ShadowMovers`, render/shadows.h):
 
 - Each character's sphere (the one it is culled by, `kPointShadowOccluderPad` added) gives a rectangle of the map on a
-  16 texel grid (`shadow_touch_rect`). Its draws are scissored to it, so nothing is written that is not saved.
+  16 texel grid (`shadow_touch_rect`). Its draws are scissored to it, so nothing is written that is not saved. Where
+  only plants sway, the world under them is drawn at a swaying cascade's pace too (every 2, 4, 8 and 16 frames in
+  calm air), while the characters' mover passes keep their own pace.
 - Under each rectangle the world's depth is saved in one more layer of the shadow map (`kUnderLayer`, a quarter a
   cascade) and put back before the characters are drawn again: every frame in cascades 0 and 1, every second in cascade
   2, every fourth in cascade 3, and after each drawing of the world. Characters that stand still are not saved again.
@@ -2986,6 +3007,10 @@ The zone's lights, the player's carried light and the spells cast shadows in the
   - The face mapping is this client's own (+x, -x, +y, -y, +z, -z), a little over 90 degrees so the filter's taps stay
     on the face (`point_shadow_face` in `shaders/lighting.glsl`).
   - Casters within 3 units of the light (its lantern, the torch's head) are left out.
+  - A character beside a zone light casts from half a unit on (`render::actor_shadow_near`), so whoever stands close to
+    a campfire has a whole shadow (a human from about 2 units on; nearer, the distance slides back to 3 units). One
+    that stands in the light keeps the 3 units, or its body would black out all round it; so do the lights that move,
+    whose carrier holds things beside them.
 
 #### Light shadows: static cubes and placed objects
 
@@ -4646,7 +4671,7 @@ labels.
 | `display.ao` | 0, 1 | 1 | screen-space ambient occlusion; modern only; viewer `--no-ao` |
 | `display.ao_half` | 0, 1 | 1 | that AO worked out for one pixel of every 2 x 2 block and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; 0 the sharper full-size AO; with `display.ao` on; modern only; viewer `--no-ao-half` (`--ao-half` sets it on) |
 | `display.depth_prepass` | 0, 1 | 1 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
-| `display.zone_light` | off, 1x1, 2x1, 2x2 | off | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off and a GPU with fragment shading rate; any upscaler; modern only; viewer `--zone-light` |
+| `display.zone_light` | off, 1x1, 2x1, 2x2 | 2x2 | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light: Off, Automatic, fine (2 x 1), Automatic (2 x 2); client 2x2 by default, viewer off, a saved value kept; automatic rates run it only where it pays; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off and a GPU with fragment shading rate; any upscaler; modern only; viewer `--zone-light` |
 | `display.actor_lamps` | exact, fast | fast | zone lamps on characters: every lamp at every pixel, or the far lamps without a shadow summed once per character and frame, the near and shadowed ones per pixel (Character Lamp Light); applied at once; modern only; viewer `--actor-lamps` |
 | `display.shadow_keep` | 0, 1 | 1 | the sun cascades kept between frames, drawn when their picture changes ("Culling: kept sun cascades"; Keep Sun Shadows); from the next frame; viewer `--no-shadow-keep` |
 | `display.distance_blur` | 0, 1 | 1 | far distance's slight blur; modern only |

@@ -35,6 +35,7 @@
 #include "render/lod_bands.h"
 #include "render/point_shadows.h"
 #include "render/scene_lighting.h"
+#include "render/shadows.h"
 #include "render/vk_context.h"
 #include "render/zone_build.h"
 #include "render/zone_draw_plan.h"
@@ -220,9 +221,9 @@ public:
     // (render/cover_map.h): the opaque geometry only; with kWaterLayer, the water map: the water surfaces only. Only
     // the chunks in the layer's view, from the same set_lighting (the cascade's matrix, the maps' square).
     void draw_shadow(const FrameInfo& frame, std::uint32_t cascade);
-    // Whether something draw_shadow draws into a cascade with view volume `view` moves from frame to frame: the
-    // animated objects' parts, and with `wind` the swaying plants.
-    bool shadow_casters_move(const Frustum& view, const glm::vec4& wind) const;
+    // What moves of what draw_shadow draws into a cascade with view volume `view`: the animated objects' parts are
+    // busy, and with `wind` the swaying plants sway (the strongest counts).
+    ShadowMotion shadow_casters_move(const Frustum& view, const glm::vec4& wind) const;
     // Before the shadow passes, with the same time as draw(). True when a cutout changes the sun's casters.
     virtual bool set_shadow_time(double time_seconds);
     std::uint64_t shadow_texture_ms() const { return shadow_texture_ms_; }

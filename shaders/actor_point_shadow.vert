@@ -4,8 +4,8 @@
 #include "lighting.glsl"
 
 // Characters into one face of a light's shadow cube (render/actor_renderer.cpp draw_point_shadow): actor.vert's
-// skinning; the light and its radius in fog_color, the face in tint, kPointShadowFaceScale and kPointShadowNear in
-// camera_pos.xy.
+// skinning; the light and its radius in fog_color, the face in tint, kPointShadowFaceScale in camera_pos.x.
+// The fragment shader takes the draw's near distance (render::actor_shadow_near) from the push block's material.y.
 
 #include "actor_view.glsl"
 

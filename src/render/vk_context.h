@@ -356,6 +356,9 @@ public:
     // shaders write the distance); cleared to 1 or, with `clear` false, drawn over what it holds.
     void begin_point_shadow(const FrameInfo& frame, std::uint32_t cube, std::uint32_t face, bool clear);
     void end_point_shadow(const FrameInfo& frame);
+    // Once after a frame's cubes are drawn, copied and read back: the vertex shaders read them too (the grass and the
+    // plants). The barriers above leave them to the fragment shaders alone, so no cube's vertices wait for the last's.
+    void share_point_shadows(const FrameInfo& frame);
     // Copies cube `from`'s six faces into cube `to` (a slot's cache into its live cube), outside rendering: only the
     // rectangles `only` names, unless it is whole; nothing when they are all empty.
     void copy_point_shadow(const FrameInfo& frame, std::uint32_t from, std::uint32_t to,

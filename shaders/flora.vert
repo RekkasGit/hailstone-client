@@ -25,6 +25,10 @@ layout(std430, set = 0, binding = 1) readonly buffer Frame {
     vec4 pushers[8]; // xyz a foot, w how far round it the plants bend
 } frame;
 
+#ifndef HAILSTONE_NO_LAMP_SHADOWS // the Direct3D 12 and OpenGL modules have no light shadow cubes
+layout(set = 1, binding = 4) uniform sampler2DArrayShadow point_map; // the lights' cubes (render/point_shadows.h)
+#endif
+
 layout(location = 0) in vec4 i_position_turn; // xyz the foot, w the turn (radians)
 layout(location = 1) in vec4 i_size;          // x width, y height, z the sway's reach (of the height), w its period
 layout(location = 2) in uint i_color;         // the ground's colour (RGBA8, 0x80 neutral) for *INHERITVERTEXCOLOR
@@ -101,9 +105,17 @@ void main() {
                      to_linear(lighting.special_ambient.rgb) + lighting.vision.rgb;
         int count = int(lighting.params.y + 0.5);
         vec3 carried_sum = vec3(0.0), carried_top = vec3(0.0);
-        for (int i = 0; i < count; ++i)
-            add_scene_light(light, carried_sum, carried_top, lighting.carried, i,
-                            point_light_modern(lighting.lights[i], p, up, 0.5));
+#ifndef HAILSTONE_NO_LAMP_SHADOWS
+        float shadow_share = plant_shadow_share(distance(foot, lighting.camera.xyz));
+#endif
+        for (int i = 0; i < count; ++i) {
+            vec3 c = point_light_modern(lighting.lights[i], p, up, 0.5);
+#ifndef HAILSTONE_NO_LAMP_SHADOWS
+            c = plant_shadowed_light(c, point_map, lighting.point_shadow_light, lighting.point_shadow_slot,
+                                     lighting.point_shadow_params, lighting.lights[i], foot, shadow_share);
+#endif
+            add_scene_light(light, carried_sum, carried_top, lighting.carried, i, c);
+        }
         light += carried_light_total(carried_sum, carried_top, lighting.carried);
         v_light = light;
     } else {

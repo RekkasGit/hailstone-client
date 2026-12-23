@@ -156,7 +156,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                     sun_shadows_->plan(
                         vk_, shadow_view, glm::vec3(lighting.to_light), std::min(shadow_distance, lit.far_plane),
                         *zone_renderer_, actor_renderer_.get(), objects, render::wind_at(t, weather_look_.storm),
-                        lighting);
+                        dt, lighting);
                 } else {
                     sun_shadows_->invalidate();
                 }

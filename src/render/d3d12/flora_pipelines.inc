@@ -1,6 +1,7 @@
 // Included by backend.cpp after ring_pipelines.inc. The flora and the lawn (rhi::Flora): flora.vert / flora.frag and
-// lawn.vert / lawn.frag from the same SPIR-V as the Vulkan renderer's (the fragment shaders built with
-// HAILSTONE_FLORA_TEXTURES and HAILSTONE_DISPLAY_CLASSIC), through SPIRV-Cross at shader model 5.1:
+// lawn.vert / lawn.frag from the same source as the Vulkan renderer's (the fragment shaders built with
+// HAILSTONE_FLORA_TEXTURES and HAILSTONE_DISPLAY_CLASSIC, the vertex shaders with
+// HAILSTONE_NO_LAMP_SHADOWS), through SPIRV-Cross at shader model 5.1:
 //   b0              the push block (render::FloraPush)
 //   t0, t1 space0   the lighting (render::SceneLighting) and the frame (render::FloraFrame), raw buffers
 //   t2..t65 space0  the pictures (flora.frag), s3 their sampler

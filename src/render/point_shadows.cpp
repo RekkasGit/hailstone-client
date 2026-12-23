@@ -388,6 +388,12 @@ void PointShadows::set_dynamic(const DynamicShadowLights& lights, const glm::vec
     }
 }
 
+float actor_shadow_near(const glm::vec3& light, const glm::vec3& center, float inside) {
+    if (!(inside > 0.0f)) return kPointShadowNear;
+    const float apart = glm::length(glm::vec2(center) - glm::vec2(light)) / inside;
+    return glm::mix(kPointShadowNear, kActorShadowNear, glm::smoothstep(kActorShadowInside, kActorShadowBeside, apart));
+}
+
 bool same_shadow_light(const glm::vec4& a, const glm::vec4& b) {
     const glm::vec3 d = glm::vec3(a) - glm::vec3(b);
     return glm::dot(d, d) <= 0.01f && std::abs(a.w - b.w) <= 0.01f;

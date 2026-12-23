@@ -849,7 +849,8 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
                         shadow_view.jitter_ndc = vk.projection_jitter();
                         sun_shadows->plan(
                             vk, shadow_view, sky.to_light, std::min(render::kShadowDistance, draw_view.far_plane),
-                            *zone_renderer, crowd ? crowd->actors.get() : nullptr, nullptr, lighting.wind, lighting);
+                            *zone_renderer, crowd ? crowd->actors.get() : nullptr, nullptr, lighting.wind, dt,
+                            lighting);
                     }
                     // After the sun shadows, whose set_shadows would drop the soft edges it asks for.
                     world_detail.update(lighting, ambient, camera.position, opts.scene.quality, outdoor, dt);
