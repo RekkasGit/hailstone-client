@@ -658,6 +658,7 @@ struct LuaUi::Impl {
     }
 
     void load_file(Script& s) {
+        const core::profile::Zone timed("load Lua script");
         if (callback_generations.contains(s.file)) clear_frame_shared(L);
         image_scopes.erase(s.tag);
         callback_generations[s.file]=std::make_shared<int>(0);
@@ -861,6 +862,7 @@ struct LuaUi::Impl {
     }
 
     void scan_folder(const std::string& tag, const fs::path& folder, bool force_all) {
+        const core::profile::Zone timed("scan Lua folder");
         apply_listing(tag, list_folder(tag, folder, bases, entries), force_all);
     }
 

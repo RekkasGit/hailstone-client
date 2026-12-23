@@ -723,6 +723,7 @@ std::uint32_t ActorRenderer::slot_for(const TextureRef& ref, MeshPlan& plan, Upl
     } else {
         // Read here: a default mesh, the model viewer's draws, or (after prepare_spawns waited its frames for it) a
         // texture another job claimed.
+        const core::profile::Zone timed("character texture on the spot");
         t = read_texture(*library_, ref, stream_actors_);
     }
     if (claims_) claims_->installed(key); // has its slot from here on: no job reads it again
@@ -2076,6 +2077,7 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
                 d.deferred_frame = current_render_frame_;
             }
             if (!d.applied && budget.may_start() && d.deferred_frame != current_render_frame_) {
+                const core::profile::Zone timed("new look");
                 ++stats_.dressed;
                 auto d0 = std::chrono::steady_clock::now();
                 const auto& ap = s.appearance;

@@ -13,6 +13,7 @@
 #include "core/addon_source.h"
 #include "core/build_info.h"
 #include "core/binary_header.h"
+#include "core/profile.h"
 #include "core/server_profile.h"
 #include "core/update_manifest.h"
 #include "core/version.h"
@@ -334,6 +335,7 @@ void ClientApp::update_addons() {
     // files move: the UI packs and ceilings are read again once they all have.
     const std::uint32_t serial = addons_ ? addons_->serial() : 0;
     if ((serial != addons_serial_ || addons_dirty_) && !(addons_ && addons_->moving())) {
+        const core::profile::Zone timed("add-ons changed");
         addons_serial_ = serial;
         upscaler_providers_.reset(); // an upscaler may have come or gone
         addons_dirty_ = false;
@@ -367,6 +369,7 @@ void ClientApp::update_addons() {
     for (const ServerProfile& p : login_view_.profiles)
         view_key += '\n' + p.id + ' ' + p.host + ' ' + std::to_string(p.port) + ' ' + p.index_id;
     if (!relist && addons_view_built_ && changes == addons_changes_ && view_key == addons_view_key_) return;
+    const core::profile::Zone timed("add-on lists");
     addons_view_built_ = true;
     addons_changes_ = changes;
     addons_view_key_ = std::move(view_key);

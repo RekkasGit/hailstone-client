@@ -1867,6 +1867,13 @@ tracy-capture -a 127.0.0.1 -o hailstone.tracy -s 30     # 30 seconds
 tracy-csvexport hailstone.tracy                         # each zone's count, mean, least and most; -g: the GPU's
 ```
 
+A build records only while a viewer is connected, so the first moments are missed even by one that waits already. To
+record the start whole, let the client wait for the viewer, here 20 seconds at most (60 is the most):
+
+```sh
+HAILSTONE_TRACY_WAIT=20 build/hailstone/hailstone
+```
+
 The viewer and the command line tools must be **version 0.15.1**, the version `cmake/Dependencies.cmake` pins; another
 one refuses the connection. A second client on the computer takes the next port (8087; `-p 8087`).
 
@@ -1885,6 +1892,16 @@ What the timeline shows:
 - **The load of a zone**: `zone load` and the steps in it (`zone files`, `smooth ground`, the zone renderer's, `navmesh`,
   `zone flora`, `sky` and more); the workers' `collision`; and what a character or an object waits for (`character
   dress`, `object textures`).
+- **A new look put up in play**: `new look`, in it `character texture on the spot` (a texture that has to be read there
+  and then; in it `character file` and `decode texture`), `mip levels`, `upload texture` and `upload buffer`. The same
+  names on the threads that prepare a look.
+- **Packets from the server**: each one's handling as `packet <kind>`, with the plugins' hooks on it. The names are
+  those of `net/opcodes_rof2.inc`; one that is not there, such as Hailstone's own, is `packet of another kind`. Never
+  what is in it.
+- **Waiting for the server**: a line of its own for each `wait: ...` (`net::server_wait`), from the frame it begins to
+  the one it ends, and a message with its length. The client works meanwhile too: what it did is in the zones below it.
+- **The start**: `client start`, `start add-ons`, `add-ons changed`, `add-on lists`, `scan Lua folder`, `load Lua
+  script` and `character select scene`.
 - **Jobs**: on each worker `parallel loop`, `background task` and the scene's recording jobs under their pass's name,
   and on the job threads (`flora growth`, `appearances`) each job. Threads have their names.
 - **Plots**: every frame section, one point each time it is timed (`frame_sections::add`, which `Timed` and `Lap` call).

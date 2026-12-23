@@ -1356,6 +1356,7 @@ const CharacterLibrary::TrackLoc* CharacterLibrary::track(const std::string& nam
 
 std::optional<std::vector<std::byte>> CharacterLibrary::read_file(std::string_view name,
                                                                 std::string_view item_archive) const {
+    const core::profile::Zone timed("character file");
     Lock lock(*mutex_);
     const std::size_t* index = files().find(lower(name));
     // An extension item model's texture (.blp): where it came from, for the log (--verbose).

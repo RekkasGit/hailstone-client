@@ -2,13 +2,18 @@
 #include "core/profile.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <limits>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <vector>
 
+#include <client/TracyProfiler.hpp> // for ConnectionId alone, which the C API does not have
 #include <tracy/TracyC.h>
 
 #include "core/build_info.h"
@@ -43,6 +48,28 @@ std::int64_t g_sampled_ns = 0;
 bool g_sampling = false;
 std::int64_t g_connected_ns = kNever; // when frame_mark first saw this viewer (the main thread's)
 
+std::uint64_t connection() { return tracy::GetProfiler().ConnectionId(); }
+
+constexpr const char* kWaitVariable = "HAILSTONE_TRACY_WAIT";
+constexpr int kLongestWaitSeconds = 60;
+constexpr auto kWaitStep = std::chrono::milliseconds(5);
+
+void wait_for_viewer() {
+    const char* text = std::getenv(kWaitVariable);
+    if (!text || !*text) return;
+    const char* const end = text + std::strlen(text);
+    int seconds = 0;
+    if (const auto r = std::from_chars(text, end, seconds); r.ec != std::errc{} || r.ptr != end || seconds < 0) {
+        log::warn("{}={} is not a number of seconds: not waiting for a Tracy viewer", kWaitVariable, text);
+        return;
+    }
+    const std::int64_t start = steady_ns();
+    const std::chrono::nanoseconds longest = std::chrono::seconds(std::min(seconds, kLongestWaitSeconds));
+    while (!connected() && steady_ns() - start < longest.count()) std::this_thread::sleep_for(kWaitStep);
+    log::info("{}: {} after {:.2f} s", kWaitVariable, connected() ? "a viewer connected" : "no viewer",
+              static_cast<double>(steady_ns() - start) * 1e-9);
+}
+
 } // namespace
 
 bool connected() { return ___tracy_connected() != 0; }
@@ -52,6 +79,7 @@ void log_start() {
               "to it and read what the client does. It is for a developer's own use: do not share it.");
     const std::string build = std::format("Hailstone {}", build_version());
     ___tracy_emit_message_appinfo(build.data(), build.size());
+    wait_for_viewer();
 }
 
 void frame_mark() {
@@ -133,6 +161,24 @@ Zone::~Zone() {
     zone.active = 1;
     zone.connectionId = connection_;
     ___tracy_emit_zone_end(zone);
+}
+
+void Period::set(const char* name) {
+    if (!name && !name_) return;
+    const bool viewer = connected();
+    const bool told = viewer && sent_ && connection_ == connection(); // Tracy fails on an end without its beginning
+    if (name == name_ && (told || !viewer)) return;
+    const std::int64_t now = steady_ns();
+    if (told) {
+        ___tracy_emit_frame_mark_end(name_);
+        message(Severity::Info, std::format("{}: {:.1f} ms", name_, static_cast<double>(now - start_ns_) * 1e-6));
+    }
+    if (name != name_) start_ns_ = now;
+    name_ = name;
+    sent_ = name && viewer;
+    if (!sent_) return;
+    connection_ = connection();
+    ___tracy_emit_frame_mark_start(name);
 }
 
 } // namespace hailstone::core::profile

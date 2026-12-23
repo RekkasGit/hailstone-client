@@ -87,6 +87,8 @@ void add_bench_gpu_passes(std::vector<BenchGpuPass>& totals, std::span<const ren
 
 int ClientApp::run() {
     if (quit_) return 0; // the asset-folder picker was quit: nothing else was set up
+    core::profile::Steps start_steps;
+    start_steps.next("start add-ons");
     // Check after Vulkan has loaded its layers, before the first frame or any frame timers.
     const auto overlays = loaded_overlays(platform::loaded_dll);
     if (!overlays.empty()) {
@@ -100,6 +102,7 @@ int ClientApp::run() {
     login_view_.version = build_version();
     start_updater();
     start_addons();
+    start_steps.end();
     auto last = Clock::now();
     auto start = last;
     DrawCadence cadence;
@@ -1449,6 +1452,8 @@ int run_client(ClientOptions& options, std::optional<platform::ScopedFileLock> r
         // (choose_asset_folder). On the heap: a Windows crash dump holds the threads' stacks, and the client's
         // members (the login fields, the session key) must not be in it.
         std::unique_ptr<client_internal::ClientApp> app;
+        core::profile::Steps start_steps;
+        start_steps.next("client start");
         try {
             app = std::make_unique<client_internal::ClientApp>(options);
         } catch (const render::RendererStartError& e) {
@@ -1458,6 +1463,7 @@ int run_client(ClientOptions& options, std::optional<platform::ScopedFileLock> r
             options.renderer = render::kDefaultRenderer;
             app = std::make_unique<client_internal::ClientApp>(options);
         }
+        start_steps.end();
         core::wipe(options.auto_password);
         core::wipe(options.login_launch.ticket);
         code = app->run();

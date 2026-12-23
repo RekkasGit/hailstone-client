@@ -16,6 +16,8 @@
 #include "core/frame_sections.h"
 #include "core/profile.h"
 #include "core/worker_pool.h"
+#include "net/game_connection.h"
+#include "net/opcodes.h"
 #include "render/gpu_timer.h"
 
 using namespace hailstone;
@@ -45,6 +47,7 @@ TEST_CASE("Profiler: a build without it holds nothing of it") {
     CHECK_FALSE(core::profile::connected());
     static_assert(std::is_empty_v<core::profile::Zone>);
     static_assert(std::is_empty_v<core::profile::Steps>);
+    static_assert(std::is_empty_v<core::profile::Period>);
     CHECK_FALSE(file_holds(runtime, kSymbol));
 #endif
 }
@@ -80,6 +83,29 @@ TEST_CASE("Profiler: the marks change nothing of what they time") {
         }
     });
     CHECK(sum == 4950);
+}
+
+TEST_CASE("Profiler: a packet's name has its kind and nothing else") {
+    using net::Op;
+    CHECK(std::string_view(net::packet_mark(net::to_wire(Op::ClientUpdate))) == "packet ClientUpdate");
+    CHECK(net::packet_mark(net::to_wire(Op::ClientUpdate)) == net::packet_mark(net::to_wire(Op::ClientUpdate)));
+    constexpr std::string_view kOther = "packet of another kind";
+    CHECK(net::packet_mark(0) == kOther);
+    CHECK(net::packet_mark(0xffff) == kOther);
+}
+
+TEST_CASE("Profiler: what the client waits for from the server") {
+    using net::ConnectionState;
+    for (const auto state : {ConnectionState::Idle, ConnectionState::CharacterSelect, ConnectionState::Creating,
+                             ConnectionState::InZone, ConnectionState::Camping, ConnectionState::Disconnected})
+        CHECK(net::server_wait(state) == nullptr);
+    CHECK(net::server_wait(ConnectionState::ZoneConnecting) == std::string_view("wait: zone server"));
+    core::profile::Period wait; // with no viewer connected none of this does anything
+    wait.set(net::server_wait(ConnectionState::ZoneConnecting));
+    wait.set(net::server_wait(ConnectionState::ZoneConnecting));
+    wait.set(net::server_wait(ConnectionState::ZoneEntering));
+    wait.set(nullptr);
+    wait.set(nullptr);
 }
 
 TEST_CASE("GPU times: ticks placed on the CPU's clock") {

@@ -20,7 +20,8 @@ inline constexpr bool kEnabled = true;
 // A viewer is connected: what a caller would only gather for it is worth gathering.
 bool connected();
 // Says in the log that this build has the profiler, and what that means for sharing it, and gives a viewer that
-// connects now or later the build's version. Once, at the start.
+// connects now or later the build's version. Once, at the start. With HAILSTONE_TRACY_WAIT=<seconds> in the environment
+// it then waits for a viewer, that long at most, so that the start is recorded too.
 void log_start();
 // One frame of the main loop ends and the next begins.
 void frame_mark();
@@ -65,6 +66,25 @@ private:
     std::optional<Zone> zone_;
 };
 
+// What lasts over many frames, too long for a zone: a line of its own on the timeline for each name, and a message with
+// its length at its end. One thread at a time.
+class Period {
+public:
+    Period() = default;
+    ~Period() { set(nullptr); }
+    Period(const Period&) = delete;
+    Period& operator=(const Period&) = delete;
+    // It is `name` (a literal, known by its address) from here on; null: nothing. Called each frame: the same name
+    // goes on, and begins again for a viewer that connected meanwhile.
+    void set(const char* name);
+
+private:
+    const char* name_ = nullptr;
+    std::int64_t start_ns_ = 0;
+    std::uint64_t connection_ = 0;
+    bool sent_ = false; // the viewer of connection_ was told the beginning
+};
+
 #else
 
 inline constexpr bool kEnabled = false;
@@ -91,6 +111,14 @@ class [[maybe_unused]] Steps {
 public:
     void next(const char*) {}
     void end() {}
+};
+
+class [[maybe_unused]] Period {
+public:
+    Period() = default;
+    Period(const Period&) = delete;
+    Period& operator=(const Period&) = delete;
+    void set(const char*) {}
 };
 
 #endif

@@ -28,6 +28,7 @@
 #include "core/zone_name.h"
 #include "core/log.h"
 #include "core/process_serial.h"
+#include "core/profile.h"
 #include "game/appearance.h"
 #include "game/appearance_data.h"
 #include "game/eye_control.h"
@@ -535,6 +536,7 @@ void GameConnection::update() {
             c.invalidate_character();
             // With no one drawing it, what only drawing takes goes as it came (ConnectionOptions::presentation).
             if (!was && !c.presenting_) c.let_presentation_go();
+            c.server_wait_.set(server_wait(c.state_));
         }
     } update_scope(*this);
     if (confirmation_ && confirmation_->expires_at != Clock::time_point{} &&
@@ -580,6 +582,7 @@ void GameConnection::update() {
         while (state_ != ConnectionState::Disconnected) {
             auto p = world_session_ ? world_session_->receive() : std::nullopt;
             if (!p) break;
+            const core::profile::Zone timed(core::profile::connected() ? packet_mark(p->opcode) : nullptr);
             if (!options_.hooks || options_.hooks->packet(plugin::Stream::World, plugin::Direction::In, *p) == plugin::Flow::Continue)
                 handle_world(*p);
             core::ui_revision::bump_game(); // (a plugin that took it may have acted on it)
@@ -652,6 +655,7 @@ void GameConnection::update() {
         while (state_ != ConnectionState::Disconnected) { // as the world's: nothing is handled after a failure
             auto p = zone_session_ ? zone_session_->receive() : std::nullopt;
             if (!p) break;
+            const core::profile::Zone timed(core::profile::connected() ? packet_mark(p->opcode) : nullptr);
             if (!options_.hooks || options_.hooks->packet(plugin::Stream::Zone, plugin::Direction::In, *p) == plugin::Flow::Continue)
                 handle_zone(*p);
             // What the HUD shows may have changed (core/ui_revision.h): the areas this packet's handler changes, for
