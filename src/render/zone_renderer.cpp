@@ -1,5 +1,6 @@
 #include "render/zone_renderer.h"
 #include "core/path_utf8.h"
+#include "core/worker_pool.h"
 #include "render/horizon_scenery.h"
 #include "render/zone_geometry.h"
 #include "render/ray_lighting.h"
@@ -7,6 +8,8 @@
 #include "render/object_renderer.h"
 #include "render/zone_visibility.h"
 #include "render/lighting_plus.h"
+#include "render/gpu_shared_cache.h"
+#include "render/texture_prepare.h"
 #include "render/zone_texture_stream.h"
 #include "render/zone_surface.h"
 #include "assets/zone_cell.h"
@@ -30,6 +33,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -115,6 +119,90 @@ static ZoneStreamLimits texture_stream_limits(VkContext& vk) {
         if (result.ec == std::errc{} && result.ptr == end) limit = std::uint64_t{mib} << 20;
     }
     return {vk.caps().max_image_2d, limit};
+}
+
+namespace {
+constexpr unsigned kZoneTextureThreads = 4;
+constexpr std::size_t kZoneTextureGroupImages = 8;
+constexpr std::size_t kZoneTextureGroupBytes = 24u * 1024 * 1024;
+
+// The largest full RGBA8 chain this image can turn into, so a group stays under its byte budget.
+std::size_t prepared_texture_bytes(const assets::Image& image) {
+    std::size_t bytes = 0;
+    std::uint32_t width = image.width, height = image.height;
+    if (width == 0 || height == 0) return 0;
+    for (;;) {
+        bytes += static_cast<std::size_t>(width) * height * 4;
+        if (width == 1 && height == 1) break;
+        width = std::max(1u, width / 2);
+        height = std::max(1u, height / 2);
+    }
+    return bytes;
+}
+
+// What ray lighting measures before the mip levels are prepared (ZoneTextureImage::ray_tint).
+unsigned zone_texture_tint(const assets::Image& image) {
+    unsigned tint = 0x808080;
+    if (image.mips.empty() || image.mips.size() > 32 || image.mips.back().size() > 16 ||
+        (std::max(image.width, image.height) >> (image.mips.size() - 1)) != 1)
+        return tint;
+    assets::Image pixel;
+    pixel.width = pixel.height = 1;
+    pixel.format = image.format;
+    pixel.mips.push_back(image.mips.back());
+    const auto rgb = assets::to_rgba8(pixel);
+    if (!rgb.mips.empty() && rgb.mips.front().size() >= 3) {
+        const auto& bytes = rgb.mips.front();
+        tint = unsigned(bytes[0]) | unsigned(bytes[1]) << 8 | unsigned(bytes[2]) << 16;
+    }
+    return tint;
+}
+
+bool zone_gpu_mips(VkContext& vk) {
+    const auto* cache = vk.gpu_shared_cache();
+    return vk.caps().srgb_mip_blit && !(cache && cache->active());
+}
+} // namespace
+
+void prepare_zone_texture_levels(std::span<ZoneTextureImage> images, bool gpu_mips, unsigned threads) {
+    if (threads == 0) threads = std::clamp(std::thread::hardware_concurrency() / 2, 1u, kZoneTextureThreads);
+    // An incomplete image goes up as the white fallback and its levels are never built.
+    std::vector<bool> complete(images.size(), false);
+    for (std::size_t i = 0; i < images.size(); ++i) {
+        complete[i] = texture_image_complete(images[i].image);
+        if (!images[i].levels_final) images[i].ray_tint = zone_texture_tint(images[i].image);
+    }
+    std::vector<std::optional<assets::Image>> prepared;
+    for (std::size_t first = 0; first < images.size();) {
+        std::size_t last = first, bytes = 0;
+        while (last < images.size() && last - first < kZoneTextureGroupImages) {
+            const std::size_t need = prepared_texture_bytes(images[last].image);
+            if (last > first && bytes + need > kZoneTextureGroupBytes) break;
+            bytes += need;
+            ++last;
+        }
+        const std::size_t count = last - first;
+        prepared.assign(count, std::nullopt);
+        auto prepare = [&](std::size_t begin, std::size_t end) {
+            for (std::size_t i = begin; i < end; ++i) {
+                if (!complete[first + i]) continue;
+                const ZoneTextureImage& texture = images[first + i];
+                prepared[i] = prepare_texture_image(texture.image, texture.use, gpu_mips);
+            }
+        };
+        if (threads <= 1 || count == 1) {
+            prepare(0, count);
+        } else {
+            core::WorkerPool pool(threads - 1);
+            pool.parallel_for(count, 1, prepare);
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            ZoneTextureImage& texture = images[first + i];
+            if (prepared[i]) texture.image = std::move(*prepared[i]);
+            texture.levels_final = complete[first + i] && texture.image.mips.size() > 1;
+        }
+        first = last;
+    }
 }
 
 void ZoneRenderer::PreparedDeleter::operator()(Prepared* p) const { delete p; }
@@ -227,7 +315,8 @@ void ZoneRenderer::upload(Prepared& p) {
     constexpr std::size_t kStagingBudget = 32u * 1024 * 1024;
     for (auto& i : p.images) {
         for (const auto& level : i.image.mips) texture_bytes += level.size();
-        textures_.push_back(upload.immutable_texture(i.image, i.use));
+        const TextureUse use = i.levels_final ? TextureUse::Data : i.use;
+        textures_.push_back(upload.immutable_texture(i.image, use));
         i.image = {}; // freed as it goes
         if (upload.staging_bytes() >= kStagingBudget) {
             upload.submit();
@@ -327,8 +416,8 @@ std::uint32_t zone_texture_layout_count(std::uint32_t textures, std::uint32_t ma
 
 ZoneRenderer::ZoneRenderer(VkContext& vk, const assets::Zone& zone, const std::filesystem::path& shader_dir,
                            const ZoneRenderOptions& options)
-    : ZoneRenderer(vk, prepare(zone, options, vk.caps().max_sampled_images, texture_stream_limits(vk)),
-                   shader_dir) {}
+    : ZoneRenderer(vk, prepare(zone, options, vk.caps().max_sampled_images, texture_stream_limits(vk),
+                               zone_gpu_mips(vk)), shader_dir) {}
 
 ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::filesystem::path& shader_dir)
     : ZoneRenderer(vk) {
@@ -353,24 +442,10 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
             std::vector<glm::vec4> vertices;
             for (const auto& d : p.draws) {
                 if (!casts_shadow(d) || d.moving || d.alpha_ref > 0 || d.lod.banded()) continue;
-                // Decode only a pre-existing 1x1 mip. Never read back from
-                // the GPU or expand a streaming texture for this estimate.
+                // The colour measured from the decoded image before its mip levels were prepared.
                 unsigned tint = 0x808080;
-                if (!d.frame_slots.empty() && d.frame_slots.front() < p.images.size()) {
-                    const auto& src = p.images[d.frame_slots.front()].image;
-                    if (!src.mips.empty() && src.mips.size() <= 32 && src.mips.back().size() <= 16 &&
-                        (std::max(src.width, src.height) >> (src.mips.size() - 1)) == 1) {
-                        assets::Image pixel;
-                        pixel.width = pixel.height = 1;
-                        pixel.format = src.format;
-                        pixel.mips.push_back(src.mips.back());
-                        const auto rgb = assets::to_rgba8(pixel);
-                        if (!rgb.mips.empty() && rgb.mips.front().size() >= 3) {
-                            const auto& bytes = rgb.mips.front();
-                            tint = unsigned(bytes[0]) | (unsigned(bytes[1]) << 8) | (unsigned(bytes[2]) << 16);
-                        }
-                    }
-                }
+                if (!d.frame_slots.empty() && d.frame_slots.front() < p.images.size())
+                    tint = p.images[d.frame_slots.front()].ray_tint;
                 for (unsigned c = d.first_chunk; c < d.first_chunk + d.chunk_count; ++c) {
                     const auto& chunk = p.chunks[c];
                     if (chunk.sways) continue;
@@ -512,9 +587,11 @@ ZoneRenderer::~ZoneRenderer() {
 }
 
 ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const ZoneRenderOptions& options,
-                                                std::uint32_t max_images, ZoneStreamLimits limits) {
+                                                std::uint32_t max_images, ZoneStreamLimits limits, bool gpu_mips) {
     PreparedPtr prepared(new Prepared);
     if (!build_zone(*prepared, zone, options, max_images, limits)) return nullptr;
+    prepare_zone_texture_levels(prepared->images, gpu_mips);
+    zone_build_mark("texture levels", prepared->started);
     return prepared;
 }
 

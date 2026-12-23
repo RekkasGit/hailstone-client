@@ -1647,6 +1647,12 @@ A texture shared through the broker ("Shared GPU textures" above) gets its colou
 (`render::prepare_immutable_texture_image`), since the broker's image is UNORM. Data images keep their ordinary mip
 recipe; BC formats the device lacks are decoded first.
 
+At a zone's load, `ZoneRenderer::prepare` calls `render::prepare_zone_texture_levels` once: the CPU chains are built
+there in groups of a few images on up to four worker threads (`core::WorkerPool`, as the opaque triangle order),
+before the main thread uploads them in slot order. An image whose levels are final goes up as `TextureUse::Data`.
+Opaque power-of-two colour images on a device that can blit an sRGB view, with no shared cache active, still leave
+their chain to the GPU.
+
 #### Textures: alpha and colour keys
 
 A material that never reads its texture's alpha (opaque, no alpha test: EQG `Opaque_*` classes and the classic opaque
@@ -2310,8 +2316,9 @@ order. After the merged shadow indices are appended, one remap puts vertices in 
 vertices. The zone's source meshes, collision and picking are unchanged.
 
 Before the chunks are built, vertices with the same 60 bytes become one (`first_equal_vertex`, on up to 4 threads
-split by the bytes' hash): Smooth Ground gives every source triangle vertices of its own. Sorted alpha draws keep
-theirs, as their chunks are cut by vertex number. The zone log gives the count before and after.
+split by the bytes' hash): Smooth Ground shares corners within a mesh only, so two meshes that meet hold the same
+ones, and other geometry repeats some too. Sorted alpha draws keep theirs, as their chunks are cut by vertex number.
+The zone log gives the count before and after.
 
 Sharing adds draws per material. The batching estimate keeps the original 80-byte vertex weight so the smaller
 GPU layout does not expand previously shared meshes. To keep small props in the merged batches, a model needs at least four copies
@@ -3585,6 +3592,13 @@ A zone with less than 250,000 square units of level ground gets none. The render
 non-scrolling ground material to draw the hills. When none qualifies, as in zones made entirely of heightmap
 tiles, it retains the measurements and skips the grid, erosion, cache access and distant mesh.
 
+The terrain is measured as the file has it, also where it is drawn smoothed: the land is the same with Smooth Ground on
+or off, and does not change with the way smoothed ground is cut.
+
+A large zone has hundreds of thousands of triangles to measure, so this, the grid below and the land's materials run on
+up to 4 threads (`render::horizon_threads`, at most half the hardware's), each on a run of the triangles, joined in
+order: the same bits on any number. The renderer frees the triangles as soon as the land stands.
+
 #### Horizon hills: the grid
 
 The terrain (less geometry more than 4000 units past the level ground) is laid on 64-unit squares. Terrain in a square
@@ -3877,8 +3891,12 @@ read it (`release_drawn_ground`); a later reader fails rather than use the coars
   of the ground that collision, feet and the server's spawn heights are measured on. Outlines change little; the
   shading changes most.
 - **Attributes:** UVs, vertex colours and detail passes are interpolated over the original triangle.
-- **Cost:** about 40 ms more on a large zone's load, and about 0.2 ms a frame (some 3.5 times the zone triangles,
-  mostly in the shadow cascades).
+- **Vertices:** triangles round a corner share its vertex where all of it agrees; of the file's own vertices only those
+  that a triangle left alone uses are taken over.
+- **Threads:** the normals, the edges and the cutting run on up to 4 threads (at most half the hardware's). The result
+  is the same bit for bit on any number.
+- **Cost:** in Jaggedpine Forest, the largest measured, 1.6 s more on the load (4.7 for 3.1 s), and 0.4 s in Umbral
+  Plains (2.4 for 2.1 s). 0.04 to 0.08 ms of GPU time a frame in both (Vulkan, an RX 7900 GRE at 3840x2053).
 
 `display.smooth_ground` (on by default, read as each zone loads) turns it off; the viewer takes
 `--no-smooth-ground`. The log says how many triangles were refined into how many.
@@ -3888,9 +3906,15 @@ read it (`release_drawn_ground`); a later reader fails rather than use the coars
 - An edge is curved only where exactly two ground triangles meet on it and agree on both corners' normals.
 - A crease, the ground's border and a seam with a wall or a cut-out stay the file's straight edge, uncut, so the
   refined ground meets the rest of the zone exactly.
-- A curved edge is cut into 2, 4 or 8 segments, so a segment cuts through the curve by at most about 0.05 units.
+- A curved edge is cut into 2, 3, 4, 6 or 8 segments, the fewest with which a segment cuts through the edge's curve by
+  at most about 0.1 units (`GroundRefineOptions::tolerance`). With the 1 unit offset 4 is the most in use.
 - A triangle takes the most of its edges' counts (or what its own bulge needs), S. Points whose weights are all at
-  least 1/S form a regular inner grid; each edge's samples are stitched to the grid's side along it.
+  least 1/S form a regular inner grid (for S = 2 and 3 the centre alone). Each edge's segments are stitched to the
+  nearest point of the grid's side along it, and at a corner the cut runs between the two edges' first samples where
+  that is the shorter way. Where all three edges have two segments there is no centre: four triangles between the
+  corners and the edges' middles.
+- How far the drawn ground lies off its curve, over one in a hundred of the zone's meshes: in Jaggedpine Forest at most
+  0.10 units for half of the cut triangles, 0.17 for 99 % and 0.25 for all; in Umbral Plains 0.12, 0.19 and 0.22.
 - An edge's samples are counted and evaluated from its lower welded corner, so both triangles on it make the same
   points bit for bit and no crack opens.
 
@@ -3902,7 +3926,7 @@ drawing it far away ("Far Smooth Ground is drawn coarser" above).
 | Level | What |
 |---|---|
 | 0 | as above |
-| 1 | every edge in half as many segments |
+| 1 | every edge in half as many segments (3 make 2) |
 | 2 | the file's own triangles |
 
 - A source triangle belongs to the 128-unit cell of its flat centroid, from its corners as the file has them
