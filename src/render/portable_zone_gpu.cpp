@@ -1,6 +1,7 @@
 #include "render/portable_zone_gpu.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <exception>
 #include <span>
@@ -92,6 +93,53 @@ std::optional<float> gpu_water_height(const PortableZone::Gpu& gpu, const glm::m
     return height;
 }
 
+namespace {
+
+// The zone's light pass (render/zone_light_pass.h), as ZoneRenderer::light_pass_ready and draw_light choose and draw
+// it, after the pre-pass's runs are planned: where it runs and the lamp light in view pays for it, the lit opaque runs
+// over the pre-pass are drawn once more into the light (kZonePassLight, at the option's rate) and read it
+// (kZonePassFetched). The triangles a pixel it would draw are the pre-pass's over the scene's pixels.
+void plan_light_pass(PortableZone::Gpu& gpu, const PortableZoneScene& s, const SceneLighting& lighting) {
+    auto& runs = gpu.runs;
+    auto& z = gpu.zone;
+    ZoneLightConditions frame;
+    frame.rate = s.zone_light;
+    frame.shading_rate = s.shades_coarse;
+    frame.samples = s.samples;
+    frame.depth_prepass = z.depth.count > 0;
+    frame.modern_lighting = s.modern;
+    frame.light_pays = true;
+    const std::uint64_t pixels = std::uint64_t{s.width} * s.height;
+    // Where the pass cannot run, the next frame it can starts from off.
+    if (!zone_light_pass_runs(frame) || !pixels || gpu.lit_runs.empty()) {
+        gpu.light_switch.reset();
+        return;
+    }
+    std::uint64_t triangles = 0;
+    for (std::uint32_t i = z.depth.first; i < z.depth.first + z.depth.count; ++i)
+        triangles += std::uint64_t{runs[i].index_count / 3} * runs[i].instance_count;
+    const float per_pixel = static_cast<float>(triangles) / static_cast<float>(pixels);
+    float needed = 0.0f;
+    const float work = zone_light_in_view(s.view_proj, gpu.build.particle_lamps.lights, lighting);
+    if (gpu.light_switch.weigh(work, per_pixel, std::chrono::steady_clock::now(), &needed))
+        log::info("zone light pass {}: {:.2f} lamps a pixel in view, {:.2f} needed",
+                  gpu.light_switch.pays ? "on" : "off", work, needed);
+    if (!gpu.light_switch.pays) return;
+    const auto first = static_cast<std::uint32_t>(runs.size());
+    for (const std::uint32_t i : gpu.lit_runs) {
+        runs[i].pass = rhi::kZonePassFetched;
+        rhi::ZoneRun light = runs[i];
+        light.pass = rhi::kZonePassLight;
+        runs.push_back(light);
+    }
+    z.light = {first, static_cast<std::uint32_t>(runs.size()) - first};
+    const FragmentSize size = zone_light_fragment_size(s.zone_light);
+    z.light_width = size.width;
+    z.light_height = size.height;
+}
+
+} // namespace
+
 const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) {
     if (!s.lighting) return nullptr;
     const auto& b = gpu.build;
@@ -134,6 +182,7 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
 
     auto& runs = gpu.runs;
     runs.clear();
+    gpu.lit_runs.clear();
     // Far Smooth Ground coarser, as ZoneRenderer draws it: the scene, the mirror and the sun's cascades take each
     // block's level (a kept cascade holds the level it was drawn with).
     choose_ground_levels(b.ground_cells, s.eye, s.view_proj, static_cast<float>(s.height), gpu.ground_limit,
@@ -158,6 +207,8 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
     const auto scene_run = [&](const ZoneDraw& d, const ZoneRun& r, std::uint32_t copies) {
         const ZonePush push = zone_push(d, zone_draw_flags(d, s.unlit, copies), ms, s.lod_scale, s.relief);
         const bool equal = prepass && zone_in_depth_prepass(d);
+        if (equal && !copies && zone_in_light_pass(d, s.unlit))
+            gpu.lit_runs.push_back(static_cast<std::uint32_t>(runs.size()));
         add(d, r, &push, sizeof(push),
             equal ? rhi::kZonePassEqual : static_cast<std::uint32_t>(zone_pipeline_pass(d, s.modern)));
         if (copies && d.liquid == ZoneLiquid::Water) water_copies = true;
@@ -198,6 +249,7 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
         z.depth = {first, static_cast<std::uint32_t>(runs.size()) - first};
         z.colour_after_opaque = zone_colour_after_opaque(true, gpu.blends_background) ? 1u : 0u;
     }
+    plan_light_pass(gpu, s, l);
 
     // The sun's cascades (ZoneRenderer::draw_shadow): the untextured casters, then the textured ones.
     for (std::size_t c = 0; c < cascades; ++c) {

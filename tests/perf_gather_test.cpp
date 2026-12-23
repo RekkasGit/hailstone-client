@@ -38,6 +38,16 @@ TEST_CASE("Perf gather: the steps, the module's passes left out only with a modu
     CHECK(actors->skip == render::rhi::kSkipActors);
 }
 
+TEST_CASE("Perf gather: a turned-over option goes off where it was on, else to its step's value") {
+    CHECK(app::perf_gather_value(app::kPerfGatherFlip, 1) == 0);
+    CHECK(app::perf_gather_value(app::kPerfGatherFlip, 0) == 1);
+    CHECK(app::perf_gather_value(-2, 2) == 0); // Coarse Lamp Light at 2 x 2: off
+    CHECK(app::perf_gather_value(-2, 1) == 0); // at 2 x 1: off
+    CHECK(app::perf_gather_value(-2, 0) == 2); // off: 2 x 2
+    CHECK(app::perf_gather_value(3, 0) == 3);  // a plain value as it is
+    CHECK(app::perf_gather_value(0, 1) == 0);
+}
+
 TEST_CASE("Perf gather: each step settles, is measured, and its sums become a row") {
     using Clock = app::PerfGather::Clock;
     using Event = app::PerfGather::Event;

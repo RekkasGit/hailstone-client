@@ -117,7 +117,7 @@ void ClientApp::update_perf_gather(std::chrono::steady_clock::time_point now, fl
         for (const auto& [name, value] : steps[index].options) {
             const auto v = saved(name);
             if (!v) continue; // an option this client does not have
-            set_display_option(name, value == kPerfGatherFlip ? (*v ? 0 : 1) : value);
+            set_display_option(name, perf_gather_value(value, *v));
             apply = apply || needs_apply(name);
         }
         if (apply) set_display_option("apply_graphics", 1);

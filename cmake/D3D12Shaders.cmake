@@ -113,9 +113,13 @@ function(hailstone_dx12_shaders target)
   # The zone (render/d3d12/zone_pipelines.inc), the same way: zone.frag's textures as an array of images
   # (HAILSTONE_ZONE_IMAGES) and one sampler, the classic scene's display values, its shadow comparisons at level zero.
   # Its constants as ZoneRenderer::create_pipelines sets them: 0 the opaque pass's coverage, 1 the scene's samples (a
-  # level of detail's fade shares them out in every pass); 2 and 3 (the light pass) stay off.
+  # level of detail's fade shares them out in every pass); 2 and 3 the light pass's (Coarse Lamp Light, one sample
+  # alone): kLightOnly in zone_light1, built from zone.frag without its sample mask (HAILSTONE_ZONE_LIGHT, as Vulkan's
+  # zone_light.frag: a shader that writes one is shaded at 1 x 1), and kLightFetched in zone_fetched1.
   hailstone_compile_shader(zone_portable.frag shaders/zone.frag -DHAILSTONE_ZONE_IMAGES=4096
                            -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1)
+  hailstone_compile_shader(zone_light_portable.frag shaders/zone.frag -DHAILSTONE_ZONE_IMAGES=4096
+                           -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1 -DHAILSTONE_ZONE_LIGHT=1)
   hailstone_compile_shader(zone_shadow_portable.frag shaders/zone_shadow.frag -DHAILSTONE_ZONE_IMAGES=4096)
   hailstone_compile_shader(zone_mirror_portable.frag shaders/zone_mirror.frag -DHAILSTONE_ZONE_IMAGES=4096)
   # The depth pre-pass's pixels (ZoneRenderer::draw_depth): zone_depth.frag with the zone's images, its coverage as
@@ -126,7 +130,9 @@ function(hailstone_dx12_shaders target)
                            -DHAILSTONE_ALL_ZONE_INPUTS=1)
   list(APPEND actor_entries
     "zone_vs zone.vert vs_5_1" "zone_shadow_vs zone_shadow.vert vs_5_1" "zone_mirror_vs zone_mirror.vert vs_5_1"
-    "zone_shadow_ps zone_shadow_portable.frag ps_5_1" "zone_mirror_ps zone_mirror_portable.frag ps_5_1")
+    "zone_shadow_ps zone_shadow_portable.frag ps_5_1" "zone_mirror_ps zone_mirror_portable.frag ps_5_1"
+    "zone_light1 zone_light_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_2=true /DSPIRV_CROSS_CONSTANT_ID_1=1"
+    "zone_fetched1 zone_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_3=true /DSPIRV_CROSS_CONSTANT_ID_1=1")
   # The world's objects (render/d3d12/object_pipelines.inc), the same way: object.frag's textures as an array of images
   # (HAILSTONE_OBJECT_IMAGES) and one sampler, the classic scene's display values, its shadow comparisons at level zero;
   # its constants as ObjectRenderer::create_pipelines sets them: 0 the opaque pass's coverage over 1, the scene's

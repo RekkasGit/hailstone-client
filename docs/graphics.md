@@ -100,7 +100,7 @@ What it leaves out or does more simply:
 
 | Area | With Direct3D 12 |
 | --- | --- |
-| Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light, no zone light pass. The depth pre-pass as with Vulkan ("Depth pre-pass") |
+| Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
 | Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
@@ -1520,6 +1520,19 @@ Lamp Light (either UI pack) switches it at once (the scene targets are made agai
   motion vertex shader's outputs unread. Upscaler add-ons and frame generation read only the scene's colour, depth,
   motion and masks, never the light target.
 - The GPU timer and captures have a "zone light" row and label, before "zone".
+- The Direct3D 12 module draws it the same way (rhi 29, `rhi::Zone::light`). The client decides it as Vulkan's
+  `ZoneRenderer::light_pass_ready` does, with the same rules and thresholds (`render/zone_light_pass.h`
+  `ZoneLightSwitch`, `render/zone_draw_plan.h` `zone_light_in_view`, shared with Vulkan), in
+  `render/portable_zone_gpu.cpp`: where the module's device sets a draw's shading rate (variable-rate shading
+  tier 1, `rhi::kShadesCoarse`), with one sample, the pre-pass and the modern lighting, it hands over the lit opaque
+  runs over the pre-pass once more as light runs (`rhi::kZonePassLight`, drawn with `zone_light1`, `zone.frag` built
+  with `HAILSTONE_ZONE_LIGHT` and `kLightOnly`) and marks the runs themselves `rhi::kZonePassFetched`
+  (`zone_fetched1`, `kLightFetched`). The triangles a pixel it would draw are the pre-pass's over the scene's pixels.
+  The module draws the light runs into an RGBA16F target of the scene's size (`ZoneLight`, made the first frame that
+  needs it, about 30 MB at 2560 x 1440), testing the scene's depth equal, at `RSSetShadingRate`'s 2 x 1 or 2 x 2,
+  right before the zone's colour (`d3d12/ring_passes.inc`); the colour pass reads it through the zone's shade table
+  (t1 space3). A frame where the module cannot draw it (more samples than one, its target not made) draws the readers
+  as the equal pass, working their light out themselves. The performance window shows it as "zone light".
 - At `1x1` the picture differs from the single pass only by the target's half floats: 1.5 % of the pixels by 1/255 in
   the Bazaar crowd scene, none by more. A 32-bit target gives the single pass's picture exactly, but costs 0.165 ms
   more in the colour pass at 4K, so the target stays RGBA16F.

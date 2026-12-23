@@ -306,6 +306,12 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             zone_scene.height = passes ? portable_effects_.scene_pixels(size.height) : size.height;
             zone_scene.classic_smooth = lighting_mode_ == render::LightingMode::SmoothClassic;
             zone_scene.depth_prepass = options.depth_prepass;
+            // Coarse Lamp Light, where the module shades at a coarse rate (rhi::kShadesCoarse) and with one sample.
+            zone_scene.zone_light = options.zone_light;
+            const auto* zone_module = display_.portable();
+            zone_scene.shades_coarse = zone_module && zone_module->shades_coarse();
+            zone_scene.samples = std::max(options.msaa, 1u);
+            zone_scene.width = passes ? portable_effects_.scene_pixels(size.width) : size.width;
         }
         render::PortableObjectsScene object_scene;
         if (object_parts) {

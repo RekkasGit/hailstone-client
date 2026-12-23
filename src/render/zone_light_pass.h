@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -155,5 +156,30 @@ inline bool zone_light_pays(float light_work, bool running, float triangles_per_
     if (since_switch < kZoneLightHoldSeconds) return running;
     return light_work >= zone_light_needed(triangles_per_pixel, running);
 }
+
+// The choice zone_light_pays makes, kept from frame to frame (the Vulkan renderer's ZoneRenderer::light_pass_ready,
+// the Direct3D 12 module's planner, render/portable_zone_gpu.cpp): whether the pass runs, the lamp light it last
+// weighed and when the choice last changed. Where the pass cannot run at all, reset(): the next frame it can starts
+// from off and must reach the upper threshold.
+struct ZoneLightSwitch {
+    using Clock = std::chrono::steady_clock;
+    bool pays = false;
+    float work = 0.0f;
+    Clock::time_point switched{};
+
+    // Weighs a frame's light (zone_light_work) over `triangles_per_pixel`; true when the choice changed. `needed`:
+    // what the last choice needed (zone_light_needed), for the log.
+    bool weigh(float light_work, float triangles_per_pixel, Clock::time_point now, float* needed = nullptr) {
+        work = light_work;
+        if (needed) *needed = zone_light_needed(triangles_per_pixel, pays);
+        const float since = std::chrono::duration<float>(now - switched).count();
+        const bool next = zone_light_pays(light_work, pays, triangles_per_pixel, since);
+        if (next == pays) return false;
+        pays = next;
+        switched = now;
+        return true;
+    }
+    void reset() { pays = false; }
+};
 
 } // namespace hailstone::render

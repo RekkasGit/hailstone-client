@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 28; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 29; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -248,8 +248,13 @@ struct ZoneRange {
     std::uint32_t first = 0, count = 0; // into Zone::runs
 };
 // The depth pre-pass's runs (Zone::depth: zone_depth.frag, no colour; with no pixel shader where it would keep every
-// pixel), and an opaque run over it (zone.frag testing depth equal, writing none).
-inline constexpr std::uint32_t kZonePassDepth = 3, kZonePassDepthSolid = 4, kZonePassEqual = 5, kZonePasses = 6;
+// pixel), and an opaque run over it (zone.frag testing depth equal, writing none). The zone's light pass
+// (render/zone_light_pass.h, Zone::light): a light run (zone_light.frag, zone.frag's kLightOnly: its light without
+// the sun's direct term into the light target, testing depth equal, at the coarse rate), and an opaque run over the
+// pre-pass that reads it (zone.frag's kLightFetched, as kZonePassEqual otherwise). A module that drew no light pass
+// this frame draws a kZonePassFetched run as kZonePassEqual.
+inline constexpr std::uint32_t kZonePassDepth = 3, kZonePassDepthSolid = 4, kZonePassEqual = 5, kZonePassLight = 6,
+                               kZonePassFetched = 7, kZonePasses = 8;
 // A sun cascade's casters (zone_shadow.vert reads the cascade's matrix from the scene block, push tex2.w its number),
 // drawn into the shadow atlas within its scissor (top-left atlas pixels), as Actors::cascades.
 struct ZoneCascade {
@@ -298,6 +303,11 @@ struct Zone {
     // equal test fails where something nearer covers them), else at opaque_at after the depth.
     ZoneRange depth;
     std::uint32_t colour_after_opaque = 0;
+    // The zone's light pass (kZonePassLight runs), by a device with kShadesCoarse, over the pre-pass with one sample:
+    // drawn after the depth, right before the opaque runs, each fragment light_width x light_height pixels (1 or 2
+    // each; 0 with no light runs). The opaque runs it lit are kZonePassFetched.
+    ZoneRange light;
+    std::uint32_t light_width = 0, light_height = 0;
     // The sun's shadow (with Effects::shadow_size) and the reflection (with Frame::effects).
     ZoneCascade cascades[kMaxCascades]{};
     std::uint32_t cascade_count = 0;
@@ -503,7 +513,12 @@ struct Device {
     // frame, as Vulkan waits for its frame in flight and the swap chain's image; submit then does not block on the
     // display.
     void (*wait_frame)(void*) = nullptr;
+    // What this device can do beyond what every one does (kShadesCoarse), set when it is made.
+    std::uint32_t abilities = 0;
 };
+// The device sets a draw's shading rate (Direct3D 12's variable-rate shading, tier 1), 2 x 1 and 2 x 2: the host may
+// give it the zone's light pass (Zone::light).
+inline constexpr std::uint32_t kShadesCoarse = 1;
 
 // What the host opens the window for. It does so before the device exists.
 enum class Surface : std::uint32_t { Native, OpenGL };

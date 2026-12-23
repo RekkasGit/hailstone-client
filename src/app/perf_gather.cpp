@@ -19,7 +19,7 @@ std::vector<PerfGatherStep> perf_gather_steps(bool module) {
         {"Ambient occlusion: off", {{"ao", 0}}, 0, false},
         {"Sun shadows: off", {{"shadows", 0}}, 0, false},
         {"Lamp shadows: none", {{"light_shadows", 0}}, 0, false},
-        {"Coarse Lamp Light: 2 x 2", {{"zone_light", 2}}, 0, false},
+        {"Coarse Lamp Light: turned over (off, 2 x 2)", {{"zone_light", -2}}, 0, false},
         {"Classic lighting", {{"lighting", 0}}, 0, false},
     };
     if (module) {

@@ -16,6 +16,7 @@
 
 #include "render/culling.h"
 #include "render/lod_bands.h"
+#include "render/scene_lighting.h"
 #include "render/shadows.h"
 #include "render/zone_build.h"
 
@@ -228,6 +229,17 @@ inline LodPick zone_shadow_lod(std::uint32_t layer) {
 // A shadow draw's push block: the layer, and a textured draw's texture at `texture_ms` and its alpha test (`d` null:
 // the untextured casters).
 ZonePush zone_shadow_push(const ZoneDraw* d, std::uint32_t layer, std::uint64_t texture_ms);
+
+// The lamp light the zone's light pass would move in a frame (render/zone_light_pass.h zone_light_work): the zone's
+// lamps (`lamps`, the grid's) and the dynamic lights the shaders loop over (`lighting`'s first params.z) that reach
+// into `view_proj`'s frustum, each by the share of the screen its sphere can cover (sphere_screen_share).
+float zone_light_in_view(const glm::mat4& view_proj, std::span<const assets::PointLight> lamps,
+                         const SceneLighting& lighting);
+// Whether a draw over the pre-pass is in the light pass, and so reads its light in its colour pass (as
+// ZoneRenderer::in_light_pass, for a draw the pre-pass drew this frame): lit, and not in the full-bright view.
+inline bool zone_in_light_pass(const ZoneDraw& d, bool unlit) {
+    return zone_in_depth_prepass(d) && d.lit && !unlit;
+}
 
 // The sun casters' chunks that move (an animated object's, bounds spanning its poses) or sway in the wind: a kept
 // cascade whose view holds one is busy (docs/graphics.md "Culling: kept sun cascades").

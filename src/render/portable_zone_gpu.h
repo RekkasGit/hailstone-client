@@ -71,6 +71,10 @@ struct PortableZone::Gpu {
     std::vector<std::vector<glm::mat4>> poses;
     std::vector<glm::vec4> lamp_constants;
     std::vector<rhi::ZoneRun> runs;
+    // The opaque runs over the pre-pass the light pass would light (zone_in_light_pass), by their place in `runs`, and
+    // its choice from frame to frame (ZoneRenderer::light_pass_ready's).
+    std::vector<std::uint32_t> lit_runs;
+    ZoneLightSwitch light_switch;
     std::vector<const ZoneDraw*> order;
     std::vector<ZoneAlphaChunk> alpha;
     rhi::Zone zone{};

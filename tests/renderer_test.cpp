@@ -114,6 +114,7 @@ struct Recorder {
     Buffer raw_buffer{};
     bool images = false; // offers Device::image
     std::uint32_t features = kDrawsActors | kDrawsZone | kDrawsObjects; // Backend::features
+    std::uint32_t abilities = 0; // Device::abilities
     int image_calls = 0;
     TextureFormat image_format{};
     std::uint32_t image_width = 0;
@@ -251,6 +252,7 @@ struct Recorder {
         };
         if (r.images) r.device.image = image_call;
         if (r.waits_for_frames) r.device.wait_frame = [](void* p) { ++static_cast<Recorder*>(p)->frame_waits; };
+        r.device.abilities = r.abilities;
         return &r.device;
     }
 
@@ -2527,6 +2529,121 @@ TEST_CASE("Portable renderer zone: a module that draws the zone gets the Vulkan 
         CHECK(z->depth.count == 0);
         CHECK(z->colour_after_opaque == 0);
         CHECK(z->runs[z->opaque.first].pass == 0);
+    }
+}
+
+TEST_CASE("Portable renderer zone: Coarse Lamp Light lights the pre-pass's lit runs once more, read by their colour") {
+    Recorder r;
+    r.abilities = kShadesCoarse;
+    auto renderer = r.open();
+    CHECK(renderer.shades_coarse());
+    assets::Zone zone;
+    auto floor = panel(0.25f);
+    floor.materials[0].frames = {"floor.bmp"}; // absent from the zone: slot 0 drawn
+    zone.terrain.push_back(floor);
+    // Lamps whose spheres hold the whole view: each covers the screen, so the lamp light in view pays for the pass.
+    for (int i = 0; i < 4; ++i) zone.lights.push_back({glm::vec3(0.0f), glm::vec3(1.0f), 100.0f});
+    const render::ZoneRenderOptions options;
+    render::PortableZone scene(renderer, zone, &options);
+    REQUIRE(scene.draws_itself());
+    std::vector<Draw> draws{upload(renderer)};
+
+    render::SceneLighting lighting{};
+    lighting.params.x = 1.0f;
+    render::PortableZoneScene frame;
+    frame.lighting = &lighting;
+    frame.eye = glm::vec3(0, 0, -1);
+    frame.translucent_at = 1;
+    frame.modern = true;
+    frame.depth_prepass = true;
+    frame.zone_light = render::ZoneLightRate::Quad;
+    frame.shades_coarse = true;
+    frame.width = frame.height = 64;
+    Effects fx{};
+    SUBCASE("the light runs after the depth, their readers among the opaque runs") {
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        REQUIRE(z->depth.count == 1);
+        REQUIRE(z->opaque.count == 1);
+        REQUIRE(z->light.count == 1);
+        const auto& light = z->runs[z->light.first];
+        const auto& colour = z->runs[z->opaque.first];
+        CHECK(light.pass == kZonePassLight);
+        CHECK(colour.pass == kZonePassFetched);
+        CHECK(light.index_count == colour.index_count);
+        CHECK(std::equal(std::begin(light.push), std::end(light.push), std::begin(colour.push)));
+        CHECK(z->light_width == 2);
+        CHECK(z->light_height == 2);
+        REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+        REQUIRE(r.zone);
+        CHECK(r.zone->light.count == 1);
+        // The host refuses a light run elsewhere, a reader without a light pass, a light pass without its rate, and
+        // one for a module that cannot shade coarsely.
+        auto bad = *z;
+        auto runs = std::vector<ZoneRun>(z->runs, z->runs + z->run_count);
+        bad.runs = runs.data();
+        const auto refused = [&] {
+            CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, &bad),
+                            std::invalid_argument);
+        };
+        runs[z->opaque.first].pass = kZonePassLight;
+        refused();
+        runs[z->opaque.first].pass = kZonePassFetched;
+        runs[z->light.first].pass = kZonePassEqual;
+        refused();
+        runs[z->light.first].pass = kZonePassLight;
+        bad.light_width = 0;
+        refused();
+        bad.light_width = 3;
+        refused();
+        bad.light_width = 2;
+        bad.light = {};
+        refused(); // its reader is left
+        bad.light = z->light;
+        REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, &bad));
+    }
+    SUBCASE("none where it cannot run or does not pay") {
+        const auto none = [&] {
+            const auto* z = scene.finish(frame);
+            REQUIRE(z);
+            CHECK(z->light.count == 0);
+            CHECK(z->light_width == 0);
+            CHECK(z->runs[z->opaque.first].pass == kZonePassEqual);
+        };
+        frame.zone_light = render::ZoneLightRate::Off;
+        none();
+        frame.zone_light = render::ZoneLightRate::Quad;
+        frame.shades_coarse = false;
+        none();
+        frame.shades_coarse = true;
+        frame.samples = 4;
+        none();
+        frame.samples = 1;
+        frame.depth_prepass = false;
+        {
+            const auto* z = scene.finish(frame);
+            REQUIRE(z);
+            CHECK(z->light.count == 0);
+            CHECK(z->runs[z->opaque.first].pass == 0);
+        }
+        frame.depth_prepass = true;
+        frame.unlit = true; // the full-bright view: nothing lit
+        none();
+    }
+    SUBCASE("a module that cannot shade coarsely is never given it") {
+        Recorder plain;
+        auto without = plain.open();
+        CHECK_FALSE(without.shades_coarse());
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        REQUIRE(z->light.count == 1);
+        render::PortableZone other(without, zone, &options);
+        std::vector<Draw> plain_draws{upload(without)};
+        const auto* planned = other.finish(frame); // the planner trusts the scene's shades_coarse
+        REQUIRE(planned);
+        REQUIRE(planned->light.count == 1);
+        CHECK_THROWS_AS(without.present(64, 64, plain_draws, clear, {}, &fx, nullptr, nullptr, nullptr, planned),
+                        std::invalid_argument);
     }
 }
 

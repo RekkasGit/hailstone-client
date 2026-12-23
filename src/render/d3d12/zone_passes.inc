@@ -36,6 +36,8 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
         !z->textures || !z->texture_count || z->texture_count > Zone::kMaxTextures || z->opaque_at > frame.count ||
         z->translucent_at > frame.count || z->opaque_at > z->translucent_at || !range(z->opaque) ||
         !range(z->translucent) || !range(z->mirror) || !range(z->depth) || z->colour_after_opaque > 1 ||
+        !range(z->light) || z->light_width > 2 || z->light_height > 2 ||
+        (z->light.count && (!z->light_width || !z->light_height || !z->depth.count)) ||
         (z->depth.count && !frame.effects) || z->cascade_count > Zone::kMaxCascades ||
         (z->mirror.count && !frame.effects) || z->mirror_slot >= z->texture_count ||
         (z->cascade_count && (!frame.effects || !frame.effects->shadow_size || !z->caster_scene ||
@@ -65,9 +67,38 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     }
 
     const bool modern = frame.effects != nullptr;
+    // Coarse Lamp Light (rhi::Zone::light): with one sample, the modern lighting and the device's coarse rate, into
+    // ZoneLight (the scene's size, RGBA16F: about 30 MB at 2560 x 1440), made the first frame that draws it. Without
+    // it the light's readers draw as the equal pass, working their light out themselves.
+    zone_light_ready_ = false;
+    if (z->light.count && shades_coarse_ && samples == 1 && modern && !zone_light_failed_) {
+        auto& light = post_.images[ZoneLight];
+        if (!light.image) {
+            auto desc = image_desc(width_, height_, kHdr);
+            desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            light.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+                                   true);
+            if (light.image) {
+                light.attachment = attachment(rtv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kFrames + 3 + ZoneLight);
+                device_->CreateRenderTargetView(light.image.Get(), nullptr, light.attachment);
+            } else {
+                zone_light_failed_ = true; // Retry after resize.
+            }
+        }
+        zone_light_ready_ = light.image != nullptr;
+        const bool wide = z->light_width > 1, tall = z->light_height > 1;
+        zone_light_rate_ = wide && tall ? D3D12_SHADING_RATE_2X2
+                           : wide       ? D3D12_SHADING_RATE_2X1
+                           : tall       ? D3D12_SHADING_RATE_1X2
+                                        : D3D12_SHADING_RATE_1X1;
+    }
     for (const auto* r : {&z->opaque, &z->translucent, &z->depth})
         for (UINT i = r->first; i < r->first + r->count; ++i)
-            zone_pipelines_.ensure(device_.Get(), z->runs[i].pass, modern, samples, ZonePipelines::cull(z->runs[i]));
+            zone_pipelines_.ensure(device_.Get(), zone_run_pass(z->runs[i]), modern, samples,
+                                   ZonePipelines::cull(z->runs[i]));
+    if (zone_light_ready_)
+        for (UINT i = z->light.first; i < z->light.first + z->light.count; ++i)
+            zone_pipelines_.ensure(device_.Get(), kZonePassLight, true, 1, ZonePipelines::cull(z->runs[i]));
     if (z->cascade_count) zone_pipelines_.ensure_shadow(device_.Get());
     for (UINT i = z->mirror.first; i < z->mirror.first + z->mirror.count; ++i)
         zone_pipelines_.ensure_mirror(device_.Get(), ZonePipelines::cull(z->runs[i]));
@@ -164,11 +195,12 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     image_view(z->water_copies ? post_.images[ZoneDepth].image.Get() : nullptr, DXGI_FORMAT_R32_FLOAT, copies + 2, false);
     image_view(nullptr, DXGI_FORMAT_R32_FLOAT, copies + 3, true);
     image_view(nullptr, DXGI_FORMAT_R32_FLOAT, copies + 4, true);
-    // t0, t1 space3: the clouds' shade (the sky pass's, when it has one) and the light pass's light (never read).
+    // t0, t1 space3: the clouds' shade (the sky pass's, when it has one) and the light pass's light (read by its
+    // readers, kZonePassFetched; a null view without it).
     const UINT shade = copies + ZonePipelines::kCopyViews;
     ID3D12Resource* clouds = sky_.volume ? sky_.images[Shade].Get() : nullptr;
     image_view(clouds, clouds ? clouds->GetDesc().Format : kColor, shade, false);
-    image_view(nullptr, kHdr, shade + 1, false);
+    image_view(zone_light_ready_ ? post_.images[ZoneLight].image.Get() : nullptr, kHdr, shade + 1, false);
 
     // The textures: this slot's table, its entries made again where the host's slots changed since its last frame.
     auto& made = zone_images_[index];
@@ -250,7 +282,8 @@ void Renderer::draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipel
         const UINT culling = ZonePipelines::cull(run);
         auto* program = pipeline ? pipeline
                         : mirror ? zone_pipelines_.mirror[culling].Get()
-                                 : zone_pipelines_.programs[ZonePipelines::slot(run.pass, modern, samples, culling)]
+                                 : zone_pipelines_.programs[ZonePipelines::slot(zone_run_pass(run), modern, samples,
+                                                                                culling)]
                                        .Get();
         if (program != bound) {
             cmd->SetPipelineState(program);
@@ -272,6 +305,25 @@ void Renderer::draw_zone(const ZoneRange& range) {
     cmd->OMSetRenderTargets(1, &bind.color, FALSE, &bind.depth->attachment);
     bind_zone(*bind.slot, false);
     draw_zone_runs(range, nullptr, bind.modern, bind.samples);
+}
+
+// The zone's light pass (rhi::Zone::light; Vulkan's ZoneRenderer::draw_light), over the pre-pass and right before the
+// zone's colour: the lit runs' light without the sun's direct term into ZoneLight, testing the scene's depth equal, at
+// the frame's coarse rate (a draw's shading rate, variable-rate shading tier 1), then the rate back at 1 x 1 for what
+// this list records next. The scene's colour pass reads it at its pixel (kZonePassFetched).
+void Renderer::draw_zone_light(const ZoneRange& range) {
+    auto* cmd = list();
+    const auto& bind = scene_bind_;
+    const D3D12_VIEWPORT viewport{0, 0, static_cast<float>(width_), static_cast<float>(height_), 0, 1};
+    const D3D12_RECT full{0, 0, static_cast<LONG>(width_), static_cast<LONG>(height_)};
+    cmd->RSSetViewports(1, &viewport);
+    cmd->RSSetScissorRects(1, &full);
+    cmd->OMSetRenderTargets(1, &post_.images[ZoneLight].attachment, FALSE, &bind.depth->attachment);
+    bind_zone(*bind.slot, false);
+    ComPtr<ID3D12GraphicsCommandList5> rated;
+    if (SUCCEEDED(cmd->QueryInterface(IID_PPV_ARGS(&rated)))) rated->RSSetShadingRate(zone_light_rate_, nullptr);
+    draw_zone_runs(range, nullptr, true, 1);
+    if (rated) rated->RSSetShadingRate(D3D12_SHADING_RATE_1X1, nullptr);
 }
 
 // The copies of the opaque scene the water reads, before the translucent draws: the colour (the multisampled

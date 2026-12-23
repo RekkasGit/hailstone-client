@@ -22,8 +22,11 @@
 
 namespace hailstone::app {
 
-// An option's value that turns over the run's own (an on/off option off where it was on, and on where it was off).
+// An option's value that turns over the run's own: off where it was on, and on where it was off. A negative value -n
+// turns it over to n (kPerfGatherFlip: to 1; a choice of several, as Coarse Lamp Light's 2 x 2, to its own).
 inline constexpr int kPerfGatherFlip = -1;
+// The value a step's `value` gives an option whose run's own value is `own`.
+inline int perf_gather_value(int value, int own) { return value < 0 ? (own ? 0 : -value) : value; }
 
 struct PerfGatherStep {
     std::string name;

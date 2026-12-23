@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "render/material_state.h"
+#include "render/zone_light_pass.h"
 #include "render/zone_surface.h"
 
 namespace hailstone::render {
@@ -87,6 +88,26 @@ ZonePush zone_shadow_push(const ZoneDraw* d, std::uint32_t layer, std::uint64_t 
         pc.params = glm::vec4(d->alpha_ref, 1.0f, 0.0f, 0.0f);
     }
     return pc;
+}
+
+float zone_light_in_view(const glm::mat4& view_proj, std::span<const assets::PointLight> lamps,
+                         const SceneLighting& lighting) {
+    const Frustum frustum = frustum_from(view_proj);
+    const auto share = [&](const glm::vec3& at, float radius) {
+        const bool reaches = radius > 0.0f && box_in_frustum(frustum, sphere_box(at, radius));
+        return reaches ? sphere_screen_share(view_proj, at, radius) : 0.0f;
+    };
+    float lamp_share = 0.0f;
+    for (const assets::PointLight& lamp : lamps) lamp_share += share(lamp.position, lamp.radius);
+    // The dynamic lights the shaders loop over (SceneLighting::params.z).
+    const auto dynamic = std::min(static_cast<std::size_t>(std::max(lighting.params.z, 0.0f) + 0.5f),
+                                  lighting.lights.size());
+    float dynamic_share = 0.0f;
+    for (std::size_t i = 0; i < dynamic; ++i) {
+        const glm::vec4& light = lighting.lights[i].position_radius;
+        dynamic_share += share(glm::vec3(light), light.w);
+    }
+    return zone_light_work(lamp_share, dynamic_share);
 }
 
 bool zone_mirror_height(std::span<const ZoneDraw* const> water, std::span<const ZoneChunk> chunks,

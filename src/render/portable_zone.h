@@ -11,6 +11,7 @@
 #include "game/view_distance.h"
 #include "render/portable_effects.h"
 #include "render/rhi.h"
+#include "render/zone_light_pass.h"
 
 namespace hailstone::game { struct SceneLight; }
 namespace hailstone::assets { struct Zone; }
@@ -51,6 +52,13 @@ struct PortableZoneScene {
     // The scene's height in rendered pixels (PortableEffects::scene_pixels), for the ground's levels
     // (render/ground_levels.h); 0 draws level 0 everywhere.
     std::uint32_t height = 0;
+    // The zone's light pass (render/zone_light_pass.h, rhi::Zone::light), as ZoneRenderer::light_pass_ready decides
+    // it: the option's rate (SceneOptions::zone_light), the device's coarse shading (Renderer::shades_coarse), the
+    // scene's samples, and its width in rendered pixels, with `height` the pixels the pre-pass's triangles cover.
+    ZoneLightRate zone_light = ZoneLightRate::Off;
+    bool shades_coarse = false;
+    std::uint32_t samples = 1;
+    std::uint32_t width = 0;
 };
 
 // Convert the client's reverse depth projection to the RHI clip volume.

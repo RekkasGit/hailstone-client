@@ -400,7 +400,7 @@ struct Renderer::State {
 
     // Whether `z` is a frame's zone the device can draw: its buffers and textures live and of their kinds, its runs'
     // indices, vertices and instances in their buffers, its blocks and ranges within their limits.
-    bool valid(const rhi::Zone& z, std::size_t draws, const rhi::Effects* effects) const {
+    bool valid(const rhi::Zone& z, std::size_t draws, const rhi::Effects* effects, bool shades_coarse) const {
         using Z = rhi::Zone;
         const auto buffer = [&](rhi::Buffer b, rhi::BufferKind kind) -> const Resource* {
             const auto it = resources.find(b.id);
@@ -415,7 +415,10 @@ struct Renderer::State {
             (z.motions && (!z.motion_bytes || z.motion_bytes % 16)) || !z.textures || !z.texture_count ||
             z.texture_count > Z::kMaxTextures || z.opaque_at > draws || z.translucent_at > draws ||
             z.opaque_at > z.translucent_at || !range(z.opaque) || !range(z.translucent) || !range(z.mirror) ||
-            !range(z.depth) || z.colour_after_opaque > 1 || (z.depth.count && !effects) || z.water_copies > 1 || z.cascade_count > Z::kMaxCascades || (z.mirror.count && !effects) ||
+            !range(z.depth) || z.colour_after_opaque > 1 || !range(z.light) || z.light_width > 2 ||
+            z.light_height > 2 || (z.light.count != 0) != (z.light_width != 0) ||
+            (z.light.count != 0) != (z.light_height != 0) ||
+            (z.light.count && (!shades_coarse || !z.depth.count)) || (z.depth.count && !effects) || z.water_copies > 1 || z.cascade_count > Z::kMaxCascades || (z.mirror.count && !effects) ||
             z.mirror_slot >= z.texture_count || (z.cascade_count && (!effects || !effects->shadow_size)) ||
             (z.cascade_count && (!z.caster_scene || !z.caster_scene_bytes || z.caster_scene_bytes % 16 ||
                                  z.caster_scene_bytes > Z::kMaxSceneBytes)))
@@ -456,15 +459,21 @@ struct Renderer::State {
                 }
             }
         }
-        // The pre-pass's runs draw depth alone, and only they; a scene's run draws colour.
-        const auto passes = [&](const rhi::ZoneRange& r, bool depth) {
+        // The pre-pass's runs draw depth alone, and only they; the light pass's its light alone, and only they; a
+        // scene's run draws colour, the light pass's reader only among the opaque runs and only with a light pass.
+        enum class Kind { Depth, Light, Opaque, Translucent };
+        const auto passes = [&](const rhi::ZoneRange& r, Kind kind) {
             for (std::uint32_t i = r.first; i < r.first + r.count; ++i) {
                 const auto pass = z.runs[i].pass;
-                if ((pass == rhi::kZonePassDepth || pass == rhi::kZonePassDepthSolid) != depth) return false;
+                if ((pass == rhi::kZonePassDepth || pass == rhi::kZonePassDepthSolid) != (kind == Kind::Depth) ||
+                    (pass == rhi::kZonePassLight) != (kind == Kind::Light) ||
+                    (pass == rhi::kZonePassFetched && (kind != Kind::Opaque || !z.light.count)))
+                    return false;
             }
             return true;
         };
-        return passes(z.depth, true) && passes(z.opaque, false) && passes(z.translucent, false);
+        return passes(z.depth, Kind::Depth) && passes(z.light, Kind::Light) && passes(z.opaque, Kind::Opaque) &&
+               passes(z.translucent, Kind::Translucent);
     }
 
     // The objects' parts, buffers and textures, as the device names them, after the checks present made.
@@ -633,6 +642,9 @@ bool Renderer::draws_zone() const { return (state_->backend.features & rhi::kDra
 bool Renderer::draws_objects() const { return (state_->backend.features & rhi::kDrawsObjects) != 0; }
 bool Renderer::draws_particles() const { return (state_->backend.features & rhi::kDrawsParticles) != 0; }
 bool Renderer::caches_hud() const { return (state_->backend.features & rhi::kCachesHud) != 0; }
+bool Renderer::shades_coarse() const {
+    return state_->device && (state_->device->abilities & rhi::kShadesCoarse) != 0;
+}
 bool Renderer::hud_cache_valid() const { return state_->hud_valid; }
 void Renderer::invalidate_hud_cache() { state_->hud_valid = false; }
 PresentStats Renderer::take_present_stats() { return std::exchange(state_->presents, {}); }
@@ -821,7 +833,7 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
     }
     if (actors && actors->part_count && (!draws_actors() || !s.valid(*actors, draws.size(), effects)))
         throw std::invalid_argument("Invalid renderer actors");
-    if (zone && zone->run_count && (!draws_zone() || !s.valid(*zone, draws.size(), effects)))
+    if (zone && zone->run_count && (!draws_zone() || !s.valid(*zone, draws.size(), effects, shades_coarse())))
         throw std::invalid_argument("Invalid renderer zone");
     if (objects && objects->part_count && (!draws_objects() || !s.valid(*objects, draws.size(), effects)))
         throw std::invalid_argument("Invalid renderer objects");

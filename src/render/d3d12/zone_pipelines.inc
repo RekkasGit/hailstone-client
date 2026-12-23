@@ -11,7 +11,8 @@
 //   t0..t4 space2   the sun's cascades (the atlas as a one-slice array, s0 a comparison), the copies of the opaque
 //                   scene's colour (s1, linear) and reversed depth (s2, nearest), the water map (s3) and the lights'
 //                   shadow cubes (s4 a comparison), which this module has none of (null views)
-//   t0, t1 space3   the clouds' shade (s0) and the zone light pass's light (s1, never read: kLightFetched is off)
+//   t0, t1 space3   the clouds' shade (s0) and the zone light pass's light (s1, read by kZonePassFetched's
+//                   zone_fetched1, kLightFetched; a null view without a light pass)
 //   TEXCOORD0..6, 15  the vertex (render::ZoneGpuVertex); TEXCOORD8..14 the instance (render::ZoneGpuInstance)
 #include "dx12/zone_vs.h"
 #include "dx12/zone_shadow_vs.h"
@@ -30,6 +31,8 @@
 #include "dx12/zone_depth1.h"
 #include "dx12/zone_depth2.h"
 #include "dx12/zone_depth4.h"
+#include "dx12/zone_light1.h"
+#include "dx12/zone_fetched1.h"
 
 // The Scene block's copy in a slot: constant buffers start at multiples of 256 bytes.
 constexpr UINT kZoneSceneStride = (Zone::kMaxSceneBytes + 255) & ~255u;
@@ -39,9 +42,9 @@ struct ZonePipelines {
     enum : UINT { Push, Scene, Images, Grid, Copies, Shade, Parameters };
     static constexpr UINT kGridViews = 6, kCopyViews = 5, kShadeViews = 2;
     ComPtr<ID3D12RootSignature> root;
-    // The scene's passes by pass (opaque, blended, additive, and the depth pre-pass's: rhi::kZonePassDepth,
-    // kZonePassDepthSolid and kZonePassEqual), scene format (classic UNORM, modern HDR), sample count (1, 2, 4) and
-    // culling (cull()).
+    // The scene's passes by pass (opaque, blended, additive, the depth pre-pass's: rhi::kZonePassDepth,
+    // kZonePassDepthSolid and kZonePassEqual, and the light pass's: kZonePassLight and kZonePassFetched, with one
+    // sample alone), scene format (classic UNORM, modern HDR), sample count (1, 2, 4) and culling (cull()).
     std::array<ComPtr<ID3D12PipelineState>, kZonePasses * 2 * 3 * 3> programs;
     ComPtr<ID3D12PipelineState> shadow;
     // The reflection's, by a run's culling (cull()).
@@ -180,6 +183,10 @@ struct ZonePipelines {
             {code(dxbc_zone_additive1), code(dxbc_zone_additive2), code(dxbc_zone_additive4)},
             {code(dxbc_zone_depth1), code(dxbc_zone_depth2), code(dxbc_zone_depth4)}};
         if (pass == kZonePassDepthSolid) return {};
+        // The light pass (one sample): zone.frag built without its sample mask (HAILSTONE_ZONE_LIGHT, which a coarse
+        // rate needs) with kLightOnly, and the opaque pass's with kLightFetched.
+        if (pass == kZonePassLight) return code(dxbc_zone_light1);
+        if (pass == kZonePassFetched) return code(dxbc_zone_fetched1);
         return table[pass == kZonePassEqual ? 0u : pass][samples / 2];
     }
 
@@ -198,8 +205,9 @@ struct ZonePipelines {
         if (pass == kZonePassDepth || pass == kZonePassDepthSolid) {
             // ZoneRenderer::create_pipelines's pre-pass: depth alone, with the colour target bound and written none.
             color.RenderTargetWriteMask = 0;
-        } else if (pass == kZonePassEqual) {
-            // The colour over it: the depth is already the nearest, so test equal and write none.
+        } else if (pass == kZonePassEqual || pass == kZonePassFetched || pass == kZonePassLight) {
+            // The colour over it, and the light pass's light (into the light target, RGBA16F as the HDR scene): the
+            // depth is already the nearest, so test equal and write none.
             desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
             desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
         } else if (pass != 0) {

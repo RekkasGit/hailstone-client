@@ -37,6 +37,7 @@
 #include "render/vk_context.h"
 #include "render/zone_build.h"
 #include "render/zone_draw_plan.h"
+#include "render/zone_light_pass.h"
 
 namespace hailstone { class GameDir; }
 namespace hailstone::assets {
@@ -194,7 +195,7 @@ public:
     // view pays for it (zone_light_pays), weighed once a frame.
     virtual bool light_pass_ready(const glm::mat4& view_proj);
     // The lamp light the last weighing found (light_pass_ready; zone_light_work), 0 before the first.
-    float light_work_weighed() const { return light_work_; }
+    float light_work_weighed() const { return light_switch_.work; }
     virtual bool draw_light(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                             const game::ViewDistance& view, double time_seconds);
     // The opaque and alpha-tested geometry into shadow cascade `cascade`, between VkContext::begin_shadow_cascade and
@@ -567,9 +568,7 @@ private:
     // and dynamic lights that reach into `view_proj`'s frustum, each by the share of the screen it can cover.
     float light_work(const glm::mat4& view_proj) const;
     // light_pass_ready's choice by the light in view (zone_light_pays), made once a frame: the frame it was made in.
-    bool light_pays_ = false;
-    float light_work_ = 0.0f;
-    std::chrono::steady_clock::time_point light_switched_{}; // when light_pays_ last changed by the weighing
+    ZoneLightSwitch light_switch_;
     std::uint64_t light_pays_frame_ = std::numeric_limits<std::uint64_t>::max();
     // The draws the light pass draws, and whose colour pass reads it: lit, in this frame's pre-pass.
     bool in_light_pass(const Draw& d) const;

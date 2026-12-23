@@ -512,6 +512,8 @@ public:
     Status submit(const Frame& frame);
     // Before the frame is built: asleep until the swap chain's frame latency lets one more wait for the display.
     void wait_frame();
+    // Variable-rate shading per draw, for the zone's light pass (rhi::kShadesCoarse).
+    bool shades_coarse() const { return shades_coarse_; }
 
 private:
     ComPtr<ID3D12Resource> allocate(const D3D12_RESOURCE_DESC& desc, D3D12_HEAP_TYPE type,
@@ -594,6 +596,13 @@ private:
     void draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipeline, bool modern, UINT samples,
                         bool mirror = false);
     void draw_zone(const ZoneRange& range);
+    // The zone's light pass (rhi::Zone::light): `range`'s light runs into ZoneLight at the frame's coarse rate.
+    void draw_zone_light(const ZoneRange& range);
+    // A run's pipeline pass: a reader of the light pass's light (kZonePassFetched) as the equal pass in a frame that
+    // draws no light pass.
+    UINT zone_run_pass(const ZoneRun& run) const {
+        return run.pass == kZonePassFetched && !zone_light_ready_ ? kZonePassEqual : run.pass;
+    }
     void copy_zone_scene();
     void draw_zone_shadows(const Slot& slot, UINT first = 0, UINT count = Zone::kMaxCascades);
     void draw_zone_mirror(const Slot& slot);
@@ -603,6 +612,13 @@ private:
     // that goes after the characters, rhi::Zone::colour_after_opaque); zone_colour_drawn_: its opaque colour.
     bool zone_opaque_drawn_ = false, zone_colour_drawn_ = false, zone_copied_ = false, zone_translucent_drawn_ = false;
     bool zone_refusal_logged_ = false;
+    // Coarse Lamp Light (rhi::Zone::light): the device sets a draw's shading rate (variable-rate shading tier 1;
+    // rhi::kShadesCoarse); this frame draws the light pass (one sample, the modern lighting, its target made) at
+    // zone_light_rate_, and its readers (kZonePassFetched) read it, else they draw as kZonePassEqual; its target could
+    // not be made at this size.
+    bool shades_coarse_ = false;
+    bool zone_light_ready_ = false, zone_light_failed_ = false;
+    D3D12_SHADING_RATE zone_light_rate_ = D3D12_SHADING_RATE_1X1;
     std::array<std::array<UINT64, Zone::kMaxTextures>, kFrames> zone_images_{}; // each slot's textures' views
     std::array<UINT, kFrames> zone_image_counts_{};
     // The world's objects (rhi::Objects, object_pipelines.inc): their buffers, views and pipelines before the frame
@@ -842,6 +858,13 @@ Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(opt
     actor_supported_ =
         SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &binding, sizeof(binding))) &&
         binding.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2;
+    // Variable-rate shading, a rate per draw (tier 1: 1 x 1, 1 x 2, 2 x 1 and 2 x 2 on every device that has it), for
+    // the zone's light pass; the zone needs tier 2 binding too.
+    D3D12_FEATURE_DATA_D3D12_OPTIONS6 shading{};
+    shades_coarse_ =
+        actor_supported_ &&
+        SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &shading, sizeof(shading))) &&
+        shading.VariableShadingRateTier >= D3D12_VARIABLE_SHADING_RATE_TIER_1;
 
     ComPtr<IDXGIFactory5> factory5;
     BOOL tearing = FALSE;
@@ -1050,6 +1073,7 @@ void Renderer::targets(UINT width, UINT height) {
         mirror_depth_ = {};
         water_copy_ = {};
         water_copy_failed_ = false;
+        zone_light_failed_ = false;
         scene_ = {};
         post_ = {};
         ms_color_ = {};
@@ -2250,6 +2274,7 @@ Device* create(const DeviceOptions& options, Error& error) {
                     static_cast<Renderer*>(self)->wait_frame();
                 } catch (...) {} // nothing to wait for: submit reports a lost device
             },
+            renderer->shades_coarse() ? kShadesCoarse : 0u,
         };
         return &renderer.release()->api;
     });
