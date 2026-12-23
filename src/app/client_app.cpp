@@ -168,6 +168,7 @@ int ClientApp::run() {
         const bool light_screen = is_light_screen(screen_ == Screen::InGame, zone_settling());
         const FramePace pace =
             frame_pace(max_fps, background_fps_, window_.focused(), light_screen, window_.minimized());
+        perf_ui_.set_held_cap((!window_.focused() || window_.minimized()) && pace.cap != max_fps ? pace.cap : 0);
         // To the microsecond on every system (platform/precise_sleep.h), timed from the last deadline (next_frame_deadline).
         if (pace.cap > 0) {
             frame_deadline = next_frame_deadline(frame_deadline, Clock::now(),

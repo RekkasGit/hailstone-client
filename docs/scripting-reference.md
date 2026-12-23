@@ -819,7 +819,7 @@ The global `mq` (also `require('mq')`) in every script, Lua social and Lua plugi
 | `mq.getFilteredSpawns(fn)` | `read` | those for which `fn(spawn)` is true |
 | `mq.imgui.init(name, fn)` | `ui` | `fn` is called every frame to draw with `ImGui` |
 | `mq.imgui.destroy(name)`, `mq.imgui.exists(name)` | | removes a registered window or returns whether it is registered, respectively |
-| `mq.pickle(path, table)` | | waits for an atomic save under `mq.configDir` or raises. Read back immediately with `dofile` / `loadfile`. At most 8 MiB per file, 1000 files and 64 MiB per directory |
+| `mq.pickle(path, table)` | | saves under `mq.configDir`, or raises when it can tell at once that it cannot. The disk is written behind it; a failure there is a chat line ([Settings files](plugins.md#settings-files)). Read back immediately with `dofile` / `loadfile`. At most 8 MiB per file, 1000 files and 64 MiB per directory |
 | `mq.addon(name)` | | version of the running add-on, `""` for one installed by hand, or nil |
 | `mq.CreateTexture(file)` | | `{fileName, size = {x, y}, GetTextureID}` or nil. Call `tex:GetTextureID()` again when drawing because the cached ID can change |
 | `mq.ExtractLinks(text)` | | up to 11 links in order as `{type, link, text}` records |

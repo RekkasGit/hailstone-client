@@ -276,7 +276,8 @@ changed. A read of a file with a save on its way takes the queued text, or waits
 known yet (lines still to append, a job of its own). Only an editor's explicit save and the exit wait for the
 thread, and a save waits only for its own file's jobs (and those handed over before them), not for later ones or
 other files' lines; the saves made while playing (hot buttons and their sets, chat filters and colours, autosplit,
-the account notes at character select) are handed over and a failure is logged and tried again. `/debug_hudstats`
+the account notes at character select, a script's `mq.pickle`) are handed over and a failure is logged and tried again
+(for `mq.pickle` the player is told in the chat too). `/debug_hudstats`
 shows the threads' counts and any save still made on the frame's thread.
 
 Modern saves **Full right-click menus** in the character's `UI.ini` under `[ChatManager]`. With
