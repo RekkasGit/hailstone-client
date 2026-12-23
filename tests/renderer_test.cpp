@@ -1459,6 +1459,9 @@ TEST_CASE("Portable effects: the fires' flames join the reflection of a zone the
     assets::Zone zone;
     zone.terrain.push_back(panel(0.25f));
     zone.terrain.push_back(panel(0.50f));
+    // Named, so the build makes draws of them (absent from the zone: slot 0 drawn).
+    zone.terrain.front().materials.front().frames = {"floor.bmp"};
+    zone.terrain.back().materials.front().frames = {"water.dds"};
     zone.terrain.back().materials.front().eqg_shader = assets::EqgShader::Water;
     render::FlyCamera camera;
     camera.position = {0.0f, 0.0f, 1.0f};

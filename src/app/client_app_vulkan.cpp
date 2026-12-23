@@ -374,10 +374,11 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         // recording itself is in "scene record (opaque)" and "scene record".
         if (scene && modern && zone_renderer_) {
             // The flames burn in the water's reflection too (the list prepare_lighting chose).
-            const auto fires_in_mirror = [&](const render::FrameInfo& fr, const glm::mat4& mirrored, float height) {
+            const auto fires_in_mirror = [&](const render::FrameInfo& fr, const glm::mat4& mirrored,
+                                             float water_height) {
                 if (fire_renderer_)
                     fire_renderer_->draw_reflection(fr, mirrored, camera_.position, t, frame_fire_list_,
-                                                    frame_lighting_, height, std::min(lit.far_plane, 1500.0f),
+                                                    frame_lighting_, water_height, std::min(lit.far_plane, 1500.0f),
                                                     render::kParticleGlow);
             };
             zone_renderer_->prepare_reflection(*f, render::jittered(plain_proj, vk_.projection_jitter()) * camera_.view(),
