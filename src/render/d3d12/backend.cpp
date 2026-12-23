@@ -492,7 +492,9 @@ constexpr UINT kHudView = kParticleImages + Particles::kMaxTextures * kFrames;
 constexpr UINT kAllViews = kHudView + 1;
 struct SkyPass {
     ComPtr<ID3D12RootSignature> root;
-    ComPtr<ID3D12PipelineState> noise, march, atmosphere[3];
+    // atmosphere: over the whole scene, before it; behind: only where the depth is still the clear's (the far plane),
+    // after the zone's depth pre-pass.
+    ComPtr<ID3D12PipelineState> noise, march, atmosphere[3], behind[3];
     ComPtr<ID3D12Resource> images[SkyImages];
     Srv reads[SkyImages]{}, writes[SkyImages]{}, clear{};
     UINT next = CloudsA, width{}, height{};
@@ -528,7 +530,12 @@ private:
     void prepare_sky(const Frame& frame, Slot& slot, UINT samples);
     void sky_image(UINT image, UINT width, UINT height, UINT depth, DXGI_FORMAT format);
     void compute_clouds(const Effects& effects);
-    void draw_sky(const Slot& slot, const Effects& effects, UINT samples);
+    // `behind`: only where nothing is drawn yet (the depth still the clear's), as the Vulkan renderer draws the sky
+    // after its depth pre-pass. sky_late_: this frame's sky goes after the zone's depth (scene_hooks), sky_effects_
+    // its effects.
+    void draw_sky(const Slot& slot, const Effects& effects, UINT samples, bool behind = false);
+    bool sky_late_ = false;
+    const Effects* sky_effects_ = nullptr;
     SkyPass sky_;
     Srv null_ao_{};
     void finish_scene(const Frame& frame, const Slot& slot, UINT samples, Srv depth);
@@ -1645,7 +1652,11 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     if (samples == 1) transition(list(), scene_.image.Get(), sampled, render);
     viewport(width_, height_);
     begin_color(samples > 1 ? ms_color_.attachment : scene_.attachment, depth, linear);
-    if (sky_.enabled && !skipped(kSkipSky)) {
+    // With the zone's depth pre-pass the sky waits for it and is drawn only where nothing stands (scene_hooks): in a
+    // street or a room most of the screen's atmosphere was marched to be covered.
+    sky_late_ = sky_.enabled && !skipped(kSkipSky) && zone_ && zone_->depth.count && !skipped(kSkipZone);
+    sky_effects_ = &effects;
+    if (sky_.enabled && !skipped(kSkipSky) && !sky_late_) {
         draw_sky(slot, effects, samples);
         gpu_mark("sky");
     }

@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Direct3D 12 (experimental): **Depth Pre-pass** now works, as with Vulkan: the zone is drawn into depth first and then coloured once per pixel, after the characters and objects, so what they cover is not shaded. In a busy view of Freeport's temple the zone took 1.8 ms of GPU time a frame without it; with Vulkan's pre-pass the same view takes about 0.6 ms (not yet measured with Direct3D 12).
+- Direct3D 12 (experimental): **Depth Pre-pass** now works, as with Vulkan: the zone is drawn into depth first and then coloured once per pixel, after the characters and objects, so what they cover is not shaded. In a busy view of Freeport's temple the zone's GPU time a frame went from 1.8 to 0.9 ms. With it on, the sky is also drawn only where the zone leaves it showing, instead of over the whole picture first.
 - Direct3D 12 (experimental): the performance window's **GPU passes** now show the GPU time of each pass (shadows, reflection, sky, zone, characters, grass, post and the rest), as with Vulkan, and `/debug_perfdump` writes them while the window is open.
 - Direct3D 12 (experimental): with **Keep Far Shadows** on, the sun's shadows now know what stands in each shadow map, as with Vulkan. A map nothing moves in is kept, the near ones too, so a still view draws its sun shadows far less often. A map where a character walks, a plant sways in the wind, a door swings or an animated cut-out changes frame is drawn again.
 - Direct3D 12 (experimental): with Smooth Ground, ground far off is drawn with fewer triangles, less than a pixel from its full shape, as with Vulkan, in the view, the water's reflection and the sun's shadows. Before, Direct3D 12 drew every block of ground at its finest.

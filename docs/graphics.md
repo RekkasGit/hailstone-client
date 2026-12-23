@@ -92,7 +92,8 @@ module skins it on the GPU and draws it with Vulkan's actor shaders (below). Wit
 lighting, `portable_effects.cpp` puts the shadow and reflection draws first and fills in `rhi::Effects`. The module
 (`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades,
 planar reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere marched at each pixel,
-without the table), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA, FSR 1 and a
+without the table; with the depth pre-pass drawn after the zone's depth, only where it leaves the far plane, as
+Vulkan's is), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA, FSR 1 and a
 temporal resolve that follows the camera, and hardware MSAA.
 
 What it leaves out or does more simply:

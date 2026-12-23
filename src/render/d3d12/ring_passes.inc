@@ -93,6 +93,15 @@ bool Renderer::scene_hooks(UINT index) {
             hook("zone depth", zone_->depth.count);
             if (!skipped(kSkipZone)) split(zone_->depth, [&](const ZoneRange& r) { draw_zone(r); });
             gpu_mark("zone depth prepass");
+            if (sky_late_) {
+                // The sky only where the zone's depth left the far plane (draw: sky_late_), under what is coloured
+                // next; the characters and objects drawn over it later cover what little it shaded for nothing.
+                hook("sky behind the zone");
+                restore_scene();
+                draw_sky(*scene_bind_.slot, *sky_effects_, scene_bind_.samples, true);
+                restore_scene();
+                gpu_mark("sky");
+            }
         }
         zone_opaque_drawn_ = ran = true;
         if (!zone_->colour_after_opaque) zone_colour();
