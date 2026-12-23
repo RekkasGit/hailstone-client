@@ -1,6 +1,7 @@
 #include "platform/gpu_power.h"
 
 #include "core/path_utf8.h"
+#include "platform/thread_name.h"
 
 #include <algorithm>
 #include <chrono>
@@ -246,6 +247,7 @@ struct GpuPowerMonitor::Impl {
 GpuPowerMonitor::GpuPowerMonitor() : impl_(std::make_unique<Impl>()) {
     auto& i = *impl_;
     i.thread = std::thread([this, &i] {
+        name_thread("gpu power");
         std::string source;
         auto reader = open_reader(source);
         std::unique_lock lock(i.mutex);

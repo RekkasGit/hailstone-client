@@ -14,7 +14,9 @@
 
 #include "core/ascii_case.h"
 #include "core/byte_io.h"
+#include "core/profile.h"
 #include "core/worker_pool.h"
+#include "platform/thread_name.h"
 
 namespace hailstone::render {
 
@@ -326,6 +328,7 @@ Point land_point(const HorizonField& g, const Shape& k, glm::vec2 p) {
 unsigned horizon_threads() { return std::clamp(std::thread::hardware_concurrency() / 2, 1u, kHorizonThreads); }
 
 HorizonLand horizon_land(std::span<const HorizonTriangle> triangles, float seed, unsigned threads) {
+    const core::profile::Zone timed("land edges");
     HorizonLand out;
     out.seed = seed;
     std::vector<std::pair<float, float>> xs, ys, zs;
@@ -638,6 +641,7 @@ std::int64_t HorizonField::mesh_square(glm::vec2 p) const {
 }
 
 HorizonField horizon_field(std::span<const HorizonTriangle> triangles, const HorizonLand& land, unsigned threads) {
+    const core::profile::Zone timed("land field");
     HorizonField g;
     g.land = land;
     if (!land.valid) return g;
@@ -880,7 +884,11 @@ HorizonTerrain horizon_terrain(const HorizonField& g) {
         const int threads = std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, 8);
         std::vector<std::thread> pool;
         const int per = (ny + threads - 1) / threads;
-        for (int k0 = per; k0 < ny; k0 += per) pool.emplace_back(rows, k0, std::min(ny, k0 + per));
+        for (int k0 = per; k0 < ny; k0 += per)
+            pool.emplace_back([&rows, k0, k1 = std::min(ny, k0 + per)] {
+                platform::name_thread("horizon");
+                rows(k0, k1);
+            });
         rows(0, std::min(ny, per));
         for (auto& th : pool) th.join();
     }

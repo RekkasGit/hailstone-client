@@ -154,6 +154,7 @@
 #include "platform/child_processes.h"
 #include "platform/credentials.h"
 #include "platform/paths.h"
+#include "platform/thread_name.h"
 #include "platform/window.h"
 #include "render/ambient_probe.h"
 #include "render/atmosphere.h"
@@ -185,6 +186,7 @@
 #include "app/movement_test.h"
 #include "app/player_movement.h"
 #include "app/player_step.h"
+#include "app/play_stage.h"
 #include "app/spell_ui.h"
 #include "app/item_ui.h"
 #include "app/item_preview_view.h"
@@ -415,6 +417,7 @@ public:
         if (opts_.login_launch.token_requested) {
             start_token_login(named_server, eqhost);
             token_login_worker.thread = std::thread([pending = login_.get(), &token_login_worker] {
+                platform::name_thread("token login");
                 try {
                     while (!token_login_worker.stop.load(std::memory_order_relaxed)) {
                         pending->update();
@@ -2315,6 +2318,9 @@ private:
     CloseCamp close_camp_;       // a window close request's camp, made again when a zone change ended it
 
     Screen screen_ = Screen::Login;
+    // Where the player is, on a profiler's timeline: told at each frame's start, so that a section begins with a frame.
+    [[no_unique_address]] core::profile::Section play_section_{core::profile::SectionKind::Stage};
+    void tell_play_section();
     ui::LoginView login_view_;
     ui::ServerSelectView server_view_;
     ui::CharacterSelectView char_view_;

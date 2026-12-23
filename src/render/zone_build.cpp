@@ -36,6 +36,7 @@
 #include "core/ini_file.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
+#include "core/profile.h"
 #include "core/worker_pool.h"
 #include "game/scene_light.h"
 #include "platform/process.h"
@@ -361,6 +362,8 @@ bool has_mpl_triple(const assets::Mesh& mesh, const assets::Material& m) {
 bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptions& options, std::uint32_t max_images,
                 ZoneStreamLimits limits, bool drop_empty_leaves) {
     zone_build_mark("prepare start", prep.started);
+    core::profile::Steps steps;
+    steps.next("zone meshes");
     auto& vertices = prep.vertices;
     std::map<MaterialKey, std::vector<std::uint32_t>> by_material;
     std::map<MaterialKey, assets::Material> looks;
@@ -1095,6 +1098,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         log::info("zone renderer: {} detail layer batches shown by the ground itself, {} materials keep them drawn",
                   prep.ground_layers.size() - 1, layers_kept_drawn);
     zone_build_mark("mesh loop done", prep.started);
+    steps.next("land materials");
 
     // The land's uses counted (HorizonUse::level, slope): level ground under water (a harbour's floor, the sea bed) is
     // not the land's ground, and a slope with another surface under it (a roof, an overhang) is not its rock. Each
@@ -1264,6 +1268,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
     constexpr float kLandTreeMaxHeight = 2.0f; // times the commonest tree's
     std::size_t land_trees = 0, land_tree_kinds = 0;
     auto add_land_trees = [&](const HorizonField& field, const HorizonMesh& land) {
+        const core::profile::Zone timed("land trees");
         const auto started = std::chrono::steady_clock::now();
         struct Kind {
             const assets::Mesh* mesh = nullptr;
@@ -1400,6 +1405,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
     // The land round the zone (render/horizon.h): a mesh past its edges, drawn with the zone's own plain materials that cover the most level ground, slopes and water (their
     // texture scale, their winding, the level ground's median baked light), so it is shaded, lit and hazed as the zone
     // is. Its draws are `distant`: no shadows, shown by set_distant.
+    steps.next("land around");
     {
         prep.horizon = horizon_land(horizon_triangles, horizon_seed(zone.name));
         // A zone floating in the sky has open sky under it: no land round it (and so no fog past its edge).
@@ -1411,6 +1417,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         HorizonMesh land;
         // Its hills worn (render::horizon_terrain): read back from the cache when worn from the same ground before.
         if (field.valid()) {
+            const core::profile::Zone timed("land terrain");
             const auto started = std::chrono::steady_clock::now();
             const std::uint64_t key = horizon_terrain_key(field);
             std::optional<HorizonTerrain> terrain;
@@ -1518,6 +1525,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         decltype(horizon_triangles){}.swap(horizon_triangles); // the rest of the load needs the room
     }
 
+    steps.next("zone tangents");
     // The mesh tangents (assets/mesh_tangents.h): the zone's own geometry's in the world, welded across its meshes; the
     // instanced models' in their own space (zone.vert turns them with the placement).
     // Pack maps resolve during texture decoding below, so an active pack keeps the full path. Otherwise only
@@ -1564,6 +1572,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
     if (shared_placements)
         log::info("zone renderer: {} placements share {} static models", shared_placements, shared_props.size());
 
+    steps.next("zone instances");
     // The instanced models join the geometry: their meshes' vertices and triangles at the end, their placements in the
     // instance buffer after the identity, each model's together and by 128-unit cell (so that the neighbouring ones in
     // view go in one call).
@@ -1599,6 +1608,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             prep.instances.insert(prep.instances.end(), model.instances.begin(), model.instances.end());
         }
     }
+    steps.next("zone textures");
     // Texture slot 0 is plain white, used for anything that fails to load.
     const std::size_t replaced_before = assets::texture_overrides().applied();
     {
@@ -1914,6 +1924,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         log::info("zone texture streaming: {} slots, {} bytes full, {} bytes initially, {} file bytes skipped",
                   stream.entries.size(), full, tails, skipped);
     }
+    steps.next("zone chunks");
     by_material.clear(); // release the source index lists before allocating the fetch remap
     std::stable_sort(prep.draws.begin(), prep.draws.end(), [](const Draw& a, const Draw& b) { return a.pass < b.pass; });
     // The draws' triangles in chunks, the culling's unit (render/culling.h; draw, draw_shadow, draw_point_shadow). An
@@ -2210,7 +2221,9 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
 
     if (!prep.ground_cells.empty()) log::debug("smoothed ground levels: {} blocks", prep.ground_cells.size());
 
+    steps.next("light grid");
     build_zone_light_grid(prep, zone, options.light_shadow_keys);
+    steps.next("zone vertices");
     // Remap once, including the copied indices of the merged shadow casters.
     if (cancelled()) return false;
     ZoneVertexOrder(vertices.size()).optimize_fetch(vertices, indices);

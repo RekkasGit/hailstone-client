@@ -1,4 +1,5 @@
 #include "render/actor_renderer.h"
+#include "core/gpu_memory.h"
 #include "render/actor_packs.h"
 #include "render/actor_animate.h"
 #include "render/actor_capacity.h"
@@ -26,6 +27,7 @@
 #include "core/env.h"
 #include "render/zone_texture_stream.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "core/worker_pool.h"
 #include "core/work_budget.h"
 #include "game/anim_layers.h"
@@ -81,6 +83,8 @@ ActorRenderer::ActorRenderer(VkContext& vk, std::shared_ptr<const assets::Charac
 ActorRenderer::ActorRenderer(VkContext& vk, std::shared_ptr<const assets::CharacterLibrary> library,
                              const std::filesystem::path& shader_dir, std::unique_ptr<Kept> kept, bool scene)
     : ActorRenderer(vk, std::move(library), scene) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Characters);
+    const core::profile::Zone timed("actor renderer");
     vk_.check_device("ActorRenderer construction");
     stream_actors_ = scene_ && vk_.scene_options().quality.streaming && vk_.caps().bc_textures &&
                      !vk_.gpu_shared_cache();
@@ -434,6 +438,7 @@ void ActorRenderer::write_buffer(std::size_t slot, std::uint32_t binding, VkBuff
 }
 
 void ActorRenderer::ensure_bones(std::size_t slot, std::uint32_t count) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Characters);
     // The scene shader's previous bone matrix is at kMaxBones. A preview only draws the current pose.
     const std::uint32_t matrices = scene_ ? kMaxBones * 2 : preview_capacity(count, kMaxBones, 256);
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -496,6 +501,7 @@ void ActorRenderer::ensure_descriptors(std::size_t slot) {
 }
 
 void ActorRenderer::create_lamp_buffers() {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Characters);
     for (std::size_t slot = 0; slot < lamp_buffers_.size(); ++slot) {
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bi.size = kActorLampBufferBytes;
@@ -654,6 +660,7 @@ VkDescriptorSet ActorRenderer::frame_set(const FrameInfo& frame) {
 
 std::optional<std::uint32_t> ActorRenderer::add_texture(UploadBatch& upload, const assets::Image& image,
                                                         TextureUse use) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Characters);
     if (!free_textures_.empty()) {
         const std::uint32_t slot = free_textures_.back();
         free_textures_.pop_back();
@@ -720,6 +727,7 @@ std::uint32_t ActorRenderer::slot_for(const TextureRef& ref, MeshPlan& plan, Upl
     } else {
         // Read here: a default mesh, the model viewer's draws, or a look that went back to the worker for its textures
         // kMaxDressFetches times and still misses one.
+        const core::profile::Zone timed("character texture on the spot");
         t = read_texture(*library_, ref, stream_actors_);
     }
     if (claims_) claims_->installed(key); // has its slot from here on: no job reads it again
@@ -783,6 +791,7 @@ const ActorRenderer::GpuModel* ActorRenderer::gpu_model(const assets::CharacterM
 
 const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMesh& model, MeshPlan& plan,
                                                       UploadBatch& upload) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Characters);
     if (auto it = models_.find(&model); it != models_.end()) {
         it->second.used = true;
         it->second.last_frame = vk_.frames_begun();
@@ -846,6 +855,8 @@ ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterL
                                                         const game::Appearance& appearance,
                                                         std::shared_ptr<TextureClaims> claims,
                                                         std::shared_ptr<const assets::CharacterMesh> cached, bool stream) {
+    core::profile::Steps steps;
+    steps.next("character dress");
     Dressing d;
     d.held = ClaimHold(std::move(claims));
     d.model = std::move(model);
@@ -861,6 +872,7 @@ ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterL
         d.mesh = std::make_shared<const assets::CharacterMesh>(std::move(body));
     }
     d.plan = plan_mesh(*d.mesh);
+    steps.next("character textures");
     std::vector<const TextureRef*> refs;
     std::vector<std::string> keys;
     auto need = [&](const TextureRef& ref) {
@@ -876,6 +888,7 @@ ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterL
 
 ActorRenderer::Dressing ActorRenderer::fetch_textures(const assets::CharacterLibrary& library, Dressing d,
                                                       const std::vector<TextureRef>& refs, bool stream) {
+    const core::profile::Zone timed("character textures again");
     std::vector<std::string> keys;
     keys.reserve(refs.size());
     for (const auto& ref : refs) keys.push_back(ref.key());
@@ -893,6 +906,7 @@ bool ActorRenderer::textures_ready(std::uint32_t id, Dressing& d, core::JobPrior
     case DressStep::Install: return true;
     case DressStep::Wait:
         ++d.deferred;
+        ++stats_.awaiting_textures;
         d.deferred_frame = current_render_frame_;
         return false;
     case DressStep::Fetch: break;
@@ -1354,6 +1368,7 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
 
 void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> actors, UploadBatch& upload,
                             bool defer_lighting) {
+    const core::profile::Zone zone("actors prepare");
     auto t0 = std::chrono::steady_clock::now();
     stats_.instances = 0;
     stats_.draws = 0;
@@ -1983,6 +1998,7 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
     empty_ids_.clear();
     stats_.dressed = 0;
     stats_.undressed = 0;
+    stats_.awaiting_textures = 0;
     stats_.dress_ms = 0.0;
     for (auto& [id, st] : spawns_) st.seen = false;
     height_tables_ = world.height_tables;
@@ -2175,6 +2191,7 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             // All subscribers share the plan, including the wait for its textures.
             if (!d.applied && budget.may_start() && d.deferred_frame != current_render_frame_ &&
                 textures_ready(id, d, priority)) {
+                const core::profile::Zone timed("new look");
                 ++stats_.dressed;
                 auto d0 = std::chrono::steady_clock::now();
                 const auto& ap = s.appearance;
@@ -2273,6 +2290,7 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         if (dresser_) dresser_->cancel(kv.first);
         return true;
     });
+    core::profile::plot("looks waiting for a texture", static_cast<float>(stats_.awaiting_textures));
     evict_idle_looks();
     model_queue_.poll(); // also serves draw_spawns callers without a world update
     stats_.model_lookups = model_queue_.stats();

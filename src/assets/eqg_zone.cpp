@@ -32,6 +32,7 @@
 #include "core/byte_io.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "core/profile.h"
 
 namespace hailstone::assets {
 
@@ -1262,6 +1263,7 @@ Zone load_eqg_zone(const GameDir& game, std::string_view name_view, const ZoneLo
 
 Zone load_zone(const GameDir& game, std::string_view name, const ZoneLoadCancel& cancel,
                const RevampedZoneTest& revamped_test) {
+    const core::profile::Zone timed("zone files");
     if (cancel && cancel()) throw ZoneLoadCancelled();
     // A revamped zone with only the live client's new .eqg: refused unless the server's own files bring it or the
     // test shows the server runs it (game/revamped_zone.h). A RoF2 server may place its spawns on the old geometry

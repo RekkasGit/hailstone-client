@@ -17,6 +17,7 @@
 #include "app/client_app_internal.h"
 
 #include "app/customization_actor.h"
+#include "core/profile.h"
 #include "game/appearance.h"
 #include "game/player_customization.h"
 #include "game/spawn_heights.h"
@@ -37,6 +38,7 @@ game::Spawn* ClientApp::model_player() {
 }
 
 void ClientApp::load_pre_game_scene() {
+    const core::profile::Zone timed("character select scene");
     log::info("character select: loading the scene ({})", kCharSelectZone);
     load_zone(kCharSelectZone);
     if (!display_.can_build_scene()) {

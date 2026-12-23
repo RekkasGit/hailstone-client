@@ -192,7 +192,7 @@ private:
     Ready& ready_;
     std::unordered_map<const assets::CharacterModel*, std::vector<Job>> groups_;
     std::unordered_map<std::uint32_t, Job> requests_;
-    Worker worker_;
+    Worker worker_{"appearances"};
     std::atomic<unsigned> helper_limit_{0};
     std::vector<core::WorkerPool::Task> helpers_;
 };

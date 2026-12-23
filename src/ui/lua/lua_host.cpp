@@ -33,6 +33,7 @@
 #include "core/frame_sections.h"
 #include "core/log.h"
 #include "core/lua_keep.h"
+#include "core/profile.h"
 #include "core/ui_revision.h"
 #include "ui/layout_profile.h"
 #include "ui/ui_textures.h"
@@ -278,6 +279,7 @@ struct LuaUi::Impl {
             return;
         }
         const int kb = lua_gc(L, LUA_GCCOUNT);
+        if (core::profile::sampling()) core::profile::plot_memory("UI Lua heap", static_cast<std::uint64_t>(kb) * 1024);
         if (kb < live_kb * kGcMajorTrigger && !gc_left_generational(L)) return;
         const auto began = Clock::now();
         gc_full_generational(L);
@@ -656,6 +658,7 @@ struct LuaUi::Impl {
     }
 
     void load_file(Script& s) {
+        const core::profile::Zone timed("load Lua script");
         if (callback_generations.contains(s.file)) clear_frame_shared(L);
         image_scopes.erase(s.tag);
         callback_generations[s.file]=std::make_shared<int>(0);
@@ -859,6 +862,7 @@ struct LuaUi::Impl {
     }
 
     void scan_folder(const std::string& tag, const fs::path& folder, bool force_all) {
+        const core::profile::Zone timed("scan Lua folder");
         apply_listing(tag, list_folder(tag, folder, bases, entries), force_all);
     }
 
@@ -2952,7 +2956,7 @@ void LuaUi::frame(bool draw) {
     ++m.managed_frame_stamp; // (a kept window's managed rects are stamped again as it is kept: restamp_managed_rects)
     lua_State* L = m.L;
     if (draw) expire_frame_shared(L);
-    core::frame_sections::Lap lap;
+    core::frame_sections::Lap lap("Lua script scan");
     core::lua_scratch_new_generation(); // (no Lua runs here: a scratch box still held was left by a raise)
     if (m.scripts.empty() && m.last_scan == Clock::time_point{}) {
         m.last_scan = Clock::now();
@@ -3003,6 +3007,8 @@ void LuaUi::frame(bool draw) {
         if (!w.enabled || w.failed || (i < m.window_coverage.size() && m.window_coverage[i])) continue;
         if (m.window_filter && !m.window_filter(w.name, w.tag)) continue;
         const PaintRevisions paint_before = m.revisions_for(w.tag);
+        static constexpr const char* kKept = "Lua windows kept"; // one address (names match by it)
+        if (replaying) lap.begin(kKept);
         if (replaying && !(w.paint.classes & m.input_reads) &&
             !paint_inputs_changed(w.paint, paint_before, paint_now) &&
             can_replay(w.paint, texture_removals, m.last_interaction) && replay(w.paint)) {
@@ -3010,10 +3016,10 @@ void LuaUi::frame(bool draw) {
             ++m.paint_stats.kept;
             m.restamp_managed_rects(w.name);
             if (m.paint_listener) m.paint_listener(w.name, true);
-            static constexpr const char* kKept = "Lua windows kept"; // one address (names match by it)
             lap.mark(kKept);
             continue;
         }
+        lap.begin(w.section); // (null before its first draw has named it: no block yet)
         // What its last draw published (managed rects, replaced screens) is published again by this one, or dropped.
         m.release_managed_rects(w.name);
         if (m.paint_listener) m.paint_listener(w.name, false);
@@ -3067,11 +3073,12 @@ void LuaUi::frame(bool draw) {
         lap.mark(drawn.section);
         core::frame_sections::add_bytes(drawn.section, m.allocated - allocated_before);
     }
+    lap.begin("Lua errors, settings");
     if (draw) m.paint_last = ImGui::GetCurrentContext() ? GImGui->WindowsActiveCount : 0;
     if (draw) m.last_interaction = current_interaction();
     if (draw) m.draw_errors();
     m.save_settings_if_due();
-    lap.mark("Lua errors, settings");
+    lap.mark("Lua errors, settings", "Lua garbage collection");
     m.collect_garbage();
     lap.mark("Lua garbage collection");
 }

@@ -66,6 +66,20 @@ endforeach()
 
 option(HAILSTONE_BUILD_TESTS "Build unit tests" ON)
 option(HAILSTONE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
+# For a developer's own measurements (docs/dev-ui.md "A Tracy build"). Never in a release: it opens a port into the
+# client.
+option(HAILSTONE_TRACY "Build the Tracy profiler into the client (developers only)" OFF)
+# Apart, as it samples with no viewer connected too.
+option(HAILSTONE_TRACY_SAMPLING "Let a HAILSTONE_TRACY build sample which function each thread is in" OFF)
+if(HAILSTONE_TRACY_SAMPLING)
+  if(NOT HAILSTONE_TRACY)
+    message(FATAL_ERROR "HAILSTONE_TRACY_SAMPLING needs HAILSTONE_TRACY=ON")
+  endif()
+  if(NOT MSVC)
+    # The samples' call stacks are walked by frame pointers. For every target, as a library without them ends the walk.
+    add_compile_options(-fno-omit-frame-pointer)
+  endif()
+endif()
 option(HAILSTONE_LIBFUZZER "Build libFuzzer targets (needs Clang; turns on HAILSTONE_SANITIZE)" OFF)
 if(HAILSTONE_LIBFUZZER)
   set(HAILSTONE_SANITIZE ON)
@@ -248,6 +262,7 @@ add_library(hailstone_runtime SHARED
   src/platform/process.cpp
   src/platform/shared_file.cpp
   src/platform/shared_library.cpp
+  src/platform/thread_name.cpp
   src/render/actor_lamps.cpp
   src/render/actor_layers.cpp
   src/render/actor_packs.cpp
@@ -1307,6 +1322,13 @@ else()
 endif()
 set_target_properties(hailstone_runtime imgui PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
+if(HAILSTONE_TRACY)
+  # Public, so that every module agrees on what core/profile.h is. Tracy itself stays inside the runtime.
+  target_compile_definitions(hailstone_runtime PUBLIC HAILSTONE_TRACY=1)
+  target_sources(hailstone_runtime PRIVATE src/core/profile.cpp src/core/gpu_memory.cpp)
+  target_link_libraries(hailstone_runtime PRIVATE hailstone_tracy)
+endif()
+
 hailstone_separate_symbols(imgui)
 hailstone_separate_symbols(hailstone_runtime)
 
@@ -1330,6 +1352,9 @@ if(APPLE)
   set_target_properties(hailstone_vulkan PROPERTIES SUFFIX ".dylib" INSTALL_RPATH "@loader_path/..")
 elseif(UNIX)
   set_target_properties(hailstone_vulkan PROPERTIES INSTALL_RPATH "$ORIGIN/..")
+endif()
+if(HAILSTONE_TRACY)
+  target_sources(hailstone_vulkan PRIVATE src/render/pass_counters.cpp)
 endif()
 hailstone_separate_symbols(hailstone_vulkan)
 if(NOT EMSCRIPTEN)
@@ -1537,6 +1562,9 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE DESTINATION . RENAME LICENSE.t
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/NOTICE.md ${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY.md DESTINATION .)
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/licenses/nameplate-manager.txt
               ${CMAKE_CURRENT_SOURCE_DIR}/licenses/meshoptimizer.txt DESTINATION licenses)
+if(HAILSTONE_TRACY)
+  install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/licenses/tracy.txt DESTINATION licenses)
+endif()
 if(HAILSTONE_MOLTENVK_DYLIB)
   # macOS: Vulkan itself, beside the binary (platform/paths.h bundled_vulkan_library), with its licence.
   install(FILES ${HAILSTONE_MOLTENVK_DYLIB} DESTINATION .)
@@ -1834,6 +1862,10 @@ if(HAILSTONE_BUILD_TESTS)
     tests/work_budget_test.cpp
     tests/latest_jobs_test.cpp
     tests/worker_pool_test.cpp
+    tests/thread_name_test.cpp
+    tests/profile_test.cpp
+    tests/gpu_memory_test.cpp
+    tests/pass_counts_test.cpp
     tests/precise_sleep_test.cpp
     tests/scene_lanes_test.cpp
     tests/animation_track_test.cpp
@@ -2336,6 +2368,8 @@ if(HAILSTONE_BUILD_TESTS)
     endif()
   endforeach()
   set_property(SOURCE tests/renderer_module_test.cpp tests/renderer_gpu_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAILSTONE_RENDERER_TREE="${HAILSTONE_TREE_DIR}")
+  set_property(SOURCE tests/profile_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    HAILSTONE_RUNTIME_FILE="$<TARGET_FILE:hailstone_runtime>" HAILSTONE_VULKAN_FILE="$<TARGET_FILE:hailstone_vulkan>")
   target_compile_definitions(hailstone_tests PRIVATE HAILSTONE_RENDERER_FIXTURE="$<TARGET_FILE:hailstone_fixture>")
   if(WIN32)
     # Run the real install and rollback from a disposable copy with its own loaded runtime libraries.

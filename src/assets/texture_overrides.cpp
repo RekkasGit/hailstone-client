@@ -15,6 +15,7 @@
 #include "core/byte_io.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "core/profile.h"
 
 namespace hailstone::assets {
 
@@ -267,6 +268,7 @@ std::optional<Image> decode_game_texture(std::string_view name, const std::optio
 std::optional<Image> decode_game_texture(std::string_view name, const std::optional<std::span<const std::byte>>& original,
                                          const TextureOptions& options, std::string* error, std::string_view zone,
                                          TextureMapSource* source, PackMipSource* mips) {
+    const core::profile::Zone timed("decode texture");
     if (mips) *mips = {{}, mips->max_side};
     TextureOverrides& overrides = texture_overrides();
     const std::uint64_t hash = hash_of(original);
@@ -319,6 +321,7 @@ std::optional<Image> decode_game_texture(std::string_view name, const std::optio
 std::optional<Image> decode_texture_map(std::string_view name, const std::optional<std::span<const std::byte>>& original,
                                         TextureMap map, bool wld_bmp_rows, std::string_view zone, PackMipSource* mips) {
     if (!texture_overrides().material_maps()) return std::nullopt;
+    const core::profile::Zone timed("decode texture");
     return decode_texture_map_from_source(name, {hash_of(original), bmp_rows(name, original)}, map, wld_bmp_rows, zone, mips);
 }
 

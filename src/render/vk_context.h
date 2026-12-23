@@ -26,9 +26,11 @@
 #include "render/debug_labels.h"
 #include "render/frame_gen.h"
 #include "render/frame_gen_logic.h"
+#include "core/profile.h"
 #include "render/gpu_timer.h"
 #include "render/graphics_tier.h"
 #include "render/fsr3_upscaler.h"
+#include "render/pass_counters.h"
 #include "render/pipeline_cache.h"
 #include "render/point_shadows.h"
 #include "render/post_settings.h"
@@ -302,7 +304,8 @@ public:
     // window open) and the device can time. gpu_mark ends a section after the commands recorded so far; outside a
     // frame, while off, or past kMaxGpuMarks it does nothing. gpu_sections is the last frame read back, and
     // gpu_sections_serial counts the frames read, so a reader adds each one once.
-    void set_gpu_timing(bool on) { gpu_timing_ = on && timestamp_capable(); }
+    // A connected profiler (core/profile.h) asks for it too.
+    void set_gpu_timing(bool on) { gpu_timing_ = (on || core::profile::connected()) && timestamp_capable(); }
     bool timestamp_capable() const { return timestamp_period_ns_ > 0.0f && !gpu_queries_failed_; }
     virtual void gpu_mark(const FrameInfo& frame, const char* name);
     // Opens the capture tools' label of the pass whose gpu_mark has the same `name` (render/debug_labels.h), on the
@@ -315,6 +318,9 @@ public:
     // when gpu_mark would write nothing); write_gpu_mark writes it into a secondary buffer, from any thread.
     virtual int reserve_gpu_mark(const FrameInfo& frame, const char* name);
     virtual void write_gpu_mark(VkCommandBuffer cmd, int query) const;
+    // The triangles and pixels of each pass, a profiler's build only (render/pass_counters.h). For the parts of a
+    // secondary buffer.
+    PassCounters& pass_counters() { return pass_counters_; }
     std::span<const GpuSection> gpu_sections() const { return gpu_sections_; }
     std::uint64_t gpu_sections_serial() const { return gpu_sections_serial_; }
     // The real frames presented so far and when the last one's vkQueuePresentKHR returned (frame generation's
@@ -842,6 +848,13 @@ private:
     std::vector<GpuSection> gpu_sections_;
     std::uint64_t gpu_sections_serial_ = 0;
     void read_gpu_marks(std::uint32_t frame_slot);
+    // Hands a frame's passes to the profiler, their ticks turned into the CPU's time by asking the device for its
+    // counter now (VK_EXT_calibrated_timestamps; without it the profiler gets no GPU passes).
+    void profile_gpu_marks(std::span<const char* const> names, std::span<const std::uint64_t> ticks) const;
+    void profile_memory(); // the profiler's memory plots and the bytes uploaded since the last frame
+    std::uint64_t uploaded_bytes_ = 0;
+    bool gpu_clock_ = false; // the extension is on: a profiler's build only
+    [[no_unique_address]] PassCounters pass_counters_;
     PassLabel pass_label_; // gpu_pass's open label
     // Ends gpu_pass's label at the mark `name` (nullptr: the frame's end); a label that does not match its mark is
     // logged once, to keep the capture's groups the timer's rows.

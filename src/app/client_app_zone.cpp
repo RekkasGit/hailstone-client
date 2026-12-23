@@ -17,6 +17,7 @@
 #include "assets/zone_flora.h"
 #include "core/ascii_case.h"
 #include "core/ini_file.h"
+#include "core/profile.h"
 #include "core/server_profile.h"
 #include "game/eq_names.h"
 #include "mq/lua_mq.h"
@@ -35,6 +36,7 @@
 namespace hailstone::app::client_internal {
 
 void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
+    const core::profile::Zone timed("zone load");
     log_memory("zone load: before unload");
     unload_zone(gpu_reload);
     loaded_zone_name_ = short_name; // unload_zone clears it again, a failed load included
@@ -393,6 +395,15 @@ void ClientApp::set_dressing_behind_loading_screen(bool behind) {
     using render::ActorRenderer;
     actor_renderer_->set_build_budget_ms(behind ? ActorRenderer::kLoadingBuildBudgetMs : ActorRenderer::kBuildBudgetMs);
     actor_renderer_->set_dress_helpers(behind);
+}
+
+void ClientApp::tell_play_section() {
+    if (!core::profile::connected()) return;
+    const bool entered = showing_box() || (conn_ && !conn_->character_name().empty());
+    const PlayStage stage = play_stage(screen_ == Screen::InGame && !zone_settling(),
+                                       screen_ == Screen::Login || screen_ == Screen::Servers,
+                                       screen_ == Screen::Characters || screen_ == Screen::Create, entered);
+    play_section_.set(stage_name(stage, loaded_zone_name_).c_str());
 }
 
 void ClientApp::begin_zone_settle() {
