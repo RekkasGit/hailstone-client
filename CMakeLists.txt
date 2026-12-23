@@ -73,7 +73,10 @@ endif()
 
 if(HAILSTONE_SANITIZE AND NOT MSVC)
   # Applies to every target, including the fetched libraries, so the runtime is consistent.
-  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g)
+  # Not the vptr check: each virtual call would name its class's typeinfo, and the renderers' classes have theirs only
+  # in the renderer module, which the client loads at run time and never links.
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize=vptr -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer -g)
   add_link_options(-fsanitize=address,undefined)
   # Let the executable provide the sanitizer runtime to SDL and both shared libraries.
   set(SDL_SHARED ON CACHE BOOL "" FORCE)
