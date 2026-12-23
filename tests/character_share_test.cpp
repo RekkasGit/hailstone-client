@@ -921,10 +921,10 @@ MadeAhead make_after(const GameDir& game, const char* zone, std::span<const std:
     CharacterArchiveCache cache(true);
     if (!ahead.empty()) {
         ModelsAhead builder;
-        const std::size_t count = ahead.size();
-        builder.start(cache.prepare(game, zone), std::move(ahead));
+        const auto prepared = cache.prepare(game, zone);
+        builder.start(prepared, std::move(ahead));
         builder.finish();
-        REQUIRE(count == codes.size());
+        CHECK(prepared->cache_memory().models > 40); // built before anything asks
     }
     const auto lib = cache.library_for_zone(game, zone);
     render::TextureClaims claims;
@@ -1035,6 +1035,30 @@ TEST_CASE("models ahead: one a spawn wears counts as worn, one nobody wears goes
     const auto next = cache.library_for_zone(game, "third");
     CHECK(next->shares(worn.get()));
     CHECK_FALSE(next->shares(last_zones.get()));
+}
+
+TEST_CASE("models ahead: held, the builder begins nothing until it is released, and a held one can be stopped") {
+    test::ScratchDir dir("chr-ahead-hold");
+    const auto bytes = archive_bytes("global_chr.s3d", {"AAA", "BBB"}, {"a.bmp"}, std::byte{1});
+    std::ofstream(dir.path() / "global_chr.s3d", std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    GameDir game(dir.path());
+    CharacterArchiveCache cache(false);
+    const auto lib = cache.library_for_zone(game, "tst");
+    ModelsAhead builder;
+    builder.hold();
+    builder.start(lib, {"AAA", "BBB"});
+    CHECK(lib->finish_ahead().unworn == 0); // (a builder that ignores the hold may be late, and pass here)
+    SUBCASE("released") {
+        builder.release();
+        builder.finish();
+        CHECK(lib->finish_ahead().unworn == 2);
+        CHECK(lib->model("BBB"));
+    }
+    SUBCASE("stopped") {
+        builder.stop();
+        CHECK(lib->model("AAA"));
+    }
 }
 
 TEST_CASE("models ahead: stopped halfway, the rest is built when asked for") {

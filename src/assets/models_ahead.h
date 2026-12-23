@@ -52,11 +52,16 @@ public:
     void request_stop() { stopping_.store(true, std::memory_order_relaxed); }
     // The same, and waits for the one in hand.
     void stop();
+    // Between hold and release no further model is begun, so the caller waits for the library's mutex at most once
+    // for the model in hand: the mutex is not fair, and a busy builder would take it again and again.
+    void hold() { held_.store(true); }
+    void release();
     // Waits until every model is built (tests).
     void finish();
 
 private:
     std::atomic<bool> stopping_{false};
+    std::atomic<bool> held_{false};
     std::thread thread_;
 };
 

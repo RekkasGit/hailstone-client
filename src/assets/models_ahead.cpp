@@ -79,6 +79,7 @@ void ModelsAhead::start(std::shared_ptr<const CharacterLibrary> library, std::ve
     thread_ = std::thread([this, library = std::move(library), codes = std::move(codes)] {
         platform::name_thread("models ahead");
         for (const auto& code : codes) {
+            held_.wait(true);
             if (stopping_.load(std::memory_order_relaxed)) return;
             try {
                 library->build_ahead(code);
@@ -91,7 +92,14 @@ void ModelsAhead::start(std::shared_ptr<const CharacterLibrary> library, std::ve
 
 void ModelsAhead::stop() {
     request_stop();
+    if (!thread_.joinable()) return;
+    release(); // a held builder ends too
     finish();
+}
+
+void ModelsAhead::release() {
+    held_.store(false);
+    held_.notify_all();
 }
 
 void ModelsAhead::finish() {

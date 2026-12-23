@@ -375,8 +375,12 @@ std::vector<assets::ListedModel> ClientApp::read_model_list(std::string_view zon
 
 void ClientApp::start_models_ahead(const std::string& zone) {
     if (!config_.get_bool("display.models_ahead", true)) return;
-    // A zone still shown keeps its library: its renderer asks it at the unload what the next one may keep.
-    if (actor_library_ || !display_.can_build_scene()) return;
+    // A zone still shown keeps its library: its renderer asks it at the unload what the next one may keep. Character
+    // select's scene is still there at a login, but asks for one player's meshes only (unload_zone holds the builder).
+    if ((actor_library_ && !pre_game_loaded_) || !display_.can_build_scene()) return;
+    // A login to a server with files of its own checks them before the zone loads, and may replace the zone's archives:
+    // they are not opened before that (Windows does not replace a mapped file).
+    if (overlay_loaded_ && conn_ && conn_->state() != net::ConnectionState::Zoning) return;
     std::vector<std::string> codes;
     for (auto& m : read_model_list(zone)) codes.push_back(std::move(m.code));
     if (codes.empty()) return; // the first visit: the models are built as the spawns ask
@@ -620,7 +624,12 @@ void ClientApp::unload_zone(bool gpu_reload) {
                 break;
             }
     }
-    if (actor_renderer_) actor_kept_ = actor_renderer_->release_kept();
+    if (actor_renderer_) {
+        // At a login the world's models are being built already, and this asks the library mesh by mesh.
+        models_ahead_.hold();
+        actor_kept_ = actor_renderer_->release_kept();
+        models_ahead_.release();
+    }
     actor_renderer_.reset();
     level_effects_wired_ = {}; // its callbacks reached the renderer (update_level_effects)
     ui_host_.char_library = nullptr; // its library went with it (update_ui_host sets it again)

@@ -2312,7 +2312,8 @@ The models are built then (`display.models_ahead`, on by default; `assets/models
   Without a list (the first visit, or a damaged file) nothing is built ahead;
 - once the last zone is unloaded, the next zone's character library is made
   (`CharacterArchiveCache::prepare`) and one thread builds the list. It stops when the zone's renderer is made: from
-  there the spawns ask for what is missing;
+  there the spawns ask for what is missing. At a login this begins when world names the zone server, beside character
+  select's scene, unless the server has files of its own, which are checked first and may replace the zone's;
 - when the loading screen goes, models nobody wore are dropped and the list is written again. The log says
   `models ahead: N of M were there, K not worn`.
 

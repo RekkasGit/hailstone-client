@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Busy zones you have been in before load faster: the character models worn there last time are built while the server still moves you, instead of after. The first visit is as before. `display.models_ahead=0` in hailstone.ini turns it off.
+- Busy zones you have been in before load faster: the character models worn there last time are built while the server still moves you or logs you in, instead of after. The first visit is as before. `display.models_ahead=0` in hailstone.ini turns it off.
 - Large zones load faster: the walking routes are read and the plants are laid out while the rest of the zone loads, instead of after it. Routes and plants are the same.
 - A plugin that fails in its chat callback, or asks there for something the server does not permit, no longer crashes the client: it was called again with the client's own line about it, without end. (#530)
 - **Depth Pre-pass** is now on by default (Options > Graphics). The zone is drawn into depth first and then lit only where it shows. With Direct3D 12 in a busy view of Freeport's temple, the graphics card drew about 150 W with it and 310 W without; with Vulkan it saves GPU time too. A setting already saved stays as it was.
