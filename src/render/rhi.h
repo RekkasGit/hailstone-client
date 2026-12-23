@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 32; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 33; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -502,6 +502,21 @@ struct GpuPasses {
     float ms[kMax]{};
 };
 
+// The host's read of a lamp cache (Frame::lamp_read; render/point_shadows.h point_shadow_occluder, Vulkan's
+// VkContext::read_point_shadow), by a module with kDrawsLampShadows, one at a time. `ask` 1 asks for cube `cube` of the
+// lamp map, `tag` to come back with it: the module copies its six faces after this frame's drawing into the map, when
+// no read is in flight and this submit gave none back (then `taken` 1). Once the GPU has finished that frame, a later
+// submit gives them back before it returns: `done` 1, `done_tag`, and `texels` the six faces in order, rows of `size`
+// 16-bit unorm depths, valid until the next submit. The module clears the outputs at each submit.
+struct LampRead {
+    std::uint32_t ask = 0, cube = 0;
+    std::uint64_t tag = 0;
+    std::uint32_t taken = 0, done = 0;
+    std::uint64_t done_tag = 0;
+    std::uint32_t size = 0;
+    const std::uint16_t* texels = nullptr;
+};
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -530,6 +545,7 @@ struct Frame {
     const FrameDump* dump = nullptr; // optional (FrameDump), for one frame
     GpuPasses* gpu_passes = nullptr; // optional (GpuPasses), written by the module
     std::uint32_t skip = 0;          // kSkip* (/debug_gpu_skip): passes left out, to compare power; 0 for players
+    LampRead* lamp_read = nullptr;   // optional (LampRead), written by the module
 };
 // Frame::skip's passes (temporary, for finding what costs the GPU's power): the characters in the scene, in the sun's
 // shadows and in the reflection; the sky's atmosphere and its clouds' march; the zone's, objects', flora's and

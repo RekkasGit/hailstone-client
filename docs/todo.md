@@ -595,7 +595,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
       - [x] Live cubes: the characters, the world's objects and an animated object's moving parts drawn over the
         cache copied into the live cube.
       - [x] The lights that move (the carried light, the spells') in their own slots.
-      - [ ] The occluder read back and the touched-rectangle copies; the grass and plants taking the shadows.
+      - [x] The occluder read back (characters hidden in a cache left out); the grass and plants taking the shadows.
+      - [ ] Not planned unless measured: copying back only the touched rectangles. Direct3D 12 copies a depth
+        image's whole layers only, so it takes a pass that writes depth; a whole cube at 512 texels is 3 MB.
       - [ ] The moving fires' lights: the module's light grid is not made again when they change (Vulkan's
         `refresh_light_grid`), so a shadowed fire light can stand where it was.
     - [ ] The light probe grid and ray-traced light.

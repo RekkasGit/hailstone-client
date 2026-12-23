@@ -13,10 +13,15 @@
 // and the characters' lamp faces), and the scene reads that cube. The lights that move (the carried light, the
 // spells') have slots of their own (PointShadows::set_dynamic) and no cache: their cube is drawn whole, the zone, the
 // objects and the characters round them, each frame their sphere touches the view.
+//
+// Each cache is read back once it is drawn (Renderer::ask_lamp_read, read_back) and made an occluder
+// (point_shadow_occluder): a character hidden behind it is left out of the lamp's live cube, and a lamp left with no
+// character, object or animated part reads its cache.
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -50,6 +55,9 @@ struct LampLive {
     bool moving_light = false;
     std::uint32_t skip_spawn = 0; // a moving light's: a character left out (its carrier; 0 none)
     bool skip_around = false;     // a moving light's: leave out the characters it lies within (a spell's)
+    // A live lamp's cache as an occluder (PointShadows::occluder): a character behind it in every cell it can touch
+    // is left out (point_shadow_hidden). Valid until the next plan; empty: none hidden.
+    std::span<const float> occluder;
 };
 
 // The number PointShadows::sync takes for a module's map: it changes with the faces' size and with the renderer's
@@ -64,13 +72,14 @@ public:
     // This frame's: `slots` lights at most (SceneOptions::light_shadows, 0 none) with faces `size` texels a side,
     // `epoch` the renderer's (lamp_map_number), the zone's `lights`, the camera, the frame's step and daylight (as
     // PointShadows::update takes them) and the zone's texture clock (its animated cutouts' frames). `movers`: whether
-    // a character, door or object stands in a light's reach (its position, its radius), asked for the lamps with a
+    // a character, door or object stands in a light's reach (its position, its radius), a character hidden behind
+    // `occluder` (the cache's, PointShadows::occluder; point_shadow_hidden) not counting, asked for the lamps with a
     // cache; none without it. Picks the lights, plans the caches to draw (cubes()) and the live cubes (live(),
     // copies()), fills `lighting`'s point shadow entries from the caches drawn before (a live lamp's naming its live
     // cube), and each light's entry (entries()). `moving_lights`: the lights that move this frame, exactly as the
     // lighting's list has them (ClientApp::scene_lighting); their cubes are drawn (live(), moving_light) while their
     // sphere touches `view_proj` (point_shadow_in_view; every frame without it). With no slots or lights, none of any.
-    using Movers = std::function<bool(const glm::vec3& light, float radius)>;
+    using Movers = std::function<bool(const glm::vec3& light, float radius, std::span<const float> occluder)>;
     void plan(PointShadows& shadows, std::uint32_t slots, std::uint32_t size, std::uint64_t epoch,
               std::span<const assets::PointLight> lights, const glm::vec3& camera, float dt, const Daylight& sky,
               std::uint64_t texture_ms, SceneLighting& lighting, const Movers& movers = {},
@@ -81,6 +90,16 @@ public:
     std::span<const LampCube> cubes() const { return cubes_; }
     void built(PointShadows& shadows, std::uint64_t texture_ms, std::span<const std::vector<ShadowCutout>> cutouts,
                std::span<const std::vector<PointShadowChunk>> moving = {});
+    // A cache the module read back (Renderer::take_lamp_read), before plan: its occluder for the slot whose drawing
+    // `tag` names (dropped when that slot was drawn again since); `texels` its six faces, rows of `size` 16-bit depths.
+    void read_back(PointShadows& shadows, std::uint64_t tag, std::uint32_t size, std::span<const std::uint16_t> texels);
+    // After plan: the cache to read back (Renderer::ask_lamp_read), its cube and the drawing it is (Slot::build); none
+    // when every one is read, or the faces are not a whole number of occluder cells.
+    struct ReadAsk {
+        std::uint32_t cube = 0;
+        std::uint64_t tag = 0;
+    };
+    const std::optional<ReadAsk>& read_ask() const { return read_ask_; }
     // This frame's live cubes and moving lights' cubes, and the copies of caches into live cubes
     // (rhi::Effects::lamp_copies).
     std::span<const LampLive> live() const { return live_; }
@@ -97,6 +116,7 @@ private:
     std::vector<LampCube> cubes_;
     std::vector<LampLive> live_;
     std::vector<rhi::LampCopy> copies_;
+    std::optional<ReadAsk> read_ask_;
     std::vector<std::int32_t> entries_;
     std::vector<std::uint32_t> shadowed_;
     LampShadowEntries by_key_;

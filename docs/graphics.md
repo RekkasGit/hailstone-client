@@ -100,7 +100,7 @@ What it leaves out or does more simply:
 
 | Area | With Direct3D 12 |
 | --- | --- |
-| Light | Every zone lamp on the zone, the characters and the world's objects and doors, through the light grid, as with Vulkan. The zone's lights, the carried light and the spells' cast the zone's, the characters' and the doors' and objects' shadows as with Vulkan ("Light shadows: a renderer module's"), but the grass and plants take none. No probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
+| Light | Every zone lamp on the zone, the characters and the world's objects and doors, through the light grid, as with Vulkan. The zone's lights, the carried light and the spells' cast the zone's, the characters' and the doors' and objects' shadows, and the grass and plants take them, as with Vulkan ("Light shadows: a renderer module's"). No probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
 | Sky | The atmosphere from Vulkan's scattering table (64 x 128, worked out each frame before the scene, "sky prepare (clouds)"; its two images at t3 and t4 of the shared root signature while the sky draws). The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. The sun shafts marched in the post pass, at full size, without Vulkan's passes of their own |
 | Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness; the world's objects and doors Vulkan's object.frag with the same build and plan (their texture packs' maps, wetness, the baked local light). Old-format ground reads its detail layers itself in the modern lighting, as Vulkan's (`render/ground_layers.h`, "Detail layers in the ground's own pixel") |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
@@ -2107,7 +2107,8 @@ The lawn and the pictured plants take the shadows of the lamps and fires that ha
 by a campfire has its shadow on the grass as on the ground. The vertex shaders look the shadow up once a blade or
 plant, half a unit over its root (`plant_shadowed_light` in `shaders/lighting.glsl`), only for a light that has a
 shadow and reaches the plant. It fades out between 60 and 90 units from the camera, so no line shows where it ends.
-Vulkan only: Direct3D 12's builds of the same shaders leave the lookup out for now, and OpenGL has no light shadows.
+Direct3D 12 builds the same shaders with the lookup (the lamp map at t4 space1 of the flora's views); OpenGL has no
+light shadows and leaves it out.
 
 Only the isometric camera's cut throws blade pixels away, so the lawn has two pipelines (`render::lawn_needs_cut`):
 without the cut its shader has no `discard`, and the card can hide blades behind blades before shading them. The
@@ -3175,12 +3176,19 @@ gets one (the same chunks and pushes, `render::zone_point_reach` and `zone_point
   module's view (`render::point_shadow_in_view`), the light's cube is drawn whole: the zone round it, cleared first, its
   animated parts at this frame's pose, then the objects and the characters, from `kPointShadowNear`, but its carrier or
   (a spell's) whoever it lies within.
+- **The cache as an occluder:** once drawn, each cache is read back to the host, one at a time, as with Vulkan
+  (`Renderer::ask_lamp_read`, `rhi::LampRead`): the module copies its six faces after the frame's drawing into a
+  read-back buffer and gives them back in a later submit, once the GPU has finished that frame. The host makes them
+  the occluder (`render::point_shadow_occluder`); a character behind it is left out of the live cube, and a lamp left
+  with nothing else reads its cache. Placed objects are not tested.
 - **The readers:** the zone, the characters and the world's objects read the map where Vulkan's read it (t4 of their
-  shadow views), with each zone light's entry in their light grid's table, a live lamp's naming its live cube.
+  shadow views), with each zone light's entry in their light grid's table, a live lamp's naming its live cube; the
+  grass and plants in their vertex shaders (t4 space1 of the flora's views; the map is in both shader-resource states
+  while the scene reads it).
 
-Not yet: the whole cube is copied each frame (Vulkan copies back only what the
-last frame's casters touched) and no occluder is read back, so a character hidden in a cache is still drawn; the
-grass and plants take none.
+Unlike Vulkan, the whole cache is copied into a live cube each frame, not only what the last frame's casters touched:
+Direct3D 12 copies a depth image's whole layers only, so a part would take a pass that writes depth, and a whole cube
+at the default 512 texels is 3 MB (15 MB a frame with five lamps live).
 
 ## Water and lava
 

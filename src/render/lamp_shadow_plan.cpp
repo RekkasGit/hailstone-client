@@ -22,6 +22,7 @@ void LampShadowPlan::plan(PointShadows& shadows, std::uint32_t slots, std::uint3
     cubes_.clear();
     live_.clear();
     copies_.clear();
+    read_ask_.reset();
     slots = std::min(slots, kMaxPointShadows);
     size_ = slots && !lights.empty() ? size : 0u;
     map_cubes_ = size_ ? point_shadow_cubes(slots) : 0u;
@@ -53,15 +54,19 @@ void LampShadowPlan::plan(PointShadows& shadows, std::uint32_t slots, std::uint3
     for (std::uint32_t i = 0; i < shadows.slot_count(); ++i) {
         const auto& s = shadows.slots()[i];
         const bool lit = s.light >= 0 && static_cast<std::size_t>(s.light) < lights.size();
+        // The cache as it is now: none while a cutout in reach waits to be drawn again.
+        const auto occluder = shadows.occluder(i, texture_ms);
         bool movers_in_reach = false;
         if (s.built && movers && lit) {
             const auto& l = lights[static_cast<std::size_t>(s.light)];
-            movers_in_reach = movers(l.position, l.radius);
+            movers_in_reach = movers(l.position, l.radius, occluder);
         }
         shadows.set_live(i, movers_in_reach);
         if (!s.live || !lit) continue;
         const auto& l = lights[static_cast<std::size_t>(s.light)];
-        live_.push_back({i, shadows.cube_of(i), l.position, l.radius, s.moving});
+        LampLive live{i, shadows.cube_of(i), l.position, l.radius, s.moving};
+        live.occluder = occluder;
+        live_.push_back(std::move(live));
         copies_.push_back({i, shadows.cube_of(i)});
     }
     // As draw_point_shadows: a moving light's whole cube while its sphere touches the view; out of view it keeps old
@@ -77,6 +82,15 @@ void LampShadowPlan::plan(PointShadows& shadows, std::uint32_t slots, std::uint3
     }
     shadows.apply(lighting, lights, camera, size_);
     by_key_.fill(lighting, entries_, shadowed_);
+    // A drawn cache not read yet, as draw_point_shadows asks; a whole number of occluder cells a face, or the read
+    // would make none and be asked for again each frame.
+    if (size_ % kPointShadowOccluderCells == 0)
+        if (const auto slot = shadows.unread_slot()) read_ask_ = ReadAsk{*slot, shadows.slots()[*slot].build};
+}
+
+void LampShadowPlan::read_back(PointShadows& shadows, std::uint64_t tag, std::uint32_t size,
+                               std::span<const std::uint16_t> texels) {
+    shadows.set_occluder(tag, point_shadow_occluder(std::as_bytes(texels), size, true));
 }
 
 void LampShadowPlan::built(PointShadows& shadows, std::uint64_t texture_ms,

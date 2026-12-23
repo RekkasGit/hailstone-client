@@ -1429,6 +1429,8 @@ struct PortableActors::State {
                 if (live.skip_spawn != 0 && p.id == live.skip_spawn) continue;
                 if (live.skip_around && gap < p.inside) continue;
                 if (shadow_reach > 0.0f && glm::length(p.center - shadow_from) - p.radius > shadow_reach) continue;
+                // Behind the cache in every cell it can touch: drawing it would change nothing.
+                if (point_shadow_hidden(live.occluder, live.light, live.radius, p.center, p.radius)) continue;
                 lamp_casters.add(i, point_shadow_faces(live.light, p.center, p.radius));
             }
             ActorView v;
@@ -1670,11 +1672,12 @@ bool PortableActors::casts_in(const Frustum& view) const {
 }
 
 void PortableActors::set_lamp_reach(const PointShadowReach& reach) { state_->lamp_reach = reach; }
-bool PortableActors::in_lamp_reach(const glm::vec3& light, float radius) const {
+bool PortableActors::in_lamp_reach(const glm::vec3& light, float radius, std::span<const float> occluder) const {
     const auto& s = *state_;
     return s.gpu && std::any_of(s.instances.begin(), s.instances.end(), [&](const auto& p) {
         return p.posed && glm::length(p.center - light) < radius + p.radius &&
-               (s.shadow_reach <= 0.0f || glm::length(p.center - s.shadow_from) - p.radius <= s.shadow_reach);
+               (s.shadow_reach <= 0.0f || glm::length(p.center - s.shadow_from) - p.radius <= s.shadow_reach) &&
+               !point_shadow_hidden(occluder, light, radius, p.center, p.radius);
     });
 }
 

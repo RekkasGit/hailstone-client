@@ -438,11 +438,12 @@ void Renderer::draw_zone_shadows(const Slot& slot, UINT first, UINT count) {
 // The lights' shadow cubes (rhi::Effects::lamp_size's order; Vulkan's draw_point_shadows with VkContext::
 // begin_point_shadow and copy_point_shadow), before the scene and the sun's cascades: a map made since the last frame
 // cleared whole; the zone's faces cleared first (the caches drawn this frame); the copies, a cache into its live
-// cube; then the faces drawn over what they hold: the zone's moving parts, the objects, the characters. Each face into
-// its layer of the lamp map, each kind with its own tables bound (the zone's Scene block is not read).
-void Renderer::draw_lamps(const Slot& slot, const Effects& effects) {
+// cube; then the faces drawn over what they hold: the zone's moving parts, the objects, the characters; then a cache
+// read back (rhi::LampRead). Each face into its layer of the lamp map, each kind with its own tables bound (the zone's
+// Scene block is not read).
+void Renderer::draw_lamps(const Slot& slot, const Effects& effects, LampRead* read) {
     auto* cmd = list();
-    constexpr auto sampled = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    constexpr auto sampled = kLampRead;
     constexpr auto depth_write = D3D12_RESOURCE_STATE_DEPTH_WRITE;
     const auto target = [&](UINT index) { return attachment(lamp_dsv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, index); };
     const D3D12_VIEWPORT whole{0, 0, static_cast<float>(lamp_size_), static_cast<float>(lamp_size_), 0, 1};
@@ -530,6 +531,8 @@ void Renderer::draw_lamps(const Slot& slot, const Effects& effects) {
             draw_actor_parts(slot, f.parts, actor_pipelines_.lamp.Get(), false, true, 1);
         }
     }
+    // The cache the host asked to read, as it stands now (rhi::LampRead).
+    if (read) read_lamp(*read);
     transition(cmd, lamp_map_.Get(), depth_write, sampled);
 }
 

@@ -8,6 +8,7 @@
 #include <format>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -135,6 +136,12 @@ struct Renderer::State {
     // set_gpu_timing, the module's last table, and the sections made from it with their names kept.
     bool gpu_timing = false;
     std::uint32_t gpu_skip = 0; // set_gpu_skip
+    // ask_lamp_read's request for the next present, and the last read the module gave back (take_lamp_read).
+    std::optional<std::pair<std::uint32_t, std::uint64_t>> lamp_ask;
+    std::vector<std::uint16_t> lamp_texels;
+    std::uint64_t lamp_tag = 0;
+    std::uint32_t lamp_size = 0;
+    bool lamp_done = false;
     rhi::GpuPasses gpu_passes;
     std::uint64_t gpu_passes_seen = 0, gpu_serial = 0;
     std::vector<GpuSection> gpu_sections;
@@ -239,6 +246,8 @@ struct Renderer::State {
         // Release the old swapchain before creating another for the same window. Publish the
         // new device only after every live handle has been restored, including a failed upload.
         ++shadow_epoch; // a new device keeps nothing an earlier frame drew
+        lamp_ask.reset(); // nor a read of it
+        lamp_done = false;
         hud_valid = false;
         device.reset();
         rhi::Error error{};
@@ -719,6 +728,15 @@ std::span<const GpuSection> Renderer::gpu_sections() const { return state_->gpu_
 std::uint64_t Renderer::gpu_sections_serial() const { return state_->gpu_serial; }
 bool Renderer::keeps_shadows() const { return (state_->backend.features & rhi::kKeepsShadows) != 0; }
 bool Renderer::draws_lamp_shadows() const { return (state_->backend.features & rhi::kDrawsLampShadows) != 0; }
+void Renderer::ask_lamp_read(std::uint32_t cube, std::uint64_t tag) {
+    if (draws_lamp_shadows()) state_->lamp_ask = std::pair{cube, tag};
+}
+std::optional<Renderer::LampTexels> Renderer::take_lamp_read() {
+    auto& s = *state_;
+    if (!s.lamp_done) return std::nullopt;
+    s.lamp_done = false;
+    return LampTexels{s.lamp_tag, s.lamp_size, s.lamp_texels};
+}
 std::uint64_t Renderer::shadow_epoch() const { return state_->shadow_epoch; }
 
 rhi::Buffer Renderer::buffer(rhi::BufferKind kind, std::span<const std::byte> bytes) {
@@ -978,12 +996,29 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         frame.zone = s.record(zone);
         frame.objects = s.record(objects);
         frame.particles = s.record(particles);
+        // The lamp cache asked for (ask_lamp_read), this present's alone, and a read the module gives back.
+        rhi::LampRead lamp_read{};
+        if (s.lamp_ask) {
+            lamp_read.ask = 1;
+            lamp_read.cube = s.lamp_ask->first;
+            lamp_read.tag = s.lamp_ask->second;
+            s.lamp_ask.reset();
+        }
+        frame.lamp_read = &lamp_read;
         rhi::Error error{};
         const auto submitting = std::chrono::steady_clock::now();
         const auto result = [&] {
             const core::profile::Zone timed("module frame");
             return s.device->submit(s.device->self, frame, error);
         }();
+        // Copied: the module's texels last only until its next submit. Its size is one the host's maps take.
+        if (lamp_read.done && lamp_read.texels && lamp_read.size >= 128 && lamp_read.size <= 1024) {
+            const auto count = std::size_t{kPointShadowFaces} * lamp_read.size * lamp_read.size;
+            s.lamp_texels.assign(lamp_read.texels, lamp_read.texels + count);
+            s.lamp_tag = lamp_read.done_tag;
+            s.lamp_size = lamp_read.size;
+            s.lamp_done = true;
+        }
         if (result == rhi::Status::Ok) {
             drawn.ok = true;
             if (frame.hud.mode == rhi::kHudRepaint) {

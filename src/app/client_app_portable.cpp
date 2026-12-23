@@ -276,7 +276,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         }
         // The zone lights' shadows (render/lamp_shadow_plan.h), where the module draws them and the zone: as Vulkan's
         // frame plans them, the cubes of the zone drawn into the module's map, and the entries every reader takes.
-        const auto* lamp_module = display_.portable();
+        auto* lamp_module = display_.portable();
         const bool lamp_shadows = passes && input.modern && zone_runs && zone_ && lamp_module &&
                                   lamp_module->draws_lamp_shadows();
         const auto lamp_ms = static_cast<std::uint64_t>(std::max(0.0, seconds) * 1000.0);
@@ -287,14 +287,19 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             // lights that move get their cubes while their sphere touches the module's view (vp: conventional depth,
             // so point_shadow_in_view leaves out its near plane where Vulkan's leaves out the far; a sphere wholly
             // past the far plane lights no pixel either, so the test is as sound).
-            const auto movers = [&](const glm::vec3& light, float radius) {
-                return (actors && portable_actors_->in_lamp_reach(light, radius)) ||
+            // Placed objects are not tested against the cache's occluder, as with Vulkan.
+            const auto movers = [&](const glm::vec3& light, float radius, std::span<const float> occluder) {
+                return (actors && portable_actors_->in_lamp_reach(light, radius, occluder)) ||
                        (object_parts && world_objects_->portable_in_lamp_reach(light, radius));
             };
+            // A cache read back since the last frame becomes its occluder (Vulkan's draw_point_shadows).
+            if (const auto read = lamp_module->take_lamp_read())
+                lamp_plan_.read_back(point_shadows_, read->tag, read->size, read->texels);
             lamp_plan_.plan(point_shadows_, options.light_shadows, std::clamp(options.light_shadow_size, 128u, 1024u),
                             lamp_module->shadow_epoch(), zone_->lights, camera_.position, dt, lamp_sky, lamp_ms,
                             world_lighting, movers, lamp_lights, &vp);
             portable_effects_.set_lamp_map(lamp_plan_.size(), lamp_plan_.map_cubes(), lamp_plan_.copies());
+            if (const auto& ask = lamp_plan_.read_ask()) lamp_module->ask_lamp_read(ask->cube, ask->tag);
             lap.mark("plan point shadows");
         }
         const bool materials = input.modern && display_.scene_options().quality.materials;

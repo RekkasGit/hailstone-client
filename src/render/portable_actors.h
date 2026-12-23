@@ -111,8 +111,9 @@ public:
     // of them, and the shadow clip, is posed too (actor_needs_pose), to cast into its live cube.
     void set_lamp_reach(const PointShadowReach& reach);
     // After append: whether a character posed this frame within the shadow clip stands in the reach of the light at
-    // `light` (`radius`), as ActorRenderer::any_in_reach (render/lamp_shadow_plan.h's movers).
-    bool in_lamp_reach(const glm::vec3& light, float radius) const;
+    // `light` (`radius`), not hidden behind `occluder` (point_shadow_hidden), as ActorRenderer::any_in_reach
+    // (render/lamp_shadow_plan.h's movers).
+    bool in_lamp_reach(const glm::vec3& light, float radius, std::span<const float> occluder = {}) const;
     // The zone's lights (assets::Zone::lights), each frame: the characters' lamps' grid (render/light_grid.h), built
     // again when they change.
     void set_zone_lights(std::span<const assets::PointLight> lights);

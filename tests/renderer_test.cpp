@@ -115,6 +115,11 @@ struct Recorder {
     Buffer raw_buffer{};
     bool images = false; // offers Device::image
     std::uint32_t features = kDrawsActors | kDrawsZone | kDrawsObjects; // Backend::features
+    // The last frame's lamp read as asked (Frame::lamp_read), and a read to give back with the next submit.
+    LampRead lamp_asked{};
+    std::vector<std::uint16_t> lamp_give;
+    std::uint64_t lamp_give_tag = 0;
+    std::uint32_t lamp_give_size = 0;
     std::uint32_t abilities = 0; // Device::abilities
     int image_calls = 0;
     TextureFormat image_format{};
@@ -183,6 +188,15 @@ struct Recorder {
         auto& r = *static_cast<Recorder*>(self);
         const auto index = static_cast<std::size_t>(r.submits++);
         r.msaa = frame.msaa;
+        if (frame.lamp_read) {
+            r.lamp_asked = *frame.lamp_read;
+            if (!r.lamp_give.empty()) {
+                frame.lamp_read->done = 1;
+                frame.lamp_read->done_tag = r.lamp_give_tag;
+                frame.lamp_read->size = r.lamp_give_size;
+                frame.lamp_read->texels = r.lamp_give.data();
+            }
+        }
         r.commands.clear();
         if (frame.count) r.commands.assign(frame.draws, frame.draws + frame.count);
         r.rings = frame.rings ? std::optional<Rings>(*frame.rings) : std::nullopt;
@@ -2690,8 +2704,10 @@ TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into 
     CHECK(z->lamp_face_count == 0u);
 
     // A character in the light's reach: the lamp goes live, its cache copied into its live cube, which the scene reads.
-    const auto movers = [&](const glm::vec3& light, float radius) {
-        return glm::distance(light, glm::vec3(1.0f, 0.0f, 0.5f)) < radius;
+    const auto movers = [&](const glm::vec3& light, float radius, std::span<const float> occluder) {
+        const glm::vec3 character(5.0f, 0.0f, 0.5f);
+        return glm::distance(light, character) < radius &&
+               !render::point_shadow_hidden(occluder, light, radius, character, 1.0f);
     };
     plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting, movers);
     REQUIRE(plan.live().size() == 1);
@@ -2726,10 +2742,44 @@ TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into 
     fx.lamp_copy_count = 0;
     // Nobody near: back to the cache.
     plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting,
-              [](const glm::vec3&, float) { return false; });
+              [](const glm::vec3&, float, std::span<const float>) { return false; });
     CHECK(plan.live().empty());
     CHECK(plan.copies().empty());
     CHECK(lighting.point_shadow_slot[0].x == static_cast<float>(slot * render::kPointShadowFaces));
+
+    // The cache drawn, it is read back once (Vulkan's read_point_shadow), through the renderer: the module asked for
+    // its cube with the drawing's tag, and what it gives back becomes the occluder that hides a character behind it.
+    const auto ask = plan.read_ask();
+    REQUIRE(ask);
+    CHECK(ask->cube == slot);
+    CHECK(ask->tag == shadows.slots()[slot].build);
+    renderer.ask_lamp_read(ask->cube, ask->tag);
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+    CHECK(r.lamp_asked.ask == 1u);
+    CHECK(r.lamp_asked.cube == slot);
+    CHECK(r.lamp_asked.tag == ask->tag);
+    CHECK_FALSE(renderer.take_lamp_read()); // nothing given back yet
+    // Every texel at the lamp's own feet: anything farther is behind the cache everywhere.
+    r.lamp_give.assign(std::size_t{render::kPointShadowFaces} * 256 * 256, 64);
+    r.lamp_give_tag = ask->tag;
+    r.lamp_give_size = 256;
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+    CHECK(r.lamp_asked.ask == 0u); // asked for one present alone
+    r.lamp_give.clear();
+    const auto read = renderer.take_lamp_read();
+    REQUIRE(read);
+    CHECK(read->tag == ask->tag);
+    REQUIRE(read->texels.size() == std::size_t{render::kPointShadowFaces} * 256 * 256);
+    CHECK_FALSE(renderer.take_lamp_read()); // taken once
+    plan.read_back(shadows, read->tag, read->size, read->texels);
+    CHECK_FALSE(shadows.slots()[slot].occluder.empty());
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting, movers);
+    CHECK_FALSE(plan.read_ask()); // every cache read
+    CHECK(plan.live().empty());   // the character is hidden from the lamp: it reads its cache
+    // A read of an older drawing is dropped.
+    shadows.mark_built(slot);
+    plan.read_back(shadows, read->tag, read->size, read->texels);
+    CHECK(shadows.slots()[slot].occluder.empty());
 
     // The light the player carries: a slot of its own and no cache, its cube drawn whole (the zone round it cleared
     // first, its carrier left out) each frame its sphere touches the view, and read like any other.

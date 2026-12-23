@@ -72,18 +72,23 @@ void Renderer::prepare_flora(const Frame& frame, Slot& slot, UINT samples) {
     }
 
     // The sun's shadow: the atlas as a one-slice array, so the cascade blade_shadow picks is the host's quarter of it.
-    // Drawn when the atlas is used (atlas_: drawn into or kept).
+    // Drawn when the atlas is used (atlas_: drawn into or kept). Then t1..t3 null, and t4 the lamp map.
     ID3D12Resource* shadow = modern && atlas_ ? shadow_.image.Get() : nullptr;
-    if (!flora_shadow_made_ || shadow != flora_shadow_) {
+    const UINT lamp = modern && lamp_map_ ? lamp_generation_ : 0u;
+    if (!flora_shadow_made_ || shadow != flora_shadow_ || lamp != flora_lamp_) {
         wait(sequence_);
-        D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
-        desc.Format = DXGI_FORMAT_R32_FLOAT;
-        desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-        desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        desc.Texture2DArray.MipLevels = 1;
-        desc.Texture2DArray.ArraySize = 1;
-        device_->CreateShaderResourceView(shadow, &desc, view(kFloraShadow));
+        for (UINT i = 0; i + 1 < FloraPipelines::kShadowViews; ++i) {
+            D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
+            desc.Format = DXGI_FORMAT_R32_FLOAT;
+            desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+            desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            desc.Texture2DArray.MipLevels = 1;
+            desc.Texture2DArray.ArraySize = 1;
+            device_->CreateShaderResourceView(i == 0 ? shadow : nullptr, &desc, view(kFloraShadow + i));
+        }
+        lamp_view(view(kFloraShadow + FloraPipelines::kShadowViews - 1), modern);
         flora_shadow_ = shadow;
+        flora_lamp_ = lamp;
         flora_shadow_made_ = true;
     }
     flora_ = f;

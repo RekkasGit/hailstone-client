@@ -43,6 +43,9 @@ constexpr UINT kFrames = 3;
 constexpr UINT kLampFaces = 6;
 // The lamp map's depth (rhi::Effects::lamp_size), as Vulkan's on a device with 16-bit depth.
 constexpr DXGI_FORMAT kLampDepth = DXGI_FORMAT_D16_UNORM;
+// Its state while the scene reads it: the pixel shaders, and the plants' vertex shaders (plant_shadowed_light).
+constexpr D3D12_RESOURCE_STATES kLampRead =
+    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 // Material capacity remains available even before the first SMAA / clear-sky upload.
 constexpr UINT kTextures = 65536 + 3;
 constexpr UINT kNone = UINT32_MAX;
@@ -669,7 +672,7 @@ constexpr UINT kFloraPictures = kFloraViews + 2 * kFrames;
 constexpr UINT kFloraShadow = kFloraPictures + Flora::kMaxTextures;
 // The characters' views (actor_passes.inc): each slot's buffers and light grid, the shadow maps, each slot's textures.
 constexpr UINT kActorSlotViews = ActorPipelines::kBuffers + ActorPipelines::kGridViews;
-constexpr UINT kActorViews = kFloraShadow + 1;
+constexpr UINT kActorViews = kFloraShadow + FloraPipelines::kShadowViews;
 constexpr UINT kActorShadow = kActorViews + kActorSlotViews * kFrames;
 constexpr UINT kActorImages = kActorShadow + ActorPipelines::kShadowViews;
 // The zone's views (zone_passes.inc): each slot's grid, copies and shade tables, each slot's textures.
@@ -775,6 +778,7 @@ private:
     std::array<UINT64, Flora::kMaxTextures> flora_pictures_{}; // the textures the picture views were made for
     UINT flora_picture_count_ = UINT32_MAX;
     ID3D12Resource* flora_shadow_ = nullptr; // the shadow view's image (none: a null view)
+    UINT flora_lamp_ = 0; // the lamp map its view shows (lamp_generation_; 0 none)
     bool flora_shadow_made_ = false;
     // The characters (rhi::Actors, actor_pipelines.inc): their buffers, views and pipelines before the frame (after
     // the jitter is known), then drawn at their places in the scene's draws, into the sun's cascades and the mirror.
@@ -824,12 +828,24 @@ private:
     // views. lamp_view: the map as the scene's shaders read it (t4 of their shadow views), a null view without it.
     void lamp_targets(const Effects& effects);
     void lamp_view(D3D12_CPU_DESCRIPTOR_HANDLE at, bool modern);
-    void draw_lamps(const Slot& slot, const Effects& effects);
-    // Whether this frame draws into the lamp map (draw_lamps).
-    bool lamps_due(const Effects& effects) const {
+    void draw_lamps(const Slot& slot, const Effects& effects, LampRead* read);
+    // Whether this frame draws into the lamp map or reads it (draw_lamps).
+    bool lamps_due(const Effects& effects, const LampRead* read) const {
         return lamp_map_ && (lamp_fresh_ || effects.lamp_copy_count || (zone_ && zone_->lamp_face_count) ||
-                             (objects_ && objects_->lamp_face_count) || (actors_ && actors_->lamp_face_count));
+                             (objects_ && objects_->lamp_face_count) || (actors_ && actors_->lamp_face_count) ||
+                             (read && read->ask));
     }
+    // The host's read of a lamp cache (rhi::LampRead): read_lamp copies the asked cube's faces into lamp_readback_
+    // (the map's layers in depth writing, as draw_lamps leaves them), give_lamp_read hands back one whose frame the GPU
+    // has finished, at the start of a submit (lamp_read_given_: then this submit takes no ask).
+    void read_lamp(LampRead& read);
+    void give_lamp_read(LampRead* read);
+    ComPtr<ID3D12Resource> lamp_readback_;
+    UINT64 lamp_readback_bytes_ = 0, lamp_read_frame_ = 0, lamp_read_tag_ = 0;
+    UINT lamp_read_size_ = 0;
+    std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, kLampFaces> lamp_read_layout_{};
+    std::vector<std::uint16_t> lamp_texels_;
+    bool lamp_read_given_ = false;
     ComPtr<ID3D12Resource> lamp_map_;
     ComPtr<ID3D12DescriptorHeap> lamp_dsv_;
     UINT lamp_size_ = 0, lamp_cubes_ = 0, lamp_generation_ = 0;
@@ -1506,7 +1522,7 @@ void Renderer::lamp_targets(const Effects& effects) {
     D3D12_CLEAR_VALUE clear{};
     clear.Format = kLampDepth;
     clear.DepthStencil.Depth = 1.0f;
-    lamp_map_ = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &clear, true);
+    lamp_map_ = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, kLampRead, &clear, true);
     if (!lamp_map_) {
         // The scene reads no lamp shadows (a null view) until the host asks for another size or count.
         if (!lamp_failed_logged_ && log_) {
@@ -1530,6 +1546,75 @@ void Renderer::lamp_targets(const Effects& effects) {
     lamp_cubes_ = effects.lamp_cubes;
     lamp_fresh_ = true;
     ++lamp_generation_;
+}
+
+void Renderer::give_lamp_read(LampRead* read) {
+    lamp_read_given_ = false;
+    if (read) {
+        read->taken = read->done = 0;
+        read->done_tag = 0;
+        read->size = 0;
+        read->texels = nullptr;
+    }
+    if (!lamp_read_frame_ || fence_->GetCompletedValue() < lamp_read_frame_) return;
+    lamp_read_frame_ = 0;
+    // The faces' rows packed one after another, as the host takes them.
+    const UINT size = lamp_read_size_;
+    lamp_texels_.resize(std::size_t{kLampFaces} * size * size);
+    void* mapped = nullptr;
+    const D3D12_RANGE range{0, static_cast<SIZE_T>(lamp_readback_bytes_)};
+    check(lamp_readback_->Map(0, &range, &mapped), "map lamp read");
+    for (UINT f = 0; f < kLampFaces; ++f) {
+        const auto& layout = lamp_read_layout_[f];
+        for (UINT y = 0; y < size; ++y)
+            std::memcpy(lamp_texels_.data() + (std::size_t{f} * size + y) * size,
+                        static_cast<const std::byte*>(mapped) + layout.Offset + UINT64{y} * layout.Footprint.RowPitch,
+                        std::size_t{size} * sizeof(std::uint16_t));
+    }
+    const D3D12_RANGE none{};
+    lamp_readback_->Unmap(0, &none);
+    lamp_read_given_ = true;
+    if (!read) return;
+    read->done = 1;
+    read->done_tag = lamp_read_tag_;
+    read->size = size;
+    read->texels = lamp_texels_.data();
+}
+
+void Renderer::read_lamp(LampRead& read) {
+    if (!read.ask || lamp_read_frame_ || lamp_read_given_ || read.cube >= lamp_cubes_) return;
+    const auto desc = lamp_map_->GetDesc();
+    UINT64 bytes = 0;
+    device_->GetCopyableFootprints(&desc, read.cube * kLampFaces, kLampFaces, 0, lamp_read_layout_.data(), nullptr,
+                                   nullptr, &bytes);
+    if (lamp_readback_bytes_ < bytes) {
+        lamp_readback_.Reset(); // no read is in flight
+        lamp_readback_ = allocate(buffer_desc(bytes), D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST,
+                                  nullptr, true);
+        lamp_readback_bytes_ = lamp_readback_ ? bytes : 0;
+        if (!lamp_readback_) return; // asked again later
+    }
+    auto* cmd = list();
+    std::array<D3D12_RESOURCE_BARRIER, kLampFaces> barriers{};
+    for (UINT f = 0; f < kLampFaces; ++f) {
+        barriers[f].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barriers[f].Transition = {lamp_map_.Get(), read.cube * kLampFaces + f, D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                                  D3D12_RESOURCE_STATE_COPY_SOURCE};
+    }
+    cmd->ResourceBarrier(kLampFaces, barriers.data());
+    for (UINT f = 0; f < kLampFaces; ++f) {
+        D3D12_TEXTURE_COPY_LOCATION to{lamp_readback_.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+        to.PlacedFootprint = lamp_read_layout_[f];
+        D3D12_TEXTURE_COPY_LOCATION from{lamp_map_.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+        from.SubresourceIndex = read.cube * kLampFaces + f;
+        cmd->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+    }
+    for (auto& b : barriers) std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+    cmd->ResourceBarrier(kLampFaces, barriers.data());
+    lamp_read_frame_ = sequence_ + 1; // this frame's fence (submit signals it)
+    lamp_read_tag_ = read.tag;
+    lamp_read_size_ = lamp_size_;
+    read.taken = 1;
 }
 
 void Renderer::lamp_view(D3D12_CPU_DESCRIPTOR_HANDLE at, bool modern) {
@@ -1964,8 +2049,8 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     list()->SetGraphicsRootConstantBufferView(2, slot.environment.gpu->GetGPUVirtualAddress());
     const Srv shade = sky_.volume ? sky_.reads[Shade] : null_color_;
     // The lights' cubes (rhi::Effects::lamp_size) before anything reads them, a new map cleared first.
-    if (lamps_due(effects)) {
-        draw_lamps(slot, effects);
+    if (lamps_due(effects, frame.lamp_read)) {
+        draw_lamps(slot, effects, frame.lamp_read);
         restore_root(slot, shade);
         gpu_mark("light shadows");
     }
@@ -2449,6 +2534,7 @@ Status Renderer::submit(const Frame& frame) {
     const auto waiting = Clock::now();
     if (!frame_waited_) wait_frame(); // a host that did not call it before building the frame
     retire(slot); // the frame this slot held three frames ago: the GPU's lag behind the CPU
+    give_lamp_read(frame.lamp_read);
     const auto prepared = Clock::now();
     if (timestamps_ && timestamp_readback_ && timed_[index]) {
         // That frame's time on the GPU, its fence passed: its start, its marks, its end.
