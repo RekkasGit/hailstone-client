@@ -1474,6 +1474,9 @@ void GameConnection::reset_for_zone_change(bool hand_off) {
     command_account_status_received_at_ = {};
     if (!server_management_waiting_for_zone_) close_server_management();
     if (hand_off) {
+        // Hailstone's: the world link's last packet goes at its next service pass, not after the multi-buffer's 150 ms
+        // hold, which every zone change waited out.
+        if (world_session_) world_session_->set_no_hold(true);
         send_world(make_empty(Op::WorldComplete));
         world_drop_pending_ = true;
         world_drop_deadline_ = Clock::now() + kWorldDropWait;
@@ -2315,19 +2318,46 @@ void GameConnection::maybe_request_client_spawn() {
     // The client asks for the rest of the zone once it has its own spawn and
     // the weather, and the server's files have come.
     if (client_spawn_requested_ || !own_spawn_seen_ || !weather_seen_) return;
-    if (server_files_ && !server_files_->finished()) return;
+    if (server_files_ && !server_files_->finished()) {
+        probe_server_script();
+        return;
+    }
     client_spawn_requested_ = true;
     request_aa_data();
-    if (!tributes_requested_) {
-        // Tribute_SendPendingRequests @0x482d50 from ProcessGame's first zone-in: the personal list, then the guild
-        // list (in a guild or not). Its two flags are cleared only by the constructor, so later zone-ins keep the
-        // lists. EQEmu answers both only while we zone in (ConnectingOpcodes).
-        tributes_requested_ = true;
-        send_zone(encode_send_tributes());
-        send_zone(encode_request_guild_tributes());
-    }
+    request_tributes();
     send_zone(make_empty(Op::ReqClientSpawn));
     status_ = "Receiving the zone";
+}
+
+void GameConnection::request_tributes() {
+    // Tribute_SendPendingRequests @0x482d50 from ProcessGame's first zone-in: the personal list, then the guild
+    // list (in a guild or not). Its two flags are cleared only by the constructor, so later zone-ins keep the
+    // lists. EQEmu answers both only while we zone in (ConnectingOpcodes).
+    if (tributes_requested_) return;
+    tributes_requested_ = true;
+    send_zone(encode_send_tributes());
+    send_zone(encode_request_guild_tributes());
+}
+
+// A stock zone never answers the request for its files (ServerFileSync), and nothing it says before tells that it
+// will not. But a zone handles a client's packets in order, and Hailstone's script (server/) answers the file list and
+// the settings request at once, in the handler itself. So the settings are asked for after the list, and then the
+// tributes, which EQEmu's own code answers and the zone-in asks for anyway: a tribute answer with neither of the
+// script's before it means no script (note_connecting_answer). Not asked when the wait stands whatever comes: a server
+// that sent files before, or a world with Hailstone's handshake. Asked once the zone's own burst is in (OP_NewZone ends
+// it), so nothing the zone sends by itself is taken for an answer. Without a tribute answer the wait runs its time.
+void GameConnection::probe_server_script() {
+    if (script_probe_sent_ || tributes_requested_ || server_hello_ || !new_zone_ || !server_files_->may_end_early())
+        return;
+    script_probe_sent_ = true;
+    send_zone(encode_hailstone_settings_request());
+    request_tributes();
+}
+
+void GameConnection::note_connecting_answer() {
+    if (!script_probe_sent_ || hailstone_script_ || !server_files_ || !server_files_->may_end_early()) return;
+    server_files_->end_unanswered();
+    finish_server_files();
 }
 
 void GameConnection::set_alarm(std::int64_t ms) { alarm_due_ms_ = ms > 0 ? now_ms() + ms : 0; }
@@ -2785,9 +2815,13 @@ void GameConnection::handle_zone(const AppPacket& p) {
         return;
     }
     if (p.opcode == kOpHsFiles) {
-        if (auto reply = decode_server_files(p); reply && server_files_ && !server_files_->finished()) {
-            server_files_->handle(*reply, ServerFileSync::Clock::now());
-            if (server_files_->finished()) finish_server_files();
+        if (auto reply = decode_server_files(p); reply && server_files_) {
+            if (server_files_->finished()) {
+                server_files_->note_late(*reply);
+            } else {
+                server_files_->handle(*reply, ServerFileSync::Clock::now());
+                if (server_files_->finished()) finish_server_files();
+            }
         }
         return;
     }
@@ -3121,6 +3155,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
             world_.set_old_model_scale(new_zone_->old_model_scale != 0); // 0xddfba4 (NewZone +0x2b4)
             spells_.zone_suspends_buffs = new_zone_->suspend_buffs != 0; // 0xddfc5c (NewZone +0x36c)
         }
+        maybe_request_client_spawn(); // (the script's probe waits for this packet)
         break;
     case Op::SendExpZonein:
         send_zone(make_empty(Op::SendExpZonein));
@@ -3482,6 +3517,9 @@ void GameConnection::handle_zone(const AppPacket& p) {
         handle_market(op, p);
         break;
     case Op::TributeInfo:
+    case Op::SendGuildTributes:
+        note_connecting_answer();
+        [[fallthrough]];
     case Op::TributeUpdate:
     case Op::TributeTimer:
     case Op::TributePointUpdate:
@@ -3489,7 +3527,6 @@ void GameConnection::handle_zone(const AppPacket& p) {
     case Op::OpenTributeMaster:
     case Op::TributeItem:
     case Op::TributeMoney:
-    case Op::SendGuildTributes:
     case Op::GuildSelectTribute:
     case Op::GuildSendActiveTributes:
     case Op::GuildTributeToggleReply:

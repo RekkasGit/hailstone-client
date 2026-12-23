@@ -135,6 +135,13 @@ struct SceneCrowd : CrowdScene {
         actors->upload_lighting(f);
         light_ms = Ms(Clock::now() - t0).count();
     }
+    // The crowd is dressed as the client dresses one behind its loading screen, then drawn as in play.
+    void set_dressing(bool on) {
+        using hailstone::render::ActorRenderer;
+        dressing = on;
+        actors->set_build_budget_ms(on ? ActorRenderer::kLoadingBuildBudgetMs : ActorRenderer::kBuildBudgetMs);
+        actors->set_dress_helpers(on);
+    }
     // After the frame's actor work: whether the crowd is dressed now, and its time when the frame is `timed`.
     void end_frame(bool timed) {
         using namespace hailstone;
@@ -143,10 +150,10 @@ struct SceneCrowd : CrowdScene {
             const auto& s = actors->stats();
             const double waited = std::chrono::duration<double>(Clock::now() - dress_start).count();
             if (app::crowd_dressed(s.instances, s.undressed, s.model_lookups.pending)) {
-                dressing = false;
-                log::info("crowd: dressed after {} frames ({:.1f} s)", dress_frames, waited);
+                set_dressing(false);
+                log::info("crowd: dressed after {} frames ({:.2f} s)", dress_frames, waited);
             } else if (waited > kCrowdDressSeconds) {
-                dressing = false;
+                set_dressing(false);
                 log::warn("crowd: after {:.0f} s, {} spawns still wait for their look and {} model lookups are pending; "
                           "timing starts anyway",
                           waited, s.undressed, s.model_lookups.pending);
@@ -271,6 +278,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
             return render::make_scene_resource<render::ActorRenderer>(vk, library, shader_dir);
         });
         else log::warn("--crowd needs --lighting modern; no crowd is drawn");
+        if (crowd) crowd->set_dressing(crowd->dressing);
     }
 
     // Without a server: --zone-fog's OP_NewZone values, else the client's no-fog fallback (no fog clips:

@@ -4455,6 +4455,7 @@ private:
     void leave_zone_dropped();
     std::optional<Membership> membership_;
     std::optional<MembershipDetails> membership_details_;
+    void request_tributes();
     bool tributes_requested_ = false; // Tribute_SendPendingRequests' flags (+0x1c, +0x60): once per session
 
     std::vector<CharacterSelectEntry> characters_;
@@ -4507,6 +4508,10 @@ private:
     std::unique_ptr<ServerFileSync> server_files_;
     bool server_files_changed_ = false;
     void finish_server_files();
+    // Finds out whether the zone runs Hailstone's script, so that a login there does not wait for files in vain.
+    void probe_server_script();
+    void note_connecting_answer();
+    bool script_probe_sent_ = false;
     std::deque<ChatEvent> chat_;
     std::size_t queued_chat_bytes_ = 0;
     std::uint64_t skipped_chat_events_ = 0;

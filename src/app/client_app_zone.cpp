@@ -388,13 +388,12 @@ void ClientApp::update_zone_environment_emitters() {
     fire_lights_dirty_ |= fires_changed;
 }
 
-namespace {
-// The time a frame behind the loading screen spends on new appearances (render::ActorRenderer::kBuildBudgetMs in the
-// open): nobody sees the frame that builds them, so a crowd is dressed in a few. 100 ms keeps the loading screen's
-// bar moving about ten times a second, while the rest of each frame (about 10 to 20 ms in the bazaar) stays a small
-// part of the time. The bazaar's 327 appearances took 12 frames of 32 each, up to 800 ms a frame.
-constexpr double kSettleBuildBudgetMs = 100.0;
-} // namespace
+void ClientApp::set_dressing_behind_loading_screen(bool behind) {
+    if (!actor_renderer_) return;
+    using render::ActorRenderer;
+    actor_renderer_->set_build_budget_ms(behind ? ActorRenderer::kLoadingBuildBudgetMs : ActorRenderer::kBuildBudgetMs);
+    actor_renderer_->set_dress_helpers(behind);
+}
 
 void ClientApp::begin_zone_settle() {
     auto now = Clock::now();
@@ -403,7 +402,7 @@ void ClientApp::begin_zone_settle() {
     zone_settle_.begin(std::chrono::duration<double>(now - start_time_).count());
     log::info("zone-in: the loading screen waits for the appearances{}", showing_box() ? " (a box shown)" : "");
     settle_frame_ = {};
-    if (actor_renderer_) actor_renderer_->set_build_budget_ms(kSettleBuildBudgetMs);
+    set_dressing_behind_loading_screen(true);
     loading_view_.detail = zone_settle_.detail();
     loading_view_.progress = 0.5f;
 }
@@ -416,7 +415,7 @@ void ClientApp::update_zone_settle() {
         log::info("zone-in: the loading screen's wait cancelled ({})",
                   screen_ != Screen::InGame ? "the game screen went" : "the player is not ready");
         zone_settle_.cancel();
-        if (actor_renderer_) actor_renderer_->set_build_budget_ms(render::ActorRenderer::kBuildBudgetMs);
+        set_dressing_behind_loading_screen(false);
         return;
     }
     auto now = Clock::now();
@@ -428,7 +427,7 @@ void ClientApp::update_zone_settle() {
     loading_view_.detail = zone_settle_.detail();
     loading_view_.progress = 0.5f + 0.5f * zone_settle_.progress();
     if (!done) return;
-    if (actor_renderer_) actor_renderer_->set_build_budget_ms(render::ActorRenderer::kBuildBudgetMs);
+    set_dressing_behind_loading_screen(false);
     auto ms = [](Clock::duration d) { return std::chrono::duration_cast<std::chrono::milliseconds>(d).count(); };
     std::int64_t total = loading_since_ ? ms(now - *loading_since_) : -1;
     log::info("zone-in: loading screen up {} ms (zone loaded at {} ms, zone-in done at {} ms, then {} frames in {} ms, "
