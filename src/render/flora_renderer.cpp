@@ -14,6 +14,7 @@
 #include "assets/zone.h"
 #include "assets/zone_flora.h"
 #include "core/frame_sections.h"
+#include "core/gpu_memory.h"
 #include "core/log.h"
 #include "core/profile.h"
 #include "render/lighting_plus.h"
@@ -50,6 +51,7 @@ void FloraRenderer::set_pushers(std::span<const glm::vec4> pushers) { selection_
 
 FloraRenderer::FloraRenderer(VkContext& vk, const assets::Zone& zone, const std::filesystem::path& shader_dir)
     : FloraRenderer(vk, zone) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Plants);
     vk_.check_device("FloraRenderer construction");
     VkDevice d = vk_.device();
     max_textures_ = std::min(kMaxTextures, vk_.caps().max_sampled_images);

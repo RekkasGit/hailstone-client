@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "core/env.h"
+#include "core/gpu_memory.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
 #include "core/profile.h"
@@ -1258,6 +1259,15 @@ void VkContext::create_swapchain(VkSwapchainKHR old, const VkSurfaceCapabilities
         [&](std::uint32_t* count, VkImage* entries) {
             return vkGetSwapchainImagesKHR(device_, swapchain_, count, entries);
         }, "swapchain images");
+    if constexpr (core::profile::kEnabled) {
+        std::uint64_t bytes = 0;
+        for (VkImage image : images_) {
+            VkMemoryRequirements needs{};
+            vkGetImageMemoryRequirements(device_, image, &needs);
+            bytes += needs.size;
+        }
+        core::profile::gpu_memory_taken(swapchain_, bytes, core::profile::GpuMemory::Swapchain);
+    }
     const auto count = static_cast<std::uint32_t>(images_.size());
     if (headless_surface_) log::info("swapchain: headless surface, {} images", count);
     presentation_.begin_chain(count);
@@ -2143,6 +2153,7 @@ void VkContext::release_old_swapchains() {
     for (auto& old : old_swapchains_) {
         destroy_present_fences(old.fences);
         for (VkSemaphore s : old.semaphores) vkDestroySemaphore(device_, s, nullptr);
+        core::profile::gpu_memory_freed(old.chain);
         vkDestroySwapchainKHR(device_, old.chain, nullptr);
     }
     old_swapchains_.clear();
@@ -2161,6 +2172,7 @@ void VkContext::destroy_swapchain() {
     render_finished_.clear();
     views_.clear();
     images_.clear();
+    core::profile::gpu_memory_freed(swapchain_);
     if (swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
     swapchain_ = VK_NULL_HANDLE;
 }
@@ -2460,12 +2472,28 @@ std::uint64_t VkContext::texture_allowance(bool actors, std::uint64_t resident) 
 }
 
 void VkContext::profile_memory() {
+#ifdef HAILSTONE_TRACY
+    core::profile::gpu_memory_frame();
+#endif
     core::profile::plot_memory("uploaded a frame", std::exchange(uploaded_bytes_, 0));
     if (!core::profile::sampling()) return;
     std::uint64_t vram = 0;
     for (const HeapUse& heap : heap_use())
         if (heap.device_local) vram += heap.usage;
     core::profile::plot_memory("video memory", vram);
+#ifdef HAILSTONE_TRACY
+    core::profile::plot_memory("video memory by kind", core::profile::gpu_memory_on_card());
+    // What the allocator's blocks hold and nothing uses.
+    const VkPhysicalDeviceMemoryProperties* memory = nullptr;
+    vmaGetMemoryProperties(allocator_, &memory);
+    std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+    vmaGetHeapBudgets(allocator_, budgets.data());
+    std::uint64_t unused = 0;
+    for (std::uint32_t h = 0; h < memory->memoryHeapCount; ++h)
+        if (memory->memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            unused += budgets[h].statistics.blockBytes - budgets[h].statistics.allocationBytes;
+    core::profile::plot_memory("video memory kept unused", unused);
+#endif
     if (const auto resident = platform::resident_memory()) core::profile::plot_memory("resident memory", *resident);
 }
 
@@ -4585,6 +4613,7 @@ void VkContext::write_water_descriptors() {
 // Make a complete replacement before releasing the old map. A failed allocation can leave
 // poison in its output parameters, so take ownership only after each successful call.
 bool VkContext::replace_shadow_map(std::uint32_t requested, bool point, std::uint32_t slots) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::ShadowMaps);
     const auto layers = point ? std::max(1u, point_shadow_cubes(slots)) * kPointShadowFaces : kShadowLayers;
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.imageType = VK_IMAGE_TYPE_2D;

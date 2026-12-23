@@ -1928,6 +1928,14 @@ What the timeline shows:
 - **Files**: `wait for the file writer` on the thread that waits; on the writer's `save file` (in it `synced write`),
   `append to file`, `flush files` and `file job`. No file names.
 - **Pipelines**: each one made, by its family, and a message for one that was not in the pipeline cache.
+- **Video memory by kind** (Vulkan only): each thing the renderer holds on the card is in one of Tracy's memory pools,
+  `video memory: characters`, `zone`, `plants`, `objects`, `sky`, `effects` (particles, weather, spells), `interface`,
+  `shadow maps`, `targets` (what is drawn into) and `swapchain` (the driver's size of its images); what no code named
+  is in `other textures` and `other buffers`. `main memory for the GPU` is not on the card. A viewer that connects late
+  gets everything that lives, so two captures hours apart show what grew. The plots `video memory by kind` (their sum)
+  and `video memory kept unused` (free room in the allocator's blocks) come close to `video memory`, the driver's own
+  figure; the rest is the driver's, and textures shared between clients. Name what new code takes with a
+  `core::profile::GpuMemoryScope` (`core/gpu_memory.h`).
 - **Memory and counts**, ten times a second: `resident memory`, `video memory`, `UI Lua heap`, and the `characters` in
   range, those posed and their draws.
 - **Messages**: the log's lines, each at its moment. The capture's trace information names the build it came from.

@@ -10,6 +10,7 @@
 #include "assets/texture.h"
 #include "assets/texture_overrides.h"
 #include "core/game_dir.h"
+#include "core/gpu_memory.h"
 #include "core/log.h"
 #include "core/worker_pool.h"
 #include "game/particles.h"
@@ -30,6 +31,7 @@ constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADE
 
 ParticleRenderer::ParticleRenderer(VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir, bool scene)
     : ParticleRenderer(vk, game) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Effects);
     scene_ = scene;
     vk_.check_device("ParticleRenderer construction");
     VkDevice d = vk_.device();
@@ -200,6 +202,7 @@ void ParticleRenderer::request_textures(const game::ParticleSystem& particles) {
 }
 
 void ParticleRenderer::upload_textures() {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Effects);
     if (!loader_) return;
     auto done = loader_->take();
     if (done.empty()) return;

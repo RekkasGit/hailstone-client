@@ -1,8 +1,8 @@
 #pragma once
 
 // The marks a profiler's timeline is made of (docs/dev-ui.md "A Tracy build"): frames, zones on a thread, plots and
-// the GPU's passes. Only a build configured with HAILSTONE_TRACY=ON has a profiler, and only core/profile.cpp knows
-// which one; in every other build all of this is empty and leaves nothing in the binary.
+// the GPU's passes. Only a build configured with HAILSTONE_TRACY=ON has a profiler, and only core/profile.cpp and
+// core/gpu_memory.cpp know which one; in every other build all of this is empty and leaves nothing in the binary.
 //
 // With a profiler built in but no viewer connected, each call is one check. Any thread may use Zone and plot.
 

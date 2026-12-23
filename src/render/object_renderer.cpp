@@ -12,6 +12,7 @@
 #include "assets/zone_fires.h"
 #include "assets/texture.h"
 #include "assets/texture_overrides.h"
+#include "core/gpu_memory.h"
 #include "core/log.h"
 #include "core/profile.h"
 #include "core/worker_pool.h"
@@ -57,6 +58,7 @@ struct ObjectRenderer::PendingModel {
 ObjectRenderer::ObjectRenderer(VkContext& vk) : vk_(vk), model_uploads_(vk) {}
 
 ObjectRenderer::ObjectRenderer(VkContext& vk, const std::filesystem::path& shader_dir) : ObjectRenderer(vk) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Objects);
     vk_.check_device("ObjectRenderer construction");
     VkDevice d = vk_.device();
     // A material can have native maps as well as a texture pack. The shaders use 16-bit slots.
@@ -462,6 +464,7 @@ bool ObjectRenderer::upload_next_model(std::size_t position) {
 }
 
 void ObjectRenderer::upload_model(PendingModel& job) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Objects);
     auto& upload = model_uploads_;
     const auto install = [&](const std::string& key, const assets::Image& image, TextureUse use) {
         if (textures_.size() >= max_textures_) return false;

@@ -1,4 +1,5 @@
 #include "render/actor_renderer.h"
+#include "core/gpu_memory.h"
 #include "render/actor_packs.h"
 #include "render/actor_animate.h"
 #include "render/actor_capacity.h"
@@ -84,6 +85,7 @@ ActorRenderer::ActorRenderer(VkContext& vk, std::shared_ptr<const assets::Charac
 ActorRenderer::ActorRenderer(VkContext& vk, std::shared_ptr<const assets::CharacterLibrary> library,
                              const std::filesystem::path& shader_dir, std::unique_ptr<Kept> kept, bool scene)
     : ActorRenderer(vk, std::move(library), scene) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Characters);
     const core::profile::Zone timed("actor renderer");
     vk_.check_device("ActorRenderer construction");
     stream_actors_ = scene_ && vk_.scene_options().quality.streaming && vk_.caps().bc_textures &&
@@ -437,6 +439,7 @@ void ActorRenderer::write_buffer(std::size_t slot, std::uint32_t binding, VkBuff
 }
 
 void ActorRenderer::ensure_bones(std::size_t slot, std::uint32_t count) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Characters);
     // The scene shader's previous bone matrix is at kMaxBones. A preview only draws the current pose.
     const std::uint32_t matrices = scene_ ? kMaxBones * 2 : preview_capacity(count, kMaxBones, 256);
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -499,6 +502,7 @@ void ActorRenderer::ensure_descriptors(std::size_t slot) {
 }
 
 void ActorRenderer::create_lamp_buffers() {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Characters);
     for (std::size_t slot = 0; slot < lamp_buffers_.size(); ++slot) {
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bi.size = kActorLampBufferBytes;
@@ -657,6 +661,7 @@ VkDescriptorSet ActorRenderer::frame_set(const FrameInfo& frame) {
 
 std::optional<std::uint32_t> ActorRenderer::add_texture(UploadBatch& upload, const assets::Image& image,
                                                         TextureUse use) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Characters);
     if (!free_textures_.empty()) {
         const std::uint32_t slot = free_textures_.back();
         free_textures_.pop_back();
@@ -786,6 +791,7 @@ const ActorRenderer::GpuModel* ActorRenderer::gpu_model(const assets::CharacterM
 
 const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMesh& model, MeshPlan& plan,
                                                       UploadBatch& upload) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Characters);
     if (auto it = models_.find(&model); it != models_.end()) {
         it->second.used = true;
         it->second.last_frame = vk_.frames_begun();

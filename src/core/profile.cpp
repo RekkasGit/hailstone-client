@@ -1,4 +1,4 @@
-// Compiled with HAILSTONE_TRACY=ON only (CMakeLists.txt). The one file that includes Tracy.
+// Compiled with HAILSTONE_TRACY=ON only (CMakeLists.txt). Only this file and core/gpu_memory.cpp include Tracy.
 #include "core/profile.h"
 
 #include <algorithm>

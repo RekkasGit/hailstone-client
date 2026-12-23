@@ -1306,7 +1306,7 @@ set_target_properties(hailstone_runtime imgui PROPERTIES WINDOWS_EXPORT_ALL_SYMB
 if(HAILSTONE_TRACY)
   # Public, so that every module agrees on what core/profile.h is. Tracy itself stays inside the runtime.
   target_compile_definitions(hailstone_runtime PUBLIC HAILSTONE_TRACY=1)
-  target_sources(hailstone_runtime PRIVATE src/core/profile.cpp)
+  target_sources(hailstone_runtime PRIVATE src/core/profile.cpp src/core/gpu_memory.cpp)
   target_link_libraries(hailstone_runtime PRIVATE hailstone_tracy)
 endif()
 
@@ -1840,6 +1840,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/worker_pool_test.cpp
     tests/thread_name_test.cpp
     tests/profile_test.cpp
+    tests/gpu_memory_test.cpp
     tests/precise_sleep_test.cpp
     tests/scene_lanes_test.cpp
     tests/animation_track_test.cpp

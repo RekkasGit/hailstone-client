@@ -1,4 +1,5 @@
 #include "render/zone_renderer.h"
+#include "core/gpu_memory.h"
 #include "core/path_utf8.h"
 #include "render/horizon_scenery.h"
 #include "render/zone_geometry.h"
@@ -203,6 +204,7 @@ std::size_t ZoneRenderer::prepared_bytes(const Prepared& p) {
 }
 
 void ZoneRenderer::upload(Prepared& p) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Zone);
     const core::profile::Zone timed("zone upload");
     UploadBatch upload(vk_);
     if (p.streaming) {
@@ -334,6 +336,7 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, const assets::Zone& zone, const std::f
 
 ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::filesystem::path& shader_dir)
     : ZoneRenderer(vk) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Zone);
     vk_.check_device("ZoneRenderer construction");
     static std::atomic<std::uint64_t> made{0};
     id_ = ++made;
@@ -527,6 +530,7 @@ void ZoneRenderer::prepare_light_grid(Prepared& prep, const assets::Zone& zone, 
 }
 
 void ZoneRenderer::refresh_light_grid(const assets::Zone& zone) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Zone);
     Prepared data;
     prepare_light_grid(data, zone, true);
     LampShadowEntries entries(data.lamp_keys);
@@ -606,6 +610,7 @@ void ZoneRenderer::stream_textures(const FrameInfo& frame, glm::vec3 eye) {
                 item.failed = true;
                 log::warn("zone texture slot {} changed or unreadable, keeping its smaller mips", entry.slot);
             } else if (item.wanted && s.resident + item.bytes <= s.budget) {
+                const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Zone);
                 UploadBatch batch(vk_);
                 entry.detail = batch.texture(*image);
                 batch.submit();
