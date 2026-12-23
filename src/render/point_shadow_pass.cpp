@@ -56,6 +56,7 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
         shadows.forget_touched();
         shadows.abandoned = vk.abandoned_frames();
     }
+    bool drawn = false; // a cube changed or was read back this frame
     ZoneRenderer::PointReach reach; // a light's chunks in reach, found once for its six faces
     auto build = [&](std::uint32_t slot) {
         const auto& s = shadows.slots()[slot];
@@ -71,12 +72,14 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
             vk.end_point_shadow(frame);
         }
         shadows.mark_built(slot, zone.shadow_texture_ms(), reach.cutouts, reach.moving);
+        drawn = true;
     };
     for (std::uint32_t slot : builds) build(slot);
     if (auto slot = shadows.cutout_refresh(zone.shadow_texture_ms(), builds.size())) build(*slot);
     // A whole number of occluder cells a face, or the read would make none and be asked for again each frame.
     if (vk.point_shadow_size() % kPointShadowOccluderCells == 0)
-        if (auto slot = shadows.unread_slot()) vk.read_point_shadow(frame, *slot, shadows.slots()[*slot].build);
+        if (auto slot = shadows.unread_slot())
+            drawn |= vk.read_point_shadow(frame, *slot, shadows.slots()[*slot].build);
     // The lights that move (PointShadows::set_dynamic): their whole cube each frame they are in view, the zone, the
     // placed objects and the characters but the ones they sit inside.
     for (std::uint32_t k = 0; k < shadows.dynamic_slots().size(); ++k) {
@@ -84,6 +87,7 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
         if (!d.used) continue;
         // Out of view: its cube keeps old depths until a pixel can read it again, when it is drawn that frame.
         if (view_proj && !point_shadow_in_view(*view_proj, d.position, d.radius)) continue;
+        drawn = true;
         const std::uint32_t cube = shadows.dynamic_cube(k);
         zone.point_reach(d.position, d.radius, reach);
         const DebugLabel label(frame.cmd, "light cube (moving light)");
@@ -99,6 +103,7 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
     for (std::uint32_t slot = 0; slot < shadows.slot_count(); ++slot) {
         const PointShadows::Slot& s = shadows.slots()[slot];
         if (!s.live) continue;
+        drawn = true;
         const auto& l = lights[static_cast<std::size_t>(s.light)];
         const std::uint32_t live = shadows.cube_of(slot);
         // The cache as it is now: a slot redrawn above has none yet.
@@ -116,6 +121,7 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
         }
         shadows.set_touched(slot, touched);
     }
+    if (drawn) vk.share_point_shadows(frame);
 }
 
 } // namespace hailstone::render

@@ -297,10 +297,11 @@ void main() {
 // The Vulkan renderer's own shaders for the flora, the lawn and the target ring (cmake/OpenGLShaders.cmake writes them
 // for GLSL 3.30 and GLSL ES 3.00). Their clip space is the RHI's, so each vertex shader's main is called by one that
 // turns it to this module's. The sky's scattering and the sun shafts are marched at each pixel, as with Direct3D 12: no
-// table and no quarter-size pass here.
+// table and no quarter-size pass here. No light shadow cubes either, so the plants look none up.
 #define HAILSTONE_SHARED_SHADER                                                                                        \
     "#version 330 core\n#define HAILSTONE_OPENGL\n#define HAILSTONE_CONVENTIONAL_DEPTH\n"                              \
-    "#define HAILSTONE_DISPLAY_CLASSIC\n#define HAILSTONE_SKY_MARCH_ONLY\n#define HAILSTONE_SHAFT_MARCH\n"
+    "#define HAILSTONE_DISPLAY_CLASSIC\n#define HAILSTONE_SKY_MARCH_ONLY\n#define HAILSTONE_SHAFT_MARCH\n"             \
+    "#define HAILSTONE_NO_LAMP_SHADOWS\n"
 #define HAILSTONE_SHARED_VERTEX HAILSTONE_SHARED_SHADER                                                                \
     "vec4 unpack_unorm4x8(uint v) {\n"                                                                                 \
     "    return vec4(v & 255u, (v >> 8) & 255u, (v >> 16) & 255u, v >> 24) / 255.0;\n"                                 \

@@ -2006,6 +2006,12 @@ just beside it. This keeps the tufts visible even at 25% density. They sway with
 rib and lights the two sides of the fold differently. The rib and fold fade as the blade narrows on screen.
 Light comes through the blade against the sun. Blades cast no shadow.
 
+The lawn and the pictured plants take the shadows of the lamps and fires that have one (Light shadows), so a character
+by a campfire has its shadow on the grass as on the ground. The vertex shaders look the shadow up once a blade or
+plant, half a unit over its root (`plant_shadowed_light` in `shaders/lighting.glsl`), only for a light that has a
+shadow and reaches the plant. It fades out between 60 and 90 units from the camera, so no line shows where it ends.
+Vulkan only: Direct3D 12 and OpenGL have no light shadows, and their builds of the same shaders leave the lookup out.
+
 Only the isometric camera's cut throws blade pixels away, so the lawn has two pipelines (`render::lawn_needs_cut`):
 without the cut its shader has no `discard`, and the card can hide blades behind blades before shading them. The
 Direct3D 12 renderer keeps the one with the `discard`.
