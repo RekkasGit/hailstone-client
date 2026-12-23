@@ -65,6 +65,10 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
             !z->lamp_constant_bytes || z->lamp_constant_bytes % 16)
             fail("invalid zone light grid");
     }
+    if (z->ground_layers.id) {
+        const auto& layers = resolve(z->ground_layers.id, Kind::Raw);
+        if (!layers.size || layers.size % Zone::kGroundLayerBytes) fail("invalid zone ground layers");
+    }
 
     const bool modern = frame.effects != nullptr;
     // Coarse Lamp Light (rhi::Zone::light): with one sample, the modern lighting and the device's coarse rate, into
@@ -195,12 +199,18 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     image_view(z->water_copies ? post_.images[ZoneDepth].image.Get() : nullptr, DXGI_FORMAT_R32_FLOAT, copies + 2, false);
     image_view(nullptr, DXGI_FORMAT_R32_FLOAT, copies + 3, true);
     image_view(nullptr, DXGI_FORMAT_R32_FLOAT, copies + 4, true);
-    // t0, t1 space3: the clouds' shade (the sky pass's, when it has one) and the light pass's light (read by its
-    // readers, kZonePassFetched; a null view without it).
+    // t0..t2 space3: the clouds' shade (the sky pass's, when it has one), the light pass's light (read by its
+    // readers, kZonePassFetched; a null view without it) and the ground's detail layers (a null view without them).
     const UINT shade = copies + ZonePipelines::kCopyViews;
     ID3D12Resource* clouds = sky_.volume ? sky_.images[Shade].Get() : nullptr;
     image_view(clouds, clouds ? clouds->GetDesc().Format : kColor, shade, false);
     image_view(zone_light_ready_ ? post_.images[ZoneLight].image.Get() : nullptr, kHdr, shade + 1, false);
+    if (z->ground_layers.id) {
+        const auto& layers = resources_[static_cast<UINT>(z->ground_layers.id)];
+        raw(layers.storage.gpu.Get(), layers.size, shade + 2);
+    } else {
+        raw(nullptr, 0, shade + 2);
+    }
 
     // The textures: this slot's table, its entries made again where the host's slots changed since its last frame.
     auto& made = zone_images_[index];

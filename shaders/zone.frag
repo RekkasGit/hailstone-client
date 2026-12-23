@@ -814,8 +814,7 @@ vec3 terrain_detail(uint slot, vec2 uv) {
 // The ground's detail layers in its own pixel (modern, kGroundLayers), so it is lit once: what drawing each layer over
 // it (mode 6) gives, as the light and the haze after it are the same for both. `ground` is the ground's own colour,
 // linear; `bare` what is left of it, `strongest` the largest weight (below 0: no layer shows). The Direct3D 12 module
-// (HAILSTONE_ZONE_IMAGES) has no table and draws the layers.
-#ifndef HAILSTONE_ZONE_IMAGES
+// (HAILSTONE_ZONE_IMAGES) reads the same table (rhi::Zone::ground_layers, t2 space3).
 struct GroundLayer { // render/ground_layers.h
     vec4 box;        // min x, min y, max x, max y
     uint slot;
@@ -830,10 +829,33 @@ uvec3 ground_layer_numbers(vec2 numbers) {
     return uvec3(n.x & 0xffffu, (n.x >> 16) | ((n.y >> 16) << 8), n.y & 0xffffu);
 }
 
+#ifdef HAILSTONE_FXC
+// One layer of ground_layers, its corner weight `corner` (Direct3D 12's build).
+void ground_layer(uint number, float corner, inout vec3 ground, inout float bare, inout float strongest) {
+    GroundLayer l = ground_table.layers[number];
+    float fade = detail_fade(l.box.xy, l.box.zw, scene.camera_pos.xy, scene.fog.y);
+    if (fade <= 0.0) return;
+    float weight = corner * fade;
+    ground = mix(ground, to_linear(tex(l.slot, v_uv * l.uv_scale).rgb), weight);
+    bare *= 1.0 - weight;
+    strongest = max(strongest, weight);
+}
+#endif
+
 vec3 ground_layers(vec3 ground, out float bare, out float strongest) {
     bare = 1.0;
     strongest = -1.0;
     uvec3 numbers = ground_layer_numbers(v_flat.yz);
+#ifdef HAILSTONE_FXC
+    // The three layers written out: FXC keeps a loop's indexed vectors in indexable memory.
+    if (numbers.x != 0u) {
+        ground_layer(numbers.x, v_color2.x, ground, bare, strongest);
+        if (numbers.y != 0u) {
+            ground_layer(numbers.y, v_color2.y, ground, bare, strongest);
+            if (numbers.z != 0u) ground_layer(numbers.z, v_color2.z, ground, bare, strongest);
+        }
+    }
+#else
     for (int i = 0; i < 3 && numbers[i] != 0u; ++i) {
         GroundLayer l = ground_table.layers[numbers[i]];
         float fade = detail_fade(l.box.xy, l.box.zw, scene.camera_pos.xy, scene.fog.y);
@@ -844,15 +866,9 @@ vec3 ground_layers(vec3 ground, out float bare, out float strongest) {
         bare *= 1.0 - weight;
         strongest = max(strongest, weight);
     }
-    return ground;
-}
-#else
-vec3 ground_layers(vec3 ground, out float bare, out float strongest) {
-    bare = 1.0;
-    strongest = -1.0;
-    return ground;
-}
 #endif
+    return ground;
+}
 
 void main() {
     // The isometric camera's cut (game/iso_occlusion.h). The depth pre-pass (zone_depth.frag) must discard every pixel

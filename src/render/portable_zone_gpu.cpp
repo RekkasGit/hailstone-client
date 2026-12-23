@@ -16,7 +16,7 @@
 namespace hailstone::render {
 
 PortableZone::Gpu::~Gpu() {
-    for (const auto b : {vertices, instances, indices, grid[0], grid[1], grid[2]}) renderer.release(b);
+    for (const auto b : {vertices, instances, indices, grid[0], grid[1], grid[2], ground_layers}) renderer.release(b);
     for (const auto t : textures) renderer.release(t);
 }
 
@@ -27,6 +27,9 @@ std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zo
     ZoneRenderOptions o = options;
     o.light_shadow_keys = false; // no lamp shadows in the module
     o.land_trees = false;        // the land round the zone is PortableHorizon's
+    // The modern lighting's ground reads its detail layers itself, as the Vulkan renderer's (ZoneRenderer): the
+    // layers it shows are not drawn over it (render/ground_layers.h).
+    o.ground_layers = true;
     try {
         // A slot kept for the reflection (Zone::mirror_slot).
         // Leaf sheets' triangles that hold no leaf left out, as the Vulkan renderer's build does with one sample a
@@ -69,6 +72,8 @@ std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zo
     gpu->grid[1] = renderer.raw(std::as_bytes(std::span(grid.cells)));
     gpu->grid[2] = renderer.raw(std::as_bytes(std::span(grid.indices)));
     gpu->lamp_shadows.assign(std::max<std::size_t>(b.particle_lamps.lights.size(), 1), -1);
+    static_assert(sizeof(GroundLayer) == rhi::Zone::kGroundLayerBytes);
+    if (b.ground_layers.size() > 1) gpu->ground_layers = renderer.raw(std::as_bytes(std::span(b.ground_layers)));
     for (const auto& d : b.draws) {
         if (d.liquid == ZoneLiquid::Water) gpu->water.push_back(&d);
         if (d.animated_cutout) gpu->cutouts.push_back({d.frame_delay_ms, d.frame_slots.size()});
@@ -134,6 +139,11 @@ void plan_light_pass(PortableZone::Gpu& gpu, const PortableZoneScene& s, const S
         runs[i].pass = rhi::kZonePassFetched;
         rhi::ZoneRun light = runs[i];
         light.pass = rhi::kZonePassLight;
+        // Its light alone, as ZoneRenderer::draw_light's flags: the ground's layers are the colour pass's.
+        ZonePush push;
+        std::memcpy(&push, light.push, sizeof(push));
+        push.tex2.z &= ~zone_flags::kGroundLayers;
+        std::memcpy(light.push, &push, sizeof(push));
         runs.push_back(light);
     }
     z.light = {first, static_cast<std::uint32_t>(runs.size()) - first};
@@ -208,8 +218,11 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
     // reveal_discard's test (lighting.glsl): whether the isometric camera cuts this frame.
     const bool prepass = s.modern && s.depth_prepass;
     const bool cut = l.reveal_origin.w > 0.0f || l.reveal_roof.w > 0.0f;
+    // The ground that shows its detail layers itself (zone.frag kGroundLayers), only with the table up.
+    const bool layered = gpu.ground_layers.id != 0;
     const auto scene_run = [&](const ZoneDraw& d, const ZoneRun& r, std::uint32_t copies) {
-        const ZonePush push = zone_push(d, zone_draw_flags(d, s.unlit, copies), ms, s.lod_scale, s.relief);
+        const std::uint32_t ground = layered ? zone_ground_layers(d, s.modern) : 0u;
+        const ZonePush push = zone_push(d, zone_draw_flags(d, s.unlit, copies) | ground, ms, s.lod_scale, s.relief);
         const bool equal = prepass && zone_in_depth_prepass(d);
         if (equal && !copies && zone_in_light_pass(d, s.unlit))
             gpu.lit_runs.push_back(static_cast<std::uint32_t>(runs.size()));
@@ -227,6 +240,7 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
             gpu.order, b.draws, b.chunks, frustum, s.view_proj, false, s.modern, lod, gpu.alpha,
             [&](const ZoneDraw& d) {
                 if (d.distant || d.land_trees) return; // the land is PortableHorizon's
+                if (layered && zone_layer_in_ground(d, s.modern)) return; // the ground under it shows it
                 zone_draw_runs(d, b.chunks, lod, kSceneLod, seen, [&](const ZoneRun& r) { scene_run(d, r, copies); });
             },
             [&](const ZoneDraw& d, const ZoneRun& r) { scene_run(d, r, copies); });
@@ -321,6 +335,7 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
         z.motion_bytes = static_cast<std::uint32_t>(gpu.motion_rows.size() * sizeof(ZoneMotionRow));
     }
     for (int i = 0; i < 3; ++i) z.grid[i] = gpu.grid[i];
+    z.ground_layers = gpu.ground_layers;
     z.lamp_shadows = gpu.lamp_shadows.data();
     z.lamp_shadow_bytes = static_cast<std::uint32_t>(gpu.lamp_shadows.size() * sizeof(std::int32_t));
     z.lamp_constants = gpu.lamp_constants.data();

@@ -102,7 +102,7 @@ What it leaves out or does more simply:
 | --- | --- |
 | Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
 | Sky | The atmosphere from Vulkan's scattering table (64 x 128, worked out each frame before the scene, "sky prepare (clouds)"; its two images at t3 and t4 of the shared root signature while the sky draws). The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. The sun shafts marched in the post pass, at full size, without Vulkan's passes of their own |
-| Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness. Old-format ground keeps its detail layers as draws over it, each pixel lit twice, where Vulkan's ground reads them itself (`render/ground_layers.h`) |
+| Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness. Old-format ground reads its detail layers itself in the modern lighting, as Vulkan's (`render/ground_layers.h`, "Detail layers in the ground's own pixel") |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground (footprints, ripples: the client writes them, the module draws none) or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No 3D item previews. Nameplates are hidden by the cached line of sight, not by depth. The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
@@ -2486,17 +2486,20 @@ draws, at level 0.
 `render/ground_layers.h`, `zone.frag` `ground_layers`. A classic region's detail layers (docs/formats/wld.md, "Detail
 textures") used to be drawn over the ground, which worked out the light, the shadows and the haze of those pixels
 twice. With Vulkan and modern lighting the ground's pixel now mixes its layers' textures into its own and lights the
-result once. Light and haze scale and add the same for both, so the picture is the same but for rounding.
+result once. Light and haze scale and add the same for both, so the picture is the same but for rounding. Direct3D 12
+does the same with the same build and shader (`rhi::Zone::ground_layers`, at t2 space3; zone.frag's three layers
+written out for FXC, `HAILSTONE_FXC`).
 
 - **Table:** an entry for each batch of a layer (its box, texture and scale), a storage buffer in set 3, binding 2.
 - **Vertices:** a corner names up to three entries in `uv2`, two whole numbers a float holds exactly, and their weights
   in `color2`. A corner between triangles with other layers is stored once for each. The coarser ground levels keep
   plain vertices, as they show only where no layer does.
 - **Still drawn as layers:** on ground that is not solid, that has surface maps (its own or a texture pack's), that
-  holds water in the same material, or past the 65,535th batch; and everywhere in classic lighting, with Direct3D 12
-  and with OpenGL. The layers' draws are always built, as `/lighting` switches without building the zone again.
+  holds water in the same material, or past the 65,535th batch; and everywhere in classic lighting and with OpenGL.
+  The layers' draws are always built, as `/lighting` switches without building the zone again.
 - **Upscalers:** a drawn layer marks the ground as reactive. Ground that shows its layers itself keeps that mark, by
-  pipelines of its own (`SceneOutput::MotionMark`), as FSR's moving picture was a little better with it.
+  pipelines of its own (`SceneOutput::MotionMark`), as FSR's moving picture was a little better with it. Direct3D 12
+  has no reactive mask, so it needs none.
 
 #### Culling: cover and water map redraws
 

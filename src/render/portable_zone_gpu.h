@@ -59,6 +59,7 @@ struct PortableZone::Gpu {
     std::uint64_t shadow_ms = 0;
     rhi::Buffer vertices, instances, indices;
     rhi::Buffer grid[3]{};
+    rhi::Buffer ground_layers; // ZoneBuild::ground_layers (rhi::Zone::ground_layers)
     std::vector<rhi::Texture> textures; // by slot, then the reflection's slot (white until the module puts it there)
     std::uint32_t mirror_slot = 0;
     std::vector<std::int32_t> lamp_shadows; // each light's shadow entry: none (no lamp shadows here)

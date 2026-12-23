@@ -393,6 +393,8 @@ struct Renderer::State {
             b->id = resources.at(b->id).native;
         for (auto& buffer : zone_commands.grid)
             if (buffer.id) buffer.id = resources.at(buffer.id).native;
+        if (zone_commands.ground_layers.id)
+            zone_commands.ground_layers.id = resources.at(zone_commands.ground_layers.id).native;
         zone_textures.assign(zone->textures, zone->textures + zone->texture_count);
         for (auto& texture : zone_textures) texture.id = resources.at(texture.id).native;
         zone_commands.textures = zone_textures.data();
@@ -432,6 +434,10 @@ struct Renderer::State {
                 return false;
         } else if (z.grid[1].id || z.grid[2].id) {
             return false;
+        }
+        if (z.ground_layers.id) {
+            const auto* layers = buffer(z.ground_layers, rhi::BufferKind::Raw);
+            if (!layers || !layers->bytes || layers->bytes % Z::kGroundLayerBytes) return false;
         }
         for (std::uint32_t i = 0; i < z.cascade_count; ++i) {
             const auto& c = z.cascades[i];

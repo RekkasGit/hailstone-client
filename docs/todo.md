@@ -568,8 +568,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   - Performance, what Vulkan does to save GPU time that Direct3D 12 does not:
     - [ ] The zone's shaders through DXC at shader model 6: FXC's build of zone.frag still takes about 1.4 times
       Vulkan's GPU cycles (after `HAILSTONE_FXC`).
-    - [ ] Ground that reads its own detail layers (`render/ground_layers.h`, `zone.frag` `kGroundLayers`): the planner
-      still draws the layers over it (Jaggedpine's zone pass 0.94 -> 0.49 ms with Vulkan).
+    - [x] Ground that reads its own detail layers (`render/ground_layers.h`, `zone.frag` `kGroundLayers`): the
+      layers are no longer drawn over it (Jaggedpine's zone pass 0.94 -> 0.49 ms with Vulkan).
     - [ ] Swaying plants' sun cascades drawn every few frames (`ShadowMotion`): the module treats swaying as busy.
     - [ ] Characters wholly behind a wall not drawn while the view stands still (`render/depth_tiles.h`).
     - [ ] The clouds' mask of the tiles that show sky; the clouds are marched over the whole image.

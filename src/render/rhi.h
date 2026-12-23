@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 29; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 30; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -286,6 +286,11 @@ struct Zone {
     std::uint32_t lamp_shadow_bytes = 0;
     const void* lamp_constants = nullptr;
     std::uint32_t lamp_constant_bytes = 0;
+    // The ground's detail layers (render/ground_layers.h: render::GroundLayer, kGroundLayerBytes each, entry 0 none),
+    // which the modern lighting's ground reads itself (zone.frag kGroundLayers, set in a run's push) as BufferKind::Raw;
+    // 0: none (no run sets the flag).
+    static constexpr std::uint32_t kGroundLayerBytes = 32;
+    Buffer ground_layers;
     const Texture* textures = nullptr; // by slot (zone.frag's images), slot 0 white
     std::uint32_t texture_count = 0;
     const ZoneRun* runs = nullptr;

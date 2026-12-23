@@ -11,8 +11,9 @@
 //   t0..t4 space2   the sun's cascades (the atlas as a one-slice array, s0 a comparison), the copies of the opaque
 //                   scene's colour (s1, linear) and reversed depth (s2, nearest), the water map (s3) and the lights'
 //                   shadow cubes (s4 a comparison), which this module has none of (null views)
-//   t0, t1 space3   the clouds' shade (s0) and the zone light pass's light (s1, read by kZonePassFetched's
-//                   zone_fetched1, kLightFetched; a null view without a light pass)
+//   t0..t2 space3   the clouds' shade (s0), the zone light pass's light (s1, read by kZonePassFetched's
+//                   zone_fetched1, kLightFetched; a null view without a light pass) and the ground's detail layers
+//                   (Zone::ground_layers, read by zone.frag's kGroundLayers; a null view without them)
 //   TEXCOORD0..6, 15  the vertex (render::ZoneGpuVertex); TEXCOORD8..14 the instance (render::ZoneGpuInstance)
 #include "dx12/zone_vs.h"
 #include "dx12/zone_shadow_vs.h"
@@ -40,7 +41,7 @@ constexpr UINT kZoneSceneStride = (Zone::kMaxSceneBytes + 255) & ~255u;
 struct ZonePipelines {
     // The root parameters, in order.
     enum : UINT { Push, Scene, Images, Grid, Copies, Shade, Parameters };
-    static constexpr UINT kGridViews = 6, kCopyViews = 5, kShadeViews = 2;
+    static constexpr UINT kGridViews = 6, kCopyViews = 5, kShadeViews = 3;
     ComPtr<ID3D12RootSignature> root;
     // The scene's passes by pass (opaque, blended, additive, the depth pre-pass's: rhi::kZonePassDepth,
     // kZonePassDepthSolid and kZonePassEqual, and the light pass's: kZonePassLight and kZonePassFetched, with one

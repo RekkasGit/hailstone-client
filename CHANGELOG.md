@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Direct3D 12 (experimental): old-format ground with detail layers (Jaggedpine's, for example) now mixes them into its own pixel in the modern lighting, as with Vulkan, instead of drawing each layer over it and lighting those pixels twice. Such zones take less GPU time and power.
 - Direct3D 12 (experimental): characters' looks load as with Vulkan: behind the loading screen on up to four threads within a larger budget, each texture read once even when several looks need it, and a look that misses one gets it in the background rather than in a frame.
 - Direct3D 12 (experimental): forests made of leaf sheets, such as Jaggedpine's, no longer draw the triangles that hold no leaf, as with Vulkan (MSAA off).
 - Coarse Lamp Light now switches on with about half the lamp light in view it needed before, with both renderers: on Windows at a frame cap it saved power in lit views it used to step aside in (Freeport's temple: about 10 W with Vulkan, 80 W with Direct3D 12).
