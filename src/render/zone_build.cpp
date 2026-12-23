@@ -35,6 +35,7 @@
 #include "core/ini_file.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
+#include "core/worker_pool.h"
 #include "game/scene_light.h"
 #include "platform/process.h"
 #include "render/cover_map.h"
@@ -60,6 +61,7 @@ constexpr float kLandEdgeShare = 0.12f;
 // and still be rock (a roof or an overhang stands over a floor).
 constexpr float kLandUseCell = 16.0f;
 constexpr float kLandOverhang = 40.0f;
+constexpr std::size_t kLandUseGrain = 16384; // triangles a thread takes at a time
 // A texture named as building material is not the land's rock or sand, whatever its triangles' shape (a second guard
 // after the measures above: a city's roofs and a maze's walls stand by its edge).
 bool built_texture(std::string name) {
@@ -659,8 +661,21 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                     land_use = region && (kind != 0 || m.blend == assets::BlendMode::Opaque)
                                    ? &horizon_uses[key] : nullptr;
                 }
-                if (land_use) {
-                    const ZoneGpuVertex &va = vertices[base + t[0]], &vb = vertices[base + t[1]], &vc = vertices[base + t[2]];
+                // The land is measured from the file's ground: smoothed ground gives each of its triangles once, with
+                // the first drawn one cut from it, so the land is the same with Smooth Ground on or off.
+                const std::size_t drawn = (part.first_index + i) / 3;
+                const bool cut_again = terrain && i > 0 && terrain->source[drawn] == terrain->source[drawn - 1];
+                if (land_use && !cut_again) {
+                    const auto corner = [&](std::size_t k) {
+                        if (!terrain) return vertices[base + t[k]];
+                        const auto& v = terrain->flat.vertices[terrain->flat.indices[terrain->source[drawn] * 3 + k]];
+                        ZoneGpuVertex g{};
+                        g.position = {v.position.x, v.position.y, assets::drawn_height(mesh, v.position.z)};
+                        g.uv = v.uv;
+                        g.color = v.color;
+                        return g;
+                    };
+                    const ZoneGpuVertex va = corner(0), vb = corner(1), vc = corner(2);
                     horizon_triangles.push_back({va.position, vb.position, vc.position, kind != 0});
                     HorizonUse& use = *land_use;
                     const glm::vec3 n = glm::cross(vb.position - va.position, vc.position - va.position);
@@ -948,51 +963,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
     // not the land's ground, and a slope with another surface under it (a roof, an overhang) is not its rock. Each
     // spot's water and lowest surface on a grid of kLandUseCell squares.
     if (!land_tris.empty()) {
-        glm::vec2 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
-        for (const auto& t : horizon_triangles)
-            for (const glm::vec3& p : {t.a, t.b, t.c}) {
-                lo = glm::min(lo, glm::vec2(p));
-                hi = glm::max(hi, glm::vec2(p));
-            }
-        for (const auto& t : land_tris) {
-            lo = glm::min(lo, glm::vec2(t.mid));
-            hi = glm::max(hi, glm::vec2(t.mid));
-        }
-        const auto cells = [&](float a, float b) {
-            return static_cast<int>(std::clamp(std::ceil((b - a) / kLandUseCell) + 1.0f, 1.0f, 4096.0f));
-        };
-        const int gx = cells(lo.x, hi.x), gy = cells(lo.y, hi.y);
-        const float nan = std::numeric_limits<float>::quiet_NaN();
-        std::vector<float> water(static_cast<std::size_t>(gx) * static_cast<std::size_t>(gy), nan);
-        std::vector<float> lowest(water.size(), nan);
-        auto cell_of = [&](glm::vec2 p) {
-            const int x = std::clamp(static_cast<int>((p.x - lo.x) / kLandUseCell), 0, gx - 1);
-            const int y = std::clamp(static_cast<int>((p.y - lo.y) / kLandUseCell), 0, gy - 1);
-            return static_cast<std::size_t>(y) * static_cast<std::size_t>(gx) + static_cast<std::size_t>(x);
-        };
-        // Each triangle's height at the middle of each square it covers (seen from above): the water's highest, the
-        // solid surfaces' lowest. A wall (no area from above) marks nothing.
-        for (const auto& t : horizon_triangles) {
-            const glm::vec2 pa(t.a), pb(t.b), pc(t.c);
-            const float det = (pb.x - pa.x) * (pc.y - pa.y) - (pb.y - pa.y) * (pc.x - pa.x);
-            if (!(std::abs(det) > 1e-3f)) continue;
-            const glm::vec2 a = glm::min(glm::min(pa, pb), pc), b = glm::max(glm::max(pa, pb), pc);
-            const int x0 = static_cast<int>(std::floor((a.x - lo.x) / kLandUseCell));
-            const int x1 = static_cast<int>(std::floor((b.x - lo.x) / kLandUseCell));
-            const int y0 = static_cast<int>(std::floor((a.y - lo.y) / kLandUseCell));
-            const int y1 = static_cast<int>(std::floor((b.y - lo.y) / kLandUseCell));
-            for (int y = std::max(y0, 0); y <= std::min(y1, gy - 1); ++y)
-                for (int x = std::max(x0, 0); x <= std::min(x1, gx - 1); ++x) {
-                    const glm::vec2 p = lo + (glm::vec2(static_cast<float>(x), static_cast<float>(y)) + 0.5f) * kLandUseCell;
-                    const float w1 = ((p.x - pa.x) * (pc.y - pa.y) - (p.y - pa.y) * (pc.x - pa.x)) / det;
-                    const float w2 = ((pb.x - pa.x) * (p.y - pa.y) - (pb.y - pa.y) * (p.x - pa.x)) / det;
-                    if (w1 < 0.0f || w2 < 0.0f || w1 + w2 > 1.0f) continue;
-                    const float z = t.a.z + w1 * (t.b.z - t.a.z) + w2 * (t.c.z - t.a.z);
-                    const std::size_t c = static_cast<std::size_t>(y) * static_cast<std::size_t>(gx) + static_cast<std::size_t>(x);
-                    if (t.liquid) water[c] = std::isnan(water[c]) ? z : std::max(water[c], z);
-                    else lowest[c] = std::isnan(lowest[c]) ? z : std::min(lowest[c], z);
-                }
-        }
+        const HorizonSurfaces seen = horizon_surfaces(horizon_triangles, kLandUseCell);
         // A classic zone's water is a region more than a surface (Freeport's sea floor has none drawn over most of it):
         // the point just over a level triangle in a water region is under water too.
         std::vector<std::uint8_t> water_region(zone.regions.region_count() + 1, 0);
@@ -1007,21 +978,27 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             const std::uint32_t r = zone.regions.region_at(p + glm::vec3(0.0f, 0.0f, 4.0f));
             return r < water_region.size() && water_region[r] != 0;
         };
+        // Asked on the threads, then added up in order: a sum's last bits depend on it.
+        std::vector<std::uint8_t> left_out(land_tris.size());
+        core::WorkerPool pool(horizon_threads() - 1);
+        pool.parallel_for(land_tris.size(), kLandUseGrain, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t i = begin; i < end; ++i) {
+                const LandTri& t = land_tris[i];
+                const std::size_t c = seen.at(glm::vec2(t.mid));
+                const float water = seen.water[c], lowest = seen.lowest[c];
+                left_out[i] = t.level ? (!std::isnan(water) && t.mid.z < water - 1.0f) || in_water(t.mid)
+                                      : !std::isnan(lowest) && t.mid.z > lowest + kLandOverhang;
+            }
+        });
         std::size_t under_water = 0, over_something = 0;
-        for (const auto& t : land_tris) {
-            const std::size_t c = cell_of(glm::vec2(t.mid));
-            if (t.level) {
-                if ((!std::isnan(water[c]) && t.mid.z < water[c] - 1.0f) || in_water(t.mid)) {
-                    ++under_water;
-                    continue;
-                }
+        for (std::size_t i = 0; i < land_tris.size(); ++i) {
+            const LandTri& t = land_tris[i];
+            if (left_out[i]) {
+                ++(t.level ? under_water : over_something);
+            } else if (t.level) {
                 t.use->level += t.area;
                 if (t.by_edge) t.use->edge_level += t.area;
             } else {
-                if (!std::isnan(lowest[c]) && t.mid.z > lowest[c] + kLandOverhang) {
-                    ++over_something;
-                    continue;
-                }
                 t.use->slope += t.area;
                 if (t.by_edge) t.use->edge_slope += t.area;
             }
@@ -1029,6 +1006,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         log::info("zone renderer: the land's materials measured over {} triangles ({} level ones under water, {} slopes "
                   "over something, left out)",
                   land_tris.size(), under_water, over_something);
+        decltype(land_tris){}.swap(land_tris); // the rest of the load needs the room
     }
 
     // The land's materials (render/horizon.h): the zone's plain materials (no shader effect of their own, no
@@ -1400,6 +1378,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                       : !h.valid                    ? ", too little level ground"
                       : pick.ground                 ? ""
                                                     : ", no plain ground material");
+        decltype(horizon_triangles){}.swap(horizon_triangles); // the rest of the load needs the room
     }
 
     // The mesh tangents (assets/mesh_tangents.h): the zone's own geometry's in the world, welded across its meshes; the
@@ -1794,9 +1773,9 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
     constexpr float kChunk = 128.0f;
     std::vector<std::int64_t> chunk_cells; // an opaque draw's chunks' cells, by chunk
     if (cancelled()) return false;
-    // Each vertex once: Smooth Ground gives every source triangle vertices of its own, so the two at a shared corner
-    // hold the same bytes. Sorted alpha draws keep theirs: their chunks are cut by vertex number. The unused copies
-    // go in optimize_fetch below.
+    // Each vertex once: Smooth Ground shares corners within a mesh only, so two meshes that meet hold the same ones,
+    // and other geometry repeats some too. Sorted alpha draws keep theirs: their chunks are cut by vertex number. The
+    // unused copies go in optimize_fetch below.
     const std::size_t source_vertices = vertices.size();
     {
         const auto first = first_equal_vertex(vertices);

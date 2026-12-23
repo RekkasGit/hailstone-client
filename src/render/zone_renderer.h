@@ -105,6 +105,13 @@ struct ZoneDrawn {
     std::size_t shadow_calls = 0;
 };
 
+// The CPU half of the zone's texture upload, off the main thread: each image gets the mip levels that
+// UploadBatch::texture would build (prepare_texture_image), in groups of a few images so only those are held twice.
+// `gpu_mips` leaves an opaque power-of-two colour image's chain to the GPU, as the upload does when it can blit an
+// sRGB view and no shared cache needs the CPU chain. `threads` 0 uses what the machine can give, like the triangle
+// order; the bytes do not depend on it.
+void prepare_zone_texture_levels(std::span<ZoneTextureImage> images, bool gpu_mips, unsigned threads = 0);
+
 // ZonePhase: render/zone_draw_plan.h.
 
 // Draws a zone's static geometry: terrain plus every placed object, merged into
@@ -123,8 +130,10 @@ public:
     struct PreparedDeleter { void operator()(Prepared* p) const; };
     using PreparedPtr = std::unique_ptr<Prepared, PreparedDeleter>;
     // `max_images`: the device's sampled image limit (VkContext::caps().max_sampled_images).
+    // `gpu_mips`: the GPU may build opaque power-of-two colour chains (the device can blit an sRGB view and no shared
+    // cache needs the CPU chain).
     static PreparedPtr prepare(const assets::Zone& zone, const ZoneRenderOptions& options, std::uint32_t max_images,
-                               ZoneStreamLimits limits = {});
+                               ZoneStreamLimits limits = {}, bool gpu_mips = true);
     // The prepared data's size in bytes (vertices, indices, textures as uploaded), for the logs.
     static std::size_t prepared_bytes(const Prepared& prepared);
     // What a prepare built: the vertices and indices in the buffers, the instances (the identity not counted), the
