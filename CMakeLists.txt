@@ -260,6 +260,7 @@ add_library(hailstone_runtime SHARED
   src/render/object_build.cpp
   src/render/object_plan.cpp
   src/render/particle_geometry.cpp
+  src/render/particle_build.cpp
   src/render/particle_textures.cpp
   src/render/point_shadows.cpp
   src/render/readback.cpp
@@ -2150,6 +2151,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/sound_files_test.cpp
     tests/spirv_file_test.cpp
     tests/environment_presets_test.cpp
+    tests/particle_build_test.cpp
     tests/particle_textures_test.cpp
     tests/xmi_test.cpp
     tests/zone_emitters_test.cpp

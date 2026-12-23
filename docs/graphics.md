@@ -1621,6 +1621,10 @@ does not glow at night.
 
 Each renderer sorts only its own particles; the clouds', actors' and spells' renderers draw one after another.
 
+The stream itself (gathering what is in view, the order, each particle's light and haze, the quads) is built without
+the GPU by `render::ParticleStreamBuilder` (`render/particle_build.h`), on the worker threads; `ParticleRenderer`
+looks up its own texture slots for it and draws what it writes.
+
 #### Particles: billboard modes
 
 The EDD's billboard mode (+0x70; `render::particle_corners`, as the DLL's quad builder places the corners):
