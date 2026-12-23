@@ -233,11 +233,7 @@ public:
     // The solid geometry within `radius` of `light`, found once for the light's six faces (point_reach: the chunks in
     // its sphere, in drawing order); then into face `face` of its shadow cube (render/point_shadows.h) those on the
     // face's side of it, between VkContext::begin_point_shadow and end_point_shadow; the plants at rest.
-    struct PointReach {
-        std::vector<PointShadowChunk> chunks;
-        std::vector<PointShadowChunk> moving; // only for a cached lamp, drawn into the live copy instead
-        std::vector<ShadowCutout> cutouts; // the clocks a cached cube has to follow
-    };
+    using PointReach = ZonePointReach; // render/zone_draw_plan.h zone_point_reach
     void point_reach(const glm::vec3& light, float radius, PointReach& out, bool cached = false) const;
     static PointReach prepared_point_reach(const Prepared& p, const glm::vec3& light, float radius, bool cached);
     // With `touched`, each chunk drawn adds its box there.
@@ -428,17 +424,6 @@ private:
     std::vector<const Draw*> water_draws_; // draws_ is fixed once the zone's geometry has been uploaded
     std::vector<const Draw*> draw_order_; // draw()'s order of draws, reused from call to call
     bool opaque_blends_background_ = false; // opaque_blends_background, worked out once draws_ is set
-    static void collect_point_reach(const Draw& solid, std::span<const Draw> draws, std::span<const Chunk> chunks,
-                                    const glm::vec3& light, float radius, PointReach& out, bool cached);
-    // render/zone_draw_plan.h zone_extends_run, on a run held in its parts.
-    static bool extends_run(const Chunk& c, std::uint32_t first, std::uint32_t& count, std::uint32_t instance,
-                            std::uint32_t& instances) {
-        ZoneRun run{first, count, instance, instances};
-        const bool joined = zone_extends_run(c, run);
-        count = run.index_count;
-        instances = run.instance_count;
-        return joined;
-    }
     // The levels of detail as the scene picks them: by lod_eye_ and the tree detail (render/zone_draw_plan.h ZoneLod).
     ZoneLod lod() const { return {instance_origins_, lod_eye_, lod_scale_}; }
     bool lod_shows(const Draw& d, const Chunk& c, LodPick pick = {}) const { return lod().shows(d, c, pick); }

@@ -163,6 +163,7 @@
 #include "render/fire_renderer.h"
 #include "render/flora_renderer.h"
 #include "render/target_ring_renderer.h"
+#include "render/lamp_shadow_plan.h"
 #include "render/point_shadow_pass.h"
 #include "render/sun_shadow_pass.h"
 #include "render/actor_renderer.h"
@@ -2902,6 +2903,7 @@ private:
     render::CoverMapState cover_state_, water_state_; // what the cover and water maps last showed
     std::unique_ptr<render::SunShadows> sun_shadows_;      // the sun cascades kept between frames (Vulkan)
     render::PointShadows point_shadows_;                    // the zone lights' shadow cubes (render/point_shadows.h)
+    render::LampShadowPlan lamp_plan_;                      // their plan for a renderer module (render/lamp_shadow_plan.h)
     float moon_phase_ = 0.5f;                               // game::SkyClock::moon_phase (or --moon)
     float blood_moon_ = 0.0f;                               // game::SkyClock::blood_moon (or --blood-moon)
     SoundEvents::LocalMotion motion_;                       // this frame's local movement, for its sounds

@@ -39,6 +39,10 @@ struct ActorScene {
     ActorLampLight lamps = ActorLampLight::Fast; // display.actor_lamps
     int dye_boost = 0;                           // display.dye_boost, percent
     bool materials = false;                      // the modern materials (SceneOptions::quality.materials)
+    // The zone lights' shadows (render/lamp_shadow_plan.h): each zone light's shadow entry this frame, and the lights
+    // that have one (Character Lamp Light leaves them to each pixel, with their shadows). Empty: none has one.
+    std::span<const std::int32_t> lamp_shadows;
+    std::span<const std::uint32_t> lamp_shadowed;
 };
 
 // One per zone. The renderer must outlive the actors. Models, appearances and texture

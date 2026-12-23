@@ -22,6 +22,7 @@
 #include "core/profile.h"
 #include "core/worker_pool.h"
 #include "render/device_status.h"
+#include "render/point_shadows.h"
 #include "render/texture_prepare.h"
 
 namespace hailstone::render {
@@ -408,7 +409,8 @@ struct Renderer::State {
 
     // Whether `z` is a frame's zone the device can draw: its buffers and textures live and of their kinds, its runs'
     // indices, vertices and instances in their buffers, its blocks and ranges within their limits.
-    bool valid(const rhi::Zone& z, std::size_t draws, const rhi::Effects* effects, bool shades_coarse) const {
+    bool valid(const rhi::Zone& z, std::size_t draws, const rhi::Effects* effects, bool shades_coarse,
+               bool lamp_shadows) const {
         using Z = rhi::Zone;
         const auto buffer = [&](rhi::Buffer b, rhi::BufferKind kind) -> const Resource* {
             const auto it = resources.find(b.id);
@@ -449,6 +451,14 @@ struct Renderer::State {
             if (!range(c.runs) || std::uint64_t{c.x} + c.width > effects->shadow_size ||
                 std::uint64_t{c.y} + c.height > effects->shadow_size)
                 return false;
+        }
+        // The lamp map's faces (rhi::Effects::lamp_cubes): within the map, of a module that keeps one.
+        if (z.lamp_face_count > Z::kMaxLampFaces ||
+            (z.lamp_face_count && (!effects || !effects->lamp_size || !effects->lamp_cubes || !lamp_shadows)))
+            return false;
+        for (std::uint32_t i = 0; i < z.lamp_face_count; ++i) {
+            const auto& f = z.lamp_faces[i];
+            if (!range(f.runs) || f.cube >= effects->lamp_cubes || f.face >= 6 || f.clear > 1) return false;
         }
         for (std::uint32_t i = 0; i < z.texture_count; ++i) {
             const auto it = resources.find(z.textures[i].id);
@@ -692,6 +702,7 @@ std::uint32_t Renderer::gpu_skip_bit(std::string_view name) {
 std::span<const GpuSection> Renderer::gpu_sections() const { return state_->gpu_sections; }
 std::uint64_t Renderer::gpu_sections_serial() const { return state_->gpu_serial; }
 bool Renderer::keeps_shadows() const { return (state_->backend.features & rhi::kKeepsShadows) != 0; }
+bool Renderer::draws_lamp_shadows() const { return (state_->backend.features & rhi::kDrawsLampShadows) != 0; }
 std::uint64_t Renderer::shadow_epoch() const { return state_->shadow_epoch; }
 
 rhi::Buffer Renderer::buffer(rhi::BufferKind kind, std::span<const std::byte> bytes) {
@@ -822,6 +833,11 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
             throw std::invalid_argument("Invalid renderer pass range");
         if (effects->shadow_keep && (!keeps_shadows() || effects->shadow_keep > 15 || !effects->shadow_size))
             throw std::invalid_argument("Invalid renderer kept cascades");
+        // The lamp map's size as VkContext bounds it (128..1024 texels a face side), its cubes PointShadows' at most.
+        if ((effects->lamp_size || effects->lamp_cubes) &&
+            (!draws_lamp_shadows() || effects->lamp_size < 128 || effects->lamp_size > 1024 || !effects->lamp_cubes ||
+             effects->lamp_cubes > 2 * kMaxPointShadows))
+            throw std::invalid_argument("Invalid renderer lamp shadow map");
         bool overlay = false;
         for (std::size_t i = 0; i < draws.size(); ++i) {
             const auto blend = draws[i].blend;
@@ -847,7 +863,8 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
     }
     if (actors && actors->part_count && (!draws_actors() || !s.valid(*actors, draws.size(), effects)))
         throw std::invalid_argument("Invalid renderer actors");
-    if (zone && zone->run_count && (!draws_zone() || !s.valid(*zone, draws.size(), effects, shades_coarse())))
+    if (zone && zone->run_count &&
+        (!draws_zone() || !s.valid(*zone, draws.size(), effects, shades_coarse(), draws_lamp_shadows())))
         throw std::invalid_argument("Invalid renderer zone");
     if (objects && objects->part_count && (!draws_objects() || !s.valid(*objects, draws.size(), effects)))
         throw std::invalid_argument("Invalid renderer objects");

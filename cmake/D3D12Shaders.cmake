@@ -136,7 +136,12 @@ function(hailstone_dx12_shaders target)
   # pixel shader's inputs do not line up with its vertex shader's outputs.
   hailstone_compile_shader(zone_depth_portable.frag shaders/zone_depth.frag -DHAILSTONE_ZONE_IMAGES=4096
                            -DHAILSTONE_ALL_ZONE_INPUTS=1 -DHAILSTONE_FXC=1)
+  # The zone lights' shadow cubes (render/point_shadows.h, rhi::Zone::lamp_faces): zone_point_shadow.frag with the zone's
+  # images, and its vertex shader with clip y turned up (HAILSTONE_CLIP_Y_UP), so a face's rows lie as Vulkan's do.
+  hailstone_compile_shader(zone_point_shadow_portable.frag shaders/zone_point_shadow.frag -DHAILSTONE_ZONE_IMAGES=4096)
+  hailstone_compile_shader(zone_point_shadow_portable.vert shaders/zone_point_shadow.vert -DHAILSTONE_CLIP_Y_UP=1)
   list(APPEND actor_entries
+    "zone_point_vs zone_point_shadow_portable.vert vs_5_1" "zone_point_ps zone_point_shadow_portable.frag ps_5_1"
     "zone_vs zone.vert vs_5_1" "zone_shadow_vs zone_shadow.vert vs_5_1" "zone_mirror_vs zone_mirror.vert vs_5_1"
     "zone_shadow_ps zone_shadow_portable.frag ps_5_1" "zone_mirror_ps zone_mirror_portable.frag ps_5_1"
     "zone_light1 zone_light_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_2=true /DSPIRV_CROSS_CONSTANT_ID_1=1"

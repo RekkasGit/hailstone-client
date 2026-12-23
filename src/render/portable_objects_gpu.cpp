@@ -157,8 +157,8 @@ void PortableObjects::Gpu::set_zone_lights(std::span<const assets::PointLight> l
     zone_lights.assign(lights.begin(), lights.end());
     for (auto& buffer : grid_buffers) renderer.release(std::exchange(buffer, {}));
     if (zone_lights.empty()) return;
-    // As ZoneRenderer::prepare_light_grid, with no light's shadow key (this module draws no light shadows), as the
-    // characters' (render/portable_actors.cpp).
+    // As ZoneRenderer::prepare_light_grid, with no light's shadow key, as the characters' (render/portable_actors.cpp):
+    // the frame gives each light's shadow entry by its number (render/lamp_shadow_plan.h).
     grid = build_light_grid(zone_lights);
     const std::vector<float> keys(zone_lights.size(), 0.0f);
     const auto header = light_grid_lights(grid, zone_lights, keys);
@@ -270,6 +270,9 @@ const rhi::Objects* gpu_finish(PortableObjects::Gpu& g, const PortableObjectsSce
     if (modern && g.grid_buffers[0].id) {
         g.lamp_constants = actor_lamp_constants(g.zone_lights, lighting);
         for (int i = 0; i < 3; ++i) o.grid[i] = g.grid_buffers[i];
+        std::fill(g.lamp_shadows.begin(), g.lamp_shadows.end(), kNoLampShadow);
+        std::copy_n(s.lamp_shadows.begin(), std::min(s.lamp_shadows.size(), g.lamp_shadows.size()),
+                    g.lamp_shadows.begin());
         o.lamp_shadows = g.lamp_shadows.data();
         o.lamp_shadow_bytes = static_cast<std::uint32_t>(g.lamp_shadows.size() * sizeof(std::int32_t));
         o.lamp_constants = g.lamp_constants.data();

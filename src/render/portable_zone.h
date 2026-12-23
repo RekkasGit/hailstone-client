@@ -9,6 +9,7 @@
 #include <glm/glm.hpp>
 
 #include "game/view_distance.h"
+#include "render/lamp_shadow_plan.h"
 #include "render/portable_effects.h"
 #include "render/rhi.h"
 #include "render/zone_light_pass.h"
@@ -60,6 +61,10 @@ struct PortableZoneScene {
     std::uint32_t samples = 1;
     std::uint32_t width = 0;
     ZoneLightForce zone_light_force = ZoneLightForce::Auto; // /debug_zone_light (temporary)
+    // The zone lights' shadows (render/lamp_shadow_plan.h), with a module that draws them: the cubes of the zone to
+    // draw this frame (rhi::Zone::lamp_faces), and each zone light's shadow entry this frame (empty: none has one).
+    std::span<const LampCube> lamp_cubes;
+    std::span<const std::int32_t> lamp_shadows;
 };
 
 // Convert the client's reverse depth projection to the RHI clip volume.
@@ -94,6 +99,9 @@ public:
     // the GPU path every view is busy and no frame changes.
     ShadowMotion shadow_casters_move(const Frustum& view, const glm::vec4& wind) const;
     bool set_shadow_time(double seconds);
+    // After finish: the animated cutouts in the reach of each of its lamp cubes (PortableZoneScene::lamp_cubes), by
+    // cube, for LampShadowPlan::built. Empty without the GPU path.
+    std::span<const std::vector<ShadowCutout>> lamp_cutouts() const;
 
     struct Gpu;
 

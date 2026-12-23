@@ -1,0 +1,76 @@
+#pragma once
+
+// The zone lights' shadows for a renderer module that draws them (rhi::kDrawsLampShadows; docs/graphics.md "Light
+// shadows"), planned with the Vulkan renderer's PointShadows as its plan_point_shadows and draw_point_shadows plan
+// them (render/point_shadow_pass.h): the lights near the camera that light the most get a cube, each light's cube of
+// the zone is drawn once when it gets its slot (and again when an animated cutout in its reach changes), the lighting
+// takes the built cubes' shadow entries (PointShadows::apply), and each zone light its entry for the light grid's
+// readers (LampShadowEntries). The module keeps the map between frames (rhi::Effects::lamp_size); PortableZone plans
+// the cubes' faces (rhi::Zone::lamp_faces).
+//
+// No live cubes yet: the characters, the world's objects and the lights that move cast no lamp shadows, and an
+// animated object's parts are drawn into a cube at the pose they had when it was drawn.
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+#include "render/point_shadows.h"
+
+namespace hailstone::assets { struct PointLight; }
+
+namespace hailstone::render {
+
+struct SceneLighting;
+struct Daylight;
+
+// A cube of the zone drawn this frame: the slot's cache (its cube is the slot's number), and its light.
+struct LampCube {
+    std::uint32_t slot = 0;
+    glm::vec3 light{0.0f};
+    float radius = 0.0f;
+};
+
+// The number PointShadows::sync takes for a module's map: it changes with the faces' size and with the renderer's
+// shadow epoch (Renderer::shadow_epoch: a new device, or a frame not drawn, whose cubes were never drawn).
+std::uint32_t lamp_map_number(std::uint32_t size, std::uint64_t epoch);
+
+class LampShadowPlan {
+public:
+    // The zone's lights changed (a new zone, the fires' lights): each light's entry is found by its key anew.
+    void lights_changed() { keyed_ = false; }
+
+    // This frame's: `slots` lights at most (SceneOptions::light_shadows, 0 none) with faces `size` texels a side,
+    // `epoch` the renderer's (lamp_map_number), the zone's `lights`, the camera, the frame's step and daylight (as
+    // PointShadows::update takes them) and the zone's texture clock (its animated cutouts' frames). Picks the lights,
+    // plans the cubes to draw (cubes()), fills `lighting`'s point shadow entries from the cubes drawn before, and each
+    // light's entry (entries()). With no slots or lights, none of either.
+    void plan(PointShadows& shadows, std::uint32_t slots, std::uint32_t size, std::uint64_t epoch,
+              std::span<const assets::PointLight> lights, const glm::vec3& camera, float dt, const Daylight& sky,
+              std::uint64_t texture_ms, SceneLighting& lighting);
+    // The cubes plan picked for this frame; and, once the zone has planned their faces, that they are drawn this
+    // frame (their shadow shows from the next): `cutouts` the animated cutouts in each one's reach, by cube.
+    std::span<const LampCube> cubes() const { return cubes_; }
+    void built(PointShadows& shadows, std::uint64_t texture_ms, std::span<const std::vector<ShadowCutout>> cutouts);
+
+    // The map for rhi::Effects: the faces' size and the cubes (point_shadow_cubes), 0 none.
+    std::uint32_t size() const { return size_; }
+    std::uint32_t map_cubes() const { return map_cubes_; }
+    // Each zone light's shadow entry this frame (kNoLampShadow none), by its number; and the lights that have one.
+    std::span<const std::int32_t> entries() const { return entries_; }
+    std::span<const std::uint32_t> shadowed() const { return shadowed_; }
+
+private:
+    std::vector<LampCube> cubes_;
+    std::vector<std::int32_t> entries_;
+    std::vector<std::uint32_t> shadowed_;
+    LampShadowEntries by_key_;
+    std::size_t keyed_lights_ = 0;
+    bool keyed_ = false;
+    std::uint32_t size_ = 0, map_cubes_ = 0;
+};
+
+} // namespace hailstone::render

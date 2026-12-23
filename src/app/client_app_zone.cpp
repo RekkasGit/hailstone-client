@@ -184,6 +184,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
             }
         }
         point_shadows_.reset();
+        lamp_plan_.lights_changed();
         if (spell_particles_) spell_particles_->clear();
         // /debug_m2_spell_change's tried blocks, list and /debug_m2_spell_play's landings last until the zone changes.
         game::untry_extra_spell_blocks(false, 0);

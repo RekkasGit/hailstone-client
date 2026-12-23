@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 30; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 31; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -103,6 +103,13 @@ struct Effects {
     // their quarters of the atlas as they are, neither cleared nor drawn into, and nothing is given to draw there.
     // Their rows in `data` are the views their maps were drawn with. Only for a module with kKeepsShadows.
     std::uint32_t shadow_keep = 0;
+    // The zone lights' shadow map (render/point_shadows.h, docs/graphics.md "Light shadows"), by a module with
+    // kDrawsLampShadows: `lamp_cubes` cubes of six square depth faces `lamp_size` texels a side (face f of cube c its
+    // layer 6c + f), each texel a caster's distance from its light over the light's radius, 1 where none. The module
+    // keeps it between frames, so a cube drawn once is read until the host draws it again (Zone::lamp_faces); one
+    // made anew (another size or count, a new device) holds 1 everywhere, and the host knows when (Renderer::
+    // shadow_epoch). The scene's shaders read it as SceneLighting's point shadow entries name the cubes. 0: none.
+    std::uint32_t lamp_size = 0, lamp_cubes = 0;
     // Optional post passes. A backend without temporal support must ignore
     // jitter as well, so the draw list itself always remains unjittered.
     std::uint32_t smaa = 0; // 0 off, 1 low .. 4 ultra
@@ -261,9 +268,18 @@ struct ZoneCascade {
     ZoneRange runs;
     std::uint32_t x = 0, y = 0, width = 0, height = 0;
 };
+// A face of a zone light's shadow cube (Effects::lamp_size, render/point_shadows.h): its runs (zone_point_shadow.vert
+// / .frag, each run's push render::zone_point_shadow_push's: the face, the light and its radius) drawn into layer
+// 6 * cube + face of the lamp map, cleared to 1 first with `clear`, else over what it holds. In the order given.
+struct ZoneLampFace {
+    ZoneRange runs;
+    std::uint32_t cube = 0, face = 0;
+    std::uint32_t clear = 1;
+};
 struct Zone {
     static constexpr std::uint32_t kVertexBytes = 60, kInstanceBytes = 112; // render::ZoneGpuVertex, ZoneGpuInstance
     static constexpr std::uint32_t kMaxTextures = 4096, kMaxCascades = 4, kMaxSceneBytes = 65536;
+    static constexpr std::uint32_t kMaxLampFaces = 6 * 16;
     Buffer vertices;  // BufferKind::Raw, kVertexBytes each
     Buffer instances; // BufferKind::Raw, kInstanceBytes each: the identity first, then the instanced placements
     Buffer indices;   // BufferKind::Index
@@ -320,6 +336,10 @@ struct Zone {
     // The slot zone.frag reads the reflection from (SceneLighting special_ambient.w): with mirror runs the module puts
     // the reflection it drew there in place of textures[mirror_slot]. 0: none.
     std::uint32_t mirror_slot = 0;
+    // The zone lights' shadow cubes drawn this frame (with Effects::lamp_cubes), before the scene: the faces' runs
+    // in Zone::runs.
+    ZoneLampFace lamp_faces[kMaxLampFaces]{};
+    std::uint32_t lamp_face_count = 0;
 };
 static_assert(sizeof(ZoneRun) == 160 && std::is_trivially_copyable_v<Zone>);
 
@@ -553,6 +573,9 @@ inline constexpr std::uint32_t kDrawsParticles = 16;
 inline constexpr std::uint32_t kCachesHud = 32;
 // The module keeps its shadow atlas between frames, so a frame may keep cascades in it (Effects::shadow_keep).
 inline constexpr std::uint32_t kKeepsShadows = 8;
+// The module keeps a shadow map for the zone's lights and draws the zone's casters into it (Effects::lamp_size,
+// Zone::lamp_faces); the zone's, characters' and objects' shaders read it.
+inline constexpr std::uint32_t kDrawsLampShadows = 64;
 using Entry = const Backend* (*)() noexcept;
 static_assert(std::is_standard_layout_v<Backend> && std::is_standard_layout_v<Device>);
 static_assert(std::is_trivially_copyable_v<Frame> && std::is_trivially_copyable_v<Draw>);

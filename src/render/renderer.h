@@ -62,6 +62,9 @@ public:
     // The module keeps its shadow atlas between frames (rhi::kKeepsShadows): a frame may keep cascades in it
     // (rhi::Effects::shadow_keep, render/portable_effects.h keep_shadows).
     bool keeps_shadows() const;
+    // The module keeps a shadow map for the zone's lights and draws the zone into it (rhi::kDrawsLampShadows,
+    // rhi::Effects::lamp_size, rhi::Zone::lamp_faces).
+    bool draws_lamp_shadows() const;
     // The device sets a draw's shading rate (rhi::kShadesCoarse): it may draw the zone's light pass (rhi::Zone::light).
     // False with no device.
     bool shades_coarse() const;

@@ -100,9 +100,9 @@ What it leaves out or does more simply:
 
 | Area | With Direct3D 12 |
 | --- | --- |
-| Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
+| Light | Every zone lamp on the zone, the characters and the world's objects and doors, through the light grid, as with Vulkan. The zone's lights cast the zone's shadows as with Vulkan ("Light shadows: a renderer module's"), but the characters, the world's objects and doors and the lights that move cast none, and the grass and plants take none. No probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
 | Sky | The atmosphere from Vulkan's scattering table (64 x 128, worked out each frame before the scene, "sky prepare (clouds)"; its two images at t3 and t4 of the shared root signature while the sky draws). The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. The sun shafts marched in the post pass, at full size, without Vulkan's passes of their own |
-| Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness. Old-format ground reads its detail layers itself in the modern lighting, as Vulkan's (`render/ground_layers.h`, "Detail layers in the ground's own pixel") |
+| Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness; the world's objects and doors Vulkan's object.frag with the same build and plan (their texture packs' maps, wetness, the baked local light). Old-format ground reads its detail layers itself in the modern lighting, as Vulkan's (`render/ground_layers.h`, "Detail layers in the ground's own pixel") |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground (footprints, ripples: the client writes them, the module draws none) or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No 3D item previews. Nameplates are hidden by the cached line of sight, not by depth. The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
@@ -220,7 +220,7 @@ reflection; the scene's parts take the frame's jitter in their push block's view
 (`PortableObjects` with a module that has the flag, `render/portable_objects_gpu.cpp`): read and decoded on the file
 thread, the most urgent first, the textures uploaded with their slots, and each frame's parts planned as
 `ObjectRenderer` plans its passes, the casters by each cascade's own volume, with the zone's light grid for the lamps
-(no lamp shadows). `append` then adds none of their draws; it still streams them and collects their flames. The
+and their shadow entries. `append` then adds none of their draws; it still streams them and collects their flames. The
 particles likewise (`rhi::Particles`, with `rhi::kDrawsParticles`): each layer (the zone's, the switches', the
 characters' emitters and clouds, their glows, the spells') defers its stream when it is appended
 (`render/portable_particle_frame.h`), and once the frame's lighting is known the client builds every layer's with the
@@ -2095,7 +2095,7 @@ The lawn and the pictured plants take the shadows of the lamps and fires that ha
 by a campfire has its shadow on the grass as on the ground. The vertex shaders look the shadow up once a blade or
 plant, half a unit over its root (`plant_shadowed_light` in `shaders/lighting.glsl`), only for a light that has a
 shadow and reaches the plant. It fades out between 60 and 90 units from the camera, so no line shows where it ends.
-Vulkan only: Direct3D 12 and OpenGL have no light shadows, and their builds of the same shaders leave the lookup out.
+Vulkan only: Direct3D 12's builds of the same shaders leave the lookup out for now, and OpenGL has no light shadows.
 
 Only the isometric camera's cut throws blade pixels away, so the lawn has two pipelines (`render::lawn_needs_cut`):
 without the cut its shader has no `discard`, and the card can hide blades behind blades before shading them. The
@@ -3136,6 +3136,27 @@ leaves out every character whose bounds hold the light. Characters and objects r
 
 Known gaps: plants' shadows from the lights stand still. Steady cost is about a quarter millisecond a frame with eight
 lights at 1280 x 720.
+
+#### Light shadows: a renderer module's
+
+The Direct3D 12 module (`rhi::kDrawsLampShadows`) draws the zone's lights' shadows as Vulkan does, planned by the same
+`PointShadows` (`render/lamp_shadow_plan.h`): which lights get a slot, a light's cube of the zone drawn once when it
+gets one (the same chunks and pushes, `render::zone_point_reach` and `zone_point_face_runs` in
+`render/zone_draw_plan.h`), redrawn when a cutout in its reach changes frame, the fade, and each zone light's entry.
+
+- **The map:** the module keeps it between frames (`rhi::Effects::lamp_size`, `lamp_cubes`): 16-bit depth, a layer a
+  face, the same count of cubes as Vulkan's. It is made again only for another size or count; a new device, or a
+  frame that was not drawn, changes the renderer's shadow epoch (`Renderer::shadow_epoch`), and every cube is drawn
+  again.
+- **The faces:** `PortableZone` plans each new cube's six faces (`rhi::Zone::lamp_faces`); the module draws them
+  before the sun's cascades with Vulkan's `zone_point_shadow` shaders, its vertex shader built with clip y turned up
+  (`HAILSTONE_CLIP_Y_UP`) so a face's rows lie as Vulkan's.
+- **The readers:** the zone, the characters and the world's objects read the map where Vulkan's read it (t4 of their
+  shadow views), with each zone light's entry in their light grid's table.
+
+Not yet: no live cubes, so the characters, the world's objects and doors and an animated object's moving parts (drawn
+into the cube at the pose they had when it was drawn) cast no lamp shadows; no slots for the lights that move; no
+occluder read back; the grass and plants take none.
 
 ## Water and lava
 

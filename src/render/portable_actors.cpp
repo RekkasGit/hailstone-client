@@ -775,7 +775,8 @@ struct PortableActors::State {
         zone_lights.assign(lights.begin(), lights.end());
         for (auto& buffer : grid_buffers) renderer.release(std::exchange(buffer, {}));
         if (zone_lights.empty()) return;
-        // As ZoneRenderer::prepare_light_grid, with no light's shadow key (this module draws no light shadows).
+        // As ZoneRenderer::prepare_light_grid, with no light's shadow key: the frame gives each light's shadow entry
+        // by its number (render/lamp_shadow_plan.h).
         grid = build_light_grid(zone_lights);
         const std::vector<float> keys(zone_lights.size(), 0.0f);
         const auto header = light_grid_lights(grid, zone_lights, keys);
@@ -1420,13 +1421,18 @@ struct PortableActors::State {
             frame.grid[0] = grid_buffers[0];
             frame.grid[1] = grid_buffers[1];
             frame.grid[2] = grid_buffers[2];
+            // This frame's shadow entries (none past those given), as the zone's.
+            std::fill(lamp_shadows.begin(), lamp_shadows.end(), kNoLampShadow);
+            std::copy_n(scene.lamp_shadows.begin(), std::min(scene.lamp_shadows.size(), lamp_shadows.size()),
+                        lamp_shadows.begin());
             frame.lamp_shadows = lamp_shadows.data();
             frame.lamp_shadow_bytes = static_cast<std::uint32_t>(lamp_shadows.size() * sizeof(std::int32_t));
             frame.lamp_constants = lamp_constants.data();
             frame.lamp_constant_bytes = static_cast<std::uint32_t>(lamp_constants.size() * sizeof(glm::vec4));
             if (actor_lamp_records_apply(scene.lamps, true, lighting)) {
                 const ActorLampScene lamp_scene = actor_lamp_scene(
-                    grid, zone_lights, lamp_sum.linear_colors(zone_lights, lighting.vision.w), {}, lighting);
+                    grid, zone_lights, lamp_sum.linear_colors(zone_lights, lighting.vision.w), scene.lamp_shadowed,
+                    lighting);
                 lamp_bytes.resize(kActorLampBufferBytes);
                 lamp_counts = {};
                 const auto used = write_actor_lamp_records(

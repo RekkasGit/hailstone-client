@@ -25,7 +25,7 @@ std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zo
     auto gpu = std::make_unique<PortableZone::Gpu>(renderer);
     auto& b = gpu->build;
     ZoneRenderOptions o = options;
-    o.light_shadow_keys = false; // no lamp shadows in the module
+    o.light_shadow_keys = false; // the lamps' shadow entries are found on the host (render/lamp_shadow_plan.h)
     o.land_trees = false;        // the land round the zone is PortableHorizon's
     // The modern lighting's ground reads its detail layers itself, as the Vulkan renderer's (ZoneRenderer): the
     // layers it shows are not drawn over it (render/ground_layers.h).
@@ -292,6 +292,30 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
     }
     z.cascade_count = static_cast<std::uint32_t>(cascades);
 
+    // The zone lights' cubes drawn this frame (render/lamp_shadow_plan.h; Vulkan's draw_point_shadows): each face
+    // cleared, then the casters in the light's reach on its side, as ZoneRenderer::draw_point_shadow draws them. With
+    // no live cube to draw them into yet, an animated object's parts go into the cache at this frame's pose.
+    gpu.lamp_cutouts.resize(s.lamp_cubes.size());
+    for (std::size_t i = 0; i < s.lamp_cubes.size(); ++i) {
+        const LampCube& cube = s.lamp_cubes[i];
+        auto& reach = gpu.lamp_reach;
+        zone_point_reach(b.solid, b.draws, b.chunks, cube.light, cube.radius, reach, true);
+        gpu.lamp_cutouts[i] = reach.cutouts;
+        for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
+            if (z.lamp_face_count >= rhi::Zone::kMaxLampFaces) break;
+            const auto first = static_cast<std::uint32_t>(runs.size());
+            const auto emit = [&](std::uint32_t draw, const ZoneRun& r) {
+                const ZoneDraw* d = draw == kZoneSolidDraw ? nullptr : &b.draws[draw];
+                const ZonePush push = zone_point_shadow_push(d, face, cube.light, cube.radius, ms);
+                add(d ? *d : b.solid, r, &push, sizeof(push), 0u);
+            };
+            zone_point_face_runs(reach.chunks, b.chunks, cube.light, face, emit);
+            zone_point_face_runs(reach.moving, b.chunks, cube.light, face, emit);
+            z.lamp_faces[z.lamp_face_count++] = {{first, static_cast<std::uint32_t>(runs.size()) - first}, cube.slot,
+                                                 face, 1u};
+        }
+    }
+
     // The reflection (ZoneRenderer::prepare_reflection): the plain draws above the water, from its mirrored view.
     if (mirrored) {
         const float height = s.mirror->height;
@@ -336,6 +360,10 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
     }
     for (int i = 0; i < 3; ++i) z.grid[i] = gpu.grid[i];
     z.ground_layers = gpu.ground_layers;
+    // This frame's shadow entries (none past those given), as the zone renderer's share_light_grid.
+    std::fill(gpu.lamp_shadows.begin(), gpu.lamp_shadows.end(), kNoLampShadow);
+    std::copy_n(s.lamp_shadows.begin(), std::min(s.lamp_shadows.size(), gpu.lamp_shadows.size()),
+                gpu.lamp_shadows.begin());
     z.lamp_shadows = gpu.lamp_shadows.data();
     z.lamp_shadow_bytes = static_cast<std::uint32_t>(gpu.lamp_shadows.size() * sizeof(std::int32_t));
     z.lamp_constants = gpu.lamp_constants.data();

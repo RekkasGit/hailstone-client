@@ -39,6 +39,7 @@
 #include "render/atmosphere.h"
 #include "render/clouds.h"
 #include "render/horizon.h"
+#include "render/lamp_shadow_plan.h"
 #include "render/scene_lighting.h"
 #include "render/scene_options.h"
 #include "core/png_write.h"
@@ -2539,6 +2540,125 @@ TEST_CASE("Portable renderer zone: a module that draws the zone gets the Vulkan 
         CHECK(z->colour_after_opaque == 0);
         CHECK(z->runs[z->opaque.first].pass == 0);
     }
+}
+
+TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into the module's map, then read") {
+    Recorder r;
+    r.features |= kDrawsLampShadows;
+    auto renderer = r.open();
+    REQUIRE(renderer.draws_lamp_shadows());
+    assets::Zone zone;
+    zone.terrain.push_back(panel(0.25f));
+    zone.lights.push_back({{0.0f, 0.0f, 2.0f}, {1.0f, 0.8f, 0.6f}, 20.0f}); // above the floor, reaching it
+    const render::ZoneRenderOptions options;
+    render::PortableZone scene(renderer, zone, &options);
+    REQUIRE(scene.draws_itself());
+    std::vector<Draw> draws{upload(renderer)};
+
+    render::PointShadows shadows;
+    render::LampShadowPlan plan;
+    render::SceneLighting lighting{};
+    lighting.params.x = 1.0f;
+    const glm::vec3 camera(0.0f, -10.0f, 2.0f);
+    const auto epoch = renderer.shadow_epoch();
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    CHECK(plan.size() == 256u);
+    CHECK(plan.map_cubes() == render::point_shadow_cubes(8));
+    REQUIRE(plan.cubes().size() == 1); // the new light's cube of the zone
+    CHECK(plan.cubes()[0].light == zone.lights[0].position);
+    CHECK(lighting.point_shadow_params.x == 0.0f); // nothing drawn yet: nothing to read
+    REQUIRE(plan.entries().size() == 1);
+    CHECK(plan.entries()[0] == render::kNoLampShadow);
+
+    render::PortableZoneScene frame;
+    frame.lighting = &lighting;
+    frame.modern = true;
+    frame.eye = camera;
+    frame.translucent_at = 1;
+    frame.lamp_cubes = plan.cubes();
+    frame.lamp_shadows = plan.entries();
+    const auto* z = scene.finish(frame);
+    REQUIRE(z);
+    REQUIRE(z->lamp_face_count == render::kPointShadowFaces);
+    for (std::uint32_t f = 0; f < z->lamp_face_count; ++f) {
+        const auto& face = z->lamp_faces[f];
+        CHECK(face.cube == plan.cubes()[0].slot);
+        CHECK(face.face == f);
+        CHECK(face.clear == 1u);
+    }
+    // The floor lies below the light: on the face looking down (-z), none on the one looking up.
+    const auto& down = z->lamp_faces[5];
+    REQUIRE(down.runs.count >= 1u);
+    CHECK(z->lamp_faces[4].runs.count == 0u);
+    const auto& run = z->runs[down.runs.first];
+    render::ZonePush push;
+    std::memcpy(&push, run.push, sizeof(push));
+    CHECK(push.tex2.w == 5u);
+    CHECK(push.slide == glm::vec4(zone.lights[0].position, zone.lights[0].radius));
+    CHECK(push.extra.x == render::kPointShadowFaceScale);
+
+    Effects fx{};
+    fx.lamp_size = plan.size();
+    fx.lamp_cubes = plan.map_cubes();
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+    REQUIRE(r.zone);
+    CHECK(r.zone->lamp_face_count == render::kPointShadowFaces);
+    // The host refuses faces without a map, a face past it, and a map of a size Vulkan's would not make.
+    Effects none{};
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &none, nullptr, nullptr, nullptr, z),
+                    std::invalid_argument);
+    Effects small = fx;
+    small.lamp_cubes = plan.cubes()[0].slot; // its cube is not among the map's
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &small, nullptr, nullptr, nullptr, z),
+                    std::invalid_argument);
+    Effects tiny = fx;
+    tiny.lamp_size = 64;
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &tiny, nullptr, nullptr, nullptr, z),
+                    std::invalid_argument);
+
+    // Drawn: the next frame reads it, draws no cube, and the light's entry names it.
+    plan.built(shadows, 0, scene.lamp_cutouts());
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    CHECK(plan.cubes().empty());
+    CHECK(lighting.point_shadow_params.x == 1.0f);
+    CHECK(lighting.point_shadow_params.y == doctest::Approx(1.0f / 256.0f));
+    CHECK(plan.entries()[0] == 0);
+    REQUIRE(plan.shadowed().size() == 1);
+    CHECK(plan.shadowed()[0] == 0u);
+    frame.lamp_cubes = plan.cubes();
+    z = scene.finish(frame);
+    REQUIRE(z);
+    CHECK(z->lamp_face_count == 0u);
+
+    // A map made anew (a new device, a frame not drawn, another size) holds nothing: the cube is drawn again.
+    plan.plan(shadows, 8, 256, epoch + 1, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    CHECK(plan.cubes().size() == 1);
+    CHECK(lighting.point_shadow_params.x == 0.0f);
+    CHECK(plan.entries()[0] == render::kNoLampShadow);
+    plan.built(shadows, 0, {});
+    plan.plan(shadows, 8, 512, epoch + 1, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    CHECK(plan.cubes().size() == 1);
+    // No slots (light_shadows 0): no map, no entries.
+    plan.plan(shadows, 0, 512, epoch + 1, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    CHECK(plan.size() == 0u);
+    CHECK(plan.map_cubes() == 0u);
+    CHECK(plan.cubes().empty());
+    CHECK(plan.entries()[0] == render::kNoLampShadow);
+    CHECK(plan.shadowed().empty());
+}
+
+TEST_CASE("Portable renderer: a lamp shadow map only for a module that draws one") {
+    Recorder r;
+    auto renderer = r.open();
+    CHECK_FALSE(renderer.draws_lamp_shadows());
+    std::array draws{upload(renderer)};
+    Effects fx{};
+    fx.lamp_size = 256;
+    fx.lamp_cubes = 4;
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &fx), std::invalid_argument);
+    CHECK(render::lamp_map_number(256, 0) != 0u); // never the number of a map never made
+    CHECK(render::lamp_map_number(256, 1) != render::lamp_map_number(256, 2));
+    CHECK(render::lamp_map_number(256, 1) != render::lamp_map_number(512, 1));
 }
 
 TEST_CASE("Portable renderer zone: Coarse Lamp Light lights the pre-pass's lit runs once more, read by their colour") {

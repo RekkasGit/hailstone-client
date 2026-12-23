@@ -39,6 +39,10 @@ constexpr DXGI_FORMAT kColor = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT kDepth = DXGI_FORMAT_D32_FLOAT;
 constexpr DXGI_FORMAT kHdr = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr UINT kFrames = 3;
+// A lamp shadow cube's faces (render/point_shadows.h kPointShadowFaces): its layers in the lamp map.
+constexpr UINT kLampFaces = 6;
+// The lamp map's depth (rhi::Effects::lamp_size), as Vulkan's on a device with 16-bit depth.
+constexpr DXGI_FORMAT kLampDepth = DXGI_FORMAT_D16_UNORM;
 // Material capacity remains available even before the first SMAA / clear-sky upload.
 constexpr UINT kTextures = 65536 + 3;
 constexpr UINT kNone = UINT32_MAX;
@@ -785,6 +789,7 @@ private:
     std::array<std::array<UINT64, Actors::kMaxTextures>, kFrames> actor_images_{}; // each slot's textures' views
     std::array<UINT, kFrames> actor_image_counts_{};
     ID3D12Resource* actor_shadow_ = nullptr; // the actors' shadow view's image (none: a null view)
+    UINT actor_lamp_ = 0; // the lamp map their view shows (lamp_generation_; 0 none)
     bool actor_shadow_made_ = false;
     // The zone (rhi::Zone, zone_pipelines.inc): its buffers, views and pipelines before the frame (after the jitter is
     // known), then drawn at its places in the scene's draws, into the sun's cascades and the mirror.
@@ -806,6 +811,18 @@ private:
     void draw_zone_mirror(const Slot& slot);
     ZonePipelines zone_pipelines_;
     const Zone* zone_ = nullptr; // this frame's, until drawn
+    // The zone lights' shadow map (rhi::Effects::lamp_size, lamp_targets): lamp_cubes_ cubes of six D16 faces, kept
+    // between frames, with a depth view a face and one of the whole array (the last); cleared to 1 by the first frame
+    // after it is made (lamp_fresh_); the zone's cubes drawn into it before the scene (draw_zone_lamps). Made again
+    // only when the host asks for another size or count; lamp_generation_ counts the maps made, for the readers'
+    // views. lamp_view: the map as the scene's shaders read it (t4 of their shadow views), a null view without it.
+    void lamp_targets(const Effects& effects);
+    void lamp_view(D3D12_CPU_DESCRIPTOR_HANDLE at, bool modern);
+    void draw_zone_lamps(const Slot& slot);
+    ComPtr<ID3D12Resource> lamp_map_;
+    ComPtr<ID3D12DescriptorHeap> lamp_dsv_;
+    UINT lamp_size_ = 0, lamp_cubes_ = 0, lamp_generation_ = 0;
+    bool lamp_fresh_ = false, lamp_failed_logged_ = false;
     // zone_opaque_drawn_: the zone's place among the opaque draws passed (its pre-pass's depth, and its colour unless
     // that goes after the characters, rhi::Zone::colour_after_opaque); zone_colour_drawn_: its opaque colour.
     bool zone_opaque_drawn_ = false, zone_colour_drawn_ = false, zone_copied_ = false, zone_translucent_drawn_ = false;
@@ -836,6 +853,7 @@ private:
     std::array<std::array<UINT64, Objects::kMaxTextures>, kFrames> object_images_{}; // each slot's textures' views
     std::array<UINT, kFrames> object_image_counts_{};
     ID3D12Resource* object_shadow_ = nullptr; // the objects' shadow view's image (none: a null view)
+    UINT object_lamp_ = 0; // the lamp map their view shows (lamp_generation_; 0 none)
     bool object_shadow_made_ = false;
     // The particles (rhi::Particles, particle_pipelines.inc): their vertices and textures before the frame, then each
     // stream drawn at its place in the scene's draws.
@@ -1444,6 +1462,62 @@ void Renderer::modern_targets(const Effects& effects, Slot& slot, bool atlas, bo
         shadow_size_ = effects.shadow_size;
         shadow_fresh_ = true;
     }
+    lamp_targets(effects);
+}
+
+void Renderer::lamp_targets(const Effects& effects) {
+    // Kept while a frame asks for none (a classic frame, the shadows off): the host's cubes stay drawn in it.
+    if (!effects.lamp_size || !effects.lamp_cubes ||
+        (effects.lamp_size == lamp_size_ && effects.lamp_cubes == lamp_cubes_))
+        return;
+    if (lamp_map_) {
+        wait(sequence_); // the frames in flight read the old one
+        lamp_map_.Reset();
+        lamp_dsv_.Reset();
+    }
+    lamp_size_ = lamp_cubes_ = 0;
+    const UINT layers = effects.lamp_cubes * kLampFaces;
+    auto desc = image_desc(effects.lamp_size, effects.lamp_size, DXGI_FORMAT_R16_TYPELESS);
+    desc.DepthOrArraySize = static_cast<UINT16>(layers);
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    D3D12_CLEAR_VALUE clear{};
+    clear.Format = kLampDepth;
+    clear.DepthStencil.Depth = 1.0f;
+    lamp_map_ = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &clear, true);
+    if (!lamp_map_) {
+        // The scene reads no lamp shadows (a null view) until the host asks for another size or count.
+        if (!lamp_failed_logged_ && log_) {
+            constexpr std::string_view text = "DX12: no memory for the lamp shadow map: lamps cast no shadows";
+            log_(2, text.data(), text.size());
+        }
+        lamp_failed_logged_ = true;
+        return;
+    }
+    lamp_dsv_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, layers + 1);
+    D3D12_DEPTH_STENCIL_VIEW_DESC view{};
+    view.Format = kLampDepth;
+    view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+    for (UINT layer = 0; layer <= layers; ++layer) {
+        view.Texture2DArray.FirstArraySlice = layer < layers ? layer : 0;
+        view.Texture2DArray.ArraySize = layer < layers ? 1 : layers;
+        device_->CreateDepthStencilView(lamp_map_.Get(), &view,
+                                        attachment(lamp_dsv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, layer));
+    }
+    lamp_size_ = effects.lamp_size;
+    lamp_cubes_ = effects.lamp_cubes;
+    lamp_fresh_ = true;
+    ++lamp_generation_;
+}
+
+void Renderer::lamp_view(D3D12_CPU_DESCRIPTOR_HANDLE at, bool modern) {
+    const bool map = modern && lamp_map_;
+    D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
+    desc.Format = map ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R32_FLOAT;
+    desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+    desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    desc.Texture2DArray.MipLevels = 1;
+    desc.Texture2DArray.ArraySize = map ? lamp_cubes_ * kLampFaces : 1;
+    device_->CreateShaderResourceView(map ? lamp_map_.Get() : nullptr, &desc, at);
 }
 
 // An ID combines its slot with a process-wide generation. Stale handles, including those from a
@@ -1865,6 +1939,12 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     const auto& effects = *frame.effects;
     list()->SetGraphicsRootConstantBufferView(2, slot.environment.gpu->GetGPUVirtualAddress());
     const Srv shade = sky_.volume ? sky_.reads[Shade] : null_color_;
+    // The zone lights' cubes (rhi::Zone::lamp_faces) before anything reads them, a new map cleared first.
+    if (lamp_map_ && (lamp_fresh_ || (zone_ && zone_->lamp_face_count))) {
+        draw_zone_lamps(slot);
+        restore_root(slot, shade);
+        gpu_mark("light shadows");
+    }
     const bool actor_casters = actors_ && actors_->cascade_count;
     const bool zone_casters = zone_ && zone_->cascade_count;
     const bool object_casters = objects_ && objects_->cascade_count;
@@ -2575,7 +2655,8 @@ void destroy(Device* device) {
 }
 
 constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy, Surface::Native,
-                           kDrawsActors | kDrawsZone | kDrawsObjects | kKeepsShadows | kDrawsParticles | kCachesHud};
+                           kDrawsActors | kDrawsZone | kDrawsObjects | kKeepsShadows | kDrawsParticles | kCachesHud |
+                               kDrawsLampShadows};
 
 } // namespace
 } // namespace hailstone::render::d3d12

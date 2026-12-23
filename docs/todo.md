@@ -589,11 +589,20 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     - [x] Particle textures: one registry and loader for both (`render/particle_textures.h`
       `render::ParticleTextures`); each renderer only puts the finished images up.
   - The picture, what Vulkan draws that Direct3D 12 does not:
-    - [ ] Lamp shadows, with the characters' whole shadow by a fire and the grass and plants taking them.
+    - [ ] Lamp shadows, with the characters' whole shadow by a fire and the grass and plants taking them
+      (docs/graphics.md "Light shadows: a renderer module's"):
+      - [x] The zone lights' cached cubes of the zone, read by the zone, the characters and the objects.
+      - [ ] Live cubes: the characters, the world's objects and an animated object's moving parts drawn over the
+        cache (needs a cube copy in the module).
+      - [ ] The lights that move (the carried light, the spells') in their own slots.
+      - [ ] The occluder read back and the touched-rectangle copies; the grass and plants taking the shadows.
+      - [ ] The moving fires' lights: the module's light grid is not made again when they change (Vulkan's
+        `refresh_light_grid`), so a shadowed fire light can stand where it was.
     - [ ] The light probe grid and ray-traced light.
     - [ ] Motion for each character (TAA follows the camera alone), FSR 3 and frame generation.
     - [ ] Marks on the ground (footprints, ripples) and add-on geometry.
-    - [ ] The world's objects' and doors' full materials and wetness.
+    - [x] The world's objects' and doors' full materials and wetness: they have had Vulkan's build, plan and
+      object.frag, with the light grid, since `b0fcdf70` and `5295cdaf`; the gap table had not said so.
     - [ ] First-person items' particles and glows; 3D item previews; nameplates hidden by depth.
 - [x] An experimental OpenGL renderer for Windows and Linux, with the same fallback (docs/graphics.md "OpenGL").
 - [x] OpenGL: draw the grass and the target ring (`rhi::Flora`, `rhi::Rings`), in the browser too.

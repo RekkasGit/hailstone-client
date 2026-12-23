@@ -6,8 +6,8 @@
 //   b0              the push block (render::ObjectPush, 32 words)
 //   t0, t1 space0   the placed models' matrices (object.vert's), render::SceneLighting: raw buffers
 //   t2.. space0     the textures (Objects::kMaxTextures images), s3 their sampler
-//   t0 space1       the sun's shadow cascades (the atlas as a one-slice array), s0 a comparison; t3 the water map and
-//                   t4 the lights' shadow cubes, which this module has none of (null views)
+//   t0 space1       the sun's shadow cascades (the atlas as a one-slice array), s0 a comparison; t3 the water map (a
+//                   null view here) and t4 the lights' shadow cubes (the lamp map; a null view without it)
 //   t1..t6 space2   the zone's light grid (shaders/light_grid.glsl): lights, cells, light numbers, (t4 unused), each
 //                   light's shadow entry, the lamp constants
 //   TEXCOORD0..2, 4 the vertex (render::ObjectVertex)
@@ -69,7 +69,7 @@ struct ObjectPipelines {
         samplers[1].MaxAnisotropy = 1;
         samplers[1].MaxLOD = 0.0f;
         samplers[1].ComparisonFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
-        // The water map's and the lights' cubes' (null views here): plain bilinear, and a comparison.
+        // The water map's (a null view here) and the lights' cubes': plain bilinear, and a comparison.
         samplers[2] = samplers[1];
         samplers[2].ShaderRegister = 3;
         samplers[2].Filter = D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;

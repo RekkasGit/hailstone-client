@@ -296,6 +296,7 @@ add_library(hailstone_runtime SHARED
   src/render/particle_build.cpp
   src/render/particle_textures.cpp
   src/render/point_shadows.cpp
+  src/render/lamp_shadow_plan.cpp
   src/render/readback.cpp
   src/render/scene_helpers.cpp
   src/render/scene_lighting.cpp

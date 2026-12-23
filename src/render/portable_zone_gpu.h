@@ -62,7 +62,11 @@ struct PortableZone::Gpu {
     rhi::Buffer ground_layers; // ZoneBuild::ground_layers (rhi::Zone::ground_layers)
     std::vector<rhi::Texture> textures; // by slot, then the reflection's slot (white until the module puts it there)
     std::uint32_t mirror_slot = 0;
-    std::vector<std::int32_t> lamp_shadows; // each light's shadow entry: none (no lamp shadows here)
+    std::vector<std::int32_t> lamp_shadows; // each light's shadow entry this frame (PortableZoneScene::lamp_shadows)
+    // The frame's lamp cubes: the reach of the one being planned, and each one's animated cutouts
+    // (PortableZone::lamp_cutouts).
+    ZonePointReach lamp_reach;
+    std::vector<std::vector<ShadowCutout>> lamp_cutouts;
     // The classic light (set_scene_light), as ZoneRenderer keeps it in its scene block.
     game::SceneLight light{};
     bool lit = false;

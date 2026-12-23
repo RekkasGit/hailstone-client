@@ -2141,47 +2141,14 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
 }
 
 void ZoneRenderer::point_reach(const glm::vec3& light, float radius, PointReach& out, bool cached) const {
-    collect_point_reach(solid_, draws_, chunks_, light, radius, out, cached);
+    zone_point_reach(solid_, draws_, chunks_, light, radius, out, cached);
 }
 
 ZoneRenderer::PointReach ZoneRenderer::prepared_point_reach(const Prepared& p, const glm::vec3& light,
                                                              float radius, bool cached) {
     PointReach out;
-    collect_point_reach(p.solid, p.draws, p.chunks, light, radius, out, cached);
+    zone_point_reach(p.solid, p.draws, p.chunks, light, radius, out, cached);
     return out;
-}
-
-void ZoneRenderer::collect_point_reach(const Draw& solid, std::span<const Draw> draws, std::span<const Chunk> chunks,
-                                       const glm::vec3& light, float radius, PointReach& out, bool cached) {
-    out.chunks.clear();
-    out.moving.clear();
-    out.cutouts.clear();
-    auto in_reach = [&](const glm::vec3& lo, const glm::vec3& hi) {
-        glm::vec3 nearest = glm::clamp(light, lo, hi);
-        return glm::dot(nearest - light, nearest - light) <= radius * radius;
-    };
-    // The solid casters a cell at a time (no texture), then the alpha-tested ones by material: draw_point_shadow's
-    // order.
-    auto add = [&](const Draw& d) {
-        if (d.chunk_count == 0 || !in_reach(d.box_min, d.box_max)) return;
-        // Point shadows use an exact LOD independent of the eye. A fixed lamp can retain its moving
-        // chunks' face masks because the bounds include their whole animation.
-        if (!render::lod_shows(d.lod, 0.0f, kPointShadowLod)) return;
-        auto& list = cached && d.moving ? out.moving : out.chunks;
-        bool track = cached && !d.moving && d.animated_cutout;
-        for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
-            const auto& c = chunks[i];
-            if (!in_reach(c.box_min, c.box_max)) continue;
-            list.push_back({i, point_shadow_faces(light, c.box_min, c.box_max)});
-            if (track) {
-                out.cutouts.push_back({d.frame_delay_ms, d.frame_slots.size()});
-                track = false;
-            }
-        }
-    };
-    add(solid);
-    for (const Draw& d : draws)
-        if (casts_shadow(d) && !casts_untextured(d)) add(d);
 }
 
 void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
@@ -2197,45 +2164,26 @@ void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& li
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, point_shadow_pipeline_);
     const VkDescriptorSet sets[] = {texture_sets_[frame.frame_slot], scene_sets_[frame.frame_slot]};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
-    PushConstants pc{};
-    pc.tex2.w = face;
-    pc.slide = glm::vec4(light, radius);
-    pc.extra = glm::vec4(kPointShadowFaceScale, kPointShadowNear, 0.0f, 0.0f);
-    // The chunks in the light's reach on this face's side of it; a run of neighbouring ones of one draw in one call
-    // (as draw_chunks), its texture pushed when the draw changes.
-    std::uint32_t pushed = 0, run_draw = 0, run_first = 0, run_count = 0, run_instance = 0, run_instances = 0;
+    // The chunks in the light's reach on this face's side of it (render/zone_draw_plan.h zone_point_face_runs), the
+    // texture pushed when the draw changes.
+    std::uint32_t pushed = 0;
     bool any_pushed = false;
-    auto flush = [&] {
-        if (run_count == 0) return;
-        if (!any_pushed || pushed != run_draw) {
-            const bool solid = run_draw == std::numeric_limits<std::uint32_t>::max();
-            pc.tex.x = solid ? 0u : animated_texture_slot(draws_[run_draw].frame_slots, 0, shadow_texture_ms_,
-                                                         draws_[run_draw].frame_delay_ms);
-            pc.params = glm::vec4(solid ? 0.0f : draws_[run_draw].alpha_ref, 1.0f, 0.0f, 0.0f);
-            vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
-                               &pc);
-            pushed = run_draw;
-            any_pushed = true;
-        }
-        vkCmdDrawIndexed(cmd, run_count, run_instances, run_first, 0, run_instance);
-        drawn_.shadow_triangles += std::size_t{run_count / 3} * run_instances;
-        ++drawn_.shadow_calls;
-        run_count = 0;
-    };
-    for (const auto& entry : chunks) {
-        if ((entry.faces & (1u << face)) == 0) continue;
-        const Chunk& c = chunks_[entry.chunk];
-        if (touched) touched->add(face, c.box_min - light, c.box_max - light);
-        if (run_count > 0 && c.draw == run_draw && extends_run(c, run_first, run_count, run_instance, run_instances))
-            continue;
-        flush();
-        run_draw = c.draw;
-        run_first = c.first_index;
-        run_count = c.index_count;
-        run_instance = c.instance;
-        run_instances = c.instance_count;
-    }
-    flush();
+    zone_point_face_runs(
+        chunks, chunks_, light, face,
+        [&](std::uint32_t draw, const ZoneRun& run) {
+            if (!any_pushed || pushed != draw) {
+                const PushConstants pc = zone_point_shadow_push(draw == kZoneSolidDraw ? nullptr : &draws_[draw], face,
+                                                                light, radius, shadow_texture_ms_);
+                vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                   sizeof(pc), &pc);
+                pushed = draw;
+                any_pushed = true;
+            }
+            vkCmdDrawIndexed(cmd, run.index_count, run.instance_count, run.first_index, 0, run.instance);
+            drawn_.shadow_triangles += run.triangles();
+            ++drawn_.shadow_calls;
+        },
+        touched);
 }
 
 void ZoneRenderer::create_shadow_pipeline(const std::filesystem::path& shader_dir) {

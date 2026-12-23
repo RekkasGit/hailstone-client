@@ -348,6 +348,11 @@ bool PortableZone::set_shadow_time(double seconds) {
                        [&](const ShadowCutout& cutout) { return cutout.changed(before, gpu_->shadow_ms); });
 }
 
+std::span<const std::vector<ShadowCutout>> PortableZone::lamp_cutouts() const {
+    return gpu_ ? std::span<const std::vector<ShadowCutout>>(gpu_->lamp_cutouts)
+                : std::span<const std::vector<ShadowCutout>>{};
+}
+
 const rhi::Zone* PortableZone::finish(const PortableZoneScene& scene) {
     return gpu_ ? gpu_finish(*gpu_, scene) : nullptr;
 }

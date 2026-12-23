@@ -38,6 +38,8 @@ struct PortableObjectsScene {
     std::uint32_t opaque_at = 0, translucent_at = 0;
     std::span<const PortableEffects::ShadowView> cascades; // PortableEffects::shadow_views
     std::optional<PortableEffects::MirrorView> mirror;     // PortableEffects::mirror_view
+    // Each zone light's shadow entry this frame (render/lamp_shadow_plan.h); empty: none has one.
+    std::span<const std::int32_t> lamp_shadows;
 };
 
 // Movable zone objects share a mesh and textures. Only their world matrices change each frame.

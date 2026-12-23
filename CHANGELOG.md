@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Direct3D 12 (experimental): the zone's lamps, torches and fires now cast the zone's shadows, as with Vulkan: walls, pillars and props block their light (**Point Light Shadows**, the modern lighting). Characters, doors and objects do not cast lamp shadows with Direct3D 12 yet, and the light you carry and spells cast none.
 - Direct3D 12 (experimental): a character coming into view no longer holds up a frame for 17 to 36 ms while their textures go up: the module now puts textures into memory it already has, as Vulkan does, instead of allocating each one on its own. Crowded places had their 1% lows pulled down by these frames.
 - Direct3D 12 (experimental): old-format ground with detail layers (Jaggedpine's, for example) now mixes them into its own pixel in the modern lighting, as with Vulkan, instead of drawing each layer over it and lighting those pixels twice. Such zones take less GPU time and power.
 - Direct3D 12 (experimental): with the sun's shadows kept between frames, a shadow cascade where only plants sway in the wind is redrawn every few frames, at the wind's pace, as with Vulkan, instead of every frame.

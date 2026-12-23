@@ -10,10 +10,7 @@
 namespace hailstone::render {
 
 void sync_point_shadows(PointShadows& shadows, const VkContext& vk) {
-    if (shadows.total() != vk.point_shadow_slots() || shadows.map != vk.point_shadow_generation()) {
-        shadows.resize(vk.point_shadow_slots());
-        shadows.map = vk.point_shadow_generation();
-    }
+    shadows.sync(vk.point_shadow_slots(), vk.point_shadow_generation());
 }
 
 std::vector<std::uint32_t> plan_point_shadows(PointShadows& shadows, const VkContext& vk,

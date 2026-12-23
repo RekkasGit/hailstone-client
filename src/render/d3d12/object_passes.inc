@@ -140,12 +140,17 @@ void Renderer::prepare_objects(const Frame& frame, Slot& slot, UINT samples) {
     }
     object_image_counts_[index] = o->texture_count;
 
-    // t0, t3, t4 space1: the sun's atlas as a one-slice array, the water map and the lights' cubes (none here). Made
-    // again only when the atlas changes, after the frames that read the old views.
+    // t0, t3, t4 space1: the sun's atlas as a one-slice array, the water map (none here) and the lights' cubes (the
+    // lamp map). Made again only when the atlas or the lamp map changes, after the frames that read the old views.
     ID3D12Resource* shadow = modern && atlas_ ? shadow_.image.Get() : nullptr;
-    if (!object_shadow_made_ || shadow != object_shadow_) {
+    const UINT lamp = modern && lamp_map_ ? lamp_generation_ : 0u;
+    if (!object_shadow_made_ || shadow != object_shadow_ || lamp != object_lamp_) {
         wait(sequence_);
         for (UINT i = 0; i < ObjectPipelines::kShadowViews; ++i) {
+            if (i == 4) {
+                lamp_view(view(kObjectShadow + i), modern);
+                continue;
+            }
             D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
             desc.Format = DXGI_FORMAT_R32_FLOAT;
             desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
@@ -155,6 +160,7 @@ void Renderer::prepare_objects(const Frame& frame, Slot& slot, UINT samples) {
             device_->CreateShaderResourceView(i == 0 ? shadow : nullptr, &desc, view(kObjectShadow + i));
         }
         object_shadow_ = shadow;
+        object_lamp_ = lamp;
         object_shadow_made_ = true;
     }
     objects_ = o;

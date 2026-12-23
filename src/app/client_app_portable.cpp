@@ -48,6 +48,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         lap.mark("zone draw");
         const render::HorizonSkyline* skyline = nullptr;
         glm::vec4 ring_haze(0.0f); // the modern lighting's (Vulkan's draw_target_ring reads frame_lighting_'s)
+        render::Daylight lamp_sky; // the modern lighting's, as Vulkan's frame gives it the lamps' shadows
         // The modern lighting's, for the shaders written for the Vulkan renderer (the flora's and the characters').
         render::SceneLighting world_lighting{};
         const bool distant = in_game && input.modern && input.outdoor && horizon_hills_ && portable_horizon_;
@@ -179,6 +180,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             const auto fog = render::linear_color(input.view.fog_color);
             auto grade = render::color_grade(sky, input.outdoor, fog, weather_look_.storm);
             render::apply_storm(sky, weather_look_.storm);
+            lamp_sky = sky;
             auto scene_light = input.light;
             scene_light.special_ambient *= ambient;
             auto lighting = scene_lighting(scene_light, sky);
@@ -265,6 +267,21 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             world_lighting.reveal_shape = reveal.shape;
             world_lighting.reveal_roof = reveal.roof;
         }
+        // The zone lights' shadows (render/lamp_shadow_plan.h), where the module draws them and the zone: as Vulkan's
+        // frame plans them, the cubes of the zone drawn into the module's map, and the entries every reader takes.
+        const auto* lamp_module = display_.portable();
+        const bool lamp_shadows = passes && input.modern && zone_runs && zone_ && lamp_module &&
+                                  lamp_module->draws_lamp_shadows();
+        const auto lamp_ms = static_cast<std::uint64_t>(std::max(0.0, seconds) * 1000.0);
+        if (lamp_shadows) {
+            lap.begin("plan point shadows");
+            const auto& options = display_.scene_options();
+            lamp_plan_.plan(point_shadows_, options.light_shadows, std::clamp(options.light_shadow_size, 128u, 1024u),
+                            lamp_module->shadow_epoch(), zone_->lights, camera_.position, dt, lamp_sky, lamp_ms,
+                            world_lighting);
+            portable_effects_.set_lamp_map(lamp_plan_.size(), lamp_plan_.map_cubes());
+            lap.mark("plan point shadows");
+        }
         const bool materials = input.modern && display_.scene_options().quality.materials;
         // What goes through the renderer (not made for several threads) first, here: the flora's pushers and the
         // objects' light grid. Then the flora, the characters, the zone and the objects are planned at once on the
@@ -291,6 +308,10 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             actor_scene.lamps = display_.scene_options().actor_lamps;
             actor_scene.dye_boost = dye_boost_;
             actor_scene.materials = materials;
+            if (lamp_shadows) {
+                actor_scene.lamp_shadows = lamp_plan_.entries();
+                actor_scene.lamp_shadowed = lamp_plan_.shadowed();
+            }
         }
         render::PortableZoneScene zone_scene;
         if (zone_runs) {
@@ -327,6 +348,10 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             zone_scene.samples = std::max(options.msaa, 1u);
             zone_scene.width = passes ? portable_effects_.scene_pixels(size.width) : size.width;
             zone_scene.zone_light_force = zone_light_force_;
+            if (lamp_shadows) {
+                zone_scene.lamp_cubes = lamp_plan_.cubes();
+                zone_scene.lamp_shadows = lamp_plan_.entries();
+            }
         }
         render::PortableObjectsScene object_scene;
         if (object_parts) {
@@ -346,6 +371,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                 object_scene.cascades = portable_effects_.shadow_views();
                 object_scene.mirror = portable_effects_.mirror_view();
             }
+            if (lamp_shadows) object_scene.lamp_shadows = lamp_plan_.entries();
         }
         enum class Plan : std::uint8_t { Flora, Actors, Zone, Objects };
         std::array<Plan, 4> plans{};
@@ -381,6 +407,9 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                 }
             }
         });
+        // The cubes the zone planned are drawn this frame: their shadows show from the next (a frame not drawn
+        // changes the renderer's shadow epoch, and every cube is drawn again).
+        if (lamp_shadows && target.zone) lamp_plan_.built(point_shadows_, lamp_ms, portable_zone_->lamp_cutouts());
         if (flora) portable_flora_->set_draw_at(draw_at); // with the rings: after the opaque characters
         if (plan_count) lap.mark("world finish");
         if (particle_streams) {

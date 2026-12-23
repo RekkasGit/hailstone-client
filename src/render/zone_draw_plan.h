@@ -238,6 +238,48 @@ inline LodPick zone_shadow_lod(std::uint32_t layer) {
 // the untextured casters).
 ZonePush zone_shadow_push(const ZoneDraw* d, std::uint32_t layer, std::uint64_t texture_ms);
 
+// A zone light's shadow cube (render/point_shadows.h; ZoneRenderer::draw_point_shadow, the draw-list modules' cubes):
+// its casters within `radius` of `light`, found once for its six faces, in drawing order: the untextured casters
+// (ZoneBuild::solid) a chunk at a time, then the alpha-tested draws that cast the sun's shadow, each at
+// kPointShadowLod (the same wherever the eye is). For a cached cube (`cached`) an animated object's chunks go into
+// `moving`, drawn into the live copy at the scene's pose instead, and the animated cutouts it has to follow into
+// `cutouts`; otherwise everything goes into `chunks`.
+struct ZonePointReach {
+    std::vector<PointShadowChunk> chunks;
+    std::vector<PointShadowChunk> moving;
+    std::vector<ShadowCutout> cutouts;
+};
+void zone_point_reach(const ZoneDraw& solid, std::span<const ZoneDraw> draws, std::span<const ZoneChunk> chunks,
+                      const glm::vec3& light, float radius, ZonePointReach& out, bool cached);
+// The draw the untextured casters' chunks name (ZoneChunk::draw).
+inline constexpr std::uint32_t kZoneSolidDraw = 0xffffffffu;
+// Face `face`'s runs of `reach` (zone_point_reach's chunks, or its moving ones) to `emit(std::uint32_t draw, const
+// ZoneRun&)`: the chunks on the face's side of the light, neighbouring ones of one draw joined into one call; `draw`
+// kZoneSolidDraw for the untextured casters. With `touched`, each chunk adds its box there.
+template <class Emit>
+void zone_point_face_runs(std::span<const PointShadowChunk> reach, std::span<const ZoneChunk> chunks,
+                          const glm::vec3& light, std::uint32_t face, Emit&& emit,
+                          PointShadowTouched* touched = nullptr) {
+    std::uint32_t draw = 0;
+    ZoneRun run;
+    run.index_count = 0;
+    for (const PointShadowChunk& entry : reach) {
+        if ((entry.faces & (1u << face)) == 0) continue;
+        const ZoneChunk& c = chunks[entry.chunk];
+        if (touched) touched->add(face, c.box_min - light, c.box_max - light);
+        if (run.index_count > 0 && c.draw == draw && zone_extends_run(c, run)) continue;
+        if (run.index_count > 0) emit(draw, run);
+        draw = c.draw;
+        run = ZoneRun{c.first_index, c.index_count, c.instance, c.instance_count};
+    }
+    if (run.index_count > 0) emit(draw, run);
+}
+// A shadow cube face's push block (zone_point_shadow.vert / .frag): the face, the light and its radius,
+// kPointShadowFaceScale and kPointShadowNear, and a textured draw's texture at `texture_ms` with its alpha test (`d`
+// null: the untextured casters).
+ZonePush zone_point_shadow_push(const ZoneDraw* d, std::uint32_t face, const glm::vec3& light, float radius,
+                                std::uint64_t texture_ms);
+
 // The lamp light the zone's light pass would move in a frame (render/zone_light_pass.h zone_light_work): the zone's
 // lamps (`lamps`, the grid's) and the dynamic lights the shaders loop over (`lighting`'s first params.z) that reach
 // into `view_proj`'s frustum, each by the share of the screen its sphere can cover (sphere_screen_share), weighed by
