@@ -826,7 +826,7 @@ int ClientApp::run() {
             const auto surface_size = display_.swapchain_extent();
             view_area_ = render::window_view(logical_window_, {surface_size.width, surface_size.height},
                                              presented_area.offset.x, presented_area.offset.y, {presented_area.extent.width, presented_area.extent.height});
-            if (!display_.portable()) ui_.start_live_overlays(cached_hud);
+            ui_.start_live_overlays(cached_hud);
             lap = core::frame_sections::Lap();
         };
         const auto scene = [&](render::FrameTarget& target) {
@@ -836,7 +836,7 @@ int ClientApp::run() {
         const auto overlay = [&](render::FrameTarget& target) {
             if (draw_hud && in_game && ui_.visible()) draw_nameplate_personal(ui_host_);
             const auto ui_record_start = opts_.bench_frames ? Clock::now() : Clock::time_point{};
-            if (target.draws) ui_.render(*target.draws);
+            if (target.draws) target.hud = ui_.render(*target.draws, cached_hud);
             else ui_.render(*target.recording, cached_hud);
             if (draw_hud && lua_ui_ && ui_.visible()) {
                 lua_ui_->after_render();

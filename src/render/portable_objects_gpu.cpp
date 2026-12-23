@@ -92,7 +92,7 @@ bool PortableObjects::Gpu::install(Loading& job) {
                 if (auto ready = prepare_texture_image(*image, TextureUse::Data, false)) image = std::move(ready);
             if (textures.size() < rhi::Objects::kMaxTextures && texture_image_complete(*image)) {
                 slots[key] = static_cast<std::uint32_t>(textures.size());
-                textures.push_back(renderer.image(*image));
+                textures.push_back(renderer.image(std::move(*image)));
             }
             image.reset();
         };

@@ -4,6 +4,7 @@
 #include "dx12/post.h"
 #include "dx12/rhi_reverse.h"
 #include "dx12/rhi_reverse_ms.h"
+#include "dx12/hud_cache.h"
 #include "dx12/temporal_camera.h"
 #include "dx12/bloom_down.h"
 #include "dx12/bloom_up.h"
@@ -35,7 +36,9 @@ enum PostImage : UINT {
 enum PostShader : UINT {
     Down, Up, Resolve, Easu, Rcas, BlendEdges, EdgeLow, EdgeMedium, EdgeHigh, EdgeUltra,
     WeightLow, WeightMedium, WeightHigh, WeightUltra,
-    DepthCopy, DepthCopyMs, Ambient, Prep, Final, ShaderCount
+    DepthCopy, DepthCopyMs, Ambient, Prep, Final,
+    HudComposite, // the kept HUD laid over the window (hud_cache.frag, rhi::Hud)
+    ShaderCount
 };
 
 using Srv = D3D12_GPU_DESCRIPTOR_HANDLE;
@@ -107,7 +110,8 @@ struct PostPipelines {
             {dxbc_rhi_reverse_ms, sizeof(dxbc_rhi_reverse_ms)},
             {dxbc_ao, sizeof(dxbc_ao)},
             {dxbc_temporal_camera, sizeof(dxbc_temporal_camera)},
-            {dxbc_post, sizeof(dxbc_post)}
+            {dxbc_post, sizeof(dxbc_post)},
+            {dxbc_hud_cache, sizeof(dxbc_hud_cache)}
         };
         static_assert(std::size(bytecode) == ShaderCount);
         auto desc = base.descriptor(code(dxbc_screen_vs));
@@ -122,6 +126,14 @@ struct PostPipelines {
             auto& color = desc.BlendState.RenderTarget[0];
             color.BlendEnable = TRUE;
             color.SrcBlend = color.DestBlend = D3D12_BLEND_ONE;
+        }
+        if (shader == HudComposite) {
+            // Premultiplied over the window, as VkContext's hud_cache pipeline.
+            auto& color = desc.BlendState.RenderTarget[0];
+            color.BlendEnable = TRUE;
+            color.SrcBlend = color.SrcBlendAlpha = D3D12_BLEND_ONE;
+            color.DestBlend = color.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+            color.BlendOp = color.BlendOpAlpha = D3D12_BLEND_OP_ADD;
         }
         check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&programs[shader])), "create post pipeline");
     }

@@ -21,6 +21,7 @@ class Renderer;
 enum class ScenePass { Classic, Lit, Shadow, Reflection };
 struct FlyCamera;
 struct SceneLighting;
+struct ParticleLampGrid;
 struct ZoneRenderOptions;
 
 // A frame of the zone as the module draws it (PortableZone::finish, rhi::Zone), as the Vulkan renderer's ZoneRenderer
@@ -68,6 +69,9 @@ public:
     bool draws_itself() const { return gpu_ != nullptr; }
     // The frame's zone (the GPU path; null otherwise), valid until the next call.
     const rhi::Zone* finish(const PortableZoneScene& scene);
+    // The GPU path's lamps as the particles light by them (ZoneRenderer::share_light_grid's particle_lamps), at
+    // `strength` (the lighting's vision.w); null without a build or a grid.
+    const ParticleLampGrid* particle_lamps(float strength);
 
     struct Gpu;
 

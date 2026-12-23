@@ -17,7 +17,9 @@
 #include "render/culling.h"
 #include "render/particle_geometry.h"
 #include "render/particle_textures.h"
+#include "render/portable_particle_frame.h"
 #include "render/renderer.h"
+#include "render/texture_prepare.h"
 
 namespace hailstone::render {
 namespace {
@@ -26,6 +28,7 @@ constexpr std::size_t kMaxQuads = kMaxParticleQuads;
 
 struct Sprite {
     rhi::Texture texture;
+    std::uint32_t slot = 0; // in the module's table (texture_table); 0: none (slot 0 is white)
     glm::vec3 color{};
     glm::vec2 inset{};
     bool bmp = false;
@@ -115,6 +118,7 @@ struct PortableParticles::State {
         renderer.release(vertices);
         renderer.release(indices);
         for (const auto& entry : sprites) renderer.release(entry.second.texture);
+        if (!table.empty()) renderer.release(table.front());
     }
 
     Renderer& renderer;
@@ -134,6 +138,16 @@ struct PortableParticles::State {
     std::vector<std::uint8_t> built; // append's: each item's quad made (else four zero corners: nothing drawn)
     rhi::Buffer vertices, indices;
     std::size_t quads = 0;
+    // The module's stream (rhi::Particles): the textures by slot, slot 0 white, the builder and its looks.
+    std::vector<rhi::Texture> table;
+    ParticleStreamBuilder builder;
+    std::vector<ParticleDefinitionLook> stream_looks;
+
+    void ensure_white() {
+        if (!table.empty()) return;
+        constexpr std::uint32_t white = 0xffffffffu;
+        table.push_back(renderer.texture(1, 1, std::as_bytes(std::span(&white, 1))));
+    }
 
     const std::string& lower(const std::string& name) {
         key.assign(name);
@@ -149,10 +163,17 @@ struct PortableParticles::State {
         auto& sprite = sprites[name];
         sprite.smoke = name.find("smoke") != std::string::npos;
         if (!loader) loader = std::make_unique<core::LatestJobs<std::string, LoadedParticleTexture>>();
-        loader->submit(name, [name, folder = &game, source = reader] {
+        // For the module's stream the image goes up as the Vulkan renderer's does (TextureUse::Color: its colour
+        // mips built, a compressed one kept so); for the draws, level zero as RGBA8.
+        const bool chain = renderer.draws_particles();
+        loader->submit(name, [name, folder = &game, source = reader, chain] {
             auto loaded = load_particle_texture(name, source ? source(name) : std::nullopt, *folder);
-            if (loaded.image && loaded.image->format != assets::PixelFormat::RGBA8)
+            if (loaded.image && chain) {
+                if (auto ready = prepare_texture_image(*loaded.image, TextureUse::Color, false))
+                    *loaded.image = std::move(*ready);
+            } else if (loaded.image && loaded.image->format != assets::PixelFormat::RGBA8) {
                 *loaded.image = assets::to_rgba8(*loaded.image);
+            }
             return loaded;
         });
         return &sprite;
@@ -202,12 +223,28 @@ void PortableParticles::upload_textures() {
     if (!s.loader) return;
     for (auto& [name, loaded] : s.loader->take()) {
         if (!loaded.image || loaded.image->mips.empty()) continue;
-        const auto& image = *loaded.image;
+        auto& image = *loaded.image;
         auto& sprite = s.sprites.at(name);
-        sprite.texture = s.renderer.texture(image.width, image.height, image.mips.front());
+        const glm::vec2 size(image.width, image.height);
+        if (s.renderer.draws_particles() && texture_image_complete(image)) {
+            sprite.texture = s.renderer.image(std::move(image));
+        } else if (image.format == assets::PixelFormat::RGBA8) {
+            sprite.texture = s.renderer.texture(image.width, image.height, image.mips.front());
+        } else {
+            const auto rgba = assets::to_rgba8(image);
+            sprite.texture = s.renderer.texture(rgba.width, rgba.height, rgba.mips.front());
+        }
+        if (s.renderer.draws_particles()) {
+            // Its slot in the module's table, up to the Vulkan renderer's limit; past it its particles are not drawn.
+            s.ensure_white();
+            if (s.table.size() < kMaxParticleTextures) {
+                sprite.slot = static_cast<std::uint32_t>(s.table.size());
+                s.table.push_back(sprite.texture);
+            }
+        }
         sprite.color = loaded.color;
         sprite.bmp = loaded.bmp;
-        sprite.inset = glm::vec2(0.5f) / glm::vec2(image.width, image.height);
+        sprite.inset = glm::vec2(0.5f) / size;
     }
 }
 
@@ -218,11 +255,50 @@ std::optional<glm::vec3> PortableParticles::texture_color(const std::string& nam
     return it->second.color;
 }
 
+std::span<const rhi::Texture> PortableParticles::texture_table() {
+    state_->ensure_white();
+    return state_->table;
+}
+
+std::uint32_t PortableParticles::build_stream(const ParticleStreamScene& scene, const game::ParticleSystem& particles,
+                                              ParticleVertex* out, std::vector<ParticleBatch>& batches) {
+    auto& s = *state_;
+    // Each definition's look as ParticleRenderer's draw makes it: its frames' slots in the table, skipped where the
+    // texture is not up (or was never asked for this pass, or came past the limit).
+    s.stream_looks.resize(particles.definitions().size());
+    for (auto& l : s.stream_looks) l.known = false;
+    const auto look = [&](std::size_t definition) -> const ParticleDefinitionLook& {
+        auto& l = s.stream_looks[definition];
+        if (l.known) return l;
+        const auto& d = particles.definitions()[definition];
+        const State::Look* asked =
+            definition < s.looks.size() && s.looks[definition].pass == s.pass ? &s.looks[definition] : nullptr;
+        l.known = true;
+        l.separate_frames = !d.texture_frames.empty();
+        l.frames.clear();
+        const auto frames = std::max<std::size_t>(d.texture_frames.size(), 1);
+        for (std::size_t i = 0; i < frames; ++i) {
+            const auto info = particle_texture_frame(d, static_cast<std::uint32_t>(i));
+            l.grid = info.grid;
+            const Sprite* sprite = asked && i < asked->frames.size() ? asked->frames[i] : nullptr;
+            const bool drawn = sprite && sprite->texture.id && sprite->slot;
+            l.frames.push_back({drawn ? sprite->slot : 0u, !drawn, drawn && particle_rows_bottom_up(d, sprite->bmp)});
+        }
+        return l;
+    };
+    return s.builder.build(scene, particles, look, out, batches);
+}
+
 void PortableParticles::append(std::vector<rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view,
                                const game::ParticleSystem& particles, bool modern,
-                               std::span<const std::uint8_t> hidden) {
+                               std::span<const std::uint8_t> hidden, PortableParticleFrame* frame, bool air) {
     auto& s = *state_;
     s.renderer.release(std::exchange(s.vertices, {}));
+    if (frame && s.renderer.draws_particles()) {
+        // The module draws them as Vulkan does: built with the frame's lighting (PortableParticleFrame::build).
+        frame->defer(*this, particles, view_proj, view, draws.size(), hidden, air);
+        return;
+    }
     s.stream.clear();
     s.order.clear();
     const auto frustum = frustum_from(view_proj);

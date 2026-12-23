@@ -132,7 +132,7 @@ void Renderer::prepare_sky(const Frame& frame, Slot& slot, UINT samples) {
 }
 
 void Renderer::compute_clouds(const Effects& e) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     auto& sky = sky_;
     cmd->SetComputeRootSignature(sky.root.Get());
     const auto access = [&](UINT image, bool write) {
@@ -170,7 +170,7 @@ void Renderer::compute_clouds(const Effects& e) {
 }
 
 void Renderer::draw_sky(const Slot& slot, const Effects& effects, UINT samples) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const UINT current = sky_.next == CloudsA ? CloudsB : CloudsA;
     cmd->SetPipelineState(sky_.atmosphere[samples / 2].Get());
     cmd->SetGraphicsRootDescriptorTable(4, sky_.volume ? sky_.reads[current] : sky_.clear);

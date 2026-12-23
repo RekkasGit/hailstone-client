@@ -49,22 +49,35 @@ bool Renderer::hooks_due(UINT index) const {
            (objects_ && ((!objects_opaque_drawn_ && index >= objects_->opaque_at) ||
                          (!objects_translucent_drawn_ && index >= objects_->translucent_at))) ||
            (actors_ && ((!actors_opaque_drawn_ && index >= actors_->opaque_at) ||
-                        (!actors_translucent_drawn_ && index >= actors_->translucent_at)));
+                        (!actors_translucent_drawn_ && index >= actors_->translucent_at))) ||
+           particles_due(index);
 }
 
 // What runs at a place in the scene's draws: the zone's opaque runs, the objects' opaque parts, the world's depth
 // copied, the opaque characters, the rings, the copies of the opaque scene for the zone's water, the flora, the
-// objects' blended and additive parts, the blended and additive characters, then the zone's translucent runs (Vulkan's
-// order: the objects after the zone, the characters after the world, the rings before begin_translucent, the flora
-// just after it, the objects' translucent parts before the characters', the zone's translucent draws after them).
+// objects' blended and additive parts, the blended and additive characters, the zone's translucent runs, then the
+// particle streams due here (Vulkan's order: the objects after the zone, the characters after the world, the rings
+// before begin_translucent, the flora just after it, the objects' translucent parts before the characters', the zone's
+// translucent draws after them, the particles after the world's).
 bool Renderer::scene_hooks(UINT index) {
     bool ran = false;
+    // A range of the zone's runs, the objects' or the characters' parts, recorded in chunks on the host's workers when
+    // it is large (record_parallel): each chunk its own list with its state set, the chunks run in their order.
+    const auto split = [&](auto range, auto&& draw) {
+        const UINT chunks = chunks_for(range.count);
+        record_parallel(chunks, [&](UINT i) {
+            auto part = range;
+            part.first = range.first + static_cast<UINT>(UINT64{range.count} * i / chunks);
+            part.count = range.first + static_cast<UINT>(UINT64{range.count} * (i + 1) / chunks) - part.first;
+            draw(part);
+        });
+    };
     if (zone_ && !zone_opaque_drawn_ && index >= zone_->opaque_at) {
-        if (zone_->opaque.count) draw_zone(zone_->opaque);
+        if (zone_->opaque.count) split(zone_->opaque, [&](const ZoneRange& r) { draw_zone(r); });
         zone_opaque_drawn_ = ran = true;
     }
     if (objects_ && !objects_opaque_drawn_ && index >= objects_->opaque_at) {
-        if (objects_->opaque.count) draw_objects(objects_->opaque);
+        if (objects_->opaque.count) split(objects_->opaque, [&](const ObjectRange& r) { draw_objects(r); });
         objects_opaque_drawn_ = ran = true;
     }
     if (rings_ && !ring_snapshot_ && index >= rings_->world_end) {
@@ -72,7 +85,7 @@ bool Renderer::scene_hooks(UINT index) {
         ring_snapshot_ = ran = true;
     }
     if (actors_ && !actors_opaque_drawn_ && index >= actors_->opaque_at) {
-        if (actors_->opaque.count) draw_actors(actors_->opaque);
+        if (actors_->opaque.count) split(actors_->opaque, [&](const ActorRange& r) { draw_actors(r); });
         actors_opaque_drawn_ = ran = true;
     }
     if (rings_ && !rings_drawn_ && index >= rings_->draw_at) {
@@ -88,23 +101,28 @@ bool Renderer::scene_hooks(UINT index) {
         flora_drawn_ = ran = true;
     }
     if (objects_ && !objects_translucent_drawn_ && index >= objects_->translucent_at) {
-        if (objects_->translucent.count) draw_objects(objects_->translucent);
+        if (objects_->translucent.count)
+            split(objects_->translucent, [&](const ObjectRange& r) { draw_objects(r); });
         objects_translucent_drawn_ = ran = true;
     }
     if (actors_ && !actors_translucent_drawn_ && index >= actors_->translucent_at) {
-        if (actors_->translucent.count) draw_actors(actors_->translucent);
+        if (actors_->translucent.count) split(actors_->translucent, [&](const ActorRange& r) { draw_actors(r); });
         actors_translucent_drawn_ = ran = true;
     }
     if (zone_ && !zone_translucent_drawn_ && index >= zone_->translucent_at) {
-        if (zone_->translucent.count) draw_zone(zone_->translucent);
+        if (zone_->translucent.count) split(zone_->translucent, [&](const ZoneRange& r) { draw_zone(r); });
         zone_translucent_drawn_ = ran = true;
+    }
+    if (particles_due(index)) {
+        draw_particles(index);
+        ran = true;
     }
     if (ran) restore_scene();
     return ran;
 }
 
 void Renderer::snapshot_ring_depth() {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& depth = *scene_bind_.depth;
     auto& snapshot = post_.images[RingDepth];
     constexpr auto sampled = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
@@ -120,7 +138,7 @@ void Renderer::snapshot_ring_depth() {
 }
 
 void Renderer::draw_rings() {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& r = *rings_;
     const auto& bind = scene_bind_;
     RingPush push{};
@@ -163,7 +181,7 @@ void Renderer::draw_rings() {
 }
 
 void Renderer::restore_scene() {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& bind = scene_bind_;
     const D3D12_VIEWPORT view{0, 0, static_cast<float>(width_), static_cast<float>(height_), 0, 1};
     cmd->RSSetViewports(1, &view);

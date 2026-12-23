@@ -90,7 +90,7 @@ void Renderer::prepare_flora(const Frame& frame, Slot& slot, UINT samples) {
 }
 
 void Renderer::draw_flora() {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& f = *flora_;
     const auto& bind = scene_bind_;
     const UINT slot = static_cast<UINT>(bind.slot - slots_.data());

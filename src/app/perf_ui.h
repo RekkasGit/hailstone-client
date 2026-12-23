@@ -19,7 +19,13 @@
 #include "render/frame_gen_logic.h"
 
 namespace hailstone::net { class GameConnection; struct SessionStats; }
-namespace hailstone::render { struct ZoneRenderStats; struct ActorRenderStats; struct ObjectRenderStats; class Display; }
+namespace hailstone::render {
+struct ZoneRenderStats;
+struct ActorRenderStats;
+struct ObjectRenderStats;
+class Display;
+struct PresentStats;
+}
 namespace hailstone { class SharedFileCache; }
 namespace hailstone::ui::lua { class LuaUi; }
 
@@ -39,7 +45,9 @@ enum class FramePhase : std::uint8_t {
 inline constexpr std::size_t kFramePhases = static_cast<std::size_t>(FramePhase::Count);
 using PhaseTimes = std::array<float, kFramePhases>;
 
-// A frame that took this long against the typical frame time (`typical_ms`, 0 while unknown) is a hitch.
+// A frame that took this long against the typical frame time (`typical_ms`, 0 while unknown) is a hitch:
+// kHitchScale times the typical frame, kHitchFloorMs at least.
+inline constexpr float kHitchScale = 1.5f, kHitchFloorMs = 10.0f;
 bool is_hitch(float frame_ms, float typical_ms);
 // The typical frame time hitches are measured against: a running average of the frames that were not hitches. A run
 // of kHitchRunReset hitches in a row means the frame time itself changed (a heavier zone, a slower power state, a
@@ -143,6 +151,25 @@ struct PerfInputs {
     bool hud_cached = false; // the HUD kept as an image between repaints this frame (hud_cache_used)
 };
 
+// /debug_perfdump's report: everything the window shows of where the time goes, as log lines. `frame_ms` and `phases`
+// the same frames, oldest first; `sections` and `gpu_sections` SectionAverages::rows over `section_frames` frames.
+struct PerfReport {
+    std::string renderer, zone;
+    std::size_t spawns = 0;
+    std::vector<float> frame_ms;
+    std::vector<PhaseTimes> phases;
+    std::vector<SectionAverages::Row> sections, gpu_sections;
+    std::size_t section_frames = 0;
+};
+// The lines: what was measured; the frame rate (average, 1% low: the slowest 1% of frames' rate, and the frame times'
+// median, p99 and slowest); each phase's average and slowest ("other": no phase's); then every section by average,
+// with its slowest frame and the frames it ran in, and the GPU's passes when timed.
+std::vector<std::string> perf_report_lines(const PerfReport& report);
+// /debug_perfdump's lines for a module's presents since the last dump (render::Renderer::take_present_stats), as a
+// frame-rate overlay counts them: the rate and 1% low of the intervals between presents, their p99 and slowest, the
+// intervals of 10 ms and more, and the frames shown for more than one refresh.
+std::vector<std::string> present_report_lines(const render::PresentStats& stats);
+
 class PerfUi {
 public:
     // At the top of each main-loop iteration; the time since the last call is the previous frame's time.
@@ -159,6 +186,8 @@ public:
     bool open() const { return open_; }
     // Each hitch (is_hitch) is logged with its phases (ui.perf_log_hitches).
     void set_log_hitches(bool on) { log_hitches_ = on; }
+    // perf_report_lines of the history this window keeps (kept with the window closed too, unless paused).
+    std::vector<std::string> report(std::string renderer, std::string zone, std::size_t spawns) const;
     bool log_hitches() const { return log_hitches_; }
 
 private:

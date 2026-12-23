@@ -288,6 +288,14 @@ full output resolution. Input and immediate interactions can refresh sooner. The
 and other live overlays continue at their usual cadence. Login, loading, and modal dialogs can redraw every frame.
 The setting is independent of the game frame cap, VSync, and render scale.
 
+The Direct3D 12 module keeps the HUD the same way (`rhi::Hud`, with `rhi::kCachesHud`): on a frame that repaints it,
+the UI's draws (`ui::ImGuiLayer::render` with `cached`) come between the live overlays' (the world's under them, the
+foreground over them), and the module draws them into an image of its own and lays it over the window with the Vulkan
+renderer's `hud_cache.frag`; on the others only the live overlays come, and it lays the kept image over again. The host
+(`render::Renderer::hud_cache_valid`) counts the image good from a repaint until a new device, a frame not drawn, a
+change of size or an invalidate; a frame asking to reuse it then shows no HUD and the next repaints. OpenGL draws the
+whole UI every frame.
+
 If a window drew with an old font atlas page during an atlas repack, its draw list cannot be kept for the next
 refresh. The Vulkan backend also skips individual draws whose texture has been retired or has an invalid handle,
 while continuing to draw the rest of the HUD.
@@ -1766,9 +1774,11 @@ submissions with an accepted in-between image, repeats at cuts and camera snaps,
 image count, pacing waits and GPU time where available. The GPU pass, frame generation and FSR 3 timers all
 account for wrap at the queue's timestamp bit count.
 
-**Log hitches** (`ui.perf_log_hitches=1`) logs every frame over 2.5 times the typical frame time (20 ms at least) as `perf: hitch ...`, phases longest first, then sections of 1 ms or more (`; in it: ...`). The typical frame time is a running average of the frames that were not hitches; after 30 hitches in a row it starts again from the latest frame, so a lasting drop in frame rate (a heavier zone, a slower power state) is not logged as a hitch every frame.
+**Log hitches** (`ui.perf_log_hitches=1`) logs every frame of 1.5 times the typical frame time or more (10 ms at least: at 144 Hz a frame that misses one refresh is a stutter) as `perf: hitch ...`, phases longest first, then sections of 1 ms or more (`; in it: ...`). The typical frame time is a running average of the frames that were not hitches; after 30 hitches in a row it starts again from the latest frame, so a lasting drop in frame rate (a heavier zone, a slower power state) is not logged as a hitch every frame.
 
 **Frame sections** are laps marked by the main loop and `LuaUi::frame` (`core/frame_sections.h`): the Update, UI and Record phases' main calls (Update: connection, automation, world objects, player, spawn smoothing), the Record phase's cover and water maps and the scene's parts (the same names with Vulkan and Direct3D 12 where they do the same work: "sky", "zone draw", "actors draw", "flora draw", "scene other"; "ImGui render" is the UI's alone), each Lua window and the map views' parts, the script scan and Lua GC. The "Frame sections" table shows each one's 60-frame average and slowest frame, with a filter (`app::SectionAverages`).
+
+`/debug_perfdump` writes all of it to the log in one go (`app/perf_ui.h` `perf_report_lines`), to compare runs or renderers: the renderer, zone and spawns, the frame rate with its 1% low and the frame times' median, p99 and slowest, each phase's average and slowest ("other" the time no phase took), every frame section by average with its slowest frame and the frames it ran in, and the GPU's passes when timed. The window keeps its history while closed (unless paused), so it need not be open. With a renderer module (Direct3D 12) it adds the module's presents since the last dump, however long ago, as a frame-rate overlay counts them (`render::Renderer::take_present_stats`): the rate and 1% low of the intervals between presents, their p99 and slowest, how many took 10 ms or more, and the frames DXGI showed for more than one refresh, then the slowest presents with where the module's submit spent each one's time (waiting for the GPU, preparing, recording, executing and presenting, the GPU frame, the refreshes it stayed up).
 
 Plugins and scripts have rows of their own. Each native plugin's pulse hooks (its `OnPulse` among them) are "Plugin <name> pulse", and its `OnUpdateImGui` and ImGui hooks are "Plugin <name> imgui". A Lua script's resume is "Script <name> pulse", and its `mq.imgui` windows are "Script <name> imgui". The client's own pulse hooks are "Hooks <owner> pulse". A plugin can time its own parts beneath its rows (the SDK's `frame_section`, docs/plugins.md "Timing a plugin's parts"): HSMono gives each C# script's `OnPulse` and `OnUpdateImGui` as "Plugin HSMono/<script> pulse" and "... imgui", only in the frames the script was called (not while `mq_Delay` holds it). The pulse rows are inside "automation", and the imgui rows inside "plugins and scripts imgui". Work a plugin does on its own threads is not counted.
 

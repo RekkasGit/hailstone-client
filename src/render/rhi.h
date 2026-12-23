@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 16; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 23; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -359,6 +359,47 @@ struct Objects {
 };
 static_assert(sizeof(ObjectPart) == 168 && std::is_trivially_copyable_v<Objects>);
 
+// The particles (render/particle_build.h), drawn by a module with kDrawsParticles with the Vulkan renderer's particle
+// shaders (particle.vert, particle.frag) as its ParticleRenderer draws them: each of the host's particle layers one
+// stream, its runs each one draw. The modern stream is one run (premultiplied, sorted back to front, soft against a
+// reverse-Z copy of the opaque scene's depth); the classic quads run by emitter, blended or additive. Everything is
+// borrowed until submit returns.
+struct ParticleRun {
+    std::uint32_t first = 0, count = 0; // vertices, six a quad
+    std::uint32_t pass = 0;             // 0 the modern stream, 1 classic blended, 2 classic additive
+};
+struct ParticleStream {
+    std::uint32_t first_run = 0, run_count = 0; // into Particles::runs
+    // An index into Frame::draws: drawn before it (after what the other passes draw there); Frame::count after the last.
+    std::uint32_t draw_at = 0;
+    float push[24]{}; // render::ParticlePush: the view, the screen's depth terms, the switches
+};
+struct Particles {
+    static constexpr std::uint32_t kVertexBytes = 72; // render::ParticleVertex
+    static constexpr std::uint32_t kMaxStreams = 8, kMaxTextures = 4096, kMaxVertices = 8 * 6 * 20000;
+    const void* vertices = nullptr; // every stream's, kVertexBytes each; a vertex's texture (bytes 36..39) names a slot
+    std::uint32_t vertex_count = 0; // of `textures` in its low 28 bits
+    const ParticleRun* runs = nullptr;
+    std::uint32_t run_count = 0;
+    const Texture* textures = nullptr; // by slot, each layer's at its own base (ParticleStreamScene::texture_base)
+    std::uint32_t texture_count = 0;
+    ParticleStream streams[kMaxStreams]{};
+    std::uint32_t stream_count = 0;
+};
+static_assert(std::is_trivially_copyable_v<Particles>);
+
+// The HUD kept as an image between its repaints, by a module with kCachesHud (as the Vulkan renderer's VkContext
+// hud cache; app/hud_refresh.h decides when it repaints). Repaint: Frame::draws[first, first + count), overlays all,
+// are drawn into the module's own image (cleared to nothing) instead of the window, and the image laid over the window
+// at their place (premultiplied, hud_cache.frag); the overlays before `first` (the world's live overlays) are drawn
+// under it, those after (the live foreground) over it. Reuse: no HUD draws (count 0); the image as last painted laid
+// over at `first`. Direct: none of this, every overlay drawn as it is.
+inline constexpr std::uint32_t kHudDirect = 0, kHudRepaint = 1, kHudReuse = 2;
+struct Hud {
+    std::uint32_t mode = kHudDirect;
+    std::uint32_t first = 0, count = 0;
+};
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -373,7 +414,25 @@ struct Frame {
     const Actors* actors = nullptr; // optional, borrowed until submit returns; part_count 0 draws none
     const Zone* zone = nullptr;     // optional, borrowed until submit returns; run_count 0 draws none
     const Objects* objects = nullptr; // optional, borrowed until submit returns; part_count 0 draws none
+    const Particles* particles = nullptr; // optional, borrowed until submit returns; stream_count 0 draws none
+    // Optional: the host's worker threads, for recording on several threads at once. parallel(parallel_context, count,
+    // job, data) calls job(data, i) for every i below count, on the workers and the calling thread, and returns when
+    // all have returned; a job must not throw. parallel_lanes: how many run at once (1: record on one thread).
+    void (*parallel)(void* context, std::uint32_t count, void (*job)(void* data, std::uint32_t index),
+                     void* data) = nullptr;
+    void* parallel_context = nullptr;
+    std::uint32_t parallel_lanes = 1;
+    // Optional, kTimings floats: where submit spent the frame's time, in milliseconds (the host's performance window).
+    float* timings = nullptr;
+    Hud hud{}; // with kCachesHud
 };
+// Frame::timings' entries: waiting for the GPU to finish the frame whose resources this one reuses; preparing (the
+// targets, the passes' buffers, views and pipelines); recording the commands; executing and presenting; the GPU's time
+// for the last frame it finished (0: not timed); the display refreshes each frame shown lately stayed on screen (1:
+// a new frame every refresh, 2: each shown for two; 0: not known); the time since the last present returned (0 for
+// the first): what a frame-rate overlay times.
+inline constexpr std::uint32_t kTimingWait = 0, kTimingPrepare = 1, kTimingRecord = 2, kTimingPresent = 3,
+                               kTimingGpu = 4, kTimingRefreshes = 5, kTimingInterval = 6, kTimings = 7;
 
 // Uploads copy the supplied bytes before returning. A zero handle reports failure.
 // On device loss set Error::status to DeviceLost so the host can replay live uploads.
@@ -398,6 +457,11 @@ struct Device {
     // drawn as they are (their chain built by the host). Without it the host decodes a block format to RGBA8.
     Texture (*image)(void*, TextureFormat, std::uint32_t width, std::uint32_t height,
                      const std::uint8_t* const* levels, std::uint32_t count, Error&) = nullptr;
+    // Optional: returns once the module can take another frame without running further ahead of the display than its
+    // frame latency (a frame-latency waitable swap chain), asleep meanwhile. The host calls it before it builds the
+    // frame, as Vulkan waits for its frame in flight and the swap chain's image; submit then does not block on the
+    // display.
+    void (*wait_frame)(void*) = nullptr;
 };
 
 // What the host opens the window for. It does so before the device exists.
@@ -421,6 +485,11 @@ inline constexpr std::uint32_t kDrawsZone = 2;
 // Without kDrawsObjects the host gives it the world's objects as draws (render/portable_objects.h), and never an
 // rhi::Objects.
 inline constexpr std::uint32_t kDrawsObjects = 4;
+// Without kDrawsParticles the host gives it the particles as draws (render/portable_particles.h), and never an
+// rhi::Particles.
+inline constexpr std::uint32_t kDrawsParticles = 16;
+// The module keeps the HUD as an image between repaints (Frame::hud).
+inline constexpr std::uint32_t kCachesHud = 32;
 // The module keeps its shadow atlas between frames, so a frame may keep cascades in it (Effects::shadow_keep).
 inline constexpr std::uint32_t kKeepsShadows = 8;
 using Entry = const Backend* (*)() noexcept;

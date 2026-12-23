@@ -35,6 +35,8 @@ struct FrameTarget {
     const rhi::Actors* actors = nullptr; // the characters (render/portable_actors.h), borrowed until presented
     const rhi::Zone* zone = nullptr;     // the zone (render/zone_draw_plan.h), borrowed until presented
     const rhi::Objects* objects = nullptr; // the world's objects (render/object_plan.h), borrowed until presented
+    const rhi::Particles* particles = nullptr; // the particle layers' streams (render/particle_build.h), borrowed
+    rhi::Hud hud{}; // the HUD kept between repaints (ui::ImGuiLayer::render), with a module that caches it
     float clear[4]{0, 0, 0, 1};
 };
 

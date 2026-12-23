@@ -12,8 +12,10 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <stdexcept>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -401,6 +403,15 @@ struct Upload {
     UINT index = 0;
 };
 
+// A command list of the frame's own besides the first (record_parallel), with its allocator.
+struct Recording {
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> list;
+};
+
+// The list a worker records into inside record_parallel's job (else none: the frame's main list).
+thread_local ID3D12GraphicsCommandList* worker_list = nullptr;
+
 struct Slot {
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12Resource> color;
@@ -413,6 +424,11 @@ struct Slot {
     Allocation zone_scene, zone_caster_scene, zone_motions, zone_lamp_shadows, zone_lamp_constants;
     // rhi::Objects', copied: the matrices, the lighting, the lamp shadows and constants.
     Allocation object_matrices, object_lighting, object_lamp_shadows, object_lamp_constants;
+    Allocation particle_vertices; // rhi::Particles' vertices, copied
+    // The frame's further command lists (record_parallel): the main list's continuations and the workers' lists, each
+    // with its own allocator; reset when the slot is reused, after the frame that recorded them has run.
+    std::vector<Recording> recordings;
+    UINT recordings_used = 0;
     D3D12_CPU_DESCRIPTOR_HANDLE view{};
     std::vector<Upload> uploads;
     UINT64 fence = 0;
@@ -443,6 +459,7 @@ struct Target {
 #include "actor_pipelines.inc"
 #include "zone_pipelines.inc"
 #include "object_pipelines.inc"
+#include "particle_pipelines.inc"
 
 enum class Phase { Scene, Shadow, Water };
 
@@ -466,7 +483,11 @@ constexpr UINT kObjectSlotViews = ObjectPipelines::kBuffers + ObjectPipelines::k
 constexpr UINT kObjectViews = kZoneImages + Zone::kMaxTextures * kFrames;
 constexpr UINT kObjectShadow = kObjectViews + kObjectSlotViews * kFrames;
 constexpr UINT kObjectImages = kObjectShadow + ObjectPipelines::kShadowViews;
-constexpr UINT kAllViews = kObjectImages + Objects::kMaxTextures * kFrames;
+// The particles' views (particle_passes.inc): each slot's textures.
+constexpr UINT kParticleImages = kObjectImages + Objects::kMaxTextures * kFrames;
+// The kept HUD's view (rhi::Hud).
+constexpr UINT kHudView = kParticleImages + Particles::kMaxTextures * kFrames;
+constexpr UINT kAllViews = kHudView + 1;
 struct SkyPass {
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> noise, march, atmosphere[3];
@@ -485,6 +506,8 @@ public:
     Texture texture(DXGI_FORMAT format, UINT width, UINT height, const std::uint8_t* const* levels, UINT count);
     void release(UINT64 id, bool texture) noexcept;
     Status submit(const Frame& frame);
+    // Before the frame is built: asleep until the swap chain's frame latency lets one more wait for the display.
+    void wait_frame();
 
 private:
     ComPtr<ID3D12Resource> allocate(const D3D12_RESOURCE_DESC& desc, D3D12_HEAP_TYPE type,
@@ -561,7 +584,7 @@ private:
     void draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipeline, bool modern, UINT samples);
     void draw_zone(const ZoneRange& range);
     void copy_zone_scene();
-    void draw_zone_shadows(const Slot& slot);
+    void draw_zone_shadows(const Slot& slot, UINT first = 0, UINT count = Zone::kMaxCascades);
     void draw_zone_mirror(const Slot& slot);
     ZonePipelines zone_pipelines_;
     const Zone* zone_ = nullptr; // this frame's, until drawn
@@ -587,6 +610,22 @@ private:
     std::array<UINT, kFrames> object_image_counts_{};
     ID3D12Resource* object_shadow_ = nullptr; // the objects' shadow view's image (none: a null view)
     bool object_shadow_made_ = false;
+    // The particles (rhi::Particles, particle_pipelines.inc): their vertices and textures before the frame, then each
+    // stream drawn at its place in the scene's draws.
+    void prepare_particles(const Frame& frame, Slot& slot, UINT samples);
+    bool particles_due(UINT index) const;
+    void draw_particles(UINT index);
+    ParticlePipelines particle_pipelines_;
+    const Particles* particles_ = nullptr; // this frame's, until every stream is drawn
+    UINT particle_streams_drawn_ = 0;      // a bit each
+    bool particle_refusal_logged_ = false;
+    std::array<std::array<UINT64, Particles::kMaxTextures>, kFrames> particle_images_{}; // each slot's textures' views
+    std::array<UINT, kFrames> particle_image_counts_{};
+    std::array<bool, kFrames> particle_tables_made_{};
+    // The opaque scene's depth copied this frame (ZoneDepth: the zone's water and the particles read it).
+    void ensure_depth_copy(UINT samples);
+    void copy_scene_depth();
+    bool depth_copied_ = false;
     void (*log_)(std::uint32_t, const char*, std::uint64_t) = nullptr;
     void snapshot_ring_depth();
     void draw_rings();
@@ -609,7 +648,22 @@ private:
     ComPtr<ID3D12InfoQueue> validation_;
     ComPtr<ID3D12CommandQueue> queue_;
     ComPtr<ID3D12Fence> fence_;
+    platform::FenceEvent fence_event_; // what wait sleeps on
+    // Frame::timings' GPU frame and the display's refreshes: each slot's frame timed on the GPU (a timestamp at its
+    // first and last command, read once its fence passed), and DXGI's frame statistics after each present.
+    ComPtr<ID3D12QueryHeap> timestamps_;
+    ComPtr<ID3D12Resource> timestamp_readback_;
+    double tick_ms_ = 0.0;
+    std::array<bool, kFrames> timed_{};
+    float gpu_ms_ = 0.0f, refreshes_ = 0.0f;
+    UINT last_present_count_ = 0, last_sync_refresh_ = 0;
+    std::chrono::steady_clock::time_point last_present_{}; // when the last Present returned
     ComPtr<IDXGISwapChain3> swapchain_;
+    // The swap chain's frame latency (wait_frame): how many frames may wait for the display, the event that says one
+    // more may be built, and whether this frame waited for it already.
+    static constexpr UINT kFrameLatency = 2;
+    platform::OwnedHandle frame_latency_;
+    bool frame_waited_ = false;
     ComPtr<ID3D12DescriptorHeap> rtv_, dsv_, views_, samplers_;
     D3D12_GPU_DESCRIPTOR_HANDLE linear_sampler_{}, material_sampler_{};
     Target depth_, shadow_, mirror_, mirror_depth_, scene_;
@@ -625,6 +679,26 @@ private:
     // drawn, so nothing in it can be kept.
     bool atlas_ = false, shadow_fresh_ = true;
     ComPtr<ID3D12GraphicsCommandList> commands_;
+    // The frame's command lists, run in this order: the main list (commands_, then each continuation after a cut) and
+    // what the workers recorded between (record_parallel). list() is the one the calling thread records into.
+    ID3D12GraphicsCommandList* main_ = nullptr;
+    std::vector<ID3D12CommandList*> run_order_;
+    Slot* recording_slot_ = nullptr;
+    ID3D12GraphicsCommandList* list() const { return worker_list ? worker_list : main_; }
+    // The host's workers for this frame (Frame::parallel), and how many run at once.
+    void (*parallel_)(void*, std::uint32_t, void (*)(void*, std::uint32_t), void*) = nullptr;
+    void* parallel_context_ = nullptr;
+    UINT lanes_ = 1;
+    Recording& next_recording();
+    std::vector<ID3D12GraphicsCommandList*> record_lists_;  // record_parallel's, by job
+    std::vector<std::exception_ptr> record_errors_;
+    // Runs job(i) for i below `jobs`, each recording into a list of its own on the host's workers, the lists run in
+    // order after what the main list recorded so far; the main list then goes on in a fresh list (its descriptor heaps
+    // set, nothing else: the caller sets what it draws with next). Without workers, or for one job, they record into
+    // the main list in order. A job reads the frame's state and writes only its list.
+    template <class Job> void record_parallel(UINT jobs, Job&& job);
+    // How many chunks to record `count` items of one range in (record_parallel): one for a small range.
+    UINT chunks_for(UINT count) const;
     Pipelines pipelines_;
     PostPipelines filters_;
     PostTargets post_;
@@ -643,6 +717,17 @@ private:
     std::vector<UINT> free_views_;
     std::vector<Upload> pending_;
     std::vector<Batch> batches_, casters_, reflected_, overlays_;
+    // The kept HUD (rhi::Hud, as VkContext's hud cache): its image at the window's size, whether it holds a painted
+    // HUD, and the frame's overlays under it, its own and over it.
+    Target hud_;
+    UINT hud_width_ = 0, hud_height_ = 0;
+    bool hud_painted_ = false;
+    std::vector<Batch> hud_below_, hud_batches_, hud_above_;
+    void prepare_hud(const Frame& frame);
+    bool overlay_list(const std::vector<Batch>& batches) const {
+        return &batches == &overlays_ || &batches == &hud_below_ || &batches == &hud_batches_ ||
+               &batches == &hud_above_;
+    }
     std::vector<Batch> water_, translucent_;
 };
 
@@ -652,6 +737,7 @@ private:
 #include "actor_passes.inc"
 #include "zone_passes.inc"
 #include "object_passes.inc"
+#include "particle_passes.inc"
 #include "sky_passes.inc"
 
 Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(options.vsync != 0) {
@@ -691,11 +777,20 @@ Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(opt
     queue.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     check(device_->CreateCommandQueue(&queue, IID_PPV_ARGS(&queue_)), "create command queue");
     check(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)), "create frame fence");
+    if (UINT64 frequency = 0; SUCCEEDED(queue_->GetTimestampFrequency(&frequency)) && frequency) {
+        D3D12_QUERY_HEAP_DESC queries{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 2 * kFrames, 0};
+        if (SUCCEEDED(device_->CreateQueryHeap(&queries, IID_PPV_ARGS(&timestamps_)))) {
+            timestamp_readback_ = allocate(buffer_desc(2 * kFrames * sizeof(UINT64)), D3D12_HEAP_TYPE_READBACK,
+                                           D3D12_RESOURCE_STATE_COPY_DEST);
+            tick_ms_ = 1000.0 / static_cast<double>(frequency);
+        }
+    }
     for (auto& slot : slots_)
         check(device_->CreateCommandAllocator(queue.Type, IID_PPV_ARGS(&slot.allocator)), "create command allocator");
     check(device_->CreateCommandList(0, queue.Type, slots_[0].allocator.Get(), nullptr, IID_PPV_ARGS(&commands_)),
           "create command list");
     check(commands_->Close(), "finish initial command list");
+    main_ = commands_.Get();
     pipelines_.create(device_.Get());
     D3D12_FEATURE_DATA_D3D12_OPTIONS binding{};
     actor_supported_ =
@@ -708,6 +803,8 @@ Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(opt
         SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing))) &&
         tearing)
         swap_flags_ = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+    // The frame latency kept as Vulkan's frames in flight (wait_frame), not DXGI's default of three queued frames.
+    swap_flags_ |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.BufferCount = kFrames;
     desc.Width = options.width;
@@ -720,8 +817,10 @@ Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(opt
     ComPtr<IDXGISwapChain1> swap;
     check(factory->CreateSwapChainForHwnd(queue_.Get(), window, &desc, nullptr, nullptr, &swap), "create swap chain");
     check(swap.As(&swapchain_), "query swap chain");
+    check(swapchain_->SetMaximumFrameLatency(kFrameLatency), "set frame latency");
+    frame_latency_ = platform::OwnedHandle(swapchain_->GetFrameLatencyWaitableObject());
     check(factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER), "set SDL fullscreen ownership");
-    rtv_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kFrames + 3 + ImageCount);
+    rtv_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kFrames + 3 + ImageCount + 1); // the last: the kept HUD's
     dsv_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 6);
     views_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kAllViews);
     stride_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -814,7 +913,13 @@ Allocation Renderer::acquire_buffer(UINT64 bytes, D3D12_HEAP_TYPE heap_type) {
 void Renderer::wait(UINT64 value) {
     auto completed = fence_->GetCompletedValue();
     if (completed < value) {
-        check(fence_->SetEventOnCompletion(value, nullptr), "wait for frame");
+        // Asleep on an event, as Vulkan's fence wait sleeps; with a null event the runtime may keep the thread busy.
+        if (fence_event_.handle()) {
+            check(fence_->SetEventOnCompletion(value, fence_event_.handle()), "wait for frame");
+            if (!fence_event_.wait()) check(fence_->SetEventOnCompletion(value, nullptr), "wait for frame");
+        } else {
+            check(fence_->SetEventOnCompletion(value, nullptr), "wait for frame");
+        }
         completed = fence_->GetCompletedValue();
     }
     if (completed == UINT64_MAX)
@@ -1138,13 +1243,13 @@ void Renderer::copy_uploads() {
             for (UINT i = 0; i < job.levels; ++i) {
                 src.PlacedFootprint = job.chain ? job.chain[i] : job.footprint;
                 dst.SubresourceIndex = i;
-                commands_->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+                list()->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
             }
             state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         } else {
             // Buffers decay to COMMON after ExecuteCommandLists completes, even after an
             // explicit transition. The first copy promotes both new and recycled buffers.
-            commands_->CopyBufferRegion(gpu, 0, job.staging.gpu.Get(), 0, resource.size);
+            list()->CopyBufferRegion(gpu, 0, job.staging.gpu.Get(), 0, resource.size);
             // A raw buffer is drawn from (a character's vertices) and read by the shaders (the light grid).
             state = resource.kind == Kind::Vertices ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
                     : resource.kind == Kind::Raw    ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
@@ -1152,7 +1257,7 @@ void Renderer::copy_uploads() {
                                                           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
                                                     : D3D12_RESOURCE_STATE_INDEX_BUFFER;
         }
-        transition(commands_.Get(), gpu, D3D12_RESOURCE_STATE_COPY_DEST, state);
+        transition(list(), gpu, D3D12_RESOURCE_STATE_COPY_DEST, state);
     }
 }
 
@@ -1277,21 +1382,20 @@ void Renderer::prepare(const Frame& frame) {
 }
 
 void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
-    auto* cmd = commands_.Get();
     ID3D12DescriptorHeap* heaps[] = {views_.Get(), samplers_.Get()};
-    cmd->SetDescriptorHeaps(2, heaps);
+    list()->SetDescriptorHeaps(2, heaps);
     if (sky_.volume) compute_clouds(*frame.effects);
-    cmd->SetGraphicsRootSignature(pipelines_.root.Get());
-    cmd->SetGraphicsRootDescriptorTable(8, sky_.volume ? sky_.reads[Shade] : null_color_);
-    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    const auto viewport = [cmd](UINT w, UINT h) {
+    list()->SetGraphicsRootSignature(pipelines_.root.Get());
+    list()->SetGraphicsRootDescriptorTable(8, sky_.volume ? sky_.reads[Shade] : null_color_);
+    list()->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    const auto viewport = [this](UINT w, UINT h) {
         const D3D12_VIEWPORT view{0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
-        cmd->RSSetViewports(1, &view);
+        list()->RSSetViewports(1, &view);
     };
-    const auto begin_color = [cmd](D3D12_CPU_DESCRIPTOR_HANDLE color, const Target& depth, const float* clear) {
-        cmd->OMSetRenderTargets(1, &color, FALSE, &depth.attachment);
-        cmd->ClearRenderTargetView(color, clear, 0, nullptr);
-        cmd->ClearDepthStencilView(depth.attachment, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+    const auto begin_color = [this](D3D12_CPU_DESCRIPTOR_HANDLE color, const Target& depth, const float* clear) {
+        list()->OMSetRenderTargets(1, &color, FALSE, &depth.attachment);
+        list()->ClearRenderTargetView(color, clear, 0, nullptr);
+        list()->ClearDepthStencilView(depth.attachment, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
     };
     constexpr auto sampled = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     constexpr auto render = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -1299,18 +1403,50 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     const auto& depth = samples > 1 ? ms_depth_ : depth_;
     const auto resolve = [&](ID3D12Resource* result, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
         auto* source = ms_color_.image.Get();
-        cmd->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
-        transition(cmd, source, render, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
-        transition(cmd, result, before, D3D12_RESOURCE_STATE_RESOLVE_DEST);
-        cmd->ResolveSubresource(result, 0, source, 0, ms_format_);
-        transition(cmd, result, D3D12_RESOURCE_STATE_RESOLVE_DEST, after);
-        transition(cmd, source, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, render);
+        list()->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+        transition(list(), source, render, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+        transition(list(), result, before, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+        list()->ResolveSubresource(result, 0, source, 0, ms_format_);
+        transition(list(), result, D3D12_RESOURCE_STATE_RESOLVE_DEST, after);
+        transition(list(), source, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, render);
     };
     const auto overlay = [&] {
-        if (overlays_.empty()) return;
+        const auto& hud = frame.hud;
+        if (hud.mode == kHudDirect) {
+            if (overlays_.empty()) return;
+            viewport(frame.width, frame.height);
+            list()->OMSetRenderTargets(1, &slot.view, FALSE, nullptr);
+            draw_batches(overlays_, pipelines_.classic.at(1));
+            return;
+        }
+        // The kept HUD (rhi::Hud): the world's live overlays, the HUD (painted into its image when it repaints, then
+        // laid over), the live foreground.
+        hud_below_.clear();
+        hud_batches_.clear();
+        hud_above_.clear();
+        for (const auto& batch : overlays_)
+            (batch.index < hud.first ? hud_below_
+             : batch.index < hud.first + hud.count ? hud_batches_ : hud_above_).push_back(batch);
         viewport(frame.width, frame.height);
-        cmd->OMSetRenderTargets(1, &slot.view, FALSE, nullptr);
-        draw_batches(overlays_, pipelines_.classic.at(1));
+        list()->OMSetRenderTargets(1, &slot.view, FALSE, nullptr);
+        draw_batches(hud_below_, pipelines_.classic.at(1));
+        if (hud.mode == kHudRepaint) {
+            constexpr float none[4]{};
+            transition(list(), hud_.image.Get(), sampled, render);
+            list()->OMSetRenderTargets(1, &hud_.attachment, FALSE, nullptr);
+            list()->ClearRenderTargetView(hud_.attachment, none, 0, nullptr);
+            draw_batches(hud_batches_, pipelines_.classic.at(1));
+            transition(list(), hud_.image.Get(), render, sampled);
+            hud_painted_ = true;
+        }
+        if (hud_painted_) {
+            const struct { float unused[4]; } push{};
+            filters_.draw(list(), HudComposite, slot.view, frame.width, frame.height, push, hud_.sample);
+            restore_root(slot, sky_.volume ? sky_.reads[Shade] : null_color_);
+            viewport(frame.width, frame.height);
+        }
+        list()->OMSetRenderTargets(1, &slot.view, FALSE, nullptr);
+        draw_batches(hud_above_, pipelines_.classic.at(1));
     };
     if (!frame.effects) {
         viewport(width_, height_);
@@ -1324,21 +1460,21 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     }
 
     const auto& effects = *frame.effects;
-    cmd->SetGraphicsRootConstantBufferView(2, slot.environment.gpu->GetGPUVirtualAddress());
+    list()->SetGraphicsRootConstantBufferView(2, slot.environment.gpu->GetGPUVirtualAddress());
     const Srv shade = sky_.volume ? sky_.reads[Shade] : null_color_;
     const bool actor_casters = actors_ && actors_->cascade_count;
     const bool zone_casters = zone_ && zone_->cascade_count;
     const bool object_casters = objects_ && objects_->cascade_count;
     const bool shadows = atlas_;
     if (shadows) {
-        transition(cmd, shadow_.image.Get(), sampled, depth_write);
+        transition(list(), shadow_.image.Get(), sampled, depth_write);
         viewport(shadow_size_, shadow_size_);
-        cmd->OMSetRenderTargets(0, nullptr, FALSE, &shadow_.attachment);
+        list()->OMSetRenderTargets(0, nullptr, FALSE, &shadow_.attachment);
         // A kept cascade's quarter keeps what an earlier frame drew there; only the others are cleared (the host gives
         // no casters for a kept one). A fresh atlas holds nothing to keep.
         const UINT keep = shadow_fresh_ ? 0u : effects.shadow_keep;
         if (!keep) {
-            cmd->ClearDepthStencilView(shadow_.attachment, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+            list()->ClearDepthStencilView(shadow_.attachment, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         } else {
             const LONG tile = static_cast<LONG>(shadow_size_ / 2);
             D3D12_RECT quarters[4]{};
@@ -1348,60 +1484,74 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
                     const LONG x = static_cast<LONG>(c & 1u) * tile, y = static_cast<LONG>(c >> 1) * tile;
                     quarters[count++] = {x, y, x + tile, y + tile};
                 }
-            if (count) cmd->ClearDepthStencilView(shadow_.attachment, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, count, quarters);
+            if (count) list()->ClearDepthStencilView(shadow_.attachment, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, count, quarters);
         }
         shadow_fresh_ = false;
-        draw_batches(casters_, pipelines_.shadow, Phase::Shadow);
-        if (zone_casters) {
-            draw_zone_shadows(slot);
-            restore_root(slot, shade);
-        }
-        if (object_casters) {
-            draw_object_shadows(slot);
-            restore_root(slot, shade);
-        }
-        if (actor_casters) {
-            draw_actor_shadows(slot);
-            restore_root(slot, shade);
-        }
-        transition(cmd, shadow_.image.Get(), depth_write, sampled);
+        // The casters on the host's workers (record_parallel), each kind a list of its own and the zone's a list a
+        // cascade: depth alone, so the order they land in does not matter.
+        enum class Casters : UINT { Draws, Zone, Objects, Actors };
+        std::array<std::pair<Casters, UINT>, 3 + Zone::kMaxCascades> jobs{};
+        UINT job_count = 0;
+        if (!casters_.empty()) jobs[job_count++] = {Casters::Draws, 0};
+        if (zone_casters)
+            for (UINT c = 0; c < std::min(zone_->cascade_count, Zone::kMaxCascades); ++c)
+                jobs[job_count++] = {Casters::Zone, c};
+        if (object_casters) jobs[job_count++] = {Casters::Objects, 0};
+        if (actor_casters) jobs[job_count++] = {Casters::Actors, 0};
+        record_parallel(job_count, [&](UINT i) {
+            auto* own = list();
+            const D3D12_VIEWPORT atlas{0, 0, static_cast<float>(shadow_size_), static_cast<float>(shadow_size_), 0, 1};
+            own->RSSetViewports(1, &atlas);
+            own->OMSetRenderTargets(0, nullptr, FALSE, &shadow_.attachment);
+            switch (jobs[i].first) {
+            case Casters::Draws:
+                restore_root(slot, shade);
+                draw_batches(casters_, pipelines_.shadow, Phase::Shadow);
+                break;
+            case Casters::Zone: draw_zone_shadows(slot, jobs[i].second, 1); break;
+            case Casters::Objects: draw_object_shadows(slot); break;
+            case Casters::Actors: draw_actor_shadows(slot); break;
+            }
+        });
+        restore_root(slot, shade);
+        transition(list(), shadow_.image.Get(), depth_write, sampled);
     }
-    cmd->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
+    list()->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
     // The mirror uses the same surface shader as the scene. Never bind its colour output
     // as an input, including for a material that happens not to sample it.
-    cmd->SetGraphicsRootDescriptorTable(4, null_color_);
+    list()->SetGraphicsRootDescriptorTable(4, null_color_);
     const auto* c = frame.clear;
     const float linear[4]{c[0] * c[0], c[1] * c[1], c[2] * c[2], c[3]};
     const bool reflects = effects.reflection_count || (zone_ && zone_->mirror.count) ||
                           (objects_ && objects_->mirror.count) || (actors_ && actors_->mirror.count);
     if (reflects) {
-        transition(cmd, mirror_.image.Get(), sampled, render);
+        transition(list(), mirror_.image.Get(), sampled, render);
         viewport(std::max(1u, width_ / 2), std::max(1u, height_ / 2));
         begin_color(mirror_.attachment, mirror_depth_, linear);
         draw_batches(reflected_, pipelines_.surface.at(1));
         if (zone_ && zone_->mirror.count) {
             draw_zone_mirror(slot);
             restore_root(slot, shade);
-            cmd->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
-            cmd->SetGraphicsRootDescriptorTable(4, null_color_);
+            list()->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
+            list()->SetGraphicsRootDescriptorTable(4, null_color_);
         }
         if (objects_ && objects_->mirror.count) {
             draw_object_mirror(slot);
             restore_root(slot, shade);
-            cmd->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
-            cmd->SetGraphicsRootDescriptorTable(4, null_color_);
+            list()->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
+            list()->SetGraphicsRootDescriptorTable(4, null_color_);
         }
         if (actors_ && actors_->mirror.count) {
             draw_actor_mirror(slot);
             restore_root(slot, shade);
-            cmd->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
-            cmd->SetGraphicsRootDescriptorTable(4, null_color_);
+            list()->SetGraphicsRootDescriptorTable(3, shadows ? shadow_.sample : null_depth_);
+            list()->SetGraphicsRootDescriptorTable(4, null_color_);
         }
-        transition(cmd, mirror_.image.Get(), render, sampled);
-        cmd->SetGraphicsRootDescriptorTable(4, mirror_.sample);
+        transition(list(), mirror_.image.Get(), render, sampled);
+        list()->SetGraphicsRootDescriptorTable(4, mirror_.sample);
     }
 
-    if (samples == 1) transition(cmd, scene_.image.Get(), sampled, render);
+    if (samples == 1) transition(list(), scene_.image.Get(), sampled, render);
     viewport(width_, height_);
     begin_color(samples > 1 ? ms_color_.attachment : scene_.attachment, depth, linear);
     if (sky_.enabled) draw_sky(slot, effects, samples);
@@ -1419,40 +1569,40 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
             if (samples > 1) {
                 resolve(scene_.image.Get(), sampled, sampled);
             } else {
-                cmd->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
-                transition(cmd, scene_.image.Get(), render, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                transition(cmd, water_copy_.image.Get(), sampled, D3D12_RESOURCE_STATE_COPY_DEST);
-                cmd->CopyResource(water_copy_.image.Get(), scene_.image.Get());
-                transition(cmd, water_copy_.image.Get(), D3D12_RESOURCE_STATE_COPY_DEST, sampled);
-                transition(cmd, scene_.image.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, render);
+                list()->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+                transition(list(), scene_.image.Get(), render, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                transition(list(), water_copy_.image.Get(), sampled, D3D12_RESOURCE_STATE_COPY_DEST);
+                list()->CopyResource(water_copy_.image.Get(), scene_.image.Get());
+                transition(list(), water_copy_.image.Get(), D3D12_RESOURCE_STATE_COPY_DEST, sampled);
+                transition(list(), scene_.image.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, render);
             }
             const auto depth_read = sampled | D3D12_RESOURCE_STATE_DEPTH_READ;
-            transition(cmd, depth.image.Get(), depth_write, depth_read);
+            transition(list(), depth.image.Get(), depth_write, depth_read);
             const auto color = samples > 1 ? ms_color_.attachment : scene_.attachment;
-            cmd->OMSetRenderTargets(1, &color, FALSE, &depth.read_only);
-            cmd->SetGraphicsRootDescriptorTable(5, samples > 1 ? scene_.sample : water_copy_.sample);
-            cmd->SetGraphicsRootDescriptorTable(7, depth.sample);
+            list()->OMSetRenderTargets(1, &color, FALSE, &depth.read_only);
+            list()->SetGraphicsRootDescriptorTable(5, samples > 1 ? scene_.sample : water_copy_.sample);
+            list()->SetGraphicsRootDescriptorTable(7, depth.sample);
             draw_batches(water_, modes, Phase::Water);
-            cmd->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
-            transition(cmd, depth.image.Get(), depth_read, depth_write);
-            if (!translucent_.empty()) cmd->OMSetRenderTargets(1, &color, FALSE, &depth.attachment);
+            list()->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+            transition(list(), depth.image.Get(), depth_read, depth_write);
+            if (!translucent_.empty()) list()->OMSetRenderTargets(1, &color, FALSE, &depth.attachment);
         } else {
             draw_batches(water_, modes);
         }
         draw_batches(translucent_, modes);
     }
     if (samples > 1) resolve(scene_.image.Get(), sampled, sampled);
-    else transition(cmd, scene_.image.Get(), render, sampled);
+    else transition(list(), scene_.image.Get(), render, sampled);
 
-    cmd->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
-    transition(cmd, depth.image.Get(), depth_write, sampled);
+    list()->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    transition(list(), depth.image.Get(), depth_write, sampled);
     finish_scene(frame, slot, samples, depth.sample);
-    transition(cmd, depth.image.Get(), sampled, depth_write);
+    transition(list(), depth.image.Get(), sampled, depth_write);
     overlay();
 }
 
 void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& modes, Phase phase) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const bool shadow = phase == Phase::Shadow;
     const Batch* previous = nullptr;
     const Batch* material = nullptr;
@@ -1463,6 +1613,7 @@ void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& mode
         if (scene && hooks_due(batch.index) && scene_hooks(batch.index)) {
             previous = material = nullptr; // the hook bound its own state
             bound = nullptr;
+            cmd = list(); // and may have cut the frame's main list (record_parallel)
         }
         if (sky_.enabled && &batches == &batches_ &&
             (item.light[15] == 7.0f || (sky_.skyline && item.light[15] == 13.0f))) continue;
@@ -1498,7 +1649,7 @@ void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& mode
         if (!previous || std::memcmp(previous->draw->transform, item.transform, sizeof(item.transform))) {
             // Only the visible scene is jittered. Leave the atlas, planar
             // projection and full-resolution UI in their own pixel grids.
-            if (plan_.temporal && !shadow && &batches != &reflected_ && &batches != &overlays_) {
+            if (plan_.temporal && !shadow && &batches != &reflected_ && !overlay_list(batches)) {
                 float moved[16];
                 std::copy_n(item.transform, 16, moved);
                 for (int i = 0; i < 16; i += 4) {
@@ -1517,6 +1668,90 @@ void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& mode
     if (scene && hooks_due(UINT32_MAX)) scene_hooks(UINT32_MAX);
 }
 
+void Renderer::prepare_hud(const Frame& frame) {
+    const auto& hud = frame.hud;
+    if (hud.mode == kHudDirect) return;
+    // As the host checked it: the HUD's draws and everything after them are the trailing UI overlays.
+    UINT ui_start = frame.count;
+    while (ui_start && frame.draws[ui_start - 1].blend == Blend::Overlay) --ui_start;
+    if (hud.mode > kHudReuse || hud.first < ui_start || UINT64{hud.first} + hud.count > frame.count ||
+        (hud.mode == kHudReuse && hud.count))
+        fail("invalid HUD");
+    filters_.ensure(device_.Get(), pipelines_, HudComposite);
+    if (hud_.image && hud_width_ == frame.width && hud_height_ == frame.height) return;
+    if (hud_.image) wait(sequence_); // frames still lay the old one over theirs
+    Target made;
+    auto desc = image_desc(frame.width, frame.height, kColor);
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    made.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    made.attachment = attachment(rtv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kFrames + 3 + ImageCount);
+    device_->CreateRenderTargetView(made.image.Get(), nullptr, made.attachment);
+    made.sample = sample(made.image.Get(), kColor, kHudView);
+    hud_ = std::move(made);
+    hud_width_ = frame.width;
+    hud_height_ = frame.height;
+    hud_painted_ = false; // nothing to lay over until a frame paints it
+}
+
+Recording& Renderer::next_recording() {
+    auto& slot = *recording_slot_;
+    if (slot.recordings_used == slot.recordings.size()) {
+        Recording made;
+        check(device_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&made.allocator)),
+              "create recording allocator");
+        check(device_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, made.allocator.Get(), nullptr,
+                                         IID_PPV_ARGS(&made.list)),
+              "create recording list");
+        check(made.list->Close(), "finish recording list");
+        slot.recordings.push_back(std::move(made));
+    }
+    auto& r = slot.recordings[slot.recordings_used++];
+    check(r.allocator->Reset(), "reset recording allocator");
+    check(r.list->Reset(r.allocator.Get(), nullptr), "reset recording list");
+    return r;
+}
+
+UINT Renderer::chunks_for(UINT count) const {
+    // A chunk is worth a list of its own (its state set again, one more list to run) from a few hundred draws.
+    constexpr UINT kChunk = 256;
+    if (lanes_ < 2 || count < 2 * kChunk) return 1;
+    return std::min(lanes_, count / kChunk);
+}
+
+template <class Job> void Renderer::record_parallel(UINT jobs, Job&& job) {
+    if (!jobs) return;
+    if (jobs == 1 || lanes_ < 2 || worker_list) {
+        for (UINT i = 0; i < jobs; ++i) job(i);
+        return;
+    }
+    check(main_->Close(), "close command list");
+    run_order_.push_back(main_);
+    record_lists_.clear();
+    for (UINT i = 0; i < jobs; ++i) record_lists_.push_back(next_recording().list.Get());
+    record_errors_.assign(jobs, nullptr);
+    ID3D12DescriptorHeap* heaps[] = {views_.Get(), samplers_.Get()};
+    auto run = [&](std::uint32_t i) {
+        auto* own = record_lists_[i];
+        worker_list = own;
+        try {
+            own->SetDescriptorHeaps(2, heaps);
+            job(i);
+        } catch (...) {
+            record_errors_[i] = std::current_exception();
+        }
+        if (FAILED(own->Close()) && !record_errors_[i])
+            record_errors_[i] = std::make_exception_ptr(std::runtime_error("close recording list"));
+        worker_list = nullptr;
+    };
+    using Run = decltype(run);
+    parallel_(parallel_context_, jobs, [](void* data, std::uint32_t i) { (*static_cast<Run*>(data))(i); }, &run);
+    for (auto* own : record_lists_) run_order_.push_back(own);
+    main_ = next_recording().list.Get();
+    main_->SetDescriptorHeaps(2, heaps);
+    for (const auto& error : record_errors_)
+        if (error) std::rethrow_exception(error);
+}
+
 Status Renderer::submit(const Frame& frame) {
     if (!frame.width || !frame.height) return Status::Skip;
     if (!valid_size(frame.width, frame.height)) fail("invalid frame dimensions");
@@ -1526,7 +1761,25 @@ Status Renderer::submit(const Frame& frame) {
     prepare_post(frame);
     const UINT index = swapchain_->GetCurrentBackBufferIndex();
     auto& slot = slots_[index];
-    retire(slot);
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::time_point from, Clock::time_point to) {
+        return std::chrono::duration<float, std::milli>(to - from).count();
+    };
+    const auto waiting = Clock::now();
+    if (!frame_waited_) wait_frame(); // a host that did not call it before building the frame
+    retire(slot); // the frame this slot held three frames ago: the GPU's lag behind the CPU
+    const auto prepared = Clock::now();
+    if (timestamps_ && timestamp_readback_ && timed_[index]) {
+        // That frame's time on the GPU, its fence passed.
+        const D3D12_RANGE read{2 * index * sizeof(UINT64), 2 * (index + 1) * sizeof(UINT64)};
+        void* mapped = nullptr;
+        if (SUCCEEDED(timestamp_readback_->Map(0, &read, &mapped))) {
+            const auto* ticks = static_cast<const UINT64*>(mapped) + 2 * index;
+            if (ticks[1] > ticks[0]) gpu_ms_ = static_cast<float>(static_cast<double>(ticks[1] - ticks[0]) * tick_ms_);
+            const D3D12_RANGE none{};
+            timestamp_readback_->Unmap(0, &none);
+        }
+    }
     // The characters', the zone's and the objects' casters need the atlas too (a frame whose world casts none).
     const bool actor_shadows =
         actor_supported_ && ((frame.actors && frame.actors->part_count && frame.actors->cascade_count) ||
@@ -1544,6 +1797,7 @@ Status Renderer::submit(const Frame& frame) {
     const UINT samples = scene_samples(plan_.temporal ? 1u : frame.msaa, frame.effects != nullptr);
     prepare_sky(frame, slot, samples);
     prepare(frame); // All internal texture uploads must precede borrowing draw resources.
+    prepare_hud(frame);
     prepare_rings(frame, slot, samples);
     prepare_flora(frame, slot, samples);
     if (frame.effects) {
@@ -1564,6 +1818,7 @@ Status Renderer::submit(const Frame& frame) {
     prepare_actors(frame, slot, samples); // after the jitter: the scene's views are jittered as its draws
     prepare_zone(frame, slot, samples);
     prepare_objects(frame, slot, samples);
+    prepare_particles(frame, slot, samples);
     if (!water_.empty() && samples == 1 && !water_copy_.image && !water_copy_failed_) {
         const auto desc = image_desc(width_, height_, kHdr);
         water_copy_.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -1587,10 +1842,20 @@ Status Renderer::submit(const Frame& frame) {
     check(slot.allocator->Reset(), "reset command allocator");
     auto* cmd = commands_.Get();
     check(cmd->Reset(slot.allocator.Get(), nullptr), "reset command list");
+    main_ = cmd;
+    if (timestamps_ && timestamp_readback_) cmd->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * index);
+    run_order_.clear();
+    recording_slot_ = &slot;
+    slot.recordings_used = 0;
+    parallel_ = frame.parallel;
+    parallel_context_ = frame.parallel_context;
+    lanes_ = frame.parallel && frame.parallel_lanes > 1 ? std::min(frame.parallel_lanes, 16u) : 1u;
     copy_uploads();
     auto* color = slot.color.Get();
     transition(cmd, color, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    const auto recording = Clock::now();
     draw(frame, slot, samples);
+    cmd = main_; // the main list as it goes on after the cuts draw made
     auto state = D3D12_RESOURCE_STATE_RENDER_TARGET;
     if (readback) {
         transition(cmd, color, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -1605,15 +1870,46 @@ Status Renderer::submit(const Frame& frame) {
         cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     }
     transition(cmd, color, state, D3D12_RESOURCE_STATE_PRESENT);
+    if (timestamps_ && timestamp_readback_) {
+        cmd->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * index + 1);
+        cmd->ResolveQueryData(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * index, 2, timestamp_readback_.Get(),
+                              2 * index * sizeof(UINT64));
+        timed_[index] = true;
+    }
     check(cmd->Close(), "close command list");
-    ID3D12CommandList* lists[] = {cmd};
-    queue_->ExecuteCommandLists(1, lists);
+    const auto executing = Clock::now();
+    run_order_.push_back(cmd);
+    queue_->ExecuteCommandLists(static_cast<UINT>(run_order_.size()), run_order_.data());
+    main_ = commands_.Get();
+    recording_slot_ = nullptr;
     for (const auto& job : pending_) resources_[job.index].pending = kNone;
     slot.uploads.swap(pending_);
     last_ = index;
-    const HRESULT present = swapchain_->Present(vsync_ ? 1 : 0, swap_flags_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    const HRESULT present = swapchain_->Present(
+        vsync_ ? 1 : 0, (swap_flags_ & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    frame_waited_ = false;
+    const auto presented = Clock::now();
+    const float interval = last_present_ == Clock::time_point{} ? 0.0f : ms(last_present_, presented);
+    last_present_ = presented;
     check(queue_->Signal(fence_.Get(), sequence_ + 1), "signal frame fence");
     slot.fence = ++sequence_;
+    // The refreshes each frame shown since the last look stayed on screen (1: every refresh a new frame).
+    if (DXGI_FRAME_STATISTICS stats{}; SUCCEEDED(swapchain_->GetFrameStatistics(&stats))) {
+        if (last_present_count_ && stats.PresentCount > last_present_count_ && stats.SyncRefreshCount >= last_sync_refresh_)
+            refreshes_ = static_cast<float>(stats.SyncRefreshCount - last_sync_refresh_) /
+                         static_cast<float>(stats.PresentCount - last_present_count_);
+        last_present_count_ = stats.PresentCount;
+        last_sync_refresh_ = stats.SyncRefreshCount;
+    }
+    if (frame.timings) {
+        frame.timings[kTimingGpu] = gpu_ms_;
+        frame.timings[kTimingRefreshes] = refreshes_;
+        frame.timings[kTimingInterval] = interval;
+        frame.timings[kTimingWait] = ms(waiting, prepared);
+        frame.timings[kTimingPrepare] = ms(prepared, recording);
+        frame.timings[kTimingRecord] = ms(recording, executing);
+        frame.timings[kTimingPresent] = ms(executing, Clock::now());
+    }
 
     // Ordinary presentation stays asynchronous. A capture has to finish the copy into caller-owned memory.
     if (readback) {
@@ -1641,6 +1937,12 @@ Status Renderer::submit(const Frame& frame) {
         validation_->ClearStoredMessages();
     }
     return Status::Ok;
+}
+
+void Renderer::wait_frame() {
+    // A second before giving up: a lost device or a hidden window can leave it unsignalled; Present then paces.
+    if (frame_latency_ && !frame_waited_) frame_latency_.wait(1000);
+    frame_waited_ = true;
 }
 
 Device* create(const DeviceOptions& options, Error& error) {
@@ -1671,6 +1973,11 @@ Device* create(const DeviceOptions& options, Error& error) {
                     return static_cast<Renderer*>(self)->texture(texture_format(format), w, h, levels, count);
                 });
             },
+            [](void* self) {
+                try {
+                    static_cast<Renderer*>(self)->wait_frame();
+                } catch (...) {} // nothing to wait for: submit reports a lost device
+            },
         };
         return &renderer.release()->api;
     });
@@ -1681,7 +1988,7 @@ void destroy(Device* device) {
 }
 
 constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy, Surface::Native,
-                           kDrawsActors | kDrawsZone | kDrawsObjects | kKeepsShadows};
+                           kDrawsActors | kDrawsZone | kDrawsObjects | kKeepsShadows | kDrawsParticles | kCachesHud};
 
 } // namespace
 } // namespace hailstone::render::d3d12

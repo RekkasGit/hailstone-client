@@ -192,7 +192,7 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
 // The characters' root signature and tables. `lit`: the colour passes' space1 and space2 too (the shadow pass draws
 // into the atlas those views read, and its shaders read neither).
 void Renderer::bind_actors(const Slot& slot, bool lit) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const UINT index = static_cast<UINT>(&slot - slots_.data());
     const auto gpu = [&](UINT at) {
         auto handle = views_->GetGPUDescriptorHandleForHeapStart();
@@ -213,7 +213,7 @@ void Renderer::bind_actors(const Slot& slot, bool lit) {
 // scene's copy), its buffers and its push block.
 void Renderer::draw_actor_parts(const Slot& slot, const ActorRange& range, ID3D12PipelineState* pipeline,
                                 bool jittered, bool modern, UINT samples) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& a = *actors_;
     const auto records = slot.actor_views.gpu->GetGPUVirtualAddress() +
                          (jittered ? UINT64{Actors::kMaxViews} * kActorViewStride : 0);
@@ -257,7 +257,7 @@ void Renderer::draw_actor_parts(const Slot& slot, const ActorRange& range, ID3D1
 
 // The scene's parts at a hook (scene_hooks): the opaque or the blended and additive ones, into the scene's targets.
 void Renderer::draw_actors(const ActorRange& range) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& bind = scene_bind_;
     const D3D12_VIEWPORT viewport{0, 0, static_cast<float>(width_), static_cast<float>(height_), 0, 1};
     const D3D12_RECT full{0, 0, static_cast<LONG>(width_), static_cast<LONG>(height_)};
@@ -271,7 +271,7 @@ void Renderer::draw_actors(const ActorRange& range) {
 // The casters into the sun's atlas, after the zone's (draw): each cascade within its scissor, its view's matrix already
 // moved into its quarter by the host, as the zone's casters' transforms are.
 void Renderer::draw_actor_shadows(const Slot& slot) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& a = *actors_;
     bind_actors(slot, false);
     for (UINT c = 0; c < a.cascade_count; ++c) {
@@ -286,7 +286,7 @@ void Renderer::draw_actor_shadows(const Slot& slot) {
 
 // The reflection, after the zone's reflected draws (draw), into the mirror's targets as they are bound.
 void Renderer::draw_actor_mirror(const Slot& slot) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     const auto& a = *actors_;
     const D3D12_RECT full{0, 0, static_cast<LONG>(std::max(1u, width_ / 2)),
                           static_cast<LONG>(std::max(1u, height_ / 2))};
@@ -297,7 +297,7 @@ void Renderer::draw_actor_mirror(const Slot& slot) {
 
 // The scene's root signature and what draw() bound on it before a character pass replaced it.
 void Renderer::restore_root(const Slot& slot, Srv shade) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     cmd->SetGraphicsRootSignature(pipelines_.root.Get());
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->SetGraphicsRootDescriptorTable(8, shade);

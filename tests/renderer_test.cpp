@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -23,6 +24,9 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "render/portable_effects.h"
+#include "core/frame_sections.h"
+#include "core/worker_pool.h"
+#include "render/particle_build.h"
 #include "assets/sky.h"
 #include "assets/texture.h"
 #include "assets/zone.h"
@@ -85,6 +89,16 @@ struct Recorder {
     std::optional<Objects> objects; // and its objects, with their parts and textures copied
     std::vector<ObjectPart> object_parts;
     std::vector<Texture> object_textures;
+    std::optional<Particles> particles; // and its particles, with their textures copied
+    // and the host's workers it was lent (Frame::parallel)
+    void (*parallel)(void*, std::uint32_t, void (*)(void*, std::uint32_t), void*) = nullptr;
+    void* parallel_context = nullptr;
+    std::uint32_t parallel_lanes = 0;
+    Hud hud{}; // and its HUD's (Frame::hud)
+    float present_interval = 0.0f, present_refreshes = 0.0f; // the timings it reports
+    bool waits_for_frames = false; // offers Device::wait_frame
+    int frame_waits = 0;
+    std::vector<Texture> particle_textures;
     std::vector<std::byte> raw; // the last raw buffer's bytes
     Buffer raw_buffer{};
     bool images = false; // offers Device::image
@@ -182,6 +196,20 @@ struct Recorder {
             r.object_textures.assign(frame.objects->textures,
                                      frame.objects->textures + frame.objects->texture_count);
         }
+        r.particles = frame.particles ? std::optional<Particles>(*frame.particles) : std::nullopt;
+        r.parallel = frame.parallel;
+        r.parallel_context = frame.parallel_context;
+        r.parallel_lanes = frame.parallel_lanes;
+        r.hud = frame.hud;
+        if (frame.timings) { // what a module reports of its submit
+            frame.timings[kTimingRecord] = 2.5f;
+            frame.timings[kTimingInterval] = r.present_interval;
+            frame.timings[kTimingRefreshes] = r.present_refreshes;
+        }
+        r.particle_textures.clear();
+        if (frame.particles)
+            r.particle_textures.assign(frame.particles->textures,
+                                       frame.particles->textures + frame.particles->texture_count);
         const auto result = index < r.results.size() ? r.results[index] : Status::Ok;
         if (result == Status::Ok && frame.capture) frame.capture[0] = 42;
         return result;
@@ -201,6 +229,7 @@ struct Recorder {
             r.incomplete ? nullptr : submit
         };
         if (r.images) r.device.image = image_call;
+        if (r.waits_for_frames) r.device.wait_frame = [](void* p) { ++static_cast<Recorder*>(p)->frame_waits; };
         return &r.device;
     }
 
@@ -376,6 +405,21 @@ TEST_CASE("Portable renderer: an image goes up in its own format where the modul
         CHECK(renderer.has_texture(texture));
         CHECK(r.image_calls == 0);
         CHECK((r.texels == std::vector<std::uint8_t>(64, 255)));
+    }
+    SUBCASE("a moved image goes up as a copied one, its levels kept for a reset without a copy") {
+        Recorder r;
+        r.images = true;
+        auto renderer = r.open();
+        auto moved = bc;
+        const auto texture = renderer.image(std::move(moved));
+        CHECK(renderer.has_texture(texture));
+        CHECK(r.image_calls == 1);
+        CHECK(r.image_format == TextureFormat::BC1);
+        REQUIRE(r.image_levels.size() == 3);
+        renderer.restart(false); // replayed from the levels it took
+        CHECK(r.image_calls == 2);
+        REQUIRE(r.image_levels.size() == 3);
+        CHECK(r.image_levels[0][0] == 0xff);
     }
     SUBCASE("a module with it gets the blocks, again after a reset") {
         Recorder r;
@@ -739,6 +783,158 @@ TEST_CASE("Portable effects: the far cascades kept between frames when asked, wi
     passes.keep_shadows(false, 8);
     CHECK(compose()->shadow_keep == 0);
     CHECK(passes.shadow_views().size() == 4);
+}
+
+TEST_CASE("Portable renderer: the module is lent the frame's workers, each job run once") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    std::array draws{upload(renderer)};
+    REQUIRE(renderer.present(64, 64, draws, clear));
+    CHECK_FALSE(recorder.parallel); // no pool: the module records on one thread
+    CHECK(recorder.parallel_lanes == 1);
+    {
+        core::WorkerPool pool(2);
+        core::set_workers(&pool);
+        REQUIRE(renderer.present(64, 64, draws, clear));
+        core::set_workers(nullptr);
+        REQUIRE(recorder.parallel);
+        CHECK(recorder.parallel_lanes == 3);
+        core::set_workers(&pool);
+        std::array<std::atomic<int>, 40> runs{};
+        recorder.parallel(
+            recorder.parallel_context, 40,
+            [](void* data, std::uint32_t i) { ++(*static_cast<std::array<std::atomic<int>, 40>*>(data))[i]; }, &runs);
+        core::set_workers(nullptr);
+        for (const auto& run : runs) CHECK(run.load() == 1);
+    }
+}
+
+TEST_CASE("Portable renderer: the module's timings and the host's checks reach the frame sections") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    std::array draws{upload(renderer)};
+    (void)core::frame_sections::take();
+    REQUIRE(renderer.present(64, 64, draws, clear));
+    const auto sections = core::frame_sections::take();
+    const auto find = [&](std::string_view name) -> const core::frame_sections::Entry* {
+        for (const auto& e : sections)
+            if (name == e.first) return &e;
+        return nullptr;
+    };
+    REQUIRE(find("module record"));
+    CHECK(find("module record")->second == 2.5f);
+    CHECK(find("module wait for GPU"));
+    CHECK(find("module prepare"));
+    CHECK(find("module execute and present"));
+    REQUIRE(find("renderer checks"));
+    CHECK(find("renderer checks")->second >= 0.0f);
+}
+
+TEST_CASE("Portable renderer: the kept HUD reaches a module that caches it, reused only while it is good") {
+    Recorder plain;
+    auto without = plain.open();
+    CHECK_FALSE(without.caches_hud());
+    std::array plain_draws{upload(without)};
+    plain_draws[0].blend = Blend::Overlay;
+    CHECK_THROWS_AS(without.present(64, 64, plain_draws, clear, {}, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                    nullptr, nullptr, {kHudRepaint, 0, 1}),
+                    std::invalid_argument);
+
+    Recorder recorder;
+    recorder.features |= kCachesHud;
+    auto renderer = recorder.open();
+    REQUIRE(renderer.caches_hud());
+    CHECK_FALSE(renderer.hud_cache_valid());
+    std::array draws{upload(renderer), upload(renderer), upload(renderer)};
+    for (auto& d : draws) d.blend = Blend::Overlay; // the world's live overlay, the HUD, the live foreground
+    const auto submit = [&](Hud hud, std::uint32_t width = 64) {
+        return renderer.present(width, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                nullptr, hud);
+    };
+    // Reused before anything was painted: no HUD this frame.
+    REQUIRE(submit({kHudReuse, 1, 0}));
+    CHECK(recorder.hud.mode == kHudDirect);
+    REQUIRE(submit({kHudRepaint, 1, 1}));
+    CHECK(recorder.hud.mode == kHudRepaint);
+    CHECK(recorder.hud.first == 1);
+    CHECK(recorder.hud.count == 1);
+    CHECK(renderer.hud_cache_valid());
+    REQUIRE(submit({kHudReuse, 1, 0}));
+    CHECK(recorder.hud.mode == kHudReuse);
+    // Another size: what was kept no longer fits.
+    REQUIRE(submit({kHudReuse, 1, 0}, 48));
+    CHECK(recorder.hud.mode == kHudDirect);
+    CHECK_FALSE(renderer.hud_cache_valid());
+    REQUIRE(submit({kHudRepaint, 1, 1}));
+    renderer.invalidate_hud_cache();
+    CHECK_FALSE(renderer.hud_cache_valid());
+    REQUIRE(submit({kHudRepaint, 1, 1}));
+    renderer.restart(false); // a new device keeps nothing
+    CHECK_FALSE(renderer.hud_cache_valid());
+    // The HUD's draws must be overlays, and so must every draw after them; a reuse brings none.
+    const auto refused = [&](Hud hud) { CHECK_THROWS_AS(submit(hud), std::invalid_argument); };
+    refused({kHudRepaint, 2, 2});
+    refused({kHudReuse, 1, 1});
+    refused({3, 1, 0});
+    draws[2].blend = Blend::Alpha;
+    refused({kHudRepaint, 1, 1});
+}
+
+TEST_CASE("Portable renderer: the module's presents since the last take, as an overlay counts them") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    std::array draws{upload(renderer)};
+    REQUIRE(renderer.present(64, 64, draws, clear)); // the first present has no interval
+    CHECK(renderer.take_present_stats().presents == 0);
+    recorder.present_interval = 6.94f;
+    recorder.present_refreshes = 1.0f;
+    REQUIRE(renderer.present(64, 64, draws, clear));
+    recorder.present_interval = 14.0f;
+    recorder.present_refreshes = 2.0f; // held for a second refresh
+    REQUIRE(renderer.present(64, 64, draws, clear));
+    const auto stats = renderer.take_present_stats();
+    CHECK(stats.presents == 2);
+    CHECK(stats.intervals[69] == 1);
+    CHECK(stats.intervals[140] == 1);
+    CHECK(stats.slowest_ms == 14.0f);
+    CHECK(stats.held == 1);
+    CHECK(stats.most_refreshes == 2.0f);
+    REQUIRE(stats.slow_count == 2); // the slowest first, each with its submit's times
+    CHECK(stats.slowest[0].interval == 14.0f);
+    CHECK(stats.slowest[0].record == 2.5f);
+    CHECK(stats.slowest[0].refreshes == 2.0f);
+    CHECK(stats.slowest[1].interval == 6.94f);
+    CHECK(renderer.take_present_stats().presents == 0); // counted again from here
+}
+
+TEST_CASE("Portable renderer: the frame's latency waited for where the module offers it") {
+    Recorder plain;
+    auto without = plain.open();
+    without.wait_frame(); // nothing to wait for
+    Recorder recorder;
+    recorder.waits_for_frames = true;
+    auto renderer = recorder.open();
+    renderer.wait_frame();
+    renderer.wait_frame();
+    CHECK(recorder.frame_waits == 2);
+}
+
+TEST_CASE("Portable renderer: a released handle stays refused after its slot is reused") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    const auto first = renderer.texture(1, 1, pixel);
+    REQUIRE(renderer.has_texture(first));
+    renderer.release(first);
+    CHECK_FALSE(renderer.has_texture(first));
+    const auto second = renderer.texture(1, 1, pixel); // takes the freed slot
+    CHECK(second.id != first.id);
+    CHECK(renderer.has_texture(second));
+    CHECK_FALSE(renderer.has_texture(first));
+    CHECK_FALSE(renderer.has_texture({0}));
+    CHECK_FALSE(renderer.has_texture({999999}));
+    std::array draws{upload(renderer)};
+    draws[0].texture = first;
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear), std::logic_error);
 }
 
 TEST_CASE("Portable renderer: pass ranges, caster types and trailing overlays are validated") {
@@ -2009,6 +2205,78 @@ TEST_CASE("Portable renderer: a module without rhi::kDrawsObjects is never given
         renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, nullptr, &objects),
         std::invalid_argument);
     CHECK(renderer.present(64, 64, draws, clear));
+}
+
+TEST_CASE("Portable renderer: the particles reach the module as the device names their textures, checked") {
+    Recorder recorder;
+    recorder.features |= kDrawsParticles;
+    auto renderer = recorder.open();
+    REQUIRE(renderer.draws_particles());
+    std::array draws{upload(renderer)};
+    const auto picture = renderer.texture(1, 1, pixel);
+    const auto native = recorder.image.id;
+    REQUIRE(native != picture.id);
+    std::array<render::ParticleVertex, 12> vertices{};
+    for (auto& v : vertices) v.texture = 1u | render::kParticleAdditiveBit; // slot 1, the bits besides
+    std::array textures{draws[0].texture, picture};
+    std::array runs{ParticleRun{0, 6, 0}, ParticleRun{6, 6, 2}};
+    Particles particles{};
+    particles.vertices = vertices.data();
+    particles.vertex_count = 12;
+    particles.runs = runs.data();
+    particles.run_count = 2;
+    particles.textures = textures.data();
+    particles.texture_count = 2;
+    particles.streams[0] = {0, 1, 1, {}};
+    particles.streams[1] = {1, 1, 0, {}};
+    particles.stream_count = 2;
+    const auto submit = [&] {
+        return renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                &particles);
+    };
+    REQUIRE(submit());
+    REQUIRE(recorder.particles);
+    CHECK(recorder.particles->stream_count == 2);
+    CHECK(recorder.particles->streams[1].draw_at == 0);
+    REQUIRE(recorder.particle_textures.size() == 2);
+    CHECK(recorder.particle_textures[1].id == native);
+    // None to draw: the module is given none.
+    particles.stream_count = 0;
+    REQUIRE(submit());
+    CHECK_FALSE(recorder.particles);
+    particles.stream_count = 2;
+    const auto refused = [&] { CHECK_THROWS_AS(submit(), std::invalid_argument); };
+    runs[1].count = 9; // past the vertices
+    refused();
+    runs[1].count = 4; // not whole triangles
+    refused();
+    runs[1] = {6, 6, 3}; // no such pass
+    refused();
+    runs[1].pass = 1;
+    particles.streams[1].run_count = 2; // past the runs
+    refused();
+    particles.streams[1].run_count = 1;
+    particles.streams[0].draw_at = 2; // past the list
+    refused();
+    particles.streams[0].draw_at = 1;
+    vertices[7].texture = 2u; // a slot past the textures
+    refused();
+    vertices[7].texture = 1u;
+    textures[1].id = 999999; // not a texture the renderer holds
+    refused();
+    textures[1] = picture;
+    REQUIRE(submit());
+
+    // A module without the flag is never given them.
+    Recorder plain;
+    auto without = plain.open();
+    CHECK_FALSE(without.draws_particles());
+    std::array plain_draws{upload(without)};
+    std::array plain_textures{plain_draws[0].texture, plain_draws[0].texture};
+    particles.textures = plain_textures.data();
+    CHECK_THROWS_AS(without.present(64, 64, plain_draws, clear, {}, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                    nullptr, &particles),
+                    std::invalid_argument);
 }
 
 TEST_CASE("Portable renderer zone: a module that draws the zone gets the Vulkan renderer's build as runs") {

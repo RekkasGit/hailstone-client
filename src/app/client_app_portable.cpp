@@ -20,6 +20,8 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
     target.actors = nullptr;
     target.zone = nullptr;
     target.objects = nullptr;
+    target.particles = nullptr;
+    particle_frame_.clear();
     const auto size = target.size;
     // The level effects' cues are played by update_level_effects, on the actor emitters; without them, let them go.
     if (in_game && conn_ && !actor_emitters_) conn_->take_level_effect_cues();
@@ -93,8 +95,9 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         emitter_view_proj_ = vp; // the actors' effects: whether each is in view
         update_scene_particles(dt, in_game, pre_game, camera_.position);
         lap.mark("attached particles step");
-        if (zone_particles_) zone_particles_->append(draws, vp, camera_.view(), input.modern);
-        if (in_game && switch_particles_) switch_particles_->append(draws, vp, camera_.view(), input.modern);
+        if (zone_particles_) zone_particles_->append(draws, vp, camera_.view(), input.modern, &particle_frame_);
+        if (in_game && switch_particles_)
+            switch_particles_->append(draws, vp, camera_.view(), input.modern, &particle_frame_);
         if (input.modern && portable_fire_) {
             const auto& sources = environment_particle_density_ > 0.0f ? zone_fires_ : zone_mesh_fires_;
             std::span<const render::FireSource> fires = sources;
@@ -107,9 +110,10 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         }
         if (input.modern && in_game && spell_bolts_) spell_bolts_->append(draws, vp, camera_.position);
         // The actors' own emitters and their items' glows (an M2 item's fire), placed on the bones just drawn.
-        if (actor_emitters_) actor_emitters_->append(draws, vp, camera_.view(), input.modern);
-        if (actor_glows_) actor_glows_->append(draws, vp, camera_.view(), input.modern);
-        if (in_game && spell_particles_) spell_particles_->append(draws, vp, camera_.view(), input.modern);
+        if (actor_emitters_) actor_emitters_->append(draws, vp, camera_.view(), input.modern, &particle_frame_);
+        if (actor_glows_) actor_glows_->append(draws, vp, camera_.view(), input.modern, &particle_frame_);
+        if (in_game && spell_particles_)
+            spell_particles_->append(draws, vp, camera_.view(), input.modern, &particle_frame_);
         lap.mark("particles");
         if (in_game) {
             const auto proj = camera_.projection(width, height, far_plane);
@@ -198,7 +202,8 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         target.rings = portable_target_rings(in_game, vp, far_plane, ring_haze, seconds, world_end, draw_at);
         lap.mark("target rings");
         const bool flora = grass_ && portable_flora_;
-        if (flora || actors || zone_runs || object_parts) {
+        const bool particle_streams = !particle_frame_.empty();
+        if (flora || actors || zone_runs || object_parts || particle_streams) {
             // The flora's and the characters' lighting block as the Vulkan frame fills it (client_app_vulkan.cpp):
             // the modern lighting with its wind, clock, shadows and marks; in the classic lighting the scene's one
             // light.
@@ -316,6 +321,20 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         });
         if (flora) portable_flora_->set_draw_at(draw_at); // with the rings: after the opaque characters
         if (plan_count) lap.mark("world finish");
+        if (particle_streams) {
+            // The particle layers' streams (rhi::Particles), each where its draws would have gone: among the blended
+            // draws once the modern lighting has put every solid one first. The modern stream only in a frame drawn
+            // the modern way (with the effects); the zone's lamps light it as Vulkan's.
+            const render::SceneLighting* modern = passes ? &world_lighting : nullptr;
+            const render::ParticleLampGrid* lamps =
+                modern && portable_zone_ ? portable_zone_->particle_lamps(world_lighting.vision.w) : nullptr;
+            target.particles = particle_frame_.build(
+                modern, modern ? render::kParticleGlow : 1.0f, lamps, [&](std::size_t at) {
+                    return passes ? std::max(portable_effects_.composed_index(at), portable_effects_.blended_begin())
+                                  : static_cast<std::uint32_t>(at);
+                });
+            lap.mark("particles build");
+        }
     }
     target.effects = passes;
     if (in_game || pre_game) {

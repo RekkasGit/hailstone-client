@@ -54,7 +54,8 @@ public:
                    CollisionSource collision = {});
     void set_portable_actors(const render::PortableActors* actors) { portable_actors_ = actors; }
     void update_viewer(int effect, const glm::vec3& position, double seconds, float dt);
-    void append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view, bool modern);
+    void append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view, bool modern,
+                render::PortableParticleFrame* frame = nullptr);
     // The same gameplay-to-emitter runtime without a GPU; useful to offline tools and protocol integration tests.
     SpellParticles(std::vector<assets::EmitterDefinition> definitions, std::vector<assets::SpellEffect> effects,
                    CollisionSource collision = {});

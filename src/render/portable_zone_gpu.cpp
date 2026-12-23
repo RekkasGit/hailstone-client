@@ -52,7 +52,7 @@ std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zo
             continue;
         }
         auto prepared = prepare_texture_image(image.image, image.use, false);
-        gpu->textures.push_back(renderer.image(prepared ? *prepared : image.image));
+        gpu->textures.push_back(renderer.image(prepared ? std::move(*prepared) : std::move(image.image)));
         image.image = {}; // freed as it goes
     }
     gpu->mirror_slot = static_cast<std::uint32_t>(gpu->textures.size());

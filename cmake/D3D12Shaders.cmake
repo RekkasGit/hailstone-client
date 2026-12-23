@@ -28,7 +28,7 @@ function(hailstone_dx12_shaders target)
   endif()
   set(dir "${PROJECT_BINARY_DIR}/generated/dx12")
   set(passes rhi_reverse rhi_reverse_ms ao post temporal_camera clouds cloud_noise atmosphere atmosphere_vs bloom_down bloom_up smaa_blend fsr_easu fsr_rcas taa_camera target_ring_conventional target_ring_vs
-              flora_portable flora_vs lawn_portable lawn_vs)
+              flora_portable flora_vs lawn_portable lawn_vs hud_cache)
   foreach(preset low medium high ultra)
     list(APPEND passes smaa_edges_${preset} smaa_weights_${preset})
   endforeach()
@@ -144,6 +144,12 @@ function(hailstone_dx12_shaders target)
     "object_opaque2 object_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_0=true /DSPIRV_CROSS_CONSTANT_ID_1=2"
     "object_opaque4 object_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_0=true /DSPIRV_CROSS_CONSTANT_ID_1=4"
     "object_blended object_portable.frag ps_5_1" "object_additive object_portable.frag ps_5_1")
+  # The particles (render/d3d12/particle_pipelines.inc): particle.frag's textures as an array of images
+  # (HAILSTONE_PARTICLE_IMAGES, rhi::Particles::kMaxTextures) and one sampler, the classic scene's display values, and
+  # the module's conventional depth turned round against the reverse-Z copy it reads. particle.vert as it is.
+  hailstone_compile_shader(particle_portable.frag shaders/particle.frag -DHAILSTONE_PARTICLE_IMAGES=4096
+                           -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_CONVENTIONAL_DEPTH=1)
+  list(APPEND actor_entries "particle_vs particle.vert vs_5_1" "particle_ps particle_portable.frag ps_5_1")
   foreach(samples 1 2 4)
     set(coverage)
     if(samples GREATER 1)

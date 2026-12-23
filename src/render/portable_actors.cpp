@@ -628,7 +628,7 @@ struct PortableActors::State {
         for (auto& [key, texture] : shape->textures) {
             (void)key;
             if (!texture || texture->handle.id) continue;
-            const auto handle = renderer.image(texture->pixels);
+            const auto handle = renderer.image(std::move(texture->pixels));
             texture->handle = handle;
             texture->slot = take_slot(handle);
             uploads.push_back({texture, {}, {}, handle, texture->slot});
@@ -695,6 +695,7 @@ struct PortableActors::State {
         using Clock = std::chrono::steady_clock;
         const auto deadline = Clock::now() + std::chrono::milliseconds(4);
         bool installed = false;
+        Clock::duration dressing{}; // the new appearances' uploads (install), as ActorRenderer's "actors new appearances"
         ready = true;
         mounts_first.clear();
         riders.clear();
@@ -736,7 +737,9 @@ struct PortableActors::State {
                 }, priority);
             }
             if (actor.pending && (!installed || actor.pending->installed || Clock::now() < deadline)) {
+                const auto installing = Clock::now();
                 install(actor.pending);
+                dressing += Clock::now() - installing;
                 if (!actor.geometry || actor.geometry->model != actor.pending->model) {
                     actor.animation = SpawnAnimation{};
                     actor.fresh = true;
@@ -750,6 +753,9 @@ struct PortableActors::State {
             // Advance even off camera. Picking and a ship's deck query this pose when no GPU work is needed.
             (s.mount_id ? riders : mounts_first).push_back(id);
         }
+        if (dressing.count())
+            core::frame_sections::add("actors new appearances",
+                                      std::chrono::duration<float, std::milli>(dressing).count());
         // Mounts before their riders: a rider sits on its mount's pose of this frame (as ActorRenderer orders them).
         mounts_first.insert(mounts_first.end(), riders.begin(), riders.end());
         for (const auto id : mounts_first) animate(actors.at(id), id, world.spawns.at(id), world, seconds, ms);

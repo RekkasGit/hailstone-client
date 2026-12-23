@@ -665,6 +665,7 @@ add_library(hailstone_engine STATIC
   src/render/portable_horizon.cpp
   src/render/portable_objects.cpp
   src/render/portable_objects_gpu.cpp
+  src/render/portable_particle_frame.cpp
   src/render/portable_particles.cpp
   src/render/portable_sky.cpp
   src/render/portable_weather.cpp

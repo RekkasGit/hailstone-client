@@ -116,9 +116,29 @@ the work is the same: "actors animate_spawns" (the animation), "actors prepare_s
 draw", "attached particles step", "particles", "world finish" (Direct3D 12's own: the flora's plants and the
 characters', zone's and objects' parts for the frame, planned at once on the worker threads, each reading the
 lighting, cascades and mirror and writing only its own state; what goes through the host's `Renderer`, the flora's
-pushers and the objects' light grid, is done on the frame's thread before), "scene other".
+pushers and the objects' light grid, is done on the frame's thread before), "scene other". Handing the frame over
+is timed in parts too (`rhi::Frame::timings`): "renderer checks" (the host's checks of the frame and the translation of
+its handles), then the module's "module wait for GPU" (for the frame three back, whose resources this one reuses: the
+GPU's lag, asleep on a fence event), "module prepare", "module record" and "module execute and present" (with
+vsync, the wait for the display). Two more say how frames reach the screen: "module GPU frame" (the GPU's time for
+the last frame it finished, from timestamps at its first and last command) and "module refreshes per shown frame
+(count)" (DXGI's frame statistics: 1 when every refresh showed a new frame, more when frames stayed up for extra
+refreshes, the stutter an overlay's 1% low counts while the main loop runs steadily).
+With vsync the Direct3D 12 module waits for the display as Vulkan does: its swap chain is frame-latency waitable
+with at most two frames queued (Vulkan's frames in flight; DXGI's default is three), and the host waits on it when it
+acquires the frame (`rhi::Device::wait_frame`), before building it, so that wait is the Wait phase and `Present` does
+not block. Before, with three queued and the wait inside `Present`, frame-rate overlays showed a 1% low near 100 at
+144 Hz once the CPU had time to spare (the HUD kept between refreshes), while the main loop and the presents ran
+steadily.
 Recording the commands happens later in Direct3D 12 (in the module's submit), so the Vulkan sections that record
-("scene record", "translucent, weather, particles") have no Direct3D 12 twin.
+("scene record", "translucent, weather, particles") have no Direct3D 12 twin. The module records on the host's
+worker threads as Vulkan's lanes do: `rhi::Frame::parallel` lends it the frame's `core::WorkerPool`, and the module
+cuts its command list where a large piece can be recorded apart (`record_parallel`), records each piece into a list of
+its own on the workers and runs the lists in order. The sun's casters go that way (the draws', each zone cascade's,
+the objects' and the characters' a list each: depth alone, in any order), and so do the zone's runs and the objects'
+and characters' parts in the scene when a range is large (chunks of a few hundred draws, in their order). The host
+finds a handle by its slot (a handle is its slot and the slot's generation, so a released one is never found again):
+the checks and the translation before the module's submit look up every run, part and draw.
 
 **Building it.** `HAILSTONE_RENDER_DX12` (on for Windows when `fxc` is found; `tools/docker/msvc_build.sh` insists on it). `cmake/D3D12Shaders.cmake` translates the compiled GLSL to HLSL
 with SPIRV-Cross (built for the host when `HAILSTONE_SPIRV_CROSS` names none) and compiles that with the Windows SDK's
@@ -184,7 +204,17 @@ reflection; the scene's parts take the frame's jitter in their push block's view
 (`PortableObjects` with a module that has the flag, `render/portable_objects_gpu.cpp`): read and decoded on the file
 thread, the most urgent first, the textures uploaded with their slots, and each frame's parts planned as
 `ObjectRenderer` plans its passes, the casters by each cascade's own volume, with the zone's light grid for the lamps
-(no lamp shadows). `append` then adds none of their draws; it still streams them and collects their flames. The scene's own shaders are in
+(no lamp shadows). `append` then adds none of their draws; it still streams them and collects their flames. The
+particles likewise (`rhi::Particles`, with `rhi::kDrawsParticles`): each layer (the zone's, the switches', the
+characters' emitters and clouds, their glows, the spells') defers its stream when it is appended
+(`render/portable_particle_frame.h`), and once the frame's lighting is known the client builds every layer's with the
+Vulkan renderer's `ParticleStreamBuilder` (light and haze per particle, the zone's lamp grid, on the worker threads),
+each layer's textures at their own base in the frame's table. The module draws each stream in one draw (a run each for
+the classic quads' blended and additive emitters) with `particle.vert` and `particle.frag` (built with
+`HAILSTONE_PARTICLE_IMAGES`, `HAILSTONE_DISPLAY_CLASSIC` and `HAILSTONE_CONVENTIONAL_DEPTH`;
+`d3d12/particle_pipelines.inc`, `particle_passes.inc`), where its draws would have gone, the modern stream soft against
+the same reverse-Z copy of the opaque depth the zone's water reads (made at the first that needs it). Before, every
+texture change in a layer's back-to-front order was a draw of its own, shaded by the surface shader. The scene's own shaders are in
 `src/render/d3d12/surface.hlsl`, which includes the shared `shaders/rhi_*.glsl`. Nothing is compiled on the player's
 machine but the driver's own pipelines.
 

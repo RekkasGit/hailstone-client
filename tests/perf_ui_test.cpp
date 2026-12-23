@@ -1,22 +1,27 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "app/perf_ui.h"
 #include "core/frame_sections.h"
 #include "render/gpu_timer.h"
+#include "render/renderer.h"
 
 using namespace hailstone::app;
 
-TEST_CASE("perf: a hitch is 2.5 times the typical frame, 20 ms at least") {
+TEST_CASE("perf: a hitch is 1.5 times the typical frame, 10 ms at least") {
     CHECK_FALSE(is_hitch(60.0f, 0.0f)); // no typical time yet
-    CHECK_FALSE(is_hitch(19.0f, 4.0f));
-    CHECK(is_hitch(20.0f, 4.0f));
-    CHECK_FALSE(is_hitch(40.0f, 16.7f));
-    CHECK(is_hitch(42.0f, 16.7f));
+    CHECK_FALSE(is_hitch(9.9f, 4.0f));
+    CHECK(is_hitch(10.0f, 4.0f));
+    CHECK_FALSE(is_hitch(10.0f, 6.94f)); // under one missed refresh at 144 Hz
+    CHECK(is_hitch(13.9f, 6.94f));       // a missed refresh at 144 Hz
+    CHECK_FALSE(is_hitch(24.0f, 16.7f));
+    CHECK(is_hitch(25.1f, 16.7f));
 }
 
 TEST_CASE("perf: the typical frame follows ordinary frames and starts again after a long run of hitches") {
@@ -322,4 +327,65 @@ TEST_CASE("perf: the sections table shows one kind, totals the kinds that do not
     sort_section_rows(sorted, 0, true);
     CHECK(order(sorted) == std::vector<std::string>{"Lua window Target", "Plugin hsmono imgui", "Plugin hsmono pulse",
                                                     "Script e3 pulse", "draw_ui"});
+}
+
+TEST_CASE("Perf report: the frame rate and 1% low, each phase, and every section by average, in one go") {
+    PerfReport r;
+    r.renderer = "dx12";
+    r.zone = "poknowledge";
+    r.spawns = 42;
+    for (int i = 0; i < 100; ++i) {
+        const float ms = i == 99 ? 40.0f : 10.0f; // one slow frame in a hundred
+        r.frame_ms.push_back(ms);
+        PhaseTimes phases{};
+        phases[static_cast<std::size_t>(FramePhase::Record)] = ms - 2.0f;
+        phases[static_cast<std::size_t>(FramePhase::Present)] = 1.0f;
+        r.phases.push_back(phases);
+    }
+    static const char* kZone = "zone finish";
+    r.sections.push_back({kZone, 3.5f, 9.0f, 0.0f, false, 100, 3.5f});
+    r.section_frames = 60;
+    const auto lines = perf_report_lines(r);
+    REQUIRE(lines.size() >= 4);
+    CHECK(lines[0] == "renderer dx12, zone poknowledge, 42 spawns");
+    CHECK(lines[1].find("100 frames: 97.1 FPS average") == 0);
+    CHECK(lines[1].find("1% low 25.0 FPS") != std::string::npos); // the slowest frame alone
+    const auto has = [&](std::string_view text) {
+        return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l == text; });
+    };
+    CHECK(has("  Record: 8.300 / 38.000"));
+    CHECK(has("  Present: 1.000 / 1.000"));
+    CHECK(has("  other: 1.000 / 1.000")); // the frame's time no phase took
+    CHECK(has("frame sections over the last 60 frames, ms (average / slowest, frames it ran in):"));
+    CHECK(has("  zone finish: 3.500 / 9.000, 100"));
+    // Nothing measured yet.
+    const auto empty = perf_report_lines({});
+    REQUIRE(empty.size() == 2);
+    CHECK(empty[0] == "renderer ?, zone none, 0 spawns");
+    CHECK(empty[1] == "no frames measured yet");
+}
+
+TEST_CASE("Present report: the rate and 1% low of the intervals between presents, and the frames held") {
+    hailstone::render::PresentStats p;
+    for (int i = 0; i < 99; ++i) {
+        ++p.presents;
+        ++p.intervals[69]; // 6.9 ms
+        p.total_ms += 6.95;
+    }
+    ++p.presents;
+    ++p.intervals[139]; // one held for a second refresh
+    p.total_ms += 13.95;
+    p.slowest_ms = 13.9f;
+    p.held = 1;
+    p.most_refreshes = 2.0f;
+    p.gpu_slowest_ms = 5.4f;
+    p.slowest[0] = {13.9f, 0.1f, 0.1f, 0.2f, 12.5f, 5.0f, 2.0f};
+    p.slow_count = 1;
+    const auto lines = present_report_lines(p);
+    REQUIRE(lines.size() == 4);
+    CHECK(lines[3] == "    13.90: 0.10, 0.10, 0.20, 12.50; 5.00; 2.00");
+    CHECK(lines[0].find("presents since the last dump: 100 over 0.7 s, 142.4 FPS average, 1% low 71.7 FPS") == 0);
+    CHECK(lines[0].find("intervals p99 6.95 ms, slowest 13.90 ms, 1 of 10 ms or more") != std::string::npos);
+    CHECK(lines[1] == "  shown for more than one refresh: 1 (most 2.00 refreshes); the GPU's slowest frame 5.40 ms");
+    CHECK(present_report_lines({}) == std::vector<std::string>{"presents since the last dump: none timed"});
 }

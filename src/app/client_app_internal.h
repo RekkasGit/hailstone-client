@@ -170,6 +170,7 @@
 #include "render/display.h"
 #include "render/scene_bindings.h"
 #include "render/portable_effects.h"
+#include "render/portable_particle_frame.h"
 #include "render/portable_flora.h"
 #include "render/portable_fx.h"
 #include "render/portable_horizon.h"
@@ -1269,6 +1270,19 @@ public:
                 if (conn_) conn_->ui_message("[debug_hudstats] " + line);
             }
         });
+        // /debug_perfdump: everything the performance window measures of where the time goes, into the log in one go
+        // (app/perf_ui.h perf_report_lines): the renderer, the frame rate and 1% low, the main loop's phases, every
+        // frame section with its slowest frame, and the GPU's passes when timed. Chat says where it went.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_perfdump", [this](std::string_view) {
+            auto* module = display_.portable();
+            auto lines = perf_ui_.report(module ? std::string(module->name()) : std::string("vulkan"),
+                                         zone_ ? zone_->name : std::string(), conn_ ? conn_->world().spawns.size() : 0);
+            if (module)
+                for (auto& line : present_report_lines(module->take_present_stats())) lines.push_back(std::move(line));
+            for (const auto& line : lines) log::info("/debug_perfdump: {}", line);
+            if (conn_)
+                conn_->ui_message(std::format("[debug_perfdump] {} lines written to the log", lines.size()));
+        });
         // /web [address]: the in-game browser (docs/browser.md; a client extension), on the address in a new tab.
         // The player's own: a script or plugin opens pages with /url, under its 'web' permission.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/web", [this](std::string_view args) {
@@ -2133,6 +2147,9 @@ private:
     mutable std::optional<VulkanDrawnActors> vulkan_drawn_;
     mutable std::optional<PortableDrawnActors> portable_drawn_;
     render::PortableEffects portable_effects_;
+    // The particle layers' streams for a module that draws them (rhi::Particles), deferred as they are appended and
+    // built once the frame's lighting is known (render/portable_particle_frame.h).
+    render::PortableParticleFrame particle_frame_;
     std::unique_ptr<render::PortableFlora> portable_flora_; // the flora for the renderer module (Direct3D 12)
     std::unique_ptr<render::PortableHorizon> portable_horizon_;
     std::unique_ptr<render::PortableFx> portable_fire_;

@@ -109,6 +109,8 @@ std::optional<FrameTarget> Display::acquire(bool timing) {
     }
     const auto size = swapchain_extent();
     if (!size.width || !size.height) return std::nullopt;
+    // As Vulkan's acquire: the module's frame latency waited for before the frame is built (the Wait phase).
+    renderer_->wait_frame();
     draws_.clear();
     return FrameTarget{size, nullptr, &draws_};
 }
@@ -151,12 +153,20 @@ FrameGenStats Display::frame_gen_stats() const {
 std::span<const GpuSection> Display::gpu_sections() const {
     return scene_ ? scene_->vk().gpu_sections() : std::span<const GpuSection>{};
 }
-bool Display::hud_cache_supported() const { return scene_ && scene_->vk().hud_cache_supported(); }
-bool Display::hud_cache_valid() const { return scene_ && scene_->vk().hud_cache_valid(); }
+// A module's (rhi::kCachesHud, Renderer::hud_cache_valid) or the Vulkan context's.
+bool Display::hud_cache_supported() const {
+    return renderer_ ? renderer_->caches_hud() : scene_ && scene_->vk().hud_cache_supported();
+}
+bool Display::hud_cache_valid() const {
+    return renderer_ ? renderer_->hud_cache_valid() : scene_ && scene_->vk().hud_cache_valid();
+}
 bool Display::hud_cache_refresh_pending() const { return scene_ && scene_->vk().hud_cache_refresh_pending(); }
 bool Display::timestamp_capable() const { return scene_ && scene_->vk().timestamp_capable(); }
 bool Display::memory_budget() const { return scene_ && scene_->vk().caps().memory_budget; }
-void Display::invalidate_hud_cache() { if (scene_) scene_->vk().invalidate_hud_cache(); }
+void Display::invalidate_hud_cache() {
+    if (renderer_) renderer_->invalidate_hud_cache();
+    else if (scene_) scene_->vk().invalidate_hud_cache();
+}
 void Display::wait_idle() { if (scene_) scene_->vk().wait_idle(); }
 void Display::reset_history() { if (scene_) scene_->vk().reset_history(); }
 void Display::screenshot_generated(bool on) { if (scene_) scene_->vk().screenshot_generated(on); }
@@ -196,7 +206,7 @@ FrameOutcome Display::present(const FrameTarget& target) {
     const auto pixels = std::span(reinterpret_cast<std::uint8_t*>(capture.data()), capture.size());
     if (!renderer_->present(width, height, *target.draws, target.clear, pixels, target.effects,
                             target.rings, target.flora, target.actors, target.zone,
-                            target.objects)) return {};
+                            target.objects, target.particles, target.hud)) return {};
     ++last_.count;
     last_.at = std::chrono::steady_clock::now();
     if (!capture.empty()) {

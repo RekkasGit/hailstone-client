@@ -338,4 +338,11 @@ const rhi::Zone* PortableZone::finish(const PortableZoneScene& scene) {
     return gpu_ ? gpu_finish(*gpu_, scene) : nullptr;
 }
 
+const ParticleLampGrid* PortableZone::particle_lamps(float strength) {
+    if (!gpu_) return nullptr;
+    auto& lamps = gpu_->build.particle_lamps;
+    lamps.set_strength(strength);
+    return lamps.grid.width ? &lamps : nullptr;
+}
+
 } // namespace hailstone::render

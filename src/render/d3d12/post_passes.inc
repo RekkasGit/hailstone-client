@@ -84,7 +84,7 @@ void Renderer::prepare_post(const Frame& frame) {
 }
 
 void Renderer::finish_scene(const Frame& frame, const Slot& slot, UINT samples, Srv depth) {
-    auto* cmd = commands_.Get();
+    auto* cmd = list();
     auto& images = post_.images;
     const auto& e = *frame.effects;
     const UINT w = plan_.temporal ? frame.width : width_;
