@@ -661,8 +661,21 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                     land_use = region && (kind != 0 || m.blend == assets::BlendMode::Opaque)
                                    ? &horizon_uses[key] : nullptr;
                 }
-                if (land_use) {
-                    const ZoneGpuVertex &va = vertices[base + t[0]], &vb = vertices[base + t[1]], &vc = vertices[base + t[2]];
+                // The land is measured from the file's ground: smoothed ground gives each of its triangles once, with
+                // the first drawn one cut from it, so the land is the same with Smooth Ground on or off.
+                const std::size_t drawn = (part.first_index + i) / 3;
+                const bool cut_again = terrain && i > 0 && terrain->source[drawn] == terrain->source[drawn - 1];
+                if (land_use && !cut_again) {
+                    const auto corner = [&](std::size_t k) {
+                        if (!terrain) return vertices[base + t[k]];
+                        const auto& v = terrain->flat.vertices[terrain->flat.indices[terrain->source[drawn] * 3 + k]];
+                        ZoneGpuVertex g{};
+                        g.position = {v.position.x, v.position.y, assets::drawn_height(mesh, v.position.z)};
+                        g.uv = v.uv;
+                        g.color = v.color;
+                        return g;
+                    };
+                    const ZoneGpuVertex va = corner(0), vb = corner(1), vc = corner(2);
                     horizon_triangles.push_back({va.position, vb.position, vc.position, kind != 0});
                     HorizonUse& use = *land_use;
                     const glm::vec3 n = glm::cross(vb.position - va.position, vc.position - va.position);
@@ -993,7 +1006,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         log::info("zone renderer: the land's materials measured over {} triangles ({} level ones under water, {} slopes "
                   "over something, left out)",
                   land_tris.size(), under_water, over_something);
-        decltype(land_tris){}.swap(land_tris); // hundreds of MB in a zone with smoothed ground
+        decltype(land_tris){}.swap(land_tris); // the rest of the load needs the room
     }
 
     // The land's materials (render/horizon.h): the zone's plain materials (no shader effect of their own, no

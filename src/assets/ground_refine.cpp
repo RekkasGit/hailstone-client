@@ -77,10 +77,14 @@ struct EdgeUse {
 };
 std::uint32_t next_corner(std::uint32_t corner) { return corner % 3 == 2 ? corner - 2 : corner + 1; }
 
-std::uint32_t pow2_at_least(float v, std::uint32_t cap) {
-    std::uint32_t n = 1;
-    while (n < cap && static_cast<float>(n) < v) n *= 2;
-    return n;
+// The least segment count of 1, 2, 3, 4, 6, 8, 12, 16 and so on that is at least v, or `cap`, one of them.
+std::uint32_t segments_at_least(float v, std::uint32_t cap) {
+    for (std::uint32_t n = 1; n < cap; n *= 2) {
+        if (static_cast<float>(n) >= v) return n;
+        const std::uint32_t between = n + n / 2; // 3, 6, 12
+        if (n > 1 && between < cap && static_cast<float>(between) >= v) return between;
+    }
+    return cap;
 }
 
 glm::vec3 bezier(const glm::vec3& p0, const glm::vec3& c0, const glm::vec3& c1, const glm::vec3& p1, float t) {
@@ -100,6 +104,9 @@ std::uint32_t lerp_color(std::uint32_t a, std::uint32_t b, std::uint32_t c, floa
 }
 
 float distance_to_plane(const glm::vec3& p, const glm::vec3& a, const glm::vec3& n) { return std::abs(glm::dot(p - a, n)); }
+
+// GroundRefineOptions::max_segments goes no higher.
+constexpr std::uint32_t kMostSegments = 64;
 
 // How much a thread takes at a time: meshes (a zone has thousands of small ones), faces, welded corners.
 constexpr std::size_t kMeshesATurn = 16;
@@ -162,16 +169,20 @@ private:
     std::size_t used_ = 0;
 };
 
-// How far each coarse level shifts a triangle's and its edges' segment counts down.
-constexpr std::array<std::uint32_t, Zone::kCoarseGround> kCoarseShift{1, 3};
+// A side's segments at a level, from its count at level 0: as they are, half as many (3 makes 2), one.
+std::uint32_t segments_at(std::uint32_t segments, std::size_t level) {
+    if (level == 0) return segments;
+    return level == 1 ? (segments + 1) / 2 : 1;
+}
 
 // One source triangle's points at level 0, as indices into its drawn mesh's vertices. A coarser level uses part of
 // them: its own samples and grid points are among level 0's.
 struct Cut {
     std::uint32_t segments = 1;                    // S, a side
     std::array<std::vector<std::uint32_t>, 3> rim; // edge k's samples from corner k to k + 1, both included
+    std::array<bool, 3> from_low{};                // edge k's corner k is its lower welded corner
     // For S > 2 the points whose weights (out of S) are all at least 1, a grid of S - 3 segments a side; for S = 2 the
-    // centre alone; for S = 1 nothing.
+    // centre alone, or nothing where all three sides have two segments; for S = 1 nothing.
     std::vector<std::uint32_t> inner;
     std::vector<std::uint32_t> points; // all of them, each once
 };
@@ -192,15 +203,18 @@ struct LevelCut {
     bool one_triangle() const { return segments == 1 && edge[0] == 1 && edge[1] == 1 && edge[2] == 1; }
 };
 
-LevelCut level_cut(std::uint32_t segments, const std::array<const Edge*, 3>& edges, std::uint32_t shift) {
+LevelCut level_cut(std::uint32_t segments, const std::array<const Edge*, 3>& edges, std::size_t level) {
     LevelCut out;
-    out.segments = std::max(1u, segments >> shift);
+    out.segments = segments_at(segments, level);
     for (std::size_t k = 0; k < 3; ++k)
-        out.edge[k] = edges[k]->locked ? edges[k]->segments : std::max(1u, edges[k]->segments >> shift);
+        out.edge[k] = edges[k]->locked ? edges[k]->segments : segments_at(edges[k]->segments, level);
     return out;
 }
 
-// Appends one source triangle at one level.
+// Places along a side that are this close count as equal, so that rounding does not choose between two cuts.
+constexpr float kSamePlace = 1e-5f;
+
+// Appends one source triangle at one level. Places are fractions of a side, on a triangle with equal sides.
 void emit_cut(const Cut& cut, const LevelCut& level, std::uint32_t tri, std::vector<std::uint32_t>& indices,
               std::vector<std::uint32_t>& source, std::size_t& count) {
     auto emit = [&](std::uint32_t i0, std::uint32_t i1, std::uint32_t i2) {
@@ -209,13 +223,39 @@ void emit_cut(const Cut& cut, const LevelCut& level, std::uint32_t tri, std::vec
         source.push_back(tri);
         ++count;
     };
-    // Sample r of edge k at this level: every few of level 0's.
-    auto rim = [&](std::size_t k, std::uint32_t r) {
+    const std::array<std::uint32_t, 3>& m = level.edge;
+    // Sample r of edge k at this level: every few of level 0's, counted from the edge's lower corner, so that both of
+    // its triangles take the same ones where the last step is shorter (3 segments make 2).
+    auto rim_index = [&](std::size_t k, std::uint32_t r) {
         const auto full = static_cast<std::uint32_t>(cut.rim[k].size() - 1);
-        return cut.rim[k][r * (full / level.edge[k])];
+        const std::uint32_t step = (full + m[k] - 1) / m[k];
+        return cut.from_low[k] ? std::min(full, r * step) : full - std::min(full, (m[k] - r) * step);
+    };
+    auto rim = [&](std::size_t k, std::uint32_t r) { return cut.rim[k][rim_index(k, r)]; };
+    auto along = [&](std::size_t k, std::uint32_t r) {
+        return static_cast<float>(rim_index(k, r)) / static_cast<float>(cut.rim[k].size() - 1);
     };
     if (level.one_triangle()) {
         emit(rim(0, 0), rim(1, 0), rim(2, 0));
+        return;
+    }
+    if (cut.inner.empty() || (level.segments <= 2 && m[0] == 2 && m[1] == 2 && m[2] == 2)) {
+        // No point inside: the corners and the middles of the sides that have one.
+        const auto middles = std::ranges::count(m, 2u);
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::size_t k1 = (k + 1) % 3, k2 = (k + 2) % 3;
+            if (middles == 3) {
+                emit(rim(k, 0), rim(k, 1), rim(k2, 1));
+            } else if (middles == 2 && m[k2] == 1) {
+                emit(rim(k, 1), rim(k1, 0), rim(k1, 1));
+                emit(rim(k, 0), rim(k, 1), rim(k1, 1));
+                emit(rim(k, 0), rim(k1, 1), rim(k2, 0));
+            } else if (middles == 1 && m[k] == 2) {
+                emit(rim(k, 0), rim(k, 1), rim(k2, 0));
+                emit(rim(k, 1), rim(k1, 0), rim(k2, 0));
+            }
+        }
+        if (middles == 3) emit(rim(0, 1), rim(1, 1), rim(2, 1));
         return;
     }
     // The inside: a grid of q segments a side. From 4 segments on, every step-th point of level 0's; under that, one
@@ -224,32 +264,58 @@ void emit_cut(const Cut& cut, const LevelCut& level, std::uint32_t tri, std::vec
     const std::uint32_t S = cut.segments, stride = grid_side(S) + 1;
     const std::uint32_t q = grid ? grid_side(level.segments) : 0;
     const std::uint32_t step = grid ? S / level.segments : 1;
+    const std::uint32_t lone_b = (S + 1) / 3, lone_c = S / 3; // the lone point's weights on corners 1 and 2, for S > 2
     auto inner = [&](std::uint32_t b, std::uint32_t c) {
         if (grid) return cut.inner[static_cast<std::size_t>((c + 1) * step - 1) * stride + (b + 1) * step - 1];
         if (S == 2) return cut.inner[0];
-        return cut.inner[static_cast<std::size_t>(S / 3 - 1) * stride + (S + 1) / 3 - 1];
+        return cut.inner[static_cast<std::size_t>(lone_c - 1) * stride + lone_b - 1];
     };
     for (std::uint32_t c = 0; c < q; ++c)
         for (std::uint32_t b = 0; b + c < q; ++b) {
             emit(inner(b, c), inner(b + 1, c), inner(b, c + 1));
             if (b + c + 2 <= q) emit(inner(b + 1, c), inner(b + 1, c + 1), inner(b, c + 1));
         }
-    // Each edge's strip between its rim and the inner grid's side along it (same direction), zipped by how far along
-    // each point lies.
+    // The inner grid's side along edge k, in the edge's direction.
+    auto side = [&](std::size_t k, std::uint32_t j) {
+        if (k == 0) return inner(j, 0);
+        if (k == 1) return inner(q - j, j);
+        return inner(0, q - j);
+    };
+    // Each corner's four points, the corner, the first samples on its two sides and the inner point nearest it, make
+    // two triangles: cut between the samples where that is the shorter way and leaves the inner point beyond the cut.
+    std::array<bool, 3> between{};
+    // The weights of the inner point nearest a corner on the other two corners: a grid's points all have the same.
+    std::array<float, 3> weight;
+    weight.fill(1.0f / static_cast<float>(grid ? level.segments : 3));
+    if (!grid && S > 3)
+        weight = {static_cast<float>(S - lone_b - lone_c) / static_cast<float>(S),
+                  static_cast<float>(lone_b) / static_cast<float>(S),
+                  static_cast<float>(lone_c) / static_cast<float>(S)};
     for (std::size_t k = 0; k < 3; ++k) {
-        auto side = [&](std::uint32_t j) {
-            if (k == 0) return inner(j, 0);
-            if (k == 1) return inner(q - j, j);
-            return inner(0, q - j);
+        const std::size_t before = (k + 2) % 3;
+        if (m[k] < 2 || m[before] < 2) continue;
+        const float x = weight[(k + 1) % 3], y = weight[before];
+        const float a = along(k, 1), b = 1.0f - along(before, m[before] - 1);
+        between[k] = x / a + y / b > 1.0f + kSamePlace && a * a + b * b - a * b < x * x + y * y + x * y - kSamePlace;
+        if (!between[k]) continue;
+        emit(rim(k, 0), rim(k, 1), rim(before, m[before] - 1));
+        emit(rim(k, 1), side(k, 0), rim(before, m[before] - 1));
+    }
+    // Each edge's strip between its rim and the inner grid's side along it, less what the corners took: every segment
+    // of the one goes to the nearest point of the other.
+    for (std::size_t k = 0; k < 3; ++k) {
+        const std::uint32_t end = between[(k + 1) % 3] ? m[k] - 1 : m[k];
+        auto apart = [&](std::uint32_t r, std::uint32_t j) {
+            const float inside = (static_cast<float>(j) + 1.5f) / static_cast<float>(level.segments);
+            return std::abs(along(k, r) - inside);
         };
-        const std::uint32_t m = level.edge[k];
-        std::uint32_t r = 0, j = 0;
-        while (r < m || j < q) {
-            if (j == q || (r < m && (r + 1) * q <= (j + 1) * m)) {
-                emit(rim(k, r), rim(k, r + 1), side(j));
+        std::uint32_t r = between[k] ? 1 : 0, j = 0;
+        while (r < end || j < q) {
+            if (j == q || (r < end && apart(r + 1, j) <= apart(r, j + 1) + kSamePlace)) {
+                emit(rim(k, r), rim(k, r + 1), side(k, j));
                 ++r;
             } else {
-                emit(rim(k, r), side(j + 1), side(j));
+                emit(rim(k, r), side(k, j + 1), side(k, j));
                 ++j;
             }
         }
@@ -329,7 +395,8 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
     zone.draw_terrain_levels.clear();
     zone.draw_terrain_error.clear();
     zone.draw_terrain_released = false;
-    const std::uint32_t max_segments = pow2_at_least(static_cast<float>(std::max(1u, options.max_segments)), 64);
+    const std::uint32_t max_segments =
+        segments_at_least(static_cast<float>(std::max(1u, options.max_segments)), kMostSegments);
 
     // The ground's faces, and their corners welded by position.
     std::vector<Face> faces;
@@ -461,7 +528,7 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
             e.c1 += d1;
             e.curved = true;
             // A chord of a segment 1/n long cuts the curve by about deviation / n^2.
-            e.segments = pow2_at_least(std::sqrt(deviation / tolerance), max_segments);
+            e.segments = segments_at_least(std::sqrt(deviation / tolerance), max_segments);
         }
         return e;
     };
@@ -558,6 +625,7 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                 for (int k = 0; k < 3; ++k) {
                     const std::uint32_t a = f.w[k], b = f.w[(k + 1) % 3];
                     e[k] = &edges[edge_of[static_cast<std::size_t>(fi) * 3 + static_cast<std::size_t>(k)]];
+                    cut.from_low[static_cast<std::size_t>(k)] = a < b;
                     c[k][0] = a < b ? e[k]->c0 : e[k]->c1;
                     c[k][1] = a < b ? e[k]->c1 : e[k]->c0;
                     segments = std::max(segments, e[k]->segments);
@@ -567,7 +635,8 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                 const glm::vec3 mid = (c[0][0] + c[0][1] + c[1][0] + c[1][1] + c[2][0] + c[2][1]) / 6.0f;
                 const glm::vec3 centre = mid + (mid - (P[0] + P[1] + P[2]) / 3.0f) * 0.5f;
                 const float bulge = distance_to_plane(centre, P[0], f.n);
-                if (bulge > tolerance) segments = std::max(segments, pow2_at_least(std::sqrt(bulge / tolerance), max_segments));
+                if (bulge > tolerance)
+                    segments = std::max(segments, segments_at_least(std::sqrt(bulge / tolerance), max_segments));
                 cut.segments = segments;
                 for (auto& rim : cut.rim) rim.clear();
                 cut.inner.clear();
@@ -582,7 +651,7 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                     emit_cut(cut, level_cut(segments, e, 0), tri, out.indices, source, tally.triangles);
                     if (!levels) return;
                     for (std::size_t l = 0; l < Zone::kCoarseGround; ++l) {
-                        const LevelCut coarse = level_cut(segments, e, kCoarseShift[l]);
+                        const LevelCut coarse = level_cut(segments, e, l + 1);
                         Zone::GroundLevel& level = (*levels)[l];
                         const std::size_t from = level.indices.size();
                         emit_cut(cut, coarse, tri, level.indices, level.source, tally.coarse_triangles[l]);
@@ -633,7 +702,7 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                 for (int k = 0; k < 3; ++k) {
                     const int k1 = (k + 1) % 3;
                     auto& rim = cut.rim[static_cast<std::size_t>(k)];
-                    const bool from_k = f.w[k] < f.w[k1];
+                    const bool from_k = cut.from_low[static_cast<std::size_t>(k)];
                     const int lo_k = from_k ? k : k1, hi_k = from_k ? k1 : k;
                     const Edge& ed = *e[k];
                     const std::uint32_t m = ed.segments;
@@ -649,11 +718,15 @@ GroundRefineStats refine_ground(Zone& zone, const GroundRefineOptions& options) 
                     rim.push_back(corner[k1]);
                 }
                 // The inside: a grid of q segments a side over the points whose weights (out of S) are all at least
-                // 1; for S = 2, the centre alone.
+                // 1; for S = 2, the centre alone, which no level uses where all sides have two segments.
                 const std::uint32_t q = grid_side(S);
                 const float inv = 1.0f / static_cast<float>(S);
-                cut.inner.assign(static_cast<std::size_t>(q + 1) * (q + 1), 0);
-                if (S == 2) {
+                const bool no_centre =
+                    S == 2 && std::ranges::all_of(e, [](const Edge* edge) { return edge->segments == 2; });
+                if (!no_centre) cut.inner.assign(static_cast<std::size_t>(q + 1) * (q + 1), 0);
+                if (no_centre) {
+                    // Four triangles between the corners and the sides' middles.
+                } else if (S == 2) {
                     const float third = 1.0f / 3.0f;
                     cut.inner[0] = make_vertex(third, third, third, patch(third, third, third));
                 } else {
