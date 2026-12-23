@@ -26,7 +26,8 @@ ActorMeshPlan plan_actor_mesh(const assets::CharacterMesh& mesh) {
     return plan;
 }
 
-ActorReadTexture read_actor_texture(const assets::CharacterLibrary& library, const ActorTextureRef& ref, bool stream) {
+ActorReadTexture read_actor_texture(const assets::CharacterLibrary& library, const ActorTextureRef& ref, bool stream,
+                                    bool gpu_mips) {
     ActorReadTexture t;
     {
         assets::CharacterLookups rec; // what the image depends on, for the next zone (ActorRenderer::adopt)
@@ -53,7 +54,7 @@ ActorReadTexture read_actor_texture(const assets::CharacterLibrary& library, con
     t.use = ref.map ? TextureUse::Data : ref.use;
     // UploadBatch::texture's CPU half, here: on the worker, the decoding and the mips stay off the main thread.
     if (t.image)
-        if (auto prepared = prepare_texture_image(*t.image, t.use)) {
+        if (auto prepared = prepare_texture_image(*t.image, t.use, gpu_mips)) {
             t.image = std::move(prepared);
             t.use = TextureUse::Data;
         }
@@ -63,7 +64,7 @@ ActorReadTexture read_actor_texture(const assets::CharacterLibrary& library, con
 ActorDressing dress_actor_look(const assets::CharacterLibrary& library,
                                std::shared_ptr<const assets::CharacterModel> model, const game::Appearance& appearance,
                                std::shared_ptr<TextureClaims> claims,
-                               std::shared_ptr<const assets::CharacterMesh> cached, bool stream) {
+                               std::shared_ptr<const assets::CharacterMesh> cached, bool stream, bool gpu_mips) {
     core::profile::Steps steps;
     steps.next("character dress");
     ActorDressing d;
@@ -91,12 +92,12 @@ ActorDressing dress_actor_look(const assets::CharacterLibrary& library,
     for_each_actor_texture(*d.plan, need);
     // All claimed before the first is read (ClaimHold::claim_all): other jobs run beside this one.
     for (const std::size_t i : d.held.claim_all(keys))
-        d.plan->textures.emplace(std::move(keys[i]), read_actor_texture(library, *refs[i], stream));
+        d.plan->textures.emplace(std::move(keys[i]), read_actor_texture(library, *refs[i], stream, gpu_mips));
     return d;
 }
 
 ActorDressing fetch_actor_textures(const assets::CharacterLibrary& library, ActorDressing d,
-                                   const std::vector<ActorTextureRef>& refs, bool stream) {
+                                   const std::vector<ActorTextureRef>& refs, bool stream, bool gpu_mips) {
     const core::profile::Zone timed("character textures again");
     std::vector<std::string> keys;
     keys.reserve(refs.size());
@@ -105,7 +106,7 @@ ActorDressing fetch_actor_textures(const assets::CharacterLibrary& library, Acto
     // look waited for it long enough, or it was free a moment ago. Whichever is installed first gets the slot.
     d.held.claim_all(keys);
     for (std::size_t i = 0; i < refs.size(); ++i)
-        d.plan->textures.emplace(std::move(keys[i]), read_actor_texture(library, refs[i], stream));
+        d.plan->textures.emplace(std::move(keys[i]), read_actor_texture(library, refs[i], stream, gpu_mips));
     return d;
 }
 
@@ -127,8 +128,9 @@ void ActorLooks::request(std::uint32_t id, const std::shared_ptr<const assets::C
     if (!queue_) start({});
     // The job holds its own references (the library, the model, the claims), never the renderer's.
     queue_->submit(id, model, appearance,
-                   [library = library_, model, appearance, claims = claims_, cached, stream = stream_] {
-                       return dress_actor_look(*library, model, appearance, claims, cached, stream);
+                   [library = library_, model, appearance, claims = claims_, cached, stream = stream_,
+                    gpu_mips = gpu_mips_] {
+                       return dress_actor_look(*library, model, appearance, claims, cached, stream, gpu_mips);
                    },
                    priority);
 }
@@ -173,8 +175,8 @@ ActorLooks::Step ActorLooks::textures_ready(std::uint32_t id, ActorDressing& d, 
         refs.insert(refs.end(), std::make_move_iterator(missing.claimed.begin()),
                     std::make_move_iterator(missing.claimed.end()));
     queue_->redo(id, [library = library_, look = std::make_shared<ActorDressing>(std::move(d)), refs = std::move(refs),
-                      stream = stream_] {
-        return fetch_actor_textures(*library, std::move(*look), refs, stream);
+                      stream = stream_, gpu_mips = gpu_mips_] {
+        return fetch_actor_textures(*library, std::move(*look), refs, stream, gpu_mips);
     }, priority);
     return Step::Fetching;
 }

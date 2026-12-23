@@ -36,6 +36,7 @@
 #include "render/actor_constants.h"
 #include "render/actor_draw.h"
 #include "render/actor_lamps.h"
+#include "render/actor_looks.h"
 #include "render/actor_palette.h"
 #include "render/actor_parts.h"
 #include "render/actor_layers.h"
@@ -574,6 +575,7 @@ struct PortableActors::State {
         rhi::Buffer vertices, indices;
         rhi::Texture texture;
         std::uint32_t slot = 0;
+        std::string key; // a look's texture's (ActorTextureRef::key): given back to the claims when it goes
     };
     std::vector<Upload> uploads;
     // Model viewers supply the poses themselves. Keep their texture cache separate from the
@@ -583,12 +585,24 @@ struct PortableActors::State {
         std::unordered_map<std::uint64_t, std::shared_ptr<Geometry>> shapes;
     };
     std::unique_ptr<Viewer> viewer;
+    // The CPU path's own loader and jobs (the OpenGL module).
     Loader loader;
     core::LatestJobs<std::uint32_t, std::shared_ptr<Geometry>> jobs{"actor models"};
+    // The GPU path's looks (render/actor_looks.h, the Vulkan renderer's own jobs, queue and texture claims): each
+    // dressed, planned and its textures read and prepared on a worker, put up here within the frame's budget. The
+    // textures up by key and the geometry by mesh, weak: one goes when the last geometry naming it does.
+    ActorLooks look_jobs;
+    std::unordered_map<std::string, std::weak_ptr<Texture>> resident;
+    std::unordered_map<const assets::CharacterMesh*, std::weak_ptr<Geometry>> geometries;
+    std::unordered_set<std::string> missing_reported; // textures said to be missing, once each
+    double build_budget_ms = kLookBuildBudgetMs;
+    std::uint64_t look_frame = 0; // prepare's count, for a look waiting for a texture (ActorDressing::deferred_frame)
 
     State(Renderer& r, std::shared_ptr<const Library> lib)
-        : renderer(r), library(std::move(lib)), gpu(renderer.draws_actors()) {
+        : renderer(r), library(std::move(lib)), gpu(renderer.draws_actors()), look_jobs(library) {
         loader.gpu = gpu;
+        // The module takes images as they are (rhi::Device::image): every level built on the worker.
+        look_jobs.set_gpu_mips(false);
         if (!gpu) return;
         const std::array<std::byte, 4> pixel{std::byte{0xff}, std::byte{0xff}, std::byte{0xff}, std::byte{0xff}};
         white = renderer.texture(1, 1, pixel);
@@ -597,6 +611,7 @@ struct PortableActors::State {
 
     ~State() {
         jobs.stop();
+        look_jobs.stop();
         renderer.release(positions);
         renderer.release(solid_indices);
         for (const auto& upload : uploads) release(upload);
@@ -611,6 +626,11 @@ struct PortableActors::State {
         if (upload.slot) {
             slots[upload.slot] = white;
             free_slots.push_back(upload.slot);
+        }
+        if (!upload.key.empty()) {
+            // Gone: a look that needs it again has a job read it (TextureClaims::evicted).
+            if (auto* claims = look_jobs.claims()) claims->evicted(upload.key);
+            if (auto it = resident.find(upload.key); it != resident.end() && it->second.expired()) resident.erase(it);
         }
     }
 
@@ -654,13 +674,13 @@ struct PortableActors::State {
         if (shape->installed) return;
         if (shape->cpu) return install_cpu(*shape);
         for (auto& [key, texture] : shape->textures) {
-            (void)key;
             if (!texture || texture->handle.id) continue;
             const auto handle = renderer.image(std::move(texture->pixels));
             texture->handle = handle;
             texture->slot = take_slot(handle);
-            uploads.push_back({texture, {}, {}, handle, texture->slot});
+            uploads.push_back({texture, {}, {}, handle, texture->slot, key});
             texture->pixels = {};
+            if (auto* claims = look_jobs.claims()) claims->installed(key); // up from here on: no job reads it again
         }
         const auto slot = [&](const ActorTextureRef& ref) -> std::uint32_t {
             const auto it = shape->textures.find(ref.key());
@@ -679,6 +699,69 @@ struct PortableActors::State {
         std::vector<std::byte>().swap(shape->vertex_bytes);
         std::vector<std::uint32_t>().swap(shape->indices);
         shape->installed = true;
+    }
+
+    // A finished look's geometry (the GPU path), on the frame's thread: the plan's vertices and parts, and its textures,
+    // each the one up already or the one its job read (one it still misses read here, as ActorRenderer::slot_for
+    // does). Null when its mesh cannot be drawn. Shared by every spawn wearing the same mesh.
+    std::shared_ptr<Geometry> geometry_from(ActorDressing& d) {
+        if (auto known = geometries[d.mesh.get()].lock()) return known;
+        const auto& model = *d.model;
+        const auto& mesh = *d.mesh;
+        if (!d.plan || mesh.indices.empty()) return {};
+        auto result = std::make_shared<Geometry>();
+        result->model = d.model;
+        result->mesh = d.mesh;
+        result->radius = std::max({mesh.held_reach, model.bounding_radius,
+                                   glm::length(glm::max(glm::abs(model.bounds_min), glm::abs(model.bounds_max)))});
+        result->eqg = model.eqg;
+        for (const auto& name : model.bone_names)
+            result->groups.push_back(model.eqg ? game::new_style_bone_group(name) : game::classic_bone_group(name));
+        // Every index within the vertices and every part within the indices: the host checks each part it is given
+        // (Renderer::present), and a mesh that fails is not drawn at all.
+        const auto vertex_count = mesh.vertices.size();
+        if (std::any_of(mesh.indices.begin(), mesh.indices.end(), [&](std::uint32_t i) { return i >= vertex_count; })) {
+            log::warn("character mesh: an index past its {} vertices", vertex_count);
+            return {};
+        }
+        result->plans = std::move(d.plan->parts);
+        std::erase_if(result->plans, [&](const ActorPartPlan& plan) {
+            return !plan.part.index_count ||
+                   std::size_t{plan.part.first_index} + plan.part.index_count > mesh.indices.size();
+        });
+        if (result->plans.empty()) return {};
+        result->vertex_bytes = std::move(d.plan->vertices);
+        result->indices = mesh.indices;
+        const auto add = [&](const ActorTextureRef& ref) {
+            auto key = ref.key();
+            if (result->textures.contains(key)) return;
+            if (auto up = resident[key].lock()) {
+                result->textures.emplace(std::move(key), std::move(up));
+                return;
+            }
+            ActorReadTexture read;
+            if (auto it = d.plan->textures.find(key); it != d.plan->textures.end()) read = std::move(it->second);
+            else read = read_actor_texture(*library, ref, look_jobs.stream(), false);
+            std::shared_ptr<Texture> texture;
+            if (read.image && texture_image_complete(*read.image)) {
+                texture = std::make_shared<Texture>();
+                texture->pixels = std::move(*read.image);
+                resident[key] = texture;
+            } else if (!ref.map && missing_reported.insert(key).second) {
+                log::warn("character texture {}: {}", key, read.error.empty() ? "missing or unreadable" : read.error);
+            }
+            result->textures.emplace(std::move(key), std::move(texture));
+        };
+        for (const auto& plan : result->plans) {
+            for (const auto& frame_texture : plan.frames) add(frame_texture);
+            add(plan.normal);
+            add(plan.rough);
+            for (const auto* ref : {&plan.texture2, &plan.native_normal, &plan.auxiliary_surface, &plan.coverage,
+                                    &plan.secondary})
+                if (*ref) add(**ref);
+        }
+        geometries[d.mesh.get()] = result;
+        return result;
     }
 
     void set_zone_lights(std::span<const assets::PointLight> lights) {
@@ -703,25 +786,71 @@ struct PortableActors::State {
         lamp_shadows.assign(zone_lights.size(), kNoLampShadow);
     }
 
+    // The GPU path: `id`'s finished look (ActorLooks::ready), if it has one, as Vulkan's ActorRenderer::prepare_spawns
+    // takes it. The first subscriber puts it up when the budget allows (`may_start`) and its textures are there or are
+    // being read (ActorLooks::textures_ready); every spawn wearing it then becomes its `pending` geometry, which the
+    // caller makes current. `installed`, `dressing`: the frame's installs so far and their time.
+    void take_look(std::uint32_t id, Actor& actor, core::JobPriority priority, bool may_start, bool& installed,
+                   std::chrono::steady_clock::duration& dressing) {
+        auto& ready_looks = look_jobs.ready();
+        const auto r = ready_looks.find(id);
+        if (r == ready_looks.end()) return;
+        const auto result = r->second; // the queue's, shared with every subscriber
+        auto& d = *result;
+        std::shared_ptr<Geometry> shape; // held here: the geometry map's entry is weak
+        if (!d.applied && may_start && d.deferred_frame != look_frame) {
+            const auto installed_key = [this](const std::string& key) {
+                const auto it = resident.find(key);
+                return it != resident.end() && !it->second.expired();
+            };
+            if (look_jobs.textures_ready(id, d, priority, look_frame, installed_key) != ActorLooks::Step::Install) return;
+            const auto installing = std::chrono::steady_clock::now();
+            shape = geometry_from(d);
+            if (shape) install(shape);
+            d.applied = true;
+            d.plan.reset();
+            d.held = {};
+            dressing += std::chrono::steady_clock::now() - installing;
+            installed = true;
+        }
+        if (!d.applied) return;
+        // Installed (or not drawable): every spawn wearing it takes it, even past the budget.
+        if (!shape) shape = geometries[d.mesh.get()].lock();
+        look_jobs.cancel(id);
+        if (shape) actor.pending = std::move(shape);
+        else actor.geometry.reset();
+    }
+
     void prepare(const game::WorldState& world, std::uint32_t hidden, const glm::vec3& camera, double seconds,
                  std::uint32_t ms) {
         tables = world.height_tables;
         models.poll();
         auto skip = [&](std::uint32_t id) { return id == hidden || (hidden_ids && hidden_ids->contains(id)); };
+        const auto cancel = [&](std::uint32_t id) {
+            if (gpu) look_jobs.cancel(id);
+            else jobs.cancel(id);
+        };
         std::erase_if(actors, [&](const auto& entry) {
             if (!skip(entry.first) && world.spawns.contains(entry.first)) return false;
-            jobs.cancel(entry.first);
+            cancel(entry.first);
             return true;
         });
-        for (auto& [id, result] : jobs.take()) {
-            auto& actor = actors.at(id);
-            actor.loading = false;
-            actor.pending = std::move(result);
-            if (!actor.pending) actor.geometry.reset();
+        ++look_frame;
+        if (gpu) {
+            look_jobs.poll(); // the looks the workers finished: installed below within the budget
+        } else {
+            for (auto& [id, result] : jobs.take()) {
+                auto& actor = actors.at(id);
+                actor.loading = false;
+                actor.pending = std::move(result);
+                if (!actor.pending) actor.geometry.reset();
+            }
         }
 
         using Clock = std::chrono::steady_clock;
-        const auto deadline = Clock::now() + std::chrono::milliseconds(4);
+        const auto deadline =
+            Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(
+                               gpu ? build_budget_ms : kLookBuildBudgetMs));
         bool installed = false;
         Clock::duration dressing{}; // the new appearances' uploads (install), as ActorRenderer's "actors new appearances"
         ready = true;
@@ -737,7 +866,7 @@ struct PortableActors::State {
             const bool clipped = clip > 0 && distance > clip;
             if (!choice || !choice->model || clipped) {
                 if (!choice && !clipped) ready = false;
-                if (actors.erase(id)) jobs.cancel(id);
+                if (actors.erase(id)) cancel(id);
                 continue;
             }
             auto [it, added] = actors.try_emplace(id);
@@ -752,7 +881,8 @@ struct PortableActors::State {
                 actor.incarnation = s.incarnation;
                 actor.look = look;
                 actor.loading = true;
-                jobs.submit(id, [this, look, model = choice->model]() -> std::shared_ptr<Geometry> {
+                if (gpu) look_jobs.request(id, choice->model, look.appearance, priority, nullptr);
+                else jobs.submit(id, [this, look, model = choice->model]() -> std::shared_ptr<Geometry> {
                     try {
                         return loader.prepare(*library, model, look);
                     } catch (const std::exception& e) {
@@ -764,6 +894,7 @@ struct PortableActors::State {
                     }
                 }, priority);
             }
+            if (gpu) take_look(id, actor, priority, !installed || Clock::now() < deadline, installed, dressing);
             if (actor.pending && (!installed || actor.pending->installed || Clock::now() < deadline)) {
                 const auto installing = Clock::now();
                 install(actor.pending);
@@ -776,6 +907,7 @@ struct PortableActors::State {
                 actor.geometry = std::move(actor.pending);
                 installed = true;
             }
+            if (gpu) actor.loading = look_jobs.pending(id, priority);
             if (actor.loading || actor.pending) ready = false;
             if (!actor.geometry) continue;
             // Advance even off camera. Picking and a ship's deck query this pose when no GPU work is needed.
@@ -792,6 +924,7 @@ struct PortableActors::State {
             release(item);
             return true;
         });
+        std::erase_if(geometries, [](const auto& entry) { return entry.second.expired(); });
     }
 
     void animate(Actor& actor, std::uint32_t id, const game::Spawn& s, const game::WorldState& world, double seconds,
@@ -1496,6 +1629,12 @@ std::size_t PortableActors::instances() const { return state_->count; }
 void PortableActors::wait_idle() {
     state_->models.wait_idle();
     state_->jobs.wait_idle();
+    state_->look_jobs.wait_idle();
+}
+
+void PortableActors::set_dressing_behind_loading_screen(bool behind) {
+    state_->build_budget_ms = behind ? kLoadingLookBuildBudgetMs : kLookBuildBudgetMs;
+    state_->look_jobs.set_helpers(behind);
 }
 
 } // namespace hailstone::render

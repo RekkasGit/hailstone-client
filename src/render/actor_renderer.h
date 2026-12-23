@@ -149,12 +149,12 @@ public:
     // 30 ms each in a busy zone); the main thread applies the finished ones in prepare_spawns, putting their meshes
     // and textures up for the GPU. The time a frame may spend applying them, in milliseconds; the rest wait for the
     // next frame (drawn as they were). The first one of a frame is always applied. 4 ms: a quarter of a 60 Hz frame.
-    static constexpr double kBuildBudgetMs = 4.0;
+    static constexpr double kBuildBudgetMs = kLookBuildBudgetMs; // render/actor_looks.h
     // Behind the loading screen nobody sees the frame that builds them, so a crowd is dressed in a few. 100 ms keeps
     // the loading screen's bar moving about ten times a second, while the rest of each frame (about 10 to 20 ms in the
     // bazaar) stays a small part of the time. The bazaar's 327 appearances took 12 frames of 32 each, up to 800 ms a
     // frame.
-    static constexpr double kLoadingBuildBudgetMs = 100.0;
+    static constexpr double kLoadingBuildBudgetMs = kLoadingLookBuildBudgetMs;
     void set_build_budget_ms(double ms) { build_budget_ms_ = ms; }
     // Behind the loading screen (`loading`) some of the frame's workers build appearances too (dress_helper_count of
     // core::workers). In play only the worker thread does, so they never take a worker from the frame.

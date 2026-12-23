@@ -61,6 +61,10 @@ public:
     void set_camera_view(const glm::mat4& view);
     void set_player_motion(const PlayerMotion& motion);
     std::optional<bool> jump_animation_playing(std::uint32_t id) const;
+    // Behind the loading screen (`behind`): looks are put up within render::kLoadingLookBuildBudgetMs a frame, and
+    // some of the frame's workers dress beside the queue's own thread, as with render::ActorRenderer (the GPU path's
+    // looks, render/actor_looks.h).
+    void set_dressing_behind_loading_screen(bool behind);
 
     void poll_models(const std::shared_ptr<const game::HeightTables>& tables);
     std::optional<ActorModelQueue::Choice> request_model(const game::Spawn& spawn,

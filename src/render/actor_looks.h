@@ -71,8 +71,10 @@ std::vector<BoneBox> actor_equipment_boxes(const assets::CharacterMesh& mesh);
 // The mesh's plan, without textures (ActorMeshPlan::textures empty).
 ActorMeshPlan plan_actor_mesh(const assets::CharacterMesh& mesh);
 // Reads a texture through the library's thread-safe calls (any thread). `stream`: a texture pack's images are read by
-// detail (render/zone_texture_stream.h), their finer levels left in ActorReadTexture::source.
-ActorReadTexture read_actor_texture(const assets::CharacterLibrary& library, const ActorTextureRef& ref, bool stream);
+// detail (render/zone_texture_stream.h), their finer levels left in ActorReadTexture::source. `gpu_mips`: a colour
+// image the GPU can build its own chain for keeps one level (prepare_texture_image); without, every level is built.
+ActorReadTexture read_actor_texture(const assets::CharacterLibrary& library, const ActorTextureRef& ref, bool stream,
+                                    bool gpu_mips = true);
 
 // fn(ref) for every texture the plan's parts name; one named twice comes twice.
 template <class Fn>
@@ -94,10 +96,18 @@ void for_each_actor_texture(const ActorMeshPlan& plan, Fn&& fn) {
 ActorDressing dress_actor_look(const assets::CharacterLibrary& library,
                                std::shared_ptr<const assets::CharacterModel> model, const game::Appearance& appearance,
                                std::shared_ptr<TextureClaims> claims,
-                               std::shared_ptr<const assets::CharacterMesh> cached, bool stream);
+                               std::shared_ptr<const assets::CharacterMesh> cached, bool stream, bool gpu_mips = true);
 // The worker's job for a look that misses textures: reads `refs` into its plan.
 ActorDressing fetch_actor_textures(const assets::CharacterLibrary& library, ActorDressing d,
-                                   const std::vector<ActorTextureRef>& refs, bool stream);
+                                   const std::vector<ActorTextureRef>& refs, bool stream, bool gpu_mips = true);
+
+// How long a frame may spend putting finished looks up (both renderers): a look past it waits for the next frame
+// (drawn as it was), and the first one of a frame is always put up. 4 ms: a quarter of a 60 Hz frame. Behind the
+// loading screen nobody sees the frame that builds them, so a crowd is dressed in a few: 100 ms keeps the loading
+// screen's bar moving about ten times a second, while the rest of each frame (about 10 to 20 ms in the bazaar) stays
+// a small part of the time. The bazaar's 327 appearances took 12 frames of 32 each, up to 800 ms a frame.
+inline constexpr double kLookBuildBudgetMs = 4.0;
+inline constexpr double kLoadingLookBuildBudgetMs = 100.0;
 
 // The looks a renderer asks for and their jobs: the queue, its worker (started on first use) and helpers, the
 // texture claims, and what a finished look does about textures it still misses.
@@ -115,6 +125,9 @@ public:
     // Texture packs' images read by detail from now on (see read_actor_texture).
     void set_stream(bool stream) { stream_ = stream; }
     bool stream() const { return stream_; }
+    // Whether the GPU builds a plain colour image's chain (see read_actor_texture); a module that takes images as
+    // they are (rhi::Device::image) needs every level built: false.
+    void set_gpu_mips(bool gpu_mips) { gpu_mips_ = gpu_mips; }
 
     // The queue is made by the first request; `seed` is called then, with the new claims, to mark the textures the
     // renderer has up already (kept from the last zone).
@@ -145,6 +158,9 @@ public:
     void set_helpers(bool loading);
     // Stops the queue (waiting for the appearance being built) and forgets what it finished.
     void stop();
+    void wait_idle() { // tests: returns once the queue's own thread has nothing left
+        if (queue_) queue_->wait_idle();
+    }
     // The texture claims (null before start, or after drop_claims): the renderer marks a texture installed when it
     // has its slot, evicted when it frees it.
     TextureClaims* claims() { return claims_.get(); }
@@ -165,6 +181,7 @@ private:
 
     std::shared_ptr<const assets::CharacterLibrary> library_;
     bool stream_ = false;
+    bool gpu_mips_ = true;
     unsigned helpers_ = 0;
     std::shared_ptr<TextureClaims> claims_;
     Ready ready_;

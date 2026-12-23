@@ -391,6 +391,7 @@ void ClientApp::update_zone_environment_emitters() {
 }
 
 void ClientApp::set_dressing_behind_loading_screen(bool behind) {
+    if (portable_actors_) portable_actors_->set_dressing_behind_loading_screen(behind);
     if (!actor_renderer_) return;
     using render::ActorRenderer;
     actor_renderer_->set_build_budget_ms(behind ? ActorRenderer::kLoadingBuildBudgetMs : ActorRenderer::kBuildBudgetMs);

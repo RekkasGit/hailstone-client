@@ -106,7 +106,7 @@ What it leaves out or does more simply:
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground (footprints, ripples: the client writes them, the module draws none) or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No 3D item previews. Nameplates are hidden by the cached line of sight, not by depth. The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
-| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The zone is culled on the CPU alone, without Vulkan's GPU visibility culling, and without texture streaming (every texture whole); characters animate at full rate however far (no animation detail by distance), and those wholly behind a wall are drawn (no depth tiles, `render/depth_tiles.h`). A sun cascade where only plants sway is drawn every frame, not every few. The characters' looks are loaded by `render/portable_actors.cpp`'s own single-thread loader, not Vulkan's appearance jobs. Back faces are culled per draw as with Vulkan (the zone's runs, the characters' and objects' parts) |
+| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The zone is culled on the CPU alone, without Vulkan's GPU visibility culling, and without texture streaming (every texture whole); characters animate at full rate however far (no animation detail by distance), and those wholly behind a wall are drawn (no depth tiles, `render/depth_tiles.h`). A sun cascade where only plants sway is drawn every frame, not every few. Back faces are culled per draw as with Vulkan (the zone's runs, the characters' and objects' parts) |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
 (docs/research/device-loss.md). The exceptions are each frame's own buffers (`rhi::BufferKind::FrameVertex` and
@@ -1068,13 +1068,17 @@ a debugger, `top -H` and `perf` show. The main thread keeps the process's.
   mesh is dressed and planned as the shaders take it (vertices, parts, equipment and bone boxes) and the textures its
   parts name are read and prepared, each by one job; the queue, its helpers, the claims and what a finished look does
   about a texture it still misses (below) are there too. The renderer says which textures it has up and installs a
-  finished look's plan: Vulkan's `render::ActorRenderer` uses it; `render::PortableActors` (Direct3D 12, OpenGL) still
-  has its own loader (docs/todo.md, "Direct3D 12: parity with Vulkan").
+  finished look's plan. Both renderers use it: Vulkan's `render::ActorRenderer`, and `render::PortableActors` for a
+  module that draws `rhi::Actors` (Direct3D 12), which turns a finished plan into its geometry and uploads it, keeping
+  the textures up by key (weak: one goes, and is given back to the claims, when no geometry names it) and builds every
+  mip level on the worker (`ActorLooks::set_gpu_mips(false)`). The CPU-skinned path (OpenGL) and the model viewers
+  keep `PortableActors`' own loader.
 - **Appearances behind the loading screen** (Vulkan, `render::ActorDressQueue`): half of the workers, at most 3, take jobs
   beside the queue's own thread (`render::dress_helper_count`: none with one worker). Dressing itself stays one at a
   time (the character library's mutex); reading, decoding and the mips run side by side. In play there are no
   helpers, so no worker is missing from a frame. They are put up in the spawns' order, whichever finishes first.
-  Direct3D 12 and OpenGL (`render::PortableActors`) keep their one thread.
+  Direct3D 12 (`render::PortableActors`) does the same, with the same budgets (`render::kLoadingLookBuildBudgetMs`);
+  OpenGL's CPU-skinned path keeps its one thread.
 - **A look's textures in play** (Vulkan, `render::dress_step`): each texture is read by the job that claimed it first
   (`render::TextureClaims`). A look replaced or dropped while it is made gives its claims back before that
   thread's next job starts. A finished look that still misses a texture waits up to 30 frames for the job that has it. When nobody has
