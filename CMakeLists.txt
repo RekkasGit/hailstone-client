@@ -27,9 +27,13 @@ if(APPLE)
   set(CMAKE_SHARED_MODULE_SUFFIX ".dylib")
 endif()
 
-# A browser runs one program: every library is linked into it, the shared ones too.
+# A browser runs one program: every library is linked into it, the shared ones too. Only the plugins are files of their
+# own, WebAssembly side modules (docs/web.md "Plugins").
 if(EMSCRIPTEN)
   set_property(GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS FALSE)
+  set(CMAKE_SHARED_MODULE_SUFFIX ".wasm")
+  set(CMAKE_SHARED_MODULE_CREATE_C_FLAGS "-sSIDE_MODULE=1 -pthread -fwasm-exceptions")
+  set(CMAKE_SHARED_MODULE_CREATE_CXX_FLAGS "-sSIDE_MODULE=1 -pthread -fwasm-exceptions")
   set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
   add_compile_options(-pthread -fwasm-exceptions -msimd128)
   # The shared classes name Vulkan's handles. On a 32-bit target those are integers unless asked for as pointers.
@@ -1221,6 +1225,9 @@ if(EXISTS ${HAILSTONE_TREE_DIR} AND NOT IS_DIRECTORY ${HAILSTONE_TREE_DIR})
 endif()
 
 # The example compiled plugin (plugins/example): plain C against sdk/hailstone_plugin.h, in build/hailstone/plugins.
+if(EMSCRIPTEN)
+  set_property(GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS TRUE) # for the plugins below alone
+endif()
 add_library(MQ2Example MODULE plugins/example/MQ2Example.c)
 target_include_directories(MQ2Example PRIVATE sdk)
 set_target_properties(MQ2Example PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY ${HAILSTONE_TREE_DIR}/plugins$<0:>
@@ -1264,6 +1271,9 @@ set(HAILSTONE_TRIUNE_TESTS)
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/plugins/projecttriune/CMakeLists.txt)
   add_subdirectory(plugins/projecttriune)
   set(HAILSTONE_HAS_TRIUNE ON)
+endif()
+if(EMSCRIPTEN)
+  set_property(GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS FALSE)
 endif()
 
 add_executable(hailstone src/app/main.cpp src/app/client_app.cpp src/app/client_app_ui.cpp src/app/client_app_draw.cpp src/app/target_ring.cpp src/app/client_app_input.cpp src/app/client_app_testdrive.cpp src/app/client_app_pick.cpp src/app/client_app_iso.cpp src/app/client_app_items.cpp src/app/client_app_player.cpp src/app/client_app_zone.cpp src/app/client_app_device.cpp src/app/client_app_pregame.cpp src/app/client_app_options.cpp src/app/client_app_commands.cpp src/app/client_app_info.cpp src/app/client_app_web.cpp src/app/client_app_login.cpp src/app/client_app_gamepad.cpp src/app/client_app_bugreport.cpp src/app/client_app_update.cpp src/app/client_app_addons.cpp src/app/client_app_server_index.cpp src/app/client_app_addon_upscaler.cpp src/app/client_app_perf_gather.cpp src/app/input_script.cpp src/app/model_viewer.cpp src/app/model_viewer_vulkan.cpp src/app/portable_model.cpp src/app/model_batch.cpp src/app/model_batch_spells.cpp ${HAILSTONE_WIN_MANIFEST} ${HAILSTONE_WIN_CLIENT_RESOURCES})
@@ -1427,6 +1437,9 @@ if(NOT APPLE)
     if(EMSCRIPTEN)
       add_library(hailstone_opengl STATIC src/render/opengl/backend.cpp) # no modules in a browser: linked in
       target_link_libraries(hailstone PRIVATE hailstone_opengl)
+      # It takes the addresses of functions written in JavaScript (GL's), which a program that loads plugins has no
+      # fixed place for.
+      set_target_properties(hailstone_opengl PROPERTIES POSITION_INDEPENDENT_CODE ON)
     else()
       add_library(hailstone_opengl MODULE src/render/opengl/backend.cpp)
     endif()

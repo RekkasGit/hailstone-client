@@ -1164,7 +1164,7 @@ For API searches, compatibility checks and callback profiles see [developer tool
 ### Building a plugin
 
 A plugin is a `.dll`, `.so` or `.dylib` built against `sdk/hailstone_plugin.h`, a plain C interface that works with
-any compiler. It follows MacroQuest's plugin shape: export the callbacks you need and use the MQ-style helpers.
+any compiler (in the browser build a `.wasm`, by the client's own Emscripten: docs/web.md "Plugins"). It follows MacroQuest's plugin shape: export the callbacks you need and use the MQ-style helpers.
 
 On macOS the client loads only `.dylib`; CMake names a `MODULE` library `.so` there, so set
 `CMAKE_SHARED_MODULE_SUFFIX` to `.dylib` (or the target's `SUFFIX`).

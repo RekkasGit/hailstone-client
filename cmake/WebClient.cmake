@@ -17,6 +17,11 @@ target_link_options(hailstone PRIVATE -pthread -fwasm-exceptions
   -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=2MB
   -sEXPORTED_RUNTIME_METHODS=callMain,HEAP32,wasmMemory -sINVOKE_RUN=0 -sEXIT_RUNTIME -sJSPI
   -Wno-pthreads-mem-growth)
+# Compiled plugins are loaded at run time and use the program's C and C++ libraries. Which parts is not known here, so
+# all of both stays in (MAIN_MODULE=1).
+set(web_plugin_loading ${PROJECT_SOURCE_DIR}/src/platform/web/plugin_loading.js)
+target_link_options(hailstone PRIVATE -sMAIN_MODULE=1 -Wno-experimental "SHELL:--js-library ${web_plugin_loading}")
+set_property(TARGET hailstone APPEND PROPERTY LINK_DEPENDS ${web_plugin_loading})
 foreach(folder ui icons pictures flora fonts)
   target_link_options(hailstone PRIVATE "SHELL:--preload-file ${PROJECT_SOURCE_DIR}/${folder}@/hailstone/${folder}")
 endforeach()

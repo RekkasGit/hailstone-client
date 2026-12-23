@@ -3,7 +3,7 @@
 This is an experiment. It logs in and plays in Chromium on Linux, against a stock EQEmu server; no other browser or
 system has been tried. Tested with Emscripten 7.0.5. The whole client compiles to 32-bit WebAssembly with at most 4 GB of memory.
 
-Not there: compiled plugins, the in-game browser window, headless boxes, updates and add-on downloads (they need
+Not there: the in-game browser window, headless boxes, updates and add-on downloads (they need
 libcurl; the site serves the version it has), and saved passwords (there is no system keyring).
 
 ## What works
@@ -51,6 +51,42 @@ python3 web/serve.py build-web/web
 
 The build produces `hailstone-client.mjs` and copies the page files into `build-web/web`. The CMake step checks
 that Emscripten has `system/lib/wasmfs/backend.h`; without it the configure fails.
+
+## Plugins
+
+The client loads compiled plugins as WebAssembly side modules: `plugins/<name>/<name>.wasm` in its data folder, which
+is the browser's private storage. Consent, capabilities and server rules are the desktop's (docs/plugins.md). There is
+no way yet for a player to put one there: add-on downloads are missing, and the page has no upload. `drive.mjs --plugin`
+does it for tests.
+
+The build makes the example and any plugin cloned into `plugins/` (`ninja -C build-web MQ2Example nms`). By hand:
+
+```sh
+em++ -std=c++20 -O2 -fPIC -fvisibility=hidden -pthread -fwasm-exceptions -msimd128 -Isdk \
+  -sSIDE_MODULE=1 my_plugin.cpp -o my_plugin.wasm
+```
+
+- **The same Emscripten.** A plugin has no C or C++ library of its own; it uses the client's. `HAILSTONE_PLUGIN` exports
+  the version it was built with, and the client refuses any version but its own.
+- **`-pthread` and `-fwasm-exceptions`** are the client's too. Without the first the plugin does not load.
+- **`-fvisibility=hidden`.** Emscripten has one table for the exported data of all loaded modules, and the first
+  definition of a name stays in it, even after its plugin is unloaded. Two plugins that export a variable of the same
+  name would share one. The SDK hides `host` itself.
+- **Unloading** frees nothing: the browser keeps the module, and the same file loaded again keeps the values its
+  variables had. Set them in `InitializePlugin`. A changed file is a new module.
+- A crash in a plugin (a bad address, a call through a wrong function type) ends the client, as on the desktop.
+- .NET (HSMono) and upscalers do not work here.
+
+How it is built: the client links with `-sMAIN_MODULE=1`, which keeps all of the C and C++ libraries in for plugins not
+known at the build. Emscripten calls this experimental together with threads. `src/platform/web/plugin_loading.js`
+replaces two of its functions; read it before moving to another Emscripten, then run:
+
+```sh
+web/tests/plugins.sh build-web --gpu --game <game folder> --arg --host --arg <test server> ...
+```
+
+It loads two good plugins and three bad ones (an undefined symbol, no threads, another Emscripten) and checks what
+the client says of each.
 
 ## The page's address
 
@@ -147,6 +183,7 @@ Options:
 | `--arg <word>` (repeated) | (none) | Extra command-line words for the client. |
 | `--keys <string>` | (none) | Characters; each is pressed and released with a 2 s gap. |
 | `--do <step>` (repeated) | (none) | After the frame rate: `wait:<seconds>`, `fps:<seconds>` (the frame rate meanwhile, in `stepRates`), `sound:<seconds>` (the loudest sample meanwhile, in `sound`), `gateway:stop` (ends the gateway), `gateway:start` (starts it again), `hide:<seconds>` (another tab in front; the frame rate meanwhile, in `evals`), `trace:<seconds>,<path>` (what Chromium's processes do, for ui.perfetto.dev), `resize:<w>,<h>`, `reload:<seconds>`, `button:<selector>` (on the page), `clipboard:<text>` (without one: its text, in `evals`), `eval:<JavaScript>` (its value, in `evals`), `click:<x>,<y>`, `rclick:<x>,<y>`, `drag:<x>,<y>,<x>,<y>` (right button), `wheel:<pixels>`, `text:<characters>`, `key:<name>`, `hold:<name>,<seconds>`, `ctrl:<letter>`, `shot:<path>`. |
+| `--plugin <dir>` (repeated) | (none) | Copies the folder into the client's `plugins/` before it starts. |
 | `--handle` | off | Pick the folder as Chromium's folder dialog does, not through the file input. Headless Chromium cannot show the permission question that comes after a reload. |
 | `--dialog <n>` | `0` | Seconds the "leave the page?" question stays open before it is agreed to. |
 | `--gateway-port <n>` | a free one | The gateway's port. |
