@@ -612,6 +612,7 @@ void ClientApp::reload_server_files(bool at_login) {
         sound_events_ = std::make_unique<SoundEvents>(*audio_, game_);
         if (at_login) audio_->music_selection(audio::kMusicLogin, pregame_music_);
     }
+    models_ahead_.stop(); // reads the archives too
     characters_.clear(); // global_chr.s3d and the other global archives, the EQG models, the appearance tables
     actor_kept_.reset(); // the meshes and textures read from them
     if (world_objects_) world_objects_->reset_game_files();
@@ -725,6 +726,9 @@ void ClientApp::back_to_login(std::string message, bool is_error) {
 }
 
 void ClientApp::leave_character() {
+    // Nobody goes to the zone announced any more.
+    models_ahead_.request_stop();
+    characters_.drop_prepared();
     // The character's UI settings are saved and let go: the next login's character writes its own, never these.
     if (actions_ui_) {
         actions_ui_->save_character(); // its hot buttons' last changes (ActionsUi::save_if_due)
@@ -1376,6 +1380,7 @@ void ClientApp::update_connection() {
     case S::Idle:
         break;
     }
+    if (auto z = conn_->take_announced_zone()) zone_announced(*z); // after the switch: the last zone is let go of there
     if (auto z = conn_->take_zone_to_load()) {
         // A box shown that changes zones: its body is the box's until it stands in the next one (its own state's
         // box_moves); this window takes it again from there, not from where it was in the last zone.

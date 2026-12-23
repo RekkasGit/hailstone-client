@@ -2301,6 +2301,24 @@ same spawn still plays the fall even if its model changes.
 A look no spawn has worn for five minutes is freed, with the GPU buffers and texture slots no surviving model
 references (`render/look_eviction.h`), so a hub's comings and goings do not keep every look until the zone changes.
 
+#### Loading screen: models ahead
+
+A zone's character models are built one at a time, and an appearance waits for its model. When the server agrees to a
+zone change it still takes about two seconds to move the player, with the last zone gone and the processor idle.
+The models are built then (`display.models_ahead`, on by default; `assets/models_ahead.h`):
+
+- which ones: those worn at the last visits, from `cache/models/<server>/<zone>.txt`. It holds model codes (`HUM`) and
+  how many visits ago each was worn, nothing about who wore them. A code not worn for three visits leaves the list.
+  Without a list (the first visit, or a damaged file) nothing is built ahead;
+- once the last zone is unloaded, the next zone's character library is made
+  (`CharacterArchiveCache::prepare`) and one thread builds the list. It stops when the zone's renderer is made: from
+  there the spawns ask for what is missing;
+- when the loading screen goes, models nobody wore are dropped and the list is written again. The log says
+  `models ahead: N of M were there, K not worn`.
+
+OP_NewZone may name another zone: the library made ahead is then dropped and the load is the usual one. The models and
+appearances are the same as without it.
+
 #### Loading screen: settling behind it
 
 So after the zone-in (`OP_ClientReady` sent) the game runs and draws as usual behind the loading screen
@@ -4699,6 +4717,7 @@ labels.
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
+| `display.models_ahead` | 0, 1 | 1 | a zone's character models of the last visits built while the server moves the player (Models ahead); next zone change |
 | `display.smooth_ground` | 0, 1 | 1 | classic zone's ground drawn smooth and curved (Smoothed ground); zone load; viewer `--no-smooth-ground` |
 | `display.tree_detail` | 50 to 200 | 100 | how far replacement models (generated trees) keep nearer levels of detail, % of their own distances (Tree Detail Distance); viewer `--tree-detail` |
 | `display.target_ring_cues` | 0, 1 | 1 | target ring's sweep on a new target, pulse while attacking (Target Ring Cues; The target ring) |

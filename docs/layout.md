@@ -187,7 +187,9 @@ hailstone/
                              the compiled Vulkan pipelines, cache/navmesh/<server>/<zone>.navmesh the zones'
                              navigation meshes (docs/navigation.md), cache/terrain/<server>/<zone>.bin the land's
                              worn terrain round a zone (docs/graphics.md "Horizon hills"; the viewer's under
-                             cache/terrain/viewer/), cache/box/<server>/ a running box set's status and command files
+                             cache/terrain/viewer/), cache/models/<server>/<zone>.txt the
+                             character models worn there last (docs/graphics.md "Models ahead"),
+                             cache/box/<server>/ a running box set's status and command files
                              ("Box sets" below), cache/asset_folder_hashes.txt the asset folder's file hashes for every
                              server ("Server files" below). Up to 0.7 the neighbour zones, the world atlas and the distant
                              copies kept cache/horizon/, cache/atlas/ and cache/proxies/ here; nothing reads them

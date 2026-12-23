@@ -936,6 +936,18 @@ public:
     // Builds (and caches) a model; nullptr when the code has no skeletal
     // actor or the actor is malformed (logged once).
     std::shared_ptr<const CharacterModel> model(std::string_view code) const;
+    // Models built before a spawn asks for them (assets/models_ahead.h). build_ahead builds and caches one that is
+    // not here yet, without counting it as worn: model() does that when a spawn first asks. finish_ahead, once the
+    // zone's spawns have their models, lets go of those nobody asked for, except what the last zone had already
+    // (the shared cache drops that at the next zone change, as ever).
+    void build_ahead(std::string_view code) const;
+    struct AheadUse {
+        std::size_t worn = 0;   // built ahead and worn
+        std::size_t unworn = 0; // built ahead and let go
+    };
+    AheadUse finish_ahead() const;
+    // The codes of the models handed out so far, sorted.
+    std::vector<std::string> worn_models() const;
     // Builds a model without the cache; throws std::runtime_error with the reason.
     CharacterModel build(std::string_view code) const;
 
@@ -1079,9 +1091,11 @@ private:
     struct Lock : core::profile::LockGuard<std::recursive_mutex> {
         explicit Lock(std::recursive_mutex& mutex) : LockGuard(mutex, "wait for the character library") {}
     };
+    enum class Ahead : std::uint8_t { No, Unworn, Worn }; // whether build_ahead made it, and a spawn asked since
     struct CachedModel {
         std::shared_ptr<const CharacterModel> value;
         CharacterLookups::Names lookups;
+        Ahead ahead = Ahead::No;
         // Maximum origin distance and stretch per bone. Built under the library lock on first equipment.
         std::vector<glm::vec2> reach{};
     };
@@ -1206,6 +1220,11 @@ public:
     explicit CharacterArchiveCache(bool luclin) : luclin_(luclin) {}
     // The global archives (loaded on first use) plus the zone's own.
     std::shared_ptr<const CharacterLibrary> library_for_zone(const GameDir& game, std::string_view zone);
+    // Makes the next zone's library before its load asks for it (the last zone must be let go first: its renderer
+    // asks its library what it may keep). library_for_zone hands it out once, for that zone; for another one it is
+    // dropped and the library made as ever.
+    std::shared_ptr<const CharacterLibrary> prepare(const GameDir& game, std::string_view zone);
+    void drop_prepared();
     // Load the Luclin player models (set before the first library_for_zone).
     void set_luclin(bool on) { luclin_ = on; }
     // Forgets the global archives, so the next library_for_zone reads them again (the game files' layers changed:
@@ -1213,6 +1232,9 @@ public:
     void clear() { *this = CharacterArchiveCache{luclin_}; }
 
 private:
+    std::shared_ptr<const CharacterLibrary> make_library(const GameDir& game, std::string_view zone);
+    std::shared_ptr<const CharacterLibrary> prepared_;
+    std::string prepared_zone_; // lower case
     std::shared_ptr<const CharacterArchiveIndex> globals_;
     std::shared_ptr<std::recursive_mutex> mutex_; // the libraries' (CharacterLibrary::set_mutex)
     std::shared_ptr<EqgCharacterStore> eqg_;

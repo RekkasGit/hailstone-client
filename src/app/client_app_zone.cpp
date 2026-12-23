@@ -16,9 +16,11 @@
 #include "assets/ground_refine.h"
 #include "assets/zone_flora.h"
 #include "core/ascii_case.h"
+#include "core/atomic_file.h"
 #include "core/ini_file.h"
 #include "core/profile.h"
 #include "core/server_profile.h"
+#include "core/zone_name.h"
 #include "game/eq_names.h"
 #include "mq/lua_mq.h"
 #include "game/mechanics/abilities.h"
@@ -295,6 +297,8 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         }
     }
     try {
+        // The spawns ask for their models from here on, in the order that suits them.
+        models_ahead_.request_stop();
         auto library = characters_.library_for_zone(game_, short_name);
         ui_host_.char_library = nullptr; // the old renderer's library goes with it
         if (auto* renderer = display_.portable()) {
@@ -350,6 +354,52 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
     // A retained scene or another instance must not answer for the current world.
     if (conn_ && zone_ && collision_ && short_name == conn_->world().zone_short_name)
         world_scene_ = {conn_.get(), world_epoch_, conn_->zone_id(), conn_->zone_instance(), short_name};
+}
+
+void ClientApp::zone_announced(const std::string& zone) {
+    start_models_ahead(zone);
+}
+
+std::filesystem::path ClientApp::model_list_path(std::string_view server, std::string_view zone) {
+    std::string file(zone);
+    std::ranges::transform(file, file.begin(), ascii_lower);
+    return platform::cache_dir() / "models" / std::string(server.empty() ? std::string_view("default") : server) /
+           (file + ".txt");
+}
+
+std::vector<assets::ListedModel> ClientApp::read_model_list(std::string_view zone) const {
+    // One byte more than a list may have tells a longer file.
+    const auto text = read_file_head(model_list_path(server_profile_.id, zone), assets::kModelListBytes + 1);
+    return text ? assets::parse_model_list(*text) : std::vector<assets::ListedModel>{};
+}
+
+void ClientApp::start_models_ahead(const std::string& zone) {
+    if (!config_.get_bool("display.models_ahead", true)) return;
+    // A zone still shown keeps its library: its renderer asks it at the unload what the next one may keep.
+    if (actor_library_ || !display_.can_build_scene()) return;
+    std::vector<std::string> codes;
+    for (auto& m : read_model_list(zone)) codes.push_back(std::move(m.code));
+    if (codes.empty()) return; // the first visit: the models are built as the spawns ask
+    models_ahead_.stop(); // an earlier zone's: prepare() takes the lock it builds under
+    try {
+        log::info("models ahead: {} for {}", codes.size(), zone);
+        models_ahead_.start(characters_.prepare(game_, zone), std::move(codes));
+    } catch (const std::exception& e) {
+        log::warn("models ahead: {}: {}", zone, e.what()); // load_zone makes the library then
+    }
+}
+
+void ClientApp::finish_models_ahead() {
+    models_ahead_.stop(); // asked at the zone's load: long done
+    if (!actor_library_ || !config_.get_bool("display.models_ahead", true)) return;
+    const auto use = actor_library_->finish_ahead();
+    const auto worn = actor_library_->worn_models();
+    if (use.worn || use.unworn)
+        log::info("models ahead: {} of {} were there, {} not worn", use.worn, worn.size(), use.unworn);
+    // A box shown: its own process keeps the server's profile, and it was not announced here.
+    if (showing_box() || worn.empty() || !is_zone_short_name(loaded_zone_name_)) return;
+    const auto list = assets::next_model_list(read_model_list(loaded_zone_name_), worn);
+    core::file_writer().replace(model_list_path(server_profile_.id, loaded_zone_name_), assets::model_list_text(list));
 }
 
 void ClientApp::set_zone_sky_model(std::uint8_t id) {
@@ -464,6 +514,7 @@ void ClientApp::update_zone_settle() {
               zone_in_ms_ >= 0 && total >= 0 ? total - zone_in_ms_ : -1, zone_settle_.most_waiting(),
               zone_settle_.timed_out() ? "; timed out: " + zone_settle_.detail() : std::string());
     if (showing_box()) log_box_shown_time(total);
+    finish_models_ahead();
     log_memory("zone-in: settled appearances", true);
     if (actor_library_) {
         std::size_t loaded = 0, count = 0, bytes = 0, decodes = 0, releases = 0;

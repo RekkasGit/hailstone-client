@@ -88,6 +88,7 @@
 #include "assets/actor_model_hooks.h"
 #include "assets/character.h"
 #include "assets/item_model_hooks.h"
+#include "assets/models_ahead.h"
 #include "assets/sky.h"
 #include "assets/texture_overrides.h"
 #include "assets/zone.h"
@@ -1719,6 +1720,8 @@ private:
     // and sounds go on, as they would have had the device not been lost.
     void load_zone(const std::string& short_name, bool gpu_reload = false);
     void unload_zone(bool gpu_reload = false);
+    // The zone the server is sending us to, before it answers for it (GameConnection::take_announced_zone).
+    void zone_announced(const std::string& zone);
     // A lost GPU device (docs/research/device-loss.md, app/client_app_device.cpp): everything holding the device's
     // objects goes, the device is made again (tried for a while) and so is all of it; the zone is loaded again behind
     // the loading screen. The connection, the game and the UI's state carry on. Throws when it gives up.
@@ -2676,6 +2679,12 @@ private:
     // Global character archives, kept between zones; the Luclin player
     // models load according to the shared UseLuclin* settings.
     assets::CharacterArchiveCache characters_{true};
+    // The next zone's models, built while the server moves the player there (display.models_ahead).
+    assets::ModelsAhead models_ahead_;
+    static std::filesystem::path model_list_path(std::string_view server, std::string_view zone);
+    std::vector<assets::ListedModel> read_model_list(std::string_view zone) const;
+    void start_models_ahead(const std::string& zone);
+    void finish_models_ahead(); // the loading screen goes: what was worn is listed for the next visit
     std::unique_ptr<render::ActorRenderer> actor_renderer_; // character models; boxes for the rest
     // /debug_anipack_play: an animation being read from the packs for your model (assets::read_pack_animation),
     // played once read if you are still drawn with that model.

@@ -23,6 +23,7 @@
 #include "assets/character.h"
 #include "assets/character_hands.h"
 #include "assets/item_model_hooks.h"
+#include "assets/models_ahead.h"
 #include "assets/texture_overrides.h"
 #include "core/worker_pool.h"
 #include "game/appearance.h"
@@ -873,6 +874,190 @@ TEST_CASE("character looks: the game's own, the same from one thread and from se
     CHECK(one.meshes.size() >= 80);
     CHECK(one.textures.size() > 50);
     for (unsigned workers : {1u, 3u, 6u}) CHECK(make_crowd(game, "qeynos2", true, codes, looks, workers) == one);
+}
+
+namespace {
+
+struct MadeAhead {
+    std::map<std::string, std::uint64_t> models;
+    std::vector<std::uint64_t> meshes;
+    std::map<std::string, std::uint64_t> textures;
+    bool operator==(const MadeAhead&) const = default;
+};
+
+std::uint64_t model_digest(const CharacterModel& model) {
+    Digest d;
+    d.text(model.code);
+    d.text(model.source);
+    for (const auto& name : model.bone_names) d.text(name);
+    d.list(model.parents);
+    d.list(model.vertices);
+    d.list(model.indices);
+    for (const auto& m : model.materials) {
+        d.text(m.name);
+        for (const auto& f : m.frames) d.text(f);
+    }
+    d.value(model.clips.size());
+    for (const auto& [code, clip] : model.clips) {
+        d.text(code);
+        d.value(clip.frame_ms);
+        d.value(clip.frame_count);
+        d.value(clip.borrowed);
+        for (const auto& track : clip.tracks) {
+            d.value(track.size());
+            if (track.empty()) continue;
+            for (const std::size_t i : {std::size_t{0}, track.size() / 2, track.size() - 1}) {
+                const BonePose key = track[i];
+                d.bytes(&key, sizeof key);
+            }
+        }
+    }
+    return d.get();
+}
+
+// `codes` as the client dresses them, with `ahead` built first on a thread of its own.
+MadeAhead make_after(const GameDir& game, const char* zone, std::span<const std::string> codes,
+                     std::span<const game::Appearance> looks, std::vector<std::string> ahead) {
+    CharacterArchiveCache cache(true);
+    if (!ahead.empty()) {
+        ModelsAhead builder;
+        const std::size_t count = ahead.size();
+        builder.start(cache.prepare(game, zone), std::move(ahead));
+        builder.finish();
+        REQUIRE(count == codes.size());
+    }
+    const auto lib = cache.library_for_zone(game, zone);
+    render::TextureClaims claims;
+    MadeAhead out;
+    for (const auto& code : codes) {
+        const auto model = lib->model(code);
+        if (!model) continue;
+        out.models[code] = model_digest(*model);
+        for (const auto& look : looks) {
+            auto made = make_look(*lib, *model, look, claims);
+            out.meshes.push_back(made.mesh);
+            out.textures.merge(made.textures);
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("models ahead: the game's own models and looks are the same, whatever the order they are built in" *
+          doctest::skip(!hailstone::test::game_dir())) {
+    const auto& game = *hailstone::test::game_dir();
+    // The models a full Bazaar wears.
+    std::vector<std::string> codes{
+        "HIM", "BAM", "DWM", "KEM", "BAF", "OGM", "IKM", "IVM", "TRF", "HOM", "ELF", "SPT", "HUF", "ERM", "IKF",
+        "TEL", "HIF", "ELM", "BNM", "BRI", "DAF", "GNM", "ERF", "DKE", "HUM", "DWF", "XHM", "DAM", "AEL", "CDM",
+        "HOF", "FRF", "GNF", "KEF", "HAM", "FRM", "HAF", "TRM", "OGF", "PHX", "SKT", "WOL", "FKN", "DRG", "WEL",
+        "CHT", "TIG", "CDF", "SCC", "WOE", "BSG", "SCU", "ARO", "BAL", "ELE", "T05", "MMV"};
+    std::vector<game::Appearance> looks(2);
+    looks[1].texture = 1;
+    for (std::size_t slot = game::kSlotChest; slot < game::kSlotPrimary; ++slot) looks[1].material[slot] = 1;
+    looks[1].material[game::kSlotPrimary] = 10;
+    const auto today = make_after(game, "bazaar", codes, looks, {});
+    CHECK(today.models.size() > 40);
+    CHECK(today.textures.size() > 50);
+    const std::vector<std::string> reversed(codes.rbegin(), codes.rend());
+    CHECK(make_after(game, "bazaar", codes, looks, codes) == today);
+    CHECK(make_after(game, "bazaar", codes, looks, reversed) == today);
+}
+
+TEST_CASE("models ahead: a prepared library is handed out once, for its own zone") {
+    test::ScratchDir dir("chr-prepared");
+    const auto bytes = archive_bytes("global_chr.s3d", {"AAA", "BBB"}, {"a.bmp"}, std::byte{1});
+    std::ofstream(dir.path() / "global_chr.s3d", std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    GameDir game(dir.path());
+    CharacterArchiveCache cache(false);
+    const auto last = cache.library_for_zone(game, "first");
+    const auto kept = last->model("AAA");
+    REQUIRE(kept);
+
+    SUBCASE("the zone announced: the same library, and what the last zone wore is still shared") {
+        const auto ahead = cache.prepare(game, "Second");
+        const auto zone = cache.library_for_zone(game, "second");
+        CHECK(zone == ahead);
+        CHECK(zone->shares(kept.get())); // one change of zone, not two
+        CHECK(zone->model("AAA") == kept);
+        CHECK(cache.library_for_zone(game, "second") != ahead); // once
+    }
+    SUBCASE("another zone: its own library") {
+        const auto ahead = cache.prepare(game, "second");
+        const auto zone = cache.library_for_zone(game, "third");
+        CHECK(zone != ahead);
+        CHECK(zone->model("AAA"));
+        CHECK(cache.library_for_zone(game, "second") != ahead); // dropped
+    }
+    SUBCASE("called off, or the game files changed") {
+        auto ahead = cache.prepare(game, "second");
+        SUBCASE("dropped") { cache.drop_prepared(); }
+        SUBCASE("cleared") { cache.clear(); }
+        CHECK(cache.library_for_zone(game, "second") != ahead);
+    }
+}
+
+TEST_CASE("models ahead: one a spawn wears counts as worn, one nobody wears goes") {
+    test::ScratchDir dir("chr-ahead");
+    const auto bytes = archive_bytes("global_chr.s3d", {"AAA", "BBB", "CCC", "DDD"}, {"a.bmp"}, std::byte{1});
+    std::ofstream(dir.path() / "global_chr.s3d", std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    GameDir game(dir.path());
+    CharacterArchiveCache cache(false);
+    const auto first = cache.library_for_zone(game, "first");
+    const auto last_zones = first->model("AAA");
+    REQUIRE(last_zones);
+
+    const auto zone = cache.prepare(game, "second");
+    ModelsAhead builder;
+    builder.start(zone, {"AAA", "bbb", "CCC", "GONE"});
+    builder.finish();
+    CHECK(zone->worn_models().empty());
+    CHECK(zone->cache_memory().models == 3);
+    REQUIRE(cache.library_for_zone(game, "second") == zone);
+
+    const auto worn = zone->model("BBB");
+    REQUIRE(worn);
+    CHECK(zone->model("DDD")); // not on the list: built as a spawn asks
+    zone->build_ahead("DDD");  // (worn already: stays so)
+    CHECK(zone->worn_models() == std::vector<std::string>{"BBB", "DDD"});
+    const auto use = zone->finish_ahead();
+    CHECK(use.worn == 1);
+    CHECK(use.unworn == 3); // AAA, CCC and the one that is gone
+    CHECK(zone->model("BBB") == worn);
+    CHECK_FALSE(zone->has_model("GONE"));
+    CHECK(zone->cache_memory().models == 3); // CCC is gone; AAA is the last zone's, still shared
+    CHECK(zone->shares(last_zones.get()));
+
+    // The next zone change: what was worn stays, what only the zone before it wore goes.
+    const auto next = cache.library_for_zone(game, "third");
+    CHECK(next->shares(worn.get()));
+    CHECK_FALSE(next->shares(last_zones.get()));
+}
+
+TEST_CASE("models ahead: stopped halfway, the rest is built when asked for") {
+    test::ScratchDir dir("chr-ahead-stop");
+    const auto bytes = archive_bytes("global_chr.s3d", {"AAA", "BBB"}, {"a.bmp"}, std::byte{1});
+    std::ofstream(dir.path() / "global_chr.s3d", std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    GameDir game(dir.path());
+    CharacterArchiveCache cache(false);
+    CharacterLibrary lib = *cache.library_for_zone(game, "tst");
+    auto mutex = std::make_shared<std::recursive_mutex>();
+    lib.set_mutex(mutex);
+    const auto held_up = std::make_shared<const CharacterLibrary>(std::move(lib));
+    ModelsAhead builder;
+    {
+        std::unique_lock held(*mutex); // the first model cannot end before the stop is asked
+        builder.start(held_up, {"AAA", "BBB"});
+        builder.request_stop();
+    }
+    builder.stop();
+    CHECK(held_up->finish_ahead().unworn <= 1); // the one in hand at most
+    CHECK(held_up->model("AAA"));
+    CHECK(held_up->model("BBB"));
 }
 
 TEST_CASE("character libraries: two threads asking at once for a model and its look get the same ones") {
