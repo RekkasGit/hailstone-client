@@ -238,6 +238,17 @@ TEST_CASE_FIXTURE(Fixture, "zone ahead: a taker that throws at the land lets the
     CHECK(start_soon(ahead, inputs()));
 }
 
+TEST_CASE("zone ahead: begun at a zone change, and at a login to a server without files of its own") {
+    using app::zone_ahead_may_start;
+    CHECK(zone_ahead_may_start({.zoning = true}));
+    CHECK(zone_ahead_may_start({.zoning = true, .server_files = true}));
+    CHECK_FALSE(zone_ahead_may_start({.zoning = true, .zone_held = true}));
+    CHECK(zone_ahead_may_start({}));
+    CHECK(zone_ahead_may_start({.zone_held = true, .character_select = true}));
+    CHECK_FALSE(zone_ahead_may_start({.zone_held = true, .character_select = true, .server_files = true}));
+    CHECK_FALSE(zone_ahead_may_start({.zone_held = true}));
+}
+
 TEST_CASE("zone ahead: only a live folder's revamped zone with an .eqg waits for the server's safe point") {
     test::ScratchDir dir("zone_ahead_revamped");
     const auto touch = [&](const char* name) { std::ofstream(dir.path() / name) << "x"; };

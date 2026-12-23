@@ -335,10 +335,11 @@ void ClientApp::zone_announced(const std::string& zone) {
 
 void ClientApp::start_zone_ahead(const std::string& zone) {
     if (!config_.get_bool("zone.load_ahead", true)) return;
-    // Never beside a zone still held: two would need the memory of both.
-    if (zone_ || !display_.can_build_scene()) return;
-    if (conn_->state() != net::ConnectionState::Zoning) return; // a login: its files may still be replaced
-    if (assets::zone_needs_safe_point(game_, zone)) return;     // OP_NewZone picks between this zone's files
+    if (!display_.can_build_scene()) return;
+    if (!zone_ahead_may_start({.zoning = conn_->state() == net::ConnectionState::Zoning, .zone_held = zone_ != nullptr,
+                               .character_select = pre_game_loaded_, .server_files = overlay_loaded_}))
+        return;
+    if (assets::zone_needs_safe_point(game_, zone)) return; // OP_NewZone picks between this zone's files
     try {
         if (!zone_ahead_.start(zone_inputs(zone), game_,
                                display_.portable() ? nullptr : choice_.scene().services().prepare_zone, workers_.get()))

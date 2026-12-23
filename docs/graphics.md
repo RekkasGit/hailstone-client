@@ -2309,15 +2309,20 @@ references (`render/look_eviction.h`), so a hub's comings and goings do not keep
 When the server agrees to a zone change it still takes about two seconds to move the player, with the last zone gone.
 The next zone is prepared then (`zone.load_ahead`, on by default; `app::ZoneAhead`, `app/zone_ahead.h`):
 
-- once the last zone is unloaded, so two are never held, one thread runs `app::prepare_zone` (Worker threads: movement
-  and zone load) on copies of all it reads. It makes no GPU object;
+- once the last zone is unloaded (at a login, beside character select's small scene), one thread runs
+  `app::prepare_zone` (Worker threads: movement and zone load) on copies of all it reads. It makes no GPU object;
 - when OP_NewZone is here, `ClientApp::load_zone` takes the result, waiting for what is left of it, and makes the GPU
   objects. The plants need the zone's time type from OP_NewZone, so they start there;
 - it is dropped, and the zone loaded as without it, when the server names another zone or anything it was made from
   has changed since: a setting, the texture pack, the device's limits, the game's files. A refused zone change, a camp
   or a lost link drops it too. Nobody waits for a dropped one. While it ends, no other is begun.
 
-Not begun: at a login; for arena, bazaar, highpasshold, lavastorm and nektulos where a live game folder has the
+At a login it begins when world names the zone server, with the character's zone from the character list, beside
+character select's scene. It does not for Return Home, which goes to another zone that nothing has named yet, nor when
+files of the server's own are already here: they are checked first and may be replaced. When the server's first files
+arrive during the login, what was prepared before them is dropped.
+
+Not begun: for arena, bazaar, highpasshold, lavastorm and nektulos where a live game folder has the
 revamped `.eqg`, as the server's safe point picks between their files (`assets::zone_needs_safe_point`); for a box
 shown in the window. With Direct3D 12 and OpenGL the renderer's own build stays on the main thread.
 

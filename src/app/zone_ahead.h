@@ -13,6 +13,21 @@
 
 namespace hailstone::app {
 
+// When a zone the server named may be begun (ClientApp::start_zone_ahead).
+struct ZoneAheadStart {
+    bool zoning = false;           // a zone change; else a login, on the way from character select
+    bool zone_held = false;        // a zone is still loaded
+    bool character_select = false; // and it is character select's small scene, which stays until the load
+    bool server_files = false;     // the server has files of its own over the game's
+};
+constexpr bool zone_ahead_may_start(const ZoneAheadStart& s) {
+    // Two zones would need the memory of both.
+    if (s.zone_held && !s.character_select) return false;
+    // A login checks the server's files before the zone loads and may replace its archives: they are not opened
+    // before that (Windows does not replace a mapped file). By a zone change they are settled.
+    return s.zoning || !s.server_files;
+}
+
 class ZoneAhead {
 public:
     ZoneAhead() = default;
