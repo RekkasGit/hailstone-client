@@ -119,8 +119,11 @@ function(hailstone_dx12_shaders target)
   hailstone_compile_shader(zone_shadow_portable.frag shaders/zone_shadow.frag -DHAILSTONE_ZONE_IMAGES=4096)
   hailstone_compile_shader(zone_mirror_portable.frag shaders/zone_mirror.frag -DHAILSTONE_ZONE_IMAGES=4096)
   # The depth pre-pass's pixels (ZoneRenderer::draw_depth): zone_depth.frag with the zone's images, its coverage as
-  # the opaque pass's (constant 0 over 1, the scene's samples), so an edge covers the same samples in both.
-  hailstone_compile_shader(zone_depth_portable.frag shaders/zone_depth.frag -DHAILSTONE_ZONE_IMAGES=4096)
+  # the opaque pass's (constant 0 over 1, the scene's samples), so an edge covers the same samples in both. It takes
+  # all of zone.vert's outputs that zone.frag takes (HAILSTONE_ALL_ZONE_INPUTS): Direct3D 12 refuses a pipeline whose
+  # pixel shader's inputs do not line up with its vertex shader's outputs.
+  hailstone_compile_shader(zone_depth_portable.frag shaders/zone_depth.frag -DHAILSTONE_ZONE_IMAGES=4096
+                           -DHAILSTONE_ALL_ZONE_INPUTS=1)
   list(APPEND actor_entries
     "zone_vs zone.vert vs_5_1" "zone_shadow_vs zone_shadow.vert vs_5_1" "zone_mirror_vs zone_mirror.vert vs_5_1"
     "zone_shadow_ps zone_shadow_portable.frag ps_5_1" "zone_mirror_ps zone_mirror_portable.frag ps_5_1")

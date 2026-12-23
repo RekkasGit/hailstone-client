@@ -152,7 +152,11 @@ with SPIRV-Cross (built for the host when `HAILSTONE_SPIRV_CROSS` names none, wi
 `fxc` (`HAILSTONE_FXC`; `tools/docker/fxc.sh` runs it under Wine). The shaders end up inside the module. FXC takes less than
 glslang does, so a change to a shared shader can pass on Linux and fail there: build the module after one. Each
 translation starts with a pragma that turns off FXC's X3557 and X3570 (`cmake/D3D12Warnings.cmake`): SPIRV-Cross's
-one-pass `do { } while (false)` blocks set them off in every shader. The register
+one-pass `do { } while (false)` blocks set them off in every shader. A pixel shader must take every output its
+vertex shader writes, in the same registers: Direct3D 12 refuses the pipeline otherwise (E_INVALIDARG), where Vulkan
+takes a fragment shader that reads fewer. SPIRV-Cross keeps only the inputs a shader reads, so one that reads fewer
+than its pair (`zone_depth.frag`, built with `HAILSTONE_ALL_ZONE_INPUTS`) reads the rest into an output nothing writes.
+The module makes each pipeline at its first draw, so such a fault shows only in a scene that draws with it. The register
 layout in `src/render/d3d12/post_pipelines.inc` follows the GLSL bindings. The target ring is drawn the same way, from
 `shaders/target_ring.vert` and `target_ring.frag` (built again with `HAILSTONE_CONVENTIONAL_DEPTH`, since the module's
 depth is conventional, 1 far): the client hands the module the rings with the frame (`rhi::Rings`) and two places in the
