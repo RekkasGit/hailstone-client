@@ -790,6 +790,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::uniqu
         const auto fog_frame = viewer_environment(scene_fog, sky_hour, opts, zone, camera, camera_region);
         view = fog_frame.view;
         vk.set_gpu_timing(opts.gpu_timing);
+        if (zone_renderer) vk.set_water_copy(zone_renderer->has_water());
         auto f = vk.begin_frame_commands();
         if (!f) {
             if (ui_layer) ui_layer->end_frame_without_render();

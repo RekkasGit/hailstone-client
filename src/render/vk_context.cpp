@@ -1404,6 +1404,15 @@ void VkContext::create_bloom_targets(bool full) {
     }
 }
 
+void VkContext::create_water_copy() {
+    water_copy_full_ = scene_options_.modern_lighting && water_copy_wanted_;
+    const VkExtent2D extent = water_copy_full_ ? scene_extent_ : VkExtent2D{1, 1};
+    water_color_ = create_target(kSceneFormat, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                 VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, extent);
+    name_target(water_color_, "opaque colour copy");
+    log::debug("opaque colour copy: {} x {}", extent.width, extent.height);
+}
+
 void VkContext::create_scene_targets() {
     scene_area_ = scene_area();
     view_extent_ = scene_area_.extent;
@@ -1428,8 +1437,7 @@ void VkContext::create_scene_targets() {
                                         VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
     const auto use = scene_target_use(scene_options_);
     constexpr VkExtent2D placeholder{1, 1};
-    water_color_ = create_target(kSceneFormat, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                                 VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, use.modern ? scene_extent_ : placeholder);
+    create_water_copy();
     water_depth_ = create_target(depth_format_, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                  VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
     write_water_descriptors();
@@ -2664,6 +2672,17 @@ std::optional<FrameInfo> VkContext::begin_frame_commands_impl() {
         write_post_descriptors();
     }
 
+    // The colour copy is made at the scene's size only where the zone has water; a zone change is the one time it
+    // changes.
+    if (const bool wanted = scene_options_.modern_lighting && water_copy_wanted_; wanted != water_copy_full_) {
+        wait_idle();
+        if (device_lost_) return std::nullopt;
+        destroy_target(water_color_);
+        create_water_copy();
+        write_water_descriptors();
+        opaque_copies_initialized_ = false;
+    }
+
     Frame& f = frames_[frame_index_];
     wait_fence(f.in_flight, "vkWaitForFences (frame)");
     finish_readback(f.readback, true);
@@ -2913,7 +2932,7 @@ bool VkContext::after_zone_depth(const FrameInfo& frame, const DepthPass& pass) 
 }
 
 void VkContext::begin_translucent(const FrameInfo& frame, bool copy_color) {
-    copy_opaque_scene(frame, copy_color && scene_options_.modern_lighting, "opaque resolve, copies", true);
+    copy_opaque_scene(frame, copy_color && water_copy_full_, "opaque resolve, copies", true);
 }
 
 bool VkContext::begin_depth_projectors(const FrameInfo& frame) {
