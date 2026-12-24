@@ -227,6 +227,9 @@ std::optional<glm::vec3> Navigator::goal_point() const {
     case GoalKind::Door:
         if (const game::Door* d = env_.door ? env_.door(goal_.door) : nullptr) return door_position(*d);
         return std::nullopt;
+    case GoalKind::Item:
+        if (const game::GroundObject* o = env_.ground_object ? env_.ground_object(goal_.item) : nullptr) return o->position;
+        return std::nullopt;
     case GoalKind::None: break;
     }
     return std::nullopt;
@@ -418,6 +421,21 @@ std::string Navigator::go_to_door(std::uint8_t id, bool click) {
     // Close enough to use it (UseSwitch's reach is the player's height + 20 + the actor's radius).
     g.distance = 8.0f;
     g.label = d->name;
+    return begin(std::move(g));
+}
+
+std::string Navigator::go_to_item(std::uint32_t drop_id, bool click) {
+    stick_.reset();
+    afollow_.reset();
+    const game::GroundObject* o = env_.ground_object ? env_.ground_object(drop_id) : nullptr;
+    if (!o) return "no such ground item";
+    Goal g;
+    g.kind = GoalKind::Item;
+    g.item = drop_id;
+    g.click = click;
+    // MQ's LMouseUp picks a ground item up under kGroundItemReach; stand well inside that.
+    g.distance = 5.0f;
+    g.label = o->name;
     return begin(std::move(g));
 }
 
@@ -1537,6 +1555,9 @@ nav::SteerOutput Navigator::walk_frame(const Frame& f) {
         finish("");
         if (done.moveto) moveto_arrived_ = true;
         if (done.kind == GoalKind::Door && done.click && env_.use_door) env_.use_door(done.door);
+        if (done.kind == GoalKind::Item && done.click && env_.click_object && env_.ground_object &&
+            env_.ground_object(done.item))
+            env_.click_object(done.item);
         log::debug("nav: arrived at {}", done.label);
         return {};
     }

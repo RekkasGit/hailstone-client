@@ -40,6 +40,7 @@ namespace hailstone::assets { class ZoneRegions; }
 namespace hailstone::game {
 class CollisionMesh;
 struct Door;
+struct GroundObject;
 struct Spawn;
 } // namespace hailstone::game
 namespace hailstone::nav { class ZoneNav; }
@@ -59,6 +60,9 @@ public:
         // Whether the player is within reach of the door for a click (game::door_within_reach, as UseSwitch tests
         // it). Unset: no door is clicked ahead of the walk, only when it stalls at one.
         std::function<bool(std::uint8_t id)> door_reachable;
+        // The ground object with that drop id, and a click on it (LMouseUp's pickup at kGroundItemReach).
+        std::function<const game::GroundObject*(std::uint32_t id)> ground_object;
+        std::function<bool(std::uint32_t id)> click_object;
         std::function<void(const std::string&)> chat;
         // The server's path to a spawn (OP_FindPersonRequest, quietly: GameConnection::request_quiet_path): ask, then
         // the reply once it has come (the destination first, as sent; empty: the server has none).
@@ -171,6 +175,7 @@ public:
     // navigation never supplies this guard; replacing the goal also replaces its guard.
     std::string go_to_spawn_guarded(std::uint32_t id, float distance, std::function<bool()> eligible);
     std::string go_to_door(std::uint8_t id, bool click) override;
+    std::string go_to_item(std::uint32_t drop_id, bool click) override;
     // The isometric camera's click to move (game/click_intent.h, docs/isometric.md): a walk to a point that says
     // nothing when the mesh goes only part of the way (each click or held button would say it again), and goes
     // straight at the point in a zone without a mesh. "" when it started, else why not.
@@ -220,7 +225,7 @@ public:
     void build_now() { ensure_zone(); }
 
 private:
-    enum class GoalKind { None, Point, Spawn, Door };
+    enum class GoalKind { None, Point, Spawn, Door, Item };
     struct Goal {
         GoalKind kind = GoalKind::None;
         glm::vec3 point{0.0f};   // where the path ends (a spawn's: where it stood when the path was found)
@@ -228,6 +233,7 @@ private:
         std::uint64_t incarnation = 0, context = 0;
         std::shared_ptr<bool> live;
         std::uint8_t door = 0;
+        std::uint32_t item = 0; // a ground object's drop id
         bool click = false;
         bool straight = false;
         bool flat = false;  // arrival ignores height (go_to_point's `flat`)

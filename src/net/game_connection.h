@@ -2787,6 +2787,11 @@ public:
     std::optional<std::uint8_t> door_target() const { return door_target_; }
     void set_door_target(std::optional<std::uint8_t> id) { door_target_ = id; }
     const game::Door* door(std::uint8_t id) const;
+    // MQ's ground item target (/itemtarget, the ItemTarget TLO): a ground object's drop id, or none. The zone's
+    // ground objects going clear it.
+    std::optional<std::uint32_t> item_target() const { return item_target_; }
+    void set_item_target(std::optional<std::uint32_t> id) { item_target_ = id; }
+    const game::GroundObject* ground_object(std::uint32_t drop_id) const;
     const std::vector<game::GroundObject>& ground_objects() const { return ground_objects_; }
     const std::unordered_map<std::uint32_t, game::GroundObject>& loose_coins() const { return loose_coins_; }
     const std::vector<game::NamedSceneObject>& named_scene_objects() const { return named_scene_objects_; }
@@ -4783,6 +4788,7 @@ private:
     // Doors and ground objects.
     std::vector<game::Door> doors_;
     std::optional<std::uint8_t> door_target_; // door_target
+    std::optional<std::uint32_t> item_target_; // item_target
     // OP_FindPersonRequest reservations and transmitted requests. Unsent reservations cannot own a reply or a
     // timeout; transmitted requests take the replies in the order sent (see path_reply). A discarded one (its owner
     // stopped or replaced it) still takes its reply, so the later ones keep theirs.

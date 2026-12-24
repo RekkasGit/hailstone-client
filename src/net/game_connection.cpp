@@ -1579,6 +1579,7 @@ void GameConnection::reset_for_zone_change(bool hand_off) {
     doors_.clear();
     door_target_.reset();
     ground_objects_.clear();
+    item_target_.reset();
     loose_coins_.clear();
     named_scene_objects_.clear();
     replace_spline_paths({});

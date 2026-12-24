@@ -102,6 +102,7 @@ manifest's `caps` (docs/addons.md).
 | `Raid` | | `raid` | the player's raid (always there: `Members` is 0 outside a raid; its plain value is NULL) |
 | `Merchant` | | `merchant` | the merchant open (always there: `Open` says whether one is) |
 | `DoorTarget` | | `switch` | the door `/doortarget` picked; NULL for none (the zone's doors going clear it) |
+| `ItemTarget` | | `grounditem` | the ground item `/itemtarget` picked; NULL for none (the zone's ground objects going clear it) |
 | `Mercenary` | | `mercenary` | the player's mercenary (always there: its plain value is its state, `NONE` without one) |
 | `Corpse` | | `corpse` | the corpse the loot window has open (always there: `Open` says whether one is) |
 | `Zone` | | `zone` | the current zone |
