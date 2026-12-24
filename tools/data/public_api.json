@@ -3311,6 +3311,7 @@
     "Text": "shared",
     "TextColored": "shared",
     "TextDisabled": "shared",
+    "TextRows": "shared",
     "TextWrapped": "shared",
     "TreeNode": "shared",
     "TreeNodeFlags.AllowOverlap": "ImGuiTreeNodeFlags_AllowOverlap",

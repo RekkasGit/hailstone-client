@@ -854,6 +854,7 @@ The lists below name only what is still missing (checked against the registered 
 
 ## 3. UI
 
+- [ ] Chat tab switch: the switch frame's scroll (docs/unknowns.md "Chat output"). Measure it on a built client before choosing a scroll model.
 - [ ] The C++ spell windows' icons (`ui/spell_windows.cpp` `SpellIconCache`) read stock RoF2's 7 `spells01..07.tga`
   from `uifiles/default` only; the Lua packs' (`UiTextures::spell_icon`) take as many sheets as the UI's
   `A_SpellIcons` lists, so a server UI with more sheets shows its later icons in the packs only.

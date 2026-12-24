@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Chat: switching to a tab with many lines no longer makes the game stutter. The lines were laid out all at once, and once more a frame later; now only those in view are. Resizing a chat window is lighter too.
 - Scripts and macros: `/itemtarget`, `${ItemTarget}` and `${GroundItemCount}` pick and count the items lying on the ground, and `/nav item [click]` walks to one and picks it up (the click needs the 'actions' permission).
 - Compiled plugins: `ui_icon` gives item icons too (`HAILSTONE_UI_ICON_ITEM`).
 - Browser build (experimental): the client can load compiled plugins built for it as WebAssembly. Add-ons can carry a package for it (`web-wasm32`).
