@@ -97,10 +97,9 @@ const render::ZoneDraw& ground_draw(const render::ZoneBuild& b) {
     return b.draws.front();
 }
 
-std::size_t layer_draws(const render::ZoneBuild& b, bool in_ground) {
-    return static_cast<std::size_t>(std::count_if(b.draws.begin(), b.draws.end(), [&](const auto& d) {
-        return d.mode == render::zone_mode::kWldDetail && d.in_ground == in_ground;
-    }));
+std::size_t layer_draws(const render::ZoneBuild& b) {
+    return static_cast<std::size_t>(std::count_if(
+        b.draws.begin(), b.draws.end(), [](const auto& d) { return d.mode == render::zone_mode::kWldDetail; }));
 }
 
 // What one layer puts on a triangle: its texture, its box (min x, min y, max x, max y) and each corner's texture
@@ -193,17 +192,29 @@ TEST_CASE("ground layers: a corner is copied once for each set of layers") {
 }
 
 TEST_CASE("ground layers: the ground names what its layers' draws blend, in their order") {
-    const auto b = build(palette_zone());
+    const auto zone = palette_zone();
+    const auto b = build(zone);
+    const auto plain = build(zone, false);
     CHECK(ground_draw(b).ground_layers);
-    CHECK(layer_draws(b, true) == 3);
-    CHECK(layer_draws(b, false) == 0);
-    const auto drawn = drawn_blends(b), ground = ground_blends(b);
+    CHECK(layer_draws(b) == 0);
+    CHECK(layer_draws(plain) == 3);
+    const auto drawn = drawn_blends(plain), ground = ground_blends(b);
     CHECK(drawn == ground);
+    CHECK(b.vertices.size() < plain.vertices.size());
+    CHECK(b.indices.size() < plain.indices.size());
     // Under three layers, two and one; the fourth triangle has none.
     std::vector<std::size_t> counts;
     for (const auto& [triangle, blends] : ground) counts.push_back(blends.size());
     std::sort(counts.begin(), counts.end());
     CHECK(counts == std::vector<std::size_t>{1, 2, 3});
+    // The ground's draw names each of its layers' textures once.
+    const auto& slots = ground_draw(b).layer_slots;
+    CHECK(slots.size() == 3);
+    std::vector<std::uint32_t> sorted = slots;
+    std::sort(sorted.begin(), sorted.end());
+    CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());
+    for (std::size_t i = 1; i < b.ground_layers.size(); ++i)
+        CHECK(std::find(slots.begin(), slots.end(), b.ground_layers[i].slot) != slots.end());
 }
 
 TEST_CASE("ground layers: a single layer weighs by the vertex colour's alpha") {
@@ -214,16 +225,19 @@ TEST_CASE("ground layers: a single layer weighs by the vertex colour's alpha") {
     for (std::size_t i = 0; i < mesh.vertices.size(); ++i)
         mesh.vertices[i].color = 0x00808080u | static_cast<std::uint32_t>(i * 30) << 24;
     const auto b = build(zone);
+    const auto plain = build(zone, false);
+    CHECK(layer_draws(b) == 0);
     const auto ground = ground_blends(b);
     CHECK(ground.size() == 4);
-    CHECK(drawn_blends(b) == ground);
+    CHECK(drawn_blends(plain) == ground);
+    CHECK(b.vertices.size() < plain.vertices.size());
+    CHECK(b.indices.size() < plain.indices.size());
 }
 
 TEST_CASE("ground layers: without the option the vertices stay plain and the layers are drawn") {
     const auto b = build(palette_zone(), false);
     CHECK_FALSE(ground_draw(b).ground_layers);
-    CHECK(layer_draws(b, false) == 3);
-    CHECK(layer_draws(b, true) == 0);
+    CHECK(layer_draws(b) == 3);
     CHECK(b.ground_layers.size() == 1);
     CHECK(ground_blends(b).empty());
 }
@@ -233,8 +247,7 @@ TEST_CASE("ground layers: ground lit in another way than its layer keeps the lay
         auto zone = palette_zone();
         change(zone.terrain.front().materials.front());
         const auto b = build(zone);
-        CHECK(layer_draws(b, false) == 3);
-        CHECK(layer_draws(b, true) == 0);
+        CHECK(layer_draws(b) == 3);
         CHECK(b.ground_layers.size() == 1);
         for (const auto& d : b.draws) CHECK_FALSE(d.ground_layers);
     };
@@ -266,10 +279,9 @@ TEST_CASE("ground layers: ground past the last number keeps its layers' draws") 
     zone.terrain.assign(render::kMaxGroundLayers + 1, mesh);
     const auto b = build(zone);
     CHECK(b.ground_layers.size() == render::kMaxGroundLayers + 1);
-    CHECK(layer_draws(b, false) == 1);
-    CHECK(layer_draws(b, true) == 1);
+    CHECK(layer_draws(b) == 1);
     for (const auto& d : b.draws)
-        if (d.mode == render::zone_mode::kWldDetail) CHECK(d.index_count == (d.in_ground ? 3 * 65535u : 3u));
+        if (d.mode == render::zone_mode::kWldDetail) CHECK(d.index_count == 3);
 }
 
 TEST_CASE("ground layers: the coarser ground levels keep the plain vertices") {
@@ -281,7 +293,11 @@ TEST_CASE("ground layers: the coarser ground levels keep the plain vertices") {
     for (auto& level : zone.draw_terrain_levels[0]) level = {ground.indices, {0, 1, 2, 3}, ground.parts};
     zone.draw_terrain_error = {std::vector<std::array<float, 2>>(4, {0.2f, 0.9f})};
     const auto b = build(zone);
-    CHECK(drawn_blends(b) == ground_blends(b));
+    const auto plain = build(zone, false);
+    CHECK(layer_draws(b) == 0);
+    CHECK(drawn_blends(plain) == ground_blends(b));
+    CHECK(b.vertices.size() < plain.vertices.size());
+    CHECK(b.indices.size() < plain.indices.size());
     const auto& d = ground_draw(b);
     REQUIRE(d.chunk_count == 1);
     const auto& chunk = b.chunks[d.first_chunk];
@@ -292,14 +308,42 @@ TEST_CASE("ground layers: the coarser ground levels keep the plain vertices") {
             CHECK(b.vertices[b.indices[range.first + i]].uv2 == glm::vec2(0.0f));
 }
 
-TEST_CASE("ground layers: only the modern lighting leaves a layer to its ground") {
-    render::ZoneDraw ground, layer, plain;
+TEST_CASE("ground layers: one ground draw keeps every layer's slot") {
+    assets::Zone zone;
+    const auto add_mesh = [&](const char* layer) {
+        assets::Mesh mesh;
+        assets::Material m;
+        m.name = "ground";
+        m.frames = {"grass.tga"};
+        m.detail_layers = {{layer, 1.0f}};
+        mesh.materials.push_back(m);
+        for (const glm::vec3 p : {glm::vec3(0, 0, 0), glm::vec3(1, 0, 0), glm::vec3(0, 1, 0)}) {
+            assets::Vertex v;
+            v.position = p;
+            v.normal = {0, 0, 1};
+            mesh.vertices.push_back(v);
+        }
+        mesh.indices = {0, 1, 2};
+        assets::MeshPart part;
+        part.index_count = 3;
+        mesh.parts.push_back(part);
+        zone.terrain.push_back(std::move(mesh));
+    };
+    add_mesh("a.tga");
+    add_mesh("b.tga");
+    for (const char* name : {"grass.tga", "a.tga", "b.tga"}) zone.generated_files[name] = small_tga();
+    const auto b = build(zone);
+    CHECK(layer_draws(b) == 0);
+    CHECK(b.ground_layers.size() == 3);
+    const auto& slots = ground_draw(b).layer_slots;
+    CHECK(slots.size() == 2);
+    for (std::size_t i = 1; i < b.ground_layers.size(); ++i)
+        CHECK(std::count(slots.begin(), slots.end(), b.ground_layers[i].slot) == 1);
+}
+
+TEST_CASE("ground layers: the flag comes with the ground, whatever the light") {
+    render::ZoneDraw ground, plain;
     ground.ground_layers = true;
-    layer.in_ground = true;
-    CHECK(render::zone_ground_layers(ground, true) == render::zone_flags::kGroundLayers);
-    CHECK(render::zone_ground_layers(ground, false) == 0);
-    CHECK(render::zone_ground_layers(plain, true) == 0);
-    CHECK(render::zone_layer_in_ground(layer, true));
-    CHECK_FALSE(render::zone_layer_in_ground(layer, false));
-    CHECK_FALSE(render::zone_layer_in_ground(plain, true));
+    CHECK(render::zone_ground_layers(ground) == render::zone_flags::kGroundLayers);
+    CHECK(render::zone_ground_layers(plain) == 0);
 }
