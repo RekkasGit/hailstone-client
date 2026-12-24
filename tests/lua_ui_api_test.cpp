@@ -856,8 +856,9 @@ end)
         CHECK(get("blockSame") == "true");
         CHECK(get("blockWidth") == "true");
         CHECK(get("blockEvicted") == "true");
-        // frame 1 walks every line (no heights yet); then the summed heights, ending where the walk ends
-        CHECK(get("fast1") == "false");
+        // frame 1 walks every line (none has a height yet) and keeps their places at its end, so the summed heights
+        // already hold from frame 1; frame 2 and on use them
+        CHECK(get("fast1") == "true");
         CHECK(get("fast2") == "true");
         for (const char* f : {"1", "2", "3", "4"}) CHECK(get((std::string("end") + f).c_str()) == get((std::string("ref") + f).c_str()));
         CHECK(get("fast4") == "true");
@@ -2162,12 +2163,21 @@ local view = {}
 stml.UpdateLines(view, raws)
 local sel = { rows = 0, color = { 1, 1, 1, 0.3 }, active = false, lineH = 17 }
 local function heights(width, key, viewH)
+  -- (the child starts at the window's top: a child below the window's sight skips its items, its cursor does not
+  -- move, and every height would be 0, which compares equal to 0 and proves nothing)
+  ui.SetCursorPos(0, 0)
   ui.BeginChild("measure", 300, 200, false)
   stml.DrawLines(view, width, viewH, key, nil, sel)
   ui.EndChild()
   local h = {}
   for i, l in ipairs(view.lines) do h[i] = l.height end
   return h
+end
+-- every line of h has a height over 0, one for each line of view
+local function measured(h)
+  if #h == 0 or #h ~= #view.lines then return false end
+  for _, x in ipairs(h) do if not (x and x > 0) then return false end end
+  return true
 end
 
 local frame = 0
@@ -2187,10 +2197,12 @@ ui.window("Rows", function()
     local drawn = heights(300, "c300", 1e9)
     out.predMismatch = mismatches(pred, drawn)
     out.firstSame = mismatches(first, drawn) == 0
+    out.measured = measured(first) and measured(pred) and measured(drawn)
     -- a resize: the same lines at a new width are predicted again, and match their drawn heights
     local narrow = heights(137.5, "d137", 200)
     local narrowDrawn = heights(137.5, "e137", 1e9)
     out.resizeMismatch = mismatches(narrow, narrowDrawn)
+    out.measured = out.measured and measured(narrow) and measured(narrowDrawn)
     -- the scroll bar's estimate: the drawn total, then one new line (one row) more, then a key nothing is measured for
     local total = 0
     for _, h in ipairs(narrowDrawn) do total = total + h end
@@ -2199,6 +2211,7 @@ ui.window("Rows", function()
     -- the new line counts the row step measured for e137 (the draws above), which is the height a drawn one-row line has
     local est = stml.KnownHeight(view, "e137", 17) - total
     local again = heights(137.5, "e137", 1e9)
+    out.measured = out.measured and measured(again)
     out.knownNew = est > 0 and math.abs(est - again[#again]) < 0.5
     -- a key nothing is measured for: every line counts rowH
     out.knownFresh = math.abs(stml.KnownHeight(view, "f137", 17) - 17 * #view.lines) < 0.5
@@ -2235,6 +2248,7 @@ end)
         CHECK(get("rowsMismatch") == "0");  // ui.TextRows is the rows wrap gives
         CHECK(get("predMismatch") == "0");  // a predicted line's height is its drawn height
         CHECK(get("firstSame") == "true");
+        CHECK(get("measured") == "true");   // every height over 0, so the comparisons above compare real heights
         CHECK(get("resizeMismatch") == "0");
         CHECK(get("knownTotal") == "true");
         CHECK(get("knownNew") == "true");   // one new line counts one row until it is drawn
