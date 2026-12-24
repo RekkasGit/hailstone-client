@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include "assets/spell_effects.h"
@@ -35,6 +36,10 @@ struct Looks {
         return [this](std::size_t d) -> const ParticleDefinitionLook& { return looks[d]; };
     }
 };
+
+ParticleVertex sentinel() {
+    return ParticleVertex{glm::vec3(9.0f), glm::vec2(0.0f), glm::vec4(0.0f), 0u, glm::vec4(0.0f), glm::vec4(0.0f)};
+}
 
 bool point(const ParticleVertex* quad) {
     for (int i = 1; i < 6; ++i)
@@ -136,4 +141,113 @@ TEST_CASE("Particle stream: the classic quads by emitter, blended and additive r
     CHECK(out[0].shade.r == doctest::Approx(1.5f));
     CHECK(out[6].texture == 5u);
     CHECK(out[6].shade.r == 1.0f);
+}
+
+TEST_CASE("Particle buffers: the growth rule") {
+    constexpr auto kFirst = kFirstParticleVertices;
+    constexpr auto kMax = ParticleStreamBuilder::kMaxVertices;
+    CHECK(grown_particle_vertices(1000, 500) == 1000);
+    CHECK(grown_particle_vertices(kFirst, kFirst) == kFirst);
+    CHECK(grown_particle_vertices(0, 1) == kFirst);
+    CHECK(grown_particle_vertices(0, kFirst) == kFirst);
+    CHECK(grown_particle_vertices(kFirst, kFirst + 1) == 2 * kFirst);
+    CHECK(grown_particle_vertices(2 * kFirst, 3 * kFirst) == 4 * kFirst);
+    CHECK(grown_particle_vertices(0, kMax) == kMax);
+    CHECK(grown_particle_vertices(0, kMax + 1) == kMax);
+    CHECK(grown_particle_vertices(kMax, kMax + 1) == kMax);
+}
+
+TEST_CASE("Particle stream: the room callback, asked once for the most this build can write") {
+    game::ParticleSystem system;
+    assets::EmitterDefinition glow;
+    glow.texture = "spark.tga";
+    glow.additive = 1;
+    const auto a = system.add_definition(glow);
+    assets::EmitterDefinition smoke;
+    smoke.texture = "dust.tga";
+    const auto b = system.add_definition(smoke);
+    game::Particle p;
+    p.position.z = -4;
+    system.set_still(1, a, std::vector<game::Particle>{p, p, p});
+    p.position.z = -8;
+    system.set_still(2, b, std::vector<game::Particle>{p, p});
+
+    SceneLighting lighting;
+    lighting.params.w = 0.125f;
+    ParticleStreamScene scene;
+    scene.view_proj = projection();
+    scene.modern = &lighting;
+    scene.glow = kParticleGlow;
+    scene.texture_base = 100;
+    Looks looks({3, 5});
+    ParticleStreamBuilder builder;
+    std::vector<ParticleVertex> out(ParticleStreamBuilder::kMaxVertices);
+    std::vector<ParticleBatch> batches;
+
+    auto check_room = [&](const ParticleStreamScene& s) {
+        const auto count = builder.build(s, system, looks.call(), out.data(), batches);
+        const std::vector<ParticleBatch> pointer_batches = batches;
+        const std::vector<ParticleVertex> plain(out.begin(), out.begin() + count);
+
+        std::vector<ParticleVertex> room_out;
+        std::uint32_t asked = 0;
+        int calls = 0;
+        auto room = [&](std::uint32_t n) -> ParticleVertex* {
+            ++calls;
+            asked = n;
+            room_out.assign(n, sentinel());
+            return room_out.data();
+        };
+        std::vector<ParticleBatch> room_batches;
+        const auto room_count = builder.build(s, system, looks.call(), room, room_batches);
+        CHECK(calls == 1);
+        CHECK(asked <= ParticleStreamBuilder::kMaxVertices);
+        CHECK(room_count == count);
+        CHECK(room_count <= asked);
+        REQUIRE(room_batches.size() == pointer_batches.size());
+        for (std::size_t i = 0; i < pointer_batches.size(); ++i) {
+            CHECK(room_batches[i].first == pointer_batches[i].first);
+            CHECK(room_batches[i].count == pointer_batches[i].count);
+            CHECK(room_batches[i].pipeline == pointer_batches[i].pipeline);
+        }
+        REQUIRE(count > 0);
+        CHECK(std::memcmp(room_out.data(), plain.data(), count * sizeof(ParticleVertex)) == 0);
+        for (std::size_t i = room_count; i < room_out.size(); ++i) CHECK(room_out[i].position.x == 9.0f);
+        return asked;
+    };
+    CHECK(check_room(scene) == 30);
+    scene.modern = nullptr;
+    CHECK(check_room(scene) == 30);
+
+    // Nothing to show: the room is not asked for, modern or classic.
+    int calls = 0;
+    auto room = [&](std::uint32_t) -> ParticleVertex* {
+        ++calls;
+        return out.data();
+    };
+    game::ParticleSystem empty;
+    ParticleStreamScene none;
+    none.view_proj = projection();
+    none.modern = &lighting;
+    std::vector<ParticleBatch> none_batches{{0, 6, -1}};
+    CHECK(builder.build(none, empty, looks.call(), room, none_batches) == 0);
+    CHECK(calls == 0);
+    CHECK(none_batches.empty());
+    game::ParticleSystem near_only;
+    game::Particle near_p;
+    near_p.position.z = -1; // nearer than the classic two units
+    near_only.set_still(1, a, std::vector<game::Particle>{near_p});
+    none.modern = nullptr;
+    CHECK(builder.build(none, near_only, looks.call(), room, none_batches) == 0);
+    CHECK(calls == 0);
+
+    // No room: nothing written, no run left, modern or classic.
+    auto no_room = [](std::uint32_t) -> ParticleVertex* { return nullptr; };
+    std::vector<ParticleBatch> null_batches{{0, 6, -1}};
+    CHECK(builder.build(none, system, looks.call(), no_room, null_batches) == 0);
+    CHECK(null_batches.empty());
+    scene.modern = &lighting;
+    null_batches = {{0, 6, -1}};
+    CHECK(builder.build(scene, system, looks.call(), no_room, null_batches) == 0);
+    CHECK(null_batches.empty());
 }

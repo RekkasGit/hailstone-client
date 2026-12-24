@@ -85,19 +85,6 @@ ParticleRenderer::ParticleRenderer(VkContext& vk, const GameDir& game, const std
     ai.pSetLayouts = layouts.data();
     vk_check(vkAllocateDescriptorSets(d, &ai, sets_.data()), "vkAllocateDescriptorSets (particles)");
 
-    for (std::size_t i = 0; i < vertices_.size(); ++i) {
-        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bi.size = sizeof(ParticleVertex) * kMaxVertices;
-        bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-        VmaAllocationCreateInfo aci{};
-        aci.usage = VMA_MEMORY_USAGE_AUTO;
-        aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-        VmaAllocationInfo out{};
-        check_created(vmaCreateBuffer(vk_.allocator(), &bi, &aci, &vertices_[i].buffer, &vertices_[i].allocation, &out),
-                      vertices_[i].buffer, "create particle vertex buffer");
-        vertices_[i].size = bi.size;
-        mapped_[i] = out.pMappedData;
-    }
     create_pipelines(shader_dir);
 }
 
@@ -116,6 +103,7 @@ ParticleRenderer::~ParticleRenderer() {
     if (sampler_) vkDestroySampler(d, sampler_, nullptr);
     for (auto& t : textures_) t.destroy(d, vk_.allocator());
     for (auto& b : vertices_) b.destroy(vk_.allocator());
+    for (auto& b : outgrown_) b.destroy(vk_.allocator());
 }
 
 void ParticleRenderer::set_texture_reader(TextureReader reader, bool any_thread) {
@@ -218,6 +206,12 @@ void ParticleRenderer::request_textures(const game::ParticleSystem& particles) {
 
 void ParticleRenderer::upload_textures() {
     const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Effects);
+    // Main thread, outside a frame: the buffers draw() replaced can go once the card is done with them.
+    for (Buffer& b : outgrown_) {
+        Buffer old = b;
+        vk_.retire([a = vk_.allocator(), old]() mutable { old.destroy(a); });
+    }
+    outgrown_.clear();
     if (!loader_) return;
     auto done = loader_->take();
     if (done.empty()) return;
@@ -240,6 +234,34 @@ void ParticleRenderer::upload_textures() {
     }
     upload.submit();
     ++version_;
+}
+
+ParticleVertex* ParticleRenderer::room(std::uint32_t slot, std::uint32_t vertices) {
+    if (capacity_[slot] >= vertices) return static_cast<ParticleVertex*>(mapped_[slot]);
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Effects);
+    const std::uint32_t grown = grown_particle_vertices(capacity_[slot], vertices);
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bi.size = sizeof(ParticleVertex) * grown;
+    bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+    VmaAllocationCreateInfo aci{};
+    aci.usage = VMA_MEMORY_USAGE_AUTO;
+    aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationInfo out{};
+    Buffer made;
+    if (vmaCreateBuffer(vk_.allocator(), &bi, &aci, &made.buffer, &made.allocation, &out) != VK_SUCCESS) {
+        if (!grow_failed_) {
+            log::warn("particle vertex buffer of {} vertices could not be made; the stream is not drawn", grown);
+            grow_failed_ = true;
+        }
+        return nullptr;
+    }
+    made.size = bi.size;
+    // The old buffer goes on living until the card is done with it: upload_textures hands it to retire.
+    if (capacity_[slot] > 0) outgrown_.push_back(vertices_[slot]);
+    vertices_[slot] = made;
+    mapped_[slot] = out.pMappedData;
+    capacity_[slot] = grown;
+    return static_cast<ParticleVertex*>(mapped_[slot]);
 }
 
 void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& view,
@@ -299,9 +321,9 @@ void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, 
     scene.lamps = frame.particle_lamps;
     std::vector<ParticleBatch>& batches = batches_;
     const std::uint32_t count =
-        builder_.build(scene, particles, look, static_cast<ParticleVertex*>(mapped_[slot]), batches);
+        builder_.build(scene, particles, look, [&](std::uint32_t n) { return room(slot, n); }, batches);
     if (batches.empty()) return;
-    // Only what was written this frame (the buffer holds kMaxVertices); a no-op on coherent memory.
+    // Only what was written this frame (within the buffer's capacity); a no-op on coherent memory.
     vk_check(vmaFlushAllocation(vk_.allocator(), vertices_[slot].allocation, 0,
                                 static_cast<VkDeviceSize>(count) * sizeof(ParticleVertex)),
              "flush particle vertices");
