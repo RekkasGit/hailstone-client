@@ -4,6 +4,13 @@ set(emscripten_wasmfs "${EMSCRIPTEN_ROOT_PATH}/system/lib/wasmfs")
 if(NOT EXISTS "${emscripten_wasmfs}/backend.h")
   message(FATAL_ERROR "This Emscripten has no system/lib/wasmfs/backend.h, which the game folder needs (tested with 7.0.5)")
 endif()
+# A plugin loads only in a client of the Emscripten it was built with, and released packages are built with this one
+# (cmake/toolchains/web-plugin.cmake).
+file(STRINGS ${PROJECT_SOURCE_DIR}/cmake/Emscripten.version web_emscripten LIMIT_COUNT 1)
+if(NOT EMSCRIPTEN_VERSION STREQUAL web_emscripten)
+  message(WARNING "Emscripten ${EMSCRIPTEN_VERSION}, not ${web_emscripten}: this client will refuse the plugins released "
+                  "for the browser build")
+endif()
 target_sources(hailstone PRIVATE src/platform/web/picked_folder.cpp src/platform/web/web_canvas.cpp
   src/platform/web/web_clipboard.cpp src/platform/web/web_udp.cpp)
 set_property(SOURCE src/platform/web/picked_folder.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${emscripten_wasmfs}")
@@ -17,6 +24,11 @@ target_link_options(hailstone PRIVATE -pthread -fwasm-exceptions
   -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=2MB
   -sEXPORTED_RUNTIME_METHODS=callMain,HEAP32,wasmMemory -sINVOKE_RUN=0 -sEXIT_RUNTIME -sJSPI
   -Wno-pthreads-mem-growth)
+# Compiled plugins are loaded at run time and use the program's C and C++ libraries. Which parts is not known here, so
+# all of both stays in (MAIN_MODULE=1).
+set(web_plugin_loading ${PROJECT_SOURCE_DIR}/src/platform/web/plugin_loading.js)
+target_link_options(hailstone PRIVATE -sMAIN_MODULE=1 -Wno-experimental "SHELL:--js-library ${web_plugin_loading}")
+set_property(TARGET hailstone APPEND PROPERTY LINK_DEPENDS ${web_plugin_loading})
 foreach(folder ui icons pictures flora fonts)
   target_link_options(hailstone PRIVATE "SHELL:--preload-file ${PROJECT_SOURCE_DIR}/${folder}@/hailstone/${folder}")
 endforeach()

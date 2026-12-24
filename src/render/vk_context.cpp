@@ -204,6 +204,11 @@ struct ResolvePush {
 // The history keeps at most this many frames' worth of weight: each new frame is at least 1/12 of the result.
 constexpr float kHistoryMaxWeight = 12.0f;
 
+// VMA's default of 256 MiB left 200 to 370 MiB reserved and unused. Anything over half a block gets memory of its
+// own, so big targets and buffers go back whole; VMA uses it only for heaps over 1 GiB; a full 16 GiB is about 256
+// blocks, far under the 4096 allocations every device allows.
+constexpr VkDeviceSize kMemoryBlockBytes = VkDeviceSize{64} * 1024 * 1024;
+
 // shaders/ao.frag's push constants.
 struct AoPush {
     glm::vec4 projection{0.0f}; // tan_half_x, tan_half_y, depth terms x, y (as PostPush::depth)
@@ -1058,6 +1063,7 @@ void VkContext::create_device(bool ray_light) {
         fns.vkGetPhysicalDeviceMemoryProperties = memory_properties_without_coherent;
     }
     VmaAllocatorCreateInfo ai{};
+    ai.preferredLargeHeapBlockSize = kMemoryBlockBytes;
     ai.vulkanApiVersion = VK_API_VERSION_1_3;
     if (caps_.ray_light) {
         ai.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
@@ -1398,6 +1404,15 @@ void VkContext::create_bloom_targets(bool full) {
     }
 }
 
+void VkContext::create_water_copy() {
+    water_copy_full_ = scene_options_.modern_lighting && water_copy_wanted_;
+    const VkExtent2D extent = water_copy_full_ ? scene_extent_ : VkExtent2D{1, 1};
+    water_color_ = create_target(kSceneFormat, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                 VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, extent);
+    name_target(water_color_, "opaque colour copy");
+    log::debug("opaque colour copy: {} x {}", extent.width, extent.height);
+}
+
 void VkContext::create_scene_targets() {
     scene_area_ = scene_area();
     view_extent_ = scene_area_.extent;
@@ -1422,8 +1437,7 @@ void VkContext::create_scene_targets() {
                                         VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
     const auto use = scene_target_use(scene_options_);
     constexpr VkExtent2D placeholder{1, 1};
-    water_color_ = create_target(kSceneFormat, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                                 VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, use.modern ? scene_extent_ : placeholder);
+    create_water_copy();
     water_depth_ = create_target(depth_format_, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                  VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
     write_water_descriptors();
@@ -2658,6 +2672,17 @@ std::optional<FrameInfo> VkContext::begin_frame_commands_impl() {
         write_post_descriptors();
     }
 
+    // The colour copy is made at the scene's size only where the zone has water; a zone change is the one time it
+    // changes.
+    if (const bool wanted = scene_options_.modern_lighting && water_copy_wanted_; wanted != water_copy_full_) {
+        wait_idle();
+        if (device_lost_) return std::nullopt;
+        destroy_target(water_color_);
+        create_water_copy();
+        write_water_descriptors();
+        opaque_copies_initialized_ = false;
+    }
+
     Frame& f = frames_[frame_index_];
     wait_fence(f.in_flight, "vkWaitForFences (frame)");
     finish_readback(f.readback, true);
@@ -2907,7 +2932,7 @@ bool VkContext::after_zone_depth(const FrameInfo& frame, const DepthPass& pass) 
 }
 
 void VkContext::begin_translucent(const FrameInfo& frame, bool copy_color) {
-    copy_opaque_scene(frame, copy_color && scene_options_.modern_lighting, "opaque resolve, copies", true);
+    copy_opaque_scene(frame, copy_color && water_copy_full_, "opaque resolve, copies", true);
 }
 
 bool VkContext::begin_depth_projectors(const FrameInfo& frame) {
@@ -4473,16 +4498,19 @@ constexpr VkPipelineStageFlags2 kDepthStages =
 } // namespace
 
 void VkContext::create_shadow_resources() {
-    for (VkFormat f : {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM}) {
-        if (f == VK_FORMAT_D32_SFLOAT && fallbacks_.shadow_d16) continue; // render/gpu_fallbacks.h
+    // The sun's maps are orthographic over 2,000 to 4,500 units, so a 16-bit step is 0.03 to 0.07 units, below the
+    // bias and the normal offset; half the memory.
+    constexpr std::array<VkFormat, 2> kFormats{VK_FORMAT_D16_UNORM, VK_FORMAT_D32_SFLOAT};
+    constexpr VkFormatFeatureFlags kNeed = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                           VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                           VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    std::array<bool, 2> usable{};
+    for (std::size_t i = 0; i < kFormats.size(); ++i) {
         VkFormatProperties fp;
-        vkGetPhysicalDeviceFormatProperties(physical_, f, &fp);
-        constexpr VkFormatFeatureFlags kNeed = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                               VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
-                                               VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-        if ((fp.optimalTilingFeatures & kNeed) == kNeed) { shadow_format_ = f; break; }
+        vkGetPhysicalDeviceFormatProperties(physical_, kFormats[i], &fp);
+        usable[i] = (fp.optimalTilingFeatures & kNeed) == kNeed;
     }
-    if (shadow_format_ == VK_FORMAT_UNDEFINED) shadow_format_ = VK_FORMAT_D16_UNORM;
+    shadow_format_ = kFormats[static_cast<std::size_t>(choose_shadow_format(usable, fallbacks_))];
 
     // Hardware 2x2 comparison filtering; outside the map is lit (depth 1).
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};

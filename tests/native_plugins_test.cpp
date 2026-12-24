@@ -134,6 +134,7 @@ struct Host {
         ne.ui_icon = [](plugin::UiIconKind kind, std::int32_t icon) -> std::optional<plugin::UiIconImage> {
             if (kind == plugin::UiIconKind::Spell && icon == 7) return plugin::UiIconImage{41, 0.25f, 0.5f, 0.75f, 1.0f};
             if (kind == plugin::UiIconKind::Gem && icon == 3) return plugin::UiIconImage{42, 0, 0, 0.5f, 0.5f};
+            if (kind == plugin::UiIconKind::Item && icon == 1234) return plugin::UiIconImage{43, 0, 0, 1, 1};
             return std::nullopt;
         };
         // The client's fonts: EQ fonts 0 .. 10, as ui::chat_font has them.
@@ -1966,14 +1967,15 @@ TEST_CASE("native plugins: ui_icon gives a stock UI icon's texture and cell, wit
         h.approve(plugin::kCapCommands | plugin::kCapUi);
         REQUIRE(h.plugins->load("HostProbe"));
         h.run("/probeuiicon");
-        CHECK(h.printed_line("[Probe] ui icon: spell 1 41 0.25 0.50 0.75 1.00, gem 1 42, missing 0, kind 0, size 0, "
-                             "thread 0"));
+        CHECK(h.printed_line("[Probe] ui icon: spell 1 41 0.25 0.50 0.75 1.00, gem 1 42, item 1 43, missing 0, kind 0, "
+                             "size 0, thread 0"));
     }
     Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
     h.approve(plugin::kCapCommands); // no 'ui': nothing
     REQUIRE(h.plugins->load("HostProbe"));
     h.run("/probeuiicon");
-    CHECK(h.printed_line("[Probe] ui icon: spell 0 0 0.00 0.00 0.00 0.00, gem 0 0, missing 0, kind 0, size 0, thread 0"));
+    CHECK(h.printed_line("[Probe] ui icon: spell 0 0 0.00 0.00 0.00 0.00, gem 0 0, item 0 0, missing 0, kind 0, size 0, "
+                         "thread 0"));
 }
 
 TEST_CASE("native plugins: ui_font gives EverQuest's fonts 0 to 10, with the 'ui' capability only") {

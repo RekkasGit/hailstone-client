@@ -212,18 +212,13 @@ TEST_CASE("zone light pass: the switch keeps its choice from frame to frame, as 
     CHECK_FALSE(light.pays);
 }
 
-TEST_CASE("zone light pass: the weight turns it on with less lamp light, and the measured scenes mostly keep theirs") {
-    constexpr float kPixels4k = 3840.0f * 2053.0f;
-    const auto weighed = [](float lamps, float triangles) {
-        return zone_light_pays(kZoneLightWeight * lamps, false, triangles);
-    };
-    // Freeport's temple at about 2 lamps a pixel and few triangles: off unweighed, on weighed.
-    CHECK_FALSE(zone_light_pays(2.0f, false, 0.01f));
-    CHECK(weighed(2.0f, 0.01f));
-    // Umbral Plains' forest and Jaggedpine's village stay off; the Bazaar stays on.
-    CHECK_FALSE(weighed(0.56f, 0.0f));
-    CHECK_FALSE(weighed(8.57f, 3286341.0f / kPixels4k));
-    CHECK(weighed(3.5f, 60000.0f / kPixels4k));
+TEST_CASE("zone light pass: the Direct3D 12 module's heavier weight turns it on with less lamp light") {
+    // Freeport's temple at about 2 lamps a pixel and few triangles: Vulkan's weighing keeps it off, the module's on.
+    const float lamps = 2.0f, triangles = 0.01f;
+    CHECK_FALSE(zone_light_pays(lamps, false, triangles));
+    CHECK(zone_light_pays(kZoneLightModuleWeight * lamps, false, triangles));
+    // Umbral Plains' forest stays off either way.
+    CHECK_FALSE(zone_light_pays(kZoneLightModuleWeight * 0.56f, false, 0.0f));
 }
 
 TEST_CASE("zone light pass: /debug_zone_light's force overrides the weighing, and survives a reset") {

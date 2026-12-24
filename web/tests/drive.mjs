@@ -1,9 +1,9 @@
 // Drives the browser build in headless Chromium (docs/web.md "Checking it").
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { basename, join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // ── CLI ────────────────────────────────────────────────────────────────────────
@@ -20,6 +20,7 @@ const shotPath = getArg('shot');
 const extraArgs = getAllArgs('arg');
 const keys = getArg('keys') ?? '';
 const steps = getAllArgs('do');
+const pluginDirs = getAllArgs('plugin').map(d => resolve(d));
 const chromiumBin = getArg('chromium') ?? '/usr/bin/chromium';
 const useGpu = hasFlag('gpu');
 
@@ -209,6 +210,24 @@ try {
     await sleep(2000);
 
     await cdp.send('Runtime.evaluate', { expression: `window.hailstoneArgs = ${JSON.stringify(extraArgs)}` });
+
+    // The browser's storage is the client's data folder, so a plugin's files go into its plugins/<name>/.
+    for (const dir of pluginDirs) {
+        for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+            if (!entry.isFile()) continue;
+            const file = join(entry.parentPath, entry.name);
+            const path = ['plugins', basename(dir), ...file.slice(dir.length + 1).split('/')];
+            const { exceptionDetails } = await cdp.send('Runtime.evaluate', { awaitPromise: true, expression: `(async () => {
+                const path = ${JSON.stringify(path)}, name = path.pop();
+                let folder = await navigator.storage.getDirectory();
+                for (const part of path) folder = await folder.getDirectoryHandle(part, { create: true });
+                const out = await (await folder.getFileHandle(name, { create: true })).createWritable();
+                await out.write(Uint8Array.from(atob('${(await readFile(file)).toString('base64')}'), c => c.charCodeAt(0)));
+                await out.close();
+            })()` });
+            if (exceptionDetails) throw new Error(`${path.join('/')}: ${exceptionDetails.exception?.description}`);
+        }
+    }
 
     // 3. Pick the folder: through the file input, or (--handle) as Chromium's folder dialog would, with a handle that a
     // drop onto the page brings.

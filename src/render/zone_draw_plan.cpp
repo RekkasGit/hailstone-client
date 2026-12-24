@@ -152,7 +152,7 @@ float zone_light_in_view(const glm::mat4& view_proj, std::span<const assets::Poi
         const glm::vec4& light = lighting.lights[i].position_radius;
         dynamic_share += share(glm::vec3(light), light.w);
     }
-    return kZoneLightWeight * zone_light_work(lamp_share, dynamic_share);
+    return zone_light_work(lamp_share, dynamic_share);
 }
 
 bool zone_mirror_height(std::span<const ZoneDraw* const> water, std::span<const ZoneChunk> chunks,

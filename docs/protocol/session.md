@@ -138,7 +138,9 @@ Every protocol packet sent after the handshake (acks, new and resent reliable pa
 
 Hold time is UdpManager Params 0x15 (`SessionOptions::hold_time`): **150 ms** for world and zone, **0** for login. Hold size is min(max packet, Params 0x16); 0x16 defaults to −1, meaning the max packet size, so 512.
 
-Hailstone's exception (docs/mechanics.md, `game.send_stop_at_once`): the position update that says the player stopped flushes the multi-buffer at once (`Session::flush_held`), with whatever waits there. And `OP_WorldComplete`, the last packet to world at a login's zone-in and each zone change, goes without the hold (`Session::set_no_hold`), so world drops the link and the zone is connected up to 150 ms sooner.
+Hailstone's exception (docs/mechanics.md, `game.send_stop_at_once`): the position update that says the player stopped flushes the multi-buffer at once (`Session::flush_held`), with whatever waits there.
+
+A second one covers a login and a zone change's messages, which are the steps the server waits for before it answers at all (`GameConnection::hand_over`, `Session::send_queue_now`): the reliable packets the channel still holds go out, then the multi-buffer, both at once, and the link holds again. From the click on a zone line to the first spawn in the new zone these are the last position report and the zone change request, the own spawn's delete that makes the zone close, the world login and `OP_EnterWorld` while zoning, and the new zone's `OP_ZoneEntry`, `OP_ReqClientSpawn`, `OP_WorldObjectsSent` and `OP_ClientReady`; at a login, `OP_SendLoginInfo` and `OP_EnterWorld`. Each of those hops was up to 150 ms of our own hold, so a zone change is 0.4 to 0.6 s shorter and a login a little. The same packets go out, in the same order; nothing else of play changes, so an ordinary message still waits out the hold. A server that is slow or does not answer behaves as before. `OP_WorldComplete`, the last packet to world at a login's zone-in and each zone change, still goes without the hold (`Session::set_no_hold`).
 
 #### Server resends
 

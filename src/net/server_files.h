@@ -56,17 +56,18 @@ bool is_safe_server_file_path(std::string_view path);
 // The same rules on a path's shape alone, whatever kind of file it is (an add-on tool's package, docs/addons.md).
 bool is_safe_file_path_shape(std::string_view path);
 
-// This build's plugin platform folder ("linux-x64", "windows-x64", "macos-arm64" ...).
+// This build's plugin platform folder ("linux-x64", "windows-x64", "macos-arm64", "web-wasm32" ...).
 std::string_view plugin_platform();
 
 // Where a file the server lists goes in servers/<profile>/, or nullopt when this client does not take it:
 //   hailstone.cfg                  -> hailstone.cfg
 //   scripts/<path>                 -> scripts/<path>: Lua and data, no other programs
-//   plugins/[<platform>/]<path>    -> plugins/<path>: this platform's libraries (.so, .dll or .dylib), data, and
+//   plugins/[<platform>/]<path>    -> plugins/<path>: this platform's libraries (.so, .dll, .dylib or, in a browser, .wasm), data, and
 //                                     Lua in a plugin's ui/ (plugins/<name>/ui/...), no other programs. A platform folder (plugin_platform()) not this build's, or
 //                                     another platform's library, is skipped (`other_platform` set), not refused.
 //   assets/<path>, any other path  -> assets/<path>: data only.
-std::optional<std::string> server_file_destination(std::string_view path, bool* other_platform = nullptr);
+std::optional<std::string> server_file_destination(std::string_view path, bool* other_platform = nullptr,
+                                                   std::string_view platform = plugin_platform());
 
 // With [assets] player = off in the server's hailstone.cfg (plugin/policy.h): the files of servers/<profile>/assets/
 // that count, as GameDir names (normalized, relative to assets/), the server's own. nullopt: every file counts (no

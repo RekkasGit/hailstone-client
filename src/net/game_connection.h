@@ -876,6 +876,12 @@ public:
     std::optional<std::string> take_zone_to_load();
     // A zone the server put us in that take_zone_to_load has not handed over yet.
     bool zone_to_load_pending() const { return zone_to_load_.has_value(); }
+    // The zone the server agreed to send us to, once, before OP_NewZone: from OP_ZoneChange's success, or at a login
+    // from world's OP_ZoneServerInfo with the character's zone in the list. Only a hint to work ahead: OP_NewZone may
+    // name another zone, and take_zone_to_load alone decides.
+    std::optional<std::string> take_announced_zone();
+    // True from then (also once taken) until OP_NewZone, or until it is called off: refused, link lost, disconnected.
+    bool zone_announced() const { return zone_announced_; }
     // The server's client files coming at the first zone-in (ConnectionOptions::server_files_dir), for the loading
     // screen: null when they are not coming now.
     const ServerFileSync* server_files_download() const {
@@ -2787,6 +2793,11 @@ public:
     std::optional<std::uint8_t> door_target() const { return door_target_; }
     void set_door_target(std::optional<std::uint8_t> id) { door_target_ = id; }
     const game::Door* door(std::uint8_t id) const;
+    // MQ's ground item target (/itemtarget, the ItemTarget TLO): a ground object's drop id, or none. The zone's
+    // ground objects going clear it.
+    std::optional<std::uint32_t> item_target() const { return item_target_; }
+    void set_item_target(std::optional<std::uint32_t> id) { item_target_ = id; }
+    const game::GroundObject* ground_object(std::uint32_t drop_id) const;
     const std::vector<game::GroundObject>& ground_objects() const { return ground_objects_; }
     const std::unordered_map<std::uint32_t, game::GroundObject>& loose_coins() const { return loose_coins_; }
     const std::vector<game::NamedSceneObject>& named_scene_objects() const { return named_scene_objects_; }
@@ -3893,6 +3904,11 @@ private:
     // Through the plugins' outgoing packet hooks (ConnectionOptions::hooks).
     void send_world(const AppPacket& p);
     bool send_zone(const AppPacket& p, bool reliable = true, const std::function<bool()>& still_current = {});
+    // A message the other side waits for before its next step: that link hands its queue over now instead of at
+    // the next service pass and after the multi-buffer's hold (Session::send_queue_now), then holds as before.
+    // From the click on a zone line to the first spawn in the new zone every such step does, and the world login
+    // (docs/protocol/session.md).
+    void hand_over(Session* link);
     // The hook bus's game state, zoning and spawn events, from the state changes since the last update.
     void raise_hook_events();
     void send_checksums();
@@ -4520,6 +4536,10 @@ private:
     // OP_ClientReady, when the server would ignore the packet; it is published once the zone is ready.
     bool instrument_published_ = false;
     std::optional<std::string> zone_to_load_;
+    std::optional<std::string> announced_zone_; // take_announced_zone
+    bool zone_announced_ = false;
+    void announce_zone(std::uint32_t zone_id);
+    void call_off_zone();
     // The server's client files (net/server_files.h): asked at the first zone-in; the zone-in waits for them.
     std::unique_ptr<ServerFileSync> server_files_;
     bool server_files_changed_ = false;
@@ -4783,6 +4803,7 @@ private:
     // Doors and ground objects.
     std::vector<game::Door> doors_;
     std::optional<std::uint8_t> door_target_; // door_target
+    std::optional<std::uint32_t> item_target_; // item_target
     // OP_FindPersonRequest reservations and transmitted requests. Unsent reservations cannot own a reply or a
     // timeout; transmitted requests take the replies in the order sent (see path_reply). A discarded one (its owner
     // stopped or replaced it) still takes its reply, so the later ones keep theirs.

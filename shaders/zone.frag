@@ -59,7 +59,8 @@ layout(location = 4) in vec4 v_color;
 layout(location = 5) in vec4 v_color2;
 layout(location = 6) in vec3 v_normal;
 layout(location = 7) in float v_fog; // oFog (zone.vert)
-layout(location = 8) in vec3 v_point;
+layout(location = 8) in vec3 v_point; // the MPL point light term (in v_light; modern light), or the classic detail
+                                      // layer's light for ground that reads its layers itself (plain classic)
 layout(location = 9) in vec3 v_rest; // the plants at rest, as the lights' shadow cubes hold them (point_shadow_at)
 layout(location = 10) flat in vec3 v_flat; // zone.vert: x a level of detail's fades, yz the ground's detail layers
 
@@ -104,7 +105,7 @@ const uint kGlow = 262144u;         // blue channel of slot 1
 const uint kAdditiveGlow = 524288u; // AddAlpha surfaces emit into modern HDR
 const uint kMplCoverage = 4194304u; // classic effect mode only, slot 4
 const uint kNaturalGround = 8388608u;
-const uint kGroundLayers = 16777216u; // modern: the ground shows its detail layers itself (ground_layers)
+const uint kGroundLayers = 16777216u; // the ground shows its detail layers itself (ground_layers)
 const uint kLandSplat = 2097152u;   // render/zone_renderer.cpp: the land's rock (slot 1) and sand (slot 2) by v_uv2
 
 vec4 tex(uint i, vec2 uv) { return texture(ZONE_TEXTURE(nonuniformEXT(i)), uv); }
@@ -811,9 +812,10 @@ vec3 terrain_detail(uint slot, vec2 uv) {
     return mix(base, texture(ZONE_TEXTURE(nonuniformEXT(slot)), rotated, far_mix).rgb, w * mix(0.65, 0.32, far_mix));
 }
 
-// The ground's detail layers in its own pixel (modern, kGroundLayers), so it is lit once: what drawing each layer over
-// it (mode 6) gives, as the light and the haze after it are the same for both. `ground` is the ground's own colour,
-// linear; `bare` what is left of it, `strongest` the largest weight (below 0: no layer shows). The Direct3D 12 module
+// The ground's detail layers in its own pixel (kGroundLayers), so the ground under them is lit once: what drawing
+// each layer over it (mode 6) gives. The modern lighting reads them here, in linear light (`ground` linear; `bare`
+// what is left of it, `strongest` the largest weight, below 0: no layer shows); the classic lighting reads them at
+// the end of main (`classic_ground_layers`), as the scene holds its values. The Direct3D 12 module
 // (HAILSTONE_ZONE_IMAGES) reads the same table (rhi::Zone::ground_layers, t2 space3).
 struct GroundLayer { // render/ground_layers.h
     vec4 box;        // min x, min y, max x, max y
@@ -870,6 +872,60 @@ vec3 ground_layers(vec3 ground, out float bare, out float strongest) {
         float weight = v_color2[i] * fade;
         ground = mix(ground, to_linear(tex(l.slot, v_uv * l.uv_scale).rgb), weight);
         bare *= 1.0 - weight;
+        strongest = max(strongest, weight);
+    }
+#endif
+    return ground;
+}
+
+// A classic layer's colour `c` (display values) as the scene holds it: linear, or as it is in the Direct3D 12
+// module's classic scene (HAILSTONE_DISPLAY_CLASSIC), which holds display values and where mode 6 blended them there.
+vec3 classic_layer_value(vec3 c) {
+#ifdef HAILSTONE_DISPLAY_CLASSIC
+    return c;
+#else
+    return to_linear(c);
+#endif
+}
+
+#ifdef HAILSTONE_FXC
+// One layer of classic_ground_layers, its corner weight `corner` (Direct3D 12's build).
+void classic_ground_layer(uint number, float corner, vec3 light, bool fogged, inout vec3 ground,
+                          inout float strongest) {
+    GroundLayer l = ground_table.layers[number];
+    float fade = detail_fade(l.box.xy, l.box.zw, scene.camera_pos.xy, scene.fog.y);
+    if (fade <= 0.0) return;
+    float weight = corner * fade;
+    vec3 c = zone_texture_varying(l.slot, v_uv * l.uv_scale).rgb * light;
+    if (fogged) c = mix(scene.fog_color.rgb, c, v_fog);
+    ground = mix(ground, classic_layer_value(c), weight);
+    strongest = max(strongest, weight);
+}
+#endif
+
+// The same layers in the classic lighting, as mode 6 drew them: lit in display values by `light` and mixed with the
+// fog there, then blended over the finished ground pixel by weight x fade.
+vec3 classic_ground_layers(vec3 ground, vec3 light, bool fogged, out float strongest) {
+    strongest = -1.0;
+    uvec3 numbers = ground_layer_numbers(v_flat.yz);
+#ifdef HAILSTONE_FXC
+    // The three layers written out: FXC keeps a loop's indexed vectors in indexable memory.
+    if (numbers.x != 0u) {
+        classic_ground_layer(numbers.x, v_color2.x, light, fogged, ground, strongest);
+        if (numbers.y != 0u) {
+            classic_ground_layer(numbers.y, v_color2.y, light, fogged, ground, strongest);
+            if (numbers.z != 0u) classic_ground_layer(numbers.z, v_color2.z, light, fogged, ground, strongest);
+        }
+    }
+#else
+    for (int i = 0; i < 3 && numbers[i] != 0u; ++i) {
+        GroundLayer l = ground_table.layers[numbers[i]];
+        float fade = detail_fade(l.box.xy, l.box.zw, scene.camera_pos.xy, scene.fog.y);
+        if (fade <= 0.0) continue;
+        float weight = v_color2[i] * fade;
+        vec3 c = tex(l.slot, v_uv * l.uv_scale).rgb * light;
+        if (fogged) c = mix(scene.fog_color.rgb, c, v_fog);
+        ground = mix(ground, classic_layer_value(c), weight);
         strongest = max(strongest, weight);
     }
 #endif
@@ -1136,7 +1192,7 @@ void main() {
             float grain = value_noise(v_world.xy * 0.57) - 0.5;
             t.rgb *= 1.0 + cover * (vec3(0.20, 0.13, 0.065) * broad + 0.055 * grain);
         }
-        if ((flags & kGroundLayers) != 0u)
+        if (g_modern && (flags & kGroundLayers) != 0u)
             color = ground_layers(to_linear(t.rgb), bare_ground, strongest_layer) * g_light;
         else
             color = lit(t.rgb);
@@ -1225,6 +1281,15 @@ void main() {
         // The Direct3D 12 module's classic scene holds display values (lighting.glsl classic_output): left as they are.
         color = to_linear(color);
 #endif
+        if ((flags & kGroundLayers) != 0u) {
+            // The detail layers as mode 6 drew them, last over the finished ground (footprints stay under them).
+            vec3 layer_light = unlit ? vec3(1.0) : v_point;
+            if (!unlit && scene.ambient.w > 0.5)
+                layer_light = classic_region_light(v_color.rgb, 1.0, len > 1e-6 ? n : vec3(0.0), scene.ambient.rgb,
+                                                   scene.special_ambient.rgb, scene.bounce.rgb, scene.directional.rgb,
+                                                   scene.direction.xyz);
+            color = classic_ground_layers(color, layer_light, (flags & kNoFog) == 0u, strongest_layer);
+        }
     }
     o_color = vec4(color, out_alpha);
 #ifdef HAILSTONE_SCENE_MOTION

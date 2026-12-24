@@ -38,7 +38,7 @@ inline constexpr std::uint32_t kWaterCopies = 32;  // the copies of the opaque s
 inline constexpr std::uint32_t kLodFading = 4096;  // a level of detail: extra3 its band (coverage.glsl lod_fade_samples)
 // The current zone's land splatted with rock (slot 1) and sand (slot 2) by uv2 (render::HorizonMesh::splat).
 inline constexpr std::uint32_t kLandSplat = 2097152;
-// The modern lighting's ground that reads its detail layers itself (render/ground_layers.h).
+// The ground that reads its detail layers itself (render/ground_layers.h).
 inline constexpr std::uint32_t kGroundLayers = 16777216;
 // The depth pre-pass's flags: none of the shading's (zone_push adds kLodFading, which decides discards, to both).
 inline constexpr std::uint32_t kDepthOnlyFlags = 0;
@@ -70,12 +70,8 @@ inline bool zone_modern_water(const ZoneDraw& d, bool modern) { return modern &&
 inline bool zone_late(const ZoneDraw& d, bool modern) {
     return (d.pass != ZonePass::Opaque && !zone_blended_ground(d)) || zone_modern_water(d, modern);
 }
-// A detail layer that the ground under it shows, so it is not drawn: in the modern lighting (zone_ground_layers).
-inline bool zone_layer_in_ground(const ZoneDraw& d, bool modern) { return modern && d.in_ground; }
 // The flag of the ground that shows its layers itself, for the colour pass.
-inline std::uint32_t zone_ground_layers(const ZoneDraw& d, bool modern) {
-    return modern && d.ground_layers ? zone_flags::kGroundLayers : 0u;
-}
+inline std::uint32_t zone_ground_layers(const ZoneDraw& d) { return d.ground_layers ? zone_flags::kGroundLayers : 0u; }
 // The pipeline's pass for `d`: its own, the modern water's blended.
 inline ZonePass zone_pipeline_pass(const ZoneDraw& d, bool modern) {
     return zone_modern_water(d, modern) ? ZonePass::Blended : d.pass;
@@ -282,8 +278,7 @@ ZonePush zone_point_shadow_push(const ZoneDraw* d, std::uint32_t face, const glm
 
 // The lamp light the zone's light pass would move in a frame (render/zone_light_pass.h zone_light_work): the zone's
 // lamps (`lamps`, the grid's) and the dynamic lights the shaders loop over (`lighting`'s first params.z) that reach
-// into `view_proj`'s frustum, each by the share of the screen its sphere can cover (sphere_screen_share), weighed by
-// kZoneLightWeight.
+// into `view_proj`'s frustum, each by the share of the screen its sphere can cover (sphere_screen_share).
 float zone_light_in_view(const glm::mat4& view_proj, std::span<const assets::PointLight> lamps,
                          const SceneLighting& lighting);
 // Whether a draw over the pre-pass is in the light pass, and so reads its light in its colour pass (as

@@ -241,6 +241,17 @@ public:
         if (state_ == SessionState::Connected || state_ == SessionState::Disconnecting) flush_multi();
     }
 
+    void send_queue_now() override {
+        std::lock_guard lock(mutex_);
+        if (state_ != SessionState::Connected && state_ != SessionState::Disconnecting) return;
+        // The pass is asked for now: a wake time the channel set for later is no reason to skip it. Nothing is resent
+        // before its own timeout (reliable_give_time's cutoff), so only what waits goes.
+        channel_.wake_time = 0;
+        const auto now = now_();
+        pump_reliable(now); // the channel's packets, not only what the multi-buffer holds
+        flush_multi();
+    }
+
     void disconnect() override {
         bool join = false;
         {

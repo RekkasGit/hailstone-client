@@ -121,11 +121,19 @@ public:
     static constexpr std::uint32_t kMaxVertices = 6 * kMaxParticleQuads;
     // A definition's look, asked for on the calling thread at most once a definition a build.
     using Look = std::function<const ParticleDefinitionLook&(std::size_t definition)>;
+    // Room for the stream, asked for on the calling thread or on the one that calls build (never a worker).
+    using Room = std::function<ParticleVertex*(std::uint32_t vertices)>;
 
-    // Writes the stream at `out` (room for kMaxVertices) and its runs into `batches` (cleared first); returns the
+    // Asks once for room, with the most vertices this build can write (at most kMaxVertices), before it writes any;
+    // null leaves the stream empty. Writes the stream there and its runs into `batches` (cleared first); returns the
     // vertices written. A quad that shows nothing after its place was given out is six vertices at one point.
     std::uint32_t build(const ParticleStreamScene& s, const game::ParticleSystem& particles, const Look& look_up,
-                        ParticleVertex* out, std::vector<ParticleBatch>& batches);
+                        const Room& room, std::vector<ParticleBatch>& batches);
+    // The pointer overload, for a caller with room for kMaxVertices and for the tests.
+    std::uint32_t build(const ParticleStreamScene& s, const game::ParticleSystem& particles, const Look& look_up,
+                        ParticleVertex* out, std::vector<ParticleBatch>& batches) {
+        return build(s, particles, look_up, [out](std::uint32_t) { return out; }, batches);
+    }
 
 private:
     struct OrderItem {
@@ -142,5 +150,10 @@ private:
     std::vector<const ParticleDefinitionLook*> looks_;
     std::vector<std::int8_t> lit_by_definition_;
 };
+
+inline constexpr std::uint32_t kFirstParticleVertices = 6 * 1024;
+// What a buffer of `capacity` vertices grows to for `needed`: itself when it is enough, else doubled from
+// kFirstParticleVertices on, at most ParticleStreamBuilder::kMaxVertices.
+std::uint32_t grown_particle_vertices(std::uint32_t capacity, std::uint32_t needed);
 
 } // namespace hailstone::render
