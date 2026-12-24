@@ -204,6 +204,11 @@ struct ResolvePush {
 // The history keeps at most this many frames' worth of weight: each new frame is at least 1/12 of the result.
 constexpr float kHistoryMaxWeight = 12.0f;
 
+// VMA's default of 256 MiB left 200 to 370 MiB reserved and unused. Anything over half a block gets memory of its
+// own, so big targets and buffers go back whole; VMA uses it only for heaps over 1 GiB; a full 16 GiB is about 256
+// blocks, far under the 4096 allocations every device allows.
+constexpr VkDeviceSize kMemoryBlockBytes = VkDeviceSize{64} * 1024 * 1024;
+
 // shaders/ao.frag's push constants.
 struct AoPush {
     glm::vec4 projection{0.0f}; // tan_half_x, tan_half_y, depth terms x, y (as PostPush::depth)
