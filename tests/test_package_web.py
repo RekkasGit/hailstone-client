@@ -22,7 +22,7 @@ class PackageTest(unittest.TestCase):
         self.addCleanup(work.cleanup)
         site = pathlib.Path(work.name) / 'web'
         site.mkdir()
-        for name in package_web.PAGE:
+        for name in package_web.PROGRAM:
             (site / name).write_text(name)
         with unittest.mock.patch.object(package_web, 'build_launcher', lambda system, machine, out: f'{system} {machine}'.encode()):
             return package_web.pack(platform, site, pathlib.Path(work.name))

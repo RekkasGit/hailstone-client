@@ -252,8 +252,16 @@ func (s *server) takeGame(w http.ResponseWriter, dir string) {
 			dir = filepath.Join(at, rest)
 		}
 	}
-	if !filepath.IsAbs(dir) || !isGameFolder(dir) {
-		http.Error(w, "That folder has no EverQuest files.", http.StatusUnprocessableEntity)
+	why := ""
+	if dir == "" {
+		why = "No folder was given."
+	} else if info, err := os.Stat(dir); !filepath.IsAbs(dir) || err != nil || !info.IsDir() {
+		why = "There is no folder " + dir + " (its whole path is needed)."
+	} else if !isGameFolder(dir) {
+		why = "There are no EverQuest files (eqgame.exe, .s3d) in " + dir + "."
+	}
+	if why != "" {
+		http.Error(w, why, http.StatusUnprocessableEntity)
 		return
 	}
 	if err := s.settings.set("game_dir", filepath.Clean(dir)); err != nil {

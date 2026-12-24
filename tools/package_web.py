@@ -23,7 +23,8 @@ import time
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PAGE = ('index.html', 'hailstone.js', 'hailstone-client.mjs', 'hailstone-client.wasm', 'hailstone-client.data')
+PAGE = ('index.html', 'hailstone.js')  # web/, as they are now: the build copies them only when it links
+PROGRAM = ('hailstone-client.mjs', 'hailstone-client.wasm', 'hailstone-client.data')
 FOLDERS = ('ui', 'icons', 'pictures', 'flora', 'fonts')  # as CMakeLists.txt installs them for the desktop
 FILES = {'CHANGELOG.md': 'CHANGELOG.md', 'LICENSE': 'LICENSE.txt', 'NOTICE.md': 'NOTICE.md', 'THIRD_PARTY.md': 'THIRD_PARTY.md',
          'licenses/nameplate-manager.txt': 'licenses/nameplate-manager.txt', 'licenses/meshoptimizer.txt': 'licenses/meshoptimizer.txt',
@@ -100,6 +101,8 @@ def contents(platform, site, work):
     else:
         yield 'Hailstone.exe' if platform.startswith('windows') else 'Hailstone', built[0][1], True
     for name in PAGE:
+        yield program + name, (ROOT / 'web' / name).read_bytes(), False
+    for name in PROGRAM:
         yield program + name, (site / name).read_bytes(), False
     for folder in FOLDERS:
         for name in tracked(folder):
@@ -140,7 +143,7 @@ def main():
     parser.add_argument('--platform', action='append', choices=PLATFORMS, help='repeatable; default: all')
     args = parser.parse_args()
     site = args.build / 'web'
-    missing = [name for name in PAGE if not (site / name).is_file()]
+    missing = [name for name in PROGRAM if not (site / name).is_file()]
     if missing:
         sys.exit(f'{site} has no {", ".join(missing)}: build the browser build first')
     if not shutil.which('go'):

@@ -14,6 +14,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#ccc;font
 button{padding:.4em 1.2em;font-size:1rem;cursor:pointer;background:#333;color:#eee;border:1px solid #555;border-radius:4px}
 button:hover{background:#444}
 input[type=text]{padding:.4em;font-size:.9rem;background:#222;color:#eee;border:1px solid #555;border-radius:4px;max-width:70vw}
+summary{font-size:.9rem;cursor:pointer;margin-bottom:.5rem}
 label{font-size:.9rem;cursor:pointer}
 #status{min-height:1.4em;font-size:.9rem;color:#e94}
 #log{display:none;max-height:40vh;overflow:auto;background:#111;color:#aaa;padding:.5em;font-size:.8rem;text-align:left;width:90%;max-width:600px;border:1px solid #333;border-radius:4px}
@@ -23,14 +24,17 @@ label{font-size:.9rem;cursor:pointer}
 <canvas id="canvas" tabindex="0"></canvas>
 <div id="start-panel">
 <h1>Hailstone</h1>
-<p>Choose your EverQuest folder. Its files stay on this computer.</p>
+<p id="intro">Choose your EverQuest folder. Its files stay on this computer.</p>
 <button type="button" id="play-btn" hidden></button>
 <button type="button" id="choose-btn">Choose folder</button>
 <label><input type="checkbox" id="fullscreen"> Full screen, with every key for the game (hold Esc to leave)</label>
-<form id="path-form" hidden>
-<input type="text" id="path" size="50" spellcheck="false" aria-label="The folder's path" placeholder="or type the folder's path">
-<button type="submit">Use it</button>
+<details id="path-box" hidden>
+<summary>Type the folder's path instead</summary>
+<form id="path-form">
+<input type="text" id="path" size="50" spellcheck="false" required aria-label="The folder's path">
+<button type="submit">Choose this folder</button>
 </form>
+</details>
 <input type="file" id="folder" webkitdirectory multiple style="display:none">
 <p id="status" role="status"></p>
 <pre id="log"></pre>

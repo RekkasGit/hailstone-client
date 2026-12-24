@@ -5,7 +5,7 @@ const folderInput = document.getElementById('folder');
 const chooseBtn = document.getElementById('choose-btn');
 const playBtn = document.getElementById('play-btn');
 const fullscreenBox = document.getElementById('fullscreen');
-const pathForm = document.getElementById('path-form');
+const pathBox = document.getElementById('path-box');
 
 // Served by Hailstone's launcher (web/launcher; docs/web.md "The launcher"): it reads the game folder and keeps the settings.
 const launcher = document.documentElement.hasAttribute('data-launcher');
@@ -44,7 +44,7 @@ function onExit(code) {
     if (code !== 0) return onAbort();
     running = false;
     statusEl.textContent = `Hailstone has closed. ${again}`;
-    for (const e of [chooseBtn, playBtn, pathForm, canvas]) e.style.display = 'none';
+    for (const e of [chooseBtn, playBtn, pathBox, canvas]) e.style.display = 'none';
     document.getElementById('start-panel').style.display = 'flex';
 }
 
@@ -144,6 +144,7 @@ function showGameFolder({ game }) {
     gameFolder = game;
     playBtn.textContent = `Play with ${game}`;
     playBtn.hidden = !game;
+    if (game) document.getElementById('intro').textContent = 'Your EverQuest folder is only read. Its files stay on this computer.';
     chooseBtn.textContent = game ? 'Choose another folder' : 'Choose folder';
 }
 
@@ -169,10 +170,11 @@ if (launcher) {
         const before = gameFolder;
         showGameFolder(await (await request).json());
         if (gameFolder && gameFolder !== before) playBtn.focus();
+        pathBox.open = false;
     };
-    pathForm.hidden = false;
+    pathBox.hidden = false;
     playBtn.onclick = () => playWithLauncher().catch(say);
-    pathForm.addEventListener('submit', e => {
+    document.getElementById('path-form').addEventListener('submit', e => {
         e.preventDefault();
         take(ask('/launcher/game', { method: 'POST', body: document.getElementById('path').value })).catch(say);
     });
@@ -195,8 +197,10 @@ chooseBtn.addEventListener('click', async () => {
         try {
             showGameFolder(await (await ask('/launcher/pick', { method: 'POST' })).json());
             statusEl.textContent = '';
+            if (gameFolder) playBtn.focus();
         } catch (error) {
             statusEl.textContent = error.message;
+            pathBox.open = true;
         }
         chooseBtn.disabled = false;
         return;

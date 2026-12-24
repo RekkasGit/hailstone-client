@@ -266,7 +266,7 @@ try {
                 document.getElementById('path').value = ${JSON.stringify(gameDir)};
                 document.getElementById('path-form').requestSubmit();
             }
-            for (let i = 0; i < 100 && document.getElementById('play-btn').hidden; ++i) await new Promise(r => setTimeout(r, 50));
+            for (let i = 0; i < 100 && document.getElementById('play-btn').hidden && !document.getElementById('status').textContent; ++i) await new Promise(r => setTimeout(r, 50));
             return document.getElementById('status').textContent;
         })()` });
         if (exceptionDetails || result.value) throw new Error('the launcher: ' + (result.value ?? exceptionDetails.text));

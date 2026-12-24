@@ -260,9 +260,10 @@ func TestGameFolder(t *testing.T) {
 	if a, _ := r.ask("GET", "/game?path=eqgame.exe", "", nil); a.StatusCode != 404 {
 		t.Errorf("without a folder: %d", a.StatusCode)
 	}
-	for _, dir := range []string{"", "relative", r.dir, filepath.Join(r.game, "none"), "/"} {
-		if a, _ := r.ask("POST", "/launcher/game", dir, nil); a.StatusCode != 422 {
-			t.Errorf("%q: %d", dir, a.StatusCode)
+	for dir, why := range map[string]string{"": "No folder was given", " ": "No folder was given", "relative": "no folder relative",
+		r.dir: "no EverQuest files", filepath.Join(r.game, "none"): "There is no folder", filepath.Join(r.game, "eqgame.exe"): "There is no folder"} {
+		if a, text := r.ask("POST", "/launcher/game", dir, nil); a.StatusCode != 422 || !strings.Contains(text, why) {
+			t.Errorf("%q: %d %s", dir, a.StatusCode, text)
 		}
 	}
 	a, text := r.ask("POST", "/launcher/game", ` "`+r.game+`" `, nil)
