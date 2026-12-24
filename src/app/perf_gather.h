@@ -1,6 +1,6 @@
 #pragma once
 
-// /debug_perf_gather (temporary, docs/dev-ui.md): a series of steps, each a change to the frame (Options' display
+// /debug_perf_gather (docs/dev-ui.md): a series of steps, each a change to the frame (Options' display
 // settings, Direct3D 12 passes left out with /debug_gpu_skip's rhi::Frame::skip), each left to settle and then
 // measured: the frame times, the GPU passes' times (the performance window's) and the graphics card's power, clock and
 // load (platform/gpu_power.h). Every step starts from the settings the run began with, and those are put back at the

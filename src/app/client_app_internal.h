@@ -1382,7 +1382,7 @@ public:
                                               "option on, MSAA off, the depth pre-pass and modern lighting)",
                                               now));
         });
-        // /debug_perf_gather [quick|stop] (temporary): the steps of app/perf_gather.h, each measured with the card's
+        // /debug_perf_gather [quick|stop]: the steps of app/perf_gather.h, each measured with the card's
         // power, the results to the log and <data>/debug/perf-gather-<renderer>-<time>.txt.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_perf_gather",
                                          [this](std::string_view args) { start_perf_gather(args); });
