@@ -161,7 +161,8 @@ The module makes each pipeline at its first draw, so such a fault shows only in 
 compiles some GLSL far worse than glslang and the drivers' SPIR-V compilers: a local array it keeps in indexable
 memory, and a loop over one. The zone's shaders are built for it with `HAILSTONE_FXC`, which writes those spots
 another way for the same picture (the isometric cut's dither from its bits, the terrain detail's three corners
-without a loop) and leaves their texture slots, all the same across a draw, unmarked as non-uniform. The register
+without a loop) and leaves their texture slots unmarked as non-uniform where they are the same across a draw: all but
+the ground's detail layers, whose slot comes from each triangle and keeps the mark (`NonUniformResourceIndex`). The register
 layout in `src/render/d3d12/post_pipelines.inc` follows the GLSL bindings. The target ring is drawn the same way, from
 `shaders/target_ring.vert` and `target_ring.frag` (built again with `HAILSTONE_CONVENTIONAL_DEPTH`, since the module's
 depth is conventional, 1 far): the client hands the module the rings with the frame (`rhi::Rings`) and two places in the

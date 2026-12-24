@@ -830,13 +830,19 @@ uvec3 ground_layer_numbers(vec2 numbers) {
 }
 
 #ifdef HAILSTONE_FXC
+// A layer's slot comes from its triangle (v_flat), not the draw: read with the real non-uniform mark, which
+// zone_textures.glsl takes off every other read in this build (NonUniformResourceIndex in Direct3D 12's).
+#undef nonuniformEXT
+vec4 zone_texture_varying(uint i, vec2 uv) { return texture(ZONE_TEXTURE(nonuniformEXT(i)), uv); }
+#define nonuniformEXT(i) (i)
+
 // One layer of ground_layers, its corner weight `corner` (Direct3D 12's build).
 void ground_layer(uint number, float corner, inout vec3 ground, inout float bare, inout float strongest) {
     GroundLayer l = ground_table.layers[number];
     float fade = detail_fade(l.box.xy, l.box.zw, scene.camera_pos.xy, scene.fog.y);
     if (fade <= 0.0) return;
     float weight = corner * fade;
-    ground = mix(ground, to_linear(tex(l.slot, v_uv * l.uv_scale).rgb), weight);
+    ground = mix(ground, to_linear(zone_texture_varying(l.slot, v_uv * l.uv_scale).rgb), weight);
     bare *= 1.0 - weight;
     strongest = max(strongest, weight);
 }
