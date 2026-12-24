@@ -401,8 +401,9 @@ int ClientApp::run() {
         const bool cached_hud = hud_cache_used(cache_in);
         bool draw_hud = true;
         // The real-clock instant of this frame's HUD decisions (paint_need, plugin requests, refresh_done, the replay
-        // check): the present on a work-first frame, now otherwise (app/frame_pace.h paint_instant).
-        const auto paint_at = paint_instant(work_first, frame_deadline, now, Clock::now());
+        // check): the later of the game tick (the deadline on a work-first frame) and the real now, so a timer due by
+        // the present is painted in this frame.
+        const auto paint_at = std::max(tick, Clock::now());
         HudPaintReason frame_reason = HudPaintReason::FreeRunning;
         ui::detail::InputReads input_reads; // a key's or world click's repaint: what it reached (set_paint_cache)
         if (cached_hud) {

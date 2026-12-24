@@ -293,7 +293,8 @@ presents (`work_before_wait` in `app/frame_pace.h`). A frame that repaints the H
 kept image, and that extra work fits before the deadline, so the frame presents on it like the others. The wait sits
 just before `display_.frame`, so no image is held while the loop sleeps. Recording and submitting still run after the
 deadline. The game clock takes the deadline as the frame's time on these frames (`frame_tick`), so game time stays on
-the grid. The HUD's timed repaints (`RedrawIn`, a plugin's refresh request) are judged at the present (`paint_instant`).
+the grid. The HUD's timed repaints (`RedrawIn`, a plugin's refresh request) are judged at the later of the deadline
+and the real now.
 Not in play (login and loading screens, a background or minimised window) and without a cap, the wait comes
 first. `display.wait_first = 1` in `hailstone.ini` keeps the wait first in play too, to compare the two orders; it is
 read every frame. A frame whose work runs past its deadline presents late, and the next deadline is not moved back to

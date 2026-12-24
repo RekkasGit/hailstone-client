@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cstdint>
 #include <string_view>
 #include <optional>
 
@@ -160,16 +161,14 @@ inline std::chrono::steady_clock::time_point frame_tick(bool work_first, std::ch
     return tick > last ? tick : last + std::chrono::microseconds(1);
 }
 
-// The real-clock instant a frame's HUD decisions are judged at: paint_need, a plugin's refresh request, refresh_done,
-// and the replay check in LuaUi::frame. Those timers are real-clock stamps. On a work-first frame it is the present,
-// the deadline, so a timer due by then is painted in this frame; if the work ran past the deadline, its end. Any other
-// frame uses its now. Not the frame's top: on a work-first frame that is a period before the present, so a timer due
-// in between would be painted a frame late.
-inline std::chrono::steady_clock::time_point paint_instant(bool work_first,
-                                                           std::chrono::steady_clock::time_point deadline,
-                                                           std::chrono::steady_clock::time_point now,
-                                                           std::chrono::steady_clock::time_point work_done) {
-    return work_first ? std::max(deadline, work_done) : now;
+// A game-clock step's time on eq_time's clock (net::GameConnection::eq_time: the steady clock's ms as 32 bits): the
+// start's epoch plus the step's ms, the mapping physics' stepped_at uses (client_app_zone.cpp). The steps are on the
+// tick, not the real clock: on a work-first frame a step can be a period ahead of the real now, so a mapping through
+// the real now would move the stamps by that much at each change of order.
+inline std::uint32_t step_eq_time(std::chrono::steady_clock::time_point start, std::uint64_t step_ms) {
+    const auto epoch = static_cast<std::uint32_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(start.time_since_epoch()).count());
+    return epoch + static_cast<std::uint32_t>(step_ms);
 }
 
 } // namespace hailstone::app

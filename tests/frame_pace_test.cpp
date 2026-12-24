@@ -9,9 +9,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <vector>
 
 #include "app/frame_pace.h"
+#include "core/step_clock.h"
 #include "manual_clock.h"
 #include "platform/precise_sleep.h"
 
@@ -289,26 +292,73 @@ TEST_CASE("Frame pace: the game tick is the deadline on a work-first frame and n
     CHECK(app::frame_tick(false, deadline, deadline + microseconds(200), deadline) == deadline + microseconds(200));
 }
 
-TEST_CASE("Frame pace: a work-first frame judges its HUD timers at its present, the game tick at its deadline") {
+TEST_CASE("Frame pace: a work-first frame's HUD decisions run at the later of its game tick and the real now") {
     using std::chrono::microseconds;
     using Clock = std::chrono::steady_clock;
     const Clock::time_point deadline{milliseconds(10)};
     const Clock::time_point top = deadline - milliseconds(7); // the frame's top: a period before its present
     const Clock::time_point work_done = top + milliseconds(3);
     const Clock::time_point timer = deadline - milliseconds(1); // a real-clock stamp due between top and present
-    // Both are the deadline on a frame whose work fits: the game tick and the paint instant agree.
-    CHECK(app::frame_tick(true, deadline, top, top - milliseconds(1)) == deadline);
-    CHECK(app::paint_instant(true, deadline, top, work_done) == deadline);
-    // The timer is due at the present, so it is painted in this frame, and not at the frame's top.
-    CHECK(timer <= app::paint_instant(true, deadline, top, work_done));
-    CHECK_FALSE(timer <= top);
-    // Work that ran past the deadline: the game tick stays on the deadline, the paint is judged at the work's end.
+    // Work that fits: the decision is at the deadline, so a timer due by then is painted in this frame.
+    const Clock::time_point fits = std::max(app::frame_tick(true, deadline, top, top - milliseconds(1)), work_done);
+    CHECK(fits == deadline);
+    CHECK(timer <= fits);
+    CHECK_FALSE(timer <= top); // not at the frame's top, a period early
+    // Work that ran past the deadline: the tick stays on the deadline, the decision is at the work's end.
     const Clock::time_point late_done = deadline + milliseconds(4);
     CHECK(app::frame_tick(true, deadline, late_done, top) == deadline);
-    CHECK(app::paint_instant(true, deadline, top, late_done) == late_done);
-    // A frame that waits first: its now, as before, whatever the work took.
+    CHECK(std::max(app::frame_tick(true, deadline, late_done, top), late_done) == late_done);
+    // A frame that waits first: the tick is its now, and the decision is the real now at the work's end.
     const Clock::time_point waited = deadline + microseconds(50);
-    CHECK(app::paint_instant(false, deadline, waited, late_done) == waited);
+    CHECK(app::frame_tick(false, deadline, waited, top) == waited);
+    CHECK(std::max(app::frame_tick(false, deadline, waited, top), late_done) == late_done);
+}
+
+TEST_CASE("Frame pace: a missile's step stamps on the eq clock are evenly spaced across the order changes") {
+    using std::chrono::microseconds;
+    using Clock = std::chrono::steady_clock;
+    constexpr std::int64_t kPeriodUs = 1000000 / 144;
+    const std::array<std::int64_t, 4> works{1300, 3300, 5200, 6500}; // us, mixed; some frames overrun the period
+    const Clock::time_point start{milliseconds(1000000)}; // the start's epoch, on eq_time's clock
+    core::StepClock steps;
+    steps.set_fixed(true);
+    std::vector<std::uint32_t> stamps; // every step's time on eq_time's clock, in order
+    Clock::time_point prev_present = start;
+    Clock::time_point last_tick = start;
+    for (int k = 1; k <= 900; ++k) {
+        // Work first on frames 1-300 and 601-900, wait first between: the order changes both ways.
+        const bool work_first = k <= 300 || k > 600;
+        const Clock::time_point deadline = start + microseconds(k * kPeriodUs);
+        const Clock::time_point top = work_first ? prev_present : std::max(prev_present, deadline);
+        const Clock::time_point tick = app::frame_tick(work_first, deadline, top, last_tick);
+        last_tick = tick;
+        const auto due = steps.advance(static_cast<std::uint64_t>(
+            std::chrono::duration_cast<microseconds>(tick - start).count()));
+        for (const auto& st : due) stamps.push_back(app::step_eq_time(start, st.ms));
+        const Clock::time_point work_end = top + microseconds(works[static_cast<std::size_t>(k) % works.size()]);
+        prev_present = work_first ? std::max(deadline, work_end) : work_end;
+    }
+    REQUIRE(stamps.size() > 300); // 900 frames at 144 Hz is 6.25 s: about 375 steps
+    // The steps fall 16 or 17 ms apart on the eq clock, whichever order the frame ran in.
+    int uneven_steps = 0;
+    for (std::size_t i = 1; i < stamps.size(); ++i) {
+        const std::uint32_t gap = stamps[i] - stamps[i - 1];
+        if (gap != 16 && gap != 17) ++uneven_steps;
+    }
+    CHECK(uneven_steps == 0);
+    // The missile's gate (game/missiles.cpp: now - last_step > 0x20): its moves fall 33 or 34 ms apart.
+    std::uint32_t last_move = stamps.front();
+    int moves = 0;
+    int uneven_moves = 0;
+    for (std::size_t i = 1; i < stamps.size(); ++i) {
+        const std::uint32_t gap = stamps[i] - last_move;
+        if (gap <= 0x20) continue;
+        if (gap != 33 && gap != 34) ++uneven_moves;
+        last_move = stamps[i];
+        ++moves;
+    }
+    CHECK(moves > 100);
+    CHECK(uneven_moves == 0);
 }
 
 namespace {
