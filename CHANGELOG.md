@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Scripts can keep a plugin's answer for a set time: `hailstone.ui_function(name, fn, { keep = 0.25 })` lets a window that calls `hs.Plugin("<script>").<name>()` show the answer for that many seconds (0.05 to 5) before asking again, instead of asking on every refresh.
 - Scripts and macros: `/itemtarget`, `${ItemTarget}` and `${GroundItemCount}` pick and count the items lying on the ground, and `/nav item [click]` walks to one and picks it up (the click needs the 'actions' permission).
 - Compiled plugins: `ui_icon` gives item icons too (`HAILSTONE_UI_ICON_ITEM`).
 - Browser build (experimental): the client can load compiled plugins built for it as WebAssembly. Add-ons can carry a package for it (`web-wasm32`). They cannot be installed from the page yet.
