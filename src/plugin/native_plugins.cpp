@@ -115,6 +115,8 @@ static_assert(sizeof(void*) != 8 || (sizeof(HailstoneUiContribution) == 56 && of
 constexpr const char* kExt = ".dll";
 #elif defined(__APPLE__)
 constexpr const char* kExt = ".dylib";
+#elif defined(__EMSCRIPTEN__)
+constexpr const char* kExt = ".wasm";
 #else
 constexpr const char* kExt = ".so";
 #endif
@@ -1012,13 +1014,14 @@ void* h_imgui_context(void* h) {
 
 static_assert(HAILSTONE_UI_ICON_SPELL == static_cast<int>(UiIconKind::Spell));
 static_assert(HAILSTONE_UI_ICON_GEM == static_cast<int>(UiIconKind::Gem));
+static_assert(HAILSTONE_UI_ICON_ITEM == static_cast<int>(UiIconKind::Item));
 
 // For the plugin's own ImGui drawing: so the same gate as imgui_context, which that drawing needs.
 int h_ui_icon(void* h, std::int32_t kind, std::int32_t icon, HailstoneUiImage* out) {
     Loaded& l = Loaded::of(h);
     if (!out || out->size < sizeof(HailstoneUiImage) || !l.can(kCapUi) || !l.imgui_compatible()) return 0;
     if (!l.host->env.ui_icon) return 0;
-    if (kind != HAILSTONE_UI_ICON_SPELL && kind != HAILSTONE_UI_ICON_GEM) return 0;
+    if (kind != HAILSTONE_UI_ICON_SPELL && kind != HAILSTONE_UI_ICON_GEM && kind != HAILSTONE_UI_ICON_ITEM) return 0;
     const auto image = l.host->env.ui_icon(static_cast<UiIconKind>(kind), icon);
     if (!image || !image->texture) return 0;
     *out = {sizeof(HailstoneUiImage), image->texture, image->u0, image->v0, image->u1, image->v1};
@@ -4319,6 +4322,18 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
         return refuse(name +
                       " is not a Hailstone plugin (missing hailstone_plugin_abi or hailstone_plugin_set_host; rebuild with HAILSTONE_PLUGIN)");
     }
+#if defined(__EMSCRIPTEN__)
+    // It shares this program's C and C++ libraries, whose insides change between Emscripten's versions.
+    auto toolchain = symbol<std::uint32_t (*)()>(p.lib, "hailstone_plugin_emscripten");
+    if (const std::uint32_t built = toolchain ? toolchain() : 0; built != HAILSTONE_EMSCRIPTEN_VERSION) {
+        platform::unload_library(p.lib);
+        constexpr auto version = [](std::uint32_t v) {
+            return v ? std::format("Emscripten {}.{}.{}", v / 10000, v / 100 % 100, v % 100) : std::string("an unknown Emscripten");
+        };
+        return refuse(std::format("{} was built with {}, this client needs {}", name, version(built),
+                                  version(HAILSTONE_EMSCRIPTEN_VERSION)));
+    }
+#endif
     // Older ABIs load (the tables only grow at their end); a newer one needs a newer client.
     std::uint32_t got = 0;
     if (!guarded(p, "hailstone_plugin_abi", [&] { got = abi(); return true; })) {

@@ -85,9 +85,8 @@ struct ZoneRenderOptions {
     // The classic regions' detail passes, and a texture pack's normal and roughness maps.
     bool details = true;
     bool material_maps = true;
-    // The modern lighting's ground reads its detail layers itself (render/ground_layers.h); the layers' draws stay for
-    // the classic lighting, which /lighting switches to without building the zone again. For a renderer whose shaders
-    // read ZoneBuild::ground_layers.
+    // The ground reads its detail layers itself (render/ground_layers.h), in both lightings; the layers a ground cannot
+    // show stay draws. For a renderer whose shaders read ZoneBuild::ground_layers.
     bool ground_layers = false;
     // Asked between meshes and materials while preparing: true stops it, and prepare() returns null. Unset: never.
     std::function<bool()> cancelled;
@@ -96,8 +95,22 @@ struct ZoneRenderOptions {
     // The current zone: where its land's worn terrain is cached (render::horizon_terrain; cache/terrain/<server>/
     // <zone>.bin, app::terrain_cache_path); empty: worn on every load, not kept.
     std::filesystem::path terrain_cache;
+    // Called once while preparing, on the preparing thread, when the land round the zone is final (null: none), so what
+    // grows on it can be made while the rest is prepared.
+    std::function<void(const std::shared_ptr<const HorizonBuild>&)> land_ready;
     // Share large repeated static meshes with identical baked light. Off keeps the per-placement geometry.
     bool instance_static_props = true;
+    // The most threads the draws are cut into chunks on, the caller's among them. 0: up to 4, at most half the
+    // hardware's.
+    unsigned threads = 0;
+
+    // The same zone gives the same build with both. The callbacks do not count, nor do the threads.
+    bool same_build(const ZoneRenderOptions& o) const {
+        return multipass_lighting == o.multipass_lighting && light_shadow_keys == o.light_shadow_keys &&
+               details == o.details && material_maps == o.material_maps && ground_layers == o.ground_layers &&
+               land_trees == o.land_trees && terrain_cache == o.terrain_cache &&
+               instance_static_props == o.instance_static_props;
+    }
 };
 
 // CRender::ReadIniRenderSettings @0x10098350 and CDisplay::InitWorld: true
@@ -128,6 +141,7 @@ PlantSway plant_sway(const assets::Mesh& mesh, float height);
 struct ZoneStreamLimits {
     std::uint32_t max_side = 0;
     std::uint64_t detail_bytes = 0;
+    bool operator==(const ZoneStreamLimits&) const = default;
 };
 
 // zone.frag's effects (ZoneDraw::mode).
@@ -184,10 +198,9 @@ struct ZoneDraw {
     // The current zone's land splatted with rock and sand by its vertices' weights (uv2; zone.frag kLandSplat):
     // extra_slots[0] the rock's texture, [1] the sand's.
     bool land_splat = false;
-    // Classic ground whose corners name its detail layers (ZoneRenderOptions::ground_layers), and a layer that such
-    // ground shows (zone_draw_plan.h zone_layer_in_ground).
+    // Classic ground whose corners name its detail layers (ZoneRenderOptions::ground_layers), in both lightings.
     bool ground_layers = false;
-    bool in_ground = false;
+    std::vector<std::uint32_t> layer_slots; // the textures of the layers its ground shows
     glm::vec4 slide{0.0f}, extra{0.0f}, extra2{0.0f}, extra3{0.0f}, extra4{0.0f};
     float param_z = 0.0f;
     std::uint32_t surface = 0; // the modern lighting's surface maps (kNormalMap, kSpecular, kReflective)

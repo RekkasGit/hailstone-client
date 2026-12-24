@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -1673,6 +1674,32 @@ struct HeldFileThread {
         if (std::exchange(held, false)) go.set_value();
     }
 };
+// Holds the file thread until somebody waits for it. So what follows the wait finds the file only by waiting, however
+// fast the disk is, and code that does not wait is seen not to.
+class HeldUntilWaitedFor {
+public:
+    explicit HeldUntilWaitedFor(core::FileWriter& files)
+        : files_(files), before_(files.stats().waits), thread_(files), helper_([this] {
+              while (!over_ && !waited()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+              thread_.release();
+          }) {}
+    ~HeldUntilWaitedFor() { end(); }
+    // After the code under test: whether it waited.
+    bool end() {
+        const bool result = waited();
+        over_ = true;
+        if (helper_.joinable()) helper_.join();
+        return result;
+    }
+
+private:
+    bool waited() const { return files_.stats().waits != before_; }
+    core::FileWriter& files_;
+    const std::uint64_t before_;
+    std::atomic<bool> over_{false};
+    HeldFileThread thread_;
+    std::thread helper_;
+};
 } // namespace
 
 TEST_CASE("MQ Lua: mq.pickle does not wait for the disk, and the script and its next run read what it saved") {
@@ -1711,9 +1738,13 @@ TEST_CASE("MQ Lua: the script host's end waits for mq.pickle's saves") {
         Host& h = on.h;
         h.write("save.lua", "require('mq').pickle('last.lua', {v = 7})\n");
         file = h.config_dir / "save" / "last.lua";
+        HeldUntilWaitedFor held(on.files);
         REQUIRE(h.scripts->run("save", {}));
         h.finish("save");
+        CHECK_FALSE(fs::exists(file));
         h.scripts.reset();
+        CHECK(fs::exists(file));
+        CHECK(held.end());
         CHECK(on.files.save_state(fs::weakly_canonical(file)) == core::FileWriter::SaveState::Done);
         std::ifstream in(file, std::ios::binary);
         text.assign(std::istreambuf_iterator<char>(in), {});
@@ -1731,8 +1762,10 @@ mq.pickle('sub/new.lua', {v = 1})
 print('mode', lfs.attributes('sub/new.lua', 'mode'))
 print('full', (lfs.rmdir('sub')))
 )");
+    HeldUntilWaitedFor held(on.files);
     REQUIRE(h.scripts->run("look", {}));
     h.finish("look");
+    CHECK(held.end());
     CHECK(h.printed_line("mode file"));
     CHECK(h.printed_line("full nil"));
 }
@@ -1767,6 +1800,53 @@ mq.pickle('late.lua', {v = 2})
     h.pulses(1);
     CHECK(h.printed_line("Lua: save/late.lua is saved now."));
     CHECK(fs::is_regular_file(file));
+}
+
+TEST_CASE("MQ Lua: a mq.pickle that failed is tried until it is saved") {
+    FileThreadHost on;
+    Host& h = on.h;
+    h.write("save.lua", "require('mq').pickle('late.lua', {v = 1})\n");
+    const fs::path file = h.config_dir / "save" / "late.lua";
+    HeldFileThread held(on.files);
+    REQUIRE(h.scripts->run("save", {}));
+    h.finish("save");
+    fs::create_directories(file / "inside"); // what stands in the way comes after the script's checks
+    held.release();
+    on.files.flush();
+    for (int i = 0; i < 10; ++i) on.files.retry_for_test();
+    h.pulses(1);
+    fs::remove_all(file);
+    on.files.retry_for_test();
+    h.pulses(1);
+    CHECK(h.printed_line("Lua: save/late.lua is saved now."));
+    CHECK(fs::is_regular_file(file));
+}
+
+TEST_CASE("MQ Lua: a mq.pickle that failed leaves what another client saved since, and says so") {
+    FileThreadHost on;
+    Host& h = on.h;
+    h.write("save.lua", R"(
+local mq = require('mq')
+mq.pickle('shared.lua', {v = 1})
+mq.delay(1000)
+print('now', dofile('shared.lua').v)
+)");
+    const fs::path file = h.config_dir / "save" / "shared.lua";
+    HeldFileThread held(on.files);
+    REQUIRE(h.scripts->run("save", {}));
+    h.pulses(1);
+    fs::create_directories(file / "inside");
+    held.release();
+    on.files.flush();
+    h.pulses(1);
+    fs::remove_all(file);
+    std::ofstream(file, std::ios::binary) << "return {v = 9}\n";
+    on.files.retry_for_test();
+    h.pulses(1, 2000);
+    h.finish("save");
+    CHECK(h.printed_line("Lua: save/shared.lua was not saved: another client or program has changed the file since, "
+                         "and that is kept."));
+    CHECK(h.printed_line("now 9"));
 }
 
 TEST_CASE("MQ Lua: mq.pickle raises at once for a folder that cannot take the file") {
@@ -2598,6 +2678,7 @@ TEST_CASE("MQ Lua: what is left in scripts/ itself moves into scripts/lua/; the 
     put(lua / "taken.lua", "new");
     put(root / "config" / "mine" / "s.lua", "d");
     put(root / "LUA_MODULES" / "m.lua", "e");
+    put(root / "python" / "macro.py", "h"); // Python macros stay in scripts/python
     put(root / ".git" / "HEAD", "f");
 #ifndef _WIN32
     put(root / "Config." / "x.lua", "g"); // the settings folder as Windows would read the name
@@ -2618,6 +2699,8 @@ TEST_CASE("MQ Lua: what is left in scripts/ itself moves into scripts/lua/; the 
     CHECK(text(root / "taken.lua") == "old");
     CHECK(text(root / "config" / "mine" / "s.lua") == "d");
     CHECK(text(root / "LUA_MODULES" / "m.lua") == "e");
+    CHECK(text(root / "python" / "macro.py") == "h");
+    CHECK_FALSE(fs::exists(lua / "python"));
     CHECK(text(root / ".git" / "HEAD") == "f");
 #ifndef _WIN32
     CHECK(text(root / "Config." / "x.lua") == "g");

@@ -576,6 +576,10 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     - [ ] The sun shafts in passes of their own; the post pass marches them at full size.
     - [ ] GPU visibility culling of the zone, and texture streaming.
     - [ ] Animation detail by distance (`animation_lod`).
+    - [ ] Coarse Lamp Light's lamp light weighed at twice its work with Vulkan too, as with Direct3D 12
+      (`kZoneLightModuleWeight`). On Windows (RX 7900 XT, at a frame cap) it saved power in Freeport's temple with
+      Vulkan; it needs figures from RADV or another card, and West Commonlands rechecked on Linux, before Vulkan
+      takes it.
   - Shared code, not GPU work, that each renderer still does its own way:
     - [x] Characters' looks: the Vulkan renderer's appearance jobs (`render/actor_dress_queue.h`,
       `render/texture_claims.h`: up to four threads behind the loading screen, missing textures in the background,
@@ -1075,6 +1079,10 @@ The lists below name only what is still missing (checked against the registered 
 - [x] Remember the picked folder between visits where the browser can (Chromium's directory picker).
 - [ ] Memory: `render::Renderer` keeps a copy of every texture for a lost device. Measure the largest zones and raids.
 - [ ] Firefox, Safari and Windows: not tried.
+- [x] Compiled plugins loaded as WebAssembly side modules (docs/web.md "Plugins").
+- [x] Add-on packages for a browser: `web-wasm32` in the manifest, `make_addon.py`, the library's header check and a
+  server's files.
+- [ ] Add-on downloads in a browser, through the gateway. Until then a player has no way to install a plugin there.
 - [ ] `-DHAILSTONE_M2=OFF` does not link (any platform to be checked): `actor_draw.cpp` and `actor_layers.cpp` call M2 functions.
 
 ## Isometric camera (docs/isometric.md)
@@ -1323,7 +1331,7 @@ Voice macros and audio triggers; the commercial-service windows (the marketplace
 - [ ] **The character archives: the largest single term in the client's memory.**
   - The 135 global character archives cost about 926 MB (the log's `zone load: start: 345 MB`, then `zone load: start: 1271 MB` after them).
   - Archives in the game folder are mapped read-only, so only the index is private; overlay archives are still read into the heap (docs/hardening.md "Mapped game archives").
-  - Character WLDs keep a compact resource index and decode on first use; a decoded WLD whose last reader is done stays in a retained set of 128 MiB (least recently released out first).
+  - Character WLDs keep a compact resource index and decode on first use; a decoded WLD whose last reader is done stays in a retained set of 128 MiB, 160 MiB behind a loading screen (least recently released out first).
   - The archive-bytes / parsed split of that 926 MB is unmeasured.
   - Next:
     - measure fresh and repeated-zone memory and decode counts with the retained set, and pick its budget from that;

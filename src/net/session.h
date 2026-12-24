@@ -182,6 +182,11 @@ public:
     // Sends what waits in the multi-buffer now, without waiting out its hold (Hailstone's: the stop's position
     // update, GameConnection::set_send_stop_at_once).
     virtual void flush_held() {}
+    // The link hands its queue over now and goes back to holding (Hailstone's): the reliable packets the channel
+    // still holds (a send made before the session connected, or one the window held) go out, then the multi-buffer,
+    // both at once instead of at the next service pass and after hold_time, and the link holds as before. For a
+    // message the other side waits for before its next step: a zone change's and a login's (GameConnection::hand_over).
+    virtual void send_queue_now() {}
 
     // Testing (app/input_script.h's droplink): from now on nothing goes out or comes in, as when the network goes
     // away, so the link dies by the idle timeout as a real link death would.

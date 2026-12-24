@@ -353,6 +353,8 @@ void usage() {
         "                     from when they are dressed, and the log gives their CPU time (\"crowd cpu:\")\n"
         "  --crowd-lights N   viewer, with --crowd: its first N NPCs (the nearest rows) carry a light, the carried\n"
         "                     light types 1 to 15 in turn, lit as the client lights other carriers' lights\n"
+        "  --zone-ahead MS    viewer: load the zone as a zone change does (zone.load_ahead): prepared on a thread while\n"
+        "                     the loading screen shows for MS milliseconds, the rest after it; the log has the times\n"
         "  --worker-threads N viewer: the frame's worker threads, as display.worker_threads (-1 as many as the\n"
         "                     client takes); 0, the default: none\n"
         "  --verbose          debug logging\n"
@@ -769,6 +771,9 @@ Options parse_args(int argc, char** argv) {
             } else if (arg("--crowd-lights")) {
                 need(1);
                 o.crowd_lights = std::clamp(std::atoi(argv[++i]), 0, hailstone::app::kMaxCrowd);
+            } else if (arg("--zone-ahead")) {
+                need(1);
+                o.zone_ahead_ms = std::clamp(std::atoi(argv[++i]), 0, 60000);
             } else if (arg("--worker-threads")) {
                 need(1);
                 o.worker_threads = std::clamp(std::atoi(argv[++i]), -1, hailstone::core::kMaxWorkerThreads);

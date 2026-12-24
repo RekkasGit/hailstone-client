@@ -102,7 +102,7 @@ What it leaves out or does more simply:
 | --- | --- |
 | Light | Every zone lamp on the zone, the characters and the world's objects and doors, through the light grid, as with Vulkan. The zone's lights, the carried light and the spells' cast the zone's, the characters' and the doors' and objects' shadows, and the grass and plants take them, as with Vulkan ("Light shadows: a renderer module's"). No probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
 | Sky | The atmosphere from Vulkan's scattering table (64 x 128, worked out each frame before the scene, "sky prepare (clouds)"; its two images at t3 and t4 of the shared root signature while the sky draws). The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. The sun shafts marched in the post pass, at full size, without Vulkan's passes of their own |
-| Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness; the world's objects and doors Vulkan's object.frag with the same build and plan (their texture packs' maps, wetness, the baked local light). Old-format ground reads its detail layers itself in the modern lighting, as Vulkan's (`render/ground_layers.h`, "Detail layers in the ground's own pixel") |
+| Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness; the world's objects and doors Vulkan's object.frag with the same build and plan (their texture packs' maps, wetness, the baked local light). Old-format ground reads its detail layers itself in both lightings, as Vulkan's (`render/ground_layers.h`, "Detail layers in the ground's own pixel") |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground (footprints, ripples: the client writes them, the module draws none) or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No 3D item previews. Nameplates are hidden by the cached line of sight, not by depth. The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
@@ -787,7 +787,7 @@ a weaker GPU would run. Its words, separated by commas or spaces:
 | `depth-stencil` | The depth format a GPU without a sampleable D32_SFLOAT attachment takes: D32_SFLOAT_S8_UINT, else D24_UNORM_S8_UINT. | |
 | `depth-d24` | D24_UNORM_S8_UINT alone. | AMD's desktop GPUs have none: the log says it cannot be forced, and the normal choice (or `depth-stencil`'s, when also given) stands. |
 | `non-coherent` | VMA is shown every memory type without HOST_COHERENT, so it aligns host-visible allocations to `nonCoherentAtomSize` and every `vmaFlushAllocation` and `vmaInvalidateAllocation` calls the driver. | The memory stays coherent: a missing flush draws no wrong pixel, and the validation layers check the flush calls, not whether one is missing. |
-| `shadow-d16` | Shadow maps in D16_UNORM, as on a GPU without linearly filtered D32_SFLOAT. | |
+| `shadow-d32` | Shadow maps in D32_SFLOAT, as on a GPU without linearly filtered D16_UNORM. | |
 | `no-bc` | `DeviceCaps::bc_textures` off: BC textures are decoded to RGBA8 on the CPU. | |
 | `no-mip-blit` | `DeviceCaps::srgb_mip_blit` off: colour mip chains are built on the CPU. | |
 | `no-update-after-bind` | `DeviceCaps::update_after_bind` off: the texture arrays' plain sets and their lower limits. | |
@@ -1139,8 +1139,16 @@ inline.
 - **Other spawns' movement** (`game::WorldState::smooth`): vehicles' riders step first on the main thread, then every
   other spawn on the workers, each wholly on one thread, so the result does not depend on which. Probes only read the
   zone and its doors.
-- **Zone load** (`ClientApp::load_zone`) builds the movement mesh, visual mesh, moving parts, ladders and ambient
-  probe as background tasks while the main thread makes the GPU objects. The visual mesh uses the same refined
+- **A classic zone's files** (`assets::load_classic_zone`) are unpacked and read on up to 4 threads (at most half the
+  hardware's), in a pool of the load's own that ends with it. An archive member is a run of 8 KB zlib streams, so each
+  thread takes blocks and writes its own range (`PfsArchive::read` with a pool). `wld::WldFile::parse` walks the
+  fragments on one thread and has the meshes decoded on all; the region meshes are then built the same way, each in
+  its place in the file's order. What is loaded does not depend on the threads.
+- **Zone load** (`ClientApp::load_zone`) has two halves. `app::prepare_zone` (`app/zone_prepare.h`) needs no graphics
+  device and runs on any thread: the zone's files, the smoothed ground, the flames' lights and
+  `ZoneRenderer::prepare`, with the movement mesh and walking routes, visual mesh, moving parts, ladders and ambient
+  probe as background tasks beside it. Then the main thread makes the GPU objects from what it built. What the load
+  depends on goes in by value (`app::ZoneInputs`). The zone viewer loads the same way. The visual mesh uses the same refined
   terrain and replacements as the renderer. It omits the movement ground index and ambient light samples. The
   client waits for both meshes and the upload before publishing the scene.
 
@@ -1562,12 +1570,7 @@ Options window.
   (`sphere_screen_share`, the rectangle its points can project to), a dynamic light at 0.15 of a lamp
   (`zone_light_work`): in the single pass a lamp costs the zone row 0.05 to 0.08 ms for each screen it covers (the
   light grid's loop and its shadow look-ups), a carried or spell light 0.005 to 0.01 ms. The sum is about the lamps an
-  average pixel loops over, and both renderers weigh it at twice that (`kZoneLightWeight`, the figure the log and the
-  viewer give): the thresholds below were measured as GPU time with RADV, and on Windows with AMD's driver, at a frame
-  cap, the pass paid with less (Freeport's temple at 2560 x 1440 and 144 fps, RX 7900 XT, about 2 lamps a pixel
-  unweighed: Vulkan's zone 0.98 -> 0.22 + 0.38 ms and 107 -> 98 W; Direct3D 12's, whose shader spends 1.4 to 1.7
-  times Vulkan's cycles on a pixel's light, 1.10 -> 0.40 + 0.24 ms and 185 -> 103 W). Of the scenes below only West
-  Commonlands changes its choice. The pass draws the zone's lit triangles once more (about 0.25 ns each), so the sum it
+  average pixel loops over (the Direct3D 12 module weighs it at twice that, below). The pass draws the zone's lit triangles once more (about 0.25 ns each), so the sum it
   needs grows with them: 2.5 plus 60 for each triangle a pixel, the triangles being what the GPU kept where it chose
   the frame's chunks, else the pre-pass's. Running, it stays down to three quarters of that; between the two it keeps
   the last frame's choice, so a view on the edge does not switch back and forth, and a choice holds for at least a
@@ -1598,7 +1601,7 @@ Options window.
   tier 1, `rhi::kShadesCoarse`), with one sample, the pre-pass and the modern lighting, it hands over the lit opaque
   runs over the pre-pass once more as light runs (`rhi::kZonePassLight`, drawn with `zone_light1`, `zone.frag` built
   with `HAILSTONE_ZONE_LIGHT` and `kLightOnly`) and marks the runs themselves `rhi::kZonePassFetched`
-  (`zone_fetched1`, `kLightFetched`). The triangles a pixel it would draw are the pre-pass's over the scene's pixels; the lamp light is weighed as Vulkan's (`kZoneLightWeight`, below).
+  (`zone_fetched1`, `kLightFetched`). The triangles a pixel it would draw are the pre-pass's over the scene's pixels, and the lamp light weighs twice what it does with Vulkan (`kZoneLightModuleWeight`): the module's zone shader spends 1.4 to 1.7 times Vulkan's cycles on a pixel's light, so the pass pays with less in view. In Freeport's temple at 2 lamps a pixel, below the shared threshold, it took the card from 185 to 103 W. Vulkan keeps the unweighed thresholds: the same weight saved power there too on Windows (one card, RX 7900 XT, at a frame cap), but it is not yet checked with RADV or another card (docs/todo.md).
   The module draws the light runs into an RGBA16F target of the scene's size (`ZoneLight`, made the first frame that
   needs it, about 30 MB at 2560 x 1440), testing the scene's depth equal, at `RSSetShadingRate`'s 2 x 1 or 2 x 2,
   right before the zone's colour (`d3d12/ring_passes.inc`); the colour pass reads it through the zone's shade table
@@ -2184,9 +2187,12 @@ In the modern lighting the land round an outdoor zone (Horizon hills) grows the 
 past the zone's terrain (`render::horizon_lawn_ground`: its ground there, not rock, sand or the sea), so the lawn does
 not stop in a line at the zone's edge; the fog past it takes over.
 
-During zone load, the zone renderer supplies that extra ground before `assets::add_zone_flora` bins both
-surfaces in one pass. This keeps rules, donor archives and terrain setup off the first frame. The extra
-ground extends only a zone that already grows plants by Hailstone's rules. An EQG zone keeps its own flora.
+During zone load, `assets::ZoneFloraTask` bins both surfaces in one pass on a worker thread. It starts when the zone
+renderer's build says the land is final (`ZoneRenderOptions::land_ready`; with Direct3D 12 and OpenGL, whose plants do
+not grow on the land, before that build), runs beside the rest of it, and its result is put into the zone before the
+load ends. Without worker threads the plants are made there, after the build has given its memory back. This keeps
+rules, donor archives and terrain setup off the first frame. The extra ground extends only a zone that already grows
+plants by Hailstone's rules. An EQG zone keeps its own flora.
 Changing Horizon hills or lighting regrows just the tiles touching the land on the background thread.
 
 #### Zone flora: growing tiles
@@ -2350,6 +2356,52 @@ same spawn still plays the fall even if its model changes.
 A look no spawn has worn for five minutes is freed, with the GPU buffers and texture slots no surviving model
 references (`render/look_eviction.h`), so a hub's comings and goings do not keep every look until the zone changes.
 
+#### Loading screen: the next zone ahead
+
+When the server agrees to a zone change it still takes about two seconds to move the player, with the last zone gone.
+The next zone is prepared then (`zone.load_ahead`, on by default; `app::ZoneAhead`, `app/zone_ahead.h`):
+
+- once the last zone is unloaded (at a login, beside character select's small scene), one thread runs
+  `app::prepare_zone` (Worker threads: movement and zone load) on copies of all it reads. It makes no GPU object;
+- when OP_NewZone is here, `ClientApp::load_zone` takes the result, waiting for what is left of it, and makes the GPU
+  objects. The plants need the zone's time type from OP_NewZone, so they start there;
+- it is dropped, and the zone loaded as without it, when the server names another zone or anything it was made from
+  has changed since: a setting, the texture pack, the device's limits, the game's files. A refused zone change, a camp
+  or a lost link drops it too. Nobody waits for a dropped one. While it ends, no other is begun.
+
+At a login it begins when world names the zone server, with the character's zone from the character list, beside
+character select's scene. It does not for Return Home, which goes to another zone that nothing has named yet, nor when
+files of the server's own are already here: they are checked first and may be replaced. When the server's first files
+arrive during the login, what was prepared before them is dropped.
+
+Not begun: for arena, bazaar, highpasshold, lavastorm and nektulos where a live game folder has the
+revamped `.eqg`, as the server's safe point picks between their files (`assets::zone_needs_safe_point`); for a box
+shown in the window. With Direct3D 12 and OpenGL the renderer's own build stays on the main thread.
+
+The log says `zone ahead: <zone> built in N ms, M ms of them waited for`, or why it was dropped. The zone viewer's
+`--zone-ahead MS` loads a zone this way, with MS milliseconds of loading screen in the server's place.
+
+#### Loading screen: models ahead
+
+A zone's character models are built one at a time, and an appearance waits for its model. When the server agrees to a
+zone change it still takes about two seconds to move the player, with the last zone gone and the processor idle.
+The models are built then (`display.models_ahead`, on by default; `assets/models_ahead.h`):
+
+- which ones: those worn at the last visits, from `cache/models/<server>/<zone>.txt`. It holds model codes (`HUM`) and
+  how many visits ago each was worn, nothing about who wore them. A code not worn for three visits leaves the list.
+  Without a list (the first visit, or a damaged file) nothing is built ahead;
+- once the last zone is unloaded, the next zone's character library is made
+  (`CharacterArchiveCache::prepare`) and one thread builds the list. It stops when the zone's renderer is made: from
+  there the spawns ask for what is missing. At a login this begins when world names the zone server, beside character
+  select's scene, unless the server has files of its own, which are checked first and may replace the zone's;
+- when the loading screen goes, the zone's library lets go of the models nobody wore and the list is written again.
+  An EQG model built new for this zone stays in the shared EQG store through the next zone change and is dropped at
+  the one after; one the last zone had already goes at the next change (unless asked for or still held). The log says
+  `models ahead: N of M were there, K not worn`.
+
+OP_NewZone may name another zone: the library made ahead is then dropped and the load is the usual one. The models and
+appearances are the same as without it.
+
 #### Loading screen: settling behind it
 
 So after the zone-in (`OP_ClientReady` sent) the game runs and draws as usual behind the loading screen
@@ -2385,7 +2437,7 @@ later: no undressed spawns, missing objects or empty HUD.
 The zone build logs its cost as it goes, so a heavy zone shows in the log.
 
 - **Debug level**: `memory checkpoint: zone load: <phase>: resident <N> MiB` (plus private commit on Windows, and the
-  GPU heaps) after the zone data, the zone renderer, the collision, the navigation, the ambient probe, the flora and
+  GPU heaps) after the zone is prepared, the zone renderer, the collision, the navigation, the ambient probe, the flora and
   the flora renderer; and `zone build: <phase>: <N> MB resident (+<T>s)` through the zone renderer's own build.
 - **Info level**, once per zone: `zone renderer prepared: N textures (X MB), N vertices (X MB), N indices (X MB)`,
   and the settled zone-in's `memory checkpoint: zone-in: settled appearances` lines.
@@ -2421,6 +2473,11 @@ Meshoptimizer reorders triangles for vertex cache reuse within each opaque chunk
 per opaque instanced draw, the ranges spread over up to 4 threads. It leaves blended and additive triangles in
 order. After the merged shadow indices are appended, one remap puts vertices in first-use order and drops unused
 vertices. The zone's source meshes, collision and picking are unchanged.
+
+The chunks are cut a draw at a time on up to 4 threads (`ZoneRenderOptions::threads`), the largest draws first: sorting
+a draw's triangles by cell reads nothing of another draw. Smooth Ground's coarser levels go behind the draws' indices, at
+places counted beforehand, and the draws' chunks are joined in the draws' order, so the zone does not depend on the
+threads.
 
 Before the chunks are built, vertices with the same 60 bytes become one (`first_equal_vertex`, on up to 4 threads
 split by the bytes' hash): Smooth Ground shares corners within a mesh only, so two meshes that meet hold the same
@@ -2499,18 +2556,22 @@ draws, at level 0.
 
 `render/ground_layers.h`, `zone.frag` `ground_layers`. A classic region's detail layers (docs/formats/wld.md, "Detail
 textures") used to be drawn over the ground, which worked out the light, the shadows and the haze of those pixels
-twice. With Vulkan and modern lighting the ground's pixel now mixes its layers' textures into its own and lights the
-result once. Light and haze scale and add the same for both, so the picture is the same but for rounding. Direct3D 12
-does the same with the same build and shader (`rhi::Zone::ground_layers`, at t2 space3; zone.frag's three layers
-written out for FXC, `HAILSTONE_FXC`).
+twice. With Vulkan the ground's pixel now reads its layers itself, in both lightings. In modern lighting it mixes
+their textures into its own and lights the result once; light and haze scale and add the same for both, so the
+picture is the same but for rounding. In classic lighting (`classic_ground_layers`) each layer is lit and fogged as
+mode 6 lit it (`zone.vert` hands the ground's pixel that light in `v_point`) and blended over the finished ground,
+footprints staying under it. Direct3D 12 does the same with the same build and shader (`rhi::Zone::ground_layers`, at
+t2 space3; zone.frag's three layers written out for FXC, `HAILSTONE_FXC`); its classic scene holds display values
+(`HAILSTONE_DISPLAY_CLASSIC`), so there the classic layers blend in display values, as its drawn layers did.
 
 - **Table:** an entry for each batch of a layer (its box, texture and scale), a storage buffer in set 3, binding 2.
 - **Vertices:** a corner names up to three entries in `uv2`, two whole numbers a float holds exactly, and their weights
   in `color2`. A corner between triangles with other layers is stored once for each. The coarser ground levels keep
   plain vertices, as they show only where no layer does.
 - **Still drawn as layers:** on ground that is not solid, that has surface maps (its own or a texture pack's), that
-  holds water in the same material, or past the 65,535th batch; and everywhere in classic lighting and with OpenGL.
-  The layers' draws are always built, as `/lighting` switches without building the zone again.
+  holds water in the same material, or past the 65,535th batch; and everywhere with OpenGL. The layers a ground
+  shows are no longer built as draws (their textures keep their slots, and texture streaming asks for them at the
+  ground's distance), as both lightings read them.
 - **Upscalers:** a drawn layer marks the ground as reactive. Ground that shows its layers itself keeps that mark, by
   pipelines of its own (`SceneOutput::MotionMark`), as FSR's moving picture was a little better with it. Direct3D 12
   has no reactive mask, so it needs none.
@@ -3604,7 +3665,8 @@ and baked strengths are zero. This leaves the zone's baked colour calculation an
 #### Modern lighting: shadows
 
 `render/shadows.h`, `render/vk_context.h`: four cascades out to 1200 units (mostly logarithmic splits), each an
-orthographic view of its slice's bounding sphere snapped to whole texels, in a D32 depth array. Drawn by
+orthographic view of its slice's bounding sphere snapped to whole texels, in a D16 depth array (D32 where the GPU
+cannot filter D16). Drawn by
 `ZoneRenderer`, `ActorRenderer` and `ObjectRenderer` `draw_shadow` (opaque and alpha-tested parts, no face culling;
 the zone with slope-scaled bias).
 
@@ -4800,6 +4862,8 @@ labels.
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
+| `zone.load_ahead` | 0, 1 | 1 | the next zone prepared while the server moves the player (The next zone ahead); next zone change; viewer `--zone-ahead MS` |
+| `display.models_ahead` | 0, 1 | 1 | a zone's character models of the last visits built while the server moves the player (Models ahead); next zone change |
 | `display.smooth_ground` | 0, 1 | 1 | classic zone's ground drawn smooth and curved (Smoothed ground); zone load; viewer `--no-smooth-ground` |
 | `display.tree_detail` | 50 to 200 | 100 | how far replacement models (generated trees) keep nearer levels of detail, % of their own distances (Tree Detail Distance); viewer `--tree-detail` |
 | `display.target_ring_cues` | 0, 1 | 1 | target ring's sweep on a new target, pulse while attacking (Target Ring Cues; The target ring) |

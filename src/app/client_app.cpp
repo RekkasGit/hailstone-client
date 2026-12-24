@@ -162,6 +162,7 @@ int ClientApp::run() {
         retired_ui_textures_.reset(); // the last frame, which may have drawn it, is submitted (waits for the GPU)
         perf_ui_.begin_frame();
         tell_play_section();
+        update_character_file_room(); // each frame, by the screen: a load that fails or a lost link sets it back too
         // The frame cap (display.max_fps, --max-fps), and display.background_fps while another window has the focus:
         // below 30 there, the loop runs on at 30 a second and draws only some frames, or none (app/frame_pace.h). A
         // minimised window runs at 30 a second whatever the settings say: nothing can be drawn.
@@ -943,6 +944,8 @@ int ClientApp::run() {
         perf_ui_.mark(FramePhase::Present);
         settle_frame_.scene = in_game && (!display_.portable() || outcome->presented);
         update_zone_settle();
+        // Again: what no longer fits goes in the loading screen's last frame, not in the first of play.
+        update_character_file_room();
     } catch (const render::DeviceLost& error) {
         // Failures during the rebuild, including exhaustion of the retry limit, must propagate.
         if (recovering) throw;

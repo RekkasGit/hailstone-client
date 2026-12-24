@@ -14,6 +14,7 @@ namespace hailstone::app::client_internal {
 
 void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target, core::frame_sections::Lap& lap) {
     auto& vk_ = render::SceneBindings::context(display_);
+    if (zone_renderer_) vk_.set_water_copy(zone_renderer_->has_water()); // no water: no copy of the opaque scene
     auto* f = &target;
     const bool in_game = input.in_game, pre_game = input.pre_game;
     const auto now = input.now;

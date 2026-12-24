@@ -208,7 +208,6 @@ void prepare_zone_texture_levels(std::span<ZoneTextureImage> images, bool gpu_mi
     }
 }
 
-void ZoneRenderer::PreparedDeleter::operator()(Prepared* p) const { delete p; }
 
 ZoneRenderer::PreparedCounts ZoneRenderer::prepared_counts(const Prepared& p) {
     PreparedCounts counts{p.vertices.size(), p.indices.size(), p.instances.empty() ? 0 : p.instances.size() - 1,
@@ -432,10 +431,7 @@ ZoneRenderOptions with_ground_layers(ZoneRenderOptions options) {
 
 ZoneRenderer::ZoneRenderer(VkContext& vk, const assets::Zone& zone, const std::filesystem::path& shader_dir,
                            const ZoneRenderOptions& options)
-    : ZoneRenderer(vk, prepare(zone, with_ground_layers(options), vk.caps().max_sampled_images,
-                               texture_stream_limits(vk), zone_gpu_mips(vk),
-                               vk.scene_samples() == VK_SAMPLE_COUNT_1_BIT),
-                   shader_dir) {}
+    : ZoneRenderer(vk, prepare(zone, options, device_inputs(vk)), shader_dir) {}
 
 ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::filesystem::path& shader_dir)
     : ZoneRenderer(vk) {
@@ -622,11 +618,22 @@ ZoneRenderer::~ZoneRenderer() {
 ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const ZoneRenderOptions& options,
                                                 std::uint32_t max_images, ZoneStreamLimits limits, bool gpu_mips,
                                                 bool drop_empty_leaves) {
-    PreparedPtr prepared(new Prepared);
+    PreparedPtr prepared(new Prepared, {[](Prepared* p) { delete p; }});
     if (!build_zone(*prepared, zone, options, max_images, limits, drop_empty_leaves)) return nullptr;
     prepare_zone_texture_levels(prepared->images, gpu_mips);
     zone_build_mark("texture levels", prepared->started);
     return prepared;
+}
+
+ZoneRenderer::DeviceInputs ZoneRenderer::device_inputs(VkContext& vk) {
+    return {vk.caps().max_sampled_images, texture_stream_limits(vk), zone_gpu_mips(vk),
+            vk.scene_samples() == VK_SAMPLE_COUNT_1_BIT};
+}
+
+ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const ZoneRenderOptions& options,
+                                                const DeviceInputs& device) {
+    return prepare(zone, with_ground_layers(options), device.max_images, device.limits, device.gpu_mips,
+                   device.drop_empty_leaves);
 }
 
 void ZoneRenderer::prepare_light_grid(Prepared& prep, const assets::Zone& zone, bool shadow_keys) {
@@ -685,7 +692,10 @@ void ZoneRenderer::stream_textures(const FrameInfo& frame, glm::vec3 eye) {
             if (d.distant || d.frame_slots.empty()) continue;
             const std::size_t ids[] = {s.by_slot[d.frame_slots.front()], s.by_slot[d.maps & 0xffffu],
                                        s.by_slot[d.maps >> 16], s.by_slot[d.height_slot]};
-            if (std::all_of(std::begin(ids), std::end(ids), [](auto i) { return i == SIZE_MAX; })) continue;
+            const bool any_base = std::any_of(std::begin(ids), std::end(ids), [](auto i) { return i != SIZE_MAX; });
+            const bool any_layer = std::any_of(d.layer_slots.begin(), d.layer_slots.end(),
+                                               [&](std::uint32_t slot) { return s.by_slot[slot] != SIZE_MAX; });
+            if (!any_base && !any_layer) continue;
             float distance = std::numeric_limits<float>::max();
             for (std::size_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
                 const auto& c = chunks_[i];
@@ -694,6 +704,11 @@ void ZoneRenderer::stream_textures(const FrameInfo& frame, glm::vec3 eye) {
             }
             for (auto i : ids)
                 if (i != SIZE_MAX) s.demand[i].distance = std::min(s.demand[i].distance, distance);
+            // The ground reads its layers' textures in its own draw now, at the same distance.
+            for (const std::uint32_t slot : d.layer_slots) {
+                const std::size_t i = s.by_slot[slot];
+                if (i != SIZE_MAX) s.demand[i].distance = std::min(s.demand[i].distance, distance);
+            }
         }
         const float range = std::clamp(static_cast<float>(frame.extent.height) / 4.5f, 160.0f, 480.0f);
         zone_stream::select(s.demand, s.order, s.budget, range);
@@ -1483,13 +1498,13 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
         const int pass = static_cast<int>(zone_pipeline_pass(d, modern));
         const bool equal = prepassed && in_depth_prepass(d), light = equal && light_read && in_light_pass(d);
         VkPipeline pipeline = light ? opaque_light_pipeline_ : equal ? opaque_equal_pipeline_ : pipelines_[pass];
-        if (zone_ground_layers(d, modern) != 0u && ground_pipeline_)
+        if (zone_ground_layers(d) != 0u && ground_pipeline_)
             pipeline = light ? ground_light_pipeline_ : equal ? ground_equal_pipeline_ : ground_pipeline_;
         if (pipeline != bound) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             bound = pipeline;
         }
-        bind_draw(cmd, d, draw_flags(d, copies) | zone_ground_layers(d, modern), time_ms);
+        bind_draw(cmd, d, draw_flags(d, copies) | zone_ground_layers(d), time_ms);
     };
     const auto seen = [&](const Chunk& c) { return box_in_frustum(frustum, Box{c.box_min, c.box_max}); };
     // A detail layer past its reach has alpha 0 at every vertex (zone.vert): not drawn. The eye and the fog are
@@ -1498,7 +1513,6 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
     const auto detail_seen = [&](const Chunk& c) { return seen(c) && detail_shows(c.detail, eye, scene_.fog.y); };
     const auto ordinary_draw = [&](const Draw& d) {
         if ((d.distant || d.land_trees) && !show_distant_) return;
-        if (zone_layer_in_ground(d, modern)) return;
         if (prepassed && visibility_ && visibility_frame_ == vk_.frames_begun() && in_depth_prepass(d)) {
             if (d.wrote_depth) {
                 bind(d);

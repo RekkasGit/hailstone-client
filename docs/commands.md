@@ -295,7 +295,7 @@ one, the server's add-on rules decide whether it may.
 | `/lua run <script> [args...]`, `/lua stop [script]`, `/lua pause [script]`, `/lua list` | Lua scripts. |
 | `/plugin list`, `/plugin <name> [load\|unload]` | Compiled plugins. |
 | `/gems`, `/gemfall` | Toggle the optional Gemfall puzzle. The plugin registers both names while loaded with `/plugin gems load`. |
-| `/nav ...` | Walk along the navigation mesh: `/nav target`, `/nav id <#>`, `/nav loc <y> <x> <z>`, `/nav door <name> [click]`, `/nav stop`, `/nav status`, `/nav option ...`, `/nav help`. |
+| `/nav ...` | Walk along the navigation mesh: `/nav target`, `/nav id <#>`, `/nav loc <y> <x> <z>`, `/nav door <name> [click]`, `/nav item [id <#> \| <name>] [click]`, `/nav stop`, `/nav status`, `/nav option ...`, `/nav help`. |
 | `/afollow [on] [<distance>] [door\|nodoor] [spawn <id>]`, `/afollow off \| pause \| unpause \| help`, `/afollow debug [on\|off]` | Follow the target (or a spawn) along the way it walks, holding within the distance (10 at first); your movement keys stop it. `debug` writes a trace of the follow (and of your own place) to the log (docs/navigation.md). |
 | `/moveto loc <y> <x> [z] \| id [#] \| dist <n> \| off` | Walk in a straight line, without the mesh; it stops within 10 unless `dist` (or `mdist`, also inline after `loc` or `id`) set another distance. |
 | `/stick [<distance>] [behind] [id <#>]`, `/stick off`, `/stick pause`, `/stick unpause` | Stay with the target or a spawn. MQ2MoveUtils' `hold`, `snaproll`, `uw`, `delaystrafe`, `moveback` and `imsafe` are taken too (docs/navigation.md). |
@@ -313,6 +313,7 @@ one, the server's add-on rules decide whether it may.
 | `/squelch <line>` | Run a line without the chat lines it prints. |
 | `/timed <deciseconds> <line>` | Run a line that many tenths of a second later (MacroQuest's). Its `${...}` are read when it runs; a script's line keeps the script's permissions. At most 1000 wait at once. |
 | `/doortarget [id <n> \| <name>]`, `/doortarget clear` | Pick a door for `${DoorTarget}` (MacroQuest's): the one with that id, or the nearest whose name holds the text (the nearest door with no text); `clear` drops it. |
+| `/itemtarget [id <n> \| <name>]`, `/itemtarget clear` | Pick a ground item (a temporary ground spawn) for `${ItemTarget}`: that drop id, or the nearest whose name holds the text; bare, the nearest. `clear` drops it. |
 | `/makemevisible` | End your invisibility (MacroQuest's; the client's own MakeMeVisible). |
 | `/removelev` | Click off every buff that levitates you, saying each (MacroQuest's). |
 | `/removeaura <name>` | Remove each of your auras whose name holds the text, any case (MacroQuest's). |

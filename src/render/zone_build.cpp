@@ -12,9 +12,11 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <set>
 #include <span>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -65,6 +67,13 @@ constexpr float kLandEdgeShare = 0.12f;
 constexpr float kLandUseCell = 16.0f;
 constexpr float kLandOverhang = 40.0f;
 constexpr std::size_t kLandUseGrain = 16384; // triangles a thread takes at a time
+// ZoneRenderOptions::threads left at 0, as the triangle order's (zone_geometry.cpp). Each thread holds the triangles of
+// the draw it cuts while it sorts them.
+constexpr unsigned kZoneBuildThreads = 4;
+unsigned zone_build_threads(const ZoneRenderOptions& options) {
+    if (options.threads > 0) return options.threads;
+    return std::clamp(std::thread::hardware_concurrency() / 2, 1u, kZoneBuildThreads);
+}
 // A texture named as building material is not the land's rock or sand, whatever its triangles' shape (a second guard
 // after the measures above: a city's roofs and a maze's walls stand by its edge).
 bool built_texture(std::string name) {
@@ -326,7 +335,7 @@ struct MaterialKey {
     std::uint32_t instanced = 0; // an instanced model's number + 1 (ZoneRenderer::Draw::instanced)
     bool distant = false;        // the land round the zone (render/horizon.h)
     bool land_splat = false;     // ZoneRenderer::Draw::land_splat
-    bool in_ground = false;      // ZoneDraw::in_ground
+    bool in_ground = false;      // with options.ground_layers, only reserves the layer texture's slot (no draw)
     bool operator<(const MaterialKey& o) const {
         return std::tie(blend, eqg, two_sided, front_ccw, frames, delay, multipass, effect, liquid, flame, lod,
                         instanced, distant, land_splat, in_ground) <
@@ -521,6 +530,19 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             for (const auto& batch : batches) {
                 const auto& l = m.detail_layers[batch.layer];
                 if (l.texture.empty()) continue;
+                assets::Material look;
+                look.name = m.name;
+                look.frames = {l.texture};
+                look.two_sided = m.two_sided;
+                look.eqg_shader = assets::EqgShader::WldDetail;
+                MaterialKey key{look.frames, 0, look.blend, look.two_sided, mesh.front_ccw, look.eqg_shader, false, {}};
+                key.in_ground = details.in_ground;
+                if (details.in_ground) {
+                    // The ground reads this layer itself: keep its key only so its texture gets a slot.
+                    looks.try_emplace(key, look);
+                    by_material[key];
+                    continue;
+                }
                 std::unordered_map<std::uint32_t, std::uint32_t> copy; // mesh vertex -> its vertex in this batch
                 std::vector<std::uint32_t> tris;
                 tris.reserve(batch.indices.size());
@@ -537,13 +559,6 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                     }
                     tris.push_back(it->second);
                 }
-                assets::Material look;
-                look.name = m.name;
-                look.frames = {l.texture};
-                look.two_sided = m.two_sided;
-                look.eqg_shader = assets::EqgShader::WldDetail;
-                MaterialKey key{look.frames, 0, look.blend, look.two_sided, mesh.front_ccw, look.eqg_shader, false, {}};
-                key.in_ground = details.in_ground;
                 looks.try_emplace(key, look);
                 auto& out = by_material[key];
                 out.insert(out.end(), tris.begin(), tris.end());
@@ -649,7 +664,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         return last_block;
     };
     // `instanced`: an instanced model's number + 1, its mesh appended to model_vertices untransformed.
-    std::set<MaterialKey> layered_grounds; // ZoneDraw::ground_layers
+    std::map<MaterialKey, std::set<std::string>> layered_grounds; // ZoneDraw::ground_layers, with the layers' textures
     auto append = [&](const assets::Mesh& mesh, const glm::mat4& transform, const std::vector<std::uint32_t>& colors,
                       bool region, bool plant, const std::vector<std::uint8_t>* liquid = nullptr,
                       std::uint32_t instanced = 0, const TerrainLevels* terrain = nullptr) {
@@ -749,6 +764,12 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             if (region && empty_tile_overlay(zone, m)) continue;
             if (!instanced && static_cast<Pass>(state.pass) == Pass::Blended &&
                 (alpha_bases.empty() || alpha_bases.back() != base)) alpha_bases.push_back(base);
+            const MaterialDetails& material_details = details.materials[part.material];
+            const bool ground_shows_layers = !details.triangles.empty() && material_details.in_ground;
+            std::set<std::string> shown_layers;
+            if (ground_shows_layers)
+                for (const std::size_t b : material_details.order)
+                    shown_layers.insert(m.detail_layers[material_details.batches[b].layer].texture);
             MaterialKey key{m.frames, m.frame_delay_ms, m.blend, m.two_sided, mesh.front_ccw, m.eqg_shader,
                             region && options.multipass_lighting && has_mpl_triple(mesh, m),
                             mode_of(m.eqg_shader) == kWater ? assets::eqg::water_material_key(m.effect) : effect_key(m.effect)};
@@ -790,8 +811,8 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                     key.liquid = kind;
                     batch = &out_by_material[key];
                     looks.try_emplace(key, m);
-                    layered = !details.triangles.empty() && details.materials[part.material].in_ground;
-                    if (layered) layered_grounds.insert(key);
+                    layered = ground_shows_layers;
+                    if (layered) layered_grounds[key].insert(shown_layers.begin(), shown_layers.end());
                     ground_list = terrain && kind == 0 && m.blend == assets::BlendMode::Opaque ? &ground_lists[key] : nullptr;
                     land_use = region && (kind != 0 || m.blend == assets::BlendMode::Opaque)
                                    ? &horizon_uses[key] : nullptr;
@@ -1094,7 +1115,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         log::info("multi-pass lighting: {} lights reach {} zone vertices", zone.lights.size(), lit_vertices);
     if (liquid_triangles) log::info("zone renderer: {} water and lava surface triangles", liquid_triangles);
     if (detail_triangles) log::info("zone renderer: {} detail texture triangles", detail_triangles);
-    if (options.ground_layers && detail_triangles)
+    if (options.ground_layers && (prep.ground_layers.size() > 1 || layers_kept_drawn > 0))
         log::info("zone renderer: {} detail layer batches shown by the ground itself, {} materials keep them drawn",
                   prep.ground_layers.size() - 1, layers_kept_drawn);
     zone_build_mark("mesh loop done", prep.started);
@@ -1523,6 +1544,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                       : pick.ground                 ? ""
                                                     : ", no plain ground material");
         decltype(horizon_triangles){}.swap(horizon_triangles); // the rest of the load needs the room
+        if (options.land_ready) options.land_ready(prep.horizon_build);
     }
 
     steps.next("zone tangents");
@@ -1782,6 +1804,8 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
     std::vector<std::uint32_t> indices;
     std::vector<GroundList*> ground_of; // Draw::ground
     std::unordered_map<std::string, std::uint32_t> layer_slots; // the layers' textures (prep.ground_layers)
+    // Each fill's layer textures, beside prep.draws (the sets live in layered_grounds).
+    std::vector<const std::set<std::string>*> draw_layer_names;
     for (auto& [key, list] : by_material) {
         if (cancelled()) return false; // (each material may decode its textures)
         const assets::Material& look = looks.at(key);
@@ -1796,7 +1820,6 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         d.land_trees = key.instanced != 0 && models[key.instanced - 1].land_trees;
         d.land_splat = key.land_splat;
         d.ground_layers = layered_grounds.contains(key);
-        d.in_ground = key.in_ground;
         MaterialState st = material_state(look);
         d.mode = mode_of(look.eqg_shader);
         const auto& e = look.effect;
@@ -1821,7 +1844,11 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             }
             d.extra_slots[i] = slot_for(look, e.textures[i], false);
         }
-        if (d.in_ground) layer_slots[key.frames.front()] = d.frame_slots.front();
+        if (key.in_ground) {
+            // The ground reads its layers itself: no draw, only the texture's slot in the layer table.
+            layer_slots[key.frames.front()] = d.frame_slots.front();
+            continue;
+        }
         d.slide = e.slide;
         if (d.mode == kClassic) {
             // The surface maps of the opaque, Alpha and Chroma classes (the modern lighting's): the normal map in
@@ -1912,10 +1939,17 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             d.index_count = static_cast<std::uint32_t>(list.size());
         }
         indices.insert(indices.end(), list.begin(), list.end());
+        const std::set<std::string>* layer_names = nullptr;
+        if (const auto layered = layered_grounds.find(key); layered != layered_grounds.end())
+            layer_names = &layered->second;
         prep.draws.push_back(std::move(d));
+        draw_layer_names.push_back(layer_names);
     }
     for (std::size_t i = 1; i < prep.ground_layers.size(); ++i)
         prep.ground_layers[i].slot = layer_slots.at(layer_textures[i]);
+    for (std::size_t i = 0; i < prep.draws.size(); ++i)
+        if (const std::set<std::string>* names = draw_layer_names[i])
+            for (const std::string& name : *names) prep.draws[i].layer_slots.push_back(layer_slots.at(name));
     if (prep.streaming) {
         auto& stream = *prep.streaming;
         stream.limit = limit;
@@ -1951,14 +1985,38 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
     }
     zone_build_mark("vertices welded", prep.started);
     if (cancelled()) return false;
-    // The opaque index ranges whose triangles are reordered for the vertex cache, once the chunks are cut. No two
-    // overlap.
-    std::vector<IndexRange> cache_ranges;
-    for (std::uint32_t di = 0; di < prep.draws.size(); ++di) {
+    // What cutting a draw makes, joined in the draws' order below.
+    struct DrawCut {
+        std::vector<Chunk> chunks;
+        std::vector<std::int64_t> cells; // an opaque draw's chunks' cells
+        std::vector<IndexRange> cache_ranges;
+        std::size_t triangles = 0;
+    };
+    // The coarser levels' indices follow the draws', a draw's levels together from level_first[draw] on: each draw's
+    // count is known before it is cut, so the threads write to places of their own.
+    std::vector<std::size_t> level_first(prep.draws.size());
+    {
+        std::size_t end = indices.size();
+        for (std::size_t di = 0; di < prep.draws.size(); ++di) {
+            const Draw& d = prep.draws[di];
+            level_first[di] = end;
+            if (d.instanced || d.ground < 0) continue;
+            const GroundList& ground = *ground_of[static_cast<std::size_t>(d.ground)];
+            const std::size_t triangles = d.index_count / 3;
+            const std::size_t other = triangles - std::min(triangles, ground.cells.size());
+            for (const auto& level : ground.level_cells) end += (level.size() + other) * 3;
+        }
+        // Room for the shadow casters' copies too (merge_cell_chunks below), mostly fewer than these: without it the
+        // whole list is copied again for each of the two, and stands in memory twice.
+        indices.reserve(end * 2);
+        indices.resize(end);
+    }
+    // Reads the vertices and the ground's lists; writes `d`, its range of `indices`, its levels' and `cut` alone.
+    const auto cut_draw = [&](std::uint32_t di, DrawCut& cut) {
         Draw& d = prep.draws[di];
         const std::uint32_t count = d.index_count / 3;
         if (d.instanced) {
-            if (d.pass == Pass::Opaque) cache_ranges.push_back({d.first_index, d.index_count});
+            if (d.pass == Pass::Opaque) cut.cache_ranges.push_back({d.first_index, d.index_count});
             // Each placement starts with the model's box in the placement's transform. Nearby static copies
             // can share a chunk below.
             glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
@@ -1978,7 +2036,6 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                 lo = glm::vec3(-model.reach);
                 hi = glm::vec3(model.reach);
             }
-            d.first_chunk = static_cast<std::uint32_t>(prep.chunks.size());
             for (std::size_t i = 0; i < model.instances.size() && d.index_count > 0; ++i) {
                 const glm::mat4& m = model.transforms[i];
                 Chunk c;
@@ -1995,13 +2052,13 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                     c.box_min = glm::min(c.box_min, w);
                     c.box_max = glm::max(c.box_max, w);
                 }
-                prep.triangles += count;
+                cut.triangles += count;
                 d.box_min = i == 0 ? c.box_min : glm::min(d.box_min, c.box_min);
                 d.box_max = i == 0 ? c.box_max : glm::max(d.box_max, c.box_max);
                 // Instances are contiguous in spatial order. Coalesce only static props, which have neither
                 // per-instance LOD selection nor moving bounds, and keep their combined box within a cell's span.
                 if (model.static_prop && i != 0) {
-                    auto& last = prep.chunks.back();
+                    auto& last = cut.chunks.back();
                     const auto low = glm::min(last.box_min, c.box_min), high = glm::max(last.box_max, c.box_max);
                     if (glm::all(glm::lessThanEqual(high - low, glm::vec3(kChunk)))) {
                         last.box_min = low;
@@ -2010,13 +2067,12 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                         continue;
                     }
                 }
-                prep.chunks.push_back(c);
-                chunk_cells.push_back(0);
+                cut.chunks.push_back(c);
+                cut.cells.push_back(0);
             }
-            d.chunk_count = static_cast<std::uint32_t>(prep.chunks.size()) - d.first_chunk;
-            continue;
+            return;
         }
-        prep.triangles += count;
+        cut.triangles += count;
         const bool sorted = d.pass == Pass::Opaque;
         const GroundList* ground = d.ground >= 0 ? ground_of[static_cast<std::size_t>(d.ground)] : nullptr;
         // The levels hold the coarser ground and, after it, the material's other triangles as they are.
@@ -2060,7 +2116,6 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                 keys[t] = tris[t].key;
             }
         }
-        d.first_chunk = static_cast<std::uint32_t>(prep.chunks.size());
         const bool separate = zone_sort_alpha(d);
         std::uint32_t next_base = 0;
         for (std::uint32_t t = 0; t < count; ++t) {
@@ -2093,7 +2148,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             }
             if (!fresh && sorted) fresh = keys[t] != keys[t - 1];
             if (!fresh && !sorted) {
-                const Chunk& c = prep.chunks.back();
+                const Chunk& c = cut.chunks.back();
                 glm::vec3 span = glm::max(c.box_max, hi) - glm::min(c.box_min, lo);
                 fresh = span.x > kChunk || span.y > kChunk;
             }
@@ -2104,10 +2159,10 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                 c.box_min = lo;
                 c.box_max = hi;
                 c.detail = detail;
-                prep.chunks.push_back(c);
-                chunk_cells.push_back(sorted ? keys[t] : 0);
+                cut.chunks.push_back(c);
+                cut.cells.push_back(sorted ? keys[t] : 0);
             }
-            Chunk& c = prep.chunks.back();
+            Chunk& c = cut.chunks.back();
             c.index_count += 3;
             c.sways |= sways;
             c.scenery |= travels;
@@ -2115,9 +2170,9 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             c.box_max = glm::max(c.box_max, hi);
             if (d.mode == kWldDetail) c.detail = join_detail(c.detail, detail);
         }
-        d.chunk_count = static_cast<std::uint32_t>(prep.chunks.size()) - d.first_chunk;
         // The coarser levels' indices follow, a level at a time in the blocks' order, so neighbouring blocks at one
         // level still join into one call. A block a level says nothing of keeps level 0's.
+        std::size_t level_end = level_first[di];
         for (std::size_t l = 0; ground && l < level_indices.size(); ++l) {
             std::vector<std::uint32_t> at(level_keys[l].size());
             for (std::uint32_t t = 0; t < at.size(); ++t) at[t] = t;
@@ -2126,16 +2181,16 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             std::unordered_map<std::int64_t, IndexRange> ranges;
             for (const std::uint32_t t : at) {
                 IndexRange& range = ranges[level_keys[l][t]];
-                if (range.count == 0) range.first = static_cast<std::uint32_t>(indices.size());
-                for (int k = 0; k < 3; ++k) indices.push_back(level_indices[l][t * 3 + static_cast<std::size_t>(k)]);
+                if (range.count == 0) range.first = static_cast<std::uint32_t>(level_end);
+                for (int k = 0; k < 3; ++k) indices[level_end++] = level_indices[l][t * 3 + static_cast<std::size_t>(k)];
                 range.count += 3;
             }
-            for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
-                Chunk& c = prep.chunks[i];
-                const auto block = cell_numbers.find(chunk_cells[i]);
+            for (std::size_t i = 0; i < cut.chunks.size(); ++i) {
+                Chunk& c = cut.chunks[i];
+                const auto block = cell_numbers.find(cut.cells[i]);
                 if (block == cell_numbers.end()) continue;
                 c.cell = block->second;
-                const auto found = ranges.find(chunk_cells[i]);
+                const auto found = ranges.find(cut.cells[i]);
                 c.coarse[l] = found != ranges.end() ? found->second : IndexRange{c.first_index, c.index_count};
                 for (std::uint32_t k = 0; k < c.coarse[l].count; ++k) {
                     const glm::vec3& p = vertices[indices[c.coarse[l].first + k]].position;
@@ -2143,14 +2198,40 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                     c.box_max = glm::max(c.box_max, p);
                 }
                 // A block the level says nothing of points at level 0's range, which the chunk's own entry orders.
-                if (found != ranges.end()) cache_ranges.push_back(found->second);
+                if (found != ranges.end()) cut.cache_ranges.push_back(found->second);
             }
         }
-        for (std::uint32_t i = 0; i < d.chunk_count; ++i) {
-            const Chunk& c = prep.chunks[d.first_chunk + i];
-            if (sorted) cache_ranges.push_back({c.first_index, c.index_count});
+        for (std::size_t i = 0; i < cut.chunks.size(); ++i) {
+            const Chunk& c = cut.chunks[i];
+            if (sorted) cut.cache_ranges.push_back({c.first_index, c.index_count});
             d.box_min = i == 0 ? c.box_min : glm::min(d.box_min, c.box_min);
             d.box_max = i == 0 ? c.box_max : glm::max(d.box_max, c.box_max);
+        }
+    };
+    // The opaque index ranges whose triangles are reordered for the vertex cache, once the chunks are cut. No two
+    // overlap.
+    std::vector<IndexRange> cache_ranges;
+    {
+        std::vector<DrawCut> cuts(prep.draws.size());
+        // The largest first, so that no thread is left with one at the end.
+        std::vector<std::uint32_t> order(prep.draws.size());
+        std::iota(order.begin(), order.end(), 0u);
+        std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) {
+            return prep.draws[a].index_count > prep.draws[b].index_count;
+        });
+        core::WorkerPool pool(zone_build_threads(options) - 1);
+        pool.parallel_for(order.size(), 1, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t i = begin; i < end; ++i) cut_draw(order[i], cuts[order[i]]);
+        });
+        for (std::size_t di = 0; di < cuts.size(); ++di) {
+            Draw& d = prep.draws[di];
+            const DrawCut& cut = cuts[di];
+            d.first_chunk = static_cast<std::uint32_t>(prep.chunks.size());
+            d.chunk_count = static_cast<std::uint32_t>(cut.chunks.size());
+            prep.chunks.insert(prep.chunks.end(), cut.chunks.begin(), cut.chunks.end());
+            chunk_cells.insert(chunk_cells.end(), cut.cells.begin(), cut.cells.end());
+            cache_ranges.insert(cache_ranges.end(), cut.cache_ranges.begin(), cut.cache_ranges.end());
+            prep.triangles += cut.triangles;
         }
     }
     zone_build_mark("chunks cut", prep.started);

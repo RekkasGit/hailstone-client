@@ -27,6 +27,8 @@
 #include "app/viewer_weather.h"
 #include "app/ui_demo.h"
 #include "app/zone_particles.h"
+#include "app/zone_ahead.h"
+#include "app/zone_prepare.h"
 #include "app/spell_bolts.h"
 #include "game/spells.h"
 #include "assets/ground_refine.h"
@@ -205,7 +207,45 @@ struct SceneCrowd : CrowdScene {
     }
 };
 
-int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optional<assets::Zone>& zone,
+// The zone as the client loads it (ClientApp::load_zone), with the plants on a worker (--worker-threads) once the land
+// they grow on is there.
+std::unique_ptr<PreparedZone> prepare_viewer_zone(render::VkContext& vk, const Options& opts, const GameDir& game) {
+    ZoneInputs in;
+    in.zone = opts.zone;
+    in.smooth_ground = !opts.no_smooth_ground;
+    in.world = opts.zone_ahead_ms >= 0; // the viewer needs none of it: the load's cost is what is wanted then
+    in.ambient_probe = opts.modern && opts.scene.quality.world_light;
+    in.device = vk.services().zone_device_inputs(vk);
+    in.options = vk.services().zone_render_options(game);
+    in.options.land_trees = !opts.no_land_trees;
+    in.options.terrain_cache = app::terrain_cache_path("viewer", opts.zone);
+    in.options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
+    ZonePrepareHooks hooks;
+    const int time_type = opts.time_type >= 0 ? opts.time_type : (opts.sky > 0 ? 1 : 0); // as viewer_fog_input
+    const bool outdoor = time_type == 1 || time_type == 2 || time_type == 5;
+    if (opts.modern && !opts.no_grass)
+        hooks.land_ready = [&](PreparedZone& p) { p.start_flora(game, platform::flora_dir(), outdoor); };
+    const auto began = std::chrono::steady_clock::now();
+    std::unique_ptr<PreparedZone> prepared;
+    if (opts.zone_ahead_ms >= 0) {
+        // --zone-ahead: the server's part of a zone change, with frames at about a game's rate, then the load.
+        constexpr auto kFrame = std::chrono::milliseconds(7);
+        ZoneAhead ahead;
+        ahead.start(in, game, vk.services().prepare_zone, core::workers());
+        const auto until = began + std::chrono::milliseconds(opts.zone_ahead_ms);
+        while (std::chrono::steady_clock::now() < until) {
+            if (const auto frame = vk.begin_frame(glm::vec4(0.0f))) vk.end_frame(*frame);
+            std::this_thread::sleep_for(kFrame);
+        }
+        prepared = ahead.take(in, hooks.land_ready);
+    } else {
+        prepared = prepare_zone(in, game, vk.services().prepare_zone, core::workers(), hooks);
+    }
+    log_zone_loaded(*prepared->zone, std::chrono::steady_clock::now() - began);
+    return prepared;
+}
+
+int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::unique_ptr<assets::Zone>& zone,
                      platform::WindowDesc window_desc, const std::vector<app::TourStop>& tour) {
     // As the client's (ClientApp::tell_play_section): the load, then the zone from the first frame on.
     core::profile::Section section(core::profile::SectionKind::Stage);
@@ -232,10 +272,17 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
     const auto make_particles = [&] {
         zone_particles = std::make_unique<app::ZoneParticles>(vk, zone_fx_game, shader_dir, *zone);
     };
-    if (zone) {
-        make_particles();
-        auto fires = assets::merge_fires(assets::placement_fires(*zone), zone_particles->fires());
-        std::size_t lights = assets::add_fire_lights(*zone, fires);
+    // Its workers read the zone until each is waited for below; destroyed first, it waits for them.
+    std::unique_ptr<PreparedZone> prepared;
+    std::chrono::steady_clock::time_point load_began;
+    if (!opts.zone.empty()) {
+        load_began = std::chrono::steady_clock::now();
+        prepared = prepare_viewer_zone(vk, opts, zone_fx_game);
+        zone = std::move(prepared->zone);
+        zone_particles = std::move(prepared->particles);
+        zone_particles->make_renderer(vk, zone_fx_game, shader_dir);
+        const auto fires = assets::merge_fires(prepared->mesh_fires, zone_particles->fires());
+        const auto lights = prepared->fire_lights;
         for (const auto& fire : fires) render::add_fire_sources(fire, opts.fires);
         log::info("zone fires: {} flames, {} lights added for them", fires.size(), lights);
         if (opts.modern && !opts.no_fire) fire_renderer = render::make_scene_resource<render::FireRenderer>(vk, shader_dir);
@@ -247,7 +294,10 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
     render::WorldDetail world_detail;
     render::ProbeBlend ambient_blend;
     render::AmbientProbe ambient;
-    if (zone && opts.modern && opts.scene.quality.world_light) ambient = render::AmbientProbe(*zone);
+    if (prepared) {
+        prepared->probe_task.wait();
+        if (prepared->probe) ambient = std::move(*prepared->probe);
+    }
     std::unique_ptr<render::ZoneRenderer> zone_renderer;
     std::shared_ptr<const render::HorizonBuild> zone_fog_build; // the land its fog field was made from
     render::ZoneFogField zone_fog_field;                        // that field
@@ -266,23 +316,27 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
         }
     };
     if (zone) {
-        const GameDir game = open_game_dir(opts.game_dir, opts.classic_dir);
-        auto options = pipeline.services().zone_render_options(game);
-        options.land_trees = !opts.no_land_trees;
-        options.terrain_cache = app::terrain_cache_path("viewer", zone->name);
-        options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
-        zone_renderer = render::make_scene_resource<render::ZoneRenderer>(vk, *zone, shader_dir, options);
+        zone_renderer = render::make_scene_resource<render::ZoneRenderer>(vk, std::move(prepared->build), shader_dir);
         zone_renderer->set_hide_flames(opts.modern);
         zone_renderer->set_lod_scale(opts.tree_detail);
         zone_renderer->set_relief(!opts.no_relief);
         if (opts.modern && !opts.no_grass) {
-            const int tt = opts.time_type >= 0 ? opts.time_type : (opts.sky > 0 ? 1 : 0); // as the fog below
-            const auto& land = zone_renderer->horizon_build();
-            assets::add_zone_flora(game, *zone, platform::flora_dir(), tt == 1 || tt == 2 || tt == 5,
-                                   land ? &land->lawn : nullptr);
+            prepared->flora.finish(*zone);
             if (!zone->flora.empty()) make_flora();
         }
+        if (opts.zone_ahead_ms >= 0) {
+            // What the client waits for, too.
+            prepared->collision_task.wait();
+            prepared->visual_task.wait();
+            prepared->animated_task.wait();
+            prepared->ladders_task.wait();
+        }
+        prepared.reset();
         assets::release_drawn_ground(*zone); // the renderer and the flora have read it
+        if (opts.zone_ahead_ms >= 0)
+            log::info("zone ahead: {} loaded {} ms after the server's {} ms", opts.zone,
+                      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - load_began)
+                              .count() - opts.zone_ahead_ms, opts.zone_ahead_ms);
         const auto& s = zone_renderer->stats();
         log::info("zone renderer: {} triangles, {} draws in {} chunks, {} textures ({} missing)", s.triangles,
                   s.draws, s.chunks, s.textures, s.missing_textures);
@@ -736,6 +790,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::optio
         const auto fog_frame = viewer_environment(scene_fog, sky_hour, opts, zone, camera, camera_region);
         view = fog_frame.view;
         vk.set_gpu_timing(opts.gpu_timing);
+        if (zone_renderer) vk.set_water_copy(zone_renderer->has_water());
         auto f = vk.begin_frame_commands();
         if (!f) {
             if (ui_layer) ui_layer->end_frame_without_render();

@@ -51,8 +51,8 @@ std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zo
     ZoneRenderOptions o = options;
     o.light_shadow_keys = false; // the lamps' shadow entries are found on the host (render/lamp_shadow_plan.h)
     o.land_trees = false;        // the land round the zone is PortableHorizon's
-    // The modern lighting's ground reads its detail layers itself, as the Vulkan renderer's (ZoneRenderer): the
-    // layers it shows are not drawn over it (render/ground_layers.h).
+    // The ground reads its detail layers itself in both lightings, as the Vulkan renderer's (ZoneRenderer): the
+    // layers it shows are not built as draws (render/ground_layers.h).
     o.ground_layers = true;
     try {
         // A slot kept for the reflection (Zone::mirror_slot).
@@ -148,7 +148,9 @@ void plan_light_pass(PortableZone::Gpu& gpu, const PortableZoneScene& s, const S
         triangles += std::uint64_t{runs[i].index_count / 3} * runs[i].instance_count;
     const float per_pixel = static_cast<float>(triangles) / static_cast<float>(pixels);
     float needed = 0.0f;
-    const float work = zone_light_in_view(s.view_proj, gpu.build.particle_lamps.lights, lighting);
+    // Weighed heavier than Vulkan's: the module's per-pixel light costs more (kZoneLightModuleWeight).
+    const float work =
+        kZoneLightModuleWeight * zone_light_in_view(s.view_proj, gpu.build.particle_lamps.lights, lighting);
     if (gpu.light_switch.weigh(work, per_pixel, std::chrono::steady_clock::now(), &needed))
         log::info("zone light pass {}: {:.2f} lamps a pixel in view, {:.2f} needed",
                   gpu.light_switch.pays ? "on" : "off", work, needed);
@@ -240,7 +242,7 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
     // The ground that shows its detail layers itself (zone.frag kGroundLayers), only with the table up.
     const bool layered = gpu.ground_layers.id != 0;
     const auto scene_run = [&](const ZoneDraw& d, const ZoneRun& r, std::uint32_t copies) {
-        const std::uint32_t ground = layered ? zone_ground_layers(d, s.modern) : 0u;
+        const std::uint32_t ground = layered ? zone_ground_layers(d) : 0u;
         const ZonePush push = zone_push(d, zone_draw_flags(d, s.unlit, copies) | ground, ms, s.lod_scale, s.relief);
         const bool equal = prepass && zone_in_depth_prepass(d);
         if (equal && !copies && zone_in_light_pass(d, s.unlit))
@@ -259,7 +261,6 @@ const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& s) 
             gpu.order, b.draws, b.chunks, frustum, s.view_proj, false, s.modern, lod, gpu.alpha,
             [&](const ZoneDraw& d) {
                 if (d.distant || d.land_trees) return; // the land is PortableHorizon's
-                if (layered && zone_layer_in_ground(d, s.modern)) return; // the ground under it shows it
                 zone_draw_runs(d, b.chunks, lod, kSceneLod, seen, [&](const ZoneRun& r) { scene_run(d, r, copies); });
             },
             [&](const ZoneDraw& d, const ZoneRun& r) { scene_run(d, r, copies); });
