@@ -49,7 +49,11 @@ std::filesystem::path config_dir_named(const char* kApp) {
 std::filesystem::path install_dir() {
     static const std::filesystem::path dir = [] {
 #if defined(__EMSCRIPTEN__)
-        return std::filesystem::path("/hailstone/"); // the page's data package (cmake/WebClient.cmake)
+        // The launcher's folder has the interface and the rest as files, as a desktop install does (docs/layout.md). The
+        // browser's own storage has not: then it is the page's data package (cmake/WebClient.cmake).
+        std::error_code missing;
+        if (std::filesystem::is_regular_file("/data/ui/modern/ui.ini", missing)) return std::filesystem::path("/data/");
+        return std::filesystem::path("/hailstone/");
 #endif
         // SDL gives UTF-8, which a plain narrow path would read in the ANSI code page on Windows.
         if (const char* base = SDL_GetBasePath(); base && *base)

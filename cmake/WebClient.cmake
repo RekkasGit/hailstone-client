@@ -11,9 +11,9 @@ if(NOT EMSCRIPTEN_VERSION STREQUAL web_emscripten)
   message(WARNING "Emscripten ${EMSCRIPTEN_VERSION}, not ${web_emscripten}: this client will refuse the plugins released "
                   "for the browser build")
 endif()
-target_sources(hailstone PRIVATE src/platform/web/picked_folder.cpp src/platform/web/web_canvas.cpp
+target_sources(hailstone PRIVATE src/platform/web/launcher_folder.cpp src/platform/web/picked_folder.cpp src/platform/web/web_canvas.cpp
   src/platform/web/web_clipboard.cpp src/platform/web/web_http.cpp src/platform/web/web_udp.cpp)
-set_property(SOURCE src/platform/web/picked_folder.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${emscripten_wasmfs}")
+set_property(SOURCE src/platform/web/launcher_folder.cpp src/platform/web/picked_folder.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${emscripten_wasmfs}")
 
 set_target_properties(hailstone PROPERTIES OUTPUT_NAME hailstone-client SUFFIX ".mjs"
   RUNTIME_OUTPUT_DIRECTORY ${HAILSTONE_WEB_DIR})

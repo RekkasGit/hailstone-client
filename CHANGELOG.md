@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Hailstone for a web browser (experimental): a small program for Windows, Linux and macOS opens the client in your own browser (Chrome or Edge is best). Choose your EverQuest folder once; settings, servers and logs are kept as files in the Hailstone folder, as with the desktop client. The start page says when a new version is out and installs it when you press **Update now**. Not yet tried on a real Mac or Windows computer.
 - **Breath in the Cold** (Options, on by default): while snow falls or lies on the ground, and always in the frozen zones (Everfrost, Permafrost, Velious, Icefall Glacier, Valdeholm, Frostcrypt), people and creatures near you breathe out puffs of mist from the mouth, quicker when they run. The mist is the game's own, the one an ice blade gives off.
 - Chat: switching to a tab with many lines no longer makes the game stutter. The lines were laid out all at once, and once more a frame later; now only those in view are. Resizing a chat window is lighter too.
 - Scripts and add-ons: a window can be kept between refreshes now while it shows an add-on's data. `hailstone.ui_function(name, fn, { keep = 0.25 })` says that an answer may be shown for that many seconds (0.05 to 5) before the window that calls `hs.Plugin("<script>").<name>()` asks again. Without it, such a window draws on every refresh as before.
