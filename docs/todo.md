@@ -1031,8 +1031,9 @@ The lists below name only what is still missing (checked against the registered 
 - [ ] Memory: `render::Renderer` keeps a copy of every texture for a lost device. Measure the largest zones and raids.
 - [ ] Firefox, Safari and Windows: not tried.
 - [x] Compiled plugins loaded as WebAssembly side modules (docs/web.md "Plugins").
-- [ ] Add-ons in a browser: a `web-wasm32` platform in the manifest, `make_addon.py` and the library header check, and
-  downloads through the gateway. Until then a player has no way to install a plugin there.
+- [x] Add-on packages for a browser: `web-wasm32` in the manifest, `make_addon.py`, the library's header check and a
+  server's files.
+- [ ] Add-on downloads in a browser, through the gateway. Until then a player has no way to install a plugin there.
 - [ ] `-DHAILSTONE_M2=OFF` does not link (any platform to be checked): `actor_draw.cpp` and `actor_layers.cpp` call M2 functions.
 
 ## Isometric camera (docs/isometric.md)

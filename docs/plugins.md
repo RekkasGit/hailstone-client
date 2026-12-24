@@ -47,7 +47,7 @@ A server with Hailstone's script (`server/`) sends its `client_files/` at the fi
 - `scripts/`: the server's own Lua scripts, into `servers/<profile>/scripts/`.
 - `plugins/`: the server's own compiled plugins, into `servers/<profile>/plugins/`. Only this platform's libraries
   come (`.dll` on Windows, `.so` on Linux, `.dylib` on macOS). The server may sort them into platform folders under
-  `client_files/plugins/` (`linux-x64/`, `windows-x64/`, `macos-arm64/` ...); only this build's comes, with the
+  `client_files/plugins/` (`linux-x64/`, `windows-x64/`, `macos-arm64/`, `web-wasm32/` ...); only this build's comes, with the
   folder taken out of the path.
 
 | The server | The player's own scripts and plugins | The server's own |
