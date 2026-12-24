@@ -1037,6 +1037,7 @@ int main(int argc, char** argv) {
             // before it installs (app/updater.h kBoxChildArg).
             c.updates =
                 app::run_has_updates(opts.frames + opts.bench_frames, !opts.screenshot.empty(), opts.box_child);
+            c.addons = c.updates;
 #if defined(__EMSCRIPTEN__)
             c.updates = false; // the site serves the version it has
 #endif

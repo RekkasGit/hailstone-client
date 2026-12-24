@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve the browser build and relay its UDP (docs/web.md "The gateway").
+"""Serve the browser build, relay its UDP and fetch its add-ons (docs/web.md "The gateway", "Downloads").
 
 A browser has no UDP, so the page opens a WebSocket to /udp for each UDP socket the game wants, and this program opens
 the real one. Its messages are in docs/web.md.
@@ -8,6 +8,7 @@ import argparse
 import base64
 import functools
 import hashlib
+import http.client
 import http.server
 import ipaddress
 import re
@@ -17,6 +18,9 @@ import struct
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 MAX_MESSAGE = 70000  # a UDP datagram and its address
 PING_SECONDS = 20
@@ -24,6 +28,13 @@ SILENT_SECONDS = 60
 WRITE_SECONDS = 10
 DATAGRAMS_PER_PASS = 256
 KEEP_SECONDS = 60  # a lost connection's UDP sockets, for the page to come back to
+
+# Where add-ons come from: the hosts of addon_download_allowed (src/core/addon_source.cpp), and nothing else.
+FETCH_HOSTS = ('github.com', 'raw.githubusercontent.com', 'codeload.github.com', 'objects.githubusercontent.com',
+               'release-assets.githubusercontent.com')
+FETCHES = 8  # at once
+FETCH_BYTES = 1 << 30
+FETCH_SECONDS = 30  # without a byte
 
 CONTINUATION, TEXT, BINARY, CLOSE, PING, PONG = 0, 1, 2, 8, 9, 10
 DATAGRAM, ADDRESSES, LOOKUP, ERROR = 1, 2, 2, 3
@@ -355,6 +366,33 @@ class Relay:
         self._send(BINARY, answer)
 
 
+class Refused(OSError):
+    """An address the gateway does not fetch from."""
+
+
+class Upstream(urllib.request.HTTPRedirectHandler):
+    """Opens addresses on GitHub, each redirect checked before it is followed."""
+
+    def __init__(self):
+        self.opener = urllib.request.build_opener(self)
+
+    def allows(self, url):
+        # No port, no user name and nothing a second parser could read another host from.
+        match = re.fullmatch(r'https://([a-z0-9.-]+)/[!-~]*', url, re.IGNORECASE)
+        return match is not None and match[1].lower() in FETCH_HOSTS
+
+    def open(self, url):
+        if not self.allows(url):
+            raise Refused('it fetches from GitHub alone')
+        request = urllib.request.Request(url, headers={'User-Agent': 'Hailstone', 'Accept-Encoding': 'identity'})
+        return self.opener.open(request, timeout=FETCH_SECONDS)
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not self.allows(newurl):
+            raise Refused('the download was sent to an address it may not come from')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = http.server.SimpleHTTPRequestHandler.extensions_map | {
         '.wasm': 'application/wasm', '.mjs': 'text/javascript', '.js': 'text/javascript',
@@ -388,8 +426,64 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if self.path.partition('?')[0] == '/udp':
             self._gateway()
+        elif self.path.partition('?')[0] == '/fetch':
+            self._fetch()
         else:
             super().do_GET()
+
+    def _fetch(self):
+        """An add-on's file from GitHub, for the page: GitHub's release files are closed to other sites' pages."""
+        self.close_connection = True
+        # Another site cannot send this header here, nor can a link or a frame: what is fetched never opens as a page.
+        if self.headers.get('X-Hailstone-Fetch') != '1':
+            return self.send_error(403, 'Only the page served here may fetch')
+        url = urllib.parse.parse_qs(self.path.partition('?')[2]).get('url', [''])[0]
+        if not self.server.fetches.acquire(blocking=False):
+            return self._answer(0, b'the gateway has too many downloads under way')
+        try:
+            with self.server.upstream.open(url) as answer:
+                length = answer.headers.get('Content-Length')
+                if length is not None and int(length) > FETCH_BYTES:
+                    return self._answer(0, b'the file is too large')
+                self._pass_on(answer, length)
+        except urllib.error.HTTPError as error:
+            error.close()
+            self._answer(error.code, b'')
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            self._answer(0, f'the gateway cannot fetch it: {getattr(error, "reason", None) or error}'.encode())
+        finally:
+            self.server.fetches.release()
+
+    def _answer(self, status, body):
+        """There is no file: GitHub's status, or 0 and why there is none."""
+        self._head(502, status, '', str(len(body)))
+        self.wfile.write(body)
+
+    def _head(self, code, status, url, length):
+        self.protocol_version = 'HTTP/1.1'  # for the chunks of a file whose length is not known
+        self.send_response(code)
+        self.send_header('X-Hailstone-Status', str(status))
+        self.send_header('X-Hailstone-Url', url)
+        self.send_header('Content-Type', 'application/octet-stream')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Connection', 'close')
+        self.send_header(*(('Transfer-Encoding', 'chunked') if length is None else ('Content-Length', length)))
+        self.end_headers()
+
+    def _pass_on(self, answer, length):
+        """The body as it comes. One that ends early ends early for the page too: short of its length or last chunk."""
+        self._head(200, answer.status, answer.url, length)
+        sent = 0
+        try:
+            while data := answer.read1(65536):
+                sent += len(data)
+                if sent > FETCH_BYTES:
+                    return
+                self.wfile.write(data if length is not None else b'%x\r\n%s\r\n' % (len(data), data))
+            if length is None:
+                self.wfile.write(b'0\r\n\r\n')
+        except (OSError, http.client.HTTPException):
+            pass
 
     def _gateway(self):
         self.close_connection = True
@@ -439,12 +533,14 @@ def make_server(directory, bind, port, *, allow, host_names, max_connections, ve
     server.destinations = destinations
     server.links = Links(max_connections)
     server.places = threading.BoundedSemaphore(max_connections)
+    server.upstream = Upstream()
+    server.fetches = threading.BoundedSemaphore(FETCHES)
     server.verbose = verbose
     return server
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Serve the browser build and relay its UDP (docs/web.md)')
+    parser = argparse.ArgumentParser(description='Serve the browser build, relay its UDP and fetch its add-ons (docs/web.md)')
     parser.add_argument('dir', help='directory to serve')
     parser.add_argument('--port', type=int, default=8767, help='port (default 8767)')
     parser.add_argument('--bind', default='127.0.0.1', help='address to listen on (default 127.0.0.1: this computer)')

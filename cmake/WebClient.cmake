@@ -12,7 +12,7 @@ if(NOT EMSCRIPTEN_VERSION STREQUAL web_emscripten)
                   "for the browser build")
 endif()
 target_sources(hailstone PRIVATE src/platform/web/picked_folder.cpp src/platform/web/web_canvas.cpp
-  src/platform/web/web_clipboard.cpp src/platform/web/web_udp.cpp)
+  src/platform/web/web_clipboard.cpp src/platform/web/web_http.cpp src/platform/web/web_udp.cpp)
 set_property(SOURCE src/platform/web/picked_folder.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${emscripten_wasmfs}")
 
 set_target_properties(hailstone PROPERTIES OUTPUT_NAME hailstone-client SUFFIX ".mjs"

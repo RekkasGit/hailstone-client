@@ -2,15 +2,19 @@
 """web/serve.py: the page's files and the UDP gateway (docs/web.md "The gateway")."""
 import base64
 import hashlib
+import http.client
+import http.server
 import importlib.util
 import os
 import pathlib
+import re
 import socket
 import struct
 import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 
 SERVE = pathlib.Path(__file__).resolve().parent.parent / 'web' / 'serve.py'
 spec = importlib.util.spec_from_file_location('hailstone_web_serve', SERVE)
@@ -94,19 +98,23 @@ class Page:
         self.close()
 
 
-class GatewayTest(unittest.TestCase):
-    def serve(self, **settings):
+class ServeTest(unittest.TestCase):
+    def serve(self, upstream=None, **settings):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         pathlib.Path(folder.name, 'index.html').write_text('the page')
         pathlib.Path(folder.name, 'a.mjs').write_text('1')
         values = {'allow': [], 'host_names': [], 'max_connections': 64, 'verbose': False} | settings
         server = serve.make_server(folder.name, '127.0.0.1', 0, **values)
+        server.upstream = upstream or server.upstream
+        self.server = server
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return server.server_address[1]
 
+
+class GatewayTest(ServeTest):
     def udp(self, address='127.0.0.1'):
         s = socket.socket(socket.AF_INET6 if ':' in address else socket.AF_INET, socket.SOCK_DGRAM)
         s.bind((address, 0))
@@ -363,6 +371,136 @@ class GatewayTest(unittest.TestCase):
                     return
             time.sleep(0.05)
         self.fail('the closed connection still counts')
+
+
+class GitHub:
+    """A stand-in for GitHub: answers by path."""
+
+    def __init__(self, test, answers):
+        class Answer(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.server.asked.append((self.path, dict(self.headers)))
+                self.wfile.write(answers[self.path].replace(b'PORT', str(self.server.server_port).encode()))
+                self.close_connection = True
+
+            def log_message(self, *_):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Answer)
+        self.server.asked = []
+        self.port, self.asked = self.server.server_port, self.server.asked
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        test.addCleanup(self.server.server_close)
+        test.addCleanup(self.server.shutdown)
+
+
+class LocalUpstream(serve.Upstream):
+    """The gateway's own, with one port of this computer in GitHub's place."""
+
+    def __init__(self, port):
+        super().__init__()
+        self.base = f'http://127.0.0.1:{port}/'
+
+    def allows(self, url):
+        return url.startswith(self.base)
+
+
+def answer(body, *headers, status='200 OK'):
+    return '\r\n'.join([f'HTTP/1.1 {status}', *headers, '', '']).encode() + body
+
+
+class FetchTest(ServeTest):
+    def fetch(self, port, url, headers=None):
+        """The status, the headers and the body, as a browser reads them (a cut one raises)."""
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request('GET', '/fetch?url=' + urllib.parse.quote(url, safe=''),
+                           headers={'X-Hailstone-Fetch': '1'} if headers is None else headers)
+        got = connection.getresponse()
+        return got.status, got.headers, got.read()
+
+    def github(self, answers):
+        github = GitHub(self, answers)
+        port = self.serve(upstream=LocalUpstream(github.port))
+        return port, github, f'http://127.0.0.1:{github.port}'
+
+    def test_a_file_comes_through_its_redirects(self):
+        port, github, base = self.github({
+            '/latest': answer(b'', 'Location: /file?x=1&y=2', 'Content-Length: 0', status='302 Found'),
+            '/file?x=1&y=2': answer(b'the add-on', 'Content-Length: 10', 'Content-Type: text/html')})
+        status, headers, body = self.fetch(port, base + '/latest')
+        self.assertEqual((status, body, headers['Content-Length']), (200, b'the add-on', '10'))
+        self.assertEqual((headers['X-Hailstone-Status'], headers['X-Hailstone-Url']), ('200', base + '/file?x=1&y=2'))
+        # Never a page of this site, whatever its sender calls it.
+        self.assertEqual((headers['Content-Type'], headers['X-Content-Type-Options']),
+                         ('application/octet-stream', 'nosniff'))
+        self.assertEqual(github.asked[0][1]['User-Agent'], 'Hailstone')
+        self.assertNotIn('X-Hailstone-Fetch', github.asked[0][1])
+
+    def test_a_length_not_known_and_a_cut_file(self):
+        port, _, base = self.github({
+            '/chunks': answer(b'3\r\nadd\r\n3\r\n-on\r\n0\r\n\r\n', 'Transfer-Encoding: chunked'),
+            '/cut-chunks': answer(b'3\r\nadd\r\n', 'Transfer-Encoding: chunked'),
+            '/cut': answer(b'add', 'Content-Length: 6')})
+        self.assertEqual(self.fetch(port, base + '/chunks')[2], b'add-on')
+        for path in ('/cut-chunks', '/cut'):
+            with self.assertRaises(http.client.IncompleteRead):
+                self.fetch(port, base + path)
+
+    def test_no_such_file(self):
+        port, _, base = self.github({'/none': answer(b'<h1>', 'Content-Length: 4', status='404 Not Found')})
+        status, headers, body = self.fetch(port, base + '/none')
+        self.assertEqual((status, headers['X-Hailstone-Status'], body), (502, '404', b''))
+
+    def test_a_redirect_elsewhere_is_not_followed(self):
+        other = GitHub(self, {'/': answer(b'x', 'Content-Length: 1')})
+        port, _, base = self.github({
+            '/away': answer(b'', f'Location: http://127.0.0.1:{other.port}/', 'Content-Length: 0', status='302 Found'),
+            '/file': answer(b'', 'Location: file:///etc/passwd', 'Content-Length: 0', status='302 Found')})
+        status, headers, body = self.fetch(port, base + '/away')
+        self.assertEqual((status, headers['X-Hailstone-Status']), (502, '0'))
+        self.assertIn(b'may not come from', body)
+        status, headers, body = self.fetch(port, base + '/file')
+        self.assertEqual((status, headers['X-Hailstone-Status'], body), (502, '302', b''))  # Python's own rule
+        self.assertEqual(other.asked, [])
+
+    def test_only_the_page_may_ask(self):
+        port, github, base = self.github({'/file': answer(b'x', 'Content-Length: 1')})
+        self.assertEqual(self.fetch(port, base + '/file', {})[0], 403)
+        self.assertEqual(self.fetch(port, base + '/file', {'X-Hailstone-Fetch': '1', 'Host': 'other.example'})[0], 403)
+        # Another site's page has to ask first whether it may send the header.
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request('OPTIONS', '/fetch?url=x', headers={'Origin': 'https://other.example'})
+        got = connection.getresponse()
+        self.assertGreaterEqual(got.status, 400)
+        self.assertIsNone(got.headers['Access-Control-Allow-Origin'])
+        self.assertEqual(github.asked, [])
+
+    def test_too_many_at_once(self):
+        port, _, base = self.github({'/file': answer(b'x', 'Content-Length: 1')})
+        self.server.fetches = threading.BoundedSemaphore(1)
+        with self.server.fetches:
+            self.assertIn(b'too many', self.fetch(port, base + '/file')[2])
+        self.assertEqual(self.fetch(port, base + '/file')[2], b'x')
+
+    def test_github_alone(self):
+        upstream = serve.Upstream()
+        for url in ('https://github.com/a/b/releases/latest/download/hailstone-addon.txt',
+                    'https://release-assets.githubusercontent.com/x?sig=a%2Bb&y=1'):
+            self.assertTrue(upstream.allows(url), url)
+        for url in ('http://github.com/a', 'https://github.com', 'https://github.com:444/a', 'https://github.com.evil.example/',
+                    'https://evil.example/github.com/', 'https://github.com@evil.example/', 'https://evil.example\\@github.com/',
+                    'https://api.github.com/', 'https://127.0.0.1/', 'file:///etc/passwd', '', 'https://github.com/a\nb',
+                    'https://github.com/a b', 'https://github.com/a\n', ' https://github.com/a'):
+            self.assertFalse(upstream.allows(url), url)
+            with self.assertRaises(OSError):
+                upstream.open(url)
+
+    def test_the_client_and_the_gateway_know_the_same_hosts(self):
+        source = (SERVE.parent.parent / 'src/core/addon_source.cpp').read_text(encoding='utf-8')
+        hosts = re.search(r'kHosts = \{(.*?)\};', source, re.DOTALL)[1]
+        self.assertEqual(sorted(re.findall(r'"([^"]+)"', hosts)), sorted(serve.FETCH_HOSTS))
 
 
 if __name__ == '__main__':
