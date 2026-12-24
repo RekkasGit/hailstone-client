@@ -1282,7 +1282,7 @@ Voice macros and audio triggers; the commercial-service windows (the marketplace
 - [ ] **The character archives: the largest single term in the client's memory.**
   - The 135 global character archives cost about 926 MB (the log's `zone load: start: 345 MB`, then `zone load: start: 1271 MB` after them).
   - Archives in the game folder are mapped read-only, so only the index is private; overlay archives are still read into the heap (docs/hardening.md "Mapped game archives").
-  - Character WLDs keep a compact resource index and decode on first use; a decoded WLD whose last reader is done stays in a retained set of 128 MiB (least recently released out first).
+  - Character WLDs keep a compact resource index and decode on first use; a decoded WLD whose last reader is done stays in a retained set of 128 MiB, 160 MiB behind a loading screen (least recently released out first).
   - The archive-bytes / parsed split of that 926 MB is unmeasured.
   - Next:
     - measure fresh and repeated-zone memory and decode counts with the retained set, and pick its budget from that;

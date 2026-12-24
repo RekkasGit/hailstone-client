@@ -3,7 +3,7 @@
 //   /probethread   calls host functions from a std::thread, then reports what they answered (ability_state too,
 //   when the host table has it)
 //   /probechatgroup   writes a valid group and tries invalid and off-thread local chat submissions
-//   /probeuiicon      asks ui_icon for a spell and a gem icon, a missing cell, another kind, a short struct and
+//   /probeuiicon      asks ui_icon for a spell, a gem and an item icon, a missing cell, another kind, a short struct and
 //                     from another thread
 //   /probeuifont      asks ui_font for EQ fonts 4 and 11, another kind, and from another thread
 //   /probesection     frame_section: "alpha" twice, bad names and times, from another thread, and 33 more names
@@ -297,16 +297,19 @@ void probe_ui_icon(void*, const char*) {
     const int got = host->ui_icon(host->host, HAILSTONE_UI_ICON_SPELL, 7, &spell);
     HailstoneUiImage gem{sizeof(HailstoneUiImage), 0, 0, 0, 0, 0};
     const int gem_got = host->ui_icon(host->host, HAILSTONE_UI_ICON_GEM, 3, &gem);
+    HailstoneUiImage item{sizeof(HailstoneUiImage), 0, 0, 0, 0, 0};
+    const int item_got = host->ui_icon(host->host, HAILSTONE_UI_ICON_ITEM, 1234, &item);
     HailstoneUiImage other{sizeof(HailstoneUiImage), 0, 0, 0, 0, 0};
     const int missing = host->ui_icon(host->host, HAILSTONE_UI_ICON_SPELL, 9999, &other);
-    const int bad_kind = host->ui_icon(host->host, 3, 7, &other);
+    const int bad_kind = host->ui_icon(host->host, 4, 7, &other);
     HailstoneUiImage small{sizeof(HailstoneUiImage) - 1, 0, 0, 0, 0, 0};
     const int too_small = host->ui_icon(host->host, HAILSTONE_UI_ICON_SPELL, 7, &small);
     int off_thread = -1;
     std::thread([&] { off_thread = host->ui_icon(host->host, HAILSTONE_UI_ICON_SPELL, 7, &other); }).join();
-    WriteChatf("[Probe] ui icon: spell %d %u %.2f %.2f %.2f %.2f, gem %d %u, missing %d, kind %d, size %d, thread %d",
+    WriteChatf("[Probe] ui icon: spell %d %u %.2f %.2f %.2f %.2f, gem %d %u, item %d %u, missing %d, kind %d, size %d, thread %d",
                got, static_cast<unsigned>(spell.texture), spell.u0, spell.v0, spell.u1, spell.v1, gem_got,
-               static_cast<unsigned>(gem.texture), missing, bad_kind, too_small, off_thread);
+               static_cast<unsigned>(gem.texture), item_got, static_cast<unsigned>(item.texture), missing, bad_kind,
+               too_small, off_thread);
 }
 
 void probe_ui_font(void*, const char*) {

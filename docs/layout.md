@@ -187,7 +187,9 @@ hailstone/
                              the compiled Vulkan pipelines, cache/navmesh/<server>/<zone>.navmesh the zones'
                              navigation meshes (docs/navigation.md), cache/terrain/<server>/<zone>.bin the land's
                              worn terrain round a zone (docs/graphics.md "Horizon hills"; the viewer's under
-                             cache/terrain/viewer/), cache/box/<server>/ a running box set's status and command files
+                             cache/terrain/viewer/), cache/models/<server>/<zone>.txt the
+                             character models worn there last (docs/graphics.md "Models ahead"),
+                             cache/box/<server>/ a running box set's status and command files
                              ("Box sets" below), cache/asset_folder_hashes.txt the asset folder's file hashes for every
                              server ("Server files" below). Up to 0.7 the neighbour zones, the world atlas and the distant
                              copies kept cache/horizon/, cache/atlas/ and cache/proxies/ here; nothing reads them
@@ -265,7 +267,8 @@ The client writes its files on one thread of their own (`core/file_writer.h`), n
 (`hailstone.ini`, the UI's ini files, the Lua UI's settings, `hotbuttons.ini`), the character's lists (the bank
 snapshot, kept items, notes, address books, map layers and zone links), the box status files and the logs (`/log`,
 the barter log, the chat history). A file is saved whole through a new file renamed over the old one, and not at
-all when it already holds that text; a save that fails is tried again a few times. Appended lines go out in a batch
+all when it already holds that text; a save that fails is tried again a few times (a script's `mq.pickle` until it is
+saved), but not once another client or program has changed the file since. Appended lines go out in a batch
 at most once a second. The writer combines queued saves of a file until an append, a close or a posted job
 comes between them.
 
@@ -305,7 +308,8 @@ What it shares:
 Model geometry, collision, other inflated members, textures and game state stay per client.
 
 Cache files are named by their content's SHA-256, written once (0400 on POSIX) and never changed. A client checks a
-file it did not write once before trusting it, and loads privately (as with the cache off) when the cache cannot
+file it did not write once before trusting it, asks for a character WLD it decodes again by its key, without inflating
+and hashing it once more, and loads privately (as with the cache off) when the cache cannot
 serve: unavailable, unsafe permissions or links, a damaged file, a full budget, or another client publishing for more
 than 250 ms.
 
@@ -319,8 +323,8 @@ deletes the cache's files (finished and temporary) and removes the key, whatever
 another running client maps stays on Windows; on Linux and macOS only its name goes, as with a trim. The log says
 whether all of it went (`app/shared_memory_options.h`, `SharedFileCache::clear`).
 
-The performance window (Ctrl+Shift+P) shows the mapped backing and the cache's hit, build, fallback and eviction
-counts (mapped bytes are address space, not resident memory). Design and measurements:
+The performance window (Ctrl+Shift+P) shows the mapped backing and the cache's hit, build, fallback, eviction
+and hash counts (mapped bytes are address space, not resident memory). Design and measurements:
 [Shared asset memory](research/shared-asset-memory.md). The Windows experiment that shares GPU textures is in
 [graphics.md](graphics.md#shared-gpu-textures-experimental-windows).
 

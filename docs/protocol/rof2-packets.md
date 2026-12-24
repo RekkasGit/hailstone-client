@@ -78,6 +78,11 @@ Z→C `OP_RequestClientZoneChange` (#zone, #goto, summons; zone dword = zone | i
 
 The player's own zone dword takes its instance from the player profile (`zoneInstance`), not `OP_NewZone` (stock EQEmu leaves that 0).
 
+#### The next zone's name, ahead of `OP_NewZone`
+
+Hailstone knows where it goes before the zone answers: from the zone id in `OP_ZoneChange` with success 1, or at a login from the character list when world sends `OP_ZoneServerInfo` (not with Return Home, which goes elsewhere).
+`GameConnection::take_announced_zone` gives that name once, as a hint to prepare the zone's files. `OP_NewZone` alone decides which zone is loaded.
+
 #### Zone lines
 
 Client-initiated: `game/zone_lines.{h,cpp}`, `GameConnection::move_to_zone`.
@@ -1025,7 +1030,15 @@ Catalog replacement retires selection, linked detail and comparison views; all d
 
 ##### Achievement limits
 
-Catalog decode is atomic and validates unique ids, category parent/child consistency, cycles and association references. Host ceilings:
+RoF2 checks nothing in the catalog (list reader 0x4064d0, category 0x7af9f0, definition 0x405ac0). Hailstone keeps and leaves out the same entries, so an odd one never costs the rest:
+
+- Two components of one vector, or two definitions, with one id: both keep their place, which state bits and link counts go by. A lookup by id finds the first (0x4026e0, and 0x403020 for progress).
+- Categories: the tree starts at those with parent `0xffffffff` and follows the child ids (0x60ece0, 0x60e9b0), not the parent ids. An unknown child is passed over, a category nobody names is not shown, and of two with one id the first counts (0x405140). Hailstone shows a category once, which also ends a loop RoF2 would follow for ever.
+- An association with an unknown achievement gets no row (0x402570, 0x60da30).
+- A component's own type byte is ignored: its vector decides. The persistent and reward flags are set by any value but 0.
+- A text that is too long is cut and stepped over (RoF2 keeps 4095 bytes).
+
+A catalog that ends too early, has bytes left over or exceeds a ceiling is refused whole. Host ceilings:
 
 - 8 MiB per packet, 64 MiB inflated catalog;
 - 8192 categories, 65536 definitions;
@@ -1034,6 +1047,8 @@ Catalog decode is atomic and validates unique ids, category parent/child consist
 - individual names/icons 4096 bytes, descriptions/association text 16384.
 
 Limits are Hailstone's, not the original's.
+
+A refused catalog is named in the log: the warning gives the check, the entry (its place in the list and its id) and, where an entry could not be read, the byte in the inflated catalog. It holds numbers only, none of the server's text.
 
 ##### Achievement notifications
 

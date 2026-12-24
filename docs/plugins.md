@@ -29,7 +29,7 @@ The folders are in the Hailstone folder (`docs/layout.md`).
   '/MyScript.lua'`, the usual MQ path, lands in it.
 - This layout replaced one with the scripts in `scripts/` itself and a shared `scripts/config/`. Each start moves
   what is left in `scripts/` itself (add-ons installed into `scripts/<name>/`, the player's scripts and module
-  folders) into `scripts/lua/`, but never `lua/`, `lua_modules/` or `config/` (in any case) or a hidden name. A name
+  folders) into `scripts/lua/`, but never `lua/`, `lua_modules/`, `config/` or `python/` (in any case) or a hidden name. A name
   `scripts/lua/` already has stays where it is (the log says so). A script run with `/lua run` that is not in
   `scripts/lua/` but is in `scripts/` moves first. Settings are not moved: a script's old files in the shared
   `scripts/config/` are moved into its `scripts/config/<script>/` by hand.
@@ -405,9 +405,12 @@ As MacroQuest's emulator build reads RoF2's links (eqlib's `ExtractLink` and `Pa
   client's file thread, so the script goes on without waiting for the disk. The file is replaced whole or not at all.
 - `dofile` and `loadfile` see the saved value at once, also after a restart of the script. `lfs`, `lsqlite3` and
   `mq.CreateTexture` wait for the script's saves still on their way. So do a script's start and the client's exit.
-- A write that fails later is tried again for about half a minute. While the client runs, the player gets a chat line at
-  the first failure and another when it is saved or given up (at exit only the log has it); the previous file then stays. Several saves of one file in a row may be
-  written as one, the latest. Avoid saving every frame.
+- A write that fails later is tried again until it is saved: a few times in the first half minute, then once a minute,
+  and a last time at the client's exit. The player gets a chat line at the first failure and another when it is saved
+  (at exit only the log has it). Until then the previous file stays.
+- Two clients may save the same file: the last save wins. A save that failed does not go over a file that another client
+  or program has changed since. It is dropped with a chat line, and `dofile` reads what the file holds now.
+- Several saves of one file in a row may be written as one, the latest. Avoid saving every frame.
 - Keys may be strings, booleans or finite numbers. Values may also be nested tables up to 64 levels including
   the outer table. Cycles, functions, threads, userdata and unsupported keys fail before writing. Shared tables
   reload as separate copies. Only stored fields are saved, without metatables.
@@ -1479,9 +1482,9 @@ The client builds its fonts again when the player changes the UI face or scale, 
 
 `ui_icon` (added later in ABI 4) gives such a plugin the stock UI's icons from the player's game folder, the same
 textures the client's own windows draw: `HAILSTONE_UI_ICON_SPELL` for a cell of A_SpellIcons (a spell's
-`spell_icon`, MacroQuest's `SpellIcon`; `HailstoneSpell` carries it since ABI 4) and `HAILSTONE_UI_ICON_GEM` for
-A_SpellGems (its `gem_icon`). It needs `ui`, returns 0 for a cell or sheet that is not there, and the texture is for
-the same `OnUpdateImGui` only:
+`spell_icon`, MacroQuest's `SpellIcon`; `HailstoneSpell` carries it since ABI 4), `HAILSTONE_UI_ICON_GEM` for
+A_SpellGems (its `gem_icon`) and `HAILSTONE_UI_ICON_ITEM` for A_DragItem (an item's `icon`). It needs `ui`, returns 0
+for a cell or sheet that is not there, and the texture is for the same `OnUpdateImGui` only:
 
 ```c
 HailstoneUiImage icon = {sizeof icon};

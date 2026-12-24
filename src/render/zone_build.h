@@ -96,8 +96,22 @@ struct ZoneRenderOptions {
     // The current zone: where its land's worn terrain is cached (render::horizon_terrain; cache/terrain/<server>/
     // <zone>.bin, app::terrain_cache_path); empty: worn on every load, not kept.
     std::filesystem::path terrain_cache;
+    // Called once while preparing, on the preparing thread, when the land round the zone is final (null: none), so what
+    // grows on it can be made while the rest is prepared.
+    std::function<void(const std::shared_ptr<const HorizonBuild>&)> land_ready;
     // Share large repeated static meshes with identical baked light. Off keeps the per-placement geometry.
     bool instance_static_props = true;
+    // The most threads the draws are cut into chunks on, the caller's among them. 0: up to 4, at most half the
+    // hardware's.
+    unsigned threads = 0;
+
+    // The same zone gives the same build with both. The callbacks do not count, nor do the threads.
+    bool same_build(const ZoneRenderOptions& o) const {
+        return multipass_lighting == o.multipass_lighting && light_shadow_keys == o.light_shadow_keys &&
+               details == o.details && material_maps == o.material_maps && ground_layers == o.ground_layers &&
+               land_trees == o.land_trees && terrain_cache == o.terrain_cache &&
+               instance_static_props == o.instance_static_props;
+    }
 };
 
 // CRender::ReadIniRenderSettings @0x10098350 and CDisplay::InitWorld: true
@@ -128,6 +142,7 @@ PlantSway plant_sway(const assets::Mesh& mesh, float height);
 struct ZoneStreamLimits {
     std::uint32_t max_side = 0;
     std::uint64_t detail_bytes = 0;
+    bool operator==(const ZoneStreamLimits&) const = default;
 };
 
 // zone.frag's effects (ZoneDraw::mode).

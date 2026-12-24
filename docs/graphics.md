@@ -1117,8 +1117,16 @@ inline.
 - **Other spawns' movement** (`game::WorldState::smooth`): vehicles' riders step first on the main thread, then every
   other spawn on the workers, each wholly on one thread, so the result does not depend on which. Probes only read the
   zone and its doors.
-- **Zone load** (`ClientApp::load_zone`) builds the movement mesh, visual mesh, moving parts, ladders and ambient
-  probe as background tasks while the main thread makes the GPU objects. The visual mesh uses the same refined
+- **A classic zone's files** (`assets::load_classic_zone`) are unpacked and read on up to 4 threads (at most half the
+  hardware's), in a pool of the load's own that ends with it. An archive member is a run of 8 KB zlib streams, so each
+  thread takes blocks and writes its own range (`PfsArchive::read` with a pool). `wld::WldFile::parse` walks the
+  fragments on one thread and has the meshes decoded on all; the region meshes are then built the same way, each in
+  its place in the file's order. What is loaded does not depend on the threads.
+- **Zone load** (`ClientApp::load_zone`) has two halves. `app::prepare_zone` (`app/zone_prepare.h`) needs no graphics
+  device and runs on any thread: the zone's files, the smoothed ground, the flames' lights and
+  `ZoneRenderer::prepare`, with the movement mesh and walking routes, visual mesh, moving parts, ladders and ambient
+  probe as background tasks beside it. Then the main thread makes the GPU objects from what it built. What the load
+  depends on goes in by value (`app::ZoneInputs`). The zone viewer loads the same way. The visual mesh uses the same refined
   terrain and replacements as the renderer. It omits the movement ground index and ambient light samples. The
   client waits for both meshes and the upload before publishing the scene.
 
@@ -2132,9 +2140,12 @@ In the modern lighting the land round an outdoor zone (Horizon hills) grows the 
 past the zone's terrain (`render::horizon_lawn_ground`: its ground there, not rock, sand or the sea), so the lawn does
 not stop in a line at the zone's edge; the fog past it takes over.
 
-During zone load, the zone renderer supplies that extra ground before `assets::add_zone_flora` bins both
-surfaces in one pass. This keeps rules, donor archives and terrain setup off the first frame. The extra
-ground extends only a zone that already grows plants by Hailstone's rules. An EQG zone keeps its own flora.
+During zone load, `assets::ZoneFloraTask` bins both surfaces in one pass on a worker thread. It starts when the zone
+renderer's build says the land is final (`ZoneRenderOptions::land_ready`; with Direct3D 12 and OpenGL, whose plants do
+not grow on the land, before that build), runs beside the rest of it, and its result is put into the zone before the
+load ends. Without worker threads the plants are made there, after the build has given its memory back. This keeps
+rules, donor archives and terrain setup off the first frame. The extra ground extends only a zone that already grows
+plants by Hailstone's rules. An EQG zone keeps its own flora.
 Changing Horizon hills or lighting regrows just the tiles touching the land on the background thread.
 
 #### Zone flora: growing tiles
@@ -2298,6 +2309,52 @@ same spawn still plays the fall even if its model changes.
 A look no spawn has worn for five minutes is freed, with the GPU buffers and texture slots no surviving model
 references (`render/look_eviction.h`), so a hub's comings and goings do not keep every look until the zone changes.
 
+#### Loading screen: the next zone ahead
+
+When the server agrees to a zone change it still takes about two seconds to move the player, with the last zone gone.
+The next zone is prepared then (`zone.load_ahead`, on by default; `app::ZoneAhead`, `app/zone_ahead.h`):
+
+- once the last zone is unloaded (at a login, beside character select's small scene), one thread runs
+  `app::prepare_zone` (Worker threads: movement and zone load) on copies of all it reads. It makes no GPU object;
+- when OP_NewZone is here, `ClientApp::load_zone` takes the result, waiting for what is left of it, and makes the GPU
+  objects. The plants need the zone's time type from OP_NewZone, so they start there;
+- it is dropped, and the zone loaded as without it, when the server names another zone or anything it was made from
+  has changed since: a setting, the texture pack, the device's limits, the game's files. A refused zone change, a camp
+  or a lost link drops it too. Nobody waits for a dropped one. While it ends, no other is begun.
+
+At a login it begins when world names the zone server, with the character's zone from the character list, beside
+character select's scene. It does not for Return Home, which goes to another zone that nothing has named yet, nor when
+files of the server's own are already here: they are checked first and may be replaced. When the server's first files
+arrive during the login, what was prepared before them is dropped.
+
+Not begun: for arena, bazaar, highpasshold, lavastorm and nektulos where a live game folder has the
+revamped `.eqg`, as the server's safe point picks between their files (`assets::zone_needs_safe_point`); for a box
+shown in the window. With Direct3D 12 and OpenGL the renderer's own build stays on the main thread.
+
+The log says `zone ahead: <zone> built in N ms, M ms of them waited for`, or why it was dropped. The zone viewer's
+`--zone-ahead MS` loads a zone this way, with MS milliseconds of loading screen in the server's place.
+
+#### Loading screen: models ahead
+
+A zone's character models are built one at a time, and an appearance waits for its model. When the server agrees to a
+zone change it still takes about two seconds to move the player, with the last zone gone and the processor idle.
+The models are built then (`display.models_ahead`, on by default; `assets/models_ahead.h`):
+
+- which ones: those worn at the last visits, from `cache/models/<server>/<zone>.txt`. It holds model codes (`HUM`) and
+  how many visits ago each was worn, nothing about who wore them. A code not worn for three visits leaves the list.
+  Without a list (the first visit, or a damaged file) nothing is built ahead;
+- once the last zone is unloaded, the next zone's character library is made
+  (`CharacterArchiveCache::prepare`) and one thread builds the list. It stops when the zone's renderer is made: from
+  there the spawns ask for what is missing. At a login this begins when world names the zone server, beside character
+  select's scene, unless the server has files of its own, which are checked first and may replace the zone's;
+- when the loading screen goes, the zone's library lets go of the models nobody wore and the list is written again.
+  An EQG model built new for this zone stays in the shared EQG store through the next zone change and is dropped at
+  the one after; one the last zone had already goes at the next change (unless asked for or still held). The log says
+  `models ahead: N of M were there, K not worn`.
+
+OP_NewZone may name another zone: the library made ahead is then dropped and the load is the usual one. The models and
+appearances are the same as without it.
+
 #### Loading screen: settling behind it
 
 So after the zone-in (`OP_ClientReady` sent) the game runs and draws as usual behind the loading screen
@@ -2333,7 +2390,7 @@ later: no undressed spawns, missing objects or empty HUD.
 The zone build logs its cost as it goes, so a heavy zone shows in the log.
 
 - **Debug level**: `memory checkpoint: zone load: <phase>: resident <N> MiB` (plus private commit on Windows, and the
-  GPU heaps) after the zone data, the zone renderer, the collision, the navigation, the ambient probe, the flora and
+  GPU heaps) after the zone is prepared, the zone renderer, the collision, the navigation, the ambient probe, the flora and
   the flora renderer; and `zone build: <phase>: <N> MB resident (+<T>s)` through the zone renderer's own build.
 - **Info level**, once per zone: `zone renderer prepared: N textures (X MB), N vertices (X MB), N indices (X MB)`,
   and the settled zone-in's `memory checkpoint: zone-in: settled appearances` lines.
@@ -2369,6 +2426,11 @@ Meshoptimizer reorders triangles for vertex cache reuse within each opaque chunk
 per opaque instanced draw, the ranges spread over up to 4 threads. It leaves blended and additive triangles in
 order. After the merged shadow indices are appended, one remap puts vertices in first-use order and drops unused
 vertices. The zone's source meshes, collision and picking are unchanged.
+
+The chunks are cut a draw at a time on up to 4 threads (`ZoneRenderOptions::threads`), the largest draws first: sorting
+a draw's triangles by cell reads nothing of another draw. Smooth Ground's coarser levels go behind the draws' indices, at
+places counted beforehand, and the draws' chunks are joined in the draws' order, so the zone does not depend on the
+threads.
 
 Before the chunks are built, vertices with the same 60 bytes become one (`first_equal_vertex`, on up to 4 threads
 split by the bytes' hash): Smooth Ground shares corners within a mesh only, so two meshes that meet hold the same
@@ -4696,6 +4758,8 @@ labels.
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
+| `zone.load_ahead` | 0, 1 | 1 | the next zone prepared while the server moves the player (The next zone ahead); next zone change; viewer `--zone-ahead MS` |
+| `display.models_ahead` | 0, 1 | 1 | a zone's character models of the last visits built while the server moves the player (Models ahead); next zone change |
 | `display.smooth_ground` | 0, 1 | 1 | classic zone's ground drawn smooth and curved (Smoothed ground); zone load; viewer `--no-smooth-ground` |
 | `display.tree_detail` | 50 to 200 | 100 | how far replacement models (generated trees) keep nearer levels of detail, % of their own distances (Tree Detail Distance); viewer `--tree-detail` |
 | `display.target_ring_cues` | 0, 1 | 1 | target ring's sweep on a new target, pulse while attacking (Target Ring Cues; The target ring) |

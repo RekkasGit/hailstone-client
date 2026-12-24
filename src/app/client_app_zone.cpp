@@ -14,11 +14,15 @@
 #include <SDL3/SDL_video.h>
 
 #include "assets/ground_refine.h"
+#include "assets/texture_overrides.h"
+#include "assets/mesh_tangents.h"
 #include "assets/zone_flora.h"
 #include "core/ascii_case.h"
+#include "core/atomic_file.h"
 #include "core/ini_file.h"
 #include "core/profile.h"
 #include "core/server_profile.h"
+#include "core/zone_name.h"
 #include "game/eq_names.h"
 #include "mq/lua_mq.h"
 #include "game/mechanics/abilities.h"
@@ -34,6 +38,29 @@
 #include <unordered_set>
 
 namespace hailstone::app::client_internal {
+
+ZoneInputs ClientApp::zone_inputs(const std::string& zone) {
+    ZoneInputs in;
+    in.zone = zone;
+    in.smooth_ground = config_.get_bool("display.smooth_ground", true);
+    in.particle_density = environment_particle_density_;
+    if (nav_)
+        in.routes = nav_->route_options(platform::cache_dir() / "navmesh" /
+                                        (server_profile_.id.empty() ? std::string("default") : server_profile_.id) /
+                                        nav::ZoneNav::cache_name(zone));
+    if (!display_.portable()) {
+        auto& vk = render::SceneBindings::context(display_);
+        in.device = vk.services().zone_device_inputs(vk);
+        in.options = vk.services().zone_render_options(game_);
+        in.options.terrain_cache = terrain_cache_path(server_profile_.id, zone);
+        in.options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
+    }
+    in.files = game_.files_token();
+    in.texture_pack = assets::texture_overrides().generation();
+    in.texture_pack_maps = assets::texture_overrides().material_maps();
+    in.mesh_tangents = assets::mesh_tangents_enabled();
+    return in;
+}
 
 void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
     const core::profile::Zone timed("zone load");
@@ -53,34 +80,42 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
     auto mark = [&](const char* phase) { log_memory(std::string("zone load: ") + phase); };
     mark("start");
     try {
-        // A live folder's revamped .eqg loads when the server's safe point (OP_NewZone, already here: it asked for
-        // this load) stands on its floor (game/revamped_zone.h). The test's collision mesh is kept below: nothing
-        // added to the zone after the load (flora, emitters) is collision geometry.
-        std::optional<game::CollisionMesh> tested_collision;
-        assets::RevampedZoneTest revamped_test;
+        ZonePrepareHooks hooks;
+        bool outdoor = false;
         if (conn_)
-            if (const auto& z = conn_->zone_info(); z && iequals(z->zone_short_name, short_name))
-                revamped_test = game::safe_point_test(game::server_to_world({z->safe_x, z->safe_y, z->safe_z}),
-                                                      tested_collision);
-        zone_ = assets::load_zone(game_, short_name, {}, revamped_test);
-        // A revamped zone with both files whose test failed loads its .s3d: the mesh the test built is the .eqg's.
-        if (!zone_->from_eqg) tested_collision.reset();
-        mark("zone data");
-        // The classic ground smoothed for drawing (assets/ground_refine.h, display.smooth_ground); before the flora,
-        // which stands on it.
-        if (config_.get_bool("display.smooth_ground", true)) {
-            const auto r = assets::refine_ground(*zone_);
-            log::info("smoothed ground: {} triangles drawn as {}, {} curved edges, at most {:.2f} units off",
-                      r.ground_triangles, r.triangles, r.curved_edges, r.max_offset);
-        }
-        if (auto* renderer = display_.portable())
-            zone_particles_ = std::make_unique<ZoneParticles>(*renderer, game_, shader_dir_, *zone_);
-        else if (!render::build_for_device(display_, "ZoneParticles", [&] {
-                zone_particles_ = display_.make_scene<ZoneParticles>(game_, shader_dir_, *zone_);
-            })) return;
-        zone_particles_->set_density(environment_particle_density_);
-        if (gpu_reload) zone_particles_->restore(saved_emitters_);
+            if (const auto& z = conn_->zone_info()) { // OP_NewZone, already here: it asked for this load
+                if (iequals(z->zone_short_name, short_name))
+                    hooks.safe_point = game::server_to_world({z->safe_x, z->safe_y, z->safe_z});
+                // flora/default.txt only where the server calls the zone outdoor (time type 1, 2 or 5), so a
+                // dungeon's mossy floor stays bare.
+                outdoor = z->time_type == 1 || z->time_type == 2 || z->time_type == 5;
+            }
+        if (gpu_reload) hooks.emitters = saved_emitters_; // kept until they are in: the load may end in between
+        const bool wants_flora = config_.get_bool("display.zone_flora", true);
+        hooks.land_ready = [&](PreparedZone& p) {
+            if (wants_flora) p.start_flora(game_, platform::flora_dir(), outdoor);
+        };
+        // The zone without its GPU objects (app/zone_prepare.h). Its workers go on reading the zone while this thread
+        // makes those below, and are waited for where their results are used: nothing changes the zone until then. On
+        // an exception they are waited for as `prepared` goes, before the zone is unloaded.
+        const auto inputs = zone_inputs(short_name);
+        std::unique_ptr<PreparedZone> prepared;
+        // Begun when the server named the zone (start_zone_ahead), if it is still the one wanted.
+        if (hooks.emitters.empty()) prepared = zone_ahead_.take(inputs, hooks.land_ready);
+        else zone_ahead_.drop("the zone in use is made again");
+        if (!prepared)
+            prepared = prepare_zone(inputs, game_,
+                                    display_.portable() ? nullptr : choice_.scene().services().prepare_zone,
+                                    workers_.get(), hooks);
+        zone_ = std::move(prepared->zone);
+        mark("zone prepared");
+        zone_particles_ = std::move(prepared->particles);
         saved_emitters_.clear();
+        if (auto* renderer = display_.portable())
+            zone_particles_->make_renderer(*renderer, game_, shader_dir_);
+        else if (!render::build_for_device(display_, "ZoneParticles", [&] {
+                zone_particles_->make_renderer(render::SceneBindings::context(display_), game_, shader_dir_);
+            })) return;
         if (auto* renderer = display_.portable())
             switch_particles_ = std::make_unique<SwitchParticles>(*renderer, game_, shader_dir_);
         else if (!render::build_for_device(display_, "SwitchParticles", [&] {
@@ -109,60 +144,30 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         // PlayerClient::PostBuildInit makes the spawns' lights only with ShowDynamicLights (/dynamiclights: "takes
         // effect the next time you zone").
         dynamic_lights_ = config_.get_bool("display.dynamic_lights", true);
-        // The zone's flames for the modern lighting, and a light for those that have none (before the zone
-        // renderer takes the lights).
         {
-            auto meshes = assets::placement_fires(*zone_);
-            auto fires = assets::merge_fires(meshes, zone_particles_->fires());
-            authored_lights_ = zone_->lights.size();
-            std::size_t lights = assets::add_fire_lights(*zone_, zone_particles_->light_sources(meshes));
+            authored_lights_ = prepared->authored_lights;
             fire_lights_dirty_ = false;
             zone_fires_.clear();
-            for (const auto& fire : fires) render::add_fire_sources(fire, zone_fires_);
+            for (const auto& fire : assets::merge_fires(prepared->mesh_fires, zone_particles_->fires()))
+                render::add_fire_sources(fire, zone_fires_);
             // Without the particle clouds (EnvironmentParticleDensity 0) only the flame meshes burn.
             zone_mesh_fires_.clear();
-            for (const auto& fire : meshes) render::add_fire_sources(fire, zone_mesh_fires_);
-            log::info("zone fires: {} flames, {} lights added for them", zone_fires_.size(), lights);
+            for (const auto& fire : prepared->mesh_fires) render::add_fire_sources(fire, zone_mesh_fires_);
+            log::info("zone fires: {} flames, {} lights added for them", zone_fires_.size(), prepared->fire_lights);
             if (!display_.portable() && !fire_renderer_ && !render::build_for_device(display_, "FireRenderer", [&] {
                     fire_renderer_ = display_.make_resource<render::FireRenderer>(shader_dir_);
                 })) return;
         }
-        // The zone's CPU-only builds (collision, moving parts, ladders, baked light) read the finished zone and nothing
-        // else: they run on the worker threads while this thread makes the zone's GPU objects below, which only read
-        // it too, and are waited for where they are used. Nothing changes the zone until then. On an exception the
-        // tasks' handles wait in their destructors, before the zone is unloaded.
-        const assets::Zone& built_from = *zone_;
-        std::optional<game::CollisionMesh> built_collision, built_visual;
-        std::optional<game::AnimatedObjects> built_animated;
-        std::vector<game::ZoneLadder> built_ladders;
-        std::optional<render::AmbientProbe> built_probe;
-        auto start = [pool = workers_.get()](std::function<void()> work) {
-            if (pool) return pool->run(std::move(work));
-            work();
-            return core::WorkerPool::Task{};
-        };
-        core::WorkerPool::Task collision_task, visual_task, animated_task, ladders_task, probe_task;
-        if (!tested_collision)
-            collision_task = start([&] { built_collision = game::CollisionMesh::build(built_from); });
-        // Terrain refinement and replacement selection are final. Both builders read the same immutable mesh.
-        visual_task = start([&] { built_visual = game::CollisionMesh::build_visual(built_from); });
-        animated_task = start([&] { built_animated = game::AnimatedObjects::build(built_from); });
-        ladders_task = start([&] { built_ladders = game::zone_ladders(built_from); });
-        probe_task = start([&] { built_probe.emplace(built_from); });
         if (auto* renderer = display_.portable()) {
             // A module that draws the zone (rhi::kDrawsZone) is given the Vulkan renderer's build of it.
             auto options = render::zone_render_options(game_);
             options.terrain_cache = terrain_cache_path(server_profile_.id, zone_->name);
             portable_zone_ = std::make_unique<render::PortableZone>(*renderer, *zone_, &options);
         } else {
-            {
-                auto options = choice_.scene().services().zone_render_options(game_);
-                options.terrain_cache = terrain_cache_path(server_profile_.id, zone_->name);
-                options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
-                if (!render::build_for_device(display_, "ZoneRenderer", [&] {
-                        zone_renderer_ = display_.make_resource<render::ZoneRenderer>(*zone_, shader_dir_, options);
-                    })) return;
-            }
+            if (!render::build_for_device(display_, "ZoneRenderer", [&] {
+                    zone_renderer_ =
+                        display_.make_resource<render::ZoneRenderer>(std::move(prepared->build), shader_dir_);
+                })) return;
             display_.reset_history(); // the temporal upscaler's history shows the last zone
             mark("zone renderer");
             try {
@@ -193,14 +198,14 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         if (actor_emitters_) actor_emitters_->clear();
         for (auto& picker : actor_light_pickers_) picker.clear();
         if (actor_glows_) actor_glows_->clear();
-        collision_task.wait();
-        collision_ = tested_collision ? std::move(*tested_collision) : std::move(*built_collision);
+        prepared->collision_task.wait();
+        collision_ = std::move(*prepared->collision);
         // Publish the visual mesh only once the GPU construction and both collision jobs have succeeded.
-        visual_task.wait();
-        world_visual_collision_ = std::move(*built_visual);
+        prepared->visual_task.wait();
+        world_visual_collision_ = std::move(*prepared->visual);
         if (++world_collision_revision_ == 0) ++world_collision_revision_;
-        animated_task.wait();
-        animated_objects_ = std::move(*built_animated);
+        prepared->animated_task.wait();
+        animated_objects_ = std::move(*prepared->animated);
         zone_animation_origin_ms_ = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start_time_).count());
         if (!animated_objects_->empty())
@@ -208,31 +213,17 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
                       animated_objects_->part_count());
         mark("collision");
         if (conn_) conn_->reground(); // ground_npcs measured the spawns against no floor, or the last zone's
-        ladders_task.wait();
-        zone_ladders_ = std::move(built_ladders);
-        if (nav_)
-            nav_->zone_loaded(*collision_, &zone_->regions,
-                              platform::cache_dir() / "navmesh" /
-                                  (server_profile_.id.empty() ? std::string("default") : server_profile_.id) /
-                                  nav::ZoneNav::cache_name(short_name));
+        prepared->ladders_task.wait();
+        zone_ladders_ = std::move(prepared->ladders);
+        if (nav_ && prepared->routes) nav_->take_routes(*collision_, &zone_->regions, std::move(*prepared->routes));
         mark("navigation");
-        probe_task.wait();
-        ambient_probe_ = std::move(*built_probe);
+        prepared->probe_task.wait();
+        ambient_probe_ = std::move(*prepared->probe);
         mark("ambient probe");
         probe_blend_.reset();
         world_detail_ = {};
-        // The workers have finished reading the zone. Bin its ground and the land built by the renderer
-        // together, so the first frame needn't read the rules and donors and set up the whole zone again.
-        if (config_.get_bool("display.zone_flora", true)) {
-            // flora/default.txt only where the server calls the zone outdoor (OP_NewZone's time type 1, 2 or 5), so
-            // a dungeon's mossy floor stays bare.
-            bool outdoor = false;
-            if (conn_)
-                if (const auto& z = conn_->zone_info()) outdoor = z->time_type == 1 || z->time_type == 2 || z->time_type == 5;
-            const auto* land = zone_renderer_ && zone_renderer_->horizon_build()
-                                   ? &zone_renderer_->horizon_build()->lawn : nullptr;
-            assets::add_zone_flora(game_, *zone_, platform::flora_dir(), outdoor, land);
-        }
+        // The last worker that reads the zone: from here on it may change again.
+        prepared->flora.finish(*zone_);
         mark("flora");
         flora_renderer_.reset();
         portable_flora_.reset();
@@ -278,6 +269,8 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         }
     }
     try {
+        // The spawns ask for their models from here on, in the order that suits them.
+        models_ahead_.request_stop();
         auto library = characters_.library_for_zone(game_, short_name);
         ui_host_.char_library = nullptr; // the old renderer's library goes with it
         if (auto* renderer = display_.portable()) {
@@ -333,6 +326,73 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
     // A retained scene or another instance must not answer for the current world.
     if (conn_ && zone_ && collision_ && short_name == conn_->world().zone_short_name)
         world_scene_ = {conn_.get(), world_epoch_, conn_->zone_id(), conn_->zone_instance(), short_name};
+}
+
+void ClientApp::zone_announced(const std::string& zone) {
+    start_zone_ahead(zone); // first: its collision goes before the models in the workers' queue
+    start_models_ahead(zone);
+}
+
+void ClientApp::start_zone_ahead(const std::string& zone) {
+    if (!config_.get_bool("zone.load_ahead", true)) return;
+    if (!display_.can_build_scene()) return;
+    if (!zone_ahead_may_start({.zoning = conn_->state() == net::ConnectionState::Zoning, .zone_held = zone_ != nullptr,
+                               .character_select = pre_game_loaded_, .server_files = overlay_loaded_}))
+        return;
+    if (assets::zone_needs_safe_point(game_, zone)) return; // OP_NewZone picks between this zone's files
+    try {
+        if (!zone_ahead_.start(zone_inputs(zone), game_,
+                               display_.portable() ? nullptr : choice_.scene().services().prepare_zone, workers_.get()))
+            log::info("zone ahead: {} not begun, an earlier zone is still ending", zone);
+    } catch (const std::exception& e) {
+        log::warn("zone ahead: {}: {}", zone, e.what()); // load_zone prepares it then
+    }
+}
+
+std::filesystem::path ClientApp::model_list_path(std::string_view server, std::string_view zone) {
+    std::string file(zone);
+    std::ranges::transform(file, file.begin(), ascii_lower);
+    return platform::cache_dir() / "models" / std::string(server.empty() ? std::string_view("default") : server) /
+           (file + ".txt");
+}
+
+std::vector<assets::ListedModel> ClientApp::read_model_list(std::string_view zone) const {
+    // One byte more than a list may have tells a longer file.
+    const auto text = read_file_head(model_list_path(server_profile_.id, zone), assets::kModelListBytes + 1);
+    return text ? assets::parse_model_list(*text) : std::vector<assets::ListedModel>{};
+}
+
+void ClientApp::start_models_ahead(const std::string& zone) {
+    if (!config_.get_bool("display.models_ahead", true)) return;
+    // A zone still shown keeps its library: its renderer asks it at the unload what the next one may keep. Character
+    // select's scene is still there at a login, but asks for one player's meshes only (unload_zone holds the builder).
+    if ((actor_library_ && !pre_game_loaded_) || !display_.can_build_scene()) return;
+    // A login to a server with files of its own checks them before the zone loads, and may replace the zone's archives:
+    // they are not opened before that (Windows does not replace a mapped file).
+    if (overlay_loaded_ && conn_ && conn_->state() != net::ConnectionState::Zoning) return;
+    std::vector<std::string> codes;
+    for (auto& m : read_model_list(zone)) codes.push_back(std::move(m.code));
+    if (codes.empty()) return; // the first visit: the models are built as the spawns ask
+    models_ahead_.stop(); // an earlier zone's: prepare() takes the lock it builds under
+    try {
+        log::info("models ahead: {} for {}", codes.size(), zone);
+        models_ahead_.start(characters_.prepare(game_, zone), std::move(codes));
+    } catch (const std::exception& e) {
+        log::warn("models ahead: {}: {}", zone, e.what()); // load_zone makes the library then
+    }
+}
+
+void ClientApp::finish_models_ahead() {
+    models_ahead_.stop(); // asked at the zone's load: long done
+    if (!actor_library_ || !config_.get_bool("display.models_ahead", true)) return;
+    const auto use = actor_library_->finish_ahead();
+    const auto worn = actor_library_->worn_models();
+    if (use.worn || use.unworn)
+        log::info("models ahead: {} of {} were there, {} not worn", use.worn, worn.size(), use.unworn);
+    // A box shown: its own process keeps the server's profile, and it was not announced here.
+    if (showing_box() || worn.empty() || !is_zone_short_name(loaded_zone_name_)) return;
+    const auto list = assets::next_model_list(read_model_list(loaded_zone_name_), worn);
+    core::file_writer().replace(model_list_path(server_profile_.id, loaded_zone_name_), assets::model_list_text(list));
 }
 
 void ClientApp::set_zone_sky_model(std::uint8_t id) {
@@ -397,6 +457,12 @@ void ClientApp::set_dressing_behind_loading_screen(bool behind) {
     actor_renderer_->set_dress_helpers(behind);
 }
 
+void ClientApp::update_character_file_room() {
+    using assets::wld::WldFile;
+    const auto room = character_file_room(screen_ == Screen::Loading, zone_settling());
+    if (room != WldFile::retain_budget()) WldFile::set_retain_budget(room);
+}
+
 void ClientApp::tell_play_section() {
     if (!core::profile::connected()) return;
     const bool entered = showing_box() || (conn_ && !conn_->character_name().empty());
@@ -447,6 +513,7 @@ void ClientApp::update_zone_settle() {
               zone_in_ms_ >= 0 && total >= 0 ? total - zone_in_ms_ : -1, zone_settle_.most_waiting(),
               zone_settle_.timed_out() ? "; timed out: " + zone_settle_.detail() : std::string());
     if (showing_box()) log_box_shown_time(total);
+    finish_models_ahead();
     log_memory("zone-in: settled appearances", true);
     if (actor_library_) {
         std::size_t loaded = 0, count = 0, bytes = 0, decodes = 0, releases = 0;
@@ -552,7 +619,12 @@ void ClientApp::unload_zone(bool gpu_reload) {
                 break;
             }
     }
-    if (actor_renderer_) actor_kept_ = actor_renderer_->release_kept();
+    if (actor_renderer_) {
+        // At a login the world's models are being built already, and this asks the library mesh by mesh.
+        models_ahead_.hold();
+        actor_kept_ = actor_renderer_->release_kept();
+        models_ahead_.release();
+    }
     actor_renderer_.reset();
     level_effects_wired_ = {}; // its callbacks reached the renderer (update_level_effects)
     ui_host_.char_library = nullptr; // its library went with it (update_ui_host sets it again)

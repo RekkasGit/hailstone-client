@@ -52,6 +52,9 @@ public:
     ZoneParticles(render::Renderer& renderer, const GameDir& game, const std::filesystem::path& shader_dir,
                   const assets::Zone& zone);
     ~ZoneParticles();
+    // The renderer of a simulation made without one (it may be made on another thread), on the device's thread.
+    void make_renderer(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir);
+    void make_renderer(render::Renderer& renderer, const GameDir& game, const std::filesystem::path& shader_dir);
     void append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view, bool modern,
                 render::PortableParticleFrame* frame = nullptr);
 

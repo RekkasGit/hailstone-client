@@ -872,9 +872,10 @@ void PerfUi::draw(const PerfInputs& in) {
         if (in.shared_files) {
             const auto cache = in.shared_files->stats();
             row("Shared asset backing", "%s", bytes_text(static_cast<double>(cache.mapped_bytes)).c_str());
-            row("Shared asset loads", "%llu hits, %llu built, %llu private fallbacks, %llu evicted",
+            row("Shared asset loads", "%llu hits, %llu built, %llu private fallbacks, %llu evicted, %llu hashed",
                 static_cast<unsigned long long>(cache.hits), static_cast<unsigned long long>(cache.builds),
-                static_cast<unsigned long long>(cache.fallbacks), static_cast<unsigned long long>(cache.evictions));
+                static_cast<unsigned long long>(cache.fallbacks), static_cast<unsigned long long>(cache.evictions),
+                static_cast<unsigned long long>(cache.hashes));
         }
         if (in.gpu) {
             row("GPU", "%s", in.gpu->gpu_name().c_str());
