@@ -1063,6 +1063,7 @@ void VkContext::create_device(bool ray_light) {
         fns.vkGetPhysicalDeviceMemoryProperties = memory_properties_without_coherent;
     }
     VmaAllocatorCreateInfo ai{};
+    ai.preferredLargeHeapBlockSize = kMemoryBlockBytes;
     ai.vulkanApiVersion = VK_API_VERSION_1_3;
     if (caps_.ray_light) {
         ai.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
@@ -4478,16 +4479,19 @@ constexpr VkPipelineStageFlags2 kDepthStages =
 } // namespace
 
 void VkContext::create_shadow_resources() {
-    for (VkFormat f : {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM}) {
-        if (f == VK_FORMAT_D32_SFLOAT && fallbacks_.shadow_d16) continue; // render/gpu_fallbacks.h
+    // The sun's maps are orthographic over 2,000 to 4,500 units, so a 16-bit step is 0.03 to 0.07 units, below the
+    // bias and the normal offset; half the memory.
+    constexpr std::array<VkFormat, 2> kFormats{VK_FORMAT_D16_UNORM, VK_FORMAT_D32_SFLOAT};
+    constexpr VkFormatFeatureFlags kNeed = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                           VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                           VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    std::array<bool, 2> usable{};
+    for (std::size_t i = 0; i < kFormats.size(); ++i) {
         VkFormatProperties fp;
-        vkGetPhysicalDeviceFormatProperties(physical_, f, &fp);
-        constexpr VkFormatFeatureFlags kNeed = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                               VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
-                                               VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-        if ((fp.optimalTilingFeatures & kNeed) == kNeed) { shadow_format_ = f; break; }
+        vkGetPhysicalDeviceFormatProperties(physical_, kFormats[i], &fp);
+        usable[i] = (fp.optimalTilingFeatures & kNeed) == kNeed;
     }
-    if (shadow_format_ == VK_FORMAT_UNDEFINED) shadow_format_ = VK_FORMAT_D16_UNORM;
+    shadow_format_ = kFormats[static_cast<std::size_t>(choose_shadow_format(usable, fallbacks_))];
 
     // Hardware 2x2 comparison filtering; outside the map is lit (depth 1).
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
