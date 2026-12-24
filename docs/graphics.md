@@ -3085,9 +3085,12 @@ The zone's lights, the player's carried light and the spells cast shadows in the
   cubes refresh in rotation within the usual budget. A waiting cube keeps its previous silhouette and fade.
   Single-level RGBA8 and small BC1 animations keep their cache when every frame has the same alpha. Preparing
   the zone decodes at most 512 × 512 texels per BC1 image for this check. Moving lights already draw every frame.
-  - At most one a frame (`kPointShadowBuildsPerFrame`): a cube is six passes over the zone, the frame's longest part
-    when lights come into range, so the last of a group of new lights shows its shadow a few frames late, under the
-    fade-in.
+  - Two faces a frame (`kPointShadowFacesPerFrame`), one cube at a time: a cube is six passes over the zone, which in one
+    frame was that frame's longest part. A new lamp's cube takes three frames, and its shadow fades in after the last
+    face; the last of a group of new lights waits for those before it. Behind the loading screen a cube is drawn whole
+    in one frame. A cube that is refreshed stays in use meanwhile, so for a frame or two its faces can show two moments
+    of an animated cutout. A cube starts again at its first face when its slot goes to another light, and after a reset
+    or a frame that was recorded but never run.
   - It draws the opaque chunks ("Culling" above) in the light's sphere, plants at rest. Each chunk's box is
     checked once against the six projected faces, including the overlap for filtering along an edge or corner.
   - The brightest score among lights sharing a shadow key competes for one slot. Each retains its own colour
@@ -3104,8 +3107,8 @@ The zone's lights, the player's carried light and the spells cast shadows in the
     whose padded bounding sphere lies behind that depth in every cell its box can reach, one cell more each way,
     would fail the depth test on every texel: it is left out of the live cube, and a slot left with no character
     (nor object or animated scenery) reads its cache, which is what the live cube would hold. The picture is the
-    same to the bit. Until its read arrives, and while a cutout in its reach waits to be redrawn, a cache hides
-    nothing. Placed objects are not tested.
+    same to the bit. Until its read arrives, while a cutout in its reach waits to be redrawn, and while it is
+    being refreshed, a cache hides nothing. Placed objects are not tested.
   - For animated scenery such as Ssraeshza Temple's turning rings, the cache contains only still geometry. The
     lamp keeps a list of moving chunks and their cube faces from the full motion bounds. They draw once over the
     live copy at the current pose. Carried and spell lights draw both kinds together. All three paths use the same
@@ -3566,6 +3569,12 @@ orthographic view of its slice's bounding sphere snapped to whole texels, in a D
 cannot filter D16). Drawn by
 `ZoneRenderer`, `ActorRenderer` and `ObjectRenderer` `draw_shadow` (opaque and alpha-tested parts, no face culling;
 the zone with slope-scaled bias).
+
+With Vulkan the array is held only where something is drawn into it: in the outdoor zone types (1, 2 and 5) and in
+zones with water, whose layer it also carries. Elsewhere a 1-texel placeholder is bound, as with Shadows off
+(`render/sun_shadow_need.h`, `VkContext::need_sun_shadow_map`). It is let go only behind the loading screen, and made
+again before the first frame of a zone that needs it. A `scene:` log line written meanwhile says
+`(not needed now)`.
 
 Sampled with a 1.5-texel normal offset and a 3 x 3 filtered comparison (taken as four bilinear lookups,
 `shaders/shadow_filter.glsl`, after Castaño 2013), fading over the last 15 %, it multiplies the sun term. The light

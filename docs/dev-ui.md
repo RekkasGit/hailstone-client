@@ -288,6 +288,12 @@ full output resolution. Input and immediate interactions can refresh sooner. The
 and other live overlays continue at their usual cadence. Login, loading, and modal dialogs can redraw every frame.
 The setting is independent of the game frame cap, VSync, and render scale.
 
+A frame that repaints the HUD takes longer than one that shows the kept image. With a frame cap it therefore starts
+early by the difference (`RepaintLead`, `app/frame_pace.h`): the averages of both kinds of frame's work are compared,
+the lead is at most 3 ms and at most half a frame, and there is none until eight of each kind were measured. Only a
+repaint that is due by the refresh rate gets it, not one for an input, and only in a focused window that is not
+minimised, in game, with `ui.skip_unchanged_refreshes` off. The next frame still counts from the old deadline.
+
 The Direct3D 12 module keeps the HUD the same way (`rhi::Hud`, with `rhi::kCachesHud`): on a frame that repaints it,
 the UI's draws (`ui::ImGuiLayer::render` with `cached`) come between the live overlays' (the world's under them, the
 foreground over them), and the module draws them into an image of its own and lays it over the window with the Vulkan
@@ -436,6 +442,10 @@ it is kept.
   For anything else that changes with the clock, read `ui.Clock()` and say when what you drew from it next changes
   with `ui.RedrawIn(seconds)` (`0` for every refresh, while a fade or animation runs). Read a clock only while
   something actually moves.
+- An add-on's window that calls its script (`hs.Plugin("<script>").<name>()`) draws on every refresh, unless the script
+  registered the function with a `keep` (`hailstone.ui_function(name, fn, { keep = 0.25 })`): then the window may be kept
+  that many seconds. Give the window a small function with only what it draws. A nil answer is never kept: answer
+  `false`. Under the mouse the window draws live, so a click shows at once.
 - A value several windows share within a frame (a list read once for all of them) goes through
   `ui.FrameShared(key, build)` (Modern: `lib/frame_shared.lua`): the reads `build` made are carried with the value
   to every window given it. The first successful build wins. Each new UI frame drops the previous results,
@@ -553,7 +563,7 @@ CONTRIBUTING.md link here. With the HUD cached, a window is kept between its inp
 - Read the window's `KB/frame` and section time under **Frame sections** in [`/perf`](#the-performance-window), or sample
   `LuaUi::allocated_bytes()` over repeated draws in a headless UI test. `KB/frame` measures Lua allocation only: profile
   native allocations where the C++ path changes, and use `--bench` for p95 and p99 frame time when a change can affect
-  FPS. Check `Lua GC major` separately when looking into pauses.
+  FPS. Check `Lua GC step` and `Lua GC major` separately when looking into pauses.
 - For especially hot windows, add a focused allocation regression test when the window can be drawn deterministically
   ([`tests/lua_gc_test.cpp`](../tests/lua_gc_test.cpp)). Draw the real window through its pack, warm it, clear the
   counters and sample a fixed number of frames. Confirm that the intended window drew and assert a Lua allocation budget.
@@ -1983,7 +1993,7 @@ connected.
 The Lua UI's collector runs in generational mode; `LuaUi::frame`'s first collection after loading switches it and makes the scripts' state the old generation.
 
 - **Minor collections** (each 20 % of heap growth) reclaim the short-lived objects created during drawing.
-- **Major collections** are the host's: between window draws, `LuaUi::frame` collects in full when the heap reaches three times what was live after the last one (`kGcMajorTrigger`), timed as "Lua GC major" and logged at 8 ms or more.
+- **Major collections** are the host's. When the heap reaches three times what was live after the last one (`kGcMajorTrigger`), a cycle begins that `LuaUi::frame` spreads over many frames, between the window draws: incremental steps with a time budget a frame ("Lua GC step"), the collector stopped meanwhile so that no window draw collects. The end, back to generational mode, is one pause ("Lua GC major"). A cycle that reaches five times the live heap or takes 20 s is finished at once in one long pause. A cycle is logged when its longest pause was 8 ms or more.
 - Lua 5.5's own shift to major collections would run untimed inside window draws, so it is pushed to about eleven times the live heap (`LUA_GCPMINORMAJOR` 1000 %). If Lua shifts anyway (lgc.c `checkminormajor`), the next frame collects and returns to minor mode.
 - "What was live" is Lua's `GCmajorminor`, read in `src/ui/lua/lua_gc_live.cpp`, the one file that includes Lua's internals.
 
