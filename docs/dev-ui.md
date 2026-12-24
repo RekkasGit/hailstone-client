@@ -288,11 +288,16 @@ full output resolution. Input and immediate interactions can refresh sooner. The
 and other live overlays continue at their usual cadence. Login, loading, and modal dialogs can redraw every frame.
 The setting is independent of the game frame cap, VSync, and render scale.
 
-A frame that repaints the HUD takes longer than one that shows the kept image. With a frame cap it therefore starts
-early by the difference (`RepaintLead`, `app/frame_pace.h`): the averages of both kinds of frame's work are compared,
-the lead is at most 3 ms and at most half a frame, and there is none until eight of each kind were measured. Only a
-repaint that is due by the refresh rate gets it, not one for an input, and only in a focused window that is not
-minimised, in game, with `ui.skip_unchanged_refreshes` off. The next frame still counts from the old deadline.
+With a frame cap, in play, a frame runs its update and UI work first and waits for its deadline before it records and
+presents (`work_before_wait` in `app/frame_pace.h`). A frame that repaints the HUD takes longer than one that shows the
+kept image, and that extra work fits before the deadline, so the frame presents on it like the others. The wait sits
+just before `display_.frame`, so no image is held while the loop sleeps. Recording and submitting still run after the
+deadline. The game clock takes the deadline as the frame's time on these frames (`frame_tick`), so game time stays on
+the grid. The HUD's timed repaints (`RedrawIn`, a plugin's refresh request) are judged at the present (`paint_instant`).
+Not in play (login and loading screens, a background or minimised window) and without a cap, the wait comes
+first. `display.wait_first = 1` in `hailstone.ini` keeps the wait first in play too, to compare the two orders; it is
+read every frame. A frame whose work runs past its deadline presents late, and the next deadline is not moved back to
+make up for it.
 
 The Direct3D 12 module keeps the HUD the same way (`rhi::Hud`, with `rhi::kCachesHud`): on a frame that repaints it,
 the UI's draws (`ui::ImGuiLayer::render` with `cached`) come between the live overlays' (the world's under them, the

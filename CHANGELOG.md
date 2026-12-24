@@ -2,7 +2,7 @@
 
 ## Unreleased
 - Scripts and add-ons: a window can be kept between refreshes now while it shows an add-on's data. `hailstone.ui_function(name, fn, { keep = 0.25 })` says that an answer may be shown for that many seconds (0.05 to 5) before the window that calls `hs.Plugin("<script>").<name>()` asks again. Without it, such a window draws on every refresh as before.
-- Steadier frames: with a frame cap, a frame that also refreshes the interface no longer comes a few milliseconds late. It starts that much earlier.
+- Steadier frames: with a frame cap, a frame that also refreshes the interface is presented on time instead of a few milliseconds late.
 - The interface no longer stops the game for 30 ms or more when its scripts' memory is cleaned up: the work is spread over many frames.
 - Vulkan: a lamp coming into range no longer makes one long frame. Its shadow is drawn over three frames, so it fades in two frames later.
 - Vulkan: indoor zones without water no longer hold memory for the sun's shadows (56 MB at the default quality, 224 MB at the highest), and more of the memory that a crowd needed goes back to the system once the crowd is gone.

@@ -3077,7 +3077,7 @@ void LuaUi::set_folders(std::vector<Folder> folders) {
     impl_->maintain_callbacks();
 }
 
-void LuaUi::frame(bool draw) {
+void LuaUi::frame(bool draw, std::chrono::steady_clock::time_point paint_at) {
     Impl& m = *impl_;
     ++m.managed_frame_stamp; // (a kept window's managed rects are stamped again as it is kept: restamp_managed_rects)
     lua_State* L = m.L;
@@ -3112,7 +3112,7 @@ void LuaUi::frame(bool draw) {
     // (window_replay.h, docs/dev-ui.md "UI refresh rate").
     const bool caching = draw && m.paint_cache;
     const bool replaying = caching && m.replay_allowed && !m.replay_stale;
-    const Clock::time_point paint_now = Clock::now();
+    const Clock::time_point paint_now = paint_at;
     const std::uint64_t texture_removals = texture_id_removals();
     if (draw) {
         m.replay_stale = false;

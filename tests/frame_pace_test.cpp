@@ -1,17 +1,19 @@
 // The main loop's frame cap and drawn frames (app/frame_pace.h): display.max_fps, and display.background_fps while
 // another window has the focus, plus the 240 cap on login/loading screens when max_fps is unlimited. The loop itself
-// (app/client_app.cpp) is not driven here; RepaintLead and the frame tick are, with a simulated capped loop.
+// (app/client_app.cpp) is not driven here; the work-first order and the frame tick are, with a simulated capped loop.
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
 #include "app/frame_pace.h"
 #include "manual_clock.h"
 #include "platform/precise_sleep.h"
-#include "ui/refresh_schedule.h"
 
 using namespace hailstone;
 using std::chrono::milliseconds;
@@ -258,81 +260,19 @@ TEST_CASE("Frame pace: a minimised window runs at the background tick whatever t
     CHECK(app::frame_pace(0, 0, false, false, false).cap == 0);
 }
 
-TEST_CASE("Frame pace: a repaint lead waits for 8 frames of both kinds and takes their difference") {
-    using std::chrono::microseconds;
-    const microseconds period(1000000 / 144);
-    app::RepaintLead lead;
-    CHECK(lead.lead(period) == microseconds(0));
-    // 7 frames of each kind and other-reason frames: still no lead.
-    for (int i = 0; i < 7; ++i) {
-        lead.add(app::RepaintLeadFrame::Reused, microseconds(2500));
-        lead.add(app::RepaintLeadFrame::Routine, microseconds(4000));
-    }
-    for (int i = 0; i < 100; ++i) lead.add(app::RepaintLeadFrame::Other, microseconds(50000));
-    CHECK(lead.lead(period) == microseconds(0));
-    lead.add(app::RepaintLeadFrame::Reused, microseconds(2500)); // the 8th frame without a repaint
-    CHECK(lead.lead(period) == microseconds(0));
-    lead.add(app::RepaintLeadFrame::Routine, microseconds(4000)); // the 8th routine repaint
-    CHECK(lead.lead(period) == microseconds(1500));
+TEST_CASE("Frame pace: the work runs before the wait only under a cap, in play, focused and not minimised") {
+    CHECK(app::work_before_wait(144, false, true, false, false));
+    CHECK(app::work_before_wait(1, false, true, false, false));
+    // display.wait_first 1: the old order on every screen.
+    CHECK_FALSE(app::work_before_wait(144, true, true, false, false));
+    // Uncapped (no deadline to wait for), a background window, a login or loading screen, a minimised window.
+    CHECK_FALSE(app::work_before_wait(0, false, true, false, false));
+    CHECK_FALSE(app::work_before_wait(144, false, false, false, false));
+    CHECK_FALSE(app::work_before_wait(144, false, true, true, false));
+    CHECK_FALSE(app::work_before_wait(144, false, true, false, true));
 }
 
-TEST_CASE("Frame pace: a repaint lead clamps a long frame and counts other repaints for neither") {
-    using std::chrono::microseconds;
-    using std::chrono::milliseconds;
-    const microseconds period(1000000 / 144);
-    for (const bool long_repaint : {false, true}) {
-        CAPTURE(long_repaint);
-        app::RepaintLead lead;
-        for (int i = 0; i < 8; ++i) {
-            lead.add(app::RepaintLeadFrame::Reused, microseconds(2500));
-            lead.add(app::RepaintLeadFrame::Routine, microseconds(4000));
-        }
-        REQUIRE(lead.lead(period) == microseconds(1500));
-        // One 200 ms frame is clamped to kRepaintLeadSampleMax and moves the average only a little.
-        lead.add(long_repaint ? app::RepaintLeadFrame::Routine : app::RepaintLeadFrame::Reused, milliseconds(200));
-        const auto after_long = lead.lead(period);
-        CHECK(after_long >= microseconds(1300));
-        CHECK(after_long <= microseconds(1700));
-        CHECK(after_long != microseconds(1500));
-        // Many other-reason repaints, long ones too, change nothing.
-        for (int i = 0; i < 50; ++i) lead.add(app::RepaintLeadFrame::Other, milliseconds(80));
-        CHECK(lead.lead(period) == after_long);
-    }
-}
-
-TEST_CASE("Frame pace: a repaint lead is never negative, at most 3 ms and at most half the period") {
-    using std::chrono::microseconds;
-    using std::chrono::milliseconds;
-    app::RepaintLead lead;
-    for (int i = 0; i < 8; ++i) {
-        lead.add(app::RepaintLeadFrame::Reused, microseconds(2000));
-        lead.add(app::RepaintLeadFrame::Routine, microseconds(9000)); // 7 ms more: clamped to 3 ms
-    }
-    CHECK(lead.lead(microseconds(1000000 / 144)) == milliseconds(3));
-    CHECK(lead.lead(microseconds(4000)) == milliseconds(2)); // half a 4 ms period
-    CHECK(lead.lead(microseconds(1000000 / 240)) <= microseconds(1000000 / 240 / 2));
-    CHECK(lead.lead(microseconds(0)) == microseconds(0));
-    CHECK(lead.lead(microseconds(-1000)) == microseconds(0));
-    app::RepaintLead reverse;
-    for (int i = 0; i < 8; ++i) {
-        reverse.add(app::RepaintLeadFrame::Reused, microseconds(5000));
-        reverse.add(app::RepaintLeadFrame::Routine, microseconds(3000));
-    }
-    CHECK(reverse.lead(microseconds(6944)) == microseconds(0));
-}
-
-TEST_CASE("Frame pace: equal work of both kinds gives no lead, as when a GPU wait takes the repaint's extra work") {
-    using std::chrono::microseconds;
-    const microseconds period(1000000 / 144);
-    app::RepaintLead lead;
-    for (int i = 0; i < 100; ++i) {
-        lead.add(app::RepaintLeadFrame::Reused, microseconds(5000)); // e.g. 2.5 ms work and a 2.5 ms wait
-        lead.add(app::RepaintLeadFrame::Routine, microseconds(5000));
-    }
-    CHECK(lead.lead(period) == microseconds(0));
-}
-
-TEST_CASE("Frame pace: the game tick is the deadline on an early wake and never goes back") {
+TEST_CASE("Frame pace: the game tick is the deadline on a work-first frame and never goes back") {
     using namespace std::chrono;
     using Clock = std::chrono::steady_clock;
     const Clock::time_point deadline{milliseconds(10)};
@@ -340,79 +280,155 @@ TEST_CASE("Frame pace: the game tick is the deadline on an early wake and never 
     const Clock::time_point last = deadline - milliseconds(7);
     CHECK(app::frame_tick(true, deadline, now, last) == deadline);
     CHECK(app::frame_tick(false, deadline, now, last) == now);
-    // Cap turned off or focus lost right after an early frame: the next frame's now can be before the last tick.
+    // A frame whose work ran past its deadline keeps the deadline as its time.
+    CHECK(app::frame_tick(true, deadline, deadline + milliseconds(9), last) == deadline);
+    // Cap turned off or focus lost right after a work-first frame: the next frame's now can be before the last tick.
     const auto after_early = app::frame_tick(false, deadline, deadline - microseconds(1500), deadline);
     CHECK(after_early > deadline);
     CHECK(app::frame_tick(true, deadline, now, deadline) > deadline);
-    CHECK(app::frame_tick(false, deadline, deadline + microseconds(200), deadline) ==
-          deadline + microseconds(200));
+    CHECK(app::frame_tick(false, deadline, deadline + microseconds(200), deadline) == deadline + microseconds(200));
 }
 
-TEST_CASE("Frame pace: a routine HUD repaint starts early and every frame end stays even") {
-    using namespace std::chrono;
+TEST_CASE("Frame pace: a work-first frame judges its HUD timers at its present, the game tick at its deadline") {
+    using std::chrono::microseconds;
     using Clock = std::chrono::steady_clock;
-    constexpr int kCap = 144, kRefreshFps = 30;
-    const microseconds period(1000000 / kCap); // 6944 us
-    const microseconds base_work(2500), repaint_extra(3500);
-    app::RepaintLead lead;
-    ui::RefreshSchedule schedule;
-    Clock::time_point real{};           // loop top's real now
-    Clock::time_point frame_deadline{}; // the cap's schedule
-    Clock::time_point last{};           // the game tick of the previous frame
-    Clock::time_point previous_end{};   // the previous frame's end (after warmup)
-    bool have_previous_end = false;
-    bool cached_hud_last = false;
-    double dt_sum = 0.0;
-    microseconds min_offset = microseconds::max(), max_offset = microseconds::min();
-    microseconds worst_spacing = microseconds::zero(); // largest |spacing - period| after warmup
-    microseconds worst_dt_error = microseconds::zero(); // largest |dt - period| after the lead settled
-    constexpr int kFrames = 1440; // 10 seconds
-    for (int frame = 0; frame < kFrames; ++frame) {
-        frame_deadline = app::next_frame_deadline(frame_deadline, real, period);
-        const bool early_frame = cached_hud_last && schedule.due(frame_deadline, kRefreshFps, false);
-        const auto lead_time = early_frame ? lead.lead(period) : microseconds(0);
-        // The loop's sleep: nothing runs between this frame's end and the wake.
-        const auto wake = std::max(real, frame_deadline - lead_time);
-        real = wake;
-        const bool early_wake = lead_time > microseconds(0) && wake < frame_deadline;
-        const auto tick = app::frame_tick(early_wake, frame_deadline, wake, last);
-        const auto dt_interval = duration_cast<microseconds>(tick - last);
-        const double dt = duration<double>(tick - last).count();
-        REQUIRE(dt > 0.0);
-        dt_sum += dt;
-        if (frame >= 200) {
-            const auto dt_error = dt_interval - period;
-            worst_dt_error = std::max(worst_dt_error, dt_error < microseconds::zero() ? -dt_error : dt_error);
+    const Clock::time_point deadline{milliseconds(10)};
+    const Clock::time_point top = deadline - milliseconds(7); // the frame's top: a period before its present
+    const Clock::time_point work_done = top + milliseconds(3);
+    const Clock::time_point timer = deadline - milliseconds(1); // a real-clock stamp due between top and present
+    // Both are the deadline on a frame whose work fits: the game tick and the paint instant agree.
+    CHECK(app::frame_tick(true, deadline, top, top - milliseconds(1)) == deadline);
+    CHECK(app::paint_instant(true, deadline, top, work_done) == deadline);
+    // The timer is due at the present, so it is painted in this frame, and not at the frame's top.
+    CHECK(timer <= app::paint_instant(true, deadline, top, work_done));
+    CHECK_FALSE(timer <= top);
+    // Work that ran past the deadline: the game tick stays on the deadline, the paint is judged at the work's end.
+    const Clock::time_point late_done = deadline + milliseconds(4);
+    CHECK(app::frame_tick(true, deadline, late_done, top) == deadline);
+    CHECK(app::paint_instant(true, deadline, top, late_done) == late_done);
+    // A frame that waits first: its now, as before, whatever the work took.
+    const Clock::time_point waited = deadline + microseconds(50);
+    CHECK(app::paint_instant(false, deadline, waited, late_done) == waited);
+}
+
+namespace {
+
+using SimClock = std::chrono::steady_clock;
+using std::chrono::microseconds;
+
+// One frame of the loop in the order it takes (app/client_app.cpp). A work-first frame runs its work, then waits for
+// its deadline, and display_.frame presents after that; a wait-first frame waits, then works and presents. The loop
+// goes on at once after a present, so the real time is the previous present.
+struct SimFrame {
+    SimClock::time_point start{}, deadline{}, present{}, tick{};
+    bool work_first = false;
+    bool snapped = false; // the deadline is the frame's start: the previous frame ran past the next deadline
+};
+
+class PaceSim {
+public:
+    SimFrame step(bool work_first, microseconds period, microseconds work) {
+        SimFrame f;
+        f.start = real_;
+        f.work_first = work_first;
+        f.deadline = app::next_frame_deadline(deadline_, real_, period);
+        f.snapped = f.deadline == real_;
+        deadline_ = f.deadline;
+        if (work_first) {
+            f.present = std::max(real_ + work, f.deadline);
+            f.tick = app::frame_tick(true, f.deadline, real_, last_);
+        } else {
+            const auto wake = std::max(real_, f.deadline);
+            f.present = wake + work;
+            f.tick = app::frame_tick(false, f.deadline, wake, last_);
         }
-        last = tick;
-        // The cached HUD's routine refresh is due at the even tick; skipping is off, so it paints.
-        const bool repaint = schedule.due(tick, kRefreshFps, false);
-        if (repaint) schedule.painted(tick, kRefreshFps);
-        const auto work = base_work + (repaint ? repaint_extra : microseconds(0));
-        cached_hud_last = true;
-        lead.add(repaint ? app::RepaintLeadFrame::Routine : app::RepaintLeadFrame::Reused, work);
-        const auto end = wake + work;
-        real = end;
-        if (frame >= 200) {
-            const auto offset = duration_cast<microseconds>(end - frame_deadline);
-            min_offset = std::min(min_offset, offset);
-            max_offset = std::max(max_offset, offset);
-            if (have_previous_end) {
-                const auto spacing = duration_cast<microseconds>((end - previous_end) - period);
-                worst_spacing = std::max(worst_spacing, spacing < microseconds::zero() ? -spacing : spacing);
-            }
-            previous_end = end;
-            have_previous_end = true;
-        }
+        last_ = f.tick;
+        real_ = f.present;
+        return f;
     }
-    // The repaint's 3.5 ms extra is cut to the 3 ms lead: every frame ends within 0.5 ms of the others' deadlines.
-    CHECK(max_offset - min_offset <= microseconds(500));
-    CHECK(worst_spacing <= microseconds(500));
-    CHECK(worst_dt_error <= microseconds(100));
-    // dt adds up to the real time: the game clock stays on the deadlines and only the frame's own work follows it.
-    const auto game_elapsed = last - Clock::time_point{};
-    const auto real_elapsed = real - Clock::time_point{};
-    CHECK(game_elapsed <= real_elapsed);
-    CHECK(real_elapsed - game_elapsed <= period);
-    CHECK(std::abs(dt_sum - duration<double>(game_elapsed).count()) < 1e-6);
+
+private:
+    SimClock::time_point real_{}, deadline_{}, last_{};
+};
+
+} // namespace
+
+TEST_CASE("Frame pace: a work-first frame presents on its deadline if the work fits; a late one is not made up") {
+    const microseconds period(1000000 / 144); // 6944 us
+    const std::array<microseconds, 5> works{microseconds(1300), microseconds(3300), microseconds(5200),
+                                            microseconds(6500), microseconds(9000)};
+    PaceSim sim;
+    SimClock::time_point previous_present{}, previous_deadline{};
+    bool previous_on_time = false;
+    int on_grid = 0, late = 0;
+    for (int frame = 0; frame < 1440; ++frame) { // 10 seconds
+        const auto work = works[static_cast<std::size_t>(frame * 3) % works.size()]; // a mixed order
+        const auto f = sim.step(true, period, work);
+        CAPTURE(frame);
+        CHECK(f.present >= f.deadline);
+        CHECK(f.tick == f.deadline);
+        // The next deadline never falls before the previous present: a frame that ran long is not made up for.
+        if (frame > 0) CHECK(f.deadline >= previous_present);
+        // After a frame that presented on its deadline, the grid goes on one period at a time.
+        if (frame > 0 && previous_on_time) CHECK(f.deadline - previous_deadline == period);
+        const bool on_time = f.start + work <= f.deadline;
+        if (on_time) {
+            CHECK(f.present == f.deadline);
+            ++on_grid;
+        } else {
+            ++late;
+        }
+        previous_on_time = on_time;
+        previous_deadline = f.deadline;
+        previous_present = f.present;
+    }
+    CHECK(on_grid > 0);
+    CHECK(late > 0);
+}
+
+TEST_CASE("Frame pace: a change of order in play keeps the presents and the game clock on the grid") {
+    const microseconds period(1000000 / 144);
+    const std::array<microseconds, 3> works{microseconds(1300), microseconds(2500), microseconds(3300)};
+    PaceSim sim;
+    SimClock::time_point previous_tick{};
+    for (int frame = 0; frame < 600; ++frame) {
+        // The order alternates for 200 frames, then changes in blocks, then is work-first again.
+        const bool work_first = frame < 200 ? frame % 2 == 0 : frame < 400 ? frame % 7 < 4 : frame >= 500;
+        const auto work = works[static_cast<std::size_t>(frame) % works.size()];
+        const auto f = sim.step(work_first, period, work);
+        CAPTURE(frame);
+        CHECK(f.present >= f.deadline);
+        if (frame > 0) CHECK(f.tick - previous_tick == period);
+        // A work-first frame presents on its deadline; a wait-first frame presents its work after the deadline.
+        CHECK(f.present - f.deadline == (work_first ? microseconds(0) : work));
+        previous_tick = f.tick;
+    }
+}
+
+TEST_CASE("Frame pace: a change of cap or focus in play keeps the deadlines on their grid") {
+    const std::array<microseconds, 5> works{microseconds(1300), microseconds(3300), microseconds(5200),
+                                            microseconds(6500), microseconds(9000)};
+    PaceSim sim;
+    SimClock::time_point previous_present{}, previous_tick{};
+    for (int frame = 0; frame < 1500; ++frame) {
+        // 144 Hz, 60 Hz, then 144 Hz again; the window loses the focus for 200 frames in the middle of the 60 Hz run.
+        const int cap = frame < 500 ? 144 : frame < 1000 ? 60 : 144;
+        const bool focused = !(frame >= 600 && frame < 800);
+        const bool work_first = app::work_before_wait(cap, false, focused, false, false);
+        const microseconds period(1000000 / cap);
+        const auto work = works[static_cast<std::size_t>(frame * 3) % works.size()];
+        const auto f = sim.step(work_first, period, work);
+        CAPTURE(frame);
+        CAPTURE(cap);
+        CAPTURE(focused);
+        CHECK(f.present >= f.deadline);
+        if (frame > 0) {
+            CHECK(f.deadline >= previous_present);
+            CHECK(f.tick > previous_tick);
+            // Only a frame that did not snap to its start keeps the period exactly.
+            if (!f.snapped) CHECK(f.tick - previous_tick == period);
+        }
+        previous_present = f.present;
+        previous_tick = f.tick;
+    }
 }

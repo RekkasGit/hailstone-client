@@ -6,8 +6,9 @@
 // as often as the setting says, or never at kBackgroundNoDraw. The game clock catches up at most 250 ms a frame
 // (core/step_clock.h kMaxSteps), so a loop slower than 4 Hz would slow the rules down. On the login and loading screens
 // (including the last stretch of a zone-in) an unlimited max_fps counts as kLightScreenCap, so they do not spin.
-// A frame that will repaint the cached HUD for its routine refresh starts early by that repaint's extra work
-// (RepaintLead), so it still presents on time while the next deadline stays where it was.
+// Under a cap, in play, the frame's work runs first and the loop waits for the frame's deadline before it draws and
+// presents (work_before_wait), so a frame whose work fits presents on its deadline; the game clock takes the deadline
+// as the frame's time (frame_tick).
 
 #include <algorithm>
 #include <charconv>
@@ -141,65 +142,34 @@ TimePoint next_frame_deadline(TimePoint last_deadline, TimePoint now, Duration p
     return next < now ? now : next;
 }
 
-// The game clock's tick for a frame: the frame deadline on an early HUD repaint frame whose wake came before it, so
-// game time stays even; the real now otherwise. Never at or before `last`: when the cap is turned off or the focus
-// is lost right after an early frame, the next frame's now can come before that early deadline, and dt must stay
-// positive.
-inline std::chrono::steady_clock::time_point frame_tick(bool early_wake, std::chrono::steady_clock::time_point deadline,
+// Whether this frame runs its work before the wait for its deadline (display.wait_first 0, the default): under a cap,
+// in play (not a login or loading screen), focused and not minimised. Anywhere else the wait comes first, as it always
+// did, and so does the whole frame when display.wait_first is 1.
+inline bool work_before_wait(int cap, bool wait_first, bool focused, bool light_screen, bool minimized) {
+    return cap > 0 && !wait_first && focused && !light_screen && !minimized;
+}
+
+// The game clock's tick for a frame: the frame deadline when the frame's work ran before its wait (work_first), so game
+// time stays on the grid; the real now otherwise. Never at or before `last`: after a frame that ran long, or when the
+// cap is turned off or the focus is lost, the next frame's now or deadline can come before the last tick, and dt must
+// stay positive.
+inline std::chrono::steady_clock::time_point frame_tick(bool work_first, std::chrono::steady_clock::time_point deadline,
                                                         std::chrono::steady_clock::time_point now,
                                                         std::chrono::steady_clock::time_point last) {
-    const auto tick = early_wake ? deadline : now;
+    const auto tick = work_first ? deadline : now;
     return tick > last ? tick : last + std::chrono::microseconds(1);
 }
 
-// What a frame did with the cached HUD, for RepaintLead: showed the cached image and repainted nothing, painted the
-// routine refresh at its deadline, or something else (a repaint for input, dragging, the cache or a game request; a
-// frame without the cached HUD; a screenshot or loading frame), which counts for neither average.
-enum class RepaintLeadFrame { Reused, Routine, Other };
-
-// The extra work a routine HUD repaint takes over a frame that shows the cached image, so a frame about to repaint
-// can start early by that much and still present on its deadline (app/client_app.cpp). No clock: each frame adds its
-// work from the wake after the sleep until display_.frame returned, the display's waits included (a wait both kinds
-// take cancels out). Slow averages, so one long frame hardly moves the lead: a sample is clamped, and the first
-// kRepaintLeadSamples frames of a kind set its average before the slow weight takes over. The lead is 0 until both
-// kinds have kRepaintLeadSamples samples, at least 0, and at most kRepaintLeadMax and half the period.
-inline constexpr int kRepaintLeadSamples = 8;
-inline constexpr std::chrono::milliseconds kRepaintLeadMax{3};
-inline constexpr std::chrono::milliseconds kRepaintLeadSampleMax{12};
-inline constexpr double kRepaintLeadWeight = 64.0;
-
-class RepaintLead {
-public:
-    // A repaint for another reason uses RepaintLeadFrame::Other, which counts for neither average.
-    template <class Rep, class Period>
-    void add(RepaintLeadFrame frame, std::chrono::duration<Rep, Period> work) {
-        if (frame == RepaintLeadFrame::Other) return;
-        double& average = frame == RepaintLeadFrame::Routine ? routine_ms_ : reused_ms_;
-        int& samples = frame == RepaintLeadFrame::Routine ? routine_samples_ : reused_samples_;
-        const double ms = std::clamp(std::chrono::duration<double, std::milli>(work).count(), 0.0,
-                                     std::chrono::duration<double, std::milli>(kRepaintLeadSampleMax).count());
-        if (samples < kRepaintLeadSamples) {
-            average = samples == 0 ? ms : average + (ms - average) / static_cast<double>(samples + 1);
-            ++samples;
-        } else {
-            average += (ms - average) / kRepaintLeadWeight;
-        }
-    }
-
-    template <class Rep, class Period>
-    std::chrono::duration<Rep, Period> lead(std::chrono::duration<Rep, Period> period) const {
-        using Result = std::chrono::duration<Rep, Period>;
-        if (reused_samples_ < kRepaintLeadSamples || routine_samples_ < kRepaintLeadSamples) return Result{};
-        const double period_ms = std::chrono::duration<double, std::milli>(period).count();
-        const double limit_ms = std::min(std::chrono::duration<double, std::milli>(kRepaintLeadMax).count(),
-                                         period_ms * 0.5);
-        const double ms = std::clamp(routine_ms_ - reused_ms_, 0.0, std::max(0.0, limit_ms));
-        return std::chrono::duration_cast<Result>(std::chrono::duration<double, std::milli>(ms));
-    }
-
-private:
-    double reused_ms_ = 0.0, routine_ms_ = 0.0;
-    int reused_samples_ = 0, routine_samples_ = 0;
-};
+// The real-clock instant a frame's HUD decisions are judged at: paint_need, a plugin's refresh request, refresh_done,
+// and the replay check in LuaUi::frame. Those timers are real-clock stamps. On a work-first frame it is the present,
+// the deadline, so a timer due by then is painted in this frame; if the work ran past the deadline, its end. Any other
+// frame uses its now. Not the frame's top: on a work-first frame that is a period before the present, so a timer due
+// in between would be painted a frame late.
+inline std::chrono::steady_clock::time_point paint_instant(bool work_first,
+                                                           std::chrono::steady_clock::time_point deadline,
+                                                           std::chrono::steady_clock::time_point now,
+                                                           std::chrono::steady_clock::time_point work_done) {
+    return work_first ? std::max(deadline, work_done) : now;
+}
 
 } // namespace hailstone::app
