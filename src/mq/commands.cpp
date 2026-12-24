@@ -239,6 +239,7 @@ Commands::Commands(CommandEnv env) : env_(std::move(env)) {
                 return;
             }
             if (id >= 0 && id <= 0xFFFFFFFF) found = conn->ground_object(static_cast<std::uint32_t>(id));
+            if (found && found->type != 1) found = nullptr; // a world container (a forge), not a pickup
         } else {
             const glm::vec3 at = spawn_position(*me);
             float best = 0;

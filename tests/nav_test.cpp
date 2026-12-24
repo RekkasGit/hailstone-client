@@ -2048,6 +2048,10 @@ struct FakeNav : nav::NavControl {
         calls.push_back({"door", {}, id, 0.0f, click});
         return {};
     }
+    std::string go_to_item(std::uint32_t drop_id, bool click) override {
+        calls.push_back({"item", {}, drop_id, 0.0f, click});
+        return {};
+    }
     std::string stick(std::uint32_t id, const nav::StickOptions& o) override {
         calls.push_back({"stick", {}, id, o.distance, o.behind});
         return {};
@@ -2239,6 +2243,94 @@ TEST_CASE("nav: /nav door's click on arrival needs 'actions'; the walk alone nee
         REQUIRE(h.nav.calls.size() == 2);
         CHECK(h.nav.calls[1].flag);
     }
+}
+
+TEST_CASE("nav: /nav item takes the pickup by id, by name, the targeted one or the nearest; its click needs 'actions'") {
+    MqHost h;
+    auto& ground = net::GameConnectionTestAccess::ground_objects(*h.world.conn);
+    auto add = [&](std::uint32_t id, const char* name, float x, std::int32_t type) {
+        game::GroundObject o;
+        o.drop_id = id;
+        o.name = name;
+        o.position = {x, 0, 0};
+        o.type = type;
+        ground.push_back(o);
+    };
+    add(70000, "IT63_ACTORDEF", 4000, 1);
+    add(5, "IT63_ACTORDEF", 5000, 1);
+    add(6, "IT66_ACTORDEF", 3900, 17); // a forge, nearer than either: never a pickup
+    {
+        plugin::CallerScope scope(plugin::kCapMove, "walker");
+        h.run("/nav item id 5 click");
+        CHECK(h.nav.calls.empty());
+        CHECK(h.printed.back() == "[Nav] walker: /nav item ... click needs the server's 'actions' permission");
+        h.run("/nav item id 5");
+        REQUIRE(h.nav.calls.size() == 1);
+        CHECK(h.nav.calls[0].what == "item");
+        CHECK(h.nav.calls[0].id == 5);
+        CHECK_FALSE(h.nav.calls[0].flag);
+    }
+    h.run("/nav item it63 click");
+    REQUIRE(h.nav.calls.size() == 2);
+    CHECK(h.nav.calls[1].id == 70000); // the nearer of the two
+    CHECK(h.nav.calls[1].flag);
+    h.world.conn->set_item_target(5);
+    h.run("/nav item");
+    REQUIRE(h.nav.calls.size() == 3);
+    CHECK(h.nav.calls[2].id == 5);
+    h.world.conn->set_item_target(std::nullopt);
+    h.run("/nav item");
+    REQUIRE(h.nav.calls.size() == 4);
+    CHECK(h.nav.calls[3].id == 70000);
+    h.run("/nav item id 6"); // not a pickup
+    h.run("/nav item nosuchitem");
+    CHECK(h.nav.calls.size() == 4);
+}
+
+TEST_CASE("nav: a walk to a ground item clicks it on arrival when asked, and not once it is gone") {
+    Scene s = walled_room();
+    game::CollisionMesh collision = s.collision();
+    game::GroundObject item;
+    item.drop_id = 70000;
+    item.name = "IT63_ACTORDEF";
+    item.position = {20, 50, 0};
+    item.type = 1;
+    auto walk = [&](bool click, bool taken) {
+        bool there = true;
+        std::vector<std::uint32_t> clicked;
+        app::Navigator::Env env;
+        env.ground_object = [&](std::uint32_t id) { return there && id == item.drop_id ? &item : nullptr; };
+        env.click_object = [&](std::uint32_t id) {
+            clicked.push_back(id);
+            return true;
+        };
+        app::Navigator nav{env};
+        nav.zone_loaded(collision, nullptr, {});
+        CHECK(nav.go_to_item(1, click) == "no such ground item");
+        REQUIRE(nav.go_to_item(item.drop_id, click).empty());
+        glm::vec3 feet{20, 20, 0};
+        const auto began = std::chrono::steady_clock::now();
+        for (double t = 0.0; nav.status().active && t < 60.0;) {
+            if (std::chrono::steady_clock::now() - began > std::chrono::seconds(30)) break;
+            app::Navigator::Frame f;
+            f.feet = feet;
+            f.now = t;
+            const nav::SteerOutput o = nav.frame(f);
+            if (!nav.status().mesh_complete) {
+                std::this_thread::yield();
+                continue;
+            }
+            feet = move(feet, o, 15.0f, 0.05f);
+            t += 0.05;
+            if (taken && feet.y > 30.0f) there = false;
+        }
+        CHECK_FALSE(nav.status().active);
+        CHECK(glm::length(glm::vec2(feet) - glm::vec2(item.position)) <= 5.5f);
+        return clicked;
+    };
+    CHECK(walk(true, false) == std::vector<std::uint32_t>{70000});
+    CHECK(walk(false, false).empty());
+    CHECK(walk(true, true).empty());
 }
 
 TEST_CASE("nav: /moveto walks straight") {
