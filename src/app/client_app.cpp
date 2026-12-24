@@ -105,6 +105,7 @@ int ClientApp::run() {
     start_steps.end();
     auto last = Clock::now();
     auto start = last;
+    auto last_real = last; // --soak's frame_ms: loop to loop on the real clock, not the game tick
     DrawCadence cadence;
     auto frame_deadline = last; // the frame cap's schedule (next_frame_deadline)
     // The game clock (core/step_clock.h): the rules run at 60 steps a second; game.fixed_step false steps once a
@@ -141,6 +142,8 @@ int ClientApp::run() {
     std::vector<render::GpuSection> bench_gpu_frame;
     std::vector<BenchGpuPass> bench_gpu_passes;
     ui::RefreshSchedule hud_schedule;
+    RepaintLead repaint_lead; // the routine HUD repaint's extra work, so it can start early (app/frame_pace.h)
+    bool cached_hud_last = false; // the last frame used the cached HUD
     bool refresh_unsubmitted = false;
     // The cached HUD's last repaint, and why (hud_replay_allowed); the player's pose as last seen (Motion revision).
     auto last_hud_paint = Clock::time_point{};
@@ -176,11 +179,23 @@ int ClientApp::run() {
             frame_pace(max_fps, background_fps_, window_.focused(), light_screen, window_.minimized());
         perf_ui_.set_held_cap((!window_.focused() || window_.minimized()) && pace.cap != max_fps ? pace.cap : 0);
         // To the microsecond on every system (platform/precise_sleep.h), timed from the last deadline (next_frame_deadline).
+        // A frame whose routine HUD repaint is due starts early by that repaint's extra work (RepaintLead), so its
+        // work still presents at the deadline; the next deadline is still counted from frame_deadline.
+        std::chrono::microseconds lead{0};
         if (pace.cap > 0) {
-            frame_deadline = next_frame_deadline(frame_deadline, Clock::now(),
-                                                 std::chrono::microseconds(1000000 / pace.cap));
-            platform::precise_sleep_until(frame_deadline);
+            const std::chrono::microseconds period(1000000 / pace.cap);
+            frame_deadline = next_frame_deadline(frame_deadline, Clock::now(), period);
+            // Early only when capped, focused and not minimised, the last frame used the cached HUD, every routine
+            // refresh paints (ui.skip_unchanged_refreshes off), not on a light screen, and the refresh is due at the
+            // deadline.
+            if (window_.focused() && !window_.minimized() && cached_hud_last && !hud_skip_unchanged_ && !light_screen &&
+                hud_schedule.due(frame_deadline, ui_refresh_fps_, false))
+                lead = repaint_lead.lead(period);
+            platform::precise_sleep_until(frame_deadline - lead);
         }
+        const auto wake = Clock::now(); // the frame's work starts here (RepaintLead: until display_.frame returns)
+        const bool early_wake = lead > std::chrono::microseconds::zero() && wake < frame_deadline;
+        cached_hud_last = false; // set again below when this frame uses the cached HUD
         perf_ui_.mark(FramePhase::Sleep);
         if (!opts_.screenshot.empty() && opts_.frames && frame == opts_.frames - 1) display_.request_screenshot(opts_.screenshot);
         screenshot_this_frame_ = false;
@@ -201,12 +216,16 @@ int ClientApp::run() {
         }
         if (quit_) break;
         auto now = Clock::now();
-        const float frame_ms = std::chrono::duration<float, std::milli>(now - last).count(); // --soak: loop to loop
-        float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
-        last = now;
+        const float frame_ms = std::chrono::duration<float, std::milli>(now - last_real).count(); // --soak
+        last_real = now;
+        // The game's clock stays even: an early HUD repaint frame ticks at its deadline; the real now stays for
+        // everything else (frame_ms, bench, the display). frame_tick keeps dt positive on every path.
+        const auto tick = frame_tick(early_wake, frame_deadline, now, last);
+        float dt = std::min(std::chrono::duration<float>(tick - last).count(), 0.1f);
+        last = tick;
         if (config_save_.take_due(now)) config_.save(config_path_); // the Options window's changes, once they stop
         if (perf_gather_.active()) update_perf_gather(now, frame_ms);
-        double t = std::chrono::duration<double>(now - start).count();
+        double t = std::chrono::duration<double>(tick - start).count();
         if (opts_.soak) {
             const bool ready = screen_ == Screen::InGame && player_ready_ && conn_ && !zone_settling();
             if (const auto sample = soak.add(ready, t, frame_ms, !window_.focused() || window_.minimized(),
@@ -373,6 +392,7 @@ int ClientApp::run() {
         cache_in.modal = ui_host_.client_confirm || (automation_ && automation_->plugin_consent().has_value());
         cache_in.cache_supported = display_.hud_cache_supported();
         const bool cached_hud = hud_cache_used(cache_in);
+        cached_hud_last = cached_hud;
         bool draw_hud = true;
         HudPaintReason frame_reason = HudPaintReason::FreeRunning;
         ui::detail::InputReads input_reads; // a key's or world click's repaint: what it reached (set_paint_cache)
@@ -405,7 +425,7 @@ int ClientApp::run() {
                 paint_in.key_input = !pad_changed && input == ui::detail::InputRefresh::Keys;
                 reason = hud_paint_reason(paint_in);
             }
-            draw_hud = hud_schedule.due(now, ui_refresh_fps_, reason != HudPaintReason::Deadline);
+            draw_hud = hud_schedule.due(tick, ui_refresh_fps_, reason != HudPaintReason::Deadline);
             // A routine refresh that would show nothing new is skipped, while skipping is on
             // (ui.skip_unchanged_refreshes): its deadline passes as if painted.
             if (draw_hud && reason == HudPaintReason::Deadline && lua_ui_ && !hud_skip_unchanged_) {
@@ -423,7 +443,7 @@ int ClientApp::run() {
                                         need != ui::lua::LuaUi::PaintNeed::None || requested || follow_up || add_on || caret,
                                         now - last_hud_paint)) {
                     draw_hud = false;
-                    hud_schedule.painted(now, ui_refresh_fps_);
+                    hud_schedule.painted(tick, ui_refresh_fps_);
                     bench_ui_frame.unchanged = true;
                     hud_sample.cause = HudRoutineCause::Skipped;
                 } else {
@@ -898,7 +918,7 @@ int ClientApp::run() {
                 last_hud_paint = now;
                 previous_paint = cached_hud ? frame_reason : HudPaintReason::FreeRunning;
             }
-            if (cached_hud && draw_hud && display_.hud_cache_valid()) hud_schedule.painted(now, ui_refresh_fps_);
+            if (cached_hud && draw_hud && display_.hud_cache_valid()) hud_schedule.painted(tick, ui_refresh_fps_);
             if (opts_.bench_frames) {
                 bench_ui_frame.repaint = draw_hud && ui_.visible();
                 bench_ui_frame.reused = cached_hud && !draw_hud && display_.hud_cache_valid();
@@ -918,7 +938,9 @@ int ClientApp::run() {
             retire_world_geometry();
             throw;
         }
+        const auto frame_returned = Clock::now(); // work ends when display_.frame returns (RepaintLead)
         if (!outcome) {
+            cached_hud_last = false; // no cached HUD was presented
             perf_ui_.mark(FramePhase::Wait);
             if (display_.portable() && in_world && conn_) conn_->take_level_effect_cues();
             refresh_unsubmitted |= cached_hud && draw_hud;
@@ -932,6 +954,15 @@ int ClientApp::run() {
         }
         if (display_.portable()) weather_.discard_particle_steps();
         if (in_game && automation_ && !display_.portable()) automation_->world_finish(outcome->submitted, outcome->presented);
+        // The routine HUD repaint's extra work (app/frame_pace.h RepaintLead): from the wake after the sleep until
+        // display_.frame returned, the display's waits included (a wait both kinds take cancels out). Frames whose
+        // time went to something else (a screenshot, a loading screen, no cached HUD) count for neither.
+        if (!light_screen && cached_hud && !screenshot_frame && !screenshot_this_frame_) {
+            const RepaintLeadFrame kind = !draw_hud                                ? RepaintLeadFrame::Reused
+                                          : frame_reason == HudPaintReason::Deadline ? RepaintLeadFrame::Routine
+                                                                                     : RepaintLeadFrame::Other;
+            repaint_lead.add(kind, frame_returned - wake);
+        }
         perf_ui_.set_outcome(*outcome);
         perf_ui_.mark(FramePhase::Present);
         settle_frame_.scene = in_game && (!display_.portable() || outcome->presented);
@@ -943,6 +974,7 @@ int ClientApp::run() {
         if (recovering) throw;
         display_.note_device_lost(error.what());
         retire_world_geometry();
+        cached_hud_last = false;
     }
     // A /debug_perf_gather still running: its changes put back before the settings are saved for the last time.
     if (perf_gather_.active()) {

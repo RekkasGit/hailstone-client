@@ -1,15 +1,17 @@
 // The main loop's frame cap and drawn frames (app/frame_pace.h): display.max_fps, and display.background_fps while
 // another window has the focus, plus the 240 cap on login/loading screens when max_fps is unlimited. The loop itself
-// (app/client_app.cpp) is not driven here.
+// (app/client_app.cpp) is not driven here; RepaintLead and the frame tick are, with a simulated capped loop.
 
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <cmath>
 #include <limits>
 
 #include "app/frame_pace.h"
 #include "manual_clock.h"
 #include "platform/precise_sleep.h"
+#include "ui/refresh_schedule.h"
 
 using namespace hailstone;
 using std::chrono::milliseconds;
@@ -254,4 +256,163 @@ TEST_CASE("Frame pace: a minimised window runs at the background tick whatever t
           app::kBackgroundTickHz);
     // Not minimised: unchanged.
     CHECK(app::frame_pace(0, 0, false, false, false).cap == 0);
+}
+
+TEST_CASE("Frame pace: a repaint lead waits for 8 frames of both kinds and takes their difference") {
+    using std::chrono::microseconds;
+    const microseconds period(1000000 / 144);
+    app::RepaintLead lead;
+    CHECK(lead.lead(period) == microseconds(0));
+    // 7 frames of each kind and other-reason frames: still no lead.
+    for (int i = 0; i < 7; ++i) {
+        lead.add(app::RepaintLeadFrame::Reused, microseconds(2500));
+        lead.add(app::RepaintLeadFrame::Routine, microseconds(4000));
+    }
+    for (int i = 0; i < 100; ++i) lead.add(app::RepaintLeadFrame::Other, microseconds(50000));
+    CHECK(lead.lead(period) == microseconds(0));
+    lead.add(app::RepaintLeadFrame::Reused, microseconds(2500)); // the 8th frame without a repaint
+    CHECK(lead.lead(period) == microseconds(0));
+    lead.add(app::RepaintLeadFrame::Routine, microseconds(4000)); // the 8th routine repaint
+    CHECK(lead.lead(period) == microseconds(1500));
+}
+
+TEST_CASE("Frame pace: a repaint lead clamps a long frame and counts other repaints for neither") {
+    using std::chrono::microseconds;
+    using std::chrono::milliseconds;
+    const microseconds period(1000000 / 144);
+    for (const bool long_repaint : {false, true}) {
+        CAPTURE(long_repaint);
+        app::RepaintLead lead;
+        for (int i = 0; i < 8; ++i) {
+            lead.add(app::RepaintLeadFrame::Reused, microseconds(2500));
+            lead.add(app::RepaintLeadFrame::Routine, microseconds(4000));
+        }
+        REQUIRE(lead.lead(period) == microseconds(1500));
+        // One 200 ms frame is clamped to kRepaintLeadSampleMax and moves the average only a little.
+        lead.add(long_repaint ? app::RepaintLeadFrame::Routine : app::RepaintLeadFrame::Reused, milliseconds(200));
+        const auto after_long = lead.lead(period);
+        CHECK(after_long >= microseconds(1300));
+        CHECK(after_long <= microseconds(1700));
+        CHECK(after_long != microseconds(1500));
+        // Many other-reason repaints, long ones too, change nothing.
+        for (int i = 0; i < 50; ++i) lead.add(app::RepaintLeadFrame::Other, milliseconds(80));
+        CHECK(lead.lead(period) == after_long);
+    }
+}
+
+TEST_CASE("Frame pace: a repaint lead is never negative, at most 3 ms and at most half the period") {
+    using std::chrono::microseconds;
+    using std::chrono::milliseconds;
+    app::RepaintLead lead;
+    for (int i = 0; i < 8; ++i) {
+        lead.add(app::RepaintLeadFrame::Reused, microseconds(2000));
+        lead.add(app::RepaintLeadFrame::Routine, microseconds(9000)); // 7 ms more: clamped to 3 ms
+    }
+    CHECK(lead.lead(microseconds(1000000 / 144)) == milliseconds(3));
+    CHECK(lead.lead(microseconds(4000)) == milliseconds(2)); // half a 4 ms period
+    CHECK(lead.lead(microseconds(1000000 / 240)) <= microseconds(1000000 / 240 / 2));
+    CHECK(lead.lead(microseconds(0)) == microseconds(0));
+    CHECK(lead.lead(microseconds(-1000)) == microseconds(0));
+    app::RepaintLead reverse;
+    for (int i = 0; i < 8; ++i) {
+        reverse.add(app::RepaintLeadFrame::Reused, microseconds(5000));
+        reverse.add(app::RepaintLeadFrame::Routine, microseconds(3000));
+    }
+    CHECK(reverse.lead(microseconds(6944)) == microseconds(0));
+}
+
+TEST_CASE("Frame pace: equal work of both kinds gives no lead, as when a GPU wait takes the repaint's extra work") {
+    using std::chrono::microseconds;
+    const microseconds period(1000000 / 144);
+    app::RepaintLead lead;
+    for (int i = 0; i < 100; ++i) {
+        lead.add(app::RepaintLeadFrame::Reused, microseconds(5000)); // e.g. 2.5 ms work and a 2.5 ms wait
+        lead.add(app::RepaintLeadFrame::Routine, microseconds(5000));
+    }
+    CHECK(lead.lead(period) == microseconds(0));
+}
+
+TEST_CASE("Frame pace: the game tick is the deadline on an early wake and never goes back") {
+    using namespace std::chrono;
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point deadline{milliseconds(10)};
+    const Clock::time_point now = deadline - microseconds(2500);
+    const Clock::time_point last = deadline - milliseconds(7);
+    CHECK(app::frame_tick(true, deadline, now, last) == deadline);
+    CHECK(app::frame_tick(false, deadline, now, last) == now);
+    // Cap turned off or focus lost right after an early frame: the next frame's now can be before the last tick.
+    const auto after_early = app::frame_tick(false, deadline, deadline - microseconds(1500), deadline);
+    CHECK(after_early > deadline);
+    CHECK(app::frame_tick(true, deadline, now, deadline) > deadline);
+    CHECK(app::frame_tick(false, deadline, deadline + microseconds(200), deadline) ==
+          deadline + microseconds(200));
+}
+
+TEST_CASE("Frame pace: a routine HUD repaint starts early and every frame end stays even") {
+    using namespace std::chrono;
+    using Clock = std::chrono::steady_clock;
+    constexpr int kCap = 144, kRefreshFps = 30;
+    const microseconds period(1000000 / kCap); // 6944 us
+    const microseconds base_work(2500), repaint_extra(3500);
+    app::RepaintLead lead;
+    ui::RefreshSchedule schedule;
+    Clock::time_point real{};           // loop top's real now
+    Clock::time_point frame_deadline{}; // the cap's schedule
+    Clock::time_point last{};           // the game tick of the previous frame
+    Clock::time_point previous_end{};   // the previous frame's end (after warmup)
+    bool have_previous_end = false;
+    bool cached_hud_last = false;
+    double dt_sum = 0.0;
+    microseconds min_offset = microseconds::max(), max_offset = microseconds::min();
+    microseconds worst_spacing = microseconds::zero(); // largest |spacing - period| after warmup
+    microseconds worst_dt_error = microseconds::zero(); // largest |dt - period| after the lead settled
+    constexpr int kFrames = 1440; // 10 seconds
+    for (int frame = 0; frame < kFrames; ++frame) {
+        frame_deadline = app::next_frame_deadline(frame_deadline, real, period);
+        const bool early_frame = cached_hud_last && schedule.due(frame_deadline, kRefreshFps, false);
+        const auto lead_time = early_frame ? lead.lead(period) : microseconds(0);
+        // The loop's sleep: nothing runs between this frame's end and the wake.
+        const auto wake = std::max(real, frame_deadline - lead_time);
+        real = wake;
+        const bool early_wake = lead_time > microseconds(0) && wake < frame_deadline;
+        const auto tick = app::frame_tick(early_wake, frame_deadline, wake, last);
+        const auto dt_interval = duration_cast<microseconds>(tick - last);
+        const double dt = duration<double>(tick - last).count();
+        REQUIRE(dt > 0.0);
+        dt_sum += dt;
+        if (frame >= 200) {
+            const auto dt_error = dt_interval - period;
+            worst_dt_error = std::max(worst_dt_error, dt_error < microseconds::zero() ? -dt_error : dt_error);
+        }
+        last = tick;
+        // The cached HUD's routine refresh is due at the even tick; skipping is off, so it paints.
+        const bool repaint = schedule.due(tick, kRefreshFps, false);
+        if (repaint) schedule.painted(tick, kRefreshFps);
+        const auto work = base_work + (repaint ? repaint_extra : microseconds(0));
+        cached_hud_last = true;
+        lead.add(repaint ? app::RepaintLeadFrame::Routine : app::RepaintLeadFrame::Reused, work);
+        const auto end = wake + work;
+        real = end;
+        if (frame >= 200) {
+            const auto offset = duration_cast<microseconds>(end - frame_deadline);
+            min_offset = std::min(min_offset, offset);
+            max_offset = std::max(max_offset, offset);
+            if (have_previous_end) {
+                const auto spacing = duration_cast<microseconds>((end - previous_end) - period);
+                worst_spacing = std::max(worst_spacing, spacing < microseconds::zero() ? -spacing : spacing);
+            }
+            previous_end = end;
+            have_previous_end = true;
+        }
+    }
+    // The repaint's 3.5 ms extra is cut to the 3 ms lead: every frame ends within 0.5 ms of the others' deadlines.
+    CHECK(max_offset - min_offset <= microseconds(500));
+    CHECK(worst_spacing <= microseconds(500));
+    CHECK(worst_dt_error <= microseconds(100));
+    // dt adds up to the real time: the game clock stays on the deadlines and only the frame's own work follows it.
+    const auto game_elapsed = last - Clock::time_point{};
+    const auto real_elapsed = real - Clock::time_point{};
+    CHECK(game_elapsed <= real_elapsed);
+    CHECK(real_elapsed - game_elapsed <= period);
+    CHECK(std::abs(dt_sum - duration<double>(game_elapsed).count()) < 1e-6);
 }
