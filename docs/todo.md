@@ -903,6 +903,7 @@ The lists below name only what is still missing (checked against the registered 
 
 ## 3. UI
 
+- [ ] Chat tab switch: the switch frame's scroll (docs/unknowns.md "Chat output"). Measure it on a built client before choosing a scroll model.
 - [ ] The C++ spell windows' icons (`ui/spell_windows.cpp` `SpellIconCache`) read stock RoF2's 7 `spells01..07.tga`
   from `uifiles/default` only; the Lua packs' (`UiTextures::spell_icon`) take as many sheets as the UI's
   `A_SpellIcons` lists, so a server UI with more sheets shows its later icons in the packs only.
@@ -1082,7 +1083,7 @@ The lists below name only what is still missing (checked against the registered 
 - [x] Compiled plugins loaded as WebAssembly side modules (docs/web.md "Plugins").
 - [x] Add-on packages for a browser: `web-wasm32` in the manifest, `make_addon.py`, the library's header check and a
   server's files.
-- [ ] Add-on downloads in a browser, through the gateway. Until then a player has no way to install a plugin there.
+- [x] Add-on and server list downloads in a browser, through the gateway (docs/web.md "Downloads").
 - [ ] `-DHAILSTONE_M2=OFF` does not link (any platform to be checked): `actor_draw.cpp` and `actor_layers.cpp` call M2 functions.
 
 ## Isometric camera (docs/isometric.md)

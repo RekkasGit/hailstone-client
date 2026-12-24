@@ -4334,6 +4334,10 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
         if (binding == name)
             return static_cast<ui::lua::paint::Classes>(ui::lua::paint::kGame | ui::lua::paint::kMotion |
                                                         ui::lua::paint::kSpawnMotion);
+    // hs.Plugin(name) is the object of a plugin that has functions, and nil without one (Plugin then notes Volatile
+    // itself). The object's calls note what they draw (lua_ui_plugins.cpp call_plugin), so a window that calls one
+    // draws again only when the answer's keep is due.
+    if (binding == "Plugin") return kPure;
     // Not reads, though they are not in register_functions' kReads: each runs every frame as a window lays out or
     // takes the frame's request, and changes nothing another window reads.
     static constexpr std::string_view kPerFrame[] = {"SizeWindow", "HotBarFlushLayout", "WindowPlaced"};
@@ -4379,7 +4383,7 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
         "ExtensionListActions", "ExtensionPoints", "FindCategories", "FindNpcs", "FindPathShown", "FreeSocial",
         "GetNetworkStats", "HotBarActionSpec", "IconSelectionIcon", "IconSelectionIcons", "ItemDisplayCanTransfer",
         "ItemStats", "LuaComplete", "LuaSocial", "LuaSocialExport", "LuaSocialFace", "LuaSocialImport",
-        "LuaSocialRules", "MapNpcAt", "NameplateMeasureText", "Plugin", "PluginHasFunction", "PluginMenu",
+        "LuaSocialRules", "MapNpcAt", "NameplateMeasureText", "PluginHasFunction", "PluginMenu",
         "PluginOptions", "Scripts", "ServerManagementAddonTlos", "ServerManagementAvailable",
         "ServerManagementCanonicalCommandName", "SetItemKept", "SetItemSellMarked", "SetItemsKept",
         "SetItemsSellMarked", "SlashCommands", "SocialColors", "SocialEditorSocial", "SocialLine", "SpellBook",

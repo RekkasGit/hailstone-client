@@ -1053,7 +1053,7 @@ there are no entries. Missing the required permission still raises an error.
 | `ucs_status()` | — | `disabled` (Off or a command ban), `idle`, `offline`, `not joined`, `joining`, `full`, `unavailable` or `ready` for the [selected UCS channel](plugins.md#ucs-messages-between-players) |
 | `ucs_subscribe(topic, fn)` | `events` | `fn(sender, payload, topic)` runs on a script pulse for the given topic. Up to 16 topics per script. Pass nil to unsubscribe. Returns true or false and a reason |
 | `ucs_send(topic, payload)` | `chat` | send 1–180 printable ASCII bytes on the selected channel. Returns true on submission or false and a reason. Scripts only, as for `ucs_channel` and `ucs_subscribe` |
-| `ui_function(name, fn)` | `ui` | a function the script's windows call as `hs.Plugin("<script>").<name>(...)`. Not from a Lua social, nor `option` or `menu` |
+| `ui_function(name, fn [, opts])` | `ui` | a function the script's windows call as `hs.Plugin("<script>").<name>(...)`. `opts.keep` (seconds, 0.05 to 5): the answer may be shown that long before the window asks again; a window with a click on it draws live. Without it a window calls on every refresh. Not from a Lua social, nor `option` or `menu` |
 | `option{name, label, section, min, max, get, set}` | `ui` | an option in **Options > Addons**. Optional `section` groups options within the add-on. Omit it or use an empty string for General. A 0–1 range makes a switch. |
 | `menu(label, command)` | `ui` | an entry in the EQ menu's Plugins submenu that runs `command` |
 | `ui_contribution(record)` | `ui`, `extend` | adds or replaces a notice or disabled setting at a supported location. Returns a boolean. See [Adding to a pack's window](plugins.md#adding-to-a-packs-window) |
@@ -1236,6 +1236,7 @@ See [Unit Frame Manager](plugins.md#unit-frame-manager) for the descriptor forma
 | LabelText | (label, text) → — | |
 | BulletText | (text) → — | |
 | CalcTextSize | (text) → w, h | |
+| TextRows | (segments, width) → rows | the rows `stml.lua`'s wrap gives a parsed line at that width, in the font pushed now; draws nothing |
 | PushTextWrapPos | ([x=0]) → — | 0 = window edge |
 | PopTextWrapPos | () → — | |
 

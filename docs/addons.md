@@ -715,7 +715,7 @@ Only `github.com` links are taken. A download may end only on GitHub's own hosts
 - `release-assets.githubusercontent.com`
 
 The final address is checked before any of the body is used (libcurl's effective URL, WinHTTP's
-`WINHTTP_OPTION_URL`), and also when there is no body: an empty answer off those hosts is a failure. The hosts are in
+`WINHTTP_OPTION_URL`, in a browser the address the gateway names: docs/web.md "Downloads"), and also when there is no body: an empty answer off those hosts is a failure. The hosts are in
 one place, the link parser `core/addon_source.h`.
 
 ## Capabilities: the manifest's `caps` are a ceiling
@@ -895,7 +895,7 @@ animations/<name>/ an installed animation pack (Animation packs above), beside t
 
 Nothing is fetched when the system has no HTTPS (Linux and macOS without libcurl) or on test runs (`--frames`,
 `--bench`, `--screenshot`); the list still shows what is installed, a removal works, and the ceilings apply. The
-client sends nothing but the `Hailstone/<version>` User-Agent.
+client sends nothing but the `Hailstone/<version>` User-Agent (from a browser the gateway asks, as `Hailstone`).
 
 For screenshots: `test.login=addons` in `ui/settings/<pack>.txt` (in the Hailstone folder) opens the panel as the
 login screen first appears. In the Modern pack `test.addontab=store` (or `mine`) picks its tab.

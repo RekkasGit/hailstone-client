@@ -87,8 +87,12 @@ const watchdog = setTimeout(async () => {
 try {
     // 1. Start HTTP server
     const port = +(getArg('gateway-port') ?? await freePort());
-    const servePy = join(dirname(fileURLToPath(import.meta.url)), '..', 'serve.py');
-    serverProc = spawn('python3', [servePy, siteDir, '--port', String(port)], { stdio: 'ignore' });
+    const here = dirname(fileURLToPath(import.meta.url)), github = getArg('github');
+    const gateway = github ? [join(here, 'local_github.py'), resolve(github)] : [join(here, '..', 'serve.py')];
+    const startGateway = () => {
+        serverProc = spawn('python3', [...gateway, siteDir, '--port', String(port)], { stdio: ['ignore', github ? 2 : 'ignore', 'ignore'] });
+    };
+    startGateway();
 
     // Start Chromium
     tmpDir = await mkdtemp(join(tmpdir(), 'hailstone-'));
@@ -239,6 +243,11 @@ try {
         for (const type of ['mousePressed', 'mouseReleased'])
             await cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
     };
+    const pickThroughInput = async () => {
+        const { root } = await cdp.send('DOM.getDocument');
+        const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#folder' });
+        if (nodeId) await cdp.send('DOM.setFileInputFiles', { files: [gameDir], nodeId });
+    };
     if (hasFlag('handle')) {
         await cdp.send('Runtime.evaluate', { expression: `
             addEventListener('dragover', e => e.preventDefault());
@@ -250,9 +259,7 @@ try {
         await sleep(200);
         await pressButton('#choose-btn');
     } else {
-        const { root } = await cdp.send('DOM.getDocument');
-        const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#folder' });
-        if (nodeId) await cdp.send('DOM.setFileInputFiles', { files: [gameDir], nodeId });
+        await pickThroughInput();
     }
 
     // 4. Wait for frames
@@ -336,6 +343,8 @@ try {
             const { result } = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
             if (!value) evals.push(result.value ?? result.description);
         }
+        else if (what === 'args') extraArgs.splice(0, extraArgs.length, ...value.split(' ')); // for the next reload
+        else if (what === 'pick') await pickThroughInput();
         else if (what === 'button') await pressButton(value);
         else if (what === 'resize') { // WIDTH,HEIGHT of the page
             const [width, height] = value.split(',').map(Number);
@@ -346,7 +355,7 @@ try {
             await cdp.send('Runtime.evaluate', { expression: `window.hailstoneArgs = ${JSON.stringify(extraArgs)}` });
         }
         else if (what === 'gateway' && value === 'start') { // again, on the same port
-            serverProc = spawn('python3', [servePy, siteDir, '--port', String(port)], { stdio: 'ignore' });
+            startGateway();
             await sleep(1000);
         }
         else if (what === 'gateway') serverProc.kill(value === 'stop' ? 'SIGKILL' : value); // the network goes

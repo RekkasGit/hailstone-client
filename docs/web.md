@@ -3,8 +3,8 @@
 This is an experiment. It logs in and plays in Chromium on Linux, against a stock EQEmu server; no other browser or
 system has been tried. Tested with Emscripten 7.0.5. The whole client compiles to 32-bit WebAssembly with at most 4 GB of memory.
 
-Not there: the in-game browser window, headless boxes, updates and add-on downloads (they need
-libcurl; the site serves the version it has), and saved passwords (there is no system keyring).
+Not there: the in-game browser window, headless boxes, updates (the site serves the version it has), and saved
+passwords (there is no system keyring).
 
 ## What works
 
@@ -55,9 +55,9 @@ that Emscripten has `system/lib/wasmfs/backend.h`; without it the configure fail
 ## Plugins
 
 The client loads compiled plugins as WebAssembly side modules: `plugins/<name>/<name>.wasm` in its data folder, which
-is the browser's private storage. Consent, capabilities and server rules are the desktop's (docs/plugins.md). There is
-no way yet for a player to put one there: add-on downloads are missing, and the page has no upload. `drive.mjs --plugin`
-does it for tests.
+is the browser's private storage. Consent, capabilities and server rules are the desktop's (docs/plugins.md). A player
+gets them from **Add-ons** on the login screen ([Downloads](#downloads)). The page has no upload; `drive.mjs --plugin`
+puts a folder there for tests.
 
 The build makes the example and any plugin cloned into `plugins/` (`ninja -C build-web MQ2Example nms`). By hand:
 
@@ -138,6 +138,31 @@ same name and carries on. A closed page or socket is let go at once. When the ga
 are new, the server answers that it does not know the session, and the client says it was disconnected. Whoever knew
 the name could take the connection over, so it is never logged.
 
+## Downloads
+
+**Add-ons** and **Find servers** work as on the desktop (docs/addons.md): the same index, cards, checks and installs,
+into the browser's private storage. An add-on needs a package for `any` system (most scripts and interfaces) or for
+`web-wasm32` (a compiled plugin). Clearing the site's data in the browser removes them.
+
+A page may read another site's files only where that site allows it, and GitHub's release files do not. So
+`platform::http_get` (`src/platform/web/web_http.cpp`) asks the gateway: `GET /fetch?url=<address>`.
+
+- **GitHub alone.** The gateway fetches `https` addresses on the hosts `addon_download_allowed` names
+  (`src/core/addon_source.cpp`; a test holds the two lists together), without a port or user name, and checks each
+  redirect before it follows it. `--allow` is for the game's UDP and changes nothing here.
+- **For its own page alone.** The request carries the header `X-Hailstone-Fetch: 1`, which no link and no other site can
+  send. The answer is never a page: `application/octet-stream` with `nosniff`.
+- **The answer** has the body with `200` when GitHub gave one. Otherwise it is `502`. `X-Hailstone-Status` is GitHub's
+  status (`0`: none, and the body says why), and `X-Hailstone-Url` the address the redirects ended on. The client checks
+  that address again.
+- **Limits:** 8 downloads at once, 1 GB each, 30 seconds without a byte.
+- **What is trusted.** The client checks the signatures of the index and the manifest, and each package's size and
+  SHA-256, as for a direct download. So a faulty gateway cannot change a signed add-on. The page and the client come
+  from the same gateway, though: whoever runs it is trusted as a whole.
+- GitHub sees the gateway's address, not the player's.
+- Another web server in place of `web/serve.py` has no `/fetch`: the client then says that this page's server does not
+  fetch add-ons.
+
 ## How it fits together
 
 **Threads.** The program runs in a worker whose main loop never returns (`PROXY_TO_PTHREAD`). The worker draws into
@@ -194,8 +219,9 @@ Options:
 | `--shot <path>` | (none) | Write a PNG screenshot to this path. |
 | `--arg <word>` (repeated) | (none) | Extra command-line words for the client. |
 | `--keys <string>` | (none) | Characters; each is pressed and released with a 2 s gap. |
-| `--do <step>` (repeated) | (none) | After the frame rate: `wait:<seconds>`, `fps:<seconds>` (the frame rate meanwhile, in `stepRates`), `sound:<seconds>` (the loudest sample meanwhile, in `sound`), `gateway:stop` (ends the gateway), `gateway:start` (starts it again), `hide:<seconds>` (another tab in front; the frame rate meanwhile, in `evals`), `trace:<seconds>,<path>` (what Chromium's processes do, for ui.perfetto.dev), `resize:<w>,<h>`, `reload:<seconds>`, `button:<selector>` (on the page), `clipboard:<text>` (without one: its text, in `evals`), `eval:<JavaScript>` (its value, in `evals`), `click:<x>,<y>`, `rclick:<x>,<y>`, `drag:<x>,<y>,<x>,<y>` (right button), `wheel:<pixels>`, `text:<characters>`, `key:<name>`, `hold:<name>,<seconds>`, `ctrl:<letter>`, `shot:<path>`. |
+| `--do <step>` (repeated) | (none) | After the frame rate: `wait:<seconds>`, `fps:<seconds>` (the frame rate meanwhile, in `stepRates`), `sound:<seconds>` (the loudest sample meanwhile, in `sound`), `gateway:stop` (ends the gateway), `gateway:start` (starts it again), `hide:<seconds>` (another tab in front; the frame rate meanwhile, in `evals`), `trace:<seconds>,<path>` (what Chromium's processes do, for ui.perfetto.dev), `resize:<w>,<h>`, `reload:<seconds>`, `args:<words>` (the client's from the next reload on, a space between them), `pick:` (the game folder again, after a reload), `button:<selector>` (on the page), `clipboard:<text>` (without one: its text, in `evals`), `eval:<JavaScript>` (its value, in `evals`), `click:<x>,<y>`, `rclick:<x>,<y>`, `drag:<x>,<y>,<x>,<y>` (right button), `wheel:<pixels>`, `text:<characters>`, `key:<name>`, `hold:<name>,<seconds>`, `ctrl:<letter>`, `shot:<path>`. |
 | `--plugin <dir>` (repeated) | (none) | Copies the folder into the client's `plugins/` before it starts. |
+| `--github <dir>` | (none) | Folders in GitHub's place: `github.com/OWNER/REPO`'s newest release is `<dir>/OWNER/REPO/`, and every other address answers 404 (`web/tests/local_github.py`). |
 | `--handle` | off | Pick the folder as Chromium's folder dialog does, not through the file input. Headless Chromium cannot show the permission question that comes after a reload. |
 | `--dialog <n>` | `0` | Seconds the "leave the page?" question stays open before it is agreed to. |
 | `--gateway-port <n>` | a free one | The gateway's port. |

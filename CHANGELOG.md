@@ -2,6 +2,12 @@
 
 ## Unreleased
 - **Breath in the Cold** (Options, on by default): while snow falls or lies on the ground, and always in the frozen zones (Everfrost, Permafrost, Velious, Icefall Glacier, Valdeholm, Frostcrypt), people and creatures near you breathe out puffs of mist from the mouth, quicker when they run. The mist is the game's own, the one an ice blade gives off.
+- Chat: switching to a tab with many lines no longer makes the game stutter. The lines were laid out all at once, and once more a frame later; now only those in view are. Resizing a chat window is lighter too.
+- Scripts and add-ons: a window can be kept between refreshes now while it shows an add-on's data. `hailstone.ui_function(name, fn, { keep = 0.25 })` says that an answer may be shown for that many seconds (0.05 to 5) before the window that calls `hs.Plugin("<script>").<name>()` asks again. Without it, such a window draws on every refresh as before.
+- Steadier frames: with a frame cap, a frame that also refreshes the interface is presented on time instead of a few milliseconds late.
+- The interface no longer stops the game for 30 ms or more when its scripts' memory is cleaned up: the work is spread over many frames.
+- Vulkan: a lamp coming into range no longer makes one long frame. Its shadow is drawn over three frames, so it fades in two frames later.
+- Vulkan: indoor zones without water no longer hold memory for the sun's shadows (56 MB at the default quality, 224 MB at the highest), and more of the memory that a crowd needed goes back to the system once the crowd is gone.
 - Direct3D 12 (experimental): a display showing a box now draws the box's windows. They were left out, but still took the mouse where they would have been, so a drag there did not turn the camera.
 - Direct3D 12 (experimental): old-format ground with detail layers (Jaggedpine's, for example) no longer risks showing a neighbouring layer's texture along the layers' borders on some drivers.
 - Direct3D 12 (experimental): on a card short of memory for the light shadows, lamps now cast none instead of leaving everything in their shadow, and a character's look that fails to build is logged and built again.
@@ -19,7 +25,8 @@
 - Direct3D 12 (experimental): **Coarse Lamp Light** now works, as with Vulkan: in a lit view the light of the zone's lamps, torches and spells is worked out once per 2 x 1 or 2 x 2 pixels, while sunlight, its shadows and the textures stay sharp. With Vulkan in Freeport's temple it saves about 0.3 ms of GPU time a frame and 30 W. It needs MSAA off and a graphics card with variable-rate shading. With Direct3D 12 it switches on with less lamp light in view than with Vulkan, where it saves more.
 - Scripts and macros: `/itemtarget`, `${ItemTarget}` and `${GroundItemCount}` pick and count the items lying on the ground, and `/nav item [click]` walks to one and picks it up (the click needs the 'actions' permission).
 - Compiled plugins: `ui_icon` gives item icons too (`HAILSTONE_UI_ICON_ITEM`).
-- Browser build (experimental): the client can load compiled plugins built for it as WebAssembly. Add-ons can carry a package for it (`web-wasm32`). They cannot be installed from the page yet.
+- Browser build (experimental): the client can load compiled plugins built for it as WebAssembly. Add-ons can carry a package for it (`web-wasm32`).
+- Browser build (experimental): **Add-ons** and **Find servers** on the login screen work. Add-ons are downloaded from GitHub through the program that serves the page (`web/serve.py`), checked by the client and kept in the browser's storage.
 - The Achievements window works again on servers whose achievement list has a slip in it, such as two objectives with the same number. One such entry made the client refuse the whole list, and the window stayed empty. Odd entries are now shown or left out as the original client does.
 - When the client cannot read a server's achievement list, so that the Achievements window stays empty, the log now says why: which check failed, and at which category or achievement.
 - Large old-format zones load faster: their files are unpacked and read, and the zone is cut into the blocks it is drawn in, on up to four processor threads instead of one.
