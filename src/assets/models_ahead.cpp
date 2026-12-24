@@ -8,6 +8,7 @@
 #include "assets/character.h"
 #include "core/log.h"
 #include "core/zone_name.h"
+#include "platform/crash_log.h"
 #include "platform/thread_name.h"
 
 namespace hailstone::assets {
@@ -77,6 +78,7 @@ void ModelsAhead::start(std::shared_ptr<const CharacterLibrary> library, std::ve
     if (!library || codes.empty()) return;
     stopping_.store(false, std::memory_order_relaxed);
     thread_ = std::thread([this, library = std::move(library), codes = std::move(codes)] {
+        const platform::CrashStack crash_stack; // a report even when the stack runs out
         platform::name_thread("models ahead");
         for (const auto& code : codes) {
             held_.wait(true);

@@ -9,6 +9,7 @@
 
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "platform/crash_log.h"
 #include "platform/thread_name.h"
 
 namespace hailstone::app {
@@ -52,6 +53,7 @@ bool ZoneAhead::start(ZoneInputs inputs, const GameDir& game, render::ZoneRender
     job->zone = std::make_unique<PreparedZone>(pool);
     log::info("zone ahead: {} begun", job->inputs.zone);
     thread_ = std::thread([job, build, pool] {
+        const platform::CrashStack crash_stack; // a report even when the stack runs out
         platform::name_thread("zone loader");
         ZonePrepareHooks hooks;
         hooks.cancelled = [&job] { return job->dropped.load(std::memory_order_relaxed); };
