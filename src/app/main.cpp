@@ -52,6 +52,7 @@
 #include "game/option_commands.h"
 #if defined(__EMSCRIPTEN__)
 #include "core/program_thread.h"
+#include "platform/web/launcher_folder.h"
 #include "platform/web/picked_folder.h"
 #endif
 #include "render/actor_surface.h"
@@ -905,8 +906,12 @@ int main(int argc, char** argv) {
     core::set_program_thread();
     // The folder the player picked on the page (web/hailstone.js passes --game-dir /game).
     platform::mount_picked_folder("/game");
-    const bool kept = platform::mount_browser_storage("/data");
-    platform::use_data_dir("/data", kept ? "the browser's storage" : "in memory: this browser keeps nothing");
+    if (platform::mount_launcher_folder("/data")) {
+        platform::use_data_dir("/data", "the launcher's folder");
+    } else {
+        const bool kept = platform::mount_browser_storage("/data");
+        platform::use_data_dir("/data", kept ? "the browser's storage" : "in memory: this browser keeps nothing");
+    }
 #endif
     // An error that ends the run is shown in a dialog too (app/startup_error.h), but not in the test drives that stop
     // after some frames, which nobody is there to close.

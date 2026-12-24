@@ -52,6 +52,10 @@ hailstone/
                              the pre-game and loading screens, used unless the server's
                              servers/<profile>/assets/loadingbackgrounds/ has any (src/ui/screen_pictures.h); made beside
                              the UI packs, so under HAILSTONE_DATA_DIR it stays in the install's ui/
+  Hailstone(.exe, .app), program/, launcher.ini, launcher.run
+                             only in the package for a web browser (docs/web.md "The launcher"), in place of the binary and
+                             its libraries: the launcher, the page's files, its settings (the browser, the game folder)
+                             and the running one's address
   browser/                   the in-game browser's helper and CEF's files (docs/browser.md); replaced by an update
   hailstone.ini              the client's settings (core/config.h); a character in the world has its own (below)
   hailstone-windows.ini      Dear ImGui's own window positions outside the world (the login and character select

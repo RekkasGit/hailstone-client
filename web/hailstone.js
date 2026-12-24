@@ -5,6 +5,12 @@ const folderInput = document.getElementById('folder');
 const chooseBtn = document.getElementById('choose-btn');
 const playBtn = document.getElementById('play-btn');
 const fullscreenBox = document.getElementById('fullscreen');
+const pathForm = document.getElementById('path-form');
+
+// Served by Hailstone's launcher (web/launcher; docs/web.md "The launcher"): it reads the game folder and keeps the settings.
+const launcher = document.documentElement.hasAttribute('data-launcher');
+const again = launcher ? 'Close this window. To play again, start Hailstone again or reload the page.'
+                       : 'Reload the page to start it again.';
 
 let started = false;
 const lines = [];
@@ -37,8 +43,8 @@ function onAbort() {
 function onExit(code) {
     if (code !== 0) return onAbort();
     running = false;
-    statusEl.textContent = 'Hailstone has closed. Reload the page to start it again.';
-    chooseBtn.style.display = canvas.style.display = 'none';
+    statusEl.textContent = `Hailstone has closed. ${again}`;
+    for (const e of [chooseBtn, playBtn, pathForm, canvas]) e.style.display = 'none';
     document.getElementById('start-panel').style.display = 'flex';
 }
 
@@ -65,6 +71,7 @@ const forgotten = error => console.warn('The page remembers nothing here:', erro
 
 async function offerFolder() {
     fullscreenBox.checked = await recall('fullscreen') === true;
+    if (launcher) return;
     const folder = await recall('folder');
     if (!folder) return;
     playBtn.textContent = `Play with ${folder.name}`;
@@ -120,7 +127,80 @@ function refuse(error) {
     statusEl.textContent = `Could not open that folder: ${error.message}`;
 }
 
+// The launcher's answers. What it refuses it says in a sentence.
+async function ask(path, options = {}) {
+    let answer;
+    try {
+        answer = await fetch(path, { ...options, headers: { ...options.headers, 'X-Hailstone-Fetch': '1' } });
+    } catch {
+        throw new Error('Hailstone\'s launcher does not answer. Start Hailstone again.');
+    }
+    if (!answer.ok) throw new Error((await answer.text()).trim());
+    return answer;
+}
+
+let gameFolder = '';
+function showGameFolder({ game }) {
+    gameFolder = game;
+    playBtn.textContent = `Play with ${game}`;
+    playBtn.hidden = !game;
+    chooseBtn.textContent = game ? 'Choose another folder' : 'Choose folder';
+}
+
+// What the program reads of a picked file (src/platform/web/picked_folder.cpp): its size and slices of it.
+const launcherFile = ({ path, size }) => ({ path, file: { size, slice: (from, to) => ({ arrayBuffer: async () => {
+    to = Math.min(to, size);
+    if (from >= to) return new ArrayBuffer(0);
+    const answer = await ask('/game?path=' + encodeURIComponent(path), { headers: { Range: `bytes=${from}-${to - 1}` } });
+    return answer.arrayBuffer();
+} }) } });
+
+async function playWithLauncher() {
+    if (started) return;
+    enterFullscreen();
+    statusEl.textContent = 'Reading the folder...';
+    await play((await (await ask('/launcher/files')).json()).map(launcherFile));
+}
+
+if (launcher) {
+    const say = error => { statusEl.textContent = error.message; };
+    const take = async request => {
+        statusEl.textContent = '';
+        const before = gameFolder;
+        showGameFolder(await (await request).json());
+        if (gameFolder && gameFolder !== before) playBtn.focus();
+    };
+    pathForm.hidden = false;
+    playBtn.onclick = () => playWithLauncher().catch(say);
+    pathForm.addEventListener('submit', e => {
+        e.preventDefault();
+        take(ask('/launcher/game', { method: 'POST', body: document.getElementById('path').value })).catch(say);
+    });
+    take(ask('/launcher')).catch(say);
+    // The launcher ends when no page has this open any more.
+    const stayOpen = () => {
+        const socket = new WebSocket(location.origin.replace('http', 'ws') + '/alive');
+        socket.onclose = () => {
+            if (!started) statusEl.textContent = 'Hailstone\'s launcher is not running. Start Hailstone again.';
+            setTimeout(stayOpen, 1000);
+        };
+    };
+    stayOpen();
+}
+
 chooseBtn.addEventListener('click', async () => {
+    if (launcher) {
+        statusEl.textContent = 'Choose the folder in the window that opens.';
+        chooseBtn.disabled = true;
+        try {
+            showGameFolder(await (await ask('/launcher/pick', { method: 'POST' })).json());
+            statusEl.textContent = '';
+        } catch (error) {
+            statusEl.textContent = error.message;
+        }
+        chooseBtn.disabled = false;
+        return;
+    }
     if (!window.showDirectoryPicker) return folderInput.click();
     let folder;
     try {
@@ -184,6 +264,10 @@ async function play(files) {
         return false;
     }
     gl.getExtension('WEBGL_lose_context')?.loseContext();
+    if (!WebAssembly.Suspending) { // JSPI (docs/web.md "Threads")
+        statusEl.textContent = 'This browser is missing something Hailstone needs (JSPI). A current Chrome or Edge has it.';
+        return false;
+    }
 
     const pickedFiles = files.filter(({ path }) => path && !/[\n\t]/.test(path));
     if (!pickedFiles.some(({ path }) => /^eqgame\.exe$/i.test(path) || /\.s3d$/i.test(path))) {
@@ -238,6 +322,7 @@ async function play(files) {
         canvas,
         showFrame,
         pickedFiles,
+        launcher,
         noInitialRun: true,
         print,
         printErr,

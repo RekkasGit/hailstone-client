@@ -89,7 +89,15 @@ try {
     const port = +(getArg('gateway-port') ?? await freePort());
     const here = dirname(fileURLToPath(import.meta.url)), github = getArg('github');
     const gateway = github ? [join(here, 'local_github.py'), resolve(github)] : [join(here, '..', 'serve.py')];
+    const launcher = getArg('launcher'); // the launcher's program: its page and folders in place of web/serve.py's
+    let launcherAddress;
     const startGateway = () => {
+        if (launcher) {
+            serverProc = spawn(resolve(launcher), ['--no-browser', '--program', siteDir, '--data', resolve(getArg('data')), '--port', String(port),
+                ...(hasFlag('verbose') ? ['--verbose'] : [])], { stdio: ['ignore', 'pipe', 2] });
+            launcherAddress = new Promise(r => serverProc.stdout.once('data', text => r(String(text).trim())));
+            return;
+        }
         serverProc = spawn('python3', [...gateway, siteDir, '--port', String(port)], { stdio: ['ignore', github ? 2 : 'ignore', 'ignore'] });
     };
     startGateway();
@@ -208,7 +216,11 @@ try {
     // Navigate to the page
     const url = new URL(`http://127.0.0.1:${getArg('through') ?? port}/`); // --through: a proxy of the test's own
     if (zone) url.searchParams.set('zone', zone);
-    await cdp.send('Page.navigate', { url: url.href });
+    if (launcher) {
+        await cdp.send('Page.navigate', { url: await launcherAddress }); // lets the browser in, and goes on to the page
+        await sleep(1000);
+    }
+    if (!launcher || zone) await cdp.send('Page.navigate', { url: url.href });
 
     // Wait for page load
     await sleep(2000);
@@ -248,7 +260,18 @@ try {
         const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#folder' });
         if (nodeId) await cdp.send('DOM.setFileInputFiles', { files: [gameDir], nodeId });
     };
-    if (hasFlag('handle')) {
+    if (launcher) {
+        const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => {
+            if (${getArg('game') !== undefined}) { // else launcher.ini has it
+                document.getElementById('path').value = ${JSON.stringify(gameDir)};
+                document.getElementById('path-form').requestSubmit();
+            }
+            for (let i = 0; i < 100 && document.getElementById('play-btn').hidden; ++i) await new Promise(r => setTimeout(r, 50));
+            return document.getElementById('status').textContent;
+        })()` });
+        if (exceptionDetails || result.value) throw new Error('the launcher: ' + (result.value ?? exceptionDetails.text));
+        await pressButton('#play-btn');
+    } else if (hasFlag('handle')) {
         await cdp.send('Runtime.evaluate', { expression: `
             addEventListener('dragover', e => e.preventDefault());
             addEventListener('drop', e => { e.preventDefault(); window.dropped = e.dataTransfer.items[0].getAsFileSystemHandle(); });
