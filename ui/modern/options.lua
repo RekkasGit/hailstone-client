@@ -1141,6 +1141,8 @@ local function graphicsTab()
       "A fog bank on the ground past the edges of outdoor zones, so the world fades into mist at a zone line instead of ending; the far mountains rise out of it (modern lighting).")
     check("volumetric_clouds", "Volumetric Clouds",
       "Clouds with depth that drift with the wind, light with the sun and close over in a storm, in place of the painted cloud layer (modern lighting, open skies). Turn off if the frame rate drops outdoors.")
+    check("breath", "Breath in the Cold",
+      "While snow falls or lies on the ground, and always in frozen zones such as Everfrost and the Velious wastes, people and creatures near you breathe out puffs of mist, quicker when they run. Uses the actor particle density.")
     slider("tree_detail", "Tree Detail Distance", 50, 200, pct,
       "How far a texture pack's generated trees keep their full and middle detail. Lower is faster; further trees turn to simpler ones sooner.")
     check("ground_npcs", "Ground Floating NPCs",

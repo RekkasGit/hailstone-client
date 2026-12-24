@@ -1321,7 +1321,10 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
             if (id & WorldObjects::kObjectActorBit) return objects && bone == 0 && objects->object_transform(id, w);
             return actors->bone(id, bone, w);
         };
-        if (in_game && conn_) update_level_effects(*conn_);
+        if (in_game && conn_) {
+            update_level_effects(*conn_);
+            update_breath(*conn_, dt);
+        }
         actor_emitters_->update(dt, actor_emitter_list_, bones, eye,
                                 [actors](std::uint32_t id, std::string_view code, float& time) {
                                     return actors->playing(id, code, time);
@@ -1424,6 +1427,11 @@ void ClientApp::update_level_effects(net::GameConnection& conn) {
             if (m) world = *m;
             return m.has_value();
         });
+        actor_emitters_->set_breath_mouth([actors, points](std::uint32_t id, glm::mat4& world) {
+            const auto m = points->breath_mouth_world(actors, id);
+            if (m) world = *m;
+            return m.has_value();
+        });
         actor_emitters_->set_floor([this](const glm::vec3& p) -> std::optional<float> {
             return collision_ ? collision_->floor_below(p, 0.0f) : std::nullopt;
         });
@@ -1434,6 +1442,36 @@ void ClientApp::update_level_effects(net::GameConnection& conn) {
             actor_emitters_->start_effect({cue.spawn_id, cue.effect_id, cue.slot, cue.flag, spawn->second.particle_radius});
     }
     actor_emitters_->prune_effects([&conn](std::uint32_t id) { return conn.world().spawns.contains(id); });
+}
+
+void ClientApp::update_breath(net::GameConnection& conn, float dt) {
+    // Cold while snow falls (the look's falling share mostly snow) or lies on the ground, and in the cold zones in any
+    // weather (game::cold_zone); the puffs need the actor file's mist, and update_level_effects has set the spell
+    // points they hang from.
+    const auto& look = weather_look_;
+    const bool snowy = (look.precipitation > 0.002f && look.snowing >= 0.5f) || look.snow >= 0.5f;
+    const bool cold = breath_ && actor_emitters_ && actor_emitters_->has_breath() &&
+                      (snowy || game::cold_zone(conn.zone_info() ? conn.zone_info()->zone_short_name
+                                                                 : game::zone_short_name(conn.zone_id())));
+    breathers_.clear();
+    if (cold) {
+        // In first person the player's own body is not drawn, and its breath would be at the camera.
+        const std::uint32_t hidden = hidden_spawn();
+        for (const auto& [id, s] : conn.world().spawns) {
+            if (id == hidden || !game::breathing_now(s.body_type, s.is_corpse, s.stand_state)) continue;
+            const glm::vec3 at = s.display_valid ? s.display_position : s.position;
+            breathers_.push_back({id, at, glm::distance(at, camera_.position)});
+        }
+    }
+    for (const auto& breath : breathing_.step(dt, cold, breathers_)) {
+        const auto mouth = actor_emitters_->point_position(breath.id, ActorEmitters::kBreathPoint);
+        if (!mouth) continue; // not drawn, or a model without a mouth point
+        // No breath under water.
+        if (zone_ && !zone_->regions.empty() && zone_->regions.in_world(*mouth) &&
+            assets::is_water_type(zone_->regions.lookup(*mouth).flags & 0xff))
+            continue;
+        actor_emitters_->start_breath(breath.id, breath.strength);
+    }
 }
 
 void ClientApp::update_guide() {

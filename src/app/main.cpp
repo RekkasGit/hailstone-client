@@ -305,6 +305,7 @@ void usage() {
         "                     (0 cast, 2 impact) on every model every 3 s, on their spell points, at full\n"
         "                     density and opacity; --spell-id N plays it as EQ spell N (an M2 pack's\n"
         "                     [spell N] looks);\n"
+        "                     --breath: the models breathe out puffs as in the cold (display.breath)\n"
         "                     --armor-min-brightness P, --dye-boost P: display.armor_min_brightness (0..50)\n"
         "                     and display.dye_boost (0..100), percent, 0 off\n"
         "  --model-batch FILE pictures of an extension's looks: each job of FILE (m2races --images writes\n"
@@ -839,6 +840,8 @@ Options parse_args(int argc, char** argv) {
             } else if (arg("--spell-stage")) {
                 need(1);
                 o.model.spell_stage = std::atoi(argv[++i]);
+            } else if (arg("--breath")) {
+                o.model.breath = true;
             } else if (arg("--spell-id")) {
                 need(1);
                 o.model.spell_id = std::atoi(argv[++i]);
