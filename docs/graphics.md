@@ -1930,6 +1930,42 @@ The server can play an effect by its spellsnew.eff number on a spawn (OP_SpellEf
 - A timed entry's elapsed time stops at 2^32 − 1 ms and the entry is dropped (a deliberate change: the original's
   32-bit sum wraps, so an entry whose last stage starts near 2^32 stays for good).
 
+#### Particles: breath in the cold
+
+Hailstone's own (the original has nothing like it; `game/breath.h`, `ActorEmitters::start_breath`). While snow falls
+(the weather look's precipitation mostly snow) or lies on the ground (the look's lying snow at half or more), and in
+the cold zones in any weather, spawns near the camera breathe out a puff of mist from their mouth spell point
+(SPELLPOINT_MOUTH).
+
+- The cold zones (`game::kColdZones`), by the short name OP_NewZone gives, so the zones a server adds past the RoF2
+  table count too: everfrost, permafrost, crystal, iceclad, eastwastes, greatdivide, westwastes, cobaltscar, kael,
+  frozenshadow, velketor, icefall, valdeholm and frostcrypt, and Torment of Velious's eastwastestwo, greatdividetwo,
+  kaeltwo, frozenshadowtwo, velketortwo, crystaltwoa and crystaltwob.
+
+- The puff is the actor file's own cold mist, ActorEmittersNew.edd `cool_ice10` (else `cool_ice02`: the mist an ice
+  blade such as IT12316 gives off), copied and made into a 0.45 s burst. It blows out along the point's axis, rises a
+  little, spreads and fades over 1.6 s, and stays in the air where it was breathed out. Without either record in the
+  file there is no breath; nothing is shipped.
+- The nearest 16 within 80 units breathe, each with a rhythm of its own: each breath lasts anywhere from 3 to 5 s,
+  or 2.5 to 3.5 s while the spawn moves at 20 units a second or more, so none comes sooner than 2.5 s after the
+  last. Each breath has a strength
+  of its own, 0.55 to 1.35 and most near the middle, that scales its puff's opacity and particle count: now and then a
+  faint one or a deep one. A rhythm starts part way through a breath (by the spawn's id), so a crowd does not breathe
+  in step.
+- The puff starts at the mouth point, except on the classic human models: SPOffsets.ini lowers most human-sized
+  races' mouths (ERM -0.5, HIM -0.4, BAM -1) but has no [HUM] or [HUF], which leaves theirs at the head point's
+  height, too high for breath. Breath starts 0.45 (HUM) and 0.4 (HUF) lower on those, unless the ini sets their
+  ZOffset (`game::breath_mouth_drop`). Spell effects keep the point as it is. The Luclin models' mouths (on HEHEAD)
+  need nothing.
+- Humanoids (players too), giants, animals, monsters and dragons breathe (body types 1, 2, 4, 9, 10, 20, 21, 23, 26,
+  29 and 30); undead, constructs, elementals, summoned pets, plants and objects do not. Corpses, a spawn lying down
+  as in feign death (stand state 115, so a feigned death does not give itself away), a mouth under water,
+  a model without a mouth point and the player's own body in first person do not either.
+- The puffs are made at the actor particle density and opacity (none at density 0), keep a room of their own
+  (`ActorEmitters::kMaxPuffs`, 48) apart from the server's effects, and go with their spawn.
+- `display.breath` (Options, Breath in the Cold) turns it off. The model viewer's `--breath` makes its models breathe
+  as in the cold.
+
 #### Particles: procs get a cast stage
 
 Hailstone's own: a spell landing with no OP_BeginCast before it gets the cast stage at its source on its first
@@ -4857,6 +4893,7 @@ labels.
 | `display.relief` | 0, 1 | 1 | a texture pack's height maps drawn in relief (Ground Relief, "Relief"); modern only; switched at once; viewer `--no-relief` |
 | `display.zone_fog` | 0, 1 | 1 | fog bank on the ground past an outdoor zone's edge (Zone edge fog, Zone Edge Fog); modern only; viewer `--no-zone-fog` |
 | `display.volumetric_clouds` | 0, 1 | 1 | clouds marched through the air over plain skies, replacing the painted cloud layer and patches (Volumetric Clouds); modern only; viewer `--no-clouds` |
+| `display.breath` | 0, 1 | 1 | spawns near the camera breathe out puffs of mist while snow falls or lies ("Particles: breath in the cold"; Breath in the Cold); every lighting mode |
 | `display.infravision_strength` | 0 .. 100 | 100 | how far infravision raises the dark, percent of the original's (Infravision Strength); 0 as without it; every lighting mode |
 | `display.ultravision_strength` | 0 .. 100 | 100 | the same for ultravision (Ultravision Strength) |
 | `display.ambient_light` | 0 .. 100 | 100 | the fill light in the dark, percent (Ambient Light): the indoor and starlight ambient, the baked colour's rest indoors and by night, the special ambient, the characters' floor and the haze's colour in the dark (Modern lighting: ambient and baked lamp light); modern only |

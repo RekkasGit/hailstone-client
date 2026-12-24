@@ -17,6 +17,7 @@
 #include "app/debug_m2_creature.h"
 #include "app/debug_m2_item.h"
 #include "app/debug_m2_spell.h"
+#include "game/breath.h"
 #include "game/effect_hooks.h"
 #include "app/device_loss.h"
 #include "app/graphics_apply.h"
@@ -2794,6 +2795,10 @@ private:
     bool relief_ = true;
     // The modern sky's volumetric clouds (render/cloud_renderer.h); display.volumetric_clouds.
     bool volumetric_clouds_ = true;
+    // Hailstone: breath steaming in the cold (game/breath.h, update_breath); display.breath.
+    bool breath_ = true;
+    game::Breathing breathing_;
+    std::vector<game::Breather> breathers_; // update_breath's, kept so its memory is reused
     // The modern lighting's darkness controls, percent (100 as before, 0 none): the fill light in the dark
     // (render::daylight's ambient, the special ambient, the characters' floor and the haze; display.ambient_light) and
     // the baked colour's lamps' part (render::daylight's baked_lamps; display.baked_lamp_light, up to 300).
@@ -3053,6 +3058,8 @@ private:
     void update_scene_particles(float dt, bool in_game, bool pre_game, const glm::vec3& eye);
     // The server's level-up effects (OP_LevelAppearance): started on the spawns' spell points.
     void update_level_effects(net::GameConnection& conn);
+    // Breath in the cold (game/breath.h): the spawns near the camera breathe out puffs on their mouth points.
+    void update_breath(net::GameConnection& conn, float dt);
     game::ZoneLineTrigger& zone_line_ = player_step_.zone_line;
     game::ViewDistance view_;
     // The per-frame fog and scene light (CDisplay_UpdateSkyWeatherAndFog and SetFog), the player's light level

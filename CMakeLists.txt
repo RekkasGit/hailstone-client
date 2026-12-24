@@ -234,6 +234,7 @@ add_library(hailstone_runtime SHARED
   src/game/mechanics/remote_spawns.cpp
   src/game/nameplate_canvas.cpp
   src/game/object_collision.cpp
+  src/game/breath.cpp
   src/game/particles.cpp
   src/game/path_trail.cpp
   src/game/picking.cpp
@@ -2191,6 +2192,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/sky_test.cpp
     tests/clouds_test.cpp
     tests/sky_lut_test.cpp
+    tests/breath_test.cpp
     tests/particles_test.cpp
     tests/spell_effect_timers_test.cpp
     tests/wld_particles_test.cpp

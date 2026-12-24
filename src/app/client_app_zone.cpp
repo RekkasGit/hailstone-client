@@ -1335,6 +1335,7 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "horizon_hills") return horizon_hills_ ? 1 : 0;
     if (name == "relief") return relief_ ? 1 : 0;
     if (name == "volumetric_clouds") return volumetric_clouds_ ? 1 : 0;
+    if (name == "breath") return breath_ ? 1 : 0;
     // Hailstone: the modern lighting's darkness controls, percent (render::daylight's ambient and baked_lamps).
     if (name == "ambient_light") return ambient_light_;
     if (name == "baked_lamp_light") return baked_lamp_light_;
@@ -1464,6 +1465,13 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         // The modern sky's clouds marched through the air, or its painted layer and patches (render/sky_renderer.h).
         volumetric_clouds_ = value != 0;
         config_.set_bool("display.volumetric_clouds", volumetric_clouds_);
+        save_config_soon();
+        return true;
+    }
+    if (name == "breath") {
+        // Breath steaming in the cold (game/breath.h); off, the rhythms are dropped at the next frame.
+        breath_ = value != 0;
+        config_.set_bool("display.breath", breath_);
         save_config_soon();
         return true;
     }
