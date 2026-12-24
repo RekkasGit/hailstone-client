@@ -84,6 +84,8 @@ private:
     // `name` lower-cased into lower_scratch_, valid until the next call: the per-frame lookups make no string.
     const std::string& lowered(std::string_view name) const;
     void create_pipelines(const std::filesystem::path& shader_dir);
+    // Room for `vertices` vertices in `slot`'s buffer, grown if needed; null when it cannot be made.
+    ParticleVertex* room(std::uint32_t slot, std::uint32_t vertices);
 
     // Delegate before allocating, so a failed build runs the renderer's normal cleanup.
     ParticleRenderer(VkContext& vk, const GameDir& game);
@@ -107,6 +109,9 @@ private:
     std::array<std::uint32_t, VkContext::kFramesInFlight> set_version_{};
     std::array<Buffer, VkContext::kFramesInFlight> vertices_{};
     std::array<void*, VkContext::kFramesInFlight> mapped_{};
+    std::array<std::uint32_t, VkContext::kFramesInFlight> capacity_{}; // vertices
+    std::vector<Buffer> outgrown_; // replaced in draw(), given to VkContext::retire by upload_textures
+    bool grow_failed_ = false;     // a grown particle buffer could not be made; said once
     VkSampler sampler_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;

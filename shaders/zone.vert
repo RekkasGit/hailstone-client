@@ -61,7 +61,8 @@ layout(location = 4) out vec4 v_color;
 layout(location = 5) out vec4 v_color2;
 layout(location = 6) out vec3 v_normal;
 layout(location = 7) out float v_fog;
-layout(location = 8) out vec3 v_point; // the MPL point light term (in v_light; zone.frag's modern light)
+layout(location = 8) out vec3 v_point; // the MPL point light term (in v_light; zone.frag's modern light), or the
+                                       // classic detail layer's light for ground that reads its layers itself
 layout(location = 9) out vec3 v_rest;  // the position without the wind: the lights' shadow cubes are drawn so
 // x: an instanced model's placement's distance from the camera (its fades); yz: the ground's detail layers
 // (render/ground_layers.h), whole numbers that must not be interpolated.
@@ -95,6 +96,7 @@ float fog_factor(vec3 p) {
 
 const uint kFlagMultiPass = 4u; // add the lights.wld point lights (MPL path)
 const uint kModeWldDetail = 6u;  // a classic region's detail pass (zone.frag)
+const uint kGroundLayers = 16777216u; // the ground shows its detail layers itself (zone.frag)
 
 // Undo assets::octahedral_uv after signed normalized vertex fetch. instance_normal normalizes the result.
 vec3 zone_normal(vec2 p) {
@@ -138,6 +140,11 @@ void main() {
     v_point = (pc.tex2.z & kFlagMultiPass) != 0u ? in_light_or_sway.xyz : vec3(0.0);
     rgb += v_point;
     v_light = vec4(rgb, 1.0);
+    // The ground reads its detail layers itself: in the plain classic lighting the layers are lit with alpha 1 and no
+    // point lights (the old mode 6), so the ground pixel needs that light for them.
+    if ((pc.tex2.z & kGroundLayers) != 0u && scene.params.x <= 0.5 && scene.ambient.w <= 0.5)
+        v_point = classic_region_light(color.rgb, 1.0, n, scene.ambient.rgb, scene.special_ambient.rgb, scene.bounce.rgb,
+                                       scene.directional.rgb, scene.direction.xyz);
     vec4 sway = instance_sway(zone_sway(), in_row0, in_row1, in_normal_row0.w);
     vec3 p = scenery_position(position, scene.time.x) + wind_offset(position, sway, scene.wind, scene.time.x);
     if (pc.tex2.y == kModeWldDetail) {

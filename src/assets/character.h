@@ -12,6 +12,7 @@
 // Every vertex belongs to one node (0x36 vertex pieces) and is stored in that
 // node's space, so skinning is one bone matrix per vertex.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -775,15 +776,32 @@ private:
 std::shared_ptr<const game::AppearanceData> load_appearance_data(const GameDir& game);
 
 namespace detail {
+inline constexpr int kMaxResourceLevel = 7;
 struct TrackLoc {
     const wld::WldFile* wld = nullptr;
     wld::TrackRef ref{};
     bool halves_long = false; // its archive's CharacterArchive::halves_long_tracks
+    // The resource levels the name has a definition at, one bit each.
+    std::uint8_t levels = 0;
 };
 struct FragmentLoc {
     const wld::WldFile* first = nullptr;
     wld::Ref ref = 0;
+    // The resource levels the name has a definition at, one bit each.
+    std::uint8_t levels = 0;
     const wld::Fragment* fragment() const { return first ? first->at(ref) : nullptr; }
+};
+static_assert(sizeof(void*) != 8 || (sizeof(TrackLoc) == 24 && sizeof(FragmentLoc) == 16));
+
+// A clip's code, "L01", or with a Luclin take's fourth letter, "C01A".
+struct ClipCode {
+    std::array<char, 4> letters{}; // the fourth is 0 for a code of three
+    ClipCode() = default;
+    explicit ClipCode(std::string_view code) {
+        std::copy_n(code.begin(), std::min(code.size(), letters.size()), letters.begin());
+    }
+    std::string_view view() const { return {letters.data(), letters[3] ? std::size_t{4} : std::size_t{3}}; }
+    bool operator==(const ClipCode&) const = default;
 };
 
 // CharacterLibrary's name tables over a list of archives, built archive by archive in load order (see
@@ -796,7 +814,7 @@ struct CharacterTables {
     // Every actor definition by WLD and code, not only the one found ("WOL" in wol_v2_chr.wld -> its actor).
     std::map<std::pair<const wld::WldFile*, std::string>, FragmentLoc> actor_wlds;
     // Bone track name -> clip codes that animate it ("HUMPE_TRACK" -> L01, P01 ...).
-    std::unordered_map<std::string, std::vector<std::string>> clips_by_bone;
+    std::unordered_map<std::string, std::vector<ClipCode>> clips_by_bone;
     std::unordered_map<std::string, std::size_t> files; // lower-case name -> archive index
     // "HUMHE01_DMSPRITEDEF" -> the mesh fragment.
     std::unordered_map<std::string, FragmentLoc> meshes;
@@ -807,9 +825,6 @@ struct CharacterTables {
     // these, as the graphics DLL's by-name material resources do; consulted only on a miss above.
     std::unordered_map<std::string, FragmentLoc> other_materials;
     std::unordered_map<std::string, FragmentLoc> luclin_parts; // "IT1012"
-    // The resource levels each name of actors, luclin_parts, meshes and tracks has a definition at (one bit each).
-    std::unordered_map<std::string, std::uint64_t> actor_levels, part_levels, mesh_levels;
-    std::unordered_map<std::string_view, std::uint64_t> track_levels;
 
     // Adds the archive at `index` of the library's list, at resource `level`. With `base`, these tables go on from
     // base's (base's archives come first and these hold only what the new archives add or change): a name takes

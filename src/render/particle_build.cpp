@@ -37,6 +37,8 @@ float light_pool(float d2, float r) {
     return window * core * core / (core * core + d2);
 }
 
+constexpr std::uint32_t kMoteCells = 343;
+
 // Additive smoke (the Luclin chimneys' CSMOKE.DDS): light the smoke scatters, not light of its own; the modern
 // lighting lights it as the alpha-blended smoke, so it does not glow at night.
 bool scatters_light(std::string_view texture) {
@@ -49,6 +51,14 @@ bool scatters_light(std::string_view texture) {
 }
 
 } // namespace
+
+std::uint32_t grown_particle_vertices(std::uint32_t capacity, std::uint32_t needed) {
+    if (capacity >= needed) return capacity;
+    std::uint32_t grown = std::max(capacity, kFirstParticleVertices);
+    while (grown < needed && grown < ParticleStreamBuilder::kMaxVertices)
+        grown = std::min(grown * 2, ParticleStreamBuilder::kMaxVertices);
+    return grown;
+}
 
 // The modern light on a puff of smoke or dust at `p`, as the objects' shading (shaders/object.frag) without a normal:
 // the sky and the ground ambient mixed as for a surface facing a little up, 0.3 of the sun's or moon's light, the
@@ -132,8 +142,9 @@ ParticleHaze haze_at(const SceneLighting& l, const glm::vec3& p) {
 }
 
 std::uint32_t ParticleStreamBuilder::build(const ParticleStreamScene& s, const game::ParticleSystem& particles,
-                                           const Look& look_up, ParticleVertex* out,
+                                           const Look& look_up, const Room& room,
                                            std::vector<ParticleBatch>& batches) {
+    ParticleVertex* out = nullptr;
     const glm::mat4& view_proj = s.view_proj;
     const glm::mat4& view = s.view;
     const float glow = s.glow;
@@ -282,6 +293,11 @@ std::uint32_t ParticleStreamBuilder::build(const ParticleStreamScene& s, const g
         });
         std::erase_if(order, [](const OrderItem& item) { return item.emitter == kUnwritten; });
         keep_nearest_back_to_front(order, kMaxVertices / 6);
+        const std::uint32_t needed = static_cast<std::uint32_t>(
+            std::min(order.size() * 6 + (motes ? std::size_t{kMoteCells * 6} : 0), std::size_t{kMaxVertices}));
+        if (needed == 0) return 0;
+        out = room(needed);
+        if (!out) return 0;
         // Light sources stay unlit; the haze takes away their light. Smoke and dust are lit and hazed. Each
         // definition's look and lit flag first, here; then every item's quad at its own place, on the workers.
         std::vector<std::int8_t>& lit_by_definition = lit_by_definition_;
@@ -328,7 +344,7 @@ std::uint32_t ParticleStreamBuilder::build(const ParticleStreamScene& s, const g
             // edge of the neighbourhood. Real particles always get room first.
             const auto origin = glm::floor(camera / 6.0f);
             const float t = modern->time.x * (6.2831853f / 1024.0f);
-            for (unsigned i = 0; i < 343 && count + 6 <= kMaxVertices; ++i) {
+            for (unsigned i = 0; i < kMoteCells && count + 6 <= kMaxVertices; ++i) {
                 const auto cell = origin + glm::vec3(i % 7, (i / 7) % 7, i / 49) - 3.0f;
                 const auto seed = glm::fract(glm::vec3(glm::dot(cell, glm::vec3(0.13f, 0.53f, 0.39f)),
                                                         glm::dot(cell, glm::vec3(0.44f, 0.29f, 0.17f)),
@@ -371,8 +387,8 @@ std::uint32_t ParticleStreamBuilder::build(const ParticleStreamScene& s, const g
             }
         });
         for (std::size_t ei = 0; ei < emitters.size(); ++ei) {
-            const std::uint32_t room = (kMaxVertices - count) / 6;
-            quads[ei] = std::min(quads[ei], room);
+            const std::uint32_t free_quads = (kMaxVertices - count) / 6;
+            quads[ei] = std::min(quads[ei], free_quads);
             if (quads[ei] == 0) continue;
             firsts[ei] = count;
             // The DLL's particle render state (FUN_1009eec0(5)) turns depth writes off for every emitter, +0x64 or
@@ -380,6 +396,12 @@ std::uint32_t ParticleStreamBuilder::build(const ParticleStreamScene& s, const g
             // write depth: not copied).
             batches.push_back({count, quads[ei] * 6, definitions[emitters[ei].definition].additive ? 1 : 0});
             count += quads[ei] * 6;
+        }
+        if (count == 0) return 0;
+        out = room(count);
+        if (!out) {
+            batches.clear();
+            return 0;
         }
         core::parallel_for_nested(emitters.size(), kEmitterGrain, [&](std::size_t begin, std::size_t end) {
             for (std::size_t ei = begin; ei < end; ++ei) {

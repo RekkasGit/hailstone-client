@@ -506,7 +506,8 @@ public:
     static WldFile deferred(std::function<std::vector<std::byte>()> loader, std::string label);
     // A loader returning mapped bytes lets decoded tracks, and models built from them, keep encoded views.
     static WldFile deferred(std::function<ImmutableFileBytes()> loader, std::string label);
-    using IndexVisitor = std::function<void(Ref, std::uint32_t, const std::string&, const TrackRef*)>;
+    // A name view lives as long as the WLD; for a deferred one, as long as any copy of it.
+    using IndexVisitor = std::function<void(Ref, std::uint32_t, std::string_view, const TrackRef*)>;
     // Only successfully decoded named character resource types (0x13, 0x14, 0x30, 0x36), in fragment order.
     void visit_character_index(const IndexVisitor& visitor) const;
     bool materialized() const;

@@ -758,10 +758,12 @@ struct WldFile::Deferred {
     struct Entry {
         Ref ref;
         std::uint32_t type;
-        std::string name;
+        std::uint32_t name_at;
+        std::uint32_t name_size;
         TrackRef track{};
     };
     std::vector<Entry> entries;
+    std::string names; // the entries' names, one behind the other
     std::function<ImmutableFileBytes()> loader;
     mutable std::mutex mutex;
     std::unique_ptr<WldFile> parsed;
@@ -934,16 +936,22 @@ WldFile WldFile::deferred(std::function<ImmutableFileBytes()> loader, std::strin
     out.unknown_ = std::move(parsed.unknown_);
     out.deferred_ = std::make_shared<Deferred>();
     out.deferred_->loader = std::move(loader);
-    parsed.visit_character_index([&](Ref ref, std::uint32_t type, const std::string& name, const TrackRef* track) {
-        out.deferred_->entries.push_back({ref, type, name, track ? *track : TrackRef{}});
+    parsed.visit_character_index([&](Ref ref, std::uint32_t type, std::string_view name, const TrackRef* track) {
+        const auto name_at = static_cast<std::uint32_t>(out.deferred_->names.size());
+        out.deferred_->names.append(name);
+        out.deferred_->entries.push_back(
+            {ref, type, name_at, static_cast<std::uint32_t>(name.size()), track ? *track : TrackRef{}});
     });
+    out.deferred_->entries.shrink_to_fit();
+    out.deferred_->names.shrink_to_fit();
     return out;
 }
 
 void WldFile::visit_character_index(const IndexVisitor& visitor) const {
     if (deferred_) {
+        const std::string_view names = deferred_->names;
         for (const auto& e : deferred_->entries)
-            visitor(e.ref, e.type, e.name, e.type == 0x13 ? &e.track : nullptr);
+            visitor(e.ref, e.type, names.substr(e.name_at, e.name_size), e.type == 0x13 ? &e.track : nullptr);
         return;
     }
     for (std::size_t i = 0; i < fragments_.size(); ++i) {
@@ -1011,8 +1019,7 @@ const Fragment* WldFile::find(std::string_view name) const {
 std::size_t WldFile::retained_bytes() const {
     if (deferred_) {
         std::lock_guard lock(deferred_->mutex);
-        std::size_t bytes = deferred_->entries.size() * sizeof(Deferred::Entry);
-        for (const auto& e : deferred_->entries) bytes += e.name.size();
+        std::size_t bytes = deferred_->entries.size() * sizeof(Deferred::Entry) + deferred_->names.size();
         if (deferred_->parsed) bytes += deferred_->parsed->retained_bytes();
         return bytes;
     }

@@ -484,6 +484,20 @@ void ClientApp::begin_zone_settle() {
     loading_view_.progress = 0.5f;
 }
 
+namespace {
+// Hands the load's free heap pages back after the loading screen's last picture is drawn. It holds the heap's locks
+// for some milliseconds: nobody sees that here, while the loading screen still covers the world.
+void return_load_memory() {
+    const core::profile::Zone timed("return free memory");
+    const auto before = platform::resident_memory().value_or(0) >> 20;
+    const auto start = std::chrono::steady_clock::now();
+    platform::return_free_memory();
+    const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
+    log::info("free memory returned in {:.0f} ms: {} MiB resident, {} before", took.count(),
+              platform::resident_memory().value_or(0) >> 20, before);
+}
+} // namespace
+
 // After each frame drawn behind the loading screen: what it left undone, and whether the loading screen can go.
 void ClientApp::update_zone_settle() {
     if (!zone_settling()) return;
@@ -548,6 +562,11 @@ void ClientApp::update_zone_settle() {
         log::info("memory EQG sources: {} meshes, {} unique geometry sets {:.2f} MiB",
                   caches.eqg_mesh_files, caches.eqg_geometry_sets, double(caches.eqg_geometry_bytes) / mib);
     }
+    // The loading screen's larger room for decoded character files goes first, then all the load left free goes back
+    // to the system. Here, as it holds the heap's locks for some milliseconds: nobody sees them behind the loading
+    // screen.
+    update_character_file_room();
+    return_load_memory();
     loading_since_.reset();
     // The zone-in clocks (the input script's, the test drivers') start as the world shows.
     zone_entered_ = now;

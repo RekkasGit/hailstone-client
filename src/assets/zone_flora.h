@@ -286,7 +286,8 @@ public:
               std::unordered_map<std::string, std::size_t>* by_texture = nullptr, const FloraCover& extra = {},
               bool with_land = true) const;
 
-    // A ground triangle that may grow plants (or a piece of a large one).
+    // A ground triangle that may grow plants (or a piece of a large one): put together on read from the grower's
+    // shared corners and stored pieces.
     struct Piece {
         glm::vec3 p[3];
         glm::vec2 uv[3];

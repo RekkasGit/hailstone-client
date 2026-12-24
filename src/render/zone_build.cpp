@@ -335,7 +335,7 @@ struct MaterialKey {
     std::uint32_t instanced = 0; // an instanced model's number + 1 (ZoneRenderer::Draw::instanced)
     bool distant = false;        // the land round the zone (render/horizon.h)
     bool land_splat = false;     // ZoneRenderer::Draw::land_splat
-    bool in_ground = false;      // ZoneDraw::in_ground
+    bool in_ground = false;      // with options.ground_layers, only reserves the layer texture's slot (no draw)
     bool operator<(const MaterialKey& o) const {
         return std::tie(blend, eqg, two_sided, front_ccw, frames, delay, multipass, effect, liquid, flame, lod,
                         instanced, distant, land_splat, in_ground) <
@@ -530,6 +530,19 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             for (const auto& batch : batches) {
                 const auto& l = m.detail_layers[batch.layer];
                 if (l.texture.empty()) continue;
+                assets::Material look;
+                look.name = m.name;
+                look.frames = {l.texture};
+                look.two_sided = m.two_sided;
+                look.eqg_shader = assets::EqgShader::WldDetail;
+                MaterialKey key{look.frames, 0, look.blend, look.two_sided, mesh.front_ccw, look.eqg_shader, false, {}};
+                key.in_ground = details.in_ground;
+                if (details.in_ground) {
+                    // The ground reads this layer itself: keep its key only so its texture gets a slot.
+                    looks.try_emplace(key, look);
+                    by_material[key];
+                    continue;
+                }
                 std::unordered_map<std::uint32_t, std::uint32_t> copy; // mesh vertex -> its vertex in this batch
                 std::vector<std::uint32_t> tris;
                 tris.reserve(batch.indices.size());
@@ -546,13 +559,6 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                     }
                     tris.push_back(it->second);
                 }
-                assets::Material look;
-                look.name = m.name;
-                look.frames = {l.texture};
-                look.two_sided = m.two_sided;
-                look.eqg_shader = assets::EqgShader::WldDetail;
-                MaterialKey key{look.frames, 0, look.blend, look.two_sided, mesh.front_ccw, look.eqg_shader, false, {}};
-                key.in_ground = details.in_ground;
                 looks.try_emplace(key, look);
                 auto& out = by_material[key];
                 out.insert(out.end(), tris.begin(), tris.end());
@@ -658,7 +664,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         return last_block;
     };
     // `instanced`: an instanced model's number + 1, its mesh appended to model_vertices untransformed.
-    std::set<MaterialKey> layered_grounds; // ZoneDraw::ground_layers
+    std::map<MaterialKey, std::set<std::string>> layered_grounds; // ZoneDraw::ground_layers, with the layers' textures
     auto append = [&](const assets::Mesh& mesh, const glm::mat4& transform, const std::vector<std::uint32_t>& colors,
                       bool region, bool plant, const std::vector<std::uint8_t>* liquid = nullptr,
                       std::uint32_t instanced = 0, const TerrainLevels* terrain = nullptr) {
@@ -758,6 +764,12 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             if (region && empty_tile_overlay(zone, m)) continue;
             if (!instanced && static_cast<Pass>(state.pass) == Pass::Blended &&
                 (alpha_bases.empty() || alpha_bases.back() != base)) alpha_bases.push_back(base);
+            const MaterialDetails& material_details = details.materials[part.material];
+            const bool ground_shows_layers = !details.triangles.empty() && material_details.in_ground;
+            std::set<std::string> shown_layers;
+            if (ground_shows_layers)
+                for (const std::size_t b : material_details.order)
+                    shown_layers.insert(m.detail_layers[material_details.batches[b].layer].texture);
             MaterialKey key{m.frames, m.frame_delay_ms, m.blend, m.two_sided, mesh.front_ccw, m.eqg_shader,
                             region && options.multipass_lighting && has_mpl_triple(mesh, m),
                             mode_of(m.eqg_shader) == kWater ? assets::eqg::water_material_key(m.effect) : effect_key(m.effect)};
@@ -799,8 +811,8 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
                     key.liquid = kind;
                     batch = &out_by_material[key];
                     looks.try_emplace(key, m);
-                    layered = !details.triangles.empty() && details.materials[part.material].in_ground;
-                    if (layered) layered_grounds.insert(key);
+                    layered = ground_shows_layers;
+                    if (layered) layered_grounds[key].insert(shown_layers.begin(), shown_layers.end());
                     ground_list = terrain && kind == 0 && m.blend == assets::BlendMode::Opaque ? &ground_lists[key] : nullptr;
                     land_use = region && (kind != 0 || m.blend == assets::BlendMode::Opaque)
                                    ? &horizon_uses[key] : nullptr;
@@ -1103,7 +1115,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         log::info("multi-pass lighting: {} lights reach {} zone vertices", zone.lights.size(), lit_vertices);
     if (liquid_triangles) log::info("zone renderer: {} water and lava surface triangles", liquid_triangles);
     if (detail_triangles) log::info("zone renderer: {} detail texture triangles", detail_triangles);
-    if (options.ground_layers && detail_triangles)
+    if (options.ground_layers && (prep.ground_layers.size() > 1 || layers_kept_drawn > 0))
         log::info("zone renderer: {} detail layer batches shown by the ground itself, {} materials keep them drawn",
                   prep.ground_layers.size() - 1, layers_kept_drawn);
     zone_build_mark("mesh loop done", prep.started);
@@ -1792,6 +1804,8 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
     std::vector<std::uint32_t> indices;
     std::vector<GroundList*> ground_of; // Draw::ground
     std::unordered_map<std::string, std::uint32_t> layer_slots; // the layers' textures (prep.ground_layers)
+    // Each fill's layer textures, beside prep.draws (the sets live in layered_grounds).
+    std::vector<const std::set<std::string>*> draw_layer_names;
     for (auto& [key, list] : by_material) {
         if (cancelled()) return false; // (each material may decode its textures)
         const assets::Material& look = looks.at(key);
@@ -1806,7 +1820,6 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         d.land_trees = key.instanced != 0 && models[key.instanced - 1].land_trees;
         d.land_splat = key.land_splat;
         d.ground_layers = layered_grounds.contains(key);
-        d.in_ground = key.in_ground;
         MaterialState st = material_state(look);
         d.mode = mode_of(look.eqg_shader);
         const auto& e = look.effect;
@@ -1831,7 +1844,11 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             }
             d.extra_slots[i] = slot_for(look, e.textures[i], false);
         }
-        if (d.in_ground) layer_slots[key.frames.front()] = d.frame_slots.front();
+        if (key.in_ground) {
+            // The ground reads its layers itself: no draw, only the texture's slot in the layer table.
+            layer_slots[key.frames.front()] = d.frame_slots.front();
+            continue;
+        }
         d.slide = e.slide;
         if (d.mode == kClassic) {
             // The surface maps of the opaque, Alpha and Chroma classes (the modern lighting's): the normal map in
@@ -1922,10 +1939,17 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             d.index_count = static_cast<std::uint32_t>(list.size());
         }
         indices.insert(indices.end(), list.begin(), list.end());
+        const std::set<std::string>* layer_names = nullptr;
+        if (const auto layered = layered_grounds.find(key); layered != layered_grounds.end())
+            layer_names = &layered->second;
         prep.draws.push_back(std::move(d));
+        draw_layer_names.push_back(layer_names);
     }
     for (std::size_t i = 1; i < prep.ground_layers.size(); ++i)
         prep.ground_layers[i].slot = layer_slots.at(layer_textures[i]);
+    for (std::size_t i = 0; i < prep.draws.size(); ++i)
+        if (const std::set<std::string>* names = draw_layer_names[i])
+            for (const std::string& name : *names) prep.draws[i].layer_slots.push_back(layer_slots.at(name));
     if (prep.streaming) {
         auto& stream = *prep.streaming;
         stream.limit = limit;

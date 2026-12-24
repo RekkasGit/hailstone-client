@@ -207,6 +207,9 @@ public:
     // instead, for good on some desktops: render/swapchain_size.h).
     VkExtent2D swapchain_made_for() const { return made_for_; }
     void invalidate_hud_cache() { hud_cache_valid_ = false; }
+    // Whether the zone shown has water, which reads begin_translucent's colour copy; without it the copy is not kept.
+    // Taken up by the next begin_frame_commands. On until told otherwise.
+    void set_water_copy(bool wanted) { water_copy_wanted_ = wanted; }
     virtual bool begin_hud_cache(const FrameInfo& frame);
     virtual void end_hud_cache(const FrameInfo& frame);
     virtual void composite_hud_cache(const FrameInfo& frame);
@@ -618,6 +621,7 @@ private:
     void release_old_swapchains();
     void consume_acquires(std::uint32_t slot, bool generated);
     void create_scene_targets();
+    void create_water_copy();
     void create_bloom_targets(bool full);
     void destroy_scene_targets();
     void create_post_pipeline(const std::filesystem::path& shader_dir);
@@ -885,6 +889,8 @@ private:
     glm::vec2 jitter_ndc_{0.0f}; // the same in NDC (projection_jitter)
     Image water_color_; // begin_translucent's copies: the scene's colour,
     Image water_depth_; // and its depth (sample 0)
+    bool water_copy_full_ = false; // water_color_ has the scene's size, not one texel
+    bool water_copy_wanted_ = true; // set_water_copy's, taken up by the next begin_frame_commands
     Image zone_light_;  // zone_light_pass's target, where it can run (zone_light_image)
     std::uint64_t scene_targets_made_ = 0;
     bool zone_light_wanted() const;
