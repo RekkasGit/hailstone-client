@@ -66,6 +66,17 @@ em++ -std=c++20 -O2 -fPIC -fvisibility=hidden -pthread -fwasm-exceptions -msimd1
   -sSIDE_MODULE=1 my_plugin.cpp -o my_plugin.wasm
 ```
 
+A plugin in a repository of its own needs only the client's toolchain file, with Emscripten's `emsdk_env.sh` read:
+
+```sh
+cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE=../hailstone-client/cmake/toolchains/web-plugin.cmake
+```
+
+It sets the flags below, names the library `<name>.wasm` and stops when the SDK is not the client's version
+(`cmake/Emscripten.version`). `tools/make_addon.py --platform web-wasm32=<folder>` packs the result beside the other
+platforms' (docs/addons.md). In a server's files a plugin for the browser goes in `plugins/web-wasm32/`.
+
 - **The same Emscripten.** A plugin has no C or C++ library of its own; it uses the client's. `HAILSTONE_PLUGIN` exports
   the version it was built with, and the client refuses any version but its own.
 - **`-pthread` and `-fwasm-exceptions`** are the client's too. Without the first the plugin does not load.
@@ -79,7 +90,8 @@ em++ -std=c++20 -O2 -fPIC -fvisibility=hidden -pthread -fwasm-exceptions -msimd1
 
 How it is built: the client links with `-sMAIN_MODULE=1`, which keeps all of the C and C++ libraries in for plugins not
 known at the build. Emscripten calls this experimental together with threads. `src/platform/web/plugin_loading.js`
-replaces two of its functions; read it before moving to another Emscripten, then run:
+replaces two of its functions; read it before moving to another Emscripten. Then change `cmake/Emscripten.version`,
+release the plugins again (a client of the new version refuses the old packages) and run:
 
 ```sh
 web/tests/plugins.sh build-web --gpu --game <game folder> --arg --host --arg <test server> ...

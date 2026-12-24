@@ -3,7 +3,7 @@
 ## Unreleased
 - Scripts and macros: `/itemtarget`, `${ItemTarget}` and `${GroundItemCount}` pick and count the items lying on the ground, and `/nav item [click]` walks to one and picks it up (the click needs the 'actions' permission).
 - Compiled plugins: `ui_icon` gives item icons too (`HAILSTONE_UI_ICON_ITEM`).
-- Browser build (experimental): the client can load compiled plugins built for it as WebAssembly. They cannot be installed from the page yet.
+- Browser build (experimental): the client can load compiled plugins built for it as WebAssembly. Add-ons can carry a package for it (`web-wasm32`). They cannot be installed from the page yet.
 - The Achievements window works again on servers whose achievement list has a slip in it, such as two objectives with the same number. One such entry made the client refuse the whole list, and the window stayed empty. Odd entries are now shown or left out as the original client does.
 - When the client cannot read a server's achievement list, so that the Achievements window stays empty, the log now says why: which check failed, and at which category or achievement.
 - Large old-format zones load faster: their files are unpacked and read, and the zone is cut into the blocks it is drawn in, on up to four processor threads instead of one.

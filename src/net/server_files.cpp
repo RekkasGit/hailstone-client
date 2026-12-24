@@ -12,6 +12,7 @@
 #include <system_error>
 
 #include "core/atomic_file.h"
+#include "core/binary_header.h"
 #include "core/file_writer.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
@@ -35,19 +36,19 @@ std::string lower(std::string_view s) {
 constexpr std::array kRefused{".exe", ".dll", ".so",  ".dylib", ".com", ".bat", ".cmd", ".ps1", ".sh", ".asi",
                               ".flt", ".lua", ".py",  ".js",    ".vbs", ".scr", ".msi", ".jar", ".app"};
 constexpr std::array kLibraries{".dll", ".so", ".dylib"};
-constexpr std::array kPlatforms{"windows-x64", "windows-arm64", "linux-x64", "linux-arm64", "macos-x64", "macos-arm64"};
+constexpr std::array kPlatforms{"windows-x64", "windows-arm64", "linux-x64",  "linux-arm64",
+                                "macos-x64",   "macos-arm64",   "web-wasm32"};
 
 #if defined(_WIN32)
-constexpr std::string_view kLibrary = ".dll";
 #define HAILSTONE_OS "windows"
 #elif defined(__APPLE__)
-constexpr std::string_view kLibrary = ".dylib";
 #define HAILSTONE_OS "macos"
 #else
-constexpr std::string_view kLibrary = ".so";
 #define HAILSTONE_OS "linux"
 #endif
-#if defined(__aarch64__) || defined(_M_ARM64)
+#if defined(__EMSCRIPTEN__)
+constexpr std::string_view kPlatform = "web-wasm32";
+#elif defined(__aarch64__) || defined(_M_ARM64)
 constexpr std::string_view kPlatform = HAILSTONE_OS "-arm64";
 #else
 constexpr std::string_view kPlatform = HAILSTONE_OS "-x64";
@@ -177,7 +178,8 @@ bool is_safe_file_path_shape(std::string_view path) { return is_safe_path_shape(
 
 std::string_view plugin_platform() { return kPlatform; }
 
-std::optional<std::string> server_file_destination(std::string_view path, bool* other_platform) {
+std::optional<std::string> server_file_destination(std::string_view path, bool* other_platform,
+                                                   std::string_view platform) {
     if (other_platform) *other_platform = false;
     if (!is_safe_path_shape(path)) return std::nullopt;
     std::string low = lower(path);
@@ -194,14 +196,16 @@ std::optional<std::string> server_file_destination(std::string_view path, bool* 
         std::string folder = lower(rest.substr(0, rest.find('/')));
         if (rest.find('/') != std::string::npos &&
             std::find(kPlatforms.begin(), kPlatforms.end(), std::string_view(folder)) != kPlatforms.end()) {
-            if (folder != kPlatform) {
+            if (folder != platform) {
                 if (other_platform) *other_platform = true;
                 return std::nullopt;
             }
             rest.erase(0, folder.size() + 1);
         }
+        // A .wasm is a library only in the browser build; elsewhere it is data, as it always was.
+        const std::string_view library = plugin_extension(platform);
+        if (name.size() > library.size() && !library.empty() && name.ends_with(library)) return "plugins/" + rest;
         if (std::string_view lib = ext_in(name, kLibraries); !lib.empty()) {
-            if (lib == kLibrary) return "plugins/" + rest;
             if (other_platform) *other_platform = true;
             return std::nullopt;
         }

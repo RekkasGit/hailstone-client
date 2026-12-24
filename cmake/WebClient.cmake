@@ -4,6 +4,13 @@ set(emscripten_wasmfs "${EMSCRIPTEN_ROOT_PATH}/system/lib/wasmfs")
 if(NOT EXISTS "${emscripten_wasmfs}/backend.h")
   message(FATAL_ERROR "This Emscripten has no system/lib/wasmfs/backend.h, which the game folder needs (tested with 7.0.5)")
 endif()
+# A plugin loads only in a client of the Emscripten it was built with, and released packages are built with this one
+# (cmake/toolchains/web-plugin.cmake).
+file(STRINGS ${PROJECT_SOURCE_DIR}/cmake/Emscripten.version web_emscripten LIMIT_COUNT 1)
+if(NOT EMSCRIPTEN_VERSION STREQUAL web_emscripten)
+  message(WARNING "Emscripten ${EMSCRIPTEN_VERSION}, not ${web_emscripten}: this client will refuse the plugins released "
+                  "for the browser build")
+endif()
 target_sources(hailstone PRIVATE src/platform/web/picked_folder.cpp src/platform/web/web_canvas.cpp
   src/platform/web/web_clipboard.cpp src/platform/web/web_udp.cpp)
 set_property(SOURCE src/platform/web/picked_folder.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${emscripten_wasmfs}")

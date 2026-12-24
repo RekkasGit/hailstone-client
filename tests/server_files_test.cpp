@@ -1090,6 +1090,18 @@ TEST_CASE("server files: where each file goes; scripts and this platform's plugi
     CHECK_FALSE(server_file_destination("plugins/x.exe", &other));
     CHECK_FALSE(other);
     CHECK_FALSE(server_file_destination("../hailstone.cfg"));
+
+    // The browser build takes its own folder and .wasm libraries; this build skips the folder.
+    const std::string_view web = "web-wasm32";
+    CHECK(server_file_destination("plugins/web-wasm32/MQ2Hud/MQ2Hud.wasm", &other, web) == "plugins/MQ2Hud/MQ2Hud.wasm");
+    CHECK(server_file_destination("plugins/MQ2Hud/MQ2Hud.ini", &other, web) == "plugins/MQ2Hud/MQ2Hud.ini");
+    CHECK_FALSE(server_file_destination("plugins/linux-x64/MQ2Hud/MQ2Hud.so", &other, web));
+    CHECK(other);
+    CHECK_FALSE(server_file_destination("plugins/MQ2Hud/MQ2Hud.so", &other, web));
+    CHECK(other);
+    CHECK_FALSE(server_file_destination("plugins/web-wasm32/MQ2Hud/MQ2Hud.wasm", &other));
+    CHECK(other);
+    CHECK(server_file_destination("plugins/MQ2Hud/filter.wasm", &other) == "plugins/MQ2Hud/filter.wasm"); // data
 }
 
 TEST_CASE("server files: hailstone.cfg, scripts and plugins land beside assets/; only assets count as changed") {
