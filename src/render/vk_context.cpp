@@ -1623,7 +1623,7 @@ void VkContext::set_scene_options(const SceneOptions& options, const std::filesy
         // HAILSTONE_FSR3_TIMING: each pass's GPU time (Fsr3Upscaler::timing_summary, logged by the viewer's --frames).
         if (core::env("FSR3_TIMING")) fsr3_->enable_timing(timestamp_period_ns_, timestamp_bits_);
     }
-    std::uint32_t shadow = chosen.shadow_size > 0 ? std::clamp(chosen.shadow_size, 256u, 8192u) : 1u;
+    std::uint32_t shadow = sun_shadow_needed_ ? sun_shadow_map_size() : 1u;
     if (new_shadow && shadow != shadow_size_) {
         if (!wait_idle()) return;
         create_shadow_map(shadow);
@@ -1656,13 +1656,14 @@ void VkContext::set_scene_options(const SceneOptions& options, const std::filesy
         scene_samples_ = samples;
         create_scene_targets();
     }
-    log::info("scene: {}x MSAA, upscaler {}{}, render scale {:.2f} ({}x{}), tonemap {}, exposure {:+.2f} EV, shadows {}, "
-              "light shadows {} x {}, grade {:+.2f} / {:.2f} / {:.2f}, SMAA {}",
+    const char* const shadow_note = sun_shadow_needed_ ? "" : " (not needed now)";
+    log::info("scene: {}x MSAA, upscaler {}{}, render scale {:.2f} ({}x{}), tonemap {}, exposure {:+.2f} EV, "
+              "shadows {}{}, light shadows {} x {}, grade {:+.2f} / {:.2f} / {:.2f}, SMAA {}",
               static_cast<int>(scene_samples_), upscaler_name(scene_options_.upscaler),
               scene_options_.frame_gen ? " + frame generation" : "",
               std::clamp(options.render_scale, kMinRenderScale, 1.0f), scene_extent_.width,
               scene_extent_.height, static_cast<int>(options.tonemap), options.exposure,
-              chosen.shadow_size ? shadow_size_ : 0u, point_slots_, point_slots_ ? point_size_ : 0u,
+              shadows_enabled() ? shadow_size_ : 0u, shadow_note, point_slots_, point_slots_ ? point_size_ : 0u,
               options.brightness, options.contrast, options.gamma, smaa_preset_name(smaa_preset_));
 }
 
@@ -4769,6 +4770,23 @@ bool VkContext::replace_shadow_map(std::uint32_t requested, bool point, std::uin
         return true;
     }
     return false;
+}
+
+std::uint32_t VkContext::sun_shadow_map_size() const {
+    return scene_options_.shadow_size > 0 ? std::clamp(scene_options_.shadow_size, 256u, 8192u) : 1u;
+}
+
+void VkContext::need_sun_shadow_map(bool needed) {
+    // A lost device is made again with the settings applied anew (ClientApp::recover_device): as set_scene_options.
+    if (device_lost_) return;
+    if (needed == sun_shadow_needed_) return;
+    sun_shadow_needed_ = needed;
+    const std::uint32_t size = needed ? sun_shadow_map_size() : 1u;
+    if (size == shadow_size_) return;
+    if (needed) log::info("sun shadow map: {} texels, this zone draws into it", size);
+    else log::info("sun shadow map: let go in this zone, where nothing draws into or reads it");
+    if (!wait_idle()) return;
+    create_shadow_map(size);
 }
 
 void VkContext::create_shadow_map(std::uint32_t size) {

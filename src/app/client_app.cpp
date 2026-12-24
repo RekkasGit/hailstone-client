@@ -10,6 +10,7 @@
 #include "app/hud_refresh.h"
 #include "platform/precise_sleep.h"
 #include "render/device_recovery.h"
+#include "render/sun_shadow_need.h"
 #include "core/build_info.h"
 #include "core/file_writer.h"
 #include "core/frame_sections.h"
@@ -928,6 +929,17 @@ int ClientApp::run() {
             lap.mark("ImGui render");
             perf_ui_.mark(FramePhase::Record);
         };
+        // The sun's shadow map (render/sun_shadow_need.h): in the open and over water the modern lighting draws into
+        // it; in a zone without a sun or water nothing does, and nothing reads it. It is let go there behind the
+        // loading screen of the zone that brought it, and made again before the first frame of a zone that needs it.
+        // Made at once when a change in mid play needs it; never let go then: the wait would show. While a zone loads
+        // its own time type is not known yet (no renderer), so the map is held as it was, as at the login.
+        if (zone_renderer_) {
+            const bool needed = render::sun_shadow_map_needed(lighting_mode_ == render::LightingMode::Modern,
+                                                              /*zone_known=*/true, outdoor,
+                                                              zone_renderer_->has_water());
+            if (needed || screen_ == Screen::Loading || zone_settling()) display_.need_sun_shadow_map(needed);
+        }
         perf_ui_.mark(FramePhase::Prepare);
         std::optional<render::FrameOutcome> outcome;
         try {
