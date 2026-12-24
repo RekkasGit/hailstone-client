@@ -115,6 +115,8 @@ static_assert(sizeof(void*) != 8 || (sizeof(HailstoneUiContribution) == 56 && of
 constexpr const char* kExt = ".dll";
 #elif defined(__APPLE__)
 constexpr const char* kExt = ".dylib";
+#elif defined(__EMSCRIPTEN__)
+constexpr const char* kExt = ".wasm";
 #else
 constexpr const char* kExt = ".so";
 #endif
@@ -4319,6 +4321,18 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
         return refuse(name +
                       " is not a Hailstone plugin (missing hailstone_plugin_abi or hailstone_plugin_set_host; rebuild with HAILSTONE_PLUGIN)");
     }
+#if defined(__EMSCRIPTEN__)
+    // It shares this program's C and C++ libraries, whose insides change between Emscripten's versions.
+    auto toolchain = symbol<std::uint32_t (*)()>(p.lib, "hailstone_plugin_emscripten");
+    if (const std::uint32_t built = toolchain ? toolchain() : 0; built != HAILSTONE_EMSCRIPTEN_VERSION) {
+        platform::unload_library(p.lib);
+        constexpr auto version = [](std::uint32_t v) {
+            return v ? std::format("Emscripten {}.{}.{}", v / 10000, v / 100 % 100, v % 100) : std::string("an unknown Emscripten");
+        };
+        return refuse(std::format("{} was built with {}, this client needs {}", name, version(built),
+                                  version(HAILSTONE_EMSCRIPTEN_VERSION)));
+    }
+#endif
     // Older ABIs load (the tables only grow at their end); a newer one needs a newer client.
     std::uint32_t got = 0;
     if (!guarded(p, "hailstone_plugin_abi", [&] { got = abi(); return true; })) {
