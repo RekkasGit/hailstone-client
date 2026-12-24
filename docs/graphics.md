@@ -780,7 +780,7 @@ a weaker GPU would run. Its words, separated by commas or spaces:
 | `depth-stencil` | The depth format a GPU without a sampleable D32_SFLOAT attachment takes: D32_SFLOAT_S8_UINT, else D24_UNORM_S8_UINT. | |
 | `depth-d24` | D24_UNORM_S8_UINT alone. | AMD's desktop GPUs have none: the log says it cannot be forced, and the normal choice (or `depth-stencil`'s, when also given) stands. |
 | `non-coherent` | VMA is shown every memory type without HOST_COHERENT, so it aligns host-visible allocations to `nonCoherentAtomSize` and every `vmaFlushAllocation` and `vmaInvalidateAllocation` calls the driver. | The memory stays coherent: a missing flush draws no wrong pixel, and the validation layers check the flush calls, not whether one is missing. |
-| `shadow-d16` | Shadow maps in D16_UNORM, as on a GPU without linearly filtered D32_SFLOAT. | |
+| `shadow-d32` | Shadow maps in D32_SFLOAT, as on a GPU without linearly filtered D16_UNORM. | |
 | `no-bc` | `DeviceCaps::bc_textures` off: BC textures are decoded to RGBA8 on the CPU. | |
 | `no-mip-blit` | `DeviceCaps::srgb_mip_blit` off: colour mip chains are built on the CPU. | |
 | `no-update-after-bind` | `DeviceCaps::update_after_bind` off: the texture arrays' plain sets and their lower limits. | |
@@ -3562,7 +3562,8 @@ and baked strengths are zero. This leaves the zone's baked colour calculation an
 #### Modern lighting: shadows
 
 `render/shadows.h`, `render/vk_context.h`: four cascades out to 1200 units (mostly logarithmic splits), each an
-orthographic view of its slice's bounding sphere snapped to whole texels, in a D32 depth array. Drawn by
+orthographic view of its slice's bounding sphere snapped to whole texels, in a D16 depth array (D32 where the GPU
+cannot filter D16). Drawn by
 `ZoneRenderer`, `ActorRenderer` and `ObjectRenderer` `draw_shadow` (opaque and alpha-tested parts, no face culling;
 the zone with slope-scaled bias).
 
