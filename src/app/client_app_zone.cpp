@@ -1799,11 +1799,7 @@ void ClientApp::update_missiles() {
     if (!step_clock_.fixed()) {
         missiles_.update(now, mw);
     } else {
-        const auto real_ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start_time_).count();
-        for (const auto& st : frame_steps_) {
-            const std::int64_t behind = real_ms - static_cast<std::int64_t>(st.ms);
-            missiles_.update(now - static_cast<std::uint32_t>(std::max<std::int64_t>(behind, 0)), mw);
-        }
+        for (const auto& st : frame_steps_) missiles_.update(step_eq_time(start_time_, st.ms), mw);
     }
     if (world_objects_) {
         // The missiles a spell bolt follows are not drawn as their models.

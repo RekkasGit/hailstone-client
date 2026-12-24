@@ -81,6 +81,10 @@ void Display::set_scene_options(const SceneOptions& options, const std::filesyst
     }
 }
 
+void Display::need_sun_shadow_map(bool needed) {
+    if (scene_) scene_->vk().need_sun_shadow_map(needed);
+}
+
 void Display::set_zone_post_effects(const std::array<float, 6>& levels, std::uint32_t tint) {
     if (scene_) scene_->vk().set_zone_post_effects(levels, tint);
 }

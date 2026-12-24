@@ -10,10 +10,9 @@
 namespace hailstone::render {
 
 void sync_point_shadows(PointShadows& shadows, const VkContext& vk) {
-    if (shadows.total() != vk.point_shadow_slots() || shadows.map != vk.point_shadow_generation()) {
-        shadows.resize(vk.point_shadow_slots());
-        shadows.map = vk.point_shadow_generation();
-    }
+    if (shadows.total() != vk.point_shadow_slots()) shadows.resize(vk.point_shadow_slots());
+    shadows.new_map(vk.point_shadow_generation());
+    shadows.sync_frames(vk.abandoned_frames());
 }
 
 std::vector<std::uint32_t> plan_point_shadows(PointShadows& shadows, const VkContext& vk,
@@ -51,31 +50,31 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
     if (auto read = vk.take_point_shadow_read())
         shadows.set_occluder(read->tag, point_shadow_occluder(read->texels, vk.point_shadow_size(),
                                                               vk.shadow_format() == VK_FORMAT_D16_UNORM));
-    // A frame recorded but never run left the live cubes as they were before it: what it touched says nothing.
-    if (shadows.abandoned != vk.abandoned_frames()) {
-        shadows.forget_touched();
-        shadows.abandoned = vk.abandoned_frames();
-    }
+    // A frame recorded but never run left the live cubes as they were before it: what it touched says nothing, and a
+    // cube it was drawing starts again at face 0.
+    shadows.sync_frames(vk.abandoned_frames());
     bool drawn = false; // a cube changed or was read back this frame
-    ZoneRenderer::PointReach reach; // a light's chunks in reach, found once for its six faces
-    auto build = [&](std::uint32_t slot) {
-        const auto& s = shadows.slots()[slot];
+    ZoneRenderer::PointReach reach; // a light's chunks in reach, found once for the faces drawn this frame
+    // A refresh starts here, after the new lamps (builds): one cube under way at a time.
+    shadows.cutout_refresh(zone.shadow_texture_ms(), builds.size());
+    if (const auto faces = shadows.next_cube_faces(zone.shadow_texture_ms())) {
+        const auto& s = shadows.slots()[faces->slot];
         const auto& l = lights[static_cast<std::size_t>(s.light)];
-        if (!s.built)
-            log::debug("light shadow {}: light {} at ({:.0f}, {:.0f}, {:.0f}), reach {:.0f}", slot,
-                       s.light, l.position.x, l.position.y, l.position.z, l.radius);
+        // The reach of this frame: the cube's faces may come from three of them, and the last gives its cutouts.
         zone.point_reach(l.position, l.radius, reach, true);
-        const DebugLabel label(frame.cmd, "light cube (cached)");
-        for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
-            vk.begin_point_shadow(frame, slot, face, true);
+        if (faces->first_face == 0 && !s.built)
+            log::debug("light shadow {}: light {} at ({:.0f}, {:.0f}, {:.0f}), reach {:.0f}", faces->slot,
+                       s.light, l.position.x, l.position.y, l.position.z, l.radius);
+        const DebugLabel label(frame.cmd, faces->refresh ? "light cube (cached, refreshed)" : "light cube (cached)");
+        for (std::uint32_t i = 0; i < faces->count; ++i) {
+            const std::uint32_t face = faces->first_face + i;
+            vk.begin_point_shadow(frame, faces->slot, face, true);
             zone.draw_point_shadow(frame, l.position, l.radius, reach.chunks, face);
             vk.end_point_shadow(frame);
         }
-        shadows.mark_built(slot, zone.shadow_texture_ms(), reach.cutouts, reach.moving);
+        shadows.finish_cube_faces(faces->count, reach.cutouts, reach.moving);
         drawn = true;
-    };
-    for (std::uint32_t slot : builds) build(slot);
-    if (auto slot = shadows.cutout_refresh(zone.shadow_texture_ms(), builds.size())) build(*slot);
+    }
     // A whole number of occluder cells a face, or the read would make none and be asked for again each frame.
     if (vk.point_shadow_size() % kPointShadowOccluderCells == 0)
         if (auto slot = shadows.unread_slot())

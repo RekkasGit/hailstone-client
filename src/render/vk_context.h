@@ -353,6 +353,12 @@ public:
     SceneBlends scene_blends(const VkPipelineColorBlendAttachmentState& color, SceneOutput output,
                              bool scene = true) const;
     std::uint32_t shadow_size() const { return shadow_size_; }
+    // Whether the sun's shadow map is needed where it is drawn (render/sun_shadow_need.h). Not needed: the 1 texel
+    // placeholder, cleared to 1.0, as with no shadows; needed again: the size of the options. Called outside a
+    // recorded frame: it waits for the GPU and the map is made anew (shadow_generation). Nothing when the need does not
+    // change, so a failed creation is tried again only then, not each frame. The client only lets it go while the
+    // loading screen covers the zone (app/client_app.cpp).
+    virtual void need_sun_shadow_map(bool needed);
     // Counts the shadow maps made: a new one holds nothing (the cover and water maps are drawn again).
     std::uint32_t shadow_generation() const { return shadow_generation_; }
     VkFormat shadow_format() const { return shadow_format_; }
@@ -643,6 +649,11 @@ private:
     void draw_smaa_weights(VkCommandBuffer cmd);
     void create_shadow_resources();
     bool shadow_request_applied_ = false;
+    // The sun's shadow map is needed in the zone in play; true until a zone says otherwise, as it always was.
+    bool sun_shadow_needed_ = true;
+    // The size of the sun's cascades the options ask for (set_scene_options): the 1 texel placeholder where they ask
+    // for none (the classic lighting).
+    std::uint32_t sun_shadow_map_size() const;
     bool replace_shadow_map(std::uint32_t requested, bool point, std::uint32_t slots);
     void create_shadow_map(std::uint32_t size);
     void destroy_shadow_map();
