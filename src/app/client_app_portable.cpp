@@ -153,6 +153,11 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             }
             set_pick_camera(width, height, proj, iso_reveal());
             lap.mark("nameplates and text overlay");
+            if (ui_.visible()) {
+                lap.begin("box windows");
+                draw_box_windows(); // (over the plates, under the display's own windows, as Vulkan draws them)
+                lap.mark("box windows");
+            }
         }
         // The sun cascades kept between frames, as Vulkan keeps them (render/shadows.h ShadowCascadeCache), with a
         // module that keeps its atlas; a classic frame draws them all afresh the next modern one. What stands in a
