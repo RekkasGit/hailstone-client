@@ -204,10 +204,11 @@ struct ResolvePush {
 // The history keeps at most this many frames' worth of weight: each new frame is at least 1/12 of the result.
 constexpr float kHistoryMaxWeight = 12.0f;
 
-// VMA's default of 256 MiB left 200 to 370 MiB reserved and unused. Anything over half a block gets memory of its
-// own, so big targets and buffers go back whole; VMA uses it only for heaps over 1 GiB; a full 16 GiB is about 256
-// blocks, far under the 4096 allocations every device allows.
-constexpr VkDeviceSize kMemoryBlockBytes = VkDeviceSize{64} * 1024 * 1024;
+// VMA gives a block back only once nothing lies in it. After a crowded zone the few textures that stay (the player's,
+// some effects') lie scattered over the blocks: with 64 MiB ones, 432 MiB were kept for 167 MiB in use. Small blocks
+// empty more often. Anything over half a block gets memory of its own; VMA uses this size only for heaps over 1 GiB.
+// A full 16 GiB is about 2048 blocks, under the 4096 allocations every device allows.
+constexpr VkDeviceSize kMemoryBlockBytes = VkDeviceSize{8} * 1024 * 1024;
 
 // shaders/ao.frag's push constants.
 struct AoPush {
