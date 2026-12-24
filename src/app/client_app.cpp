@@ -754,9 +754,11 @@ int ClientApp::run() {
                 const auto lamps = zone_particles_->light_sources(meshes);
                 const auto first = assets::refresh_fire_lights(*zone_, authored_lights_, lamps);
                 if (first && portable_zone_) {
-                    // A module's lamp shadows (render/lamp_shadow_plan.h) follow the lights as Vulkan's do.
+                    // A module's light grid and lamp shadows (render/lamp_shadow_plan.h) follow the lights as Vulkan's
+                    // do; the characters' and the objects' grids follow them each frame (set_zone_lights).
                     point_shadows_.refresh_lamps(zone_->lights, *first);
                     lamp_plan_.lights_changed();
+                    portable_zone_->refresh_lights(*zone_);
                 }
                 if (first && zone_renderer_) {
                     point_shadows_.refresh_lamps(zone_->lights, *first);

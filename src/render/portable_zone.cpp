@@ -362,6 +362,10 @@ const rhi::Zone* PortableZone::finish(const PortableZoneScene& scene) {
     return gpu_ ? gpu_finish(*gpu_, scene) : nullptr;
 }
 
+void PortableZone::refresh_lights(const assets::Zone& zone) {
+    if (gpu_) gpu_light_grid(*gpu_, zone);
+}
+
 const ParticleLampGrid* PortableZone::particle_lamps(float strength) {
     if (!gpu_) return nullptr;
     auto& lamps = gpu_->build.particle_lamps;

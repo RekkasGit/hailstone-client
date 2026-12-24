@@ -5,6 +5,7 @@
 #include <cstring>
 #include <exception>
 #include <span>
+#include <utility>
 
 #include "assets/zone.h"
 #include "core/log.h"
@@ -18,6 +19,29 @@ namespace hailstone::render {
 PortableZone::Gpu::~Gpu() {
     for (const auto b : {vertices, instances, indices, grid[0], grid[1], grid[2], ground_layers}) renderer.release(b);
     for (const auto t : textures) renderer.release(t);
+}
+
+namespace {
+
+// The light grid (render/light_grid.h) as the build holds it, uploaded: its lights with the header, the cells, the
+// cells' light numbers; and each light's shadow entry, none until a frame gives them.
+void upload_light_grid(PortableZone::Gpu& gpu) {
+    auto& renderer = gpu.renderer;
+    const auto& b = gpu.build;
+    for (auto& buffer : gpu.grid) renderer.release(std::exchange(buffer, {}));
+    const auto& grid = b.particle_lamps.grid;
+    gpu.grid[0] = renderer.raw(b.lights);
+    gpu.grid[1] = renderer.raw(std::as_bytes(std::span(grid.cells)));
+    gpu.grid[2] = renderer.raw(std::as_bytes(std::span(grid.indices)));
+    gpu.lamp_shadows.assign(std::max<std::size_t>(b.particle_lamps.lights.size(), 1), kNoLampShadow);
+}
+
+} // namespace
+
+void gpu_light_grid(PortableZone::Gpu& gpu, const assets::Zone& zone) {
+    // As make_gpu's build: no shadow keys (the entries come by the lights' numbers, render/lamp_shadow_plan.h).
+    build_zone_light_grid(gpu.build, zone, false);
+    upload_light_grid(gpu);
 }
 
 std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zone& zone,
@@ -66,12 +90,7 @@ std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zo
     }
     gpu->mirror_slot = static_cast<std::uint32_t>(gpu->textures.size());
     gpu->textures.push_back(renderer.texture(1, 1, white)); // the reflection's, until the module puts it there
-    // The light grid (render/light_grid.h): its lights with the header, the cells, the cells' light numbers.
-    const auto& grid = b.particle_lamps.grid;
-    gpu->grid[0] = renderer.raw(b.lights);
-    gpu->grid[1] = renderer.raw(std::as_bytes(std::span(grid.cells)));
-    gpu->grid[2] = renderer.raw(std::as_bytes(std::span(grid.indices)));
-    gpu->lamp_shadows.assign(std::max<std::size_t>(b.particle_lamps.lights.size(), 1), -1);
+    upload_light_grid(*gpu);
     static_assert(sizeof(GroundLayer) == rhi::Zone::kGroundLayerBytes);
     if (b.ground_layers.size() > 1) gpu->ground_layers = renderer.raw(std::as_bytes(std::span(b.ground_layers)));
     for (const auto& d : b.draws) {

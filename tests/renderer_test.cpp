@@ -2831,6 +2831,53 @@ TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into 
     CHECK(plan.shadowed().empty());
 }
 
+TEST_CASE("Portable renderer zone: the light grid follows the zone's lights when the fires' lights change") {
+    Recorder r;
+    auto renderer = r.open();
+    assets::Zone zone;
+    auto floor = panel(0.25f);
+    floor.materials[0].frames = {"floor.bmp"}; // absent from the zone: slot 0 drawn
+    zone.terrain.push_back(floor);
+    zone.lights.push_back({{0.0f, 0.0f, 2.0f}, {1.0f, 0.8f, 0.6f}, 20.0f});
+    const render::ZoneRenderOptions options;
+    render::PortableZone scene(renderer, zone, &options);
+    REQUIRE(scene.draws_itself());
+    render::SceneLighting lighting{};
+    lighting.params.x = 1.0f;
+    render::PortableZoneScene frame;
+    frame.lighting = &lighting;
+    frame.modern = true;
+    frame.translucent_at = 1;
+    const auto* z = scene.finish(frame);
+    REQUIRE(z);
+    const auto lights = z->grid[0];
+    CHECK(z->lamp_shadow_bytes == sizeof(std::int32_t));
+    const auto* lamps = scene.particle_lamps(1.0f);
+    REQUIRE(lamps);
+    CHECK(lamps->lights.size() == 1);
+
+    // A fire's light joins (assets::refresh_fire_lights): the grid is made again with both, the old one released.
+    zone.lights.push_back({{4.0f, 0.0f, 1.0f}, {1.0f, 0.5f, 0.2f}, 15.0f});
+    scene.refresh_lights(zone);
+    z = scene.finish(frame);
+    REQUIRE(z);
+    CHECK(z->grid[0].id != lights.id);
+    CHECK(z->lamp_shadow_bytes == 2 * sizeof(std::int32_t));
+    lamps = scene.particle_lamps(1.0f);
+    REQUIRE(lamps);
+    CHECK(lamps->lights.size() == 2);
+    std::vector<Draw> draws{upload(renderer)};
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, z));
+    REQUIRE(r.zone);
+    CHECK(r.zone->lamp_shadow_bytes == 2 * sizeof(std::int32_t));
+    // Its shadow entries, as a frame gives them, by the lights' numbers.
+    const std::array<std::int32_t, 2> entries{render::kNoLampShadow, 0};
+    frame.lamp_shadows = entries;
+    z = scene.finish(frame);
+    REQUIRE(z);
+    CHECK(static_cast<const std::int32_t*>(z->lamp_shadows)[1] == 0);
+}
+
 TEST_CASE("Portable renderer: a lamp shadow map only for a module that draws one") {
     Recorder r;
     auto renderer = r.open();

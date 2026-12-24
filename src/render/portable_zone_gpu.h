@@ -92,6 +92,8 @@ struct PortableZone::Gpu {
 std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zone& zone,
                                             const ZoneRenderOptions& options);
 void gpu_scene_light(PortableZone::Gpu& gpu, const game::SceneLight& light);
+// The light grid built and uploaded (again) from `zone`'s lights (PortableZone::refresh_lights).
+void gpu_light_grid(PortableZone::Gpu& gpu, const assets::Zone& zone);
 std::optional<float> gpu_water_height(const PortableZone::Gpu& gpu, const glm::mat4& view_proj, const glm::vec3& eye);
 const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& scene);
 

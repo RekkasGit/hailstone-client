@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Direct3D 12 (experimental): when the zone's fires change (one lit or put out, or moved with an object), the zone and the particles now take their light from where the fires are, as with Vulkan, instead of where they were when the zone loaded.
 - Torches, braziers and campfires now burn in the water's reflection too, with Vulkan and Direct3D 12 (the modern lighting, with **Water reflections** on), where the water mirrors the scene. Spell and other particle effects are not reflected yet.
 - Direct3D 12 (experimental): the zone's lamps, torches and fires, the light you carry and the brightest spells now cast shadows, as with Vulkan: walls, pillars and props block their light, a character, door or object by a fire casts its whole shadow, and the grass and plants take these shadows too (**Point Light Shadows**, the modern lighting).
 - Direct3D 12 (experimental): a character coming into view no longer holds up a frame for 17 to 36 ms while their textures go up: the module now puts textures into memory it already has, as Vulkan does, instead of allocating each one on its own. Crowded places had their 1% lows pulled down by these frames.

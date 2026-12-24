@@ -94,6 +94,10 @@ public:
     // The GPU path's lamps as the particles light by them (ZoneRenderer::share_light_grid's particle_lamps), at
     // `strength` (the lighting's vision.w); null without a build or a grid.
     const ParticleLampGrid* particle_lamps(float strength);
+    // The zone's lights changed (the fires' lights, assets::refresh_fire_lights): the GPU path's light grid built and
+    // uploaded again from `zone`'s, as ZoneRenderer::refresh_light_grid; the particles' lamps with it. Nothing without
+    // the GPU path.
+    void refresh_lights(const assets::Zone& zone);
     // For the sun cascades kept between frames (PortableEffects::keep_shadows), as ZoneRenderer answers them: what of
     // the casters in `view` (a kept cascade's) moves this frame with `wind` (SceneLighting::wind; render/zone_draw_plan.h
     // ZoneMovingCasters::motion: a swaying plant keeps the cascade's slower pace), and whether an animated cut-out among

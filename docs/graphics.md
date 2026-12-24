@@ -3181,6 +3181,10 @@ gets one (the same chunks and pushes, `render::zone_point_reach` and `zone_point
   read-back buffer and gives them back in a later submit, once the GPU has finished that frame. The host makes them
   the occluder (`render::point_shadow_occluder`); a character behind it is left out of the live cube, and a lamp left
   with nothing else reads its cache. Placed objects are not tested.
+- **The fires' lights:** when they change (`assets::refresh_fire_lights`), the slots of the lights changed are emptied
+  (`PointShadows::refresh_lamps`) and the zone's light grid is built and uploaded again
+  (`PortableZone::refresh_lights`, as Vulkan's `ZoneRenderer::refresh_light_grid`), the particles' lamps with it; the
+  characters' and the objects' grids follow the lights each frame.
 - **The readers:** the zone, the characters and the world's objects read the map where Vulkan's read it (t4 of their
   shadow views), with each zone light's entry in their light grid's table, a live lamp's naming its live cube; the
   grass and plants in their vertex shaders (t4 space1 of the flora's views; the map is in both shader-resource states

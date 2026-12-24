@@ -598,8 +598,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
       - [x] The occluder read back (characters hidden in a cache left out); the grass and plants taking the shadows.
       - [ ] Not planned unless measured: copying back only the touched rectangles. Direct3D 12 copies a depth
         image's whole layers only, so it takes a pass that writes depth; a whole cube at 512 texels is 3 MB.
-      - [ ] The moving fires' lights: the module's light grid is not made again when they change (Vulkan's
-        `refresh_light_grid`), so a shadowed fire light can stand where it was.
+      - [x] The moving fires' lights: the module's zone grid is made again when they change
+        (`PortableZone::refresh_lights`, as Vulkan's `refresh_light_grid`).
     - [ ] The light probe grid and ray-traced light.
     - [ ] Motion for each character (TAA follows the camera alone), FSR 3 and frame generation.
     - [ ] Marks on the ground (footprints, ripples) and add-on geometry.
