@@ -751,7 +751,9 @@ void BoxLogin::start_automation() {
     };
     aenv.ui_icon = [this](plugin::UiIconKind kind, std::int32_t icon) -> std::optional<plugin::UiIconImage> {
         if (!textures_) return std::nullopt;
-        const auto cell = kind == plugin::UiIconKind::Gem ? textures_->gem_icon(icon) : textures_->spell_icon(icon);
+        const auto cell = kind == plugin::UiIconKind::Gem    ? textures_->gem_icon(icon)
+                          : kind == plugin::UiIconKind::Item ? textures_->item_icon(static_cast<std::uint32_t>(icon))
+                                                             : textures_->spell_icon(icon);
         if (!cell || !ui::texture_id_live(cell->id)) return std::nullopt;
         return plugin::UiIconImage{reinterpret_cast<std::uintptr_t>(cell->id), cell->u0, cell->v0, cell->u1, cell->v1};
     };
