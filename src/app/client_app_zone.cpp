@@ -189,6 +189,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
             }
         }
         point_shadows_.reset();
+        lamp_plan_.lights_changed();
         if (spell_particles_) spell_particles_->clear();
         // /debug_m2_spell_change's tried blocks, list and /debug_m2_spell_play's landings last until the zone changes.
         game::untry_extra_spell_blocks(false, 0);
@@ -451,6 +452,7 @@ void ClientApp::update_zone_environment_emitters() {
 }
 
 void ClientApp::set_dressing_behind_loading_screen(bool behind) {
+    if (portable_actors_) portable_actors_->set_dressing_behind_loading_screen(behind);
     if (!actor_renderer_) return;
     using render::ActorRenderer;
     actor_renderer_->set_build_budget_ms(behind ? ActorRenderer::kLoadingBuildBudgetMs : ActorRenderer::kBuildBudgetMs);
@@ -1333,6 +1335,7 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "horizon_hills") return horizon_hills_ ? 1 : 0;
     if (name == "relief") return relief_ ? 1 : 0;
     if (name == "volumetric_clouds") return volumetric_clouds_ ? 1 : 0;
+    if (name == "breath") return breath_ ? 1 : 0;
     // Hailstone: the modern lighting's darkness controls, percent (render::daylight's ambient and baked_lamps).
     if (name == "ambient_light") return ambient_light_;
     if (name == "baked_lamp_light") return baked_lamp_light_;
@@ -1462,6 +1465,13 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         // The modern sky's clouds marched through the air, or its painted layer and patches (render/sky_renderer.h).
         volumetric_clouds_ = value != 0;
         config_.set_bool("display.volumetric_clouds", volumetric_clouds_);
+        save_config_soon();
+        return true;
+    }
+    if (name == "breath") {
+        // Breath steaming in the cold (game/breath.h); off, the rhythms are dropped at the next frame.
+        breath_ = value != 0;
+        config_.set_bool("display.breath", breath_);
         save_config_soon();
         return true;
     }
@@ -1799,11 +1809,7 @@ void ClientApp::update_missiles() {
     if (!step_clock_.fixed()) {
         missiles_.update(now, mw);
     } else {
-        const auto real_ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start_time_).count();
-        for (const auto& st : frame_steps_) {
-            const std::int64_t behind = real_ms - static_cast<std::int64_t>(st.ms);
-            missiles_.update(now - static_cast<std::uint32_t>(std::max<std::int64_t>(behind, 0)), mw);
-        }
+        for (const auto& st : frame_steps_) missiles_.update(step_eq_time(start_time_, st.ms), mw);
     }
     if (world_objects_) {
         // The missiles a spell bolt follows are not drawn as their models.

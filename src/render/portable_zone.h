@@ -9,8 +9,10 @@
 #include <glm/glm.hpp>
 
 #include "game/view_distance.h"
+#include "render/lamp_shadow_plan.h"
 #include "render/portable_effects.h"
 #include "render/rhi.h"
+#include "render/zone_light_pass.h"
 
 namespace hailstone::game { struct SceneLight; }
 namespace hailstone::assets { struct Zone; }
@@ -51,6 +53,20 @@ struct PortableZoneScene {
     // The scene's height in rendered pixels (PortableEffects::scene_pixels), for the ground's levels
     // (render/ground_levels.h); 0 draws level 0 everywhere.
     std::uint32_t height = 0;
+    // The zone's light pass (render/zone_light_pass.h, rhi::Zone::light), as ZoneRenderer::light_pass_ready decides
+    // it: the option's rate (SceneOptions::zone_light), the device's coarse shading (Renderer::shades_coarse), the
+    // scene's samples, and its width in rendered pixels, with `height` the pixels the pre-pass's triangles cover.
+    ZoneLightRate zone_light = ZoneLightRate::Off;
+    bool shades_coarse = false;
+    std::uint32_t samples = 1;
+    std::uint32_t width = 0;
+    ZoneLightForce zone_light_force = ZoneLightForce::Auto; // /debug_zone_light (temporary)
+    // The zone lights' shadows (render/lamp_shadow_plan.h), with a module that draws them: the cubes of the zone to
+    // draw this frame (rhi::Zone::lamp_faces), the live cubes (their animated parts drawn over the copied cache), and
+    // each zone light's shadow entry this frame (empty: none has one).
+    std::span<const LampCube> lamp_cubes;
+    std::span<const LampLive> lamp_live;
+    std::span<const std::int32_t> lamp_shadows;
 };
 
 // Convert the client's reverse depth projection to the RHI clip volume.
@@ -78,12 +94,22 @@ public:
     // The GPU path's lamps as the particles light by them (ZoneRenderer::share_light_grid's particle_lamps), at
     // `strength` (the lighting's vision.w); null without a build or a grid.
     const ParticleLampGrid* particle_lamps(float strength);
-    // For the sun cascades kept between frames (PortableEffects::keep_shadows), as ZoneRenderer answers them: whether
-    // a caster in `view` (a kept cascade's) moves this frame with `wind` (SceneLighting::wind; render/zone_draw_plan.h
-    // ZoneMovingCasters), and whether an animated cut-out among the casters shows another frame at `seconds` than at
-    // the last call (then every cascade is drawn afresh). Without the GPU path every view moves and no frame changes.
-    bool shadow_casters_move(const Frustum& view, const glm::vec4& wind) const;
+    // The zone's lights changed (the fires' lights, assets::refresh_fire_lights): the GPU path's light grid built and
+    // uploaded again from `zone`'s, as ZoneRenderer::refresh_light_grid; the particles' lamps with it. Nothing without
+    // the GPU path.
+    void refresh_lights(const assets::Zone& zone);
+    // For the sun cascades kept between frames (PortableEffects::keep_shadows), as ZoneRenderer answers them: what of
+    // the casters in `view` (a kept cascade's) moves this frame with `wind` (SceneLighting::wind; render/zone_draw_plan.h
+    // ZoneMovingCasters::motion: a swaying plant keeps the cascade's slower pace), and whether an animated cut-out among
+    // the casters shows another frame at `seconds` than at the last call (then every cascade is drawn afresh). Without
+    // the GPU path every view is busy and no frame changes.
+    ShadowMotion shadow_casters_move(const Frustum& view, const glm::vec4& wind) const;
     bool set_shadow_time(double seconds);
+    // After finish: the animated cutouts in the reach of each of its lamp cubes (PortableZoneScene::lamp_cubes), by
+    // cube, for LampShadowPlan::built. Empty without the GPU path.
+    std::span<const std::vector<ShadowCutout>> lamp_cutouts() const;
+    // ... and the animated chunks in each one's reach, which its cache leaves out (drawn into its live cube).
+    std::span<const std::vector<PointShadowChunk>> lamp_moving() const;
 
     struct Gpu;
 

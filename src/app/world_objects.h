@@ -109,6 +109,8 @@ public:
     // After append, before finish_portable: the placed casters in a kept sun cascade's `view`, as a number that changes
     // when they do (render::PortableObjects::shadow_signature).
     std::uint64_t portable_shadow_signature(const render::Frustum& view, double seconds) const;
+    // After append: whether a placed caster stands in a lamp's reach (render::PortableObjects::in_lamp_reach).
+    bool portable_in_lamp_reach(const glm::vec3& light, float radius) const;
     // Appends flames on this frame's prepared doors, dropped items and placement ghosts.
     void prepared_fires(std::vector<assets::ZoneFire>& out) const;
     void prepare(const render::FrameInfo& frame, const glm::mat4* view_proj = nullptr);

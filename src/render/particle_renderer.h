@@ -10,7 +10,6 @@
 // and the alpha-blended ones (smoke, dust) lit by the scene's sky, sun or moon and point lights.
 
 #include <array>
-#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -18,15 +17,11 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <memory>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include <glm/glm.hpp>
 
-#include "core/latest_jobs.h"
 #include "render/gpu.h"
 #include "render/particle_build.h"
 #include "render/particle_geometry.h"
@@ -37,11 +32,6 @@ namespace hailstone { class GameDir; }
 namespace hailstone::game { class ParticleSystem; }
 
 namespace hailstone::render {
-
-// The CPU half of a particle texture's upload, for the loader's job: its image gets the mip levels it is drawn with
-// (prepare_texture_image), so putting it up only copies them. levels_final stays false for an image without levels of
-// its own that needs none from the CPU: the GPU builds them, where `gpu_mips` allows that (gpu_builds_mips).
-void prepare_particle_levels(LoadedParticleTexture& texture, bool gpu_mips);
 
 class ParticleRenderer {
 public:
@@ -81,8 +71,6 @@ public:
     virtual std::optional<glm::vec3> texture_color(const std::string& name) const;
 
 private:
-    // `name` lower-cased into lower_scratch_, valid until the next call: the per-frame lookups make no string.
-    const std::string& lowered(std::string_view name) const;
     void create_pipelines(const std::filesystem::path& shader_dir);
     // Room for `vertices` vertices in `slot`'s buffer, grown if needed; null when it cannot be made.
     ParticleVertex* room(std::uint32_t slot, std::uint32_t vertices);
@@ -92,19 +80,7 @@ private:
     VkContext& vk_;
     bool scene_ = true;
     std::uint32_t max_textures_ = 0; // kMaxTextures, within DeviceCaps::max_sampled_images
-    const GameDir& game_;
-    TextureReader reader_;
-    bool reader_any_thread_ = false;
-    std::vector<Texture> textures_;               // slot 0: white (no particle draws it now)
-    std::bitset<kMaxTextures> bmp_slots_;
-    std::unordered_map<std::string, std::uint32_t> slots_; // lower-case name -> slot (kMissingParticleTexture: none)
-    std::unordered_map<std::string, glm::vec3> colors_;    // lower-case name -> texture_color
-    mutable std::string lower_scratch_;                    // lowered's buffer (main thread only)
-    // request_textures' pass over the emitters: each definition's textures are asked for once a pass, not once per emitter
-    // (emitters share definitions by the hundred). def_pass_[d] is the pass that last asked for definition d.
-    std::vector<std::uint32_t> def_pass_;
-    std::uint32_t request_pass_ = 0;
-    std::vector<std::string> wanted_; // names to load this pass (kept for its capacity)
+    std::vector<Texture> textures_; // by ParticleTextures slot; slot 0: white (no particle draws it now)
     std::uint32_t version_ = 1;
     std::array<std::uint32_t, VkContext::kFramesInFlight> set_version_{};
     std::array<Buffer, VkContext::kFramesInFlight> vertices_{};
@@ -120,16 +96,13 @@ private:
     VkPipeline pipelines_[2]{}; // classic: 1 additive
     VkPipeline modern_pipeline_ = VK_NULL_HANDLE; // premultiplied: both kinds in one sorted stream, no depth write
 
-    // draw()'s: each definition's texture slots and flipbook grid (ParticleDefinitionLook), the stream's builder and
-    // its runs, kept so their memory is reused frame to frame.
-    std::vector<ParticleDefinitionLook> looks_;
+    // draw()'s stream builder and its runs, kept so their memory is reused frame to frame.
     ParticleStreamBuilder builder_;
     std::vector<ParticleBatch> batches_;
 
-    // Textures asked for and not put up yet (lower case), and the thread reading, decoding and preparing
-    // them (load_particle_texture, prepare_particle_levels). Last, so it stops first: its jobs use game_.
-    std::unordered_set<std::string> loading_;
-    std::unique_ptr<core::LatestJobs<std::string, LoadedParticleTexture>> loader_;
+    // The textures asked for, their slots and the thread loading them (shared with the modules' PortableParticles).
+    // Last, so its loader stops first.
+    ParticleTextures names_;
 };
 
 } // namespace hailstone::render

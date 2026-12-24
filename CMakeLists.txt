@@ -234,6 +234,7 @@ add_library(hailstone_runtime SHARED
   src/game/mechanics/remote_spawns.cpp
   src/game/nameplate_canvas.cpp
   src/game/object_collision.cpp
+  src/game/breath.cpp
   src/game/particles.cpp
   src/game/path_trail.cpp
   src/game/picking.cpp
@@ -274,6 +275,7 @@ add_library(hailstone_runtime SHARED
   src/render/actor_model.cpp
   src/render/actor_animate.cpp
   src/render/actor_draw.cpp
+  src/render/actor_looks.cpp
   src/render/actor_palette.cpp
   src/render/actor_parts.cpp
   src/render/actor_surface_table.cpp
@@ -300,6 +302,7 @@ add_library(hailstone_runtime SHARED
   src/render/particle_build.cpp
   src/render/particle_textures.cpp
   src/render/point_shadows.cpp
+  src/render/lamp_shadow_plan.cpp
   src/render/readback.cpp
   src/render/scene_helpers.cpp
   src/render/scene_lighting.cpp
@@ -1847,6 +1850,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/ao_pack_test.cpp
     tests/ao_half_test.cpp
     tests/shadows_test.cpp
+    tests/sun_shadow_need_test.cpp
     tests/actor_animate_test.cpp
     tests/actor_parts_test.cpp
     tests/actor_surface_table_test.cpp
@@ -2188,6 +2192,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/sky_test.cpp
     tests/clouds_test.cpp
     tests/sky_lut_test.cpp
+    tests/breath_test.cpp
     tests/particles_test.cpp
     tests/spell_effect_timers_test.cpp
     tests/wld_particles_test.cpp

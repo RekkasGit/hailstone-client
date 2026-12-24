@@ -39,6 +39,7 @@
 #include "render/atmosphere.h"
 #include "render/clouds.h"
 #include "render/horizon.h"
+#include "render/lamp_shadow_plan.h"
 #include "render/scene_lighting.h"
 #include "render/scene_options.h"
 #include "core/png_write.h"
@@ -114,6 +115,12 @@ struct Recorder {
     Buffer raw_buffer{};
     bool images = false; // offers Device::image
     std::uint32_t features = kDrawsActors | kDrawsZone | kDrawsObjects; // Backend::features
+    // The last frame's lamp read as asked (Frame::lamp_read), and a read to give back with the next submit.
+    LampRead lamp_asked{};
+    std::vector<std::uint16_t> lamp_give;
+    std::uint64_t lamp_give_tag = 0;
+    std::uint32_t lamp_give_size = 0;
+    std::uint32_t abilities = 0; // Device::abilities
     int image_calls = 0;
     TextureFormat image_format{};
     std::uint32_t image_width = 0;
@@ -181,6 +188,15 @@ struct Recorder {
         auto& r = *static_cast<Recorder*>(self);
         const auto index = static_cast<std::size_t>(r.submits++);
         r.msaa = frame.msaa;
+        if (frame.lamp_read) {
+            r.lamp_asked = *frame.lamp_read;
+            if (!r.lamp_give.empty()) {
+                frame.lamp_read->done = 1;
+                frame.lamp_read->done_tag = r.lamp_give_tag;
+                frame.lamp_read->size = r.lamp_give_size;
+                frame.lamp_read->texels = r.lamp_give.data();
+            }
+        }
         r.commands.clear();
         if (frame.count) r.commands.assign(frame.draws, frame.draws + frame.count);
         r.rings = frame.rings ? std::optional<Rings>(*frame.rings) : std::nullopt;
@@ -251,6 +267,7 @@ struct Recorder {
         };
         if (r.images) r.device.image = image_call;
         if (r.waits_for_frames) r.device.wait_frame = [](void* p) { ++static_cast<Recorder*>(p)->frame_waits; };
+        r.device.abilities = r.abilities;
         return &r.device;
     }
 
@@ -844,6 +861,15 @@ TEST_CASE("Portable effects: a kept cascade is drawn again when what stands in i
     // Nothing moves: the near cascades are kept too, with room in their scissors.
     settle(4);
     CHECK(keep() == 15u);
+    CHECK(keep() == 15u);
+    // Only plants sway in it: the nearest on its turns (kShadowSwayInterval), not every frame, as with Vulkan.
+    stands.motion = render::ShadowMotion::Sway;
+    int near_kept = 0, near_drawn = 0;
+    for (int i = 0; i < 8; ++i) ++((keep() & 1u) ? near_kept : near_drawn);
+    CHECK(near_kept > 0);
+    CHECK(near_drawn > 0);
+    stands.motion = render::ShadowMotion::None;
+    settle(16);
     CHECK(keep() == 15u);
     // A character walks in it: the near ones every frame, the far ones on their turns.
     stands.motion = render::ShadowMotion::Busy;
@@ -1441,6 +1467,58 @@ TEST_CASE("Portable renderer zone: independent water and shadow passes reset on 
     CHECK(build()->reset_history == 1);
 }
 
+TEST_CASE("Portable effects: the fires' flames join the reflection of a zone the module draws") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    assets::Zone zone;
+    zone.terrain.push_back(panel(0.25f));
+    zone.terrain.push_back(panel(0.50f));
+    // Named, so the build makes draws of them (absent from the zone: slot 0 drawn).
+    zone.terrain.front().materials.front().frames = {"floor.bmp"};
+    zone.terrain.back().materials.front().frames = {"water.dds"};
+    zone.terrain.back().materials.front().eqg_shader = assets::EqgShader::Water;
+    render::FlyCamera camera;
+    camera.position = {0.0f, 0.0f, 1.0f};
+    const glm::mat4 vp(1.0f);
+    render::SceneOptions options;
+    options.shadow_size = 0;
+    options.quality.reflections = true;
+    render::SceneLighting light;
+    light.light = glm::vec4(1.0f);
+    // The reflection's flames: each a copy of the fire's draw (PortableFx, surface 11) from the mirrored view.
+    const auto mirrored_flames = [&](render::PortableZone& scene) {
+        std::vector<Draw> draws;
+        scene.append(draws, vp, camera.position, 0, render::ScenePass::Lit);
+        const auto first = draws.size();
+        auto& fire = draws.emplace_back(upload(renderer));
+        fire.blend = Blend::Additive;
+        fire.light[15] = 11;
+        render::PortableEffects passes;
+        const auto* fx = passes.compose(draws, scene, first, camera, vp * glm::inverse(camera.view()), 640, 360, 0,
+                                        options, light, {}, {}, 0);
+        REQUIRE(fx);
+        REQUIRE(passes.mirror_view());
+        const auto& mirror = passes.mirror_view()->view_proj;
+        int flames = 0;
+        for (std::uint32_t i = fx->shadow_count; i < fx->shadow_count + fx->reflection_count; ++i) {
+            if (draws[i].light[15] != 27.0f) continue;
+            ++flames;
+            CHECK(draws[i].blend == Blend::Additive);
+            CHECK(glm::make_mat4(draws[i].transform) == mirror);
+        }
+        return flames;
+    };
+    const render::ZoneRenderOptions zone_options;
+    render::PortableZone module_zone(renderer, zone, &zone_options);
+    REQUIRE(module_zone.draws_itself());
+    CHECK(mirrored_flames(module_zone) == 1);
+    // A zone given as draws: its water reads the mirror at full light, through the shared surface shader, which has no
+    // mirrored flame; none is added.
+    render::PortableZone drawn_zone(renderer, zone);
+    REQUIRE_FALSE(drawn_zone.draws_itself());
+    CHECK(mirrored_flames(drawn_zone) == 0);
+}
+
 TEST_CASE("Portable effects: the flora's shadow cascades land in the atlas quarters the module's lookup reads") {
     Recorder recorder;
     auto renderer = recorder.open();
@@ -2025,6 +2103,7 @@ TEST_CASE("Portable renderer: the characters reach the module as the device name
     refused([&] { actors.view_count = Actors::kMaxViews + 1; });
     refused([&] { actors.cascade_count = 1; actors.cascades[0].parts = {0, 1}; }); // no shadow atlas
     refused([&] { actors.mirror = {0, 1}; });             // no effects, no reflection
+    refused([&] { actors.lamp_face_count = 1; actors.lamp_faces[0] = {{0, 1}, 0, 0}; }); // no lamp map
     refused([&] { actors.grid[0] = vertices; });          // a grid needs all three buffers and the frame's entries
     // A vertex buffer too short for the triangle's indices.
     const auto short_vertices = renderer.raw(std::array<std::byte, 2 * Actors::kVertexBytes>{});
@@ -2292,6 +2371,10 @@ TEST_CASE("Portable renderer: the objects reach the module as the device names t
     refused([](Objects&, Parts& c) { c[0].index_count = 6; });                // past the indices
     refused([](Objects&, Parts& c) { c[1].push[Objects::kPushInstance] = 2; }); // past the matrices
     refused([](Objects&, Parts& c) { c[1].push[Objects::kPushTexture] = 2; });  // past the textures
+    refused([](Objects& o, Parts&) {
+        o.lamp_face_count = 1;
+        o.lamp_faces[0] = {{0, 1}, 0, 0}; // no lamp map
+    });
     refused([](Objects&, Parts& c) { c[1].push[Objects::kPushTexture] = 2u << 16; }); // its normal map too
     refused([](Objects&, Parts& c) { c[2].push[Objects::kPushMaps] = 2u << 16; });
     refused([](Objects&, Parts& c) { c[2].pass = 3; });
@@ -2527,6 +2610,403 @@ TEST_CASE("Portable renderer zone: a module that draws the zone gets the Vulkan 
         CHECK(z->depth.count == 0);
         CHECK(z->colour_after_opaque == 0);
         CHECK(z->runs[z->opaque.first].pass == 0);
+    }
+}
+
+TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into the module's map, then read") {
+    Recorder r;
+    r.features |= kDrawsLampShadows;
+    auto renderer = r.open();
+    REQUIRE(renderer.draws_lamp_shadows());
+    assets::Zone zone;
+    auto floor = panel(0.25f);
+    floor.materials[0].frames = {"floor.bmp"}; // absent from the zone: slot 0 drawn
+    zone.terrain.push_back(floor);
+    zone.lights.push_back({{0.0f, 0.0f, 2.0f}, {1.0f, 0.8f, 0.6f}, 20.0f}); // above the floor, reaching it
+    const render::ZoneRenderOptions options;
+    render::PortableZone scene(renderer, zone, &options);
+    REQUIRE(scene.draws_itself());
+    std::vector<Draw> draws{upload(renderer)};
+
+    render::PointShadows shadows;
+    render::LampShadowPlan plan;
+    render::SceneLighting lighting{};
+    lighting.params.x = 1.0f;
+    const glm::vec3 camera(0.0f, -10.0f, 2.0f);
+    const auto epoch = renderer.shadow_epoch();
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    CHECK(plan.size() == 256u);
+    CHECK(plan.map_cubes() == render::point_shadow_cubes(8));
+    REQUIRE(plan.cubes().size() == 1); // the new light's cube of the zone
+    CHECK(plan.cubes()[0].light == zone.lights[0].position);
+    CHECK(lighting.point_shadow_params.x == 0.0f); // nothing drawn yet: nothing to read
+    REQUIRE(plan.entries().size() == 1);
+    CHECK(plan.entries()[0] == render::kNoLampShadow);
+
+    render::PortableZoneScene frame;
+    frame.lighting = &lighting;
+    frame.modern = true;
+    frame.eye = camera;
+    frame.translucent_at = 1;
+    frame.lamp_cubes = plan.cubes();
+    frame.lamp_shadows = plan.entries();
+    const auto* z = scene.finish(frame);
+    REQUIRE(z);
+    REQUIRE(z->lamp_face_count == render::kPointShadowFaces);
+    for (std::uint32_t f = 0; f < z->lamp_face_count; ++f) {
+        const auto& face = z->lamp_faces[f];
+        CHECK(face.cube == plan.cubes()[0].slot);
+        CHECK(face.face == f);
+        CHECK(face.clear == 1u);
+    }
+    // The floor lies below the light: on the face looking down (-z), none on the one looking up.
+    const auto& down = z->lamp_faces[5];
+    REQUIRE(down.runs.count >= 1u);
+    CHECK(z->lamp_faces[4].runs.count == 0u);
+    const auto& run = z->runs[down.runs.first];
+    render::ZonePush push;
+    std::memcpy(&push, run.push, sizeof(push));
+    CHECK(push.tex2.w == 5u);
+    CHECK(push.slide == glm::vec4(zone.lights[0].position, zone.lights[0].radius));
+    CHECK(push.extra.x == render::kPointShadowFaceScale);
+
+    Effects fx{};
+    fx.lamp_size = plan.size();
+    fx.lamp_cubes = plan.map_cubes();
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+    REQUIRE(r.zone);
+    CHECK(r.zone->lamp_face_count == render::kPointShadowFaces);
+    // The host refuses faces without a map, a face past it, and a map of a size Vulkan's would not make.
+    Effects none{};
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &none, nullptr, nullptr, nullptr, z),
+                    std::invalid_argument);
+    Effects small = fx;
+    small.lamp_cubes = plan.cubes()[0].slot; // its cube is not among the map's
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &small, nullptr, nullptr, nullptr, z),
+                    std::invalid_argument);
+    Effects tiny = fx;
+    tiny.lamp_size = 64;
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &tiny, nullptr, nullptr, nullptr, z),
+                    std::invalid_argument);
+
+    // Drawn: the next frame reads it, draws no cube, and the light's entry names it.
+    plan.built(shadows, 0, scene.lamp_cutouts());
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    CHECK(plan.cubes().empty());
+    CHECK(lighting.point_shadow_params.x == 1.0f);
+    CHECK(lighting.point_shadow_params.y == doctest::Approx(1.0f / 256.0f));
+    CHECK(plan.entries()[0] == 0);
+    REQUIRE(plan.shadowed().size() == 1);
+    CHECK(plan.shadowed()[0] == 0u);
+    frame.lamp_cubes = plan.cubes();
+    z = scene.finish(frame);
+    REQUIRE(z);
+    CHECK(z->lamp_face_count == 0u);
+
+    // A character in the light's reach: the lamp goes live, its cache copied into its live cube, which the scene reads.
+    const auto movers = [&](const glm::vec3& light, float radius, std::span<const float> occluder) {
+        const glm::vec3 character(5.0f, 0.0f, 0.5f);
+        return glm::distance(light, character) < radius &&
+               !render::point_shadow_hidden(occluder, light, radius, character, 1.0f);
+    };
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting, movers);
+    REQUIRE(plan.live().size() == 1);
+    const auto slot = plan.live()[0].slot;
+    const auto live = plan.live()[0].cube;
+    CHECK(live == shadows.slot_count() + slot);
+    CHECK(plan.live()[0].light == zone.lights[0].position);
+    REQUIRE(plan.copies().size() == 1);
+    CHECK(plan.copies()[0].from == slot);
+    CHECK(plan.copies()[0].to == live);
+    CHECK(lighting.point_shadow_slot[0].x == static_cast<float>(live * render::kPointShadowFaces));
+    frame.lamp_cubes = plan.cubes();
+    frame.lamp_live = plan.live();
+    z = scene.finish(frame);
+    REQUIRE(z);
+    CHECK(z->lamp_face_count == 0u); // the zone has no animated parts to draw over the cache
+    fx.lamp_copy_count = 1;
+    fx.lamp_copies[0] = plan.copies()[0];
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+    // The host refuses a copy past the map, onto itself, or a cube in two copies.
+    for (const auto bad : {render::rhi::LampCopy{slot, fx.lamp_cubes}, render::rhi::LampCopy{slot, slot}}) {
+        Effects copy = fx;
+        copy.lamp_copies[0] = bad;
+        CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &copy, nullptr, nullptr, nullptr, z),
+                        std::invalid_argument);
+    }
+    Effects twice = fx;
+    twice.lamp_copy_count = 2;
+    twice.lamp_copies[1] = {live, slot + 1};
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &twice, nullptr, nullptr, nullptr, z),
+                    std::invalid_argument);
+    fx.lamp_copy_count = 0;
+    // Nobody near: back to the cache.
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting,
+              [](const glm::vec3&, float, std::span<const float>) { return false; });
+    CHECK(plan.live().empty());
+    CHECK(plan.copies().empty());
+    CHECK(lighting.point_shadow_slot[0].x == static_cast<float>(slot * render::kPointShadowFaces));
+
+    // The cache drawn, it is read back once (Vulkan's read_point_shadow), through the renderer: the module asked for
+    // its cube with the drawing's tag, and what it gives back becomes the occluder that hides a character behind it.
+    const auto ask = plan.read_ask();
+    REQUIRE(ask);
+    CHECK(ask->cube == slot);
+    CHECK(ask->tag == shadows.slots()[slot].build);
+    renderer.ask_lamp_read(ask->cube, ask->tag);
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+    CHECK(r.lamp_asked.ask == 1u);
+    CHECK(r.lamp_asked.cube == slot);
+    CHECK(r.lamp_asked.tag == ask->tag);
+    CHECK_FALSE(renderer.take_lamp_read()); // nothing given back yet
+    // Every texel at the lamp's own feet: anything farther is behind the cache everywhere.
+    r.lamp_give.assign(std::size_t{render::kPointShadowFaces} * 256 * 256, 64);
+    r.lamp_give_tag = ask->tag;
+    r.lamp_give_size = 256;
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+    CHECK(r.lamp_asked.ask == 0u); // asked for one present alone
+    r.lamp_give.clear();
+    const auto read = renderer.take_lamp_read();
+    REQUIRE(read);
+    CHECK(read->tag == ask->tag);
+    REQUIRE(read->texels.size() == std::size_t{render::kPointShadowFaces} * 256 * 256);
+    CHECK_FALSE(renderer.take_lamp_read()); // taken once
+    plan.read_back(shadows, read->tag, read->size, read->texels);
+    CHECK_FALSE(shadows.slots()[slot].occluder.empty());
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting, movers);
+    CHECK_FALSE(plan.read_ask()); // every cache read
+    CHECK(plan.live().empty());   // the character is hidden from the lamp: it reads its cache
+    // A read of an older drawing is dropped.
+    shadows.mark_built(slot);
+    plan.read_back(shadows, read->tag, read->size, read->texels);
+    CHECK(shadows.slots()[slot].occluder.empty());
+
+    // The light the player carries: a slot of its own and no cache, its cube drawn whole (the zone round it cleared
+    // first, its carrier left out) each frame its sphere touches the view, and read like any other.
+    render::DynamicShadowLights moving;
+    moving.carried = game::LightSource{{0.5f, 0.0f, 1.5f}, {1.0f, 0.9f, 0.7f}, 30.0f};
+    moving.carrier = 7;
+    const glm::mat4 projection = glm::perspective(glm::radians(60.0f), 1.0f, 1.0f, 1000.0f);
+    const glm::mat4 toward = projection * glm::lookAt(camera, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0, 0, 1));
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting, {}, moving, &toward);
+    REQUIRE(plan.live().size() == 1);
+    const auto& carried = plan.live()[0];
+    CHECK(carried.moving_light);
+    CHECK(carried.cube == shadows.dynamic_cube(0));
+    CHECK(carried.skip_spawn == 7u);
+    CHECK(carried.light == moving.carried->position);
+    CHECK(plan.copies().empty());
+    CHECK(lighting.point_shadow_params.x == 2.0f); // the zone light's and the carried light's
+    frame.lamp_cubes = plan.cubes();
+    frame.lamp_live = plan.live();
+    z = scene.finish(frame);
+    REQUIRE(z);
+    REQUIRE(z->lamp_face_count == render::kPointShadowFaces);
+    for (std::uint32_t f = 0; f < z->lamp_face_count; ++f) {
+        CHECK(z->lamp_faces[f].cube == carried.cube);
+        CHECK(z->lamp_faces[f].clear == 1u);
+    }
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+    // A view far off looking away: its cube is left as it is, its entry kept.
+    const glm::mat4 away =
+        projection * glm::lookAt(glm::vec3(0.0f, -200.0f, 2.0f), glm::vec3(0.0f, -400.0f, 2.0f), glm::vec3(0, 0, 1));
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting, {}, moving, &away);
+    CHECK(plan.live().empty());
+    CHECK(lighting.point_shadow_params.x == 2.0f);
+
+    // A map made anew (a new device, a frame not drawn, another size) holds nothing: the cube is drawn again.
+    plan.plan(shadows, 8, 256, epoch + 1, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    CHECK(plan.cubes().size() == 1);
+    CHECK(lighting.point_shadow_params.x == 0.0f);
+    CHECK(plan.entries()[0] == render::kNoLampShadow);
+    plan.built(shadows, 0, {});
+    plan.plan(shadows, 8, 512, epoch + 1, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    CHECK(plan.cubes().size() == 1);
+    // No slots (light_shadows 0): no map, no entries.
+    plan.plan(shadows, 0, 512, epoch + 1, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    CHECK(plan.size() == 0u);
+    CHECK(plan.map_cubes() == 0u);
+    CHECK(plan.cubes().empty());
+    CHECK(plan.entries()[0] == render::kNoLampShadow);
+    CHECK(plan.shadowed().empty());
+}
+
+TEST_CASE("Portable renderer zone: the light grid follows the zone's lights when the fires' lights change") {
+    Recorder r;
+    auto renderer = r.open();
+    assets::Zone zone;
+    auto floor = panel(0.25f);
+    floor.materials[0].frames = {"floor.bmp"}; // absent from the zone: slot 0 drawn
+    zone.terrain.push_back(floor);
+    zone.lights.push_back({{0.0f, 0.0f, 2.0f}, {1.0f, 0.8f, 0.6f}, 20.0f});
+    const render::ZoneRenderOptions options;
+    render::PortableZone scene(renderer, zone, &options);
+    REQUIRE(scene.draws_itself());
+    render::SceneLighting lighting{};
+    lighting.params.x = 1.0f;
+    render::PortableZoneScene frame;
+    frame.lighting = &lighting;
+    frame.modern = true;
+    frame.translucent_at = 1;
+    const auto* z = scene.finish(frame);
+    REQUIRE(z);
+    const auto lights = z->grid[0];
+    CHECK(z->lamp_shadow_bytes == sizeof(std::int32_t));
+    const auto* lamps = scene.particle_lamps(1.0f);
+    REQUIRE(lamps);
+    CHECK(lamps->lights.size() == 1);
+
+    // A fire's light joins (assets::refresh_fire_lights): the grid is made again with both, the old one released.
+    zone.lights.push_back({{4.0f, 0.0f, 1.0f}, {1.0f, 0.5f, 0.2f}, 15.0f});
+    scene.refresh_lights(zone);
+    z = scene.finish(frame);
+    REQUIRE(z);
+    CHECK(z->grid[0].id != lights.id);
+    CHECK(z->lamp_shadow_bytes == 2 * sizeof(std::int32_t));
+    lamps = scene.particle_lamps(1.0f);
+    REQUIRE(lamps);
+    CHECK(lamps->lights.size() == 2);
+    // The particles' lamp colours made again for both at the same strength (ParticleLight reads one for each light).
+    REQUIRE(lamps->linear.size() == 2);
+    CHECK(lamps->linear[1].x > lamps->linear[1].z);
+    std::vector<Draw> draws{upload(renderer)};
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, z));
+    REQUIRE(r.zone);
+    CHECK(r.zone->lamp_shadow_bytes == 2 * sizeof(std::int32_t));
+    // Its shadow entries, as a frame gives them, by the lights' numbers.
+    const std::array<std::int32_t, 2> entries{render::kNoLampShadow, 0};
+    frame.lamp_shadows = entries;
+    z = scene.finish(frame);
+    REQUIRE(z);
+    CHECK(static_cast<const std::int32_t*>(z->lamp_shadows)[1] == 0);
+}
+
+TEST_CASE("Portable renderer: a lamp shadow map only for a module that draws one") {
+    Recorder r;
+    auto renderer = r.open();
+    CHECK_FALSE(renderer.draws_lamp_shadows());
+    std::array draws{upload(renderer)};
+    Effects fx{};
+    fx.lamp_size = 256;
+    fx.lamp_cubes = 4;
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &fx), std::invalid_argument);
+    CHECK(render::lamp_map_number(256, 0) != 0u); // never the number of a map never made
+    CHECK(render::lamp_map_number(256, 1) != render::lamp_map_number(256, 2));
+    CHECK(render::lamp_map_number(256, 1) != render::lamp_map_number(512, 1));
+}
+
+TEST_CASE("Portable renderer zone: Coarse Lamp Light lights the pre-pass's lit runs once more, read by their colour") {
+    Recorder r;
+    r.abilities = kShadesCoarse;
+    auto renderer = r.open();
+    CHECK(renderer.shades_coarse());
+    assets::Zone zone;
+    auto floor = panel(0.25f);
+    floor.materials[0].frames = {"floor.bmp"}; // absent from the zone: slot 0 drawn
+    zone.terrain.push_back(floor);
+    // Lamps whose spheres hold the whole view: each covers the screen, so the lamp light in view pays for the pass.
+    for (int i = 0; i < 4; ++i) zone.lights.push_back({glm::vec3(0.0f), glm::vec3(1.0f), 100.0f});
+    const render::ZoneRenderOptions options;
+    render::PortableZone scene(renderer, zone, &options);
+    REQUIRE(scene.draws_itself());
+    std::vector<Draw> draws{upload(renderer)};
+
+    render::SceneLighting lighting{};
+    lighting.params.x = 1.0f;
+    render::PortableZoneScene frame;
+    frame.lighting = &lighting;
+    frame.eye = glm::vec3(0, 0, -1);
+    frame.translucent_at = 1;
+    frame.modern = true;
+    frame.depth_prepass = true;
+    frame.zone_light = render::ZoneLightRate::Quad;
+    frame.shades_coarse = true;
+    frame.width = frame.height = 64;
+    Effects fx{};
+    SUBCASE("the light runs after the depth, their readers among the opaque runs") {
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        REQUIRE(z->depth.count == 1);
+        REQUIRE(z->opaque.count == 1);
+        REQUIRE(z->light.count == 1);
+        const auto& light = z->runs[z->light.first];
+        const auto& colour = z->runs[z->opaque.first];
+        CHECK(light.pass == kZonePassLight);
+        CHECK(colour.pass == kZonePassFetched);
+        CHECK(light.index_count == colour.index_count);
+        CHECK(std::equal(std::begin(light.push), std::end(light.push), std::begin(colour.push)));
+        CHECK(z->light_width == 2);
+        CHECK(z->light_height == 2);
+        REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, z));
+        REQUIRE(r.zone);
+        CHECK(r.zone->light.count == 1);
+        // The host refuses a light run elsewhere, a reader without a light pass, a light pass without its rate, and
+        // one for a module that cannot shade coarsely.
+        auto bad = *z;
+        auto runs = std::vector<ZoneRun>(z->runs, z->runs + z->run_count);
+        bad.runs = runs.data();
+        const auto refused = [&] {
+            CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, &bad),
+                            std::invalid_argument);
+        };
+        runs[z->opaque.first].pass = kZonePassLight;
+        refused();
+        runs[z->opaque.first].pass = kZonePassFetched;
+        runs[z->light.first].pass = kZonePassEqual;
+        refused();
+        runs[z->light.first].pass = kZonePassLight;
+        bad.light_width = 0;
+        refused();
+        bad.light_width = 3;
+        refused();
+        bad.light_width = 2;
+        bad.light = {};
+        refused(); // its reader is left
+        bad.light = z->light;
+        REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx, nullptr, nullptr, nullptr, &bad));
+    }
+    SUBCASE("none where it cannot run or does not pay") {
+        const auto none = [&] {
+            const auto* z = scene.finish(frame);
+            REQUIRE(z);
+            CHECK(z->light.count == 0);
+            CHECK(z->light_width == 0);
+            CHECK(z->runs[z->opaque.first].pass == kZonePassEqual);
+        };
+        frame.zone_light = render::ZoneLightRate::Off;
+        none();
+        frame.zone_light = render::ZoneLightRate::Quad;
+        frame.shades_coarse = false;
+        none();
+        frame.shades_coarse = true;
+        frame.samples = 4;
+        none();
+        frame.samples = 1;
+        frame.depth_prepass = false;
+        {
+            const auto* z = scene.finish(frame);
+            REQUIRE(z);
+            CHECK(z->light.count == 0);
+            CHECK(z->runs[z->opaque.first].pass == 0);
+        }
+        frame.depth_prepass = true;
+        frame.unlit = true; // the full-bright view: nothing lit
+        none();
+    }
+    SUBCASE("a module that cannot shade coarsely is never given it") {
+        Recorder plain;
+        auto without = plain.open();
+        CHECK_FALSE(without.shades_coarse());
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        REQUIRE(z->light.count == 1);
+        render::PortableZone other(without, zone, &options);
+        std::vector<Draw> plain_draws{upload(without)};
+        const auto* planned = other.finish(frame); // the planner trusts the scene's shades_coarse
+        REQUIRE(planned);
+        REQUIRE(planned->light.count == 1);
+        CHECK_THROWS_AS(without.present(64, 64, plain_draws, clear, {}, &fx, nullptr, nullptr, nullptr, planned),
+                        std::invalid_argument);
     }
 }
 

@@ -104,9 +104,17 @@ bool reveal_discard(vec3 p, vec2 frag, vec4 origin, vec4 axis, vec4 shape, vec4 
     if (origin.w <= 0.0 && roof.w <= 0.0) return false;
     float cut = reveal_cut(p, origin, axis, shape, roof);
     if (cut <= 0.0) return false;
-    const float bayer[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
     ivec2 i = ivec2(frag) & 3;
+#ifdef HAILSTONE_FXC
+    // The same 4x4 pattern from its bits (Direct3D 12's build, cmake/D3D12Shaders.cmake): FXC keeps a local table in
+    // indexable memory and fills it for every pixel, cut or not.
+    int x = i.x ^ i.y;
+    float b = float(((x & 1) << 3) | ((i.y & 1) << 2) | (x & 2) | ((i.y >> 1) & 1));
+    return cut > (b + 0.5) / 16.0;
+#else
+    const float bayer[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
     return cut > (bayer[i.y * 4 + i.x] + 0.5) / 16.0;
+#endif
 }
 
 // The region shaders' scene light (RegionC1 vs_1_1) at a normal, for geometry without a lit vertex colour:

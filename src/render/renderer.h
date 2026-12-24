@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -62,6 +63,23 @@ public:
     // The module keeps its shadow atlas between frames (rhi::kKeepsShadows): a frame may keep cascades in it
     // (rhi::Effects::shadow_keep, render/portable_effects.h keep_shadows).
     bool keeps_shadows() const;
+    // The module keeps a shadow map for the zone's lights and draws the zone into it (rhi::kDrawsLampShadows,
+    // rhi::Effects::lamp_size, rhi::Zone::lamp_faces).
+    bool draws_lamp_shadows() const;
+    // Its lamp caches read back one at a time (rhi::LampRead; render/lamp_shadow_plan.h): ask before a present for cube
+    // `cube`, `tag` to come back with it (the next present alone; the module takes it when no read is in flight); a
+    // read the module gave back since the last take, its texels (the six faces, rows of `size` 16-bit unorm depths)
+    // valid until the next present.
+    void ask_lamp_read(std::uint32_t cube, std::uint64_t tag);
+    struct LampTexels {
+        std::uint64_t tag = 0;
+        std::uint32_t size = 0;
+        std::span<const std::uint16_t> texels;
+    };
+    std::optional<LampTexels> take_lamp_read();
+    // The device sets a draw's shading rate (rhi::kShadesCoarse): it may draw the zone's light pass (rhi::Zone::light).
+    // False with no device.
+    bool shades_coarse() const;
     // Changes whenever the atlas may not hold what the frames before drew: a device made (or made again) and a frame
     // not drawn. Kept cascades are drawn afresh when it changes.
     std::uint64_t shadow_epoch() const;
@@ -129,6 +147,7 @@ public:
     void defer_recovery();
     const std::string& device_lost_reason() const;
     void set_msaa(std::uint32_t samples) { msaa_ = samples; }
+    std::uint32_t msaa() const { return msaa_; } // as asked; the module may draw with fewer
 
 private:
     std::uint32_t msaa_ = 1;

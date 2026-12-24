@@ -71,6 +71,9 @@ public:
     void set_vsync(Vsync mode);
     Vsync vsync() const;
     void set_scene_options(const SceneOptions& options, const std::filesystem::path& shaders);
+    // Whether the modern lighting needs the sun's shadow map in the zone in play (render/sun_shadow_need.h); outside
+    // a recorded frame. Nothing for a portable renderer, which keeps its own.
+    void need_sun_shadow_map(bool needed);
     const SceneOptions& scene_options() const;
     const UpscalerProvider* upscaler_provider() const;
     const UpscalerProvider* active_upscaler_provider() const;

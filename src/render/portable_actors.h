@@ -14,6 +14,7 @@
 #include "game/view_distance.h"
 #include "render/actor_lamps.h"
 #include "render/actor_model.h"
+#include "render/lamp_shadow_plan.h"
 #include "render/portable_effects.h"
 #include "render/rhi.h"
 
@@ -39,6 +40,12 @@ struct ActorScene {
     ActorLampLight lamps = ActorLampLight::Fast; // display.actor_lamps
     int dye_boost = 0;                           // display.dye_boost, percent
     bool materials = false;                      // the modern materials (SceneOptions::quality.materials)
+    // The zone lights' shadows (render/lamp_shadow_plan.h): each zone light's shadow entry this frame, and the lights
+    // that have one (Character Lamp Light leaves them to each pixel, with their shadows). Empty: none has one.
+    std::span<const std::int32_t> lamp_shadows;
+    std::span<const std::uint32_t> lamp_shadowed;
+    // The lamps' live cubes this frame: the characters in each light's reach drawn into them (rhi::Actors::lamp_faces).
+    std::span<const LampLive> lamp_live;
 };
 
 // One per zone. The renderer must outlive the actors. Models, appearances and texture
@@ -61,6 +68,10 @@ public:
     void set_camera_view(const glm::mat4& view);
     void set_player_motion(const PlayerMotion& motion);
     std::optional<bool> jump_animation_playing(std::uint32_t id) const;
+    // Behind the loading screen (`behind`): looks are put up within render::kLoadingLookBuildBudgetMs a frame, and
+    // some of the frame's workers dress beside the queue's own thread, as with render::ActorRenderer (the GPU path's
+    // looks, render/actor_looks.h).
+    void set_dressing_behind_loading_screen(bool behind);
 
     void poll_models(const std::shared_ptr<const game::HeightTables>& tables);
     std::optional<ActorModelQueue::Choice> request_model(const game::Spawn& spawn,
@@ -96,6 +107,13 @@ public:
     // After append: whether a character posed this frame within the shadow clip stands in `view` (a kept sun
     // cascade's), as ActorRenderer::casts_in.
     bool casts_in(const Frustum& view) const;
+    // The lamps whose caches are drawn (PointShadows::caster_reach), before append: a character out of view within one
+    // of them, and the shadow clip, is posed too (actor_needs_pose), to cast into its live cube.
+    void set_lamp_reach(const PointShadowReach& reach);
+    // After append: whether a character posed this frame within the shadow clip stands in the reach of the light at
+    // `light` (`radius`), not hidden behind `occluder` (point_shadow_hidden), as ActorRenderer::any_in_reach
+    // (render/lamp_shadow_plan.h's movers).
+    bool in_lamp_reach(const glm::vec3& light, float radius, std::span<const float> occluder = {}) const;
     // The zone's lights (assets::Zone::lights), each frame: the characters' lamps' grid (render/light_grid.h), built
     // again when they change.
     void set_zone_lights(std::span<const assets::PointLight> lights);

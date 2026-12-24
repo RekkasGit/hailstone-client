@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 28; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 33; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -91,6 +91,11 @@ struct PostParams {
 };
 static_assert(sizeof(PostParams) == 148 && std::is_trivial_v<PostParams>);
 
+// A lamp cube's six faces copied whole into another cube of the lamp map (Effects::lamp_copies).
+struct LampCopy {
+    std::uint32_t from = 0, to = 0;
+};
+
 // Ordered passes over Frame::draws. Shadow and reflection are optional prefixes.
 // The rest is the HDR scene up to the first Overlay, then display-space UI.
 // All sampled targets have a top-left UV origin in the shared shader.
@@ -103,6 +108,20 @@ struct Effects {
     // their quarters of the atlas as they are, neither cleared nor drawn into, and nothing is given to draw there.
     // Their rows in `data` are the views their maps were drawn with. Only for a module with kKeepsShadows.
     std::uint32_t shadow_keep = 0;
+    // The zone lights' shadow map (render/point_shadows.h, docs/graphics.md "Light shadows"), by a module with
+    // kDrawsLampShadows: `lamp_cubes` cubes of six square depth faces `lamp_size` texels a side (face f of cube c its
+    // layer 6c + f), each texel a caster's distance from its light over the light's radius, 1 where none. The module
+    // keeps it between frames, so a cube drawn once is read until the host draws it again (Zone::lamp_faces); one
+    // made anew (another size or count, a new device) holds 1 everywhere, and the host knows when (Renderer::
+    // shadow_epoch). The scene's shaders read it as SceneLighting's point shadow entries name the cubes. 0: none.
+    // A frame's drawing into it, before the scene, in this order: the zone's faces that are cleared first
+    // (Zone::lamp_faces), the copies (lamp_copies: a lamp's cached cube into its live one), then the faces drawn over
+    // what they hold (the zone's without `clear`, Objects::lamp_faces, Actors::lamp_faces). Depth alone, nearest kept:
+    // the order within each step does not matter.
+    std::uint32_t lamp_size = 0, lamp_cubes = 0;
+    static constexpr std::uint32_t kMaxLampCopies = 8;
+    LampCopy lamp_copies[kMaxLampCopies]{};
+    std::uint32_t lamp_copy_count = 0;
     // Optional post passes. A backend without temporal support must ignore
     // jitter as well, so the draw list itself always remains unjittered.
     std::uint32_t smaa = 0; // 0 off, 1 low .. 4 ultra
@@ -193,9 +212,17 @@ struct ActorCascade {
     ActorRange parts;
     std::uint32_t x = 0, y = 0, width = 0, height = 0;
 };
+// A face of a lamp's live cube (Effects::lamp_size): the characters in the light's reach on its side, drawn over what
+// it holds with actor_point_shadow.vert / .frag (each part's view record the light's: its position and radius in
+// fog_color, kPointShadowFaceScale in camera_pos.x; its push's tint the face, material.y the near distance).
+struct ActorLampFace {
+    ActorRange parts;
+    std::uint32_t cube = 0, face = 0;
+};
 struct Actors {
     static constexpr std::uint32_t kVertexBytes = 68, kViewBytes = 112, kBoneBytes = 64;
     static constexpr std::uint32_t kMaxViews = 128, kMaxTextures = 4096, kMaxCascades = 4, kMaxBones = 65536;
+    static constexpr std::uint32_t kMaxLampFaces = 6 * 16;
     const void* bones = nullptr;     // the frame's bone matrices (render::ActorPalette), kBoneBytes each
     std::uint32_t bone_bytes = 0;
     const void* lighting = nullptr;  // render::SceneLighting and the frame's surface table (render::ActorSurfaceTable)
@@ -228,6 +255,9 @@ struct Actors {
     ActorCascade cascades[kMaxCascades]{};
     std::uint32_t cascade_count = 0;
     ActorRange mirror;
+    // The lamps' live cubes (with Effects::lamp_cubes).
+    ActorLampFace lamp_faces[kMaxLampFaces]{};
+    std::uint32_t lamp_face_count = 0;
 };
 static_assert(sizeof(ActorPart) == 72 && std::is_trivially_copyable_v<Actors>);
 
@@ -248,17 +278,32 @@ struct ZoneRange {
     std::uint32_t first = 0, count = 0; // into Zone::runs
 };
 // The depth pre-pass's runs (Zone::depth: zone_depth.frag, no colour; with no pixel shader where it would keep every
-// pixel), and an opaque run over it (zone.frag testing depth equal, writing none).
-inline constexpr std::uint32_t kZonePassDepth = 3, kZonePassDepthSolid = 4, kZonePassEqual = 5, kZonePasses = 6;
+// pixel), and an opaque run over it (zone.frag testing depth equal, writing none). The zone's light pass
+// (render/zone_light_pass.h, Zone::light): a light run (zone_light.frag, zone.frag's kLightOnly: its light without
+// the sun's direct term into the light target, testing depth equal, at the coarse rate), and an opaque run over the
+// pre-pass that reads it (zone.frag's kLightFetched, as kZonePassEqual otherwise). A module that drew no light pass
+// this frame draws a kZonePassFetched run as kZonePassEqual.
+inline constexpr std::uint32_t kZonePassDepth = 3, kZonePassDepthSolid = 4, kZonePassEqual = 5, kZonePassLight = 6,
+                               kZonePassFetched = 7, kZonePasses = 8;
 // A sun cascade's casters (zone_shadow.vert reads the cascade's matrix from the scene block, push tex2.w its number),
 // drawn into the shadow atlas within its scissor (top-left atlas pixels), as Actors::cascades.
 struct ZoneCascade {
     ZoneRange runs;
     std::uint32_t x = 0, y = 0, width = 0, height = 0;
 };
+// A face of a zone light's shadow cube (Effects::lamp_size, render/point_shadows.h): its runs (zone_point_shadow.vert
+// / .frag, each run's push render::zone_point_shadow_push's: the face, the light and its radius) drawn into layer
+// 6 * cube + face of the lamp map, cleared to 1 first with `clear` (a cached cube's), else over what it holds (a live
+// cube's: an animated object's moving parts, Effects::lamp_size's order).
+struct ZoneLampFace {
+    ZoneRange runs;
+    std::uint32_t cube = 0, face = 0;
+    std::uint32_t clear = 1;
+};
 struct Zone {
     static constexpr std::uint32_t kVertexBytes = 60, kInstanceBytes = 112; // render::ZoneGpuVertex, ZoneGpuInstance
     static constexpr std::uint32_t kMaxTextures = 4096, kMaxCascades = 4, kMaxSceneBytes = 65536;
+    static constexpr std::uint32_t kMaxLampFaces = 6 * 16;
     Buffer vertices;  // BufferKind::Raw, kVertexBytes each
     Buffer instances; // BufferKind::Raw, kInstanceBytes each: the identity first, then the instanced placements
     Buffer indices;   // BufferKind::Index
@@ -281,6 +326,11 @@ struct Zone {
     std::uint32_t lamp_shadow_bytes = 0;
     const void* lamp_constants = nullptr;
     std::uint32_t lamp_constant_bytes = 0;
+    // The ground's detail layers (render/ground_layers.h: render::GroundLayer, kGroundLayerBytes each, entry 0 none),
+    // which the modern lighting's ground reads itself (zone.frag kGroundLayers, set in a run's push) as BufferKind::Raw;
+    // 0: none (no run sets the flag).
+    static constexpr std::uint32_t kGroundLayerBytes = 32;
+    Buffer ground_layers;
     const Texture* textures = nullptr; // by slot (zone.frag's images), slot 0 white
     std::uint32_t texture_count = 0;
     const ZoneRun* runs = nullptr;
@@ -298,6 +348,11 @@ struct Zone {
     // equal test fails where something nearer covers them), else at opaque_at after the depth.
     ZoneRange depth;
     std::uint32_t colour_after_opaque = 0;
+    // The zone's light pass (kZonePassLight runs), by a device with kShadesCoarse, over the pre-pass with one sample:
+    // drawn after the depth, right before the opaque runs, each fragment light_width x light_height pixels (1 or 2
+    // each; 0 with no light runs). The opaque runs it lit are kZonePassFetched.
+    ZoneRange light;
+    std::uint32_t light_width = 0, light_height = 0;
     // The sun's shadow (with Effects::shadow_size) and the reflection (with Frame::effects).
     ZoneCascade cascades[kMaxCascades]{};
     std::uint32_t cascade_count = 0;
@@ -305,6 +360,10 @@ struct Zone {
     // The slot zone.frag reads the reflection from (SceneLighting special_ambient.w): with mirror runs the module puts
     // the reflection it drew there in place of textures[mirror_slot]. 0: none.
     std::uint32_t mirror_slot = 0;
+    // The zone lights' shadow cubes drawn this frame (with Effects::lamp_cubes), before the scene: the faces' runs
+    // in Zone::runs.
+    ZoneLampFace lamp_faces[kMaxLampFaces]{};
+    std::uint32_t lamp_face_count = 0;
 };
 static_assert(sizeof(ZoneRun) == 160 && std::is_trivially_copyable_v<Zone>);
 
@@ -334,9 +393,17 @@ struct ObjectCascade {
     ObjectRange parts;
     std::uint32_t x = 0, y = 0, width = 0, height = 0;
 };
+// A face of a lamp's live cube (Effects::lamp_size): the doors and objects in the light's reach on its side, drawn over
+// what it holds with object_point_shadow.vert / .frag (each part's push: the light and its radius in fog_color,
+// kPointShadowFaceScale, kPointShadowNear and the face in camera_pos, its alpha test in fog.z).
+struct ObjectLampFace {
+    ObjectRange parts;
+    std::uint32_t cube = 0, face = 0;
+};
 struct Objects {
     static constexpr std::uint32_t kVertexBytes = 36, kMatrixBytes = 64;
     static constexpr std::uint32_t kMaxInstances = 8192, kMaxTextures = 4096, kMaxCascades = 4;
+    static constexpr std::uint32_t kMaxLampFaces = 6 * 16;
     // ObjectPush's words: the slot of the texture (its low half; the native normal map's the high), the instance and
     // a texture pack's maps (normal map's slot low, roughness map's high).
     static constexpr std::uint32_t kPushTexture = 28, kPushInstance = 29, kPushMaps = 30;
@@ -365,6 +432,9 @@ struct Objects {
     ObjectCascade cascades[kMaxCascades]{};
     std::uint32_t cascade_count = 0;
     ObjectRange mirror;
+    // The lamps' live cubes (with Effects::lamp_cubes).
+    ObjectLampFace lamp_faces[kMaxLampFaces]{};
+    std::uint32_t lamp_face_count = 0;
 };
 static_assert(sizeof(ObjectPart) == 168 && std::is_trivially_copyable_v<Objects>);
 
@@ -432,6 +502,21 @@ struct GpuPasses {
     float ms[kMax]{};
 };
 
+// The host's read of a lamp cache (Frame::lamp_read; render/point_shadows.h point_shadow_occluder, Vulkan's
+// VkContext::read_point_shadow), by a module with kDrawsLampShadows, one at a time. `ask` 1 asks for cube `cube` of the
+// lamp map, `tag` to come back with it: the module copies its six faces after this frame's drawing into the map, when
+// no read is in flight and this submit gave none back (then `taken` 1). Once the GPU has finished that frame, a later
+// submit gives them back before it returns: `done` 1, `done_tag`, and `texels` the six faces in order, rows of `size`
+// 16-bit unorm depths, valid until the next submit. The module clears the outputs at each submit.
+struct LampRead {
+    std::uint32_t ask = 0, cube = 0;
+    std::uint64_t tag = 0;
+    std::uint32_t taken = 0, done = 0;
+    std::uint64_t done_tag = 0;
+    std::uint32_t size = 0;
+    const std::uint16_t* texels = nullptr;
+};
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -460,6 +545,7 @@ struct Frame {
     const FrameDump* dump = nullptr; // optional (FrameDump), for one frame
     GpuPasses* gpu_passes = nullptr; // optional (GpuPasses), written by the module
     std::uint32_t skip = 0;          // kSkip* (/debug_gpu_skip): passes left out, to compare power; 0 for players
+    LampRead* lamp_read = nullptr;   // optional (LampRead), written by the module
 };
 // Frame::skip's passes (temporary, for finding what costs the GPU's power): the characters in the scene, in the sun's
 // shadows and in the reflection; the sky's atmosphere and its clouds' march; the zone's, objects', flora's and
@@ -503,7 +589,12 @@ struct Device {
     // frame, as Vulkan waits for its frame in flight and the swap chain's image; submit then does not block on the
     // display.
     void (*wait_frame)(void*) = nullptr;
+    // What this device can do beyond what every one does (kShadesCoarse), set when it is made.
+    std::uint32_t abilities = 0;
 };
+// The device sets a draw's shading rate (Direct3D 12's variable-rate shading, tier 1), 2 x 1 and 2 x 2: the host may
+// give it the zone's light pass (Zone::light).
+inline constexpr std::uint32_t kShadesCoarse = 1;
 
 // What the host opens the window for. It does so before the device exists.
 enum class Surface : std::uint32_t { Native, OpenGL };
@@ -533,6 +624,9 @@ inline constexpr std::uint32_t kDrawsParticles = 16;
 inline constexpr std::uint32_t kCachesHud = 32;
 // The module keeps its shadow atlas between frames, so a frame may keep cascades in it (Effects::shadow_keep).
 inline constexpr std::uint32_t kKeepsShadows = 8;
+// The module keeps a shadow map for the zone's lights and draws the zone's casters into it (Effects::lamp_size,
+// Zone::lamp_faces); the zone's, characters' and objects' shaders read it.
+inline constexpr std::uint32_t kDrawsLampShadows = 64;
 using Entry = const Backend* (*)() noexcept;
 static_assert(std::is_standard_layout_v<Backend> && std::is_standard_layout_v<Device>);
 static_assert(std::is_trivially_copyable_v<Frame> && std::is_trivially_copyable_v<Draw>);

@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 
 #include "game/view_distance.h"
+#include "render/lamp_shadow_plan.h"
 #include "render/portable_effects.h"
 #include "render/rhi.h"
 
@@ -38,6 +39,10 @@ struct PortableObjectsScene {
     std::uint32_t opaque_at = 0, translucent_at = 0;
     std::span<const PortableEffects::ShadowView> cascades; // PortableEffects::shadow_views
     std::optional<PortableEffects::MirrorView> mirror;     // PortableEffects::mirror_view
+    // Each zone light's shadow entry this frame (render/lamp_shadow_plan.h); empty: none has one.
+    std::span<const std::int32_t> lamp_shadows;
+    // The lamps' live cubes this frame: the casters in each light's reach drawn into them (rhi::Objects::lamp_faces).
+    std::span<const LampLive> lamp_live;
 };
 
 // Movable zone objects share a mesh and textures. Only their world matrices change each frame.
@@ -73,6 +78,9 @@ public:
     // After append, before finish (the GPU path; 0 otherwise): what the placed casters in `view` (a kept sun cascade's)
     // add up to at `seconds` (render/object_plan.h object_shadow_hash), as ObjectRenderer::shadow_signature.
     std::uint64_t shadow_signature(const Frustum& view, double seconds) const;
+    // After append (the GPU path; false otherwise): whether a placed caster's bounds reach the light at `light`
+    // (`radius`), as ObjectRenderer::any_in_reach (render/lamp_shadow_plan.h's movers).
+    bool in_lamp_reach(const glm::vec3& light, float radius) const;
 
     struct Gpu;
 

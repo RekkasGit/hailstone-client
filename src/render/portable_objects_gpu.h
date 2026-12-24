@@ -78,6 +78,7 @@ struct PortableObjects::Gpu {
     ObjectFramePlan plan;
     std::vector<ObjectVisible> visible, blended;
     std::vector<const ObjectPrepared*> casters;
+    PointCasterLists lamp_casters; // a live lamp cube's casters by face (gpu_finish)
     std::vector<rhi::ObjectPart> parts;
     std::vector<glm::vec4> lamp_constants;
     rhi::Objects objects{};

@@ -4,7 +4,8 @@
 // opaque runs at their place in the scene's draws, before the characters; the copies of the opaque scene (its colour,
 // and its depth as reverse Z, which zone.frag reads as Vulkan's) where the translucent runs begin, before the flora;
 // the translucent runs (the water first) after the translucent characters, as Vulkan's order has them. The casters
-// into the sun's cascades before the characters', and the reflection before the characters' reflected parts.
+// into the sun's cascades before the characters', and the reflection before the characters' reflected parts. The
+// lights' shadow cubes (rhi::Zone::lamp_faces, Vulkan's draw_point_shadows) before all of them.
 
 void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     zone_ = nullptr;
@@ -36,6 +37,8 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
         !z->textures || !z->texture_count || z->texture_count > Zone::kMaxTextures || z->opaque_at > frame.count ||
         z->translucent_at > frame.count || z->opaque_at > z->translucent_at || !range(z->opaque) ||
         !range(z->translucent) || !range(z->mirror) || !range(z->depth) || z->colour_after_opaque > 1 ||
+        !range(z->light) || z->light_width > 2 || z->light_height > 2 ||
+        (z->light.count && (!z->light_width || !z->light_height || !z->depth.count)) ||
         (z->depth.count && !frame.effects) || z->cascade_count > Zone::kMaxCascades ||
         (z->mirror.count && !frame.effects) || z->mirror_slot >= z->texture_count ||
         (z->cascade_count && (!frame.effects || !frame.effects->shadow_size || !z->caster_scene ||
@@ -47,6 +50,14 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
         if (!range(c.runs) || UINT64{c.x} + c.width > frame.effects->shadow_size ||
             UINT64{c.y} + c.height > frame.effects->shadow_size)
             fail("invalid zone cascade");
+    }
+    if (z->lamp_face_count > Zone::kMaxLampFaces ||
+        (z->lamp_face_count && (!frame.effects || !frame.effects->lamp_size || !frame.effects->lamp_cubes)))
+        fail("invalid zone lamp faces");
+    for (UINT i = 0; i < z->lamp_face_count; ++i) {
+        const auto& f = z->lamp_faces[i];
+        if (!range(f.runs) || f.cube >= frame.effects->lamp_cubes || f.face >= kLampFaces || f.clear > 1)
+            fail("invalid zone lamp face");
     }
     // Each run's indices against the vertices the host proved (render::Renderer::present).
     const UINT64 instance_count = instances.size / Zone::kInstanceBytes;
@@ -63,12 +74,46 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
             !z->lamp_constant_bytes || z->lamp_constant_bytes % 16)
             fail("invalid zone light grid");
     }
+    if (z->ground_layers.id) {
+        const auto& layers = resolve(z->ground_layers.id, Kind::Raw);
+        if (!layers.size || layers.size % Zone::kGroundLayerBytes) fail("invalid zone ground layers");
+    }
 
     const bool modern = frame.effects != nullptr;
+    // Coarse Lamp Light (rhi::Zone::light): with one sample, the modern lighting and the device's coarse rate, into
+    // ZoneLight (the scene's size, RGBA16F: about 30 MB at 2560 x 1440), made the first frame that draws it. Without
+    // it the light's readers draw as the equal pass, working their light out themselves.
+    zone_light_ready_ = false;
+    if (z->light.count && shades_coarse_ && samples == 1 && modern && !zone_light_failed_) {
+        auto& light = post_.images[ZoneLight];
+        if (!light.image) {
+            auto desc = image_desc(width_, height_, kHdr);
+            desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            light.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+                                   true);
+            if (light.image) {
+                light.attachment = attachment(rtv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kFrames + 3 + ZoneLight);
+                device_->CreateRenderTargetView(light.image.Get(), nullptr, light.attachment);
+            } else {
+                zone_light_failed_ = true; // Retry after resize.
+            }
+        }
+        zone_light_ready_ = light.image != nullptr;
+        const bool wide = z->light_width > 1, tall = z->light_height > 1;
+        zone_light_rate_ = wide && tall ? D3D12_SHADING_RATE_2X2
+                           : wide       ? D3D12_SHADING_RATE_2X1
+                           : tall       ? D3D12_SHADING_RATE_1X2
+                                        : D3D12_SHADING_RATE_1X1;
+    }
     for (const auto* r : {&z->opaque, &z->translucent, &z->depth})
         for (UINT i = r->first; i < r->first + r->count; ++i)
-            zone_pipelines_.ensure(device_.Get(), z->runs[i].pass, modern, samples, ZonePipelines::cull(z->runs[i]));
+            zone_pipelines_.ensure(device_.Get(), zone_run_pass(z->runs[i]), modern, samples,
+                                   ZonePipelines::cull(z->runs[i]));
+    if (zone_light_ready_)
+        for (UINT i = z->light.first; i < z->light.first + z->light.count; ++i)
+            zone_pipelines_.ensure(device_.Get(), kZonePassLight, true, 1, ZonePipelines::cull(z->runs[i]));
     if (z->cascade_count) zone_pipelines_.ensure_shadow(device_.Get());
+    if (z->lamp_face_count && lamp_map_) zone_pipelines_.ensure_lamp(device_.Get());
     for (UINT i = z->mirror.first; i < z->mirror.first + z->mirror.count; ++i)
         zone_pipelines_.ensure_mirror(device_.Get(), ZonePipelines::cull(z->runs[i]));
     if (z->water_copies && z->translucent.count) {
@@ -155,7 +200,7 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
         raw(nullptr, 0, first + 3);
     }
     // t0..t4 space2: the sun's atlas as a one-slice array, the copies (colour: the 1x copy or the multisampled
-    // scene's resolve; depth: reverse Z), the water map and the lights' cubes (none here).
+    // scene's resolve; depth: reverse Z), the water map (none here) and the lights' cubes (the lamp map).
     const UINT copies = first + ZonePipelines::kGridViews;
     const bool shadowed = modern && atlas_;
     image_view(shadowed ? shadow_.image.Get() : nullptr, DXGI_FORMAT_R32_FLOAT, copies, true);
@@ -163,12 +208,19 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     image_view(color, kHdr, copies + 1, false);
     image_view(z->water_copies ? post_.images[ZoneDepth].image.Get() : nullptr, DXGI_FORMAT_R32_FLOAT, copies + 2, false);
     image_view(nullptr, DXGI_FORMAT_R32_FLOAT, copies + 3, true);
-    image_view(nullptr, DXGI_FORMAT_R32_FLOAT, copies + 4, true);
-    // t0, t1 space3: the clouds' shade (the sky pass's, when it has one) and the light pass's light (never read).
+    lamp_view(view(copies + 4), modern);
+    // t0..t2 space3: the clouds' shade (the sky pass's, when it has one), the light pass's light (read by its
+    // readers, kZonePassFetched; a null view without it) and the ground's detail layers (a null view without them).
     const UINT shade = copies + ZonePipelines::kCopyViews;
     ID3D12Resource* clouds = sky_.volume ? sky_.images[Shade].Get() : nullptr;
     image_view(clouds, clouds ? clouds->GetDesc().Format : kColor, shade, false);
-    image_view(nullptr, kHdr, shade + 1, false);
+    image_view(zone_light_ready_ ? post_.images[ZoneLight].image.Get() : nullptr, kHdr, shade + 1, false);
+    if (z->ground_layers.id) {
+        const auto& layers = resources_[static_cast<UINT>(z->ground_layers.id)];
+        raw(layers.storage.gpu.Get(), layers.size, shade + 2);
+    } else {
+        raw(nullptr, 0, shade + 2);
+    }
 
     // The textures: this slot's table, its entries made again where the host's slots changed since its last frame.
     auto& made = zone_images_[index];
@@ -250,7 +302,8 @@ void Renderer::draw_zone_runs(const ZoneRange& range, ID3D12PipelineState* pipel
         const UINT culling = ZonePipelines::cull(run);
         auto* program = pipeline ? pipeline
                         : mirror ? zone_pipelines_.mirror[culling].Get()
-                                 : zone_pipelines_.programs[ZonePipelines::slot(run.pass, modern, samples, culling)]
+                                 : zone_pipelines_.programs[ZonePipelines::slot(zone_run_pass(run), modern, samples,
+                                                                                culling)]
                                        .Get();
         if (program != bound) {
             cmd->SetPipelineState(program);
@@ -272,6 +325,25 @@ void Renderer::draw_zone(const ZoneRange& range) {
     cmd->OMSetRenderTargets(1, &bind.color, FALSE, &bind.depth->attachment);
     bind_zone(*bind.slot, false);
     draw_zone_runs(range, nullptr, bind.modern, bind.samples);
+}
+
+// The zone's light pass (rhi::Zone::light; Vulkan's ZoneRenderer::draw_light), over the pre-pass and right before the
+// zone's colour: the lit runs' light without the sun's direct term into ZoneLight, testing the scene's depth equal, at
+// the frame's coarse rate (a draw's shading rate, variable-rate shading tier 1), then the rate back at 1 x 1 for what
+// this list records next. The scene's colour pass reads it at its pixel (kZonePassFetched).
+void Renderer::draw_zone_light(const ZoneRange& range) {
+    auto* cmd = list();
+    const auto& bind = scene_bind_;
+    const D3D12_VIEWPORT viewport{0, 0, static_cast<float>(width_), static_cast<float>(height_), 0, 1};
+    const D3D12_RECT full{0, 0, static_cast<LONG>(width_), static_cast<LONG>(height_)};
+    cmd->RSSetViewports(1, &viewport);
+    cmd->RSSetScissorRects(1, &full);
+    cmd->OMSetRenderTargets(1, &post_.images[ZoneLight].attachment, FALSE, &bind.depth->attachment);
+    bind_zone(*bind.slot, false);
+    ComPtr<ID3D12GraphicsCommandList5> rated;
+    if (SUCCEEDED(cmd->QueryInterface(IID_PPV_ARGS(&rated)))) rated->RSSetShadingRate(zone_light_rate_, nullptr);
+    draw_zone_runs(range, nullptr, true, 1);
+    if (rated) rated->RSSetShadingRate(D3D12_SHADING_RATE_1X1, nullptr);
 }
 
 // The copies of the opaque scene the water reads, before the translucent draws: the colour (the multisampled
@@ -361,6 +433,107 @@ void Renderer::draw_zone_shadows(const Slot& slot, UINT first, UINT count) {
         cmd->RSSetScissorRects(1, &clip);
         draw_zone_runs(cascade.runs, zone_pipelines_.shadow.Get(), true, 1);
     }
+}
+
+// The lights' shadow cubes (rhi::Effects::lamp_size's order; Vulkan's draw_point_shadows with VkContext::
+// begin_point_shadow and copy_point_shadow), before the scene and the sun's cascades: a map made since the last frame
+// cleared whole; the zone's faces cleared first (the caches drawn this frame); the copies, a cache into its live
+// cube; then the faces drawn over what they hold: the zone's moving parts, the objects, the characters; then a cache
+// read back (rhi::LampRead). Each face into its layer of the lamp map, each kind with its own tables bound (the zone's
+// Scene block is not read).
+void Renderer::draw_lamps(const Slot& slot, const Effects& effects, LampRead* read) {
+    auto* cmd = list();
+    constexpr auto sampled = kLampRead;
+    constexpr auto depth_write = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    const auto target = [&](UINT index) { return attachment(lamp_dsv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, index); };
+    const D3D12_VIEWPORT whole{0, 0, static_cast<float>(lamp_size_), static_cast<float>(lamp_size_), 0, 1};
+    const D3D12_RECT full{0, 0, static_cast<LONG>(lamp_size_), static_cast<LONG>(lamp_size_)};
+    // A face's layer bound, the viewport and scissor its own (a pass's binding leaves them as they were).
+    const auto face_target = [&](UINT cube, UINT face) {
+        const auto layer = target(cube * kLampFaces + face);
+        cmd->OMSetRenderTargets(0, nullptr, FALSE, &layer);
+        return layer;
+    };
+    transition(cmd, lamp_map_.Get(), sampled, depth_write);
+    if (lamp_fresh_) {
+        cmd->ClearDepthStencilView(target(lamp_cubes_ * kLampFaces), D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        lamp_fresh_ = false;
+    }
+    cmd->RSSetViewports(1, &whole);
+    cmd->RSSetScissorRects(1, &full);
+    const bool zone_faces = zone_ && zone_->lamp_face_count && zone_pipelines_.lamp;
+    const auto zone_round = [&](bool cleared) {
+        if (!zone_faces) return;
+        bool bound = false;
+        for (UINT i = 0; i < zone_->lamp_face_count; ++i) {
+            const auto& f = zone_->lamp_faces[i];
+            if ((f.clear != 0) != cleared || f.cube >= lamp_cubes_) continue; // past a map that could not be made
+            if (!bound) {
+                bind_zone(slot, false);
+                bound = true;
+            }
+            const auto layer = face_target(f.cube, f.face);
+            if (f.clear) cmd->ClearDepthStencilView(layer, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+            draw_zone_runs(f.runs, zone_pipelines_.lamp.Get(), true, 1);
+        }
+    };
+    zone_round(true);
+
+    // The copies, each cube's six faces whole (a depth image copies whole subresources): their layers out of depth
+    // writing, copied, and back. The host gives each cube once among them.
+    const UINT copies = std::min(effects.lamp_copy_count, Effects::kMaxLampCopies);
+    if (copies) {
+        std::array<D3D12_RESOURCE_BARRIER, 2 * kLampFaces * Effects::kMaxLampCopies> barriers{};
+        UINT count = 0;
+        const auto barrier = [&](UINT layer, D3D12_RESOURCE_STATES to) {
+            auto& b = barriers[count++];
+            b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b.Transition = {lamp_map_.Get(), layer, depth_write, to};
+        };
+        for (UINT c = 0; c < copies; ++c) {
+            const auto& copy = effects.lamp_copies[c];
+            for (UINT f = 0; f < kLampFaces; ++f) {
+                barrier(copy.from * kLampFaces + f, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                barrier(copy.to * kLampFaces + f, D3D12_RESOURCE_STATE_COPY_DEST);
+            }
+        }
+        cmd->ResourceBarrier(count, barriers.data());
+        for (UINT c = 0; c < copies; ++c) {
+            const auto& copy = effects.lamp_copies[c];
+            for (UINT f = 0; f < kLampFaces; ++f) {
+                D3D12_TEXTURE_COPY_LOCATION to{lamp_map_.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+                D3D12_TEXTURE_COPY_LOCATION from = to;
+                to.SubresourceIndex = copy.to * kLampFaces + f;
+                from.SubresourceIndex = copy.from * kLampFaces + f;
+                cmd->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+            }
+        }
+        for (UINT b = 0; b < count; ++b) std::swap(barriers[b].Transition.StateBefore, barriers[b].Transition.StateAfter);
+        cmd->ResourceBarrier(count, barriers.data());
+    }
+
+    zone_round(false);
+    if (objects_ && objects_->lamp_face_count && object_pipelines_.lamp) {
+        bind_objects(slot, false);
+        for (UINT i = 0; i < objects_->lamp_face_count; ++i) {
+            const auto& f = objects_->lamp_faces[i];
+            if (f.cube >= lamp_cubes_ || !f.parts.count) continue;
+            face_target(f.cube, f.face);
+            draw_object_parts(f.parts, object_pipelines_.lamp.Get(), false, true, 1);
+        }
+    }
+    if (actors_ && actors_->lamp_face_count && actor_pipelines_.lamp) {
+        bind_actors(slot, false);
+        for (UINT i = 0; i < actors_->lamp_face_count; ++i) {
+            const auto& f = actors_->lamp_faces[i];
+            if (f.cube >= lamp_cubes_ || !f.parts.count) continue;
+            face_target(f.cube, f.face);
+            draw_actor_parts(slot, f.parts, actor_pipelines_.lamp.Get(), false, true, 1);
+        }
+    }
+    // The cache the host asked to read, as it stands now (rhi::LampRead).
+    if (read) read_lamp(*read);
+    transition(cmd, lamp_map_.Get(), depth_write, sampled);
 }
 
 // The reflection, after the world's reflected draws and before the characters', into the mirror's targets as bound.

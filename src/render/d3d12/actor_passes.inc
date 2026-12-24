@@ -40,6 +40,14 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
             UINT64{c.y} + c.height > frame.effects->shadow_size)
             fail("invalid actor cascade");
     }
+    if (a->lamp_face_count > Actors::kMaxLampFaces ||
+        (a->lamp_face_count && (!frame.effects || !frame.effects->lamp_size || !frame.effects->lamp_cubes)))
+        fail("invalid actor lamp faces");
+    for (UINT i = 0; i < a->lamp_face_count; ++i) {
+        const auto& f = a->lamp_faces[i];
+        if (!range(f.parts) || f.cube >= frame.effects->lamp_cubes || f.face >= kLampFaces)
+            fail("invalid actor lamp face");
+    }
     for (UINT i = 0; i < a->part_count; ++i) {
         const auto& part = a->parts[i];
         const auto& vertices = resolve(part.vertices.id, Kind::Raw);
@@ -65,6 +73,7 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
             actor_pipelines_.ensure(device_.Get(), a->parts[i].pass, lamps, modern, samples,
                                     ActorPipelines::cull(a->parts[i]));
     if (a->cascade_count) actor_pipelines_.ensure_shadow(device_.Get());
+    if (a->lamp_face_count && lamp_map_) actor_pipelines_.ensure_lamp(device_.Get());
     if (a->mirror.count) actor_pipelines_.ensure_mirror(device_.Get());
 
     const auto view = [&](UINT index) {
@@ -169,12 +178,18 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
     }
     actor_image_counts_[index] = a->texture_count;
 
-    // t0, t3, t4 space1: the sun's atlas as a one-slice array (as the flora's), the water map and the lights' cubes
-    // (none here). Made again only when the atlas changes, after the frames that read the old views.
+    // t0, t3, t4 space1: the sun's atlas as a one-slice array (as the flora's), the water map (none here) and the
+    // lights' cubes (the lamp map). Made again only when the atlas or the lamp map changes, after the frames that read
+    // the old views.
     ID3D12Resource* shadow = modern && atlas_ ? shadow_.image.Get() : nullptr;
-    if (!actor_shadow_made_ || shadow != actor_shadow_) {
+    const UINT lamp = modern && lamp_map_ ? lamp_generation_ : 0u;
+    if (!actor_shadow_made_ || shadow != actor_shadow_ || lamp != actor_lamp_) {
         wait(sequence_);
         for (UINT i = 0; i < ActorPipelines::kShadowViews; ++i) {
+            if (i == 4) {
+                lamp_view(view(kActorShadow + i), modern);
+                continue;
+            }
             D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
             desc.Format = DXGI_FORMAT_R32_FLOAT;
             desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
@@ -184,6 +199,7 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
             device_->CreateShaderResourceView(i == 0 ? shadow : nullptr, &desc, view(kActorShadow + i));
         }
         actor_shadow_ = shadow;
+        actor_lamp_ = lamp;
         actor_shadow_made_ = true;
     }
     actors_ = a;

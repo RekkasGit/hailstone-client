@@ -1350,7 +1350,8 @@ void ZoneRenderer::draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted count
 }
 
 void ZoneRenderer::prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye,
-                                      VkDescriptorImageInfo clouds, ActorRenderer* actors, ObjectRenderer* objects) {
+                                      VkDescriptorImageInfo clouds, ActorRenderer* actors, ObjectRenderer* objects,
+                                      const MirrorDraw& also) {
     update_shade(frame.frame_slot, clouds);
     cloud_shadows_ = clouds.imageView != VK_NULL_HANDLE;
     if (!mirror_pipeline_) return;
@@ -1409,6 +1410,7 @@ void ZoneRenderer::prepare_reflection(const FrameInfo& frame, const glm::mat4& v
     }
     if (actors) actors->draw_reflection(frame, reflected, mirror_z_);
     if (objects) objects->draw_reflection(frame, reflected, mirror_z_);
+    if (also) also(frame, reflected, mirror_z_);
     vkCmdEndRendering(cmd);
     image_barrier(cmd, target.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, output, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -1543,33 +1545,18 @@ std::uint32_t ZoneRenderer::draw_flags(const Draw& d, std::uint32_t copies) cons
 
 bool ZoneRenderer::in_light_pass(const Draw& d) const {
     // As draw_depth and draw's opaque phase choose them, lit.
-    return in_depth_prepass(d) && d.wrote_depth && !(d.flame && hide_flames_) &&
-           !((d.distant || d.land_trees) && !show_distant_) && lighting_ != VertexLighting::None && d.lit;
+    return zone_in_light_pass(d, lighting_ == VertexLighting::None) && d.wrote_depth && !(d.flame && hide_flames_) &&
+           !((d.distant || d.land_trees) && !show_distant_);
 }
 
 float ZoneRenderer::light_work(const glm::mat4& view_proj) const {
-    const Frustum frustum = frustum_from(view_proj);
-    const auto share = [&](const glm::vec3& at, float radius) {
-        const bool reaches = radius > 0.0f && box_in_frustum(frustum, sphere_box(at, radius));
-        return reaches ? sphere_screen_share(view_proj, at, radius) : 0.0f;
-    };
-    float lamps = 0.0f;
-    for (const assets::PointLight& lamp : particle_lamps_.lights) lamps += share(lamp.position, lamp.radius);
-    // The dynamic lights the shaders loop over (SceneLighting::params.z).
-    const auto dynamic = std::min(static_cast<std::size_t>(std::max(scene_.lighting.params.z, 0.0f) + 0.5f),
-                                  scene_.lighting.lights.size());
-    float dynamic_share = 0.0f;
-    for (std::size_t i = 0; i < dynamic; ++i) {
-        const glm::vec4& light = scene_.lighting.lights[i].position_radius;
-        dynamic_share += share(glm::vec3(light), light.w);
-    }
-    return zone_light_work(lamps, dynamic_share);
+    return zone_light_in_view(view_proj, particle_lamps_.lights, scene_.lighting);
 }
 
 bool ZoneRenderer::light_pass_ready(const glm::mat4& view_proj) {
     // Where the pass cannot run, the next frame it can starts from off: it must reach the upper threshold.
     const auto cannot = [&] {
-        light_pays_ = false;
+        light_switch_.reset();
         return false;
     };
     if (!light_pipeline_ || draws_.empty() || !vk_.zone_light_image().imageView) return cannot();
@@ -1588,23 +1575,17 @@ bool ZoneRenderer::light_pass_ready(const glm::mat4& view_proj) {
     if (depth_load_.pixels == 0) return cannot();
     if (light_pays_frame_ != vk_.frames_begun()) {
         light_pays_frame_ = vk_.frames_begun();
-        light_work_ = light_work(view_proj);
-        const auto now = std::chrono::steady_clock::now();
-        const float since = std::chrono::duration<float>(now - light_switched_).count();
         // The triangles the pass would draw: what the GPU kept where it chose this frame's chunks, else the pre-pass's.
         const bool culled = visibility_frame_ == vk_.frames_begun() && cull_result_ &&
                             vk_.frames_begun() - cull_result_->frame <= VkContext::kFramesInFlight;
         const std::uint64_t triangles = culled ? cull_result_->kept : depth_load_.triangles;
         const float per_pixel = static_cast<float>(triangles) / static_cast<float>(depth_load_.pixels);
-        const bool pays = zone_light_pays(light_work_, light_pays_, per_pixel, since);
-        if (pays != light_pays_) {
-            log::info("zone light pass {}: {:.2f} lamps a pixel in view, {:.2f} needed", pays ? "on" : "off",
-                      light_work_, zone_light_needed(per_pixel, light_pays_));
-            light_switched_ = now;
-        }
-        light_pays_ = pays;
+        float needed = 0.0f;
+        if (light_switch_.weigh(light_work(view_proj), per_pixel, std::chrono::steady_clock::now(), &needed))
+            log::info("zone light pass {}: {:.2f} lamps a pixel in view, {:.2f} needed",
+                      light_switch_.pays ? "on" : "off", light_switch_.work, needed);
     }
-    frame.light_pays = light_pays_;
+    frame.light_pays = light_switch_.runs();
     return zone_light_pass_runs(frame);
 }
 
@@ -1649,9 +1630,7 @@ void ZoneRenderer::restart_choices() {
     choices_from_ = vk_.frames_begun();
     late_pending_ = false;
     if (!early_stale()) std::fill(last_seen_.begin(), last_seen_.end(), std::uint64_t{0});
-    light_pays_ = false;
-    light_work_ = 0.0f;
-    light_switched_ = {};
+    light_switch_ = {};
     light_pays_frame_ = std::numeric_limits<std::uint64_t>::max();
     std::fill(cell_levels_.begin(), cell_levels_.end(), std::uint8_t{0});
     ++depth_changes_;
@@ -2118,9 +2097,7 @@ bool ZoneRenderer::water_in_view(const glm::mat4& view_proj) const {
 void ZoneRenderer::list_moving_casters() { moving_casters_ = zone_moving_casters(solid_, draws_, chunks_); }
 
 ShadowMotion ZoneRenderer::shadow_casters_move(const Frustum& view, const glm::vec4& wind) const {
-    const auto seen = [&](const Box& box) { return box_in_frustum(view, box); };
-    if (std::any_of(moving_casters_.moving.begin(), moving_casters_.moving.end(), seen)) return ShadowMotion::Busy;
-    return moving_casters_.in(view, wind) ? ShadowMotion::Sway : ShadowMotion::None;
+    return moving_casters_.motion(view, wind);
 }
 
 bool ZoneRenderer::set_shadow_time(double time_seconds) {
@@ -2180,47 +2157,14 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
 }
 
 void ZoneRenderer::point_reach(const glm::vec3& light, float radius, PointReach& out, bool cached) const {
-    collect_point_reach(solid_, draws_, chunks_, light, radius, out, cached);
+    zone_point_reach(solid_, draws_, chunks_, light, radius, out, cached);
 }
 
 ZoneRenderer::PointReach ZoneRenderer::prepared_point_reach(const Prepared& p, const glm::vec3& light,
                                                              float radius, bool cached) {
     PointReach out;
-    collect_point_reach(p.solid, p.draws, p.chunks, light, radius, out, cached);
+    zone_point_reach(p.solid, p.draws, p.chunks, light, radius, out, cached);
     return out;
-}
-
-void ZoneRenderer::collect_point_reach(const Draw& solid, std::span<const Draw> draws, std::span<const Chunk> chunks,
-                                       const glm::vec3& light, float radius, PointReach& out, bool cached) {
-    out.chunks.clear();
-    out.moving.clear();
-    out.cutouts.clear();
-    auto in_reach = [&](const glm::vec3& lo, const glm::vec3& hi) {
-        glm::vec3 nearest = glm::clamp(light, lo, hi);
-        return glm::dot(nearest - light, nearest - light) <= radius * radius;
-    };
-    // The solid casters a cell at a time (no texture), then the alpha-tested ones by material: draw_point_shadow's
-    // order.
-    auto add = [&](const Draw& d) {
-        if (d.chunk_count == 0 || !in_reach(d.box_min, d.box_max)) return;
-        // Point shadows use an exact LOD independent of the eye. A fixed lamp can retain its moving
-        // chunks' face masks because the bounds include their whole animation.
-        if (!render::lod_shows(d.lod, 0.0f, kPointShadowLod)) return;
-        auto& list = cached && d.moving ? out.moving : out.chunks;
-        bool track = cached && !d.moving && d.animated_cutout;
-        for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
-            const auto& c = chunks[i];
-            if (!in_reach(c.box_min, c.box_max)) continue;
-            list.push_back({i, point_shadow_faces(light, c.box_min, c.box_max)});
-            if (track) {
-                out.cutouts.push_back({d.frame_delay_ms, d.frame_slots.size()});
-                track = false;
-            }
-        }
-    };
-    add(solid);
-    for (const Draw& d : draws)
-        if (casts_shadow(d) && !casts_untextured(d)) add(d);
 }
 
 void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
@@ -2236,45 +2180,26 @@ void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& li
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, point_shadow_pipeline_);
     const VkDescriptorSet sets[] = {texture_sets_[frame.frame_slot], scene_sets_[frame.frame_slot]};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
-    PushConstants pc{};
-    pc.tex2.w = face;
-    pc.slide = glm::vec4(light, radius);
-    pc.extra = glm::vec4(kPointShadowFaceScale, kPointShadowNear, 0.0f, 0.0f);
-    // The chunks in the light's reach on this face's side of it; a run of neighbouring ones of one draw in one call
-    // (as draw_chunks), its texture pushed when the draw changes.
-    std::uint32_t pushed = 0, run_draw = 0, run_first = 0, run_count = 0, run_instance = 0, run_instances = 0;
+    // The chunks in the light's reach on this face's side of it (render/zone_draw_plan.h zone_point_face_runs), the
+    // texture pushed when the draw changes.
+    std::uint32_t pushed = 0;
     bool any_pushed = false;
-    auto flush = [&] {
-        if (run_count == 0) return;
-        if (!any_pushed || pushed != run_draw) {
-            const bool solid = run_draw == std::numeric_limits<std::uint32_t>::max();
-            pc.tex.x = solid ? 0u : animated_texture_slot(draws_[run_draw].frame_slots, 0, shadow_texture_ms_,
-                                                         draws_[run_draw].frame_delay_ms);
-            pc.params = glm::vec4(solid ? 0.0f : draws_[run_draw].alpha_ref, 1.0f, 0.0f, 0.0f);
-            vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
-                               &pc);
-            pushed = run_draw;
-            any_pushed = true;
-        }
-        vkCmdDrawIndexed(cmd, run_count, run_instances, run_first, 0, run_instance);
-        drawn_.shadow_triangles += std::size_t{run_count / 3} * run_instances;
-        ++drawn_.shadow_calls;
-        run_count = 0;
-    };
-    for (const auto& entry : chunks) {
-        if ((entry.faces & (1u << face)) == 0) continue;
-        const Chunk& c = chunks_[entry.chunk];
-        if (touched) touched->add(face, c.box_min - light, c.box_max - light);
-        if (run_count > 0 && c.draw == run_draw && extends_run(c, run_first, run_count, run_instance, run_instances))
-            continue;
-        flush();
-        run_draw = c.draw;
-        run_first = c.first_index;
-        run_count = c.index_count;
-        run_instance = c.instance;
-        run_instances = c.instance_count;
-    }
-    flush();
+    zone_point_face_runs(
+        chunks, chunks_, light, face,
+        [&](std::uint32_t draw, const ZoneRun& run) {
+            if (!any_pushed || pushed != draw) {
+                const PushConstants pc = zone_point_shadow_push(draw == kZoneSolidDraw ? nullptr : &draws_[draw], face,
+                                                                light, radius, shadow_texture_ms_);
+                vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                   sizeof(pc), &pc);
+                pushed = draw;
+                any_pushed = true;
+            }
+            vkCmdDrawIndexed(cmd, run.index_count, run.instance_count, run.first_index, 0, run.instance);
+            drawn_.shadow_triangles += run.triangles();
+            ++drawn_.shadow_calls;
+        },
+        touched);
 }
 
 void ZoneRenderer::create_shadow_pipeline(const std::filesystem::path& shader_dir) {

@@ -1,5 +1,6 @@
 // Included by backend.cpp after flora_pipelines.inc. The characters (rhi::Actors): actor.vert / actor.frag,
-// actor_shadow.vert / .frag and actor_mirror.vert / .frag from the same GLSL as the Vulkan renderer's (the fragment
+// actor_shadow.vert / .frag, actor_point_shadow.vert / .frag (its clip y turned up, HAILSTONE_CLIP_Y_UP) and
+// actor_mirror.vert / .frag from the same GLSL as the Vulkan renderer's (the fragment
 // shaders built with HAILSTONE_ACTOR_IMAGES and the classic scene's HAILSTONE_DISPLAY_CLASSIC), through SPIRV-Cross at
 // shader model 5.1 (cmake/D3D12Shaders.cmake). The registers are the Vulkan sets' bindings, a space a set:
 //   b0              the push block (render::ActorPush, 8 words)
@@ -7,7 +8,8 @@
 //   t0..t2 space0   the bones, the lighting and surface table, Character Lamp Light's records: raw buffers
 //   t3.. space0     the textures (Actors::kMaxTextures images), s4 their sampler
 //   t0 space1       the sun's shadow cascades (the atlas as a one-slice array, as the flora reads it), s0 a comparison;
-//                   t3 the water map and t4 the lights' shadow cubes, which this module has none of (null views)
+//                   t3 the water map (a null view here) and t4 the lights' shadow cubes (the lamp map; a null view
+//                   without it)
 //   t1..t6 space2   the zone's light grid (shaders/light_grid.glsl): lights, cells, light numbers, (t4 unused), each
 //                   light's shadow entry, the lamp constants
 //   TEXCOORD0..6    the vertex (render::ActorVertex)
@@ -15,6 +17,8 @@
 #include "dx12/actor_shadow_vs.h"
 #include "dx12/actor_mirror_vs.h"
 #include "dx12/actor_shadow_ps.h"
+#include "dx12/actor_point_vs.h"
+#include "dx12/actor_point_ps.h"
 #include "dx12/actor_mirror_ps.h"
 #include "dx12/actor_opaque1.h"
 #include "dx12/actor_opaque2.h"
@@ -40,6 +44,7 @@ struct ActorPipelines {
     // format (classic UNORM, modern HDR), sample count (1, 2, 4) and culling (cull()).
     std::array<ComPtr<ID3D12PipelineState>, 3 * 2 * 2 * 3 * 3> programs;
     ComPtr<ID3D12PipelineState> shadow, mirror;
+    ComPtr<ID3D12PipelineState> lamp; // the lights' shadow cubes' faces (ensure_lamp)
 
     void create(ID3D12Device* device) {
         if (root) return;
@@ -81,7 +86,7 @@ struct ActorPipelines {
         samplers[1].MaxAnisotropy = 1;
         samplers[1].MaxLOD = 0.0f;
         samplers[1].ComparisonFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
-        // The water map's and the lights' cubes' (null views here): plain bilinear, and a comparison.
+        // The water map's (a null view here) and the lights' cubes': plain bilinear, and a comparison.
         samplers[2] = samplers[1];
         samplers[2].ShaderRegister = 3;
         samplers[2].Filter = D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
@@ -186,6 +191,19 @@ struct ActorPipelines {
         desc.NumRenderTargets = 0;
         check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&shadow)), "create actor shadow pipeline");
         return shadow.Get();
+    }
+
+    // A light's shadow cube (ActorRenderer's point pipeline): the distance alone into a face of the lamp map, both
+    // sides drawn, no depth bias (the shader writes the distance).
+    ID3D12PipelineState* ensure_lamp(ID3D12Device* device) {
+        if (lamp) return lamp.Get();
+        create(device);
+        auto desc = descriptor(root.Get(), code(dxbc_actor_point_vs), code(dxbc_actor_point_ps));
+        desc.NumRenderTargets = 0;
+        desc.DSVFormat = kLampDepth;
+        desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&lamp)), "create actor lamp shadow pipeline");
+        return lamp.Get();
     }
 
     // The reflection: opaque into the mirror's HDR target and its depth, one sample.

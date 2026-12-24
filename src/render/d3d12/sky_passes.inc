@@ -1,9 +1,11 @@
-// The atmosphere and both compute stages are built from the GLSL Vulkan uses; the atmosphere in its march-only variant
-// and the cloud march in its unmasked one (cmake/D3D12Shaders.cmake).
+// The atmosphere and the compute stages are built from the GLSL Vulkan uses: the atmosphere reading this frame's
+// scattering table (shaders/sky_lut.comp, as Vulkan's render/sky_lut.h) and the cloud march in its unmasked variant
+// (cmake/D3D12Shaders.cmake).
 #include "dx12/atmosphere.h"
 #include "dx12/atmosphere_vs.h"
 #include "dx12/cloud_noise.h"
 #include "dx12/clouds.h"
+#include "dx12/sky_lut.h"
 
 constexpr auto kSkyRead = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 constexpr auto kSkyWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -50,6 +52,27 @@ void create_cloud_pipelines(ID3D12Device* device, SkyPass& sky) {
     check(device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&sky.noise)), "create cloud noise");
     pso.CS = {dxbc_clouds, sizeof(dxbc_clouds)};
     check(device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&sky.march)), "create cloud march");
+}
+
+// The scattering table's kernel: the two sums' images as one UAV table (u0, u1), the sun's direction and the haze in
+// four root constants (b0, sky_lut.comp's push block).
+void create_sky_table_pipeline(ID3D12Device* device, SkyPass& sky) {
+    D3D12_DESCRIPTOR_RANGE sums{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 0, 0, 0};
+    D3D12_ROOT_PARAMETER params[2]{};
+    params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    params[0].DescriptorTable = {1, &sums};
+    params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    params[1].Constants = {0, 0, 4};
+    D3D12_ROOT_SIGNATURE_DESC desc{2, params, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+    ComPtr<ID3DBlob> blob;
+    check(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr),
+          "serialize sky table signature");
+    check(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
+                                      IID_PPV_ARGS(&sky.table_root)), "create sky table signature");
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = sky.table_root.Get();
+    pso.CS = {dxbc_sky_lut, sizeof(dxbc_sky_lut)};
+    check(device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&sky.table)), "create sky table");
 }
 
 void Renderer::sky_image(UINT image, UINT width, UINT height, UINT depth, DXGI_FORMAT format) {
@@ -109,6 +132,11 @@ void Renderer::prepare_sky(const Frame& frame, Slot& slot, UINT samples) {
         check(device_->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&sky.behind[samples / 2])),
               "create atmosphere behind");
     }
+    // The scattering table (Vulkan's render/sky_lut.h), worked out each frame for the sun where it stands
+    // (compute_sky_table) and read once a pixel, in place of marching the atmosphere at each pixel.
+    if (!sky.table) create_sky_table_pipeline(device_.Get(), sky);
+    sky_image(SkyRayleigh, kSkyTableWidth, kSkyTableHeight, 1, kHdr);
+    sky_image(SkyMie, kSkyTableWidth, kSkyTableHeight, 1, kHdr);
     constexpr UINT bytes = (18 + 2 + 768) * 16;
     if (!slot.skyline.gpu) slot.skyline = acquire_buffer(bytes, D3D12_HEAP_TYPE_UPLOAD);
     if (sky.skyline) std::memcpy(slot.skyline.mapped, e->skyline, bytes);
@@ -178,6 +206,20 @@ void Renderer::compute_clouds(const Effects& e) {
     sky.valid = true;
 }
 
+void Renderer::compute_sky_table(const Effects& effects) {
+    auto* cmd = list();
+    auto& sky = sky_;
+    for (const UINT image : {SkyRayleigh, SkyMie}) transition(cmd, sky.images[image].Get(), kSkyRead, kSkyWrite);
+    cmd->SetComputeRootSignature(sky.table_root.Get());
+    cmd->SetPipelineState(sky.table.Get());
+    cmd->SetComputeRootDescriptorTable(0, sky.writes[SkyRayleigh]); // and SkyMie's after it
+    cmd->SetComputeRoot32BitConstants(1, 4, effects.clouds.atmosphere[0], 0); // to_sun, w the haze
+    constexpr UINT kGroup = 8; // sky_lut.comp's local size
+    static_assert(kSkyTableWidth % kGroup == 0 && kSkyTableHeight % kGroup == 0);
+    cmd->Dispatch(kSkyTableWidth / kGroup, kSkyTableHeight / kGroup, 1);
+    for (const UINT image : {SkyRayleigh, SkyMie}) transition(cmd, sky.images[image].Get(), kSkyWrite, kSkyRead);
+}
+
 void Renderer::draw_sky(const Slot& slot, const Effects& effects, UINT samples, bool behind) {
     auto* cmd = list();
     const UINT current = sky_.next == CloudsA ? CloudsB : CloudsA;
@@ -188,6 +230,10 @@ void Renderer::draw_sky(const Slot& slot, const Effects& effects, UINT samples, 
         cmd->RSSetViewports(1, &at_far_plane);
     }
     cmd->SetGraphicsRootDescriptorTable(4, sky_.volume ? sky_.reads[current] : sky_.clear);
+    // The scattering table at t3 and t4, where the scene's resolved colour and opaque depth go: none is read before
+    // the copies for the water set them, so they are left as null views after.
+    cmd->SetGraphicsRootDescriptorTable(5, sky_.reads[SkyRayleigh]);
+    cmd->SetGraphicsRootDescriptorTable(7, sky_.reads[SkyMie]);
     cmd->SetGraphicsRootConstantBufferView(2, slot.skyline.gpu->GetGPUVirtualAddress());
     cmd->SetGraphicsRoot32BitConstants(0, 16, effects.clouds.inverse_view_proj, 0);
     cmd->SetGraphicsRoot32BitConstants(0, 16, effects.clouds.atmosphere, 16);
@@ -199,5 +245,7 @@ void Renderer::draw_sky(const Slot& slot, const Effects& effects, UINT samples, 
         cmd->RSSetViewports(1, &view);
     }
     cmd->SetGraphicsRootDescriptorTable(4, effects.reflection_count ? mirror_.sample : null_color_);
+    cmd->SetGraphicsRootDescriptorTable(5, null_color_);
+    cmd->SetGraphicsRootDescriptorTable(7, null_depth_);
     cmd->SetGraphicsRootConstantBufferView(2, slot.environment.gpu->GetGPUVirtualAddress());
 }

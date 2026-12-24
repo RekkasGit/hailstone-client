@@ -36,6 +36,27 @@ TEST_CASE("Perf gather: the steps, the module's passes left out only with a modu
     const auto actors = std::find_if(module.begin(), module.end(), [](const auto& s) { return s.name == "skip actors"; });
     REQUIRE(actors != module.end());
     CHECK(actors->skip == render::rhi::kSkipActors);
+    // Coarse Lamp Light's pass forced on (with the option at 2 x 2) and off, with either renderer.
+    for (const auto* steps : {&vulkan, &module}) {
+        const auto on = std::find_if(steps->begin(), steps->end(),
+                                     [](const auto& s) { return s.zone_light == render::ZoneLightForce::On; });
+        REQUIRE(on != steps->end());
+        REQUIRE(on->options.size() == 1);
+        CHECK(on->options[0] == std::pair<std::string, int>{"zone_light", 2});
+        CHECK(std::any_of(steps->begin(), steps->end(),
+                          [](const auto& s) { return s.zone_light == render::ZoneLightForce::Off; }));
+    }
+    CHECK(vulkan.front().zone_light == render::ZoneLightForce::Auto);
+}
+
+TEST_CASE("Perf gather: a turned-over option goes off where it was on, else to its step's value") {
+    CHECK(app::perf_gather_value(app::kPerfGatherFlip, 1) == 0);
+    CHECK(app::perf_gather_value(app::kPerfGatherFlip, 0) == 1);
+    CHECK(app::perf_gather_value(-2, 2) == 0); // Coarse Lamp Light at 2 x 2: off
+    CHECK(app::perf_gather_value(-2, 1) == 0); // at 2 x 1: off
+    CHECK(app::perf_gather_value(-2, 0) == 2); // off: 2 x 2
+    CHECK(app::perf_gather_value(3, 0) == 3);  // a plain value as it is
+    CHECK(app::perf_gather_value(0, 1) == 0);
 }
 
 TEST_CASE("Perf gather: each step settles, is measured, and its sums become a row") {

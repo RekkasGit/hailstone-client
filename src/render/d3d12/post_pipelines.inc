@@ -31,6 +31,7 @@ enum PostImage : UINT {
     ReverseZ, Occlusion, OcclusionHalf, Prepared,
     RingDepth, // the world's depth before the characters, for the target rings (ring_pipelines.inc)
     ZoneDepth, // the opaque scene's depth as reverse Z, for the zone's water (zone_passes.inc)
+    ZoneLight, // the zone's light pass's light (rhi::Zone::light, zone_passes.inc), made when a frame draws it
     ImageCount
 };
 enum PostShader : UINT {

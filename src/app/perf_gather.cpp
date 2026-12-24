@@ -19,7 +19,10 @@ std::vector<PerfGatherStep> perf_gather_steps(bool module) {
         {"Ambient occlusion: off", {{"ao", 0}}, 0, false},
         {"Sun shadows: off", {{"shadows", 0}}, 0, false},
         {"Lamp shadows: none", {{"light_shadows", 0}}, 0, false},
-        {"Coarse Lamp Light: turned over", {{"zone_light", kPerfGatherFlip}}, 0, false},
+        {"Coarse Lamp Light: turned over (off, 2 x 2)", {{"zone_light", -2}}, 0, false},
+        // Its pass whatever the lamp light in view (/debug_zone_light), at 2 x 2: whether it would pay here.
+        {"Coarse Lamp Light: pass forced on (2 x 2)", {{"zone_light", 2}}, 0, false, render::ZoneLightForce::On},
+        {"Coarse Lamp Light: pass forced off", {}, 0, false, render::ZoneLightForce::Off},
         {"Classic lighting", {{"lighting", 0}}, 0, false},
     };
     if (module) {

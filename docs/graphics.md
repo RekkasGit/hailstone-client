@@ -91,21 +91,22 @@ light grid (`render/light_grid.h`) are the same code with both renderers too. Ea
 module skins it on the GPU and draws it with Vulkan's actor shaders (below). With modern
 lighting, `portable_effects.cpp` puts the shadow and reflection draws first and fills in `rhi::Effects`. The module
 (`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades,
-planar reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere marched at each pixel,
-without the table; with the depth pre-pass drawn after the zone's depth, only where it leaves the far plane, as
-Vulkan's is), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA, FSR 1 and a
+planar reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere read from the scattering
+table worked out each frame, `shaders/sky_lut.comp`, as Vulkan's; with the depth pre-pass drawn after the zone's depth,
+only where it leaves the far plane, as Vulkan's is), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA, FSR 1 and a
 temporal resolve that follows the camera, and hardware MSAA.
 
 What it leaves out or does more simply:
 
 | Area | With Direct3D 12 |
 | --- | --- |
-| Light | Every zone lamp on the zone and the characters, through the light grid, as with Vulkan. The world's objects and doors take the 13 nearest. No shadows from lamps, no probe grid, no ray-traced light, no zone light pass. The depth pre-pass as with Vulkan ("Depth pre-pass") |
-| Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness. The world's objects and doors keep simpler materials and wetness |
+| Light | Every zone lamp on the zone, the characters and the world's objects and doors, through the light grid, as with Vulkan. The zone's lights, the carried light and the spells' cast the zone's, the characters' and the doors' and objects' shadows, and the grass and plants take them, as with Vulkan ("Light shadows: a renderer module's"). No probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
+| Sky | The atmosphere from Vulkan's scattering table (64 x 128, worked out each frame before the scene, "sky prepare (clouds)"; its two images at t3 and t4 of the shared root signature while the sky draws). The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. The sun shafts marched in the post pass, at full size, without Vulkan's passes of their own |
+| Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness; the world's objects and doors Vulkan's object.frag with the same build and plan (their texture packs' maps, wetness, the baked local light). Old-format ground reads its detail layers itself in both lightings, as Vulkan's (`render/ground_layers.h`, "Detail layers in the ground's own pixel") |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
-| Effects | No marks on the ground or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
-| UI | No cached HUD, no 3D item previews. Nameplates are hidden by the cached line of sight, not by depth |
-| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The zone and the characters are drawn without Vulkan's culling of back faces, and the zone without its GPU visibility culling or texture streaming (every texture whole) |
+| Effects | No marks on the ground (footprints, ripples: the client writes them, the module draws none) or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
+| UI | No 3D item previews. Nameplates are hidden by the cached line of sight, not by depth. The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
+| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The module places its textures in shared 64 MiB heaps and writes uploads into 32 MiB staging pages it reuses (as Vulkan's memory blocks), so a character's look, 10 to 30 textures, makes no allocation of its own for each (out of memory, the idle pages are let go before an allocation is tried again); the hitch log's "module uploads" is the time the module spends on them. The zone is culled on the CPU alone, without Vulkan's GPU visibility culling, and without texture streaming (every texture whole); characters animate at full rate however far (no animation detail by distance), and those wholly behind a wall are drawn (no depth tiles, `render/depth_tiles.h`). Back faces are culled per draw as with Vulkan (the zone's runs, the characters' and objects' parts) |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
 (docs/research/device-loss.md). The exceptions are each frame's own buffers (`rhi::BufferKind::FrameVertex` and
@@ -156,7 +157,12 @@ one-pass `do { } while (false)` blocks set them off in every shader. A pixel sha
 vertex shader writes, in the same registers: Direct3D 12 refuses the pipeline otherwise (E_INVALIDARG), where Vulkan
 takes a fragment shader that reads fewer. SPIRV-Cross keeps only the inputs a shader reads, so one that reads fewer
 than its pair (`zone_depth.frag`, built with `HAILSTONE_ALL_ZONE_INPUTS`) reads the rest into an output nothing writes.
-The module makes each pipeline at its first draw, so such a fault shows only in a scene that draws with it. The register
+The module makes each pipeline at its first draw, so such a fault shows only in a scene that draws with it. FXC
+compiles some GLSL far worse than glslang and the drivers' SPIR-V compilers: a local array it keeps in indexable
+memory, and a loop over one. The zone's shaders are built for it with `HAILSTONE_FXC`, which writes those spots
+another way for the same picture (the isometric cut's dither from its bits, the terrain detail's three corners
+without a loop) and leaves their texture slots unmarked as non-uniform where they are the same across a draw: all but
+the ground's detail layers, whose slot comes from each triangle and keeps the mark (`NonUniformResourceIndex`). The register
 layout in `src/render/d3d12/post_pipelines.inc` follows the GLSL bindings. The target ring is drawn the same way, from
 `shaders/target_ring.vert` and `target_ring.frag` (built again with `HAILSTONE_CONVENTIONAL_DEPTH`, since the module's
 depth is conventional, 1 far): the client hands the module the rings with the frame (`rhi::Rings`) and two places in the
@@ -215,7 +221,7 @@ reflection; the scene's parts take the frame's jitter in their push block's view
 (`PortableObjects` with a module that has the flag, `render/portable_objects_gpu.cpp`): read and decoded on the file
 thread, the most urgent first, the textures uploaded with their slots, and each frame's parts planned as
 `ObjectRenderer` plans its passes, the casters by each cascade's own volume, with the zone's light grid for the lamps
-(no lamp shadows). `append` then adds none of their draws; it still streams them and collects their flames. The
+and their shadow entries. `append` then adds none of their draws; it still streams them and collects their flames. The
 particles likewise (`rhi::Particles`, with `rhi::kDrawsParticles`): each layer (the zone's, the switches', the
 characters' emitters and clouds, their glows, the spells') defers its stream when it is appended
 (`render/portable_particle_frame.h`), and once the frame's lighting is known the client builds every layer's with the
@@ -426,7 +432,8 @@ and motion history. Previous matrices go directly into the current frame slot's 
   sun when sun shafts are active. Both have limited range and lack geometry outside the image.
 - Water rejects screen-space hits across depth discontinuities. One visible, nearly horizontal water height
   also gets a 512 by 512 mirrored view of static opaque classic-material scenery, including scenery outside the
-  main view. Prepared characters and moving objects contribute opaque and cutout parts above the water.
+  main view. Prepared characters and moving objects contribute opaque and cutout parts above the water, and the
+  fires their flames ("Fire"). Particles are not in it.
   The capture uses simplified lighting and resident textures. Other heights use screen and sky reflections.
 - Six samples of shadowed air along the view ray add light shafts behind gaps in scenery. The cloud pass projects
   its density and wind along the sun into a 128 by 128 shadow map for nearby scenery. It omits fine cloud detail.
@@ -1059,11 +1066,21 @@ a debugger, `top -H` and `perf` show. The main thread keeps the process's.
   the calling thread; classic counts per emitter on the workers, gives out places in order, then builds quads on the
   workers. A particle that turns out to show nothing is written as six vertices at one point.
 
+- **A look's CPU half** (`render/actor_looks.h`, `render::ActorLooks`), apart from any GPU: on the queue's jobs a look's
+  mesh is dressed and planned as the shaders take it (vertices, parts, equipment and bone boxes) and the textures its
+  parts name are read and prepared, each by one job; the queue, its helpers, the claims and what a finished look does
+  about a texture it still misses (below) are there too. The renderer says which textures it has up and installs a
+  finished look's plan. Both renderers use it: Vulkan's `render::ActorRenderer`, and `render::PortableActors` for a
+  module that draws `rhi::Actors` (Direct3D 12), which turns a finished plan into its geometry and uploads it, keeping
+  the textures up by key (weak: one goes, and is given back to the claims, when no geometry names it) and builds every
+  mip level on the worker (`ActorLooks::set_gpu_mips(false)`). The CPU-skinned path (OpenGL) and the model viewers
+  keep `PortableActors`' own loader.
 - **Appearances behind the loading screen** (Vulkan, `render::ActorDressQueue`): half of the workers, at most 3, take jobs
   beside the queue's own thread (`render::dress_helper_count`: none with one worker). Dressing itself stays one at a
   time (the character library's mutex); reading, decoding and the mips run side by side. In play there are no
   helpers, so no worker is missing from a frame. They are put up in the spawns' order, whichever finishes first.
-  Direct3D 12 and OpenGL (`render::PortableActors`) keep their one thread.
+  Direct3D 12 (`render::PortableActors`) does the same, with the same budgets (`render::kLoadingLookBuildBudgetMs`);
+  OpenGL's CPU-skinned path keeps its one thread.
 - **A look's textures in play** (Vulkan, `render::dress_step`): each texture is read by the job that claimed it first
   (`render::TextureClaims`). A look replaced or dropped while it is made gives its claims back before that
   thread's next job starts. A finished look that still misses a texture waits up to 30 frames for the job that has it. When nobody has
@@ -1075,9 +1092,14 @@ a debugger, `top -H` and `perf` show. The main thread keeps the process's.
 The scene prepares character poses and world object and missile transforms before it steps the actor and spell
 particles. In both lighting modes, this gives attached particles the current frame's transforms before lighting and
 shadow planning and before drawing. A loop without a drawable frame still steps the particles once, using the latest
-available transforms. Particle textures are prepared outside the Vulkan frame: the loader thread decodes each one
-and builds the mip levels the GPU does not make itself (`render::prepare_particle_levels`), so the main thread builds
-none. Direct3D 12 and OpenGL upload only the decoded image's top level: their particle textures have no smaller ones.
+available transforms. Particle textures are prepared outside the frame, by one registry and loader both renderers
+share (`render::ParticleTextures`, `render/particle_textures.h`): it asks for each live definition's textures once,
+its loader thread reads, decodes and prepares them, and it gives each one that comes up the next slot, to the
+texture limit (one missing, undecodable or past the limit is not drawn), with its colour and the definitions' looks
+for the stream builder. The renderer only puts a finished image up at its slot. Vulkan's loader builds the mip levels
+the GPU does not make itself (`render::ParticleLevels::GpuBuilds`), so the main thread builds none; Direct3D 12, which
+draws the particles itself (`rhi::Particles`), gets the full chain (`ParticleLevels::All`); OpenGL uploads only the
+decoded image's top level (`ParticleLevels::FirstRgba8`).
 
 First person keeps a pose for effects on the local player's two hands. The body and held geometry stay out of
 drawing, picking and shadow passes. Only the hands' effect entries keep running when the camera changes, so
@@ -1548,7 +1570,7 @@ Options window.
   (`sphere_screen_share`, the rectangle its points can project to), a dynamic light at 0.15 of a lamp
   (`zone_light_work`): in the single pass a lamp costs the zone row 0.05 to 0.08 ms for each screen it covers (the
   light grid's loop and its shadow look-ups), a carried or spell light 0.005 to 0.01 ms. The sum is about the lamps an
-  average pixel loops over. The pass draws the zone's lit triangles once more (about 0.25 ns each), so the sum it
+  average pixel loops over (the Direct3D 12 module weighs it at twice that, below). The pass draws the zone's lit triangles once more (about 0.25 ns each), so the sum it
   needs grows with them: 2.5 plus 60 for each triangle a pixel, the triangles being what the GPU kept where it chose
   the frame's chunks, else the pre-pass's. Running, it stays down to three quarters of that; between the two it keeps
   the last frame's choice, so a view on the edge does not switch back and forth, and a choice holds for at least a
@@ -1572,6 +1594,19 @@ Options window.
   motion vertex shader's outputs unread. Upscaler add-ons and frame generation read only the scene's colour, depth,
   motion and masks, never the light target.
 - The GPU timer and captures have a "zone light" row and label, before "zone".
+- The Direct3D 12 module draws it the same way (rhi 29, `rhi::Zone::light`). The client decides it as Vulkan's
+  `ZoneRenderer::light_pass_ready` does, with the same rules and thresholds (`render/zone_light_pass.h`
+  `ZoneLightSwitch`, `render/zone_draw_plan.h` `zone_light_in_view`, shared with Vulkan), in
+  `render/portable_zone_gpu.cpp`: where the module's device sets a draw's shading rate (variable-rate shading
+  tier 1, `rhi::kShadesCoarse`), with one sample, the pre-pass and the modern lighting, it hands over the lit opaque
+  runs over the pre-pass once more as light runs (`rhi::kZonePassLight`, drawn with `zone_light1`, `zone.frag` built
+  with `HAILSTONE_ZONE_LIGHT` and `kLightOnly`) and marks the runs themselves `rhi::kZonePassFetched`
+  (`zone_fetched1`, `kLightFetched`). The triangles a pixel it would draw are the pre-pass's over the scene's pixels, and the lamp light weighs twice what it does with Vulkan (`kZoneLightModuleWeight`): the module's zone shader spends 1.4 to 1.7 times Vulkan's cycles on a pixel's light, so the pass pays with less in view. In Freeport's temple at 2 lamps a pixel, below the shared threshold, it took the card from 185 to 103 W. Vulkan keeps the unweighed thresholds: the same weight saved power there too on Windows (one card, RX 7900 XT, at a frame cap), but it is not yet checked with RADV or another card (docs/todo.md).
+  The module draws the light runs into an RGBA16F target of the scene's size (`ZoneLight`, made the first frame that
+  needs it, about 30 MB at 2560 x 1440), testing the scene's depth equal, at `RSSetShadingRate`'s 2 x 1 or 2 x 2,
+  right before the zone's colour (`d3d12/ring_passes.inc`); the colour pass reads it through the zone's shade table
+  (t1 space3). A frame where the module cannot draw it (more samples than one, its target not made) draws the readers
+  as the equal pass, working their light out themselves. The performance window shows it as "zone light".
 - At `1x1` the picture differs from the single pass only by the target's half floats: 1.5 % of the pixels by 1/255 in
   the Bazaar crowd scene, none by more. A 32-bit target gives the single pass's picture exactly, but costs 0.165 ms
   more in the colour pass at 4K, so the target stays RGBA16F.
@@ -1748,6 +1783,17 @@ Each flame is one camera-facing quad turning about the vertical, drawn additivel
 (2 units across or more, and wider than half its height) burns as a middle flame with three smaller tongues round it
 (`render::add_fire_sources`).
 
+The water's planar reflection takes the flames too (`FireRenderer::draw_reflection`, last in
+`ZoneRenderer::prepare_reflection`'s pass): those whose quad reaches above the water, turned towards the mirrored eye,
+cut at the surface, tested against the reflection's depth, at the mirror's quarter scale, with no soft edge (the
+reflection has no depth copy). Hailstone's own: the original's water reflects nothing.
+
+The Direct3D 12 module does the same where it draws the zone (`rhi::kDrawsZone`): `PortableEffects::compose` adds a
+copy of `PortableFx`'s flame draw to the reflection, from the mirrored view, as surface 27, and the module draws those
+after its own mirror passes with the fire pipeline, whose `firePixel` cuts them at the water and writes a quarter of
+their light. The fire pipeline keeps the target's alpha, as Vulkan's, so the mirror's open air stays open round a
+flame. A zone given as draws (the other modules) reflects no flames.
+
 #### Fire: where flames come from
 
 The flames are found in the zone's data (`assets/zone_fires.h`), in three forms by the zone's era.
@@ -1883,6 +1929,42 @@ The server can play an effect by its spellsnew.eff number on a spawn (OP_SpellEf
   original client either.
 - A timed entry's elapsed time stops at 2^32 − 1 ms and the entry is dropped (a deliberate change: the original's
   32-bit sum wraps, so an entry whose last stage starts near 2^32 stays for good).
+
+#### Particles: breath in the cold
+
+Hailstone's own (the original has nothing like it; `game/breath.h`, `ActorEmitters::start_breath`). While snow falls
+(the weather look's precipitation mostly snow) or lies on the ground (the look's lying snow at half or more), and in
+the cold zones in any weather, spawns near the camera breathe out a puff of mist from their mouth spell point
+(SPELLPOINT_MOUTH).
+
+- The cold zones (`game::kColdZones`), by the short name OP_NewZone gives, so the zones a server adds past the RoF2
+  table count too: everfrost, permafrost, crystal, iceclad, eastwastes, greatdivide, westwastes, cobaltscar, kael,
+  frozenshadow, velketor, icefall, valdeholm and frostcrypt, and Torment of Velious's eastwastestwo, greatdividetwo,
+  kaeltwo, frozenshadowtwo, velketortwo, crystaltwoa and crystaltwob.
+
+- The puff is the actor file's own cold mist, ActorEmittersNew.edd `cool_ice10` (else `cool_ice02`: the mist an ice
+  blade such as IT12316 gives off), copied and made into a 0.45 s burst. It blows out along the point's axis, rises a
+  little, spreads and fades over 1.6 s, and stays in the air where it was breathed out. Without either record in the
+  file there is no breath; nothing is shipped.
+- The nearest 16 within 80 units breathe, each with a rhythm of its own: each breath lasts anywhere from 3 to 5 s,
+  or 2.5 to 3.5 s while the spawn moves at 20 units a second or more, so none comes sooner than 2.5 s after the
+  last. Each breath has a strength
+  of its own, 0.55 to 1.35 and most near the middle, that scales its puff's opacity and particle count: now and then a
+  faint one or a deep one. A rhythm starts part way through a breath (by the spawn's id), so a crowd does not breathe
+  in step.
+- The puff starts at the mouth point, except on the classic human models: SPOffsets.ini lowers most human-sized
+  races' mouths (ERM -0.5, HIM -0.4, BAM -1) but has no [HUM] or [HUF], which leaves theirs at the head point's
+  height, too high for breath. Breath starts 0.45 (HUM) and 0.4 (HUF) lower on those, unless the ini sets their
+  ZOffset (`game::breath_mouth_drop`). Spell effects keep the point as it is. The Luclin models' mouths (on HEHEAD)
+  need nothing.
+- Humanoids (players too), giants, animals, monsters and dragons breathe (body types 1, 2, 4, 9, 10, 20, 21, 23, 26,
+  29 and 30); undead, constructs, elementals, summoned pets, plants and objects do not. Corpses, a spawn lying down
+  as in feign death (stand state 115, so a feigned death does not give itself away), a mouth under water,
+  a model without a mouth point and the player's own body in first person do not either.
+- The puffs are made at the actor particle density and opacity (none at density 0), keep a room of their own
+  (`ActorEmitters::kMaxPuffs`, 48) apart from the server's effects, and go with their spawn.
+- `display.breath` (Options, Breath in the Cold) turns it off. The model viewer's `--breath` makes its models breathe
+  as in the cold.
 
 #### Particles: procs get a cast stage
 
@@ -2065,7 +2147,8 @@ The lawn and the pictured plants take the shadows of the lamps and fires that ha
 by a campfire has its shadow on the grass as on the ground. The vertex shaders look the shadow up once a blade or
 plant, half a unit over its root (`plant_shadowed_light` in `shaders/lighting.glsl`), only for a light that has a
 shadow and reaches the plant. It fades out between 60 and 90 units from the camera, so no line shows where it ends.
-Vulkan only: Direct3D 12 and OpenGL have no light shadows, and their builds of the same shaders leave the lookup out.
+Direct3D 12 builds the same shaders with the lookup (the lamp map at t4 space1 of the flora's views); OpenGL has no
+light shadows and leaves it out.
 
 Only the isometric camera's cut throws blade pixels away, so the lawn has two pipelines (`render::lawn_needs_cut`):
 without the cut its shader has no `discard`, and the card can hide blades behind blades before shading them. The
@@ -2470,7 +2553,8 @@ shadow lists never hold them.
 
 - **Only without MSAA:** with several samples a pixel, a sample on a triangle's edge reads the texture at the pixel's
   middle, just past the triangle, and can show a leaf from there. With one sample the middle is always inside.
-- **Only with Vulkan:** the Direct3D 12 renderer builds its zone with the same code and keeps every triangle.
+- **Both renderers:** the Direct3D 12 module's zone is built with the same code and leaves them out too, when the
+  client asks it for one sample (`render::Renderer::msaa`, `render/portable_zone_gpu.cpp` `make_gpu`).
 - **Which draws:** opaque with an alpha test, one still texture that repeats with power-of-two sides, no moving
   texture coordinates or animated part, and at least 16384 triangles (`kLeafListMin`).
 - **What counts as leaf:** the levels the card gets, 0 to 6, on a grid of at most 512 cells a side. A cell is marked
@@ -2508,18 +2592,25 @@ draws, at level 0.
 
 `render/ground_layers.h`, `zone.frag` `ground_layers`. A classic region's detail layers (docs/formats/wld.md, "Detail
 textures") used to be drawn over the ground, which worked out the light, the shadows and the haze of those pixels
-twice. With Vulkan and modern lighting the ground's pixel now mixes its layers' textures into its own and lights the
-result once. Light and haze scale and add the same for both, so the picture is the same but for rounding.
+twice. With Vulkan the ground's pixel now reads its layers itself, in both lightings. In modern lighting it mixes
+their textures into its own and lights the result once; light and haze scale and add the same for both, so the
+picture is the same but for rounding. In classic lighting (`classic_ground_layers`) each layer is lit and fogged as
+mode 6 lit it (`zone.vert` hands the ground's pixel that light in `v_point`) and blended over the finished ground,
+footprints staying under it. Direct3D 12 does the same with the same build and shader (`rhi::Zone::ground_layers`, at
+t2 space3; zone.frag's three layers written out for FXC, `HAILSTONE_FXC`); its classic scene holds display values
+(`HAILSTONE_DISPLAY_CLASSIC`), so there the classic layers blend in display values, as its drawn layers did.
 
 - **Table:** an entry for each batch of a layer (its box, texture and scale), a storage buffer in set 3, binding 2.
 - **Vertices:** a corner names up to three entries in `uv2`, two whole numbers a float holds exactly, and their weights
   in `color2`. A corner between triangles with other layers is stored once for each. The coarser ground levels keep
   plain vertices, as they show only where no layer does.
 - **Still drawn as layers:** on ground that is not solid, that has surface maps (its own or a texture pack's), that
-  holds water in the same material, or past the 65,535th batch; and everywhere in classic lighting, with Direct3D 12
-  and with OpenGL. The layers' draws are always built, as `/lighting` switches without building the zone again.
+  holds water in the same material, or past the 65,535th batch; and everywhere with OpenGL. The layers a ground
+  shows are no longer built as draws (their textures keep their slots, and texture streaming asks for them at the
+  ground's distance), as both lightings read them.
 - **Upscalers:** a drawn layer marks the ground as reactive. Ground that shows its layers itself keeps that mark, by
-  pipelines of its own (`SceneOutput::MotionMark`), as FSR's moving picture was a little better with it.
+  pipelines of its own (`SceneOutput::MotionMark`), as FSR's moving picture was a little better with it. Direct3D 12
+  has no reactive mask, so it needs none.
 
 #### Culling: cover and water map redraws
 
@@ -2582,8 +2673,10 @@ map and the view it was drawn with, and the shaders read it with that view. A ma
   so does a classic frame, and an atlas the module had to make again is cleared whole. OpenGL clears its atlas every
   frame and draws every cascade.
 - What stands in a kept view is asked as the Vulkan renderer asks it (`PortableEffects::CasterQuery`, given by the
-  client): a character posed within the shadow clip makes it busy (`PortableActors::casts_in`), so does a moving or,
-  with wind, swaying caster of the zone (`render::ZoneMovingCasters`, shared with `ZoneRenderer`), and the placed
+  client): a character posed within the shadow clip makes it busy (`PortableActors::casts_in`), so does a moving
+  caster of the zone, while one where only plants sway in the wind is a swaying cascade, drawn at the wind's pace as
+  with Vulkan (`render::ZoneMovingCasters::motion`, shared with `ZoneRenderer`; the scene clock's step is the frame's
+  seconds for that pace), and the placed
   objects give its signature (`render::object_shadow_signature`; `PortableObjects::shadow_signature` reads the frame's
   placements before they are planned). An animated cut-out's next frame draws them all afresh
   (`PortableZone::set_shadow_time`). There are no characters drawn over the kept maps, so a cascade a character
@@ -3085,9 +3178,12 @@ The zone's lights, the player's carried light and the spells cast shadows in the
   cubes refresh in rotation within the usual budget. A waiting cube keeps its previous silhouette and fade.
   Single-level RGBA8 and small BC1 animations keep their cache when every frame has the same alpha. Preparing
   the zone decodes at most 512 × 512 texels per BC1 image for this check. Moving lights already draw every frame.
-  - At most one a frame (`kPointShadowBuildsPerFrame`): a cube is six passes over the zone, the frame's longest part
-    when lights come into range, so the last of a group of new lights shows its shadow a few frames late, under the
-    fade-in.
+  - Two faces a frame (`kPointShadowFacesPerFrame`), one cube at a time: a cube is six passes over the zone, which in one
+    frame was that frame's longest part. A new lamp's cube takes three frames, and its shadow fades in after the last
+    face; the last of a group of new lights waits for those before it. Behind the loading screen a cube is drawn whole
+    in one frame. A cube that is refreshed stays in use meanwhile, so for a frame or two its faces can show two moments
+    of an animated cutout. A cube starts again at its first face when its slot goes to another light, and after a reset
+    or a frame that was recorded but never run.
   - It draws the opaque chunks ("Culling" above) in the light's sphere, plants at rest. Each chunk's box is
     checked once against the six projected faces, including the overlap for filtering along an edge or corner.
   - The brightest score among lights sharing a shadow key competes for one slot. Each retains its own colour
@@ -3104,8 +3200,8 @@ The zone's lights, the player's carried light and the spells cast shadows in the
     whose padded bounding sphere lies behind that depth in every cell its box can reach, one cell more each way,
     would fail the depth test on every texel: it is left out of the live cube, and a slot left with no character
     (nor object or animated scenery) reads its cache, which is what the live cube would hold. The picture is the
-    same to the bit. Until its read arrives, and while a cutout in its reach waits to be redrawn, a cache hides
-    nothing. Placed objects are not tested.
+    same to the bit. Until its read arrives, while a cutout in its reach waits to be redrawn, and while it is
+    being refreshed, a cache hides nothing. Placed objects are not tested.
   - For animated scenery such as Ssraeshza Temple's turning rings, the cache contains only still geometry. The
     lamp keeps a list of moving chunks and their cube faces from the full motion bounds. They draw once over the
     live copy at the current pose. Carried and spell lights draw both kinds together. All three paths use the same
@@ -3154,6 +3250,52 @@ leaves out every character whose bounds hold the light. Characters and objects r
 
 Known gaps: plants' shadows from the lights stand still. Steady cost is about a quarter millisecond a frame with eight
 lights at 1280 x 720.
+
+#### Light shadows: a renderer module's
+
+The Direct3D 12 module (`rhi::kDrawsLampShadows`) draws the zone's lights' shadows as Vulkan does, planned by the same
+`PointShadows` (`render/lamp_shadow_plan.h`): which lights get a slot, a light's cube of the zone drawn once when it
+gets one (the same chunks and pushes, `render::zone_point_reach` and `zone_point_face_runs` in
+`render/zone_draw_plan.h`), redrawn when a cutout in its reach changes frame, the fade, and each zone light's entry.
+
+- **The map:** the module keeps it between frames (`rhi::Effects::lamp_size`, `lamp_cubes`): 16-bit depth, a layer a
+  face, the same count of cubes as Vulkan's. It is made again only for another size or count; a new device, or a
+  frame that was not drawn, changes the renderer's shadow epoch (`Renderer::shadow_epoch`), and every cube is drawn
+  again. A map there is no memory for is not asked for again at that size and count; the scene then reads a stand-in
+  of one face at depth 1, so the lamps cast no shadows (as the log says) rather than a null view's 0, which reads as
+  shadowed everywhere.
+- **The caches:** `PortableZone` plans each new cache's six faces (`rhi::Zone::lamp_faces`, cleared), the still
+  casters alone; the module draws them before the sun's cascades with Vulkan's `zone_point_shadow` shaders, its vertex
+  shader built with clip y turned up (`HAILSTONE_CLIP_Y_UP`) so a face's rows lie as Vulkan's.
+- **The live cubes:** a lamp with a character, a door or object, or an animated object's moving parts in its reach goes
+  live, as Vulkan decides it (`PointShadows::set_live`; the characters asked after they are posed, the objects as
+  placed this frame). Each frame its cache is copied whole into its live cube (`rhi::Effects::lamp_copies`, a depth
+  image's whole subresources), then the zone's moving parts, the objects and the characters in reach are drawn over
+  it face by face (`rhi::Zone::lamp_faces` without `clear`, `rhi::Objects::lamp_faces`, `rhi::Actors::lamp_faces`)
+  with Vulkan's `actor_point_shadow` and `object_point_shadow` shaders, a character from its near distance
+  (`render::actor_shadow_near`). A character out of view in a drawn cache's reach and the shadow clip is posed for it.
+- **The lights that move:** the carried light and the spells' brightest take their own slots as with Vulkan
+  (`PointShadows::set_dynamic`, from the lights the frame's light list holds). Each frame its sphere touches the
+  module's view (`render::point_shadow_in_view`), the light's cube is drawn whole: the zone round it, cleared first, its
+  animated parts at this frame's pose, then the objects and the characters, from `kPointShadowNear`, but its carrier or
+  (a spell's) whoever it lies within.
+- **The cache as an occluder:** once drawn, each cache is read back to the host, one at a time, as with Vulkan
+  (`Renderer::ask_lamp_read`, `rhi::LampRead`): the module copies its six faces after the frame's drawing into a
+  read-back buffer and gives them back in a later submit, once the GPU has finished that frame. The host makes them
+  the occluder (`render::point_shadow_occluder`); a character behind it is left out of the live cube, and a lamp left
+  with nothing else reads its cache. Placed objects are not tested.
+- **The fires' lights:** when they change (`assets::refresh_fire_lights`), the slots of the lights changed are emptied
+  (`PointShadows::refresh_lamps`) and the zone's light grid is built and uploaded again
+  (`PortableZone::refresh_lights`, as Vulkan's `ZoneRenderer::refresh_light_grid`), the particles' lamps with it; the
+  characters' and the objects' grids follow the lights each frame.
+- **The readers:** the zone, the characters and the world's objects read the map where Vulkan's read it (t4 of their
+  shadow views), with each zone light's entry in their light grid's table, a live lamp's naming its live cube; the
+  grass and plants in their vertex shaders (t4 space1 of the flora's views; the map is in both shader-resource states
+  while the scene reads it).
+
+Unlike Vulkan, the whole cache is copied into a live cube each frame, not only what the last frame's casters touched:
+Direct3D 12 copies a depth image's whole layers only, so a part would take a pass that writes depth, and a whole cube
+at the default 512 texels is 3 MB (15 MB a frame with five lamps live).
 
 ## Water and lava
 
@@ -3462,7 +3604,7 @@ sliders match (display option `light_tweaks`), or Custom once one is moved off t
 | Preset | Ambient | Baked lamps | Lamp distance | Carried | Reach | Stacking | Infravision | Ultravision |
 |---|---|---|---|---|---|---|---|---|
 | Default | 100 % | 100 % | 600 | 100 % | 100 % | 0 % | 100 % | 100 % |
-| Option 1 | 40 % | 300 % | 700 | 140 % | 80 % | 0 % | 10 % | 10 % |
+| True Dark | 40 % | 300 % | 700 | 90 % | 80 % | 0 % | 10 % | 10 % |
 
 A new preset is a row of `kLightTweakPresets`; the dropdown's names come from it (`option_choices("light_tweaks")`).
 
@@ -3566,6 +3708,12 @@ orthographic view of its slice's bounding sphere snapped to whole texels, in a D
 cannot filter D16). Drawn by
 `ZoneRenderer`, `ActorRenderer` and `ObjectRenderer` `draw_shadow` (opaque and alpha-tested parts, no face culling;
 the zone with slope-scaled bias).
+
+With Vulkan the array is held only where something is drawn into it: in the outdoor zone types (1, 2 and 5) and in
+zones with water, whose layer it also carries. Elsewhere a 1-texel placeholder is bound, as with Shadows off
+(`render/sun_shadow_need.h`, `VkContext::need_sun_shadow_map`). It is let go only behind the loading screen, and made
+again before the first frame of a zone that needs it. A `scene:` log line written meanwhile says
+`(not needed now)`.
 
 Sampled with a 1.5-texel normal offset and a 3 x 3 filtered comparison (taken as four bilinear lookups,
 `shaders/shadow_filter.glsl`, after Castaño 2013), fading over the last 15 %, it multiplies the sun term. The light
@@ -4745,6 +4893,7 @@ labels.
 | `display.relief` | 0, 1 | 1 | a texture pack's height maps drawn in relief (Ground Relief, "Relief"); modern only; switched at once; viewer `--no-relief` |
 | `display.zone_fog` | 0, 1 | 1 | fog bank on the ground past an outdoor zone's edge (Zone edge fog, Zone Edge Fog); modern only; viewer `--no-zone-fog` |
 | `display.volumetric_clouds` | 0, 1 | 1 | clouds marched through the air over plain skies, replacing the painted cloud layer and patches (Volumetric Clouds); modern only; viewer `--no-clouds` |
+| `display.breath` | 0, 1 | 1 | spawns near the camera breathe out puffs of mist while snow falls or lies ("Particles: breath in the cold"; Breath in the Cold); every lighting mode |
 | `display.infravision_strength` | 0 .. 100 | 100 | how far infravision raises the dark, percent of the original's (Infravision Strength); 0 as without it; every lighting mode |
 | `display.ultravision_strength` | 0 .. 100 | 100 | the same for ultravision (Ultravision Strength) |
 | `display.ambient_light` | 0 .. 100 | 100 | the fill light in the dark, percent (Ambient Light): the indoor and starlight ambient, the baked colour's rest indoors and by night, the special ambient, the characters' floor and the haze's colour in the dark (Modern lighting: ambient and baked lamp light); modern only |

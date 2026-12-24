@@ -21,6 +21,10 @@ An entry that could be `player` or `trace` is `player`. The 1.0 known-issues pag
 
 Short entries stay on one line.
 
+## Chat output
+
+- **Chat tab switch: the switch frame's scroll.** `player` Unknown: whether the text moves once on a switch. ImGui applies a scroll change at the end of the frame, so the frame that switches a tab draws at the scroll position of the tab before. Now: the scroll is set as it was. Settle: a probe on a built client that compares a line's screen position across the switch frame.
+
 ## Directed movement
 
 - **Remote spell-driven movement.** `server` Local flight uses the movement sweep and reports floor contact. Remote actors use interpolation and floor contact. The exact secondary arc flag and physics-effect strength scaling still need a matching encounter capture.

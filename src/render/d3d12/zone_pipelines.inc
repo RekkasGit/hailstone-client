@@ -1,5 +1,6 @@
 // Included by backend.cpp after actor_pipelines.inc. The zone (rhi::Zone): zone.vert / zone.frag, zone_shadow.vert /
-// .frag and zone_mirror.vert / .frag from the same GLSL as the Vulkan renderer's (the fragment shaders built with
+// .frag, zone_point_shadow.vert / .frag (its clip y turned up, HAILSTONE_CLIP_Y_UP) and zone_mirror.vert / .frag
+// from the same GLSL as the Vulkan renderer's (the fragment shaders built with
 // HAILSTONE_ZONE_IMAGES, zone.frag with the classic scene's HAILSTONE_DISPLAY_CLASSIC and HAILSTONE_SHADOW_LEVEL_ZERO),
 // through SPIRV-Cross at shader model 5.1 (cmake/D3D12Shaders.cmake). The registers are the Vulkan sets' bindings, a
 // space a set:
@@ -9,12 +10,17 @@
 //   t1..t6 space1   the light grid (lights, cells, light numbers), the motion rows (t4, zone.vert's), each light's
 //                   shadow entry, the lamp constants
 //   t0..t4 space2   the sun's cascades (the atlas as a one-slice array, s0 a comparison), the copies of the opaque
-//                   scene's colour (s1, linear) and reversed depth (s2, nearest), the water map (s3) and the lights'
-//                   shadow cubes (s4 a comparison), which this module has none of (null views)
-//   t0, t1 space3   the clouds' shade (s0) and the zone light pass's light (s1, never read: kLightFetched is off)
+//                   scene's colour (s1, linear) and reversed depth (s2, nearest), the water map (s3, a null view
+//                   here) and the lights' shadow cubes (the lamp map's every face, s4 a comparison; a null view
+//                   without it)
+//   t0..t2 space3   the clouds' shade (s0), the zone light pass's light (s1, read by kZonePassFetched's
+//                   zone_fetched1, kLightFetched; a null view without a light pass) and the ground's detail layers
+//                   (Zone::ground_layers, read by zone.frag's kGroundLayers; a null view without them)
 //   TEXCOORD0..6, 15  the vertex (render::ZoneGpuVertex); TEXCOORD8..14 the instance (render::ZoneGpuInstance)
 #include "dx12/zone_vs.h"
 #include "dx12/zone_shadow_vs.h"
+#include "dx12/zone_point_vs.h"
+#include "dx12/zone_point_ps.h"
 #include "dx12/zone_mirror_vs.h"
 #include "dx12/zone_shadow_ps.h"
 #include "dx12/zone_mirror_ps.h"
@@ -30,6 +36,8 @@
 #include "dx12/zone_depth1.h"
 #include "dx12/zone_depth2.h"
 #include "dx12/zone_depth4.h"
+#include "dx12/zone_light1.h"
+#include "dx12/zone_fetched1.h"
 
 // The Scene block's copy in a slot: constant buffers start at multiples of 256 bytes.
 constexpr UINT kZoneSceneStride = (Zone::kMaxSceneBytes + 255) & ~255u;
@@ -37,13 +45,14 @@ constexpr UINT kZoneSceneStride = (Zone::kMaxSceneBytes + 255) & ~255u;
 struct ZonePipelines {
     // The root parameters, in order.
     enum : UINT { Push, Scene, Images, Grid, Copies, Shade, Parameters };
-    static constexpr UINT kGridViews = 6, kCopyViews = 5, kShadeViews = 2;
+    static constexpr UINT kGridViews = 6, kCopyViews = 5, kShadeViews = 3;
     ComPtr<ID3D12RootSignature> root;
-    // The scene's passes by pass (opaque, blended, additive, and the depth pre-pass's: rhi::kZonePassDepth,
-    // kZonePassDepthSolid and kZonePassEqual), scene format (classic UNORM, modern HDR), sample count (1, 2, 4) and
-    // culling (cull()).
+    // The scene's passes by pass (opaque, blended, additive, the depth pre-pass's: rhi::kZonePassDepth,
+    // kZonePassDepthSolid and kZonePassEqual, and the light pass's: kZonePassLight and kZonePassFetched, with one
+    // sample alone), scene format (classic UNORM, modern HDR), sample count (1, 2, 4) and culling (cull()).
     std::array<ComPtr<ID3D12PipelineState>, kZonePasses * 2 * 3 * 3> programs;
     ComPtr<ID3D12PipelineState> shadow;
+    ComPtr<ID3D12PipelineState> lamp; // the lights' shadow cubes' faces
     // The reflection's, by a run's culling (cull()).
     std::array<ComPtr<ID3D12PipelineState>, 3> mirror;
 
@@ -95,7 +104,7 @@ struct ZonePipelines {
         samplers[3] = samplers[2];
         samplers[3].ShaderRegister = 2;
         samplers[3].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
-        // The water map's (linear) and the lights' cubes' (a comparison): null views here.
+        // The water map's (linear; a null view here) and the lights' cubes' (a comparison).
         samplers[4] = samplers[2];
         samplers[4].ShaderRegister = 3;
         samplers[5] = sun;
@@ -180,6 +189,10 @@ struct ZonePipelines {
             {code(dxbc_zone_additive1), code(dxbc_zone_additive2), code(dxbc_zone_additive4)},
             {code(dxbc_zone_depth1), code(dxbc_zone_depth2), code(dxbc_zone_depth4)}};
         if (pass == kZonePassDepthSolid) return {};
+        // The light pass (one sample): zone.frag built without its sample mask (HAILSTONE_ZONE_LIGHT, which a coarse
+        // rate needs) with kLightOnly, and the opaque pass's with kLightFetched.
+        if (pass == kZonePassLight) return code(dxbc_zone_light1);
+        if (pass == kZonePassFetched) return code(dxbc_zone_fetched1);
         return table[pass == kZonePassEqual ? 0u : pass][samples / 2];
     }
 
@@ -198,8 +211,9 @@ struct ZonePipelines {
         if (pass == kZonePassDepth || pass == kZonePassDepthSolid) {
             // ZoneRenderer::create_pipelines's pre-pass: depth alone, with the colour target bound and written none.
             color.RenderTargetWriteMask = 0;
-        } else if (pass == kZonePassEqual) {
-            // The colour over it: the depth is already the nearest, so test equal and write none.
+        } else if (pass == kZonePassEqual || pass == kZonePassFetched || pass == kZonePassLight) {
+            // The colour over it, and the light pass's light (into the light target, RGBA16F as the HDR scene): the
+            // depth is already the nearest, so test equal and write none.
             desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
             desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
         } else if (pass != 0) {
@@ -225,6 +239,18 @@ struct ZonePipelines {
         desc.NumRenderTargets = 0;
         check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&shadow)), "create zone shadow pipeline");
         return shadow.Get();
+    }
+
+    // A light's shadow cube (ZoneRenderer::create_shadow_pipeline's point pipeline): its distance alone into a face of
+    // the lamp map, both sides drawn, no depth bias (the shader writes the distance), the plants at rest.
+    ID3D12PipelineState* ensure_lamp(ID3D12Device* device) {
+        if (lamp) return lamp.Get();
+        create(device);
+        auto desc = descriptor(root.Get(), code(dxbc_zone_point_vs), code(dxbc_zone_point_ps));
+        desc.NumRenderTargets = 0;
+        desc.DSVFormat = kLampDepth;
+        check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&lamp)), "create zone lamp shadow pipeline");
+        return lamp.Get();
     }
 
     // The reflection: opaque into the mirror's HDR target and its depth, one sample, its back faces culled per run

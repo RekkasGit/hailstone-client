@@ -68,6 +68,7 @@ void ClientApp::start_perf_gather(std::string_view args) {
     for (const auto& [name, value] : perf_gather_saved_)
         perf_gather_saved_keys_.emplace_back(option_key(name), config_.get(option_key(name)));
     perf_gather_saved_skip_ = module ? module->gpu_skip() : 0;
+    perf_gather_saved_zone_light_ = zone_light_force_;
     perf_gather_power_ = std::make_unique<platform::GpuPowerMonitor>();
     perf_gather_gpu_serial_ = display_.gpu_sections_serial();
     perf_gather_started_ = std::chrono::system_clock::now();
@@ -93,6 +94,11 @@ void ClientApp::update_perf_gather(std::chrono::steady_clock::time_point now, fl
     const auto& steps = perf_gather_.steps();
     // The step's passes left out every frame: Options' Apply makes the renderer again.
     if (module && perf_gather_.step() < steps.size()) module->set_gpu_skip(steps[perf_gather_.step()].skip);
+    // And Coarse Lamp Light's pass as the step has it (/debug_zone_light), the run's own outside them.
+    if (perf_gather_.step() < steps.size()) {
+        const auto force = steps[perf_gather_.step()].zone_light;
+        zone_light_force_ = force == render::ZoneLightForce::Auto ? perf_gather_saved_zone_light_ : force;
+    }
     perf_gather_.add_frame(frame_ms);
     if (display_.gpu_sections_serial() != perf_gather_gpu_serial_) {
         perf_gather_gpu_serial_ = display_.gpu_sections_serial();
@@ -117,7 +123,7 @@ void ClientApp::update_perf_gather(std::chrono::steady_clock::time_point now, fl
         for (const auto& [name, value] : steps[index].options) {
             const auto v = saved(name);
             if (!v) continue; // an option this client does not have
-            set_display_option(name, value == kPerfGatherFlip ? (*v ? 0 : 1) : value);
+            set_display_option(name, perf_gather_value(value, *v));
             apply = apply || needs_apply(name);
         }
         if (apply) set_display_option("apply_graphics", 1);
@@ -159,6 +165,7 @@ void ClientApp::restore_perf_gather_settings() {
     save_config_soon();
     if (apply) set_display_option("apply_graphics", 1);
     if (auto* module = display_.portable()) module->set_gpu_skip(perf_gather_saved_skip_);
+    zone_light_force_ = perf_gather_saved_zone_light_;
     perf_gather_saved_.clear();
     perf_gather_saved_keys_.clear();
 }

@@ -36,6 +36,7 @@
 #include "render/actor_constants.h"
 #include "render/actor_draw.h"
 #include "render/actor_lamps.h"
+#include "render/actor_looks.h"
 #include "render/actor_palette.h"
 #include "render/actor_parts.h"
 #include "render/actor_layers.h"
@@ -455,7 +456,9 @@ struct Actor {
     bool animated = false;    // draw is this frame's
     bool fresh = true;        // the animation starts again (a new spawn or model)
     bool drawn_alive = false; // drawn alive the last frame: a death then plays the fall
-    bool loading = false;
+    // Its look asked for and not yet taken (the GPU path: from request until take_look puts it up); look_failed: a
+    // job for this look has thrown, logged once.
+    bool loading = false, look_failed = false;
     double last_time = 0;
     PoseInput pose; // actor_pose_input(draw)
     std::vector<glm::mat4> attachment_bones;
@@ -479,6 +482,7 @@ struct Instance {
     std::uint32_t id;  // the spawn's (0 for a model tool's instance)
     glm::vec3 center;
     float radius;
+    float inside = 0.0f; // what of a light round it lies within its body (ActorRenderer::inside_radius)
     float alpha = 1.0f;
     bool visible = false;
     bool posed = false;
@@ -505,6 +509,8 @@ struct PortableActors::State {
     bool sun = false;
     glm::vec3 shadow_from{0.0f};
     float shadow_reach = 0.0f;
+    PointShadowReach lamp_reach; // set_lamp_reach: the drawn lamp caches' lights, who out of view is posed for them
+    PointCasterLists lamp_casters; // finish's: a live cube's characters by face, kept from frame to frame
     std::unordered_map<std::uint32_t, Actor> actors;
     std::vector<Instance> instances;
     std::vector<ActorDraw> frame_draws; // instances' draws, by index, for the palette
@@ -574,6 +580,7 @@ struct PortableActors::State {
         rhi::Buffer vertices, indices;
         rhi::Texture texture;
         std::uint32_t slot = 0;
+        std::string key; // a look's texture's (ActorTextureRef::key): given back to the claims when it goes
     };
     std::vector<Upload> uploads;
     // Model viewers supply the poses themselves. Keep their texture cache separate from the
@@ -583,12 +590,24 @@ struct PortableActors::State {
         std::unordered_map<std::uint64_t, std::shared_ptr<Geometry>> shapes;
     };
     std::unique_ptr<Viewer> viewer;
+    // The CPU path's own loader and jobs (the OpenGL module).
     Loader loader;
     core::LatestJobs<std::uint32_t, std::shared_ptr<Geometry>> jobs{"actor models"};
+    // The GPU path's looks (render/actor_looks.h, the Vulkan renderer's own jobs, queue and texture claims): each
+    // dressed, planned and its textures read and prepared on a worker, put up here within the frame's budget. The
+    // textures up by key and the geometry by mesh, weak: one goes when the last geometry naming it does.
+    ActorLooks look_jobs;
+    std::unordered_map<std::string, std::weak_ptr<Texture>> resident;
+    std::unordered_map<const assets::CharacterMesh*, std::weak_ptr<Geometry>> geometries;
+    std::unordered_set<std::string> missing_reported; // textures said to be missing, once each
+    double build_budget_ms = kLookBuildBudgetMs;
+    std::uint64_t look_frame = 0; // prepare's count, for a look waiting for a texture (ActorDressing::deferred_frame)
 
     State(Renderer& r, std::shared_ptr<const Library> lib)
-        : renderer(r), library(std::move(lib)), gpu(renderer.draws_actors()) {
+        : renderer(r), library(std::move(lib)), gpu(renderer.draws_actors()), look_jobs(library) {
         loader.gpu = gpu;
+        // The module takes images as they are (rhi::Device::image): every level built on the worker.
+        look_jobs.set_gpu_mips(false);
         if (!gpu) return;
         const std::array<std::byte, 4> pixel{std::byte{0xff}, std::byte{0xff}, std::byte{0xff}, std::byte{0xff}};
         white = renderer.texture(1, 1, pixel);
@@ -597,6 +616,7 @@ struct PortableActors::State {
 
     ~State() {
         jobs.stop();
+        look_jobs.stop();
         renderer.release(positions);
         renderer.release(solid_indices);
         for (const auto& upload : uploads) release(upload);
@@ -611,6 +631,11 @@ struct PortableActors::State {
         if (upload.slot) {
             slots[upload.slot] = white;
             free_slots.push_back(upload.slot);
+        }
+        if (!upload.key.empty()) {
+            // Gone: a look that needs it again has a job read it (TextureClaims::evicted).
+            if (auto* claims = look_jobs.claims()) claims->evicted(upload.key);
+            if (auto it = resident.find(upload.key); it != resident.end() && it->second.expired()) resident.erase(it);
         }
     }
 
@@ -654,13 +679,13 @@ struct PortableActors::State {
         if (shape->installed) return;
         if (shape->cpu) return install_cpu(*shape);
         for (auto& [key, texture] : shape->textures) {
-            (void)key;
             if (!texture || texture->handle.id) continue;
             const auto handle = renderer.image(std::move(texture->pixels));
             texture->handle = handle;
             texture->slot = take_slot(handle);
-            uploads.push_back({texture, {}, {}, handle, texture->slot});
+            uploads.push_back({texture, {}, {}, handle, texture->slot, key});
             texture->pixels = {};
+            if (auto* claims = look_jobs.claims()) claims->installed(key); // up from here on: no job reads it again
         }
         const auto slot = [&](const ActorTextureRef& ref) -> std::uint32_t {
             const auto it = shape->textures.find(ref.key());
@@ -681,6 +706,69 @@ struct PortableActors::State {
         shape->installed = true;
     }
 
+    // A finished look's geometry (the GPU path), on the frame's thread: the plan's vertices and parts, and its textures,
+    // each the one up already or the one its job read (one it still misses read here, as ActorRenderer::slot_for
+    // does). Null when its mesh cannot be drawn. Shared by every spawn wearing the same mesh.
+    std::shared_ptr<Geometry> geometry_from(ActorDressing& d) {
+        if (auto known = geometries[d.mesh.get()].lock()) return known;
+        const auto& model = *d.model;
+        const auto& mesh = *d.mesh;
+        if (!d.plan || mesh.indices.empty()) return {};
+        auto result = std::make_shared<Geometry>();
+        result->model = d.model;
+        result->mesh = d.mesh;
+        result->radius = std::max({mesh.held_reach, model.bounding_radius,
+                                   glm::length(glm::max(glm::abs(model.bounds_min), glm::abs(model.bounds_max)))});
+        result->eqg = model.eqg;
+        for (const auto& name : model.bone_names)
+            result->groups.push_back(model.eqg ? game::new_style_bone_group(name) : game::classic_bone_group(name));
+        // Every index within the vertices and every part within the indices: the host checks each part it is given
+        // (Renderer::present), and a mesh that fails is not drawn at all.
+        const auto vertex_count = mesh.vertices.size();
+        if (std::any_of(mesh.indices.begin(), mesh.indices.end(), [&](std::uint32_t i) { return i >= vertex_count; })) {
+            log::warn("character mesh: an index past its {} vertices", vertex_count);
+            return {};
+        }
+        result->plans = std::move(d.plan->parts);
+        std::erase_if(result->plans, [&](const ActorPartPlan& plan) {
+            return !plan.part.index_count ||
+                   std::size_t{plan.part.first_index} + plan.part.index_count > mesh.indices.size();
+        });
+        if (result->plans.empty()) return {};
+        result->vertex_bytes = std::move(d.plan->vertices);
+        result->indices = mesh.indices;
+        const auto add = [&](const ActorTextureRef& ref) {
+            auto key = ref.key();
+            if (result->textures.contains(key)) return;
+            if (auto up = resident[key].lock()) {
+                result->textures.emplace(std::move(key), std::move(up));
+                return;
+            }
+            ActorReadTexture read;
+            if (auto it = d.plan->textures.find(key); it != d.plan->textures.end()) read = std::move(it->second);
+            else read = read_actor_texture(*library, ref, look_jobs.stream(), false);
+            std::shared_ptr<Texture> texture;
+            if (read.image && texture_image_complete(*read.image)) {
+                texture = std::make_shared<Texture>();
+                texture->pixels = std::move(*read.image);
+                resident[key] = texture;
+            } else if (!ref.map && missing_reported.insert(key).second) {
+                log::warn("character texture {}: {}", key, read.error.empty() ? "missing or unreadable" : read.error);
+            }
+            result->textures.emplace(std::move(key), std::move(texture));
+        };
+        for (const auto& plan : result->plans) {
+            for (const auto& frame_texture : plan.frames) add(frame_texture);
+            add(plan.normal);
+            add(plan.rough);
+            for (const auto* ref : {&plan.texture2, &plan.native_normal, &plan.auxiliary_surface, &plan.coverage,
+                                    &plan.secondary})
+                if (*ref) add(**ref);
+        }
+        geometries[d.mesh.get()] = result;
+        return result;
+    }
+
     void set_zone_lights(std::span<const assets::PointLight> lights) {
         if (!gpu) return; // the CPU path's draws carry their light in the vertex
         const auto equal = [](const assets::PointLight& a, const assets::PointLight& b) {
@@ -692,7 +780,8 @@ struct PortableActors::State {
         zone_lights.assign(lights.begin(), lights.end());
         for (auto& buffer : grid_buffers) renderer.release(std::exchange(buffer, {}));
         if (zone_lights.empty()) return;
-        // As ZoneRenderer::prepare_light_grid, with no light's shadow key (this module draws no light shadows).
+        // As ZoneRenderer::prepare_light_grid, with no light's shadow key: the frame gives each light's shadow entry
+        // by its number (render/lamp_shadow_plan.h).
         grid = build_light_grid(zone_lights);
         const std::vector<float> keys(zone_lights.size(), 0.0f);
         const auto header = light_grid_lights(grid, zone_lights, keys);
@@ -703,25 +792,72 @@ struct PortableActors::State {
         lamp_shadows.assign(zone_lights.size(), kNoLampShadow);
     }
 
+    // The GPU path: `id`'s finished look (ActorLooks::ready), if it has one, as Vulkan's ActorRenderer::prepare_spawns
+    // takes it. The first subscriber puts it up when the budget allows (`may_start`) and its textures are there or are
+    // being read (ActorLooks::textures_ready); every spawn wearing it then becomes its `pending` geometry, which the
+    // caller makes current. `installed`, `dressing`: the frame's installs so far and their time.
+    void take_look(std::uint32_t id, Actor& actor, core::JobPriority priority, bool may_start, bool& installed,
+                   std::chrono::steady_clock::duration& dressing) {
+        auto& ready_looks = look_jobs.ready();
+        const auto r = ready_looks.find(id);
+        if (r == ready_looks.end()) return;
+        const auto result = r->second; // the queue's, shared with every subscriber
+        auto& d = *result;
+        std::shared_ptr<Geometry> shape; // held here: the geometry map's entry is weak
+        if (!d.applied && may_start && d.deferred_frame != look_frame) {
+            const auto installed_key = [this](const std::string& key) {
+                const auto it = resident.find(key);
+                return it != resident.end() && !it->second.expired();
+            };
+            if (look_jobs.textures_ready(id, d, priority, look_frame, installed_key) != ActorLooks::Step::Install) return;
+            const auto installing = std::chrono::steady_clock::now();
+            shape = geometry_from(d);
+            if (shape) install(shape);
+            d.applied = true;
+            d.plan.reset();
+            d.held = {};
+            dressing += std::chrono::steady_clock::now() - installing;
+            installed = true;
+        }
+        if (!d.applied) return;
+        // Installed (or not drawable): every spawn wearing it takes it, even past the budget.
+        if (!shape) shape = geometries[d.mesh.get()].lock();
+        actor.loading = false;
+        look_jobs.cancel(id);
+        if (shape) actor.pending = std::move(shape);
+        else actor.geometry.reset();
+    }
+
     void prepare(const game::WorldState& world, std::uint32_t hidden, const glm::vec3& camera, double seconds,
                  std::uint32_t ms) {
         tables = world.height_tables;
         models.poll();
         auto skip = [&](std::uint32_t id) { return id == hidden || (hidden_ids && hidden_ids->contains(id)); };
+        const auto cancel = [&](std::uint32_t id) {
+            if (gpu) look_jobs.cancel(id);
+            else jobs.cancel(id);
+        };
         std::erase_if(actors, [&](const auto& entry) {
             if (!skip(entry.first) && world.spawns.contains(entry.first)) return false;
-            jobs.cancel(entry.first);
+            cancel(entry.first);
             return true;
         });
-        for (auto& [id, result] : jobs.take()) {
-            auto& actor = actors.at(id);
-            actor.loading = false;
-            actor.pending = std::move(result);
-            if (!actor.pending) actor.geometry.reset();
+        ++look_frame;
+        if (gpu) {
+            look_jobs.poll(); // the looks the workers finished: installed below within the budget
+        } else {
+            for (auto& [id, result] : jobs.take()) {
+                auto& actor = actors.at(id);
+                actor.loading = false;
+                actor.pending = std::move(result);
+                if (!actor.pending) actor.geometry.reset();
+            }
         }
 
         using Clock = std::chrono::steady_clock;
-        const auto deadline = Clock::now() + std::chrono::milliseconds(4);
+        const auto deadline =
+            Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(
+                               gpu ? build_budget_ms : kLookBuildBudgetMs));
         bool installed = false;
         Clock::duration dressing{}; // the new appearances' uploads (install), as ActorRenderer's "actors new appearances"
         ready = true;
@@ -737,7 +873,7 @@ struct PortableActors::State {
             const bool clipped = clip > 0 && distance > clip;
             if (!choice || !choice->model || clipped) {
                 if (!choice && !clipped) ready = false;
-                if (actors.erase(id)) jobs.cancel(id);
+                if (actors.erase(id)) cancel(id);
                 continue;
             }
             auto [it, added] = actors.try_emplace(id);
@@ -752,7 +888,9 @@ struct PortableActors::State {
                 actor.incarnation = s.incarnation;
                 actor.look = look;
                 actor.loading = true;
-                jobs.submit(id, [this, look, model = choice->model]() -> std::shared_ptr<Geometry> {
+                actor.look_failed = false;
+                if (gpu) look_jobs.request(id, choice->model, look.appearance, priority, nullptr);
+                else jobs.submit(id, [this, look, model = choice->model]() -> std::shared_ptr<Geometry> {
                     try {
                         return loader.prepare(*library, model, look);
                     } catch (const std::exception& e) {
@@ -764,6 +902,7 @@ struct PortableActors::State {
                     }
                 }, priority);
             }
+            if (gpu) take_look(id, actor, priority, !installed || Clock::now() < deadline, installed, dressing);
             if (actor.pending && (!installed || actor.pending->installed || Clock::now() < deadline)) {
                 const auto installing = Clock::now();
                 install(actor.pending);
@@ -775,6 +914,16 @@ struct PortableActors::State {
                 }
                 actor.geometry = std::move(actor.pending);
                 installed = true;
+            }
+            if (gpu && actor.loading && !look_jobs.pending(id, priority)) {
+                // Asked for, not taken, and no longer queued: its job threw (ActorDressQueue::prioritize_pending let
+                // the request go). Asked for again, as Vulkan's ActorRenderer asks again for a look with no request;
+                // logged once for this look.
+                if (!actor.look_failed)
+                    log::warn("character look for spawn {} (race {}, gender {}) failed to build; asking again", id,
+                              look.race, look.gender);
+                actor.look_failed = true;
+                look_jobs.request(id, choice->model, look.appearance, priority, nullptr);
             }
             if (actor.loading || actor.pending) ready = false;
             if (!actor.geometry) continue;
@@ -792,6 +941,7 @@ struct PortableActors::State {
             release(item);
             return true;
         });
+        std::erase_if(geometries, [](const auto& entry) { return entry.second.expired(); });
     }
 
     void animate(Actor& actor, std::uint32_t id, const game::Spawn& s, const game::WorldState& world, double seconds,
@@ -863,10 +1013,12 @@ struct PortableActors::State {
             // In the view, or (the sun's shadows drawn) within the shadow clip (ActorRenderer's actor_needs_pose).
             bool visible = false;
             // The CPU path draws the shadows of the instances skinned for the view alone (they are its draws).
-            if (!actor_needs_pose(&frustum, center, actor.radius, sun && gpu, shadow_from, shadow_reach, {}, &visible))
+            if (!actor_needs_pose(&frustum, center, actor.radius, sun && gpu, shadow_from, shadow_reach,
+                                  gpu ? lamp_reach : PointShadowReach{}, &visible))
                 continue;
             instances.push_back({&geometry, geometry.mesh.get(), id, center, actor.radius});
             instances.back().visible = visible;
+            if (actor.draw.model) instances.back().inside = actor_rest_radius(*actor.draw.model) * actor.draw.scale;
             instances.back().alpha = std::min(1.0f, actor.draw.alpha);
             frame_draws.push_back(actor.draw);
             frame_draws.back().mesh = geometry.mesh.get();
@@ -1276,6 +1428,56 @@ struct PortableActors::State {
                     add_shadow_parts(p, view, true);
             frame.mirror.count = static_cast<std::uint32_t>(parts.size()) - frame.mirror.first;
         }
+        // The lamps' live cubes and the moving lights' (ActorRenderer::draw_point_shadow): the light's view record,
+        // then face by face the characters within the shadow clip whose bounds reach the light and that face, each
+        // from its near distance (a zone light's actor_shadow_near, else kPointShadowNear), its untextured parts
+        // joined as for the sun. A moving light leaves out its carrier, or (a spell's) whoever it lies within.
+        frame.lamp_face_count = 0;
+        for (const LampLive& live : scene.lamp_live) {
+            lamp_casters.clear();
+            for (std::size_t i = 0; i < instances.size(); ++i) {
+                const auto& p = instances[i];
+                const float gap = glm::length(p.center - live.light);
+                if (!p.posed || gap >= live.radius + p.radius) continue;
+                if (live.skip_spawn != 0 && p.id == live.skip_spawn) continue;
+                if (live.skip_around && gap < p.inside) continue;
+                if (shadow_reach > 0.0f && glm::length(p.center - shadow_from) - p.radius > shadow_reach) continue;
+                // Behind the cache in every cell it can touch: drawing it would change nothing.
+                if (point_shadow_hidden(live.occluder, live.light, live.radius, p.center, p.radius)) continue;
+                lamp_casters.add(i, point_shadow_faces(live.light, p.center, p.radius));
+            }
+            ActorView v;
+            v.fog_color = glm::vec4(live.light, live.radius);
+            v.camera_pos = glm::vec4(kPointShadowFaceScale, 0.0f, 0.0f, 0.0f);
+            std::uint32_t view = 0;
+            bool viewed = false;
+            for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
+                if (lamp_casters[face].empty() || frame.lamp_face_count == rhi::Actors::kMaxLampFaces) continue;
+                if (!viewed) {
+                    view = add_view(v);
+                    viewed = true;
+                }
+                const auto first = parts.size();
+                for (const std::size_t i : lamp_casters[face]) {
+                    const auto& p = instances[i];
+                    const auto from = parts.size();
+                    add_shadow_parts(p, view, false);
+                    const float shadow_near =
+                        live.moving_light ? kPointShadowNear : actor_shadow_near(live.light, p.center, p.inside);
+                    for (auto k = from; k < parts.size(); ++k) {
+                        ActorPush push;
+                        std::memcpy(&push, parts[k].push, sizeof(push));
+                        push.tint = face;
+                        push.material.y = shadow_near; // in the opacity's slot (actor_point_shadow.frag)
+                        std::memcpy(parts[k].push, &push, sizeof(push));
+                    }
+                }
+                if (parts.size() == first) continue;
+                frame.lamp_faces[frame.lamp_face_count++] = {
+                    {static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(parts.size() - first)}, live.cube,
+                    face};
+            }
+        }
         if (parts.empty()) return nullptr;
 
         // The zone's lamps (modern lighting only): the grid, and Character Lamp Light's records where Fast can run.
@@ -1287,13 +1489,18 @@ struct PortableActors::State {
             frame.grid[0] = grid_buffers[0];
             frame.grid[1] = grid_buffers[1];
             frame.grid[2] = grid_buffers[2];
+            // This frame's shadow entries (none past those given), as the zone's.
+            std::fill(lamp_shadows.begin(), lamp_shadows.end(), kNoLampShadow);
+            std::copy_n(scene.lamp_shadows.begin(), std::min(scene.lamp_shadows.size(), lamp_shadows.size()),
+                        lamp_shadows.begin());
             frame.lamp_shadows = lamp_shadows.data();
             frame.lamp_shadow_bytes = static_cast<std::uint32_t>(lamp_shadows.size() * sizeof(std::int32_t));
             frame.lamp_constants = lamp_constants.data();
             frame.lamp_constant_bytes = static_cast<std::uint32_t>(lamp_constants.size() * sizeof(glm::vec4));
             if (actor_lamp_records_apply(scene.lamps, true, lighting)) {
                 const ActorLampScene lamp_scene = actor_lamp_scene(
-                    grid, zone_lights, lamp_sum.linear_colors(zone_lights, lighting.vision.w), {}, lighting);
+                    grid, zone_lights, lamp_sum.linear_colors(zone_lights, lighting.vision.w), scene.lamp_shadowed,
+                    lighting);
                 lamp_bytes.resize(kActorLampBufferBytes);
                 lamp_counts = {};
                 const auto used = write_actor_lamp_records(
@@ -1477,6 +1684,16 @@ bool PortableActors::casts_in(const Frustum& view) const {
     });
 }
 
+void PortableActors::set_lamp_reach(const PointShadowReach& reach) { state_->lamp_reach = reach; }
+bool PortableActors::in_lamp_reach(const glm::vec3& light, float radius, std::span<const float> occluder) const {
+    const auto& s = *state_;
+    return s.gpu && std::any_of(s.instances.begin(), s.instances.end(), [&](const auto& p) {
+        return p.posed && glm::length(p.center - light) < radius + p.radius &&
+               (s.shadow_reach <= 0.0f || glm::length(p.center - s.shadow_from) - p.radius <= s.shadow_reach) &&
+               !point_shadow_hidden(occluder, light, radius, p.center, p.radius);
+    });
+}
+
 void PortableActors::set_zone_lights(std::span<const assets::PointLight> lights) { state_->set_zone_lights(lights); }
 
 void PortableActors::append(const glm::mat4& view_proj, const glm::vec3& eye, const game::WorldState& world,
@@ -1496,6 +1713,12 @@ std::size_t PortableActors::instances() const { return state_->count; }
 void PortableActors::wait_idle() {
     state_->models.wait_idle();
     state_->jobs.wait_idle();
+    state_->look_jobs.wait_idle();
+}
+
+void PortableActors::set_dressing_behind_loading_screen(bool behind) {
+    state_->build_budget_ms = behind ? kLoadingLookBuildBudgetMs : kLookBuildBudgetMs;
+    state_->look_jobs.set_helpers(behind);
 }
 
 } // namespace hailstone::render

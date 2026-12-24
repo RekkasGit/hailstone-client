@@ -59,9 +59,15 @@ struct PortableZone::Gpu {
     std::uint64_t shadow_ms = 0;
     rhi::Buffer vertices, instances, indices;
     rhi::Buffer grid[3]{};
+    rhi::Buffer ground_layers; // ZoneBuild::ground_layers (rhi::Zone::ground_layers)
     std::vector<rhi::Texture> textures; // by slot, then the reflection's slot (white until the module puts it there)
     std::uint32_t mirror_slot = 0;
-    std::vector<std::int32_t> lamp_shadows; // each light's shadow entry: none (no lamp shadows here)
+    std::vector<std::int32_t> lamp_shadows; // each light's shadow entry this frame (PortableZoneScene::lamp_shadows)
+    // The frame's lamp caches: the reach of the one being planned, and each one's animated cutouts
+    // (PortableZone::lamp_cutouts).
+    ZonePointReach lamp_reach;
+    std::vector<std::vector<ShadowCutout>> lamp_cutouts;
+    std::vector<std::vector<PointShadowChunk>> lamp_moving; // each one's animated chunks (PortableZone::lamp_moving)
     // The classic light (set_scene_light), as ZoneRenderer keeps it in its scene block.
     game::SceneLight light{};
     bool lit = false;
@@ -71,6 +77,10 @@ struct PortableZone::Gpu {
     std::vector<std::vector<glm::mat4>> poses;
     std::vector<glm::vec4> lamp_constants;
     std::vector<rhi::ZoneRun> runs;
+    // The opaque runs over the pre-pass the light pass would light (zone_in_light_pass), by their place in `runs`, and
+    // its choice from frame to frame (ZoneRenderer::light_pass_ready's).
+    std::vector<std::uint32_t> lit_runs;
+    ZoneLightSwitch light_switch;
     std::vector<const ZoneDraw*> order;
     std::vector<ZoneAlphaChunk> alpha;
     rhi::Zone zone{};
@@ -82,6 +92,8 @@ struct PortableZone::Gpu {
 std::unique_ptr<PortableZone::Gpu> make_gpu(Renderer& renderer, const assets::Zone& zone,
                                             const ZoneRenderOptions& options);
 void gpu_scene_light(PortableZone::Gpu& gpu, const game::SceneLight& light);
+// The light grid built and uploaded (again) from `zone`'s lights (PortableZone::refresh_lights).
+void gpu_light_grid(PortableZone::Gpu& gpu, const assets::Zone& zone);
 std::optional<float> gpu_water_height(const PortableZone::Gpu& gpu, const glm::mat4& view_proj, const glm::vec3& eye);
 const rhi::Zone* gpu_finish(PortableZone::Gpu& gpu, const PortableZoneScene& scene);
 

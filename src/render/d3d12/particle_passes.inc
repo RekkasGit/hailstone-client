@@ -8,7 +8,9 @@ void Renderer::prepare_particles(const Frame& frame, Slot& slot, UINT samples) {
     particle_streams_drawn_ = 0;
     depth_copied_ = false;
     const Particles* p = frame.particles;
-    if (!p || !p->stream_count || batches_.empty()) return;
+    // Not tied to the scene's own draws: a frame the module draws all of itself (a zone without fires, its sky, water
+    // and land the module's) has none, and its streams still draw from the last scene hook (draw_batches).
+    if (!p || !p->stream_count) return;
     if (!actor_supported_) {
         if (!particle_refusal_logged_ && log_) {
             constexpr std::string_view text = "DX12: resource binding tier 1: the particles are not drawn";

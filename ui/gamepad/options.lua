@@ -1014,6 +1014,7 @@ local PAGES = {
       optionRow("Horizon hills", "horizon_hills", "bool"),
       optionRow("Zone edge fog", "zone_fog", "bool"),
       optionRow("Volumetric clouds", "volumetric_clouds", "bool"),
+      optionRow("Breath in the cold", "breath", "bool"),
       tickRow("Bloom", "bloom", function(t) return pctText(t * 5) end),
       tickRow("View distance", "view_distance", function(t) return string.format("%.2fx", 1 + t * 0.25) end),
       tickRow("Far clip plane", "clip_plane", function(t) return pctText(t * 100 // 20) end),

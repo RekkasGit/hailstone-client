@@ -288,6 +288,18 @@ full output resolution. Input and immediate interactions can refresh sooner. The
 and other live overlays continue at their usual cadence. Login, loading, and modal dialogs can redraw every frame.
 The setting is independent of the game frame cap, VSync, and render scale.
 
+With a frame cap, in play, a frame runs its update and UI work first and waits for its deadline before it records and
+presents (`work_before_wait` in `app/frame_pace.h`). A frame that repaints the HUD takes longer than one that shows the
+kept image, and that extra work fits before the deadline, so the frame presents on it like the others. The wait sits
+just before `display_.frame`, so no image is held while the loop sleeps. Recording and submitting still run after the
+deadline. The game clock takes the deadline as the frame's time on these frames (`frame_tick`), so game time stays on
+the grid. The HUD's timed repaints (`RedrawIn`, a plugin's refresh request) are judged at the later of the deadline
+and the real now.
+Not in play (login and loading screens, a background or minimised window) and without a cap, the wait comes
+first. `display.wait_first = 1` in `hailstone.ini` keeps the wait first in play too, to compare the two orders; it is
+read every frame. A frame whose work runs past its deadline presents late, and the next deadline is not moved back to
+make up for it.
+
 The Direct3D 12 module keeps the HUD the same way (`rhi::Hud`, with `rhi::kCachesHud`): on a frame that repaints it,
 the UI's draws (`ui::ImGuiLayer::render` with `cached`) come between the live overlays' (the world's under them, the
 foreground over them), and the module draws them into an image of its own and lays it over the window with the Vulkan
@@ -436,6 +448,10 @@ it is kept.
   For anything else that changes with the clock, read `ui.Clock()` and say when what you drew from it next changes
   with `ui.RedrawIn(seconds)` (`0` for every refresh, while a fade or animation runs). Read a clock only while
   something actually moves.
+- An add-on's window that calls its script (`hs.Plugin("<script>").<name>()`) draws on every refresh, unless the script
+  registered the function with a `keep` (`hailstone.ui_function(name, fn, { keep = 0.25 })`): then the window may be kept
+  that many seconds. Give the window a small function with only what it draws. A nil answer is never kept: answer
+  `false`. Under the mouse the window draws live, so a click shows at once.
 - A value several windows share within a frame (a list read once for all of them) goes through
   `ui.FrameShared(key, build)` (Modern: `lib/frame_shared.lua`): the reads `build` made are carried with the value
   to every window given it. The first successful build wins. Each new UI frame drops the previous results,
@@ -553,7 +569,7 @@ CONTRIBUTING.md link here. With the HUD cached, a window is kept between its inp
 - Read the window's `KB/frame` and section time under **Frame sections** in [`/perf`](#the-performance-window), or sample
   `LuaUi::allocated_bytes()` over repeated draws in a headless UI test. `KB/frame` measures Lua allocation only: profile
   native allocations where the C++ path changes, and use `--bench` for p95 and p99 frame time when a change can affect
-  FPS. Check `Lua GC major` separately when looking into pauses.
+  FPS. Check `Lua GC step` and `Lua GC major` separately when looking into pauses.
 - For especially hot windows, add a focused allocation regression test when the window can be drawn deterministically
   ([`tests/lua_gc_test.cpp`](../tests/lua_gc_test.cpp)). Draw the real window through its pack, warm it, clear the
   counters and sample a fixed number of frames. Confirm that the intended window drew and assert a Lua allocation budget.
@@ -855,7 +871,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
     A chronological log preserves the chat history file order. Per-tab sequence indexes let incremental
     reads skip unrelated history. Unrouted messages are bounded separately at 32000 lines between reads.
   - A tell window flashes once when another player's tell comes in (`hs.ChatWindows`' `tellsIn`).
-  - A window reads only the lines since its version (`hs.ChatText(slot, version, names, stamps, true)`), and everything again (`reset`) when its lines changed otherwise. Line wrap and height are cached until the width or font change. A word wider than the output (a long name or a run with no space) is broken where the row ends, at a character's start, as ImGui's own wrapped text breaks it.
+  - A window reads only the lines since its version (`hs.ChatText(slot, version, names, stamps, true)`), and everything again (`reset`) when its lines changed otherwise. Line wrap and height are cached until the width or font change, and a line's parse is kept by its text (a tab shown again is not parsed again; the cache is emptied past 3000 parses). A tab whose lines are not measured yet is drawn in one frame: `ui.TextRows` counts each line's rows as the wrap would, a line out of sight takes its rows times one row step as its height, and only the lines in sight are wrapped and drawn. The output's scroll bar is decided before its child begins, from the heights known so far (a line not measured counts one row: the row step once it is known for the key, else the caller's estimate). Known gaps: a switch's own frame still draws at the previous scroll position (ImGui applies a scroll change at the end of the frame), and a tab whose wrapped rows outnumber its lines can show its scroll bar a frame late. A word wider than the output (a long name or a run with no space) is broken where the row ends, at a character's start, as ImGui's own wrapped text breaks it.
 
 - **InventoryWindow**: the worn grid, numbers by EQType, carried slots, coins. The **Change Appearance** icon beside the character header opens the appearance editor. **Dye** opens the Armor Dye window. Testing: `test.inv.page=character|stats|bandolier|currency`.
   - An item or coin dropped between the worn slots goes to `IW_CharacterView`: CInventoryWnd::HandleLButtonUp's auto-equip (eqstr 5290 when it stays), or the coin back to the purse.
@@ -1783,9 +1799,11 @@ account for wrap at the queue's timestamp bit count.
 
 `/debug_framedump` writes the next frame as the Direct3D 12 module drew it, for a renderer bug a screenshot cannot explain, under `<data>/debug/framedump-<time>/` (`render::Renderer::dump_next_frame`, `rhi::FrameDump`). `frame.txt` holds the zone, the camera and the frame's terms (its far plane, the scene's size and the shaders' screen terms), then the module's log: the frame's sizes and where each pass goes among the draws, every zone run (its range, pass, culling, indices, mode, flags and alpha test), every scene draw, each hook as it ran (the draw it ran at, its items and the command list it started in), where each depth image was read, and how many command lists ran. Each image is a `.f32` file of little-endian floats, rows top first, its size on its `image` line: the depth just before the zone's water copies, the copy the water reads (reverse Z), the depth just before the water, and the depth at the end of the scene. The module waits for the GPU for that frame.
 
+`/debug_zone_light on|off|auto` (temporary) forces Coarse Lamp Light's pass on or off wherever it can run, with either renderer (`render::ZoneLightForce`, `ZoneLightSwitch::force`), in place of its choice by the lamp light in view (`zone_light_pays`, docs/graphics.md "The zone's light pass"); `auto` gives the choice back. With the camera still it shows whether the pass would pay in a view where it stays off, the thresholds having been measured with Vulkan.
+
 `/debug_gpu_skip pass ...` (temporary) leaves the named passes of the Direct3D 12 module out of every frame from then on (`rhi::Frame::skip`, `render::Renderer::gpu_skip_names`: the characters in the scene, their sun shadows and reflection, the sky and its clouds, the zone, objects, flora and particles, all sun shadows, the whole reflection), each name switching its pass off or on again and `off` drawing them all. With the camera still it shows what each pass costs in the GPU's power, which the performance window's times do not.
 
-`/debug_perf_gather` (temporary, `app/perf_gather.h`) runs a list of steps one after another: each a change of the Options window's display settings (`ClientApp::set_display_option`, the quality choices with Apply) or, with the Direct3D 12 module, passes left out (`rhi::Frame::skip`). Each step starts from the settings the run began with, settles (4 s; 10 s where Apply made the renderer again) and is measured for 6 s: the frame times, the GPU passes (timed while the run lasts, as with the performance window open) and the card's power, clock and load from `platform::GpuPowerMonitor` (AMD's ADLX on Windows, `third_party/adlx`, from the driver's `amdadlx64.dll`; amdgpu's `hwmon` files on Linux; other cards report none), read about ten times a second on a thread of its own. At the end, or on `/debug_perf_gather stop`, leaving the world or closing the game, every option is set back through the Options window's path and its settings entry written back exactly as it was (or removed where it was unset). The report is a table of every step against the first (the board's watts and their difference, the chip's, the clock and the load) and each step's passes, in the log (`perf_gather:`) and in `<data>/debug/perf-gather-<renderer>-<time>.txt`, so a run with each renderer in the same place compares row by row.
+`/debug_perf_gather` (`app/perf_gather.h`) runs a list of steps one after another: each a change of the Options window's display settings (`ClientApp::set_display_option`, the quality choices with Apply) or, with the Direct3D 12 module, passes left out (`rhi::Frame::skip`). Each step starts from the settings the run began with, settles (4 s; 10 s where Apply made the renderer again) and is measured for 6 s: the frame times, the GPU passes (timed while the run lasts, as with the performance window open) and the card's power, clock and load from `platform::GpuPowerMonitor` (AMD's ADLX on Windows, `third_party/adlx`, from the driver's `amdadlx64.dll`; amdgpu's `hwmon` files on Linux; other cards report none), read about ten times a second on a thread of its own. At the end, or on `/debug_perf_gather stop`, leaving the world or closing the game, every option is set back through the Options window's path and its settings entry written back exactly as it was (or removed where it was unset). The report is a table of every step against the first (the board's watts and their difference, the chip's, the clock and the load) and each step's passes, in the log (`perf_gather:`) and in `<data>/debug/perf-gather-<renderer>-<time>.txt`, so a run with each renderer in the same place compares row by row.
 
 `/debug_timeday 14` (or `6:30`, a 24-hour time) draws the light and sky at that hour, to test the sun, its shadows and its glint on water at any time of day; `/debug_timeday off` (or no argument) goes back to the game's hour. Only the drawing changes: the game's clock, `/time`, the music and anything a script reads keep the server's time (`game::parse_sky_hour`, applied after a zone's own lighting hour).
 
@@ -1983,7 +2001,7 @@ connected.
 The Lua UI's collector runs in generational mode; `LuaUi::frame`'s first collection after loading switches it and makes the scripts' state the old generation.
 
 - **Minor collections** (each 20 % of heap growth) reclaim the short-lived objects created during drawing.
-- **Major collections** are the host's: between window draws, `LuaUi::frame` collects in full when the heap reaches three times what was live after the last one (`kGcMajorTrigger`), timed as "Lua GC major" and logged at 8 ms or more.
+- **Major collections** are the host's. When the heap reaches three times what was live after the last one (`kGcMajorTrigger`), a cycle begins that `LuaUi::frame` spreads over many frames, between the window draws: incremental steps with a time budget a frame ("Lua GC step"), the collector stopped meanwhile so that no window draw collects. The end, back to generational mode, is one pause ("Lua GC major"). A cycle that reaches five times the live heap or takes 20 s is finished at once in one long pause. A cycle is logged when its longest pause was 8 ms or more.
 - Lua 5.5's own shift to major collections would run untimed inside window draws, so it is pushed to about eleven times the live heap (`LUA_GCPMINORMAJOR` 1000 %). If Lua shifts anyway (lgc.c `checkminormajor`), the next frame collects and returns to minor mode.
 - "What was live" is Lua's `GCmajorminor`, read in `src/ui/lua/lua_gc_live.cpp`, the one file that includes Lua's internals.
 

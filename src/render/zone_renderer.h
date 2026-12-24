@@ -39,6 +39,7 @@
 #include "render/vk_context.h"
 #include "render/zone_build.h"
 #include "render/zone_draw_plan.h"
+#include "render/zone_light_pass.h"
 
 namespace hailstone { class GameDir; }
 namespace hailstone::assets {
@@ -230,7 +231,9 @@ public:
     // view pays for it (zone_light_pays), weighed once a frame.
     virtual bool light_pass_ready(const glm::mat4& view_proj);
     // The lamp light the last weighing found (light_pass_ready; zone_light_work), 0 before the first.
-    float light_work_weighed() const { return light_work_; }
+    float light_work_weighed() const { return light_switch_.work; }
+    // /debug_zone_light (temporary): the light pass as weighed, or forced on or off where it can run.
+    void set_light_force(ZoneLightForce force) { light_switch_.force = force; }
     virtual bool draw_light(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                             const game::ViewDistance& view, double time_seconds);
     // The opaque and alpha-tested geometry into shadow cascade `cascade`, between VkContext::begin_shadow_cascade and
@@ -247,21 +250,20 @@ public:
     // The solid geometry within `radius` of `light`, found once for the light's six faces (point_reach: the chunks in
     // its sphere, in drawing order); then into face `face` of its shadow cube (render/point_shadows.h) those on the
     // face's side of it, between VkContext::begin_point_shadow and end_point_shadow; the plants at rest.
-    struct PointReach {
-        std::vector<PointShadowChunk> chunks;
-        std::vector<PointShadowChunk> moving; // only for a cached lamp, drawn into the live copy instead
-        std::vector<ShadowCutout> cutouts; // the clocks a cached cube has to follow
-    };
+    using PointReach = ZonePointReach; // render/zone_draw_plan.h zone_point_reach
     void point_reach(const glm::vec3& light, float radius, PointReach& out, bool cached = false) const;
     static PointReach prepared_point_reach(const Prepared& p, const glm::vec3& light, float radius, bool cached);
     // With `touched`, each chunk drawn adds its box there.
     void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
                            std::span<const PointShadowChunk> chunks, std::uint32_t face,
                            PointShadowTouched* touched = nullptr);
+    // What else the reflection shows, drawn last in its pass (its target and depth bound, its viewport set): the
+    // mirrored view and the water's height. The fires' (FireRenderer::draw_reflection).
+    using MirrorDraw = std::function<void(const FrameInfo& frame, const glm::mat4& view_proj, float height)>;
     // After sky and actor preparation, before recording the zone's drawing commands.
     virtual void prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye,
                                     VkDescriptorImageInfo clouds, class ActorRenderer* actors = nullptr,
-                                    class ObjectRenderer* objects = nullptr);
+                                    class ObjectRenderer* objects = nullptr, const MirrorDraw& also = {});
     // Whether the zone has water surfaces (the water map is worth drawing).
     bool has_water() const { return !water_draws_.empty(); }
     // Conservative test for the water pass's opaque-scene colour dependency. Use the same camera as draw().
@@ -442,17 +444,6 @@ private:
     std::vector<const Draw*> water_draws_; // draws_ is fixed once the zone's geometry has been uploaded
     std::vector<const Draw*> draw_order_; // draw()'s order of draws, reused from call to call
     bool opaque_blends_background_ = false; // opaque_blends_background, worked out once draws_ is set
-    static void collect_point_reach(const Draw& solid, std::span<const Draw> draws, std::span<const Chunk> chunks,
-                                    const glm::vec3& light, float radius, PointReach& out, bool cached);
-    // render/zone_draw_plan.h zone_extends_run, on a run held in its parts.
-    static bool extends_run(const Chunk& c, std::uint32_t first, std::uint32_t& count, std::uint32_t instance,
-                            std::uint32_t& instances) {
-        ZoneRun run{first, count, instance, instances};
-        const bool joined = zone_extends_run(c, run);
-        count = run.index_count;
-        instances = run.instance_count;
-        return joined;
-    }
     // The levels of detail as the scene picks them: by lod_eye_ and the tree detail (render/zone_draw_plan.h ZoneLod).
     ZoneLod lod() const { return {instance_origins_, lod_eye_, lod_scale_}; }
     bool lod_shows(const Draw& d, const Chunk& c, LodPick pick = {}) const { return lod().shows(d, c, pick); }
@@ -621,9 +612,7 @@ private:
     // and dynamic lights that reach into `view_proj`'s frustum, each by the share of the screen it can cover.
     float light_work(const glm::mat4& view_proj) const;
     // light_pass_ready's choice by the light in view (zone_light_pays), made once a frame: the frame it was made in.
-    bool light_pays_ = false;
-    float light_work_ = 0.0f;
-    std::chrono::steady_clock::time_point light_switched_{}; // when light_pays_ last changed by the weighing
+    ZoneLightSwitch light_switch_;
     std::uint64_t light_pays_frame_ = std::numeric_limits<std::uint64_t>::max();
     // The draws the light pass draws, and whose colour pass reads it: lit, in this frame's pre-pass.
     bool in_light_pass(const Draw& d) const;
