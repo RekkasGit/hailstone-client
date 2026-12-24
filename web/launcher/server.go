@@ -71,9 +71,9 @@ func (s *server) address() string {
 }
 
 // A cookie knows no port, so its name does: two launchers may run on two folders.
-func (s *server) cookieName() string {
-	return "hailstone" + s.host[strings.LastIndexByte(s.host, ':')+1:]
-}
+func cookieName(host string) string { return "hailstone" + host[strings.LastIndexByte(host, ':')+1:] }
+
+func (s *server) cookieName() string { return cookieName(s.host) }
 
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 

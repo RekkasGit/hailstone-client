@@ -33,6 +33,7 @@ type installation struct {
 	work    string // the update's own folder, on the same volume: every move is a rename
 	program string // the page's files, in the package's names
 	shipped string // the program's name in the package
+	app     string // the macOS app, whatever it is called now; "" on other systems
 	alone   bool   // an app outside its Hailstone folder: only the app is updated
 }
 
@@ -40,7 +41,7 @@ func newInstallation(exe string) *installation {
 	dir := filepath.Dir(exe)
 	if contents := filepath.Dir(dir); filepath.Base(dir) == "MacOS" && filepath.Base(contents) == "Contents" {
 		root := filepath.Dir(filepath.Dir(contents))
-		return &installation{root: root, exe: exe, work: filepath.Join(contents, "launcher.update"),
+		return &installation{root: root, exe: exe, app: filepath.Dir(contents), work: filepath.Join(contents, "launcher.update"),
 			program: "Hailstone.app/Contents/Resources/program", shipped: "Hailstone.app/Contents/MacOS/Hailstone",
 			alone: !isFile(filepath.Join(root, "ui", "modern", "ui.ini"))}
 	}
@@ -56,8 +57,8 @@ func (in *installation) place(name string) string {
 	if name == in.shipped {
 		return in.exe
 	}
-	if rest, inApp := strings.CutPrefix(name, "Hailstone.app/"); inApp {
-		return filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(in.exe))), filepath.FromSlash(rest))
+	if rest, inApp := strings.CutPrefix(name, "Hailstone.app/"); inApp && in.app != "" {
+		return filepath.Join(in.app, filepath.FromSlash(rest))
 	}
 	if in.alone {
 		return ""
@@ -66,7 +67,8 @@ func (in *installation) place(name string) string {
 }
 
 func (in *installation) writable() bool {
-	return writable(filepath.Dir(in.work)) && writable(filepath.Dir(in.exe)) && writable(filepath.Dir(in.place(in.list())))
+	return writable(filepath.Dir(in.work)) && writable(filepath.Dir(in.exe)) && writable(filepath.Dir(in.place(in.list()))) &&
+		(in.alone || writable(in.root))
 }
 
 // list is the package's list of its own files, so that the next version's can tell which are gone.
@@ -216,7 +218,11 @@ func (in *installation) swap(version string) error {
 		return nil
 	}
 	for _, name := range old {
-		if !slices.Contains(names, name) && name != in.shipped {
+		// Under another case it may be the same file still.
+		same := slices.ContainsFunc(names, func(new string) bool {
+			return new == name || strings.EqualFold(new, name) && sameFile(in.place(new), in.place(name))
+		})
+		if !same && name != in.shipped {
 			if err := add(name, true); err != nil {
 				return err
 			}
@@ -238,6 +244,12 @@ func (in *installation) swap(version string) error {
 		}
 	}
 	return nil
+}
+
+func sameFile(a, b string) bool {
+	x, err := os.Stat(a)
+	y, wrong := os.Stat(b)
+	return err == nil && wrong == nil && os.SameFile(x, y)
 }
 
 func writeWhole(path string, text []byte) error {
@@ -343,8 +355,12 @@ func takeHandover() *handover {
 	return h
 }
 
-// follow starts the program that is in place now, and waits until it answers the page.
-func (in *installation) follow(h handover, version, cookie string) error {
+// follow starts the program that is in place now, and waits until it serves. Where, it says in launcher.run, which other
+// users of the computer cannot write: whoever else took the port gets no cookie and is not taken for it.
+func (in *installation) follow(h handover, version, runFile string) error {
+	if err := os.Remove(runFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	text, _ := json.Marshal(h)
 	c := exec.Command(in.exe, os.Args[1:]...)
 	c.Env = append(os.Environ(), handedOver+"="+string(text))
@@ -356,15 +372,18 @@ func (in *installation) follow(h handover, version, cookie string) error {
 	go func() { ended <- c.Wait() }()
 	client := http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	for late := time.After(startsWithin); ; {
-		request, _ := http.NewRequest(http.MethodGet, "http://"+h.Host+"/launcher/update", nil)
-		request.AddCookie(&http.Cookie{Name: cookie, Value: h.Session})
-		request.Header.Set(pageHeader, "1")
-		if answer, err := client.Do(request); err == nil {
-			var state updateState
-			err = json.NewDecoder(answer.Body).Decode(&state)
-			answer.Body.Close()
-			if err == nil && state.Version == version {
-				return nil
+		run, _ := os.ReadFile(runFile)
+		if host, _, whole := strings.Cut(string(run), " "); whole && strings.HasPrefix(host, "127.0.0.1:") {
+			request, _ := http.NewRequest(http.MethodGet, "http://"+host+"/launcher/update", nil)
+			request.AddCookie(&http.Cookie{Name: cookieName(host), Value: h.Session})
+			request.Header.Set(pageHeader, "1")
+			if answer, err := client.Do(request); err == nil {
+				var state updateState
+				err = json.NewDecoder(answer.Body).Decode(&state)
+				answer.Body.Close()
+				if err == nil && state.Version == version {
+					return nil
+				}
 			}
 		}
 		select {

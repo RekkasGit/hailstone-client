@@ -149,9 +149,14 @@ screen refers to the start page. Code: `web/launcher/manifest.go` (the manifest)
   either version's list are never touched; a changed file of the package (an edited UI pack) is replaced. When a move
   fails, all is put back. An install that was cut off is put back at the next start.
 - **The restart.** The old launcher starts the new one, which takes the same port and lets the page in with the cookie it has; the page
-  loads again by itself. The old one waits for its answer. If it ends or says nothing for 30 seconds, the old version is
+  loads again by itself. When another program took the port in between, the new one takes a free one and opens a new page.
+  The old one waits for its answer, at the address in `launcher.run`. If it ends or says nothing for 30 seconds, the old version is
   put back and started, and the page says why. A new launcher that works with a page that does not is not noticed: the
   page's update button is there before the client starts, for the release that repairs it.
+- **Two moments stay open.** On Windows a power cut between moving the old program away and the new one in leaves
+  none: move `launcher.update/previous/Hailstone.exe` back by hand, and the next start undoes the rest (docs/updater.md has the
+  same limit). And while the port changes hands, for some milliseconds, another user of the same computer could take it and
+  show the waiting page something else.
 - **Not while playing:** with another page open the update is refused.
 - **On macOS** `launcher.update/` is inside the app. An app outside its Hailstone folder updates itself alone.
 - `launcher.ini`: `update_check=0` looks for nothing; `update_feed=` names another manifest, for trying a release.

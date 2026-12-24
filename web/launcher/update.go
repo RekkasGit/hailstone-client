@@ -47,8 +47,12 @@ type updater struct {
 }
 
 func newUpdater(version, key string, s *settings, in *installation) *updater {
+	state := "checking" // from the first answer on: the page asks until there is another
+	if key == "" || !versionText.MatchString(version) || s.get("update_check") == "0" {
+		state = "off"
+	}
 	return &updater{key: key, platform: updatePlatform(), settings: s, install: in, client: &http.Client{},
-		ready: make(chan string, 1), state: updateState{Version: version, State: "off"}}
+		ready: make(chan string, 1), state: updateState{Version: version, State: state}}
 }
 
 func (u *updater) now() updateState {
@@ -71,14 +75,9 @@ func (u *updater) feed() string {
 }
 
 func (u *updater) check() {
-	if u.key == "" || !versionText.MatchString(u.now().Version) || u.settings.get("update_check") == "0" {
+	if u.now().State == "off" {
 		return
 	}
-	u.change(func(s *updateState) { s.State = "checking" })
-	u.checkNow()
-}
-
-func (u *updater) checkNow() {
 	m, err := u.look()
 	u.mutex.Lock()
 	defer u.mutex.Unlock()
@@ -170,7 +169,7 @@ func (u *updater) begin() error {
 	defer u.mutex.Unlock()
 	if u.state.State == "unknown" {
 		u.state.State, u.state.Error = "checking", ""
-		go u.checkNow()
+		go u.check()
 		return nil
 	}
 	if u.state.State != "available" || u.state.ByHand != "" {

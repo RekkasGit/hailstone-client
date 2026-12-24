@@ -123,10 +123,9 @@ func run() error {
 
 	var listener net.Listener
 	if before != nil {
-		if listener = listenAgain(before.Host); listener == nil {
-			before = nil // that page is lost: a new one
-		}
+		listener = listenAgain(before.Host)
 	}
+	samePage := listener != nil // else someone took the port: a new page is opened
 	if listener == nil && *port == 0 {
 		listener, _ = net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", usualPort))
 	}
@@ -154,6 +153,8 @@ func run() error {
 	if before != nil {
 		server.session = before.Session
 		server.updates.state.Error = before.Error
+	}
+	if samePage {
 		server.pages.quiet.Reset(nextPageWithin)
 	}
 	server.open = func(address string) error {
@@ -189,10 +190,12 @@ func run() error {
 			os.Remove(runFile)
 		}
 	}()
-	if before == nil {
+	if before == nil { // else the launcher before this one still needs what is there
 		if err := install.tidy(version); err != nil {
 			return err
 		}
+	}
+	if !samePage {
 		if err := server.open(server.address()); err != nil {
 			return err
 		}
@@ -217,7 +220,7 @@ func run() error {
 			server.pages.closeAll()
 			followed = true
 			page := handover{Host: server.host, Session: server.session}
-			err := install.follow(page, next, server.cookieName())
+			err := install.follow(page, next, runFile)
 			if err == nil {
 				install.finish()
 				return nil
@@ -226,7 +229,7 @@ func run() error {
 			if err := install.undo(); err != nil {
 				return err
 			}
-			return install.follow(page, version, server.cookieName())
+			return install.follow(page, version, runFile)
 		}
 	}
 }

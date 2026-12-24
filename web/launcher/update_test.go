@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -445,9 +446,10 @@ func TestWhatTheCheckSays(t *testing.T) {
 	if s := x.u.now(); s.ByHand == "" || x.u.begin() == nil {
 		t.Error("offered without a package")
 	}
-	x.u.state.State = "off"
 	x.u.settings.set("update_check", "0")
-	says("off")
+	if s := newUpdater("1.0.0", x.u.key, x.u.settings, x.in).now(); s.State != "off" {
+		t.Errorf("switched off: %+v", s)
+	}
 }
 
 func TestAnAppsPlaces(t *testing.T) {
@@ -469,6 +471,89 @@ func TestAnAppsPlaces(t *testing.T) {
 			t.Errorf("%s: %s", name, got)
 		}
 	}
+}
+
+// Without an app its folder's name is a name like others, not a way out of the folder.
+func TestNoAppNoSpecialName(t *testing.T) {
+	dir := t.TempDir()
+	in := newInstallation(filepath.Join(dir, "Hailstone"+ending()))
+	if got, want := in.place("Hailstone.app/x"), filepath.Join(dir, "Hailstone.app", "x"); got != want {
+		t.Errorf("%s, not %s", got, want)
+	}
+}
+
+func TestAFileWithItsCaseChanged(t *testing.T) {
+	x := newInstalled(t)
+	put(t, filepath.Join(x.in.root, "ui", "GONE.lua"), "?") // where names have no case, the same file
+	put(t, x.in.place("ui/gone.lua"), "1.0.0")
+	for name, text := range packageOf(x.in.shipped, "new program", "2.0.0", "ui/Gone.lua") {
+		put(t, x.in.unpacked(name), text)
+	}
+	if err := x.in.swap("2.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, x.in.place("ui/Gone.lua")); got != "2.0.0" {
+		t.Error(got)
+	}
+	if err := x.in.undo(); err != nil || read(t, x.in.place("ui/gone.lua")) != "1.0.0" {
+		t.Error("not put back", err)
+	}
+}
+
+// Another program has the port by the time the next launcher wants it: that one opens a page of its own, says where it is
+// in launcher.run alone, and leaves the old version's files to the launcher that waits for it.
+func TestTheNextVersionWithoutThePort(t *testing.T) {
+	t.Parallel()
+	x := newInstalled(t)
+	put(t, x.in.exe, program(t, "1.1.0"))
+	os.Chmod(x.in.exe, 0o755)
+	put(t, x.in.journal(), `{"version":"1.1.0"}`)
+	put(t, x.in.previous("ui/gone.lua"), "old")
+	taken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if len(q.Cookies()) > 0 {
+			t.Error("the cookie went to another program")
+		}
+		io.WriteString(w, `{"version":"1.1.0"}`)
+	}))
+	defer taken.Close()
+	run := filepath.Join(x.in.root, "launcher.run")
+	page := handover{Host: strings.TrimPrefix(taken.URL, "http://"), Session: "0123456789abcdef"}
+	defer func(args []string) { os.Args = args }(os.Args)
+	os.Args = []string{"", "--no-browser"}
+	if err := x.in.follow(page, "1.1.0", run); err != nil {
+		t.Fatal(err)
+	}
+	if host, _, _ := strings.Cut(read(t, run), " "); host == page.Host || !x.in.interrupted() || !isFile(x.in.previous("ui/gone.lua")) {
+		t.Error("the other program was taken for it, or the old version's files are gone")
+	}
+	// It has the 10 minutes of a page that is yet to come: ask it to go.
+	host, _, _ := strings.Cut(read(t, run), " ")
+	socket(t, host, page.Session).Close()
+	for range 400 {
+		if !isFile(run) {
+			time.Sleep(100 * time.Millisecond)
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Error("the launcher runs on")
+}
+
+// socket is a page that is open in the launcher at host.
+func socket(t *testing.T, host, session string) net.Conn {
+	t.Helper()
+	c, err := net.Dial("tcp", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(c, "GET /alive HTTP/1.1\r\nHost: %s\r\nOrigin: http://%s\r\nCookie: %s=%s\r\nUpgrade: websocket\r\n"+
+		"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==\r\n\r\n",
+		host, host, cookieName(host), session)
+	first := make([]byte, 12)
+	if _, err := io.ReadFull(c, first); err != nil || string(first) != "HTTP/1.1 101" {
+		t.Fatalf("%q %v", first, err)
+	}
+	return c
 }
 
 func TestOnePageUpdates(t *testing.T) {
