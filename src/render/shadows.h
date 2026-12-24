@@ -128,8 +128,6 @@ float shadow_sun_step(float texel_world, const glm::vec3& to_light);
 // What moves in a cascade's kept view: nothing, only plants swaying in the wind, or something busy (an animated part,
 // a character where they are not drawn apart, a changed object, or a crowd that does not fit). The strongest counts.
 enum class ShadowMotion : std::uint8_t { None, Sway, Busy };
-// The renderer modules' (render/portable_effects.cpp): they draw a cascade with swaying plants in it as a busy one.
-constexpr ShadowMotion busy_or_none(bool busy) { return busy ? ShadowMotion::Busy : ShadowMotion::None; }
 
 // What stands in a cascade's kept view.
 struct ShadowCasters {

@@ -8,6 +8,7 @@
 #include <format>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -22,6 +23,7 @@
 #include "core/profile.h"
 #include "core/worker_pool.h"
 #include "render/device_status.h"
+#include "render/point_shadows.h"
 #include "render/texture_prepare.h"
 
 namespace hailstone::render {
@@ -134,6 +136,12 @@ struct Renderer::State {
     // set_gpu_timing, the module's last table, and the sections made from it with their names kept.
     bool gpu_timing = false;
     std::uint32_t gpu_skip = 0; // set_gpu_skip
+    // ask_lamp_read's request for the next present, and the last read the module gave back (take_lamp_read).
+    std::optional<std::pair<std::uint32_t, std::uint64_t>> lamp_ask;
+    std::vector<std::uint16_t> lamp_texels;
+    std::uint64_t lamp_tag = 0;
+    std::uint32_t lamp_size = 0;
+    bool lamp_done = false;
     rhi::GpuPasses gpu_passes;
     std::uint64_t gpu_passes_seen = 0, gpu_serial = 0;
     std::vector<GpuSection> gpu_sections;
@@ -238,6 +246,8 @@ struct Renderer::State {
         // Release the old swapchain before creating another for the same window. Publish the
         // new device only after every live handle has been restored, including a failed upload.
         ++shadow_epoch; // a new device keeps nothing an earlier frame drew
+        lamp_ask.reset(); // nor a read of it
+        lamp_done = false;
         hud_valid = false;
         device.reset();
         rhi::Error error{};
@@ -263,7 +273,12 @@ struct Renderer::State {
         if (!loss.empty()) return it->first;
         try {
             rhi::Error error{};
+            // The module's own time for an upload (its memory, the copy into it): the hitch log's "module uploads".
+            const auto started = std::chrono::steady_clock::now();
             upload(*device, it->second, error);
+            core::frame_sections::add(
+                "module uploads",
+                std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count());
             if (!it->second.native) {
                 if (error.status != rhi::Status::DeviceLost) fail("Uploading renderer resource", error);
                 if (defer_recovery) {
@@ -358,6 +373,14 @@ struct Renderer::State {
                 std::uint64_t{c.y} + c.height > effects->shadow_size)
                 return false;
         }
+        // The lamps' live cubes' faces: within the map (rhi::Effects::lamp_cubes, a module's that draws one).
+        if (a.lamp_face_count > A::kMaxLampFaces ||
+            (a.lamp_face_count && (!effects || !effects->lamp_size || !effects->lamp_cubes)))
+            return false;
+        for (std::uint32_t i = 0; i < a.lamp_face_count; ++i) {
+            const auto& f = a.lamp_faces[i];
+            if (!range(f.parts) || f.cube >= effects->lamp_cubes || f.face >= 6) return false;
+        }
         for (std::uint32_t i = 0; i < a.texture_count; ++i) {
             const auto it = resources.find(a.textures[i].id);
             if (it == resources.end() || !it->second.width) return false;
@@ -393,6 +416,8 @@ struct Renderer::State {
             b->id = resources.at(b->id).native;
         for (auto& buffer : zone_commands.grid)
             if (buffer.id) buffer.id = resources.at(buffer.id).native;
+        if (zone_commands.ground_layers.id)
+            zone_commands.ground_layers.id = resources.at(zone_commands.ground_layers.id).native;
         zone_textures.assign(zone->textures, zone->textures + zone->texture_count);
         for (auto& texture : zone_textures) texture.id = resources.at(texture.id).native;
         zone_commands.textures = zone_textures.data();
@@ -401,7 +426,8 @@ struct Renderer::State {
 
     // Whether `z` is a frame's zone the device can draw: its buffers and textures live and of their kinds, its runs'
     // indices, vertices and instances in their buffers, its blocks and ranges within their limits.
-    bool valid(const rhi::Zone& z, std::size_t draws, const rhi::Effects* effects) const {
+    bool valid(const rhi::Zone& z, std::size_t draws, const rhi::Effects* effects, bool shades_coarse,
+               bool lamp_shadows) const {
         using Z = rhi::Zone;
         const auto buffer = [&](rhi::Buffer b, rhi::BufferKind kind) -> const Resource* {
             const auto it = resources.find(b.id);
@@ -416,7 +442,10 @@ struct Renderer::State {
             (z.motions && (!z.motion_bytes || z.motion_bytes % 16)) || !z.textures || !z.texture_count ||
             z.texture_count > Z::kMaxTextures || z.opaque_at > draws || z.translucent_at > draws ||
             z.opaque_at > z.translucent_at || !range(z.opaque) || !range(z.translucent) || !range(z.mirror) ||
-            !range(z.depth) || z.colour_after_opaque > 1 || (z.depth.count && !effects) || z.water_copies > 1 || z.cascade_count > Z::kMaxCascades || (z.mirror.count && !effects) ||
+            !range(z.depth) || z.colour_after_opaque > 1 || !range(z.light) || z.light_width > 2 ||
+            z.light_height > 2 || (z.light.count != 0) != (z.light_width != 0) ||
+            (z.light.count != 0) != (z.light_height != 0) ||
+            (z.light.count && (!shades_coarse || !z.depth.count)) || (z.depth.count && !effects) || z.water_copies > 1 || z.cascade_count > Z::kMaxCascades || (z.mirror.count && !effects) ||
             z.mirror_slot >= z.texture_count || (z.cascade_count && (!effects || !effects->shadow_size)) ||
             (z.cascade_count && (!z.caster_scene || !z.caster_scene_bytes || z.caster_scene_bytes % 16 ||
                                  z.caster_scene_bytes > Z::kMaxSceneBytes)))
@@ -430,11 +459,23 @@ struct Renderer::State {
         } else if (z.grid[1].id || z.grid[2].id) {
             return false;
         }
+        if (z.ground_layers.id) {
+            const auto* layers = buffer(z.ground_layers, rhi::BufferKind::Raw);
+            if (!layers || !layers->bytes || layers->bytes % Z::kGroundLayerBytes) return false;
+        }
         for (std::uint32_t i = 0; i < z.cascade_count; ++i) {
             const auto& c = z.cascades[i];
             if (!range(c.runs) || std::uint64_t{c.x} + c.width > effects->shadow_size ||
                 std::uint64_t{c.y} + c.height > effects->shadow_size)
                 return false;
+        }
+        // The lamp map's faces (rhi::Effects::lamp_cubes): within the map, of a module that keeps one.
+        if (z.lamp_face_count > Z::kMaxLampFaces ||
+            (z.lamp_face_count && (!effects || !effects->lamp_size || !effects->lamp_cubes || !lamp_shadows)))
+            return false;
+        for (std::uint32_t i = 0; i < z.lamp_face_count; ++i) {
+            const auto& f = z.lamp_faces[i];
+            if (!range(f.runs) || f.cube >= effects->lamp_cubes || f.face >= 6 || f.clear > 1) return false;
         }
         for (std::uint32_t i = 0; i < z.texture_count; ++i) {
             const auto it = resources.find(z.textures[i].id);
@@ -457,15 +498,21 @@ struct Renderer::State {
                 }
             }
         }
-        // The pre-pass's runs draw depth alone, and only they; a scene's run draws colour.
-        const auto passes = [&](const rhi::ZoneRange& r, bool depth) {
+        // The pre-pass's runs draw depth alone, and only they; the light pass's its light alone, and only they; a
+        // scene's run draws colour, the light pass's reader only among the opaque runs and only with a light pass.
+        enum class Kind { Depth, Light, Opaque, Translucent };
+        const auto passes = [&](const rhi::ZoneRange& r, Kind kind) {
             for (std::uint32_t i = r.first; i < r.first + r.count; ++i) {
                 const auto pass = z.runs[i].pass;
-                if ((pass == rhi::kZonePassDepth || pass == rhi::kZonePassDepthSolid) != depth) return false;
+                if ((pass == rhi::kZonePassDepth || pass == rhi::kZonePassDepthSolid) != (kind == Kind::Depth) ||
+                    (pass == rhi::kZonePassLight) != (kind == Kind::Light) ||
+                    (pass == rhi::kZonePassFetched && (kind != Kind::Opaque || !z.light.count)))
+                    return false;
             }
             return true;
         };
-        return passes(z.depth, true) && passes(z.opaque, false) && passes(z.translucent, false);
+        return passes(z.depth, Kind::Depth) && passes(z.light, Kind::Light) && passes(z.opaque, Kind::Opaque) &&
+               passes(z.translucent, Kind::Translucent);
     }
 
     // The objects' parts, buffers and textures, as the device names them, after the checks present made.
@@ -565,6 +612,14 @@ struct Renderer::State {
                 std::uint64_t{c.y} + c.height > effects->shadow_size)
                 return false;
         }
+        // The lamps' live cubes' faces: within the map (rhi::Effects::lamp_cubes, a module's that draws one).
+        if (o.lamp_face_count > O::kMaxLampFaces ||
+            (o.lamp_face_count && (!effects || !effects->lamp_size || !effects->lamp_cubes)))
+            return false;
+        for (std::uint32_t i = 0; i < o.lamp_face_count; ++i) {
+            const auto& f = o.lamp_faces[i];
+            if (!range(f.parts) || f.cube >= effects->lamp_cubes || f.face >= 6) return false;
+        }
         for (std::uint32_t i = 0; i < o.texture_count; ++i) {
             const auto it = resources.find(o.textures[i].id);
             if (it == resources.end() || !it->second.width) return false;
@@ -634,6 +689,9 @@ bool Renderer::draws_zone() const { return (state_->backend.features & rhi::kDra
 bool Renderer::draws_objects() const { return (state_->backend.features & rhi::kDrawsObjects) != 0; }
 bool Renderer::draws_particles() const { return (state_->backend.features & rhi::kDrawsParticles) != 0; }
 bool Renderer::caches_hud() const { return (state_->backend.features & rhi::kCachesHud) != 0; }
+bool Renderer::shades_coarse() const {
+    return state_->device && (state_->device->abilities & rhi::kShadesCoarse) != 0;
+}
 bool Renderer::hud_cache_valid() const { return state_->hud_valid; }
 void Renderer::invalidate_hud_cache() { state_->hud_valid = false; }
 PresentStats Renderer::take_present_stats() { return std::exchange(state_->presents, {}); }
@@ -669,6 +727,16 @@ std::uint32_t Renderer::gpu_skip_bit(std::string_view name) {
 std::span<const GpuSection> Renderer::gpu_sections() const { return state_->gpu_sections; }
 std::uint64_t Renderer::gpu_sections_serial() const { return state_->gpu_serial; }
 bool Renderer::keeps_shadows() const { return (state_->backend.features & rhi::kKeepsShadows) != 0; }
+bool Renderer::draws_lamp_shadows() const { return (state_->backend.features & rhi::kDrawsLampShadows) != 0; }
+void Renderer::ask_lamp_read(std::uint32_t cube, std::uint64_t tag) {
+    if (draws_lamp_shadows()) state_->lamp_ask = std::pair{cube, tag};
+}
+std::optional<Renderer::LampTexels> Renderer::take_lamp_read() {
+    auto& s = *state_;
+    if (!s.lamp_done) return std::nullopt;
+    s.lamp_done = false;
+    return LampTexels{s.lamp_tag, s.lamp_size, s.lamp_texels};
+}
 std::uint64_t Renderer::shadow_epoch() const { return state_->shadow_epoch; }
 
 rhi::Buffer Renderer::buffer(rhi::BufferKind kind, std::span<const std::byte> bytes) {
@@ -799,6 +867,23 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
             throw std::invalid_argument("Invalid renderer pass range");
         if (effects->shadow_keep && (!keeps_shadows() || effects->shadow_keep > 15 || !effects->shadow_size))
             throw std::invalid_argument("Invalid renderer kept cascades");
+        // The lamp map's size as VkContext bounds it (128..1024 texels a face side), its cubes PointShadows' at most.
+        if ((effects->lamp_size || effects->lamp_cubes) &&
+            (!draws_lamp_shadows() || effects->lamp_size < 128 || effects->lamp_size > 1024 || !effects->lamp_cubes ||
+             effects->lamp_cubes > 2 * kMaxPointShadows))
+            throw std::invalid_argument("Invalid renderer lamp shadow map");
+        if (effects->lamp_copy_count > rhi::Effects::kMaxLampCopies ||
+            (effects->lamp_copy_count && !effects->lamp_cubes))
+            throw std::invalid_argument("Invalid renderer lamp shadow copies");
+        // Each cube once among them: the module moves a copy's layers out of depth writing and back.
+        std::uint32_t copied = 0;
+        for (std::uint32_t i = 0; i < effects->lamp_copy_count; ++i) {
+            const auto& c = effects->lamp_copies[i];
+            if (c.from >= effects->lamp_cubes || c.to >= effects->lamp_cubes || c.from == c.to ||
+                (copied & ((1u << c.from) | (1u << c.to))))
+                throw std::invalid_argument("Invalid renderer lamp shadow copy");
+            copied |= (1u << c.from) | (1u << c.to);
+        }
         bool overlay = false;
         for (std::size_t i = 0; i < draws.size(); ++i) {
             const auto blend = draws[i].blend;
@@ -824,7 +909,8 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
     }
     if (actors && actors->part_count && (!draws_actors() || !s.valid(*actors, draws.size(), effects)))
         throw std::invalid_argument("Invalid renderer actors");
-    if (zone && zone->run_count && (!draws_zone() || !s.valid(*zone, draws.size(), effects)))
+    if (zone && zone->run_count &&
+        (!draws_zone() || !s.valid(*zone, draws.size(), effects, shades_coarse(), draws_lamp_shadows())))
         throw std::invalid_argument("Invalid renderer zone");
     if (objects && objects->part_count && (!draws_objects() || !s.valid(*objects, draws.size(), effects)))
         throw std::invalid_argument("Invalid renderer objects");
@@ -910,12 +996,29 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         frame.zone = s.record(zone);
         frame.objects = s.record(objects);
         frame.particles = s.record(particles);
+        // The lamp cache asked for (ask_lamp_read), this present's alone, and a read the module gives back.
+        rhi::LampRead lamp_read{};
+        if (s.lamp_ask) {
+            lamp_read.ask = 1;
+            lamp_read.cube = s.lamp_ask->first;
+            lamp_read.tag = s.lamp_ask->second;
+            s.lamp_ask.reset();
+        }
+        frame.lamp_read = &lamp_read;
         rhi::Error error{};
         const auto submitting = std::chrono::steady_clock::now();
         const auto result = [&] {
             const core::profile::Zone timed("module frame");
             return s.device->submit(s.device->self, frame, error);
         }();
+        // Copied: the module's texels last only until its next submit. Its size is one the host's maps take.
+        if (lamp_read.done && lamp_read.texels && lamp_read.size >= 128 && lamp_read.size <= 1024) {
+            const auto count = std::size_t{kPointShadowFaces} * lamp_read.size * lamp_read.size;
+            s.lamp_texels.assign(lamp_read.texels, lamp_read.texels + count);
+            s.lamp_tag = lamp_read.done_tag;
+            s.lamp_size = lamp_read.size;
+            s.lamp_done = true;
+        }
         if (result == rhi::Status::Ok) {
             drawn.ok = true;
             if (frame.hud.mode == rhi::kHudRepaint) {

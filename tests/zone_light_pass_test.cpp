@@ -3,6 +3,7 @@
 #include "core/config.h"
 #include "render/zone_light_pass.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <fstream>
@@ -178,6 +179,60 @@ TEST_CASE("zone light pass: pays above a threshold, and holds down to a share of
     CHECK(zone_light_pays(stay, true, 0.0f));
     CHECK_FALSE(zone_light_pays(stay * 0.5f, true, 0.0f));
     CHECK_FALSE(zone_light_pays(0.0f, true, 0.0f));
+}
+
+TEST_CASE("zone light pass: the switch keeps its choice from frame to frame, as zone_light_pays makes it") {
+    using namespace std::chrono_literals;
+    ZoneLightSwitch light;
+    const ZoneLightSwitch::Clock::time_point t0{};
+    CHECK_FALSE(light.pays);
+    float needed = 0.0f;
+    // A first weighing above the threshold turns it on (no change since the clock's start counts as long ago).
+    const auto start = t0 + 10s;
+    CHECK(light.weigh(kZoneLightWorkOn * 2.0f, 0.0f, start, &needed));
+    CHECK(light.pays);
+    CHECK(needed == doctest::Approx(kZoneLightWorkOn)); // what turning on needed
+    CHECK(light.work == doctest::Approx(kZoneLightWorkOn * 2.0f));
+    // Within the hold nothing changes, however little light is left.
+    CHECK_FALSE(light.weigh(0.0f, 0.0f, start + 500ms));
+    CHECK(light.pays);
+    CHECK(light.work == 0.0f);
+    // After it, between the thresholds it stays on; below the lower one it goes off.
+    const float between = kZoneLightWorkOn * (1.0f + kZoneLightStay) * 0.5f;
+    CHECK_FALSE(light.weigh(between, 0.0f, start + 2s));
+    CHECK(light.pays);
+    CHECK(light.weigh(0.0f, 0.0f, start + 3s, &needed));
+    CHECK_FALSE(light.pays);
+    CHECK(needed == doctest::Approx(kZoneLightWorkOn * kZoneLightStay)); // what staying on needed
+    // A frame where the pass cannot run: off, and the next must reach the upper threshold.
+    CHECK(light.weigh(kZoneLightWorkOn, 0.0f, start + 5s));
+    light.reset();
+    CHECK_FALSE(light.pays);
+    CHECK_FALSE(light.weigh(between, 0.0f, start + 7s));
+    CHECK_FALSE(light.pays);
+}
+
+TEST_CASE("zone light pass: the Direct3D 12 module's heavier weight turns it on with less lamp light") {
+    // Freeport's temple at about 2 lamps a pixel and few triangles: Vulkan's weighing keeps it off, the module's on.
+    const float lamps = 2.0f, triangles = 0.01f;
+    CHECK_FALSE(zone_light_pays(lamps, false, triangles));
+    CHECK(zone_light_pays(kZoneLightModuleWeight * lamps, false, triangles));
+    // Umbral Plains' forest stays off either way.
+    CHECK_FALSE(zone_light_pays(kZoneLightModuleWeight * 0.56f, false, 0.0f));
+}
+
+TEST_CASE("zone light pass: /debug_zone_light's force overrides the weighing, and survives a reset") {
+    ZoneLightSwitch light;
+    CHECK_FALSE(light.runs());
+    light.force = ZoneLightForce::On;
+    CHECK(light.runs()); // nothing weighed, still on
+    light.reset();
+    CHECK(light.runs());
+    light.force = ZoneLightForce::Off;
+    light.pays = true;
+    CHECK_FALSE(light.runs());
+    light.force = ZoneLightForce::Auto;
+    CHECK(light.runs());
 }
 
 TEST_CASE("zone light pass: the triangles it draws count against it") {

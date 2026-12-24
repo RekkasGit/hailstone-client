@@ -246,6 +246,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                     zone_renderer_->set_lighting(lighting);
                     zone_renderer_->share_light_grid(*f);
                     zone_renderer_->set_depth_prepass(vk_.scene_options().depth_prepass);
+                    zone_renderer_->set_light_force(zone_light_force_);
                     zone_renderer_->set_lod_scale(static_cast<float>(tree_detail_) / 100.0f);
                     zone_renderer_->set_relief(relief_);
                 }
@@ -374,10 +375,20 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         // The scene's draws go into secondary command buffers recorded on the workers (SceneRecorder), or inline.
         // While it records in parallel, the laps below (frame_sections) time only the queuing ("... queued"); the
         // recording itself is in "scene record (opaque)" and "scene record".
-        if (scene && modern && zone_renderer_)
+        if (scene && modern && zone_renderer_) {
+            // The flames burn in the water's reflection too (the list prepare_lighting chose).
+            const auto fires_in_mirror = [&](const render::FrameInfo& fr, const glm::mat4& mirrored,
+                                             float water_height) {
+                if (fire_renderer_)
+                    fire_renderer_->draw_reflection(fr, mirrored, camera_.position, t, frame_fire_list_,
+                                                    frame_lighting_, water_height, std::min(lit.far_plane, 1500.0f),
+                                                    render::kParticleGlow);
+            };
             zone_renderer_->prepare_reflection(*f, render::jittered(plain_proj, vk_.projection_jitter()) * camera_.view(),
                                                camera_.position, sky_drawn ? sky_renderer_->cloud_shade() : VkDescriptorImageInfo{},
-                                               actor_renderer_.get(), world_objects_ ? world_objects_->renderer() : nullptr);
+                                               actor_renderer_.get(), world_objects_ ? world_objects_->renderer() : nullptr,
+                                               fires_in_mirror);
+        }
     };
     const auto begin = [&] {
         rec.begin_frame(*f, scene && parallel_record_);

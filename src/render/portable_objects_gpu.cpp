@@ -157,8 +157,8 @@ void PortableObjects::Gpu::set_zone_lights(std::span<const assets::PointLight> l
     zone_lights.assign(lights.begin(), lights.end());
     for (auto& buffer : grid_buffers) renderer.release(std::exchange(buffer, {}));
     if (zone_lights.empty()) return;
-    // As ZoneRenderer::prepare_light_grid, with no light's shadow key (this module draws no light shadows), as the
-    // characters' (render/portable_actors.cpp).
+    // As ZoneRenderer::prepare_light_grid, with no light's shadow key, as the characters' (render/portable_actors.cpp):
+    // the frame gives each light's shadow entry by its number (render/lamp_shadow_plan.h).
     grid = build_light_grid(zone_lights);
     const std::vector<float> keys(zone_lights.size(), 0.0f);
     const auto header = light_grid_lights(grid, zone_lights, keys);
@@ -266,10 +266,41 @@ const rhi::Objects* gpu_finish(PortableObjects::Gpu& g, const PortableObjectsSce
         o.mirror = range_from(first);
     }
 
+    // The lamps' live cubes and the moving lights' (ObjectRenderer::draw_point_shadow): face by face the casters whose
+    // bounds reach the light and that face, their opaque and alpha-tested parts.
+    for (const LampLive& live : s.lamp_live) {
+        g.lamp_casters.clear();
+        for (std::size_t i = 0; i < g.plan.prepared.size(); ++i) {
+            const auto& p = g.plan.prepared[i];
+            if (!p.casts() || !sphere_in_reach(p.bounds, live.light, live.radius)) continue;
+            g.lamp_casters.add(i, point_shadow_faces(live.light, p.bounds.center, p.bounds.radius));
+        }
+        for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
+            if (g.lamp_casters[face].empty() || o.lamp_face_count == Objects::kMaxLampFaces) continue;
+            ObjectPush pc{};
+            pc.fog_color = glm::vec4(live.light, live.radius);
+            pc.camera_pos = glm::vec4(kPointShadowFaceScale, kPointShadowNear, static_cast<float>(face), 0.0f);
+            first = parts.size();
+            for (const std::size_t i : g.lamp_casters[face]) {
+                const auto& p = g.plan.prepared[i];
+                for (const auto& part : p.model->parts) {
+                    if (!part.casts(false)) continue;
+                    ObjectPush push = pc;
+                    object_caster_push(push, part, p, ms);
+                    add(part, p, push, ObjectPass::Opaque);
+                }
+            }
+            if (parts.size() > first) o.lamp_faces[o.lamp_face_count++] = {range_from(first), live.cube, face};
+        }
+    }
+
     // The zone's lamps, in the modern lighting (as the characters'): the grid and this frame's constants.
     if (modern && g.grid_buffers[0].id) {
         g.lamp_constants = actor_lamp_constants(g.zone_lights, lighting);
         for (int i = 0; i < 3; ++i) o.grid[i] = g.grid_buffers[i];
+        std::fill(g.lamp_shadows.begin(), g.lamp_shadows.end(), kNoLampShadow);
+        std::copy_n(s.lamp_shadows.begin(), std::min(s.lamp_shadows.size(), g.lamp_shadows.size()),
+                    g.lamp_shadows.begin());
         o.lamp_shadows = g.lamp_shadows.data();
         o.lamp_shadow_bytes = static_cast<std::uint32_t>(g.lamp_shadows.size() * sizeof(std::int32_t));
         o.lamp_constants = g.lamp_constants.data();

@@ -108,6 +108,16 @@ public:
         float height = 0.0f;
     };
     const std::optional<MirrorView>& mirror_view() const { return mirror_view_; }
+    // After compose: the zone lights' shadow map this frame (rhi::Effects::lamp_size, render/lamp_shadow_plan.h), 0
+    // none, and the copies of caches into live cubes (rhi::Effects::lamp_copies; past kMaxLampCopies left out).
+    void set_lamp_map(std::uint32_t size, std::uint32_t cubes, std::span<const rhi::LampCopy> copies = {}) {
+        effects_.lamp_size = size;
+        effects_.lamp_cubes = cubes;
+        effects_.lamp_copy_count = 0;
+        for (const auto& copy : copies)
+            if (effects_.lamp_copy_count < rhi::Effects::kMaxLampCopies)
+                effects_.lamp_copies[effects_.lamp_copy_count++] = copy;
+    }
 
 private:
     void prepare_sky(const PortableSkyFrame& frame, const PortableZone& zone, const FlyCamera& camera,
@@ -143,6 +153,7 @@ private:
     std::uint64_t shadow_contents_ = 0; // keep_shadows' contents, with the zone compose is given
     CasterQuery shadow_casters_;         // keep_shadows' casters
     std::array<ShadowSettle, kShadowCascades> shadow_settle_{}; // the placed objects in each kept view
+    double shadow_seconds_ = -1.0; // compose's clock at its last sun shadow: the frame's seconds, for the sway pace
     std::optional<MirrorView> mirror_view_;
     std::uint32_t blended_begin_ = 0;
     std::uint32_t prefix() const { return effects_.shadow_count + effects_.reflection_count; }

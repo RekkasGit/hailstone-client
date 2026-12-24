@@ -784,7 +784,15 @@ int ClientApp::run() {
                 for (const auto& fire : assets::merge_fires(meshes, zone_particles_->fires()))
                     render::add_fire_sources(fire, zone_fires_);
                 const auto lamps = zone_particles_->light_sources(meshes);
-                if (auto first = assets::refresh_fire_lights(*zone_, authored_lights_, lamps); first && zone_renderer_) {
+                const auto first = assets::refresh_fire_lights(*zone_, authored_lights_, lamps);
+                if (first && portable_zone_) {
+                    // A module's light grid and lamp shadows (render/lamp_shadow_plan.h) follow the lights as Vulkan's
+                    // do; the characters' and the objects' grids follow them each frame (set_zone_lights).
+                    point_shadows_.refresh_lamps(zone_->lights, *first);
+                    lamp_plan_.lights_changed();
+                    portable_zone_->refresh_lights(*zone_);
+                }
+                if (first && zone_renderer_) {
                     point_shadows_.refresh_lamps(zone_->lights, *first);
                     if (!render::build_for_device(display_, "fire lights",
                                                   [&] { zone_renderer_->refresh_light_grid(*zone_); })) {

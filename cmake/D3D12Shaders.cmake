@@ -5,7 +5,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/SpirvCross.cmake")
 function(hailstone_dx12_shaders target)
   hailstone_spirv_cross(cross cross_dependency)
   set(dir "${PROJECT_BINARY_DIR}/generated/dx12")
-  set(passes rhi_reverse rhi_reverse_ms ao post temporal_camera clouds cloud_noise atmosphere atmosphere_vs bloom_down bloom_up smaa_blend fsr_easu fsr_rcas taa_camera target_ring_conventional target_ring_vs
+  set(passes rhi_reverse rhi_reverse_ms ao post temporal_camera clouds cloud_noise sky_lut atmosphere atmosphere_vs bloom_down bloom_up smaa_blend fsr_easu fsr_rcas taa_camera target_ring_conventional target_ring_vs
               flora_portable flora_vs lawn_portable lawn_vs hud_cache)
   foreach(preset low medium high ultra)
     list(APPEND passes smaa_edges_${preset} smaa_weights_${preset})
@@ -18,17 +18,15 @@ function(hailstone_dx12_shaders target)
   # The target ring writes the portable scene's conventional depth.
   hailstone_compile_shader(target_ring_conventional.frag shaders/target_ring.frag -DHAILSTONE_CONVENTIONAL_DEPTH=1)
   # The flora: its pictures as a fixed array with one sampler (shader model 5.1), and the classic scene's display
-  # values. The vertex shaders are the Vulkan renderer's own, without the lamps' shadows: this module has no light
-  # shadow cubes.
+  # values. The vertex shaders are the Vulkan renderer's own, the lamps' shadows looked up once a plant from the lamp
+  # map (t4 space1).
   hailstone_compile_shader(flora_portable.frag shaders/flora.frag -DHAILSTONE_FLORA_TEXTURES=64
                            -DHAILSTONE_DISPLAY_CLASSIC=1)
   hailstone_compile_shader(lawn_portable.frag shaders/lawn.frag -DHAILSTONE_DISPLAY_CLASSIC=1)
-  hailstone_compile_shader(flora_portable.vert shaders/flora.vert -DHAILSTONE_NO_LAMP_SHADOWS=1)
-  hailstone_compile_shader(lawn_portable.vert shaders/lawn.vert -DHAILSTONE_NO_LAMP_SHADOWS=1)
-  # The sky here marches the atmosphere at each pixel and its clouds over the whole image: no table and no sky mask,
-  # so the variants without them.
-  hailstone_compile_shader(atmosphere_march.frag shaders/atmosphere.frag -DHAILSTONE_SKY_MARCH_ONLY=1)
-  hailstone_compile_shader(atmosphere_march.vert shaders/atmosphere.vert -DHAILSTONE_SKY_MARCH_ONLY=1)
+  hailstone_compile_shader(flora_portable.vert shaders/flora.vert)
+  hailstone_compile_shader(lawn_portable.vert shaders/lawn.vert)
+  # The sky reads the scattering table as Vulkan's does (Vulkan's own atmosphere.frag / .vert and sky_lut.comp), and
+  # marches its clouds over the whole image: no sky mask, so the clouds' variant without one.
   hailstone_compile_shader(clouds_unmasked.comp shaders/clouds.comp -DHAILSTONE_NO_CLOUD_MASK=1)
   # Direct3D 12 has no sun shaft passes of its own yet: its post pass marches the shafts itself.
   hailstone_compile_shader(post_march.frag shaders/post.frag -DHAILSTONE_SHAFT_MARCH=1)
@@ -52,10 +50,13 @@ function(hailstone_dx12_shaders target)
     elseif(pass MATCHES "^cloud")
       set(input "${HAILSTONE_SHADER_OUT}/${pass}.comp.spv")
       set(profile cs_5_0)
+    elseif(pass STREQUAL "sky_lut")
+      set(input "${HAILSTONE_SHADER_OUT}/sky_lut.comp.spv")
+      set(profile cs_5_0)
     elseif(pass STREQUAL "atmosphere")
-      set(input "${HAILSTONE_SHADER_OUT}/atmosphere_march.frag.spv")
+      set(input "${HAILSTONE_SHADER_OUT}/atmosphere.frag.spv")
     elseif(pass STREQUAL "atmosphere_vs")
-      set(input "${HAILSTONE_SHADER_OUT}/atmosphere_march.vert.spv")
+      set(input "${HAILSTONE_SHADER_OUT}/atmosphere.vert.spv")
       set(profile vs_5_0)
     elseif(pass STREQUAL "target_ring_vs")
       set(input "${HAILSTONE_SHADER_OUT}/target_ring.vert.spv")
@@ -96,9 +97,15 @@ function(hailstone_dx12_shaders target)
                            -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1)
   hailstone_compile_shader(actor_shadow_portable.frag shaders/actor_shadow.frag -DHAILSTONE_ACTOR_IMAGES=4096)
   hailstone_compile_shader(actor_mirror_portable.frag shaders/actor_mirror.frag -DHAILSTONE_ACTOR_IMAGES=4096)
+  # The lights' shadow cubes (rhi::Actors::lamp_faces): actor_point_shadow.frag with the images, its vertex shader with
+  # clip y turned up (HAILSTONE_CLIP_Y_UP), as the zone's.
+  hailstone_compile_shader(actor_point_shadow_portable.frag shaders/actor_point_shadow.frag
+                           -DHAILSTONE_ACTOR_IMAGES=4096)
+  hailstone_compile_shader(actor_point_shadow_portable.vert shaders/actor_point_shadow.vert -DHAILSTONE_CLIP_Y_UP=1)
   set(actor_entries
     "actor_vs actor.vert vs_5_1" "actor_shadow_vs actor_shadow.vert vs_5_1" "actor_mirror_vs actor_mirror.vert vs_5_1"
-    "actor_shadow_ps actor_shadow_portable.frag ps_5_1" "actor_mirror_ps actor_mirror_portable.frag ps_5_1")
+    "actor_shadow_ps actor_shadow_portable.frag ps_5_1" "actor_mirror_ps actor_mirror_portable.frag ps_5_1"
+    "actor_point_vs actor_point_shadow_portable.vert vs_5_1" "actor_point_ps actor_point_shadow_portable.frag ps_5_1")
   foreach(lamps 0 1)
     set(suffix)
     set(lamp_define)
@@ -116,9 +123,17 @@ function(hailstone_dx12_shaders target)
   # The zone (render/d3d12/zone_pipelines.inc), the same way: zone.frag's textures as an array of images
   # (HAILSTONE_ZONE_IMAGES) and one sampler, the classic scene's display values, its shadow comparisons at level zero.
   # Its constants as ZoneRenderer::create_pipelines sets them: 0 the opaque pass's coverage, 1 the scene's samples (a
-  # level of detail's fade shares them out in every pass); 2 and 3 (the light pass) stay off.
+  # level of detail's fade shares them out in every pass); 2 and 3 the light pass's (Coarse Lamp Light, one sample
+  # alone): kLightOnly in zone_light1, built from zone.frag without its sample mask (HAILSTONE_ZONE_LIGHT, as Vulkan's
+  # zone_light.frag: a shader that writes one is shaded at 1 x 1), and kLightFetched in zone_fetched1.
+  # HAILSTONE_FXC (zone.frag, zone_depth.frag): what FXC compiles badly written another way, the same picture: the
+  # isometric cut's dither from its bits rather than a local table, the terrain detail's three corners without a
+  # loop over a local array (FXC keeps both in indexable memory), the texture slots not marked non-uniform.
   hailstone_compile_shader(zone_portable.frag shaders/zone.frag -DHAILSTONE_ZONE_IMAGES=4096
-                           -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1)
+                           -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1 -DHAILSTONE_FXC=1)
+  hailstone_compile_shader(zone_light_portable.frag shaders/zone.frag -DHAILSTONE_ZONE_IMAGES=4096
+                           -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1 -DHAILSTONE_ZONE_LIGHT=1
+                           -DHAILSTONE_FXC=1)
   hailstone_compile_shader(zone_shadow_portable.frag shaders/zone_shadow.frag -DHAILSTONE_ZONE_IMAGES=4096)
   hailstone_compile_shader(zone_mirror_portable.frag shaders/zone_mirror.frag -DHAILSTONE_ZONE_IMAGES=4096)
   # The depth pre-pass's pixels (ZoneRenderer::draw_depth): zone_depth.frag with the zone's images, its coverage as
@@ -126,10 +141,17 @@ function(hailstone_dx12_shaders target)
   # all of zone.vert's outputs that zone.frag takes (HAILSTONE_ALL_ZONE_INPUTS): Direct3D 12 refuses a pipeline whose
   # pixel shader's inputs do not line up with its vertex shader's outputs.
   hailstone_compile_shader(zone_depth_portable.frag shaders/zone_depth.frag -DHAILSTONE_ZONE_IMAGES=4096
-                           -DHAILSTONE_ALL_ZONE_INPUTS=1)
+                           -DHAILSTONE_ALL_ZONE_INPUTS=1 -DHAILSTONE_FXC=1)
+  # The zone lights' shadow cubes (render/point_shadows.h, rhi::Zone::lamp_faces): zone_point_shadow.frag with the zone's
+  # images, and its vertex shader with clip y turned up (HAILSTONE_CLIP_Y_UP), so a face's rows lie as Vulkan's do.
+  hailstone_compile_shader(zone_point_shadow_portable.frag shaders/zone_point_shadow.frag -DHAILSTONE_ZONE_IMAGES=4096)
+  hailstone_compile_shader(zone_point_shadow_portable.vert shaders/zone_point_shadow.vert -DHAILSTONE_CLIP_Y_UP=1)
   list(APPEND actor_entries
+    "zone_point_vs zone_point_shadow_portable.vert vs_5_1" "zone_point_ps zone_point_shadow_portable.frag ps_5_1"
     "zone_vs zone.vert vs_5_1" "zone_shadow_vs zone_shadow.vert vs_5_1" "zone_mirror_vs zone_mirror.vert vs_5_1"
-    "zone_shadow_ps zone_shadow_portable.frag ps_5_1" "zone_mirror_ps zone_mirror_portable.frag ps_5_1")
+    "zone_shadow_ps zone_shadow_portable.frag ps_5_1" "zone_mirror_ps zone_mirror_portable.frag ps_5_1"
+    "zone_light1 zone_light_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_2=true /DSPIRV_CROSS_CONSTANT_ID_1=1"
+    "zone_fetched1 zone_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_3=true /DSPIRV_CROSS_CONSTANT_ID_1=1")
   # The world's objects (render/d3d12/object_pipelines.inc), the same way: object.frag's textures as an array of images
   # (HAILSTONE_OBJECT_IMAGES) and one sampler, the classic scene's display values, its shadow comparisons at level zero;
   # its constants as ObjectRenderer::create_pipelines sets them: 0 the opaque pass's coverage over 1, the scene's
@@ -138,7 +160,11 @@ function(hailstone_dx12_shaders target)
                            -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1)
   hailstone_compile_shader(object_shadow_portable.frag shaders/object_shadow.frag -DHAILSTONE_OBJECT_IMAGES=4096)
   hailstone_compile_shader(object_mirror_portable.frag shaders/dynamic_mirror.frag -DHAILSTONE_OBJECT_IMAGES=4096)
+  hailstone_compile_shader(object_point_shadow_portable.frag shaders/object_point_shadow.frag
+                           -DHAILSTONE_OBJECT_IMAGES=4096)
+  hailstone_compile_shader(object_point_shadow_portable.vert shaders/object_point_shadow.vert -DHAILSTONE_CLIP_Y_UP=1)
   list(APPEND actor_entries
+    "object_point_vs object_point_shadow_portable.vert vs_5_1" "object_point_ps object_point_shadow_portable.frag ps_5_1"
     "object_vs object.vert vs_5_1" "object_shadow_vs object_shadow.vert vs_5_1"
     "object_mirror_vs object_mirror.vert vs_5_1" "object_shadow_ps object_shadow_portable.frag ps_5_1"
     "object_mirror_ps object_mirror_portable.frag ps_5_1"

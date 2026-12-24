@@ -17,6 +17,7 @@
 // point_shadow_face): faces 0..5 look along +x, -x, +y, -y, +z, -z; the face's two other axes, in order, divided by
 // the distance along its own, scaled by kPointShadowFaceScale, are its x and y.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -255,6 +256,14 @@ public:
     // (dynamic_shadow_slots); 0 none.
     explicit PointShadows(std::uint32_t slots = 0) { resize(slots); }
     void resize(std::uint32_t slots);
+    // The map the cubes go into: `slots` as resize takes them, `made` a number that changes whenever the map is made
+    // anew (VkContext::point_shadow_generation; a module's map, render/lamp_shadow_plan.h). Either changed: every
+    // slot starts empty at that size. Before update.
+    void sync(std::uint32_t slots, std::uint32_t made) {
+        if (total_ == std::min(slots, kMaxPointShadows) && map == made) return;
+        resize(slots);
+        map = made;
+    }
     // A new zone: every slot empty.
     void reset();
     // Keep the cached cubes of unchanged lamps when moving an environmental fire.

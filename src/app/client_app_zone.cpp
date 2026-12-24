@@ -189,6 +189,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
             }
         }
         point_shadows_.reset();
+        lamp_plan_.lights_changed();
         if (spell_particles_) spell_particles_->clear();
         // /debug_m2_spell_change's tried blocks, list and /debug_m2_spell_play's landings last until the zone changes.
         game::untry_extra_spell_blocks(false, 0);
@@ -451,6 +452,7 @@ void ClientApp::update_zone_environment_emitters() {
 }
 
 void ClientApp::set_dressing_behind_loading_screen(bool behind) {
+    if (portable_actors_) portable_actors_->set_dressing_behind_loading_screen(behind);
     if (!actor_renderer_) return;
     using render::ActorRenderer;
     actor_renderer_->set_build_budget_ms(behind ? ActorRenderer::kLoadingBuildBudgetMs : ActorRenderer::kBuildBudgetMs);

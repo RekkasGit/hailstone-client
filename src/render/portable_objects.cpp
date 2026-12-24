@@ -290,6 +290,15 @@ void PortableObjects::place(int handle, const glm::mat4& transform, Preview prev
     data_->placements.push_back({static_cast<std::size_t>(handle), transform, preview, transient});
 }
 
+bool PortableObjects::in_lamp_reach(const glm::vec3& light, float radius) const {
+    if (!gpu_) return false;
+    return std::any_of(gpu_->instances.begin(), gpu_->instances.end(), [&](const auto& instance) {
+        const auto& model = gpu_->models[static_cast<std::size_t>(instance.model)];
+        return instance.placement_preview == ObjectPlacementPreview::None && model.casts &&
+               sphere_in_reach(transform_sphere(instance.transform, model.bounds), light, radius);
+    });
+}
+
 std::uint64_t PortableObjects::shadow_signature(const Frustum& view, double seconds) const {
     if (!gpu_) return 0;
     const auto ms = static_cast<std::uint64_t>(std::max(0.0, seconds) * 1000.0);

@@ -274,6 +274,7 @@ add_library(hailstone_runtime SHARED
   src/render/actor_model.cpp
   src/render/actor_animate.cpp
   src/render/actor_draw.cpp
+  src/render/actor_looks.cpp
   src/render/actor_palette.cpp
   src/render/actor_parts.cpp
   src/render/actor_surface_table.cpp
@@ -300,6 +301,7 @@ add_library(hailstone_runtime SHARED
   src/render/particle_build.cpp
   src/render/particle_textures.cpp
   src/render/point_shadows.cpp
+  src/render/lamp_shadow_plan.cpp
   src/render/readback.cpp
   src/render/scene_helpers.cpp
   src/render/scene_lighting.cpp

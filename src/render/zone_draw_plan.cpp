@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "render/material_state.h"
+#include "render/zone_light_pass.h"
 #include "render/zone_surface.h"
 
 namespace hailstone::render {
@@ -89,6 +90,71 @@ ZonePush zone_shadow_push(const ZoneDraw* d, std::uint32_t layer, std::uint64_t 
     return pc;
 }
 
+void zone_point_reach(const ZoneDraw& solid, std::span<const ZoneDraw> draws, std::span<const ZoneChunk> chunks,
+                      const glm::vec3& light, float radius, ZonePointReach& out, bool cached) {
+    out.chunks.clear();
+    out.moving.clear();
+    out.cutouts.clear();
+    auto in_reach = [&](const glm::vec3& lo, const glm::vec3& hi) {
+        glm::vec3 nearest = glm::clamp(light, lo, hi);
+        return glm::dot(nearest - light, nearest - light) <= radius * radius;
+    };
+    auto add = [&](const ZoneDraw& d) {
+        if (d.chunk_count == 0 || !in_reach(d.box_min, d.box_max)) return;
+        // Point shadows use an exact LOD independent of the eye. A fixed lamp can retain its moving
+        // chunks' face masks because the bounds include their whole animation.
+        if (!lod_shows(d.lod, 0.0f, kPointShadowLod)) return;
+        auto& list = cached && d.moving ? out.moving : out.chunks;
+        bool track = cached && !d.moving && d.animated_cutout;
+        for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
+            const auto& c = chunks[i];
+            if (!in_reach(c.box_min, c.box_max)) continue;
+            list.push_back({i, point_shadow_faces(light, c.box_min, c.box_max)});
+            if (track) {
+                out.cutouts.push_back({d.frame_delay_ms, d.frame_slots.size()});
+                track = false;
+            }
+        }
+    };
+    add(solid);
+    for (const ZoneDraw& d : draws)
+        if (zone_casts_shadow(d) && !zone_casts_untextured(d)) add(d);
+}
+
+ZonePush zone_point_shadow_push(const ZoneDraw* d, std::uint32_t face, const glm::vec3& light, float radius,
+                                std::uint64_t texture_ms) {
+    ZonePush pc{};
+    pc.tex2.w = face;
+    pc.slide = glm::vec4(light, radius);
+    pc.extra = glm::vec4(kPointShadowFaceScale, kPointShadowNear, 0.0f, 0.0f);
+    pc.params = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+    if (d) {
+        pc.tex.x = animated_texture_slot(d->frame_slots, 0, texture_ms, d->frame_delay_ms);
+        pc.params.x = d->alpha_ref;
+    }
+    return pc;
+}
+
+float zone_light_in_view(const glm::mat4& view_proj, std::span<const assets::PointLight> lamps,
+                         const SceneLighting& lighting) {
+    const Frustum frustum = frustum_from(view_proj);
+    const auto share = [&](const glm::vec3& at, float radius) {
+        const bool reaches = radius > 0.0f && box_in_frustum(frustum, sphere_box(at, radius));
+        return reaches ? sphere_screen_share(view_proj, at, radius) : 0.0f;
+    };
+    float lamp_share = 0.0f;
+    for (const assets::PointLight& lamp : lamps) lamp_share += share(lamp.position, lamp.radius);
+    // The dynamic lights the shaders loop over (SceneLighting::params.z).
+    const auto dynamic = std::min(static_cast<std::size_t>(std::max(lighting.params.z, 0.0f) + 0.5f),
+                                  lighting.lights.size());
+    float dynamic_share = 0.0f;
+    for (std::size_t i = 0; i < dynamic; ++i) {
+        const glm::vec4& light = lighting.lights[i].position_radius;
+        dynamic_share += share(glm::vec3(light), light.w);
+    }
+    return zone_light_work(lamp_share, dynamic_share);
+}
+
 bool zone_mirror_height(std::span<const ZoneDraw* const> water, std::span<const ZoneChunk> chunks,
                         const glm::mat4& view_proj, const glm::vec3& eye, bool show_distant, float& height) {
     const auto visible = frustum_from(view_proj);
@@ -150,6 +216,12 @@ bool ZoneMovingCasters::in(const Frustum& view, const glm::vec4& wind) const {
     const auto seen = [&](const Box& box) { return box_in_frustum(view, box); };
     return std::any_of(moving.begin(), moving.end(), seen) ||
            (wind.z > 0.0f && std::any_of(swaying.begin(), swaying.end(), seen));
+}
+
+ShadowMotion ZoneMovingCasters::motion(const Frustum& view, const glm::vec4& wind) const {
+    const auto seen = [&](const Box& box) { return box_in_frustum(view, box); };
+    if (std::any_of(moving.begin(), moving.end(), seen)) return ShadowMotion::Busy;
+    return in(view, wind) ? ShadowMotion::Sway : ShadowMotion::None;
 }
 
 } // namespace hailstone::render

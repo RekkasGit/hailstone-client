@@ -16,7 +16,7 @@ void Renderer::prepare_rings(const Frame& frame, Slot& slot, UINT samples) {
     rings_ = nullptr;
     ring_snapshot_ = rings_drawn_ = ring_xray_ = false;
     const Rings* r = frame.rings;
-    if (!r || !r->count || batches_.empty()) return;
+    if (!r || !r->count) return; // with or without the scene's own draws, as the particles (prepare_particles)
     const bool modern = frame.effects != nullptr;
     filters_.ensure(device_.Get(), pipelines_, samples > 1 ? DepthCopyMs : DepthCopy);
     ring_pipelines_.ensure(device_.Get(), pipelines_, modern, samples, false);
@@ -83,6 +83,17 @@ bool Renderer::scene_hooks(UINT index) {
     // The zone's colour: at its place among the opaque draws, or over its pre-pass after the opaque objects and
     // characters (rhi::Zone::colour_after_opaque), where what covers it fails its equal test and is not shaded.
     const auto zone_colour = [&] {
+        if (zone_light_ready_ && !skipped(kSkipZone)) {
+            // Coarse Lamp Light (rhi::Zone::light): the light its readers among the opaque runs read, just before them.
+            hook("zone light", zone_->light.count);
+            constexpr auto sampled = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            constexpr auto render = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            auto* light = post_.images[ZoneLight].image.Get();
+            transition(list(), light, sampled, render);
+            split(zone_->light, [&](const ZoneRange& r) { draw_zone_light(r); });
+            transition(list(), light, render, sampled);
+            gpu_mark("zone light");
+        }
         hook("zone opaque", zone_->opaque.count);
         if (zone_->opaque.count && !skipped(kSkipZone)) split(zone_->opaque, [&](const ZoneRange& r) { draw_zone(r); });
         zone_colour_drawn_ = ran = true;

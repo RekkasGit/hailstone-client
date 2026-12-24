@@ -845,6 +845,10 @@ std::uint64_t WorldObjects::portable_shadow_signature(const render::Frustum& vie
     return portable_ ? portable_->shadow_signature(view, seconds) : 0;
 }
 
+bool WorldObjects::portable_in_lamp_reach(const glm::vec3& light, float radius) const {
+    return portable_ && portable_->in_lamp_reach(light, radius);
+}
+
 const render::rhi::Objects* WorldObjects::finish_portable(const render::PortableObjectsScene& scene) {
     return portable_ ? portable_->finish(scene) : nullptr;
 }

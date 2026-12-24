@@ -761,7 +761,7 @@ struct MadeLook {
     std::map<std::string, std::uint64_t> textures; // those this look claimed, ready for the GPU
 };
 
-// What render::ActorRenderer::dress_off_thread does to the library, digested.
+// What render::dress_actor_look (render/actor_looks.h) does to the library, digested.
 MadeLook make_look(const CharacterLibrary& lib, const CharacterModel& model, const game::Appearance& look,
                    render::TextureClaims& claims) {
     MadeLook made;

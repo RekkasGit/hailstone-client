@@ -138,6 +138,10 @@ std::array<std::size_t, 4> actor_pass_offsets(const Parts& parts) {
     return offsets;
 }
 
+// A model's radius at rest about its origin, at scale 1: what of a light round it lies within its body (the lamps'
+// shadows' near distance, render::actor_shadow_near; a moving light's cube leaving out who holds it).
+float actor_rest_radius(const assets::CharacterModel& model);
+
 // Pose for the camera (null: always) or a shadow within the shadow clip. Without the sun, an offscreen
 // actor needs a GPU pose only for a light whose active sphere it reaches. Attachments pose on demand.
 bool actor_needs_pose(const Frustum* view, const glm::vec3& center, float radius, bool sun,

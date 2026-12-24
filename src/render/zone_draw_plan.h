@@ -16,6 +16,7 @@
 
 #include "render/culling.h"
 #include "render/lod_bands.h"
+#include "render/scene_lighting.h"
 #include "render/shadows.h"
 #include "render/zone_build.h"
 
@@ -233,6 +234,59 @@ inline LodPick zone_shadow_lod(std::uint32_t layer) {
 // the untextured casters).
 ZonePush zone_shadow_push(const ZoneDraw* d, std::uint32_t layer, std::uint64_t texture_ms);
 
+// A zone light's shadow cube (render/point_shadows.h; ZoneRenderer::draw_point_shadow, the draw-list modules' cubes):
+// its casters within `radius` of `light`, found once for its six faces, in drawing order: the untextured casters
+// (ZoneBuild::solid) a chunk at a time, then the alpha-tested draws that cast the sun's shadow, each at
+// kPointShadowLod (the same wherever the eye is). For a cached cube (`cached`) an animated object's chunks go into
+// `moving`, drawn into the live copy at the scene's pose instead, and the animated cutouts it has to follow into
+// `cutouts`; otherwise everything goes into `chunks`.
+struct ZonePointReach {
+    std::vector<PointShadowChunk> chunks;
+    std::vector<PointShadowChunk> moving;
+    std::vector<ShadowCutout> cutouts;
+};
+void zone_point_reach(const ZoneDraw& solid, std::span<const ZoneDraw> draws, std::span<const ZoneChunk> chunks,
+                      const glm::vec3& light, float radius, ZonePointReach& out, bool cached);
+// The draw the untextured casters' chunks name (ZoneChunk::draw).
+inline constexpr std::uint32_t kZoneSolidDraw = 0xffffffffu;
+// Face `face`'s runs of `reach` (zone_point_reach's chunks, or its moving ones) to `emit(std::uint32_t draw, const
+// ZoneRun&)`: the chunks on the face's side of the light, neighbouring ones of one draw joined into one call; `draw`
+// kZoneSolidDraw for the untextured casters. With `touched`, each chunk adds its box there.
+template <class Emit>
+void zone_point_face_runs(std::span<const PointShadowChunk> reach, std::span<const ZoneChunk> chunks,
+                          const glm::vec3& light, std::uint32_t face, Emit&& emit,
+                          PointShadowTouched* touched = nullptr) {
+    std::uint32_t draw = 0;
+    ZoneRun run;
+    run.index_count = 0;
+    for (const PointShadowChunk& entry : reach) {
+        if ((entry.faces & (1u << face)) == 0) continue;
+        const ZoneChunk& c = chunks[entry.chunk];
+        if (touched) touched->add(face, c.box_min - light, c.box_max - light);
+        if (run.index_count > 0 && c.draw == draw && zone_extends_run(c, run)) continue;
+        if (run.index_count > 0) emit(draw, run);
+        draw = c.draw;
+        run = ZoneRun{c.first_index, c.index_count, c.instance, c.instance_count};
+    }
+    if (run.index_count > 0) emit(draw, run);
+}
+// A shadow cube face's push block (zone_point_shadow.vert / .frag): the face, the light and its radius,
+// kPointShadowFaceScale and kPointShadowNear, and a textured draw's texture at `texture_ms` with its alpha test (`d`
+// null: the untextured casters).
+ZonePush zone_point_shadow_push(const ZoneDraw* d, std::uint32_t face, const glm::vec3& light, float radius,
+                                std::uint64_t texture_ms);
+
+// The lamp light the zone's light pass would move in a frame (render/zone_light_pass.h zone_light_work): the zone's
+// lamps (`lamps`, the grid's) and the dynamic lights the shaders loop over (`lighting`'s first params.z) that reach
+// into `view_proj`'s frustum, each by the share of the screen its sphere can cover (sphere_screen_share).
+float zone_light_in_view(const glm::mat4& view_proj, std::span<const assets::PointLight> lamps,
+                         const SceneLighting& lighting);
+// Whether a draw over the pre-pass is in the light pass, and so reads its light in its colour pass (as
+// ZoneRenderer::in_light_pass, for a draw the pre-pass drew this frame): lit, and not in the full-bright view.
+inline bool zone_in_light_pass(const ZoneDraw& d, bool unlit) {
+    return zone_in_depth_prepass(d) && d.lit && !unlit;
+}
+
 // The sun casters' chunks that move (an animated object's, bounds spanning its poses) or sway in the wind: a kept
 // cascade whose view holds one is busy (docs/graphics.md "Culling: kept sun cascades").
 struct ZoneMovingCasters {
@@ -240,6 +294,9 @@ struct ZoneMovingCasters {
     // Whether one in `view` moves this frame: the swaying ones only with wind (`wind`.z above 0; zone_shadow.vert moves
     // them only then, lighting.glsl wind_offset).
     bool in(const Frustum& view, const glm::vec4& wind) const;
+    // What moves in `view` for the sun cascades kept between frames (render/shadows.h): Busy with a moving one in it,
+    // Sway with only swaying ones moving, else None (both renderers').
+    ShadowMotion motion(const Frustum& view, const glm::vec4& wind) const;
 };
 // Those of `solid` (ZoneBuild::solid) and of the textured casters among `draws`.
 ZoneMovingCasters zone_moving_casters(const ZoneDraw& solid, std::span<const ZoneDraw> draws,

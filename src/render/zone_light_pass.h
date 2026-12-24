@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -146,6 +147,13 @@ inline constexpr float kZoneLightWorkPerTriangle = 60.0f;
 inline constexpr float kZoneLightStay = 0.75f;
 inline constexpr float kZoneLightHoldSeconds = 1.0f;
 
+// The Direct3D 12 module weighs the lamp light at this many times its zone_light_work (render/portable_zone_gpu.cpp):
+// its zone shader (FXC's build of zone.frag) spends about 1.4 to 1.7 times Vulkan's GPU cycles on the light a pixel
+// works out, while the pass's extra triangles cost the same, so the pass pays with less lamp light in view. Measured
+// (/debug_zone_light, Freeport's temple at 2560 x 1440, RX 7900 XT): at 2.0 lamps a pixel, below the shared
+// threshold, the pass took the zone from 1.10 to 0.40 + 0.24 ms and the card from 185 to 103 W.
+inline constexpr float kZoneLightModuleWeight = 2.0f;
+
 // The zone_light_work the pass needs where it draws `triangles_per_pixel` (negative or NaN: none).
 inline float zone_light_needed(float triangles_per_pixel, bool running) {
     const float needed = kZoneLightWorkOn + kZoneLightWorkPerTriangle * std::max(0.0f, triangles_per_pixel);
@@ -158,5 +166,37 @@ inline bool zone_light_pays(float light_work, bool running, float triangles_per_
     if (since_switch < kZoneLightHoldSeconds) return running;
     return light_work >= zone_light_needed(triangles_per_pixel, running);
 }
+
+// The choice zone_light_pays makes, kept from frame to frame (the Vulkan renderer's ZoneRenderer::light_pass_ready,
+// the Direct3D 12 module's planner, render/portable_zone_gpu.cpp): whether the pass runs, the lamp light it last
+// weighed and when the choice last changed. Where the pass cannot run at all, reset(): the next frame it can starts
+// from off and must reach the upper threshold.
+// /debug_zone_light (temporary): the choice left to zone_light_pays (Auto), or the pass made to run or not wherever
+// it can run at all, to compare a view's cost with it and without it.
+enum class ZoneLightForce : std::uint8_t { Auto, On, Off };
+
+struct ZoneLightSwitch {
+    using Clock = std::chrono::steady_clock;
+    bool pays = false;
+    ZoneLightForce force = ZoneLightForce::Auto;
+    // Whether the pass runs this frame: as weighed, or as forced.
+    bool runs() const { return force == ZoneLightForce::On || (force == ZoneLightForce::Auto && pays); }
+    float work = 0.0f;
+    Clock::time_point switched{};
+
+    // Weighs a frame's light (zone_light_work) over `triangles_per_pixel`; true when the choice changed. `needed`:
+    // what the last choice needed (zone_light_needed), for the log.
+    bool weigh(float light_work, float triangles_per_pixel, Clock::time_point now, float* needed = nullptr) {
+        work = light_work;
+        if (needed) *needed = zone_light_needed(triangles_per_pixel, pays);
+        const float since = std::chrono::duration<float>(now - switched).count();
+        const bool next = zone_light_pays(light_work, pays, triangles_per_pixel, since);
+        if (next == pays) return false;
+        pays = next;
+        switched = now;
+        return true;
+    }
+    void reset() { pays = false; } // keeps `force`
+};
 
 } // namespace hailstone::render

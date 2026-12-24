@@ -270,7 +270,12 @@ const rhi::Effects* PortableEffects::compose(
         // A kept one has the view its quarter was drawn with.
         const std::uint64_t contents =
             (std::uint64_t{reinterpret_cast<std::uintptr_t>(&zone)} * 1099511628211ull) ^ shadow_contents_;
-        const auto drawn = shadow_cache_.plan(maps, light.to_light, tile, contents, casters);
+        // The wind sets a swaying cascade's pace, counted in seconds (the scene clock's step since the last frame;
+        // none on a jump, which leaves the average as it was), as SunShadows::plan gives it.
+        const double step = shadow_seconds_ >= 0.0 ? seconds - shadow_seconds_ : 0.0;
+        shadow_seconds_ = seconds;
+        const float frame_dt = step > 0.0 && step < 1.0 ? static_cast<float>(step) : 0.0f;
+        const auto drawn = shadow_cache_.plan(maps, light.to_light, tile, contents, casters, light.wind.z, frame_dt);
         if (shadow_cache_.enabled())
             for (std::uint32_t c = 0; c < kShadowCascades; ++c) {
                 if (!(drawn & (1u << c))) continue;
@@ -351,6 +356,17 @@ const rhi::Effects* PortableEffects::compose(
         zone.append(passes_, mirror, eye, ms, ScenePass::Reflection);
         // Even an empty-looking mirror can supply its clear colour to water.
         instances(mirror, nullptr);
+        // The fires' flames (PortableFx's draw, surface 11) from the mirrored view, as Vulkan's
+        // FireRenderer::draw_reflection, where the module draws the zone and so the mirror the water reads (zone.frag,
+        // its light a quarter): it draws them last there, cut at the water. Their quads turn about the vertical towards
+        // the eye, the same way round as towards the mirrored one.
+        if (zone.draws_itself())
+            for (const auto& d : scene) {
+                if (d.light[15] != 11.0f) continue;
+                auto& flame = passes_.emplace_back(d);
+                std::copy_n(glm::value_ptr(mirror), 16, flame.transform);
+                flame.light[15] += 16.0f;
+            }
         effects_.reflection_count = static_cast<std::uint32_t>(passes_.size()) - effects_.shadow_count;
         matrix(14, mirror);
         // The module draws the characters' and the zone's reflections into it too (rhi::Actors::mirror, Zone::mirror),

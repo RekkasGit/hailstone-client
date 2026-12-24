@@ -164,6 +164,7 @@
 #include "render/fire_renderer.h"
 #include "render/flora_renderer.h"
 #include "render/target_ring_renderer.h"
+#include "render/lamp_shadow_plan.h"
 #include "render/point_shadow_pass.h"
 #include "render/sun_shadow_pass.h"
 #include "render/actor_renderer.h"
@@ -1364,7 +1365,28 @@ public:
             conn_->ui_message(left_out.empty() ? "[debug_gpu_skip] every pass drawn (passes: " + names + ")"
                                                : "[debug_gpu_skip] left out: " + left_out + " (/debug_gpu_skip off)");
         });
-        // /debug_perf_gather [quick|stop] (temporary): the steps of app/perf_gather.h, each measured with the card's
+        // /debug_zone_light [on|off|auto] (temporary): Coarse Lamp Light's pass forced on or off wherever it can run
+        // (render/zone_light_pass.h ZoneLightForce), or left to the lamp light in view; either renderer.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_zone_light", [this](std::string_view args) {
+            while (!args.empty() && args.front() == ' ') args.remove_prefix(1);
+            while (!args.empty() && args.back() == ' ') args.remove_suffix(1);
+            if (args == "on") zone_light_force_ = render::ZoneLightForce::On;
+            else if (args == "off") zone_light_force_ = render::ZoneLightForce::Off;
+            else if (args == "auto") zone_light_force_ = render::ZoneLightForce::Auto;
+            else if (!args.empty()) {
+                if (conn_) conn_->ui_message("[debug_zone_light] /debug_zone_light [on|off|auto]");
+                return;
+            }
+            const char* now = zone_light_force_ == render::ZoneLightForce::On    ? "forced on"
+                              : zone_light_force_ == render::ZoneLightForce::Off ? "forced off"
+                                                                                  : "by the lamp light in view";
+            log::info("/debug_zone_light: {}", now);
+            if (conn_)
+                conn_->ui_message(std::format("[debug_zone_light] Coarse Lamp Light's pass {} (it still needs the "
+                                              "option on, MSAA off, the depth pre-pass and modern lighting)",
+                                              now));
+        });
+        // /debug_perf_gather [quick|stop]: the steps of app/perf_gather.h, each measured with the card's
         // power, the results to the log and <data>/debug/perf-gather-<renderer>-<time>.txt.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_perf_gather",
                                          [this](std::string_view args) { start_perf_gather(args); });
@@ -2537,7 +2559,9 @@ private:
     std::vector<std::pair<std::string, int>> perf_gather_saved_;
     // Each changed option's own settings entry as it was (absent: none), written back as it was at the end.
     std::vector<std::pair<std::string, std::optional<std::string>>> perf_gather_saved_keys_;
+    render::ZoneLightForce zone_light_force_ = render::ZoneLightForce::Auto; // /debug_zone_light
     std::uint32_t perf_gather_saved_skip_ = 0;
+    render::ZoneLightForce perf_gather_saved_zone_light_ = render::ZoneLightForce::Auto;
     std::uint64_t perf_gather_gpu_serial_ = 0;
     std::chrono::system_clock::time_point perf_gather_started_{};
     void start_perf_gather(std::string_view args);
@@ -2896,6 +2920,7 @@ private:
     render::CoverMapState cover_state_, water_state_; // what the cover and water maps last showed
     std::unique_ptr<render::SunShadows> sun_shadows_;      // the sun cascades kept between frames (Vulkan)
     render::PointShadows point_shadows_;                    // the zone lights' shadow cubes (render/point_shadows.h)
+    render::LampShadowPlan lamp_plan_;                      // their plan for a renderer module (render/lamp_shadow_plan.h)
     float moon_phase_ = 0.5f;                               // game::SkyClock::moon_phase (or --moon)
     float blood_moon_ = 0.0f;                               // game::SkyClock::blood_moon (or --blood-moon)
     SoundEvents::LocalMotion motion_;                       // this frame's local movement, for its sounds
