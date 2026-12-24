@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Light Tweaks** (Options, Lighting): **Option 1** is now **True Dark**, with Carried Light at 90 % (was 140 %): the same dark world and bright lamps, the light you carry dimmer.
 - Direct3D 12 (experimental): when the zone's fires change (one lit or put out, or moved with an object), the zone and the particles now take their light from where the fires are, as with Vulkan, instead of where they were when the zone loaded.
 - Torches, braziers and campfires now burn in the water's reflection too, with Vulkan and Direct3D 12 (the modern lighting, with **Water reflections** on), where the water mirrors the scene. Spell and other particle effects are not reflected yet.
 - Direct3D 12 (experimental): the zone's lamps, torches and fires, the light you carry and the brightest spells now cast shadows, as with Vulkan: walls, pillars and props block their light, a character, door or object by a fire casts its whole shadow, and the grass and plants take these shadows too (**Point Light Shadows**, the modern lighting).

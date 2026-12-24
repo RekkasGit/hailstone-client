@@ -763,10 +763,10 @@ TEST_CASE("light tweaks: the presets, Default first, and Custom for sliders matc
     CHECK(d.carried_light_stacking == 0);
     CHECK(d.infravision_strength == 100);
     CHECK(d.ultravision_strength == 100);
-    // Option 1.
-    CHECK(kLightTweakPresets[1].name == "Option 1");
+    // True Dark.
+    CHECK(kLightTweakPresets[1].name == "True Dark");
     const LightTweaks o = kLightTweakPresets[1].values;
-    CHECK(o == LightTweaks{40, 300, 700, 140, 80, 0, 10, 10});
+    CHECK(o == LightTweaks{40, 300, 700, 90, 80, 0, 10, 10});
     // Which the sliders match; one moved off them is Custom (past the presets).
     CHECK(app::light_tweak_preset(d) == 0);
     CHECK(app::light_tweak_preset(o) == 1);
