@@ -456,7 +456,9 @@ struct Actor {
     bool animated = false;    // draw is this frame's
     bool fresh = true;        // the animation starts again (a new spawn or model)
     bool drawn_alive = false; // drawn alive the last frame: a death then plays the fall
-    bool loading = false;
+    // Its look asked for and not yet taken (the GPU path: from request until take_look puts it up); look_failed: a
+    // job for this look has thrown, logged once.
+    bool loading = false, look_failed = false;
     double last_time = 0;
     PoseInput pose; // actor_pose_input(draw)
     std::vector<glm::mat4> attachment_bones;
@@ -820,6 +822,7 @@ struct PortableActors::State {
         if (!d.applied) return;
         // Installed (or not drawable): every spawn wearing it takes it, even past the budget.
         if (!shape) shape = geometries[d.mesh.get()].lock();
+        actor.loading = false;
         look_jobs.cancel(id);
         if (shape) actor.pending = std::move(shape);
         else actor.geometry.reset();
@@ -885,6 +888,7 @@ struct PortableActors::State {
                 actor.incarnation = s.incarnation;
                 actor.look = look;
                 actor.loading = true;
+                actor.look_failed = false;
                 if (gpu) look_jobs.request(id, choice->model, look.appearance, priority, nullptr);
                 else jobs.submit(id, [this, look, model = choice->model]() -> std::shared_ptr<Geometry> {
                     try {
@@ -911,7 +915,16 @@ struct PortableActors::State {
                 actor.geometry = std::move(actor.pending);
                 installed = true;
             }
-            if (gpu) actor.loading = look_jobs.pending(id, priority);
+            if (gpu && actor.loading && !look_jobs.pending(id, priority)) {
+                // Asked for, not taken, and no longer queued: its job threw (ActorDressQueue::prioritize_pending let
+                // the request go). Asked for again, as Vulkan's ActorRenderer asks again for a look with no request;
+                // logged once for this look.
+                if (!actor.look_failed)
+                    log::warn("character look for spawn {} (race {}, gender {}) failed to build; asking again", id,
+                              look.race, look.gender);
+                actor.look_failed = true;
+                look_jobs.request(id, choice->model, look.appearance, priority, nullptr);
+            }
             if (actor.loading || actor.pending) ready = false;
             if (!actor.geometry) continue;
             // Advance even off camera. Picking and a ship's deck query this pose when no GPU work is needed.

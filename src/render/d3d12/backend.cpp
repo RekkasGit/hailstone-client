@@ -454,6 +454,10 @@ public:
         for (const auto& p : pages_) idle += p.buffer && !p.users ? 1u : 0u;
         if (idle > kIdlePages) pages_[page] = {};
     }
+    // Whether trim would release anything.
+    bool has_idle() const noexcept {
+        return std::any_of(pages_.begin(), pages_.end(), [](const Page& p) { return p.buffer && !p.users; });
+    }
     // Every idle page released (memory is short).
     void trim() noexcept {
         for (UINT i = 0; i < pages_.size(); ++i)
@@ -826,6 +830,9 @@ private:
     // after it is made (lamp_fresh_); the cubes drawn into it before the scene (draw_lamps). Made again
     // only when the host asks for another size or count; lamp_generation_ counts the maps made, for the readers'
     // views. lamp_view: the map as the scene's shaders read it (t4 of their shadow views), a null view without it.
+    // A map that cannot be made is not asked for again at that size and count (lamp_refused_*), and the readers get
+    // lamp_standin_ instead: one face at depth 1, so the host's shadow entries read as lit rather than as the null
+    // view's 0 (in shadow everywhere); cleared on the frame's list before anything reads it (lamp_standin_fresh_).
     void lamp_targets(const Effects& effects);
     void lamp_view(D3D12_CPU_DESCRIPTOR_HANDLE at, bool modern);
     void draw_lamps(const Slot& slot, const Effects& effects, LampRead* read);
@@ -850,6 +857,10 @@ private:
     ComPtr<ID3D12DescriptorHeap> lamp_dsv_;
     UINT lamp_size_ = 0, lamp_cubes_ = 0, lamp_generation_ = 0;
     bool lamp_fresh_ = false, lamp_failed_logged_ = false;
+    UINT lamp_refused_size_ = 0, lamp_refused_cubes_ = 0;
+    ComPtr<ID3D12Resource> lamp_standin_;
+    ComPtr<ID3D12DescriptorHeap> lamp_standin_dsv_;
+    bool lamp_standin_fresh_ = false;
     // zone_opaque_drawn_: the zone's place among the opaque draws passed (its pre-pass's depth, and its colour unless
     // that goes after the characters, rhi::Zone::colour_after_opaque); zone_colour_drawn_: its opaque colour.
     bool zone_opaque_drawn_ = false, zone_colour_drawn_ = false, zone_copied_ = false, zone_translucent_drawn_ = false;
@@ -1197,7 +1208,9 @@ ComPtr<ID3D12Resource> Renderer::allocate(const D3D12_RESOURCE_DESC& desc, D3D12
                                                 IID_PPV_ARGS(&result));
     };
     HRESULT hr = create_resource();
-    if (hr == E_OUTOFMEMORY && (!staging_.empty() || !geometry_.empty())) {
+    // Out of memory: what is kept for later uploads let go first (the pools' buffers, the idle staging pages), even
+    // when only the pages hold any.
+    if (hr == E_OUTOFMEMORY && (!staging_.empty() || !geometry_.empty() || pages_.has_idle())) {
         staging_ = {};
         geometry_ = {};
         pages_.trim();
@@ -1511,6 +1524,8 @@ void Renderer::lamp_targets(const Effects& effects) {
     if (!effects.lamp_size || !effects.lamp_cubes ||
         (effects.lamp_size == lamp_size_ && effects.lamp_cubes == lamp_cubes_))
         return;
+    // Refused at this size and count already: not tried again every frame.
+    if (effects.lamp_size == lamp_refused_size_ && effects.lamp_cubes == lamp_refused_cubes_) return;
     if (lamp_map_) {
         wait(sequence_); // the frames in flight read the old one
         lamp_map_.Reset();
@@ -1526,7 +1541,24 @@ void Renderer::lamp_targets(const Effects& effects) {
     clear.DepthStencil.Depth = 1.0f;
     lamp_map_ = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, kLampRead, &clear, true);
     if (!lamp_map_) {
-        // The scene reads no lamp shadows (a null view) until the host asks for another size or count.
+        // The scene reads the stand-in, no lamp shadows, until the host asks for another size or count.
+        lamp_refused_size_ = effects.lamp_size;
+        lamp_refused_cubes_ = effects.lamp_cubes;
+        if (!lamp_standin_) {
+            auto one = image_desc(1, 1, DXGI_FORMAT_R16_TYPELESS);
+            one.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+            lamp_standin_ = allocate(one, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear, true);
+            if (lamp_standin_) {
+                lamp_standin_dsv_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
+                D3D12_DEPTH_STENCIL_VIEW_DESC face{};
+                face.Format = kLampDepth;
+                face.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+                face.Texture2DArray.ArraySize = 1;
+                device_->CreateDepthStencilView(lamp_standin_.Get(), &face,
+                                                attachment(lamp_standin_dsv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 0));
+                lamp_standin_fresh_ = true;
+            }
+        }
         if (!lamp_failed_logged_ && log_) {
             constexpr std::string_view text = "DX12: no memory for the lamp shadow map: lamps cast no shadows";
             log_(2, text.data(), text.size());
@@ -1534,6 +1566,7 @@ void Renderer::lamp_targets(const Effects& effects) {
         lamp_failed_logged_ = true;
         return;
     }
+    lamp_refused_size_ = lamp_refused_cubes_ = 0;
     lamp_dsv_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, layers + 1);
     D3D12_DEPTH_STENCIL_VIEW_DESC view{};
     view.Format = kLampDepth;
@@ -1621,13 +1654,16 @@ void Renderer::read_lamp(LampRead& read) {
 
 void Renderer::lamp_view(D3D12_CPU_DESCRIPTOR_HANDLE at, bool modern) {
     const bool map = modern && lamp_map_;
+    // Without the map, the stand-in: its one face serves every cube and face (an array index past the last clamps to
+    // it), at depth 1, so nothing reads as shadowed.
+    ID3D12Resource* image = map ? lamp_map_.Get() : modern ? lamp_standin_.Get() : nullptr;
     D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
-    desc.Format = map ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R32_FLOAT;
+    desc.Format = image ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R32_FLOAT;
     desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
     desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     desc.Texture2DArray.MipLevels = 1;
     desc.Texture2DArray.ArraySize = map ? lamp_cubes_ * kLampFaces : 1;
-    device_->CreateShaderResourceView(map ? lamp_map_.Get() : nullptr, &desc, at);
+    device_->CreateShaderResourceView(image, &desc, at);
 }
 
 // An ID combines its slot with a process-wide generation. Stale handles, including those from a
@@ -2050,7 +2086,14 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     const auto& effects = *frame.effects;
     list()->SetGraphicsRootConstantBufferView(2, slot.environment.gpu->GetGPUVirtualAddress());
     const Srv shade = sky_.volume ? sky_.reads[Shade] : null_color_;
-    // The lights' cubes (rhi::Effects::lamp_size) before anything reads them, a new map cleared first.
+    // The lights' cubes (rhi::Effects::lamp_size) before anything reads them, a new map cleared first; or, the map
+    // refused, its stand-in cleared to depth 1 the first time.
+    if (lamp_standin_fresh_) {
+        list()->ClearDepthStencilView(attachment(lamp_standin_dsv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 0),
+                                      D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        transition(list(), lamp_standin_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, kLampRead);
+        lamp_standin_fresh_ = false;
+    }
     if (lamps_due(effects, frame.lamp_read)) {
         draw_lamps(slot, effects, frame.lamp_read);
         restore_root(slot, shade);

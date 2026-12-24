@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Direct3D 12 (experimental): old-format ground with detail layers (Jaggedpine's, for example) no longer risks showing a neighbouring layer's texture along the layers' borders on some drivers.
+- Direct3D 12 (experimental): on a card short of memory for the light shadows, lamps now cast none instead of leaving everything in their shadow, and a character's look that fails to build is logged and built again.
 - Direct3D 12 (experimental): spell effects, the particles and banners of held items, grass and the target ring now show in zones the module draws all of itself, such as West Korlach (no torches or fires in view): they were left out of any frame with nothing else to draw among the scene, and MSAA was turned off there too. The particles also no longer take their lamps' colours from before the zone's fires changed.
 - **Light Tweaks** (Options, Lighting): **Option 1** is now **True Dark**, with Carried Light at 90 % (was 140 %): the same dark world and bright lamps, the light you carry dimmer.
 - Direct3D 12 (experimental): when the zone's fires change (one lit or put out, or moved with an object), the zone and the particles now take their light from where the fires are, as with Vulkan, instead of where they were when the zone loaded.
