@@ -1236,6 +1236,7 @@ See [Unit Frame Manager](plugins.md#unit-frame-manager) for the descriptor forma
 | LabelText | (label, text) → — | |
 | BulletText | (text) → — | |
 | CalcTextSize | (text) → w, h | |
+| TextRows | (segments, width) → rows | the rows `stml.lua`'s wrap gives a parsed line at that width, in the font pushed now; draws nothing |
 | PushTextWrapPos | ([x=0]) → — | 0 = window edge |
 | PopTextWrapPos | () → — | |
 
