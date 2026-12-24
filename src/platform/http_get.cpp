@@ -1,3 +1,5 @@
+#ifndef __EMSCRIPTEN__ // a browser asks the gateway: platform/web/web_http.cpp
+
 #include "platform/http_get.h"
 #include "platform/thread_name.h"
 
@@ -524,3 +526,5 @@ HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
 #endif
 
 } // namespace hailstone::platform
+
+#endif // __EMSCRIPTEN__
