@@ -1038,7 +1038,9 @@ The lists below name only what is still missing (checked against the registered 
   and the game folder on the disk (docs/web.md "The launcher").
 - [ ] The launcher on a Mac and on Windows itself: the start, the folder dialog, the browser's window. Only Linux and Wine were tried.
 - [ ] The launcher in Firefox and Safari: login and play (Firefox: the zone viewer runs).
-- [ ] The launcher's own updates, an icon for `Hailstone.exe`, and a signed macOS app.
+- [x] The launcher's own updates (docs/web.md "Updates"). Tried on Linux and under Wine; a real Mac and Windows are open.
+- [ ] The first release with the web packages in its manifest (docs/updater.md "Making a release").
+- [ ] An icon for `Hailstone.exe`, and a signed macOS app.
 - [ ] The m2 table definitions (`m2/db2/dbdef/`) in the launcher's packages.
 - [ ] `-DHAILSTONE_M2=OFF` does not link (any platform to be checked): `actor_draw.cpp` and `actor_layers.cpp` call M2 functions.
 

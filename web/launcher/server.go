@@ -8,7 +8,9 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -32,6 +34,7 @@ type server struct {
 	links    *links
 	fetch    *fetcher
 	pages    *pageWatch
+	updates  *updater
 	pick     func() (string, error)
 	open     func(address string) error // in a browser
 	again    string                     // what a second start of the launcher shows (once.go)
@@ -141,7 +144,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/udp", "/alive":
 		s.webSocket(w, r)
-	case "/data", "/game", "/fetch", "/launcher", "/launcher/files", "/launcher/pick", "/launcher/game":
+	case "/data", "/game", "/fetch", "/launcher", "/launcher/files", "/launcher/pick", "/launcher/game", "/launcher/update":
 		// The cookie goes along with requests of any page on this computer, whatever its port. This header does not.
 		if r.Header.Get(pageHeader) != "1" {
 			http.Error(w, "Only Hailstone's page may ask", http.StatusForbidden)
@@ -173,8 +176,8 @@ func (s *server) webSocket(w http.ResponseWriter, r *http.Request) {
 		s.links.serve(ws, name)
 		return
 	}
-	s.pages.come()
-	defer s.pages.go_()
+	s.pages.come(ws.conn)
+	defer s.pages.go_(ws.conn)
 	defer ws.conn.Close()
 	ws.run(func([]byte) error { return nil })
 }
@@ -192,6 +195,18 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 		s.tellState(w)
 	case p == "/launcher/files" && !post:
 		tell(w, listGame(s.gameDir()))
+	case p == "/launcher/update" && !post:
+		tell(w, s.updates.now())
+	case p == "/launcher/update" && post:
+		if s.pages.count() > 1 {
+			http.Error(w, "Hailstone is open in another window or tab. Close it first.", http.StatusConflict)
+			return
+		}
+		if err := s.updates.begin(); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		tell(w, s.updates.now())
 	case p == "/launcher/pick" && post:
 		if !s.picking.TryLock() {
 			http.Error(w, "The folder dialog is already open.", http.StatusConflict)
@@ -304,24 +319,25 @@ func (s *server) file(w http.ResponseWriter, r *http.Request) {
 	}
 	// Asked for again each time, and answered "not modified": the browser keeps the compiled program.
 	w.Header().Set("Cache-Control", "no-cache")
+	// By more than its time: a version put back is older than the one the browser keeps.
+	w.Header().Set("ETag", fmt.Sprintf(`"%s-%x-%x"`, version, info.ModTime().UnixNano(), info.Size()))
 	http.ServeContent(w, r, "", info.ModTime(), file)
 }
 
 // pageWatch says when no page is left, for the launcher to end.
 type pageWatch struct {
 	mutex sync.Mutex
-	open  int
+	open  map[net.Conn]bool
 	quiet *time.Timer
 	done  chan struct{}
 }
 
-const (
-	firstPageWithin = 10 * time.Minute // a browser that asks its user things first
-	nextPageWithin  = 60 * time.Second // a reload, or a computer that slept
-)
+const firstPageWithin = 10 * time.Minute // a browser that asks its user things first
+
+var nextPageWithin = 60 * time.Second // a reload, or a computer that slept
 
 func newPageWatch() *pageWatch {
-	p := &pageWatch{done: make(chan struct{}, 1)}
+	p := &pageWatch{open: map[net.Conn]bool{}, done: make(chan struct{}, 1)}
 	p.quiet = time.AfterFunc(firstPageWithin, p.end)
 	return p
 }
@@ -329,7 +345,7 @@ func newPageWatch() *pageWatch {
 func (p *pageWatch) end() {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
-	if p.open == 0 {
+	if len(p.open) == 0 {
 		select {
 		case p.done <- struct{}{}:
 		default:
@@ -337,17 +353,17 @@ func (p *pageWatch) end() {
 	}
 }
 
-func (p *pageWatch) come() {
+func (p *pageWatch) come(page net.Conn) {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
-	p.open++
+	p.open[page] = true
 	p.quiet.Stop()
 }
 
-func (p *pageWatch) go_() {
+func (p *pageWatch) go_(page net.Conn) {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
-	if p.open--; p.open == 0 {
+	if delete(p.open, page); len(p.open) == 0 {
 		p.quiet.Reset(nextPageWithin)
 	}
 }
@@ -356,7 +372,22 @@ func (p *pageWatch) go_() {
 func (p *pageWatch) expect() {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
-	if p.open == 0 {
+	if len(p.open) == 0 {
 		p.quiet.Reset(firstPageWithin)
+	}
+}
+
+func (p *pageWatch) count() int {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	return len(p.open)
+}
+
+// closeAll lets the next launcher have the port.
+func (p *pageWatch) closeAll() {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	for page := range p.open {
+		page.Close()
 	}
 }

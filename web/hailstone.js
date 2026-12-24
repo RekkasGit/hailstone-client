@@ -157,10 +157,70 @@ const launcherFile = ({ path, size }) => ({ path, file: { size, slice: (from, to
 } }) } });
 
 async function playWithLauncher() {
-    if (started) return;
+    if (started || updating) return;
     enterFullscreen();
     statusEl.textContent = 'Reading the folder...';
     await play((await (await ask('/launcher/files')).json()).map(launcherFile));
+}
+
+// The launcher's own updates (docs/web.md "Updates"). It starts anew for one, under the same address.
+const megabytes = bytes => (bytes / 1e6).toFixed(1);
+const updateTexts = {
+    checking: () => 'Looking for updates...',
+    current: () => 'Up to date.',
+    behind: u => `Not up to date: the update feed went back (${u.new} was out).`,
+    unknown: u => `Could not look for updates (${u.error}).`,
+    available: u => [`Hailstone ${u.new} is out.`, u.byHand && `${u.byHand} Download it by hand.`,
+        u.error && `The update was not installed: ${u.error}`].filter(Boolean).join(' '),
+    downloading: u => `Downloading Hailstone ${u.new}: ${megabytes(u.done)} of ${megabytes(u.total)} MB`,
+    installing: u => `Installing Hailstone ${u.new}...`,
+};
+let updating = false;
+let version = '';
+async function watchUpdate() {
+    const updateBtn = document.getElementById('update-btn');
+    const notes = document.getElementById('update-notes');
+    const show = u => {
+        updating = u.state === 'downloading' || u.state === 'installing';
+        const text = updateTexts[u.state]?.(u) ?? '';
+        document.getElementById('update-text').textContent = `This is Hailstone ${u.version}. ${text}`;
+        document.getElementById('update').hidden = false;
+        updateBtn.hidden = u.state !== 'unknown' && (u.state !== 'available' || Boolean(u.byHand));
+        updateBtn.textContent = u.state === 'unknown' ? 'Look again' : 'Update now';
+        notes.hidden = !u.notes;
+        if (u.notes) notes.href = u.notes;
+        for (const e of [playBtn, chooseBtn]) e.disabled = updating;
+    };
+    const follow = async () => {
+        let silentSince = 0;
+        for (;;) {
+            let u;
+            try {
+                u = await (await ask('/launcher/update')).json();
+                silentSince = 0;
+            } catch (error) { // between the old launcher and the new one
+                silentSince ||= Date.now();
+                if (!updating || Date.now() - silentSince > 90000) throw error;
+            }
+            if (u && version && u.version !== version) return location.reload();
+            if (u) {
+                version = u.version;
+                show(u);
+                if (!updating && u.state !== 'checking') return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 300));
+        }
+    };
+    updateBtn.onclick = async () => {
+        statusEl.textContent = '';
+        try {
+            show(await (await ask('/launcher/update', { method: 'POST' })).json());
+            await follow();
+        } catch (error) {
+            statusEl.textContent = error.message;
+        }
+    };
+    await follow();
 }
 
 if (launcher) {
@@ -179,11 +239,12 @@ if (launcher) {
         take(ask('/launcher/game', { method: 'POST', body: document.getElementById('path').value })).catch(say);
     });
     take(ask('/launcher')).catch(say);
+    watchUpdate().catch(say);
     // The launcher ends when no page has this open any more.
     const stayOpen = () => {
         const socket = new WebSocket(location.origin.replace('http', 'ws') + '/alive');
         socket.onclose = () => {
-            if (!started) statusEl.textContent = 'Hailstone\'s launcher is not running. Start Hailstone again.';
+            if (!started && !updating) statusEl.textContent = 'Hailstone\'s launcher is not running. Start Hailstone again.';
             setTimeout(stayOpen, 1000);
         };
     };

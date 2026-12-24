@@ -131,6 +131,34 @@ It needs the browser build in `build-web` and Go 1.25 or newer, and makes every 
 What was run: the Linux package with Chromium, to the world of a stock server; its page in Firefox, the zone viewer; the
 Windows program under Wine with Chromium on Linux, to the world. The macOS app has only been built.
 
+### Updates
+
+The launcher looks for a newer release at its start, and the start page says what it found. **Update now** installs it;
+nothing is downloaded before that. The desktop client's updater (docs/updater.md) stays off in the browser build: its login
+screen refers to the start page. Code: `web/launcher/manifest.go` (the manifest), `update.go` (check, download), `install.go`.
+
+- **The feed** is the desktop client's: the same signed `hailstone-update.txt`, the same release key (compiled in from
+  `update-key.pub`), with packages of its own (`web-linux-x64`, `web-linux-arm64`, `web-windows-x64`, `web-macos`). Desktop
+  clients skip those. A manifest without one for this system is shown with its release notes only. A feed that went back is
+  reported, as there.
+- **Before anything changes** the download's size and SHA-256 are checked, it is unpacked into `launcher.update/`, its files are
+  compared with its own list (`program/files.txt`), and the new program is run once with `--version`. One that does not
+  start here, or is another version, goes no further.
+- **The install** writes its whole plan to `launcher.update/journal.json`, moves each old file into `launcher.update/previous/`
+  and the new one into its place, the program itself last. A file only the old version had goes. Files that are not in
+  either version's list are never touched; a changed file of the package (an edited UI pack) is replaced. When a move
+  fails, all is put back. An install that was cut off is put back at the next start.
+- **The restart.** The old launcher starts the new one, which takes the same port and lets the page in with the cookie it has; the page
+  loads again by itself. The old one waits for its answer. If it ends or says nothing for 30 seconds, the old version is
+  put back and started, and the page says why. A new launcher that works with a page that does not is not noticed: the
+  page's update button is there before the client starts, for the release that repairs it.
+- **Not while playing:** with another page open the update is refused.
+- **On macOS** `launcher.update/` is inside the app. An app outside its Hailstone folder updates itself alone.
+- `launcher.ini`: `update_check=0` looks for nothing; `update_feed=` names another manifest, for trying a release.
+
+What was run: 0.7.8 to a made-up 0.7.9 from a local feed and with a test key, the Linux package and the Windows one under
+Wine, each through its page in Chromium and on into the client; and the real feed's signature. Not run: macOS, Windows itself.
+
 **Who may use it.** The launcher can write files, so it answers its own page alone:
 
 - The browser gets in with a key that works once, and has a cookie from then on (`HttpOnly`, `SameSite=Strict`). Other
@@ -138,7 +166,7 @@ Windows program under Wine with Chromium on Linux, to the world. The macOS app h
 - Requests for files carry the header `X-Hailstone-Fetch: 1`, WebSockets their `Origin`, and all the exact host name:
   no other site, on this computer or by a name pointed at it, can ask.
 - `/data` reaches the Hailstone folder alone, also through links (Go's `os.Root`). In it the page cannot change the
-  launcher, `program/` or `launcher.ini`, nor make a program at its top.
+  launcher, `program/`, `launcher.update/` or `launcher.ini`, nor make a program at its top.
 - `/game` reads the chosen folder and has no way to write. Links in it are followed.
 
 **The file layer** (`src/platform/web/launcher_folder.cpp`) is a wasmfs backend. Each file call is one request

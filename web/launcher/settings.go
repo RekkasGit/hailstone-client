@@ -19,6 +19,8 @@ const newSettings = `# Hailstone's launcher (docs/web.md "The launcher").
 # browser=auto takes an installed Chrome, Edge, Brave or Chromium and opens a window of its own.
 # browser=default takes the system's default browser. A browser's full path works too.
 browser=auto
+# update_check=0 looks for no new version at the start.
+update_check=1
 `
 
 func openSettings(path string) (*settings, error) {

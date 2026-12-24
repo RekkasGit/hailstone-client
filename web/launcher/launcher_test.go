@@ -628,12 +628,12 @@ func TestItEndsWithItsLastPage(t *testing.T) {
 			return false
 		}
 	}
-	p.come()
+	p.come(nil)
 	p.end() // a timer that fired as the page came
 	if ended() {
 		t.Error("it ended with a page open")
 	}
-	p.go_()
+	p.go_(nil)
 	p.quiet.Reset(time.Millisecond)
 	time.Sleep(50 * time.Millisecond)
 	if !ended() {
@@ -643,9 +643,7 @@ func TestItEndsWithItsLastPage(t *testing.T) {
 	page := r.page("/alive", "")
 	page.send(0x80|opPing, nil)
 	page.get()
-	r.s.pages.mutex.Lock()
-	defer r.s.pages.mutex.Unlock()
-	if r.s.pages.open != 1 {
+	if r.s.pages.count() != 1 {
 		t.Error("the page is not counted")
 	}
 }

@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Hailstone for a web browser (experimental): a small program for Windows, Linux and macOS opens the client in your own browser (Chrome or Edge is best). Choose your EverQuest folder once; settings, servers and logs are kept as files in the Hailstone folder, as with the desktop client. Not yet tried on a real Mac or Windows computer.
+- Hailstone for a web browser (experimental): a small program for Windows, Linux and macOS opens the client in your own browser (Chrome or Edge is best). Choose your EverQuest folder once; settings, servers and logs are kept as files in the Hailstone folder, as with the desktop client. The start page says when a new version is out and installs it when you press **Update now**. Not yet tried on a real Mac or Windows computer.
 - Scripts and macros: `/itemtarget`, `${ItemTarget}` and `${GroundItemCount}` pick and count the items lying on the ground, and `/nav item [click]` walks to one and picks it up (the click needs the 'actions' permission).
 - Compiled plugins: `ui_icon` gives item icons too (`HAILSTONE_UI_ICON_ITEM`).
 - Browser build (experimental): the client can load compiled plugins built for it as WebAssembly. Add-ons can carry a package for it (`web-wasm32`).

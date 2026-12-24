@@ -25,7 +25,7 @@ var version = "development" // the linker's (tools/package_web.py)
 const usualPort = 8768 // the page's own memory (the full screen tick) belongs to its port
 
 // The launcher's own names in the Hailstone folder. The program's file joins them.
-var ownNames = []string{"program", "launcher.ini", "launcher.ini.new", "launcher.run"}
+var ownNames = []string{"program", "launcher.ini", "launcher.ini.new", "launcher.run", "launcher.update"}
 
 type places struct {
 	program string // the page's files
@@ -103,7 +103,9 @@ func run() error {
 		return nil
 	}
 
-	if !isFile(filepath.Join(*program, "index.html")) {
+	before := takeHandover() // of the launcher this one follows, after an update
+	install := newInstallation(exe)
+	if !isFile(filepath.Join(*program, "index.html")) && !install.interrupted() {
 		return fmt.Errorf("The folder %s is missing or incomplete. Unpack the whole Hailstone folder and start it from there.", *program)
 	}
 	dir, err := filepath.Abs(*data)
@@ -119,15 +121,19 @@ func run() error {
 			"Hailstone folder somewhere you can write to, for example your Documents folder, and start it again.", dir)
 	}
 
-	listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", max(*port, 0)))
-	if *port == 0 {
-		if usual, taken := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", usualPort)); taken == nil {
-			listener.Close()
-			listener = usual
+	var listener net.Listener
+	if before != nil {
+		if listener = listenAgain(before.Host); listener == nil {
+			before = nil // that page is lost: a new one
 		}
 	}
-	if err != nil {
-		return err
+	if listener == nil && *port == 0 {
+		listener, _ = net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", usualPort))
+	}
+	if listener == nil {
+		if listener, err = net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", *port)); err != nil {
+			return err
+		}
 	}
 	defer listener.Close()
 
@@ -144,6 +150,12 @@ func run() error {
 		return err
 	}
 	server := newServer(listener.Addr().String(), *program, s, folder)
+	server.updates = newUpdater(version, updateKey, s, install)
+	if before != nil {
+		server.session = before.Session
+		server.updates.state.Error = before.Error
+		server.pages.quiet.Reset(nextPageWithin)
+	}
 	server.open = func(address string) error {
 		if *noBrowser {
 			fmt.Println(address)
@@ -171,18 +183,61 @@ func run() error {
 	if running || err != nil {
 		return err
 	}
-	defer os.Remove(runFile)
-
-	if err := server.open(server.address()); err != nil {
-		return err
+	followed := false
+	defer func() {
+		if !followed { // it is the next one's by then
+			os.Remove(runFile)
+		}
+	}()
+	if before == nil {
+		if err := install.tidy(version); err != nil {
+			return err
+		}
+		if err := server.open(server.address()); err != nil {
+			return err
+		}
 	}
+	go server.updates.check()
 	ended := make(chan os.Signal, 1)
 	signal.Notify(ended, os.Interrupt, syscall.SIGTERM)
-	select {
-	case err := <-failed:
-		return err
-	case <-ended:
-	case <-server.pages.done:
+	for {
+		select {
+		case err := <-failed:
+			return err
+		case <-ended:
+			return nil
+		case <-server.pages.done:
+			return nil
+		case next := <-server.updates.ready:
+			if err := install.swap(next); err != nil {
+				server.updates.failed(err)
+				continue
+			}
+			web.Close()
+			server.pages.closeAll()
+			followed = true
+			page := handover{Host: server.host, Session: server.session}
+			err := install.follow(page, next, server.cookieName())
+			if err == nil {
+				install.finish()
+				return nil
+			}
+			page.Error = fmt.Sprintf("Hailstone %s did not start (%v). This is the version before it.", next, err)
+			if err := install.undo(); err != nil {
+				return err
+			}
+			return install.follow(page, version, server.cookieName())
+		}
+	}
+}
+
+// listenAgain takes the port of the launcher before this one, which may take a moment to let go of it.
+func listenAgain(host string) net.Listener {
+	for range 50 {
+		if listener, err := net.Listen("tcp4", host); err == nil {
+			return listener
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 	return nil
 }

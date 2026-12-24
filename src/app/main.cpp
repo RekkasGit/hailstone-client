@@ -1044,7 +1044,7 @@ int main(int argc, char** argv) {
                 app::run_has_updates(opts.frames + opts.bench_frames, !opts.screenshot.empty(), opts.box_child);
             c.addons = c.updates;
 #if defined(__EMSCRIPTEN__)
-            c.updates = false; // the site serves the version it has
+            c.updates = false; // its launcher or its site does (docs/web.md "Updates")
 #endif
             c.box_child = opts.box_child;
             c.no_enter = opts.no_enter;
