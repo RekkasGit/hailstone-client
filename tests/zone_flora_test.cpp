@@ -21,9 +21,11 @@
 #include "assets/zone_flora.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "core/worker_pool.h"
 #include "render/culling.h"
 #include "render/flora_renderer.h"
 #include "render/scene_lighting.h"
+#include "render/zone_renderer.h"
 #include "game_files.h"
 #include "scratch_dir.h"
 
@@ -1162,6 +1164,79 @@ TEST_CASE("zone flora: a single load supplies the zone and the land as Horizon h
     native.flora = {};
     CHECK(add_zone_flora(game, native, dir.path(), true, &land) == 0);
     CHECK(native.flora.empty());
+}
+
+TEST_CASE("zone flora: plants made on a worker thread are the ones made at once") {
+    test::ScratchDir dir("zone_flora_worker");
+    std::ofstream(dir.path() / "default.txt") << "donor absent.eqg\nground grass* 0 lawn\n";
+    const GameDir game(dir.path());
+    Zone direct;
+    direct.name = "test";
+    direct.terrain.push_back(square("grass.bmp", 128.0f));
+    auto land = std::make_shared<FloraExtraGround>();
+    land->texture = "grass.bmp";
+    land->density = 0.01f;
+    land->triangles = {{128, 0, 0}, {256, 0, 0}, {256, 128, 0}, {128, 0, 0}, {128, 128, 0}, {256, 128, 0}};
+    const Zone bare = direct;
+    const std::size_t tiles = add_zone_flora(game, direct, dir.path(), true, land.get());
+    REQUIRE(tiles > 0);
+    core::WorkerPool two(2), none(0);
+    for (core::WorkerPool* pool : {&two, &none, static_cast<core::WorkerPool*>(nullptr)}) {
+        Zone zone = bare;
+        {
+            ZoneFloraTask left(pool); // the zone is left before the plants are wanted
+            left.start(game, zone, dir.path(), true, land);
+        }
+        CHECK(zone.flora.empty());
+        ZoneFloraTask task(pool);
+        CHECK_FALSE(task.started());
+        task.start(game, zone, dir.path(), true, land);
+        task.start(game, zone, dir.path(), true, nullptr); // the first one counts
+        CHECK(task.started());
+        CHECK(task.finish(zone) == tiles);
+        REQUIRE(zone.flora.grower);
+        REQUIRE(zone.flora.tiles.size() == direct.flora.tiles.size());
+        CHECK(zone.flora.tile_size == direct.flora.tile_size);
+        for (std::size_t t = 0; t < tiles; ++t) {
+            CHECK(zone.flora.tiles[t].min == direct.flora.tiles[t].min);
+            std::vector<FloraInstance> a, b;
+            direct.flora.grower->grow(t, a);
+            zone.flora.grower->grow(t, b);
+            REQUIRE(a.size() == b.size());
+            bool same = true;
+            for (std::size_t i = 0; i < a.size(); ++i)
+                same = same && a[i].position == b[i].position && a[i].width == b[i].width &&
+                       a[i].height == b[i].height && a[i].rotation == b[i].rotation && a[i].color == b[i].color &&
+                       a[i].definition == b[i].definition && a[i].slope == b[i].slope && a[i].cover == b[i].cover;
+            CHECK(same);
+        }
+    }
+    // Never started, and a zone that grows nothing.
+    Zone zone = bare;
+    ZoneFloraTask idle(&two);
+    CHECK(idle.finish(zone) == 0);
+    zone.terrain.clear();
+    ZoneFloraTask nothing(&two);
+    nothing.start(game, zone, dir.path(), true, land);
+    CHECK(nothing.finish(zone) == 0);
+    CHECK(zone.flora.empty());
+}
+
+TEST_CASE("zone flora: preparing a zone tells once when its land is final") {
+    Zone zone;
+    zone.name = "test";
+    zone.terrain.push_back(square("grass.bmp", 128.0f));
+    int calls = 0;
+    std::shared_ptr<const render::HorizonBuild> told;
+    render::ZoneRenderOptions options;
+    options.land_ready = [&](const std::shared_ptr<const render::HorizonBuild>& land) {
+        ++calls;
+        told = land;
+    };
+    const auto prepared = render::ZoneRenderer::prepare(zone, options, 8);
+    REQUIRE(prepared);
+    CHECK(calls == 1);
+    CHECK(told == render::ZoneRenderer::prepared_land(*prepared).build);
 }
 
 TEST_CASE("zone flora: extra ground past the zone (the land by its edge) grows as the zone's of its texture") {

@@ -26,6 +26,7 @@
 #include <stdexcept>
 #include <type_traits>
 #include <unordered_set>
+#include <utility>
 
 #include "assets/eqg_character.h"
 #include "assets/actor_model_hooks.h"
@@ -737,11 +738,13 @@ std::shared_ptr<const CharacterArchive> load_character_archive(const GameDir& ga
     for (const auto& member : out->archive->names()) {
         if (!member.ends_with(".wld")) continue;
         auto source = out->archive;
-        out->wlds.push_back(wld::WldFile::deferred([source, member, cache]() -> ImmutableFileBytes {
+        // Decoded again whenever its room is needed: the member is unpacked and hashed only the first time. The key
+        // stands for the bytes this archive's index was made from; a changed file is another archive, with its own.
+        out->wlds.push_back(wld::WldFile::deferred(stored_once(cache, [source, member] {
             auto bytes = source->read(member);
             if (!bytes) throw std::runtime_error("missing character WLD " + member);
-            return cache ? cache->store(std::move(*bytes)) : ImmutableFileBytes::owned(std::move(*bytes));
-        }, source->label() + ":" + member));
+            return std::move(*bytes);
+        }), source->label() + ":" + member));
     }
     return out;
 }
@@ -1219,6 +1222,25 @@ CharacterLibrary CharacterLibrary::load(const GameDir& game, std::string_view zo
 
 std::shared_ptr<const CharacterLibrary> CharacterArchiveCache::library_for_zone(const GameDir& game,
                                                                                std::string_view zone) {
+    auto prepared = std::exchange(prepared_, nullptr);
+    if (prepared && prepared_zone_ == lower(zone)) return prepared;
+    prepared.reset();
+    return make_library(game, zone);
+}
+
+std::shared_ptr<const CharacterLibrary> CharacterArchiveCache::prepare(const GameDir& game, std::string_view zone) {
+    drop_prepared();
+    prepared_ = make_library(game, zone);
+    prepared_zone_ = lower(zone);
+    return prepared_;
+}
+
+void CharacterArchiveCache::drop_prepared() {
+    prepared_.reset();
+}
+
+std::shared_ptr<const CharacterLibrary> CharacterArchiveCache::make_library(const GameDir& game,
+                                                                            std::string_view zone) {
     const core::profile::Zone timed("character archives");
     auto memory = [](std::string_view group, const auto& archives) {
         if (auto rss = platform::resident_memory())
@@ -1400,6 +1422,13 @@ std::shared_ptr<const CharacterModel> CharacterLibrary::model(std::string_view c
     wld::WldFile::ReadScope wld_reads;
     std::string code = upper(code_view);
     if (auto it = cache_.find(code); it != cache_.end()) {
+        if (it->second.ahead == Ahead::Unworn) {
+            it->second.ahead = Ahead::Worn;
+            if (shared_)
+                if (auto kept = shared_->models.find(code);
+                    kept != shared_->models.end() && kept->second.value == it->second.value)
+                    kept->second.used = shared_->generation();
+        }
         CharacterLookups::note(it->second.lookups);
         return it->second.value;
     }
@@ -1435,6 +1464,49 @@ std::shared_ptr<const CharacterModel> CharacterLibrary::model(std::string_view c
     }
     cache_.emplace(code, CachedModel{m, std::move(names)});
     return m;
+}
+
+void CharacterLibrary::build_ahead(std::string_view code_view) const {
+    Lock lock(*mutex_);
+    const std::string code = upper(code_view);
+    if (cache_.contains(code)) return;
+    // In the shared cache it stays as the last zone left it (0: made here) until a spawn asks.
+    std::uint64_t used = 0;
+    if (shared_)
+        if (auto it = shared_->models.find(code); it != shared_->models.end()) used = it->second.used;
+    const auto built = model(code);
+    if (shared_)
+        if (auto it = shared_->models.find(code); it != shared_->models.end() && it->second.value == built)
+            it->second.used = used;
+    cache_.at(code).ahead = Ahead::Unworn;
+}
+
+CharacterLibrary::AheadUse CharacterLibrary::finish_ahead() const {
+    Lock lock(*mutex_);
+    AheadUse out;
+    std::erase_if(cache_, [&](const auto& kv) {
+        const CachedModel& cached = kv.second;
+        if (cached.ahead == Ahead::Worn) ++out.worn;
+        if (cached.ahead != Ahead::Unworn) return false;
+        ++out.unworn;
+        if (shared_)
+            if (auto it = shared_->models.find(kv.first);
+                it != shared_->models.end() && it->second.used == 0 && it->second.value == cached.value) {
+                shared_->owners.erase(cached.value.get());
+                shared_->models.erase(it);
+            }
+        return true;
+    });
+    return out;
+}
+
+std::vector<std::string> CharacterLibrary::worn_models() const {
+    Lock lock(*mutex_);
+    std::vector<std::string> out;
+    for (const auto& [code, cached] : cache_)
+        if (cached.value && cached.ahead != Ahead::Unworn) out.push_back(code);
+    std::ranges::sort(out);
+    return out;
 }
 
 CharacterModel CharacterLibrary::build(std::string_view code_view) const {

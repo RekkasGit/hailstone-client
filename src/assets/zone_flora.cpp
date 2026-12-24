@@ -13,6 +13,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include "assets/flora.h"
 #include "assets/ground_refine.h"
@@ -1394,13 +1395,13 @@ std::optional<FloraDonor> open_flora_donor(const GameDir& game, std::string_view
     return out;
 }
 
-std::size_t add_zone_flora(const GameDir& game, Zone& zone, const std::filesystem::path& rules_dir, bool outdoor,
-                           const FloraExtraGround* extra) {
-    if (!zone.flora.empty()) return 0;
+std::optional<ZoneFlora> make_zone_flora(const GameDir& game, const Zone& zone, const std::filesystem::path& rules_dir,
+                                         bool outdoor, const FloraExtraGround* extra) {
+    if (!zone.flora.empty()) return std::nullopt;
     const core::profile::Zone timed("zone flora");
     std::string source;
     auto rules = load_zone_flora_rules(rules_dir, zone.name, outdoor, &source);
-    if (!rules) return 0;
+    if (!rules) return std::nullopt;
     // The lawn needs no donor; the other kinds do, and are left out (logged) when theirs is missing.
     FloraDonors donor;
     if (!rules->donors.empty()) {
@@ -1409,29 +1410,54 @@ std::size_t add_zone_flora(const GameDir& game, Zone& zone, const std::filesyste
     const bool lawn = std::any_of(rules->ground.begin(), rules->ground.end(), [](const auto& g) { return g.lawn; });
     if (!lawn && donor.definitions.empty()) {
         log::info("{}: zone flora: flora/{}.txt grows no lawn and no donor of it opens", zone.name, source);
-        return 0;
+        return std::nullopt;
     }
     const auto t0 = std::chrono::steady_clock::now();
     auto grower = std::make_shared<const ZoneFloraGrower>(zone, *rules, std::move(donor.definitions),
                                                           zone_ground_textures(zone), extra);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-    zone.flora = ZoneFlora{};
-    zone.flora.definitions = grower->definitions();
-    zone.flora.tile_size = kZoneFloraTile;
-    for (const auto& corner : grower->tiles()) zone.flora.tiles.push_back({corner, 0, 0});
-    zone.flora.donors = donor.archives;
-    const std::size_t tiles = grower->tiles().size();
-    if (tiles == 0) {
-        zone.flora = ZoneFlora{};
+    if (grower->tiles().empty()) {
         log::info("{}: zone flora: nothing grows by flora/{}.txt", zone.name, source);
-        return 0;
+        return std::nullopt;
     }
-    zone.flora.grower = std::move(grower);
     log::info("{}: zone flora: {} tiles ({} pieces of ground, level {}) may grow plants by flora/{}.txt ({}, {} donor "
               "archives); {} ms",
-              zone.name, tiles, zone.flora.grower->triangles(), zone.flora.grower->level(), source,
+              zone.name, grower->tiles().size(), grower->triangles(), grower->level(), source,
               lawn ? "a lawn" : "no lawn", donor.archives.size(), ms);
-    return tiles;
+    ZoneFlora flora;
+    flora.definitions = grower->definitions();
+    flora.tile_size = kZoneFloraTile;
+    for (const auto& corner : grower->tiles()) flora.tiles.push_back({corner, 0, 0});
+    flora.donors = std::move(donor.archives);
+    flora.grower = std::move(grower);
+    return flora;
+}
+
+std::size_t add_zone_flora(const GameDir& game, Zone& zone, const std::filesystem::path& rules_dir, bool outdoor,
+                           const FloraExtraGround* extra) {
+    auto flora = make_zone_flora(game, zone, rules_dir, outdoor, extra);
+    if (!flora) return 0;
+    zone.flora = std::move(*flora);
+    return zone.flora.tiles.size();
+}
+
+void ZoneFloraTask::start(const GameDir& game, const Zone& zone, std::filesystem::path rules_dir, bool outdoor,
+                          std::shared_ptr<const FloraExtraGround> extra) {
+    if (std::exchange(started_, true)) return;
+    auto work = [&game, &zone, &made = made_, rules_dir = std::move(rules_dir), outdoor, extra = std::move(extra)] {
+        made = make_zone_flora(game, zone, rules_dir, outdoor, extra.get());
+    };
+    if (pool_ && pool_->workers() > 0) task_ = pool_->run(std::move(work));
+    else later_ = std::move(work);
+}
+
+std::size_t ZoneFloraTask::finish(Zone& zone) {
+    task_.wait();
+    if (auto work = std::exchange(later_, nullptr)) work();
+    if (!made_) return 0;
+    zone.flora = std::move(*made_);
+    made_.reset();
+    return zone.flora.tiles.size();
 }
 
 } // namespace hailstone::assets

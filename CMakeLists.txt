@@ -172,6 +172,7 @@ add_library(hailstone_runtime SHARED
   src/assets/mesh_tangents.cpp
   src/assets/model_overrides.cpp
   src/assets/model_points.cpp
+  src/assets/models_ahead.cpp
   src/assets/object_animation.cpp
   src/assets/pfs.cpp
   src/assets/png_read.cpp
@@ -960,6 +961,8 @@ add_library(hailstone_engine STATIC
   src/app/spell_particles.cpp
   src/app/spell_bolts.cpp
   src/app/zone_particles.cpp
+  src/app/zone_ahead.cpp
+  src/app/zone_prepare.cpp
   src/app/switch_particles.cpp
   src/audio/codec_impl.cpp
   src/platform/audio_device.cpp
@@ -1884,6 +1887,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/animation_track_test.cpp
     tests/character_memory_test.cpp
     tests/character_share_test.cpp
+    tests/models_ahead_test.cpp
     tests/light_grid_test.cpp
     tests/actor_lamps_test.cpp
     tests/retire_queue_test.cpp
@@ -1916,6 +1920,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/ground_refine_test.cpp
     tests/mesh_tangents_test.cpp
     tests/zone_flora_test.cpp
+    tests/zone_ahead_test.cpp
+    tests/zone_prepare_test.cpp
     tests/client_info_commands_test.cpp
     tests/gameplay_commands_test.cpp
     tests/gameplay_candidates_test.cpp

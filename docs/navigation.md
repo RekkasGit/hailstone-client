@@ -219,6 +219,9 @@ up the ladders out of Qeynos's well, Oggok's water and Blackburrow's pool.
 
 At the zone-in: read from the zone's cache file when there is one, and built otherwise.
 
+- Reading it (or preparing the build) runs on a worker thread while the zone loads, right after the collision it is
+  made from (`Navigator::make_routes`), and is put in place before the load ends (`take_routes`). So whoever asks for a
+  path in the world finds the mesh as before.
 - `nav.prebuild=0` in `hailstone.ini` turns the build at the zone-in off. The mesh is then built when first wanted: a
   `/nav`, the overlay or the Navigation TLO's path questions.
 - The tiles are built on worker threads (`nav.threads`, default 2, at most 8), nearest the player first. A walk asked

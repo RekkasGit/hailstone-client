@@ -208,7 +208,6 @@ void prepare_zone_texture_levels(std::span<ZoneTextureImage> images, bool gpu_mi
     }
 }
 
-void ZoneRenderer::PreparedDeleter::operator()(Prepared* p) const { delete p; }
 
 ZoneRenderer::PreparedCounts ZoneRenderer::prepared_counts(const Prepared& p) {
     PreparedCounts counts{p.vertices.size(), p.indices.size(), p.instances.empty() ? 0 : p.instances.size() - 1,
@@ -432,10 +431,7 @@ ZoneRenderOptions with_ground_layers(ZoneRenderOptions options) {
 
 ZoneRenderer::ZoneRenderer(VkContext& vk, const assets::Zone& zone, const std::filesystem::path& shader_dir,
                            const ZoneRenderOptions& options)
-    : ZoneRenderer(vk, prepare(zone, with_ground_layers(options), vk.caps().max_sampled_images,
-                               texture_stream_limits(vk), zone_gpu_mips(vk),
-                               vk.scene_samples() == VK_SAMPLE_COUNT_1_BIT),
-                   shader_dir) {}
+    : ZoneRenderer(vk, prepare(zone, options, device_inputs(vk)), shader_dir) {}
 
 ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::filesystem::path& shader_dir)
     : ZoneRenderer(vk) {
@@ -622,11 +618,22 @@ ZoneRenderer::~ZoneRenderer() {
 ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const ZoneRenderOptions& options,
                                                 std::uint32_t max_images, ZoneStreamLimits limits, bool gpu_mips,
                                                 bool drop_empty_leaves) {
-    PreparedPtr prepared(new Prepared);
+    PreparedPtr prepared(new Prepared, {[](Prepared* p) { delete p; }});
     if (!build_zone(*prepared, zone, options, max_images, limits, drop_empty_leaves)) return nullptr;
     prepare_zone_texture_levels(prepared->images, gpu_mips);
     zone_build_mark("texture levels", prepared->started);
     return prepared;
+}
+
+ZoneRenderer::DeviceInputs ZoneRenderer::device_inputs(VkContext& vk) {
+    return {vk.caps().max_sampled_images, texture_stream_limits(vk), zone_gpu_mips(vk),
+            vk.scene_samples() == VK_SAMPLE_COUNT_1_BIT};
+}
+
+ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const ZoneRenderOptions& options,
+                                                const DeviceInputs& device) {
+    return prepare(zone, with_ground_layers(options), device.max_images, device.limits, device.gpu_mips,
+                   device.drop_empty_leaves);
 }
 
 void ZoneRenderer::prepare_light_grid(Prepared& prep, const assets::Zone& zone, bool shadow_keys) {

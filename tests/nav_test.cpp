@@ -19,6 +19,7 @@
 #include "assets/zone.h"
 #include "core/atomic_file.h"
 #include "core/log.h"
+#include "core/worker_pool.h"
 #include "game/collision.h"
 #include "game/doors.h"
 #include "game/coords.h"
@@ -1090,6 +1091,79 @@ TEST_CASE("nav: with prebuild, a zone with no cache starts building its mesh at 
         std::this_thread::yield();
     }
     CHECK(nav.status().mesh_complete);
+}
+
+TEST_CASE("nav: routes made on a worker thread are the ones made at once") {
+    test::ScratchDir dir("hailstone_nav_worker");
+    const NavHarness h;
+    core::WorkerPool pool(1);
+    std::string files[2];
+    std::vector<glm::vec3> paths[2];
+    for (const bool worker : {false, true})
+        for (const bool cached : {false, true}) { // the second time from the file the first one wrote
+            CAPTURE(worker);
+            CAPTURE(cached);
+            const std::filesystem::path file = dir.path() / (worker ? "worker.navmesh" : "direct.navmesh");
+            app::Navigator nav{app::Navigator::Env{.prebuild = true}};
+            if (worker) {
+                std::optional<app::Navigator::Routes> routes;
+                auto task = pool.run([&h, &routes, options = nav.route_options(file)] {
+                    routes = app::Navigator::make_routes(h.collision, nullptr, options);
+                });
+                task.wait();
+                REQUIRE(routes);
+                REQUIRE(routes->mesh);
+                CHECK(routes->mesh->from_cache() == cached);
+                CHECK(routes->mesh->complete() == cached); // nothing is built before the navigator takes it
+                CHECK(nav.status().tiles_total == 0);
+                nav.take_routes(h.collision, nullptr, std::move(*routes));
+            } else {
+                nav.zone_loaded(h.collision, nullptr, file);
+            }
+            CHECK(nav.status().tiles_total > 0);
+            CHECK(nav.zone_nav()->from_cache() == cached);
+            const auto start = std::chrono::steady_clock::now();
+            while (!nav.status().mesh_complete && std::chrono::steady_clock::now() - start < std::chrono::seconds(30)) {
+                nav.frame({.feet = {20, 20, 0}});
+                std::this_thread::yield();
+            }
+            REQUIRE(nav.status().mesh_complete);
+            const auto path = nav.plan_between({20, 20, 0}, {80, 20, 0});
+            REQUIRE(path);
+            CHECK(path->size() > 2); // round the wall
+            if (paths[worker].empty()) paths[worker] = *path;
+            CHECK(paths[worker] == *path);
+            // The last builder writes the file only after its tile counts as built, and not once the zone is left.
+            while (!std::filesystem::exists(file) && std::chrono::steady_clock::now() - start < std::chrono::seconds(30))
+                std::this_thread::yield();
+            nav.zone_unloaded();
+            files[worker] = read_text_file(file).value_or("");
+        }
+    CHECK_FALSE(files[0].empty());
+    CHECK(files[0] == files[1]);
+    CHECK(paths[0] == paths[1]);
+}
+
+TEST_CASE("nav: routes nobody takes, and routes not wanted yet") {
+    test::ScratchDir dir("hailstone_nav_untaken");
+    const NavHarness h;
+    core::WorkerPool pool(1);
+    {
+        // The zone is left while its routes are being made: the task ends before what it writes goes.
+        std::optional<app::Navigator::Routes> routes;
+        auto task = pool.run([&h, &routes, file = dir.path() / "left.navmesh"] {
+            routes = app::Navigator::make_routes(h.collision, nullptr, {.cache_file = file, .prebuild = true});
+        });
+    }
+    CHECK_FALSE(std::filesystem::exists(dir.path() / "left.navmesh"));
+    // nav.prebuild off and no file: made when a walk asks.
+    app::Navigator nav{app::Navigator::Env{}};
+    auto routes = app::Navigator::make_routes(h.collision, nullptr, nav.route_options(dir.path() / "none.navmesh"));
+    CHECK_FALSE(routes.mesh);
+    nav.take_routes(h.collision, nullptr, std::move(routes));
+    CHECK(nav.status().tiles_total == 0);
+    CHECK(nav.go_to_point({80, 20, 0}, 2.0f, "the far side", false).empty());
+    CHECK(nav.status().tiles_total > 0);
 }
 
 TEST_CASE("nav: a /nav walk stands a sitting player up, then walks") {

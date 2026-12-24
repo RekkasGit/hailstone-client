@@ -156,7 +156,7 @@ hailstone::game::SkyClock viewer_clock(const Options& opts) {
 }
 
 hailstone::game::SceneFogFrame viewer_environment(hailstone::game::SceneFog& scene_fog, float sky_hour,
-        const Options& opts, const std::optional<hailstone::assets::Zone>& zone,
+        const Options& opts, const std::unique_ptr<hailstone::assets::Zone>& zone,
         const hailstone::render::FlyCamera& camera, std::uint8_t& camera_region) {
     using namespace hailstone;
     game::SceneFogInput in;
@@ -189,8 +189,17 @@ hailstone::game::SceneLight viewer_light(const hailstone::game::ZoneFogInput& vi
     return game::compute_scene_light(light);
 }
 
+void log_zone_loaded(const hailstone::assets::Zone& zone, std::chrono::steady_clock::duration time) {
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(time);
+    hailstone::log::info("loaded {}: {} terrain meshes, {} objects, {} placements, {} lights in {} ms; bounds {:.0f} {:.0f} "
+                         "{:.0f} to {:.0f} {:.0f} {:.0f}",
+                         zone.name, zone.terrain.size(), zone.objects.size(), zone.placements.size(),
+                         zone.lights.size(), ms.count(), zone.bounds_min.x, zone.bounds_min.y, zone.bounds_min.z,
+                         zone.bounds_max.x, zone.bounds_max.y, zone.bounds_max.z);
+}
+
 int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& choice,
-                        std::optional<hailstone::assets::Zone>& zone, hailstone::platform::WindowDesc desc) {
+                        std::unique_ptr<hailstone::assets::Zone>& zone, hailstone::platform::WindowDesc desc) {
     using namespace hailstone;
     using Clock = std::chrono::steady_clock;
     platform::Window window(choice.window(desc));
@@ -545,23 +554,18 @@ int run_zone(Options& opts, render::RendererChoice& choice) {
     core::WorkerPool workers(opts.worker_threads < 0 ? core::default_worker_count()
                                                      : static_cast<unsigned>(opts.worker_threads));
     if (workers.workers() > 0) core::set_workers(&workers);
-    std::optional<assets::Zone> zone;
-    if (!opts.zone.empty()) {
-        if (opts.game_dir.empty()) throw std::runtime_error("--zone needs --game-dir or EQ_GAME_DIR");
+    std::unique_ptr<assets::Zone> zone;
+    if (!opts.zone.empty() && opts.game_dir.empty()) throw std::runtime_error("--zone needs --game-dir or EQ_GAME_DIR");
+    if (!opts.zone.empty() && choice.portable()) { // run_scene_viewer loads its own (app/zone_prepare.h)
         GameDir game = open_game_dir(opts.game_dir, opts.classic_dir);
         auto t0 = std::chrono::steady_clock::now();
-        zone = assets::load_zone(game, opts.zone);
+        zone = std::make_unique<assets::Zone>(assets::load_zone(game, opts.zone));
         if (!opts.no_smooth_ground) {
             const auto r = assets::refine_ground(*zone);
             log::info("smoothed ground: {} triangles drawn as {}, {} curved edges, at most {:.2f} units off",
                       r.ground_triangles, r.triangles, r.curved_edges, r.max_offset);
         }
-        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
-        log::info("loaded {}: {} terrain meshes, {} objects, {} placements, {} lights in {} ms; bounds {:.0f} {:.0f} "
-                  "{:.0f} to {:.0f} {:.0f} {:.0f}",
-                  zone->name, zone->terrain.size(), zone->objects.size(), zone->placements.size(),
-                  zone->lights.size(), ms.count(), zone->bounds_min.x, zone->bounds_min.y, zone->bounds_min.z,
-                  zone->bounds_max.x, zone->bounds_max.y, zone->bounds_max.z);
+        log_zone_loaded(*zone, std::chrono::steady_clock::now() - t0);
     }
 
     platform::WindowDesc window_desc;
