@@ -265,7 +265,8 @@ The client writes its files on one thread of their own (`core/file_writer.h`), n
 (`hailstone.ini`, the UI's ini files, the Lua UI's settings, `hotbuttons.ini`), the character's lists (the bank
 snapshot, kept items, notes, address books, map layers and zone links), the box status files and the logs (`/log`,
 the barter log, the chat history). A file is saved whole through a new file renamed over the old one, and not at
-all when it already holds that text; a save that fails is tried again a few times. Appended lines go out in a batch
+all when it already holds that text; a save that fails is tried again a few times (a script's `mq.pickle` until it is
+saved), but not once another client or program has changed the file since. Appended lines go out in a batch
 at most once a second. The writer combines queued saves of a file until an append, a close or a posted job
 comes between them.
 

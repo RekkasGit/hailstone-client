@@ -405,9 +405,12 @@ As MacroQuest's emulator build reads RoF2's links (eqlib's `ExtractLink` and `Pa
   client's file thread, so the script goes on without waiting for the disk. The file is replaced whole or not at all.
 - `dofile` and `loadfile` see the saved value at once, also after a restart of the script. `lfs`, `lsqlite3` and
   `mq.CreateTexture` wait for the script's saves still on their way. So do a script's start and the client's exit.
-- A write that fails later is tried again for about half a minute. While the client runs, the player gets a chat line at
-  the first failure and another when it is saved or given up (at exit only the log has it); the previous file then stays. Several saves of one file in a row may be
-  written as one, the latest. Avoid saving every frame.
+- A write that fails later is tried again until it is saved: a few times in the first half minute, then once a minute,
+  and a last time at the client's exit. The player gets a chat line at the first failure and another when it is saved
+  (at exit only the log has it). Until then the previous file stays.
+- Two clients may save the same file: the last save wins. A save that failed does not go over a file that another client
+  or program has changed since. It is dropped with a chat line, and `dofile` reads what the file holds now.
+- Several saves of one file in a row may be written as one, the latest. Avoid saving every frame.
 - Keys may be strings, booleans or finite numbers. Values may also be nested tables up to 64 levels including
   the outer table. Cycles, functions, threads, userdata and unsupported keys fail before writing. Shared tables
   reload as separate copies. Only stored fields are saved, without metatables.
