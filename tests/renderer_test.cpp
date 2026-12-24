@@ -2866,6 +2866,9 @@ TEST_CASE("Portable renderer zone: the light grid follows the zone's lights when
     lamps = scene.particle_lamps(1.0f);
     REQUIRE(lamps);
     CHECK(lamps->lights.size() == 2);
+    // The particles' lamp colours made again for both at the same strength (ParticleLight reads one for each light).
+    REQUIRE(lamps->linear.size() == 2);
+    CHECK(lamps->linear[1].x > lamps->linear[1].z);
     std::vector<Draw> draws{upload(renderer)};
     REQUIRE(renderer.present(64, 64, draws, clear, {}, nullptr, nullptr, nullptr, nullptr, z));
     REQUIRE(r.zone);

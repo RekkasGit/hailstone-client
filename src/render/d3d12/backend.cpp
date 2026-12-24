@@ -752,7 +752,7 @@ private:
     SkyPass sky_;
     Srv null_ao_{};
     void finish_scene(const Frame& frame, const Slot& slot, UINT samples, Srv depth);
-    UINT scene_samples(UINT request, bool modern);
+    UINT scene_samples(UINT request, bool modern, bool module_scene);
     void modern_targets(const Effects& effects, Slot& slot, bool atlas, bool reflects);
     void wait(UINT64 value);
     void recycle(UINT index) noexcept;
@@ -1428,9 +1428,11 @@ void Renderer::targets(UINT width, UINT height) {
     temporal_ = plan_.temporal;
 }
 
-UINT Renderer::scene_samples(UINT request, bool modern) {
-    // A login screen or a frame containing only ImGui needs no multisample targets.
-    if (batches_.empty() && water_.empty()) return 1;
+UINT Renderer::scene_samples(UINT request, bool modern, bool module_scene) {
+    // A login screen or a frame containing only ImGui needs no multisample targets. A frame whose scene the module
+    // draws all of itself (`module_scene`: its zone, characters, objects, plants, particles or rings, with no draws of
+    // the scene's own) is still a scene. batches_ is the last frame's here (prepare fills it after).
+    if (batches_.empty() && water_.empty() && !module_scene) return 1;
     const auto format = modern ? kHdr : kColor;
     const auto supported = modern ? pipelines_.surface.counts : pipelines_.classic.counts;
     for (const UINT count : {4u, 2u, 1u}) {
@@ -2564,7 +2566,10 @@ Status Renderer::submit(const Frame& frame) {
                            (actor_supported_ && frame.actors && frame.actors->part_count && frame.actors->mirror.count));
     atlas_ = frame.effects && (frame.effects->shadow_count || frame.effects->shadow_keep || actor_shadows);
     if (frame.effects) modern_targets(*frame.effects, slot, atlas_, reflects);
-    const UINT samples = scene_samples(plan_.temporal ? 1u : frame.msaa, frame.effects != nullptr);
+    const bool module_scene = (frame.zone && frame.zone->run_count) || (frame.actors && frame.actors->part_count) ||
+                              (frame.objects && frame.objects->part_count) || (frame.flora && frame.flora->draw_count) ||
+                              (frame.particles && frame.particles->stream_count) || (frame.rings && frame.rings->count);
+    const UINT samples = scene_samples(plan_.temporal ? 1u : frame.msaa, frame.effects != nullptr, module_scene);
     prepare_sky(frame, slot, samples);
     prepare(frame); // All internal texture uploads must precede borrowing draw resources.
     prepare_hud(frame);

@@ -6,7 +6,7 @@ void Renderer::prepare_flora(const Frame& frame, Slot& slot, UINT samples) {
     flora_ = nullptr;
     flora_drawn_ = false;
     const Flora* f = frame.flora;
-    if (!f || !f->draw_count || batches_.empty()) return;
+    if (!f || !f->draw_count) return; // with or without the scene's own draws, as the particles (prepare_particles)
     const bool modern = frame.effects != nullptr;
     for (UINT i = 0; i < f->draw_count; ++i)
         flora_pipelines_.ensure(device_.Get(), pipelines_, f->draws[i].lawn != 0, modern, samples);

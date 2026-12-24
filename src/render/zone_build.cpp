@@ -2242,6 +2242,10 @@ void build_zone_light_grid(ZoneBuild& prep, const assets::Zone& zone, bool shado
     auto& grid = prep.particle_lamps.grid;
     grid = build_light_grid(zone.lights);
     prep.particle_lamps.lights = zone.lights;
+    // Their colours at the next set_strength, even at the strength they had: a rebuild for changed lights
+    // (PortableZone::refresh_lights) keeps the old grid's, which would light by the old list.
+    prep.particle_lamps.linear.clear();
+    prep.particle_lamps.strength = 0.0f;
     prep.lamp_keys = shadow_keys ? point_shadow_keys(zone.lights) : std::vector<float>(zone.lights.size(), 0.0f);
     prep.lights = light_grid_lights(grid, zone.lights, prep.lamp_keys);
     pad_light_grid(grid);

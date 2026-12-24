@@ -16,7 +16,7 @@ void Renderer::prepare_rings(const Frame& frame, Slot& slot, UINT samples) {
     rings_ = nullptr;
     ring_snapshot_ = rings_drawn_ = ring_xray_ = false;
     const Rings* r = frame.rings;
-    if (!r || !r->count || batches_.empty()) return;
+    if (!r || !r->count) return; // with or without the scene's own draws, as the particles (prepare_particles)
     const bool modern = frame.effects != nullptr;
     filters_.ensure(device_.Get(), pipelines_, samples > 1 ? DepthCopyMs : DepthCopy);
     ring_pipelines_.ensure(device_.Get(), pipelines_, modern, samples, false);
