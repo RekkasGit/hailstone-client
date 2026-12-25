@@ -78,7 +78,9 @@ class LoginSceneGate {
 public:
     LoginSceneStep step(const LoginSceneWish& wish, bool ready, double now_seconds);
     void loaded(bool ok);
-    void device_lost(bool restart_requested, bool while_loading);
+    // `retained`: the renderer puts its objects back itself (Display::retains_resources), so a standing scene stays
+    // up through a restart and a first loss. True when nothing of the scene may stay: the caller unloads what is left.
+    bool device_lost(bool restart_requested, bool while_loading, bool retained);
     void gone(); // gone: unloaded by someone else
     bool shown(const LoginSceneWish& wish) const;
     // The login card stands at the left: the option is on, a row is picked, not the first-start setup or a test

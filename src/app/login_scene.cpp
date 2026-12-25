@@ -216,27 +216,31 @@ void LoginSceneGate::loaded(bool ok) {
     timer_armed_ = false;
 }
 
-void LoginSceneGate::device_lost(bool restart_requested, bool while_loading) {
-    if (state_ == State::Off) return;
+bool LoginSceneGate::device_lost(bool restart_requested, bool while_loading, bool retained) {
+    if (state_ == State::Off) return true;
+    const bool stands = retained && state_ == State::Loaded && !while_loading;
     loading_ = false;
     timer_armed_ = false;
     if (restart_requested) {
+        if (stands) return false;
         state_ = State::Off;
-        return;
+        return true;
     }
     if (while_loading) {
         failed_ = std::make_pair(server_, scene_);
         standing_losses_ = 0;
         state_ = State::Off;
-        return;
+        return true;
     }
     if (state_ == State::Preparing) {
         state_ = State::Off;
-        return;
+        return true;
     }
     ++standing_losses_;
     if (standing_losses_ >= 2) failed_ = std::make_pair(server_, scene_);
+    else if (stands) return false;
     state_ = State::Off;
+    return true;
 }
 
 void LoginSceneGate::gone() {

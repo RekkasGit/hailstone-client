@@ -119,7 +119,8 @@ void ClientApp::rebuild_device(const std::string& zone_name, bool all_art, rende
                                DeviceLossAction action) {
     // The login screen's scene: a requested renderer restart is no loss, and a loss while its Load ran keeps that
     // server failed instead of retrying it. It comes back through the gate when it may.
-    login_scene_gate_.device_lost(display_.restart_requested(), login_scene_load_in_progress_);
+    const bool drop_scene = login_scene_gate_.device_lost(display_.restart_requested(), login_scene_load_in_progress_,
+                                                          display_.retains_resources());
     login_scene_load_in_progress_ = false;
     // Read before the teardown: only Options > Graphics' Apply on a healthy device drained on purpose skips the
     // random wait (app/device_loss.h: recovery_waits). A real loss during it waits again.
@@ -185,6 +186,9 @@ void ClientApp::rebuild_device(const std::string& zone_name, bool all_art, rende
                                  std::to_string(DeviceLossPolicy::kRetryFor.count()) + " seconds: " + last_error);
     addon_admission_.renderer_rebuilt();
     log::info("GPU recovery: {} ready", display_.gpu_description());
+    // A renderer that puts its objects back brings the scene's back too, wanted or not. Before the returns below: a
+    // loss there finds the gate off and nothing of the scene loaded.
+    if (drop_scene) drop_login_scene();
 
     // The context's settings, the UI's backend and the renderers, as at start.
     if (!render::build_for_device(display_, "recovery scene options", [&] {

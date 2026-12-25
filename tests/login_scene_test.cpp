@@ -677,7 +677,7 @@ TEST_CASE("login scene gate: device loss and gone") {
         app::LoginSceneGate gate;
         prepare_gate(gate, wish, 10.0);
         CHECK(gate.step(wish, true, 11.0) == app::LoginSceneStep::Load);
-        gate.device_lost(true, true);
+        CHECK(gate.device_lost(true, true, false));
         CHECK_FALSE(gate.shown(wish));
         CHECK(gate.step(wish, true, 12.0) == app::LoginSceneStep::None);
         CHECK(gate.step(wish, true, 12.25) == app::LoginSceneStep::Prepare);
@@ -685,7 +685,7 @@ TEST_CASE("login scene gate: device loss and gone") {
     {
         app::LoginSceneGate gate;
         load_gate(gate, wish, 10.0);
-        gate.device_lost(true, false);
+        CHECK(gate.device_lost(true, false, false));
         CHECK_FALSE(gate.shown(wish));
         CHECK(gate.step(wish, true, 12.0) == app::LoginSceneStep::None);
         CHECK(gate.step(wish, true, 12.25) == app::LoginSceneStep::Prepare);
@@ -695,7 +695,7 @@ TEST_CASE("login scene gate: device loss and gone") {
         app::LoginSceneGate gate;
         prepare_gate(gate, wish, 10.0);
         REQUIRE(gate.step(wish, true, 11.0) == app::LoginSceneStep::Load);
-        gate.device_lost(false, true);
+        CHECK(gate.device_lost(false, true, false));
         CHECK(gate.step(wish, true, 12.0) == app::LoginSceneStep::None);
         CHECK(gate.step(wish, true, 13.0) == app::LoginSceneStep::None);
         auto other = wish;
@@ -707,21 +707,47 @@ TEST_CASE("login scene gate: device loss and gone") {
     {
         app::LoginSceneGate gate;
         load_gate(gate, wish, 10.0);
-        gate.device_lost(false, false);
+        CHECK(gate.device_lost(false, false, false));
         CHECK_FALSE(gate.shown(wish));
         CHECK(gate.step(wish, true, 12.0) == app::LoginSceneStep::None);
         CHECK(gate.step(wish, true, 12.25) == app::LoginSceneStep::Prepare);
         REQUIRE(gate.step(wish, true, 12.25) == app::LoginSceneStep::Load);
         gate.loaded(true);
-        gate.device_lost(false, false);
+        CHECK(gate.device_lost(false, false, false));
         CHECK(gate.step(wish, true, 13.0) == app::LoginSceneStep::None);
         CHECK(gate.step(wish, true, 14.0) == app::LoginSceneStep::None);
+    }
+    // A renderer that keeps its objects: the scene stands through a restart and the first loss. The second one fails
+    // it, and the caller is told to unload it, also when the gate is off by then.
+    {
+        app::LoginSceneGate gate;
+        load_gate(gate, wish, 10.0);
+        CHECK_FALSE(gate.device_lost(true, false, true));
+        CHECK(gate.shown(wish));
+        CHECK_FALSE(gate.device_lost(false, false, true));
+        CHECK(gate.shown(wish));
+        CHECK(gate.step(wish, true, 12.0) == app::LoginSceneStep::None);
+        CHECK(gate.device_lost(false, false, true));
+        CHECK_FALSE(gate.shown(wish));
+        CHECK_FALSE(gate.side(wish));
+        CHECK(gate.device_lost(false, false, true));
+        CHECK(gate.step(wish, true, 13.0) == app::LoginSceneStep::None);
+        CHECK(gate.step(wish, true, 14.0) == app::LoginSceneStep::None);
+    }
+    // One lost while it loads is half made: it does not stand there either.
+    {
+        app::LoginSceneGate gate;
+        prepare_gate(gate, wish, 10.0);
+        REQUIRE(gate.step(wish, true, 11.0) == app::LoginSceneStep::Load);
+        CHECK(gate.device_lost(false, true, true));
+        CHECK(gate.step(wish, true, 12.0) == app::LoginSceneStep::None);
+        CHECK(gate.step(wish, true, 13.0) == app::LoginSceneStep::None);
     }
     // A real loss during Preparing, before anything is loading, is not a failure.
     {
         app::LoginSceneGate gate;
         prepare_gate(gate, wish, 10.0);
-        gate.device_lost(false, false);
+        CHECK(gate.device_lost(false, false, false));
         CHECK(gate.step(wish, true, 12.0) == app::LoginSceneStep::None);
         CHECK(gate.step(wish, true, 12.25) == app::LoginSceneStep::Prepare);
     }
@@ -744,12 +770,12 @@ TEST_CASE("login scene gate: device loss and gone") {
         auto second = wish;
         second.server = "second";
         load_gate(gate, first, 10.0);
-        gate.device_lost(false, false);
+        CHECK(gate.device_lost(false, false, false));
         CHECK(gate.step(second, true, 12.0) == app::LoginSceneStep::None);
         CHECK(gate.step(second, true, 12.25) == app::LoginSceneStep::Prepare);
         REQUIRE(gate.step(second, true, 12.25) == app::LoginSceneStep::Load);
         gate.loaded(true);
-        gate.device_lost(false, false);
+        CHECK(gate.device_lost(false, false, false));
         CHECK(gate.step(second, true, 13.0) == app::LoginSceneStep::None);
         CHECK(gate.step(second, true, 13.25) == app::LoginSceneStep::Prepare);
     }

@@ -2551,7 +2551,8 @@ card. The camera (`game/login_scene_camera.h`) frames the whole model within the
   option is toggled or another server or scene is picked.
 - While boxes of a set start or run from this window (`login_view_.box_launching`), the scene stays away and leaves
   the GPU to them.
-- After a lost device the scene is prepared again. A second loss, or one during the load, counts as a failure.
+- After a lost device the scene is prepared again; with a renderer that puts its objects back itself (OpenGL, Direct3D
+  12, Metal) it stays loaded. A second loss, or one during the load, counts as a failure, and the scene is unloaded.
 - Leaving the login screen always unloads it: neither character select nor a zone takes it over.
 
 #### Loading screen: settling behind it
