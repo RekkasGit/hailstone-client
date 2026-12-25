@@ -1153,7 +1153,10 @@ bool AddonManager::set_enabled(std::string_view name, bool on) {
     if (moving()) return false;
     if (!set_addon_enabled(env_.data_dir, name, on)) return false;
     Changing lock(*this);
-    if (AddonStatus* r = row(name)) r->addon.enabled = on;
+    if (AddonStatus* r = row(name)) {
+        if (addon_managed(r->addon)) r->addon.enabled = on;
+        else r->addon.switched_off = !on;
+    }
     ++status_.serial;
     return true;
 }

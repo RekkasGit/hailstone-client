@@ -654,7 +654,7 @@ LoginAction addons_window(AddonsView& a, bool busy, bool* open, bool review_pend
         ImGui::SeparatorText(title.c_str());
         for (const auto& r : a.rows) {
             if (r.group != group) continue;
-            ImGui::PushID((group + ":" + r.name).c_str());
+            ImGui::PushID((group + ":" + r.kind + ":" + r.name).c_str());
             const bool removal = !r.removal_reason.empty();
             const bool pending_removal = removal && !r.removal_kept;
             const std::string kind = r.managed && r.kind != "hosted" ? std::string("add-on") : r.kind;
@@ -688,20 +688,22 @@ LoginAction addons_window(AddonsView& a, bool busy, bool* open, bool review_pend
                 }
                 if (!r.modified.empty()) ImGui::TextDisabled("Changed by you: %zu file(s)", r.modified.size());
                 if (!r.note.empty()) ImGui::TextWrapped("%s", r.note.c_str());
-                if (r.group == "installed") {
-                    if (r.managed) {
-                        bool enabled = r.enabled;
-                        ImGui::BeginDisabled(busy);
-                        if (ImGui::Checkbox("Enabled", &enabled)) {
-                            a.choice = r.name;
-                            a.choice_on = enabled;
-                            action = LoginAction::AddonEnabled;
-                        }
-                        ImGui::EndDisabled();
+                if (r.switchable) {
+                    bool enabled = r.enabled;
+                    ImGui::BeginDisabled(busy);
+                    if (ImGui::Checkbox("Enabled", &enabled)) {
+                        a.choice = addon_row_key(r);
+                        a.choice_on = enabled;
+                        action = LoginAction::AddonEnabled;
+                    }
+                    ImGui::EndDisabled();
+                    if (r.required_here) ImGui::TextWrapped("The server you picked requires this add-on.");
+                    if (r.managed)
                         ImGui::TextDisabled("%s", r.kind == "hosted"
                                                       ? "Its plugin may load it when this server allows it."
                                                       : "Starts automatically when this server allows it.");
-                    }
+                }
+                if (r.group == "installed") {
                     bool on = r.auto_update;
                     if (ImGui::Checkbox("Update by itself", &on)) {
                         a.choice = r.name;

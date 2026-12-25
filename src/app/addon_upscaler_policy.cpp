@@ -4,6 +4,8 @@
 #include <format>
 
 #include "core/ascii_case.h"
+#include "render/temporal.h"
+#include "render/upscaler_provider.h"
 
 namespace hailstone::app {
 
@@ -25,6 +27,21 @@ bool loaded_files_match(const InstalledAddon& addon, const std::filesystem::path
 }
 
 } // namespace
+
+std::string upscaler_setting_when_on(std::string_view setting, const AddonSwitches& off) {
+    if (render::upscaler_provider_name_ok(setting) && off.off(AddonKind::Upscaler, setting)) {
+        // The renderer's own fallback for a provider that is not there (render::provider_fallback, as
+        // render/vk_context.cpp takes it): the best built-in upscaler, FSR 3.1, which the renderer makes TAA where
+        // the GPU lacks it. Frame generation then runs as it does with a missing provider.
+        return std::string(render::upscaler_name(render::provider_fallback(false, true)));
+    }
+    return std::string(setting);
+}
+
+std::vector<std::string> upscaler_providers_on(std::vector<std::string> names, const AddonSwitches& off) {
+    std::erase_if(names, [&](const std::string& p) { return off.off(AddonKind::Upscaler, p); });
+    return names;
+}
 
 std::string addon_upscaler_problem(const plugin::AddonRules& rules, const AddonRegistry& registry,
                                   std::string_view active_name, const std::filesystem::path& loaded_folder) {

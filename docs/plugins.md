@@ -165,6 +165,7 @@ Without a pack window (`hs.ReplaceWindow("PluginConsent")`) the client draws its
   default; a Lua plugin is usually one). The Scripts window's Autorun is the same for one character.
 - `hailstone.ini`: `plugins.autoload = *` (the default) loads every allowed plugin of yours at the zone-in; a
   comma-separated list loads only those, an empty value none. The server's own load regardless, once you allowed them.
+  A script or plugin you switched off in My add-ons (docs/addons.md "Switches") is not loaded by these, nor by `/plugin load` or `/lua run`. The server's own plugins have no switch.
 - A refused action prints `[MQ] myscript: /cast needs the server's 'actions' permission`. Your own typing is never
   limited.
 

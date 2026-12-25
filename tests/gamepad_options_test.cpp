@@ -292,6 +292,24 @@ TEST_CASE("UI packs (gamepad): Options > Display has the frame caps, resolution,
     CHECK(f.no_errors());
 }
 
+TEST_CASE("UI packs (gamepad): Options > Display says Texture Studio is switched off in Add-ons") {
+    PackFixture f({{"options.section", "Display"}});
+    f.options = {{"window_mode", 0}, {"resolution", 0}, {"renderer", 0}, {"max_fps", 0}, {"background_fps", 0}, {"fov", 63},
+                 {"font_face", 0}, {"spell_particles_self", 3}, {"brightness", 14}, {"contrast", 10}, {"gamma", 8},
+                 {"distance_blur", 1}, {"bloom", 10}, {"tonemap", 0}, {"exposure", 10}, {"upscaler", 0},
+                 {"texture_studio", 2}};
+    f.choices = {{"renderer", {"Vulkan", "OpenGL"}}, {"resolution", {"1280x720", "1920x1080"}}, {"font_face", {"Default", "Sans"}}};
+    auto& s = *f.s;
+    s.api.show("OptionsWindow", true);
+    s.frames(3);
+    REQUIRE(f.no_errors());
+    f.wheel(-20); // (the last rows, the Texture Studio row among them)
+    s.frames(2);
+    CHECK(f.drew("Switched off in Add-ons: switch it on there"));
+    CHECK_FALSE(f.drew("Press A to start it"));
+    CHECK(f.no_errors());
+}
+
 TEST_CASE("UI packs (gamepad): Options > Display steps the animation pack, from hailstone.ini's own list too") {
     PackFixture f({{"options.section", "Display"}});
     f.options = {{"animation_pack", -1}};

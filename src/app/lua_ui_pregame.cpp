@@ -334,6 +334,8 @@ void emit_addons(Out& o, const ui::AddonsView& a) {
         o.boolean("autoUpdate", r.auto_update);
         o.boolean("managed", r.managed);
         o.boolean("enabled", r.enabled);
+        o.boolean("switchable", r.switchable);
+        o.boolean("requiredHere", r.required_here);
         o.boolean("signed", r.signed_);
         o.boolean("canUpdate", r.can_update);
         o.boolean("canRemove", r.can_remove);
@@ -420,7 +422,7 @@ void emit_server_index(Out& o, const ui::ServerIndexView& si) {
 const ui::AddonRowView* addon_row(const ui::AddonsView& a, std::string_view name) {
     const ui::AddonRowView* found = nullptr;
     for (const auto& r : a.rows)
-        if (r.name == name && (!found || r.group == "installed")) found = &r;
+        if ((r.name == name || addon_row_key(r) == name) && (!found || r.group == "installed")) found = &r;
     return found;
 }
 
@@ -639,6 +641,9 @@ void emit_login(Out& o, const ui::LoginView& v) {
 //   addons (docs/addons.md): open (the panel shown: hs.LoginSet "addonsOpen"), available (links can be installed;
 //     else whyOff says why), link, inspecting, moving (files being installed or removed: Remove and the switches
 //     wait), status, pendingNotice (a login notification, "" when hidden),
+//     rows {... enabled (the switch's state; true for a row with no switch), switchable (the Enabled switch can be
+//       used: LoginDo "addonEnabled", name or "manual:<kind>:<name>" for a manual row, on), requiredHere (the picked
+//       server requires it: warn before switching it off), managed (an autoload script or a hosted add-on)},
 //     server (the picked server's name), suggestions {name ("" a server's suggestion), source, text, fromServer,
 //       required} (the picked server's offered add-ons: docs/addons.md "Suggested add-ons"),
 //     offer {name, title (the name players see beside name, "" none), kind, version, author, description, source,
@@ -1123,8 +1128,7 @@ int LoginDo(lua_State* L) {
             ok = row && row->group == "installed" && row->can_remove && !v.busy && !a.moving;
             if (ok) action = A::AddonRemove;
         } else if (what == "addonEnabled") {
-            ok = row && row->group == "installed" && row->managed && !v.busy && !a.moving &&
-                 lua_type(L, 3) == LUA_TBOOLEAN;
+            ok = row && row->switchable && !v.busy && !a.moving && lua_type(L, 3) == LUA_TBOOLEAN;
             if (ok) {
                 a.choice_on = lua_toboolean(L, 3) != 0;
                 action = A::AddonEnabled;

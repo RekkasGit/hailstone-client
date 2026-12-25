@@ -366,7 +366,8 @@ void ClientApp::refresh_ui_packs(bool force) {
     std::map<std::string, std::pair<std::string, std::string>, std::less<>> generations;
     const auto installed_addons = read_installed_addons(platform::data_dir());
     for (const auto& addon : installed_addons) {
-        if (addon.kind != AddonKind::Ui) continue;
+        // A UI pack switched off is not listed: a chosen one falls back to the default, and its saved choice stays.
+        if (addon.kind != AddonKind::Ui || !addon_enabled(addon)) continue;
         installed.push_back(addon.name);
         Sha256 generation;
         generation.update(addon.version);

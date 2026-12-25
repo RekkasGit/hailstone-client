@@ -155,7 +155,14 @@ struct AddonRowView {
     std::string folder;       // its folder or file, to open
     bool managed = false;    // installed Lua addon whose lifecycle the add-on manager owns
     bool enabled = false;    // the player's activation choice, separate from automatic updates
+    bool switchable = false;   // the Enabled switch can be used (an installed add-on, a manual one; not a server's)
+    bool required_here = false; // the picked server requires this add-on: warn before switching it off
 };
+// The key a row answers to in LoginDo (addonEnabled and the other add-on actions): its name, or for a manual row
+// "manual:<kind>:<name>", since a manual script and a plugin may share a name.
+inline std::string addon_row_key(const AddonRowView& r) {
+    return r.group == "manual" ? "manual:" + r.kind + ":" + r.name : r.name;
+}
 // An add-on of the add-on index, in the store (docs/addons.md "Finding add-ons"): what its manifest says, and what the
 // player can do with it.
 struct AddonStoreItemView {

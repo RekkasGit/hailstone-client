@@ -2067,17 +2067,20 @@ local function addonActions(r, back)
   if r.canStart then
     items[#items + 1] = { label = "Start", sub = "It opens a window of its own", fn = function() API.pregame.LoginDo("addonStart", r.name) end }
   end
+  if r.switchable then
+    local key = r.group == "manual" and ("manual:" .. r.kind .. ":" .. r.name) or r.name
+    local sub = r.managed and (r.kind == "hosted" and "Its plugin may load it when enabled and allowed by this server"
+      or "Runs automatically when enabled and allowed by this server")
+      or "Not loaded while disabled"
+    if r.requiredHere then sub = "The server you picked requires this add-on. " .. sub end
+    items[#items + 1] = { label = r.enabled and "Disable add-on" or "Enable add-on", sub = sub,
+      fn = function() API.pregame.LoginDo("addonEnabled", key, not r.enabled) end }
+  end
   if r.group == "installed" then
     if r.canUpdate then
       local what = r.state == "approval" and "Approve and update" or r.state == "modified" and "Update anyway"
         or r.state == "failed" and "Try again" or "Update"
       items[#items + 1] = { label = what, sub = r.stateText, fn = function() API.pregame.LoginDo("addonUpdate", r.name) end }
-    end
-    if r.managed then
-      items[#items + 1] = { label = r.enabled and "Disable add-on" or "Enable add-on",
-        sub = r.kind == "hosted" and "Its plugin may load it when enabled and allowed by this server"
-          or "Runs automatically when enabled and allowed by this server",
-        fn = function() API.pregame.LoginDo("addonEnabled", r.name, not r.enabled) end }
     end
     items[#items + 1] = { label = r.autoUpdate and "Stop updating by itself" or "Update by itself",
       sub = "Newer versions that ask for nothing more install at start",

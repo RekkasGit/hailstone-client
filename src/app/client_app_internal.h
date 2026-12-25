@@ -28,6 +28,7 @@
 #include "render/scene_recorder.h"
 #include "app/addon_manager.h"
 #include "app/addon_requirements.h"
+#include "app/addon_upscaler_policy.h"
 #include "app/addon_suggest.h"
 #include "app/server_finder.h"
 #include "app/ability_bulk.h"
@@ -282,7 +283,8 @@ inline std::string start_upscaler_setting(const ClientOptions& o, const Config& 
     auto setting = c.get_string("display.upscaler", "off");
     for (const auto& [key, value] : o.display_settings)
         if (key == "display.upscaler") setting = value;
-    return setting;
+    // An upscaler the player switched off starts as the renderer's fallback for a missing one (app/addon_upscaler_policy.h).
+    return upscaler_setting_when_on(setting, addon_switches(platform::data_dir(), read_installed_addons(platform::data_dir())));
 }
 
 enum class Screen { Login, Servers, Characters, Create, Loading, InGame };
@@ -348,6 +350,7 @@ public:
         if (!display_.portable()) display_.screenshot_generated(options.screenshot_generated);
         apply_window_icon(window_);
         shader_dir_ = platform::shaders_dir();
+        addon_switches_ = addon_switches(platform::data_dir(), read_installed_addons(platform::data_dir()));
         // A box set's other windows keep their window's mode, size and place per character, never in hailstone.ini
         // (core/config.h set_display_per_character; apply_character_window).
         config_.set_display_per_character(opts_.box_child);
@@ -2153,14 +2156,24 @@ private:
     DeviceLossPolicy renderer_restarts_;
     DeviceLossPolicy device_loss_; // recover_device: when to give up
     bool safe_graphics_ = false;   // recover_device: frame generation and upscalers off after a second lost device
-    // The upscaler providers installed (render/upscaler_provider.h installed_upscaler_providers): the Options window
-    // asks every frame it is open, so the folder is listed once and again only after the add-on manager changed
-    // something (update_addons).
+    // The upscaler providers installed (render/upscaler_provider.h installed_upscaler_providers) and not switched off:
+    // the Options window asks every frame it is open, so the folder is listed once and again only after the add-on
+    // manager changed something (update_addons).
     const std::vector<std::string>& upscaler_providers() const {
-        if (!upscaler_providers_) upscaler_providers_ = render::installed_upscaler_providers(platform::upscalers_dir());
+        if (!upscaler_providers_)
+            upscaler_providers_ = upscaler_providers_on(render::installed_upscaler_providers(platform::upscalers_dir()),
+                                                        addon_switches_);
         return *upscaler_providers_;
     }
     mutable std::optional<std::vector<std::string>> upscaler_providers_;
+    // The player's switches of every add-on (core/addon_switch.h): read at start and with the add-on list (update_addons).
+    AddonSwitches addon_switches_;
+    // An animation pack folder (animations/<name>) the player switched off: it is not offered and loads nothing.
+    bool animation_pack_switched_off(const std::filesystem::path& folder) const;
+    // The animation packs Options offers: the folders of animations/ that are not switched off, sorted.
+    std::vector<std::string> animation_pack_choices() const;
+    // display.animation_packs' packs that are switched on, and the sealed keys of the installed ones, set again.
+    void apply_animation_packs();
     // /face: MQ's heading, degrees clockwise from north.
     void face_degrees(double degrees);
     // /keypress: a key command by name, tapped (0), held (1) or let go (2); false for an unknown name.

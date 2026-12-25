@@ -238,6 +238,23 @@ TEST_CASE("addon_install: an animation pack installs into animations/, its key k
     REQUIRE(keys.size() == 1);
     CHECK(keys[0].first == folder);
     CHECK(keys[0].second == *parsed->pack_key);
+    // Switched off: no key, the switch kept over an update, and the key back when switched on.
+    REQUIRE(set_addon_enabled(dir.path(), "moves", false));
+    CHECK(installed_animation_pack_keys(dir.path()).empty());
+    // The package is unpacked again: an apply moves the staged files into place, so each apply needs its own.
+    files = unpack(dir.path(), *parsed,
+                   {{"DAM.hsglb", "sealed"}, {"DAM.ini", "[L01]\ndefault -> L01\n"}, {"DAF.glb", "plain"},
+                    {"pack.ini", "title Moves\n"}, {"LICENSE", "fixture licence"}},
+                   &why);
+    REQUIRE_MESSAGE(files, why);
+    installed = record(*parsed, *files);
+    installed.caps = 0;
+    installed.pack_key = parsed->pack_key;
+    REQUIRE_MESSAGE(apply_addon(dir.path(), installed, &why), why);
+    CHECK_FALSE(addon_enabled(read_installed_addons(dir.path()).front()));
+    CHECK(installed_animation_pack_keys(dir.path()).empty());
+    REQUIRE(set_addon_enabled(dir.path(), "moves", true));
+    CHECK(installed_animation_pack_keys(dir.path()).size() == 1);
     CHECK(addon_owns_folder(dir.path(), "animations/moves"));
     CHECK_FALSE(addon_name_taken(dir.path(), {}, AddonKind::Animation, "moves").empty());
     REQUIRE_MESSAGE(remove_addon(dir.path(), "moves", &why), why);
@@ -885,6 +902,29 @@ TEST_CASE("addon_install: installed.txt reads back, a damaged record is taken fr
     CHECK_FALSE(r.unreadable[1].kind);
     CHECK_FALSE(write_installed_addons(dir.path(), {}));
     CHECK(read_installed_addons(dir.path()).empty());
+}
+
+TEST_CASE("addon_install: an update keeps an ordinary add-on's switch, and a fresh install drops a stale manual line of its name") {
+    test::ScratchDir dir("addon_install_switch");
+    REQUIRE(set_manual_addon_enabled(dir.path(), AddonKind::Script, "Sw", false));
+    install_script(dir.path(), "Sw", "1.0.0", {{"init.lua", "print('one')\n"}});
+    auto all = read_installed_addons(dir.path());
+    REQUIRE(all.size() == 1);
+    CHECK(addon_enabled(all[0])); // the stale line does not switch the new one off
+    CHECK_FALSE(addon_switches(dir.path(), all).off(AddonKind::Script, "Sw"));
+
+    REQUIRE(set_addon_enabled(dir.path(), "Sw", false));
+    install_script(dir.path(), "Sw", "1.1.0", {{"init.lua", "print('two')\n"}});
+    all = read_installed_addons(dir.path());
+    REQUIRE(all.size() == 1);
+    CHECK(all[0].version == "1.1.0");
+    CHECK_FALSE(addon_enabled(all[0])); // the update keeps the player's switch
+
+    // The fresh install dropped the stale line itself (addon_switches would skip it while the add-on is installed
+    // anyway), so it stays gone once the add-on is removed.
+    std::string error;
+    REQUIRE(remove_addon(dir.path(), "Sw", &error));
+    CHECK_FALSE(addon_switches(dir.path(), {}).off(AddonKind::Script, "Sw"));
 }
 
 TEST_CASE("addon_install: names that are taken") {

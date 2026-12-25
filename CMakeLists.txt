@@ -2373,6 +2373,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/addon_tool_test.cpp
     tests/addon_upscaler_test.cpp
     tests/addon_hosted_test.cpp
+    tests/addon_switch_test.cpp
   )
   target_include_directories(hailstone_tests PRIVATE tests sdk)
   add_library(hailstone_fixture SHARED tests/renderer_module_fixture.cpp)

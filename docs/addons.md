@@ -125,6 +125,49 @@ files owned by the add-on. The player's own files in its folder stay.
 comes: one removed meanwhile is left alone; one whose auto-update was switched off is offered, not taken, also when
 its download is already under way. An update keeps the auto-update switch as it is at install time.
 
+## Switches
+
+Every installed add-on has an **Enabled** switch in **My add-ons**. On means it may run. An update keeps the player's
+choice; a removal and a fresh install start on. A manual add-on (one the player put in its own folder, below) has one too.
+
+- **An autoload script and a hosted add-on** keep their switch as `enabled` in installed.txt, as before. Off, the script
+  does not start by any route (autorun, `scripts.autoload`, `/lua run`, the Scripts window, the hs API), and says so:
+  "it is switched off in Add-ons". An ordinary script that is on and becomes autoload in an update starts off, because
+  its switch becomes `enabled`; the player switches it on again in My add-ons.
+- **A plugin** is not loaded by the rules or by `/plugin load` while it is off. Loaded when it is switched off, it is
+  unloaded at once.
+- **A tool** cannot be started while it is off: its Start is not offered, and the start itself refuses it, whichever
+  button asks. The Texture Studio button in Options shows "Texture Studio is switched off in Add-ons" instead of its
+  button.
+- **An upscaler** is not offered in Options' Upscaler choices and is not loaded at start. A saved choice of it stays
+  in hailstone.ini: while it is off the client uses the renderer's fallback for a missing upscaler (FSR 3.1, or TAA
+  where the GPU lacks it), and switching it on again brings the choice back. An upscaler that is running stays loaded
+  until the next start or Apply. When the switch of the chosen upscaler changes what is loaded, on or off, the status
+  line says "It takes effect at the next start or on Apply."
+- **A UI pack** is not in the interface list while it is off. A chosen one falls back to the default interface and the
+  saved choice stays. Switching it off takes effect as choosing
+  another does; a pack that is off at start is not loaded.
+- **An animation pack** is not offered in Options' Animation pack choice and its clips are not used while it is off
+  (its sealed files are not opened). A saved choice of it stays; switching it on again brings it back.
+- **A manual add-on** (a script, plugin or upscaler in the player's own folders) keeps its switch in
+  `addons/switched-off.txt` in the data folder: a comment header, then one `<kind> <name>` line per add-on switched
+  off. A missing or unreadable line means on. A line whose name an installed add-on of that kind has is ignored. A UI
+  pack or animation pack the player put in by hand is not listed there and has no switch.
+- **A server's add-on** never has a switch.
+
+In installed.txt an ordinary record has `off 1` only while it is switched off; a record without that line is on. So an
+older `enabled 0` on a plugin, upscaler, tool, UI pack or animation pack does not switch it off. `enabled` stays the switch
+of an autoload script and a hosted add-on alone. An ordinary script that an update makes autoload starts switched off
+(its switch becomes `enabled`, which is off until the player switches it on).
+
+Not yet:
+- `requires`: a switched-off script or plugin is not running, so what requires it does not start. The message may not
+  name the switch.
+- A server's required add-ons: a switched-off script or plugin fails the server's check, and the message may not name
+  the switch. A switched-off tool, hosted add-on, UI pack or animation pack still passes it.
+- A plugin's own UI windows are not covered by its switch yet.
+- Box windows: a switch does not cover them.
+
 ## Tools
 
 A tool is a program of its own that works beside Hailstone. The first is Hailstone Texture Studio

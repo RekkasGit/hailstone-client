@@ -1327,8 +1327,12 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     // upscaler_choice, option_choices "upscaler_providers"); as saved, which shows at the next start.
     if (name == "active_upscaler") {
         if (display_.portable()) return 0;
-        if (const auto* provider = display_.active_upscaler_provider())
-            return render::upscaler_choice(provider->name(), upscaler_providers());
+        if (const auto* provider = display_.active_upscaler_provider()) {
+            // A provider switched off since start still runs: past the offered ones, so its label is "an add-on".
+            auto listed = upscaler_providers();
+            if (std::find(listed.begin(), listed.end(), provider->name()) == listed.end()) listed.push_back(provider->name());
+            return render::upscaler_choice(provider->name(), listed);
+        }
         const auto mode = display_.scene_options().upscaler;
         if (mode == render::Upscaler::Fsr1 && display_.scene_options().render_scale >= 1.0f) return 0;
         return mode == render::Upscaler::Fsr3 ? 3 : mode == render::Upscaler::Fsr1 ? 1 : 2;

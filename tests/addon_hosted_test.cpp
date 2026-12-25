@@ -352,8 +352,8 @@ TEST_CASE("addon_hosted: one installed starts enabled, keeps the player's switch
     const InstalledAddon* e3 = find_addon(installed, "e3");
     REQUIRE(e3);
     CHECK(e3->enabled);
-    CHECK(addon_switchable(*e3));
-    CHECK_FALSE(addon_switchable(*find_addon(read_installed_addons(dir.path()), "hsmono")));
+    CHECK(addon_managed(*e3));
+    CHECK_FALSE(addon_managed(*find_addon(read_installed_addons(dir.path()), "hsmono")));
 
     REQUIRE(set_addon_enabled(dir.path(), "E3", false));
     CHECK_FALSE(find_addon(read_installed_addons(dir.path()), "e3")->enabled);
@@ -364,8 +364,10 @@ TEST_CASE("addon_hosted: one installed starts enabled, keeps the player's switch
     update.version = "1.1.0";
     REQUIRE_MESSAGE(apply_addon(dir.path(), update, &why), why);
     CHECK_FALSE(find_addon(read_installed_addons(dir.path()), "e3")->enabled);
-    // The host's switch is not a hosted add-on's.
-    CHECK_FALSE(set_addon_enabled(dir.path(), "hsmono", false));
+    // The host (a plugin) has a switch too: off is kept in its `off` line, not in `enabled`.
+    REQUIRE(set_addon_enabled(dir.path(), "hsmono", false));
+    const std::vector<InstalledAddon> after = read_installed_addons(dir.path());
+    CHECK_FALSE(addon_enabled(*find_addon(after, "hsmono")));
 }
 
 namespace {

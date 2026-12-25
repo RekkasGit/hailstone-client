@@ -14,6 +14,7 @@
 #include <thread>
 #include <stdexcept>
 
+#include "core/addon_switch.h"
 #include "core/frame_sections.h"
 #include "core/ui_revision.h"
 #include "core/sha256.h"
@@ -1411,6 +1412,21 @@ TEST_CASE("native plugins: the server's own load by themselves and stay; an edit
     std::string why;
     CHECK_FALSE(h.plugins->load("MQ2Example", &why));
     CHECK(why.find("runs only its own plugins") != std::string::npos);
+}
+
+TEST_CASE("native plugins: the player's switch of a plugin does not hold the server's own of that name") {
+    Host h;
+    fs::path server = h.world.dir / "server" / "plugins";
+    fs::create_directories(server);
+    fs::copy_file(h.file, server / h.file.filename());
+    h.plugins->set_server_dir(server);
+    h.server_plugin();
+    REQUIRE(test::answer_server_plugin(server.parent_path(), server / h.file.filename()));
+    AddonSwitches off;
+    off.set_off(AddonKind::Plugin, "MQ2Example", true);
+    h.plugins->set_addon_switches(as_off_test(off));
+    REQUIRE(h.plugins->load("MQ2Example"));
+    CHECK(h.plugins->loaded("MQ2Example"));
 }
 
 TEST_CASE("native plugins: the server's plugins folder comes before the player's") {

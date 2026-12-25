@@ -1863,7 +1863,7 @@ function offerCard(o, s, bh)
 end
 
 local function addonRow(a, r, s, busy)
-  ui.PushID(r.group .. ":" .. r.name)
+  ui.PushID(r.group .. ":" .. r.kind .. ":" .. r.name)
   local removal = r.removalReason ~= ""
   local pendingRemoval = removal and not r.removalKept
   local avail = ui.GetContentRegionAvail() - 40 * s -- the tree arrow and its gap
@@ -1913,15 +1913,19 @@ local function addonRow(a, r, s, busy)
       P.Tip("Start " .. r.name .. " (it opens a window of its own)")
       ui.SameLine()
     end
-    if r.group == "installed" then
+    if r.switchable then
+      local key = r.group == "manual" and ("manual:" .. r.kind .. ":" .. r.name) or r.name
+      ui.BeginDisabled(busy == true)
+      local enabled, changedEnabled = ui.Checkbox("Enabled", r.enabled)
+      if changedEnabled then API.pregame.LoginDo("addonEnabled", key, enabled) end
+      ui.EndDisabled()
+      if r.requiredHere then ui.TextWrapped("The server you picked requires this add-on.") end
       if r.managed then
-        ui.BeginDisabled(busy == true)
-        local enabled, changedEnabled = ui.Checkbox("Enabled", r.enabled)
-        if changedEnabled then API.pregame.LoginDo("addonEnabled", r.name, enabled) end
-        ui.EndDisabled()
         ui.TextDisabled(r.kind == "hosted" and "Its plugin may load it when this server allows it."
           or "Starts automatically when this server allows it.")
       end
+    end
+    if r.group == "installed" then
       local v, changed = ui.Checkbox("Update by itself", r.autoUpdate)
       if changed then API.pregame.LoginDo("addonAuto", r.name, v) end
       P.Tip("Install newer versions at start when they ask for nothing more")

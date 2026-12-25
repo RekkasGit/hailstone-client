@@ -11,6 +11,7 @@
 #include "app/addon_suggest.h"
 #include "app/client_app_internal.h"
 #include "core/addon_source.h"
+#include "core/ascii_case.h"
 #include "core/build_info.h"
 #include "core/binary_header.h"
 #include "core/profile.h"
@@ -366,20 +367,23 @@ void ClientApp::update_addons() {
     if ((serial != addons_serial_ || addons_dirty_) && !(addons_ && addons_->moving())) {
         const core::profile::Zone timed("add-ons changed");
         addons_serial_ = serial;
-        upscaler_providers_.reset(); // an upscaler may have come or gone
+        const auto installed_now = read_installed_addons(data);
+        addon_switches_ = addon_switches(data, installed_now);
+        upscaler_providers_.reset(); // an upscaler may have come or gone, or been switched off
         addons_dirty_ = false;
         if (automation_) automation_->set_addon_ceilings(addon_ceilings(data));
         if (automation_) automation_->refresh_managed_addons();
         refresh_ui_packs(true);
-        // An animation pack installed, updated or removed: its key, and the models that play a pack read again.
+        // An animation pack installed, updated, removed or switched: its key, and the models that play a pack read again.
         std::string packs;
-        for (const auto& a : read_installed_addons(data))
-            if (a.kind == AddonKind::Animation) packs += a.name + ' ' + a.version + '\n';
+        for (const auto& a : installed_now)
+            if (a.kind == AddonKind::Animation && addon_enabled(a)) packs += a.name + ' ' + a.version + '\n';
         // (At start too: a reload reaches only the models built so far, none on the login screen.)
         if (packs != anipack_addons_) {
             anipack_addons_ = std::move(packs);
-            assets::set_animation_pack_keys(installed_animation_pack_keys(data));
-            if (!assets::animation_packs().empty()) anipack_reload_wanted_ = true;
+            const bool had_packs = !assets::animation_packs().empty();
+            apply_animation_packs();
+            if (had_packs || !assets::animation_packs().empty()) anipack_reload_wanted_ = true;
         }
         addons_listed_ = {};
     }
@@ -527,6 +531,8 @@ void ClientApp::update_addons() {
     // What this server does with the player's own: its hailstone.cfg as the last login left it.
     const plugin::Rules& rules = addons_rules_;
     const auto installed_for_notes = read_installed_addons(data);
+    // The player's switches of the manual add-ons (addons/switched-off.txt), read with installed.txt.
+    const AddonSwitches switches = addon_switches(data, installed_for_notes);
     auto server_note = [&](AddonKind kind, const std::string& name, std::uint32_t caps) -> std::string {
         const auto* installed = find_addon(installed_for_notes, name);
         const auto source = installed ? installed->source : std::string();
@@ -621,15 +627,17 @@ void ClientApp::update_addons() {
         if (s.installed) r.note += dependency_note(a);
         if (r.note.starts_with(' ')) r.note.erase(0, 1);
         r.auto_update = a.auto_update;
-        r.managed = addon_switchable(a);
-        r.enabled = r.managed && a.enabled;
+        r.managed = addon_managed(a);
+        r.switchable = true;
+        r.enabled = addon_enabled(a);
+        r.required_here = addons_rules_.addons.enabled && plugin::addon_required(addons_rules_.addons, a.source);
         r.signed_ = a.key.has_value();
         r.can_update = addons_ != nullptr && s.installed &&
                        (s.state == AddonState::Available || s.state == AddonState::NeedsApproval ||
                         s.state == AddonState::Modified || s.state == AddonState::Failed);
         r.can_remove = s.installed && s.state != AddonState::Downloading && s.state != AddonState::Checking;
         r.folder = path_text(addon_folder(data, a));
-        r.can_start = s.installed && tool_program_there(data, a);
+        r.can_start = s.installed && addon_enabled(a) && tool_program_there(data, a);
         v.rows.push_back(std::move(r));
     }
     if (!st.checking_updates) {
@@ -684,12 +692,14 @@ void ClientApp::update_addons() {
             r.note += dependency_note(a);
             if (r.note.starts_with(' ')) r.note.erase(0, 1);
             r.auto_update = a.auto_update;
-            r.managed = addon_switchable(a);
-            r.enabled = r.managed && a.enabled;
+            r.managed = addon_managed(a);
+            r.switchable = true;
+            r.enabled = addon_enabled(a);
+            r.required_here = addons_rules_.addons.enabled && plugin::addon_required(addons_rules_.addons, a.source);
             r.signed_ = a.key.has_value();
             r.can_remove = true;
             r.folder = path_text(addon_folder(data, a));
-            r.can_start = tool_program_there(data, a);
+            r.can_start = addon_enabled(a) && tool_program_there(data, a);
             v.rows.push_back(std::move(r));
         }
     for (const ManualAddon& m : manual_addons_) {
@@ -699,6 +709,8 @@ void ClientApp::update_addons() {
         r.group = "manual";
         r.note = server_note(m.kind, m.name, 0);
         r.folder = path_text(m.path);
+        r.switchable = true; // every manual add-on's switch is enforced, an upscaler's too (upscaler_setting_when_on)
+        r.enabled = !switches.off(m.kind, m.name);
         v.rows.push_back(std::move(r));
     }
     for (const ServerAddon& s : server_addons_) {
@@ -753,6 +765,11 @@ bool ClientApp::start_addon_tool(std::string_view name, std::string* error) {
         if (error) *error = std::string(name) + " is not installed (Add-ons, on the login screen)";
         return false;
     }
+    // Every route to start a tool (the Options button included) comes through here, so the switch is checked here.
+    if (!addon_enabled(*a)) {
+        if (error) *error = a->name + " is switched off in Add-ons: switch it on there to start it.";
+        return false;
+    }
     const std::string profile = ui::selected_profile_id(login_view_);
     const auto rules = conn_ && conn_->server_rules() ? *conn_->server_rules()
                        : profile.empty() ? plugin::Rules{}
@@ -781,7 +798,7 @@ void ClientApp::addons_login_action(ui::LoginAction action) {
     const std::filesystem::path data = platform::data_dir();
     const ui::AddonRowView* row = nullptr;
     for (const auto& r : v.rows)
-        if (r.name == v.choice && (!row || r.group == "installed")) row = &r;
+        if ((r.name == v.choice || addon_row_key(r) == v.choice) && (!row || r.group == "installed")) row = &r;
     switch (action) {
     case A::AddonInspect:
         if (addons_ && !v.link.empty()) addons_->inspect(v.link);
@@ -832,17 +849,33 @@ void ClientApp::addons_login_action(ui::LoginAction action) {
         break;
     }
     case A::AddonEnabled: {
-        if (!row || row->group != "installed" || !row->managed) break;
+        if (!row || !row->switchable) break;
         if (addons_ && addons_->moving()) {
             v.status = {"Add-ons are being installed or removed: switch it again in a moment.", true};
             break;
         }
-        const bool ok = addons_ ? addons_->set_enabled(row->name, v.choice_on)
-                               : set_addon_enabled(data, row->name, v.choice_on);
+        bool ok = false;
+        if (row->group == "manual") {
+            // (the manual kinds: manual_addons in addon_manager.cpp; a row's kind word is one of these three)
+            const AddonKind kind = row->kind == "plugin"     ? AddonKind::Plugin
+                                   : row->kind == "upscaler" ? AddonKind::Upscaler
+                                                             : AddonKind::Script;
+            ok = set_manual_addon_enabled(data, kind, row->name, v.choice_on);
+        } else {
+            ok = addons_ ? addons_->set_enabled(row->name, v.choice_on) : set_addon_enabled(data, row->name, v.choice_on);
+        }
         if (ok) {
             addons_dirty_ = true;
             if (automation_) automation_->refresh_managed_addons();
-            v.status = {row->name + (v.choice_on ? " is enabled." : " is disabled."), false};
+            // An upscaler is loaded at start or by Apply. The note is for a switch that changes what is loaded: the chosen
+            // upscaler's (display.upscaler), where the renderer takes upscaler add-ons (the portable ones do not).
+            const bool loaded = row->kind == "upscaler" && display_.upscaler_provider() &&
+                                iequals(display_.upscaler_provider()->name(), row->name);
+            const bool chosen = row->kind == "upscaler" && iequals(config_.get_string("display.upscaler", "off"), row->name);
+            const bool next_start = chosen && !display_.portable() && loaded != v.choice_on;
+            v.status = {row->name + (v.choice_on ? " is enabled." : " is disabled.") +
+                            (next_start ? " It takes effect at the next start or on Apply." : ""),
+                        false};
         } else v.status = {"The add-on activation setting could not be saved.", true};
         break;
     }

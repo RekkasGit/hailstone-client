@@ -917,6 +917,7 @@ TEST_CASE("hs.LoginScreen: the add-on manager's view and its actions (docs/addon
     installed.new_caps = {"speak for you"};
     installed.can_update = installed.can_remove = true;
     installed.managed = installed.enabled = true;
+    installed.switchable = true;
     installed.folder = "/x/scripts/autoloot";
     ui::AddonRowView server;
     server.name = "hud";
