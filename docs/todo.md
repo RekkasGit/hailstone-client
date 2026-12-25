@@ -611,9 +611,13 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
         for the GPU (its frame 3.5 ms against the main thread's 2.8): the GPU item below is the larger one now.
     - [ ] The characters' pass: 0.55 ms against Vulkan's 0.27 ms in the same view (211 spawns), and the zone's light
       pass 0.32 against 0.16 ms (the FXC item above may be part of both).
-    - [ ] The translucent pass: "zone translucent" (the water, the zone's and objects' blended runs and the
-      particles, whose own mark reads 0) takes 1.11 to 1.17 ms of GPU time against Vulkan's 0.64 for "translucent,
-      weather, particles" (Temple of Marr at noon, 216 spawns, 2026-12-25).
+    - [ ] The translucent pass: "zone translucent" takes 1.11 to 1.17 ms of GPU time against Vulkan's 0.64 for all of
+      "translucent, weather, particles" (Temple of Marr at noon, 216 spawns, 2026-12-25). Split by run kind ("zone
+      water", while timed): all of it is the water's (1.18 ms), the zone's other blended runs too little to show.
+      FXC keeps the water's twelve-wave loop as a loop, but unrolling it (each wave's constants folded) made it slower
+      (1.27 ms), and it was taken out again. With the zone's light pass at twice Vulkan's too (0.35 against 0.16 ms)
+      and its opaque pass faster (0.25 against 0.31), FXC's code for zone.frag's heaviest paths is the likelier cause:
+      the DXC item below.
     - [ ] The zone's shaders through DXC at shader model 6: FXC's build of zone.frag still takes about 1.4 times
       Vulkan's GPU cycles (after `HAILSTONE_FXC`).
     - [x] Ground that reads its own detail layers (`render/ground_layers.h`, `zone.frag` `kGroundLayers`): the

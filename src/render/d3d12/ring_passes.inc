@@ -175,8 +175,23 @@ bool Renderer::scene_hooks(UINT index) {
     if (zone_ && !zone_translucent_drawn_ && index >= zone_->translucent_at) {
         hook("zone translucent", zone_->translucent.count);
         dump_image("depth_before_water", scene_bind_.depth->image.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
-        if (zone_->translucent.count && !skipped(kSkipZone))
-            split(zone_->translucent, [&](const ZoneRange& r) { draw_zone(r); });
+        if (zone_->translucent.count && !skipped(kSkipZone)) {
+            const auto& t = zone_->translucent;
+            if (pass_timing_ && chunks_for(t.count) == 1) {
+                // While the passes are timed and the runs go on this list: the water's (zone.frag's kWaterSurface, 8,
+                // render::zone_flags in ZonePush tex2.z) marked apart from the zone's other blended and additive runs.
+                const auto water = [&](UINT i) { return (zone_->runs[i].push[6] & 8u) != 0; };
+                for (UINT at = t.first, end = t.first + t.count; at < end;) {
+                    UINT stop = at + 1;
+                    while (stop < end && water(stop) == water(at)) ++stop;
+                    draw_zone({at, stop - at});
+                    gpu_mark(water(at) ? "zone water" : "zone translucent");
+                    at = stop;
+                }
+            } else {
+                split(t, [&](const ZoneRange& r) { draw_zone(r); });
+            }
+        }
         zone_translucent_drawn_ = ran = true;
         gpu_mark("zone translucent");
     }
