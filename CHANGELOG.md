@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Play on a character goes straight to the loading screen instead of flashing character select. Applying graphics settings is up to a second faster.
+- Character select and creation have a scene of Hailstone's own: a terrace in the mountains at dusk, across a gorge from Hailstone Keep. It ships with the client and replaces the one from your EverQuest folder. For the old one, set `display.original_select_scene=1` in hailstone.ini.
 - Spell Info: on a multiclass server, the window also shows the level, skill and mana cost of spells from your other classes, with the same level as the spell book.
 - Scripts and macros: `${Spell[...].Category}` gives the category's name ("Heals", "Disciplines"), as in MacroQuest, instead of its number; `CategoryID` gives the number. E3Next's **Add from catalog** lists spells, discs and AAs by their categories' names again, and its checks on heal and discipline categories work.
 - Grass shimmers much less as it moves in the wind, most of all with the Cinematic rendering preset and SMAA. Under Cinematic it is also less dark.

@@ -1064,6 +1064,7 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
                 dynamic.push_back(game::char_select_key_light(
                     it->second.position - glm::vec3(0.0f, 0.0f, h.avatar_height), h.avatar_height * 2.0f,
                     camera_.position));
+                if (zone_ && zone_->look) dynamic.back().color *= zone_->look->key_light;
             }
         // The glowing spell effects light what is round them, and the bolts and comets what they pass.
         if (spell_particles_ && dynamic_lights_)

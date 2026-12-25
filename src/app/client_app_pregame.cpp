@@ -17,6 +17,7 @@
 #include "app/client_app_internal.h"
 
 #include "app/customization_actor.h"
+#include "assets/client_scene.h"
 #include "core/profile.h"
 #include "game/appearance.h"
 #include "game/player_customization.h"
@@ -39,20 +40,31 @@ game::Spawn* ClientApp::model_player() {
 
 void ClientApp::load_pre_game_scene() {
     const core::profile::Zone timed("character select scene");
-    log::info("character select: loading the scene ({})", kCharSelectZone);
-    load_zone(kCharSelectZone);
-    if (!display_.can_build_scene()) {
-        loaded_zone_name_.clear(); // update_pre_game recreates the whole selection scene after recovery
-        return;
+    // Hailstone's own scene (assets/client_scene.h), a change; the original's when display.original_select_scene asks
+    // for it, or when Hailstone's is missing or does not load.
+    bool own = !config_.get_bool("display.original_select_scene", false) && assets::has_select_scene();
+    for (;;) {
+        const std::string scene(own ? assets::kSelectSceneZone : std::string_view(kCharSelectZone));
+        log::info("character select: loading the scene ({})", scene);
+        load_zone(scene);
+        if (!display_.can_build_scene()) {
+            loaded_zone_name_.clear(); // update_pre_game recreates the whole selection scene after recovery
+            return;
+        }
+        if (zone_ || !own) break;
+        own = false;
     }
     pre_game_loaded_ = zone_ != nullptr;
     // DoCharacterSelection: WorldData_SetTime(12, 0), the sun light, SetYon(2500), fog 150 .. 2500 in grey 200,
     // shadows off (the original's; the modern lighting keeps its own).
+    // ZoneSceneLook's defaults are those; a scene of Hailstone's own has its hour, sky and fog.
+    const assets::ZoneSceneLook look = zone_ && zone_->look ? *zone_->look : assets::ZoneSceneLook{};
+    pre_game_hour_ = look.hour;
     game::ZoneFogInput fog;
     fog.fog_enabled = true;
-    fog.fog_color = glm::vec3(200.0f / 255.0f);
-    fog.fog_minclip = 150.0f;
-    fog.fog_maxclip = 2500.0f;
+    fog.fog_color = look.fog_color;
+    fog.fog_minclip = look.fog_near;
+    fog.fog_maxclip = look.fog_far;
     fog.minclip = 10.0f;
     fog.maxclip = 2500.0f;
     fog.time_type = 1;
@@ -64,7 +76,7 @@ void ClientApp::load_pre_game_scene() {
     outdoor_light_ = true;
     time_type_ = 1;
     pre_game_saved_fov_ = camera_.fov_units;
-    set_zone_sky_model(1);
+    set_zone_sky_model(look.sky);
     if (!display_.can_build_scene()) return;
     pre_game_world_.emplace();
     if (conn_) pre_game_world_->height_tables = conn_->world().height_tables;
