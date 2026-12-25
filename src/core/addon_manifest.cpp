@@ -230,6 +230,53 @@ const AddonPackage* addon_package_to_install(const AddonManifest& manifest, std:
     return addon_package_for(manifest, "any");
 }
 
+bool addon_web_address_ok(std::string_view s) { return web_address(s); }
+
+namespace {
+// Well-formed UTF-8: no bad lead or continuation byte, no overlong form, no surrogate, nothing past U+10FFFF.
+bool well_formed_utf8(std::string_view s) {
+    std::size_t i = 0;
+    while (i < s.size()) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) {
+            ++i;
+            continue;
+        }
+        // The continuation bytes that follow: how many, and the range of the first one (narrower after some leads).
+        std::size_t extra = 0;
+        unsigned char first_lo = 0x80;
+        unsigned char first_hi = 0xBF;
+        if (c >= 0xC2 && c <= 0xDF) {
+            extra = 1;
+        } else if (c >= 0xE0 && c <= 0xEF) {
+            extra = 2;
+            if (c == 0xE0) first_lo = 0xA0; // no overlong form
+            if (c == 0xED) first_hi = 0x9F; // no surrogates
+        } else if (c >= 0xF0 && c <= 0xF4) {
+            extra = 3;
+            if (c == 0xF0) first_lo = 0x90; // no overlong form
+            if (c == 0xF4) first_hi = 0x8F; // nothing past U+10FFFF
+        } else {
+            return false;
+        }
+        if (i + extra >= s.size()) return false;
+        for (std::size_t k = 1; k <= extra; ++k) {
+            const auto b = static_cast<unsigned char>(s[i + k]);
+            const unsigned char lo = k == 1 ? first_lo : 0x80;
+            const unsigned char hi = k == 1 ? first_hi : 0xBF;
+            if (b < lo || b > hi) return false;
+        }
+        i += extra + 1;
+    }
+    return true;
+}
+} // namespace
+
+bool addon_title_ok(std::string_view s) {
+    return s.size() <= kMaxAddonTitle && shown_text(s) && s.find("##") == std::string_view::npos &&
+           well_formed_utf8(s);
+}
+
 std::optional<AddonManifest> parse_addon_manifest(std::string_view text, std::string* error) {
     if (text.size() > kMaxManifest) return fail(error, "the add-on's manifest is too large");
     // The signature, as the update manifest's: everything before its line, which ends the file.
@@ -301,6 +348,12 @@ std::optional<AddonManifest> parse_addon_manifest(std::string_view text, std::st
                 m.min_client = *v;
                 m.min_client_text = std::string(f[1]);
             }
+        } else if (f[0] == "title") {
+            // Once: a second title is refused, and so is one addon_title_ok does not pass (see there).
+            const std::string_view r = rest_of(line, f[0]);
+            if (!addon_title_ok(r) || !m.title.empty())
+                return fail(error, where + " has a bad title");
+            m.title = std::string(r);
         } else if (f[0] == "author" || f[0] == "description") {
             const std::string_view r = rest_of(line, f[0]);
             if (!shown_text(r)) return fail(error, where + " has a bad " + std::string(f[0]));

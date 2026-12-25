@@ -35,7 +35,8 @@ usage:
   tools/make_addon.py --name mypack --kind animation --version 1.0.0 --pack-key pack.key \
       --dir sealed/mypack --out release/
 
-Optional: --author, --description, --notes (the release's page), --min-client (the oldest Hailstone it needs), a
+Optional: --author, --title (the name players see, at most 60 bytes; --name stays the identity), --description,
+--notes (the release's page), --min-client (the oldest Hailstone it needs), a
 script's or plugin's --required-tlos and --suggested-tlos (left out: a warning, and the client shows them as unknown),
 and its --requires and --wants, once for each other add-on it needs or can use: NAME[:VERSION][@SOURCE], as
 --requires buffcore:1.2.0 or --wants mapmarks@owner/mapmarks (SOURCE only when the add-on index does not list it).
@@ -63,6 +64,8 @@ PACK_KEY = re.compile(r"^[0-9A-Fa-f]{64}$")
 NOTICES = {"LICENSE", "LICENSE.md", "NOTICE", "NOTICE.md", "README.md"}
 TLO_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 MAX_TLO_LIST = 8192  # core/addon_manifest.cpp
+MAX_TEXT = 200  # core/addon_manifest.cpp kMaxText: a line of shown text
+MAX_TITLE = 60  # core/addon_manifest.h kMaxAddonTitle
 CAPS = {"read", "commands", "target", "actions", "move", "chat", "events", "ui", "packets", "extend", "login", "net",
         "web", "all"}
 PROGRAMS = (".exe", ".dll", ".so", ".dylib", ".com", ".bat", ".cmd", ".ps1", ".sh", ".asi", ".flt", ".py", ".js",
@@ -369,9 +372,9 @@ def digest(path):
     return h.hexdigest()
 
 
-def one_line(text, what):
-    if any(ord(c) < 32 or ord(c) == 127 for c in text) or len(text.encode("utf-8")) > 200:
-        sys.exit(f"--{what}: one line of at most 200 bytes")
+def one_line(text, what, limit=MAX_TEXT):
+    if any(ord(c) < 32 or ord(c) == 127 for c in text) or len(text.encode("utf-8")) > limit:
+        sys.exit(f"--{what}: one line of at most {limit} bytes")
     return text
 
 
@@ -441,6 +444,8 @@ def argument_parser():
     ap.add_argument("--dir", help="a script's, UI package's or hosted add-on's folder for any platform")
     ap.add_argument("--platform", action="append", default=[], help="a plugin's, a tool's or an upscaler's PLATFORM=FOLDER, once for each")
     ap.add_argument("--author", default="")
+    ap.add_argument("--title", default="", help="the name players see beside the short name (at most 60 bytes); "
+                    "display only, --name stays the identity")
     ap.add_argument("--description", default="")
     ap.add_argument("--removal-reason", help="ask installed users to remove this add-on, with the given reason")
     ap.add_argument("--notes", default="", help="the release's page")
@@ -574,6 +579,15 @@ def main():
         lines.append(f"min_client {a.min_client}")
     if a.author:
         lines.append(f"author {one_line(a.author, 'author')}")
+    title = a.title.strip()  # the client trims a record's text too: a blank title is none
+    if title:
+        if "##" in title:  # ImGui hides a label's text after "##", which would hide the short name shown beside it
+            sys.exit("--title: no '##' (ImGui would hide the short name after it)")
+        try:
+            title.encode("utf-8")  # a command line's bytes that are not UTF-8 come out as surrogates, which fail here
+        except UnicodeEncodeError:
+            sys.exit("--title: well-formed UTF-8 only")
+        lines.append(f"title {one_line(title, 'title', MAX_TITLE)}")
     if a.description:
         lines.append(f"description {one_line(a.description, 'description')}")
     if removal_reason is not None:

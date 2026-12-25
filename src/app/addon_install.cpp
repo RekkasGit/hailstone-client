@@ -12,6 +12,7 @@
 #include <system_error>
 #include <vector>
 
+#include "core/addon_manifest.h"
 #include <lua.hpp>
 
 #include "app/update_install.h"
@@ -458,9 +459,16 @@ ParsedRegistry parse_registry(const fs::path& file) {
             if (rest != "0" && rest != "1") bad = true;
             else if (what == "autoload") a.autoload = rest == "1";
             else a.enabled = rest == "1";
+        } else if (what == "off") {
+            if (rest != "0" && rest != "1") bad = true;
+            else a.switched_off = rest == "1";
         }
         // ("auto", up to 0.7.0-beta, was written as 1 for every install without asking the player: it is read as off)
         else if (what == "author") a.author = std::string(rest);
+        else if (what == "title") {
+            // Read leniently, as description is: a title that addon_title_ok does not pass is left out, not refused.
+            if (addon_title_ok(rest)) a.title = std::string(rest);
+        }
         else if (what == "description") a.description = std::string(rest);
         else if (what == "notes") a.notes = std::string(rest);
         else if (what == "required_tlos") a.required_tlos = parse_addon_tlo_list(rest);
@@ -565,7 +573,8 @@ std::vector<InstalledAddon> read_installed_addons(const fs::path& data_dir) {
 std::vector<std::pair<fs::path, PackKey>> installed_animation_pack_keys(const fs::path& data_dir) {
     std::vector<std::pair<fs::path, PackKey>> out;
     for (const auto& a : read_installed_addons(data_dir))
-        if (a.kind == AddonKind::Animation && a.pack_key) out.emplace_back(addon_folder(data_dir, a), *a.pack_key);
+        if (a.kind == AddonKind::Animation && a.pack_key && addon_enabled(a))
+            out.emplace_back(addon_folder(data_dir, a), *a.pack_key);
     return out;
 }
 
@@ -590,9 +599,11 @@ std::vector<mq::ManagedScript> managed_addon_scripts(const fs::path& data_dir) {
     return out;
 }
 
-bool addon_switchable(const InstalledAddon& addon) {
+bool addon_managed(const InstalledAddon& addon) {
     return (addon.kind == AddonKind::Script && addon.autoload) || addon.kind == AddonKind::Hosted;
 }
+
+bool addon_enabled(const InstalledAddon& addon) { return addon_managed(addon) ? addon.enabled : !addon.switched_off; }
 
 bool set_addon_enabled(const fs::path& data_dir, std::string_view name, bool enabled) {
     const auto lock = lock_addons(data_dir);
@@ -603,11 +614,90 @@ bool set_addon_enabled(const fs::path& data_dir, std::string_view name, bool ena
     auto registry = read_addon_registry(data_dir);
     if (!registry.writable()) return false;
     for (auto& addon : registry.addons) {
-        if (!iequal(addon.name, name) || !addon_switchable(addon)) continue;
-        addon.enabled = enabled;
+        if (!iequal(addon.name, name)) continue;
+        if (addon_managed(addon)) addon.enabled = enabled;
+        else addon.switched_off = !enabled;
         return write_installed_addons(data_dir, registry.addons);
     }
     return false;
+}
+
+namespace {
+constexpr std::string_view kManualSwitchesFile = "switched-off.txt";
+constexpr std::string_view kManualSwitchesHeader =
+    "# Add-ons in your own folders that are switched off (docs/addons.md \"Switches\"). Written by the client.\n";
+
+// A manual add-on's name as its file or folder has it: any text but control characters ("my tool.lua", "a.b" and
+// "a b" are names too; addon_name_ok is for names the client installs).
+bool manual_name_ok(std::string_view name) {
+    if (name.empty()) return false;
+    return std::none_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; });
+}
+
+// The kinds a manual add-on has (manual_addons in app/addon_manager.cpp).
+bool manual_kind(AddonKind kind) {
+    return kind == AddonKind::Script || kind == AddonKind::Plugin || kind == AddonKind::Upscaler;
+}
+
+// The manual add-ons' switches (addons/switched-off.txt): "<kind> <name>" a line for each one switched off, after a
+// comment header. A line that does not read is skipped (it means on), and so is a kind no manual add-on has.
+std::vector<std::pair<AddonKind, std::string>> read_manual_switches(const fs::path& data_dir) {
+    std::vector<std::pair<AddonKind, std::string>> out;
+    auto text = read_text_file(addons_dir(data_dir) / kManualSwitchesFile);
+    if (!text) return out;
+    std::istringstream in(*text);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        auto [kind_word, name] = split(line);
+        const auto kind = kind_of_word(kind_word);
+        if (!kind || !manual_kind(*kind) || !manual_name_ok(name)) continue;
+        out.emplace_back(*kind, std::string(name));
+    }
+    return out;
+}
+
+// Writes the whole list (the header and one line per add-on switched off).
+bool write_manual_switches(const fs::path& data_dir, const std::vector<std::pair<AddonKind, std::string>>& off) {
+    std::string text(kManualSwitchesHeader);
+    for (const auto& [k, n] : off) text += std::string(addon_kind_word(k)) + " " + n + "\n";
+    return write_file_atomic(addons_dir(data_dir) / kManualSwitchesFile, text);
+}
+
+// A fresh install takes over its name. A manual switch left for that kind and name (from an add-on removed by hand
+// earlier) would switch the new one off, so it goes. Called with the addons/ lock held.
+void forget_manual_switch(const fs::path& data_dir, AddonKind kind, std::string_view name) {
+    auto off = read_manual_switches(data_dir);
+    const auto before = off.size();
+    std::erase_if(off, [&](const auto& s) { return s.first == kind && iequal(s.second, name); });
+    if (off.size() != before) write_manual_switches(data_dir, off);
+}
+} // namespace
+
+bool set_manual_addon_enabled(const fs::path& data_dir, AddonKind kind, std::string_view name, bool on) {
+    if (!manual_kind(kind) || !manual_name_ok(name)) return false;
+    const auto lock = lock_addons(data_dir);
+    if (!lock) {
+        log::warn("Add-ons: {} is not switched: {}", name, kAddonsBusy);
+        return false;
+    }
+    auto off = read_manual_switches(data_dir);
+    std::erase_if(off, [&](const auto& s) { return s.first == kind && iequal(s.second, name); });
+    if (!on) off.emplace_back(kind, std::string(name));
+    return write_manual_switches(data_dir, off);
+}
+
+AddonSwitches addon_switches(const fs::path& data_dir, const std::vector<InstalledAddon>& installed) {
+    AddonSwitches out;
+    for (const auto& a : installed)
+        if (!addon_enabled(a)) out.set_off(a.kind, a.name, true);
+    for (const auto& [kind, name] : read_manual_switches(data_dir)) {
+        // A line for a name an installed add-on has is stale: the installed one has its own switch.
+        const bool taken = std::any_of(installed.begin(), installed.end(),
+                                       [&](const InstalledAddon& a) { return a.kind == kind && iequal(a.name, name); });
+        if (!taken) out.set_off(kind, name, true);
+    }
+    return out;
 }
 
 namespace {
@@ -636,7 +726,9 @@ std::string registry_text(const std::vector<InstalledAddon>& addons) {
         text += std::string("autoupdate ") + (a.auto_update ? "1" : "0") + "\n";
         text += std::string("autoload ") + (a.autoload ? "1" : "0") + "\n";
         text += std::string("enabled ") + (a.enabled ? "1" : "0") + "\n";
+        if (a.switched_off) text += "off 1\n"; // written only when off: a record without it is on
         if (!a.author.empty()) text += "author " + a.author + "\n";
+        if (!a.title.empty()) text += "title " + a.title + "\n";
         if (!a.description.empty()) text += "description " + a.description + "\n";
         if (!a.notes.empty()) text += "notes " + a.notes + "\n";
         append_roots("required_tlos", a.required_tlos);
@@ -1533,6 +1625,12 @@ bool apply_addon(const fs::path& data_dir, const InstalledAddon& addon, std::str
         // An update cannot silently activate a formerly ordinary script or undo the player's disabled switch.
         if (entry.kind != AddonKind::Hosted) entry.enabled = entry.autoload && old->autoload && old->enabled;
     }
+    // An add-on whose kind has no switch of its own keeps the player's off through an update, and a fresh install
+    // starts on. An ordinary script that becomes autoload is managed now: its switch is `enabled`, which is off above.
+    // An ordinary record is off only by its switch; an `enabled` 0 on it (a plugin that never autoloaded) is not a switch.
+    // (An ordinary script that turns autoload here is managed and off by `enabled` above: the one exception.)
+    entry.switched_off = !addon_managed(entry) && old != nullptr && !addon_enabled(*old);
+    const bool fresh = old == nullptr;
     std::erase_if(all, [&](const InstalledAddon& a) { return iequal(a.name, addon.name); });
     all.push_back(std::move(entry));
     std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return lower(a.name) < lower(b.name); });
@@ -1545,6 +1643,7 @@ bool apply_addon(const fs::path& data_dir, const InstalledAddon& addon, std::str
     if (theirs != 0)
         log::warn("Add-ons: {} replaced {} file(s) it had not put there; they are kept in {}", addon.name, theirs,
                   path_utf8(kept));
+    if (fresh) forget_manual_switch(data_dir, addon.kind, addon.name);
     remove_quietly(prev);
     remove_quietly(src);
     // The earlier version's folders its files left empty, and only those.

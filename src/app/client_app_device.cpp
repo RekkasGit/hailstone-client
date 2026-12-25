@@ -73,7 +73,7 @@ void ClientApp::recover_device() {
 
 GraphicsApply ClientApp::graphics_apply_now() const {
     if (!graphics_at_start_) return GraphicsApply::None;
-    const auto saved = restart_graphics(config_, render::kMaxMsaa);
+    const auto saved = restart_graphics(config_, render::kMaxMsaa, addon_switches_);
     // A renderer module (Direct3D 12, OpenGL) is made again the same way (Display::recreate restarts it and it puts back
     // what it holds), but takes neither ray-traced light nor an upscaler add-on: a change in those alone is none.
     if (display_.portable()) return graphics_apply_state(portable_graphics(*graphics_at_start_),
@@ -83,7 +83,7 @@ GraphicsApply ClientApp::graphics_apply_now() const {
 
 bool ClientApp::request_graphics_apply() {
     if (graphics_apply_requested_ || display_.device_lost() || graphics_apply_now() != GraphicsApply::Ready) return false;
-    const auto next = restart_graphics(config_, render::kMaxMsaa);
+    const auto next = restart_graphics(config_, render::kMaxMsaa, addon_switches_);
     if (const auto problem = proposed_upscaler_problem(next.provider); !problem.empty()) {
         log::warn("Graphics settings: Apply refused: {}", problem);
         game_view_.chat.add(ui::ChatChannel::Error, "[Graphics] " + problem);
@@ -98,7 +98,7 @@ bool ClientApp::request_graphics_apply() {
 }
 
 void ClientApp::reset_graphics_at_start() {
-    graphics_at_start_ = restart_graphics(config_, render::kMaxMsaa);
+    graphics_at_start_ = restart_graphics(config_, render::kMaxMsaa, addon_switches_);
     graphics_keys_at_start_ = snapshot_graphics(config_);
     device_options_.ray_light = graphics_at_start_->ray_light;
 }

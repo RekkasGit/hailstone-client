@@ -294,6 +294,7 @@ void ClientApp::login_action(ui::LoginAction action) {
     case ui::LoginAction::AddonEnabled:
     case ui::LoginAction::AddonFolder:
     case ui::LoginAction::AddonPage:
+    case ui::LoginAction::AddonNotes:
     case ui::LoginAction::AddonCheck:
     case ui::LoginAction::AddonReviewPending:
     case ui::LoginAction::AddonDismissPending:
@@ -365,7 +366,8 @@ void ClientApp::refresh_ui_packs(bool force) {
     std::map<std::string, std::pair<std::string, std::string>, std::less<>> generations;
     const auto installed_addons = read_installed_addons(platform::data_dir());
     for (const auto& addon : installed_addons) {
-        if (addon.kind != AddonKind::Ui) continue;
+        // A UI pack switched off is not listed: a chosen one falls back to the default, and its saved choice stays.
+        if (addon.kind != AddonKind::Ui || !addon_enabled(addon)) continue;
         installed.push_back(addon.name);
         Sha256 generation;
         generation.update(addon.version);
