@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Steadier frames near lamps, with Vulkan and Direct3D 12: the few milliseconds a frame spent a moment after a lamp's shadow was drawn, working out what it hides, are now a fifth of that.
 - Direct3D 12 (experimental): a lamp coming into range no longer makes one long frame, as with Vulkan: its shadow is drawn over three frames and fades in two frames later.
 - Direct3D 12 (experimental): less video memory, as with Vulkan. The sun's shadows take half (16-bit depth); indoor zones without water no longer hold memory for the sun's shadows or the water's copy of the scene (about 95 MB at 2560 x 1440); and the memory a crowd's textures needed goes back once the crowd is gone (in Befallen after Freeport's temple, 232 MB were held unused).
 - Direct3D 12 (experimental): the performance window's Memory section now shows the graphics card's memory with Direct3D 12 too, and both renderers list what they hold (shadow maps, the scene's copies, memory kept but unused). `/debug_perfdump` adds these, and whether the zone is lit as outdoors, has water and needs the sun's shadow map, and now writes its report to a file of its own in the `debug` folder instead of the log.

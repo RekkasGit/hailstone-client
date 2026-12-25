@@ -3199,7 +3199,9 @@ The zone's lights, the player's carried light and the spells cast shadows in the
     (`PointShadowTouched`), and nothing when they are empty. The whole cube is copied when the cache was just drawn,
     when the slot is new, and after a frame was recorded but never run (`VkContext::abandoned_frames`).
   - **The cache as an occluder.** Once a cache is drawn it is read back to the host, one cube a frame, and cut
-    into 32 x 32 cells a face, each keeping its farthest depth (`render::point_shadow_occluder`). A character
+    into 32 x 32 cells a face, each keeping its farthest depth (`render::point_shadow_occluder`, on the frame's
+    thread with either renderer, its time the frame section "light shadow occluder"; a 16-bit map's rows are compared
+    as integers, about 0.4 ms for a cube of 512 texels a side, five times the texel-at-a-time loop's). A character
     whose padded bounding sphere lies behind that depth in every cell its box can reach, one cell more each way,
     would fail the depth test on every texel: it is left out of the live cube, and a slot left with no character
     (nor object or animated scenery) reads its cache, which is what the live cube would hold. The picture is the
