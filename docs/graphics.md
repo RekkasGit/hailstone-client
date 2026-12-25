@@ -117,14 +117,17 @@ to GPU memory.
 
 `/perf`'s frame sections split the client's half the way the Vulkan renderer's are split, under the same names where
 the work is the same: "actors animate_spawns" (the animation), "actors prepare_spawns" (posing the bones), "actors
-draw", "attached particles step", "particles", "world finish" (Direct3D 12's own: the flora's plants and the
-characters', zone's and objects' parts for the frame, planned at once on the worker threads, each reading the
-lighting, cascades and mirror and writing only its own state; what goes through the host's `Renderer`, the flora's
-pushers and the objects' light grid, is done on the frame's thread before), "scene other". Handing the frame over
+draw", "attached particles step", "particles", "world finish" (Direct3D 12's own: the flora's plants, the
+characters', zone's and objects' parts and the particle layers' streams for the frame, planned at once on the worker
+threads as Vulkan's lanes record and build them, each reading the lighting, cascades and mirror and writing only its
+own state; what goes through the host's `Renderer`, the flora's pushers, the objects' light grid and each particle
+layer's texture table, is done on the frame's thread before), "scene other". Handing the frame over
 is timed in parts too (`rhi::Frame::timings`): "renderer checks" (the host's checks of the frame and the translation of
 its handles), then the module's "module wait for GPU" (for the frame three back, whose resources this one reuses: the
 GPU's lag, asleep on a fence event), "module prepare", "module record" and "module execute and present" (with
-vsync, the wait for the display). Two more say how frames reach the screen: "module GPU frame" (the GPU's time for
+vsync, the wait for the display). While the GPU passes are timed (the performance window, `/debug_perfdump`), "module
+record" is split by pass too: "module record: <pass>" is the module's thread's time between the same marks as the GPU
+pass of that name (`rhi::GpuPasses::cpu_ms`), the time it waits for the workers' lists included. Two more say how frames reach the screen: "module GPU frame" (the GPU's time for
 the last frame it finished, from timestamps at its first and last command) and "module refreshes per shown frame
 (count)" (DXGI's frame statistics: 1 when every refresh showed a new frame, more when frames stayed up for extra
 refreshes, the stutter an overlay's 1% low counts while the main loop runs steadily). While the performance window is

@@ -1003,6 +1003,10 @@ private:
     bool skipped(std::uint32_t pass) const { return (skip_ & pass) != 0; }
     std::array<std::array<const char*, kPassMarks>, kFrames> marks_{};
     std::array<UINT, kFrames> mark_counts_{};
+    // The recording thread's time for each mark's pass (GpuPasses::cpu_ms), the frame's end last, and when the pass
+    // under way began.
+    std::array<std::array<float, kPassMarks + 1>, kFrames> mark_cpu_{};
+    std::chrono::steady_clock::time_point mark_clock_{};
     std::array<bool, kFrames> passes_timed_{};
     GpuPasses passes_{};
     double tick_ms_ = 0.0;
@@ -1974,6 +1978,9 @@ void Renderer::gpu_mark(const char* name) {
     auto& count = mark_counts_[index];
     if (count >= kPassMarks) return;
     list()->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, kSlotQueries * index + 1 + count);
+    const auto now = std::chrono::steady_clock::now();
+    mark_cpu_[index][count] = std::chrono::duration<float, std::milli>(now - mark_clock_).count();
+    mark_clock_ = now;
     marks_[index][count++] = name;
 }
 
@@ -1983,11 +1990,12 @@ void Renderer::read_gpu_passes(UINT index, const UINT64* ticks) {
     const UINT count = mark_counts_[index];
     GpuPasses out;
     std::array<const char*, GpuPasses::kMax> names{};
-    const auto add = [&](const char* name, UINT64 from, UINT64 to) {
+    const auto add = [&](const char* name, UINT64 from, UINT64 to, float cpu) {
         const float ms = to > from ? static_cast<float>(static_cast<double>(to - from) * tick_ms_) : 0.0f;
         for (UINT i = 0; i < out.count; ++i)
             if (names[i] == name) {
                 out.ms[i] += ms;
+                out.cpu_ms[i] += cpu;
                 return;
             }
         if (out.count == GpuPasses::kMax) return;
@@ -1995,10 +2003,11 @@ void Renderer::read_gpu_passes(UINT index, const UINT64* ticks) {
         const std::size_t size = std::min<std::size_t>(std::strlen(name), GpuPasses::kNameBytes - 1);
         std::memcpy(out.names[out.count], name, size);
         out.names[out.count][size] = '\0';
+        out.cpu_ms[out.count] = cpu;
         out.ms[out.count++] = ms;
     };
-    for (UINT i = 0; i < count; ++i) add(marks_[index][i], ticks[i], ticks[i + 1]);
-    add("frame end", ticks[count], ticks[count + 1]);
+    for (UINT i = 0; i < count; ++i) add(marks_[index][i], ticks[i], ticks[i + 1], mark_cpu_[index][i]);
+    add("frame end", ticks[count], ticks[count + 1], mark_cpu_[index][count]);
     out.serial = passes_.serial + 1;
     passes_ = out;
 }
@@ -2912,6 +2921,7 @@ Status Renderer::submit(const Frame& frame) {
     transition(cmd, color, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
     step("uploads");
     const auto recording = Clock::now();
+    mark_clock_ = recording; // the first pass's recording starts here (gpu_mark)
     // A slow prepare (2 ms or more, a busy one's tenth): its parts and its GPU waits, once a second at most, to find
     // what made it so.
     if (const float prepare_ms = ms(prepared, recording);
@@ -2948,6 +2958,7 @@ Status Renderer::submit(const Frame& frame) {
     }
     check(cmd->Close(), "close command list");
     const auto executing = Clock::now();
+    if (pass_timing_) mark_cpu_[index][mark_counts_[index]] = ms(mark_clock_, executing); // the frame's end
     run_order_.push_back(cmd);
     dump_line(std::format("executed: {} command lists, in the order their numbers above give", run_order_.size()));
     queue_->ExecuteCommandLists(static_cast<UINT>(run_order_.size()), run_order_.data());

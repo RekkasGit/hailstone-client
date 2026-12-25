@@ -250,7 +250,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         lap.mark("target rings");
         const bool flora = grass_ && portable_flora_;
         const bool particle_streams = !particle_frame_.empty();
-        if (flora || actors || zone_runs || object_parts) lap.begin("world finish");
+        if (flora || actors || zone_runs || object_parts || particle_streams) lap.begin("world finish");
         if (flora || actors || zone_runs || object_parts || particle_streams) {
             // The flora's and the characters' lighting block as the Vulkan frame fills it (client_app_vulkan.cpp):
             // the modern lighting with its wind, clock, shadows and marks; in the classic lighting the scene's one
@@ -425,9 +425,22 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                 object_scene.lamp_live = lamp_plan_.live();
             }
         }
-        enum class Plan : std::uint8_t { Flora, Actors, Zone, Objects };
-        std::array<Plan, 4> plans{};
+        // The particle layers' streams (rhi::Particles), each where its draws would have gone: among the blended draws
+        // once the modern lighting has put every solid one first. The modern stream only in a frame drawn the modern
+        // way (with the effects); the zone's lamps light it as Vulkan's. Built beside the others, as Vulkan's lanes
+        // build each layer's: what goes through the renderer (each layer's texture table) and the lamps' strength
+        // first, here.
+        const render::SceneLighting* particle_light = passes ? &world_lighting : nullptr;
+        const render::ParticleLampGrid* particle_lamps = nullptr;
+        if (particle_streams) {
+            particle_frame_.prepare();
+            if (particle_light && portable_zone_) particle_lamps = portable_zone_->particle_lamps(world_lighting.vision.w);
+        }
+        enum class Plan : std::uint8_t { Flora, Actors, Zone, Objects, Particles };
+        std::array<Plan, 5> plans{};
         std::size_t plan_count = 0;
+        // The particles first: the longest job most frames, with the grass.
+        if (particle_streams) plans[plan_count++] = Plan::Particles;
         if (flora) plans[plan_count++] = Plan::Flora;
         if (actors) plans[plan_count++] = Plan::Actors;
         if (zone_runs) plans[plan_count++] = Plan::Zone;
@@ -456,6 +469,17 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                     target.objects = world_objects_->finish_portable(object_scene);
                     break;
                 }
+                case Plan::Particles: {
+                    const core::profile::Zone zone("particles build");
+                    target.particles = particle_frame_.build(
+                        particle_light, particle_light ? render::kParticleGlow : 1.0f, particle_lamps,
+                        [&](std::size_t at) {
+                            return passes ? std::max(portable_effects_.composed_index(at),
+                                                     portable_effects_.blended_begin())
+                                          : static_cast<std::uint32_t>(at);
+                        });
+                    break;
+                }
                 }
             }
         });
@@ -465,21 +489,6 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             lamp_plan_.built(point_shadows_, portable_zone_->lamp_cutouts(), portable_zone_->lamp_moving());
         if (flora) portable_flora_->set_draw_at(draw_at); // with the rings: after the opaque characters
         if (plan_count) lap.mark("world finish");
-        if (particle_streams) {
-            lap.begin("particles build");
-            // The particle layers' streams (rhi::Particles), each where its draws would have gone: among the blended
-            // draws once the modern lighting has put every solid one first. The modern stream only in a frame drawn
-            // the modern way (with the effects); the zone's lamps light it as Vulkan's.
-            const render::SceneLighting* modern = passes ? &world_lighting : nullptr;
-            const render::ParticleLampGrid* lamps =
-                modern && portable_zone_ ? portable_zone_->particle_lamps(world_lighting.vision.w) : nullptr;
-            target.particles = particle_frame_.build(
-                modern, modern ? render::kParticleGlow : 1.0f, lamps, [&](std::size_t at) {
-                    return passes ? std::max(portable_effects_.composed_index(at), portable_effects_.blended_begin())
-                                  : static_cast<std::uint32_t>(at);
-                });
-            lap.mark("particles build");
-        }
     }
     lap.begin("scene other");
     target.effects = passes;

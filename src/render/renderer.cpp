@@ -146,19 +146,31 @@ struct Renderer::State {
     std::uint64_t gpu_passes_seen = 0, gpu_serial = 0;
     std::vector<GpuSection> gpu_sections;
     std::set<std::string, std::less<>> gpu_names;
+    // The module's recording of each pass on its thread (GpuPasses::cpu_ms), as frame sections "module record: <pass>"
+    // (their names interned: frame_sections names a section by its address).
+    std::vector<GpuSection> cpu_sections;
     // A new table from the module (gpu_passes' serial changed): its passes as sections, each name kept in gpu_names.
-    void take_gpu_passes() {
+    // False when there is none.
+    bool take_gpu_passes() {
         const auto& t = gpu_passes;
-        if (t.serial == gpu_passes_seen || !t.count) return;
+        if (t.serial == gpu_passes_seen || !t.count) return false;
         gpu_passes_seen = t.serial;
         gpu_sections.clear();
+        cpu_sections.clear();
+        const auto finite = [](float ms) { return std::isfinite(ms) ? std::max(ms, 0.0f) : 0.0f; };
         for (std::uint32_t i = 0; i < std::min(t.count, rhi::GpuPasses::kMax); ++i) {
             const std::string_view name(t.names[i], strnlen_bounded(t.names[i], rhi::GpuPasses::kNameBytes));
             auto it = gpu_names.find(name);
             if (it == gpu_names.end()) it = gpu_names.emplace(name).first;
-            gpu_sections.push_back({it->c_str(), std::isfinite(t.ms[i]) ? std::max(t.ms[i], 0.0f) : 0.0f});
+            gpu_sections.push_back({it->c_str(), finite(t.ms[i])});
+            if (const float cpu = finite(t.cpu_ms[i]); cpu > 0.0f) {
+                std::string cpu_name = "module record: ";
+                cpu_name += name;
+                cpu_sections.push_back({core::frame_sections::intern(cpu_name), cpu});
+            }
         }
         ++gpu_serial;
+        return true;
     }
     static std::size_t strnlen_bounded(const char* text, std::size_t most) {
         std::size_t n = 0;
@@ -1071,7 +1083,8 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
             sections::add("module record", timings[rhi::kTimingRecord]);
             sections::add("module execute and present", timings[rhi::kTimingPresent]);
             if (timings[rhi::kTimingGpu] > 0.0f) sections::add("module GPU frame", timings[rhi::kTimingGpu]);
-            if (frame.gpu_passes) s.take_gpu_passes();
+            if (frame.gpu_passes && s.take_gpu_passes())
+                for (const auto& pass : s.cpu_sections) sections::add(pass.name, pass.ms); // (none: no rows)
             if (const float interval = timings[rhi::kTimingInterval]; interval > 0.0f) {
                 auto& p = s.presents;
                 ++p.presents;

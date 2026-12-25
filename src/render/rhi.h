@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 37; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 38; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -521,12 +521,15 @@ struct FrameDump {
 // submit returns, with those of the last frame the GPU finished that was timed: each pass the GPU time since the one
 // before it, in the order drawn (the first holds the frame's start and uploads), named as the Vulkan renderer's
 // gpu_mark sections where the work is the same. `serial` changes with each frame read back; `count` 0 until one is.
+// `cpu_ms`: the submitting thread's time recording each pass for that frame, between the same marks (the first from
+// the recording's start, the last to the lists' execution): where "module record" (kTimingRecord) goes.
 struct GpuPasses {
     static constexpr std::uint32_t kMax = 64, kNameBytes = 48; // a frame with every pass takes about 40
     std::uint64_t serial = 0;
     std::uint32_t count = 0;
     char names[kMax][kNameBytes]{}; // each ends with a zero
     float ms[kMax]{};
+    float cpu_ms[kMax]{};
 };
 
 // The host's read of a lamp cache (Frame::lamp_read; render/point_shadows.h point_shadow_occluder, Vulkan's

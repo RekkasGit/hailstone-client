@@ -29,6 +29,10 @@ void PortableParticleFrame::defer(PortableParticles& layer, const game::Particle
     requests_.push_back(r);
 }
 
+void PortableParticleFrame::prepare() {
+    for (auto& r : requests_) r.table = r.layer->texture_table();
+}
+
 const rhi::Particles* PortableParticleFrame::build(const SceneLighting* modern, float glow,
                                                    const ParticleLampGrid* lamps,
                                                    const std::function<std::uint32_t(std::size_t)>& place) {
@@ -41,7 +45,7 @@ const rhi::Particles* PortableParticleFrame::build(const SceneLighting* modern, 
     const bool clear_air = modern && modern->detail.y > 0.5f && modern->haze.z < 1.5f && modern->weather.z < 0.1f;
     for (const auto& r : requests_) {
         if (particles_.stream_count == P::kMaxStreams) break;
-        const auto table = r.layer->texture_table();
+        const auto table = r.table;
         const auto base = textures_.size();
         // Room for the layer's whole table; the vertices are asked for once its build knows the most it may write.
         if (table.empty() || base + table.size() > P::kMaxTextures) continue;

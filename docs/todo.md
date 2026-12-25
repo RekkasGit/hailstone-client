@@ -590,11 +590,17 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
         No walk on the old build to compare with.
     - [x] The sun's cascades at High (4096 a side) as Vulkan's: the module drew 2048 at most (`PortableEffects::atlas_tile`,
       `rhi::Device::shadow_atlas_max`). A settings file's 8192 still draws 4096 with Direct3D 12 (a 512 MiB atlas).
-    - [ ] The main thread's frame: recording and presenting take 2.78 ms a frame with Direct3D 12 against 2.34 ms
+    - [ ] The main thread's frame: recording and presenting took 2.78 ms a frame with Direct3D 12 against 2.34 ms
       with Vulkan (Temple of Marr, uncapped, 2026-12-24). The "Present" phase (0.76 against 0.08 ms) holds the
       module's own recording (0.49 ms, "module record") and prepare (0.14), which Vulkan does in its Record phase on
-      its lanes; the host's frame for the module builds the particles (0.37 ms), the grass (0.26) and the world's
-      finish (0.27) on the main thread.
+      its lanes; the host's frame for the module built the particles (0.37 ms) on the main thread after the world's
+      finish (0.27, the grass's plants the longest of its jobs, 0.26).
+      - [x] The particles built beside the world finish's other jobs, as Vulkan's lanes build them: 2.28 ms against
+        Vulkan's 2.16 (2026-12-25, 216 spawns), "world finish" with them 0.35 ms where the two took 0.63.
+      - [x] "module record" by pass (`rhi::GpuPasses::cpu_ms`, "module record: <pass>"): of its 0.43 ms, the lamps'
+        cubes 0.14 (Vulkan's "draw point shadows" 0.11), the reflection 0.09, the sun's cascades 0.07 (Vulkan's 0.07),
+        the characters 0.04; the rest under 0.01 each. No pass long enough to record on lanes of its own.
+      - [ ] What is left: "module prepare" (0.13 ms, nothing of Vulkan's to match) and the reflection's recording.
     - [ ] The characters' pass: 0.55 ms against Vulkan's 0.27 ms in the same view (211 spawns), and the zone's light
       pass 0.32 against 0.16 ms (the FXC item above may be part of both).
     - [ ] The zone's shaders through DXC at shader model 6: FXC's build of zone.frag still takes about 1.4 times

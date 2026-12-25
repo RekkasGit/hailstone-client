@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Direct3D 12 (experimental): less work on the main thread each frame (about 0.3 ms in a busy place): the particles are made alongside the world's other parts instead of after them, as with Vulkan.
 - Direct3D 12 (experimental): names over heads are hidden by walls pixel by pixel, as with Vulkan: a pillar hides only the part of a name behind it, and a name no longer stays shown or hidden for a moment after you move. Walking through a crowd no longer makes a 5 ms frame now and then, as the names no longer check what hides them one by one.
 - Direct3D 12 (experimental): **High** shadows are as sharp as with Vulkan (4096 texels a cascade); they were drawn at Medium's 2048.
 - Direct3D 12 (experimental): no more one-off 3 ms frames the first time you see water's reflection, the sun's shadows or a lamp's: what they need is made behind the loading screen.

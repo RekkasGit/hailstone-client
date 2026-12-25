@@ -3300,6 +3300,7 @@ TEST_CASE("Renderer: the module's GPU passes reach the performance window while 
     };
     pass(0, "frame start, uploads", 0.25f);
     pass(1, "actors", 2.5f);
+    recorder.passes.cpu_ms[1] = 0.125f; // its recording on the module's thread; the frame's start none
     recorder.passes.count = 2;
     recorder.passes.serial = 1;
     // Not asked: the module is given no table, and nothing is taken.
@@ -3309,8 +3310,21 @@ TEST_CASE("Renderer: the module's GPU passes reach the performance window while 
     CHECK(renderer.gpu_sections_serial() == 0);
 
     renderer.set_gpu_timing(true);
+    (void)core::frame_sections::take();
     CHECK(renderer.present(4, 4, {}, clear));
     CHECK(recorder.timed);
+    {
+        // Each pass's recording as a frame section of its own, a pass recorded in no time left out.
+        const auto sections = core::frame_sections::take();
+        const auto recorded = [&](std::string_view name) -> std::optional<float> {
+            for (const auto& [section, ms] : sections)
+                if (name == section) return ms;
+            return std::nullopt;
+        };
+        REQUIRE(recorded("module record: actors"));
+        CHECK(*recorded("module record: actors") == 0.125f);
+        CHECK_FALSE(recorded("module record: frame start, uploads"));
+    }
     REQUIRE(renderer.gpu_sections().size() == 2);
     CHECK(std::string_view(renderer.gpu_sections()[1].name) == "actors");
     CHECK(renderer.gpu_sections()[1].ms == doctest::Approx(2.5f));
