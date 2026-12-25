@@ -2769,7 +2769,7 @@ draws the world again on each turn instead of putting it back, so a still camera
 #### Culling: merged shadow chunks
 
 The shadow passes need a texture only for alpha-tested materials (leaves, fences). So opaque draws that are neither
-alpha-tested nor flames and have no instances (`casts_untextured`) are merged again at build time, one chunk a cell
+alpha-tested nor flames and have no instances (`zone_casts_untextured`) are merged again at build time, one chunk a cell
 whatever the material (`render/shadow_chunks.h`), their indices copied to the end of the index buffer.
 
 The cascades, the cover map and the lights' cubes draw these first, a run of neighbouring cells per call.

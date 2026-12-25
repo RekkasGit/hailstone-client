@@ -37,8 +37,6 @@ struct DataDirChoice {
 //   it is not writable: a problem.
 // No other folder is ever chosen: a Hailstone folder that cannot hold its settings asks to be moved instead.
 DataDirChoice choose_data_dir(const std::filesystem::path& install, const std::filesystem::path& bundle_data);
-// True when data_dir() is install_dir() (the portable layout).
-bool data_dir_is_portable();
 // Replaces data_dir() until called again; an empty path goes back to the normal choice.
 void set_data_dir_for_tests(std::filesystem::path dir);
 // The data folder of the Hailstone that started this program (a tool add-on in <data>/tools/<name>/, docs/addons.md,
