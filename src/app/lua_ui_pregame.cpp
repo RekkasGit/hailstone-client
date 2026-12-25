@@ -541,6 +541,7 @@ void emit_login(Out& o, const ui::LoginView& v) {
     o.boolean("showCharacter", v.show_character);
     o.boolean("scene", v.scene);
     o.boolean("sceneNote", v.scene_note);
+    o.boolean("sceneSide", v.scene_side);
     auto emit_ucs = [&](const AddonUcsSettings& settings) {
         o.integer("addonUcsPerMinute", settings.limit());
         o.boolean("addonUcsDefault", !settings.per_minute);
@@ -644,6 +645,7 @@ void emit_login(Out& o, const ui::LoginView& v) {
 //   sessionTicketAvailable (the app holds a returned ticket for this endpoint; no ticket value is exposed),
 //   showCharacter (the login scene option), scene (the picked character's scene is drawn behind the card),
 //   sceneNote (the option is on, the picked character has no saved look),
+//   sceneSide (the login card stands at the left: a character is picked and its scene shows, can come, or waits for its first login),
 //   servers {name, host, port, id, ui, addonUcsPerMinute, addonUcsDefault, addonUcsLocked}, selected (0: a new server),
 //   name, host, port, addonUcsPerMinute (0 disables add-on UCS, 1..1000 shared sends per rolling minute),
 //   addonUcsDefault (using the default), addonUcsLocked (block server overrides), username, password, remember,

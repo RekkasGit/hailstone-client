@@ -146,15 +146,16 @@ TEST_CASE("hs.LoginScreen: the login scene's fields, classIds, sceneArea and Log
     v.quick_selected = 0;
     ui.host.login = &v;
     CHECK(ui("local x = hs.LoginScreen() return tostring(x.showCharacter) .. ' ' .. tostring(x.scene) .. ' ' .. "
-             "tostring(x.sceneNote)") == "false false false");
+             "tostring(x.sceneNote) .. ' ' .. tostring(x.sceneSide)") == "false false false false");
     CHECK(ui("local c = hs.LoginScreen().characters return table.concat(c[1].classIds, ',')") == "1,3,7");
     CHECK(ui("local c = hs.LoginScreen().characters return #c[2].classIds") == "0");
     CHECK(ui("local c = hs.LoginScreen().characters return table.concat(c[3].classIds, ',')") == "5");
     v.show_character = true;
     v.scene = true;
     v.scene_note = true;
+    v.scene_side = true;
     CHECK(ui("local x = hs.LoginScreen() return tostring(x.showCharacter) .. ' ' .. tostring(x.scene) .. ' ' .. "
-             "tostring(x.sceneNote)") == "true true true");
+             "tostring(x.sceneNote) .. ' ' .. tostring(x.sceneSide)") == "true true true true");
     // The revision changes when the scene changes.
     ui.api.begin_frame();
     CHECK(ui("held = hs.LoginScreen() return math.type(held.revision)") == "integer");

@@ -377,6 +377,7 @@ struct LoginView {
     bool show_character = false;  // login.show_character
     bool scene = false;           // the picked character's scene is drawn behind the card
     bool scene_note = false;      // the option is on, the picked character has no saved look
+    bool scene_side = false;      // the login card stands at the left: a character is picked and its scene shows, can come, or waits for its first login
     std::optional<std::array<float, 4>> scene_area; // x0, y0, x1, y1 in 0..1 of the window: free of cards; from the script
 };
 

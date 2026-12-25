@@ -496,9 +496,10 @@ For custom widget art:
 
 `hs.LoginScreen` (flat `hs.LoginScreen`, `API.pregame.LoginScreen`) reports the optional character scene behind the
 login card: `showCharacter` (the `login_character` option), `scene` (the picked character's scene is drawn now) and
-`sceneNote` (the option is on, but the picked character has no saved look yet). Each row of `characters` also has
-`classIds`: the stock class ids 1..16 for its `classes` short names, with an unknown part left out (`"None"` gives an
-empty list). The saved appearance itself is never exposed to Lua.
+`sceneNote` (the option is on, but the picked character has no saved look yet) and `sceneSide` (the login card stands
+at the left: a character is picked and its scene shows, can come, or waits for its first login). Each row of
+`characters` also has `classIds`: the stock class ids 1..16 for its `classes` short names, with an unknown part left
+out (`"None"` gives an empty list). The saved appearance itself is never exposed to Lua.
 
 `hs.LoginSet("sceneArea", x0, y0, x1, y1)` passes the area free of cards as fractions of the window, clamped to 0..1;
 without four numbers or with `x1 <= x0` or `y1 <= y0` it clears the area. Unlike the other fields, it also works while
