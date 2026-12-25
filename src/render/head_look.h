@@ -5,7 +5,8 @@
 // their clips as they are); nothing here touches a game rule or a packet. docs/graphics.md "Head tracking".
 //
 // Who looks at whom comes from what the client knows: the player's target, the target's target (OP_TargetHoTT) and
-// the pet's target (OP_PetHoTT). The server does not say whom other spawns are targeting, so they look ahead.
+// the pet's target (OP_PetHoTT). The server does not say whom other spawns are targeting, so an NPC that looks at
+// nobody else looks at the nearest player character close to it and in front of it (display.npc_looks).
 
 #include <cstdint>
 #include <optional>
@@ -33,6 +34,10 @@ inline constexpr float kSmoothSeconds = 0.25f;
 inline constexpr float kMaxSpeed = 300.0f * kDegrees; // radians a second
 // Further apart than this (eye to eye, world units), it looks ahead.
 inline constexpr float kRange = 150.0f;
+// An NPC looks at a player character this near (eye to eye, world units), and keeps looking until they are further
+// than kNearKeep, so one standing at the edge does not flick it.
+inline constexpr float kNearRange = 15.0f;
+inline constexpr float kNearKeep = 18.0f;
 } // namespace head_look_limits
 
 // What the app knows of the targets this frame (ActorRenderer / PortableActors set_head_look).
@@ -41,6 +46,7 @@ struct HeadLookTargets {
     std::uint32_t target_of_target = 0; // GameConnection::target_of_target (OP_TargetHoTT), 0 none or not known
     std::uint32_t pet = 0;              // the player's pet (PetState::focused), 0 none
     std::uint32_t pet_target = 0;       // its target (OP_PetHoTT), 0 none
+    bool npcs = false;                  // display.npc_looks: NPCs look at player characters near them
 };
 
 // The turn a pose takes (PoseInput::look), in the model's space (+X its front, +Z up): yaw counterclockwise about
@@ -60,6 +66,7 @@ struct HeadLookState {
     const assets::CharacterModel* model = nullptr;
     std::int32_t neck = -1, head = -1;
     glm::vec3 head_rest{0.0f};
+    std::uint32_t near_at = 0; // the player character an NPC looks at (head_near_at), 0 nobody
 };
 
 // Whom spawn `id` looks at, 0 nobody:
@@ -72,6 +79,12 @@ std::uint32_t head_look_at(std::uint32_t id, const game::WorldState& world, cons
 
 // Where a spawn's eyes are in the world (targeting's eye: ViewHeight above the feet).
 glm::vec3 head_look_eye(const game::Spawn& s);
+
+// Whom NPC `id` looks at when it looks at nobody else, 0 nobody (kept in `state`): a living NPC that is not
+// aggressive looks at the nearest player character within kNearRange and within kMaxYaw of `front` (its body's
+// front in the world), and keeps looking while they stay within kNearKeep and kReleaseYaw.
+std::uint32_t head_near_at(HeadLookState& state, std::uint32_t id, const game::WorldState& world,
+                           const glm::vec3& front);
 
 // The neck and head a model turns: its <code>HEHEAD_TRACK, and that bone's parent when it is a neck bone (NE*).
 // False for a model that is not a Luclin player model or lacks the head bone.

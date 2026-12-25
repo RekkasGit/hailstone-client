@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Head tracking (Options, Animations, **Head Tracking**; on by default): Luclin models turn their heads toward whom they look at. You look at your target, your target at its own target (or at you while it is not fighting), and your pet at its target. The head follows within a natural range and eases back ahead when the other is behind.
+- NPCs look at players (Options, Animations, **NPCs Look at Players**; on by default, with Head Tracking): an NPC that is not fighting turns its head toward the nearest player standing close in front of it.
 - Direct3D 12 (experimental): the volumetric clouds are worked out only where sky shows, as with Vulkan, instead of over the whole screen: less GPU time where walls and roofs hide most of the sky.
 - Direct3D 12 (experimental): a torch above the water no longer drops out of the water's reflection when you look down at the water, as with Vulkan.
 - Direct3D 12 (experimental): less work on the main thread each frame (about 0.3 ms in a busy place): the particles are made alongside the world's other parts instead of after them, as with Vulkan.

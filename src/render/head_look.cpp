@@ -44,6 +44,13 @@ void ease(float& x, float& speed, float target, float dt) {
     }
 }
 
+// How far round from the body's front (horizontal) `to` is, radians.
+float round_from(const glm::vec3& front, const glm::vec3& to) {
+    const glm::vec2 f(front), t(to);
+    if (glm::dot(f, f) < 1e-12f || glm::dot(t, t) < 1e-12f) return 0.0f;
+    return std::abs(std::atan2(f.x * t.y - f.y * t.x, glm::dot(f, t)));
+}
+
 // Turns `m` by `r` about the point `pivot` (all in the model's space).
 glm::mat4 about(const glm::mat4& m, const glm::quat& r, const glm::vec3& pivot) {
     const glm::mat4 turn = glm::translate(glm::mat4(1.0f), pivot) * glm::mat4_cast(r) *
@@ -73,6 +80,32 @@ std::uint32_t head_look_at(std::uint32_t id, const game::WorldState& world, cons
 glm::vec3 head_look_eye(const game::Spawn& s) {
     const glm::vec3 at = s.display_valid ? s.display_position : s.position;
     return at + glm::vec3(0.0f, 0.0f, s.heights.view_height - s.heights.avatar_height);
+}
+
+std::uint32_t head_near_at(HeadLookState& st, std::uint32_t id, const game::WorldState& world,
+                           const glm::vec3& front) {
+    const game::Spawn* self = find_spawn(world, id);
+    if (!self || !self->is_npc || !alive(*self) || (self->player_state & kAggressive)) return st.near_at = 0;
+    const glm::vec3 eye = head_look_eye(*self);
+    if (st.near_at) {
+        const game::Spawn* at = find_spawn(world, st.near_at);
+        if (at && !at->is_npc && alive(*at)) {
+            const glm::vec3 to = head_look_eye(*at) - eye;
+            if (glm::length(to) <= lim::kNearKeep && round_from(front, to) <= lim::kReleaseYaw) return st.near_at;
+        }
+        st.near_at = 0;
+    }
+    // The nearest player character in front, within reach.
+    float best = lim::kNearRange;
+    for (const auto& [other_id, other] : world.spawns) {
+        if (other_id == id || other.is_npc || !alive(other)) continue;
+        const glm::vec3 to = head_look_eye(other) - eye;
+        const float d = glm::length(to);
+        if (d > best || round_from(front, to) > lim::kMaxYaw) continue;
+        best = d;
+        st.near_at = other_id;
+    }
+    return st.near_at;
 }
 
 bool find_head_look_bones(const assets::CharacterModel& model, std::int32_t& neck, std::int32_t& head) {

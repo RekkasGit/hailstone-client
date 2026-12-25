@@ -2416,8 +2416,13 @@ Who looks at whom is limited to what the client knows (`render::head_look_at`):
 - The player's target looks at its own target when the target's target is known (OP_TargetHoTT), else at the
   player while it is not aggressive (`Spawn::player_state` 0x4 / 0x8).
 - The player's pet looks at its target (OP_PetHoTT).
-- Nobody else turns: the server does not say whom other spawns target. A dead spawn turns for nobody, and nobody
-  turns for someone further than `head_look_limits::kRange` (150 units, eye to eye).
+- Nobody else follows anyone: the server does not say whom other spawns target. A dead spawn turns for nobody, and
+  nobody turns for someone further than `head_look_limits::kRange` (150 units, eye to eye).
+- **NPCs look at players near them** (`render::head_near_at`; option `npc_looks`, **NPCs Look at Players**,
+  `display.npc_looks`, default on, only with Head Tracking on). An NPC that follows nobody else, is alive and is not
+  aggressive looks at the nearest player character within `kNearRange` (15 units, eye to eye) and within `kMaxYaw`
+  of its front, with the same turn as a target's. It keeps looking at them while they stay within `kNearKeep`
+  (18 units) and `kReleaseYaw`, so a player at the edge, or a second one a little nearer, does not flick it.
 
 The turn:
 

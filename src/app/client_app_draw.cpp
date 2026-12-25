@@ -102,6 +102,7 @@ render::HeadLookTargets ClientApp::head_look_targets(bool in_game) const {
     t.target_of_target = conn_->target_of_target();
     t.pet = conn_->pets().focused;
     t.pet_target = conn_->pets().pet_target;
+    t.npcs = npc_looks_;
     return t;
 }
 

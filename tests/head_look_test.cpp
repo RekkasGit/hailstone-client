@@ -342,3 +342,122 @@ TEST_CASE("Head tracking: animate_spawn turns the player's head toward their tar
     frames(state, a);
     CHECK_FALSE(a.look.active());
 }
+
+TEST_CASE("Head tracking: an NPC looks at the nearest player character close in front of it, and keeps them") {
+    game::WorldState w;
+    w.player_id = 1;
+    auto& npc = add_spawn(w, 10, {0, 0, 0});
+    npc.is_npc = true;
+    add_spawn(w, 1, {10, 0, 0});              // a player character in front, near
+    add_spawn(w, 2, {12, 2, 0});              // another, a little further
+    add_spawn(w, 3, {5, 1, 0}).is_npc = true; // an NPC: never looked at
+    const glm::vec3 front(1, 0, 0);
+    auto turned = [](float degrees, float d) { return d * at_yaw(degrees); };
+
+    HeadLookState st;
+    CHECK(head_near_at(st, 10, w, front) == 1);
+    CHECK(st.near_at == 1);
+    // Past kNearRange but within kNearKeep: still the one it looks at, though another is nearer now.
+    w.spawns.at(1).position = {16, 0, 0};
+    CHECK(head_near_at(st, 10, w, front) == 1);
+    // Past kNearKeep: the nearest within reach instead.
+    w.spawns.at(1).position = {20, 0, 0};
+    CHECK(head_near_at(st, 10, w, front) == 2);
+    // Round past kMaxYaw but within kReleaseYaw: kept; past kReleaseYaw: let go.
+    w.spawns.at(2).position = turned(62.0f, 10.0f);
+    CHECK(head_near_at(st, 10, w, front) == 2);
+    w.spawns.at(2).position = turned(75.0f, 10.0f);
+    CHECK(head_near_at(st, 10, w, front) == 0);
+    // Not taken up past kMaxYaw.
+    w.spawns.at(2).position = turned(62.0f, 10.0f);
+    CHECK(head_near_at(st, 10, w, front) == 0);
+    w.spawns.at(2).position = turned(45.0f, 10.0f);
+    CHECK(head_near_at(st, 10, w, front) == 2);
+    // Dead: let go.
+    w.spawns.at(2).is_corpse = true;
+    CHECK(head_near_at(st, 10, w, front) == 0);
+    w.spawns.at(2).is_corpse = false;
+
+    auto looks = [&](std::uint32_t id, const glm::vec3& facing) {
+        HeadLookState s;
+        return head_near_at(s, id, w, facing);
+    };
+    CHECK(looks(10, front) == 2);
+    // Facing away from everyone: nobody.
+    CHECK(looks(10, {-1, 0, 0}) == 0);
+    // Aggressive, or not an NPC: nobody.
+    npc.player_state = 0x8;
+    CHECK(looks(10, front) == 0);
+    npc.player_state = 0;
+    npc.is_npc = false;
+    CHECK(looks(10, front) == 0);
+    npc.is_npc = true;
+    // Nobody within kNearRange.
+    w.spawns.at(2).position = {16, 0, 0};
+    CHECK(looks(10, front) == 0);
+    // A state that was looking lets go once the NPC turns aggressive.
+    w.spawns.at(2).position = {10, 0, 0};
+    HeadLookState s;
+    CHECK(head_near_at(s, 10, w, front) == 2);
+    npc.player_state = 0x4;
+    CHECK(head_near_at(s, 10, w, front) == 0);
+    CHECK(s.near_at == 0);
+}
+
+TEST_CASE("Head tracking: animate_spawn turns an NPC's head toward a player close to it, as far as a target's") {
+    const auto model = luclin_model();
+    game::WorldState world;
+    world.player_id = 1;
+    auto& npc = add_spawn(world, 10, {0, 0, 0});
+    npc.race = 1;
+    npc.is_npc = true;
+    add_spawn(world, 1, {0, 0, 0});
+    PlayerMotion player;
+    std::minstd_rand rng{1};
+    HeadLookTargets targets;
+    targets.enabled = true;
+    targets.npcs = true;
+
+    auto step = [&](SpawnAnimation& state, bool fresh) {
+        SpawnAnimationStep in;
+        in.id = 10;
+        in.spawn = &world.spawns.at(10);
+        in.world = &world;
+        in.player = &player;
+        in.model = &model;
+        in.position = in.spawn->position;
+        in.heading = in.spawn->heading;
+        in.fresh = fresh;
+        in.dt = 1.0f / 60.0f;
+        in.now_ms = 1000;
+        in.rng = &rng;
+        in.look_targets = &targets;
+        return animate_spawn(state, in);
+    };
+    auto frames = [&](SpawnAnimation& state, ActorDraw& a) {
+        for (int i = 0; i < 120; ++i) a = step(state, false);
+    };
+    SpawnAnimation state;
+    ActorDraw a = step(state, true);
+    const glm::mat3 placed(actor_draw_matrix(a));
+    const glm::vec3 front = glm::normalize(placed * glm::vec3(1, 0, 0));
+    const glm::vec3 left = glm::normalize(placed * glm::vec3(0, 1, 0));
+    auto put = [&](float degrees, float d) {
+        world.spawns.at(1).position = d * (std::cos(degrees * kDeg) * front + std::sin(degrees * kDeg) * left);
+    };
+
+    // 40 degrees round, 10 units off: the whole turn, as a target's.
+    put(40.0f, 10.0f);
+    frames(state, a);
+    CHECK(a.look.active());
+    CHECK(a.look.yaw == doctest::Approx(40.0f * kDeg).epsilon(1e-2));
+    // Walked off past kNearKeep: back ahead.
+    put(40.0f, 20.0f);
+    frames(state, a);
+    CHECK_FALSE(a.look.active());
+    // Off: nobody looked at.
+    put(40.0f, 10.0f);
+    targets.npcs = false;
+    frames(state, a);
+    CHECK_FALSE(a.look.active());
+}
