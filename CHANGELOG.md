@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Play on a character goes straight to the loading screen instead of flashing character select. Applying graphics settings is up to a second faster.
+- Spell Info: on a multiclass server, the window also shows the level, skill and mana cost of spells from your other classes, with the same level as the spell book.
 - Scripts and macros: `${Spell[...].Category}` gives the category's name ("Heals", "Disciplines"), as in MacroQuest, instead of its number; `CategoryID` gives the number. E3Next's **Add from catalog** lists spells, discs and AAs by their categories' names again, and its checks on heal and discipline categories work.
 - Grass shimmers much less as it moves in the wind, most of all with the Cinematic rendering preset and SMAA. Under Cinematic it is also less dark.
 - The Ultra graphics preset now turns on the classic zone improvements below (from the next zone you load). To keep one off, set it to 0 in hailstone.ini.
@@ -23,6 +24,7 @@
 - With modern lighting and original textures, try `display.classic_relief=1` for recessed mortar and wood grain that catches the light in classic zones.
 - Try `display.classic_detail=1` with modern lighting and texture packs off for finer wood, masonry and ground textures in classic zones.
 - Experimental wall bevels soften exposed corners in classic zones. Set `display.wall_bevels=1` with Smoothed ground enabled to try them. Collision stays unchanged.
+- Luclin: `/time` no longer tells the game time in the moon's zones, where the sun does not move: it says that you cannot tell what time it is, then gives the local time as before. In the Plane of Time it says that time has no meaning there. The minimap shows no clock in these zones.
 - Hailstone for a web browser (experimental): a small program for Windows, Linux and macOS opens the client in your own browser (Chrome or Edge is best). Choose your EverQuest folder once; settings, servers and logs are kept as files in the Hailstone folder, as with the desktop client. The start page says when a new version is out and installs it when you press **Update now**. Not yet tried on a real Mac or Windows computer.
 - **Breath in the Cold** (Options, on by default): while snow falls or lies on the ground, and always in the frozen zones (Everfrost, Permafrost, Velious, Icefall Glacier, Valdeholm, Frostcrypt), people and creatures near you breathe out puffs of mist from the mouth, quicker when they run. The mist is the game's own, the one an ice blade gives off.
 - Chat: switching to a tab with many lines no longer makes the game stutter. The lines were laid out all at once, and once more a frame later; now only those in view are. Resizing a chat window is lighter too.
