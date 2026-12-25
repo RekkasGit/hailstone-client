@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 39; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 40; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -102,6 +102,17 @@ struct LampCopy {
 // Ordered passes over Frame::draws. Shadow and reflection are optional prefixes.
 // The rest is the HDR scene up to the first Overlay, then display-space UI.
 // All sampled targets have a top-left UV origin in the shared shader.
+// The fog bank past an outdoor zone's edge (render/zone_fog.h), over the scene before the post passes read it: a pass
+// at half its size with zone_fog.frag over the scene's depth (reverse Z) and the field, then zone_fog_up.frag's blend
+// (the source added, the scene times its alpha). A module may leave it out.
+struct ZoneFog {
+    const std::uint32_t* field = nullptr; // width x height RGBA8 (R in the low byte), borrowed until submit returns
+    std::uint32_t width = 0, height = 0;
+    std::uint64_t revision = 0; // another number when the field changes, never 0
+    float march[8][4]{};        // zone_fog.frag's push block (render::ZoneFogPush), rows running down the screen
+    float over[4]{};            // zone_fog_up.frag's
+};
+
 struct Effects {
     // [10..13] splits, texel sizes, view direction and biases. [52..63] are
     // three affine rows per cascade. shadow_size spans the 2x2 atlas.
@@ -147,6 +158,7 @@ struct Effects {
     CloudParams clouds{};
     const float* skyline = nullptr; // Optional atmosphere horizon data borrowed until submit returns.
     PostParams post{};
+    const ZoneFog* zone_fog = nullptr; // optional, borrowed until submit returns
 };
 
 inline constexpr std::uint32_t kLetGoSunAtlas = 1, kLetGoWaterCopy = 2;
@@ -698,12 +710,15 @@ inline constexpr std::uint32_t kDrawsLampShadows = 64;
 // The module draws a name plate's text (an Overlay draw with light[15] kPlateSurface) testing each pixel against the
 // scene's depth, as the Vulkan renderer's name plates (app/nameplate_layer.h, shaders/plate_depth.frag): hidden
 // wherever the scene is nearer. Without it the host decides each plate's sight itself and gives plain overlays.
-inline constexpr std::uint32_t kDepthTestsPlates = 128;
+inline constexpr std::uint32_t kDepthTestsPlates = 256;
 // A name plate's text (with kDepthTestsPlates), in Draw::light, which [0..11] is plate_depth.frag's Plate block as
 // it is: [0..3] the 3D view in the target's pixels (x, y, width, height), which the scene's depth covers; [4..5] its
 // depth terms, a scene depth d (conventional, 1 far) at view depth [5] / (1 - d + [4]); [6] the plate's view depth and
 // [7] how far it may lie behind a surface; [8] the alpha of its text where the scene is nearer (0: not drawn).
 inline constexpr float kPlateSurface = 40.0f;
+// The module's zone shaders read the ground's detail layers (Zone::ground_layers) themselves. Without it the host builds
+// the layers it shows as draws and gives the module no ground_layers.
+inline constexpr std::uint32_t kReadsGroundLayers = 128;
 using Entry = const Backend* (*)() noexcept;
 static_assert(std::is_standard_layout_v<Backend> && std::is_standard_layout_v<Device>);
 static_assert(std::is_trivially_copyable_v<Frame> && std::is_trivially_copyable_v<Draw>);

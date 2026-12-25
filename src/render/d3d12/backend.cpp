@@ -3189,7 +3189,7 @@ void destroy(Device* device) {
 
 constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy, Surface::Native,
                            kDrawsActors | kDrawsZone | kDrawsObjects | kKeepsShadows | kDrawsParticles | kCachesHud |
-                               kDrawsLampShadows | kDepthTestsPlates};
+                               kDrawsLampShadows | kReadsGroundLayers | kDepthTestsPlates};
 
 } // namespace
 } // namespace hailstone::render::d3d12
