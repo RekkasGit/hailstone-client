@@ -5,6 +5,7 @@
 - Add-ons can bring other scenes for character select. Install one from Add-ons, then pick it as the character select scene in Options. Making one: docs/addons.md, "Character select scenes".
 - Spell Info: on a multiclass server, the window also shows the level, skill and mana cost of spells from your other classes, with the same level as the spell book.
 - OpenGL (experimental), the browser build and Direct3D 12 (experimental): the sun's rays no longer sparkle over trees, walls and everything else they cross.
+- OpenGL (experimental), the browser build, Direct3D 12 (experimental) and Metal (experimental): skin and lower layers of clothing no longer flash through a character's helm, shoulders and back in small spots, most seen zoomed out and far from a zone's centre.
 - Rain and snow, with modern lighting: drops end at the characters they fall on, are faint in front of them and fade out close to the camera, so they no longer flash across you and the people round you.
 - Options has a Font Size (75 % to 200 %) that makes the text in every window larger or smaller at once, the browser build included. UI Scale still sizes the windows too.
 - Changing Minimum Text Size while playing now resizes all text at once, not only after a restart.
