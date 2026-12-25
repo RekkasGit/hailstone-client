@@ -17,14 +17,16 @@ function(hailstone_dx12_shaders target)
   hailstone_compile_shader(temporal_camera.frag shaders/temporal_prep.frag -DHAILSTONE_CAMERA_MOTION=1)
   # The target ring writes the portable scene's conventional depth.
   hailstone_compile_shader(target_ring_conventional.frag shaders/target_ring.frag -DHAILSTONE_CONVENTIONAL_DEPTH=1)
+  hailstone_compile_shader(target_ring_conventional.vert shaders/target_ring.vert -DHAILSTONE_CONVENTIONAL_DEPTH=1)
   # The flora: its pictures as a fixed array with one sampler (shader model 5.1), and the classic scene's display
   # values. The vertex shaders are the Vulkan renderer's own, the lamps' shadows looked up once a plant from the lamp
-  # map (t4 space1).
+  # map (t4 space1). HAILSTONE_CONVENTIONAL_DEPTH, here and for the zone, the objects, the characters and the particles:
+  # their depth worked out without the rounding of a zone's far coordinates (shaders/scene_clip.glsl).
   hailstone_compile_shader(flora_portable.frag shaders/flora.frag -DHAILSTONE_FLORA_TEXTURES=64
                            -DHAILSTONE_DISPLAY_CLASSIC=1)
   hailstone_compile_shader(lawn_portable.frag shaders/lawn.frag -DHAILSTONE_DISPLAY_CLASSIC=1)
-  hailstone_compile_shader(flora_portable.vert shaders/flora.vert)
-  hailstone_compile_shader(lawn_portable.vert shaders/lawn.vert)
+  hailstone_compile_shader(flora_portable.vert shaders/flora.vert -DHAILSTONE_CONVENTIONAL_DEPTH=1)
+  hailstone_compile_shader(lawn_portable.vert shaders/lawn.vert -DHAILSTONE_CONVENTIONAL_DEPTH=1)
   # The sky reads the scattering table as Vulkan's does (Vulkan's own atmosphere.frag / .vert and sky_lut.comp), and
   # marches its clouds over the whole image: no sky mask, so the clouds' variant without one.
   hailstone_compile_shader(clouds_unmasked.comp shaders/clouds.comp -DHAILSTONE_NO_CLOUD_MASK=1)
@@ -63,7 +65,7 @@ function(hailstone_dx12_shaders target)
       set(input "${HAILSTONE_SHADER_OUT}/atmosphere.vert.spv")
       set(profile vs_5_0)
     elseif(pass STREQUAL "target_ring_vs")
-      set(input "${HAILSTONE_SHADER_OUT}/target_ring.vert.spv")
+      set(input "${HAILSTONE_SHADER_OUT}/target_ring_conventional.vert.spv")
       set(profile vs_5_0)
     elseif(pass MATCHES "^(flora|lawn)_")
       # Register spaces (the shadow map is set 1) and the pictures' array index need shader model 5.1.
@@ -106,8 +108,9 @@ function(hailstone_dx12_shaders target)
   hailstone_compile_shader(actor_point_shadow_portable.frag shaders/actor_point_shadow.frag
                            -DHAILSTONE_ACTOR_IMAGES=4096)
   hailstone_compile_shader(actor_point_shadow_portable.vert shaders/actor_point_shadow.vert -DHAILSTONE_CLIP_Y_UP=1)
+  hailstone_compile_shader(actor_portable.vert shaders/actor.vert -DHAILSTONE_CONVENTIONAL_DEPTH=1)
   set(actor_entries
-    "actor_vs actor.vert vs_5_1" "actor_shadow_vs actor_shadow.vert vs_5_1" "actor_mirror_vs actor_mirror.vert vs_5_1"
+    "actor_vs actor_portable.vert vs_5_1" "actor_shadow_vs actor_shadow.vert vs_5_1" "actor_mirror_vs actor_mirror.vert vs_5_1"
     "actor_shadow_ps actor_shadow_portable.frag ps_5_1" "actor_mirror_ps actor_mirror_portable.frag ps_5_1"
     "actor_point_vs actor_point_shadow_portable.vert vs_5_1" "actor_point_ps actor_point_shadow_portable.frag ps_5_1")
   foreach(lamps 0 1)
@@ -150,9 +153,10 @@ function(hailstone_dx12_shaders target)
   # images, and its vertex shader with clip y turned up (HAILSTONE_CLIP_Y_UP), so a face's rows lie as Vulkan's do.
   hailstone_compile_shader(zone_point_shadow_portable.frag shaders/zone_point_shadow.frag -DHAILSTONE_ZONE_IMAGES=4096)
   hailstone_compile_shader(zone_point_shadow_portable.vert shaders/zone_point_shadow.vert -DHAILSTONE_CLIP_Y_UP=1)
+  hailstone_compile_shader(zone_portable.vert shaders/zone.vert -DHAILSTONE_CONVENTIONAL_DEPTH=1)
   list(APPEND actor_entries
     "zone_point_vs zone_point_shadow_portable.vert vs_5_1" "zone_point_ps zone_point_shadow_portable.frag ps_5_1"
-    "zone_vs zone.vert vs_5_1" "zone_shadow_vs zone_shadow.vert vs_5_1" "zone_mirror_vs zone_mirror.vert vs_5_1"
+    "zone_vs zone_portable.vert vs_5_1" "zone_shadow_vs zone_shadow.vert vs_5_1" "zone_mirror_vs zone_mirror.vert vs_5_1"
     "zone_shadow_ps zone_shadow_portable.frag ps_5_1" "zone_mirror_ps zone_mirror_portable.frag ps_5_1"
     "zone_light1 zone_light_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_2=true /DSPIRV_CROSS_CONSTANT_ID_1=1"
     "zone_fetched1 zone_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_3=true /DSPIRV_CROSS_CONSTANT_ID_1=1")
@@ -167,9 +171,10 @@ function(hailstone_dx12_shaders target)
   hailstone_compile_shader(object_point_shadow_portable.frag shaders/object_point_shadow.frag
                            -DHAILSTONE_OBJECT_IMAGES=4096)
   hailstone_compile_shader(object_point_shadow_portable.vert shaders/object_point_shadow.vert -DHAILSTONE_CLIP_Y_UP=1)
+  hailstone_compile_shader(object_portable.vert shaders/object.vert -DHAILSTONE_CONVENTIONAL_DEPTH=1)
   list(APPEND actor_entries
     "object_point_vs object_point_shadow_portable.vert vs_5_1" "object_point_ps object_point_shadow_portable.frag ps_5_1"
-    "object_vs object.vert vs_5_1" "object_shadow_vs object_shadow.vert vs_5_1"
+    "object_vs object_portable.vert vs_5_1" "object_shadow_vs object_shadow.vert vs_5_1"
     "object_mirror_vs object_mirror.vert vs_5_1" "object_shadow_ps object_shadow_portable.frag ps_5_1"
     "object_mirror_ps object_mirror_portable.frag ps_5_1"
     "object_opaque1 object_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_1=1"
@@ -178,10 +183,11 @@ function(hailstone_dx12_shaders target)
     "object_blended object_portable.frag ps_5_1" "object_additive object_portable.frag ps_5_1")
   # The particles (render/d3d12/particle_pipelines.inc): particle.frag's textures as an array of images
   # (HAILSTONE_PARTICLE_IMAGES, rhi::Particles::kMaxTextures) and one sampler, the classic scene's display values, and
-  # the module's conventional depth turned round against the reverse-Z copy it reads. particle.vert as it is.
+  # the module's conventional depth turned round against the reverse-Z copy it reads.
   hailstone_compile_shader(particle_portable.frag shaders/particle.frag -DHAILSTONE_PARTICLE_IMAGES=4096
                            -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_CONVENTIONAL_DEPTH=1)
-  list(APPEND actor_entries "particle_vs particle.vert vs_5_1" "particle_ps particle_portable.frag ps_5_1")
+  hailstone_compile_shader(particle_portable.vert shaders/particle.vert -DHAILSTONE_CONVENTIONAL_DEPTH=1)
+  list(APPEND actor_entries "particle_vs particle_portable.vert vs_5_1" "particle_ps particle_portable.frag ps_5_1")
   foreach(samples 1 2 4)
     set(coverage)
     if(samples GREATER 1)

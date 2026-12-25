@@ -2326,6 +2326,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zone_draw_plan_test.cpp
     tests/zone_liquid_test.cpp
     tests/depth_prepass_test.cpp
+    tests/scene_clip_test.cpp
     tests/detail_reach_test.cpp
     tests/cull_choice_test.cpp
     tests/actor_constants_test.cpp

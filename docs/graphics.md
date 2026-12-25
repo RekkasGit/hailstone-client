@@ -296,6 +296,13 @@ draw has one picture, so the module sorts the plants by picture and draws each p
 no compute shaders, so the clouds' noise and march are drawn as images.
 Where the driver can report a reset, a lost context is replaced as a lost Direct3D device is.
 
+The portable modules' depth is conventional (0 near, 1 far). Taken from a view-projection matrix as it is, its z and w are
+two sums of the zone's coordinates that differ by about one unit, each rounded by itself. At West Karana's (-5000, -2000),
+40 units from the camera, that was enough to show a character's skin through its helm and tunic in spots that came and went
+from frame to frame. So the vertex shaders of what is seen take the difference of the matrix's two rows first
+(`shaders/scene_clip.glsl`, with `HAILSTONE_CONVENTIONAL_DEPTH`; the same lines in `surface.hlsl` and the OpenGL module's own
+vertex shader). A new vertex shader for the scene uses `scene_clip` too. Vulkan's reverse Z does not need it.
+
 The zone's shaders need what OpenGL 3.3 and WebGL 2 lack, so their `HAILSTONE_OPENGL` parts and `zone_passes.inc` stand
 in for it. The light grid, the lamp constants and the motion rows are integer textures (`light_grid.glsl`). Each run's
 textures are bound to nine samplers and a read picks one by its slot (`zone_textures.glsl`, the `ZONE_*` macros). The
