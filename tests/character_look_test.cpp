@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "core/character_look.h"
 #include "core/file_writer.h"
 #include "core/server_profile.h"
+#include "fuzz_support.h"
 #include "game/world_state.h"
 #include "net/world_packets.h"
 #include "scratch_dir.h"
@@ -334,4 +336,29 @@ TEST_CASE("character look: from a character select row and onto a model") {
     CHECK(a.hero_forge[4] == 54);
     CHECK(a.new_armor_type[5] == 65);
     CHECK(a.tint[7] == (0xff000000u | 7u));
+}
+
+TEST_CASE("character look: truncated, mutated and random text never throws and accepted looks round trip") {
+    const auto raw = std::as_bytes(std::span(kSampleText));
+    const fuzz::Bytes seed(raw.begin(), raw.end());
+    fuzz::Rng rng(0x100c1a55);
+    auto run = [](std::span<const std::byte> input) {
+        std::string text;
+        for (std::byte b : input) text.push_back(static_cast<char>(b));
+        const auto parsed = parse_look(text);
+        if (!parsed) return;
+        const std::string written = look_text(*parsed);
+        const auto again = parse_look(written);
+        CHECK(again.has_value());
+        if (!again) return;
+        CHECK(*again == *parsed);
+        CHECK(look_text(*again) == written);
+    };
+    for (std::size_t size = 0; size <= seed.size(); ++size)
+        fuzz::run_case("truncated look", fuzz::Bytes(seed.begin(), seed.begin() + static_cast<std::ptrdiff_t>(size)),
+                       fuzz::Throws::Never, run);
+    for (int i = 0; i < 300; ++i)
+        fuzz::run_case("mutated look", fuzz::mutate(seed, rng), fuzz::Throws::Never, run);
+    for (int i = 0; i < 300; ++i)
+        fuzz::run_case("random look bytes", fuzz::random_bytes(rng, rng.below(1100)), fuzz::Throws::Never, run);
 }
