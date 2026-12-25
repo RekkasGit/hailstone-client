@@ -450,6 +450,13 @@ and motion history. Previous matrices go directly into the current frame slot's 
   The existing AO switch, close fade and bilateral filter still apply. With temporal upscaling, horizon sampling
   and indirect light rotate through eight phases at scene resolution. The resolve filters the lit colour using
   motion and history rejection. Without a temporal resolve the patterns stay fixed.
+- Over grass that occlusion lets thin occluders through. A blade a pixel wide used to hide as much sky as a wall, so
+  the lawn shimmered in the wind. Where the depth turns back between a pixel's samples (`ao_turns`, `ao_thin_share` in
+  `shaders/ao_kernel.glsl`), an occluder standing in front of the surface fades out sooner. Walls and corners keep
+  their shading. With every preset, a blade's end narrower than about three pixels also loses its bright tip
+  (`shaders/lawn.frag`). In Qeynos Hills (qeytoqrg, 1280 x 720, OpenGL, SMAA) the frame-to-frame change beyond that of a
+  4 x 4 supersampled picture fell from 3.6 to 2.3 of 255 for near grass, and from 2.4 to 1.8 far off. 4x MSAA steadies it
+  further.
 - One screen-space diffuse bounce gathers nearby scene colour. Short contact shadows trace towards the projected
   sun when sun shafts are active. Both have limited range and lack geometry outside the image.
 - Water rejects screen-space hits across depth discontinuities. One visible, nearly horizontal water height
