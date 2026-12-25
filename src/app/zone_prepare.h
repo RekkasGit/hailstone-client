@@ -64,6 +64,7 @@ struct PreparedZone {
     PreparedZone& operator=(const PreparedZone&) = delete;
 
     std::unique_ptr<assets::Zone> zone; // its address stays: particles, routes and the tasks below point into it
+    const assets::Zone* loaded = nullptr; // `zone`'s, also after whoever keeps the zone took it
     std::unique_ptr<ZoneParticles> particles; // no renderer yet
     std::vector<assets::ZoneFire> mesh_fires; // assets::placement_fires
     std::size_t authored_lights = 0;          // zone->lights before the fires' own

@@ -14,6 +14,7 @@ passwords (there is no system keyring).
 - The zone viewer, classic and modern lighting, with its test characters (`--crowd`) and keyboard movement. It
   renders through WebGL 2 on an `OffscreenCanvas` in a worker thread. 142 characters in view of North Qeynos ran at
   116 fps in a 5120x1440 window (RX 7900 GRE). A headless browser reads every frame back and showed 36 there.
+- Anti-aliasing is SMAA unless the player picks another (4x MSAA elsewhere, docs/graphics.md "SMAA").
 - The program uses WebAssembly's SIMD instructions, so a browser without them cannot load it.
 - Game files are read in slices on demand from the folder the player picks. They are never uploaded or written
   back.

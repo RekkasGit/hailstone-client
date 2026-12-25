@@ -11,7 +11,7 @@ namespace hailstone::app {
 void PreparedZone::start_flora(const GameDir& game, std::filesystem::path rules_dir, bool outdoor) {
     std::shared_ptr<const assets::FloraExtraGround> lawn;
     if (land) lawn = {land, &land->lawn};
-    flora.start(game, *zone, std::move(rules_dir), outdoor, std::move(lawn));
+    flora.start(game, *loaded, std::move(rules_dir), outdoor, std::move(lawn));
 }
 
 std::unique_ptr<PreparedZone> prepare_zone(const ZoneInputs& inputs, const GameDir& game,
@@ -34,6 +34,7 @@ void prepare_zone(PreparedZone& p, const ZoneInputs& inputs, const GameDir& game
     if (hooks.safe_point) revamped_test = game::safe_point_test(*hooks.safe_point, tested);
     p.zone = std::make_unique<assets::Zone>(assets::load_zone(game, inputs.zone, hooks.cancelled, revamped_test));
     assets::Zone& zone = *p.zone;
+    p.loaded = &zone;
     // A revamped zone with both files whose test failed loads its .s3d: the mesh the test built is the .eqg's.
     if (zone.from_eqg) p.collision = std::move(tested);
     check();
@@ -80,7 +81,7 @@ void prepare_zone(PreparedZone& p, const ZoneInputs& inputs, const GameDir& game
     if (inputs.ambient_probe) p.probe_task = start([&built_from, &p] { p.probe.emplace(built_from); });
 
     if (!inputs.device) {
-        // The portable renderers grow no plants on the land.
+        // A renderer module builds the land later (PortableZone), so whoever starts the plants waits for that.
         if (hooks.land_ready) hooks.land_ready(p);
         return;
     }

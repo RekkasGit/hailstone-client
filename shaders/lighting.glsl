@@ -13,6 +13,14 @@
 #define SHADOW_COMPARE(map, coord) texture(map, coord)
 #endif
 
+#ifdef HAILSTONE_OPENGL
+#define DEPTH_MAP float               // no map of raw depths here (nothing the host sets asks for one): always far
+#define DEPTH_READ(map, at) (map)
+#else
+#define DEPTH_MAP sampler2DArray
+#define DEPTH_READ(map, at) textureLod(map, at, 0.0).r
+#endif
+
 // render::kMaxSceneLights: the scene's lights (SCENE_LIGHTING_FIELDS lights[]).
 const int kMaxSceneLights = 128;
 
@@ -338,7 +346,7 @@ float shadow_pcf(sampler2DArrayShadow map, vec2 uv, float layer, float ref, floa
 // The sun's or moon's shadow at world point `p` (render/shadows.h; the SceneLighting shadow fields): 1 lit, 0 in
 // shadow. The point moves 1.5 texels along the normal `n` first, against acne; a 3 x 3 grid of hardware-filtered
 // comparisons softens the edge (shadow_pcf); the shadow fades out over the last 15 % of the shadow distance.
-float shadow_visibility(sampler2DArrayShadow map, sampler2DArray depths, mat4 view_proj[4], vec4 splits, vec4 texel, vec4 params,
+float shadow_visibility(sampler2DArrayShadow map, DEPTH_MAP depths, mat4 view_proj[4], vec4 splits, vec4 texel, vec4 params,
                         vec4 origin, vec4 forward, vec3 p, vec3 n) {
     if (params.x < 0.5) return 1.0;
     float depth = dot(p - origin.xyz, forward.xyz);
@@ -356,7 +364,7 @@ float shadow_visibility(sampler2DArrayShadow map, sampler2DArray depths, mat4 vi
         float separation = 0.0, count = 0.0;
         for (int i = 0; i < 4; ++i) {
             vec2 tap = vec2(i & 1, i >> 1) * 2.0 - 1.0;
-            float gap = q.z - textureLod(depths, vec3(uv + tap * (2.0 * params.y), float(c)), 0.0).r;
+            float gap = q.z - DEPTH_READ(depths, vec3(uv + tap * (2.0 * params.y), float(c)));
             if (gap > scale * 2.5) {
                 separation += gap;
                 count += 1.0;
@@ -534,13 +542,13 @@ float sky_open(sampler2DArrayShadow map, vec4 cover, vec4 params, float texel, v
 // How deep world point `p` lies under the water the water map (render/cover_map.h; the shadow map's layer 5, read
 // as depths) shows above it, in world units: 0 with no water above it, outside the map or with no map. The map fades
 // out over the last tenth of its reach (`edge`, 1 inside).
-float water_depth(sampler2DArray map, vec4 cover, vec4 params, vec3 p, out float edge) {
+float water_depth(DEPTH_MAP map, vec4 cover, vec4 params, vec3 p, out float edge) {
     edge = 0.0;
     if (params.z < 0.5) return 0.0;
     vec2 uv = (p.xy - cover.xy) * cover.z;
     vec2 inside = min(uv, 1.0 - uv);
     if (min(inside.x, inside.y) <= 0.0) return 0.0;
-    float d = textureLod(map, vec3(uv, 5.0), 0.0).r;
+    float d = DEPTH_READ(map, vec3(uv, 5.0));
     if (d >= 1.0) return 0.0;
     edge = smoothstep(0.0, 0.1, min(inside.x, inside.y));
     return max(cover.w - d / params.x - p.z, 0.0);
@@ -576,7 +584,7 @@ float caustics(vec2 p, float t) {
 // light above (`sun`, the factor for the sun term) and the sky's (`sky`): both absorbed with the depth, and the sun's
 // gathered by the waves into the caustics' web, 0.3 of it between the lines and up to about 4 times on them, its
 // pattern taken where the light entered the surface. 1 and 1 out of the water.
-void underwater_light(sampler2DArray map, vec4 cover, vec4 params, vec3 p, vec4 to_light, float t, out float sun,
+void underwater_light(DEPTH_MAP map, vec4 cover, vec4 params, vec3 p, vec4 to_light, float t, out float sun,
                       out float sky) {
     sun = 1.0;
     sky = 1.0;
@@ -594,7 +602,7 @@ void underwater_light(sampler2DArray map, vec4 cover, vec4 params, vec3 p, vec4 
 // a slow pattern of the surface above lets light in where the ray to the sun meets it, fading with the depth there
 // and the distance from the eye, strongest looking towards the sun; tinted by `water` (the haze colour under water). `jitter` (0..1, per pixel) offsets
 // the steps, so their spacing does not show as bands.
-vec3 underwater_shafts(sampler2DArray map, vec4 cover, vec4 params, vec3 camera, vec3 p, vec4 to_light, vec4 light,
+vec3 underwater_shafts(DEPTH_MAP map, vec4 cover, vec4 params, vec3 camera, vec3 p, vec4 to_light, vec4 light,
                        vec3 water, float t, float jitter) {
     float edge;
     float camera_depth = water_depth(map, cover, params, camera, edge);
