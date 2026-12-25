@@ -855,6 +855,9 @@ local function displayTab()
       "Spells other players cast, on top of the spell particle density.")
     sets("spell_particles_npcs", "NPC Spell Particles",
       "Spells NPCs cast, pets and mercenaries included, on top of the spell particle density.")
+    check("spell_crowd_limit", "Thin Crowded Spell Effects",
+      "When very many spell effects cover the screen at once, as in a raid, the largest ones show fewer particles, so "
+        .. "the screen does not turn white or black. Your own spells and smaller effects stay whole.")
     sets("environment_particle_density", "Environment Particle Density",
       "How many particles the zone's clouds give off: torches, braziers, smoke and mist (/particledensity, which "
         .. "changes the set in use).")

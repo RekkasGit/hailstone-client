@@ -1276,6 +1276,7 @@ void ClientApp::apply_settings() {
     relief_ = config_.get_bool("display.relief", true);
     volumetric_clouds_ = config_.get_bool("display.volumetric_clouds", true);
     breath_ = config_.get_bool("display.breath", true);
+    spell_crowd_limit_ = config_.get_bool("display.spell_crowd_limit", true);
     ambient_light_ = std::clamp(config_.get_int("display.ambient_light", 100), 0, 100);
     armor_min_brightness_ =
         std::clamp(config_.get_int("display.armor_min_brightness", 0), 0, render::kMaxArmorMinBrightness);

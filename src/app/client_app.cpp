@@ -1447,6 +1447,7 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
         spell_particles_->set_paths_visible(ui_.visible());
         spell_particles_->set_find_trail_style(find_trail_style_);
         spell_particles_->set_view(camera_.view());
+        spell_particles_->set_spell_fill(spell_crowd_limit_, conn_->world().player_id);
         spell_particles_->update(*conn_, cues, effect_packets, actor_renderer_.get(), dt);
         spell_particles_->request_textures();
         if (spell_bolts_)

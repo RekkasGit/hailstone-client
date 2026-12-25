@@ -987,7 +987,11 @@ void SpellParticles::request_textures() {
 
 void SpellParticles::draw(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& view,
                           float glow, const render::SceneLighting* modern) {
-    if (renderer_) renderer_->draw(frame, view_proj, view, particles_, glow, {}, modern);
+    if (renderer_) {
+        render::SpellFill fill = spell_fill_;
+        fill.seconds = clock_;
+        renderer_->draw(frame, view_proj, view, particles_, glow, {}, modern, false, fill);
+    }
 }
 
 void SpellParticles::update_viewer(int effect, const glm::vec3& position, double seconds, float dt) {
@@ -1008,7 +1012,11 @@ void SpellParticles::update_viewer(int effect, const glm::vec3& position, double
 
 void SpellParticles::append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj,
                             const glm::mat4& view, bool modern, render::PortableParticleFrame* frame) {
-    if (portable_) portable_->append(draws, view_proj, view, particles_, modern, {}, frame);
+    if (portable_) {
+        render::SpellFill fill = spell_fill_;
+        fill.seconds = clock_;
+        portable_->append(draws, view_proj, view, particles_, modern, {}, frame, false, fill);
+    }
 }
 
 void SpellParticles::clear() {

@@ -2897,6 +2897,8 @@ private:
     bool volumetric_clouds_ = true;
     // Hailstone: breath steaming in the cold (game/breath.h, update_breath); display.breath.
     bool breath_ = true;
+    // Hailstone: crowded spell effects are thinned (render/spell_fill.h); display.spell_crowd_limit.
+    bool spell_crowd_limit_ = true;
     game::Breathing breathing_;
     std::vector<game::Breather> breathers_; // update_breath's, kept so its memory is reused
     // The modern lighting's darkness controls, percent (100 as before, 0 none): the fill light in the dark
