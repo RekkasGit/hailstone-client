@@ -176,7 +176,8 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                 const float pixel = 2.0f / (static_cast<float>(width) * proj[0][0]);
                 portable_weather_->append(draws, vp, camera_.position, camera_.forward(), pixel, weather_.particles(),
                                           1.0f + weather_look_.flash, lighting_mode_ == render::LightingMode::Modern
-                                              ? render::kModernPrecipitation : render::kClassicPrecipitation);
+                                              ? render::kModernPrecipitation : render::kClassicPrecipitation,
+                                          rain_bodies());
                 lap.mark("weather");
             }
             lap.begin("nameplates and text overlay");

@@ -1,4 +1,5 @@
 #include "render/rhi.h"
+#include "render/sun_shafts.h"
 
 #include "platform/d3d12.h"
 

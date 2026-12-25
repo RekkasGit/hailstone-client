@@ -39,6 +39,8 @@ hailstone/
                              "Zone flora"): default.txt for every outdoor classic zone, <zone>.txt for one, the
                              shared parts and climate families they include; replaced
                              by an update
+  scenes/select/             shipped: the scene behind character select and creation (docs/graphics.md "Character
+                             select scene"), made by tools/gen_select_scene.py; replaced by an update
   CHANGELOG.md               shipped: the release notes; the login screen's What's new shows this version's part
   ui/<pack>/                 UI packs (modern, gamepad), replaced by an update
   ui-addons/<addon>/ui/<pack>/  UI add-ons' interfaces (docs/addons.md "UI packs"), the add-on manager's; an update
@@ -77,6 +79,9 @@ hailstone/
                              optional <MODEL>.ini manifest; display.animation_packs lists the packs in order. An
                              installed add-on's may hold sealed <MODEL>.hsglb instead, opened with the key its
                              record in addons/installed.txt keeps (docs/addons.md "Animation packs")
+  select-scenes/<name>/      scenes behind character select (docs/addons.md "Character select scenes"): scene.txt, its
+                             .glb models and .dds textures, from an add-on or the player's own; display.select_scene
+                             names one
   plugins/<host>/<slot>/<name>/  hosted add-ons, in a folder their host plugin offers (docs/addons.md "Hosted
                              add-ons"), the add-on manager's; what the host writes there (HSMono's per-character
                              copies) is the player's
@@ -355,13 +360,15 @@ From entering the world until leaving it (camp, logout, a lost connection), a ch
 Some keys stay in `hailstone.ini` whoever plays (`Config::is_shared_key`):
 
 - the client's own: `assets.*`, `addons.*`, `update.*`, `news.*`, `browser.*`, `plugins.*`, `scripts.*`, `mapfilter.*`, `chatfilter.*`;
-- the login screen's: `login.*`, `audio.pregame_music`;
+- the login screen's: `login.*`, `audio.pregame_music`, and character select's scene, `display.select_scene`;
 - the window's place and mode: `window.*`, `display.window_mode`, `display.resolution` (one window, so it does not
   jump when a character enters). A box set's other windows (`--box-child`) are the exception: they keep these per
   character (below);
 - the computer's graphics tier: `display.gpu_tier`;
 - the HUD refresh rate: `ui.refresh_fps`, applied immediately in Options (docs/dev-ui.md "UI refresh rate"), and
   `ui.skip_unchanged_refreshes`;
+- the Font Size: `ui.font_size`, the text's size as a percent (100 when 0 or absent, held to 75 to 200), applied at once
+  (docs/dev-ui.md "Font size");
 - the player's accessibility options: `accessibility.*` (colour vision, con labels, minimum text size, screen effects;
   docs/dev-ui.md "Accessibility");
 - what is taken only at start: `display.renderer`, `display.msaa`, `display.upscaler`, `display.ray_light`, `ui.name`, `ui.scale`, `ui.cpp_windows`,

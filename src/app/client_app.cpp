@@ -703,7 +703,7 @@ int ClientApp::run() {
         }
         lap.mark("sky clock", "pre-game");
         bool in_world = screen_ == Screen::InGame && player_ready_;
-        // Character select and creation: clz with the model player at noon (app/client_app_pregame.cpp).
+        // Character select and creation: the scene with the model player (app/client_app_pregame.cpp).
         update_pre_game(dt);
         if (display_.device_lost()) {
             finish_wait();
@@ -720,7 +720,7 @@ int ClientApp::run() {
         }
         const bool pre_game = pre_game_scene();
         lap.mark("pre-game", "sky hour, environment");
-        const float world_hour = pre_game ? 12.0f : sky_clock_.hour(t);
+        const float world_hour = pre_game ? pre_game_hour_ : sky_clock_.hour(t);
         float sky_hour = world_hour;
         if (in_world) {
             update_zone_environment();

@@ -764,6 +764,13 @@ void ClientApp::update_precipitation(float dt, float sky_hour) {
     weather_.update_particles(f);
 }
 
+const render::RainBodies* ClientApp::rain_bodies() {
+    const DrawnActors* actors = drawn_actors();
+    if (lighting_mode_ != render::LightingMode::Modern || !conn_ || !actors) return nullptr;
+    collect_rain_bodies(conn_->world(), *actors, camera_.position, hidden_spawn(), rain_bodies_);
+    return &rain_bodies_;
+}
+
 // One frame of CDisplay_UpdateSkyWeatherAndFog -> ApplyWeatherFog -> SetFog (game::SceneFog), with the region type
 // at the camera (the camera driver's 0x48c890 after IsPointInWorld; outside the world the last one stays),
 // infravision and ultravision (the race's innate slots +0x3248 / +0x3264, SPA 65 / 66) and the player's light level.
@@ -1076,6 +1083,7 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
                 dynamic.push_back(game::char_select_key_light(
                     it->second.position - glm::vec3(0.0f, 0.0f, h.avatar_height), h.avatar_height * 2.0f,
                     camera_.position));
+                if (zone_ && zone_->look) dynamic.back().color *= zone_->look->key_light;
             }
         // The glowing spell effects light what is round them, and the bolts and comets what they pass.
         if (spell_particles_ && dynamic_lights_)

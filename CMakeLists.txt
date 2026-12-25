@@ -165,6 +165,7 @@ add_library(hailstone_runtime SHARED
   src/assets/eqg_character.cpp
   src/assets/eqg_zone.cpp
   src/assets/flora.cpp
+  src/assets/client_scene.cpp
   src/assets/gltf_mesh.cpp
   src/assets/ground_refine.cpp
   src/assets/item_model_hooks.cpp
@@ -1549,6 +1550,7 @@ add_custom_command(TARGET hailstone POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/icons $<TARGET_FILE_DIR:hailstone>/icons
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/pictures $<TARGET_FILE_DIR:hailstone>/pictures
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/flora $<TARGET_FILE_DIR:hailstone>/flora
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/scenes $<TARGET_FILE_DIR:hailstone>/scenes
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/fonts $<TARGET_FILE_DIR:hailstone>/fonts
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md $<TARGET_FILE_DIR:hailstone>)
 if(HAILSTONE_MOLTENVK_DYLIB)
@@ -1556,7 +1558,7 @@ if(HAILSTONE_MOLTENVK_DYLIB)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HAILSTONE_MOLTENVK_DYLIB} $<TARGET_FILE_DIR:hailstone>)
 endif()
 
-# cmake --install build --prefix <dir> gives the same folder: <dir>/hailstone(.exe), shaders/, ui/, icons/, pictures/, CHANGELOG.md and the shared
+# cmake --install build --prefix <dir> gives the same folder: <dir>/hailstone(.exe), shaders/, ui/, icons/, pictures/, scenes/, CHANGELOG.md and the shared
 # libraries the build made (SDL3 when it was fetched), found through an rpath of the binary's own folder. Only these
 # shipped parts are installed; an update replaces them and leaves the player's data beside them alone. The example
 # plugin is its own component (cmake --install build --component examples), and so are the server plugins when
@@ -1578,6 +1580,7 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ui/ DESTINATION ui)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/icons/ DESTINATION icons)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/pictures/ DESTINATION pictures)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/flora/ DESTINATION flora)
+install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/scenes/ DESTINATION scenes)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/fonts/ DESTINATION fonts) # with their OFL licences (THIRD_PARTY.md)
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md DESTINATION .) # the login screen's What's new
 # The licence (GPL-2.0-only, NOTICE.md) and the third-party notices travel with the binary.
@@ -2370,6 +2373,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/pack_seal_test.cpp
     tests/animation_pack_install_test.cpp
     tests/gltf_mesh_test.cpp
+    tests/client_scene_test.cpp
     tests/actor_glows_test.cpp
     tests/drawn_actors_test.cpp
     tests/extension_hooks_test.cpp

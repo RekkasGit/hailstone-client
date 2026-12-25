@@ -15,7 +15,8 @@
 --                   picks it when it is saved already, gives a saved one the list's new address, installs one of
 --                   its add-ons (or all of them; the install cards show on this page) or opens its Discord or
 --                   website. Search servers (Y) narrows the list on the on-screen keys
---   More (Y)        box sets, game files, renderer, texture and animation packs, add-ons, About Hailstone
+--   More (Y)        box sets, game files, renderer, texture and animation packs, character select's
+--                   scene, add-ons, About Hailstone
 --                   (What's new, its GitHub page), music and Quit
 --   Box sets        the server's box sets (core/box_sets.h): the set played (made, renamed, copied, exported to and
 --                   imported from the clipboard, deleted), each character in it on or left out, what it plays, its
@@ -1949,6 +1950,24 @@ local function morePage(v, x0, y, x1, w)
     end
     y = y + px(76) + gap
   end
+
+  -- the scene behind character select (hs.Option "select_scene", display.select_scene; the Options page's row too):
+  -- Hailstone's, the original game's, then each scene of Hailstone's select-scenes/
+  local scene = API.settings.Option("select_scene")
+  if scene ~= nil then
+    local choices = API.settings.OptionChoices("select_scene")
+    P.at(x0, y)
+    if P.field(F, "##selectscene", "Character select scene", choices[scene + 1] or "Missing: Hailstone", w, px(76),
+          { chevron = true, note = "More can be installed from Add-ons", disabled = busy }) then
+      local items = {}
+      for i, name in ipairs(choices) do
+        items[#items + 1] = { label = name, sub = i == 2 and "The game's own scene" or nil, current = i == scene + 1,
+          fn = function() if i ~= scene + 1 then API.settings.SetOption("select_scene", i - 1) end end }
+      end
+      openPick("Character select scene", items, "##selectscene", "Chosen")
+    end
+    y = y + px(76) + gap
+  end
   y = y + px(22) - gap
 
   -- the add-ons (docs/addons.md): a page of their own
@@ -2132,6 +2151,8 @@ function offerSection(a, x0, y, x1, w, back)
         .. "Pick it under Options, Graphics, Upscaler; it starts the next time the game does.", x0, y, x1, true)
     elseif o.kind == "animation" then
       y = lines("An animation pack is clips, not code. Pick it in Options, as the animation pack.", x0, y, x1)
+    elseif o.kind == "scene" then
+      y = lines("A scene is models and textures, not code. Pick it in Options, as the character select scene.", x0, y, x1)
     end
     if (o.bundled or "") ~= "" then y = lines(o.bundled, x0, y, x1, false) end
     if o.older then

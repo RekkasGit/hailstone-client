@@ -806,8 +806,10 @@ API 1.13 adds:
   again. Out of 0..1 or not a number, it is ignored.
 - `previous`, the third argument of `ui.GetSetting(key, default, previous)`: the string the call returned last.
   While the saved value still matches, that same string is returned.
-- `ui.GetIO().fontRevision`: a number that changes when the font atlas is rebuilt or the minimum text size changes,
-  for caches of text measurements and clipped labels.
+- `ui.GetIO().fontRevision`: a number that changes when the font atlas is rebuilt, the minimum text size or the Font
+  Size changes, for caches of text measurements and clipped labels.
+- `ui.GetIO().textScale`: the Font Size option as a multiplier (1 by default). The fonts and `ui.PushFont`'s px have it
+  already; multiply a fixed pixel size given to `ui.DrawText` by it.
 - `hs.UI.character.PulsingSong()` (flat `hs.PulsingSong`), a Hailstone extension: `spellId, name` for the local
   bard's repeating song after the initial cast, or nil during the initial cast, after the song ends and outside the
   zone. The spell-bar refresh confirms that the song pulses; when the server sends none, the client goes by the cast

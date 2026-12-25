@@ -552,6 +552,7 @@ net::box::UiSetup ClientApp::box_ui_setup() const {
     u.plate_size = f.plate_size;
     u.plate_bold = f.plate_bold;
     u.min_text_points = f.min_text_points;
+    u.text_scale = f.text_scale;
     const ImVec2 size = ImGui::GetIO().DisplaySize;
     u.width = size.x;
     u.height = size.y;

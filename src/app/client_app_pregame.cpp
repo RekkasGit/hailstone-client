@@ -18,10 +18,13 @@
 
 #include "app/customization_actor.h"
 #include "app/character_look_model.h"
+#include "assets/client_scene.h"
+#include "core/path_utf8.h"
 #include "core/profile.h"
 #include "game/appearance.h"
 #include "game/player_customization.h"
 #include "game/spawn_heights.h"
+#include "platform/paths.h"
 
 namespace hailstone::app::client_internal {
 
@@ -40,20 +43,32 @@ game::Spawn* ClientApp::model_player() {
 
 void ClientApp::load_pre_game_scene(const std::shared_ptr<const game::HeightTables>& heights) {
     const core::profile::Zone timed("character select scene");
-    log::info("character select: loading the scene ({})", kCharSelectZone);
-    load_zone(kCharSelectZone);
-    if (!display_.can_build_scene()) {
-        loaded_zone_name_.clear(); // update_pre_game recreates the whole selection scene after recovery
-        return;
+    // display.select_scene (assets/client_scene.h), a change: a scene of select-scenes/ (an add-on's or the player's),
+    // else Hailstone's own, else the original's; the next one when a scene is missing or does not load.
+    const std::string choice = config_.get_string("display.select_scene", "");
+    const auto names = assets::select_scene_names(platform::select_scenes_dir());
+    if (assets::select_scene_choice(choice, names) < 0)
+        log::warn("character select: no scene \"{}\" in {}", choice, path_utf8(platform::select_scenes_dir()));
+    for (const auto& scene : assets::select_scene_zones(choice, names, assets::has_select_scene(), kCharSelectZone)) {
+        log::info("character select: loading the scene ({})", scene);
+        load_zone(scene);
+        if (!display_.can_build_scene()) {
+            loaded_zone_name_.clear(); // update_pre_game recreates the whole selection scene after recovery
+            return;
+        }
+        if (zone_) break;
     }
     pre_game_loaded_ = zone_ != nullptr;
     // DoCharacterSelection: WorldData_SetTime(12, 0), the sun light, SetYon(2500), fog 150 .. 2500 in grey 200,
     // shadows off (the original's; the modern lighting keeps its own).
+    // ZoneSceneLook's defaults are those; a scene of Hailstone's own has its hour, sky and fog.
+    const assets::ZoneSceneLook look = zone_ && zone_->look ? *zone_->look : assets::ZoneSceneLook{};
+    pre_game_hour_ = look.hour;
     game::ZoneFogInput fog;
     fog.fog_enabled = true;
-    fog.fog_color = glm::vec3(200.0f / 255.0f);
-    fog.fog_minclip = 150.0f;
-    fog.fog_maxclip = 2500.0f;
+    fog.fog_color = look.fog_color;
+    fog.fog_minclip = look.fog_near;
+    fog.fog_maxclip = look.fog_far;
     fog.minclip = 10.0f;
     fog.maxclip = 2500.0f;
     fog.time_type = 1;
@@ -65,7 +80,7 @@ void ClientApp::load_pre_game_scene(const std::shared_ptr<const game::HeightTabl
     outdoor_light_ = true;
     time_type_ = 1;
     pre_game_saved_fov_ = camera_.fov_units;
-    set_zone_sky_model(1);
+    set_zone_sky_model(look.sky);
     if (!display_.can_build_scene()) return;
     pre_game_world_.emplace();
     if (heights) pre_game_world_->height_tables = heights;
@@ -236,6 +251,11 @@ void ClientApp::update_pre_game(float dt) {
     if (!select || !conn_) {
         ui_host_.model_player = nullptr;
         return;
+    }
+    // Another scene was picked in Options: loaded in this one's place, as after a lost device.
+    if (std::exchange(select_scene_changed_, false)) {
+        pre_game_failed_ = false;
+        if (pre_game_loaded_) unload_zone();
     }
     if (!pre_game_loaded_) {
         // A failed load is not retried every frame (each try rebuilds the renderers and reports the error again):

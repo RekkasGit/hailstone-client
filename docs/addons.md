@@ -10,6 +10,7 @@ player never opens the Hailstone folder. Seven kinds:
 - an interface (UI packs, below);
 - a hosted add-on: code a plugin add-on runs, in a folder of that plugin's (below);
 - an animation pack: replacement animations, data alone (below).
+- a scene: another background for character select, data alone (Character select scenes, below).
 
 It is a Hailstone feature with no counterpart in the original client, built on the updater's parts (docs/updater.md):
 the HTTPS download (`platform/http_get`), the zip reader (`core/zip_read`), SHA-256 and Ed25519 (`core/ed25519`).
@@ -403,7 +404,7 @@ signature <128 hex digits>
 |---|---|
 | `hailstone-addon 1` | the first line; another version needs a newer Hailstone |
 | `name` | 1 to 32 letters, digits, `-` and `_`, starting with a letter or digit: its folder, `scripts/lua/<name>/` or `plugins/<name>/`; a plugin's library is named after it |
-| `kind` | `script`, `plugin`, `tool`, `upscaler`, `ui` (UI packs, below), `hosted` (Hosted add-ons, above) or `animation` (Animation packs, below) |
+| `kind` | `script`, `plugin`, `tool`, `upscaler`, `ui` (UI packs, below), `hosted` (Hosted add-ons, above), `animation` (Animation packs, below) or `scene` (Character select scenes, below) |
 | `version`, `min_client` | SemVer (`core/version.h`); `min_client` is optional |
 | `author`, `description` | optional, one line each of at most 200 bytes |
 | `caps` | what it needs (docs/plugins.md "Capabilities"); required, and the ceiling below; a tool's, an upscaler's and a hosted add-on's are `none` |
@@ -704,6 +705,55 @@ pack is sealed with the same key; a new key works too, since each version's mani
 
 A pack with nothing to hide leaves out `--pack-key` and ships its `.glb` files as they are.
 
+## Character select scenes
+
+A `kind scene` add-on installs a scene for character select and creation into `select-scenes/<name>/` in the data
+folder. It is then one of the choices of **Character select scene** in Options and under More options on the login
+screen (`display.select_scene`). Nothing of it runs. A Hailstone without this kind refuses the manifest, so give
+`min_client` the first release that has it.
+
+#### What a scene package holds
+
+- At its top, and nowhere else: `scene.txt`, the `.glb` models it names, their `.dds` textures, and optional notices
+  (`LICENSE`, `LICENSE.md`, `NOTICE`, `NOTICE.md`, `README.md`). File names in lower case.
+- `package any`; `caps` absent or `none`.
+- At most 256 MiB unpacked, 64 MiB a file, and 8 million triangles drawn, each placed model's counted.
+- The name is not `hailstone` or `original`, which the setting uses.
+- The install loads the scene, as character select does: one with a missing, malformed or undecodable file is refused.
+
+If a chosen scene is later missing or does not load, character select shows Hailstone's own.
+
+#### Making one
+
+Work in a folder of your own in `select-scenes/`: the client lists it without an install. `scenes/select/` beside the
+binary, the scene that ships, is a complete example.
+
+- **`scene.txt`** has a line an item: models, what their materials are, flames, lights, the hour, the sky and the fog.
+  `src/assets/client_scene.h` describes each line. A minimal one:
+
+  ```
+  scene harbour.glb
+  material planks bump planks_n.dds
+  light 6 4 8 1 0.7 0.4 40
+  hour 19
+  sky 1
+  fog 60 70 90 200 1500
+  ```
+
+- **The character** stands at 0, 0, and the camera is the original's: it does not move with the scene. Z is up and a
+  character is about 6 units high. Put a solid floor at height 0 under the character.
+- **Models** are binary glTF 2.0. A material's texture is named in the `.glb` and lies beside it as a `.dds`.
+- **Normal maps** need three channels (BC1/DXT1). A two-channel one (BC5) turns the surface inside out.
+- **Looking at it**: pick it in Options at character select, or run the viewer with
+  `--zone hailstone_select_<name>` (docs/graphics.md "Character select scene").
+- **Rights**: ship only models and textures you may share, never the game's.
+
+```sh
+python tools/make_addon.py --name harbour --kind scene --version 1.0.0 --dir select-scenes/harbour --out release/
+```
+
+`tools/make_addon_simple.py` packages, signs and tries it in one go (For authors, below).
+
 ## GitHub only
 
 Only `github.com` links are taken. A download may end only on GitHub's own hosts, whatever redirects it took:
@@ -835,6 +885,7 @@ upscalers/<name>/ an installed upscaler (its provider, the libraries it loads, t
 ui-addons/<addon>/ an installed interface add-on (its ui/<pack>/ folders, UI packs above)
 plugins/<host>/<slot>/<name>/ an installed hosted add-on (Hosted add-ons above), in its host plugin's folder
 animations/<name>/ an installed animation pack (Animation packs above), beside the player's own packs
+select-scenes/<name>/ an installed scene (Character select scenes above), beside the player's own
 ```
 
 - **An update replaces only the files the add-on shipped,** and takes out those the newer version no longer ships.

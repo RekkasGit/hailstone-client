@@ -1775,12 +1775,16 @@ private:
     void load_precipitation();
     // One frame of the falling drops and flakes (game/precipitation.h): after weather_.update.
     void update_precipitation(float dt, float sky_hour);
+    // The characters near the camera that the modern look's drops end at (render/rain_bodies.h), as last drawn; null
+    // with the classic lighting, whose drops are the original's.
+    const render::RainBodies* rain_bodies();
     void update_zone_environment();
     void update_zone_environment_emitters();
     void set_zone_sky_model(std::uint8_t sky);
     void update_zone_post_effects(double now);
     // The scene behind character select and creation (app/client_app_pregame.cpp): CEverQuest::StartNetworkGame's
-    // zone 190 (clz) with the model player (the local player of GameState 1 / 2) at 0, 0 on the floor, noon, and the
+    // zone 190 (clz), or Hailstone's own scene, with the model player (the local player of GameState 1 / 2) at 0, 0
+    // on the floor, the scene's hour (noon in clz), and the
     // EQCamera_User of game/char_select_camera.h. update_pre_game loads it, keeps the model on the character selected
     // or being made and steps the camera; pre_game_scene() says whether the frame draws it.
     void update_pre_game(float dt);
@@ -2941,6 +2945,7 @@ private:
     std::array<ActiveZonePostEffect, net::kZonePostEffectCount> zone_post_effects_;
     bool weather_flash_ = false; // a lightning strike in this frame's weather steps (the scene fog's flash)
     render::WeatherLook weather_look_;                      // its wet ground, snow and storm light
+    render::RainBodies rain_bodies_;                        // rain_bodies()
     render::HazeBlend haze_blend_;                          // the modern haze, eased between places (zone-in resets)
     render::AmbientProbe ambient_probe_;                    // the zone's baked light round a point (characters, doors)
     render::ProbeBlend probe_blend_;
@@ -3025,6 +3030,8 @@ private:
     const std::vector<ui::FontFace>& font_faces() const;
     mutable std::optional<std::vector<ui::FontFace>> font_faces_;
     void apply_font_face();
+    // The Font Size option (ui.font_size, a percent) for the UI layer's fonts, from the next frame.
+    void apply_font_size();
     // The name plates' font (plate_style_) to the UI's atlas (ui::ImGuiLayer::set_plate_font): its face looked up in
     // font_faces() like the UI's; empty or not found, the UI's font.
     void apply_plate_font();
@@ -3283,8 +3290,10 @@ private:
     float max_camera_distance_ = kMaxCameraDistance;
     render::FlyCamera camera_;
     std::optional<game::WorldState> pre_game_world_; // the model player's world (one spawn, kModelPlayerId)
-    bool pre_game_loaded_ = false;                   // clz is the loaded zone
-    bool pre_game_failed_ = false;                   // clz did not load: not tried again until the next connection
+    bool pre_game_loaded_ = false;                   // the select scene is the loaded zone
+    float pre_game_hour_ = 12.0f;                    // its time of day (assets::ZoneSceneLook)
+    bool select_scene_changed_ = false;              // display.select_scene was: update_pre_game loads it
+    bool pre_game_failed_ = false;                   // it did not load: not tried again until the next connection
     bool pre_game_hidden_ = true;                    // no character selected: the actor hidden (OnProcessFrame)
     // The login screen's scene: its preparing thread and gate, what it owns, and the picked row's parsed look.
     LoginScenePrep login_scene_prep_;

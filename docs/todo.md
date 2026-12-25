@@ -573,7 +573,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     - [x] Swaying plants' sun cascades drawn every few frames (`ShadowMotion::Sway`), at the wind's pace.
     - [ ] Characters wholly behind a wall not drawn while the view stands still (`render/depth_tiles.h`).
     - [ ] The clouds' mask of the tiles that show sky; the clouds are marched over the whole image.
-    - [ ] The sun shafts in passes of their own; the post pass marches them at full size.
+    - [x] The sun shafts in passes of their own (`shaders/sky_cover.frag`, `shaders/sun_shafts.frag`).
     - [ ] GPU visibility culling of the zone, and texture streaming.
     - [ ] Animation detail by distance (`animation_lod`).
     - [ ] Coarse Lamp Light's lamp light weighed at twice its work with Vulkan too, as with Direct3D 12
