@@ -89,7 +89,9 @@ hailstone/
   maps/                      the player's in-game maps for every server, maps/<dir>/ a maps directory (below)
   servers/<profile>/         one folder per saved server (core/server_profile.h); servers/.deleted/ the deleted ones
     server.ini               [Server] name, host, port, username, remember; index, the server index's id for a server
-                             added from Find servers (docs/server-index.md)
+                             added from Find servers (docs/server-index.md). [Account:<name>] keeps the account's
+                             characters: char:<name>@<world>, and look:<name>@<world>, how it looked at the last
+                             character list (core/character_look.h), for the login screen's scene
     assets/                  the server's own client files, over the asset folder (downloaded, or added by hand)
     hailstone.cfg            the server's rules for plugins, scripts and assets (downloaded; docs/plugins.md)
     cfg/                     the player's .cfg command files for this server, over <data>/cfg/ (docs/autoexec.md;
@@ -686,6 +688,10 @@ Server settings). Find servers adds one from Hailstone's list of servers (docs/s
   file: with "Save my password" it goes to the system keyring.
 - `login.first_login_done` (hailstone.ini) is set by the first login that goes through; until then, and while no
   saved server keeps an account, the login screen opens on its first-start setup.
+- `login.show_character` (hailstone.ini, off by default; the option `login_character`) shows the picked character in 3D
+  behind the login card ([Login screen scene](graphics.md#login-screen-scene)). Its look (race, gender, face, hair,
+  gear, weapons, tints and shroud) is saved with every character list, whatever the option says. A new character or a
+  damaged line has no look yet; a deleted character's look goes with it.
 - The folder id is made once from the name, so renaming keeps the folder.
 - **Add-on UCS** sets one [shared add-on send limit](plugins.md#add-on-channels) for this server profile.
   In `server.ini` under `[Server]`, omit `addon_ucs_per_minute` to use the default of 3 sends per rolling

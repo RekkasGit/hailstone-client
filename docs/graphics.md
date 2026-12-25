@@ -2471,6 +2471,23 @@ The models are built then (`display.models_ahead`, on by default; `assets/models
 OP_NewZone may name another zone: the library made ahead is then dropped and the load is the usual one. The models and
 appearances are the same as without it.
 
+#### Login screen scene
+
+With `login.show_character` on (Options, Interface: **Character on Login Screen**; Settings on Modern's login screen),
+that screen shows character select's `clz` with the picked saved character behind the card. The camera
+(`game/login_scene_camera.h`) frames the whole model within the area the script leaves free
+(`hs.LoginSet("sceneArea", ...)`, ui-api.md "Login screen scene").
+
+- The zone, the character archives and the picked model are prepared on worker threads (`app/login_scene.h`,
+  `app/zone_ahead.h`). Only their GPU objects are made on the main thread, logged as
+  `login scene: <n> ms on the main thread`.
+- The scene uses the picked server's files. Another server unloads it and prepares it again.
+- The login picture stays while the option is off (nothing is read or loaded then), without a saved look or a free
+  area, with missing game files, and when the scene fails. A failed server is not tried again until the option is
+  toggled or another server is picked.
+- After a lost device the scene is prepared again. A second loss, or one during the load, counts as a failure.
+- Leaving the login screen always unloads it: neither character select nor a zone takes it over.
+
 #### Loading screen: settling behind it
 
 So after the zone-in (`OP_ClientReady` sent) the game runs and draws as usual behind the loading screen

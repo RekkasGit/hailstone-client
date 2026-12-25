@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Your characters can stand in 3D behind the login card, in the gear they last wore: turn on **Show character** in the login screen's Settings, or **Character on Login Screen** in Options (off by default; it takes extra loading time and power). Picking another character changes who stands there. A character shows up after you have logged in to its account once; until then, and whenever the scene cannot load, the login screen keeps its picture.
 - Play on a character goes straight to the loading screen instead of flashing character select. Applying graphics settings is up to a second faster.
 - Spell Info: on a multiclass server, the window also shows the level, skill and mana cost of spells from your other classes, with the same level as the spell book.
 - Scripts and macros: `${Spell[...].Category}` gives the category's name ("Heals", "Disciplines"), as in MacroQuest, instead of its number; `CategoryID` gives the number. E3Next's **Add from catalog** lists spells, discs and AAs by their categories' names again, and its checks on heal and discipline categories work.
