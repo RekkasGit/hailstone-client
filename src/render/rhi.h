@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 35; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 36; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -127,6 +127,13 @@ struct Effects {
     // the opaque colour (the water's) where it has no water. The module lets each go once, waiting for the GPU, unless
     // the frame still uses it, and makes it again when a frame needs it; 0 keeps both, as before.
     std::uint32_t let_go = 0;
+    // While the loading screen covers a zone change, what later frames of the zone may draw that this one need not
+    // (kWarm*, render/sun_shadow_need.h module_warm), so the module makes it now rather than in a frame of play: the
+    // reflection's targets and pipelines where the zone has water to mirror; the sun's atlas (`warm_shadow_size` a
+    // side, 2 x 2 tiles as shadow_size) and its casters' pipelines where the zone needs it; the lamps' shadow
+    // pipelines; the zone light pass's target and pipelines. Each is made once and kept, as a frame that drew it
+    // would. 0: nothing made ahead.
+    std::uint32_t warm = 0, warm_shadow_size = 0;
     // Optional post passes. A backend without temporal support must ignore
     // jitter as well, so the draw list itself always remains unjittered.
     std::uint32_t smaa = 0; // 0 off, 1 low .. 4 ultra
@@ -140,6 +147,7 @@ struct Effects {
 };
 
 inline constexpr std::uint32_t kLetGoSunAtlas = 1, kLetGoWaterCopy = 2;
+inline constexpr std::uint32_t kWarmReflection = 1, kWarmSunAtlas = 2, kWarmLampShadows = 4, kWarmZoneLight = 8;
 
 // The rings on the ground under the target, the raid's assist targets and the isometric markers
 // (render/target_ring.h), drawn by the module with target_ring.vert and target_ring.frag. Like the Vulkan
@@ -632,6 +640,9 @@ struct Device {
     // Optional: what the device holds now (Memory), for the host's performance window and /debug_perfdump. Any
     // time outside submit, on the thread that calls it.
     void (*memory)(void*, Memory&) = nullptr;
+    // The largest sun atlas it takes (Effects::shadow_size, 2 x 2 cascades), set when it is made; 0: 4096, every
+    // module's before.
+    std::uint32_t shadow_atlas_max = 0;
 };
 // The device sets a draw's shading rate (Direct3D 12's variable-rate shading, tier 1), 2 x 1 and 2 x 2: the host may
 // give it the zone's light pass (Zone::light).

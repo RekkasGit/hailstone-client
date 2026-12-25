@@ -711,6 +711,11 @@ MemoryReport module_memory_report(const rhi::Memory& memory) {
     return report;
 }
 
+std::uint32_t Renderer::shadow_atlas_max() const {
+    const rhi::Device* device = state_->device.get();
+    return device && device->shadow_atlas_max ? std::max(device->shadow_atlas_max, 4096u) : 4096u;
+}
+
 std::optional<MemoryReport> Renderer::memory() const {
     const rhi::Device* device = state_->device.get();
     if (!device || !device->memory) return std::nullopt;
@@ -886,12 +891,18 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
     rhi::Frame frame{};
     if (effects) {
         const auto prefix = std::uint64_t{effects->shadow_count} + effects->reflection_count;
-        if (prefix > draws.size() || (effects->shadow_count && !effects->shadow_size) || effects->shadow_size > 4096)
+        if (prefix > draws.size() || (effects->shadow_count && !effects->shadow_size) ||
+            effects->shadow_size > shadow_atlas_max())
             throw std::invalid_argument("Invalid renderer pass range");
         if (effects->shadow_keep && (!keeps_shadows() || effects->shadow_keep > 15 || !effects->shadow_size))
             throw std::invalid_argument("Invalid renderer kept cascades");
         if (effects->let_go & ~(rhi::kLetGoSunAtlas | rhi::kLetGoWaterCopy))
             throw std::invalid_argument("Invalid renderer targets to let go");
+        if ((effects->warm &
+             ~(rhi::kWarmReflection | rhi::kWarmSunAtlas | rhi::kWarmLampShadows | rhi::kWarmZoneLight)) ||
+            ((effects->warm & rhi::kWarmSunAtlas) &&
+             (!effects->warm_shadow_size || effects->warm_shadow_size > shadow_atlas_max())))
+            throw std::invalid_argument("Invalid renderer targets to make ahead");
         // The lamp map's size as VkContext bounds it (128..1024 texels a face side), its cubes PointShadows' at most.
         if ((effects->lamp_size || effects->lamp_cubes) &&
             (!draws_lamp_shadows() || effects->lamp_size < 128 || effects->lamp_size > 1024 || !effects->lamp_cubes ||

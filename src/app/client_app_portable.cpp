@@ -4,6 +4,7 @@
 #include "core/worker_pool.h"
 #include "render/horizon.h"
 #include "render/portable_objects.h"
+#include "render/sun_shadow_need.h"
 
 namespace hailstone::app::client_internal {
 
@@ -227,6 +228,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             }
             atmosphere.far_plane = far_plane;
             atmosphere.shafts = input.outdoor && show_sky;
+            if (const auto* module = display_.portable()) portable_effects_.set_atlas_max(module->shadow_atlas_max());
             passes = portable_effects_.compose(draws, *portable_zone_, instances, camera_, projection, width, height, seconds,
                                                display_.scene_options(), lighting, grade, sky, weather_look_.storm,
                                                atmosphere, actors || zone_runs || object_parts);
@@ -312,6 +314,18 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             settle_frame_.shadow_builds = lamp_plan_.cubes().size();
             if (const auto& ask = lamp_plan_.read_ask()) lamp_module->ask_lamp_read(ask->cube, ask->tag);
             lap.mark("plan point shadows");
+        }
+        // Behind the loading screen, what the zone may draw later is made now (rhi::Effects::warm): its first frame in
+        // play would otherwise make it, 2 to 3 ms (the reflection's targets and pipelines, the shadows' pipelines).
+        if (passes) {
+            const auto& options = display_.scene_options();
+            const bool zone_light = render::scene_target_use(options).zone_light && lamp_module &&
+                                    lamp_module->shades_coarse() && options.msaa <= 1;
+            portable_effects_.set_warm(
+                render::module_warm(screen_ == Screen::Loading || zone_settling(), input.modern, input.outdoor,
+                                    portable_zone_ ? portable_zone_->has_water() : std::nullopt,
+                                    options.quality.reflections, options.shadow_size > 0, lamp_shadows, zone_light),
+                options.shadow_size);
         }
         const bool materials = input.modern && display_.scene_options().quality.materials;
         // What goes through the renderer (not made for several threads) first, here: the flora's pushers and the

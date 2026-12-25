@@ -40,4 +40,20 @@ inline std::uint32_t module_let_go(std::uint32_t before, bool modern_lighting, b
     return let_go;
 }
 
+// What a renderer module makes ahead while the loading screen covers a zone (rhi::Effects::warm), from what this zone
+// may draw in play: `covered` the loading screen or the zone settling behind it (none else: making it waits);
+// `reflections` the water's reflection on (SceneOptions quality.reflections) and `water` the zone's (unknown: none);
+// `sun_shadows` the sun's shadows asked for (SceneOptions::shadow_size); `lamp_shadows` the lamps' drawn by the
+// module; `zone_light` Coarse Lamp Light can run (SceneTargetUse::zone_light, one sample).
+inline std::uint32_t module_warm(bool covered, bool modern_lighting, bool outdoor, std::optional<bool> water,
+                                 bool reflections, bool sun_shadows, bool lamp_shadows, bool zone_light) {
+    if (!covered || !modern_lighting) return 0;
+    std::uint32_t warm = 0;
+    if (reflections && water.value_or(false)) warm |= rhi::kWarmReflection;
+    if (sun_shadows && water.has_value() && sun_shadow_map_needed(true, true, outdoor, *water)) warm |= rhi::kWarmSunAtlas;
+    if (lamp_shadows) warm |= rhi::kWarmLampShadows;
+    if (zone_light) warm |= rhi::kWarmZoneLight;
+    return warm;
+}
+
 } // namespace hailstone::render

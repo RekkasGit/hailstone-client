@@ -121,6 +121,7 @@ struct Recorder {
     std::uint64_t lamp_give_tag = 0;
     std::uint32_t lamp_give_size = 0;
     std::uint32_t abilities = 0; // Device::abilities
+    std::uint32_t atlas_max = 0; // Device::shadow_atlas_max
     int image_calls = 0;
     TextureFormat image_format{};
     std::uint32_t image_width = 0;
@@ -268,6 +269,7 @@ struct Recorder {
         if (r.images) r.device.image = image_call;
         if (r.waits_for_frames) r.device.wait_frame = [](void* p) { ++static_cast<Recorder*>(p)->frame_waits; };
         r.device.abilities = r.abilities;
+        r.device.shadow_atlas_max = r.atlas_max;
         return &r.device;
     }
 
@@ -709,6 +711,30 @@ TEST_CASE("Portable renderer UI: a focused text field keeps its draft and input 
     CHECK(io.WantTextInput);
     CHECK(std::string_view(draft) == "draft kept");
     CHECK_FALSE(r.commands.empty());
+}
+
+TEST_CASE("Portable renderer: what to let go and what to make ahead reach the module only as their bits name") {
+    Recorder recorder;
+    auto renderer = recorder.open();
+    std::array draws{upload(renderer)};
+    Effects fx{};
+    const auto submit = [&] { return renderer.present(64, 64, draws, clear, {}, &fx); };
+    fx.let_go = kLetGoSunAtlas | kLetGoWaterCopy;
+    fx.warm = kWarmReflection | kWarmSunAtlas | kWarmLampShadows | kWarmZoneLight;
+    fx.warm_shadow_size = 4096;
+    REQUIRE(submit());
+    fx.let_go = 4; // no such target
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
+    fx.let_go = 0;
+    fx.warm = 16;
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
+    fx.warm = kWarmSunAtlas; // the atlas made ahead needs its size, at most the atlas's most
+    fx.warm_shadow_size = 0;
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
+    fx.warm_shadow_size = 8192;
+    CHECK_THROWS_AS(submit(), std::invalid_argument);
+    fx.warm = kWarmReflection; // the size only counts with the atlas
+    REQUIRE(submit());
 }
 
 TEST_CASE("Portable renderer: kept cascades only for a module that keeps its atlas, and the atlas's epoch") {
@@ -1519,6 +1545,38 @@ TEST_CASE("Portable effects: the fires' flames join the reflection of a zone the
     REQUIRE_FALSE(drawn_zone.draws_itself());
     CHECK_FALSE(drawn_zone.has_water().has_value()); // the draws' path cannot tell
     CHECK(mirrored_flames(drawn_zone) == 0);
+}
+
+TEST_CASE("Portable effects: a sun cascade is as large as Vulkan's, up to half the module's largest atlas") {
+    render::PortableEffects passes;
+    // A module that does not say takes 4096, as every module did: 2048 a cascade.
+    CHECK(passes.atlas_tile(4096) == 2048u);
+    CHECK(passes.atlas_tile(2048) == 2048u);
+    CHECK(passes.atlas_tile(0) == 0u);
+    CHECK(passes.atlas_tile(100) == 256u); // Vulkan's least (VkContext::sun_shadow_map_size)
+    passes.set_atlas_max(8192);           // Direct3D 12's
+    CHECK(passes.atlas_tile(4096) == 4096u); // High, as Vulkan's
+    CHECK(passes.atlas_tile(8192) == 4096u); // the settings file's most: half the module's atlas
+    passes.set_warm(render::rhi::kWarmSunAtlas, 4096);
+    // The host's check takes the module's own largest.
+    Recorder recorder;
+    auto renderer = recorder.open();
+    CHECK(renderer.shadow_atlas_max() == 4096u);
+    std::array draws{upload(renderer)};
+    Effects fx{};
+    fx.shadow_size = 8192;
+    CHECK_THROWS_AS(renderer.present(64, 64, draws, clear, {}, &fx), std::invalid_argument);
+    fx.shadow_size = 4096;
+    REQUIRE(renderer.present(64, 64, draws, clear, {}, &fx));
+    Recorder larger;
+    larger.atlas_max = 8192;
+    auto module = larger.open();
+    CHECK(module.shadow_atlas_max() == 8192u);
+    std::array more{upload(module)};
+    fx.shadow_size = 8192;
+    REQUIRE(module.present(64, 64, more, clear, {}, &fx));
+    fx.shadow_size = 16384;
+    CHECK_THROWS_AS(module.present(64, 64, more, clear, {}, &fx), std::invalid_argument);
 }
 
 TEST_CASE("Portable effects: the flora's shadow cascades land in the atlas quarters the module's lookup reads") {

@@ -146,7 +146,8 @@ const rhi::Effects* PortableEffects::compose(
     };
     const auto ms = static_cast<std::uint64_t>(std::max(0.0, seconds) * 1000.0);
     const auto stamp = static_cast<float>(std::fmod(seconds, 1024.0));
-    const auto tile = std::min(options.shadow_size, 2048u);
+    // Each cascade as Vulkan's (VkContext::sun_shadow_map_size), at most half the module's largest atlas.
+    const auto tile = atlas_tile(options.shadow_size);
     const auto view_matrix = camera.view();
     const auto vp = projection * view_matrix;
     effects_.render_scale = std::clamp(options.render_scale, kMinRenderScale, 1.0f);

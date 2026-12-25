@@ -40,6 +40,11 @@ constexpr DXGI_FORMAT kColor = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT kDepth = DXGI_FORMAT_D32_FLOAT;
 constexpr DXGI_FORMAT kHdr = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr UINT kFrames = 3;
+// The largest sun atlas (rhi::Device::shadow_atlas_max): two cascades of 4096 a side, as Vulkan's at the Options'
+// highest (High), 128 MiB in 16 bits. Vulkan takes up to 8192 a cascade from the settings file; here that is Direct3D
+// 12's largest texture side and 512 MiB, so such a setting draws 4096 a cascade. Where there is no memory for the
+// atlas there are no sun shadows (sun_atlas logs it).
+constexpr UINT kAtlasMax = 8192;
 // A lamp shadow cube's faces (render/point_shadows.h kPointShadowFaces): its layers in the lamp map.
 constexpr UINT kLampFaces = 6;
 // The lamp map's depth (rhi::Effects::lamp_size), as Vulkan's on a device with 16-bit depth.
@@ -761,6 +766,12 @@ private:
     // the sun's atlas and the opaque colour copy, each let go once, after the GPU is done with them, unless this
     // frame uses it (then it stays, and nothing waits).
     void let_go(const Effects& effects, const Zone* zone);
+    // What the zone may draw later (Effects::warm, given behind the loading screen), made now: each target once, as
+    // a frame that draws it would, and the pipelines it draws with.
+    void warm_up(const Effects& effects);
+    void mirror_targets();      // the reflection's, half the scene's size, made once
+    void sun_atlas(UINT size);  // made at `size` a side, or made again at another (waiting for the GPU)
+    bool zone_light_target();   // Coarse Lamp Light's (ZoneLight), made once; false where there is no memory for it
     void wait(UINT64 value);
     void recycle(UINT index) noexcept;
     void retire(Slot& slot);
@@ -960,6 +971,12 @@ private:
     float gpu_ms_ = 0.0f, refreshes_ = 0.0f;
     UINT last_present_count_ = 0, last_sync_refresh_ = 0;
     std::chrono::steady_clock::time_point last_present_{}; // when the last Present returned
+    // The GPU waits that did wait (wait): how many and how long, since submit last started counting them. A wait for
+    // the whole queue (sequence_) costs about a GPU frame, so a slow prepare is most often one of them.
+    UINT waits_ = 0;
+    float waited_ms_ = 0.0f;
+    // A slow prepare's parts, logged at most once a second (submit).
+    std::chrono::steady_clock::time_point slow_prepare_logged_{};
     ComPtr<IDXGISwapChain3> swapchain_;
     // The swap chain's frame latency (wait_frame): how many frames may wait for the display, the event that says one
     // more may be built, and whether this frame waited for it already.
@@ -1340,6 +1357,8 @@ ComPtr<ID3D12Resource> Renderer::place_texture(const D3D12_RESOURCE_DESC& desc, 
 void Renderer::wait(UINT64 value) {
     auto completed = fence_->GetCompletedValue();
     if (completed < value) {
+        const auto started = std::chrono::steady_clock::now();
+        ++waits_;
         // Asleep on an event, as Vulkan's fence wait sleeps; with a null event the runtime may keep the thread busy.
         if (fence_event_.handle()) {
             check(fence_->SetEventOnCompletion(value, fence_event_.handle()), "wait for frame");
@@ -1348,6 +1367,7 @@ void Renderer::wait(UINT64 value) {
             check(fence_->SetEventOnCompletion(value, nullptr), "wait for frame");
         }
         completed = fence_->GetCompletedValue();
+        waited_ms_ += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count();
     }
     if (completed == UINT64_MAX)
         fail("device removed while waiting for frame", DXGI_ERROR_DEVICE_REMOVED);
@@ -1525,24 +1545,86 @@ void Renderer::modern_targets(const Effects& effects, Slot& slot, bool atlas, bo
         slot.environment = acquire_buffer(sizeof(effects.data) + 16, D3D12_HEAP_TYPE_UPLOAD);
     std::memcpy(slot.environment.mapped, effects.data, sizeof(effects.data));
     if (!scene_.image) scene_ = color_target(width_, height_, kFrames, kSceneView);
-    if (reflects && !mirror_.image) {
-        const auto w = std::max(1u, width_ / 2);
-        const auto h = std::max(1u, height_ / 2);
-        mirror_depth_ = depth_target(w, h, 1, false);
-        mirror_ = color_target(w, h, kFrames + 1, kMirrorView);
-    }
-    if (atlas && shadow_size_ != effects.shadow_size) {
-        if (shadow_.image) {
-            // A resolution change replaces both the resource and its shader-visible descriptor.
-            wait(sequence_);
-            shadow_ = {};
-            shadow_size_ = 0;
-        }
-        shadow_ = depth_target(effects.shadow_size, effects.shadow_size, 2, true, 1, sun_depth_);
-        shadow_size_ = effects.shadow_size;
-        shadow_fresh_ = true;
-    }
+    if (reflects) mirror_targets();
+    if (atlas) sun_atlas(effects.shadow_size);
     lamp_targets(effects);
+}
+
+void Renderer::mirror_targets() {
+    if (mirror_.image) return;
+    const auto w = std::max(1u, width_ / 2);
+    const auto h = std::max(1u, height_ / 2);
+    mirror_depth_ = depth_target(w, h, 1, false);
+    mirror_ = color_target(w, h, kFrames + 1, kMirrorView);
+}
+
+void Renderer::sun_atlas(UINT size) {
+    if (shadow_size_ == size) return;
+    if (shadow_.image) {
+        // A resolution change replaces both the resource and its shader-visible descriptor.
+        wait(sequence_);
+        shadow_ = {};
+        shadow_size_ = 0;
+    }
+    shadow_ = depth_target(size, size, 2, true, 1, sun_depth_);
+    shadow_size_ = size; // not tried again at this size, made or not
+    shadow_fresh_ = true;
+    if (!shadow_.image && log_) {
+        const std::string text = std::format("DX12: no memory for the sun shadow atlas at {} texels a side: no sun "
+                                             "shadows at this size", size);
+        log_(2, text.data(), text.size());
+    }
+}
+
+void Renderer::warm_up(const Effects& effects) {
+    if (!effects.warm) return;
+    using Clock = std::chrono::steady_clock;
+    const auto started = Clock::now();
+    ID3D12Device* device = device_.Get();
+    std::string made;
+    const auto note = [&made](const char* what) { made += made.empty() ? what : std::string(", ") + what; };
+    pipelines_.create_modern(device, sun_depth_.depth);
+    if (effects.warm & kWarmReflection) {
+        if (!mirror_.image) note("the reflection's targets");
+        mirror_targets();
+        for (UINT culling = 0; culling < 3; ++culling) zone_pipelines_.ensure_mirror(device, culling);
+        if (actor_supported_) {
+            actor_pipelines_.ensure_mirror(device);
+            object_pipelines_.ensure_mirror(device);
+        }
+    }
+    // Not while a frame keeps another atlas: making it at another size waits for the GPU.
+    if ((effects.warm & kWarmSunAtlas) && !shadow_.image) {
+        note("the sun's atlas");
+        sun_atlas(effects.warm_shadow_size);
+    }
+    if (effects.warm & kWarmSunAtlas) {
+        zone_pipelines_.ensure_shadow(device, sun_depth_.depth);
+        if (actor_supported_) {
+            actor_pipelines_.ensure_shadow(device, sun_depth_.depth);
+            object_pipelines_.ensure_shadow(device, sun_depth_.depth);
+        }
+    }
+    if (effects.warm & kWarmLampShadows) {
+        zone_pipelines_.ensure_lamp(device);
+        if (actor_supported_) {
+            actor_pipelines_.ensure_lamp(device);
+            object_pipelines_.ensure_lamp(device);
+        }
+    }
+    if ((effects.warm & kWarmZoneLight) && shades_coarse_) {
+        if (!post_.images[ZoneLight].image && zone_light_target()) note("the zone light pass's target");
+        for (UINT culling = 0; culling < 3; ++culling) {
+            zone_pipelines_.ensure(device, kZonePassLight, true, 1, culling);
+            zone_pipelines_.ensure(device, kZonePassFetched, true, 1, culling);
+        }
+    }
+    const float spent = std::chrono::duration<float, std::milli>(Clock::now() - started).count();
+    if (log_ && (spent >= 0.5f || !made.empty())) {
+        const std::string text = std::format("DX12: made ahead behind the loading screen in {:.2f} ms{}{}", spent,
+                                             made.empty() ? "" : ": ", made);
+        log_(1, text.data(), text.size());
+    }
 }
 
 void Renderer::lamp_targets(const Effects& effects) {
@@ -1924,8 +2006,11 @@ void Renderer::prepare(const Frame& frame) {
     const UINT shadows = effects ? effects->shadow_count : 0;
     const UINT mirrors = effects ? effects->reflection_count : 0;
     if (UINT64{shadows} + mirrors > frame.count ||
-        (effects && (((shadows || effects->shadow_keep) && !effects->shadow_size) || effects->shadow_size > 4096 ||
-                     effects->shadow_keep > 15 || (effects->let_go & ~(kLetGoSunAtlas | kLetGoWaterCopy)))))
+        (effects && (((shadows || effects->shadow_keep) && !effects->shadow_size) || effects->shadow_size > kAtlasMax ||
+                     effects->shadow_keep > 15 || (effects->let_go & ~(kLetGoSunAtlas | kLetGoWaterCopy)) ||
+                     (effects->warm & ~(kWarmReflection | kWarmSunAtlas | kWarmLampShadows | kWarmZoneLight)) ||
+                     ((effects->warm & kWarmSunAtlas) &&
+                      (!effects->warm_shadow_size || effects->warm_shadow_size > kAtlasMax)))))
         fail("invalid pass counts or shadow size");
     if (const auto* r = frame.rings; r && (r->count > Rings::kMax || r->world_end > frame.count ||
                                            r->draw_at > frame.count || r->world_end > r->draw_at))
@@ -2618,6 +2703,21 @@ Status Renderer::submit(const Frame& frame) {
     retire(slot); // the frame this slot held three frames ago: the GPU's lag behind the CPU
     give_lamp_read(frame.lamp_read);
     const auto prepared = Clock::now();
+    // Each part of the prepare and its GPU waits, for the log when the prepare is slow.
+    struct Step {
+        const char* name;
+        float ms;
+    };
+    std::array<Step, 16> steps{};
+    UINT step_count = 0;
+    auto step_from = prepared;
+    const auto step = [&](const char* name) {
+        const auto now = Clock::now();
+        if (step_count < steps.size()) steps[step_count++] = {name, ms(step_from, now)};
+        step_from = now;
+    };
+    waits_ = 0;
+    waited_ms_ = 0.0f;
     if (timestamps_ && timestamp_readback_ && timed_[index]) {
         // That frame's time on the GPU, its fence passed: its start, its marks, its end.
         const UINT base = kSlotQueries * index, count = mark_counts_[index];
@@ -2632,6 +2732,7 @@ Status Renderer::submit(const Frame& frame) {
             timestamp_readback_->Unmap(0, &none);
         }
     }
+    step("GPU times");
     // The characters', the zone's and the objects' casters need the atlas too (a frame whose world casts none).
     const bool actor_shadows =
         actor_supported_ && ((frame.actors && frame.actors->part_count && frame.actors->cascade_count) ||
@@ -2648,16 +2749,27 @@ Status Renderer::submit(const Frame& frame) {
     if (frame.effects) {
         let_go(*frame.effects, frame.zone);
         modern_targets(*frame.effects, slot, atlas_, reflects);
+        warm_up(*frame.effects);
     }
+    // An atlas there was no memory for (sun_atlas): no sun shadows drawn this frame, and the shared shader's lookup off
+    // (the cascades' texel size, rhi_shared.glsl shadowAt).
+    const bool atlas_missing = atlas_ && !shadow_.image;
+    if (atlas_missing) atlas_ = false;
+    step("targets");
     const bool module_scene = (frame.zone && frame.zone->run_count) || (frame.actors && frame.actors->part_count) ||
                               (frame.objects && frame.objects->part_count) || (frame.flora && frame.flora->draw_count) ||
                               (frame.particles && frame.particles->stream_count) || (frame.rings && frame.rings->count);
     const UINT samples = scene_samples(plan_.temporal ? 1u : frame.msaa, frame.effects != nullptr, module_scene);
     prepare_sky(frame, slot, samples);
+    step("sky");
     prepare(frame); // All internal texture uploads must precede borrowing draw resources.
+    step("draws");
     prepare_hud(frame);
+    step("HUD");
     prepare_rings(frame, slot, samples);
+    step("rings");
     prepare_flora(frame, slot, samples);
+    step("flora");
     if (frame.effects) {
         auto* constants = static_cast<float*>(slot.environment.mapped);
         constants[256] = sky_.volume && frame.effects->clouds.extent[2] > 0 ? 1.0f : 0.0f;
@@ -2666,6 +2778,7 @@ Status Renderer::submit(const Frame& frame) {
         constants[259] = plan_.upscale || plan_.sharpen || !frame.effects->dither
                              ? 0.0f : static_cast<float>(sequence_ % 64 + 1);
         if (plan_.temporal || plan_.smaa) constants[9 * 4 + 1] = 0;
+        if (atlas_missing) constants[1 * 4 + 3] = 0.0f;
         if (plan_.upscale) {
             constants[7 * 4] = 1.0f / static_cast<float>(width_);
             constants[7 * 4 + 1] = 1.0f / static_cast<float>(height_);
@@ -2674,9 +2787,13 @@ Status Renderer::submit(const Frame& frame) {
         jitter_y_ = -2.0f * frame.effects->jitter[1] / static_cast<float>(height_);
     }
     prepare_actors(frame, slot, samples); // after the jitter: the scene's views are jittered as its draws
+    step("actors");
     prepare_zone(frame, slot, samples);
+    step("zone");
     prepare_objects(frame, slot, samples);
+    step("objects");
     prepare_particles(frame, slot, samples);
+    step("particles");
     if (!water_.empty() && samples == 1 && !water_copy_.image && !water_copy_failed_) {
         const auto desc = image_desc(width_, height_, kHdr);
         water_copy_.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -2712,10 +2829,23 @@ Status Renderer::submit(const Frame& frame) {
     parallel_context_ = frame.parallel_context;
     lanes_ = frame.parallel && frame.parallel_lanes > 1 ? std::min(frame.parallel_lanes, 16u) : 1u;
     dump_frame(frame, samples);
+    step("list");
     copy_uploads();
     auto* color = slot.color.Get();
     transition(cmd, color, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    step("uploads");
     const auto recording = Clock::now();
+    // A slow prepare (2 ms or more, a busy one's tenth): its parts and its GPU waits, once a second at most, to find
+    // what made it so.
+    if (const float prepare_ms = ms(prepared, recording);
+        prepare_ms >= 2.0f && log_ && recording - slow_prepare_logged_ >= std::chrono::seconds(1)) {
+        slow_prepare_logged_ = recording;
+        std::string text = std::format("DX12: prepare {:.2f} ms, GPU waits {} ({:.2f} ms):", prepare_ms, waits_,
+                                       waited_ms_);
+        for (UINT i = 0; i < step_count; ++i)
+            if (steps[i].ms >= 0.05f) text += std::format(" {} {:.2f}", steps[i].name, steps[i].ms);
+        log_(1, text.data(), text.size());
+    }
     draw(frame, slot, samples);
     cmd = main_; // the main list as it goes on after the cuts draw made
     auto state = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -2907,6 +3037,7 @@ Device* create(const DeviceOptions& options, Error& error) {
                     memory = {}; // nothing to report: a lost device shows at the next submit
                 }
             },
+            kAtlasMax,
         };
         return &renderer.release()->api;
     });

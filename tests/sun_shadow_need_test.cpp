@@ -42,3 +42,21 @@ TEST_CASE("sun shadow map: a renderer module lets its atlas and the water's copy
     CHECK(module_let_go(0, false, true, true, false) == 0);
     CHECK(module_let_go(sun | copy, false, true, true, false) == (sun | copy));
 }
+
+TEST_CASE("sun shadow map: what a renderer module makes ahead behind the loading screen") {
+    using render::module_warm;
+    namespace rhi = render::rhi;
+    // The Temple of Marr: outdoors, water, every effect on, behind the cover: all of it.
+    CHECK(module_warm(true, true, true, true, true, true, true, true) ==
+          (rhi::kWarmReflection | rhi::kWarmSunAtlas | rhi::kWarmLampShadows | rhi::kWarmZoneLight));
+    // In play nothing is made ahead, nor with the classic lighting.
+    CHECK(module_warm(false, true, true, true, true, true, true, true) == 0);
+    CHECK(module_warm(true, false, true, true, true, true, true, true) == 0);
+    // Befallen: indoors, no water: neither the reflection nor the sun's atlas.
+    CHECK(module_warm(true, true, false, false, true, true, true, true) == (rhi::kWarmLampShadows | rhi::kWarmZoneLight));
+    // Water not known: neither, as the let-go keeps what it has.
+    CHECK(module_warm(true, true, true, std::nullopt, true, true, false, false) == 0);
+    // Each only where asked for.
+    CHECK(module_warm(true, true, true, true, false, false, false, false) == 0);
+    CHECK(module_warm(true, true, true, false, true, true, false, false) == rhi::kWarmSunAtlas);
+}

@@ -173,7 +173,9 @@ array and one sampler, `HAILSTONE_DISPLAY_CLASSIC` writes the classic scene's di
 plants with the Vulkan renderer's own code (`render::FloraSelection`, `render/portable_flora.h`) and hands the module
 the instances, the frame's `SceneLighting` and the pictures (`rhi::Flora`); the module draws them after the rings. Its
 shadow atlas (16-bit depth where the device can filter its comparisons, as Vulkan's shadow maps, else 32-bit float;
-`sun_depth_formats`) is read as a one-slice array, the cascade matrices the client gives landing in its quarters
+`sun_depth_formats`; each cascade `display.shadows` a side as Vulkan's, up to half the module's largest atlas,
+`rhi::Device::shadow_atlas_max`: 8192 with Direct3D 12, so 4096 a cascade, and 4096 for a module that does not say)
+is read as a one-slice array, the cascade matrices the client gives landing in its quarters
 (`PortableEffects::atlas_shadows`), so `blade_shadow` needs no change (`src/render/d3d12/flora_passes.inc`). The
 characters are drawn the same way, from `shaders/actor.vert` / `actor.frag`, `actor_shadow.*` and `actor_mirror.*` at
 shader model 5.1 (`HAILSTONE_ACTOR_IMAGES` gives their textures a fixed array of `rhi::Actors::kMaxTextures` images and
@@ -243,6 +245,8 @@ scenes with two clients or renderers and reports the differences and frame times
 private.
 
 What the module holds on the card (`rhi::Device::memory`, `rhi::Memory`) shows in the performance window's Memory section and in `/debug_perfdump`, named as Vulkan's parts where they are the same (docs/dev-ui.md).
+
+Behind the loading screen the host names what the zone may draw later (`rhi::Effects::warm`, `render::module_warm`): the reflection where it has water, the sun's atlas where it needs one, the lamps' shadows and Coarse Lamp Light. The module makes their targets and pipelines then (`DX12: made ahead behind the loading screen`), not on their first frame in play, where each took 2 to 3 ms. A prepare of 2 ms or more (the module's own frame section "module prepare") is logged with its parts and the GPU waits in it, at most once a second: `DX12: prepare 3.09 ms, GPU waits 1 (2.80 ms): actors 2.85 ...`. A wait for the whole queue costs about a GPU frame, so it is the first thing to look for.
 
 A new `rhi` field or call raises `rhi::kVersion`.
 

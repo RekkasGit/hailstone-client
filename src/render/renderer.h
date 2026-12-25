@@ -99,6 +99,9 @@ public:
     // What the module's device holds now (rhi::Device::memory), as module_memory_report reads it; none with no device
     // or a module that does not say.
     std::optional<MemoryReport> memory() const;
+    // The largest sun atlas the module takes (rhi::Device::shadow_atlas_max; 4096 where it does not say or there is no
+    // device): two cascades a side, so half of it each.
+    std::uint32_t shadow_atlas_max() const;
     // /debug_framedump: the next frame drawn asks the module for what it can show of it (rhi::FrameDump), written
     // under `folder` through the file thread: frame.txt (its log, then a line per image) and <name>.f32 per image
     // (width x height little-endian floats, rows top first). A module that dumps nothing leaves frame.txt with the

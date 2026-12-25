@@ -588,6 +588,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
         torches (2026-12-24, uncapped): 3 presents of 8,103 at 10 ms or more, none in the module's recording of the
         faces; the two hitches logged were the host's "plan point shadows" (4.6 ms) and a 17 ms wait for the GPU.
         No walk on the old build to compare with.
+    - [x] The sun's cascades at High (4096 a side) as Vulkan's: the module drew 2048 at most (`PortableEffects::atlas_tile`,
+      `rhi::Device::shadow_atlas_max`). A settings file's 8192 still draws 4096 with Direct3D 12 (a 512 MiB atlas).
     - [ ] The main thread's frame: recording and presenting take 2.78 ms a frame with Direct3D 12 against 2.34 ms
       with Vulkan (Temple of Marr, uncapped, 2026-12-24). The "Present" phase (0.76 against 0.08 ms) holds the
       module's own recording (0.49 ms, "module record") and prepare (0.14), which Vulkan does in its Record phase on
