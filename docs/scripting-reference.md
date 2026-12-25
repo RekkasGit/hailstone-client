@@ -390,7 +390,8 @@ The value of `Spell[...]`, `Me.Gem[n]`, `Me.Casting` and the like. Its plain val
 | `SpellType` | string | `Beneficial` or `Detrimental` |
 | `Beneficial` | bool | |
 | `ResistType` | string | `Magic`, `Fire`, `Cold`, `Poison`, `Disease`, `Chromatic`, `Prismatic`, `Physical`, `Corruption` or `Unresistable` |
-| `ResistAdj`, `Skill`, `SpellIcon`, `GemIcon`, `Category` | int | raw spell file values |
+| `ResistAdj`, `Skill`, `SpellIcon`, `GemIcon` | int | raw spell file values |
+| `Category` | string | its category's name (dbstr type 5), `Unknown` for none; `CategoryID` the number |
 | `SpellGroup`, `SubSpellGroup` | int | raw spell file values |
 | `Rank` | int | the record's rank (its 1 / 5 / 10 read as 1 / 2 / 3), else the rank the name ends in (` II` .. ` XXX`, `.II`, `.III`); 0 for none |
 | `BaseName` | string | the name without its rank, cut three characters before its last `.` when the rank is above 1 (MQ's TruncateSpellRankName) |
