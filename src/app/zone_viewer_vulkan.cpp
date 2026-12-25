@@ -865,18 +865,7 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::uniqu
                         render::set_haze_linear(lighting, camera.position, haze.length,
                                                 render::lightning_haze(haze.color, weather_look.flash, weather_look.storm));
                         if (outdoor && !opts.no_zone_fog) {
-                            const glm::mat4 v = camera.view();
-                            render::ZoneFogView fog;
-                            fog.camera = camera.position;
-                            fog.right = glm::vec3(v[0][0], v[1][0], v[2][0]);
-                            fog.up = glm::vec3(v[0][1], v[1][1], v[2][1]);
-                            fog.forward = -glm::vec3(v[0][2], v[1][2], v[2][2]);
-                            fog.color = glm::vec3(lighting.haze_color);
-                            fog.glow = glm::vec3(lighting.light) * (lighting.haze.w * 0.25f);
-                            fog.to_sun = glm::vec3(lighting.to_light);
-                            fog.time = static_cast<float>(t);
-                            fog.camera_past = zone_fog_field.distance_at(glm::vec2(camera.position));
-                            zone_fog = fog;
+                            zone_fog = render::zone_fog_view(zone_fog_field, camera.view(), camera.position, lighting, t);
                         }
                     }
                     render::set_screen(lighting, camera.ao_view(width, height, draw_view.far_plane).near_plane,

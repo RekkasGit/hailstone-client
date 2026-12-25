@@ -26,6 +26,18 @@ struct AntiAliasingSetting {
     render::SmaaPreset smaa = render::SmaaPreset::Off;
 };
 
+// What a hailstone.ini that names neither key has: 4x MSAA, or SMAA in a browser, which costs far less on the laptops
+// it is likely to run on.
+inline constexpr AntiAliasingSetting default_anti_aliasing(bool browser) {
+    return browser ? AntiAliasingSetting{kSmaaSamples, render::kDefaultSmaaPreset}
+                   : AntiAliasingSetting{kMsaaChoiceSamples.back(), render::SmaaPreset::Off};
+}
+#if defined(__EMSCRIPTEN__)
+inline constexpr AntiAliasingSetting kDefaultAntiAliasing = default_anti_aliasing(true);
+#else
+inline constexpr AntiAliasingSetting kDefaultAntiAliasing = default_anti_aliasing(false);
+#endif
+
 // The choice the window shows. SMAA only on one sample: with more, the renderer ignores display.smaa and the MSAA
 // is what the player sees. Otherwise the largest MSAA choice not above the samples, so a hand-edited 8 shows as 4x.
 inline constexpr int anti_aliasing_choice(int msaa_samples, render::SmaaPreset smaa) {

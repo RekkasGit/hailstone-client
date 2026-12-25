@@ -30,6 +30,14 @@ TEST_CASE("Anti-aliasing option: the choice shown for the saved settings") {
     CHECK(anti_aliasing_choice(4, SmaaPreset::High) == kMsaa4Choice);
 }
 
+TEST_CASE("Anti-aliasing option: 4x MSAA by default, SMAA in a browser") {
+    const auto desktop = app::default_anti_aliasing(false), browser = app::default_anti_aliasing(true);
+    CHECK(anti_aliasing_choice(desktop.msaa_samples, desktop.smaa) == kMsaa4Choice);
+    CHECK(desktop.smaa == SmaaPreset::Off);
+    CHECK(anti_aliasing_choice(browser.msaa_samples, browser.smaa) == kSmaaChoice);
+    CHECK(browser.smaa == render::kDefaultSmaaPreset);
+}
+
 TEST_CASE("Anti-aliasing option: what each choice saves") {
     CHECK(anti_aliasing_setting(kOffChoice, SmaaPreset::Off).msaa_samples == 1);
     CHECK(anti_aliasing_setting(kMsaa2Choice, SmaaPreset::Off).msaa_samples == 2);

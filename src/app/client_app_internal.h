@@ -2055,9 +2055,11 @@ private:
         return camera_type_ != game::kCameraFirstPerson || ui_host_.customization_zoom >= 0 ? 0u
             : conn_->world().view_spawn_id();
     }
-    // display.smaa as hailstone.ini (or --smaa) has it; anything unknown is off.
+    // display.smaa as hailstone.ini (or --smaa) has it, the default when it has none; anything unknown is off.
     render::SmaaPreset saved_smaa_preset() const {
-        return render::parse_smaa_preset(config_.get_string("display.smaa", "off")).value_or(render::SmaaPreset::Off);
+        const auto saved = config_.get("display.smaa");
+        if (!saved) return kDefaultAntiAliasing.smaa;
+        return render::parse_smaa_preset(*saved).value_or(render::SmaaPreset::Off);
     }
     // display.msaa (samples, read at start-up), display.smaa (off | low | medium | high | ultra: SMAA 1x of the final
     // picture, render/smaa.h; read every call, so a change applies at once; the renderer skips it on more than one
@@ -2284,6 +2286,9 @@ private:
         game::SceneLight light;
     };
     void draw_portable(const SceneFrame& input, render::FrameTarget& target, core::frame_sections::Lap& lap);
+    // The zone's exits for the map and its zone finder (UiHost::zone_exits), once its zone points are in; with the
+    // land's build (null: none), the distant ranges by them (exit_skyline_).
+    void update_zone_exits(bool in_game, const render::HorizonBuild* land);
     void record_scene(const SceneFrame& input, render::FrameInfo& target, core::frame_sections::Lap& lap);
 
     // Declared after display_, so it is destroyed before the Vulkan device it holds objects of: draw_nameplates makes it at its
