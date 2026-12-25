@@ -855,8 +855,8 @@ temporal upscaler replaces FSR 1 (Temporal upscaling, below).
 
 #### SMAA
 
-The default in a browser, where 4x MSAA is a lot for a laptop (`app/anti_aliasing_option.h` `kDefaultAntiAliasing`);
-the other builds default to 4x MSAA.
+The default (`app/anti_aliasing_option.h` `kDefaultAntiAliasing`): a hailstone.ini with neither `display.msaa` nor
+`display.smaa` gets one sample and SMAA. It was 4x MSAA before. The zone viewer still starts with 4x MSAA.
 
 `display.smaa` (the Options window's Anti-aliasing choice SMAA; `--smaa [preset]`) smooths edges in the finished
 picture with SMAA 1x (`third_party/smaa`, the reference of Jimenez et al., MIT; `render/smaa.h`). It works on any
@@ -4989,7 +4989,8 @@ Options > Graphics & Display notes that FSR 3.1 and frame generation are slow.
 | Key | Low | Medium |
 |---|---|---|
 | `display.shadows` | 0 | 1024 |
-| `display.msaa` | 1 | 2 |
+| `display.msaa` | 1 | (default) |
+| `display.smaa` | off | (default: SMAA) |
 | `display.ao` | 0 | 0 |
 | `display.distance_blur` | 0 | (default) |
 | `display.view_distance` | 1.5 | 2.0 |
@@ -5035,7 +5036,8 @@ labels.
 
 | Key | Values | Default | |
 |---|---|---|---|
-| `display.msaa` | 1, 2, 4 | 4 | samples per pixel, at most 4 (`render::kMaxMsaa`; 8 and up drawn at 4), cut to what the GPU supports; off under `display.upscaler = taa`; start-up |
+| `display.smaa` | off, low, medium, high, ultra | high; off where only `display.msaa` is saved | SMAA on the finished picture ("SMAA"); one sample and no temporal upscaler only |
+| `display.msaa` | 1, 2, 4 | 1 | samples per pixel, at most 4 (`render::kMaxMsaa`; 8 and up drawn at 4), cut to what the GPU supports; off under `display.upscaler = taa`; start-up |
 | `display.render_scale` | 33 .. 100 | 100 | % of the 3D view's size the scene is drawn at (note 1) |
 | `display.upscaler` | off, fsr1, taa, fsr3 | off | note 2; start-up |
 | `display.frame_gen` | true, false | false | a frame made between each two real ones (Frame generation); only with `display.upscaler` taa or fsr3; forces vertical sync, holds the game to half the refresh; applied at once |
