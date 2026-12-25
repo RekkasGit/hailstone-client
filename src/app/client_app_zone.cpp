@@ -79,9 +79,8 @@ ZoneInputs ClientApp::zone_inputs(const std::string& zone) {
     return in;
 }
 
-void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
+bool ClientApp::load_zone_scenery(const std::string& short_name, bool gpu_reload) {
     const bool login_scene = login_scene_loading_;
-    const core::profile::Zone timed("zone load");
     log_memory("zone load: before unload");
     unload_zone(gpu_reload);
     loaded_zone_name_ = short_name; // unload_zone clears it again, a failed load included
@@ -92,7 +91,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
     }
     // The old scene's wait can itself lose the device. Keep the new name for recover_device:
     // take_zone_to_load already consumed the connection's request.
-    if (!display_.can_build_scene()) return;
+    if (!display_.can_build_scene()) return false;
     loading_view_.detail = "Loading " + short_name;
     auto t0 = Clock::now();
     // What each step of the load leaves in memory, so a load that holds much more than its geometry can be read.
@@ -136,12 +135,12 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
             zone_particles_->make_renderer(*renderer, game_, shader_dir_);
         else if (!render::build_for_device(display_, "ZoneParticles", [&] {
                 zone_particles_->make_renderer(render::SceneBindings::context(display_), game_, shader_dir_);
-            })) return;
+            })) return false;
         if (auto* renderer = display_.portable())
             switch_particles_ = std::make_unique<SwitchParticles>(*renderer, game_, shader_dir_);
         else if (!render::build_for_device(display_, "SwitchParticles", [&] {
                 switch_particles_ = display_.make_scene<SwitchParticles>(game_, shader_dir_);
-            })) return;
+            })) return false;
         switch_particles_->set_density(environment_particle_density_);
         if (conn_) {
             door_particles_.local_player = [this] {
@@ -177,7 +176,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
             log::info("zone fires: {} flames, {} lights added for them", zone_fires_.size(), prepared->fire_lights);
             if (!display_.portable() && !fire_renderer_ && !render::build_for_device(display_, "FireRenderer", [&] {
                     fire_renderer_ = display_.make_resource<render::FireRenderer>(shader_dir_);
-                })) return;
+                })) return false;
         }
         if (auto* renderer = display_.portable()) {
             // A module that draws the zone (rhi::kDrawsZone) is given the Vulkan renderer's build of it.
@@ -195,13 +194,13 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
             if (!render::build_for_device(display_, "ZoneRenderer", [&] {
                     zone_renderer_ =
                         display_.make_resource<render::ZoneRenderer>(std::move(prepared->build), shader_dir_);
-                })) return;
+                })) return false;
             display_.reset_history(); // the temporal upscaler's history shows the last zone
             mark("zone renderer");
             try {
                 if (!render::build_for_device(display_, "WorldGeometryRenderer", [&] {
                         world_geometry_renderer_ = display_.make_resource<render::WorldGeometryRenderer>(shader_dir_);
-                    })) return;
+                    })) return false;
             } catch (const std::exception& e) {
                 world_geometry_renderer_.reset();
                 if (automation_) automation_->world_unavailable();
@@ -210,7 +209,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
             try {
                 if (!render::build_for_device(display_, "WorldDecalRenderer", [&] {
                         world_decal_renderer_ = display_.make_resource<render::WorldDecalRenderer>(shader_dir_);
-                    })) return;
+                    })) return false;
             } catch (const std::exception& e) {
                 world_decal_renderer_.reset();
                 log::warn("world decal rendering unavailable in {}: {}", short_name, e.what());
@@ -263,7 +262,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
             }
         } else if (!zone_->flora.empty() && !render::build_for_device(display_, "FloraRenderer", [&] {
                 flora_renderer_ = display_.make_resource<render::FloraRenderer>(*zone_, shader_dir_);
-            })) return;
+            })) return false;
         // The grass keeps off the server's doors and objects and the campfires as well as the zone's own objects.
         flora_campfires_.clear();
         if (world_objects_) world_objects_->take_flora_changes(); // the last zone's: no tile is grown yet
@@ -296,9 +295,13 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         unload_zone(gpu_reload);
         if (!display_.can_build_scene()) {
             loaded_zone_name_ = short_name;
-            return;
+            return false;
         }
     }
+    return true;
+}
+
+bool ClientApp::load_zone_actors(const std::string& short_name) {
     try {
         // The spawns ask for their models from here on, in the order that suits them.
         models_ahead_.request_stop();
@@ -310,7 +313,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         } else {
             if (!render::build_for_device(display_, "ActorRenderer", [&] {
                     actor_renderer_ = display_.make_resource<render::ActorRenderer>(library, shader_dir_, std::move(actor_kept_));
-                })) return;
+                })) return false;
             ui_host_.char_library = &actor_renderer_->library();
         }
         actor_library_ = library;
@@ -320,7 +323,12 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
     }
     // Install once, when the item models for dropped items are known (or unavailable).
     world_objects_->set_zone(zone_ ? &*zone_ : nullptr, actor_library_);
-    if (!display_.can_build_scene()) return;
+    return display_.can_build_scene();
+}
+
+void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
+    const core::profile::Zone timed("zone load");
+    if (!load_zone_scenery(short_name, gpu_reload) || !load_zone_actors(short_name)) return;
     if (conn_)
         if (const auto& z = conn_->zone_info()) {
             game::ZoneFogInput fog;

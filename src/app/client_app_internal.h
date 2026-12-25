@@ -1788,6 +1788,10 @@ private:
     // `gpu_reload`: the same zone again after a lost GPU device (recover_device): its weather, missiles in flight
     // and sounds go on, as they would have had the device not been lost.
     void load_zone(const std::string& short_name, bool gpu_reload = false);
+    // load_zone's two long parts, for the login screen's scene, which takes a frame for each: the zone with its
+    // renderers (zone_ is empty when it cannot be loaded), then the character models. False: the device was lost.
+    bool load_zone_scenery(const std::string& short_name, bool gpu_reload);
+    bool load_zone_actors(const std::string& short_name);
     void unload_zone(bool gpu_reload = false);
     // What a load of `zone` is made from now. On the main thread, with a device.
     ZoneInputs zone_inputs(const std::string& zone);
@@ -1840,7 +1844,9 @@ private:
     void advance_login_scene_prepare();
     LoginSceneRequest login_scene_request() const;
     void take_login_scene_files(LoginSceneFiles files);
-    void load_login_scene(const LoginSceneWish& wish);
+    void load_login_scene();
+    void step_login_scene_load(const LoginSceneWish& wish);
+    void dress_login_scene(const SavedCharacter& character); // the picked row, when the model does not wear it yet
     void drop_login_scene();
     void update_login_camera();
     std::shared_ptr<const assets::CharacterModel> login_scene_model();
@@ -1849,8 +1855,10 @@ private:
     // Play from the login screen with the scene option on: the loading screen while the login runs (app/login_launch.h).
     void update_play_launching();
     void draw_play_loading_screen();
-    void load_pre_game_scene(const std::vector<std::string>& zones,
-                             const std::shared_ptr<const game::HeightTables>& heights = {});
+    void load_pre_game_scene(const std::vector<std::string>& zones);
+    // Its parts after the zone: the light, fog and sky (false: the device was lost), and the model player's world.
+    bool set_pre_game_look();
+    void make_pre_game_world(std::shared_ptr<const game::HeightTables> heights);
     // The loaded scene's flames and smoke as spheres the login camera keeps out of; fixed once per scene load.
     void collect_login_scene_obstacles();
     void show_select_model();        // CCharacterListWnd::SelectCharacter's model (SetPlayerAppearanceFromPInfo)
@@ -3365,8 +3373,12 @@ private:
     bool login_scene_zone_ahead_ = false;   // its scene is being prepared by zone_ahead_
     bool login_scene_loaded_ = false;       // its scene zone is loaded
     bool login_scene_shown_ = false;        // the gate says it is drawn behind the card
-    bool login_scene_loading_ = false;      // load_pre_game_scene / unload_zone is ours: the login music stays
-    bool login_scene_load_in_progress_ = false; // the gate's Load was handed out and not yet answered
+    bool login_scene_loading_ = false;      // the zone load or unload is ours: the login music stays
+    // The gate's Load was handed out and not yet answered: what the next frame makes of it (step_login_scene_load).
+    enum class LoginSceneLoad : std::uint8_t { None, Zone, Actors, Look, Character };
+    LoginSceneLoad login_scene_load_ = LoginSceneLoad::None;
+    std::shared_ptr<const game::HeightTables> login_scene_heights_; // for the load's last step
+    float login_scene_load_ms_ = 0.0f, login_scene_load_worst_ms_ = 0.0f; // its steps on this thread: all, the longest
     std::string login_scene_dressed_;       // the row and look the model shows ("" nothing yet)
     int login_scene_look_row_ = -2;
     std::string login_scene_look_text_;

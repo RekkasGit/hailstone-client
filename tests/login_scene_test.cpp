@@ -492,6 +492,29 @@ TEST_CASE("login scene gate: another scene drops, waits and prepares like anothe
     CHECK(gate.step(other, false, 12.25) == app::LoginSceneStep::Prepare);
 }
 
+TEST_CASE("login scene gate: a load may take several frames, and is dropped in between when unwanted") {
+    const auto wish = full_wish();
+    app::LoginSceneGate gate;
+    prepare_gate(gate, wish, 10.0);
+    REQUIRE(gate.step(wish, true, 11.0) == app::LoginSceneStep::Load);
+    // Handed out once; not shown until it is answered, and a row without a look meanwhile does not end it.
+    auto no_look = wish;
+    no_look.has_look = false;
+    for (const auto& w : {wish, no_look, wish}) {
+        CHECK(gate.step(w, true, 11.1) == app::LoginSceneStep::None);
+        CHECK_FALSE(gate.shown(w));
+    }
+    gate.loaded(true);
+    CHECK(gate.shown(wish));
+
+    app::LoginSceneGate other;
+    prepare_gate(other, wish, 10.0);
+    REQUIRE(other.step(wish, true, 11.0) == app::LoginSceneStep::Load);
+    auto server = wish;
+    server.server = "other";
+    CHECK(other.step(server, true, 11.1) == app::LoginSceneStep::Drop);
+}
+
 TEST_CASE("login scene gate: a launcher's boxes keep the scene away until none runs") {
     CHECK(app::login_scene_idle({}));
     CHECK_FALSE(app::login_scene_idle({.login = true}));

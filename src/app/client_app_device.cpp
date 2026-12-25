@@ -119,9 +119,8 @@ void ClientApp::rebuild_device(const std::string& zone_name, bool all_art, rende
                                DeviceLossAction action) {
     // The login screen's scene: a requested renderer restart is no loss, and a loss while its Load ran keeps that
     // server failed instead of retrying it. It comes back through the gate when it may.
-    const bool drop_scene = login_scene_gate_.device_lost(display_.restart_requested(), login_scene_load_in_progress_,
-                                                          display_.retains_resources());
-    login_scene_load_in_progress_ = false;
+    const bool drop_scene = login_scene_gate_.device_lost(
+        display_.restart_requested(), login_scene_load_ != LoginSceneLoad::None, display_.retains_resources());
     // Read before the teardown: only Options > Graphics' Apply on a healthy device drained on purpose skips the
     // random wait (app/device_loss.h: recovery_waits). A real loss during it waits again.
     const bool wait_first = recovery_waits(graphics_apply_.rebuilding(), display_.restart_requested());
@@ -136,7 +135,10 @@ void ClientApp::rebuild_device(const std::string& zone_name, bool all_art, rende
 
     // A portable renderer keeps its own copy of what was uploaded and puts it back under the same names.
     const bool replay = display_.retains_resources();
-    if (!replay) release_scene_resources();
+    if (!replay) {
+        release_scene_resources();
+        login_scene_load_ = LoginSceneLoad::None; // a half-loaded login scene went with the rest
+    }
     display_.release_device(device_options_);
     // The context, made again in place: destroying the lost one lets go of its device (and instance); a failed try
     // leaves an Unusable one, so the object is always alive (a give-up's throw destroys it with the rest). A try at

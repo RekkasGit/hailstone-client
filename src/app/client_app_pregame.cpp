@@ -54,8 +54,7 @@ std::vector<std::string> ClientApp::pre_game_scene_zones() const {
     return assets::select_scene_zones(choice, names, assets::has_select_scene(), kCharSelectZone);
 }
 
-void ClientApp::load_pre_game_scene(const std::vector<std::string>& zones,
-                                    const std::shared_ptr<const game::HeightTables>& heights) {
+void ClientApp::load_pre_game_scene(const std::vector<std::string>& zones) {
     const core::profile::Zone timed("character select scene");
     for (const auto& scene : zones) {
         log::info("character select: loading the scene ({})", scene);
@@ -66,6 +65,10 @@ void ClientApp::load_pre_game_scene(const std::vector<std::string>& zones,
         }
         if (zone_) break;
     }
+    if (set_pre_game_look()) make_pre_game_world(conn_ ? conn_->world().height_tables : nullptr);
+}
+
+bool ClientApp::set_pre_game_look() {
     collect_login_scene_obstacles();
     pre_game_loaded_ = zone_ != nullptr;
     // DoCharacterSelection: WorldData_SetTime(12, 0), the sun light, SetYon(2500), fog 150 .. 2500 in grey 200,
@@ -90,10 +93,12 @@ void ClientApp::load_pre_game_scene(const std::vector<std::string>& zones,
     time_type_ = 1;
     pre_game_saved_fov_ = camera_.fov_units;
     set_zone_sky_model(look.sky);
-    if (!display_.can_build_scene()) return;
+    return display_.can_build_scene();
+}
+
+void ClientApp::make_pre_game_world(std::shared_ptr<const game::HeightTables> heights) {
     pre_game_world_.emplace();
-    if (heights) pre_game_world_->height_tables = heights;
-    else if (conn_) pre_game_world_->height_tables = conn_->world().height_tables;
+    pre_game_world_->height_tables = std::move(heights);
     if (portable_actors_) portable_actors_->poll_models(pre_game_world_->height_tables);
     pre_game_world_->old_model_scale = true; // 0xddfba4 stays 1 until the first OP_NewZone
     pre_game_world_->player_id = kModelPlayerId;

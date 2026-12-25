@@ -17,6 +17,7 @@
 
 #include "app/character_look_model.h"
 #include "app/login_launch.h"
+#include "core/frame_sections.h"
 #include "core/log.h"
 #include "core/profile.h"
 #include "core/server_profile.h"
@@ -56,12 +57,14 @@ void ClientApp::drop_login_scene() {
         login_scene_zone_ahead_ = false;
     }
     login_scene_prep_.drop();
-    if (login_scene_loaded_) {
+    if (login_scene_loaded_ || login_scene_load_ != LoginSceneLoad::None) {
         login_scene_loading_ = true; // the login music stays: unload_zone does not cut it for this scene
         unload_zone();
-        login_scene_loading_ = false;
         login_scene_loaded_ = false;
+        login_scene_load_ = LoginSceneLoad::None;
     }
+    login_scene_loading_ = false;
+    login_scene_heights_.reset();
     login_scene_dressed_.clear();
     login_scene_reach_.reset();
     login_scene_reach_key_.clear();
@@ -177,74 +180,97 @@ void ClientApp::advance_login_scene_prepare() {
     }
 }
 
-void ClientApp::load_login_scene(const LoginSceneWish& wish) {
-    const auto began = Clock::now();
+void ClientApp::load_login_scene() {
     login_scene_preparing_ = false;
     login_scene_zone_pending_ = false;
     login_scene_prep_pending_ = false;
     login_scene_loading_ = true;
-    login_scene_load_in_progress_ = true;
+    login_scene_load_ = LoginSceneLoad::Zone;
+    login_scene_load_ms_ = login_scene_load_worst_ms_ = 0.0f;
+}
+
+// The load's next part, one a frame: the login card goes on being drawn over the picture in between. Whatever ends the
+// scene meanwhile (drop_login_scene, a lost device) finds it as far as it is.
+void ClientApp::step_login_scene_load(const LoginSceneWish& wish) {
+    if (login_scene_load_ == LoginSceneLoad::None || display_.device_lost()) return; // rebuild_device ends it
+    core::frame_sections::Lap lap;
+    const auto began = Clock::now();
+    const auto built = [](bool ok) {
+        if (!ok) throw std::runtime_error("the device was lost");
+    };
     try {
-        if (login_scene_zone_ >= login_scene_zones_.size()) throw std::runtime_error("no scene candidate");
-        LoginScenePrep::Result prepared = login_scene_prep_.take();
-        if (!prepared.heights) throw std::runtime_error("no height tables");
-        if (prepared.characters) characters_ = std::move(*prepared.characters);
-        if (prepared.objects && world_objects_) world_objects_->set_object_index(std::move(*prepared.objects));
-        if (!characters_.loaded()) throw std::runtime_error("the character archives did not load");
-        const std::vector<std::string> zones(
-            login_scene_zones_.begin() + static_cast<std::ptrdiff_t>(login_scene_zone_), login_scene_zones_.end());
-        load_pre_game_scene(zones, prepared.heights); // takes zone_ahead_'s candidate
-        login_scene_zone_ahead_ = zone_ahead_.started(); // still there if the load left before taking it
-        if (!pre_game_loaded_) throw std::runtime_error("the scene did not load");
-        if (!wish.picked || !login_scene_look_) throw std::runtime_error("no saved character look");
-        const auto quick = ui::quick_characters(login_view_);
-        const int row = login_view_.quick_selected;
-        if (row < 0 || row >= static_cast<int>(quick.size())) throw std::runtime_error("no character row");
-        const SavedCharacter& character = quick[static_cast<std::size_t>(row)].character;
-        game::Spawn* m = model_player();
-        if (!m) throw std::runtime_error("no model player");
-        dress_model_player(*m, *login_scene_look_, character.name, character.level);
-        pre_game_hidden_ = false;
-        login_scene_dressed_ = row_key(character, login_scene_look_text_);
-        switch_model_player();
-        if (!login_scene_model()) throw std::runtime_error("the character model did not load");
-        login_scene_loading_ = false;
-        login_scene_load_in_progress_ = false;
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began).count();
-        log::info("login scene: {} ms on the main thread", ms);
-        login_scene_gate_.loaded(true);
-        login_scene_loaded_ = true;
+        switch (login_scene_load_) {
+        case LoginSceneLoad::None: return;
+        case LoginSceneLoad::Zone: {
+            LoginScenePrep::Result prepared = login_scene_prep_.take();
+            if (!prepared.heights) throw std::runtime_error("no height tables");
+            login_scene_heights_ = std::move(prepared.heights);
+            if (prepared.characters) characters_ = std::move(*prepared.characters);
+            if (prepared.objects && world_objects_) world_objects_->set_object_index(std::move(*prepared.objects));
+            if (!characters_.loaded()) throw std::runtime_error("the character archives did not load");
+            for (; login_scene_zone_ < login_scene_zones_.size(); ++login_scene_zone_) {
+                const auto& scene = login_scene_zones_[login_scene_zone_];
+                log::info("login scene: loading ({})", scene);
+                built(load_zone_scenery(scene, false)); // takes zone_ahead_'s candidate
+                if (zone_) break;
+            }
+            login_scene_zone_ahead_ = zone_ahead_.started(); // still there if the load left before taking it
+            if (!zone_) throw std::runtime_error("no scene loaded");
+            login_scene_load_ = LoginSceneLoad::Actors;
+            lap.mark("login scene: zone");
+            break;
+        }
+        case LoginSceneLoad::Actors:
+            built(load_zone_actors(login_scene_zones_[login_scene_zone_]));
+            login_scene_load_ = LoginSceneLoad::Look;
+            lap.mark("login scene: actors");
+            break;
+        case LoginSceneLoad::Look:
+            built(set_pre_game_look());
+            login_scene_load_ = LoginSceneLoad::Character;
+            lap.mark("login scene: sky");
+            break;
+        case LoginSceneLoad::Character: {
+            make_pre_game_world(std::exchange(login_scene_heights_, nullptr));
+            // The row may be another by now, or one with no look yet: that one is dressed once it has one.
+            if (wish.picked && login_scene_look_) {
+                const auto quick = ui::quick_characters(login_view_);
+                dress_login_scene(quick[static_cast<std::size_t>(login_view_.quick_selected)].character);
+                if (!login_scene_model()) throw std::runtime_error("the character model did not load");
+            }
+            login_scene_loading_ = false;
+            login_scene_load_ = LoginSceneLoad::None;
+            login_scene_gate_.loaded(true);
+            login_scene_loaded_ = true;
+            lap.mark("login scene: character");
+            break;
+        }
+        }
     } catch (const std::exception& e) {
         if (display_.device_lost()) {
-            // rebuild_device tells the gate (while_loading), which keeps this server failed.
+            // rebuild_device tells the gate (while_loading), which keeps this server failed, and lets go of the rest.
             log::warn("login scene: the device was lost while loading: {}", e.what());
-            if (login_scene_zone_ahead_) {
-                zone_ahead_.drop("the login scene did not load");
-                login_scene_zone_ahead_ = false;
-            }
-            login_scene_prep_.drop();
-            login_scene_shown_ = false;
-            login_view_.scene = false;
-            login_view_.scene_note = false;
-            login_scene_dressed_.clear();
-            login_scene_loading_ = false;
             return;
         }
         log::warn("login scene: {}", e.what());
-        if (login_scene_zone_ahead_) {
-            zone_ahead_.drop("the login scene did not load");
-            login_scene_zone_ahead_ = false;
-        }
-        login_scene_prep_.drop();
-        if (login_scene_loaded_ || pre_game_loaded_ || pre_game_world_ || zone_) unload_zone();
-        login_scene_loaded_ = false;
-        login_scene_shown_ = false;
-        login_view_.scene = false;
-        login_scene_dressed_.clear();
-        login_scene_loading_ = false;
-        login_scene_load_in_progress_ = false;
-        login_scene_gate_.loaded(false);
+        login_scene_gate_.loaded(false); // before the drop, which turns the gate off
+        drop_login_scene();
+        return;
     }
+    const float ms = std::chrono::duration<float, std::milli>(Clock::now() - began).count();
+    login_scene_load_ms_ += ms;
+    login_scene_load_worst_ms_ = std::max(login_scene_load_worst_ms_, ms);
+    if (login_scene_loaded_)
+        log::info("login scene: {:.0f} ms on the main thread, {:.0f} ms of them in one frame at most",
+                  login_scene_load_ms_, login_scene_load_worst_ms_);
+}
+
+void ClientApp::dress_login_scene(const SavedCharacter& character) {
+    const std::string key = row_key(character, login_scene_look_text_);
+    if (key == login_scene_dressed_) return;
+    dress_model_player(*model_player(), *login_scene_look_, character.name, character.level);
+    login_scene_dressed_ = key;
+    switch_model_player();
 }
 
 std::shared_ptr<const assets::CharacterModel> ClientApp::login_scene_model() {
@@ -393,8 +419,9 @@ void ClientApp::update_login_scene() {
         ready = false; // it failed since advance: the next candidate starts on the next frame
     const LoginSceneStep step = login_scene_gate_.step(wish, ready, now);
     if (step == LoginSceneStep::Prepare) prepare_login_scene(wish);
-    else if (step == LoginSceneStep::Load) load_login_scene(wish);
+    else if (step == LoginSceneStep::Load) load_login_scene();
     else if (step == LoginSceneStep::Drop) drop_login_scene();
+    step_login_scene_load(wish);
 
     login_scene_shown_ = pre_game_loaded_ && pre_game_world_ && login_scene_gate_.shown(wish);
     if (was_shown && !login_scene_shown_) {
@@ -405,16 +432,8 @@ void ClientApp::update_login_scene() {
     login_view_.scene_note = login_scene_gate_.note(wish);
     login_view_.scene_side = login_scene_gate_.side(wish);
     if (!login_scene_shown_ || !wish.picked || !login_scene_look_) return;
-    game::Spawn* m = model_player();
-    if (!m) return;
-    const SavedCharacter& character = quick[static_cast<std::size_t>(row)].character;
-    const std::string key = row_key(character, login_scene_look_text_);
-    if (key != login_scene_dressed_) {
-        dress_model_player(*m, *login_scene_look_, character.name, character.level);
-        pre_game_hidden_ = false;
-        login_scene_dressed_ = key;
-        switch_model_player();
-    }
+    if (!model_player()) return;
+    dress_login_scene(quick[static_cast<std::size_t>(row)].character);
     pre_game_hidden_ = false;
     update_login_camera();
 }

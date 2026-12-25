@@ -2544,8 +2544,12 @@ card. The camera (`game/login_scene_camera.h`) frames the whole model within the
   scene's own (`app/login_scene.h`), the picked server's folder, links and rules, then the height tables, the object
   index, the character archives, and the picked character's model with its look. Archives the client has open are
   shared with that thread, not read again. A row picked later on the same server is built and dressed on the main
-  thread, as on character select. The GPU objects are made on the main thread. The log gives its total: `login scene:
-  <n> ms on the main thread`.
+  thread, as on character select.
+- The GPU objects are made on the main thread, in four frames: the zone with its renderers, the character renderer, the
+  sky, then the model player and its camera. The picture stays until the last one. A drop or a lost device in between
+  lets go of what is there. The log gives the total and the longest frame's share: `login scene: <n> ms on the main
+  thread, <m> ms of them in one frame at most`; the hitch log has the parts (`login scene: zone`, `actors`, `sky`,
+  `character`). With an empty pipeline cache (the first run, a new driver) the first two also compile their pipelines.
 - The scene follows `display.select_scene` and the picked server's files. A change of either unloads it and prepares it
   again. A scene that fails on the worker thread gives way to the next one there, in character select's order.
 - The login picture stays while the option is off (nothing is read or loaded then), without a saved look or a free
