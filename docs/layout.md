@@ -696,7 +696,7 @@ Server settings). Find servers adds one from Hailstone's list of servers (docs/s
   file: with "Save my password" it goes to the system keyring.
 - `login.first_login_done` (hailstone.ini) is set by the first login that goes through; until then, and while no
   saved server keeps an account, the login screen opens on its first-start setup.
-- `login.show_character` (hailstone.ini, off by default; the option `login_character`) shows the picked character in 3D
+- `login.show_character` (hailstone.ini, on by default; the option `login_character`) shows the picked character in 3D
   behind the login card ([Login screen scene](graphics.md#login-screen-scene)). Its look (race, gender, face, hair,
   gear, weapons, tints and shroud) is saved with every character list, whatever the option says. A new character or a
   damaged line has no look yet; a deleted character's look goes with it.
