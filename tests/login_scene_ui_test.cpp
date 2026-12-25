@@ -143,6 +143,16 @@ TEST_CASE("login scene layout: Area, CardWidth, ListRows, Crest and Note") {
               "return string.format('%.1f %.1f', r.y0, r.y1)") == "878.0 898.0");
     CHECK(lua("return tostring(LS.Note({width=1600,height=900},1,200,20,"
               "{{x0=0,y0=0,x1=1600,y1=900}}) == nil)") == "true");
+
+    // CardY: middle of the window in a high window, never above the top bar in a low one, top mode, unknown -> middle.
+    CHECK(lua("return string.format('%.1f', LS.CardY({width=1600,height=900},82,680))") == "110.0");
+    CHECK(lua("return string.format('%.1f', LS.CardY({width=1600,height=500},82,380))") == "82.0");
+    CHECK(lua("LS.values.cardHeight = 'top' return string.format('%.1f', LS.CardY({width=1600,height=900},82,680))") ==
+          "82.0");
+    CHECK(lua("local row = LS.LOOK.cardHeight "
+              "local v = LS.Limits({ cardHeight = { 'bogus', row[2], row[3], row[4], row[5], row[6] } }).cardHeight "
+              "LS.values.cardHeight = v "
+              "return tostring(v == 'middle' and LS.CardY({width=1600,height=900},82,680) == 110)") == "true");
 }
 
 TEST_CASE("login scene layout: LS.LOOK is clamped, LS.Scene carries the place and the camera look") {
@@ -181,24 +191,25 @@ return table.concat(bad, ", ")
     CHECK(lua(check_limits) == "");
 
     // LS.Scene: LS.Area shrunk by air on every side, and the place between the card's right edge and the window edge.
-    // Default centre window: the middle of the window, 1920 of 3840 at UI scale 1.76 and 800 of 1600.
+    // Default centre window with placeLeast 0.32: 822.08 of 1600 with card 440 and 896.88 with card 550; 1920 of
+    // 3840 at UI scale 1.76.
     CHECK(lua(R"lua(
 local function near(a, b) return math.abs(a - b) < 1e-6 end
 local r = LS.Scene({width=1600,height=900},1,440,82)
 return tostring(near(r.x0, 529.4/1600) and near(r.y0, 122.1/900) and near(r.x1, 1526.6/1600) and
-  near(r.y1, 843.9/900) and near(r.middleX, 800/1600) and r.emitterGap == 2)
+  near(r.y1, 843.9/900) and near(r.middleX, 822.08/1600) and r.emitterGap == 2)
 )lua") == "true");
     CHECK(lua(R"lua(
 local function near(a, b) return math.abs(a - b) < 1e-6 end
 local r = LS.Scene({width=1600,height=900},1,550,82)
 return tostring(near(r.x0, 633.9/1600) and near(r.y0, 122.1/900) and near(r.x1, 1532.1/1600) and
-  near(r.y1, 843.9/900) and near(r.middleX, 800/1600) and r.emitterGap == 2)
+  near(r.y1, 843.9/900) and near(r.middleX, 896.88/1600) and r.emitterGap == 2)
 )lua") == "true");
     CHECK(lua("local r = LS.Scene({width=3840,height=2053},1.76,550,82) "
               "return string.format('%.1f', r.middleX * 3840)") == "1920.0");
-    // A narrow window shifts the character right but never below placeLeast: 1024x768 with card 440 gives 569.6.
+    // A narrow window shifts the character right but never below placeLeast: 1024x768 with card 440 gives 637.76.
     CHECK(lua("local r = LS.Scene({width=1024,height=768},1,440,82) "
-              "return string.format('%.1f', r.middleX * 1024)") == "569.6");
+              "return string.format('%.1f', r.middleX * 1024)") == "637.8");
     // centre free gives the old place; an unknown choice through LS.Limits becomes the default window.
     CHECK(lua("LS.values.centre = 'free' local r = LS.Scene({width=1600,height=900},1,440,82) "
               "return string.format('%.1f', r.middleX * 1600)") == "1028.0");
@@ -207,7 +218,7 @@ return tostring(near(r.x0, 633.9/1600) and near(r.y0, 122.1/900) and near(r.x1, 
     CHECK(lua("local row = LS.LOOK.centre "
               "local v = LS.Limits({ centre = { 'bogus', row[2], row[3], row[4], row[5], row[6] } }).centre "
               "LS.values.centre = v local r = LS.Scene({width=1600,height=900},1,550,82) "
-              "return tostring(v == 'window' and r.middleX == 800/1600)") == "true");
+              "return tostring(v == 'window' and math.abs(r.middleX * 1600 - 896.88) < 1e-6)") == "true");
     // place -1 is 0 and 2 is 1 with centre free; both stay within the scene area.
     CHECK(lua("LS.values.centre = 'free' LS.values.place = -1 local r = LS.Scene({width=1600,height=900},1,550,82) "
               "return tostring(r.middleX < r.x0)") == "true");
@@ -327,7 +338,13 @@ end
         auto no_errors = [] { return ImGui::FindWindowByName("UI errors") == nullptr; };
         auto card = [] { return ImGui::FindWindowByName("###modern.pregame.login"); };
         auto card_x = [&] { ImGuiWindow* w = card(); return w ? w->Pos.x : -1.0f; };
+        auto card_y = [&] { ImGuiWindow* w = card(); return w ? w->Pos.y : -1.0f; };
         auto card_w = [&] { ImGuiWindow* w = card(); return w ? w->Size.x : -1.0f; };
+        auto card_h = [&] { ImGuiWindow* w = card(); return w ? w->Size.y : -1.0f; };
+        auto top = [&] {
+            ImGuiWindow* bar = ImGui::FindWindowByName("###modern.pregame.login.bar");
+            return bar ? bar->Pos.y + bar->Size.y + 18.0f : -1.0f;
+        };
         auto note_drawn = [&] { return s.lua.run_for_test("", "return NOTE_DRAWN") == "true"; };
         auto class_colored = [&](const char* name, int r, int g, int b) {
             const std::string code = std::string("local c = CLASS_COLOR['") + name + "'] return c ~= nil and " +
@@ -358,13 +375,15 @@ end
         CHECK(no_errors());
         CHECK(card_x() == doctest::Approx(16.0f).epsilon(0.01));
         CHECK(card_w() == doctest::Approx(550.0f).epsilon(0.01));
+        CHECK(card_y() == doctest::Approx(std::floor((900.0f - card_h()) / 2.0f)).epsilon(0.01));
+        CHECK(card_y() > top());
         CHECK(ImGui::FindWindowByName("###modern.pregame.login.scene") != nullptr);
         REQUIRE(login.scene_area);
         CHECK((*login.scene_area)[0] == doctest::Approx(633.9f / 1600.0f));
         CHECK((*login.scene_area)[2] == doctest::Approx(1532.1f / 1600.0f));
         CHECK((*login.scene_area)[3] > 800.0f / 900.0f);
         CHECK((*login.scene_area)[3] < 884.0f / 900.0f);
-        CHECK(login.scene_middle == doctest::Approx(800.0f / 1600.0f));
+        CHECK(login.scene_middle == doctest::Approx(896.88f / 1600.0f));
         CHECK(login.scene_min_distance == doctest::Approx(1.3f));
         CHECK(login.scene_pitch == doctest::Approx(-4.0f));
         CHECK_FALSE(note_drawn());
@@ -429,14 +448,20 @@ end
         // A panel beside the scene card (550 wide + gap 18), and in the card's place on a screen too narrow for both.
         login.scene_side = true;
         login.scene = true;
+        s.frames(2);
+        const float y_centred = card_y();
+        const float h_centred = card_h();
         REQUIRE(luaL_dostring(s.lua.state(), "ui.SetSetting('test.login', 'settings')") == LUA_OK);
         reappear();
         CHECK(no_errors());
         CHECK(card_x() == doctest::Approx(16.0f).epsilon(0.01));
         CHECK(card_w() == doctest::Approx(550.0f).epsilon(0.01));
+        CHECK(card_y() == doctest::Approx(y_centred).epsilon(0.01));
+        CHECK(card_h() == doctest::Approx(h_centred).epsilon(0.01));
         ImGuiWindow* panel = ImGui::FindWindowByName("###modern.pregame.login.settings");
         REQUIRE(panel);
         CHECK(panel->Pos.x == doctest::Approx(16.0f + 550.0f + 18.0f).epsilon(0.01));
+        CHECK(panel->Pos.y == doctest::Approx(std::floor(top())).epsilon(0.01));
 
         // The settings card's "Show character" row only with the option; a click sets it to 1.
         REQUIRE(luaL_dostring(s.lua.state(),
@@ -497,7 +522,15 @@ end
         REQUIRE(login.scene_area);
         CHECK((*login.scene_area)[0] == doctest::Approx(500.6f / 1024.0f));
         CHECK((*login.scene_area)[2] == doctest::Approx(979.4f / 1024.0f));
-        CHECK(login.scene_middle == doctest::Approx(569.6f / 1024.0f));
+        CHECK(login.scene_middle == doctest::Approx(637.76f / 1024.0f));
+
+        // A low window keeps the card under the top bar and its bottom inside the window.
+        s.display_size = ImVec2(1600, 350);
+        reappear();
+        CHECK(no_errors());
+        CHECK(card_x() == doctest::Approx(16.0f).epsilon(0.01));
+        CHECK(card_y() == doctest::Approx(std::floor(top())).epsilon(0.01));
+        CHECK(card_y() + card_h() <= 350.5f);
     }
     ImGui::DestroyContext(ctx);
 }

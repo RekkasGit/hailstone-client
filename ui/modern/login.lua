@@ -321,6 +321,7 @@ local function boxRowFor(q)
 end
 
 local cardWide = false    -- the sign-in card is drawn wide (LS.LOOK.cardWide, at the left) this frame: big letters, more rows
+local signInShift = 0     -- how far below the cards' top the sign-in card stands at the left: the list's room stays the same
 local listBelow = nil     -- height below the characters list on the wide card, measured last frame
 local lastQuick           -- the picked row drawn last frame, to scroll to a pick made with the arrow keys
 local arrowPick = false   -- the arrow keys picked a row: scroll it into view on the next frame
@@ -463,7 +464,7 @@ local function charactersCard(view, s, bh)
   local rows
   if wide then
     local io = ui.GetIO()
-    local contentBottom = io.height - 16 * s - 16 * s
+    local contentBottom = io.height - 16 * s - 16 * s + signInShift
     local below = listBelow
     if not below then
       -- First wide frame: an estimate from the password label and field, the button, the status and the link.
@@ -2683,20 +2684,23 @@ ui.window("Login", function()
   cardWide = atLeft and leftW > SIGN_IN.w
   local fit = panel and room / ((signInW + panel.w) * s + gap) or 0
   local placed = {}
+  signInShift = 0
   if panel and fit >= 0.85 then
     fit = math.min(1, fit)
     local w1, w2 = signInW * s * fit, panel.w * s * fit
     local _, h1 = P.Size(SIGN_IN.key, w1, 420 * s)
     local _, h2 = P.Size(panel.key, w2, 420 * s)
-    local x, y
     if atLeft then
-      x, y = margin, top
+      local sy = LS.CardY(io, top, h1)
+      placed[#placed + 1] = { card = SIGN_IN, x = margin, y = sy, w = w1, h = h1 }
+      placed[#placed + 1] = { card = panel, x = margin + w1 + gap, y = top, w = w2, h = h2 }
+      signInShift = math.floor(sy) - math.floor(top)
     else
-      x = (io.width - w1 - gap - w2) / 2
-      y = math.max(top, (io.height - math.max(h1, h2)) / 2)
+      local x = (io.width - w1 - gap - w2) / 2
+      local y = math.max(top, (io.height - math.max(h1, h2)) / 2)
+      placed[#placed + 1] = { card = SIGN_IN, x = x, y = y, w = w1, h = h1 }
+      placed[#placed + 1] = { card = panel, x = x + w1 + gap, y = y, w = w2, h = h2 }
     end
-    placed[#placed + 1] = { card = SIGN_IN, x = x, y = y, w = w1, h = h1 }
-    placed[#placed + 1] = { card = panel, x = x + w1 + gap, y = y, w = w2, h = h2 }
   else
     local c = panel or SIGN_IN
     local cw = c == SIGN_IN and signInW or c.w
@@ -2705,6 +2709,10 @@ ui.window("Login", function()
     local x, y
     if atLeft then
       x, y = margin, top
+      if c == SIGN_IN then
+        y = LS.CardY(io, top, h)
+        signInShift = math.floor(y) - math.floor(top)
+      end
     else
       x = (io.width - w) / 2
       y = math.max(top, (io.height - h) / 2)

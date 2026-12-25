@@ -1698,7 +1698,8 @@ when they arrive. The player can type a name while waiting. Create requires 4 to
     starts from the server the game folder's `eqhost.txt` gave a fresh install, when it gave one.
   - **The picked character in 3D** (Modern; the option `login_character`, 0/1, in the login screen's Settings and
     Options' Interface section): the card stands at the left while `view.sceneSide` is set and a free place beside it
-    exists, but not in the first-start setup. The list's classes take their class colours, and while the scene is drawn
+    exists, but not in the first-start setup; by default it stands in the middle of the window's height like character
+    select (`LS.LOOK cardHeight`), panels beside it stay at the top. The list's classes take their class colours, and while the scene is drawn
     the Hailstone crest stands at the bottom right, unless it would touch a card (`ui/modern/lib/login_scene.lua`). A
     character without a saved look gets a line of text over the login picture.
     The view's fields and `sceneArea` are in ui-api.md "Login screen scene", the scene in graphics.md "Login screen

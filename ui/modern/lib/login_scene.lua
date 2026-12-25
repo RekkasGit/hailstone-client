@@ -17,7 +17,7 @@ LS.LOOK = {
   -- character
   place = { 0.5, "share", 0, 1, 0.5, "where the character's middle stands with centre free: 0 at the card's right edge, 1 at the window's right edge; near 0 or 1 it stays 5% of the area's width in and looks smaller" },
   centre = { "window", "choice", { "window", "free" }, nil, "window", "where the character stands: window = the middle of the whole window, shifted right in a narrow window but never below placeLeast; free = between the card's right edge and the window's right edge, by place" },
-  placeLeast = { 0.2, "share", 0, 1, 0.2, "least place with centre window, so the character never crowds the card" },
+  placeLeast = { 0.32, "share", 0, 1, 0.32, "least place with centre window, so the character never crowds the card" },
   gapCard = { 18, "px", 0, 200, 18, "space between the sign-in card and the character's place" },
   gapRight = { 18, "px", 0, 200, 18, "space between the character's place and the window's right edge" },
   gapTop = { 0, "px", 0, 200, 0, "space below the top bar and the character's place" },
@@ -33,6 +33,7 @@ LS.LOOK = {
   nameFont = { "large", "T.font", FONTS, nil, "large", "font of a character's name on the wide card" },
   lineFont = { "normal", "T.font", FONTS, nil, "normal", "font of the line under the name on the wide card" },
   rowSpace = { 20, "px", 0, 60, 20, "space below the character rows on the wide card" },
+  cardHeight = { "middle", "choice", { "middle", "top" }, nil, "middle", "where the sign-in card at the left stands: middle = in the middle of the window (below the top bar), top = at the top" },
   -- crest
   crestSize = { 0.13, "share", 0.02, 0.4, 0.13, "crest size as a share of the smaller of the window width and its 16:9 height" },
   crestRight = { 0.016, "share", 0, 0.2, 0.016, "crest's distance from the right, as a share of the window width" },
@@ -117,6 +118,17 @@ function LS.CardWidth(io, s, normal, top)
   local area = LS.Area(io, s, V.cardWide, top)
   if area and area.x1 - area.x0 >= io.width * V.cardWideShare then return V.cardWide end
   return normal
+end
+
+-- The sign-in card's y when it stands at the left: with cardHeight top the top of the cards, with middle the middle of
+-- the window, but never above top and with its bottom inside the window.
+function LS.CardY(io, top, h)
+  if V.cardHeight ~= "middle" then return top end
+  local y = (io.height - h) / 2
+  if y < top then y = top end
+  if y + h > io.height then y = io.height - h end
+  if y < top then y = top end
+  return y
 end
 
 -- The characters list's rows: as many as fit in `room` at `step` each, at most n and at least 1 (0 when n is 0).
