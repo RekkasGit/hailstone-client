@@ -115,4 +115,8 @@ AutoPlayWorld auto_play_world(std::span<const net::ServerInfo> servers, std::str
 // account entered last. Empty stays at character select.
 std::string box_login_character(std::string_view saved_character, std::string_view named, bool no_enter);
 
+// The spelling of `wanted` in `listed`, ignoring ASCII case, or empty when it is not there or `wanted` is empty.
+// The server looks characters up without case, but the character's file folder uses the listed spelling.
+std::string listed_character(std::span<const std::string> listed, std::string_view wanted);
+
 } // namespace hailstone::app

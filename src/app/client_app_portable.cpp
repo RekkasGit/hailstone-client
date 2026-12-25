@@ -192,7 +192,8 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                 const float pixel = 2.0f / (static_cast<float>(width) * proj[0][0]);
                 portable_weather_->append(draws, vp, camera_.position, camera_.forward(), pixel, weather_.particles(),
                                           1.0f + weather_look_.flash, lighting_mode_ == render::LightingMode::Modern
-                                              ? render::kModernPrecipitation : render::kClassicPrecipitation);
+                                              ? render::kModernPrecipitation : render::kClassicPrecipitation,
+                                          rain_bodies());
                 lap.mark("weather");
             }
             // As the Vulkan frame's laps: the plates (with the nav overlay), then the bubbles and the text.
@@ -373,7 +374,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                             lamp_module->shadow_epoch(), zone_->lights, camera_.position, dt, lamp_sky, lamp_ms,
                             world_lighting, movers, lamp_lights, &vp);
             portable_effects_.set_lamp_map(lamp_plan_.size(), lamp_plan_.map_cubes(), lamp_plan_.copies());
-            settle_frame_.shadow_builds = lamp_plan_.cubes().size();
+            settle_frame_.shadow_builds = lamp_plan_.new_cubes();
             if (const auto& ask = lamp_plan_.read_ask()) lamp_module->ask_lamp_read(ask->cube, ask->tag);
             lap.mark("plan point shadows");
         }

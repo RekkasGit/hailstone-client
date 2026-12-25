@@ -372,6 +372,8 @@ using glm::min;
 using glm::max;
 using glm::clamp;
 using glm::inversesqrt;
+using glm::abs;
+using glm::smoothstep;
 #include "../shaders/ao_kernel.glsl"
 }
 
@@ -2285,6 +2287,32 @@ TEST_CASE("GTAO integrates both sides of a horizon and clips at the normal's hem
     CHECK(ao_arc(0.0f, 0.0f) + ao_arc(-3.0f, 0.0f) == doctest::Approx(0.5f));
     CHECK(ao_arc(0.0f, 0.0f) == 0.0f);
     CHECK(ao_arc(1.0f, 0.4f) == doctest::Approx(ao_arc(-1.0f, -0.4f)));
+}
+
+TEST_CASE("GTAO takes a pixel as grass only where the depth keeps turning back") {
+    using namespace ao_kernel_test;
+    const float radius = 2.0f;
+    // The turns over six directions of four samples, each starting from the pixel's own depth.
+    const auto turns = [&](auto&& depth) {
+        float n = 0.0f;
+        for (int k = 0; k < 6; ++k) {
+            float z = 0.0f, last = 0.0f;
+            for (int i = 1; i <= 4; ++i) {
+                const float next = depth(k, i), step = next - z;
+                if (ao_turns(last, step, radius)) n += 1.0f;
+                z = next;
+                last = step;
+            }
+        }
+        return n;
+    };
+    const auto fi = [](int i) { return static_cast<float>(i); };
+    CHECK(ao_thin_share(turns([&](int k, int i) { return (fi(k) - 2.5f) * 0.3f * fi(i); })) == 0.0f); // a slope
+    CHECK(ao_thin_share(turns([&](int k, int i) { return k < 3 ? 0.4f * fi(i) : 0.0f; })) == 0.0f);    // a corner
+    CHECK(ao_thin_share(turns([](int, int i) { return i % 2 ? 0.05f : 0.0f; })) == 0.0f);              // small relief
+    // A post across one direction: hardly.
+    CHECK(ao_thin_share(turns([](int k, int i) { return k == 0 && i == 2 ? 1.0f : 0.0f; })) < 0.25f);
+    CHECK(ao_thin_share(turns([](int k, int i) { return (k + i) % 2 ? 0.6f : 0.0f; })) == 1.0f);       // blades
 }
 
 TEST_CASE("classic grain distinguishes wood, masonry and mixed surfaces and leaves artwork alone") {

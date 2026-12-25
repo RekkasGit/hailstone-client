@@ -71,6 +71,7 @@ TEST_CASE("Layout: the data folder and the named parts under it") {
     CHECK(platform::scripts_config_dir() == tmp.path / "scripts" / "config");
     CHECK(platform::textures_dir() == tmp.path / "textures");
     CHECK(platform::animations_dir() == tmp.path / "animations");
+    CHECK(platform::select_scenes_dir() == tmp.path / "select-scenes");
     CHECK(platform::servers_dir() == tmp.path / "servers");
     CHECK(platform::logs_dir() == tmp.path / "logs");
     CHECK(platform::screenshots_dir() == tmp.path / "screenshots");

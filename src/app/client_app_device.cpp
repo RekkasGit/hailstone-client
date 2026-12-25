@@ -73,7 +73,7 @@ void ClientApp::recover_device() {
 
 GraphicsApply ClientApp::graphics_apply_now() const {
     if (!graphics_at_start_) return GraphicsApply::None;
-    const auto saved = restart_graphics(config_, render::kMaxMsaa);
+    const auto saved = restart_graphics(config_, render::kMaxMsaa, addon_switches_);
     // A renderer module (Direct3D 12, OpenGL) is made again the same way (Display::recreate restarts it and it puts back
     // what it holds), but takes neither ray-traced light nor an upscaler add-on: a change in those alone is none.
     if (display_.portable()) return graphics_apply_state(portable_graphics(*graphics_at_start_),
@@ -83,7 +83,7 @@ GraphicsApply ClientApp::graphics_apply_now() const {
 
 bool ClientApp::request_graphics_apply() {
     if (graphics_apply_requested_ || display_.device_lost() || graphics_apply_now() != GraphicsApply::Ready) return false;
-    const auto next = restart_graphics(config_, render::kMaxMsaa);
+    const auto next = restart_graphics(config_, render::kMaxMsaa, addon_switches_);
     if (const auto problem = proposed_upscaler_problem(next.provider); !problem.empty()) {
         log::warn("Graphics settings: Apply refused: {}", problem);
         game_view_.chat.add(ui::ChatChannel::Error, "[Graphics] " + problem);
@@ -98,7 +98,7 @@ bool ClientApp::request_graphics_apply() {
 }
 
 void ClientApp::reset_graphics_at_start() {
-    graphics_at_start_ = restart_graphics(config_, render::kMaxMsaa);
+    graphics_at_start_ = restart_graphics(config_, render::kMaxMsaa, addon_switches_);
     graphics_keys_at_start_ = snapshot_graphics(config_);
     device_options_.ray_light = graphics_at_start_->ray_light;
 }
@@ -117,6 +117,9 @@ void ClientApp::revert_recent_graphics_apply() {
 
 void ClientApp::rebuild_device(const std::string& zone_name, bool all_art, render::Vsync saved_vsync,
                                DeviceLossAction action) {
+    // Read before the teardown: only Options > Graphics' Apply on a healthy device drained on purpose skips the
+    // random wait (app/device_loss.h: recovery_waits). A real loss during it waits again.
+    const bool wait_first = recovery_waits(graphics_apply_.rebuilding(), display_.restart_requested());
     const std::string reason = display_.device_lost_reason();
     if (action == DeviceLossAction::RecoverSafe && !safe_graphics_) {
         // The second loss soon after: the costliest GPU work goes for this session (not saved), as the renderers are
@@ -133,8 +136,8 @@ void ClientApp::rebuild_device(const std::string& zone_name, bool all_art, rende
     // The context, made again in place: destroying the lost one lets go of its device (and instance); a failed try
     // leaves an Unusable one, so the object is always alive (a give-up's throw destroys it with the rest). A try at
     // once, after a short random wait so the clients on one GPU (a box set) do not all upload at the same moment, then
-    // one a second while the driver starts again.
-    {
+    // one a second while the driver starts again. Options > Graphics' Apply skips the wait (wait_first).
+    if (wait_first) {
         std::mt19937 rng(std::random_device{}());
         std::uniform_int_distribution<int> stagger_ms(0, 1000);
         std::this_thread::sleep_for(std::chrono::milliseconds(stagger_ms(rng)));

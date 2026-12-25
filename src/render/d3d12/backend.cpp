@@ -1,6 +1,7 @@
 #include "render/rhi.h"
 #include "render/cloud_mask_choice.h"
 #include "render/heap_ranges.h"
+#include "render/sun_shafts.h"
 
 #include "platform/d3d12.h"
 
@@ -44,8 +45,9 @@ constexpr UINT kFrames = 3;
 // The largest sun atlas (rhi::Device::shadow_atlas_max): two cascades of 4096 a side, as Vulkan's at the Options'
 // highest (High), 128 MiB in 16 bits. Vulkan takes up to 8192 a cascade from the settings file; here that is Direct3D
 // 12's largest texture side and 512 MiB, so such a setting draws 4096 a cascade. Where there is no memory for the
-// atlas there are no sun shadows (sun_atlas logs it).
+// atlas a small one at depth 1 stands in, so the sun casts no shadows (sun_atlas logs it).
 constexpr UINT kAtlasMax = 8192;
+constexpr UINT kStandInAtlas = 64;
 // A lamp shadow cube's faces (render/point_shadows.h kPointShadowFaces): its layers in the lamp map.
 constexpr UINT kLampFaces = 6;
 // The lamp map's depth (rhi::Effects::lamp_size), as Vulkan's on a device with 16-bit depth.
@@ -799,7 +801,7 @@ private:
                                       bool multisampled = false);
     Target color_target(UINT width, UINT height, UINT rtv, UINT srv);
     Target depth_target(UINT width, UINT height, UINT dsv, bool sampled, UINT samples = 1,
-                        const DepthFormats& formats = kDepth32);
+                        const DepthFormats& formats = kDepth32, bool optional = false);
     void targets(UINT width, UINT height);
     void prepare_post(const Frame& frame);
     Srv lookup(const std::uint8_t* bytes, UINT width, UINT height, UINT components);
@@ -1063,6 +1065,7 @@ private:
     UINT ms_limit_ = 4;
     D3D12_GPU_DESCRIPTOR_HANDLE null_depth_{}, null_color_{};
     UINT shadow_size_ = 0;
+    bool shadow_stand_in_ = false; // no memory for the atlas: shadow_ is a small one, cleared and never drawn into
     // The atlas is used this frame: drawn into or kept (Effects::shadow_keep). `shadow_fresh_`: made since it was last
     // drawn, so nothing in it can be kept.
     bool atlas_ = false, shadow_fresh_ = true;
@@ -1488,7 +1491,7 @@ Target Renderer::color_target(UINT width, UINT height, UINT rtv, UINT srv) {
 }
 
 Target Renderer::depth_target(UINT width, UINT height, UINT dsv, bool sampled, UINT samples,
-                               const DepthFormats& formats) {
+                               const DepthFormats& formats, bool optional) {
     Target target;
     auto desc = image_desc(width, height, sampled ? formats.typeless : formats.depth);
     desc.SampleDesc.Count = samples;
@@ -1498,7 +1501,7 @@ Target Renderer::depth_target(UINT width, UINT height, UINT dsv, bool sampled, U
     clear.Format = formats.depth;
     clear.DepthStencil.Depth = 1.0f;
     const auto initial = dsv == 2 ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_DEPTH_WRITE;
-    target.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, initial, &clear);
+    target.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, initial, &clear, optional);
     if (!target.image) return {};
     target.attachment = attachment(dsv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, dsv);
     D3D12_DEPTH_STENCIL_VIEW_DESC view{};
@@ -1646,11 +1649,17 @@ void Renderer::sun_atlas(UINT size) {
         wait(sequence_);
         shadow_ = {};
         shadow_size_ = 0;
+        // As let_go: the views are made again, the new atlas may lie where this one did.
+        actor_shadow_made_ = object_shadow_made_ = flora_shadow_made_ = false;
     }
-    shadow_ = depth_target(size, size, 2, true, 1, sun_depth_);
+    shadow_ = depth_target(size, size, 2, true, 1, sun_depth_, true);
+    shadow_stand_in_ = !shadow_.image;
+    // Every shader reads the atlas by its share of a side, so any size at depth 1 reads as lit everywhere; a null view
+    // reads 0, in shadow everywhere.
+    if (shadow_stand_in_) shadow_ = depth_target(kStandInAtlas, kStandInAtlas, 2, true, 1, sun_depth_);
     shadow_size_ = size; // not tried again at this size, made or not
     shadow_fresh_ = true;
-    if (!shadow_.image && log_) {
+    if (shadow_stand_in_ && log_) {
         const std::string text = std::format("DX12: no memory for the sun shadow atlas at {} texels a side: no sun "
                                              "shadows at this size", size);
         log_(2, text.data(), text.size());
@@ -2340,7 +2349,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
         list()->OMSetRenderTargets(0, nullptr, FALSE, &shadow_.attachment);
         // A kept cascade's quarter keeps what an earlier frame drew there; only the others are cleared (the host gives
         // no casters for a kept one). A fresh atlas holds nothing to keep.
-        const UINT keep = shadow_fresh_ ? 0u : effects.shadow_keep;
+        const UINT keep = shadow_fresh_ || shadow_stand_in_ ? 0u : effects.shadow_keep;
         if (!keep) {
             list()->ClearDepthStencilView(shadow_.attachment, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         } else {
@@ -2360,7 +2369,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
         enum class Casters : UINT { Draws, Zone, Objects, Actors };
         std::array<std::pair<Casters, UINT>, 3 + Zone::kMaxCascades> jobs{};
         UINT job_count = 0;
-        if (!skipped(kSkipShadows)) {
+        if (!skipped(kSkipShadows) && !shadow_stand_in_) {
             if (!casters_.empty()) jobs[job_count++] = {Casters::Draws, 0};
             if (zone_casters)
                 for (UINT c = 0; c < std::min(zone_->cascade_count, Zone::kMaxCascades); ++c)
@@ -2880,10 +2889,6 @@ Status Renderer::submit(const Frame& frame) {
         modern_targets(*frame.effects, slot, atlas_, reflects);
         warm_up(*frame.effects);
     }
-    // An atlas there was no memory for (sun_atlas): no sun shadows drawn this frame, and the shared shader's lookup off
-    // (the cascades' texel size, rhi_shared.glsl shadowAt).
-    const bool atlas_missing = atlas_ && !shadow_.image;
-    if (atlas_missing) atlas_ = false;
     step("targets");
     const bool module_scene = (frame.zone && frame.zone->run_count) || (frame.actors && frame.actors->part_count) ||
                               (frame.objects && frame.objects->part_count) || (frame.flora && frame.flora->draw_count) ||
@@ -2907,7 +2912,6 @@ Status Renderer::submit(const Frame& frame) {
         constants[259] = plan_.upscale || plan_.sharpen || !frame.effects->dither
                              ? 0.0f : static_cast<float>(sequence_ % 64 + 1);
         if (plan_.temporal || plan_.smaa) constants[9 * 4 + 1] = 0;
-        if (atlas_missing) constants[1 * 4 + 3] = 0.0f;
         if (plan_.upscale) {
             constants[7 * 4] = 1.0f / static_cast<float>(width_);
             constants[7 * 4 + 1] = 1.0f / static_cast<float>(height_);

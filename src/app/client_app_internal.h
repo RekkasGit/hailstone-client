@@ -29,6 +29,7 @@
 #include "render/scene_recorder.h"
 #include "app/addon_manager.h"
 #include "app/addon_requirements.h"
+#include "app/addon_upscaler_policy.h"
 #include "app/addon_suggest.h"
 #include "app/server_finder.h"
 #include "app/ability_bulk.h"
@@ -284,7 +285,8 @@ inline std::string start_upscaler_setting(const ClientOptions& o, const Config& 
     auto setting = c.get_string("display.upscaler", "off");
     for (const auto& [key, value] : o.display_settings)
         if (key == "display.upscaler") setting = value;
-    return setting;
+    // An upscaler the player switched off starts as the renderer's fallback for a missing one (app/addon_upscaler_policy.h).
+    return upscaler_setting_when_on(setting, addon_switches(platform::data_dir(), read_installed_addons(platform::data_dir())));
 }
 
 enum class Screen { Login, Servers, Characters, Create, Loading, InGame };
@@ -350,6 +352,7 @@ public:
         if (!display_.portable()) display_.screenshot_generated(options.screenshot_generated);
         apply_window_icon(window_);
         shader_dir_ = platform::shaders_dir();
+        addon_switches_ = addon_switches(platform::data_dir(), read_installed_addons(platform::data_dir()));
         // A box set's other windows keep their window's mode, size and place per character, never in hailstone.ini
         // (core/config.h set_display_per_character; apply_character_window).
         config_.set_display_per_character(opts_.box_child);
@@ -1672,6 +1675,8 @@ private:
     void start_addons();
     void update_addons();
     void addons_login_action(ui::LoginAction action);
+    // Deletes a hand-placed add-on the player asked to remove (app/client_app_addons.cpp).
+    void remove_manual_row(const ui::AddonRowView& row);
     // Find servers (app/client_app_server_index.cpp, docs/server-index.md): the view, from the add-on manager's
     // status as update_addons() has it, and its buttons.
     void update_server_index_view(const AddonsStatus& st);
@@ -1805,12 +1810,16 @@ private:
     void load_precipitation();
     // One frame of the falling drops and flakes (game/precipitation.h): after weather_.update.
     void update_precipitation(float dt, float sky_hour);
+    // The characters near the camera that the modern look's drops end at (render/rain_bodies.h), as last drawn; null
+    // with the classic lighting, whose drops are the original's.
+    const render::RainBodies* rain_bodies();
     void update_zone_environment();
     void update_zone_environment_emitters();
     void set_zone_sky_model(std::uint8_t sky);
     void update_zone_post_effects(double now);
     // The scene behind character select and creation (app/client_app_pregame.cpp): CEverQuest::StartNetworkGame's
-    // zone 190 (clz) with the model player (the local player of GameState 1 / 2) at 0, 0 on the floor, noon, and the
+    // zone 190 (clz), or Hailstone's own scene, with the model player (the local player of GameState 1 / 2) at 0, 0
+    // on the floor, the scene's hour (noon in clz), and the
     // EQCamera_User of game/char_select_camera.h. update_pre_game loads it, keeps the model on the character selected
     // or being made and steps the camera; pre_game_scene() says whether the frame draws it.
     void update_pre_game(float dt);
@@ -2190,14 +2199,26 @@ private:
     DeviceLossPolicy renderer_restarts_;
     DeviceLossPolicy device_loss_; // recover_device: when to give up
     bool safe_graphics_ = false;   // recover_device: frame generation and upscalers off after a second lost device
-    // The upscaler providers installed (render/upscaler_provider.h installed_upscaler_providers): the Options window
-    // asks every frame it is open, so the folder is listed once and again only after the add-on manager changed
-    // something (update_addons).
+    // The upscaler providers installed (render/upscaler_provider.h installed_upscaler_providers) and not switched off:
+    // the Options window asks every frame it is open, so the folder is listed once and again only after the add-on
+    // manager changed something (update_addons).
     const std::vector<std::string>& upscaler_providers() const {
-        if (!upscaler_providers_) upscaler_providers_ = render::installed_upscaler_providers(platform::upscalers_dir());
+        if (!upscaler_providers_)
+            upscaler_providers_ = upscaler_providers_on(render::installed_upscaler_providers(platform::upscalers_dir()),
+                                                        addon_switches_);
         return *upscaler_providers_;
     }
     mutable std::optional<std::vector<std::string>> upscaler_providers_;
+    // The player's switches of every add-on (core/addon_switch.h): read at start and with the add-on list (update_addons).
+    AddonSwitches addon_switches_;
+    // An animation pack folder (animations/<name>) the player switched off: it is not offered and loads nothing.
+    bool animation_pack_switched_off(const std::filesystem::path& folder) const;
+    // The animation packs Options offers: the folders of animations/ that are not switched off, sorted.
+    std::vector<std::string> animation_pack_choices() const;
+    // The scenes of select-scenes/ that are switched on.
+    std::vector<std::string> select_scene_choices() const;
+    // display.animation_packs' packs that are switched on, and the sealed keys of the installed ones, set again.
+    void apply_animation_packs();
     // /face: MQ's heading, degrees clockwise from north.
     void face_degrees(double degrees);
     // /keypress: a key command by name, tapped (0), held (1) or let go (2); false for an unknown name.
@@ -2957,6 +2978,7 @@ private:
     std::array<ActiveZonePostEffect, net::kZonePostEffectCount> zone_post_effects_;
     bool weather_flash_ = false; // a lightning strike in this frame's weather steps (the scene fog's flash)
     render::WeatherLook weather_look_;                      // its wet ground, snow and storm light
+    render::RainBodies rain_bodies_;                        // rain_bodies()
     render::HazeBlend haze_blend_;                          // the modern haze, eased between places (zone-in resets)
     render::AmbientProbe ambient_probe_;                    // the zone's baked light round a point (characters, doors)
     render::ProbeBlend probe_blend_;
@@ -3043,6 +3065,8 @@ private:
     const std::vector<ui::FontFace>& font_faces() const;
     mutable std::optional<std::vector<ui::FontFace>> font_faces_;
     void apply_font_face();
+    // The Font Size option (ui.font_size, a percent) for the UI layer's fonts, from the next frame.
+    void apply_font_size();
     // The name plates' font (plate_style_) to the UI's atlas (ui::ImGuiLayer::set_plate_font): its face looked up in
     // font_faces() like the UI's; empty or not found, the UI's font.
     void apply_plate_font();
@@ -3301,8 +3325,10 @@ private:
     float max_camera_distance_ = kMaxCameraDistance;
     render::FlyCamera camera_;
     std::optional<game::WorldState> pre_game_world_; // the model player's world (one spawn, kModelPlayerId)
-    bool pre_game_loaded_ = false;                   // clz is the loaded zone
-    bool pre_game_failed_ = false;                   // clz did not load: not tried again until the next connection
+    bool pre_game_loaded_ = false;                   // the select scene is the loaded zone
+    float pre_game_hour_ = 12.0f;                    // its time of day (assets::ZoneSceneLook)
+    bool select_scene_changed_ = false;              // display.select_scene was: update_pre_game loads it
+    bool pre_game_failed_ = false;                   // it did not load: not tried again until the next connection
     bool pre_game_hidden_ = true;                    // no character selected: the actor hidden (OnProcessFrame)
     game::UserCamera pre_game_camera_;
     double pre_game_step_ = 0.0;                     // the 50 ms camera step's clock

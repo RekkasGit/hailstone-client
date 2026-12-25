@@ -165,6 +165,7 @@ add_library(hailstone_runtime SHARED
   src/assets/eqg_character.cpp
   src/assets/eqg_zone.cpp
   src/assets/flora.cpp
+  src/assets/client_scene.cpp
   src/assets/gltf_mesh.cpp
   src/assets/ground_refine.cpp
   src/assets/item_model_hooks.cpp
@@ -642,10 +643,13 @@ add_library(hailstone_engine STATIC
   src/app/login_token_session.cpp
   src/app/updater.cpp
   src/app/update_install.cpp
+  src/app/addon_catalog_cache.cpp
   src/app/addon_dependency_gate.cpp
+  src/app/addon_fetch.cpp
   src/app/addon_hosted.cpp
   src/app/addon_install.cpp
   src/app/addon_manager.cpp
+  src/app/addon_manual_remove.cpp
   src/app/addon_suggest.cpp
   src/app/server_finder.cpp
   src/app/addon_requirements.cpp
@@ -1552,6 +1556,7 @@ add_custom_command(TARGET hailstone POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/icons $<TARGET_FILE_DIR:hailstone>/icons
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/pictures $<TARGET_FILE_DIR:hailstone>/pictures
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/flora $<TARGET_FILE_DIR:hailstone>/flora
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/scenes $<TARGET_FILE_DIR:hailstone>/scenes
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/fonts $<TARGET_FILE_DIR:hailstone>/fonts
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md $<TARGET_FILE_DIR:hailstone>)
 if(HAILSTONE_MOLTENVK_DYLIB)
@@ -1559,7 +1564,7 @@ if(HAILSTONE_MOLTENVK_DYLIB)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HAILSTONE_MOLTENVK_DYLIB} $<TARGET_FILE_DIR:hailstone>)
 endif()
 
-# cmake --install build --prefix <dir> gives the same folder: <dir>/hailstone(.exe), shaders/, ui/, icons/, pictures/, CHANGELOG.md and the shared
+# cmake --install build --prefix <dir> gives the same folder: <dir>/hailstone(.exe), shaders/, ui/, icons/, pictures/, scenes/, CHANGELOG.md and the shared
 # libraries the build made (SDL3 when it was fetched), found through an rpath of the binary's own folder. Only these
 # shipped parts are installed; an update replaces them and leaves the player's data beside them alone. The example
 # plugin is its own component (cmake --install build --component examples), and so are the server plugins when
@@ -1581,6 +1586,7 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ui/ DESTINATION ui)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/icons/ DESTINATION icons)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/pictures/ DESTINATION pictures)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/flora/ DESTINATION flora)
+install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/scenes/ DESTINATION scenes)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/fonts/ DESTINATION fonts) # with their OFL licences (THIRD_PARTY.md)
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md DESTINATION .) # the login screen's What's new
 # The licence (GPL-2.0-only, NOTICE.md) and the third-party notices travel with the binary.
@@ -1780,6 +1786,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zip_read_test.cpp
     tests/http_get_test.cpp
     tests/updater_test.cpp
+    tests/addon_catalog_cache_test.cpp
     tests/addon_dependency_test.cpp
     tests/addon_manifest_test.cpp
     tests/addon_index_test.cpp
@@ -2242,6 +2249,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/achievement_chat_input_test.cpp
     tests/lua_ui_achievements_test.cpp
     tests/achievements_ui_test.cpp
+    tests/addons_screen_test.cpp
     tests/social_test.cpp
     tests/friends_who_test.cpp
     tests/options_social_test.cpp
@@ -2320,6 +2328,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zone_draw_plan_test.cpp
     tests/zone_liquid_test.cpp
     tests/depth_prepass_test.cpp
+    tests/scene_clip_test.cpp
     tests/detail_reach_test.cpp
     tests/cull_choice_test.cpp
     tests/actor_constants_test.cpp
@@ -2373,6 +2382,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/pack_seal_test.cpp
     tests/animation_pack_install_test.cpp
     tests/gltf_mesh_test.cpp
+    tests/client_scene_test.cpp
     tests/actor_glows_test.cpp
     tests/drawn_actors_test.cpp
     tests/extension_hooks_test.cpp
@@ -2383,6 +2393,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/addon_tool_test.cpp
     tests/addon_upscaler_test.cpp
     tests/addon_hosted_test.cpp
+    tests/addon_switch_test.cpp
+    tests/addon_manual_remove_test.cpp
   )
   target_include_directories(hailstone_tests PRIVATE tests sdk)
   add_library(hailstone_fixture SHARED tests/renderer_module_fixture.cpp)

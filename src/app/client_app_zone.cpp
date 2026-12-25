@@ -752,6 +752,13 @@ void ClientApp::update_precipitation(float dt, float sky_hour) {
     weather_.update_particles(f);
 }
 
+const render::RainBodies* ClientApp::rain_bodies() {
+    const DrawnActors* actors = drawn_actors();
+    if (lighting_mode_ != render::LightingMode::Modern || !conn_ || !actors) return nullptr;
+    collect_rain_bodies(conn_->world(), *actors, camera_.position, hidden_spawn(), rain_bodies_);
+    return &rain_bodies_;
+}
+
 // One frame of CDisplay_UpdateSkyWeatherAndFog -> ApplyWeatherFog -> SetFog (game::SceneFog), with the region type
 // at the camera (the camera driver's 0x48c890 after IsPointInWorld; outside the world the last one stays),
 // infravision and ultravision (the race's innate slots +0x3248 / +0x3264, SPA 65 / 66) and the player's light level.
@@ -1064,6 +1071,7 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
                 dynamic.push_back(game::char_select_key_light(
                     it->second.position - glm::vec3(0.0f, 0.0f, h.avatar_height), h.avatar_height * 2.0f,
                     camera_.position));
+                if (zone_ && zone_->look) dynamic.back().color *= zone_->look->key_light;
             }
         // The glowing spell effects light what is round them, and the bolts and comets what they pass.
         if (spell_particles_ && dynamic_lights_)
@@ -1327,8 +1335,12 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     // upscaler_choice, option_choices "upscaler_providers"); as saved, which shows at the next start.
     if (name == "active_upscaler") {
         if (display_.portable()) return 0;
-        if (const auto* provider = display_.active_upscaler_provider())
-            return render::upscaler_choice(provider->name(), upscaler_providers());
+        if (const auto* provider = display_.active_upscaler_provider()) {
+            // A provider switched off since start still runs: past the offered ones, so its label is "an add-on".
+            auto listed = upscaler_providers();
+            if (std::find(listed.begin(), listed.end(), provider->name()) == listed.end()) listed.push_back(provider->name());
+            return render::upscaler_choice(provider->name(), listed);
+        }
         const auto mode = display_.scene_options().upscaler;
         if (mode == render::Upscaler::Fsr1 && display_.scene_options().render_scale >= 1.0f) return 0;
         return mode == render::Upscaler::Fsr3 ? 3 : mode == render::Upscaler::Fsr1 ? 1 : 2;

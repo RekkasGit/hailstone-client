@@ -18,7 +18,7 @@
 --                                   Save, Delete. Find servers: Hailstone's list of servers (docs/server-index.md),
 --                                   each with Add and the add-ons it needs
 --                     Settings      the music, interface, renderer, game files, display mode and resolution,
---                                   texture and animation packs
+--                                   texture and animation packs, character select's scene
 --                     Box set       the accounts that log in together, each in a window of its own, and what each
 --                                   plays
 --                     Add-ons       the store and the add-ons installed (docs/addons.md)
@@ -29,6 +29,7 @@ local API = hs.UI
 local P = dofile("lib/pregame.lua")
 local T = P.T
 local C = T.color
+local addons = dofile("lib/addons_screen.lua") -- the add-on manager's card (view.addons)
 
 local ENTER = ui.InputTextFlags.EnterReturnsTrue
 
@@ -45,33 +46,19 @@ local st = {
 }
 local port = { active = false, text = "" } -- the Port field's own text while it is typed in (it may be empty then)
 local forgetName = nil  -- the account the Forget question is about
-local removeName = nil  -- the add-on the Remove question is about
-local removeAsk = false -- a row's Remove was pressed: the question opens at the window's level
-local addonTab = nil    -- the add-ons card's tab to select next frame ("store" or "mine"), nil: as it is
-local addonScrollPending = false -- a notice's Review scrolls My add-ons to the first pending row
 local serverTab = nil   -- the servers card's tab to select next frame ("mine" or "find"), nil: as it is
 local findQuery = ""    -- Find servers' search text
 local findOpen = {}     -- Find servers: the ids of the listings opened to their full card
 local findCache = {}    -- the last search: { servers, query, list }
 local findTested = nil  -- test.findsearch as it was last applied
-local testedTab = nil   -- test.addontab as last applied
 local held = nil        -- the view drawn last frame: hs.LoginScreen gives true while it still holds (its revision)
 
 -- (built once: tables and long texts made each frame are garbage the collector works through)
-local CLOSE, DONE, LOOK, FORGET = { "Close" }, { "Done" }, { "Look" }, { "Forget" }
+local CLOSE, DONE, FORGET = { "Close" }, { "Done" }, { "Forget" }
 local NO_KEYRING_NOTE = "No system keyring was found (libsecret, the Credential Manager or the Keychain), so "
   .. "passwords are not saved."
 local KEYRING_TIP = "Kept in your system's keyring once the server accepts it, never in Hailstone's folder. "
   .. "The box set needs it."
-local PLUGIN_WARNING = "A plugin is a program: these permissions limit what it does through Hailstone, not what it "
-  .. "can do on your computer. Install only plugins you trust."
-local TOOL_WARNING = "A tool is a program of its own: it runs on your computer with your rights, outside Hailstone, "
-  .. "which starts it when you ask. Install only tools you trust."
-local UPSCALER_WARNING = "An upscaler runs inside Hailstone with your rights: it sees only the frames it upscales "
-  .. "through Hailstone, but it is a program and can do anything on your computer. Install only upscalers you trust. "
-  .. "Pick it under Options, Graphics, Upscaler; it starts the next time the game does."
-local HOSTED_WARNING = "A hosted add-on is code its host plugin runs: it does what that plugin may do through "
-  .. "Hailstone, and can do anything on your computer the plugin can. Install only add-ons you trust."
 local UI_TIP = "The look and layout of the game's windows on this server, kept with it. The screen changes to it now."
 local DELETE_NOTE = "Its folder (the server's files, maps and the characters' files) moves to servers/.deleted/, from "
   .. "where it can be brought back by hand."
@@ -943,6 +930,23 @@ local function animationPack(s)
   end)
 end
 
+-- The scene behind character select (hs.Option "select_scene", display.select_scene; the Options window's row too):
+-- Hailstone's, the original game's, then each scene of Hailstone's select-scenes/ (scene add-ons, the player's own).
+local function selectScene(s)
+  local scene = API.settings.Option("select_scene")
+  if scene == nil then return end
+  detail("Character scene", s, function()
+    local choices = API.settings.OptionChoices("select_scene")
+    if ui.BeginCombo("##select_scene", choices[scene + 1] or "Missing: Hailstone") then
+      for i, name in ipairs(choices) do
+        if ui.Selectable(name, i == scene + 1) and i ~= scene + 1 then API.settings.SetOption("select_scene", i - 1) end
+      end
+      ui.EndCombo()
+    end
+    P.Tip("The scene behind character select and creation. Install more from Add-ons.")
+  end)
+end
+
 -- The window's mode and size (hs.Option "window_mode" and "resolution", display.window_mode and display.resolution;
 -- the Options window's Display rows too): applied at once.
 local WINDOW_MODES = { "Windowed", "Borderless Fullscreen", "Fullscreen" }
@@ -1037,6 +1041,7 @@ local function settingsCard(view, s, bh)
     windowRows(s)
     texturePack(s)
     animationPack(s)
+    selectScene(s)
     ui.EndTable()
   end
   ui.EndDisabled()
@@ -1760,331 +1765,15 @@ local function boxSetCard(view, s, bh)
 end
 
 -- ---------------------------------------------------------------- add-ons
--- The add-on manager (view.addons, docs/addons.md): a GitHub link, the install card of the add-on it names with
--- what it asks to do, and every script and plugin. The server's own are listed with nothing that removes or stops
--- them: the server sends them at each login and they always run there.
-local function bullets(list, s)
-  for _, line in ipairs(list) do ui.BulletText(line) end
-end
-
+-- The add-on manager (view.addons, docs/addons.md) is drawn by lib/addons_screen.lua: the card's tabs, list and
+-- details. Find servers shows the same install card (offerCard).
 function offerCard(o, s, bh)
-  ui.Dummy(0, 4 * s)
-  P.Heading(string.format("%s %s", o.name, o.version))
-  P.Muted(string.format("A %s%s, from %s", o.autoload and "managed add-on" or o.kind, o.author ~= "" and (" by " .. o.author) or "", o.source))
-  ui.PushTextWrapPos(0)
-  if o.description ~= "" then ui.TextWrapped(o.description) end
-  if o.autoload then ui.TextWrapped("Starts automatically when enabled. Manage it from My add-ons.") end
-  if o.installedVersion ~= "" then P.Faint("Installed now: " .. o.installedVersion) end
-  if (o.neededBy or "") ~= "" and o.neededByServer then P.Faint(o.neededBy .. " requires it to play there.")
-  elseif (o.neededBy or "") ~= "" then P.Faint(o.neededBy .. " names it: install it only if you want it too.") end
-  if o.kind ~= "tool" and o.kind ~= "upscaler" and o.kind ~= "ui" then
-    ui.Text("It asks to:")
-    bullets(o.caps, s)
-  end
-  if o.needs and #o.needs > 0 then
-    ui.Text("Other add-ons:")
-    bullets(o.needs, s)
-  end
-  P.Faint(o.key ~= "" and ("Signed with key " .. o.key .. ": later versions must carry the same key.")
-    or "Not signed: later versions come from whoever controls the repository.")
-  if o.kind == "ui" then
-    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, "Full client interface access")
-    ui.TextWrapped("A UI pack can call host interface, account and game actions. Install only interfaces you trust.")
-  elseif o.kind == "plugin" or o.kind == "tool" or o.kind == "upscaler" or o.kind == "hosted" then
-    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, o.kind == "tool" and TOOL_WARNING
-      or o.kind == "upscaler" and UPSCALER_WARNING or o.kind == "hosted" and HOSTED_WARNING or PLUGIN_WARNING)
-  elseif o.kind == "animation" then
-    ui.TextWrapped("An animation pack is clips, not code. Pick it in Options, as the animation pack.")
-  end
-  if (o.bundled or "") ~= "" then ui.TextWrapped(o.bundled) end
-  if o.older then
-    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, string.format(
-      "This is an older version than the one installed (%s): installing it goes back to %s.",
-      o.installedVersion, o.version))
-  end
-  if o.blocked ~= "" then ui.TextColored(C.danger[1], C.danger[2], C.danger[3], 1, o.blocked) end
-  ui.PopTextWrapPos()
-  ui.Dummy(0, 2 * s)
-  local label = o.hostFirst ~= "" and ("Install " .. o.hostFirst .. " first")
-    or o.older and "Install the older version" or (o.installedVersion == "" and "Install" or "Install this version")
-  if P.Primary(label, 0, bh, o.blocked == "") then
-    API.pregame.LoginDo("addonInstall", o.older and "older" or nil)
-    addonTab = "mine" -- (where it shows up, with its progress)
-  end
-  ui.SameLine()
-  if ui.Button("Cancel") then API.pregame.LoginDo("addonCancel") end
-  ui.SameLine()
-  if ui.Button("Repository") then API.pregame.LoginDo("addonPage") end
-  P.Tip(o.page)
+  addons.Offer(o, s, bh)
 end
 
-local function addonRow(a, r, s, busy)
-  ui.PushID(r.group .. ":" .. r.name)
-  local removal = r.removalReason ~= ""
-  local pendingRemoval = removal and not r.removalKept
-  local label = r.name .. (r.version ~= "" and (" " .. r.version) or "") .. "  \194\183  " .. ((r.managed and r.kind ~= "hosted") and "add-on" or r.kind)
-  if pendingRemoval then label = label .. "  \194\183  Removal requested"
-  elseif r.state ~= "" and r.state ~= "uptodate" and r.state ~= "idle" then label = label .. "  \194\183  " .. r.state end
-  local expanded = ui.TreeNode(label .. "###row", pendingRemoval and ui.TreeNodeFlags.DefaultOpen or 0)
-  if addonScrollPending and (pendingRemoval or (r.canUpdate and r.newVersion ~= "")) then
-    ui.SetScrollHereY(0)
-    addonScrollPending = false
-  end
-  if expanded then
-    ui.PushTextWrapPos(0)
-    if r.description ~= "" then ui.TextWrapped(r.description) end
-    if removal then
-      P.Muted((r.removalKept and "Kept installed. Removal requested by " or "Removal requested by ") .. r.source)
-      ui.TextWrapped(r.removalReason)
-    elseif r.source ~= "" then
-      P.Faint("from " .. r.source .. (r.signed and ", signed" or ""))
-    end
-    if r.stateText ~= "" then
-      local col = (r.state == "failed" or r.state == "blocked") and C.danger or C.accent
-      ui.TextColored(col[1], col[2], col[3], 1, r.stateText)
-    end
-    if #r.caps > 0 then
-      P.Muted("May:")
-      bullets(r.caps, s)
-    end
-    if #r.newCaps > 0 then
-      P.Muted("The new version also asks to:")
-      bullets(r.newCaps, s)
-    end
-    if #r.modified > 0 then P.Faint(string.format("You changed %d of its files.", #r.modified)) end
-    if r.note ~= "" then P.Faint(r.note) end
-    ui.PopTextWrapPos()
-    if r.canStart then
-      if P.Primary("Start", 0, 0, true) then API.pregame.LoginDo("addonStart", r.name) end
-      P.Tip("Start " .. r.name .. " (it opens a window of its own)")
-      ui.SameLine()
-    end
-    if r.group == "installed" then
-      if r.managed then
-        ui.BeginDisabled(busy == true)
-        local enabled, changedEnabled = ui.Checkbox("Enabled", r.enabled)
-        if changedEnabled then API.pregame.LoginDo("addonEnabled", r.name, enabled) end
-        ui.EndDisabled()
-        ui.TextDisabled(r.kind == "hosted" and "Its plugin may load it when this server allows it."
-          or "Starts automatically when this server allows it.")
-      end
-      local v, changed = ui.Checkbox("Update by itself", r.autoUpdate)
-      if changed then API.pregame.LoginDo("addonAuto", r.name, v) end
-      P.Tip("Install newer versions at start when they ask for nothing more")
-      if r.canUpdate then
-        ui.SameLine()
-        local what = r.state == "approval" and "Approve and update" or r.state == "modified" and "Update anyway"
-          or r.state == "failed" and "Try again" or "Update"
-        if ui.Button(what) then API.pregame.LoginDo("addonUpdate", r.name) end
-      end
-      if r.page ~= "" then
-        ui.SameLine()
-        if ui.Button("Repository") then API.pregame.LoginDo("addonPage", r.name) end
-        P.Tip(r.page)
-      end
-      if pendingRemoval then
-        ui.BeginDisabled(busy == true or not r.canRemove)
-        if ui.Button("Keep add-on") then API.pregame.LoginDo("addonKeep", r.name) end
-        ui.EndDisabled()
-      end
-      if not removal or pendingRemoval then ui.SameLine() end
-      ui.BeginDisabled(busy == true or not r.canRemove)
-      if ui.Button("Remove") then
-        removeName = r.name
-        removeAsk = true -- (opened beside its BeginPopup: this row's ID scope would give the popup another ID)
-      end
-      ui.EndDisabled()
-    end
-    -- the server's compiled plugin: the player's word on it (docs/plugins.md "The server's compiled plugins ask first")
-    if r.consent == "allowed" then
-      if ui.Button("Don't allow it any more") then API.pregame.LoginDo("addonRevoke", r.name) end
-      P.Tip("It stops running on this server; the server's features that need it go too")
-      ui.SameLine()
-    elseif r.consent == "denied" then
-      if ui.Button("Ask me again") then API.pregame.LoginDo("addonAskAgain", r.name) end
-      P.Tip("Your next visit asks again whether it may run")
-      ui.SameLine()
-    end
-    if r.folder ~= "" then
-      if r.group == "installed" then ui.SameLine() end
-      if ui.Button("Open folder") then API.pregame.LoginDo("addonFolder", r.name) end
-    end
-    ui.TreePop()
-  end
-  ui.PopID()
-end
-
-local ADDON_GROUPS = { { "installed", "Installed" }, { "manual", "In your folders" }, { "server", "" } }
-
--- The link field: an add-on found somewhere else than the store.
-local function linkField(a, s)
-  ui.SetNextItemWidth(-(P.ButtonsWidth(LOOK, s) + 8 * s))
-  local text, enter = ui.InputTextWithHint("##addonlink", "https://github.com/owner/repo", a.link, 400, ENTER)
-  if text ~= a.link then
-    API.pregame.LoginSet("addonLink", text)
-    a.link = text
-    held = nil
-  end
-  P.Tip("Paste a link to an add-on's GitHub repository, a release of it or a branch")
-  ui.SameLine()
-  if (P.Primary("Look", 0, 0, not a.inspecting and a.link ~= "") or enter) and not a.inspecting then
-    API.pregame.LoginDo("addonInspect")
-  end
-end
-
--- An add-on of the store (view.addons.store, docs/addons.md "Finding add-ons"): its name and kind, the servers it is
--- made for, what it does, and Install (its install card: nothing is installed until the player says yes there).
-local STORE_LOOK_TIP = "What it is and what it asks to do: nothing is installed yet"
-local function storeItem(a, it, s, lh)
-  ui.PushID("store:" .. it.source)
-  local x0, y0 = ui.GetCursorScreenPos()
-  local w = ui.GetContentRegionAvail()
-  ui.Indent(10 * s)
-  ui.Dummy(0, 2 * s)
-  ui.PushFont(T.font.large)
-  ui.TextColored(C.text[1], C.text[2], C.text[3], 1, it.name)
-  ui.PopFont()
-  local kind = (it.kind == "plugin" or it.kind == "script" or it.kind == "tool" or it.kind == "upscaler"
-    or it.kind == "ui" or it.kind == "hosted" or it.kind == "animation") and it.kind or nil
-  if kind or it.worlds ~= "" then
-    ui.SameLine()
-    local px, py = ui.GetCursorScreenPos()
-    local pw = 0
-    if kind then pw = P.Pill(px, py + 3 * s, kind, C.accent, s) + 6 * s end
-    if it.worlds ~= "" then P.Pill(px + pw, py + 3 * s, "for " .. it.worlds, C.gold, s) end
-    ui.NewLine()
-  end
-  ui.PushTextWrapPos(x0 + w - 10 * s - ui.GetWindowPos())
-  if it.description ~= "" then ui.TextWrapped(it.description) end
-  local by = {}
-  if it.version ~= "" then by[#by + 1] = "version " .. it.version end
-  if it.author ~= "" then by[#by + 1] = "by " .. it.author end
-  if #by > 0 then P.Faint(table.concat(by, "  \194\183  ")) end
-  if it.state == "unavailable" then
-    ui.TextColored(C.danger[1], C.danger[2], C.danger[3], 1, it.problem)
-  end
-  ui.PopTextWrapPos()
-  local busy = a.inspecting or not a.available
-  if it.state == "install" then
-    if P.Primary("Install", 0, 0, not busy) then API.pregame.LoginDo("addonStoreLook", it.source) end
-    P.Tip(STORE_LOOK_TIP)
-  elseif it.state == "update" then
-    if P.Primary("Update to " .. it.version, 0, 0, not busy) then API.pregame.LoginDo("addonStoreLook", it.source) end
-    P.Tip("You have " .. it.installedVersion .. ". " .. STORE_LOOK_TIP)
-  elseif it.state == "installed" then
-    ui.TextColored(C.good[1], C.good[2], C.good[3], 1, "Installed: version " .. it.installedVersion)
-  elseif it.state == "manual" then
-    P.Faint("One of this name is in your folders already.")
-  end
-  ui.Unindent(10 * s)
-  ui.Dummy(0, 2 * s)
-  local _, y1 = ui.GetCursorScreenPos()
-  ui.DrawRect(x0, y0, x0 + w, y1 - 4 * s, C.frameBorder[1], C.frameBorder[2], C.frameBorder[3], 1, 6 * s, 1)
-  ui.Dummy(0, 2 * s)
-  ui.PopID()
-end
-
-local function storeTab(a, s, lh)
-  if a.available and not a.browsed and not a.browsing then API.pregame.LoginDo("addonBrowse") end
-  ui.BeginChild("##addonstore", 0, 19 * lh, false)
-  if a.browsing then
-    P.Spinner(lh / 2, s)
-    ui.SameLine()
-    P.Muted("Finding add-ons...")
-  elseif not a.available then
-    ui.PushTextWrapPos(0)
-    P.Faint(a.whyOff)
-    ui.PopTextWrapPos()
-  elseif #a.store == 0 then
-    ui.PushTextWrapPos(0)
-    P.Faint(a.storeError ~= "" and a.storeError or "No add-ons are listed yet.")
-    ui.PopTextWrapPos()
-  else
-    for _, it in ipairs(a.store) do storeItem(a, it, s, lh) end
-  end
-  ui.EndChild()
-  if a.available then
-    P.Muted("Have a link to an add-on from somewhere else?")
-    linkField(a, s)
-  end
-end
-
-local function mineTab(a, s, lh, busy)
-  local groups = ADDON_GROUPS
-  groups[3][2] = a.server ~= "" and ("From " .. a.server) or "From this server"
-  ui.BeginChild("##addonlist", 0, 19 * lh, false)
-  local any = false
-  for _, g in ipairs(groups) do
-    local first = true
-    for _, r in ipairs(a.rows) do
-      if r.group == g[1] then
-        if first then
-          P.Heading(g[2])
-          first = false
-        end
-        any = true
-        addonRow(a, r, s, busy)
-      end
-    end
-  end
-  if not any then P.Faint("No scripts or plugins yet. Find some in the Find add-ons tab.") end
-  ui.EndChild()
-  if a.available then
-    if ui.Button("Check for updates") then API.pregame.LoginDo("addonCheck") end
-    P.Tip("Look for newer versions of your add-ons now")
-  end
-end
-
-local function addonsCard(view, s, bh, standalone)
-  local a = view.addons
-  P.Title("Add-ons", "Extra windows and features for Hailstone", s)
-  if standalone then
-    P.AlignRight(P.ButtonsWidth(CLOSE, s))
-    if ui.Button("Close") then API.pregame.LoginSet("addonsOpen", false) end
-  end
-  P.Status(a.status, a.inspecting or a.moving, s)
-  if a.offer then
-    offerCard(a.offer, s, bh)
-    ui.Dummy(0, 4 * s)
-  end
-  local _, lh = ui.CalcTextSize("Ag")
-  -- testing: test.addontab = store or mine in ui/settings/modern.txt picks that tab, for screenshots and the tests
-  local test = T.Setting("test.addontab")
-  if test and test ~= "" and test ~= testedTab then addonTab = test end
-  testedTab = test
-  if ui.BeginTabBar("##addontabs") then
-    if ui.BeginTabItem("Find add-ons", addonTab == "store" and ui.TabItemFlags.SetSelected or 0) then
-      storeTab(a, s, lh)
-      ui.EndTabItem()
-    end
-    local mine = 0
-    for _, r in ipairs(a.rows) do if r.group == "installed" then mine = mine + 1 end end
-    local label = mine > 0 and string.format("My add-ons (%d)###mine", mine) or "My add-ons###mine"
-    if ui.BeginTabItem(label, addonTab == "mine" and ui.TabItemFlags.SetSelected or 0) then
-      mineTab(a, s, lh, view.busy)
-      ui.EndTabItem()
-    end
-    ui.EndTabBar()
-  end
-  addonTab = nil
-  if a.available and a.browsed then
-    if ui.Button("Refresh the list") then API.pregame.LoginDo("addonBrowse", true) end
-    P.Tip("Fetch the list of add-ons again")
-    if not standalone then ui.SameLine() end
-  end
-  if not standalone then
-    P.AlignRight(P.ButtonsWidth(CLOSE, s))
-    if ui.Button("Close") then API.pregame.LoginSet("addonsOpen", false) end
-  end
-
-  if removeAsk then
-    removeAsk = false
-    ui.OpenPopup("##removeaddon")
-  end
-  if P.Confirm("##removeaddon", string.format("Remove %s?", removeName or ""),
-      "Its own files go; files of yours in its folder (its settings) stay.", "Remove", s) and removeName then
-    API.pregame.LoginDo("addonRemove", removeName)
-  end
+local function addonsCard(view, s, bh)
+  -- (the link field was written: the next frame reads the client's view whole again)
+  if addons.Card(view, s, bh) then held = nil end
 end
 
 -- ---------------------------------------------------------------- notices
@@ -2123,10 +1812,17 @@ local function suggestionNotice(view, s)
     ui.PushStyleColor(ui.Col.Text, C.accent[1], C.accent[2], C.accent[3], C.accent[4] or 1)
     ui.TextWrapped(sg.text)
     ui.PopStyleColor()
-    if P.Primary(sg.required and "Review required add-on" or "Look at it", 0, 0, not view.busy) then
+    -- Installed but switched off: the switch is the one thing to do, not the install card.
+    local switching = (sg.switchOn or "") ~= ""
+    if switching then
+      if P.Primary("Switch it on", 0, 0, not view.busy and not view.addons.moving) then
+        API.pregame.LoginDo("addonEnabled", sg.switchOn, true)
+      end
+    elseif P.Primary(sg.required and "Review required add-on" or "Look at it", 0, 0, not view.busy) then
       API.pregame.LoginDo("addonSuggestLook", sg.source)
     end
-    P.Tip("What it is and what it asks to do: nothing is installed yet")
+    P.Tip(switching and "It is installed but switched off in Add-ons"
+      or "What it is and what it asks to do: nothing is installed yet")
     if not sg.required then
       ui.SameLine()
       if ui.Button("Not now") then API.pregame.LoginDo("addonSuggestLater", sg.source) end
@@ -2354,10 +2050,7 @@ end
 local function addonPendingNotice(view)
   ui.TextWrapped(view.addons.pendingNotice)
   if P.Primary("Review add-ons", 0, 0, not view.busy) then
-    if API.pregame.LoginDo("addonReviewPending") then
-      addonTab = "mine"
-      addonScrollPending = true
-    end
+    if API.pregame.LoginDo("addonReviewPending") then addons.ReviewPending() end
   end
   ui.SameLine()
   if ui.Button("Dismiss") then API.pregame.LoginDo("addonDismissPending") end
@@ -2370,7 +2063,7 @@ local CARDS = {
   servers = { key = "login.servers", draw = serversCard, w = 620 },
   settings = { key = "login.settings", draw = settingsCard, w = 480 },
   boxset = { key = "login.boxset", draw = boxSetCard, w = 760 },
-  addons = { key = "login.addons", draw = addonsCard, w = 520 },
+  addons = { key = "login.addons", draw = addonsCard, w = 940 },
   notes = { key = "login.notes", draw = notesCard, w = 560 },
 }
 local BAR_OPTS = { padX = 12, padY = 8, alpha = 0.82 }

@@ -45,6 +45,7 @@ struct LampCube {
     glm::vec3 light{0.0f};
     float radius = 0.0f;
     std::uint32_t first_face = 0, face_count = kPointShadowFaces;
+    bool refresh = false; // drawn again for a cutout's new frame: the cube is in use meanwhile
 };
 
 // A cube drawn this frame over what it holds, or whole: a lamp's live cube (its cache copied into it, then what moves
@@ -92,6 +93,12 @@ public:
     // built and its shadow shows from the next frame): `cutouts` the animated cutouts in its reach and `moving` its
     // animated chunks (left out of it, drawn into its live cube), by cube, as this frame finds them.
     std::span<const LampCube> cubes() const { return cubes_; }
+    // Those of new lamps alone: what the loading screen waits for (a cutout's refreshes never end).
+    std::size_t new_cubes() const {
+        std::size_t n = 0;
+        for (const LampCube& c : cubes_) n += c.refresh ? 0 : 1;
+        return n;
+    }
     void built(PointShadows& shadows, std::span<const std::vector<ShadowCutout>> cutouts,
                std::span<const std::vector<PointShadowChunk>> moving = {});
     // A cache the module read back (Renderer::take_lamp_read), before plan: its occluder for the slot whose drawing

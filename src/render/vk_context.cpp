@@ -295,8 +295,7 @@ VkExtent2D scaled_extent(VkExtent2D view, float scale) {
 }
 
 VkExtent2D shafts_extent(VkExtent2D scene) {
-    constexpr std::uint32_t kBlock = 4; // the depth texels a side under one texel (shaders/sky_cover.frag)
-    return {std::max(1u, scene.width / kBlock), std::max(1u, scene.height / kBlock)};
+    return {shafts_side(scene.width), shafts_side(scene.height)};
 }
 
 VkPipelineRenderingCreateInfo VkContext::zone_light_rendering() const {
