@@ -1,5 +1,6 @@
 -- Pure layout helpers for the login screen's character scene (ui/modern/login.lua): the area free of cards passed to
--- the client (hs.LoginSet "sceneArea"), the crest's place and the "Log in once to see this character here" note.
+-- the client (hs.LoginSet "sceneArea"), the crest's place, the "Log in once to see this character here" note, the
+-- sign-in card's width when it stands at the left and how many character rows fit.
 -- Design sizes are multiplied by the UI scale s; rectangles are screen pixels {x0, y0, x1, y1}.
 local LS = {}
 
@@ -17,6 +18,20 @@ function LS.Area(io, s, signInW, top)
   local y1 = io.height - margin
   if x1 - x0 < 180 * s or y1 - y0 < 220 * s then return nil end
   return { x0 = x0, y0 = y0, x1 = x1, y1 = y1 }
+end
+
+-- The sign-in card's design width when it stands at the left: 550 when the free place beside it exists and is at
+-- least half the window wide; otherwise the normal width (440).
+function LS.CardWidth(io, s, normal, top)
+  local wide = 550
+  local area = LS.Area(io, s, wide, top)
+  if area and area.x1 - area.x0 >= io.width / 2 then return wide end
+  return normal
+end
+
+-- The characters list's rows: as many as fit in `room` at `step` each, at most n and at least 1 (0 when n is 0).
+function LS.ListRows(n, room, step)
+  return math.min(n, math.max(1, math.floor(room / step)))
 end
 
 -- The crest at the bottom right: 13% of the smaller of the window's width and its 16:9 height, 1.6% from the right and

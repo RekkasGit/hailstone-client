@@ -1254,7 +1254,7 @@ local function graphicsTab()
   local scene = API.settings.Option("select_scene")
   if scene ~= nil then
     section("Character Select", function()
-      row("Scene", "The scene behind character select and creation. Install more from Add-ons on the login screen.",
+      row("Scene", "The scene behind character select and creation, and your character on the login screen. Install more from Add-ons.",
         function()
           local choices = API.settings.OptionChoices("select_scene")
           if ui.BeginCombo("##select_scene", choices[scene + 1] or "Missing: Hailstone") then
