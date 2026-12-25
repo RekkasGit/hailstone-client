@@ -237,6 +237,7 @@ std::filesystem::path ui_packs_dir() { return install_dir() / "ui"; }
 std::filesystem::path icons_dir() { return install_dir() / "icons"; }
 std::filesystem::path pictures_dir() { return install_dir() / "pictures"; }
 std::filesystem::path flora_dir() { return install_dir() / "flora"; }
+std::filesystem::path scenes_dir() { return install_dir() / "scenes"; }
 std::filesystem::path fonts_dir() { return install_dir() / "fonts"; }
 
 std::filesystem::path config_file() { return data_dir() / "hailstone.ini"; }
