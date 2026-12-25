@@ -12,6 +12,7 @@
 #include <fstream>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -355,6 +356,70 @@ TEST_CASE("login scene camera: the middle stays in the area and the pitch is cla
         CHECK(x >= out.area.x0 - 2e-3f);
         CHECK(x <= out.area.x1 + 2e-3f);
     }
+}
+
+TEST_CASE("login scene camera: an obstacle in the way moves the camera before it") {
+    game::LoginCameraInput in = look_input(1600, 900, 566.0f, 0.5f);
+    in.emitter_gap = 2.0f;
+    const game::LoginCamera plain = game::login_scene_camera(in);
+    const std::span<const game::SceneObstacle> none;
+    const game::LoginCamera empty = game::login_scene_camera(in, none);
+    CHECK(empty.distance == doctest::Approx(plain.distance));
+    CHECK(empty.position.x == doctest::Approx(plain.position.x));
+    CHECK(empty.fov_units == doctest::Approx(plain.fov_units));
+
+    // Beside the sight line, outside the radius plus free space: the same camera.
+    const glm::vec3 mid = (plain.position + in.middle) * 0.5f;
+    const game::SceneObstacle beside{mid + glm::vec3(0.0f, 10.0f, 0.0f), 0.5f};
+    const std::span<const game::SceneObstacle> side_span(&beside, 1);
+    const game::LoginCamera side = game::login_scene_camera(in, side_span);
+    CHECK(side.distance == doctest::Approx(plain.distance));
+    CHECK(side.fov_units == doctest::Approx(plain.fov_units));
+
+    // Behind the character: the same camera.
+    const game::SceneObstacle behind{in.middle - glm::vec3(3.0f, 0.0f, 0.0f), 0.5f};
+    const std::span<const game::SceneObstacle> behind_span(&behind, 1);
+    const game::LoginCamera back = game::login_scene_camera(in, behind_span);
+    CHECK(back.distance == doctest::Approx(plain.distance));
+    CHECK(back.fov_units == doctest::Approx(plain.fov_units));
+
+    // At the camera's place: the camera goes before it, the field of view grows, and the middle stays at 1083.
+    const game::SceneObstacle at_camera{plain.position, 0.5f};
+    const std::span<const game::SceneObstacle> camera_span(&at_camera, 1);
+    const game::LoginCamera moved = game::login_scene_camera(in, camera_span);
+    CHECK(moved.distance < plain.distance);
+    CHECK(moved.fov_units > plain.fov_units);
+    CHECK(std::abs(screen_position(in, moved, in.middle).x * 1600.0f - 1083.0f) <= 1.0f);
+    check_camera_fits(in, moved);
+}
+
+TEST_CASE("login scene camera: an obstacle near the lens within the image moves it, fitting wins near the body") {
+    game::LoginCameraInput in = look_input(1600, 900, 566.0f, 0.5f);
+    in.emitter_gap = 2.0f;
+    const game::LoginCamera plain = game::login_scene_camera(in);
+
+    // A point beside the sight line to the body (outside its free space), but right in front of the lens in the image.
+    const float pitch = plain.pitch;
+    const glm::vec3 forward{std::cos(pitch) * std::cos(plain.yaw), std::cos(pitch) * std::sin(plain.yaw),
+                            std::sin(pitch)};
+    const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 0.0f, 1.0f)));
+    const game::SceneObstacle near_lens{plain.position + forward * 3.0f + right * 4.0f, 0.5f};
+    const std::span<const game::SceneObstacle> lens_span(&near_lens, 1);
+    const game::LoginCamera moved = game::login_scene_camera(in, lens_span);
+    CHECK(moved.distance < plain.distance);
+    CHECK(moved.fov_units > plain.fov_units);
+    CHECK(std::abs(screen_position(in, moved, in.middle).x * 1600.0f - 1083.0f) <= 1.0f);
+    check_camera_fits(in, moved);
+
+    // A flame right before the body: going before it would need a distance at which even the widest field of view
+    // cannot fit the box, so fitting the model wins and the camera stays.
+    const glm::vec3 toward = glm::normalize(plain.position - in.middle);
+    const game::SceneObstacle close{in.middle + toward * 3.0f, 0.5f};
+    const std::span<const game::SceneObstacle> close_span(&close, 1);
+    const game::LoginCamera kept = game::login_scene_camera(in, close_span);
+    CHECK(kept.distance == doctest::Approx(plain.distance));
+    CHECK(kept.fov_units == doctest::Approx(plain.fov_units));
+    check_camera_fits(in, kept);
 }
 
 TEST_CASE("login scene gate: the option must stay wanted for 0.25 s on one server") {

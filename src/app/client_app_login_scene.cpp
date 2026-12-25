@@ -26,6 +26,7 @@
 #include "net/server_files.h"
 #include "render/actor_draw.h"
 #include "render/actor_packs.h"
+#include "render/fx_geometry.h"
 
 namespace hailstone::app::client_internal {
 
@@ -258,6 +259,18 @@ std::shared_ptr<const assets::CharacterModel> ClientApp::login_scene_model() {
     return nullptr;
 }
 
+void ClientApp::collect_login_scene_obstacles() {
+    login_scene_obstacles_.clear();
+    if (zone_particles_) login_scene_obstacles_ = zone_particles_->obstacles();
+    for (const auto& fire : zone_mesh_fires_) {
+        const float radius = 0.5f * std::max(fire.width, fire.height);
+        if (!std::isfinite(fire.base.x) || !std::isfinite(fire.base.y) || !std::isfinite(fire.base.z) ||
+            !std::isfinite(radius) || !(radius > 0.0f))
+            continue;
+        login_scene_obstacles_.push_back({fire.base + glm::vec3(0.0f, 0.0f, fire.height * 0.5f), radius});
+    }
+}
+
 void ClientApp::update_login_camera() {
     game::Spawn* m = model_player();
     if (!m || !pre_game_world_) return;
@@ -321,7 +334,8 @@ void ClientApp::update_login_camera() {
     in.height = static_cast<int>(display.y);
     in.min_distance = min_distance;
     in.max_distance = max_distance;
-    const game::LoginCamera camera = game::login_scene_camera(in);
+    in.emitter_gap = login_view_.scene_emitter_gap;
+    const game::LoginCamera camera = game::login_scene_camera(in, login_scene_obstacles_);
     camera_.position = camera.position;
     camera_.yaw = camera.yaw;
     camera_.pitch = camera.pitch;

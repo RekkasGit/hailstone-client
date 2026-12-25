@@ -23,6 +23,7 @@ LS.LOOK = {
   -- camera
   minDistance = { 1.3, "x", 1, 4, 1.3, "closest camera distance, times character select's" },
   pitch = { -4, "deg", -30, 10, -4, "how high the camera stands and looks down" },
+  emitterGap = { 2, "units", 0, 10, 2, "free space the camera keeps around a flame or smoke emitter's cloud" },
   -- card
   cardWide = { 550, "px", 440, 900, 550, "width of the sign-in card at the left on a wide window" },
   cardWideShare = { 0.5, "share", 0, 1, 0.5, "least share of the window the free place beside the wide card needs" },
@@ -98,6 +99,7 @@ function LS.Scene(io, s, signInW, top)
     x1 = (area.x1 - airX) / io.width,
     y1 = (area.y1 - airY) / io.height,
     middleX = (cardRight + V.place * (io.width - cardRight)) / io.width,
+    emitterGap = V.emitterGap,
   }
 end
 

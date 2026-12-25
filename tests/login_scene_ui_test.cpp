@@ -183,13 +183,13 @@ return table.concat(bad, ", ")
 local function near(a, b) return math.abs(a - b) < 1e-6 end
 local r = LS.Scene({width=1600,height=900},1,440,82)
 return tostring(near(r.x0, 529.4/1600) and near(r.y0, 122.1/900) and near(r.x1, 1526.6/1600) and
-  near(r.y1, 843.9/900) and near(r.middleX, 1028/1600))
+  near(r.y1, 843.9/900) and near(r.middleX, 1028/1600) and r.emitterGap == 2)
 )lua") == "true");
     CHECK(lua(R"lua(
 local function near(a, b) return math.abs(a - b) < 1e-6 end
 local r = LS.Scene({width=1600,height=900},1,550,82)
 return tostring(near(r.x0, 633.9/1600) and near(r.y0, 122.1/900) and near(r.x1, 1532.1/1600) and
-  near(r.y1, 843.9/900) and near(r.middleX, 1083/1600))
+  near(r.y1, 843.9/900) and near(r.middleX, 1083/1600) and r.emitterGap == 2)
 )lua") == "true");
     // place -1 is 0 and 2 is 1; both stay within the scene area.
     CHECK(lua("LS.values.place = -1 local r = LS.Scene({width=1600,height=900},1,550,82) "
@@ -205,11 +205,11 @@ TEST_CASE("login scene layout: from LS.LOOK's place to the camera input for 0.4 
         const std::string code =
             "LS.values.place = " + std::to_string(place) +
             " local r = LS.Scene({width=1600,height=900}, 1, 550, 82)"
-            " return string.format('%.9f %.9f %.9f %.9f %.9f %.9f %.9f', r.x0, r.y0, r.x1, r.y1, r.middleX,"
-            " LS.values.minDistance, LS.values.pitch)";
+            " return string.format('%.9f %.9f %.9f %.9f %.9f %.9f %.9f %.9f', r.x0, r.y0, r.x1, r.y1, r.middleX,"
+            " LS.values.minDistance, LS.values.pitch, r.emitterGap)";
         std::istringstream in(lua(code));
-        double x0 = 0, y0 = 0, x1 = 0, y1 = 0, middle_x = 0, min_distance = 0, pitch = 0;
-        REQUIRE(static_cast<bool>(in >> x0 >> y0 >> x1 >> y1 >> middle_x >> min_distance >> pitch));
+        double x0 = 0, y0 = 0, x1 = 0, y1 = 0, middle_x = 0, min_distance = 0, pitch = 0, emitter_gap = 0;
+        REQUIRE(static_cast<bool>(in >> x0 >> y0 >> x1 >> y1 >> middle_x >> min_distance >> pitch >> emitter_gap));
         const float room = game::kSceneMiddleEdgeRoom * static_cast<float>(x1 - x0);
         const float expected = place == 0.0f   ? static_cast<float>(x0 + room) * 1600.0f
                                : place == 1.0f ? static_cast<float>(x1 - room) * 1600.0f
@@ -226,6 +226,7 @@ TEST_CASE("login scene layout: from LS.LOOK's place to the camera input for 0.4 
         cam_in.height = 900;
         cam_in.min_distance = static_cast<float>(min_distance);
         cam_in.max_distance = 200.0f;
+        cam_in.emitter_gap = static_cast<float>(emitter_gap);
         const game::LoginCamera cam = game::login_scene_camera(cam_in);
         render::FlyCamera camera;
         camera.position = cam.position;

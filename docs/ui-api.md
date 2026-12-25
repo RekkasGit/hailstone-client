@@ -501,10 +501,11 @@ at the left: a character is picked and its scene shows, can come, or waits for i
 `characters` also has `classIds`: the stock class ids 1..16 for its `classes` short names, with an unknown part left
 out (`"None"` gives an empty list). The saved appearance itself is never exposed to Lua.
 
-`hs.LoginSet("sceneArea", x0, y0, x1, y1, middleX, minDistance, pitch)` passes the area free of cards and air as
-fractions of the window, clamped to 0..1; without four numbers or with `x1 <= x0` or `y1 <= y0` it clears the area. The
-last three are optional: `middleX` (0..1, the character's middle; default the middle of the area, kept within it),
-`minDistance` (1..4 times character select's camera distance; default 1.3) and `pitch` (-30..10 degrees; default -4);
+`hs.LoginSet("sceneArea", x0, y0, x1, y1, middleX, minDistance, pitch, emitterGap)` passes the area free of cards
+and air as fractions of the window, clamped to 0..1; without four numbers or with `x1 <= x0` or `y1 <= y0` it clears
+the area. The last four are optional: `middleX` (0..1, the character's middle; default the middle of the area, kept
+within it), `minDistance` (1..4 times character select's camera distance; default 1.3), `pitch` (-30..10 degrees;
+default -4) and `emitterGap` (0..10 world units of free space kept around a flame or smoke emitter's cloud; default 2);
 values outside those bounds are clamped and a non-number is the default. Unlike the other fields, it also works while
 the view is busy, and it has the same gate as `hs.LoginScreen` (`plugin_window`, `trusted_ui`).
 

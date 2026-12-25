@@ -1811,6 +1811,8 @@ private:
     void draw_play_loading_screen();
     void load_pre_game_scene(const std::vector<std::string>& zones,
                              const std::shared_ptr<const game::HeightTables>& heights = {});
+    // The loaded scene's flames and smoke as spheres the login camera keeps out of; fixed once per scene load.
+    void collect_login_scene_obstacles();
     void show_select_model();        // CCharacterListWnd::SelectCharacter's model (SetPlayerAppearanceFromPInfo)
     void sync_create_model();        // the client's own creation screen (no stock CharacterCreation): its choices
     void switch_model_player();      // CharSelect_SwitchPlayerModel's heights, floor and camera
@@ -3322,6 +3324,7 @@ private:
     std::optional<LoginSceneReach> login_scene_reach_;
     std::string login_scene_reach_key_;
     std::shared_ptr<const assets::CharacterModel> login_scene_reach_model_;
+    std::vector<game::SceneObstacle> login_scene_obstacles_; // the scene's flames and smoke (collect_login_scene_obstacles)
     bool play_launching_ = false;           // Play with the option on: the loading screen stands in for the login screens
     bool play_world_missing_ = false;       // Play's world was not on the login server's list
     bool play_refused_ = false;             // the login server refused Play's world; its message waits

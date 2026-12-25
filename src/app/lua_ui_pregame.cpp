@@ -736,7 +736,8 @@ void split_host_port(std::string& host, int& port) {
 // booleans; "quick", the Characters list's row (0: none); "addonLink", the add-on link field; "addonsOpen", the
 // add-ons panel shown; "sceneArea", x0, y0, x1, y1 in 0..1 of the window (clamped; without numbers or with an empty
 // box it clears; also while busy), optionally followed by middleX (0..1, within the area; default its middle),
-// minDistance (1..4, default 1.3) and pitch (-30..10 degrees, default -4), each clamped to those bounds.
+// minDistance (1..4, default 1.3), pitch (-30..10 degrees, default -4) and emitterGap (0..10 units, default 2), each
+// clamped to those bounds.
 int LoginSet(lua_State* L) {
     UiHost& h = host_of(L);
     if (!h.login || plugin_window() || !h.trusted_ui) return 0; // (LoginScreen)
@@ -782,6 +783,8 @@ int LoginSet(lua_State* L) {
         v.scene_min_distance =
             optional(7, game::kSceneMinDistanceDefault, game::kSceneMinDistanceMin, game::kSceneMinDistanceMax);
         v.scene_pitch = optional(8, game::kScenePitchDefault, game::kScenePitchMin, game::kScenePitchMax);
+        v.scene_emitter_gap = optional(9, game::kSceneEmitterGapDefault, game::kSceneEmitterGapMin,
+                                       game::kSceneEmitterGapMax);
         return 0;
     }
     if (v.busy) return 0;

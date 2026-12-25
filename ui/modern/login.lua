@@ -2722,7 +2722,7 @@ ui.window("Login", function()
     local scene = LS.Scene(io, s, leftW, top)
     if scene then
       API.pregame.LoginSet("sceneArea", scene.x0, scene.y0, scene.x1, scene.y1, scene.middleX,
-        LS.values.minDistance, LS.values.pitch)
+        LS.values.minDistance, LS.values.pitch, scene.emitterGap)
     else
       API.pregame.LoginSet("sceneArea")
     end

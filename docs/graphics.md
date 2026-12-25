@@ -2488,13 +2488,21 @@ card. The camera (`game/login_scene_camera.h`) frames the whole model within the
   each side, so near either end the character stands a little further in and looks smaller). The box is sideways
   symmetric around it, so a weapon on one side makes the camera go further away without moving the body; the model
   with its weapons fits the free place, in every scene. Open panels do not move it.
+- The zone's flames and smoke are kept out of the camera's way. The emitters (`ZoneParticles`' flames, smoke and other
+  clouds, and a client scene's flame meshes) are spheres at their places with half their largest particle size for a
+  radius, collected once when the scene loads. When the computed camera would be too close to one, or one stands
+  between it and the body within the free space around the sight line, or its sphere reaches within 8 units in front of
+  the lens and overlaps the image even beside that line, `max_distance` is limited to just before that emitter and the
+  camera is worked out again; the field of view then grows to fit the model, as it does at a wall.
+  Emitters at or behind the body do not count, and the model's place and weapons stay as they are. Should the field of
+  view reach its limit, fitting the model wins.
 - The settings of that look are in one table, `LS.LOOK`, at the top of `ui/modern/lib/login_scene.lua`: the
   character's place between the card and the window's right edge, the gaps round the free place, the air around the
-  character, the camera's closest distance and pitch, the wide card's width and share, the card's fonts and row space,
-  and the crest's size and margins. Changing them needs no C++ build: a build copies changed scripts beside the client
-  (`cmake/SyncUiPacks.cmake`, the `hailstone_ui_sync` target; or run that script with `SRC` and `DST`), and a running
-  client reloads a changed script. The numbers without a look (field of view cap, bisection steps, collision probe,
-  the 0.25 s wait) stay named constants in the C++.
+  character, the camera's closest distance, pitch and free space around a flame or smoke emitter, the wide card's
+  width and share, the card's fonts and row space, and the crest's size and margins. Changing them needs no C++ build: a
+  build copies changed scripts beside the client (`cmake/SyncUiPacks.cmake`, the `hailstone_ui_sync` target; or run
+  that script with `SRC` and `DST`), and a running client reloads a changed script. The numbers without a look (field
+  of view cap, bisection steps, collision probe, the 0.25 s wait) stay named constants in the C++.
 - The zone is prepared on a worker thread (`app/zone_ahead.h`), and so are the character archives and the picked model
   while the archives are not loaded yet (`app/login_scene.h`). With the archives already there (after a camp, a failed
   login or turning the option off and on), the model may be built on the main thread. The GPU objects always are. The

@@ -668,6 +668,7 @@ void ClientApp::unload_zone(bool gpu_reload) {
     switch_particles_.reset();
     zone_fires_.clear();
     zone_mesh_fires_.clear();
+    login_scene_obstacles_.clear();
     moving_fires_.clear();
     frame_fires_.clear();
     frame_fire_list_ = {};

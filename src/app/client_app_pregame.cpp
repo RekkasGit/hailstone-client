@@ -63,6 +63,7 @@ void ClientApp::load_pre_game_scene(const std::vector<std::string>& zones,
         }
         if (zone_) break;
     }
+    collect_login_scene_obstacles();
     pre_game_loaded_ = zone_ != nullptr;
     // DoCharacterSelection: WorldData_SetTime(12, 0), the sun light, SetYon(2500), fog 150 .. 2500 in grey 200,
     // shadows off (the original's; the modern lighting keeps its own).

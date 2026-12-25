@@ -184,26 +184,31 @@ TEST_CASE("hs.LoginScreen: the login scene's fields, classIds, sceneArea and Log
     CHECK(v.scene_middle == doctest::Approx(0.45f));
     CHECK(v.scene_min_distance == doctest::Approx(1.3f));
     CHECK(v.scene_pitch == doctest::Approx(-4.0f));
+    CHECK(v.scene_emitter_gap == doctest::Approx(2.0f));
     // ... passed with them ...
-    ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9, 0.6, 2.0, -10)");
+    ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9, 0.6, 2.0, -10, 3.5)");
     CHECK(v.scene_middle == doctest::Approx(0.6f));
     CHECK(v.scene_min_distance == doctest::Approx(2.0f));
     CHECK(v.scene_pitch == doctest::Approx(-10.0f));
+    CHECK(v.scene_emitter_gap == doctest::Approx(3.5f));
     // ... clamped to their bounds and to the area, with room each side of its edges ...
     const float room = game::kSceneMiddleEdgeRoom * 0.7f;
-    ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9, -1, 0, -100)");
+    ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9, -1, 0, -100, -5)");
     CHECK(v.scene_middle == doctest::Approx(0.1f + room));
     CHECK(v.scene_min_distance == doctest::Approx(1.0f));
     CHECK(v.scene_pitch == doctest::Approx(-30.0f));
-    ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9, 2, 9, 100)");
+    CHECK(v.scene_emitter_gap == doctest::Approx(0.0f));
+    ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9, 2, 9, 100, 99)");
     CHECK(v.scene_middle == doctest::Approx(0.8f - room));
     CHECK(v.scene_min_distance == doctest::Approx(4.0f));
     CHECK(v.scene_pitch == doctest::Approx(10.0f));
+    CHECK(v.scene_emitter_gap == doctest::Approx(10.0f));
     // ... and a missing, text or NaN one is its default.
-    ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9, 'x', 0/0, 'y')");
+    ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9, 'x', 0/0, 'y', 'z')");
     CHECK(v.scene_middle == doctest::Approx(0.45f));
     CHECK(v.scene_min_distance == doctest::Approx(1.3f));
     CHECK(v.scene_pitch == doctest::Approx(-4.0f));
+    CHECK(v.scene_emitter_gap == doctest::Approx(2.0f));
     ui("hs.LoginSet('sceneArea', 0.8, 0.2, 0.8, 0.9)");
     CHECK_FALSE(v.scene_area);
     ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9)");

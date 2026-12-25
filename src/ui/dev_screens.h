@@ -383,6 +383,7 @@ struct LoginView {
     float scene_middle = 0.5f;      // x in 0..1 of the window where the body's middle stands (within scene_area)
     float scene_min_distance = game::kSceneMinDistanceDefault; // closest camera distance, times character select's (1..4)
     float scene_pitch = game::kScenePitchDefault;              // camera height and tilt in degrees (-30..10)
+    float scene_emitter_gap = game::kSceneEmitterGapDefault;   // free space around a flame or smoke emitter (0..10)
 };
 
 // Save, Delete (asked again first) and OpenAssets are for the picked server; picking another and New are done
