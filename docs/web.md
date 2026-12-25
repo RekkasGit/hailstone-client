@@ -1,7 +1,7 @@
 # Browser build
 
-This is an experiment. It logs in and plays in Chromium on Linux, against a stock EQEmu server; no other browser or
-system has been tried. Tested with Emscripten 7.0.5. The whole client compiles to 32-bit WebAssembly with at most 4 GB of memory.
+This is an experiment. It logs in and plays in Chromium on Linux, against a stock EQEmu server. Firefox 162 has been
+tried with the zone viewer alone, Safari not at all, and no browser on Windows or macOS. Tested with Emscripten 7.0.5. The whole client compiles to 32-bit WebAssembly with at most 4 GB of memory.
 
 Not there: the in-game browser window, headless boxes, updates (the site serves the version it has), and saved
 passwords (there is no system keyring).
@@ -99,6 +99,89 @@ web/tests/plugins.sh build-web --gpu --game <game folder> --arg --host --arg <te
 
 It loads two good plugins and three bad ones (an undefined symbol, no threads, another Emscripten) and checks what
 the client says of each.
+
+## The launcher
+
+For players: a small program (`web/launcher`, Go) in a folder like the desktop client's (docs/layout.md). It serves the
+page to a browser on the same computer, does [the gateway](#the-gateway)'s work and keeps the player's files on the
+disk. It needs no installation, Python or web server.
+
+```sh
+tools/package_web.py                  # dist-web/: linux-x64, linux-arm64, windows-x64, macos (both processors)
+```
+
+It needs the browser build in `build-web` and Go 1.25 or newer, and makes every system's package on one computer.
+
+- **Start.** It listens on `127.0.0.1` port 8768 (or a free one) and opens a window of Chrome, Edge, Brave, Chromium or
+  Vivaldi without tabs (`--app`), or else the default browser. `browser=` in `launcher.ini` chooses: `auto`,
+  `default` or a program's path. Started again, it opens the page again; one launcher runs for a folder.
+- **End.** A minute after its last page has closed, or ten minutes after a start no page came to.
+- **The game folder** is chosen in the system's folder dialog or typed. `launcher.ini` keeps it (`game_dir=`), so the browser asks
+  nothing. The folder must have `eqgame.exe` or `.s3d` files, and is only read.
+- **The Hailstone folder** is the launcher's own, at `/data` for the client: `hailstone.ini`, `servers/`, `logs/` and the rest are plain
+  files. The interface, icons, flora and fonts are read from it too, not from the page's data package, so a UI
+  pack can be edited there while the client runs. A file another program changed shows after a second.
+- **On macOS** it is `Hailstone.app`, with the page's files inside. The folder that holds the app is the Hailstone folder when the
+  package's `ui/` is there and it can be written; else `~/Library/Application Support/Hailstone`. macOS runs a
+  downloaded app from a hidden copy until its quarantine is cleared (`xattr`, the package's README.txt). The app is
+  not signed with a Developer ID.
+- **Options:** `--data`, `--program`, `--port`, `--no-browser` (prints the address), `--verbose` (every request).
+  `HAILSTONE_DATA_DIR` works as for the desktop client.
+
+What was run: the Linux package with Chromium, to the world of a stock server; its page in Firefox, the zone viewer; the
+Windows program under Wine with Chromium on Linux, to the world. The macOS app has only been built.
+
+### Updates
+
+The launcher looks for a newer release at its start, and the start page says what it found. **Update now** installs it;
+nothing is downloaded before that. The desktop client's updater (docs/updater.md) stays off in the browser build: its login
+screen refers to the start page. Code: `web/launcher/manifest.go` (the manifest), `update.go` (check, download), `install.go`.
+
+- **The feed** is the desktop client's: the same signed `hailstone-update.txt`, the same release key (compiled in from
+  `update-key.pub`), with packages of its own (`web-linux-x64`, `web-linux-arm64`, `web-windows-x64`, `web-macos`). Desktop
+  clients skip those. A manifest without one for this system is shown with its release notes only. A feed that went back is
+  reported, as there.
+- **Before anything changes** the download's size and SHA-256 are checked, it is unpacked into `launcher.update/`, its files are
+  compared with its own list (`program/files.txt`), and the new program is run once with `--version`. One that does not
+  start here, or is another version, goes no further.
+- **The install** writes its whole plan to `launcher.update/journal.json`, moves each old file into `launcher.update/previous/`
+  and the new one into its place, the program itself last. A file only the old version had goes. Files that are not in
+  either version's list are never touched; a changed file of the package (an edited UI pack) is replaced. When a move
+  fails, all is put back. An install that was cut off is put back at the next start.
+- **The restart.** The old launcher starts the new one, which takes the same port and lets the page in with the cookie it has; the page
+  loads again by itself. When another program took the port in between, the new one takes a free one and opens a new page.
+  The old one waits for its answer, at the address in `launcher.run`. If it ends or says nothing for 30 seconds, the old version is
+  put back and started, and the page says why. A new launcher that works with a page that does not is not noticed: the
+  page's update button is there before the client starts, for the release that repairs it.
+- **Two moments stay open.** On Windows a power cut between moving the old program away and the new one in leaves
+  none: move `launcher.update/previous/Hailstone.exe` back by hand, and the next start undoes the rest (docs/updater.md has the
+  same limit). And while the port changes hands, for some milliseconds, another user of the same computer could take it and
+  show the waiting page something else.
+- **Not while playing:** with another page open the update is refused.
+- **On macOS** `launcher.update/` is inside the app. An app outside its Hailstone folder updates itself alone.
+- `launcher.ini`: `update_check=0` looks for nothing; `update_feed=` names another manifest, for trying a release.
+
+What was run: 0.7.8 to a made-up 0.7.9 from a local feed and with a test key, the Linux package and the Windows one under
+Wine, each through its page in Chromium and on into the client; and the real feed's signature. Not run: macOS, Windows itself.
+
+**Who may use it.** The launcher can write files, so it answers its own page alone:
+
+- The browser gets in with a key that works once, and has a cookie from then on (`HttpOnly`, `SameSite=Strict`). Other
+  users and programs of the computer, which can reach the port too, have neither.
+- Requests for files carry the header `X-Hailstone-Fetch: 1`, WebSockets their `Origin`, and all the exact host name:
+  no other site, on this computer or by a name pointed at it, can ask.
+- `/data` reaches the Hailstone folder alone, also through links (Go's `os.Root`). In it the page cannot change the
+  launcher, `program/`, `launcher.update/` or `launcher.ini`, nor make a program at its top.
+- `/game` reads the chosen folder and has no way to write. Links in it are followed.
+
+**The file layer** (`src/platform/web/launcher_folder.cpp`) is a wasmfs backend. Each file call is one request
+(`POST /data?op=stat|list|read|write|create|resize|sync|mkdir|remove|rename`), waited for on the calling worker. It takes
+about half a millisecond. The answer is always `200`, with an error's name in `X-Hailstone-Error`. The start loads the
+shared UI scripts over a thousand times each, so a small file's bytes stay in memory until it changes, and what is
+known of a file is good for a second. The launcher keeps no file open.
+
+The gateway is written twice, here and in `web/serve.py`, which stays for development and for a page on a server of its
+own. Change both, and both tests (`go test` in `web/launcher`, `tests/test_web_gateway.py`).
 
 ## The page's address
 
@@ -204,6 +287,9 @@ memory of their own.
 
 ## Checking it
 
+The launcher: `go test ./...` in `web/launcher` (`tools/checks.sh ui-api` runs it), and `web/tests/launcher_folder.sh` for its
+folder as the program's file system in a browser. `drive.mjs --launcher PROGRAM --data FOLDER` runs the client with it.
+
 `web/tests/drive.mjs` drives the browser build in headless Chromium via CDP. It starts `web/serve.py`,
 launches Chromium, navigates to the page, sets the file input, waits for frames, measures FPS, optionally sends key
 events and takes a screenshot, then prints a JSON summary.
@@ -214,6 +300,7 @@ Options:
 |--------|---------|---------|
 | `--site <dir>` | `.` | Directory to serve (the built web output). |
 | `--game <dir>` | `.` | Game folder to pick on the page. |
+| `--launcher <program>`, `--data <dir>` | (none) | The launcher in place of `web/serve.py`, and its Hailstone folder. Without `--game`, `launcher.ini` has the game folder. `--verbose` prints its requests. |
 | `--zone <name>` | (none) | The zone viewer's zone; without it, the login screen. |
 | `--seconds <n>` | `25` | Maximum seconds to wait for frames before timing out. |
 | `--shot <path>` | (none) | Write a PNG screenshot to this path. |
