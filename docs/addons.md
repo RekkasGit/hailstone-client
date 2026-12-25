@@ -98,7 +98,7 @@ The client fetches the manifest and shows a card before it writes anything:
 | **From <server>** (the picked server's own, `servers/<profile>/scripts/` and `plugins/`) | name, kind; a script: "Provided by <server>: it always runs there, and cannot be removed or turned off"; a compiled plugin: whether you allowed it | open its folder; a plugin: **Don't allow it any more** (allowed) or **Ask me again** (refused) |
 
 A hand-placed script, plugin or upscaler (the row above) can be removed too: Remove asks first, and then its file, or
-the folder it is in, is deleted for good. Nothing is copied or kept, so it cannot be undone. A link is removed itself;
+the folder it is in, is deleted for good (on the add-on manager's own thread, however big). Nothing is copied or kept, so it cannot be undone. A link is removed itself;
 what it points to stays. Refused: an add-on an installed one lives in (a hosted add-on's plugin), a file Hailstone
 comes with, and anything whose folder is a link. Settings the player saved elsewhere stay.
 
@@ -376,7 +376,8 @@ it is shown in a run, the manager publishes the manifests it kept from the last 
 ones side by side on up to six threads. A kept list younger than `addons.check_hours` (the same age as the index) is
 not fetched again: only add-ons new to the index, or whose kept manifest is gone or no longer passes its checks, are
 fetched, and none at all when none are missing. An older list is all fetched again in the background, and **Refresh
-the list** always fetches them all. A manifest that could not be reached keeps the kept one; one that is gone (404),
+the list** always fetches them all. With nothing reached (no network) the list keeps its age, so the next look tries
+again. A manifest that could not be reached keeps the kept one; one that is gone (404),
 does not parse, names another add-on or is signed with another key is dropped and its problem shown. An add-on no longer
 in the index leaves the list and the kept file. **Install** fetches the manifest afresh and updates its store entry
 with the version just seen.
@@ -406,7 +407,8 @@ For each add-on the store shows:
 **Install** and **Update to <version>** send `addonStoreLook`, held to the index's name and key as a suggestion's is.
 When the looked-at manifest matches what the list showed (same source, name and kind, the same signature, no new
 permissions and a version not older than the shown one, no blocked reason, host first, required-by, new needs, bundled
-code or different start behaviour), Hailstone installs it in the same press: `addonInstall` goes out once the card has
+code or different start behaviour), and an update neither asks for more than the installed version nor replaces files
+the player changed (`newCaps`, `modified`: the card names both), Hailstone installs it in the same press: `addonInstall` goes out once the card has
 no other action that frame, and the player sees no install card. The card stays on its tab with its picked add-on and
 list scroll; installing from a card here does the same. On Find the button stays a disabled **Installing...** from the
 press through the look, download and moving of files until the item is installed, then becomes a disabled normal

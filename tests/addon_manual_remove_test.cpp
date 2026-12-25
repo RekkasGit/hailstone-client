@@ -352,3 +352,16 @@ TEST_CASE("addon_manual_remove: a file that cannot be removed inside the work fo
     addons_at_start(data);
     CHECK_FALSE(present(data / "addons/new"));
 }
+
+TEST_CASE("addon_manual_remove: with a work folder asked for, the add-on is taken out and its files are the caller's") {
+    test::ScratchDir dir("addon_manual_remove_work");
+    const fs::path data = dir.path();
+    put_file(data / "scripts/lua/folder/init.lua", "x");
+    const auto folder = row(listed(data, data), AddonKind::Script, "folder");
+    REQUIRE(folder.has_value());
+    fs::path work;
+    REQUIRE(remove_manual_addon(data, data, *folder, nullptr, &work) == ManualRemoval::Deleted);
+    CHECK_FALSE(present(data / "scripts/lua/folder"));
+    CHECK(work.parent_path() == data / "addons/new");
+    CHECK(read_file(work / "init.lua") == "x");
+}

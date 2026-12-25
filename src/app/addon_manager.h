@@ -95,6 +95,8 @@ struct AddonOffer {
     std::uint32_t caps = 0;    // what it asks for
     std::string installed_version; // "" a new add-on; else this replaces that version
     bool older = false;        // older than the installed version: install_offer needs older_ok
+    std::uint32_t new_caps = 0; // what it asks for beyond the installed version's (0 a new add-on)
+    std::vector<std::string> modified; // the installed version's files the player changed: installing replaces them
     std::string blocked;       // why it cannot be installed ("" it can)
     bool suggested = false;    // opened from a suggestion (docs/addons.md "Suggested add-ons")
     std::vector<AddonOfferNeed> needs; // its requires and wants
@@ -232,6 +234,9 @@ public:
     // cannot start (being downloaded, files moving); the outcome is said in status().message.
     bool start_install();
     bool start_remove(std::string name, std::string* error);
+    // Deletes a folder remove_manual_addon moved aside (addons/new/.deleted-<n>), on the mover thread: a big one never
+    // holds up a frame. `name` is for the message when some of it stays. false when files move already.
+    bool start_delete(std::filesystem::path work, std::string name);
     bool moving() const;
     void wait_moves(); // until the mover is done
 

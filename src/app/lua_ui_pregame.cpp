@@ -299,6 +299,8 @@ void emit_addons(Out& o, const ui::AddonsView& a) {
         o.str("blocked", of.blocked);
         emit_strings(o, "caps", of.caps);
         emit_strings(o, "strongCaps", of.strong_caps);
+        emit_strings(o, "newCaps", of.new_caps);
+        emit_strings(o, "modified", of.modified);
         emit_strings(o, "needs", of.needs);
         o.str("neededBy", of.needed_by);
         o.str("hostFirst", of.host_first);
@@ -651,7 +653,8 @@ void emit_login(Out& o, const ui::LoginView& v) {
 //       addonSuggestLook)} (the picked server's offered add-ons: docs/addons.md "Suggested add-ons"),
 //     offer {name, title (the name players see beside name, "" none), kind, version, author, description, source,
 //     page, notes, key (the signing key's start, "" unsigned), installedVersion, blocked (why not, "" it can), caps (in
-//     words), strongCaps (the far-reaching ones among caps, in words too), needs (its requires and wants, a sentence each), neededBy (the add-on just installed that names it, "" none;
+//     words), strongCaps (the far-reaching ones among caps, in words too), newCaps (those the installed version does not have),
+//     modified (the installed version's files the player changed: installing replaces them), needs (its requires and wants, a sentence each), neededBy (the add-on just installed that names it, "" none;
 //     with neededByServer, the server Find servers added, which requires it), hostFirst (a hosted add-on's host,
 //     whose card addonInstall opens first and then this one again; "" none), bundled (a plugin's code of its own
 //     besides its library, a sentence; "" none)},

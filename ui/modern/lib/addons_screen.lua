@@ -284,13 +284,15 @@ end
 -- Whether a store offer is the add-on the list showed, unchanged in everything that matters: the same source (both
 -- are addon_source_text as the client writes them), name, kind, signature, start behaviour and permissions (no new
 -- ones), a version not older than the shown one, no blocked reason, host first or named-by, no needs the shown item
--- did not have, and no bundled code the details did not show.
+-- did not have, and no bundled code the details did not show. Nor may it ask for more than the installed version does
+-- or replace files the player changed: the list does not say so, the card does.
 local function sameAsSeen(seen, o)
   if not seen or not o then return false end
   if str(o.source) ~= str(seen.source) then return false end
   if str(o.name) ~= str(seen.name) or str(o.kind) ~= str(seen.kind) then return false end
   if str(o.blocked) ~= "" or str(o.hostFirst) ~= "" or str(o.neededBy) ~= "" then return false end
   if o.older == true or str(o.bundled) ~= "" then return false end
+  if #(o.newCaps or {}) > 0 or #(o.modified or {}) > 0 then return false end
   if (o.autoload == true) ~= (seen.autoload == true) then return false end
   if (str(o.key) ~= "") ~= (seen.signed == true) then return false end
   if offerHasNewCaps(seen, o) then return false end

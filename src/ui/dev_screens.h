@@ -105,6 +105,8 @@ struct AddonOfferView {
     std::string key;               // the signing key's first 16 hex digits ("" not signed)
     std::string installed_version; // "" a new add-on; else this replaces that version
     bool older = false;            // older than installed_version: AddonInstall needs choice_on (the player's yes)
+    std::vector<std::string> new_caps; // what it asks for that the installed version does not
+    std::vector<std::string> modified; // the installed version's files the player changed: installing replaces them
     std::string blocked;           // why it cannot be installed ("" it can)
     std::vector<std::string> caps; // what it asks to do, in plain words
     std::vector<std::string> strong_caps; // the far-reaching subset of caps (plugin::kFarReachingCaps), in the same words

@@ -2177,6 +2177,12 @@ function offerSection(a, x0, y, x1, w, back)
       y = lines("This is an older version than the one installed (" .. o.installedVersion .. "): installing it goes "
         .. "back to " .. o.version .. ".", x0, y, x1, true)
     end
+    if #(o.newCaps or {}) > 0 then
+      y = lines("New since the version you have: " .. table.concat(o.newCaps, "; ") .. ".", x0, y, x1, true, 4)
+    end
+    if #(o.modified or {}) > 0 then
+      y = lines("You changed " .. #o.modified .. " of its files: installing replaces them.", x0, y, x1, true)
+    end
     y = lines(o.blocked, x0, y, x1, true)
     P.at(x0, y)
     local bw = (w - 2 * gap) / 3

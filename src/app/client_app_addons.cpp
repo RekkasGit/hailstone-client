@@ -465,6 +465,8 @@ void ClientApp::update_addons() {
         if (o.manifest.key) ov.key = hex_encode(*o.manifest.key).substr(0, 16);
         ov.installed_version = o.installed_version;
         ov.older = o.older;
+        ov.new_caps = addon_access(o.manifest.kind, o.new_caps);
+        ov.modified = o.modified;
         ov.blocked = o.blocked;
         ov.caps = addon_access(o.manifest.kind, o.caps);
         ov.strong_caps = strong_access(o.manifest.kind, o.caps);
@@ -808,7 +810,8 @@ bool ClientApp::start_addon_tool(std::string_view name, std::string* error) {
     return true;
 }
 
-// A hand-placed add-on the player asked to remove (its Remove, then Delete): deleted for good, here, on this thread.
+// A hand-placed add-on the player asked to remove (its Remove, then Delete): taken out here with one rename, then
+// deleted for good on the add-on manager's mover thread.
 void ClientApp::remove_manual_row(const ui::AddonRowView& row) {
     ui::AddonsView& v = login_view_.addons;
     if (addons_ && addons_->moving()) {
@@ -826,13 +829,16 @@ void ClientApp::remove_manual_row(const ui::AddonRowView& row) {
     const bool loaded = row.kind == "upscaler" && display_.upscaler_provider() &&
                         iequals(display_.upscaler_provider()->name(), row.name);
     std::string why;
-    const ManualRemoval result = remove_manual_addon(platform::data_dir(), platform::install_dir(), *found, &why);
+    std::filesystem::path work;
+    const ManualRemoval result = remove_manual_addon(platform::data_dir(), platform::install_dir(), *found, &why,
+                                                       addons_ ? &work : nullptr);
     if (result == ManualRemoval::Failed) {
         v.status = {row.name + " was not deleted: " + why, true};
         addons_listed_ = {};
         return;
     }
     addons_dirty_ = true;
+    if (!work.empty()) addons_->start_delete(work, row.name); // (not moving: checked above)
     const std::string stays = loaded ? " It stays loaded until Hailstone starts again." : std::string{};
     if (result == ManualRemoval::Leftover)
         v.status = {row.name + " is deleted, but some of its files are still in addons/new. They go at the next start." +

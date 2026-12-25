@@ -677,6 +677,31 @@ TEST_CASE("addon_manager: the store keeps an unreachable manifest, drops a 404 a
         CHECK(file->fetched == clock);
     }
 
+    SUBCASE("with nothing reached the list keeps its age, and the next look fetches again") {
+        m1.reset();
+        const std::int64_t fetched_at = clock;
+        clock += 6 * 3600;
+        {
+            auto m2 = start_store(dir, github, clock, 6, unreachable_fetch(github, "/releases/"));
+            m2->browse(false);
+            m2->wait_idle();
+            REQUIRE(m2->status().catalog.size() == 2);
+            CHECK(m2->status().catalog[0].manifest);
+            const auto file = parse_addon_catalog(read_file(catalog_file));
+            REQUIRE(file);
+            CHECK(file->records.size() == 2);
+            CHECK(file->fetched == fetched_at);
+        }
+        publish_signed(github, "owner/autoloot", "autoloot", "1.4.0");
+        auto m3 = start_store(dir, github, clock, 6);
+        m3->browse(false);
+        m3->wait_idle();
+        const AddonsStatus s = m3->status();
+        REQUIRE(s.catalog.size() == 2);
+        REQUIRE(s.catalog[0].manifest);
+        CHECK(s.catalog[0].manifest->version_text == "1.4.0");
+    }
+
     SUBCASE("a dropped body keeps the kept manifest, an answer over 64 KB drops it") {
         m1.reset();
         publish_signed(github, "owner/autoloot", "autoloot", "1.4.0");

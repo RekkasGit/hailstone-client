@@ -778,6 +778,12 @@ do
     { needs = { "Needs dep: installed." } }, false)
   mismatch("bundled", nil, { bundled = "It brings code of its own, which it loads itself: runtime (native libraries)." }, false)
   mismatch("autoload differs", nil, { autoload = true }, false)
+  mismatch("more than the installed version asks", { caps = { "read", "net" }, state = "update" },
+    { caps = { "read", "net" }, installedVersion = "1.0", newCaps = { "net" } }, false)
+  check(contains(drawn, "New since the version you have:"), "the card names the new permissions")
+  mismatch("files the player changed", { state = "update" },
+    { installedVersion = "1.0", modified = { "init.lua" } }, false)
+  check(contains(drawn, "You changed 1 of its files: installing replaces them."), "the card says files are replaced")
   mismatch("other source", nil, { source = "owner/other" }, false)
 end
 

@@ -601,8 +601,21 @@ function D.Store(it, s, tab, key)
   elseif it.state == "manual" then
     P.Faint("One of this name is in your folders already.")
   end
+  if it.autoload then ui.TextWrapped("Starts automatically when enabled. Manage it on the Installed tab.") end
   local facts = factsBox("##addonfacts", storeCells(it), s)
   permissionsBox("##addonpermissions", storePermissions(it), s, facts)
+end
+
+-- What an update does to the installed version that only the offer knows: new permissions, and changed files it replaces.
+local function updateNotes(o)
+  if #(o.newCaps or {}) > 0 then
+    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, "New since the version you have:")
+    bullets(o.newCaps)
+  end
+  if #(o.modified or {}) > 0 then
+    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1,
+      string.format("You changed %d of its files: installing replaces them.", #o.modified))
+  end
 end
 
 function D.OfferPane(o, s, key, changed)
@@ -621,11 +634,13 @@ function D.OfferPane(o, s, key, changed)
   local facts = factsBox("##addonfacts", offerCells(o), s)
   local perms = permissionsBox("##addonpermissions", offerPermissions(o), s, facts)
   local hasOutside = str(o.key) == "" or str(o.bundled) ~= "" or o.older or str(o.blocked) ~= ""
+    or #(o.newCaps or {}) > 0 or #(o.modified or {}) > 0
   if (facts or perms) and hasOutside then shiftDown(ctx.itemGap * s) end
   if str(o.key) == "" then
     ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, NOT_SIGNED_NOTE)
   end
   if str(o.bundled) ~= "" then ui.TextWrapped(o.bundled) end
+  updateNotes(o)
   if o.older then
     ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, string.format(
       "This is an older version than the one installed (%s): installing it goes back to %s.",
@@ -662,6 +677,7 @@ local function offerBody(o)
   end
   warnGold(o.kind)
   if str(o.bundled) ~= "" then ui.TextWrapped(o.bundled) end
+  updateNotes(o)
   if o.older then
     ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, string.format(
       "This is an older version than the one installed (%s): installing it goes back to %s.",

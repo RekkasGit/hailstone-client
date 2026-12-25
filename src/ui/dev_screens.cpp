@@ -566,6 +566,13 @@ LoginAction addons_window(AddonsView& a, bool busy, bool* open, bool review_pend
         if (o.older)
             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "This is an older version than the one installed (%s): "
                                "installing it goes back to %s.", o.installed_version.c_str(), o.version.c_str());
+        if (!o.new_caps.empty()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", "New since the version you have:");
+            for (const auto& cap : o.new_caps) ImGui::BulletText("%s", cap.c_str());
+        }
+        if (!o.modified.empty())
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "You changed %d of its files: installing replaces them.",
+                               static_cast<int>(o.modified.size()));
         if (!o.blocked.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", o.blocked.c_str());
         ImGui::BeginDisabled(!o.blocked.empty());
         const std::string host_first = "Install " + o.host_first + " first";

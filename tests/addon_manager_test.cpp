@@ -332,6 +332,27 @@ TEST_CASE("addon_manager: a link's manifest is the install card, and yes install
     const AddonsStatus again = h.inspect("owner/autoloot");
     REQUIRE(again.offer);
     CHECK(again.offer->installed_version == "1.0.0");
+    CHECK(again.offer->new_caps == 0);
+    CHECK(again.offer->modified.empty());
+    // One that asks for more, over a file the player changed: the offer says both, so the card can.
+    h.publish("1.1.0", "read,ui,actions,chat");
+    std::ofstream(addon_folder(h.dir.path(), installed[0]) / installed[0].files[0].path, std::ios::app) << "-- mine\n";
+    const AddonsStatus more = h.inspect("owner/autoloot");
+    REQUIRE(more.offer);
+    CHECK(more.offer->new_caps == plugin::kCapChat);
+    CHECK(more.offer->modified == std::vector<std::string>{installed[0].files[0].path});
+}
+
+TEST_CASE("addon_manager: a removed manual add-on's folder is deleted on the mover thread") {
+    Harness h;
+    h.start();
+    h.manager->wait_idle();
+    const fs::path work = addons_dir(h.dir.path()) / "new" / ".deleted-1";
+    fs::create_directories(work / "sub");
+    std::ofstream(work / "sub" / "f.txt") << "x";
+    REQUIRE(h.manager->start_delete(work, "hand"));
+    h.manager->wait_moves();
+    CHECK_FALSE(fs::exists(work));
 }
 
 // The login screen rebuilds its add-on view only when changes() moves on (or on its 3 s timer): every change the

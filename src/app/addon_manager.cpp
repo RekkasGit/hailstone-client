@@ -16,6 +16,7 @@
 #include "core/binary_header.h"
 #include "core/config.h"
 #include "core/log.h"
+#include "core/path_utf8.h"
 #include "core/version.h"
 #include "net/server_files.h"
 #include "plugin/native_plugins.h"
@@ -551,6 +552,8 @@ void AddonManager::inspect_card(std::string link, std::optional<AddonExpect> exp
                 offer.blocked = a->name + " is signed with another key than the one installed: remove it first to "
                                           "trust the new key";
             offer.installed_version = a->version;
+            offer.new_caps = offer.caps & ~a->caps;
+            offer.modified = modified_addon_files(env_.data_dir, *a);
             // A link may name an older release (a tag) than the one installed: the card says so, and only a second,
             // explicit yes installs it (install_offer(true)).
             if (auto v = parse_version(a->version)) offer.older = compare_versions(m.version, *v) < 0;
@@ -917,7 +920,11 @@ void AddonManager::run_browse(bool again) {
     }
     CatalogMerge merged = merge_catalog(*index, kept, todo, results);
     catalog_cache_ = std::move(merged.records);
-    if (!fresh_mode) catalog_fetched_ = env_.now();
+    // A list none of whose manifests could be reached (no network) is as old as it was: the next look tries again.
+    const bool reached = todo.empty() || std::any_of(todo.begin(), todo.end(), [&](std::size_t i) {
+        return !results[i].unreachable;
+    });
+    if (!fresh_mode && reached) catalog_fetched_ = env_.now();
     log::info("Add-ons: the store lists {} add-ons", merged.catalog.size());
     publish_catalog(std::move(merged.catalog));
     save_catalog_cache();
@@ -1518,6 +1525,17 @@ bool AddonManager::start_remove(std::string name, std::string* error) {
     status_.message_error = false;
     ++status_.message_serial;
     return true;
+}
+
+bool AddonManager::start_delete(fs::path work, std::string name) {
+    Changing lock(*this);
+    return start_moving_locked([this, work = std::move(work), name = std::move(name)] {
+        std::error_code ec;
+        fs::remove_all(work, ec); // it does not follow links inside
+        if (!ec) return;
+        log::warn("Add-ons: {} is left: {}", path_utf8(work), ec.message());
+        say(name + " is deleted, but some of its files are still in addons/new. They go at the next start.", true);
+    });
 }
 
 bool AddonManager::moving() const {

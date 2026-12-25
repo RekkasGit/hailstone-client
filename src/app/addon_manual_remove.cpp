@@ -111,7 +111,7 @@ void mark_manual_removal(std::vector<ManualAddon>& list, const fs::path& data, c
 }
 
 ManualRemoval remove_manual_addon(const fs::path& data, const fs::path& install, const ManualAddon& addon,
-                                  std::string* error) {
+                                  std::string* error, fs::path* work_left) {
     auto fail = [&](std::string why) {
         if (error) *error = std::move(why);
         return ManualRemoval::Failed;
@@ -161,6 +161,11 @@ ManualRemoval remove_manual_addon(const fs::path& data, const fs::path& install,
             log::warn("Add-ons: the switch of {} could not be cleared", name);
     }
 
+    if (work_left) {
+        *work_left = work;
+        log::info("Add-ons: took {} out", path_utf8(path));
+        return ManualRemoval::Deleted;
+    }
     std::error_code rm;
     fs::remove_all(work, rm); // the work folder only; it does not follow links inside
     if (rm) {
