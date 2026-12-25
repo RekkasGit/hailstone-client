@@ -21,15 +21,19 @@ core_names() {
 layers() {
   run python3 tools/check_layers.py
   run python3 tools/check_path_strings.py
+  run python3 tools/check_comment_paths.py
   run python3 tools/check_box_ui.py
   run python3 tools/check_box_commands.py
   run python3 -m unittest discover -s tests -p 'test_debt_checks.py'
+  run python3 -m unittest discover -s tests -p 'test_check_comment_paths.py'
 }
 
 wiki() {
   run python3 tools/sync_wiki.py --check
+  run python3 tools/check_doc_headings.py
   run python3 tools/check_unknowns.py
   run python3 -m unittest discover -s tests -p 'test_check_unknowns.py'
+  run python3 -m unittest discover -s tests -p 'test_check_doc_headings.py'
 }
 
 ui_api() {

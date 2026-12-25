@@ -1308,7 +1308,7 @@ public:
     std::vector<glm::vec3> compass_points() const;
     // The find path (game/player_path.h: PlayerPath, the server's path from OP_FindPersonReply in world
     // coordinates, the destination first and the player's end last; empty while no path is shown). The map draws it,
-    // the compass marks its end, the world draws its line (app/path_effects.h).
+    // the compass marks its end, the world draws its line (app/spell_particles.h).
     const std::vector<glm::vec3>& find_path() const;
     const game::PlayerPath& player_path() const { return path_; }
     // The floor probe the path's points are put on (the zone's collision; null: they stay where the server put them).
@@ -2941,7 +2941,7 @@ public:
     bool change_soulmark(std::size_t index, std::uint64_t revision, bool remove, std::string_view text);
     void close_soulmarks();
     // 0x7b28a0 with the features ProcessAllStats passes (UseItem 0x13, Ornament 0x15) over the worn slots
-    // 0..0x15 (game/item_stats_disabled.h), as ProcessAllStats' first loop runs it.
+    // 0..0x15 (game/augments.h), as ProcessAllStats' first loop runs it.
     void refresh_worn_stats_disabled();
     // The cast's item location (LaunchSpellData +0xc) as a slot.
     ItemSlot cast_item_slot() const;

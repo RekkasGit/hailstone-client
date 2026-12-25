@@ -457,7 +457,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] The player's own rename: the character name change (0x4d5a10). The connection's character name and the profile's take the new name, so every reader follows it.
 - [ ] OP_LevelAppearance's flag-on emitter takes the actor's turn (vf126 @0x1003a950; unknowns.md). It takes the world's axes.
 
-- [x] A login right after camping out: not a camp problem. Ten back-to-back `--bench` logins of one GM character on the
+- [x] **A login right after camping out:** not a camp problem. Ten back-to-back `--bench` logins of one GM character on the
   stock PEQ test server (2026-11-27, 0-2 s apart) all camped out and zoned in cleanly. The closed zone-ins of
   2026-11-26 were the zone kicking a session in play ("Dropped by world CLE subsystem") when the same account logged
   in again from a second process: EQEmu's world drops an account's older session on each EnterWorld
@@ -1067,7 +1067,7 @@ The lists below name only what is still missing (checked against the registered 
   - Done: the messages, pipes, tab host, the Linux helper, the window in both packs and the scripts' and plugins' tabs.
   - Open: the helper on macOS (app bundles), and checked on Windows and Linux arm64 (CI).
   - Open: Chromium's sandbox on Windows and macOS.
-- [x] **Scripts' and plugins' pages held tighter** (docs/browser.md "Rules", "Profiles", "Sizes"): a cookie store per add-on; frames and requests only on the allowed sites, never this computer or a private network; console lines and page messages bounded in bytes.
+- [x] **Scripts' and plugins' pages held tighter** (docs/browser.md "Rules", "Profiles", "Size limits"): a cookie store per add-on; frames and requests only on the allowed sites, never this computer or a private network; console lines and page messages bounded in bytes.
 - [ ] **Scripts' and plugins' pages, open.**
   - A public host name whose DNS answer is a private address is not refused (it would need the helper to check the address it connects to).
   - Whether CEF hands WebSocket handshakes to `OnBeforeResourceLoad` was not checked.
@@ -1332,7 +1332,7 @@ The lists below name only what is still missing (checked against the registered 
 
 ## Code health
 
-- [x] **Name each client's log by character and server** (docs/layout.md "logs/"). Named
+- [x] **Name each client's log by character and server** (docs/layout.md "The Hailstone folder", `logs/`). Named
   `<YYYYMMDD-HHMMSS>-<pid>-hailstone.log` until the character first enters the world, then
   `<YYYYMMDD-HHMMSS>-<pid>_<character>_<server>.log` with the start copied in (`log::switch_run_log`), so a run's
   files sit together; a second character or server in one run gets its own file, each naming the other; no locks
