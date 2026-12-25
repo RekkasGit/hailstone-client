@@ -18,7 +18,7 @@
 --                                   Save, Delete. Find servers: Hailstone's list of servers (docs/server-index.md),
 --                                   each with Add and the add-ons it needs
 --                     Settings      the music, interface, renderer, game files, display mode and resolution,
---                                   texture and animation packs
+--                                   texture and animation packs, character select's scene
 --                     Box set       the accounts that log in together, each in a window of its own, and what each
 --                                   plays
 --                     Add-ons       the store and the add-ons installed (docs/addons.md)
@@ -943,6 +943,23 @@ local function animationPack(s)
   end)
 end
 
+-- The scene behind character select (hs.Option "select_scene", display.select_scene; the Options window's row too):
+-- Hailstone's, the original game's, then each scene of Hailstone's select-scenes/ (scene add-ons, the player's own).
+local function selectScene(s)
+  local scene = API.settings.Option("select_scene")
+  if scene == nil then return end
+  detail("Character scene", s, function()
+    local choices = API.settings.OptionChoices("select_scene")
+    if ui.BeginCombo("##select_scene", choices[scene + 1] or "Missing: Hailstone") then
+      for i, name in ipairs(choices) do
+        if ui.Selectable(name, i == scene + 1) and i ~= scene + 1 then API.settings.SetOption("select_scene", i - 1) end
+      end
+      ui.EndCombo()
+    end
+    P.Tip("The scene behind character select and creation. Install more from Add-ons.")
+  end)
+end
+
 -- The window's mode and size (hs.Option "window_mode" and "resolution", display.window_mode and display.resolution;
 -- the Options window's Display rows too): applied at once.
 local WINDOW_MODES = { "Windowed", "Borderless Fullscreen", "Fullscreen" }
@@ -1037,6 +1054,7 @@ local function settingsCard(view, s, bh)
     windowRows(s)
     texturePack(s)
     animationPack(s)
+    selectScene(s)
     ui.EndTable()
   end
   ui.EndDisabled()
@@ -1795,6 +1813,8 @@ function offerCard(o, s, bh)
       or o.kind == "upscaler" and UPSCALER_WARNING or o.kind == "hosted" and HOSTED_WARNING or PLUGIN_WARNING)
   elseif o.kind == "animation" then
     ui.TextWrapped("An animation pack is clips, not code. Pick it in Options, as the animation pack.")
+  elseif o.kind == "scene" then
+    ui.TextWrapped("A scene is models and textures, not code. Pick it in Options, as the character select scene.")
   end
   if (o.bundled or "") ~= "" then ui.TextWrapped(o.bundled) end
   if o.older then
@@ -1945,7 +1965,7 @@ local function storeItem(a, it, s, lh)
   ui.TextColored(C.text[1], C.text[2], C.text[3], 1, it.name)
   ui.PopFont()
   local kind = (it.kind == "plugin" or it.kind == "script" or it.kind == "tool" or it.kind == "upscaler"
-    or it.kind == "ui" or it.kind == "hosted" or it.kind == "animation") and it.kind or nil
+    or it.kind == "ui" or it.kind == "hosted" or it.kind == "animation" or it.kind == "scene") and it.kind or nil
   if kind or it.worlds ~= "" then
     ui.SameLine()
     local px, py = ui.GetCursorScreenPos()

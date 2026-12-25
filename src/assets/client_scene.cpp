@@ -11,8 +11,10 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "assets/gltf_mesh.h"
+#include "core/addon_manifest.h"
 #include "core/float_chars.h"
 #include "core/game_dir.h"
+#include "core/path_utf8.h"
 #include "platform/paths.h"
 
 namespace hailstone::assets {
@@ -21,6 +23,9 @@ namespace {
 
 constexpr std::uint64_t kMaxSceneFile = 64u << 20;
 constexpr std::size_t kMaxItems = 4096; // of each kind; past any scene
+// Every triangle of the scene, each placed model's counted: the shipped scene has a small part of it. A scene.txt could
+// otherwise place a large model thousands of times.
+constexpr std::size_t kMaxSceneTriangles = 8u << 20;
 
 std::string lower(std::string_view s) {
     std::string out(s);
@@ -160,6 +165,7 @@ std::optional<ClientSceneFile> parse_client_scene(std::string_view text, std::st
         bool ok = false;
         if (w[0] == "scene") {
             ok = w.size() == 2 && file_name(w[1], ".glb");
+            ok = ok && std::find(out.scenes.begin(), out.scenes.end(), w[1]) == out.scenes.end();
             if (ok) out.scenes.emplace_back(w[1]);
         } else if (w[0] == "place") {
             ok = w.size() == 7 && file_name(w[1], ".glb") && numbers(w, 2, n, 5) && n[3] > 0.0f;
@@ -240,9 +246,15 @@ Zone load_client_scene(const std::filesystem::path& folder, std::string_view nam
     zone.from_eqg = true; // none of the classic zones' ground and texture treatment
     zone.look = scene->look;
     std::set<std::string> textures;
+    std::size_t triangles = 0;
+    const auto count = [&](const Mesh& mesh) {
+        triangles += mesh.indices.size() / 3;
+        if (triangles > kMaxSceneTriangles) throw std::runtime_error("the scene has too many triangles");
+    };
     for (const auto& file : scene->scenes) {
         check();
         zone.terrain.push_back(read_model(folder, file, *scene, textures));
+        count(zone.terrain.back());
     }
     for (const auto& p : scene->placed) {
         std::string actor = stem(p.model);
@@ -251,6 +263,7 @@ Zone load_client_scene(const std::filesystem::path& folder, std::string_view nam
             check();
             zone.objects.emplace(actor, read_model(folder, p.model, *scene, textures));
         }
+        count(zone.objects.at(actor));
         glm::mat4 t = glm::translate(glm::mat4(1.0f), p.position);
         t = glm::rotate(t, glm::radians(p.turn), glm::vec3(0.0f, 0.0f, 1.0f));
         zone.placements.push_back({std::move(actor), glm::scale(t, glm::vec3(p.scale)), {}});
@@ -275,6 +288,60 @@ Zone load_client_scene(const std::filesystem::path& folder, std::string_view nam
     for (const auto& mesh : zone.terrain)
         for (const auto& v : mesh.vertices) grow(zone, any, v.position);
     return zone;
+}
+
+bool select_scene_name_ok(std::string_view name) {
+    const std::string low = lower(name);
+    return addon_name_ok(name) && low != kSelectSceneHailstone && low != kSelectSceneOriginal;
+}
+
+std::vector<std::string> select_scene_names(const std::filesystem::path& folder) {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        std::string name = path_utf8(it->path().filename());
+        std::error_code file_error;
+        if (select_scene_name_ok(name) && std::filesystem::is_regular_file(it->path() / "scene.txt", file_error))
+            out.push_back(std::move(name));
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+int select_scene_choice(std::string_view value, const std::vector<std::string>& names) {
+    const std::string low = lower(value);
+    if (low.empty() || low == kSelectSceneHailstone) return 0;
+    if (low == kSelectSceneOriginal) return 1;
+    for (std::size_t i = 0; i < names.size(); ++i)
+        if (lower(names[i]) == low) return static_cast<int>(i) + 2;
+    return -1;
+}
+
+std::optional<std::string> select_scene_value(int choice, const std::vector<std::string>& names) {
+    if (choice == 0) return std::string(kSelectSceneHailstone);
+    if (choice == 1) return std::string(kSelectSceneOriginal);
+    if (choice < 0 || static_cast<std::size_t>(choice) - 2 >= names.size()) return std::nullopt;
+    return names[static_cast<std::size_t>(choice) - 2];
+}
+
+std::vector<std::string> select_scene_zones(std::string_view value, const std::vector<std::string>& names, bool shipped,
+                                            std::string_view original) {
+    std::vector<std::string> out;
+    const int choice = select_scene_choice(value, names);
+    if (choice >= 2)
+        out.push_back(std::string(kSelectSceneZone) + "_" + lower(names[static_cast<std::size_t>(choice) - 2]));
+    if (choice != 1 && shipped) out.emplace_back(kSelectSceneZone);
+    out.emplace_back(original);
+    return out;
+}
+
+std::filesystem::path select_scene_folder(std::string_view zone, const std::filesystem::path& folder) {
+    if (zone == kSelectSceneZone) return platform::scenes_dir() / "select";
+    if (!zone.starts_with(kSelectSceneZone) || zone[kSelectSceneZone.size()] != '_') return {};
+    const std::string_view wanted = zone.substr(kSelectSceneZone.size() + 1);
+    for (const auto& name : select_scene_names(folder))
+        if (lower(name) == wanted) return folder / path_from_utf8(name);
+    return {};
 }
 
 bool has_select_scene() {

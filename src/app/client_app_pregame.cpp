@@ -18,10 +18,12 @@
 
 #include "app/customization_actor.h"
 #include "assets/client_scene.h"
+#include "core/path_utf8.h"
 #include "core/profile.h"
 #include "game/appearance.h"
 #include "game/player_customization.h"
 #include "game/spawn_heights.h"
+#include "platform/paths.h"
 
 namespace hailstone::app::client_internal {
 
@@ -40,19 +42,20 @@ game::Spawn* ClientApp::model_player() {
 
 void ClientApp::load_pre_game_scene() {
     const core::profile::Zone timed("character select scene");
-    // Hailstone's own scene (assets/client_scene.h), a change; the original's when display.original_select_scene asks
-    // for it, or when Hailstone's is missing or does not load.
-    bool own = !config_.get_bool("display.original_select_scene", false) && assets::has_select_scene();
-    for (;;) {
-        const std::string scene(own ? assets::kSelectSceneZone : std::string_view(kCharSelectZone));
+    // display.select_scene (assets/client_scene.h), a change: a scene of select-scenes/ (an add-on's or the player's),
+    // else Hailstone's own, else the original's; the next one when a scene is missing or does not load.
+    const std::string choice = config_.get_string("display.select_scene", "");
+    const auto names = assets::select_scene_names(platform::select_scenes_dir());
+    if (assets::select_scene_choice(choice, names) < 0)
+        log::warn("character select: no scene \"{}\" in {}", choice, path_utf8(platform::select_scenes_dir()));
+    for (const auto& scene : assets::select_scene_zones(choice, names, assets::has_select_scene(), kCharSelectZone)) {
         log::info("character select: loading the scene ({})", scene);
         load_zone(scene);
         if (!display_.can_build_scene()) {
             loaded_zone_name_.clear(); // update_pre_game recreates the whole selection scene after recovery
             return;
         }
-        if (zone_ || !own) break;
-        own = false;
+        if (zone_) break;
     }
     pre_game_loaded_ = zone_ != nullptr;
     // DoCharacterSelection: WorldData_SetTime(12, 0), the sun light, SetYon(2500), fog 150 .. 2500 in grey 200,
@@ -269,6 +272,11 @@ void ClientApp::update_pre_game(float dt) {
     if (!select || !conn_) {
         ui_host_.model_player = nullptr;
         return;
+    }
+    // Another scene was picked in Options: loaded in this one's place, as after a lost device.
+    if (std::exchange(select_scene_changed_, false)) {
+        pre_game_failed_ = false;
+        if (pre_game_loaded_) unload_zone();
     }
     if (!pre_game_loaded_) {
         // A failed load is not retried every frame (each try rebuilds the renderers and reports the error again):

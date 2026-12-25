@@ -79,6 +79,9 @@ hailstone/
                              optional <MODEL>.ini manifest; display.animation_packs lists the packs in order. An
                              installed add-on's may hold sealed <MODEL>.hsglb instead, opened with the key its
                              record in addons/installed.txt keeps (docs/addons.md "Animation packs")
+  select-scenes/<name>/      scenes behind character select (docs/addons.md "Character select scenes"): scene.txt, its
+                             .glb models and .dds textures, from an add-on or the player's own; display.select_scene
+                             names one
   plugins/<host>/<slot>/<name>/  hosted add-ons, in a folder their host plugin offers (docs/addons.md "Hosted
                              add-ons"), the add-on manager's; what the host writes there (HSMono's per-character
                              copies) is the player's
@@ -355,7 +358,7 @@ From entering the world until leaving it (camp, logout, a lost connection), a ch
 Some keys stay in `hailstone.ini` whoever plays (`Config::is_shared_key`):
 
 - the client's own: `assets.*`, `addons.*`, `update.*`, `news.*`, `browser.*`, `plugins.*`, `scripts.*`, `mapfilter.*`, `chatfilter.*`;
-- the login screen's: `login.*`, `audio.pregame_music`;
+- the login screen's: `login.*`, `audio.pregame_music`, and character select's scene, `display.select_scene`;
 - the window's place and mode: `window.*`, `display.window_mode`, `display.resolution` (one window, so it does not
   jump when a character enters). A box set's other windows (`--box-child`) are the exception: they keep these per
   character (below);

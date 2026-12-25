@@ -13,6 +13,7 @@
 #include "platform/child_processes.h"
 #include "platform/executable_path.h"
 #include "assets/animation_packs.h"
+#include "assets/client_scene.h"
 #include "assets/mesh_tangents.h"
 #include "audio/individual_sounds.h"
 #include "core/ascii_case.h"
@@ -519,6 +520,11 @@ std::vector<std::string> ClientApp::option_choices(std::string_view name) const 
         out.push_back("Off");
         for (auto& p : assets::animation_pack_names(platform::animations_dir())) out.push_back(std::move(p));
     }
+    // The scene behind character select (display.select_scene): Hailstone's, the original's, then each of select-scenes/.
+    if (name == "select_scene") {
+        out = {"Hailstone", "Original"};
+        for (auto& p : assets::select_scene_names(platform::select_scenes_dir())) out.push_back(std::move(p));
+    }
     // The Options window's font list (EnumerateSystemFonts): "Default" (the Arial-class font), then every family.
     if (name == "font_face") {
         out.push_back("Default");
@@ -742,6 +748,10 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     if (o == "animation_pack")
         return assets::animation_pack_choice(config_.get_string("display.animation_packs", ""),
                                              assets::animation_pack_names(platform::animations_dir()));
+    // The scene behind character select: its index in option_choices("select_scene") (-1 one that is not there).
+    if (o == "select_scene")
+        return assets::select_scene_choice(config_.get_string("display.select_scene", ""),
+                                           assets::select_scene_names(platform::select_scenes_dir()));
     if (o == "asset_folder_override") return asset_source_ == AssetFolderSource::Override ? 1 : 0;
     audio::AudioSettings s = audio_ ? audio_->settings() : audio::load_audio_settings(config_);
     if (o == "master") return s.master;
@@ -1086,6 +1096,15 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         assets::set_animation_pack_keys(installed_animation_pack_keys(platform::data_dir()));
         anipack_reload_wanted_ = true;
         log::info("animation pack: {}", *value);
+        return;
+    }
+    if (o == "select_scene") {
+        auto value = assets::select_scene_value(v, assets::select_scene_names(platform::select_scenes_dir()));
+        if (!value) return;
+        config_.set("display.select_scene", *value);
+        save_config_soon();
+        select_scene_changed_ = true;
+        log::info("character select scene: {}", *value);
         return;
     }
     if (o == "texture_studio") {

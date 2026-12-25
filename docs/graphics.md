@@ -3958,10 +3958,13 @@ Textures are decoded from sRGB in the shaders (after filtering, a small error ac
 A change: the original draws `clz` from the game folder behind character select and creation. Hailstone draws a scene of
 its own, `scenes/select/` beside the binary: a terrace on a mountain ledge at dusk, across a gorge from Hailstone Keep.
 The model, its height over the floor and the camera are the original's in either (`app/client_app_pregame.cpp`).
-`display.original_select_scene=1` asks for `clz`, which also shows when the folder is missing or does not load.
+**Character select scene** in Options (`display.select_scene`) picks another: `original` for `clz`, or a folder of
+`select-scenes/`, which scene add-ons fill (docs/addons.md "Character select scenes"). A scene that is missing or does
+not load gives way to Hailstone's, and that to `clz`. A change on the character select screen shows at once.
 
 - **Loading.** `assets::load_zone("hailstone_select")` reads the folder as a zone (`assets/client_scene.h`), so every
-  renderer, the collision and a lost device's recovery treat it as one. `scene.txt` lists the `.glb` models, what their
+  renderer, the collision and a lost device's recovery treat it as one. `hailstone_select_<name>` is one of
+  `select-scenes/`. `scene.txt` lists the `.glb` models, what their
   materials are, the placed models, flames and lights, and the hour, sky and fog; the header describes each line. The
   land round the zone (Horizon hills) is not made for it.
 - **Making it.** `tools/gen_select_scene.py --materials DIR --fetch` makes all of the folder: the geometry from its own
@@ -5088,7 +5091,7 @@ labels.
 | `display.actor_lamps` | exact, fast | fast | zone lamps on characters: every lamp at every pixel, or the far lamps without a shadow summed once per character and frame, the near and shadowed ones per pixel (Character Lamp Light); applied at once; modern only; viewer `--actor-lamps` |
 | `display.shadow_keep` | 0, 1 | 1 | the sun cascades kept between frames, drawn when their picture changes ("Culling: kept sun cascades"; Keep Sun Shadows); from the next frame; viewer `--no-shadow-keep` |
 | `display.distance_blur` | 0, 1 | 1 | far distance's slight blur; modern only |
-| `display.original_select_scene` | 0, 1 | 0 | the game folder's `clz` behind character select, not Hailstone's scene; next character select |
+| `display.select_scene` | hailstone, original, a folder of `select-scenes/` | hailstone | the scene behind character select; at once |
 | `display.horizon_hills` | 0, 1 | 1 | land round an outdoor zone past its edges (Horizon hills); modern only; viewer `--no-horizon` |
 | `display.relief` | 0, 1 | 1 | a texture pack's height maps drawn in relief (Ground Relief, "Relief"); modern only; switched at once; viewer `--no-relief` |
 | `display.zone_fog` | 0, 1 | 1 | fog bank on the ground past an outdoor zone's edge (Zone edge fog, Zone Edge Fog); modern only; viewer `--no-zone-fog` |

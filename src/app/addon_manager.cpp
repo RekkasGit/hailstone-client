@@ -336,9 +336,9 @@ std::string AddonManager::manifest_problem(const AddonManifest& m, std::uint32_t
         return m.name + " has no build for " + (env_.platform.empty() ? std::string("this system") : env_.platform);
     // Tools and upscalers request no host capabilities. UI packs use the separately disclosed full-interface
     // trust grant, rather than a script/plugin capability ceiling. A hosted add-on runs with its host's. An animation
-    // pack is data alone.
+    // pack and a scene are data alone.
     if (m.kind == AddonKind::Tool || m.kind == AddonKind::Upscaler || m.kind == AddonKind::Ui ||
-        m.kind == AddonKind::Hosted || m.kind == AddonKind::Animation) {
+        m.kind == AddonKind::Hosted || m.kind == AddonKind::Animation || m.kind == AddonKind::Scene) {
         if (caps) *caps = 0;
         if (!m.key && !env_.settings.allow_unsigned)
             return m.name + " is not signed, and hailstone.ini addons.allow_unsigned is off";

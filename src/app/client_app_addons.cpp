@@ -495,7 +495,7 @@ void ClientApp::update_addons() {
         // Repository requirements/blocks apply to all installed kinds. Local interfaces, tools and upscalers do
         // not run as scripts or plugins and do not borrow those capabilities or autorun rules.
         if (profile.empty() || kind == AddonKind::Tool || kind == AddonKind::Upscaler || kind == AddonKind::Ui ||
-            kind == AddonKind::Hosted || kind == AddonKind::Animation)
+            kind == AddonKind::Hosted || kind == AddonKind::Animation || kind == AddonKind::Scene)
             return {};
         for (const auto& s : server_addons_)
             if (s.kind == kind && s.name == name) return "This server has its own " + name + ": that one runs there.";

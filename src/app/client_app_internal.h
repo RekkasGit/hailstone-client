@@ -3266,6 +3266,7 @@ private:
     std::optional<game::WorldState> pre_game_world_; // the model player's world (one spawn, kModelPlayerId)
     bool pre_game_loaded_ = false;                   // the select scene is the loaded zone
     float pre_game_hour_ = 12.0f;                    // its time of day (assets::ZoneSceneLook)
+    bool select_scene_changed_ = false;              // display.select_scene was: update_pre_game loads it
     bool pre_game_failed_ = false;                   // it did not load: not tried again until the next connection
     bool pre_game_hidden_ = true;                    // no character selected: the actor hidden (OnProcessFrame)
     game::UserCamera pre_game_camera_;

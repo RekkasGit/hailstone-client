@@ -1243,6 +1243,22 @@ local function graphicsTab()
         end, "animation_pack")
     end)
   end
+  -- The scene behind character select (display.select_scene): Hailstone's, the original's, then each of select-scenes/.
+  local scene = API.settings.Option("select_scene")
+  if scene ~= nil then
+    section("Character Select", function()
+      row("Scene", "The scene behind character select and creation. Install more from Add-ons on the login screen.",
+        function()
+          local choices = API.settings.OptionChoices("select_scene")
+          if ui.BeginCombo("##select_scene", choices[scene + 1] or "Missing: Hailstone") then
+            for i, name in ipairs(choices) do
+              if ui.Selectable(name, i == scene + 1) then setOption("select_scene", i - 1) end
+            end
+            ui.EndCombo()
+          end
+        end, "select_scene")
+    end)
+  end
   if search == "" and ui.Button("Restore Default Graphics", 0, 0) then
     -- (anti-aliasing and the lighting mode stay as they are)
     setOption("view_distance", 6)
