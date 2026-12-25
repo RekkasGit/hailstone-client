@@ -151,6 +151,7 @@ struct AddonsStatus {
     std::string message;              // the last thing that happened, for the player
     bool message_error = false;
     std::uint32_t message_serial = 0; // changes with each message (the same words may come twice)
+    std::uint32_t looking_serial = 0; // the message_serial of the last "Looking at ..."
     std::vector<AddonStatus> addons;  // installed (and being installed), by name
     std::uint32_t serial = 0;         // changes with installed.txt (the ceilings change with it)
     std::optional<AddonIndex> index;  // the add-on index, fetched or cached (nullopt: none yet)
@@ -164,6 +165,8 @@ struct AddonsStatus {
     std::optional<ServerIndex> server_index;
     bool server_index_fetching = false;
     std::string server_index_error;
+    // The message is "Looking at ..." and that is over (its card is there): it is not shown any more.
+    bool looking_done() const { return !inspecting && message_serial != 0 && message_serial == looking_serial; }
 };
 
 class AddonManager {

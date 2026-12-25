@@ -438,6 +438,7 @@ void ClientApp::update_addons() {
         addons_message_serial_ = st.message_serial;
         v.status = {st.message, st.message_error};
     }
+    if (st.looking_done() && v.status.text == st.message) v.status = {}; // (not a message of the client's own)
     v.server = profile.empty() ? std::string() : login_view_.name;
     v.suggestions.clear();
     for (const AddonSuggestion& sg : suggestions_) {

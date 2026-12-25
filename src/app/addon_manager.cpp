@@ -474,7 +474,7 @@ void AddonManager::inspect_card(std::string link, std::optional<AddonExpect> exp
                           : for_server      ? "Looking at " + link + ", which " + needed_by + " requires..."
                                             : "Looking at " + link + ", which " + needed_by + " names...";
         status_.message_error = false;
-        ++status_.message_serial;
+        status_.looking_serial = ++status_.message_serial;
     }
     post([this, link = std::move(link), expect = std::move(expect), needed_by = std::move(needed_by), for_server,
           after_host] {

@@ -197,6 +197,7 @@ TEST_CASE("addon_manager: a link's manifest is the install card, and yes install
     const AddonsStatus s = h.inspect("https://github.com/owner/autoloot");
     REQUIRE_MESSAGE(s.offer, s.message);
     CHECK_FALSE(s.inspecting);
+    CHECK(s.looking_done()); // "Looking at ..." is not shown beside the card
     CHECK(s.offer->source == kRepo);
     CHECK(s.offer->page == "https://github.com/owner/autoloot");
     CHECK(s.offer->manifest.name == "autoloot");
