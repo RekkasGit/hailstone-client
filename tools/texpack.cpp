@@ -12,7 +12,8 @@
 //     its own look.
 //
 // <hash> is texture_content_hash of the game's file (assets/texture_overrides.h). The work is texpack/texpack.h's,
-// shared with the texture studio (tools/texstudio), which does all three steps itself without the PNGs between.
+// shared with Hailstone Texture Studio (projecthailstone/hailstone-texstudio), which does all three steps itself
+// without the PNGs between.
 
 #include <algorithm>
 #include <atomic>

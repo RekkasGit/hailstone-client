@@ -272,7 +272,8 @@ public:
 
     // Only these scripts of the UI's folder load, by their path in it ("tools/texstudio.lua"), instead of every *.lua
     // at its top: a program other than the client drawing its own screen in a pack's look, with the pack's lib/
-    // (tools/texstudio). Call before the first frame. Their dofile paths stay relative to the UI's folder.
+    // (Hailstone Texture Studio, projecthailstone/hailstone-texstudio). Call before the first frame. Their dofile
+    // paths stay relative to the UI's folder.
     void set_entry_scripts(std::vector<std::string> files);
 
     // More folders of windows besides the UI's own: a loaded plugin's ui/<pack>/ (app: plugin::UiBridge). Each
