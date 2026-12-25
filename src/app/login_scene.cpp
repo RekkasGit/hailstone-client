@@ -21,6 +21,7 @@ constexpr double kPrepareDelay = 0.25; // the option must stay wanted this long 
 
 struct LoginScenePrep::Job {
     GameDir game; // a copy: the files as they were when the login screen asked
+    std::string zone; // the scene whose character archives are prepared
     bool read_characters = false;
     bool luclin = false;
     std::uint32_t race = 0;
@@ -37,7 +38,7 @@ struct LoginScenePrep::Job {
 LoginScenePrep::~LoginScenePrep() { wait_ended(); }
 
 bool LoginScenePrep::start(const GameDir& game, bool read_characters, bool luclin, std::uint32_t race,
-                           std::uint8_t gender) {
+                           std::uint8_t gender, std::string_view zone) {
     drop();
     if (thread_.joinable()) {
         if (!running_->idle) return false;
@@ -45,11 +46,12 @@ bool LoginScenePrep::start(const GameDir& game, bool read_characters, bool lucli
     }
     auto job = std::make_shared<Job>();
     job->game = game;
+    job->zone = std::string(zone);
     job->read_characters = read_characters;
     job->luclin = luclin;
     job->race = race;
     job->gender = gender;
-    log::info("login scene: preparation begun");
+    log::info("login scene: preparation begun (characters for {})", job->zone);
     thread_ = std::thread([job] {
         const platform::CrashStack crash_stack; // a report even when the stack runs out
         platform::name_thread("login scene");
@@ -73,7 +75,7 @@ bool LoginScenePrep::start(const GameDir& game, bool read_characters, bool lucli
         if (ok && job->read_characters) {
             try {
                 assets::CharacterArchiveCache cache(job->luclin);
-                const auto library = cache.prepare(job->game, "clz");
+                const auto library = cache.prepare(job->game, job->zone);
                 if (library)
                     library->build_ahead(game::height_model_code(static_cast<std::int32_t>(job->race), job->gender));
                 result.characters = std::move(cache);
@@ -139,7 +141,7 @@ void LoginScenePrep::wait_ended() {
 
 LoginSceneStep LoginSceneGate::step(const LoginSceneWish& wish, bool ready, double now_seconds) {
     if (!wish.on) {
-        failed_server_.reset();
+        failed_.reset();
         standing_losses_ = 0;
         timer_armed_ = false;
         loading_ = false;
@@ -147,34 +149,38 @@ LoginSceneStep LoginSceneGate::step(const LoginSceneWish& wish, bool ready, doub
         state_ = State::Off;
         return LoginSceneStep::Drop;
     }
-    if (failed_server_ && wish.server != *failed_server_) {
-        failed_server_.reset();
+    const auto failed_key = std::make_pair(wish.server, wish.scene);
+    if (failed_ && failed_key != *failed_) {
+        failed_.reset();
         standing_losses_ = 0;
     }
+    const bool same = wish.server == server_ && wish.scene == scene_;
     const bool want = wish.on && wish.idle && wish.base_files && wish.has_look && wish.area &&
-                      !(failed_server_ && wish.server == *failed_server_);
+                      !(failed_ && failed_key == *failed_);
     switch (state_) {
     case State::Off:
         if (!want) {
             timer_armed_ = false;
             return LoginSceneStep::None;
         }
-        if (!timer_armed_ || timer_server_ != wish.server) {
+        if (!timer_armed_ || timer_server_ != wish.server || timer_scene_ != wish.scene) {
             timer_armed_ = true;
             timer_server_ = wish.server;
+            timer_scene_ = wish.scene;
             timer_since_ = now_seconds;
             return LoginSceneStep::None;
         }
         if (now_seconds - timer_since_ < kPrepareDelay) return LoginSceneStep::None;
-        if (server_ != wish.server) standing_losses_ = 0;
+        if (!same) standing_losses_ = 0;
         state_ = State::Preparing;
         server_ = wish.server;
+        scene_ = wish.scene;
         timer_armed_ = false;
         loading_ = false;
         return LoginSceneStep::Prepare;
     case State::Preparing:
-        if (!wish.idle || wish.server != server_) {
-            if (wish.server != server_) standing_losses_ = 0;
+        if (!wish.idle || !same) {
+            if (!same) standing_losses_ = 0;
             state_ = State::Off;
             loading_ = false;
             timer_armed_ = false;
@@ -187,8 +193,8 @@ LoginSceneStep LoginSceneGate::step(const LoginSceneWish& wish, bool ready, doub
         }
         return LoginSceneStep::None;
     case State::Loaded:
-        if (!wish.idle || wish.server != server_) {
-            if (wish.server != server_) standing_losses_ = 0;
+        if (!wish.idle || !same) {
+            if (!same) standing_losses_ = 0;
             state_ = State::Off;
             loading_ = false;
             timer_armed_ = false;
@@ -205,7 +211,7 @@ void LoginSceneGate::loaded(bool ok) {
         if (state_ != State::Off) state_ = State::Loaded;
         return;
     }
-    if (state_ == State::Preparing || state_ == State::Loaded) failed_server_ = server_;
+    if (state_ == State::Preparing || state_ == State::Loaded) failed_ = std::make_pair(server_, scene_);
     state_ = State::Off;
     timer_armed_ = false;
 }
@@ -219,7 +225,7 @@ void LoginSceneGate::device_lost(bool restart_requested, bool while_loading) {
         return;
     }
     if (while_loading) {
-        failed_server_ = server_;
+        failed_ = std::make_pair(server_, scene_);
         standing_losses_ = 0;
         state_ = State::Off;
         return;
@@ -229,7 +235,7 @@ void LoginSceneGate::device_lost(bool restart_requested, bool while_loading) {
         return;
     }
     ++standing_losses_;
-    if (standing_losses_ >= 2) failed_server_ = server_;
+    if (standing_losses_ >= 2) failed_ = std::make_pair(server_, scene_);
     state_ = State::Off;
 }
 
@@ -241,6 +247,13 @@ void LoginSceneGate::gone() {
 
 bool LoginSceneGate::shown(const LoginSceneWish& wish) const {
     return state_ == State::Loaded && wish.on && wish.idle && wish.has_look && wish.area;
+}
+
+bool LoginSceneGate::side(const LoginSceneWish& wish) const {
+    if (!wish.on || !wish.picked || wish.setup) return false;
+    if (!wish.has_look) return true;
+    if (!wish.base_files) return false;
+    return !(failed_ && failed_->first == wish.server && failed_->second == wish.scene);
 }
 
 bool LoginSceneGate::note(const LoginSceneWish& wish) {

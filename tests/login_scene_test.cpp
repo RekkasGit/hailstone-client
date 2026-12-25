@@ -3,6 +3,7 @@
 // character archives on its thread.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -10,17 +11,22 @@
 #include <filesystem>
 #include <fstream>
 #include <numbers>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #include <glm/glm.hpp>
 
 #include "app/login_scene.h"
+#include "app/login_scene_reach.h"
 #include "assets/character.h"
+#include "game/appearance.h"
 #include "core/game_dir.h"
 #include "game/login_scene_camera.h"
 #include "game/spawn_heights.h"
 #include "game/view_distance.h"
+#include "render/actor_draw.h"
 #include "render/camera.h"
 #include "game_files.h"
 #include "scratch_dir.h"
@@ -42,9 +48,9 @@ bool wait_prep_ready(const app::LoginScenePrep& prep) {
 }
 
 bool start_prep_soon(app::LoginScenePrep& prep, const GameDir& game, bool read_characters, bool luclin,
-                     std::uint32_t race, std::uint8_t gender) {
+                     std::uint32_t race, std::uint8_t gender, std::string_view zone = "clz") {
     const auto until = std::chrono::steady_clock::now() + kPatience;
-    while (!prep.start(game, read_characters, luclin, race, gender)) {
+    while (!prep.start(game, read_characters, luclin, race, gender, zone)) {
         if (std::chrono::steady_clock::now() > until) return false;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -60,6 +66,7 @@ app::LoginSceneWish full_wish() {
     w.area = true;
     w.picked = true;
     w.server = "server";
+    w.scene = "scene";
     return w;
 }
 
@@ -94,6 +101,7 @@ game::LoginCameraInput camera_input(float width, float height, const View& view)
     game::LoginCameraInput in;
     in.lo = {center.x - depth * 0.5f, center.y - width * 0.5f, center.z};
     in.hi = {center.x + depth * 0.5f, center.y + width * 0.5f, center.z + height};
+    in.middle = center;
     in.area = view.area;
     in.width = view.width;
     in.height = view.height;
@@ -128,6 +136,28 @@ void check_camera_fits(const game::LoginCameraInput& in, const game::LoginCamera
         CHECK(sy >= in.area.y0 + margin_y - eps);
         CHECK(sy <= in.area.y1 - margin_y + eps);
     }
+}
+
+glm::vec2 screen_position(const game::LoginCameraInput& in, const game::LoginCamera& cam, const glm::vec3& p) {
+    render::FlyCamera camera;
+    camera.position = cam.position;
+    camera.yaw = cam.yaw;
+    camera.pitch = cam.pitch;
+    camera.fov_units = cam.fov_units;
+    const glm::mat4 vp = camera.projection(in.width, in.height, 100000.0f) * camera.view();
+    const glm::vec4 clip = vp * glm::vec4(p, 1.0f);
+    REQUIRE(clip.w > 0.0f);
+    return {clip.x / clip.w * 0.5f + 0.5f, 0.5f - clip.y / clip.w * 0.5f};
+}
+
+// The leftmost screen x among the box's eight corners.
+float left_edge(const game::LoginCameraInput& in, const game::LoginCamera& cam) {
+    float out = 1.0f;
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec3 p{(i & 1) ? in.hi.x : in.lo.x, (i & 2) ? in.hi.y : in.lo.y, (i & 4) ? in.hi.z : in.lo.z};
+        out = std::min(out, screen_position(in, cam, p).x);
+    }
+    return out;
 }
 
 std::string height_line(std::uint32_t race, float male, float female) {
@@ -192,6 +222,101 @@ TEST_CASE("login scene camera: a tight max_distance grows the field of view, up 
     CHECK(capped.fov_units == doctest::Approx(160.0f));
 }
 
+TEST_CASE("login scene camera: the body middle stands on 50% unless the free area's edge holds it") {
+    const game::SceneArea area{584.0f / 1600.0f, 0.09111f, 0.99f, 0.98222f};
+    const float inner_left = area.x0 + 0.05f * (area.x1 - area.x0);
+    const float depth = 0.6f;
+    const auto side_box = [&](float width, float height) {
+        game::LoginCameraInput in;
+        in.lo = {-depth * 0.5f, -width * 0.5f, 0.0f};
+        in.hi = {depth * 0.5f, width * 0.5f, height};
+        in.middle = {0.0f, 0.0f, height * 0.5f};
+        in.area = area;
+        in.width = 1600;
+        in.height = 900;
+        in.min_distance = 1.0f;
+        in.max_distance = 200.0f;
+        return in;
+    };
+
+    // A narrow box (width 2, height 6): the middle stays on 50% and all of it is inside the margin.
+    {
+        const game::LoginCameraInput in = side_box(2.0f, 6.0f);
+        const game::LoginCamera cam = game::login_scene_camera(in);
+        CHECK(screen_position(in, cam, in.middle).x == doctest::Approx(0.5f).epsilon(0.002f));
+        check_camera_fits(in, cam);
+    }
+
+    // The width at which the box's left edge, with the middle on 50%, just meets the inner left edge.
+    const auto boundary_width = [&] {
+        float lo = 0.1f, hi = 100.0f;
+        for (int i = 0; i < 80; ++i) {
+            const float mid = (lo + hi) * 0.5f;
+            const game::LoginCameraInput in = side_box(mid, 6.0f);
+            const game::LoginCamera cam = game::login_scene_camera(in);
+            if (screen_position(in, cam, in.middle).x > 0.5f + 1e-6f) hi = mid;
+            else lo = mid;
+        }
+        return lo;
+    }();
+    {
+        const game::LoginCameraInput in = side_box(boundary_width * 0.99f, 6.0f);
+        const game::LoginCamera cam = game::login_scene_camera(in);
+        CHECK(screen_position(in, cam, in.middle).x == doctest::Approx(0.5f).epsilon(0.002f));
+        check_camera_fits(in, cam);
+    }
+    {
+        const game::LoginCameraInput in = side_box(boundary_width * 1.05f, 6.0f);
+        const game::LoginCamera cam = game::login_scene_camera(in);
+        CHECK(screen_position(in, cam, in.middle).x > 0.5f + 1e-3f);
+        CHECK(left_edge(in, cam) == doctest::Approx(inner_left).epsilon(0.002f));
+        check_camera_fits(in, cam);
+    }
+
+    // A skewed box (a weapon on one side): only the side that reaches the card holds the middle back.
+    {
+        game::LoginCameraInput in = side_box(1.0f, 6.0f);
+        in.lo.y = -4.0f; // the weapon reaches left, toward the card
+        in.hi.y = 1.0f;
+        const game::LoginCamera cam = game::login_scene_camera(in);
+        CHECK(screen_position(in, cam, in.middle).x > 0.5f + 2e-3f);
+        CHECK(left_edge(in, cam) == doctest::Approx(inner_left).epsilon(0.002f));
+        check_camera_fits(in, cam);
+    }
+    {
+        game::LoginCameraInput in = side_box(1.0f, 6.0f);
+        in.lo.y = -1.0f;
+        in.hi.y = 4.0f; // the weapon reaches right, away from the card
+        const game::LoginCamera cam = game::login_scene_camera(in);
+        CHECK(screen_position(in, cam, in.middle).x == doctest::Approx(0.5f).epsilon(0.002f));
+        CHECK(left_edge(in, cam) > inner_left + 0.01f);
+        check_camera_fits(in, cam);
+    }
+
+    // 1024x768 with the card left: the box always fits and the middle stands at 50% or further right.
+    {
+        const game::SceneArea small{474.0f / 1024.0f, kViews[1].area.y0, kViews[1].area.x1, kViews[1].area.y1};
+        for (float width : {2.0f, 4.0f, 7.0f}) {
+            for (float height : {3.0f, 6.0f, 10.0f}) {
+                CAPTURE(width);
+                CAPTURE(height);
+                game::LoginCameraInput in;
+                in.lo = {-depth * 0.5f, -width * 0.5f, 0.0f};
+                in.hi = {depth * 0.5f, width * 0.5f, height};
+                in.middle = {0.0f, 0.0f, height * 0.5f};
+                in.area = small;
+                in.width = 1024;
+                in.height = 768;
+                in.min_distance = 1.0f;
+                in.max_distance = 200.0f;
+                const game::LoginCamera cam = game::login_scene_camera(in);
+                check_camera_fits(in, cam);
+                CHECK(screen_position(in, cam, in.middle).x >= 0.5f - 2e-3f);
+            }
+        }
+    }
+}
+
 TEST_CASE("login scene gate: the option must stay wanted for 0.25 s on one server") {
     const auto wish = full_wish();
     app::LoginSceneGate gate;
@@ -236,6 +361,91 @@ TEST_CASE("login scene gate: the option must stay wanted for 0.25 s on one serve
     no_pick.picked = false;
     CHECK(unpicked.step(no_pick, true, 10.0) == app::LoginSceneStep::None);
     CHECK(unpicked.step(no_pick, true, 10.25) == app::LoginSceneStep::Prepare);
+}
+
+TEST_CASE("login scene gate: another scene drops, waits and prepares like another server") {
+    auto wish = full_wish();
+    wish.scene = "";
+    app::LoginSceneGate gate;
+    load_gate(gate, wish, 10.0);
+    auto other = wish;
+    other.scene = "original";
+    CHECK(gate.step(other, false, 12.0) == app::LoginSceneStep::Drop);
+    CHECK_FALSE(gate.shown(other));
+    CHECK(gate.step(other, false, 12.0) == app::LoginSceneStep::None);
+    CHECK(gate.step(other, false, 12.24) == app::LoginSceneStep::None);
+    CHECK(gate.step(other, false, 12.25) == app::LoginSceneStep::Prepare);
+}
+
+TEST_CASE("login scene gate: a failed scene is remembered per (server, scene)") {
+    auto a = full_wish();
+    a.scene = "a";
+    app::LoginSceneGate gate;
+    prepare_gate(gate, a, 10.0);
+    REQUIRE(gate.step(a, true, 11.0) == app::LoginSceneStep::Load);
+    gate.loaded(false);
+    // The same pair without anything else in between stays failed.
+    CHECK(gate.step(a, true, 12.0) == app::LoginSceneStep::None);
+    CHECK(gate.step(a, true, 13.0) == app::LoginSceneStep::None);
+    // Another scene of the same server may be prepared.
+    auto b = a;
+    b.scene = "b";
+    CHECK(gate.step(b, true, 14.0) == app::LoginSceneStep::None);
+    CHECK(gate.step(b, true, 14.25) == app::LoginSceneStep::Prepare);
+    // And another server's scene as well.
+    app::LoginSceneGate moved;
+    prepare_gate(moved, a, 10.0);
+    REQUIRE(moved.step(a, true, 11.0) == app::LoginSceneStep::Load);
+    moved.loaded(false);
+    auto other = a;
+    other.scene = "b";
+    CHECK(moved.step(other, true, 12.0) == app::LoginSceneStep::None);
+    CHECK(moved.step(other, true, 12.25) == app::LoginSceneStep::Prepare);
+    auto other_server = a;
+    other_server.server = "other";
+    CHECK(moved.step(other_server, true, 13.0) == app::LoginSceneStep::Drop);
+    CHECK(moved.step(other_server, true, 14.0) == app::LoginSceneStep::None);
+    CHECK(moved.step(other_server, true, 14.25) == app::LoginSceneStep::Prepare);
+}
+
+TEST_CASE("login scene gate: side is the login card on the left") {
+    const auto wish = full_wish();
+    app::LoginSceneGate gate;
+    CHECK(gate.side(wish));
+    auto w = wish;
+    w.on = false;
+    CHECK_FALSE(gate.side(w));
+    w = wish;
+    w.picked = false;
+    CHECK_FALSE(gate.side(w));
+    w = wish;
+    w.setup = true;
+    CHECK_FALSE(gate.side(w));
+    w = wish;
+    w.base_files = false;
+    CHECK_FALSE(gate.side(w));
+    w = wish;
+    w.has_look = false; // the note stays on the left
+    CHECK(gate.side(w));
+    w = wish;
+    w.idle = false; // busy keeps the card where it was
+    CHECK(gate.side(w));
+    // During preparing and loading the card is still at the left.
+    prepare_gate(gate, wish, 10.0);
+    CHECK(gate.side(wish));
+    REQUIRE(gate.step(wish, true, 10.25) == app::LoginSceneStep::Load);
+    CHECK(gate.side(wish));
+    gate.loaded(false);
+    CHECK_FALSE(gate.side(wish));
+    auto other_scene = wish;
+    other_scene.scene = "other";
+    CHECK(gate.side(other_scene));
+    auto other_server = wish;
+    other_server.server = "other";
+    CHECK(gate.side(other_server));
+    app::LoginSceneGate loaded;
+    load_gate(loaded, wish, 10.0);
+    CHECK(loaded.side(wish));
 }
 
 TEST_CASE("login scene gate: preparing drops when unwanted and loads when ready and wanted") {
@@ -465,7 +675,7 @@ TEST_CASE("login scene prep: prepares heights and characters on its thread, take
     CHECK_FALSE(prep.started());
     CHECK_FALSE(prep.ready());
     CHECK_FALSE(prep.take().heights);
-    REQUIRE(prep.start(game, true, false, 1, 0));
+    REQUIRE(prep.start(game, true, false, 1, 0, "clz"));
     CHECK(prep.started());
     REQUIRE(wait_prep_ready(prep));
     CHECK(prep.ready());
@@ -482,7 +692,7 @@ TEST_CASE("login scene prep: prepares heights and characters on its thread, take
 
     // Dropped while the thread reads, and started again once it has ended.
     app::LoginScenePrep dropping;
-    REQUIRE(dropping.start(game, false, false, 1, 0));
+    REQUIRE(dropping.start(game, false, false, 1, 0, "clz"));
     dropping.drop();
     CHECK_FALSE(dropping.started());
     CHECK_FALSE(dropping.ready());
@@ -497,7 +707,7 @@ TEST_CASE("login scene prep: prepares heights and characters on its thread, take
     // The destructor waits for the thread too.
     {
         app::LoginScenePrep scoped;
-        REQUIRE(scoped.start(game, true, false, 1, 0));
+        REQUIRE(scoped.start(game, true, false, 1, 0, "clz"));
     }
     CHECK(true);
 }
@@ -507,7 +717,7 @@ TEST_CASE("login scene prep: a missing or broken game folder never crashes the t
         test::ScratchDir dir("login_scene_empty");
         GameDir game(dir.path());
         app::LoginScenePrep prep;
-        REQUIRE(prep.start(game, true, false, 1, 0));
+        REQUIRE(prep.start(game, true, false, 1, 0, "clz"));
         REQUIRE(wait_prep_ready(prep));
         auto result = prep.take();
         REQUIRE(result.heights);
@@ -517,7 +727,7 @@ TEST_CASE("login scene prep: a missing or broken game folder never crashes the t
     SUBCASE("no folder at all") {
         GameDir empty;
         app::LoginScenePrep prep;
-        REQUIRE(prep.start(empty, true, false, 1, 0));
+        REQUIRE(prep.start(empty, true, false, 1, 0, "clz"));
         REQUIRE(wait_prep_ready(prep));
         auto result = prep.take();
         REQUIRE(result.heights);
@@ -530,7 +740,7 @@ TEST_CASE("login scene prep: a missing or broken game folder never crashes the t
         std::ofstream(dir.path() / "clz_chr.s3d", std::ios::binary) << garbage;
         GameDir game(dir.path());
         app::LoginScenePrep prep;
-        REQUIRE(prep.start(game, true, false, 1, 0));
+        REQUIRE(prep.start(game, true, false, 1, 0, "clz"));
         REQUIRE(wait_prep_ready(prep));
         auto result = prep.take();
         REQUIRE(result.heights);
@@ -542,7 +752,7 @@ TEST_CASE("login scene: every playable race and gender model's bounds fit the lo
           doctest::skip(!test::game_dir())) {
     const GameDir& game = *test::game_dir();
     app::LoginScenePrep prep;
-    REQUIRE(prep.start(game, true, false, 1, 0));
+    REQUIRE(prep.start(game, true, false, 1, 0, "clz"));
     REQUIRE(wait_prep_ready(prep));
     auto result = prep.take();
     REQUIRE(result.heights);
@@ -564,9 +774,29 @@ TEST_CASE("login scene: every playable race and gender model's bounds fit the lo
             CHECK(model->bounds_max.x > model->bounds_min.x);
             CHECK(model->bounds_max.y > model->bounds_min.y);
             CHECK(model->bounds_max.z > model->bounds_min.z);
+            game::Appearance look;
+            const auto dressed = library->dress(*model, look);
+            REQUIRE(dressed);
+            render::ActorDraw actor;
+            actor.model = model.get();
+            actor.scale = 1.0f;
+            const assets::AnimationClip* idle = model->clip("P01");
+            if (!idle) idle = model->clip("O01");
+            if (!idle) idle = model->clip("");
+            const auto reach = app::login_scene_reach(actor, *dressed, idle);
+            if (code == "OGM" || code == "HUM" || code == "TRM") {
+                REQUIRE(reach);
+                CHECK(reach->hi.y - reach->lo.y < model->bounds_max.y - model->bounds_min.y);
+            }
             game::LoginCameraInput in;
-            in.lo = model->bounds_min;
-            in.hi = model->bounds_max;
+            if (reach) {
+                in.lo = {reach->lo.x, reach->lo.y, model->bounds_min.z};
+                in.hi = {reach->hi.x, reach->hi.y, model->bounds_max.z};
+            } else {
+                in.lo = model->bounds_min;
+                in.hi = model->bounds_max;
+            }
+            in.middle = {0.0f, 0.0f, (in.lo.z + in.hi.z) * 0.5f};
             in.area = view.area;
             in.width = view.width;
             in.height = view.height;

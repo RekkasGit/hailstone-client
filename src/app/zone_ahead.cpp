@@ -43,6 +43,12 @@ bool ZoneAhead::ready() const {
     return job_->done;
 }
 
+bool ZoneAhead::failed() const {
+    if (!job_) return false;
+    std::lock_guard lock(job_->mutex);
+    return job_->done && job_->error != nullptr;
+}
+
 void ZoneAhead::wait_ended() {
     drop("wait ended");
     if (thread_.joinable()) thread_.join();

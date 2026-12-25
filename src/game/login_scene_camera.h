@@ -11,7 +11,8 @@ struct SceneArea {
     float x0, y0, x1, y1;
 };
 struct LoginCameraInput {
-    glm::vec3 lo, hi; // the model's box in the world
+    glm::vec3 lo, hi;   // the model's box in the world
+    glm::vec3 middle;   // the body's middle: the model root in x/y, the box's middle in z
     SceneArea area;
     int width, height;
     float min_distance, max_distance;

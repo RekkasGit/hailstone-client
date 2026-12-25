@@ -642,6 +642,7 @@ add_library(hailstone_engine STATIC
   src/app/navigator_env.cpp
   src/app/client_app_box.cpp
   src/app/login_scene.cpp
+  src/app/login_scene_reach.cpp
   src/app/login_token_session.cpp
   src/app/updater.cpp
   src/app/update_install.cpp
@@ -1798,6 +1799,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/login_launch_test.cpp
     tests/box_app_test.cpp
     tests/login_scene_test.cpp
+    tests/login_scene_reach_test.cpp
     tests/login_token_session_test.cpp
     tests/gpu_fallbacks_test.cpp
     tests/zone_light_pass_test.cpp

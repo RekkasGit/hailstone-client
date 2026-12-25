@@ -44,6 +44,8 @@ public:
     bool started() const { return job_ != nullptr; }
     // Whether the job has finished, with a result or with an error.
     bool ready() const;
+    // Whether the job has finished with an error (ready and the zone did not build).
+    bool failed() const;
     // Lets what is left go and joins the thread.
     void wait_ended();
     // The zone, waited for, when it is the one `now` would give; else it is dropped and this is null: the caller

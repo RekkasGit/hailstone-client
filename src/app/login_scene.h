@@ -9,7 +9,9 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 
 #include "assets/character.h"
 #include "core/game_dir.h"
@@ -30,8 +32,10 @@ public:
     };
 
     // False, and nothing starts, while a dropped one is still ending. Copies GameDir for the thread; an error is
-    // logged and leaves no characters in the result.
-    bool start(const GameDir& game, bool read_characters, bool luclin, std::uint32_t race, std::uint8_t gender);
+    // logged and leaves no characters in the result. The character archives are prepared for `zone`, the scene the
+    // load will use.
+    bool start(const GameDir& game, bool read_characters, bool luclin, std::uint32_t race, std::uint8_t gender,
+               std::string_view zone);
     bool started() const;
     // The job has finished, with a result or with an error.
     bool ready() const;
@@ -53,7 +57,10 @@ private:
 // is selected (for the "log in once" note).
 struct LoginSceneWish {
     bool on = false, idle = false, base_files = false, has_look = false, area = false, picked = false;
+    // first_start or transient: the card stays in the middle for the setup steps and a test login.
+    bool setup = false;
     std::string server;
+    std::string scene; // display.select_scene's raw value
 };
 enum class LoginSceneStep { None, Prepare, Load, Drop };
 
@@ -64,15 +71,21 @@ public:
     void device_lost(bool restart_requested, bool while_loading);
     void gone(); // gone: unloaded by someone else
     bool shown(const LoginSceneWish& wish) const;
+    // The login card stands at the left: the option is on, a row is picked, not the first-start setup or a test
+    // login, and either the character has no saved look yet (the note stays) or the scene may load for this
+    // (server, scene). Busy or not does not matter, so the card does not jump while a login runs.
+    bool side(const LoginSceneWish& wish) const;
     static bool note(const LoginSceneWish& wish);
 
 private:
     enum class State { Off, Preparing, Loaded };
     State state_ = State::Off;
     std::string server_;
-    std::optional<std::string> failed_server_;
+    std::string scene_;
+    std::optional<std::pair<std::string, std::string>> failed_; // the (server, scene) that failed
     bool timer_armed_ = false;
     std::string timer_server_;
+    std::string timer_scene_;
     double timer_since_ = 0.0;
     bool loading_ = false;
     int standing_losses_ = 0;

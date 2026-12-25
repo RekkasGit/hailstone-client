@@ -147,7 +147,9 @@ LoginCamera login_scene_camera(const LoginCameraInput& in) {
     double ox = 0.0;
     double oy = 0.0;
     if (final.depth_ok) {
-        ox = (final.lx + final.ux) * 0.5;
+        // Sideways: the middle of the body on 50% of the window width, as far as the free area lets it move.
+        const double wanted = glm::dot(glm::dvec3(in.middle) - center, basis.right);
+        ox = final.lx <= final.ux ? std::clamp(wanted, final.lx, final.ux) : (final.lx + final.ux) * 0.5;
         oy = (final.ly + final.uy) * 0.5;
     }
     const glm::dvec3 position = center + basis.right * ox + basis.up * oy - basis.forward * distance;

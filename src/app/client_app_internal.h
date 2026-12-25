@@ -213,6 +213,7 @@
 #include "app/zone_particles.h"
 #include "app/zone_ahead.h"
 #include "app/login_scene.h"
+#include "app/login_scene_reach.h"
 #include "app/character_look_model.h"
 #include "game/login_scene_camera.h"
 #include "app/zone_prepare.h"
@@ -1798,14 +1799,18 @@ private:
     // and framed for the picked character, dropped when the screen, the option or the server changes.
     void update_login_scene();
     void prepare_login_scene(const LoginSceneWish& wish);
+    void advance_login_scene_prepare();
     void load_login_scene(const LoginSceneWish& wish);
     void drop_login_scene();
     void update_login_camera();
     std::shared_ptr<const assets::CharacterModel> login_scene_model();
+    // The zone candidates for display.select_scene, in order; read only when a scene is wanted.
+    std::vector<std::string> pre_game_scene_zones() const;
     // Play from the login screen with the scene option on: the loading screen while the login runs (app/login_launch.h).
     void update_play_launching();
     void draw_play_loading_screen();
-    void load_pre_game_scene(const std::shared_ptr<const game::HeightTables>& heights = {});
+    void load_pre_game_scene(const std::vector<std::string>& zones,
+                             const std::shared_ptr<const game::HeightTables>& heights = {});
     void show_select_model();        // CCharacterListWnd::SelectCharacter's model (SetPlayerAppearanceFromPInfo)
     void sync_create_model();        // the client's own creation screen (no stock CharacterCreation): its choices
     void switch_model_player();      // CharSelect_SwitchPlayerModel's heights, floor and camera
@@ -3298,8 +3303,14 @@ private:
     // The login screen's scene: its preparing thread and gate, what it owns, and the picked row's parsed look.
     LoginScenePrep login_scene_prep_;
     LoginSceneGate login_scene_gate_;
-    bool login_scene_zone_ahead_ = false;   // its clz is being prepared by zone_ahead_
-    bool login_scene_loaded_ = false;       // its clz zone is loaded
+    std::vector<std::string> login_scene_zones_; // the scene candidates of the current preparation
+    std::size_t login_scene_zone_ = 0;           // the candidate zone_ahead_ holds, or last failed
+    bool login_scene_zone_pending_ = false;      // the candidate still has to start on zone_ahead_
+    bool login_scene_prep_pending_ = false;      // login_scene_prep_ still has to start
+    std::string login_scene_prep_zone_;          // the first candidate, whose archives are prepared
+    bool login_scene_preparing_ = false;         // between Prepare and Load/Drop
+    bool login_scene_zone_ahead_ = false;   // its scene is being prepared by zone_ahead_
+    bool login_scene_loaded_ = false;       // its scene zone is loaded
     bool login_scene_shown_ = false;        // the gate says it is drawn behind the card
     bool login_scene_loading_ = false;      // load_pre_game_scene / unload_zone is ours: the login music stays
     bool login_scene_load_in_progress_ = false; // the gate's Load was handed out and not yet answered
@@ -3307,6 +3318,10 @@ private:
     int login_scene_look_row_ = -2;
     std::string login_scene_look_text_;
     std::optional<CharacterLook> login_scene_look_;
+    // The standing pose's reach, found only when the character, look or model changes.
+    std::optional<LoginSceneReach> login_scene_reach_;
+    std::string login_scene_reach_key_;
+    std::shared_ptr<const assets::CharacterModel> login_scene_reach_model_;
     bool play_launching_ = false;           // Play with the option on: the loading screen stands in for the login screens
     bool play_world_missing_ = false;       // Play's world was not on the login server's list
     bool play_refused_ = false;             // the login server refused Play's world; its message waits

@@ -41,15 +41,20 @@ game::Spawn* ClientApp::model_player() {
     return it == pre_game_world_->spawns.end() ? nullptr : &it->second;
 }
 
-void ClientApp::load_pre_game_scene(const std::shared_ptr<const game::HeightTables>& heights) {
-    const core::profile::Zone timed("character select scene");
+std::vector<std::string> ClientApp::pre_game_scene_zones() const {
     // display.select_scene (assets/client_scene.h), a change: a scene of select-scenes/ (an add-on's or the player's),
     // else Hailstone's own, else the original's; the next one when a scene is missing or does not load.
     const std::string choice = config_.get_string("display.select_scene", "");
     const auto names = assets::select_scene_names(platform::select_scenes_dir());
     if (assets::select_scene_choice(choice, names) < 0)
         log::warn("character select: no scene \"{}\" in {}", choice, path_utf8(platform::select_scenes_dir()));
-    for (const auto& scene : assets::select_scene_zones(choice, names, assets::has_select_scene(), kCharSelectZone)) {
+    return assets::select_scene_zones(choice, names, assets::has_select_scene(), kCharSelectZone);
+}
+
+void ClientApp::load_pre_game_scene(const std::vector<std::string>& zones,
+                                    const std::shared_ptr<const game::HeightTables>& heights) {
+    const core::profile::Zone timed("character select scene");
+    for (const auto& scene : zones) {
         log::info("character select: loading the scene ({})", scene);
         load_zone(scene);
         if (!display_.can_build_scene()) {
@@ -261,7 +266,7 @@ void ClientApp::update_pre_game(float dt) {
         // A failed load is not retried every frame (each try rebuilds the renderers and reports the error again):
         // start_game, a new connection, tries again.
         if (pre_game_failed_) return;
-        load_pre_game_scene();
+        load_pre_game_scene(pre_game_scene_zones());
         if (display_.device_lost()) return;
         if (!pre_game_loaded_) {
             pre_game_failed_ = true;
