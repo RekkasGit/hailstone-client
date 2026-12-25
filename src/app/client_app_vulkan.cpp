@@ -29,7 +29,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
     // The last of Prepare after Wait (PerfUi::mark adds up): recording starts here.
     perf_ui_.mark(FramePhase::Prepare);
     if (!in_game && automation_) automation_->world_unavailable();
-    const bool scene = in_game || pre_game; // the world drawn: the zone, or character select's clz
+    const bool scene = in_game || pre_game; // the world drawn: the zone, or character select's scene
     // OP_CameraEffect's shake (game/camera_shake.h) for the image being drawn: the original adds it to the camera
     // it renders with (@0x796dd0), never to the game camera. It is taken off again before picking.
     const glm::vec3 unshaken_camera = camera_.position;

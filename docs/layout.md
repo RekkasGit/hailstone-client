@@ -39,6 +39,8 @@ hailstone/
                              "Zone flora"): default.txt for every outdoor classic zone, <zone>.txt for one, the
                              shared parts and climate families they include; replaced
                              by an update
+  scenes/select/             shipped: the scene behind character select and creation (docs/graphics.md "Character
+                             select scene"), made by tools/gen_select_scene.py; replaced by an update
   CHANGELOG.md               shipped: the release notes; the login screen's What's new shows this version's part
   ui/<pack>/                 UI packs (modern, gamepad), replaced by an update
   ui-addons/<addon>/ui/<pack>/  UI add-ons' interfaces (docs/addons.md "UI packs"), the add-on manager's; an update

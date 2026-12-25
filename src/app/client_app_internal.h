@@ -1776,7 +1776,8 @@ private:
     void set_zone_sky_model(std::uint8_t sky);
     void update_zone_post_effects(double now);
     // The scene behind character select and creation (app/client_app_pregame.cpp): CEverQuest::StartNetworkGame's
-    // zone 190 (clz) with the model player (the local player of GameState 1 / 2) at 0, 0 on the floor, noon, and the
+    // zone 190 (clz), or Hailstone's own scene, with the model player (the local player of GameState 1 / 2) at 0, 0
+    // on the floor, the scene's hour (noon in clz), and the
     // EQCamera_User of game/char_select_camera.h. update_pre_game loads it, keeps the model on the character selected
     // or being made and steps the camera; pre_game_scene() says whether the frame draws it.
     void update_pre_game(float dt);
@@ -3263,8 +3264,9 @@ private:
     float max_camera_distance_ = kMaxCameraDistance;
     render::FlyCamera camera_;
     std::optional<game::WorldState> pre_game_world_; // the model player's world (one spawn, kModelPlayerId)
-    bool pre_game_loaded_ = false;                   // clz is the loaded zone
-    bool pre_game_failed_ = false;                   // clz did not load: not tried again until the next connection
+    bool pre_game_loaded_ = false;                   // the select scene is the loaded zone
+    float pre_game_hour_ = 12.0f;                    // its time of day (assets::ZoneSceneLook)
+    bool pre_game_failed_ = false;                   // it did not load: not tried again until the next connection
     bool pre_game_hidden_ = true;                    // no character selected: the actor hidden (OnProcessFrame)
     game::UserCamera pre_game_camera_;
     double pre_game_step_ = 0.0;                     // the 50 ms camera step's clock

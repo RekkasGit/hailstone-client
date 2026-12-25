@@ -3572,7 +3572,8 @@ a wide filter. The option also works with shadows off, with only the lighting ch
   the zone's lights near the camera per pixel, never below a small floor, plus the ambient probe (below).
 - **Character select and creation**: modern lighting adds a key light (`game::char_select_key_light`): a warm,
   unshadowed point light on the camera's side, above the head and to the left, as far out as the race's camera.
-  Without it the model in clz's tree shade read nearly black. Not the original's (the sun alone).
+  Without it the model in clz's tree shade read nearly black. Not the original's (the sun alone). A scene of
+  Hailstone's own scales its colour (`key`, below).
 
 #### Modern lighting: baked colour in linear light
 
@@ -3951,6 +3952,26 @@ XT was reported gone with it. See [World rendering](unknowns.md#world-rendering)
   distance.
 
 Textures are decoded from sRGB in the shaders (after filtering, a small error accepted for now).
+
+## Character select scene
+
+A change: the original draws `clz` from the game folder behind character select and creation. Hailstone draws a scene of
+its own, `scenes/select/` beside the binary: a terrace on a mountain ledge at dusk, across a gorge from Hailstone Keep.
+The model, its height over the floor and the camera are the original's in either (`app/client_app_pregame.cpp`).
+`display.original_select_scene=1` asks for `clz`, which also shows when the folder is missing or does not load.
+
+- **Loading.** `assets::load_zone("hailstone_select")` reads the folder as a zone (`assets/client_scene.h`), so every
+  renderer, the collision and a lost device's recovery treat it as one. `scene.txt` lists the `.glb` models, what their
+  materials are, the placed models, flames and lights, and the hour, sky and fog; the header describes each line. The
+  land round the zone (Horizon hills) is not made for it.
+- **Making it.** `tools/gen_select_scene.py --materials DIR --fetch` makes all of the folder: the geometry from its own
+  code, the surfaces from Poly Haven photos (CC0, THIRD_PARTY.md). Change the script, not its output.
+- **Normal maps** have three channels (BC1): the shader reads an EQG normal map's blue as stored, so a two-channel one
+  turns the surface inside out.
+- **The paving** one sees lies 0.1 over the solid floor: the original's height rule holds the model a little above it.
+- **The classic lighting** has no dusk of its own for unbaked surfaces: it draws the scene at full light under its sky.
+- **Looking at it**: `--zone hailstone_select --lighting modern --time 17.95 --pos 14 0 4 --look 180 0` is about the
+  character select camera's view.
 
 ## Colour grade
 
@@ -5067,6 +5088,7 @@ labels.
 | `display.actor_lamps` | exact, fast | fast | zone lamps on characters: every lamp at every pixel, or the far lamps without a shadow summed once per character and frame, the near and shadowed ones per pixel (Character Lamp Light); applied at once; modern only; viewer `--actor-lamps` |
 | `display.shadow_keep` | 0, 1 | 1 | the sun cascades kept between frames, drawn when their picture changes ("Culling: kept sun cascades"; Keep Sun Shadows); from the next frame; viewer `--no-shadow-keep` |
 | `display.distance_blur` | 0, 1 | 1 | far distance's slight blur; modern only |
+| `display.original_select_scene` | 0, 1 | 0 | the game folder's `clz` behind character select, not Hailstone's scene; next character select |
 | `display.horizon_hills` | 0, 1 | 1 | land round an outdoor zone past its edges (Horizon hills); modern only; viewer `--no-horizon` |
 | `display.relief` | 0, 1 | 1 | a texture pack's height maps drawn in relief (Ground Relief, "Relief"); modern only; switched at once; viewer `--no-relief` |
 | `display.zone_fog` | 0, 1 | 1 | fog bank on the ground past an outdoor zone's edge (Zone edge fog, Zone Edge Fog); modern only; viewer `--no-zone-fog` |
