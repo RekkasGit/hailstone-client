@@ -117,7 +117,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         lap.mark("objects draw");
         // Where the characters go (rhi::Actors, drawn by the module): the target rings' depth copy and their place.
         const auto actors_begin = draws.size();
-        const bool actors = portable_actors_ && (in_game || pre_game_world_);
+        const bool actors = portable_actors_ && (in_game || pre_game);
         if (actors) {
             const auto& world = pre_game ? *pre_game_world_ : conn_->world();
             portable_actors_->set_actor_clip(game::actor_clip_distance(actor_clip_plane_, far_plane));

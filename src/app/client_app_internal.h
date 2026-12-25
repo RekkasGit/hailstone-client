@@ -212,6 +212,9 @@
 #include "app/spell_particles.h"
 #include "app/zone_particles.h"
 #include "app/zone_ahead.h"
+#include "app/login_scene.h"
+#include "app/character_look_model.h"
+#include "game/login_scene_camera.h"
 #include "app/zone_prepare.h"
 #include "app/switch_particles.h"
 #include "audio/audio_system.h"
@@ -402,6 +405,7 @@ public:
         // A fresh install with no saved server starts on the one the asset folder's eqhost.txt names.
         const std::filesystem::path eqhost = game_.find_base("eqhost.txt").value_or(std::filesystem::path());
         if (ui::load_login_settings(login_view_, config_, platform::servers_dir(), eqhost)) config_.save(config_path_);
+        login_view_.show_character = config_.get_bool("login.show_character", false);
         bool named_server = !opts_.server.empty() && ui::select_profile_named(login_view_, opts_.server);
         if (!opts_.server.empty() && !named_server)
             log::warn("--server {}: no saved server has this id or name", opts_.server);
@@ -1780,9 +1784,24 @@ private:
     // EQCamera_User of game/char_select_camera.h. update_pre_game loads it, keeps the model on the character selected
     // or being made and steps the camera; pre_game_scene() says whether the frame draws it.
     void update_pre_game(float dt);
-    bool pre_game_scene() const { return pre_game_loaded_ && pre_game_world_ && (screen_ == Screen::Characters || screen_ == Screen::Create); }
+    bool pre_game_scene() const {
+        return pre_game_loaded_ && pre_game_world_ &&
+               (screen_ == Screen::Characters || screen_ == Screen::Create ||
+                (screen_ == Screen::Login && login_scene_shown_));
+    }
     std::uint32_t pre_game_hidden_id() const { return pre_game_hidden_ ? kModelPlayerId : 0; }
-    void load_pre_game_scene();
+    // The login screen's scene (app/client_app_login_scene.cpp): prepared and loaded through LoginSceneGate, dressed
+    // and framed for the picked character, dropped when the screen, the option or the server changes.
+    void update_login_scene();
+    void prepare_login_scene(const LoginSceneWish& wish);
+    void load_login_scene(const LoginSceneWish& wish);
+    void drop_login_scene();
+    void update_login_camera();
+    std::shared_ptr<const assets::CharacterModel> login_scene_model();
+    // Play from the login screen with the scene option on: the loading screen while the login runs (app/login_launch.h).
+    void update_play_launching();
+    void draw_play_loading_screen();
+    void load_pre_game_scene(const std::shared_ptr<const game::HeightTables>& heights = {});
     void show_select_model();        // CCharacterListWnd::SelectCharacter's model (SetPlayerAppearanceFromPInfo)
     void sync_create_model();        // the client's own creation screen (no stock CharacterCreation): its choices
     void switch_model_player();      // CharSelect_SwitchPlayerModel's heights, floor and camera
@@ -2537,6 +2556,7 @@ private:
     std::filesystem::path picture_;
     Screen picture_screen_ = Screen::InGame;
     bool picture_behind_ = false; // picture_ goes beneath this frame's screen
+    bool redraw_screen_picture_ = false; // the login scene left after draw_ui: draw the picture again this frame
     std::mt19937 picture_rng_{std::random_device{}()};
     // The window's connection: its own login's, or (step 3d) an attached box's copy (BoxCopies::shown), shared with the
     // copy that feeds it; let go of before the copy goes back to the display's worker.
@@ -3266,6 +3286,21 @@ private:
     bool pre_game_loaded_ = false;                   // clz is the loaded zone
     bool pre_game_failed_ = false;                   // clz did not load: not tried again until the next connection
     bool pre_game_hidden_ = true;                    // no character selected: the actor hidden (OnProcessFrame)
+    // The login screen's scene: its preparing thread and gate, what it owns, and the picked row's parsed look.
+    LoginScenePrep login_scene_prep_;
+    LoginSceneGate login_scene_gate_;
+    bool login_scene_zone_ahead_ = false;   // its clz is being prepared by zone_ahead_
+    bool login_scene_loaded_ = false;       // its clz zone is loaded
+    bool login_scene_shown_ = false;        // the gate says it is drawn behind the card
+    bool login_scene_loading_ = false;      // load_pre_game_scene / unload_zone is ours: the login music stays
+    bool login_scene_load_in_progress_ = false; // the gate's Load was handed out and not yet answered
+    std::string login_scene_dressed_;       // the row and look the model shows ("" nothing yet)
+    int login_scene_look_row_ = -2;
+    std::string login_scene_look_text_;
+    std::optional<CharacterLook> login_scene_look_;
+    bool play_launching_ = false;           // Play with the option on: the loading screen stands in for the login screens
+    bool play_world_missing_ = false;       // Play's world was not on the login server's list
+    bool play_refused_ = false;             // the login server refused Play's world; its message waits
     game::UserCamera pre_game_camera_;
     double pre_game_step_ = 0.0;                     // the 50 ms camera step's clock
     float pre_game_saved_fov_ = 0.0f;                // the in-game camera's field of view, put back after

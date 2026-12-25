@@ -80,13 +80,14 @@ ZoneInputs ClientApp::zone_inputs(const std::string& zone) {
 }
 
 void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
+    const bool login_scene = login_scene_loading_;
     const core::profile::Zone timed("zone load");
     log_memory("zone load: before unload");
     unload_zone(gpu_reload);
     loaded_zone_name_ = short_name; // unload_zone clears it again, a failed load included
     daylight_fill_ = config_.get_bool("display.daylight_fill", ultra_preset()); // read here: drawn every frame
     if (audio_ && !gpu_reload) {
-        audio_->set_zone(short_name);
+        if (!login_scene) audio_->set_zone(short_name);
         sound_events_->reset();
     }
     // The old scene's wait can itself lose the device. Keep the new name for recover_device:
@@ -289,8 +290,9 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
     } catch (const std::exception& e) {
         // Missing or malformed zone files: stay connected without scenery.
         log::warn("cannot load zone {}: {}", short_name, e.what());
-        game_view_.chat.add(ui::ChatChannel::Error,
-                            "This zone's scenery cannot be loaded (" + short_name + "); spawns are still shown.");
+        if (!login_scene)
+            game_view_.chat.add(ui::ChatChannel::Error,
+                                "This zone's scenery cannot be loaded (" + short_name + "); spawns are still shown.");
         unload_zone(gpu_reload);
         if (!display_.can_build_scene()) {
             loaded_zone_name_ = short_name;
@@ -319,37 +321,38 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
     // Install once, when the item models for dropped items are known (or unavailable).
     world_objects_->set_zone(zone_ ? &*zone_ : nullptr, actor_library_);
     if (!display_.can_build_scene()) return;
-    if (const auto& z = conn_->zone_info()) {
-        game::ZoneFogInput fog;
-        fog.fog_enabled = z->zone_type != 0; // SetFog(ztype != 0, ...)
-        fog.fog_color = glm::vec3(z->fog_red[0], z->fog_green[0], z->fog_blue[0]) / 255.0f;
-        fog.fog_minclip = z->fog_minclip[0];
-        fog.fog_maxclip = z->fog_maxclip[0];
-        fog.minclip = z->minclip;
-        fog.maxclip = z->maxclip;
-        fog.fog_density = z->fog_density;
-        fog.time_type = z->time_type;
-        zone_fog_ = fog;
-        view_ = game::compute_view_distance(fog, opts_.clip_plane);
-        scene_fog_.set_zone(fog, z->sky != 0);
-        // The procedural sky's setting: SkyString2 (not sent), else zone_short_name2 (RealRender_World @0x49d237).
-        if (display_.portable()) load_precipitation();
-        else if (!render::build_for_device(display_, "WeatherRenderer precipitation", [&] { load_precipitation(); })) return;
-        sky_state_.set_sky(z->zone_short_name2.empty() ? z->zone_short_name : z->zone_short_name2);
-        player_light_.reset();
-        emitter_view_proj_.reset(); // the last zone's view: every actor counts as in view until a frame is drawn
-        camera_region_ = 0;
-        // The classic sky (sky.s3d). The time-of-day light follows the
-        // original's outdoor zone types 1, 2 and 5 (CDisplay_UpdateSunLighting).
-        // The sky itself does not: it is drawn whenever OP_NewZone's sky byte is
-        // set (with the Sky option on and SkyString2 or the zone's short name
-        // non-empty; SetFog and CDisplay_SetSkyEnabled @0x4b37c0);
-        // the time type is never read for it.
-        outdoor_light_ = z->time_type == 1 || z->time_type == 2 || z->time_type == 5;
-        time_type_ = z->time_type;
-        set_zone_sky_model(z->sky);
-        if (!display_.can_build_scene()) return;
-    }
+    if (conn_)
+        if (const auto& z = conn_->zone_info()) {
+            game::ZoneFogInput fog;
+            fog.fog_enabled = z->zone_type != 0; // SetFog(ztype != 0, ...)
+            fog.fog_color = glm::vec3(z->fog_red[0], z->fog_green[0], z->fog_blue[0]) / 255.0f;
+            fog.fog_minclip = z->fog_minclip[0];
+            fog.fog_maxclip = z->fog_maxclip[0];
+            fog.minclip = z->minclip;
+            fog.maxclip = z->maxclip;
+            fog.fog_density = z->fog_density;
+            fog.time_type = z->time_type;
+            zone_fog_ = fog;
+            view_ = game::compute_view_distance(fog, opts_.clip_plane);
+            scene_fog_.set_zone(fog, z->sky != 0);
+            // The procedural sky's setting: SkyString2 (not sent), else zone_short_name2 (RealRender_World @0x49d237).
+            if (display_.portable()) load_precipitation();
+            else if (!render::build_for_device(display_, "WeatherRenderer precipitation", [&] { load_precipitation(); })) return;
+            sky_state_.set_sky(z->zone_short_name2.empty() ? z->zone_short_name : z->zone_short_name2);
+            player_light_.reset();
+            emitter_view_proj_.reset(); // the last zone's view: every actor counts as in view until a frame is drawn
+            camera_region_ = 0;
+            // The classic sky (sky.s3d). The time-of-day light follows the
+            // original's outdoor zone types 1, 2 and 5 (CDisplay_UpdateSunLighting).
+            // The sky itself does not: it is drawn whenever OP_NewZone's sky byte is
+            // set (with the Sky option on and SkyString2 or the zone's short name
+            // non-empty; SetFog and CDisplay_SetSkyEnabled @0x4b37c0);
+            // the time type is never read for it.
+            outdoor_light_ = z->time_type == 1 || z->time_type == 2 || z->time_type == 5;
+            time_type_ = z->time_type;
+            set_zone_sky_model(z->sky);
+            if (!display_.can_build_scene()) return;
+        }
     if (loading_since_)
         zone_loaded_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - *loading_since_).count();
     // A retained scene or another instance must not answer for the current world.
@@ -603,6 +606,7 @@ void ClientApp::update_zone_settle() {
 }
 
 void ClientApp::unload_zone(bool gpu_reload) {
+    const bool was_login_scene = login_scene_loading_ || login_scene_loaded_;
     if (!gpu_reload) {
         staff_petition_open_ = false;
         staff_petition_window_ = {};
@@ -619,6 +623,13 @@ void ClientApp::unload_zone(bool gpu_reload) {
         ui_host_.model_player = nullptr;
         camera_.fov_units = pre_game_saved_fov_;
     }
+    if (was_login_scene) {
+        login_scene_loaded_ = false;
+        login_scene_shown_ = false;
+        login_view_.scene = false;
+        login_view_.scene_note = false;
+        login_scene_dressed_.clear();
+    }
     pre_game_world_.reset();
     environment_overrides_applied_.reset();
     missile_particle_cues_.clear(); // for the spell effects, made again after a lost device too
@@ -632,8 +643,9 @@ void ClientApp::unload_zone(bool gpu_reload) {
         haze_blend_.reset();
         // CEverQuest_ClearZoneWorldState @0x4939b0: Weather_StopEffect, EmitterSetRaining(0), EmitterSetWind(0). The
         // original's emitters fade out over their release time; set_zone("") cuts the loops at once during the load
-        // screen (a deliberate presentation choice, audio/audio_system.cpp).
-        if (audio_) audio_->set_zone("");
+        // screen (a deliberate presentation choice, audio/audio_system.cpp). The login screen's own scene leaves the
+        // login music playing.
+        if (audio_ && !was_login_scene) audio_->set_zone("");
     }
     if (zone_renderer_ || world_geometry_renderer_ || world_decal_renderer_) display_.wait_idle();
     world_geometry_renderer_.reset();

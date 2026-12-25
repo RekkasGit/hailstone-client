@@ -169,4 +169,10 @@ std::string listed_character(std::span<const std::string> listed, std::string_vi
     return {};
 }
 
+bool play_loading_screen(const PlayLoadingState& state) {
+    if (!state.option || !state.launching || !state.login_running) return false;
+    if (state.kick_offered || state.world_missing || state.refused) return false;
+    return state.on_login || state.on_servers;
+}
+
 } // namespace hailstone::app

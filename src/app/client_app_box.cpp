@@ -69,6 +69,7 @@ std::string join(const std::vector<std::string>& list) {
 } // namespace
 
 void ClientApp::start_box_set() {
+    drop_login_scene();
     ui::BoxSetsView& b = login_view_.box;
     const BoxSet* chosen = ui::selected_box_set(login_view_);
     if (!chosen || login_view_.box_launching || login_view_.busy) return;
@@ -1031,6 +1032,7 @@ void ClientApp::close_box_display() {
     if (!box_copies_) return;
     hide_box(); // (its connection let go of, before the copies go)
     if (!conn_ && zone_) unload_zone(); // (the zone kept for the next box shown: no box any more)
+    drop_login_scene(); // gate gone after the outside unload
     box_copies_.reset();
     remove_display_stream_later(box_display_dir_);
     box_display_lock_.release();
