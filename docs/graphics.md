@@ -156,7 +156,12 @@ the checks and the translation before the module's submit look up every run, par
 **Building it.** `HAILSTONE_RENDER_DX12` (on for Windows when `fxc` is found; `tools/docker/msvc_build.sh` insists on it). `cmake/D3D12Shaders.cmake` translates the compiled GLSL to HLSL
 with SPIRV-Cross (built for the host when `HAILSTONE_SPIRV_CROSS` names none, with one fault mended:
 `cmake/SpirvCrossArrayLoad.cmake`; with a SPIRV-Cross of your own, compile the GLSL with `glslc`) and compiles that with the Windows SDK's
-`fxc` (`HAILSTONE_FXC`; `tools/docker/fxc.sh` runs it under Wine). The shaders end up inside the module. FXC takes less than
+`fxc` (`HAILSTONE_FXC`; `tools/docker/fxc.sh` runs it under Wine). Where DXC is found (`HAILSTONE_DXC`: the
+Windows SDK's, or a native Linux build for the Wine build, which signs its output as the SDK's does), the zone's
+shaders are translated at shader model 6.0 and compiled to DXIL instead, all of the zone's pipelines together
+(Direct3D 12 takes no pipeline that mixes DXBC and DXIL). The module then needs shader model 6.0 and signed DXIL, and
+refuses the device without them, so the host falls back to Vulkan; the log says "DX12: the zone's shaders are DXIL".
+The shaders end up inside the module. FXC takes less than
 glslang does, so a change to a shared shader can pass on Linux and fail there: build the module after one. Each
 translation starts with a pragma that turns off FXC's X3557 and X3570 (`cmake/D3D12Warnings.cmake`): SPIRV-Cross's
 one-pass `do { } while (false)` blocks set them off in every shader. A pixel shader must take every output its

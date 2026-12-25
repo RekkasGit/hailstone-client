@@ -197,18 +197,34 @@ function(hailstone_dx12_shaders target)
                            -DHAILSTONE_MSAA_DEPTH=1)
   list(APPEND actor_entries "plate_vs plate_depth.vert vs_5_1" "plate_ps plate_depth_conventional.frag ps_5_1"
        "plate_ms_ps plate_depth_conventional_ms.frag ps_5_1")
+  # The zone's shaders through DXC where it is found (HAILSTONE_DXC: the Windows SDK's, or a native build on the
+  # machine that builds, which signs its output too): translated at shader model 6.0 and compiled to DXIL, every zone
+  # pipeline's shaders together (Direct3D 12 takes no pipeline that mixes DXBC and DXIL), under the same names
+  # (dxbc_zone_*), so the module's code is the same; it then asks for shader model 6.0 (HAILSTONE_ZONE_DXIL). FXC's
+  # code for zone.frag's heaviest paths took twice Vulkan's GPU time (docs/todo.md). SPIRV-Cross shifts literal ones
+  # (Wambig-lit-shift), as it means to.
+  if(HAILSTONE_DXC)
+    target_compile_definitions(${target} PRIVATE HAILSTONE_ZONE_DXIL=1)
+  endif()
   set(translated)
   foreach(entry IN LISTS actor_entries)
     string(STRIP "${entry}" entry)
     string(REPLACE " " ";" entry "${entry}")
     list(POP_FRONT entry pass stage profile)
     string(REPLACE "." "_" translation "${stage}")
+    set(model 51)
+    set(dxil OFF)
+    if(HAILSTONE_DXC AND pass MATCHES "^zone_")
+      set(dxil ON)
+      set(model 60)
+      string(APPEND translation "_sm6")
+    endif()
     set(source "${dir}/${translation}.hlsl")
     if(NOT translation IN_LIST translated)
       list(APPEND translated "${translation}")
       add_custom_command(OUTPUT "${source}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
-        COMMAND "${cross}" "${HAILSTONE_SHADER_OUT}/${stage}.spv" --hlsl --shader-model 51
+        COMMAND "${cross}" "${HAILSTONE_SHADER_OUT}/${stage}.spv" --hlsl --shader-model ${model}
                 --force-zero-initialized-variables --output "${source}"
         COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${source}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Warnings.cmake"
         DEPENDS "${HAILSTONE_SHADER_OUT}/${stage}.spv" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Warnings.cmake"
@@ -217,11 +233,23 @@ function(hailstone_dx12_shaders target)
         VERBATIM)
     endif()
     set(output "${dir}/${pass}.h")
-    add_custom_command(OUTPUT "${output}"
-      COMMAND "${HAILSTONE_FXC}" /nologo /T ${profile} /E main /O3 ${entry} /Vn dxbc_${pass} /Fh "${output}" "${source}"
-      DEPENDS "${source}" "${HAILSTONE_FXC}"
-      COMMENT "Converting ${pass} to Direct3D bytecode"
-      VERBATIM)
+    if(dxil)
+      string(REPLACE "_5_1" "_6_0" profile "${profile}")
+      string(REPLACE "/D" "-D" defines "${entry}")
+      add_custom_command(OUTPUT "${output}"
+        COMMAND "${HAILSTONE_DXC}" -nologo -T ${profile} -E main -O3 -Wno-ambig-lit-shift ${defines}
+                -Vn dxbc_${pass} -Fh "${output}" "${source}"
+        DEPENDS "${source}" "${HAILSTONE_DXC}"
+        COMMENT "Converting ${pass} to DXIL"
+        VERBATIM)
+    else()
+      add_custom_command(OUTPUT "${output}"
+        COMMAND "${HAILSTONE_FXC}" /nologo /T ${profile} /E main /O3 ${entry} /Vn dxbc_${pass} /Fh "${output}"
+                "${source}"
+        DEPENDS "${source}" "${HAILSTONE_FXC}"
+        COMMENT "Converting ${pass} to Direct3D bytecode"
+        VERBATIM)
+    endif()
     target_sources(${target} PRIVATE "${output}")
   endforeach()
   # The scene's own shaders: output, profile, entry point, then options. Water, fire and spells are long noise and march

@@ -1495,6 +1495,11 @@ if(WIN32)
   find_program(HAILSTONE_FXC NAMES fxc fxc.exe
     HINTS "$ENV{WindowsSdkVerBinPath}/x64" "$ENV{WindowsSdkVerBinPath}/arm64"
           "$ENV{WindowsSdkDir}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
+  # The zone's shaders through DXC where it is found (cmake/D3D12Shaders.cmake); a machine that builds for Windows
+  # from Linux can name its own (HAILSTONE_DXC, a native build signs its DXIL). Without it they stay FXC's.
+  find_program(HAILSTONE_DXC NAMES dxc dxc.exe
+    HINTS "$ENV{WindowsSdkVerBinPath}/x64" "$ENV{WindowsSdkVerBinPath}/arm64"
+          "$ENV{WindowsSdkDir}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
   set(dx12_default ON)
   if(NOT HAILSTONE_FXC)
     set(dx12_default OFF)

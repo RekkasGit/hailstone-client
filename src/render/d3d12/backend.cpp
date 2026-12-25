@@ -1151,6 +1151,15 @@ Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(opt
     }
     if (!device_)
         check(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device_)), "create D3D12 device");
+#ifdef HAILSTONE_ZONE_DXIL
+    // The zone's DXIL (zone_pipelines.inc): refused here, so the host falls back to Vulkan, not at the zone's first
+    // draw.
+    if (const char* why = zone_dxil_refusal(device_.Get())) fail(why);
+    if (log_) {
+        constexpr std::string_view text = "DX12: the zone's shaders are DXIL (DXC, shader model 6.0)";
+        log_(0, text.data(), text.size());
+    }
+#endif
     // The adapter the device was made on, for memory()'s budgets; without it memory() reports the module's own counts.
     if (FAILED(factory->EnumAdapterByLuid(device_->GetAdapterLuid(), IID_PPV_ARGS(&adapter_)))) adapter_.Reset();
     sun_depth_ = sun_depth_formats(device_.Get());

@@ -619,7 +619,10 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
       and its opaque pass faster (0.25 against 0.31), FXC's code for zone.frag's heaviest paths is the likelier cause:
       the DXC item below.
     - [ ] The zone's shaders through DXC at shader model 6: FXC's build of zone.frag still takes about 1.4 times
-      Vulkan's GPU cycles (after `HAILSTONE_FXC`).
+      Vulkan's GPU cycles (after `HAILSTONE_FXC`). Built so where DXC is found (`HAILSTONE_DXC`, the native Linux one
+      too, which signs): the zone's light pass 0.34 -> 0.26 ms (Vulkan's 0.16), its opaque pass the same (0.25), the
+      water the same (1.16 ms); the zone's pipelines take about 0.8 s more to make the first time, behind the loading
+      screen. Next: the rest of the module's shaders, if the characters' and objects' passes gain as the light did.
     - [x] Ground that reads its own detail layers (`render/ground_layers.h`, `zone.frag` `kGroundLayers`): the
       layers are no longer drawn over it (Jaggedpine's zone pass 0.94 -> 0.49 ms with Vulkan).
     - [x] Swaying plants' sun cascades drawn every few frames (`ShadowMotion::Sway`), at the wind's pace.
