@@ -250,7 +250,7 @@ TEST_CASE("UI packs (gamepad): Options > Display edits the particle sets, openin
 TEST_CASE("UI packs (gamepad): Options > Display has the frame caps, resolution, field of view, picture and graphics") {
     PackFixture f({{"options.section", "Display"}});
     f.options = {{"window_mode", 0}, {"resolution", 0}, {"renderer", 0}, {"max_fps", 0}, {"background_fps", 0}, {"fov", 63},
-                 {"font_face", 0}, {"spell_particles_self", 3}, {"brightness", 14}, {"contrast", 10}, {"gamma", 8},
+                 {"font_face", 0}, {"font_size", 100}, {"spell_particles_self", 3}, {"brightness", 14}, {"contrast", 10}, {"gamma", 8},
                  {"distance_blur", 1}, {"bloom", 10}, {"tonemap", 0}, {"exposure", 10}, {"upscaler", 0},
                  {"texture_studio", 1}};
     f.choices = {{"renderer", {"Vulkan", "OpenGL"}}, {"resolution", {"1280x720", "1920x1080"}}, {"font_face", {"Default", "Sans"}}};
@@ -276,6 +276,8 @@ TEST_CASE("UI packs (gamepad): Options > Display has the frame caps, resolution,
     CHECK(f.options["fov"] == -1);
     f.click_row("setting:font_face");
     CHECK(f.options["font_face"] == 1);
+    f.click_row("setting:font_size"); // A steps to the next size
+    CHECK(f.options["font_size"] == 110);
     f.wheel(-20); // (the last rows)
     f.click_row("setting:spell_particles_self");
     CHECK(f.options["spell_particles_self"] == 0); // (High wraps to Off)

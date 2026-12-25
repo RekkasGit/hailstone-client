@@ -365,6 +365,8 @@ Some keys stay in `hailstone.ini` whoever plays (`Config::is_shared_key`):
 - the computer's graphics tier: `display.gpu_tier`;
 - the HUD refresh rate: `ui.refresh_fps`, applied immediately in Options (docs/dev-ui.md "UI refresh rate"), and
   `ui.skip_unchanged_refreshes`;
+- the Font Size: `ui.font_size`, the text's size as a percent (100 when 0 or absent, held to 75 to 200), applied at once
+  (docs/dev-ui.md "Font size");
 - the player's accessibility options: `accessibility.*` (colour vision, con labels, minimum text size, screen effects;
   docs/dev-ui.md "Accessibility");
 - what is taken only at start: `display.renderer`, `display.msaa`, `display.upscaler`, `display.ray_light`, `ui.name`, `ui.scale`, `ui.cpp_windows`,

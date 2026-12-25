@@ -4,6 +4,10 @@
 - Character select and creation have a scene of Hailstone's own: a terrace in the mountains at dusk, across a gorge from Hailstone Keep. It ships with the client and replaces the one from your EverQuest folder. For the old one, pick Original as the character select scene in Options, or under More options on the login screen.
 - Add-ons can bring other scenes for character select. Install one from Add-ons, then pick it as the character select scene in Options. Making one: docs/addons.md, "Character select scenes".
 - Spell Info: on a multiclass server, the window also shows the level, skill and mana cost of spells from your other classes, with the same level as the spell book.
+- OpenGL (experimental), the browser build and Direct3D 12 (experimental): the sun's rays no longer sparkle over trees, walls and everything else they cross.
+- Rain and snow, with modern lighting: drops end at the characters they fall on, are faint in front of them and fade out close to the camera, so they no longer flash across you and the people round you.
+- Options has a Font Size (75 % to 200 %) that makes the text in every window larger or smaller at once, the browser build included. UI Scale still sizes the windows too.
+- Changing Minimum Text Size while playing now resizes all text at once, not only after a restart.
 - Scripts and macros: `${Spell[...].Category}` gives the category's name ("Heals", "Disciplines"), as in MacroQuest, instead of its number; `CategoryID` gives the number. E3Next's **Add from catalog** lists spells, discs and AAs by their categories' names again, and its checks on heal and discipline categories work.
 - Grass shimmers much less as it moves in the wind, most of all with the Cinematic rendering preset and SMAA. Under Cinematic it is also less dark.
 - The Ultra graphics preset now turns on the classic zone improvements below (from the next zone you load). To keep one off, set it to 0 in hailstone.ini.

@@ -335,6 +335,19 @@ local function fontRow()
   end, option = "font_face" }
 end
 
+-- The text's size in every window (ui.font_size, a percent), at once; a value of one's own steps to its neighbour.
+local FONT_SIZES = { 75, 80, 90, 100, 110, 125, 150, 175, 200 }
+local function fontSizeRow()
+  local v = API.settings.Option("font_size")
+  if v == nil then return nil end
+  return { "Font Size", v .. " %", function(dir)
+    local at, n = 0, #FONT_SIZES
+    for i, size in ipairs(FONT_SIZES) do if size <= v then at = i end end
+    if dir < 0 and FONT_SIZES[at] ~= v then at = at + 1 end
+    API.settings.SetOption("font_size", FONT_SIZES[(at - 1 + dir) % n + 1])
+  end, option = "font_size", tip = "The size of the text in every window. Takes effect at once. UI Scale sizes the windows too." }
+end
+
 -- Field of view, 45..120 degrees; A puts back the original's (below 0: its 90 units, 63 degrees).
 local function fovRow()
   local v = API.settings.Option("fov")
@@ -984,6 +997,7 @@ local PAGES = {
       -- below 0 the original's field of view (63 degrees): A puts it back
       fovRow(),
       fontRow(),
+      fontSizeRow(),
       detectGraphicsRow(),
       optionRow("Shadows", "shadows", { "Off", "Low", "Medium", "High" }),
       optionRow("Point light shadows", "light_shadows", { "Off", "1", "2", "3", "4", "5", "6", "7", "8" }),
@@ -1346,6 +1360,12 @@ ui.window("Options", function()
           T.unfont()
         end
         local lw = T.textIn(labelLeft, labelTop, labelRight, ry1, r[1], r.disabled and C.dim or C.text, 0)
+        if r.tip and ui.IsItemHovered() and ui.BeginTooltip() then
+          ui.PushTextWrapPos(T.px(500))
+          ui.TextWrapped(r.tip)
+          ui.PopTextWrapPos()
+          ui.EndTooltip()
+        end
         if r.ext then -- a Hailstone extension, not an original setting
           T.font(18)
           T.textIn(rx0 + T.px(30) + lw, ry0, rx0 + cw * 0.5, ry1, EXT_TAG, C.dim, 0)

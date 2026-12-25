@@ -1759,8 +1759,23 @@ Submenus open beside the row that opened them. They start on the right, switch s
 
 Game fonts are built at the display's content scale (or `--ui-scale`), and the packs lay out at that scale (`ui.GetIO().uiScale`). Sizes stored in the UI ini stay unscaled. `ui.GetIO()` returns the same read-only table every call (one per Lua state), with that frame's values; a write raises an error.
 
-`ui.GetIO().fontRevision` changes when the font atlas is rebuilt or the minimum text size changes. Include it when
+`ui.GetIO().fontRevision` changes when the font atlas is rebuilt, the minimum text size or the Font Size changes. Include it when
 caching text measurements or clipping, since changing the face can change glyph widths at the same scale.
+
+#### Font size
+
+Options' Font Size (`hs.Option("font_size")`, `ui.font_size` in `hailstone.ini`, shared by every character) is a
+percent of the text's size: 100 when 0 or absent, held to 75..200. It takes effect from the next frame
+(`ImGuiLayer::set_text_scale`) and, unlike the UI scale, leaves window sizes alone, so large text can be clipped or
+crowded in a window laid out for the default.
+
+- The UI, chat, chat tab face, built-in and bundled Roboto fonts (with their icons) are built at it. The name plates'
+  font keeps its own size setting.
+- A fixed design size is multiplied once where it is applied: `ui.PushFont`'s px, the chat tabs' labels, chat
+  bubbles and the map. The chat font numbers (`/chatfontsize`, `ui.ChatFontSize`) do not change.
+- `ui.DrawText`'s size is real pixels and is drawn as given: a size measured from text already has the Font Size in
+  it. A script passing a fixed one multiplies it by `ui.GetIO().textScale`, as Modern's buff trays and hotbar tiles do.
+- A headless box builds the display's fonts, so it follows the display's Font Size (`UiSetup.text_scale`).
 
 #### Window places
 
@@ -1838,7 +1853,7 @@ asking for a repaint for its next update, so having it open does not keep the HU
 requests show as timed requests, about two a second. **Update every refresh** draws it every time instead.
 `/debug_hudstats` prints the same, once, in chat and the log, and draws nothing: the clean measure.
 
-**GPU passes.** The "GPU passes" table shows each pass's time, averaged the same way, with the total: sun cascades, cover and water maps, light cubes, sky, zone, objects, characters, translucent, AO, bloom, post, UI and frame generation. With the Direct3D 12 renderer the module times its own passes the same way (`rhi::GpuPasses`, `Frame::gpu_passes`, while the window is open), named as Vulkan's where the work is the same ("sun shadows", "zone", "actors", "flora", "ambient occlusion", "bloom", "UI") and by its own where it differs: "reflection", "scene draws" (the frame's `rhi::Draw`s between the module's own passes), "water, translucent draws", "temporal resolve" and "post (sun shafts, fog, grade)", which marches the shafts and the zone's fog over the full-size depth. `/debug_perfdump` writes them under "GPU passes" while the window is open, with either renderer.
+**GPU passes.** The "GPU passes" table shows each pass's time, averaged the same way, with the total: sun cascades, cover and water maps, light cubes, sky, zone, objects, characters, translucent, AO, bloom, post, UI and frame generation. With the Direct3D 12 renderer the module times its own passes the same way (`rhi::GpuPasses`, `Frame::gpu_passes`, while the window is open), named as Vulkan's where the work is the same ("sun shadows", "zone", "actors", "flora", "ambient occlusion", "bloom", "UI") and by its own where it differs: "reflection", "scene draws" (the frame's `rhi::Draw`s between the module's own passes), "water, translucent draws", "temporal resolve" and "post (fog, grade)", which marches the zone's fog over the full-size depth. `/debug_perfdump` writes them under "GPU passes" while the window is open, with either renderer.
 
 - Each is timed between `VkContext::gpu_mark` timestamps (`render/gpu_timer.h`), written only while the window is open and read back a frame or two late, so nothing waits on the GPU.
 - With `display.parallel_record` each mark in the scene is a timestamp in a secondary buffer of its own, executed between the draws before and after it, so the scene keeps its per-pass rows. "opaque resolve, copies" is the translucent split's resolve and copies; "scene end (resolve)" the scene's last resolve.

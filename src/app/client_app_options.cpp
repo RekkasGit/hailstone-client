@@ -2,6 +2,7 @@
 // frame settings (window mode, resolution, vertical sync, frame caps, field of view, UI scale).
 
 #include "app/client_app_internal.h"
+#include "ui/text_floor.h"
 #include <algorithm>
 #include <limits>
 #include "app/connection_settings.h"
@@ -418,6 +419,11 @@ void ClientApp::apply_font_face() {
     ui_.set_font_face(files.regular, files.bold);
 }
 
+void ClientApp::apply_font_size() {
+    const int percent = ui::clamp_font_size_percent(config_.get_int("ui.font_size", ui::kFontSizeDefault));
+    ui_.set_text_scale(static_cast<float>(percent) / 100.0f);
+}
+
 void ClientApp::apply_accessibility() {
     game::set_accessibility(accessibility_);
     ui_.set_min_text_size(static_cast<float>(accessibility_.min_text_size));
@@ -649,6 +655,7 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
             if (game::same_no_case(choices[i], sound)) return static_cast<int>(i);
         return -1;
     }
+    if (o == "font_size") return ui::clamp_font_size_percent(config_.get_int("ui.font_size", ui::kFontSizeDefault));
     if (o == "font_face") {
         // The face's place in option_choices("font_face"): 0 the default, -1 one not in the list.
         std::string face = config_.get_string("ui.font_face", "");
@@ -826,6 +833,12 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         config_.set("ui.font_face", v == 0 ? std::string() : choices[static_cast<std::size_t>(v)]);
         save_config_soon();
         apply_font_face();
+        return;
+    }
+    if (o == "font_size") {
+        config_.set_int("ui.font_size", ui::clamp_font_size_percent(v));
+        save_config_soon();
+        apply_font_size();
         return;
     }
     if (o == "offer_layout_copy") {
@@ -1250,6 +1263,7 @@ void ClientApp::apply_settings() {
     viewport_.reset();
     if (auto text = config_.get("display.viewport")) viewport_ = game::parse_viewport(*text);
     apply_font_face();
+    apply_font_size();
     plate_style_ = game::load_plate_style(config_);
     qol_ = game::load_qol_options(config_);
     apply_plate_font();
