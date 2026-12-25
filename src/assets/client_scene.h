@@ -1,12 +1,13 @@
 #pragma once
 
-// A scene that ships with Hailstone (docs/graphics.md "Character select scene"): a folder under scenes/ beside the
-// binary, loaded as a zone so that every renderer, the collision and a lost device's recovery treat it as one. The
-// scene behind character select and creation is one; the original's is the game folder's clz.
+// A scene behind character select and creation (docs/graphics.md "Character select scene"): a folder, loaded as a zone
+// so that every renderer, the collision and a lost device's recovery treat it as one. Hailstone's own ships in
+// scenes/select beside the binary; a scene add-on's, or one the player made, is in select-scenes/<name>/ in the data
+// folder. The original's is the game folder's clz.
 //
 // The folder holds scene.txt, the .glb models it names (assets/gltf_mesh.h) and their .dds textures. scene.txt is a
 // line per item, '#' comments, positions in the zone's frame (Z up):
-//   scene <file.glb>                          geometry in world coordinates (at least one)
+//   scene <file.glb>                          geometry in world coordinates (at least one, each file once)
 //   place <file.glb> <x y z> <scale> <turn>   a model placed, turned `turn` degrees about Z; its material names are
 //                                             its own
 //   material <name> bump <normal.dds>         a normal map
@@ -37,8 +38,14 @@
 
 namespace hailstone::assets {
 
-// The name load_zone takes for the scene behind character select (scenes/select). No server's zone has it.
+// The name load_zone takes for Hailstone's own scene behind character select (scenes/select); one of select-scenes/ is
+// this, '_' and its folder's name in lower case. No server's zone has such a name.
 inline constexpr std::string_view kSelectSceneZone = "hailstone_select";
+
+// hailstone.ini display.select_scene: Hailstone's own scene (also when empty), the game folder's, or a folder of
+// select-scenes/. No folder there may take the first two's names.
+inline constexpr std::string_view kSelectSceneHailstone = "hailstone";
+inline constexpr std::string_view kSelectSceneOriginal = "original";
 
 struct ClientSceneFile {
     struct Placed {
@@ -71,7 +78,24 @@ std::optional<ClientSceneFile> parse_client_scene(std::string_view text, std::st
 // The scene in `folder` as a zone called `name`. Throws std::runtime_error when a file is missing or malformed.
 Zone load_client_scene(const std::filesystem::path& folder, std::string_view name, const ZoneLoadCancel& cancel = {});
 
-// Whether scenes/select is there (an installation may lack it: character select then shows the game's clz).
+// Whether a scene may have the name: an add-on's (core/addon_manifest.h addon_name_ok), and not one display.select_scene
+// means something else by.
+bool select_scene_name_ok(std::string_view name);
+// The scenes of `folder` (select-scenes/), sorted: each folder of such a name that holds a scene.txt.
+std::vector<std::string> select_scene_names(const std::filesystem::path& folder);
+// The Options windows' choice: 0 Hailstone's, 1 the original's, then `names`; -1 a scene that is not there.
+int select_scene_choice(std::string_view value, const std::vector<std::string>& names);
+// display.select_scene for a choice; nullopt out of range.
+std::optional<std::string> select_scene_value(int choice, const std::vector<std::string>& names);
+// The zones to try for display.select_scene, first first: the chosen scene, Hailstone's own when `shipped` (an
+// installation may lack it), and `original`, the game folder's.
+std::vector<std::string> select_scene_zones(std::string_view value, const std::vector<std::string>& names, bool shipped,
+                                            std::string_view original);
+// The folder of the scene load_zone knows as `zone` (lower case), empty for any other zone. One of select-scenes/
+// (`folder`) is found in any case.
+std::filesystem::path select_scene_folder(std::string_view zone, const std::filesystem::path& folder);
+
+// Whether scenes/select is there.
 bool has_select_scene();
 
 } // namespace hailstone::assets

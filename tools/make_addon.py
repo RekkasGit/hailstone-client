@@ -12,7 +12,8 @@ and is one folder for any platform (--dir: .NET assemblies and data), one for ea
 libraries too), or both; a plugin offers a slot with --hosts, and brings libraries of its own besides its one (a
 runtime it loads itself) in a folder named with --bundles. An animation pack is one folder for any platform, with
 each model's clips (<CODE>.glb, or <CODE>.hsglb sealed by hailstone_sign seal-pack, whose key goes in with
---pack-key) and manifests (<CODE>.ini) at the top. Upload everything in --out to a GitHub release of the add-on's repository: the client finds the manifest as the newest
+--pack-key) and manifests (<CODE>.ini) at the top. A scene (behind character select) is one folder for any platform,
+with scene.txt and the .glb and .dds files it names at the top. Upload everything in --out to a GitHub release of the add-on's repository: the client finds the manifest as the newest
 release's asset and the packages beside it.
 
 usage:
@@ -34,6 +35,7 @@ usage:
   build/hailstone_sign seal-pack pack.key animations/mypack sealed/mypack       (an animation pack, sealed)
   tools/make_addon.py --name mypack --kind animation --version 1.0.0 --pack-key pack.key \
       --dir sealed/mypack --out release/
+  tools/make_addon.py --name harbour --kind scene --version 1.0.0 --dir select-scenes/harbour --out release/
 
 Optional: --author, --description, --notes (the release's page), --min-client (the oldest Hailstone it needs), a
 script's or plugin's --required-tlos and --suggested-tlos (left out: a warning, and the client shows them as unknown),
@@ -223,6 +225,17 @@ def check(name, kind, files, platform, folder=None, bundles=()):
         if not clips:
             sys.exit(f"{folder}: no clips (<CODE>.glb or <CODE>.hsglb)")
         return sealed
+
+    if kind == "scene":
+        # app/addon_install.cpp unpack_scene, which also loads the scene
+        if name.lower() in ("hailstone", "original"):
+            sys.exit(f"{name}: display.select_scene has its own meaning for it; pick another name")
+        for f in files:
+            if f not in NOTICES and not (f == "scene.txt" or re.fullmatch(r"[^/A-Z]+\.(glb|dds)", f)):
+                sys.exit(f"{f}: expected scene.txt, .glb and .dds files in lower case at the top, or a notice")
+        if "scene.txt" not in files:
+            sys.exit(f"{folder}: no scene.txt")
+        return
 
     if kind == "ui":
         packs, manifests = {}, set()
@@ -420,7 +433,7 @@ def argument_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--name", required=True)
     ap.add_argument("--kind", required=True,
-                    choices=["script", "plugin", "tool", "upscaler", "ui", "hosted", "animation"])
+                    choices=["script", "plugin", "tool", "upscaler", "ui", "hosted", "animation", "scene"])
     ap.add_argument("--pack-key", help="an animation pack's key for its sealed files: 64 hex digits, or the file "
                     "hailstone_sign pack-key made")
     ap.add_argument("--version", required=True)
@@ -438,7 +451,7 @@ def argument_parser():
     ap.add_argument("--bundles", action="append", default=[],
                     help="a plugin's FOLDER=managed,native: a folder of its package holding libraries besides its own "
                          "(a runtime it loads itself), once for each")
-    ap.add_argument("--dir", help="a script's, UI package's or hosted add-on's folder for any platform")
+    ap.add_argument("--dir", help="a script's, UI package's, animation pack's, scene's or hosted add-on's folder for any platform")
     ap.add_argument("--platform", action="append", default=[], help="a plugin's, a tool's or an upscaler's PLATFORM=FOLDER, once for each")
     ap.add_argument("--author", default="")
     ap.add_argument("--description", default="")
@@ -460,7 +473,7 @@ def main():
         if not VERSION.match(v):
             sys.exit(f"{v}: not a version (1.2.3, 1.2.3-beta.1)")
     caps = [c.strip().lower() for c in a.caps.replace(" ", ",").split(",") if c.strip() and c.strip() != "none"]
-    if a.kind in ("tool", "ui", "hosted", "animation"):
+    if a.kind in ("tool", "ui", "hosted", "animation", "scene"):
         if caps:
             sys.exit(f"--caps: a {a.kind} package asks for none")
     elif a.kind == "upscaler":
@@ -541,7 +554,7 @@ def main():
             sys.exit("--removal-reason: a reason is required")
 
     builds = []  # (platform, folder)
-    if a.kind in ("script", "ui", "animation"):
+    if a.kind in ("script", "ui", "animation", "scene"):
         if not a.dir or a.platform:
             sys.exit(f"a {a.kind} takes --dir (and no --platform)")
         builds.append(("any", a.dir))
