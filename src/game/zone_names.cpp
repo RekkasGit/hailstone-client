@@ -118,6 +118,8 @@ std::uint32_t zone_expansion(std::uint32_t zone_id) {
     return z ? z->expansion : 0;
 }
 
+bool is_luclin_zone(std::uint32_t zone_id) { return zone_expansion(zone_id) == 3; }
+
 bool is_newbie_zone(std::uint32_t zone_id) {
     if (zone_id > 1000) zone_id &= 0x7fff;
     return (zone_flags(zone_id) & 0x2) != 0;

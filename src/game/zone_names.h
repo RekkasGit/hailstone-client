@@ -18,6 +18,9 @@ std::uint32_t zone_flags(std::uint32_t zone_id);
 // EQWorldData::ExpansionZone @0x7dc510: the zone's expansion (EQZoneInfo +8; 6 for the Lost Dungeons of Norrath
 // adventures), 0 for unknown ids (ids above 1000 masked with 0x7fff).
 std::uint32_t zone_expansion(std::uint32_t zone_id);
+// Whether the zone is on Luclin (expansion 3), where the sun does not move and nobody can tell the game time (/time
+// @0x5207a0).
+bool is_luclin_zone(std::uint32_t zone_id);
 // EQWorldData::IsNewbieZone @0x7dc550: flag 0x2 (ids above 1000 masked with 0x7fff).
 bool is_newbie_zone(std::uint32_t zone_id);
 

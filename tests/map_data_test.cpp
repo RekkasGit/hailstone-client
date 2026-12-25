@@ -453,4 +453,11 @@ TEST_CASE("EQWorldData::ExpansionZone: EQZoneInfo +8 of the zone table") {
     CHECK(zone_expansion(77) == 0);       // arena: its classic row, not the LDoN one
     CHECK(zone_expansion(229 | 0x8000) == 6);
     CHECK(zone_expansion(65000) == 0);
+    CHECK(is_luclin_zone(150));           // shadowhaven
+    CHECK(is_luclin_zone(152));           // nexus
+    CHECK(is_luclin_zone(179));           // akheva
+    CHECK_FALSE(is_luclin_zone(2));       // qeynos2
+    CHECK_FALSE(is_luclin_zone(120));     // westwastes (Velious)
+    CHECK_FALSE(is_luclin_zone(202));     // poknowledge (the Planes of Power)
+    CHECK_FALSE(is_luclin_zone(0));
 }
