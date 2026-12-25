@@ -7,6 +7,7 @@
 #include <future>
 #include <exception>
 
+#include "app/overlay_sight.h"
 #include "app/chat_channel.h"
 #include "app/client_restart.h"
 #include "app/updater.h"
@@ -2314,14 +2315,10 @@ private:
     game::NameplateCanvasOwner native_nameplate_owner_ = 0;
     ChatBubbleFeed chat_bubbles_;
     ChatBubbleRenderer chat_bubble_renderer_;
-    struct OverlaySight {
-        std::uint64_t incarnation = 0, checked_ms = 0;
-        std::uint32_t revision = 0;
-        glm::vec3 camera{0.0f}, head{0.0f};
-        bool visible = false;
-    };
+    // Plates' and bubbles' line of sight (app/overlay_sight.h), its rays capped a frame (begun in draw_nameplates).
     std::array<OverlaySight, ChatBubbleFeed::capacity> chat_bubble_sight_{};
     std::array<OverlaySight, 512> plate_sight_{};
+    mutable OverlaySightBudget sight_budget_;
     bool visible_head(OverlaySight& sight, const game::Spawn& spawn, glm::vec3 head, std::uint64_t time) const;
     bool chat_bubble_press_ = false;
     // The scene's draws recorded on the worker threads (render/scene_recorder.h; display.parallel_record), made in

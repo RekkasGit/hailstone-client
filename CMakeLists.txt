@@ -1793,6 +1793,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/login_token_session_test.cpp
     tests/gpu_fallbacks_test.cpp
     tests/heap_ranges_test.cpp
+    tests/overlay_sight_test.cpp
     tests/zone_light_pass_test.cpp
     tests/debug_labels_test.cpp
     tests/gpu_requirements_test.cpp

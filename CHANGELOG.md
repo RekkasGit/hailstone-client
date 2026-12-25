@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Direct3D 12 (experimental): walking through a crowd no longer makes a 5 ms frame now and then: the names' checks of what hides them are spread over a few frames.
 - Direct3D 12 (experimental): **High** shadows are as sharp as with Vulkan (4096 texels a cascade); they were drawn at Medium's 2048.
 - Direct3D 12 (experimental): no more one-off 3 ms frames the first time you see water's reflection, the sun's shadows or a lamp's: what they need is made behind the loading screen.
 - Steadier frames near lamps, with Vulkan and Direct3D 12: the few milliseconds a frame spent a moment after a lamp's shadow was drawn, working out what it hides, are now a fifth of that.

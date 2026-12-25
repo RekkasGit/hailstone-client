@@ -110,6 +110,7 @@ glm::vec3 ClientApp::actor_nameplate_head(const game::Spawn& spawn, glm::vec3 ba
 void ClientApp::draw_nameplates(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& scene_view_proj,
                                 render::Extent extent, float far_plane, float dt, double seconds) {
     plate_hits_.clear();
+    sight_budget_.begin(); // the frame's rays for the plates and then the bubbles (app/overlay_sight.h)
     if (!conn_) return;
     ImDrawList* dl = ui_.world_draw_list();
     // The 3D view's pixels to its place in the window (/viewport).

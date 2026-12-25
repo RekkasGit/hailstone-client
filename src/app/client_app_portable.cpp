@@ -141,19 +141,21 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                                               ? render::kModernPrecipitation : render::kClassicPrecipitation);
                 lap.mark("weather");
             }
-            lap.begin("nameplates and text overlay");
+            // As the Vulkan frame's laps: the plates (with the nav overlay), then the bubbles and the text.
+            lap.begin("nameplates");
             const auto view_proj = proj * camera_.view();
             if (ui_.visible()) {
                 if (nav_ && nav_->overlay())
                     nav_->draw_overlay(ui_.world_draw_list(), view_proj,
                                        glm::vec4(view_area_.x, view_area_.y, view_area_.w, view_area_.h));
                 draw_nameplates({}, view_proj, view_proj, size, far_plane, dt, seconds);
+                lap.mark("nameplates", "text overlay");
                 if (!chat_bubbles_.empty()) draw_chat_bubbles(view_proj, input.now);
                 draw_text_overlay();
                 draw_resume_banner();
             }
             set_pick_camera(width, height, proj, iso_reveal());
-            lap.mark("nameplates and text overlay");
+            lap.mark("text overlay");
             if (ui_.visible()) {
                 lap.begin("box windows");
                 draw_box_windows(); // (over the plates, under the display's own windows, as Vulkan draws them)
