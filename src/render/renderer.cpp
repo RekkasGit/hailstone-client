@@ -149,6 +149,8 @@ struct Renderer::State {
     // The module's recording of each pass on its thread (GpuPasses::cpu_ms), as frame sections "module record: <pass>"
     // (their names interned: frame_sections names a section by its address).
     std::vector<GpuSection> cpu_sections;
+    // The module's prepare in parts (rhi::PrepareSteps), as "module prepare: <part>", while the passes are timed.
+    rhi::PrepareSteps prepare_steps;
     // A new table from the module (gpu_passes' serial changed): its passes as sections, each name kept in gpu_names.
     // False when there is none.
     bool take_gpu_passes() {
@@ -997,7 +999,11 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
     frame.count = static_cast<std::uint32_t>(draws.size());
     float timings[rhi::kTimings]{};
     frame.timings = timings;
-    if (s.gpu_timing) frame.gpu_passes = &s.gpu_passes;
+    if (s.gpu_timing) {
+        frame.gpu_passes = &s.gpu_passes;
+        s.prepare_steps.count = 0;
+        frame.prepare_steps = &s.prepare_steps;
+    }
     frame.skip = s.gpu_skip;
     // dump_next_frame: this frame's log and images, written once submit has returned.
     struct Dump {
@@ -1085,6 +1091,15 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
             if (timings[rhi::kTimingGpu] > 0.0f) sections::add("module GPU frame", timings[rhi::kTimingGpu]);
             if (frame.gpu_passes && s.take_gpu_passes())
                 for (const auto& pass : s.cpu_sections) sections::add(pass.name, pass.ms); // (none: no rows)
+            if (frame.prepare_steps) {
+                const auto& steps = s.prepare_steps;
+                for (std::uint32_t i = 0; i < std::min(steps.count, rhi::PrepareSteps::kMax); ++i) {
+                    if (!std::isfinite(steps.ms[i]) || steps.ms[i] <= 0.0f) continue;
+                    std::string name = "module prepare: ";
+                    name.append(steps.names[i], State::strnlen_bounded(steps.names[i], rhi::PrepareSteps::kNameBytes));
+                    sections::add(core::frame_sections::intern(name), steps.ms[i]);
+                }
+            }
             if (const float interval = timings[rhi::kTimingInterval]; interval > 0.0f) {
                 auto& p = s.presents;
                 ++p.presents;

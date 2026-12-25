@@ -111,6 +111,7 @@ struct Recorder {
     bool timed = false;      // the last frame asked for its passes' times (Frame::gpu_passes)
     std::uint32_t skip = 0;  // the last frame's Frame::skip
     GpuPasses passes{};      // what it hands back there
+    PrepareSteps prepare{};  // and its prepare's parts (Frame::prepare_steps)
     int frame_waits = 0;
     std::vector<Texture> particle_textures;
     std::vector<std::byte> raw; // the last raw buffer's bytes
@@ -234,6 +235,7 @@ struct Recorder {
         r.timed = frame.gpu_passes != nullptr;
         r.skip = frame.skip;
         if (frame.gpu_passes) *frame.gpu_passes = r.passes;
+        if (frame.prepare_steps) *frame.prepare_steps = r.prepare;
         if (frame.dump) {
             ++r.dumps;
             constexpr std::string_view line = "module line";
@@ -3301,6 +3303,12 @@ TEST_CASE("Renderer: the module's GPU passes reach the performance window while 
     pass(0, "frame start, uploads", 0.25f);
     pass(1, "actors", 2.5f);
     recorder.passes.cpu_ms[1] = 0.125f; // its recording on the module's thread; the frame's start none
+    std::snprintf(recorder.prepare.names[0], PrepareSteps::kNameBytes, "%s", "zone");
+    recorder.prepare.ms[0] = 0.0625f;
+    std::memset(recorder.prepare.names[1], 'y', PrepareSteps::kNameBytes); // no zero: cut at its size
+    recorder.prepare.ms[1] = 0.25f;
+    std::snprintf(recorder.prepare.names[2], PrepareSteps::kNameBytes, "%s", "idle"); // no time: no row
+    recorder.prepare.count = 3;
     recorder.passes.count = 2;
     recorder.passes.serial = 1;
     // Not asked: the module is given no table, and nothing is taken.
@@ -3324,6 +3332,11 @@ TEST_CASE("Renderer: the module's GPU passes reach the performance window while 
         REQUIRE(recorded("module record: actors"));
         CHECK(*recorded("module record: actors") == 0.125f);
         CHECK_FALSE(recorded("module record: frame start, uploads"));
+        // The prepare's parts too, every frame while timed.
+        REQUIRE(recorded("module prepare: zone"));
+        CHECK(*recorded("module prepare: zone") == 0.0625f);
+        CHECK(recorded("module prepare: " + std::string(PrepareSteps::kNameBytes, 'y')));
+        CHECK_FALSE(recorded("module prepare: idle"));
     }
     REQUIRE(renderer.gpu_sections().size() == 2);
     CHECK(std::string_view(renderer.gpu_sections()[1].name) == "actors");

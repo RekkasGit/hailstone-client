@@ -2774,16 +2774,17 @@ Status Renderer::submit(const Frame& frame) {
     skip_ = frame.skip;
     dump_lines_.clear();
     dump_images_.clear();
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::time_point from, Clock::time_point to) {
+        return std::chrono::duration<float, std::milli>(to - from).count();
+    };
     // Reject bad handles or ranges before opening a command list. A corrected frame can still use pending uploads.
+    const auto planning = Clock::now();
     plan_ = post_plan(frame);
     targets(frame.width, frame.height);
     prepare_post(frame);
     const UINT index = swapchain_->GetCurrentBackBufferIndex();
     auto& slot = slots_[index];
-    using Clock = std::chrono::steady_clock;
-    const auto ms = [](Clock::time_point from, Clock::time_point to) {
-        return std::chrono::duration<float, std::milli>(to - from).count();
-    };
     const auto waiting = Clock::now();
     if (!frame_waited_) wait_frame(); // a host that did not call it before building the frame
     retire(slot); // the frame this slot held three frames ago: the GPU's lag behind the CPU
@@ -2795,7 +2796,9 @@ Status Renderer::submit(const Frame& frame) {
         float ms;
     };
     std::array<Step, 16> steps{};
-    UINT step_count = 0;
+    // The post chain's plan and the window's targets, made before the wait: the prepare's first part.
+    steps[0] = {"post plan, targets", ms(planning, waiting)};
+    UINT step_count = 1;
     auto step_from = prepared;
     const auto step = [&](const char* name) {
         const auto now = Clock::now();
@@ -2922,9 +2925,18 @@ Status Renderer::submit(const Frame& frame) {
     step("uploads");
     const auto recording = Clock::now();
     mark_clock_ = recording; // the first pass's recording starts here (gpu_mark)
+    if (auto* out = frame.prepare_steps) {
+        out->count = 0;
+        for (UINT i = 0; i < step_count && out->count < PrepareSteps::kMax; ++i) {
+            const std::size_t size = std::min<std::size_t>(std::strlen(steps[i].name), PrepareSteps::kNameBytes - 1);
+            std::memcpy(out->names[out->count], steps[i].name, size);
+            out->names[out->count][size] = '\0';
+            out->ms[out->count++] = steps[i].ms;
+        }
+    }
     // A slow prepare (2 ms or more, a busy one's tenth): its parts and its GPU waits, once a second at most, to find
     // what made it so.
-    if (const float prepare_ms = ms(prepared, recording);
+    if (const float prepare_ms = ms(prepared, recording) + steps[0].ms;
         prepare_ms >= 2.0f && log_ && recording - slow_prepare_logged_ >= std::chrono::seconds(1)) {
         slow_prepare_logged_ = recording;
         std::string text = std::format("DX12: prepare {:.2f} ms, GPU waits {} ({:.2f} ms):", prepare_ms, waits_,
@@ -2990,7 +3002,7 @@ Status Renderer::submit(const Frame& frame) {
         frame.timings[kTimingRefreshes] = refreshes_;
         frame.timings[kTimingInterval] = interval;
         frame.timings[kTimingWait] = ms(waiting, prepared);
-        frame.timings[kTimingPrepare] = ms(prepared, recording);
+        frame.timings[kTimingPrepare] = ms(prepared, recording) + steps[0].ms;
         frame.timings[kTimingRecord] = ms(recording, executing);
         frame.timings[kTimingPresent] = ms(executing, Clock::now());
     }

@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 38; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 39; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -532,6 +532,15 @@ struct GpuPasses {
     float cpu_ms[kMax]{};
 };
 
+// Optional (with GpuPasses): the parts of this submit's prepare (kTimingPrepare), each named and in milliseconds, in the
+// order they ran, written by the module before submit returns: where "module prepare" goes.
+struct PrepareSteps {
+    static constexpr std::uint32_t kMax = 16, kNameBytes = 24;
+    std::uint32_t count = 0;
+    char names[kMax][kNameBytes]{}; // each ends with a zero
+    float ms[kMax]{};
+};
+
 // The host's read of a lamp cache (Frame::lamp_read; render/point_shadows.h point_shadow_occluder, Vulkan's
 // VkContext::read_point_shadow), by a module with kDrawsLampShadows, one at a time. `ask` 1 asks for cube `cube` of the
 // lamp map, `tag` to come back with it: the module copies its six faces after this frame's drawing into the map, when
@@ -576,6 +585,7 @@ struct Frame {
     GpuPasses* gpu_passes = nullptr; // optional (GpuPasses), written by the module
     std::uint32_t skip = 0;          // kSkip* (/debug_gpu_skip): passes left out, to compare power; 0 for players
     LampRead* lamp_read = nullptr;   // optional (LampRead), written by the module
+    PrepareSteps* prepare_steps = nullptr; // optional (PrepareSteps), written by the module
 };
 // Frame::skip's passes (temporary, for finding what costs the GPU's power): the characters in the scene, in the sun's
 // shadows and in the reflection; the sky's atmosphere and its clouds' march; the zone's, objects', flora's and

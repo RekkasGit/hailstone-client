@@ -127,7 +127,9 @@ its handles), then the module's "module wait for GPU" (for the frame three back,
 GPU's lag, asleep on a fence event), "module prepare", "module record" and "module execute and present" (with
 vsync, the wait for the display). While the GPU passes are timed (the performance window, `/debug_perfdump`), "module
 record" is split by pass too: "module record: <pass>" is the module's thread's time between the same marks as the GPU
-pass of that name (`rhi::GpuPasses::cpu_ms`), the time it waits for the workers' lists included. Two more say how frames reach the screen: "module GPU frame" (the GPU's time for
+pass of that name (`rhi::GpuPasses::cpu_ms`), the time it waits for the workers' lists included; and "module
+prepare" by its parts, "module prepare: <part>" (`rhi::PrepareSteps`: the targets, the sky, each of the scene's
+blocks, the list, the uploads), as the log's slow-prepare line names them. Two more say how frames reach the screen: "module GPU frame" (the GPU's time for
 the last frame it finished, from timestamps at its first and last command) and "module refreshes per shown frame
 (count)" (DXGI's frame statistics: 1 when every refresh showed a new frame, more when frames stayed up for extra
 refreshes, the stutter an overlay's 1% low counts while the main loop runs steadily). While the performance window is

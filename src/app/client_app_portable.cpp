@@ -1,5 +1,6 @@
 // Scene submission through the renderer module API.
 #include "app/client_app_internal.h"
+#include "core/frame_sections.h"
 #include "core/profile.h"
 #include "core/worker_pool.h"
 #include "render/horizon.h"
@@ -115,6 +116,8 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         if (in_game && switch_particles_)
             switch_particles_->append(draws, vp, camera_.view(), input.modern, &particle_frame_);
         if (input.modern && portable_fire_) {
+            // (inside "particles": the draws the module does not build itself, as Vulkan's lanes record them)
+            const core::frame_sections::Timed timed("particles: fires");
             const auto& sources = environment_particle_density_ > 0.0f ? zone_fires_ : zone_mesh_fires_;
             std::span<const render::FireSource> fires = sources;
             if (!moving_fires_.empty()) {
@@ -124,7 +127,10 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             }
             portable_fire_->append_fires(draws, vp, camera_.position, fires, std::min(far_plane, 1500.0f));
         }
-        if (input.modern && in_game && spell_bolts_) spell_bolts_->append(draws, vp, camera_.position);
+        if (input.modern && in_game && spell_bolts_) {
+            const core::frame_sections::Timed timed("particles: spell bolts");
+            spell_bolts_->append(draws, vp, camera_.position);
+        }
         // The actors' own emitters and their items' glows (an M2 item's fire), placed on the bones just drawn.
         if (actor_emitters_) actor_emitters_->append(draws, vp, camera_.view(), input.modern, &particle_frame_);
         if (actor_glows_) actor_glows_->append(draws, vp, camera_.view(), input.modern, &particle_frame_);
