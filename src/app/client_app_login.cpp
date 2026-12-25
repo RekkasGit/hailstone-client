@@ -158,8 +158,9 @@ void ClientApp::play_character() {
     box_character_ = q.character.name;
     play_world_missing_ = false;
     play_refused_ = false;
+    const bool behind_loading = login_view_.plays_behind_loading(); // read first: the login may bring another interface
     start_login();
-    play_launching_ = login_view_.show_character && login_ != nullptr;
+    play_launching_ = behind_loading && login_ != nullptr;
 }
 
 void ClientApp::reload_saved_accounts() {
@@ -496,7 +497,10 @@ void ClientApp::use_ui_pack(std::string_view id, bool force) {
     if (selected) ui_selected_ = selected->id;
     const ui::UiPack* pack = ui_pack_for_screen(selected);
     if (!pack || (!force && pack->id == ui_name_)) return;
-    if (pack->id != ui_name_) login_view_.scene_area.reset(); // another interface does not know the scene's free area
+    if (pack->id != ui_name_) { // another interface does not know the scene's free area
+        login_view_.scene_area.reset();
+        login_view_.scene_interface = false;
+    }
     if (ui_api_ && pack->id != ui_name_) ui_api_->clear_layout_profile_undo();
     ui_name_ = pack->id;
     ui_host_.trusted_ui = ui::trusted_ui_pack(*pack);

@@ -1703,9 +1703,10 @@ when they arrive. The player can type a name while waiting. Create requires 4 to
     the Hailstone crest stands at the bottom right, unless it would touch a card (`ui/modern/lib/login_scene.lua`). A
     character without a saved look gets a line of text over the login picture.
     The view's fields and `sceneArea` are in ui-api.md "Login screen scene", the scene in graphics.md "Login screen
-    scene". With the option on, Play shows the client's loading screen while the login runs, and `hs.LoginScreen` and
-    `hs.ServerSelect` are nil. A kick question, a missing or refused world, a login error, a message after a refused
-    choice, or leaving the login screen ends that.
+    scene". With the option on, in an interface that has the scene (one that calls `sceneArea`; the Gamepad pack does
+    not), Play shows the client's loading screen while the login runs, and `hs.LoginScreen` and `hs.ServerSelect` are
+    nil. A kick question, a missing or refused world, a login error, a message after a refused choice, or leaving the
+    login screen ends that.
     - With the free place at least half the window wide, the card at the left is 550 design pixels wide instead of 440,
       with the name, the line under it and the account one font step larger. `sceneArea` goes by that width even while
       the card is still centred.

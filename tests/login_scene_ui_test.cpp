@@ -379,6 +379,7 @@ end
         CHECK(card_y() > top());
         CHECK(ImGui::FindWindowByName("###modern.pregame.login.scene") != nullptr);
         REQUIRE(login.scene_area);
+        CHECK(login.plays_behind_loading());
         CHECK((*login.scene_area)[0] == doctest::Approx(633.9f / 1600.0f));
         CHECK((*login.scene_area)[2] == doctest::Approx(1532.1f / 1600.0f));
         CHECK((*login.scene_area)[3] > 800.0f / 900.0f);

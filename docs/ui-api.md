@@ -507,7 +507,9 @@ the area. The last four are optional: `middleX` (0..1, the character's middle; d
 within it), `minDistance` (1..4 times character select's camera distance; default 1.3), `pitch` (-30..10 degrees;
 default -4) and `emitterGap` (0..10 world units of free space kept around a flame or smoke emitter's cloud; default 2);
 values outside those bounds are clamped and a non-number is the default. Unlike the other fields, it also works while
-the view is busy, and it has the same gate as `hs.LoginScreen` (`plugin_window`, `trusted_ui`).
+the view is busy, and it has the same gate as `hs.LoginScreen` (`plugin_window`, `trusted_ui`). Any call, a clearing one
+too, says this interface has the scene: with the option on, Play then shows the client's loading screen in place of the
+login and server screens. An interface that never calls it keeps those screens.
 
 `hs.LoginCrest()` (`API.pregame.LoginCrest`) returns the texture, width and height of `icons/hailstone-crest.png` via
 the host's UI textures, or nil when the file is missing or the caller is off the login screen (the same gate as

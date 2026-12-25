@@ -409,6 +409,10 @@ struct LoginView {
     bool scene_note = false;      // the option is on, the picked character has no saved look
     bool scene_side = false;      // the login card stands at the left: a character is picked and its scene shows, can come, or waits for its first login
     std::optional<std::array<float, 4>> scene_area; // x0, y0, x1, y1 in 0..1 of the window: free of cards and air; from the script
+    // The interface up has the scene's place (it has called hs.LoginSet "sceneArea", an empty one too): one that never
+    // does shows no scene, and Play goes through its own screens.
+    bool scene_interface = false;
+    bool plays_behind_loading() const { return show_character && scene_interface; }
     float scene_middle = 0.5f;      // x in 0..1 of the window where the body's middle stands (within scene_area)
     float scene_min_distance = game::kSceneMinDistanceDefault; // closest camera distance, times character select's (1..4)
     float scene_pitch = game::kScenePitchDefault;              // camera height and tilt in degrees (-30..10)

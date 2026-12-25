@@ -167,6 +167,12 @@ TEST_CASE("hs.LoginScreen: the login scene's fields, classIds, sceneArea and Log
 
     // sceneArea: fractions clamped to 0..1, empty without numbers or with an empty box, also while busy.
     CHECK_FALSE(v.scene_area);
+    CHECK_FALSE(v.plays_behind_loading()); // the option alone: the interface has not said it has the scene
+    ui("hs.LoginSet('sceneArea')");        // no room for it now, but it has
+    CHECK(v.plays_behind_loading());
+    v.show_character = false;
+    CHECK_FALSE(v.plays_behind_loading());
+    v.show_character = true;
     ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9)");
     REQUIRE(v.scene_area);
     CHECK((*v.scene_area)[0] == doctest::Approx(0.1f));

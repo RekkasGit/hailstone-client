@@ -776,6 +776,7 @@ int LoginSet(lua_State* L) {
     const std::string_view field = luaL_checkstring(L, 1);
     auto text = [&] { return std::string(luaL_checkstring(L, 2)); };
     if (field == "sceneArea") {
+        v.scene_interface = true;
         double n[4] = {};
         bool numbers = true;
         for (int i = 0; i < 4; ++i) {
