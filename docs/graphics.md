@@ -4941,7 +4941,8 @@ SPIRV-Cross, against its scene depth after the post pass:
   so no other root signature is bound among the overlays.
 
 A renderer module without it (Metal, OpenGL) hides a whole name by the cached line of sight to its head
-(`app/overlay_sight.h`), as the chat bubbles are with every renderer.
+(`app/overlay_sight.h`), as the chat bubbles are with every renderer. A frame casts 24 rays at most, the names and
+bubbles cast longest ago first, so in a crowd each keeps its turn while the camera moves.
 
 - Walls, objects, doors and characters can occlude a name; a pole or wall edge hides only the covered pixels.
 - **Target Name Through Walls** (`display.target_plate_through_walls`, off by default) allows the target's name to

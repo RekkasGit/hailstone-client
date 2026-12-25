@@ -2857,6 +2857,25 @@ TEST_CASE("Portable renderer zone: a lamp's cube is drawn over three frames, two
     CHECK(plan.cubes()[0].face_count == render::kPointShadowFaces);
 }
 
+TEST_CASE("Lamp shadow plan: a cutout's refresh is drawn but is no new cube, so the loading screen does not wait for it") {
+    std::vector<assets::PointLight> lights{{{0.0f, 0.0f, 2.0f}, {1.0f, 0.8f, 0.6f}, 20.0f}};
+    render::PointShadows shadows;
+    shadows.set_all_faces_per_frame(true);
+    render::LampShadowPlan plan;
+    render::SceneLighting lighting{};
+    lighting.params.x = 1.0f;
+    const glm::vec3 camera(0.0f, -10.0f, 2.0f);
+    const std::vector<std::vector<render::ShadowCutout>> cutouts{{{100, 2}}}; // another frame each 100 ms
+    plan.plan(shadows, 8, 256, 1, lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    REQUIRE(plan.cubes().size() == 1);
+    CHECK(plan.new_cubes() == 1);
+    plan.built(shadows, cutouts);
+    plan.plan(shadows, 8, 256, 1, lights, camera, 0.1f, render::Daylight{}, 150, lighting);
+    REQUIRE(plan.cubes().size() == 1);
+    CHECK(plan.cubes()[0].refresh);
+    CHECK(plan.new_cubes() == 0);
+}
+
 TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into the module's map, then read") {
     Recorder r;
     r.features |= kDrawsLampShadows;

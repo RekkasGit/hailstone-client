@@ -48,7 +48,7 @@ void LampShadowPlan::plan(PointShadows& shadows, std::uint32_t slots, std::uint3
         const auto& s = shadows.slots()[faces->slot];
         if (s.light >= 0 && static_cast<std::size_t>(s.light) < lights.size()) {
             const auto& l = lights[static_cast<std::size_t>(s.light)];
-            cubes_.push_back({faces->slot, l.position, l.radius, faces->first_face, faces->count});
+            cubes_.push_back({faces->slot, l.position, l.radius, faces->first_face, faces->count, faces->refresh});
         }
     }
     // As apply_point_shadows: a cache with movers in its light's reach (or the zone's animated chunks) goes live.

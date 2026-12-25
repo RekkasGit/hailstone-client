@@ -372,7 +372,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                             lamp_module->shadow_epoch(), zone_->lights, camera_.position, dt, lamp_sky, lamp_ms,
                             world_lighting, movers, lamp_lights, &vp);
             portable_effects_.set_lamp_map(lamp_plan_.size(), lamp_plan_.map_cubes(), lamp_plan_.copies());
-            settle_frame_.shadow_builds = lamp_plan_.cubes().size();
+            settle_frame_.shadow_builds = lamp_plan_.new_cubes();
             if (const auto& ask = lamp_plan_.read_ask()) lamp_module->ask_lamp_read(ask->cube, ask->tag);
             lap.mark("plan point shadows");
         }
