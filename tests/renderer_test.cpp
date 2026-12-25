@@ -1363,6 +1363,29 @@ TEST_CASE("Portable renderer zone: atmosphere uses the native sky rays, star rot
         CHECK(fx->clouds.atmosphere[0][3] == 0);
         CHECK(fx->clouds.extent[0] == 0);
     }
+    // The clouds marched only where sky shows (extent's w), as Vulkan's render::cloud_mask_usable has it: over the
+    // depth pre-pass, with one sample, no cloud shadow map on the ground, and not from the isometric camera.
+    frame.index = 1;
+    options.depth_prepass = true;
+    options.msaa = 1;
+    options.quality.atmosphere = false;
+    fx = compose();
+    REQUIRE(fx->clouds.extent[0] > 0);
+    CHECK(fx->clouds.extent[2] == 0);
+    CHECK(fx->clouds.extent[3] == 1);
+    options.quality.atmosphere = true; // the cloud shadow map, which the zone reads during its pre-pass
+    CHECK(compose()->clouds.extent[3] == 0);
+    options.quality.atmosphere = false;
+    options.msaa = 4;
+    CHECK(compose()->clouds.extent[3] == 0);
+    options.msaa = 1;
+    options.depth_prepass = false;
+    CHECK(compose()->clouds.extent[3] == 0);
+    options.depth_prepass = true;
+    passes.set_cloud_mask(false); // the isometric camera
+    CHECK(compose()->clouds.extent[3] == 0);
+    passes.set_cloud_mask(true);
+    CHECK(compose()->clouds.extent[3] == 1);
 }
 
 TEST_CASE("Portable renderer zone: a crowd's opaque batches are one draw in each shadow cascade") {

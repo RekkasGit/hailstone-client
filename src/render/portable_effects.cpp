@@ -15,6 +15,7 @@
 #include "assets/sky.h"
 #include "render/atmosphere.h"
 #include "render/camera.h"
+#include "render/clouds.h"
 #include "render/horizon.h"
 #include "render/portable_zone.h"
 #include "render/post_settings.h"
@@ -62,8 +63,8 @@ void PortableEffects::set_zone_post_effects(const std::array<float, 6>& levels, 
 }
 
 void PortableEffects::prepare_sky(const PortableSkyFrame& frame, const PortableZone& zone, const FlyCamera& camera,
-                                  int width, int height, double seconds, bool shade, const glm::vec3& haze,
-                                  const Daylight& sky, float storm) {
+                                  int width, int height, double seconds, bool shade, bool mask,
+                                  const glm::vec3& haze, const Daylight& sky, float storm) {
     // SkyRenderer::has_atmosphere selects the normal, desert and cottony skies.
     if ((frame.index != 1 && frame.index != 2 && frame.index != 4) || !(frame.far_plane > camera.near_plane)) {
         clouds_ = {};
@@ -126,6 +127,7 @@ void PortableEffects::prepare_sky(const PortableSkyFrame& frame, const PortableZ
     c.extent[0] = static_cast<std::int32_t>(extent.x);
     c.extent[1] = static_cast<std::int32_t>(extent.y);
     c.extent[2] = shade ? 128 : 0;
+    c.extent[3] = mask ? 1 : 0;
     last = {&zone, frame.index, seconds, last.frame + 1, extent, view, sky_vp, key};
 }
 
@@ -151,7 +153,11 @@ const rhi::Effects* PortableEffects::compose(
     const auto view_matrix = camera.view();
     const auto vp = projection * view_matrix;
     effects_.render_scale = std::clamp(options.render_scale, kMinRenderScale, 1.0f);
-    prepare_sky(atmosphere, zone, camera, width, height, seconds, options.quality.atmosphere,
+    // The clouds marched only where sky shows, over the zone's depth pre-pass, as Vulkan's: the module asks of its
+    // depth runs that the pre-pass is drawn.
+    const bool cloud_mask = cloud_mask_usable(options.depth_prepass && cloud_mask_allowed_,
+                                              std::max(options.msaa, 1u), options.quality.atmosphere);
+    prepare_sky(atmosphere, zone, camera, width, height, seconds, options.quality.atmosphere, cloud_mask,
                 glm::vec3(light.haze_color), sky, storm);
     effects_.sharpness = std::clamp(options.sharpness, 0.0f, 1.0f);
     effects_.dither = options.dither ? 1u : 0u;

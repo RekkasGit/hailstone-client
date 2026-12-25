@@ -104,6 +104,20 @@ bool Renderer::scene_hooks(UINT index) {
             hook("zone depth", zone_->depth.count);
             if (!skipped(kSkipZone)) split(zone_->depth, [&](const ZoneRange& r) { draw_zone(r); });
             gpu_mark("zone depth prepass");
+            if (sky_.pending) {
+                // The clouds over the pre-pass, only in the tiles where sky shows (compute_clouds; Vulkan's
+                // SkyRenderer::march_clouds), before the sky reads them.
+                hook("clouds over the pre-pass");
+                auto* depth = scene_bind_.depth->image.Get();
+                constexpr auto read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                list()->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+                transition(list(), depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, read);
+                compute_clouds(*sky_effects_, &scene_bind_.depth->sample);
+                transition(list(), depth, read, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                sky_.pending = false;
+                restore_scene();
+                gpu_mark("sky prepare (clouds)");
+            }
             if (sky_late_) {
                 // The sky only where the zone's depth left the far plane (draw: sky_late_), under what is coloured
                 // next; the characters and objects drawn over it later cover what little it shaded for nothing.

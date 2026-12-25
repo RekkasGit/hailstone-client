@@ -1,4 +1,5 @@
 #include "render/rhi.h"
+#include "render/cloud_mask_choice.h"
 #include "render/heap_ranges.h"
 
 #include "platform/d3d12.h"
@@ -731,7 +732,9 @@ constexpr UINT kObjectImages = kObjectShadow + ObjectPipelines::kShadowViews;
 constexpr UINT kParticleImages = kObjectImages + Objects::kMaxTextures * kFrames;
 // The kept HUD's view (rhi::Hud).
 constexpr UINT kHudView = kParticleImages + Particles::kMaxTextures * kFrames;
-constexpr UINT kAllViews = kHudView + 1;
+// The clouds' masks (sky_passes.inc): for each mask written, it and the other (t7, t8).
+constexpr UINT kCloudMaskViews = kHudView + 1;
+constexpr UINT kAllViews = kCloudMaskViews + 4;
 struct SkyPass {
     ComPtr<ID3D12RootSignature> root;
     // atmosphere: over the whole scene, before it; behind: only where the depth is still the clear's (the far plane),
@@ -744,6 +747,21 @@ struct SkyPass {
     Srv reads[SkyImages]{}, writes[SkyImages]{}, clear{};
     UINT next = CloudsA, width{}, height{};
     bool generated{}, valid{}, enabled{}, volume{}, skyline{};
+    // The clouds marched only where sky shows, over the zone's depth pre-pass (Vulkan's CloudRenderer::record_mask,
+    // shaders/cloud_mask.comp; sky_passes.inc): the mask's kernel and its root signature (b0 the cloud image's size,
+    // t0 the scene's depth, u1 the mask, u2 the marked count), the march that reads the masks (clouds.comp, t7 this
+    // frame's, t8 the last's), a mask for each cloud image (masks[0] with CloudsA's), the count, its read for each
+    // slot, and what fills the masks (a mask of zeros, then one of ones).
+    ComPtr<ID3D12RootSignature> mask_root;
+    ComPtr<ID3D12PipelineState> mask, masked;
+    ComPtr<ID3D12Resource> masks[2], count, fill;
+    std::array<ComPtr<ID3D12Resource>, kFrames> count_reads;
+    std::array<UINT, kFrames> counted{}; // a slot's mask tiles, until its count is read
+    Srv mask_tables[2]{};                // t7..t8 for the mask written
+    UINT tiles_x = 0, tiles_y = 0;       // the masks' tiles (0: none made)
+    CloudMaskChoice choice;              // whether the mask pays (render/cloud_mask_choice.h)
+    bool masks_fresh = false;            // made, not yet filled with ones
+    bool pending = false;                // this frame's march waits for the pre-pass
 };
 
 class Renderer {
@@ -787,7 +805,15 @@ private:
     Srv lookup(const std::uint8_t* bytes, UINT width, UINT height, UINT components);
     void prepare_sky(const Frame& frame, Slot& slot, UINT samples);
     void sky_image(UINT image, UINT width, UINT height, UINT depth, DXGI_FORMAT format);
-    void compute_clouds(const Effects& effects);
+    // The clouds' march; with `depth` (the zone's pre-pass, sampled), first their mask from it and then only the tiles
+    // it marked (SkyPass::masks).
+    void compute_clouds(const Effects& effects, const Srv* depth = nullptr);
+    // The masks for a cloud image of w x h (made again when it changes), and whether this frame's march waits for the
+    // pre-pass and keeps to the sky: the host lets it (CloudParams::extent's w), one sample, the pre-pass drawn, no
+    // cloud shadow map, and the mask pays (SkyPass::choice). After the slot's frame is done: its count read back.
+    void cloud_masks(UINT width, UINT height);
+    bool clouds_wait_for_depth(const Effects& effects, UINT samples);
+    void read_cloud_count(UINT index);
     // This frame's scattering table (SkyRayleigh, SkyMie) for the sun where it stands, before the atmosphere reads it.
     void compute_sky_table(const Effects& effects);
     // `behind`: only where nothing is drawn yet (the depth still the clear's), as the Vulkan renderer draws the sky
@@ -2183,12 +2209,14 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     list()->SetDescriptorHeaps(2, heaps);
     // The performance window's passes (gpu_mark): named as the Vulkan renderer's where the work is the same.
     gpu_mark("frame start, uploads");
-    // The sky's scattering table, then the clouds' march: Vulkan's prepare before the scene.
+    // The sky's scattering table, then the clouds' march: Vulkan's prepare before the scene. Where the clouds may keep
+    // to the sky, their march waits for the zone's depth pre-pass (scene_hooks), as Vulkan's SkyRenderer::march_clouds.
     const bool table = sky_.enabled && !skipped(kSkipSky);
     if (table) compute_sky_table(*frame.effects);
     const bool clouds = sky_.volume && !skipped(kSkipClouds);
-    if (clouds) compute_clouds(*frame.effects);
-    if (table || clouds) gpu_mark("sky prepare (clouds)");
+    sky_.pending = clouds && clouds_wait_for_depth(*frame.effects, samples);
+    if (clouds && !sky_.pending) compute_clouds(*frame.effects);
+    if (table || (clouds && !sky_.pending)) gpu_mark("sky prepare (clouds)");
     list()->SetGraphicsRootSignature(pipelines_.root.Get());
     list()->SetGraphicsRootDescriptorTable(8, sky_.volume ? sky_.reads[Shade] : null_color_);
     list()->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -2799,6 +2827,7 @@ Status Renderer::submit(const Frame& frame) {
     const auto waiting = Clock::now();
     if (!frame_waited_) wait_frame(); // a host that did not call it before building the frame
     retire(slot); // the frame this slot held three frames ago: the GPU's lag behind the CPU
+    read_cloud_count(index); // that frame's cloud mask, for whether the mask pays
     give_lamp_read(frame.lamp_read);
     const auto prepared = Clock::now();
     // Each part of the prepare and its GPU waits, for the log when the prepare is slow.

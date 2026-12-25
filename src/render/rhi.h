@@ -72,6 +72,9 @@ struct Draw {
 struct CloudParams {
     float inverse_view_proj[16], last_view_proj[16];
     float to_light[4], light[4], ambient[4], params[4], wind[4];
+    // x, y the cloud image's size, z the cloud shadow map's side (0: none); w 1 where the frame may march the clouds
+    // only where sky shows (render::cloud_mask_usable but the zone's pre-pass, which the module asks of its depth
+    // runs): over the zone's depth pre-pass, as Vulkan's (shaders/cloud_mask.comp). clouds.comp reads x..z.
     std::int32_t extent[4];
     // AtmospherePush after its inverse matrix. Positive to_sun.w selects
     // the atmospheric sky even if volumetric clouds are switched off.

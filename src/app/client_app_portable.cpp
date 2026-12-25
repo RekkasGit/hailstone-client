@@ -245,6 +245,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             atmosphere.far_plane = far_plane;
             atmosphere.shafts = input.outdoor && show_sky;
             if (const auto* module = display_.portable()) portable_effects_.set_atlas_max(module->shadow_atlas_max());
+            portable_effects_.set_cloud_mask(!iso()); // as Vulkan's frame: not in the isometric camera
             passes = portable_effects_.compose(draws, *portable_zone_, instances, camera_, projection, width, height, seconds,
                                                display_.scene_options(), lighting, grade, sky, weather_look_.storm,
                                                atmosphere, actors || zone_runs || object_parts);

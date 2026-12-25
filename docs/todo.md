@@ -611,13 +611,14 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
         for the GPU (its frame 3.5 ms against the main thread's 2.8): the GPU item below is the larger one now.
     - [ ] The characters' pass: 0.55 ms against Vulkan's 0.27 ms in the same view (211 spawns), and the zone's light
       pass 0.32 against 0.16 ms (the FXC item above may be part of both).
-    - [ ] The translucent pass: "zone translucent" takes 1.11 to 1.17 ms of GPU time against Vulkan's 0.64 for all of
-      "translucent, weather, particles" (Temple of Marr at noon, 216 spawns, 2026-12-25). Split by run kind ("zone
-      water", while timed): all of it is the water's (1.18 ms), the zone's other blended runs too little to show.
-      FXC keeps the water's twelve-wave loop as a loop, but unrolling it (each wave's constants folded) made it slower
-      (1.27 ms), and it was taken out again. With the zone's light pass at twice Vulkan's too (0.35 against 0.16 ms)
-      and its opaque pass faster (0.25 against 0.31), FXC's code for zone.frag's heaviest paths is the likelier cause:
-      the DXC item below.
+    - [ ] The GPU's frame in the same view (Temple of Marr at noon, 221 spawns, the camera level at 799.5, -2.4, the
+      dumps' "view:" lines alike, 2026-12-25, the zone through DXC): 3.09 ms against Vulkan's 2.57. The water 0.85
+      against 0.63 ("zone water", both renderers); the clouds' prepare 0.12 against 0.02 (the clouds' mask, below);
+      the zone's light pass 0.27 against 0.17; the sun's cascades 0.29 against 0.22; the characters 0.25 against
+      about 0.15; the sky 0.05. Less than Vulkan: the zone with its reflection (0.32 against 0.38), the lamps' cubes
+      (0.15 against 0.22). Earlier dumps put the water at twice Vulkan's: their views were not the same (one camera
+      pitched 12 degrees down at the water). FXC's unrolled wave loop and a 1x build without the sample mask were
+      tried on the water and changed nothing beyond the dumps' spread.
     - [ ] The zone's shaders through DXC at shader model 6: FXC's build of zone.frag still takes about 1.4 times
       Vulkan's GPU cycles (after `HAILSTONE_FXC`). Built so where DXC is found (`HAILSTONE_DXC`, the native Linux one
       too, which signs): the zone's light pass 0.34 -> 0.26 ms (Vulkan's 0.16), its opaque pass the same (0.25), the
@@ -627,7 +628,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
       layers are no longer drawn over it (Jaggedpine's zone pass 0.94 -> 0.49 ms with Vulkan).
     - [x] Swaying plants' sun cascades drawn every few frames (`ShadowMotion::Sway`), at the wind's pace.
     - [ ] Characters wholly behind a wall not drawn while the view stands still (`render/depth_tiles.h`).
-    - [ ] The clouds' mask of the tiles that show sky; the clouds are marched over the whole image.
+    - [x] The clouds' mask of the tiles that show sky: Vulkan's clouds.comp and cloud_mask.comp after the zone's
+      pre-pass, the same choice (render/cloud_mask_choice.h). The clouds' prepare 0.124 -> 0.033 ms (Vulkan's 0.024),
+      the GPU's frame 3.09 -> 2.98 ms (Temple of Marr at noon, the same view).
     - [ ] The sun shafts in passes of their own; the post pass marches them at full size.
     - [ ] GPU visibility culling of the zone, and texture streaming.
     - [ ] Animation detail by distance (`animation_lod`).

@@ -122,6 +122,9 @@ public:
     // After compose: what the zone in play no longer needs (rhi::Effects::let_go, render/sun_shadow_need.h
     // module_let_go).
     void set_let_go(std::uint32_t let_go) { effects_.let_go = let_go; }
+    // Before compose: whether the camera lets the clouds be marched only where sky shows (not the isometric camera's,
+    // as Vulkan's frame: render::cloud_mask_usable), rhi::CloudParams::extent's w with the scene's options.
+    void set_cloud_mask(bool allowed) { cloud_mask_allowed_ = allowed; }
     // The largest sun atlas the module takes (render::Renderer::shadow_atlas_max), before compose: a cascade is
     // SceneOptions::shadow_size a side as Vulkan's (256 to 8192), at most half of it. 4096 until set.
     void set_atlas_max(std::uint32_t most) { atlas_max_ = std::max(most, 512u); }
@@ -141,7 +144,7 @@ public:
 
 private:
     void prepare_sky(const PortableSkyFrame& frame, const PortableZone& zone, const FlyCamera& camera,
-                     int width, int height, double seconds, bool shade, const glm::vec3& haze,
+                     int width, int height, double seconds, bool shade, bool mask, const glm::vec3& haze,
                      const Daylight& sky, float storm);
 
     struct CloudHistory {
@@ -155,6 +158,7 @@ private:
     } clouds_;
     float skyline_[788 * 4]{};
     glm::uvec4 zone_effects_{0};
+    bool cloud_mask_allowed_ = true;
     rhi::Effects effects_;
     glm::mat4 previous_view_{1.0f}, previous_projection_{1.0f};
     const PortableZone* previous_zone_ = nullptr;
