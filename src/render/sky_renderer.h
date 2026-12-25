@@ -8,12 +8,15 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
 #include <glm/glm.hpp>
 
+#include "render/cloud_renderer.h"
 #include "render/gpu.h"
+#include "render/scene_helpers.h"
 #include "render/vk_context.h"
 
 #include "assets/sky_weather.h"
@@ -58,12 +61,8 @@ struct SkyFrame {
     const HorizonSkyline* skyline = nullptr;
     glm::vec3 eye{0.0f};
     float haze_length = 0.0f;
+    bool march = false; // the atmosphere marched at each pixel, without its table (--sky-march, for comparisons)
 };
-
-// The light multiplier for an outdoor zone at a sky hour: the sky light level
-// (assets::sky_light_level, 0 night .. 1 day) lifted to a floor of 0.3, because
-// zones are drawn full-bright here rather than lit (docs/unknowns.md).
-float outdoor_brightness(float hour);
 
 class SkyRenderer {
 public:
@@ -76,7 +75,7 @@ public:
     using Cache = std::shared_ptr<SkyResources>;
     SkyRenderer(VkContext& vk, const assets::Sky& sky, const std::filesystem::path& shader_dir,
                 const GameDir* game = nullptr, std::string_view zone = {}, Cache* cache = nullptr);
-    ~SkyRenderer();
+    virtual ~SkyRenderer();
     SkyRenderer(const SkyRenderer&) = delete;
     SkyRenderer& operator=(const SkyRenderer&) = delete;
 
@@ -87,19 +86,27 @@ public:
     // CSkyBase's "TimeScale" property (sky+0x1c, 1.0 by default): sky time per real time.
     void set_time_scale(float scale) { time_scale_ = scale; }
 
-    // Records the volumetric clouds' march for this frame (SkyFrame::volumetric_clouds over the atmosphere; nothing
-    // otherwise): outside rendering, before VkContext::begin_scene, with the frame's projection and view as draw
-    // takes them. Without it draw shows no volumetric clouds that frame.
-    void prepare(const FrameInfo& frame, const glm::mat4& projection, const glm::mat4& view, const SkyFrame& sky);
+    // Records the atmosphere's table (render/sky_lut.h; nothing without the atmosphere) and the volumetric clouds'
+    // march for this frame (SkyFrame::volumetric_clouds over the atmosphere): outside rendering, before
+    // VkContext::begin_scene, with the frame's projection and view as draw takes them. Without it draw marches the
+    // atmosphere at each pixel and shows no volumetric clouds that frame. With `clouds_after_depth`
+    // (render::cloud_mask_usable) the march is only kept, for march_clouds, where the mask pays
+    // (render::CloudMaskChoice): clouds_waiting says so.
+    virtual void prepare(const FrameInfo& frame, const glm::mat4& projection, const glm::mat4& view, const SkyFrame& sky,
+                         bool clouds_after_depth = false);
+    // Records the march prepare kept, where the zone's depth pre-pass left sky: in VkContext::after_zone_depth, before
+    // draw, with the depth it gives. Nothing where none was kept. Times its own GPU row, prepare's.
+    virtual void march_clouds(const FrameInfo& frame, VkDescriptorImageInfo depth);
+    bool clouds_waiting() const { return pending_clouds_.has_value(); }
     // Forgets the volumetric clouds' history (their accumulated frames and wind), as a new sky does: the next prepare
     // starts them afresh. The zone viewer's --crowd, after its wait, so every run's clouds start alike.
-    void reset_cloud_history();
+    virtual void reset_cloud_history();
     // Whether the volumetric clouds were prepared for the frame being drawn.
-    VkDescriptorImageInfo cloud_shade() const;
+    virtual VkDescriptorImageInfo cloud_shade() const;
     bool volumetric_ready() const { return volumetric_ready_; }
 
     // `view` is the camera's view matrix; its translation is ignored.
-    void draw(const FrameInfo& frame, const glm::mat4& projection, const glm::mat4& view, const SkyFrame& sky);
+    virtual void draw(const FrameInfo& frame, const glm::mat4& projection, const glm::mat4& view, const SkyFrame& sky);
 
 private:
     explicit SkyRenderer(VkContext& vk) : vk_(vk) {}
@@ -115,6 +122,13 @@ private:
 
     void create_descriptors();
     void create_pipelines(const std::filesystem::path& shader_dir);
+    void create_atmosphere_pipeline(bool march, VkPipeline& out);
+    VkPipeline make_sky_pipeline(VkShaderModule vertex, VkShaderModule fragment,
+                                 const VkPipelineVertexInputStateCreateInfo& input, int blend,
+                                 const VkSpecializationInfo* fragment_constants);
+    void prepare_table(const FrameInfo& frame, const SkyFrame& sky);
+    void record_clouds(const FrameInfo& frame, const CloudFrame& clouds, const VkDescriptorImageInfo* depth);
+    float mie_scale() const { return index_ == 2 ? 2.5f : 1.0f; } // more haze in the desert's air
 
     VkContext& vk_;
     int index_ = 0;
@@ -143,8 +157,10 @@ private:
     // The volumetric clouds, made the first time they are prepared; the atmosphere reads a clear 1x1 image without
     // them (shaders/atmosphere.frag binding 2).
     std::filesystem::path shader_dir_;
+    bool table_ready_ = false; // the atmosphere's table was recorded for the frame being drawn
     bool volumetric_ready_ = false;
     bool volumetric_failed_ = false;
+    std::optional<CloudFrame> pending_clouds_; // this frame's march, waiting for the depth
     Texture clear_clouds_;
     void draw_clouds(VkCommandBuffer cmd, std::uint32_t slot, const glm::mat4& sky_vp, const SkyFrame& sky,
                      bool atmosphere, bool hidden);

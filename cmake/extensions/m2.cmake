@@ -20,7 +20,10 @@ if(HAILSTONE_M2)
   target_include_directories(hailstone_bzip2 PRIVATE ${bzip2_SOURCE_DIR})
   # Static: without BZ_EXPORT, bzlib.h on Windows declares its functions as pointers for a DLL loaded by hand.
   target_compile_definitions(hailstone_bzip2 PRIVATE BZ_EXPORT WIN32_LEAN_AND_MEAN NOMINMAX)
-  set_target_properties(hailstone_bzip2 PROPERTIES LINKER_LANGUAGE C POSITION_INDEPENDENT_CODE ON)
+  # Hidden: hailstone_runtime and the tests each link a copy. Exported from the first, its tables would be one symbol
+  # defined twice, which AddressSanitizer stops on (odr-violation).
+  set_target_properties(hailstone_bzip2 PROPERTIES LINKER_LANGUAGE C POSITION_INDEPENDENT_CODE ON
+    C_VISIBILITY_PRESET hidden)
   target_compile_options(hailstone_bzip2 PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
 
   # CascLib (MIT; THIRD_PARTY.md): a local CASC install, the storage of the newer clients, searched after the archives
@@ -52,28 +55,32 @@ if(HAILSTONE_M2)
   target_link_libraries(hailstone_casclib PUBLIC ZLIB::ZLIB Threads::Threads
                         $<$<PLATFORM_ID:Windows>:ws2_32> $<$<PLATFORM_ID:Windows>:wininet>)
 
-  hailstone_add_extension(m2
-    SOURCES
+  # The CPU skinning and asset readers are used by both the scene module and the client.
+  target_sources(hailstone_runtime PRIVATE
       src/assets/mpq/mpq_crypt.cpp
       src/assets/mpq/mpq.cpp
       src/assets/mpq/mpq_archive_set.cpp
-      src/assets/mpq/mpq_writer.cpp
       src/platform/casc_storage.cpp
-      src/assets/blp/blp.cpp
       src/assets/m2/m2.cpp
       src/assets/m2/m2_models.cpp
       src/assets/m2/m2_creatures.cpp
+      src/assets/m2/override_text.cpp
+      src/assets/dbc/dbc.cpp
+      src/assets/dbc/db2.cpp
+      src/assets/dbc/db2_defs.cpp
+      src/assets/m2/m2_spells.cpp)
+  target_link_libraries(hailstone_runtime PRIVATE hailstone_bzip2 hailstone_casclib)
+
+  hailstone_add_extension(m2
+    SOURCES
+      src/assets/mpq/mpq_writer.cpp
+      src/assets/blp/blp.cpp
       src/assets/m2/race_images.cpp
       src/assets/m2/item_images.cpp
       src/assets/m2/images_page.cpp
       src/assets/m2/spell_images.cpp
       src/assets/m2/m2_cache.cpp
-      src/assets/m2/override_text.cpp
-      src/assets/dbc/dbc.cpp
-      src/assets/dbc/db2.cpp
-      src/assets/dbc/db2_defs.cpp
       src/assets/m2/m2_particles.cpp
-      src/assets/m2/m2_spells.cpp
       src/game/m2_effects.cpp
       src/game/m2_extension.cpp
     TESTS

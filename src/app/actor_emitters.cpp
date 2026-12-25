@@ -1,3 +1,4 @@
+#include "render/scene_services.h"
 #include "app/actor_emitters.h"
 
 #include <algorithm>
@@ -12,9 +13,13 @@
 #include "core/ini_file.h"
 #include "core/log.h"
 #include "core/worker_pool.h"
+#include "game/breath.h"
 #include "game/mechanics/anim_select.h"
+#include "render/particle_renderer.h"
 
 namespace hailstone::app {
+
+ActorEmitters::~ActorEmitters() = default;
 
 namespace {
 // eqgame's animation table (0xaae3d8): the standing and idle animations.
@@ -30,16 +35,18 @@ std::string_view triggered_clip(std::int32_t animation) {
 
 ActorEmitters::ActorEmitters(std::vector<assets::EmitterDefinition> definitions, game::HeightTables heights,
                              bool async)
-    : particles_(std::move(definitions)), heights_(std::move(heights)), async_(async) {}
+    : particles_(std::move(definitions)), heights_(std::move(heights)), async_(async) {
+    add_breath();
+}
 
-ActorEmitters::ActorEmitters(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir,
-                             bool scene)
-    : vk_(&vk), game_(&game), shader_dir_(shader_dir), scene_(scene), async_(scene) {
+ActorEmitters::ActorEmitters(const GameDir& game, bool scene)
+    : game_(&game), scene_(scene), async_(scene) {
     try {
         if (auto data = game.read("actoremittersnew.edd")) particles_ = game::ParticleSystem(assets::parse_edd(*data));
     } catch (const std::exception& e) {
         log::warn("actor emitters: {}", e.what());
     }
+    add_breath();
     const auto& ini = game.client_defaults();
     auto value = [&](std::string_view key) -> std::optional<float> {
         auto v = ini.get("Defaults", key);
@@ -50,18 +57,33 @@ ActorEmitters::ActorEmitters(render::VkContext& vk, const GameDir& game, const s
     initial_density_ = settings_.density;
     if (auto moddat = game.read("Resources/moddat.ini"))
         heights_ = game::parse_height_tables({}, std::string_view(reinterpret_cast<const char*>(moddat->data()), moddat->size()));
-    // The scene's renderer is made now, so the first emitter in the world costs no hitch; an item preview's only when
-    // its item has an emitter: each renderer maps its own vertex ring (about 17 MB), and most items have none.
-    if (!particles_.empty() && scene) renderer_ = std::make_unique<render::ParticleRenderer>(vk, game, shader_dir, scene);
 }
 
-void ActorEmitters::set_texture_reader(render::ParticleRenderer::TextureReader reader, bool any_thread) {
+ActorEmitters::ActorEmitters(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir,
+                             bool scene)
+    : ActorEmitters(game, scene) {
+    vk_ = &vk;
+    shader_dir_ = shader_dir;
+    // The scene's renderer is made now, so the first emitter in the world costs no hitch; an item preview's only when
+    // its item has an emitter: each renderer maps its own vertex ring (about 17 MB), and most items have none.
+    if (!particles_.empty() && scene) renderer_ = render::make_scene_resource<render::ParticleRenderer>(vk, game, shader_dir, scene);
+}
+
+ActorEmitters::ActorEmitters(render::Renderer& renderer, const GameDir& game) : ActorEmitters(game, true) {
+    portable_renderer_ = &renderer;
+    if (!particles_.empty()) portable_ = std::make_unique<render::PortableParticles>(renderer, game);
+}
+
+void ActorEmitters::set_texture_reader(TextureReader reader, bool any_thread) {
     texture_reader_ = std::move(reader);
     texture_reader_any_thread_ = any_thread;
     if (cloud_renderer_) cloud_renderer_->set_texture_reader(texture_reader_, texture_reader_any_thread_);
+    // Made again with the new reader at the next prepare; its loader runs on its own thread, so any reader is fine.
+    cloud_portable_.reset();
 }
 
 std::optional<glm::vec3> ActorEmitters::texture_color(const std::string& name, bool cloud) const {
+    if (const auto* portable = cloud ? cloud_portable_.get() : portable_.get()) return portable->texture_color(name);
     const auto* renderer = cloud ? cloud_renderer_.get() : renderer_.get();
     return renderer ? renderer->texture_color(name) : std::nullopt;
 }
@@ -88,7 +110,7 @@ std::optional<game::EmitterAttachment> ActorEmitters::attach(std::uint32_t id, s
     if (i >= kEffectPointBase) {
         // A level-up effect's emitter: its spell point on the spawn as drawn.
         glm::mat4 m;
-        if (!point_world_ || !point_world_(id, i - kEffectPointBase, m)) return std::nullopt;
+        if (!point_matrix(id, i - kEffectPointBase, m)) return std::nullopt;
         game::EmitterAttachment at;
         at.position = glm::vec3(m[3]);
         at.axes = glm::mat3(m);
@@ -163,18 +185,70 @@ bool ActorEmitters::start_effect(const Effect& effect) {
 }
 
 void ActorEmitters::prune_effects(const std::function<bool(std::uint32_t id)>& alive) {
-    if (effects_.empty()) return;
+    if (effects_.empty() && puffs_.empty()) return;
     finish();
     std::vector<std::uint32_t> gone;
-    std::erase_if(effects_, [&](const RunningEffect& e) {
+    auto prune = [&](const RunningEffect& e) {
         const bool running = particles_.has(e.key);
         if (!running) return true; // ended on its own
         if (alive && alive(e.actor)) return false;
         gone.push_back(e.key);
         return true;
-    });
+    };
+    std::erase_if(effects_, prune);
+    std::erase_if(puffs_, prune);
     std::sort(gone.begin(), gone.end());
     particles_.stop_keys(gone);
+}
+
+void ActorEmitters::add_breath() {
+    const auto& definitions = particles_.definitions();
+    if (const auto mist = game::find_breath_mist(definitions))
+        breath_ = particles_.add_definition(game::breath_definition(definitions[*mist]));
+}
+
+bool ActorEmitters::point_matrix(std::uint32_t id, int point, glm::mat4& world) const {
+    if (point == kBreathPoint) {
+        if (breath_mouth_) return breath_mouth_(id, world);
+        point = kMouthPoint;
+    }
+    return point_world_ && point_world_(id, point, world);
+}
+
+std::optional<glm::vec3> ActorEmitters::point_position(std::uint32_t id, int point) const {
+    glm::mat4 m;
+    if (!point_matrix(id, point, m)) return std::nullopt;
+    return glm::vec3(m[3]);
+}
+
+bool ActorEmitters::start_breath(std::uint32_t actor, float strength) {
+    if (!breath_) return false;
+    finish();
+    glm::mat4 point;
+    if (!point_matrix(actor, kBreathPoint, point)) return false;
+    game::SpellEmitterRequest r;
+    r.emitter = static_cast<std::int32_t>(*breath_);
+    const auto key = next_key_++;
+    r.key = key;
+    r.duration_ms = game::kActorEmitterDurationMs; // the definition's own 0.45 s wins (a negative duration)
+    const float k = std::isfinite(strength) ? std::clamp(strength, 0.0f, 2.0f) : 1.0f;
+    r.density = settings_.density * k;
+    r.opacity = std::min(settings_.opacity * k, 1.0f);
+    r.position = glm::vec3(point[3]);
+    r.actor = actor;
+    r.bone_point = kEffectPointBase + kBreathPoint;
+    r.point_only = true;
+    r.server_effect = true; // not one of the mesh's emitters: a new mesh leaves it running
+    const std::size_t before = particles_.emitters().size();
+    particles_.create(r);
+    if (particles_.emitters().size() == before) return false; // density 0
+    while (puffs_.size() >= kMaxPuffs) {
+        const std::uint32_t oldest = puffs_.front().key;
+        particles_.stop_keys(std::span(&oldest, 1));
+        puffs_.erase(puffs_.begin());
+    }
+    puffs_.push_back({key, actor});
+    return true;
 }
 
 void ActorEmitters::replace_mesh(Live& live, const Actor& actor, bool reset_edd) {
@@ -402,6 +476,8 @@ void ActorEmitters::update(float dt, std::span<const Actor> actors, const BoneWo
     }
     if (renderer_) renderer_->request_textures(particles_);
     if (cloud_renderer_) cloud_renderer_->request_textures(clouds_);
+    if (portable_) portable_->request_textures(particles_);
+    if (cloud_portable_) cloud_portable_->request_textures(clouds_);
     if (!async_) prepare();
 }
 
@@ -409,14 +485,24 @@ void ActorEmitters::prepare() {
     finish();
     if (renderer_) renderer_->upload_textures();
     else if (!particles_.emitters().empty() && vk_ && game_) {
-        renderer_ = std::make_unique<render::ParticleRenderer>(*vk_, *game_, shader_dir_, scene_);
+        renderer_ = render::make_scene_resource<render::ParticleRenderer>(*vk_, *game_, shader_dir_, scene_);
         renderer_->request_textures(particles_);
     }
     if (cloud_renderer_) cloud_renderer_->upload_textures();
     else if (!clouds_.emitters().empty() && vk_ && game_) {
-        cloud_renderer_ = std::make_unique<render::ParticleRenderer>(*vk_, *game_, shader_dir_, scene_);
+        cloud_renderer_ = render::make_scene_resource<render::ParticleRenderer>(*vk_, *game_, shader_dir_, scene_);
         cloud_renderer_->set_texture_reader(texture_reader_, texture_reader_any_thread_);
         cloud_renderer_->request_textures(clouds_);
+    }
+    if (portable_) portable_->upload_textures();
+    else if (!particles_.emitters().empty() && portable_renderer_ && game_) {
+        portable_ = std::make_unique<render::PortableParticles>(*portable_renderer_, *game_);
+        portable_->request_textures(particles_);
+    }
+    if (cloud_portable_) cloud_portable_->upload_textures();
+    else if (!clouds_.emitters().empty() && portable_renderer_ && game_) {
+        cloud_portable_ = std::make_unique<render::PortableParticles>(*portable_renderer_, *game_, texture_reader_);
+        cloud_portable_->request_textures(clouds_);
     }
 }
 
@@ -458,6 +544,18 @@ void ActorEmitters::draw(const render::FrameInfo& frame, const glm::mat4& view_p
     if (cloud_renderer_) cloud_renderer_->draw(frame, view_proj, view, clouds_, glow, {}, modern);
 }
 
+void ActorEmitters::append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view,
+                           bool modern, render::PortableParticleFrame* frame) {
+    finish();
+    if (portable_) portable_->append(draws, view_proj, view, particles_, modern, {}, frame);
+    if (cloud_portable_) cloud_portable_->append(draws, view_proj, view, clouds_, modern, {}, frame);
+}
+
+void ActorEmitters::wait_idle() {
+    if (portable_) portable_->wait_idle();
+    if (cloud_portable_) cloud_portable_->wait_idle();
+}
+
 void ActorEmitters::set_density(float density) {
     density = std::clamp(density, 0.0f, 1.0f);
     if (density == settings_.density) return;
@@ -482,6 +580,7 @@ void ActorEmitters::clear() {
     cloud_indexes_.clear();
     cloud_definitions_.clear();
     effects_.clear();
+    puffs_.clear();
     live_.clear();
 }
 

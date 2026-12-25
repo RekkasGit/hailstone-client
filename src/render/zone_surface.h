@@ -34,11 +34,11 @@ inline bool natural_ground(std::string_view name) {
     return false;
 }
 
-// Bits 24 and 25 of tex2.z select the grain in zone.frag. Mixed walls can have both plaster
+// Bits 13 and 14 of tex2.z select the grain in zone.frag. Mixed walls can have both plaster
 // and painted timbers. Use a fine, isotropic finish there instead of running wood grain across both.
-inline constexpr std::uint32_t kTimber = 1u << 24;
-inline constexpr std::uint32_t kStone = 2u << 24;
-inline constexpr std::uint32_t kFine = 3u << 24;
+inline constexpr std::uint32_t kTimber = 1u << 13;
+inline constexpr std::uint32_t kStone = 2u << 13;
+inline constexpr std::uint32_t kFine = 3u << 13;
 inline std::uint32_t classic_grain(std::string_view name) {
     for (const auto pattern : {"*sign*", "*glass*", "*window*", "*banner*", "*door*", "*light*"})
         if (iglob(pattern, name)) return 0;

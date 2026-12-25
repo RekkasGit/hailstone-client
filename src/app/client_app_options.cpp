@@ -4,11 +4,14 @@
 #include "app/client_app_internal.h"
 #include <algorithm>
 #include <limits>
+#include "app/connection_settings.h"
 #include "app/fast_camp_option.h"
 #include "app/qol_policy.h"
 #include "app/frame_pace.h"
 #include "app/ui_refresh_option.h"
 #include "app/addon_install.h"
+#include "platform/child_processes.h"
+#include "platform/executable_path.h"
 #include "assets/animation_packs.h"
 #include "assets/mesh_tangents.h"
 #include "audio/individual_sounds.h"
@@ -17,6 +20,7 @@
 #include "game/appearance.h"
 #include "mq/calc.h"
 #include "mq/map_filter.h"
+#include "render/actor_surface.h"
 
 namespace hailstone::app {
 
@@ -59,21 +63,47 @@ platform::DisplayMode parse_resolution(const std::string& s) {
 std::optional<int> ClientApp::video_option(std::string_view name) const {
     if (name == "window_mode") return static_cast<int>(window_.mode());
     if (name == "resolution") {
-        // The display mode the window is at: the fullscreen mode, or the windowed size when it is one of them
-        // (-1: a size of its own, or borderless at the desktop's).
+        // The display mode the window is at: the fullscreen mode (the desktop's when none is chosen, as borderless),
+        // or the windowed size when it is one of them (-1: a size of its own).
         auto modes = window_.display_modes();
         platform::DisplayMode at = parse_resolution(config_.get_string("display.resolution", ""));
         if (window_.mode() == platform::WindowMode::Windowed) {
             platform::WindowGeometry g = window_.geometry();
             at = {g.width, g.height, 0.0f};
         } else if (window_.mode() == platform::WindowMode::Borderless) {
-            at = window_.desktop_mode();
+            at = {};
         }
-        for (std::size_t i = 0; i < modes.size(); ++i)
-            if (modes[i].width == at.width && modes[i].height == at.height) return static_cast<int>(i);
+        const bool desktop = at.width <= 0 || at.height <= 0;
+        for (std::size_t i = 0; i < modes.size(); ++i) {
+            if (desktop ? window_.is_desktop_resolution(modes[i])
+                        : modes[i].width == at.width && modes[i].height == at.height)
+                return static_cast<int>(i);
+        }
         return -1;
     }
-    if (name == "vsync") return static_cast<int>(vk_.vsync());
+    if (name == "renderer") { // display.renderer, for the next start; no row while Vulkan is all there is
+        const auto& choices = choice_.menu();
+        const auto saved = config_.get_string("display.renderer", std::string(render::kDefaultRenderer));
+        if (choices.size() < 2 && saved == render::kDefaultRenderer) return std::nullopt;
+        for (std::size_t i = 0; i < choices.size(); ++i)
+            if (saved == choices[i].key) return static_cast<int>(i);
+        return -1; // one removed since it was chosen
+    }
+    // The renderer saved since the start, which takes a restart (restart_client): 0 none changed, 1 a restart comes
+    // back into the world as this character, 2 at character select, 3 at the login screen (no saved password, a
+    // launcher ticket), 4 it cannot be done from here (a box set's window: its launcher starts it again).
+    if (name == "renderer_restart") {
+        if (config_.get_string("display.renderer", std::string(render::kDefaultRenderer)) == renderer_saved_at_start_)
+            return 0;
+        if (opts_.box_child) return 4;
+        switch (restart_resume(restart_login())) {
+        case RestartResume::World: return 1;
+        case RestartResume::CharacterSelect: return 2;
+        case RestartResume::LoginScreen: return 3;
+        }
+        return 3;
+    }
+    if (name == "vsync") return static_cast<int>(display_.vsync());
     if (name == "max_fps") return opts_.max_fps;
     if (name == "background_fps") return background_fps_;
     if (name == "ui_refresh_fps") return ui_refresh_fps_;
@@ -140,10 +170,17 @@ bool ClientApp::set_video_option(std::string_view name, int value) {
         const platform::DisplayMode& m = modes[static_cast<std::size_t>(value)];
         config_.set("display.resolution", std::format("{}x{}", m.width, m.height));
         if (window_.mode() != platform::WindowMode::Borderless) window_.set_mode(window_.mode(), m);
+    } else if (name == "renderer") {
+        const auto& choices = choice_.menu();
+        if (value < 0 || static_cast<std::size_t>(value) >= choices.size()) return true;
+        config_.set("display.renderer", std::string(choices[static_cast<std::size_t>(value)].key));
+    } else if (name == "restart_renderer") {
+        // The Options window's restart, after its warning: this client closes, another starts with the new renderer.
+        if (value != 0) restart_client();
     } else if (name == "vsync") {
         int v = std::clamp(value, 0, 2);
         config_.set("display.vsync", kVsyncModes[v]);
-        vk_.set_vsync(static_cast<render::VkContext::Vsync>(v));
+        display_.set_vsync(static_cast<render::Vsync>(v));
     } else if (name == "max_fps") {
         opts_.max_fps = max_fps_setting(value); // kMaxFpsAuto: just under the display's refresh rate
         config_.set_int("display.max_fps", opts_.max_fps);
@@ -175,7 +212,7 @@ bool ClientApp::set_video_option(std::string_view name, int value) {
 }
 
 void ClientApp::apply_frame_options() {
-    vk_.set_vsync(static_cast<render::VkContext::Vsync>(
+    display_.set_vsync(static_cast<render::Vsync>(
         index_of(kVsyncModes, 3, config_.get_string("display.vsync", "on"), 1)));
     // --max-fps first (0 included); -1 (kMaxFpsAuto) is auto.
     opts_.max_fps = max_fps_in_use(max_fps_arg_, config_.get_int("display.max_fps", 0));
@@ -242,7 +279,9 @@ bool ClientApp::choose_asset_folder() {
         view.recent = recent_asset_folders(config_);
         if (!r.path.empty()) ui::set_picker_folder(view, r.path.string());
         else if (!view.recent.empty()) ui::set_picker_folder(view, view.recent.front());
-        folder = ui::run_asset_picker(window_, vk_, ui_, view, opts_.frames, opts_.screenshot);
+        folder = display_.bind([&](auto& device) {
+            return ui::run_asset_picker(window_, device, ui_, view, opts_.frames, opts_.screenshot);
+        });
         if (view.recent != recent_asset_folders(config_)) config_.set("assets.recent", join_recent_folders(view.recent));
         if (folder) remember_asset_folder(config_, *folder);
         config_.save(config_path_);
@@ -275,7 +314,9 @@ void ClientApp::change_asset_folder_at_login() {
     view.recent = recent_asset_folders(config_);
     view.cancel = true;
     ui::set_picker_folder(view, game_.root().string());
-    std::optional<std::filesystem::path> folder = ui::run_asset_picker(window_, vk_, ui_, view);
+    std::optional<std::filesystem::path> folder = display_.bind([&](auto& device) {
+        return ui::run_asset_picker(window_, device, ui_, view);
+    });
     if (view.recent != recent_asset_folders(config_)) config_.set("assets.recent", join_recent_folders(view.recent));
     if (view.window_closed) {
         config_.save(config_path_); // assets.pick stays: the picker shows at the next start
@@ -410,8 +451,55 @@ void ClientApp::apply_light_tweaks(const LightTweaks& v) {
     set_display_option("ultravision_strength", v.ultravision_strength);
 }
 
+RestartLogin ClientApp::restart_login() const {
+    RestartLogin login;
+    login.server_id = server_profile_.id;
+    login.account = login_view_.username;
+    login.ticket = opts_.login_launch.token_requested;
+    // As ui::pick_account finds it again: the account saved with Save password, where passwords can be saved. (Not
+    // read from the keyring here: the Options window asks every frame.)
+    for (const auto& account : login_view_.accounts)
+        if (iequals(account.username, login.account))
+            login.password_saved = account.save_password && ui::can_save_passwords(login_view_);
+    if (screen_ == Screen::InGame && conn_) {
+        login.character = conn_->character_name();
+        login.world = char_view_.server_name;
+    }
+    return login;
+}
+
+bool ClientApp::restart_client() {
+    // Only for what it is offered for: a renderer saved since the start, and not in a box set's window.
+    if (opts_.box_child || video_option("renderer_restart").value_or(0) == 0) return false;
+    const auto exe = platform::process_executable_path();
+    if (!exe) {
+        log::warn("Restart: this program's own file was not found");
+        game_view_.chat.add(ui::ChatChannel::Error, "[Hailstone] Could not restart: start Hailstone again yourself.");
+        return false;
+    }
+    const RestartLogin login = restart_login();
+    flush_config(); // the new process reads the renderer from hailstone.ini
+    std::string error;
+    platform::ChildProcesses starter; // forgets it on the way out: it goes on running
+    if (!starter.start(restart_args(*exe, login, opts_.game_dir, opts_.classic_dir), error)) {
+        log::warn("Restart: could not start Hailstone again: {}", error);
+        game_view_.chat.add(ui::ChatChannel::Error, "[Hailstone] Could not restart: " + error);
+        return false;
+    }
+    const auto resume = restart_resume(login);
+    log::info("Restart: Hailstone starts again with the renderer {} ({}); this one closes",
+              config_.get_string("display.renderer", std::string(render::kDefaultRenderer)),
+              resume == RestartResume::World ? "into the world as " + login.character
+              : resume == RestartResume::CharacterSelect ? "at character select" : "at the login screen");
+    quit_ = true;
+    return true;
+}
+
 std::vector<std::string> ClientApp::option_choices(std::string_view name) const {
     std::vector<std::string> out;
+    if (name == "box_attachable") return ui::box_attachable_names(box_launch_view_);
+    if (name == "renderer")
+        for (const auto& entry : choice_.menu()) out.emplace_back(entry.label);
     // Light Tweaks (app/light_tweaks.h): each preset, then Custom (the sliders matching none).
     if (name == "light_tweaks") {
         for (const auto& p : kLightTweakPresets) out.emplace_back(p.name);
@@ -451,7 +539,7 @@ std::vector<std::string> ClientApp::option_choices(std::string_view name) const 
     // The upscaler providers installed (render/upscaler_provider.h): the Upscaler choices after FSR 3.1
     // (display_option "upscaler" 4 on), each by its own name once it runs, else by its folder's.
     if (name == "upscaler_providers") {
-        const render::UpscalerProvider* running = vk_.upscaler_provider();
+        const render::UpscalerProvider* running = display_.upscaler_provider();
         for (const auto& p : upscaler_providers()) out.push_back(running && running->name() == p ? running->label() : p);
     }
     // The asset folder the game runs with (one entry; "asset_folder_pick" changes it on the login screen).
@@ -480,6 +568,14 @@ int ClientApp::shared_cache_disk_mib() const {
 }
 
 std::optional<int> ClientApp::option_value(std::string_view o) const {
+    // Hailstone: the boxes this window can attach to now (their names the choices; set: attach to that one). A shown
+    // box's group and raid windows are the box's, so they read and set it through the display's options.
+    if (o == "box_attachable") {
+        // (the value: how many can be attached to now; it changing sends the choices too)
+        int n = 0;
+        for (const auto& name : ui::box_attachable_names(box_launch_view_)) n += name.empty() ? 0 : 1;
+        return n;
+    }
     // Hailstone: the server's [qol] over the QoL tab's options (app/qol_policy.h): 0 while it turns one off.
     if (auto blocked = app::qol_blocked_option(server_rules(), o)) return *blocked ? 1 : 0;
     if (app::qol_allowed(server_rules(), o) == false) return 0;
@@ -665,6 +761,18 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
 }
 
 void ClientApp::set_option_value(std::string_view o, int v) {
+    if (o == "box_attachable") {
+        // Attach to launch row v, when it can be attached to now (checked again here: a box's list may be a little
+        // late), as the Box Set window's Attach: run at the next update_box_launch, never inside the call that asked.
+        if (v < 0 || v >= static_cast<int>(box_launch_view_.rows.size())) return;
+        if (ui::box_attach_row(box_launch_view_, box_launch_view_.rows[static_cast<std::size_t>(v)].character) != v) {
+            log::info("box: {} cannot be attached to now",
+                      box_launch_view_.rows[static_cast<std::size_t>(v)].character);
+            return;
+        }
+        hsbox_actions_.emplace_back(ui::BoxLaunchAction::Focus, v);
+        return;
+    }
     // A QoL option the server turns off keeps the player's choice for other servers; *_blocked cannot be set.
     if (app::qol_blocked_option(server_rules(), o) || app::qol_allowed(server_rules(), o) == false) return;
     if (game::set_startup_option(config_, o, v)) {
@@ -1024,13 +1132,15 @@ void ClientApp::set_option_value(std::string_view o, int v) {
 }
 
 render::GpuProfile ClientApp::graphics_profile() const {
-    render::GpuProfile gpu = vk_.gpu_profile();
+    render::GpuProfile gpu = display_.gpu_profile();
     gpu.cpu_threads = std::thread::hardware_concurrency();
     return gpu;
 }
 
 void ClientApp::detect_graphics_at_first_start() {
-    if (config_.get(render::kGraphicsTierKey)) return;
+    // Only the Vulkan module reports the device's memory and feature profile. Keep a first
+    // portable launch from saving the lowest quality tier for a later Vulkan start.
+    if (display_.portable() || config_.get(render::kGraphicsTierKey)) return;
     const render::GpuProfile gpu = graphics_profile();
     const std::optional<render::GraphicsTier> applied = render::first_start_graphics(config_, gpu);
     log::info("graphics: {} ({} MiB of its own memory, {} CPU threads) is {}{}", gpu.name, gpu.device_local_bytes >> 20,
@@ -1051,7 +1161,10 @@ void ClientApp::apply_settings() {
     // display.texture_folder: replacement textures (assets/texture_overrides.h), read as each zone loads.
     std::filesystem::path textures =
         assets::texture_folder_setting(config_.get_string("display.texture_folder", ""), platform::textures_dir());
-    if (textures != assets::texture_overrides().folder() || !settings_applied_) assets::texture_overrides().set_folder(textures);
+    // A character's own pack, as a box shown takes its character's: the pack before kept (use_folder), so going back
+    // and forth between two boxes reads neither again.
+    if (!settings_applied_) assets::texture_overrides().set_folder(textures);
+    else assets::texture_overrides().use_folder(textures);
     assets::texture_overrides().set_material_maps(config_.get_bool("display.material_maps", true));
     // display.animation_packs: the player's animation packs (assets/animation_packs.h), first wins; models built
     // from now on take their clips (a zone's models are built as it loads).
@@ -1086,7 +1199,11 @@ void ClientApp::apply_settings() {
     horizon_hills_ = config_.get_bool("display.horizon_hills", true);
     relief_ = config_.get_bool("display.relief", true);
     volumetric_clouds_ = config_.get_bool("display.volumetric_clouds", true);
+    breath_ = config_.get_bool("display.breath", true);
     ambient_light_ = std::clamp(config_.get_int("display.ambient_light", 100), 0, 100);
+    armor_min_brightness_ =
+        std::clamp(config_.get_int("display.armor_min_brightness", 0), 0, render::kMaxArmorMinBrightness);
+    dye_boost_ = std::clamp(config_.get_int("display.dye_boost", 0), 0, 100);
     baked_lamp_light_ = std::clamp(config_.get_int("display.baked_lamp_light", 100), 0,
                                    static_cast<int>(render::kMaxBakedLamps * 100.0f));
     carried_light_ = std::clamp(config_.get_int("display.carried_light", 100), 0,
@@ -1147,22 +1264,7 @@ void ClientApp::apply_settings() {
 }
 
 void ClientApp::apply_connection_settings() {
-    conn_->set_combat_report_range(config_.get_float("combat.report_range", 0.0f)); // unset: RoF2's ranges
-    conn_->set_attack_until_xtarget_clear(config_.get_bool("combat.attack_until_xtarget_clear", false));
-    conn_->set_auto_target_xtarget(config_.get_bool("combat.auto_target_xtarget", true));
-    conn_->set_face_on_attack(config_.get_bool("combat.face_on_attack", true));
-    conn_->set_fast_camp(config_.get_bool("game.fast_camp", false));
-    conn_->set_send_stop_at_once(config_.get_bool("game.send_stop_at_once", true));
-    conn_->set_ground_npcs(config_.get_bool("display.ground_npcs", true));
-    conn_->set_illusion_mounts(config_.get_bool("game.illusion_mounts", true));
-    conn_->set_emu_stacking(config_.get_bool("game.emu_stacking", true));
-    conn_->set_cast_animation_fallback(config_.get_bool("game.cast_animation_fallback", true));
-    conn_->set_fall_reaction_by_damage(config_.get_bool("game.fall_reaction_by_damage", true));
-    conn_->set_environment_damage_amounts(config_.get_bool("game.environment_damage_amounts", false));
-    conn_->set_pack_stacks_first(config_.get_bool("game.pack_stacks_first", true));
-    conn_->set_cast_put_down(config_.get_bool("game.cast_put_down", true));
-    conn_->set_buttons_while_casting(config_.get_bool("game.buttons_while_casting", true));
-    conn_->set_cast_reply_timeout(config_.get_bool("game.cast_reply_timeout", true));
+    app::apply_connection_settings(config_, *conn_); // (app/connection_settings.h: a headless box's too)
 }
 
 void ClientApp::use_character_settings(const std::filesystem::path& character_dir) {
@@ -1183,6 +1285,17 @@ void ClientApp::use_character_settings(const std::filesystem::path& character_di
     else log::info("settings: hailstone.ini's");
     apply_settings();
     if (opts_.box_child && !file.empty()) apply_character_window();
+    // The rendering quality (render::quality_keys) is the character's, while the renderer took hailstone.ini's (or
+    // the last character's) when it was made: made again with these behind the loading screen of the world entry, as
+    // an Apply (a plain restart counts toward the device-loss limits: switching boxes would end in safe graphics), so
+    // Options' Apply is left for the player's own changes. What a lost device soon after puts back is these settings,
+    // not the last ones: nothing of another's is written into this character's file (revert_recent_graphics_apply).
+    if (graphics_at_start_ && !display_.device_lost() && graphics_apply_now() == GraphicsApply::Ready) {
+        graphics_keys_at_start_ = snapshot_graphics(config_);
+        if (request_graphics_apply())
+            log::info("Graphics settings: the renderer is made again with {}", file.empty() ? "hailstone.ini's"
+                                                                                            : "the character's");
+    }
 }
 
 void ClientApp::remember_window_geometry() {

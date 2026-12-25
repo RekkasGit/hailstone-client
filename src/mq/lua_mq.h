@@ -31,9 +31,11 @@
 #include "game/ability_book.h"
 #include "game/lua_social.h"
 #include "mq/tlo.h"
+#include "plugin/callback_profile.h"
 #include "plugin/hooks.h"
 #include "plugin/policy.h"
 
+namespace hailstone::core { class FileWriter; }
 namespace hailstone::game { class ExtensionChain; class NameplateCanvasRegistry; }
 namespace hailstone::net { struct AppPacket; class GameConnection; }
 namespace hailstone::net::actors { class Bus; }
@@ -62,6 +64,7 @@ struct ManagedScript {
 };
 
 struct ScriptEnv {
+    core::FileWriter* files = nullptr; // what writes mq.pickle's saves (null: the client's file thread; a test's own)
     plugin::Hooks* hooks = nullptr;
     // Why an add-on of this name may not start now, "" it may: a dependency it requires does not run
     // (app/addon_dependency_gate.h). `fresh` is set when the player was not told already. Empty: nothing waits.
@@ -184,6 +187,9 @@ public:
         bool kept = false; // the server's own under its hailstone.cfg: the player cannot stop or pause it
     };
     std::vector<Info> list() const;
+    // Developer window only. Capture starts disabled. Stopping holds the previous samples.
+    void profile_callbacks(bool enabled, bool reset = false);
+    plugin::CallbackProfile callback_profile(std::string_view name) const;
     bool running(std::string_view name) const;
     // The capabilities of the script named `name` (exactly) while it runs or is paused, else 0: list()'s caps without
     // building the list (asked at every switch to a script's code in the Lua UI).

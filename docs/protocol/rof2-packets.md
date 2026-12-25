@@ -33,6 +33,7 @@ While zoning (`LoginInfo::zoning = true`), world skips the guild list and charac
 3. Hailstone waits for its own spawn and `OP_Weather` in either order, plus any server file sync, then sends `OP_ReqClientSpawn` (empty).
    - First come `OP_SendAATable` / `OP_UpdateAA` (empty; the server answers with AA data).
    - On the **first zone-in of the session only**: `OP_SendTributes` then `OP_RequestGuildTributes` (4 bytes each, unused; the guild list is asked for in a guild or not). Later zone-ins keep the lists. EQEmu answers both only while the client is connecting (`ConnectingOpcodes`).
+     While the client waits for a server's file list it sends `OP_HailstoneSettingsRequest` and these two earlier, once `OP_NewZone` is in, to learn whether the zone runs Hailstone's script ([layout](../layout.md), "Server files").
    - The stock opcode table omits zone entry variants `0x2B8E`, `0x3A02` (8-byte payload), `0x4F05` and `0x7273`.
    - **`OP_ReqNewZone` is never sent by the RoF2 client.**
 4. Z→C (`Handle_Connect_OP_ReqClientSpawn`): doors, objects, zone points, `OP_SendAAStats`, `OP_SendExpZonein`, `OP_ClientReady`, `OP_WorldObjectsSent` (all empty). `OP_ZoneServerReady` has no RoF2 opcode and is dropped.
@@ -76,6 +77,11 @@ Z→C `OP_RequestClientZoneChange` (#zone, #goto, summons; zone dword = zone | i
 - Another zone makes the client answer `OP_ZoneChange`.
 
 The player's own zone dword takes its instance from the player profile (`zoneInstance`), not `OP_NewZone` (stock EQEmu leaves that 0).
+
+#### The next zone's name, ahead of `OP_NewZone`
+
+Hailstone knows where it goes before the zone answers: from the zone id in `OP_ZoneChange` with success 1, or at a login from the character list when world sends `OP_ZoneServerInfo` (not with Return Home, which goes elsewhere).
+`GameConnection::take_announced_zone` gives that name once, as a hint to prepare the zone's files. `OP_NewZone` alone decides which zone is loaded.
 
 #### Zone lines
 
@@ -610,7 +616,7 @@ The online client never finishes a cast itself: it gates the cast, starts its ca
 1. Spell landing text. On itself: CastOnYou; with damage, "%1 You have been healed for %2 points." (4600/4601, negative damage) or "%1  You have taken %2 points of damage." (12203/12204). On others: "<name><CastOnAnother>".
    For [directional shadow step](../mechanics.md#directional-shadow-step) the successful Action also sends a ClientUpdate when the player moves.
 2. Buff. SpellBuff (88 B): u8 effect type, u8 level, u8, u8, f32 bard modifier, u32 spell, u32 duration tics, u32 caster, u32 num hits, f32 y, x, z, u32, i32 slot data[12]. Z→C fade 1 removes the slot (sent twice, the second with spell 0xffffffff); 2 refreshes it. RoF2 copies the whole `slot_data`; Hailstone keeps its local counters only on fade 2 + same spell + all `slot_data` zero (EQEmu always sends zeros), else overwrites.
-3. BuffCreate is the own buff window: slots 0..41 long, 42..61 short (song window), 62 discipline. EQEmu sends full lists at zone-in and on buff changes. The list has no `slot_data`, so counters are kept for spells still in the same slots, including single-type totals from the profile. Omitted slots are cleared. Fades between an opening Action and its matching success suppress that cure's local prediction across updates (see [Cure counters](../mechanics.md#cure-counters)).
+3. BuffCreate is the own buff window: slots 0..41 long, 42..61 short (song window), 62 discipline. EQEmu sends full lists at zone-in and on buff changes. The list has no `slot_data`, so counters are kept for spells still in the same slots, including single-type totals from the profile. Omitted slots are cleared on full lists. A change of spell discards the old caster. Each packet replaces the field it supplies, including a zero (unknown) id in `OP_Buff`. For a same-spell refresh Hailstone keeps the other packet’s caster field unless the new id or name contradicts it, including a switch between the player and another caster. Fades between an opening Action and its matching success suppress that cure's local prediction across updates (see [Cure counters](../mechanics.md#cure-counters)).
 4. LoadSpellSet is sent when a spell set is memorized (the spell book's sets, the gem menu, `/memspellset`; `net/game_connection_spell_sets.cpp`), forgetting the gems the set replaces.
 5. SpellEffect. Add: the effect's cast stage at once, stage 1 and stage 2 as their starts pass (`SpellEffectTimers`). Remove: the timers dropped and the emitters stopped. EQEmu sends a spell's nimbus (spells_new column 193) as {500, 0, 3000, 1, 1} when it is cast.
 
@@ -1024,7 +1030,15 @@ Catalog replacement retires selection, linked detail and comparison views; all d
 
 ##### Achievement limits
 
-Catalog decode is atomic and validates unique ids, category parent/child consistency, cycles and association references. Host ceilings:
+RoF2 checks nothing in the catalog (list reader 0x4064d0, category 0x7af9f0, definition 0x405ac0). Hailstone keeps and leaves out the same entries, so an odd one never costs the rest:
+
+- Two components of one vector, or two definitions, with one id: both keep their place, which state bits and link counts go by. A lookup by id finds the first (0x4026e0, and 0x403020 for progress).
+- Categories: the tree starts at those with parent `0xffffffff` and follows the child ids (0x60ece0, 0x60e9b0), not the parent ids. An unknown child is passed over, a category nobody names is not shown, and of two with one id the first counts (0x405140). Hailstone shows a category once, which also ends a loop RoF2 would follow for ever.
+- An association with an unknown achievement gets no row (0x402570, 0x60da30).
+- A component's own type byte is ignored: its vector decides. The persistent and reward flags are set by any value but 0.
+- A text that is too long is cut and stepped over (RoF2 keeps 4095 bytes).
+
+A catalog that ends too early, has bytes left over or exceeds a ceiling is refused whole. Host ceilings:
 
 - 8 MiB per packet, 64 MiB inflated catalog;
 - 8192 categories, 65536 definitions;
@@ -1033,6 +1047,8 @@ Catalog decode is atomic and validates unique ids, category parent/child consist
 - individual names/icons 4096 bytes, descriptions/association text 16384.
 
 Limits are Hailstone's, not the original's.
+
+A refused catalog is named in the log: the warning gives the check, the entry (its place in the list and its id) and, where an entry could not be read, the byte in the inflated catalog. It holds numbers only, none of the server's text.
 
 ##### Achievement notifications
 

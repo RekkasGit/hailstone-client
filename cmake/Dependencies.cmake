@@ -222,19 +222,51 @@ imgui_vulkan_replace([=[        // Upload to Buffer:
 string(PREPEND imgui_vulkan_source "#include \"ui/imgui_draw_texture.h\"\n#include \"ui/imgui_vulkan_mapping.h\"\n")
 set(imgui_vulkan_backend "${CMAKE_CURRENT_BINARY_DIR}/imgui_impl_vulkan.cpp")
 file(CONFIGURE OUTPUT "${imgui_vulkan_backend}" CONTENT "${imgui_vulkan_source}" @ONLY)
-add_library(imgui STATIC
+add_library(imgui SHARED
   ${imgui_SOURCE_DIR}/imgui.cpp
   ${imgui_SOURCE_DIR}/imgui_draw.cpp
   ${imgui_SOURCE_DIR}/imgui_tables.cpp
   ${imgui_SOURCE_DIR}/imgui_widgets.cpp
   ${imgui_SOURCE_DIR}/imgui_demo.cpp
   ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
-  ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
-  ${imgui_vulkan_backend})
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp)
+if(WIN32)
+  # imgui_internal.h refers to the current context through an exported data symbol.
+  target_compile_definitions(imgui PRIVATE "IMGUI_API=__declspec(dllexport)")
+  target_compile_definitions(imgui INTERFACE "IMGUI_API=__declspec(dllimport)" IMGUI_IMPL_API=)
+endif()
 target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${imgui_SOURCE_DIR}/misc/cpp)
 target_include_directories(imgui PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(imgui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK VK_NO_PROTOTYPES IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
 target_link_libraries(imgui PUBLIC SDL3::SDL3 Vulkan::Headers volk::volk_headers)
+
+# netImgui (MIT): a headless box's windows drawn on the display (docs/research/headless-boxes.md "Which windows are
+# the box's"). Only its draw frame command is used (convert, delta-compress, decompress), carried over the box's own
+# link: not its client, server or sockets. Populated only; the one file is built from a build-local copy that reads
+# ImDrawData::CmdLists.Size (ImGui 1.93 has no CmdListsCount with IMGUI_DISABLE_OBSOLETE_FUNCTIONS, and building it
+# without that would give it another ImDrawData). Configuration fails if an update changes what is patched.
+FetchContent_Declare(netimgui
+  GIT_REPOSITORY https://github.com/sammyfreg/netImgui.git
+  GIT_TAG 264e5f4ad1230384adbdec44d9604c9ad673f823 # v1.13
+  SOURCE_SUBDIR hailstone-headers-only
+  SYSTEM)
+FetchContent_MakeAvailable(netimgui)
+set(netimgui_draw_frame_original "${netimgui_SOURCE_DIR}/Code/Client/Private/NetImgui_CmdPackets_DrawFrame.cpp")
+file(READ "${netimgui_draw_frame_original}" netimgui_draw_frame_source)
+string(FIND "${netimgui_draw_frame_source}" "pDearImguiData->CmdListsCount" netimgui_cmdlists_at)
+if(netimgui_cmdlists_at EQUAL -1)
+  message(FATAL_ERROR "netImgui's NetImgui_CmdPackets_DrawFrame.cpp changed: review cmake/Dependencies.cmake's patch")
+endif()
+string(REPLACE "pDearImguiData->CmdListsCount" "pDearImguiData->CmdLists.Size" netimgui_draw_frame_source
+       "${netimgui_draw_frame_source}")
+set(netimgui_draw_frame "${CMAKE_CURRENT_BINARY_DIR}/NetImgui_CmdPackets_DrawFrame.cpp")
+file(CONFIGURE OUTPUT "${netimgui_draw_frame}" CONTENT "${netimgui_draw_frame_source}" @ONLY)
+add_library(hailstone_netimgui STATIC ${netimgui_draw_frame})
+target_include_directories(hailstone_netimgui SYSTEM PUBLIC ${netimgui_SOURCE_DIR}/Code/Client
+                           ${netimgui_SOURCE_DIR}/Code/Client/Private)
+target_compile_definitions(hailstone_netimgui PUBLIC NETIMGUI_ENABLED=1)
+target_compile_options(hailstone_netimgui PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
+target_link_libraries(hailstone_netimgui PUBLIC imgui)
 
 # Audio decoding and synthesis (src/audio): dr_wav and dr_mp3 (public domain / MIT-0) decode
 # the game's WAV and MP3 files; TinySoundFont (MIT) synthesises the XMI music with a SoundFont.
@@ -326,7 +358,7 @@ FetchContent_MakeAvailable(cgltf)
 file(WRITE ${PROJECT_BINARY_DIR}/generated/cgltf_impl.c "#define CGLTF_IMPLEMENTATION\n#include <cgltf.h>\n")
 add_library(hailstone_cgltf STATIC ${PROJECT_BINARY_DIR}/generated/cgltf_impl.c)
 target_include_directories(hailstone_cgltf SYSTEM PUBLIC ${cgltf_SOURCE_DIR})
-set_target_properties(hailstone_cgltf PROPERTIES LINKER_LANGUAGE C)
+set_target_properties(hailstone_cgltf PROPERTIES LINKER_LANGUAGE C POSITION_INDEPENDENT_CODE ON)
 target_compile_options(hailstone_cgltf PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
 
 # Monocypher (BSD-2-Clause or CC0): Ed25519 (with SHA-512, RFC 8032) checks the update manifest's signature
@@ -353,6 +385,42 @@ FetchContent_Declare(meshoptimizer
   SYSTEM)
 set(MESHOPT_INSTALL OFF)
 FetchContent_MakeAvailable(meshoptimizer)
+
+# Tracy (BSD-3-Clause): the profiler of a HAILSTONE_TRACY build (core/profile.h), fetched for one only. Its viewer must
+# be the same version (docs/dev-ui.md "A Tracy build"). Populated only: the client is one source file.
+if(HAILSTONE_TRACY)
+  FetchContent_Declare(tracy
+    GIT_REPOSITORY https://github.com/wolfpld/tracy.git
+    GIT_TAG 460c346d4ffae20469ce628e102ba13aace947e7 # v0.15.1
+    SOURCE_SUBDIR hailstone-sources-only
+    SYSTEM)
+  FetchContent_MakeAvailable(tracy)
+  add_library(hailstone_tracy OBJECT ${tracy_SOURCE_DIR}/public/TracyClient.cpp)
+  set_target_properties(hailstone_tracy PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  target_include_directories(hailstone_tracy SYSTEM PUBLIC ${tracy_SOURCE_DIR}/public)
+  # Nothing is recorded until a viewer connects, only this computer can connect, and nobody is told of the port. The
+  # crash handler is the client's own (platform/crash_log.h). No reading of the source files.
+  target_compile_definitions(hailstone_tracy PUBLIC TRACY_ENABLE TRACY_ON_DEMAND TRACY_ONLY_LOCALHOST
+    TRACY_NO_BROADCAST TRACY_NO_CRASH_HANDLER TRACY_NO_CODE_TRANSFER TRACY_NO_FRAME_IMAGE)
+  if(HAILSTONE_TRACY_SAMPLING)
+    # 1,000 times a second in place of Tracy's 10,000; TRACY_SAMPLING_HZ in the environment sets another. The
+    # processor's own counters (instructions, cache and branch misses) cost more and stay out.
+    target_compile_definitions(hailstone_tracy PRIVATE TRACY_SAMPLING_HZ=1000 TRACY_NO_SAMPLE_RETIREMENT
+      TRACY_NO_SAMPLE_CACHE TRACY_NO_SAMPLE_BRANCH)
+  else()
+    # No call stacks, no sampling and no system trace, which cost time with no viewer connected too.
+    target_compile_definitions(hailstone_tracy PUBLIC TRACY_NO_CALLSTACK TRACY_NO_SAMPLING TRACY_NO_SYSTEM_TRACING)
+  endif()
+  # On Linux Tracy replaces dlclose for the whole process with one that does nothing, for names inside a library that
+  # goes. Ours are copied or stay loaded, and a plugin's reload needs the real one: its replacement gets another name.
+  target_compile_definitions(hailstone_tracy PRIVATE $<$<PLATFORM_ID:Linux>:dlclose=hailstone_tracy_dlclose>)
+  target_compile_options(hailstone_tracy PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
+  find_package(Threads REQUIRED)
+  target_link_libraries(hailstone_tracy PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+  if(WIN32)
+    target_link_libraries(hailstone_tracy PUBLIC ws2_32 dbghelp secur32)
+  endif()
+endif()
 
 # Recast Navigation (zlib): the navigation meshes and their path queries (src/nav). Populated only: the sources are
 # built here as one static library so that DT_POLYREF64 (64-bit polygon references, enough tiles for the largest

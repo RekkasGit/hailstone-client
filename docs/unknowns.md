@@ -21,6 +21,10 @@ An entry that could be `player` or `trace` is `player`. The 1.0 known-issues pag
 
 Short entries stay on one line.
 
+## Chat output
+
+- **Chat tab switch: the switch frame's scroll.** `player` Unknown: whether the text moves once on a switch. ImGui applies a scroll change at the end of the frame, so the frame that switches a tab draws at the scroll position of the tab before. Now: the scroll is set as it was. Settle: a probe on a built client that compares a line's screen position across the switch frame.
+
 ## Directed movement
 
 - **Remote spell-driven movement.** `server` Local flight uses the movement sweep and reports floor contact. Remote actors use interpolation and floor contact. The exact secondary arc flag and physics-effect strength scaling still need a matching encounter capture.
@@ -100,6 +104,7 @@ Short entries stay on one line.
   - EQEmu's spawn record and SpawnAppearance carry regular invisibility only, and the server decides whose buffs it sends; a server would have to send more to mark other spawns.
 - **Native canvas providers.** `player` Same caption visibility and physical input checks.
   - Open: live interoperability with a compiled nameplate add-on, and dense-scene performance.
+    Check overlays on standard and stacked custom plates while targeting, moving behind walls and changing zones.
   - Stock spawn appearance combines invisibility and Hide; exact invisibility types are known only from received self
     or current-target spell effects.
 
@@ -197,6 +202,35 @@ Short entries stay on one line.
     crowded character changes and GPU memory under pressure. The cloud shadow approximation needs a comparison
     with the actual sky cover. Repeat on integrated and discrete devices before choosing defaults.
 
+- **Direct3D 12** `player`
+  - Unknown: how the experimental renderer (docs/graphics.md "Direct3D 12") does on real Windows drivers. It has run
+    under Wine with vkd3d-proton only, which translates it to Vulkan.
+  - Settle: play on Windows with AMD, Intel and NVIDIA: login, zoning, crowds, resizing, full screen, a driver reset,
+    and frame times beside Vulkan's.
+
+- **Direct3D 12 faces culled** `player`
+  - Unknown: none left for the winding. The module culls the back faces of the one-sided zone runs, object parts and
+    character parts as Vulkan does, per run and part (`two_sided`, `front_ccw` in `rhi::ZoneRun`, `rhi::ObjectPart`,
+    `rhi::ActorPart`; `d3d12/zone_pipelines.inc`, `object_pipelines.inc`, `actor_pipelines.inc`). Vulkan's scene
+    viewport is flipped so that clip +Y is up, as the module's clip space is with Direct3D's viewport, so a triangle
+    lands on the target the same way and both read its winding there: Vulkan's clockwise front is
+    `FrontCounterClockwise` false. Seen on Windows for the zone (2026-12-22): drawn both sides, an armour shelf's chest
+    plate showed dark, spiky patches moving with the camera; culled, it matches Vulkan. Shadows and reflections still
+    draw both sides (Vulkan's reflections cull by the mirrored winding).
+  - Settle: a translucent cloak and an EQG character seen from behind, beside Vulkan, then this row can go.
+
+- **OpenGL** `player`
+  - Unknown: how the experimental renderer (docs/graphics.md "OpenGL") does on the old graphics cards it is for, and on
+    Windows drivers.
+  - Settle: the same play as for Direct3D 12, on cards that stop at OpenGL 3.3 or 4.x. A driver reset matters most:
+    only drivers that report one can recover from it.
+
+- **Metal** `player`
+  - Unknown: how the experimental renderer (docs/graphics.md "Metal") does in play. Its drawing test passes on GitHub's
+    Mac, a virtual GPU with a hidden window; nobody has seen the game with it.
+  - Settle: play on a Mac: Retina, resizing, full screen, zoning,
+    colours beside MoltenVK's.
+
 ## Experimental rendering presets
 
 - **Local light and environmental marks** `player`
@@ -215,8 +249,9 @@ Short entries stay on one line.
     with actual Hailstone materials, including frame time, resident memory and quality on other drivers.
 - **Adaptive culling and texture budgets** `player`
   - The live Plane of Knowledge measurement averaged 22 actor instances despite 401 zone spawns. Compare fixed
-    and adaptive selection in dense player crowds and on more drivers. Movement and frame caps affect the trial.
-    Check the combined texture budget and distant poses while zoning.
+    and adaptive selection in dense player crowds and on more drivers. Adaptive GPU culling weighs the triangles it
+    saves against two cost constants (`render/cull_choice.h`) measured on one card (RX 7900 GRE); other GPUs would
+    settle them. Check the combined texture budget and distant poses while zoning.
 - **Temporal lighting and reflections** `player`
   - Temporal lighting relies on the selected resolve. Check disocclusion, ghosting and reflected moving characters
     during play, including a renderer restart. The water view covers one height and only draws prepared actors.
@@ -821,6 +856,11 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Settle (what -2 marks and how the buff window shows each): tracing the original's buff duration function and its callers.
 - **Buff caster ids** `player` (DoT stacking, the distance modifier of effect values) are taken from the server's buff
   packets. The original keeps only the ones its own landing prediction wrote.
+  - For the same spell in the same slot Hailstone discards conflicting caster fields. With no
+    previous name and no matching player spawn, two other casters can be indistinguishable from
+    a refresh. NPC display names can also differ from their spawn names. Keep the known field
+    until contradictory evidence arrives. A recording of a recast and its packet order with
+    the caster out of zone would help settle this.
 - **`/pet attack <spawn id>`.** `player`
   - Unknown: whether RoF2's cmd_pet (0x4e2150) takes a spawn id after an attack word; it is only known to take a name.
   - Now: Hailstone's extension: words that are all digits and the id of a spawn in the zone, other than you, are
@@ -1425,8 +1465,10 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Approximations: the player's light level; the lighting of EQG materials, doors and characters; placed objects without colours.
   - In the classic lighting characters take the region shaders' scene light, with the zone's baked light where the
     player stands as their vertex colour, never below 0.25 (docs/graphics.md).
-  - Unknown: how the original's skinned-model shaders (`SkinMeshOld` and the rest) compute their `lit`.
-    Settle: reading the vertex shaders' constant use in `RenderEffects/SPL/SkinMesh*.fxo`, and what `CRender` binds to them.
+  - Read: the skinned-model vertex shaders (`SkinMeshOld`, `SkinMeshLuclin`) compute `lit` as an ambient constant plus
+    up to three point lights with a distance falloff and a two-sided directional light, clamped to 0..1; they take no
+    vertex colour. Unknown: whether the ambient includes baked light and what `CRender` binds to
+    those constants (the ambient's value indoors and out). Settle: tracing the constant uploads in EQGraphicsDX9.
   - Forgotten Halls' missing TER sidecar lighting is corrected separately.
   - Need controlled visual comparison: the modern indoor baked-light balance and additive crystal's HDR intensity,
     matching the reference player's carried light and vision.

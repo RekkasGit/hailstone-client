@@ -1,3 +1,4 @@
+#include "render/scene_services.h"
 #include "app/zone_particles.h"
 
 #include <algorithm>
@@ -10,8 +11,11 @@
 #include "core/ascii_case.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "render/particle_renderer.h"
 
 namespace hailstone::app {
+
+ZoneParticles::~ZoneParticles() = default;
 
 assets::ZoneFire measure_flame_cloud(game::ParticleSystem& sim, std::uint32_t definition, const glm::mat4& node) {
     assets::ZoneFire f;
@@ -88,9 +92,25 @@ ZoneParticles::ZoneParticles(const assets::Zone& zone)
 ZoneParticles::ZoneParticles(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir,
                              const assets::Zone& zone)
     : ZoneParticles(zone) {
-    if (empty()) return;
-    renderer_ = std::make_unique<render::ParticleRenderer>(vk, game, shader_dir);
-    renderer_->set_texture_reader([&zone](const std::string& name) { return zone.read_file(name); });
+    make_renderer(vk, game, shader_dir);
+}
+
+void ZoneParticles::make_renderer(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir) {
+    if (empty() && replaced_.empty()) return; // one a script stopped may start again
+    renderer_ = render::make_scene_resource<render::ParticleRenderer>(vk, game, shader_dir);
+    renderer_->set_texture_reader([&zone = zone_](const std::string& name) { return zone.read_file(name); });
+}
+
+ZoneParticles::ZoneParticles(render::Renderer& renderer, const GameDir& game, const std::filesystem::path& shader_dir,
+                             const assets::Zone& zone)
+    : ZoneParticles(zone) {
+    make_renderer(renderer, game, shader_dir);
+}
+
+void ZoneParticles::make_renderer(render::Renderer& renderer, const GameDir& game, const std::filesystem::path&) {
+    if (empty() && replaced_.empty()) return; // one a script stopped may start again
+    portable_ = std::make_unique<render::PortableParticles>(renderer, game,
+        [&zone = zone_](const std::string& name) { return zone.read_file(name); });
 }
 
 void ZoneParticles::restore(const Replacements& changes) {
@@ -158,7 +178,18 @@ bool ZoneParticles::update(float dt, const glm::vec3& viewer) {
     for (const auto& emitter : particles_.emitters())
         flame_.push_back(flame_definitions_[emitter.definition] && !replaced_.contains(emitter.key.local().value_or(0)));
     if (renderer_) renderer_->prepare(particles_);
+    if (portable_) {
+        portable_->upload_textures();
+        portable_->request_textures(particles_);
+    }
     return changed;
+}
+
+void ZoneParticles::append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj,
+                           const glm::mat4& view, bool modern, render::PortableParticleFrame* frame) {
+    if (portable_)
+        portable_->append(draws, view_proj, view, particles_, modern, modern ? flame_ : std::span<const std::uint8_t>{},
+                          frame, true);
 }
 
 void ZoneParticles::draw(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& view,

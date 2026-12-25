@@ -6,15 +6,17 @@
 
 #include "app/perf_ui.h"
 #include "platform/process.h"
-#include "render/vk_context.h"
 
 namespace hailstone::app {
 
 std::string BenchCrowd::line(std::size_t frames) const {
     const double count = static_cast<double>(std::max<std::size_t>(frames, 1));
-    return std::format("bench-crowd: mean_spawns={:.1f} mean_instances={:.1f} mean_actor_draws={:.1f}",
+    return std::format("bench-crowd: mean_spawns={:.1f} mean_instances={:.1f} mean_actor_draws={:.1f} "
+                       "mean_hidden={:.1f} mean_hidden_draws={:.1f} hidden_tested_pct={:.1f}",
                        static_cast<double>(spawns) / count, static_cast<double>(instances) / count,
-                       static_cast<double>(draws) / count);
+                       static_cast<double>(draws) / count, static_cast<double>(hidden) / count,
+                       static_cast<double>(hidden_draws) / count,
+                       100.0 * static_cast<double>(hidden_tested) / count);
 }
 
 BenchStats bench_stats(const std::vector<float>& frame_ms) {
@@ -40,13 +42,13 @@ BenchStats bench_stats(const std::vector<float>& frame_ms) {
     return s;
 }
 
-BenchMemory bench_memory(const render::VkContext& vk) {
+BenchMemory bench_memory(std::span<const render::HeapUse> heaps) {
     BenchMemory m;
     m.resident = platform::resident_memory();
     m.commit = platform::private_commit_memory();
     std::uint64_t gpu = 0;
     bool any = false;
-    for (const auto& heap : vk.heap_use())
+    for (const auto& heap : heaps)
         if (heap.device_local) {
             gpu += heap.allocated;
             any = true;
@@ -101,6 +103,28 @@ std::optional<float> PresentInterval::update(std::uint64_t count, std::chrono::s
     at_ = at;
     if (!next) return std::nullopt;
     return std::chrono::duration<float, std::milli>(since).count();
+}
+
+void BenchSections::add(std::span<const core::frame_sections::Entry> sections) {
+    ++frames_;
+    for (const auto& [name, ms] : sections) {
+        auto it = std::find_if(totals_.begin(), totals_.end(), [&](const Total& t) { return t.name == name; });
+        if (it == totals_.end()) totals_.push_back({name, ms});
+        else it->ms += ms;
+    }
+}
+
+std::vector<std::string> BenchSections::lines() const {
+    std::vector<const Total*> order;
+    order.reserve(totals_.size());
+    for (const auto& total : totals_) order.push_back(&total);
+    std::stable_sort(order.begin(), order.end(), [](const Total* a, const Total* b) { return a->ms > b->ms; });
+    const double count = static_cast<double>(std::max(frames_, 1));
+    std::vector<std::string> out;
+    out.reserve(order.size());
+    for (const Total* total : order)
+        out.push_back(std::format("bench-section: mean_ms={:.4f} name={}", total->ms / count, total->name));
+    return out;
 }
 
 bool FrameBench::add(bool ready, double now_seconds, std::optional<float> frame_ms) {

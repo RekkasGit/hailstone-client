@@ -56,6 +56,7 @@
 #include "assets/eqg.h"
 #include "assets/flora.h"
 #include "assets/texture.h"
+#include "core/worker_pool.h"
 
 namespace hailstone { class GameDir; }
 
@@ -238,12 +239,31 @@ struct FloraExtraGround {
     bool empty() const { return triangles.size() < 3 || texture.empty() || !(density > 0.0f); }
 };
 
+// The most pieces of ground a grower keeps (a triangle, or a part of a large one), and the most of them it holds back
+// for the extra ground so the zone's own does not crowd it out. A split piece is over a quarter of the largest a
+// triangle may be, so ground of 20,000 units a side makes some 400,000; a smoothed zone's finest ground can make more,
+// and then the zone grows on a coarser level of it (Zone::draw_terrain_levels).
+inline constexpr std::size_t kMaxFloraPieces = std::size_t{1} << 21;
+inline constexpr std::size_t kLandFloraPieces = std::size_t{1} << 18;
+struct FloraLimits {
+    std::size_t pieces = kMaxFloraPieces;
+    std::size_t land = kLandFloraPieces;
+};
+
+// Of the plants grown on a coarser level, how many looked for the drawn ground under them and how many found none
+// within their piece's margin (and were dropped).
+struct FloraGroundTally {
+    std::size_t tried = 0, missed = 0;
+};
+
 class ZoneFloraGrower {
 public:
     // `textures` gives the ground textures for +green and the tint (without it, or for a texture it cannot read,
     // +green grows nothing); each is read once, here, and kept scaled down. `extra`: more ground (FloraExtraGround).
+    // The pieces come from the finest level of the smoothed ground that fits `limits`, but every plant stands on the
+    // ground as drawn (level 0).
     ZoneFloraGrower(const Zone& zone, const ZoneFloraRules& rules, std::vector<eqg::FloraDefinition> definitions,
-                    const GroundTextures& textures, const FloraExtraGround* extra = nullptr);
+                    const GroundTextures& textures, const FloraExtraGround* extra = nullptr, FloraLimits limits = {});
     ~ZoneFloraGrower();
     ZoneFloraGrower(const ZoneFloraGrower&) = delete;
     ZoneFloraGrower& operator=(const ZoneFloraGrower&) = delete;
@@ -252,6 +272,10 @@ public:
     // The tiles that may grow plants, by their corner (kZoneFloraTile on a side).
     const std::vector<glm::vec2>& tiles() const;
     std::size_t triangles() const;
+    // The level of the smoothed ground the pieces were taken from: 0 is the ground as drawn.
+    std::size_t level() const;
+    // Totals over every tile grown so far.
+    FloraGroundTally ground_tally() const;
     // Whether a tile includes any of the extra ground past the zone's edge. Turning off the land
     // only changes the growth of those tiles (grow with `with_land` false).
     bool has_land(std::size_t tile) const;
@@ -262,7 +286,8 @@ public:
               std::unordered_map<std::string, std::size_t>* by_texture = nullptr, const FloraCover& extra = {},
               bool with_land = true) const;
 
-    // A ground triangle that may grow plants (or a piece of a large one).
+    // A ground triangle that may grow plants (or a piece of a large one): put together on read from the grower's
+    // shared corners and stored pieces.
     struct Piece {
         glm::vec3 p[3];
         glm::vec2 uv[3];
@@ -270,6 +295,9 @@ public:
         std::uint32_t texture = 0; // index into the textures it grows on
         std::uint32_t rule = 0;    // index into the rules' ground lines
         float area = 0.0f;
+        // A coarser level's piece: how far above and below it the drawn ground may lie, where its plants are put; 0 for
+        // the drawn ground's own (and the extra ground's), whose plants stand on the piece.
+        float margin = 0.0f;
     };
 
     struct Data; // opaque (zone_flora.cpp)
@@ -307,11 +335,39 @@ std::optional<FloraDonors> open_flora_donors(const GameDir& game, std::span<cons
 // "oldkithicor/fern" that donor's alone.
 bool flora_kind_matches(std::string_view kind, std::string_view definition);
 
-// For a zone without flora of its own: takes its rules (load_zone_flora_rules), opens their donor archives from
-// `game` and sets zone.flora up to grow (ZoneFlora::grower). Returns how many tiles may grow plants (0 when the zone
-// has flora already, no rules apply, or nothing would grow: no lawn and no donor's definitions; each logged). The
-// lawn needs no donor.
+// For a zone without flora of its own: takes its rules (load_zone_flora_rules), opens their donor archives from `game`
+// and returns the flora set up to grow (ZoneFlora::grower); nullopt when the zone has flora already, no rules apply, or
+// nothing would grow (no lawn and no donor's definitions; each logged). The lawn needs no donor. Only reads the zone,
+// and the result does not refer to it.
+std::optional<ZoneFlora> make_zone_flora(const GameDir& game, const Zone& zone, const std::filesystem::path& rules_dir,
+                                         bool outdoor, const FloraExtraGround* extra = nullptr);
+// make_zone_flora put into zone.flora. Returns how many tiles may grow plants (0 when there is none to add).
 std::size_t add_zone_flora(const GameDir& game, Zone& zone, const std::filesystem::path& rules_dir, bool outdoor,
                            const FloraExtraGround* extra = nullptr);
+
+// add_zone_flora in two steps, the first on a worker thread while the rest of the zone loads. `game` and `zone` must
+// outlive this, and nothing may change the zone between start and finish. Destroying it waits for the worker. Without
+// workers finish does the work itself: nothing would be gained by doing it sooner, and the plants' memory would come on
+// top of what the zone's build holds until it ends.
+class ZoneFloraTask {
+public:
+    explicit ZoneFloraTask(core::WorkerPool* pool) : pool_(pool) {} // null: no workers
+    ZoneFloraTask(const ZoneFloraTask&) = delete;
+    ZoneFloraTask& operator=(const ZoneFloraTask&) = delete;
+
+    // Does nothing the second time.
+    void start(const GameDir& game, const Zone& zone, std::filesystem::path rules_dir, bool outdoor,
+               std::shared_ptr<const FloraExtraGround> extra);
+    bool started() const { return started_; }
+    // Waits for the plants and puts them into the zone; add_zone_flora's result. Throws what making them threw.
+    std::size_t finish(Zone& zone);
+
+private:
+    core::WorkerPool* pool_;
+    bool started_ = false;
+    std::optional<ZoneFlora> made_;
+    std::function<void()> later_; // the work, without workers
+    core::WorkerPool::Task task_; // last: its destructor waits for the worker, which writes made_
+};
 
 } // namespace hailstone::assets

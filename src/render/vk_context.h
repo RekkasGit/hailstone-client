@@ -18,16 +18,25 @@
 #include <volk.h>
 #include <vk_mem_alloc.h>
 
+#include "platform/window_vulkan.h"
+#include "render/ao_view.h"
+#include "render/scene_options.h"
+#include "render/device_status.h"
 #include "render/render_quality.h"
 #include "render/debug_labels.h"
 #include "render/frame_gen.h"
 #include "render/frame_gen_logic.h"
+#include "core/profile.h"
 #include "render/gpu_timer.h"
 #include "render/graphics_tier.h"
 #include "render/fsr3_upscaler.h"
+#include "render/pass_counters.h"
 #include "render/pipeline_cache.h"
 #include "render/point_shadows.h"
+#include "render/post_settings.h"
+#include "render/readback.h"
 #include "render/retire_queue.h"
+#include "render/scene_helpers.h"
 #include "render/shadows.h"
 #include "render/smaa.h"
 #include "render/swapchain_lifecycle.h"
@@ -40,18 +49,20 @@
 #include "render/actor_lamps.h"
 #include "render/zone_light_pass.h"
 
-namespace hailstone::platform { class Window; }
-
 namespace hailstone::render {
 
 class GpuSharedCache;
+struct SceneServices;
 
-// Selected before Vulkan device creation. Keep these choices through
-// renderer recovery even if a restart-only setting has since changed.
-struct DeviceOptions {
-    bool disable_sharing = false;
-    bool ray_light = false;
+// Only the client owns the disk cache and file thread. A module passes an empty
+// set of callbacks and can still use a Vulkan pipeline cache and request_frame.
+struct VkContextIO {
+    std::filesystem::path cache_path;
+    decltype(&load_pipeline_cache) load_cache = nullptr;
+    decltype(&save_pipeline_cache) save_cache = nullptr;
+    decltype(&save_readback) post_screenshot = nullptr;
 };
+VkContextIO default_vk_context_io();
 
 // Optional device capabilities the renderers adapt to.
 struct DeviceCaps {
@@ -84,166 +95,12 @@ struct DeviceCaps {
     bool shading_rate = false;
 };
 
-// How the scene is drawn and shown. The scene renders in linear colour into a floating-point target (multisampled
-// when msaa > 1), which a full-screen pass tonemaps into the swapchain before the UI is drawn on top.
-// The tone curve (shaders/post.frag). Soft keeps display values to 0.8 as they are and rolls the rest off towards
-// white (shaders/classic_light.glsl soft_highlights): the smooth classic lighting's (LightingMode::SmoothClassic).
-enum class Tonemap : std::uint8_t { None, AgX, Aces, Soft };
-
-// The most MSAA samples the scene is drawn with: a request for more (display.msaa 8, --msaa 8) is drawn at this.
-inline constexpr std::uint32_t kMaxMsaa = 4;
-
-// The zone viewer's AO test switches (src/app/main.cpp --ao-mip-bias, --ao-mip-levels, --ao-reference, --ao-term);
-// never set by the client.
-struct AoTestOptions {
-    // The depth mips' bias (shaders/ao_depth_mips.glsl ao_mip_level); below 0 its default (kAoMipBias), 16 or more
-    // no mips.
-    int mip_bias = -1;
-    // The AO takes every turn of the 4 x 4 pattern at every pixel from the full-size depth: the converged kernel the
-    // pattern and its filter approximate. Slow; for comparisons.
-    bool reference = false;
-    // The highest depth mip level a sample may read (ao_mip_level's max_level); below 0 all of them
-    // (kAoDepthMipLevels), 0 none.
-    int mip_levels = -1;
-    // The picture is the filtered AO term alone (white where nothing occludes), stored as round(255 x term) in an
-    // 8-bit screenshot. Without a temporal upscaler only.
-    bool term = false;
-};
-
-struct SceneOptions {
-    std::uint32_t msaa = 4;         // samples per pixel; cut to kMaxMsaa and to what the device supports
-    Tonemap tonemap = Tonemap::None;
-    float exposure = 0.0f;          // EV: the scene is scaled by 2^exposure before the tonemap
-    bool dither = true;             // break up banding in fog and sky gradients
-    std::uint32_t shadow_size = 2048; // texels per side of each shadow cascade (render/shadows.h); 0: no shadows
-    // The zone lights' shadows (render/point_shadows.h): how many lights (at most kMaxPointShadows; 0 none) and the
-    // texels per side of each cube face.
-    std::uint32_t light_shadows = 8;
-    std::uint32_t light_shadow_size = 512;
-    bool ambient_occlusion = true;    // screen-space AO (shaders/ao.frag) in frames that give set_ao_view
-    float ao_strength = 0.85f;        // how far the AO darkens the scene (0..1)
-    // Half-size AO (display.ao_half; the modern lighting, with ambient_occlusion on): the AO is worked out for one
-    // pixel of every 2 x 2 block and brought up to the scene's size by depth. On by default; off draws the sharper
-    // full-size AO.
-    bool ao_half = true;
-    bool distance_blur = true;        // soften the far distance a little, with the AO's frames
-    // Draw the opaque geometry depth-only first, then colour it with the depth test equal and no depth write
-    // (render/zone_renderer.cpp draw_depth): a pixel covered by several surfaces is shaded once.
-    bool depth_prepass = false;
-    // Keep the far sun cascades between frames (render/shadows.h ShadowCascadeCache), drawing them every few frames.
-    bool shadow_keep = true;
-    // Bright light spreading into its surroundings (0 off .. 1 strong), with the AO's frames: a chain of
-    // half-size levels of the scene (shaders/bloom_down.frag, bloom_up.frag) mixed in before the tonemap.
-    float bloom = 0.5f;
-    // The picture's grade after the tonemap, in display values (the UI is not graded): brightness is added (0 none),
-    // contrast scales around mid grey (1 none), gamma bends the curve (1 none, above 1 brighter shadows).
-    float brightness = 0.0f;
-    float contrast = 1.0f;
-    float gamma = 1.0f;
-    // The modern look's colour grade (set_color_grade; display.color_grade): by the time of day, the weather and the
-    // zone's mood.
-    bool color_grade = true;
-    // The 3D view drawn at this share of its size on each side (display.render_scale, kMinRenderScale..1) and brought up to it by
-    // FSR 1 (shaders/fsr_easu.frag, sharpened by fsr_rcas.frag at `sharpness`, 0 none .. 1 the most); 1 draws it
-    // at its own size, without them.
-    float render_scale = 1.0f;
-    float sharpness = 0.5f;
-    // How the view is brought up to its size (render/temporal.h, display.upscaler). Taa draws with one sample
-    // whatever msaa says, jitters the scene's projection each frame (projection_jitter) and resolves it into a
-    // history at the view's size; `sharpness` then sharpens that with RCAS (0 none). Fsr3 does the same with AMD
-    // FSR 3.1's upscaler in place of the resolve, sharpened by the same RCAS; Taa where DeviceCaps::fsr3 is false.
-    // External runs the upscaler provider VkContext was made with in FSR 3.1's place (Fsr3, then Taa, without one).
-    Upscaler upscaler = Upscaler::Fsr1;
-    // SMAA 1x on the finished picture (render/smaa.h, display.smaa): after the tonemap and the grade, before the UI,
-    // and below a render scale of 100 before FSR 1's upscale. Only with one sample and no temporal upscaler
-    // (smaa_running); a change applies at the next frame, no restart.
-    SmaaPreset smaa = SmaaPreset::Off;
-    // Frame generation (render/frame_gen.h, display.frame_gen): a frame made between each two real ones from the
-    // temporal upscaler's motion and depth, presented before the real one, the UI drawn sharp over both. Only with a
-    // temporal upscaler; the swapchain then keeps vertical sync (FIFO paces the two frames) and one more image.
-    bool frame_gen = false;
-    // Classic and Smooth Classic still use depth, including rings and particles.
-    bool modern_lighting = true;
-    // The zone's light in a pass of its own at this rate (render/zone_light_pass.h, display.zone_light), where it can
-    // run: the device's shading rate (DeviceCaps::shading_rate), one sample, the depth pre-pass and the modern
-    // lighting, with any upscaler; else, and Off, the zone's colour pass works it out as before.
-    ZoneLightRate zone_light = ZoneLightRate::Off;
-    // Character Lamp Light (render/actor_lamps.h, display.actor_lamps): Fast works the far zone lamps without a shadow
-    // out once per character (the modern lighting only); Exact every lamp at every pixel. The game's setting defaults
-    // to Fast; a scene with no setting (the viewer without --actor-lamps) draws Exact.
-    ActorLampLight actor_lamps = ActorLampLight::Exact;
-    RenderQuality quality{};
-    AoTestOptions ao_test;
-
-    // Applied only to the session's copy, before the replacement pipelines choose a sample count.
-    void limit_after_device_loss() {
-        quality = {};
-        frame_gen = false;
-        upscaler = Upscaler::Fsr1;
-        zone_light = ZoneLightRate::Off;
-        msaa = 1;
-        shadow_size = std::min(shadow_size, 2048u);
-        light_shadows = std::min(light_shadows, 4u);
-        light_shadow_size = std::min(light_shadow_size, 512u);
-    }
-};
-
-// ao_half: the AO target is half the scene's size, so switching it changes the targets; set only with the AO in use.
-struct SceneTargetUse {
-    bool modern, ao, bloom, ao_half;
-    bool zone_light; // SceneOptions::zone_light can run with these options (the device decides the rest)
-    bool operator==(const SceneTargetUse&) const = default;
-};
-
-inline SceneTargetUse scene_target_use(const SceneOptions& options) {
-    const bool modern = options.modern_lighting;
-    const bool ao = modern && options.ambient_occlusion;
-    const bool zone_light = modern && options.depth_prepass && options.zone_light != ZoneLightRate::Off;
-    return {modern, ao, modern && options.bloom > 0.0f, ao && options.ao_half, zone_light};
-}
-
-// Keep the saved budgets in the caller. Only the effective device settings
-// use placeholder shadows, so returning to Modern restores both choices.
-inline SceneOptions lighting_budgets(SceneOptions options) {
-    if (!options.modern_lighting) {
-        options.shadow_size = 0;
-        options.light_shadows = 0;
-    }
-    return options;
-}
-
 // The scene targets' size for a 3D view of `view` pixels at `scale` (SceneOptions::render_scale, kept in
 // kMinRenderScale..1):
 // each side rounded, at least one pixel.
 VkExtent2D scaled_extent(VkExtent2D view, float scale);
-
-// The sun's light shafts (god rays) for one frame: where the sun is on the screen (UV, may lie off it), how strong
-// (0 none), and its light (linear).
-struct SunShafts {
-    glm::vec2 uv{0.5f};
-    float strength = 0.0f;
-    glm::vec3 color{1.0f};
-};
-
-// The shafts for the sun at `to_sun` (a direction) seen through `view_proj`, lit by `light` (linear): strongest with
-// the sun on the screen and above the horizon, fading as it leaves the screen (by half a screen past the edge) or
-// sets; none behind the camera.
-SunShafts sun_shafts_for(const glm::mat4& view_proj, const glm::vec3& to_sun, const glm::vec3& light);
-
-// The view the screen-space AO reconstructs positions with: FlyCamera's projection terms, and the AO's reach.
-struct AoView {
-    float tan_half_x = 1.0f;
-    float tan_half_y = 1.0f;
-    float near_plane = 1.0f;
-    float far_plane = 1000.0f;
-    float radius = 4.0f;    // world units: well under a character's height (6), or legs smear the ground
-    // ao_visibility's scale (shaders/ao_kernel.glsl): 12 puts a contact corner's shade near the old kernel's (4 with
-    // its x5 and 1/|v| weight) at mid range, while a low-poly face's shallow creases stay unshaded.
-    float intensity = 12.0f;
-};
-
-// Parses display.tonemap's values (none, agx, aces, soft); unknown names give None.
-Tonemap parse_tonemap(std::string_view name);
+// The sun shafts' images: a quarter of the scene's size on each side, at least one texel.
+VkExtent2D shafts_extent(VkExtent2D scene);
 
 // One frame being recorded. Rendering into the scene target (colour + depth) is already begun.
 // What a scene pipeline's fragment shader writes besides the colour, under the temporal upscaler
@@ -255,7 +112,10 @@ Tonemap parse_tonemap(std::string_view name);
 // moves (a shield's glowing rim): its motion and depth are blended in by the fragment's alpha, which the shader sets
 // to 1 only where the glow adds something to see, so a faint glow spread past the body leaves what is behind it to
 // move as it does. The other attachments are masked off.
-enum class SceneOutput : std::uint8_t { Nothing, Motion, Reactive, MotionReactive, MotionReactiveWhereSeen };
+enum class SceneOutput : std::uint8_t {
+    Nothing, Motion, Reactive, MotionReactive, MotionReactiveWhereSeen, MotionMark
+};
+// MotionMark: an opaque draw's motion, and its reactive mark (the ground under its detail layers, zone.frag).
 
 // A scene pipeline's colour blend states, one per colour attachment of the scene (VkContext::scene_blends). info()
 // points into `states`: keep this object alive while the pipeline is made.
@@ -315,23 +175,26 @@ public:
     // `upscaler`: an upscaler provider (render/upscaler_provider.h) to run when SceneOptions::upscaler is External.
     // Its instance and device requirements are added here; one the GPU or the loader cannot meet, or that says no,
     // is dropped (logged), and External then falls back.
-    VkContext(platform::Window& window, bool validation, std::unique_ptr<UpscalerProvider> upscaler = nullptr,
-              DeviceOptions options = {});
+    VkContext(platform::VulkanWindowView window, bool validation,
+              std::unique_ptr<UpscalerProvider> upscaler = nullptr, DeviceOptions options = {},
+              VkContextIO io = default_vk_context_io());
     // A context with no instance or device, lost from the start: what stands in while a lost device is made again
     // (ClientApp::recover_device) and a try fails. Nothing can be drawn with it; destroying it destroys nothing.
     struct Unusable {};
-    VkContext(platform::Window& window, Unusable) noexcept;
-    ~VkContext();
+    VkContext(platform::VulkanWindowView window, Unusable) noexcept;
+    virtual ~VkContext();
+    // Resolve native resource factories through the module that owns this device.
+    virtual const SceneServices& services() const;
     VkContext(const VkContext&) = delete;
     VkContext& operator=(const VkContext&) = delete;
 
     // Waits for the frame slot, acquires an image and begins rendering into the scene target, cleared to
     // `clear_color` (display sRGB, as the fog colour is given; converted to linear here).
     // Returns nullopt when nothing can be drawn this frame (minimised, resizing).
-    std::optional<FrameInfo> begin_frame(const glm::vec4& clear_color);
-    std::optional<FrameInfo> begin_frame_commands();
-    void begin_scene(const FrameInfo& frame, const glm::vec4& clear_color);
-    void begin_overlay(const FrameInfo& frame);
+    virtual std::optional<FrameInfo> begin_frame(const glm::vec4& clear_color);
+    virtual std::optional<FrameInfo> begin_frame_commands();
+    virtual void begin_scene(const FrameInfo& frame, const glm::vec4& clear_color);
+    virtual void begin_overlay(const FrameInfo& frame);
     // The screen-space HUD uses the same attachment format as the ordinary overlay. Refresh its transparent image
     // between these calls, then blend it into the ordinary overlay at the HUD's place in the draw order.
     bool hud_cache_supported() const {
@@ -344,20 +207,21 @@ public:
     // instead, for good on some desktops: render/swapchain_size.h).
     VkExtent2D swapchain_made_for() const { return made_for_; }
     void invalidate_hud_cache() { hud_cache_valid_ = false; }
-    bool begin_hud_cache(const FrameInfo& frame);
-    void end_hud_cache(const FrameInfo& frame);
-    void composite_hud_cache(const FrameInfo& frame);
+    // Whether the zone shown has water, which reads begin_translucent's colour copy; without it the copy is not kept.
+    // Taken up by the next begin_frame_commands. On until told otherwise.
+    void set_water_copy(bool wanted) { water_copy_wanted_ = wanted; }
+    virtual bool begin_hud_cache(const FrameInfo& frame);
+    virtual void end_hud_cache(const FrameInfo& frame);
+    virtual void composite_hud_cache(const FrameInfo& frame);
     // Copies opaque depth for translucent effects, plus colour when visible water needs it, then resumes rendering.
     // At most once per frame, inside the scene.
-    void begin_translucent(const FrameInfo& frame, bool copy_color = true);
+    virtual void begin_translucent(const FrameInfo& frame, bool copy_color = true);
     // Read single-sample scene depth in a compute pass between dynamic renderings.
     using DepthPass = std::function<void(VkDescriptorImageInfo)>;
-    bool after_zone_depth(const FrameInfo& frame, const DepthPass& pass) {
-        return copy_opaque_scene(frame, false, "zone visibility", false, pass);
-    }
+    virtual bool after_zone_depth(const FrameInfo& frame, const DepthPass& pass);
     // Snapshot opaque-world depth for projectors before actors are drawn. The
     // later translucent split can refresh both opaque color and depth.
-    bool begin_depth_projectors(const FrameInfo& frame);
+    virtual bool begin_depth_projectors(const FrameInfo& frame);
     bool opaque_depth_snapshot_ready() const { return scene_open_ && opaque_depth_snapshot_ready_; }
     // The zone's light pass (render/zone_light_pass.h): splits the scene's rendering as begin_translucent does, renders
     // `draws` into the zone light target over the scene's depth (loaded and only read; the target not cleared: the
@@ -386,7 +250,11 @@ public:
     // the cover map when it is used.
     // `secondary`: its draws come from secondary command buffers (render/scene_recorder.h), which set the layer's
     // dynamic state themselves (set_shadow_state); the rendering then holds nothing but vkCmdExecuteCommands.
-    void begin_shadow_cascade(const FrameInfo& frame, std::uint32_t cascade, bool secondary = false);
+    // `load`: drawn over what the layer holds instead of cleared.
+    void begin_shadow_cascade(const FrameInfo& frame, std::uint32_t cascade, bool secondary = false, bool load = false);
+    // Copies rectangles between layers of the shadow map, outside rendering (render::ShadowMovers). No layer is both
+    // read and written in one call.
+    void copy_shadow_rects(const FrameInfo& frame, std::span<const ShadowCopy> copies);
     // A secondary command buffer's inheritance for a shadow layer's rendering, and the dynamic state
     // begin_shadow_cascade sets for `cascade` (the viewport, the scissor, the depth bias), into `cmd`.
     VkCommandBufferInheritanceRenderingInfo shadow_inheritance() const;
@@ -395,21 +263,22 @@ public:
     // The sun cascades' scissors from now on (ShadowCascades::scissor: the texels the view can read); a cascade's
     // casters are drawn only there. Until set, and for the cover and water maps, the whole layer.
     void set_shadow_scissors(const std::array<ShadowRect, kShadowCascades>& rects) { shadow_scissor_ = rects; }
+    const ShadowRect& shadow_scissor(std::uint32_t cascade) const { return shadow_scissor_[cascade]; }
     bool shadows_enabled() const { return scene_options_.shadow_size > 0 && shadow_size_ > 1; }
     // Turns on the AO and the distance blur for this frame (the modern lighting's 3D view); call before begin_overlay.
     void set_ao_view(const AoView& view) { ao_view_ = view; }
-    // The sun's shafts for this frame (post.frag marches from each pixel toward the sun over the depth: the sky lets
-    // the light through, everything else blocks it); call before begin_overlay.
+    // The sun's shafts for this frame (shaders/sun_shafts.frag marches from each pixel toward the sun over the sky
+    // cover: the sky lets the light through, everything else blocks it); call before begin_overlay.
     void set_sun_shafts(const SunShafts& shafts) { shafts_ = shafts; }
     // The fog bank past the zone's edge (render/zone_fog.h): its field, uploaded (an invalid one clears it; the zone's,
     // at zone-in), and this frame's view, drawn over the scene as it ends in frames that also gave set_ao_view (the
     // depth's terms are the AO view's); call before begin_overlay.
-    void set_zone_fog_field(const ZoneFogField& field);
+    virtual void set_zone_fog_field(const ZoneFogField& field);
     void set_zone_fog(const ZoneFogView& view) { zone_fog_view_ = view; }
     // This frame's colour grade (render/atmosphere.h ColorGrade: rgb a tint of the linear scene before the tonemap,
     // w the saturation after it); none, or with SceneOptions::color_grade off, leaves the picture as it is.
     void set_color_grade(const glm::vec4& mood) { mood_ = mood; }
-    void set_zone_post_effects(const std::array<float, 6>& levels, std::uint32_t tint_rgb);
+    virtual void set_zone_post_effects(const std::array<float, 6>& levels, std::uint32_t tint_rgb);
     // The temporal upscaler (SceneOptions::upscaler Taa): the NDC offset to put on this frame's scene projection
     // (render/temporal.h jittered), zero without it. Valid from begin_frame_commands. Picking, the name plates and the
     // sun's place on the screen take the projection without it.
@@ -418,6 +287,8 @@ public:
     // it is drawn without the temporal upscaler (FSR 1 below a render scale of 1) and the history is dropped. Call
     // before begin_overlay.
     void set_temporal_view(const glm::mat4& view, const glm::mat4& proj) { temporal_view_ = TemporalView{view, proj}; }
+    // A fixed frame time for FSR 3.1 in place of the wall clock's (the viewer's --frame-dt).
+    void set_temporal_frame_seconds(float seconds) { temporal_frame_seconds_ = seconds; }
     // Drops the history at the next frame: what it holds is no longer on the screen (a new zone).
     void reset_history() { history_valid_ = false; }
     // The upscaler provider that made it through the device's creation (SceneOptions::upscaler External runs it), or
@@ -431,32 +302,33 @@ public:
     // Frame generation runs (SceneOptions::frame_gen under a temporal upscaler, its images made).
     bool frame_gen_active() const { return frame_gen_ && overlay_.image != VK_NULL_HANDLE; }
     // Frame generation's counters, pacing and GPU time (the performance window).
-    FrameGenStats frame_gen_stats() const;
+    virtual FrameGenStats frame_gen_stats() const;
     // The passes' GPU time (render/gpu_timer.h), for the performance window: on only while it is asked for (the
     // window open) and the device can time. gpu_mark ends a section after the commands recorded so far; outside a
     // frame, while off, or past kMaxGpuMarks it does nothing. gpu_sections is the last frame read back, and
     // gpu_sections_serial counts the frames read, so a reader adds each one once.
-    void set_gpu_timing(bool on) { gpu_timing_ = on && timestamp_capable(); }
+    // A connected profiler (core/profile.h) asks for it too.
+    void set_gpu_timing(bool on) { gpu_timing_ = (on || core::profile::connected()) && timestamp_capable(); }
     bool timestamp_capable() const { return timestamp_period_ns_ > 0.0f && !gpu_queries_failed_; }
-    void gpu_mark(const FrameInfo& frame, const char* name);
+    virtual void gpu_mark(const FrameInfo& frame, const char* name);
     // Opens the capture tools' label of the pass whose gpu_mark has the same `name` (render/debug_labels.h), on the
     // frame's command buffer; that mark, the next gpu_pass or the frame's end closes it. Done whether or not the
     // passes are timed. Not inside a rendering whose contents are secondary buffers: their jobs carry the label
     // (SceneRecorder::label).
-    void gpu_pass(const FrameInfo& frame, const char* name);
+    virtual void gpu_pass(const FrameInfo& frame, const char* name);
     // A mark inside worker-recorded secondary buffers (render/scene_recorder.h): reserve_gpu_mark takes the frame's
     // next timestamp for `name` on the frame's thread, in the order the commands will run, and returns its query (-1
     // when gpu_mark would write nothing); write_gpu_mark writes it into a secondary buffer, from any thread.
-    int reserve_gpu_mark(const FrameInfo& frame, const char* name);
-    void write_gpu_mark(VkCommandBuffer cmd, int query) const;
+    virtual int reserve_gpu_mark(const FrameInfo& frame, const char* name);
+    virtual void write_gpu_mark(VkCommandBuffer cmd, int query) const;
+    // The triangles and pixels of each pass, a profiler's build only (render/pass_counters.h). For the parts of a
+    // secondary buffer.
+    PassCounters& pass_counters() { return pass_counters_; }
     std::span<const GpuSection> gpu_sections() const { return gpu_sections_; }
     std::uint64_t gpu_sections_serial() const { return gpu_sections_serial_; }
     // The real frames presented so far and when the last one's vkQueuePresentKHR returned (frame generation's
     // in-between frames not counted): --bench times frames from one present to the next (app/frame_bench.h).
-    struct PresentStamp {
-        std::uint64_t count = 0;
-        std::chrono::steady_clock::time_point at{};
-    };
+    using PresentStamp = render::PresentStamp;
     PresentStamp last_present() const { return last_present_; }
     // The window's surface is a headless one (render/gpu_requirements.h headless_surface): its swapchain gets
     // kHeadlessSwapchainImages (render/frame_gen_logic.h).
@@ -481,6 +353,12 @@ public:
     SceneBlends scene_blends(const VkPipelineColorBlendAttachmentState& color, SceneOutput output,
                              bool scene = true) const;
     std::uint32_t shadow_size() const { return shadow_size_; }
+    // Whether the sun's shadow map is needed where it is drawn (render/sun_shadow_need.h). Not needed: the 1 texel
+    // placeholder, cleared to 1.0, as with no shadows; needed again: the size of the options. Called outside a
+    // recorded frame: it waits for the GPU and the map is made anew (shadow_generation). Nothing when the need does not
+    // change, so a failed creation is tried again only then, not each frame. The client only lets it go while the
+    // loading screen covers the zone (app/client_app.cpp).
+    virtual void need_sun_shadow_map(bool needed);
     // Counts the shadow maps made: a new one holds nothing (the cover and water maps are drawn again).
     std::uint32_t shadow_generation() const { return shadow_generation_; }
     VkFormat shadow_format() const { return shadow_format_; }
@@ -493,6 +371,9 @@ public:
     // shaders write the distance); cleared to 1 or, with `clear` false, drawn over what it holds.
     void begin_point_shadow(const FrameInfo& frame, std::uint32_t cube, std::uint32_t face, bool clear);
     void end_point_shadow(const FrameInfo& frame);
+    // Once after a frame's cubes are drawn, copied and read back: the vertex shaders read them too (the grass and the
+    // plants). The barriers above leave them to the fragment shaders alone, so no cube's vertices wait for the last's.
+    void share_point_shadows(const FrameInfo& frame);
     // Copies cube `from`'s six faces into cube `to` (a slot's cache into its live cube), outside rendering: only the
     // rectangles `only` names, unless it is whole; nothing when they are all empty.
     void copy_point_shadow(const FrameInfo& frame, std::uint32_t from, std::uint32_t to,
@@ -520,13 +401,13 @@ public:
     VkDescriptorSet shadow_set() const { return shadow_set_; }
     VkDescriptorSetLayout zone_scene_layout() const { return zone_scene_layout_; }
     VkDescriptorSet lamp_grid(const FrameInfo& frame) const { return frame.lamp_grid ? frame.lamp_grid : empty_grid_; }
-    FrameOutcome end_frame(const FrameInfo& frame);
+    virtual FrameOutcome end_frame(const FrameInfo& frame);
 
     // Call once before the scene renderers are made (their pipelines take the
     // sample count); later calls change the tonemap and exposure, and the
     // sample count only for renderers made after them. The post-process
     // shaders are read from shader_dir.
-    void set_scene_options(const SceneOptions& options, const std::filesystem::path& shader_dir);
+    virtual void set_scene_options(const SceneOptions& options, const std::filesystem::path& shader_dir);
     // The 3D view's rectangle on the window's image, in pixels (/viewport); an empty one is the whole image. The scene
     // target takes its size (made again when that changes, at the next frame); the post pass draws it into the
     // rectangle and clears the rest of the image to black, under the UI.
@@ -536,7 +417,7 @@ public:
 
     // Vertical sync: Off (immediate, else mailbox), On (FIFO) or Adaptive (FIFO relaxed: tears only when a frame is
     // late); a mode the surface lacks falls back to FIFO. The swapchain is rebuilt on the next frame.
-    enum class Vsync : std::uint8_t { Off, On, Adaptive };
+    using Vsync = render::Vsync;
     void set_vsync(Vsync v) {
         if (v == vsync_) return;
         vsync_ = v;
@@ -562,10 +443,10 @@ public:
     // being recorded: for what a frame in flight, or an upload, may still use. `frames_ahead`: frames not begun yet
     // that may use it too (1 for the UI's textures: ImGui's draw lists are built before their frame begins). Main
     // thread only.
-    void retire(std::function<void()> release, std::uint32_t frames_ahead = 0);
+    virtual void retire(std::function<void()> release, std::uint32_t frames_ahead = 0);
     // False after a loss or renderer restart. Do not create more resources in that case.
-    bool wait_idle();
-    void request_renderer_restart(std::string_view reason, bool disable_sharing = false);
+    virtual bool wait_idle();
+    virtual void request_renderer_restart(std::string_view reason, bool disable_sharing = false);
     bool restart_requested() const { return restart_requested_; }
     bool sharing_disabled() const { return disable_sharing_; }
 
@@ -575,14 +456,14 @@ public:
     // makes the context again.
     bool device_lost() const { return device_lost_; }
     // A renderer can also find the loss while making resources. The first report wins.
-    void note_device_lost(std::string_view where, bool simulated = false);
+    virtual void note_device_lost(std::string_view where, bool simulated = false);
     // Renderer construction only. Do not unwind game updates or frames being recorded.
     void check_device(std::string_view stage) const;
     // The call that found it, for the log.
     const std::string& device_lost_reason() const { return device_lost_reason_; }
     // /debug_gpulost: at the next begin_frame_commands, between frames, the device is waited for (really) and then
     // taken as lost, so recovery can be tried without a GPU reset.
-    void simulate_device_lost();
+    virtual void simulate_device_lost();
     static constexpr VkDeviceSize kMaxStagingInFlight = VkDeviceSize{256} << 20;
     // The frame slot the next begin_frame_commands uses (per-frame resources picked before it, by the UI).
     std::uint32_t next_frame_slot() const { return frame_index_; }
@@ -592,15 +473,15 @@ public:
 
     // Ordinary screenshots read back after their slot's fence and save on the file thread.
     // Capture waits for readback; JPEG paths retain their metadata comment.
-    enum class ScreenshotMode { File, Automatic, Capture };
-    bool request_screenshot(std::filesystem::path path, std::uint32_t max_width = 0,
-                            ScreenshotMode mode = ScreenshotMode::File, std::string comment = {});
+    using ScreenshotMode = render::ScreenshotMode;
+    virtual bool request_screenshot(std::filesystem::path path, std::uint32_t max_width = 0,
+                                    ScreenshotMode mode = ScreenshotMode::File, std::string comment = {});
     bool request_screenshot(std::filesystem::path path, std::uint32_t max_width, std::string comment) {
         return request_screenshot(std::move(path), max_width, ScreenshotMode::Capture, std::move(comment));
     }
-    // The real frame's top-first RGBA pixels (alpha 255), delivered on the calling thread inside end_frame.
+    // Top-first RGBA pixels (alpha 255), delivered on the calling thread inside end_frame.
     using FrameSink = std::function<void(std::vector<std::byte> rgba, std::uint32_t width, std::uint32_t height)>;
-    bool request_frame(FrameSink sink, std::uint32_t max_width = 0);
+    virtual bool request_frame(FrameSink sink, std::uint32_t max_width = 0);
     // With frame generation, the screenshot saves the frame's in-between frame instead of the real one (the viewer's
     // --screenshot-generated; the real one when the frame made none).
     void screenshot_generated(bool on) { screenshot_generated_ = on; }
@@ -613,15 +494,10 @@ public:
     // The GPU in use, for the first start's graphics settings (render/graphics_tier.h); cpu_threads left 0.
     const GpuProfile& gpu_profile() const { return gpu_profile_; }
     // FSR 3.1's passes' mean GPU times (HAILSTONE_FSR3_TIMING); empty without them.
-    std::string fsr3_timing() const;
+    virtual std::string fsr3_timing() const;
     // Each memory heap's use and budget as the allocator sees them (VMA's heap budgets), for the performance window.
-    struct HeapUse {
-        bool device_local = false; // VRAM, else system memory
-        std::uint64_t usage = 0, budget = 0; // the process's use of the heap, and how much it may use
-        std::uint64_t allocated = 0;         // what the allocator's blocks hold
-        std::uint32_t allocations = 0;
-    };
-    std::vector<HeapUse> heap_use() const;
+    using HeapUse = render::HeapUse;
+    virtual std::vector<HeapUse> heap_use() const;
     std::uint64_t texture_allowance(bool actors, std::uint64_t resident);
 
     // The pipeline cache every pipeline is made with: read from cache/pipelines.bin when the device is made and
@@ -645,7 +521,7 @@ public:
     // Coverage diagnostics for the explicit immutable upload path; not native GPU-memory measurements.
     void note_shared_gpu_texture(bool imported);
     VkFormat color_format() const { return swapchain_format_; } // the swapchain: UI pipelines
-    VkFormat scene_format() const { return kSceneFormat; }      // scene pipelines
+    VkFormat scene_format() const { return scene_color_formats_[0]; } // scene pipelines
     VkSampleCountFlagBits scene_samples() const { return scene_samples_; }
     VkFormat depth_format() const { return depth_format_; }
     const DeviceCaps& caps() const { return caps_; }
@@ -720,6 +596,8 @@ private:
         std::string comment;
         FrameSink sink;
     };
+    bool request_readback(std::filesystem::path path, std::uint32_t max_width, ScreenshotMode mode,
+                          std::string comment, FrameSink sink);
     void finish_readback(Readback& shot, bool save) noexcept;
     void drain_screenshots() noexcept;
     struct Frame {
@@ -749,6 +627,7 @@ private:
     void release_old_swapchains();
     void consume_acquires(std::uint32_t slot, bool generated);
     void create_scene_targets();
+    void create_water_copy();
     void create_bloom_targets(bool full);
     void destroy_scene_targets();
     void create_post_pipeline(const std::filesystem::path& shader_dir);
@@ -756,6 +635,8 @@ private:
     void destroy_post_pipeline();
     void draw_zone_fog(const FrameInfo& frame, const AoView& view, float depth_x, float depth_y);
     void draw_bloom(VkCommandBuffer cmd);
+    // The sky cover, then the march over it (shaders/sky_cover.frag, sun_shafts.frag); the depth readable.
+    void draw_sun_shafts(VkCommandBuffer cmd, const SunShafts& shafts);
     // SMAA (SceneOptions::smaa, smaa_preset_): its textures, sets and pipelines for `preset` (made when it first runs,
     // the edge and weight pipelines again when the preset changes), its targets with the scene's, and its passes.
     void create_smaa(SmaaPreset preset, const std::filesystem::path& shader_dir);
@@ -768,6 +649,11 @@ private:
     void draw_smaa_weights(VkCommandBuffer cmd);
     void create_shadow_resources();
     bool shadow_request_applied_ = false;
+    // The sun's shadow map is needed in the zone in play; true until a zone says otherwise, as it always was.
+    bool sun_shadow_needed_ = true;
+    // The size of the sun's cascades the options ask for (set_scene_options): the 1 texel placeholder where they ask
+    // for none (the classic lighting).
+    std::uint32_t sun_shadow_map_size() const;
     bool replace_shadow_map(std::uint32_t requested, bool point, std::uint32_t slots);
     void create_shadow_map(std::uint32_t size);
     void destroy_shadow_map();
@@ -782,7 +668,8 @@ private:
     bool scene_last_ = false; // the open scene rendering is the last (begin_scene_rendering's `last`)
     bool scene_secondary_ = false; // set_scene_secondary
 
-    platform::Window& window_;
+    platform::VulkanWindowView window_;
+    VkContextIO io_;
     VkInstance instance_ = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
@@ -805,7 +692,6 @@ private:
     double benchmark_shared_fence_wait_ms_ = 0.0;
     VkPipelineCache pipeline_cache_ = VK_NULL_HANDLE;
     PipelineCacheDevice cache_device_;
-    std::filesystem::path pipeline_cache_path_;
 
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
     VkFormat swapchain_format_ = VK_FORMAT_UNDEFINED;
@@ -955,7 +841,9 @@ private:
     bool overlay_open_ = false;    // begin_overlay rendered into overlay_ this frame
     bool fg_temporal_ = false;     // this frame ran the temporal upscaler
     bool fg_history_kept_ = false; // and its history went on from the last frame's
-    bool fg_camera_steady_ = true; // and the camera moved less than kFrameGenMaxStep since the last frame
+    bool fg_camera_steady_ = true; // and the camera moved less than kFrameGenMaxStep and turned less than
+                                   // kFrameGenMaxTurn since the last frame
+    glm::mat4 fg_reproject_{1.0f}; // this frame's reprojection to the last (render/temporal.h), for frame generation
     bool frame_gen_fallback_logged_ = false;
     bool frame_gen_requested_ = false; // SceneOptions::frame_gen as asked (scene_options_ drops it under FSR 1)
     FrameGenStats fg_stats_;           // counters and the last measurements (frame_gen_stats fills in the rest)
@@ -975,6 +863,13 @@ private:
     std::vector<GpuSection> gpu_sections_;
     std::uint64_t gpu_sections_serial_ = 0;
     void read_gpu_marks(std::uint32_t frame_slot);
+    // Hands a frame's passes to the profiler, their ticks turned into the CPU's time by asking the device for its
+    // counter now (VK_EXT_calibrated_timestamps; without it the profiler gets no GPU passes).
+    void profile_gpu_marks(std::span<const char* const> names, std::span<const std::uint64_t> ticks) const;
+    void profile_memory(); // the profiler's memory plots and the bytes uploaded since the last frame
+    std::uint64_t uploaded_bytes_ = 0;
+    bool gpu_clock_ = false; // the extension is on: a profiler's build only
+    [[no_unique_address]] PassCounters pass_counters_;
     PassLabel pass_label_; // gpu_pass's open label
     // Ends gpu_pass's label at the mark `name` (nullptr: the frame's end); a label that does not match its mark is
     // logged once, to keep the capture's groups the timer's rows.
@@ -991,6 +886,7 @@ private:
     std::optional<std::uint32_t> finish_frame_gen(const FrameInfo& frame, bool readback, bool& synthesized);
     void composite_into(VkCommandBuffer cmd, std::uint32_t image_index, VkDescriptorSet set);
     std::chrono::steady_clock::time_point fsr3_last_{}; // the last FSR 3.1 frame's time (its frame time)
+    float temporal_frame_seconds_ = 0.0f; // > 0: set_temporal_frame_seconds'
     bool fsr3_fallback_logged_ = false;
     struct TemporalView {
         glm::mat4 view{1.0f};
@@ -1004,6 +900,8 @@ private:
     glm::vec2 jitter_ndc_{0.0f}; // the same in NDC (projection_jitter)
     Image water_color_; // begin_translucent's copies: the scene's colour,
     Image water_depth_; // and its depth (sample 0)
+    bool water_copy_full_ = false; // water_color_ has the scene's size, not one texel
+    bool water_copy_wanted_ = true; // set_water_copy's, taken up by the next begin_frame_commands
     Image zone_light_;  // zone_light_pass's target, where it can run (zone_light_image)
     std::uint64_t scene_targets_made_ = 0;
     bool zone_light_wanted() const;
@@ -1024,6 +922,13 @@ private:
     VkSampler post_linear_sampler_ = VK_NULL_HANDLE;
     VkPipelineLayout post_layout_ = VK_NULL_HANDLE;
     VkPipeline post_pipeline_ = VK_NULL_HANDLE;
+    // The sun shafts, at a quarter of the scene's size (shafts_extent): the sky cover, then the march over it, which
+    // post.frag adds. Their pipelines take the depth mips' layout (one sampler, a vec4).
+    Image sky_cover_, shafts_image_;
+    VkExtent2D shafts_extent_{1, 1};
+    VkDescriptorSet shafts_set_ = VK_NULL_HANDLE; // sky_cover_
+    VkPipeline sky_cover_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline sun_shafts_pipeline_ = VK_NULL_HANDLE;
     // One sampler (also the bloom's, FSR 1's and the HUD cache's layout); ao_set_ holds the depth, which the depth
     // mips read (ao_mips_layout_, ao_mips_pipeline_).
     VkDescriptorSetLayout ao_set_layout_ = VK_NULL_HANDLE;
@@ -1050,6 +955,7 @@ private:
     Texture zone_fog_texture_;
     glm::vec4 zone_fog_grid_{0.0f};  // the field's corner, 1 / its size
     glm::vec2 zone_fog_floor_{0.0f}; // its lowest floor, the floors' range
+    ZoneFogClear zone_fog_clear_;    // how far round a point it has none
     // The bloom passes read through the AO's set layout (one sampler): set 0 the scene, set i + 1 level i.
     std::array<VkDescriptorSet, kBloomLevels + 1> bloom_sets_{};
     VkPipelineLayout bloom_layout_ = VK_NULL_HANDLE;

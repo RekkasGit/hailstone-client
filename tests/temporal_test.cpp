@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "render/camera.h"
+#include "render/frame_gen_logic.h"
 #include "render/object_renderer.h"
 #include "render/temporal.h"
 
@@ -193,6 +194,25 @@ TEST_CASE("temporal: camera cuts drop the history") {
     CHECK(camera_cut(a.view(), bad));
 }
 
+TEST_CASE("temporal: frame generation drops only past a 12 degree camera turn a frame") {
+    constexpr float kFastTurnDegrees = 5.0f;     // a fast normal pan still generates
+    constexpr float kBelowGuardDegrees = 11.0f;
+    constexpr float kPastGuardDegrees = 13.0f;
+    const FlyCamera a = camera_at({1000.0f, 2000.0f, 50.0f}, 0.3f, 0.0f);
+    const auto turned = [&](float degrees) {
+        return camera_at({1000.0f, 2000.0f, 50.0f}, 0.3f + glm::radians(degrees), 0.0f).view();
+    };
+    CHECK(glm::degrees(kFrameGenMaxTurn) == doctest::Approx(12.0f));
+    CHECK_FALSE(camera_cut(a.view(), turned(kFastTurnDegrees), kFrameGenMaxStep, kFrameGenMaxTurn));
+    CHECK_FALSE(camera_cut(a.view(), turned(kBelowGuardDegrees), kFrameGenMaxStep, kFrameGenMaxTurn));
+    CHECK(camera_cut(a.view(), turned(kPastGuardDegrees), kFrameGenMaxStep, kFrameGenMaxTurn));
+    // The temporal history stays across that turn; only the generated frame is dropped.
+    CHECK_FALSE(camera_cut(a.view(), turned(kPastGuardDegrees)));
+    // The translation guard still applies at the frame-generation limit.
+    const FlyCamera stepped = camera_at({1009.0f, 2000.0f, 50.0f}, 0.3f, 0.0f);
+    CHECK(camera_cut(a.view(), stepped.view(), kFrameGenMaxStep, kFrameGenMaxTurn));
+}
+
 TEST_CASE("temporal: scene pipelines' blend states for the motion and reactive attachments") {
     VkPipelineColorBlendAttachmentState color{};
     color.colorWriteMask = 0xf;
@@ -234,6 +254,11 @@ TEST_CASE("temporal: scene pipelines' blend states for the motion and reactive a
     CHECK(glow.states[2].colorWriteMask == VK_COLOR_COMPONENT_R_BIT);
     CHECK(glow.states[2].colorBlendOp == VK_BLEND_OP_MAX);
     // The sky, the spawns' boxes: neither.
+    const SceneBlends mark = make_scene_blends(color, SceneOutput::MotionMark, true); // opaque: no depth in blue
+    CHECK(mark.states[1].colorWriteMask == motion.states[1].colorWriteMask);
+    CHECK(mark.states[1].blendEnable == VK_FALSE);
+    CHECK(mark.states[2].colorWriteMask == reactive.states[2].colorWriteMask);
+    CHECK(mark.states[2].colorBlendOp == VK_BLEND_OP_MAX);
     const SceneBlends nothing = make_scene_blends(color, SceneOutput::Nothing, true);
     CHECK(nothing.count == 3);
     CHECK(nothing.states[1].colorWriteMask == 0u);

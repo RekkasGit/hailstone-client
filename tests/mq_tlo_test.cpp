@@ -1894,6 +1894,54 @@ TEST_CASE("TLO: /doortarget and DoorTarget") {
     CHECK(f.p("${DoorTarget}") == "NULL");
 }
 
+TEST_CASE("TLO: /itemtarget, ItemTarget and GroundItemCount") {
+    Fixture f;
+    auto& ground = net::GameConnectionTestAccess::ground_objects(*f.world.conn);
+    auto add = [&](std::uint32_t id, const char* name, glm::vec3 server, std::int32_t type) {
+        game::GroundObject o;
+        o.drop_id = id;
+        o.name = name;
+        o.position = game::server_to_world(server);
+        o.type = type;
+        ground.push_back(o);
+    };
+    add(70000, "IT63_ACTORDEF", {10, 0, 1}, 1);
+    add(7, "IT63_ACTORDEF", {0, 40, 0}, 1);
+    add(8, "IT66_ACTORDEF", {1, 0, 0}, 17); // a forge: no pickup, though the nearest
+    plugin::Hooks hooks;
+    std::vector<std::string> said;
+    mq::CommandEnv ce;
+    ce.hooks = &hooks;
+    ce.registry = &f.reg;
+    ce.context = [&f]() -> const mq::Context& { return f.ctx; };
+    ce.echo = [&said](const std::string& s) { said.push_back(s); };
+    ce.set_item_target = [&f](std::optional<std::uint32_t> id) { f.world.conn->set_item_target(id); };
+    mq::Commands commands(ce);
+    auto run = [&](std::string line) { hooks.command(line); };
+    CHECK(f.p("${ItemTarget} ${GroundItemCount}") == "NULL 2");
+    run("/itemtarget it63");
+    CHECK(said.back() == "Item 70000 'IT63_ACTORDEF' targeted.");
+    CHECK(f.p("${ItemTarget} ${ItemTarget.ID} ${ItemTarget.Name} ${ItemTarget.IsTargeted}") ==
+          "70000 70000 IT63_ACTORDEF TRUE");
+    CHECK(f.p("${ItemTarget.X} ${ItemTarget.Y} ${ItemTarget.Z}") == "10.00 0.00 1.00");
+    CHECK(f.p("${ItemTarget.Distance}") == "10.00"); // on the flat
+    CHECK(f.p("${ItemTarget.Distance3D}") == "10.05");
+    run("/itemtarget id 7");
+    CHECK(f.p("${ItemTarget.ID} ${ItemTarget.Distance}") == "7 40.00");
+    run("/itemtarget id");
+    CHECK(said.back() == "[MQ] ItemTarget: id specified but no number provided.");
+    CHECK(f.p("${ItemTarget}") == "NULL"); // the old one goes first
+    run("/itemtarget id 8");
+    CHECK(said.back() == "[MQ] Couldn't find ground item '8' to target.");
+    CHECK(f.p("${ItemTarget}") == "NULL");
+    run("/itemtarget");
+    CHECK(f.p("${ItemTarget}") == "70000");
+    ground.erase(ground.begin()); // picked up by someone
+    CHECK(f.p("${ItemTarget} ${GroundItemCount}") == "NULL 1");
+    run("/itemtarget clear");
+    CHECK(said.back() == "Item target cleared.");
+}
+
 TEST_CASE("TLO: Me.TargetOfTarget and Instance, EverQuest.Foreground and Ping, Mercenary") {
     Fixture f;
     using A = net::GameConnectionTestAccess;
@@ -2201,6 +2249,35 @@ TEST_CASE("TLO: the Skill TLO and Me.Skill, by number or the game's names") {
     CHECK(f.p("${Me.Skill[Kick]} ${Me.Skill[kick]} ${Me.Skill[No Such Skill]} ${Me.Skill[0]}") == "0 0 NULL NULL");
     // (The value itself is GetAdjustedSkill's, mechanics_test's to check: this table gives it no cap.)
     CHECK(f.p("${Me.Skill[Bash]}") == f.p("${Me.Skill[11]}"));
+}
+
+TEST_CASE("TLO: Me.Skill and Skill.SkillCap read the game's skill caps") {
+    Fixture f;
+    // The skills' names (eqstr: 10 Bash, 30 Kick) and a cleric's Bash cap, one row per level 1..100.
+    std::ofstream(f.world.dir / "eqstr_us.txt", std::ios::app) << "13867 Bash\n13893 Kick\n";
+    std::filesystem::create_directories(f.world.dir / "Resources");
+    {
+        std::ofstream caps(f.world.dir / "Resources/SkillCaps.txt");
+        for (int level = 1; level <= 100; ++level) caps << "2^10^" << level << "^60^0\n";
+    }
+    f.world.game->rescan();
+    f.world.conn->reload_game_files();
+    using A = net::GameConnectionTestAccess;
+    A::profile(*f.world.conn)->skills.assign(100, 0);
+    A::profile(*f.world.conn)->skills[10] = 12;
+    // The connection's tables, not an empty GameTables: the trained value and the cap at the player's level.
+    CHECK(f.p("${Me.Skill[Bash]}") == "12");
+    CHECK(f.p("${Skill[Bash].SkillCap}") == "60");
+    // Kick: not trained, and no row in the file.
+    CHECK(f.p("${Me.Skill[Kick]}") == "0");
+    // A reloaded file with a lower cap is read again.
+    {
+        std::ofstream caps(f.world.dir / "Resources/SkillCaps.txt");
+        for (int level = 1; level <= 100; ++level) caps << "2^10^" << level << "^40^0\n";
+    }
+    f.world.conn->reload_game_files();
+    CHECK(f.p("${Skill[Bash].SkillCap}") == "40");
+    CHECK(f.p("${Me.Skill[Bash]}") == "12");
 }
 
 TEST_CASE("TLO: Target.AggroHolder is the target's current target, from the aggro meter") {

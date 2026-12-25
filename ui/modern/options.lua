@@ -491,6 +491,10 @@ local function displayTab()
         ui.EndDisabled()
       end, "resolution")
     end
+    combo("renderer", "Renderer", API.settings.OptionChoices("renderer"),
+      "What draws the game. Changing it takes a restart: Restart, below, closes the game and starts it again with the "
+      .. "new one. Every one but Vulkan is experimental: they leave out some effects (ray-traced lighting, shadows from "
+      .. "lamps, FSR 3, item previews), OpenGL and Metal the most. If one cannot start, Hailstone uses Vulkan.")
     combo("vsync", "Vertical Sync", { "Off", "On", "Adaptive" },
       "On: no tearing, the frame rate follows the monitor. Off: lowest latency, may tear. "
       .. "Adaptive: syncs, but tears instead of stuttering when a frame is late (where the driver supports it).")
@@ -1038,8 +1042,8 @@ local function graphicsTab()
       "Sun and moon shadows (modern lighting). Higher is sharper and slower.")
     combo("light_shadows", "Point Light Shadows", { "Off", "1", "2", "3", "4", "5", "6", "7", "8" },
       "How many nearby lights can cast shadows at once in Modern lighting, including carried lights and spells.")
-    check("shadow_keep", "Keep Far Shadows",
-      "Redraws the sun's two farthest shadow ranges every second and fourth frame instead of every frame, and at once when the view turns or moves past them (modern lighting). Faster; moving shadows far off update in small steps. Applies at once.")
+    check("shadow_keep", "Keep Sun Shadows",
+      "The sun's shadows are redrawn when something in them changes (modern lighting). Applies at once.")
     slider("shadow_clip_plane", "Shadow Clip Plane", 0, 100,
       function(v) return string.format("%d (%d units)", v, v * 5 + 10) end,
       "How far from the camera characters cast shadows (the original's advanced display setting; /shadows on <n>).")
@@ -1106,7 +1110,7 @@ local function graphicsTab()
       "Works out the contact shadows at half size: faster at high resolutions, and a little softer (modern lighting).")
     check("distance_blur", "Distance Blur", "Softens the far distance a little (modern lighting).")
     combo("render_preset", "Rendering preset", { "Original", "Economy", "Balanced", "Cinematic" }, "Applies with Apply or at the next start. Individual choices override the preset.")
-    combo("gpu_culling", "GPU culling", { "Preset", "CPU", "Adaptive", "GPU" }, "Applies with Apply or at the next start. GPU culling needs modern lighting, the depth pre-pass and single-sample depth.")
+    combo("gpu_culling", "GPU culling", { "Adaptive", "CPU", "GPU" }, "Adaptive: the GPU skips scenery hidden behind other scenery, where that saves time. It needs modern lighting, the depth pre-pass and single-sample depth; without them the CPU draws as usual. Applies with Apply or at the next start.", { 2, 1, 3 })
     combo("actor_stream", "Character streaming", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Individual choices override the preset.")
     combo("animation_lod", "Distant animation LOD", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Individual choices override the preset.")
     combo("horizon_ao", "Horizon AO", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Individual choices override the preset.")
@@ -1120,11 +1124,11 @@ local function graphicsTab()
     combo("surface_detail", "Material and foliage detail", { "Preset", "Off", "On" }, "Applies with Apply or at the next start. Individual choices override the preset.")
     check("depth_prepass", "Depth Pre-pass",
       "Draws the zone's shapes once without lighting first, then lights only what is in front, so surfaces hidden behind others are not lit (modern lighting). Applies at once, so you can compare.")
-    combo("zone_light", "Coarse Lamp Light", { "Off", "2 x 1", "2 x 2" },
-      "Works out the light of lamps, torches and spells on the zone once per 2 or 4 pixels; sunlight and " ..
-      "textures stay sharp. Saves GPU time and power in lit cities, with a difference that is hard to see. " ..
-      "Needs modern lighting, the depth pre-pass, MSAA off and a GPU with variable-rate shading; " ..
-      "works with SMAA and every upscaler. Applies at once.")
+    combo("zone_light", "Coarse Lamp Light", { "Off", "Automatic, fine (2 x 1)", "Automatic (2 x 2)" },
+      "Works out the light of lamps, torches and spells on the zone at a coarser rate where many lamps shine, " ..
+      "and leaves views with few lamps as they are; sunlight and textures stay sharp, so it saves GPU time in lit " ..
+      "cities with a difference that is hard to see. Needs modern lighting, the depth pre-pass, MSAA off and a GPU " ..
+      "with variable-rate shading; works with SMAA and every upscaler. Applies at once.")
     combo("actor_lamps", "Character Lamp Light", { "Exact", "Fast" },
       "Exact: every zone lamp lit at every pixel of a character. Fast: lamps far from a character and without " ..
       "a shadow are worked out once per character; slightly faster, a small change to the picture " ..
@@ -1137,6 +1141,8 @@ local function graphicsTab()
       "A fog bank on the ground past the edges of outdoor zones, so the world fades into mist at a zone line instead of ending; the far mountains rise out of it (modern lighting).")
     check("volumetric_clouds", "Volumetric Clouds",
       "Clouds with depth that drift with the wind, light with the sun and close over in a storm, in place of the painted cloud layer (modern lighting, open skies). Turn off if the frame rate drops outdoors.")
+    check("breath", "Breath in the Cold",
+      "While snow falls or lies on the ground, and always in frozen zones such as Everfrost and the Velious wastes, people and creatures near you breathe out puffs of mist, quicker when they run. Uses the actor particle density.")
     slider("tree_detail", "Tree Detail Distance", 50, 200, pct,
       "How far a texture pack's generated trees keep their full and middle detail. Lower is faster; further trees turn to simpler ones sooner.")
     check("ground_npcs", "Ground Floating NPCs",
@@ -1176,6 +1182,10 @@ local function graphicsTab()
       "Where several carried lights overlap, how much the others add to the brightest (modern lighting). At 0%, the default, a crowd of torches lights no more than the brightest one; at 100% they all add up.")
     slider("character_effect_lights", "Character Effect Lights", 0, 32, function(v) return string.format("%d", v) end,
       "How many glowing effects on characters and their weapons light the ground round them (modern lighting): the strongest near the camera. 32 is the default; fewer is faster in a crowd such as a busy Bazaar, and 0 turns their light off.")
+    slider("armor_min_brightness", "Armor Minimum Brightness", 0, 50, pct,
+      "How dark worn armour may look, as a share of white: a piece shown darker gets just enough extra light to reach it, keeping its colour and pattern; skin and faces stay as they are. Dark dyes read nearly black in dim places; 15% to 30% keeps them readable. 0% (the default) is off.")
+    slider("dye_boost", "Dye Boost", 0, 100, pct,
+      "Brightens the darkest armour dyes, keeping their colour, up to this share of mid grey. 0% (the default) shows every dye as the server sends it.")
     slider("infravision_strength", "Infravision Strength", 0, 100, pct,
       "How much infravision brightens the dark. 100% is the original game's; 0% is as without it.")
     slider("ultravision_strength", "Ultravision Strength", 0, 100, pct,
@@ -2082,13 +2092,32 @@ local function pages()
   local pack = packAtStart ~= nil and API.settings.Option("texture_pack")
   local restart = applyState == 2 or (pack and pack ~= packAtStart)
   local canApply = applyState == 1
-  ui.TextDisabled(restart and "Restart to apply graphics changes"
+  -- The renderer saved since the start (app/client_restart.h): 1..3 Restart starts the game again with it (back in
+  -- the world, at character select, at the login screen), 4 not from this window (a box set's).
+  local rendererRestart = API.settings.Option("renderer_restart") or 0
+  local canRestart = rendererRestart >= 1 and rendererRestart <= 3
+  ui.TextDisabled(canRestart and "Restart to change the renderer"
+    or rendererRestart == 4 and "The renderer changes when this window starts again"
+    or restart and "Restart to apply graphics changes"
     or canApply and "Apply makes the graphics changes now; the zone loads again"
     or API.settings.Option("graphics_reverted") == 1 and "The graphics device was lost after Apply: the settings before it are back"
     or "Changes save automatically")
   local doneWidth = 72 * U
   local hasUndo = canUndoPreset()
-  ui.SameLine(width - doneWidth - (hasUndo and 103 * U or 0) - (canApply and 79 * U or 0))
+  ui.SameLine(width - doneWidth - (hasUndo and 103 * U or 0) - (canApply and 79 * U or 0)
+    - (canRestart and 87 * U or 0))
+  if canRestart then
+    local D = C.danger
+    ui.PushStyleColor(ui.Col.Button, D[1], D[2], D[3], 0.22)
+    ui.PushStyleColor(ui.Col.ButtonHovered, D[1], D[2], D[3], 0.45)
+    ui.PushStyleColor(ui.Col.ButtonActive, D[1], D[2], D[3], 0.65)
+    if ui.Button("Restart", 80 * U, 28 * U) then ui.OpenPopup("Restart Hailstone?##rendererRestart") end
+    ui.PopStyleColor(3)
+    if ui.IsItemHovered(ui.HoveredFlags.DelayShort) then
+      ui.SetTooltip("Closes the game and starts it again with the renderer chosen. Asks first.")
+    end
+    ui.SameLine()
+  end
   if canApply then
     if ui.Button("Apply", 72 * U, 28 * U) then API.settings.SetOption("apply_graphics", 1) end
     if ui.IsItemHovered(ui.HoveredFlags.DelayShort) then
@@ -2103,7 +2132,33 @@ local function pages()
     end
     ui.SameLine()
   end
-  return ui.Button("Done", doneWidth, 28 * U) or openedManager
+  local done = ui.Button("Done", doneWidth, 28 * U)
+  -- The warning before the restart: a modal, so nothing else is clicked meanwhile.
+  if ui.BeginPopupModal("Restart Hailstone?##rendererRestart", nil, ui.WindowFlags.AlwaysAutoResize) then
+    ui.PushTextWrapPos(ui.GetCursorPos() + 380 * U)
+    ui.Text("Hailstone will close and start again with the new renderer.")
+    ui.Spacing()
+    ui.TextDisabled(rendererRestart == 1 and "You come back in the world as this character, logged in again with "
+      .. "the saved password. Your character is disconnected without camping while the game starts again."
+      or rendererRestart == 2 and "You come back at character select, logged in again with the saved password."
+      or "You come back at the login screen: this account's password is not saved (or the game was started "
+      .. "with a launcher ticket), so log in again yourself.")
+    ui.PopTextWrapPos()
+    ui.Spacing()
+    local D = C.danger
+    ui.PushStyleColor(ui.Col.Button, D[1], D[2], D[3], 0.22)
+    ui.PushStyleColor(ui.Col.ButtonHovered, D[1], D[2], D[3], 0.45)
+    ui.PushStyleColor(ui.Col.ButtonActive, D[1], D[2], D[3], 0.65)
+    if ui.Button("Restart now", 110 * U, 28 * U) then
+      ui.CloseCurrentPopup()
+      API.settings.SetOption("restart_renderer", 1)
+    end
+    ui.PopStyleColor(3)
+    ui.SameLine()
+    if ui.Button("Cancel", 80 * U, 28 * U) or ui.IsKeyPressed(ui.Key.Escape) then ui.CloseCurrentPopup() end
+    ui.EndPopup()
+  end
+  return done or openedManager
 end
 
 ui.window("Options", function()

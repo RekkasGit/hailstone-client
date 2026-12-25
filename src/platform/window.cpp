@@ -1,15 +1,17 @@
 #include "platform/window.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <iterator>
 #include <stdexcept>
+#include <string_view>
 
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_vulkan.h>
 
 #include "core/build_info.h"
 #include "core/log.h"
+#include "core/profile.h"
 #include "game/mouse_look.h"
 #include "platform/paths.h"
 
@@ -129,6 +131,7 @@ std::uint8_t dik_from_sdl_mouse_button(int sdl_button) {
 }
 
 Window::Window(const WindowDesc& desc) {
+    const core::profile::Zone timed("window");
     if (desc.pad_input_in_background) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     // Two warps to the middle with the system's cursor hidden (the UI drawing the pad's or the window's own cursor)
     // would otherwise put SDL in relative mode by itself on Wayland, holding the cursor until something left it;
@@ -136,7 +139,7 @@ Window::Window(const WindowDesc& desc) {
     SDL_SetHint(SDL_HINT_MOUSE_EMULATE_WARP_WITH_RELATIVE, "0");
     // A release's own MoltenVK (macOS has no system Vulkan). SDL loads Vulkan when it makes the window, from this
     // hint's path; without it SDL and volk would only look in the system's folders.
-    if (const auto lib = bundled_vulkan_library(install_dir()); !lib.empty()) {
+    if (const auto lib = bundled_vulkan_library(install_dir()); desc.surface == WindowSurface::Vulkan && !lib.empty()) {
         const std::u8string u = lib.u8string(); // SDL takes UTF-8
         SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, reinterpret_cast<const char*>(u.c_str()));
         bundled_vulkan_ = true;
@@ -153,7 +156,20 @@ Window::Window(const WindowDesc& desc) {
     // already plugged in.
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) log::warn("SDL gamepad support unavailable: {}", SDL_GetError());
 
-    SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (desc.surface == WindowSurface::Vulkan) flags |= SDL_WINDOW_VULKAN;
+    if (desc.surface == WindowSurface::OpenGL) {
+        // The renderer draws in a buffer of its own and copies it here: this one needs no depth, and no alpha, which a
+        // compositor could take for a see-through window.
+        flags |= SDL_WINDOW_OPENGL;
+        SDL_GL_ResetAttributes();
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+        SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
+    }
     if (desc.resizable) flags |= SDL_WINDOW_RESIZABLE;
     if (desc.hidden) flags |= SDL_WINDOW_HIDDEN;
     if (desc.maximized) flags |= SDL_WINDOW_MAXIMIZED;
@@ -796,12 +812,38 @@ void Window::raise_focused() {
     if (!SDL_RaiseWindow(window_)) log::warn("window: could not raise it: {}", SDL_GetError());
 }
 
+namespace {
+constexpr std::string_view kWaylandDriver = "wayland"; // SDL_GetCurrentVideoDriver's name for it
+
+std::string_view current_video_driver() {
+    const char* driver = SDL_GetCurrentVideoDriver();
+    return driver ? driver : "";
+}
+} // namespace
+
+bool is_desktop_pixels(DisplayMode size, DisplayMode desktop, float density) {
+    return std::fabs(static_cast<float>(size.width) - static_cast<float>(desktop.width) * density) < density &&
+           std::fabs(static_cast<float>(size.height) - static_cast<float>(desktop.height) * density) < density;
+}
+
+bool fullscreen_at_desktop_mode(std::string_view video_driver, DisplayMode desktop, float density, DisplayMode size) {
+    if (video_driver != kWaylandDriver || density <= 1.0f) return false;
+    const bool chosen = size.width > 0 && size.height > 0;
+    return !chosen || is_desktop_pixels(size, desktop, density);
+}
+
+WindowMode window_mode_of(bool fills_screen, bool named_mode, bool asked_fullscreen) {
+    if (!fills_screen) return WindowMode::Windowed;
+    return named_mode || asked_fullscreen ? WindowMode::Fullscreen : WindowMode::Borderless;
+}
+
 WindowMode Window::mode() const {
-    if (!(SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN)) return WindowMode::Windowed;
-    return SDL_GetWindowFullscreenMode(window_) ? WindowMode::Fullscreen : WindowMode::Borderless;
+    return window_mode_of((SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0,
+                          SDL_GetWindowFullscreenMode(window_) != nullptr, asked_fullscreen_);
 }
 
 void Window::set_mode(WindowMode mode, DisplayMode size) {
+    asked_fullscreen_ = mode == WindowMode::Fullscreen;
     if (mode == WindowMode::Windowed) {
         SDL_SetWindowFullscreen(window_, false);
         if (size.width > 0 && size.height > 0) {
@@ -815,12 +857,19 @@ void Window::set_mode(WindowMode mode, DisplayMode size) {
         SDL_SetWindowFullscreenMode(window_, nullptr); // the desktop's mode
     } else {
         SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
+        const auto at_desktop = [&](DisplayMode m) {
+            return fullscreen_at_desktop_mode(current_video_driver(), desktop_mode(), desktop_density(), m);
+        };
+        const bool names_mode = !at_desktop(size);
         if (size.width <= 0 || size.height <= 0) {
             DisplayMode d = desktop_mode();
             size = d;
         }
         SDL_DisplayMode closest;
-        if (SDL_GetClosestFullscreenDisplayMode(display, size.width, size.height, size.refresh, true, &closest))
+        // The closest mode to another size can be the one of all the desktop's pixels, too.
+        if (names_mode &&
+            SDL_GetClosestFullscreenDisplayMode(display, size.width, size.height, size.refresh, true, &closest) &&
+            !at_desktop({closest.w, closest.h, closest.refresh_rate}))
             SDL_SetWindowFullscreenMode(window_, &closest);
         else
             SDL_SetWindowFullscreenMode(window_, nullptr);
@@ -851,23 +900,13 @@ DisplayMode Window::desktop_mode() const {
     return {m->w, m->h, m->refresh_rate};
 }
 
-std::vector<const char*> Window::required_instance_extensions() const {
-    Uint32 count = 0;
-    const char* const* names = SDL_Vulkan_GetInstanceExtensions(&count);
-    if (!names) throw std::runtime_error(std::string("SDL_Vulkan_GetInstanceExtensions: ") + SDL_GetError());
-    return {names, names + count};
+float Window::desktop_density() const {
+    const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window_));
+    return m && m->pixel_density > 0.0f ? m->pixel_density : 1.0f;
 }
 
-VkSurfaceKHR Window::create_surface(VkInstance instance) const {
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
-    if (!SDL_Vulkan_CreateSurface(window_, instance, nullptr, &surface))
-        throw std::runtime_error(std::string("SDL_Vulkan_CreateSurface: ") + SDL_GetError());
-    return surface;
-}
-
-PFN_vkGetInstanceProcAddr Window::bundled_vulkan_loader() const {
-    if (!bundled_vulkan_) return nullptr;
-    return reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+bool Window::is_desktop_resolution(DisplayMode size) const {
+    return is_desktop_pixels(size, desktop_mode(), current_video_driver() == kWaylandDriver ? desktop_density() : 1.0f);
 }
 
 } // namespace hailstone::platform

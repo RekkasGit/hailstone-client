@@ -1,22 +1,30 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "app/perf_ui.h"
 #include "core/frame_sections.h"
+#include "core/log.h"
+#include "manual_clock.h"
 #include "render/gpu_timer.h"
+#include "render/renderer.h"
 
 using namespace hailstone::app;
 
-TEST_CASE("perf: a hitch is 2.5 times the typical frame, 20 ms at least") {
+TEST_CASE("perf: a hitch is 1.5 times the typical frame, 10 ms at least") {
     CHECK_FALSE(is_hitch(60.0f, 0.0f)); // no typical time yet
-    CHECK_FALSE(is_hitch(19.0f, 4.0f));
-    CHECK(is_hitch(20.0f, 4.0f));
-    CHECK_FALSE(is_hitch(40.0f, 16.7f));
-    CHECK(is_hitch(42.0f, 16.7f));
+    CHECK_FALSE(is_hitch(9.9f, 4.0f));
+    CHECK(is_hitch(10.0f, 4.0f));
+    CHECK_FALSE(is_hitch(10.0f, 6.94f)); // under one missed refresh at 144 Hz
+    CHECK(is_hitch(13.9f, 6.94f));       // a missed refresh at 144 Hz
+    CHECK_FALSE(is_hitch(24.0f, 16.7f));
+    CHECK(is_hitch(25.1f, 16.7f));
 }
 
 TEST_CASE("perf: the typical frame follows ordinary frames and starts again after a long run of hitches") {
@@ -254,6 +262,73 @@ TEST_CASE("perf: the frame sections table is worked out again twice a second") {
     CHECK(refresh_due(at, at + milliseconds(5000), kSectionsRefresh)); // the header was closed a while
 }
 
+TEST_CASE("perf: a phase marked twice in a frame adds up, as Prepare does before and after Wait") {
+    hailstone::test::ManualClock clock;
+    clock.hold();
+    PerfUi ui;
+    ui.set_clock(clock.source());
+    ui.set_log_hitches(true);
+    ui.begin_frame();
+    for (int i = 0; i < 2; ++i) { // 1 ms baseline frames: a typical time of 0 never counts as a hitch
+        clock.advance(std::chrono::milliseconds(1));
+        ui.begin_frame();
+    }
+    clock.advance(std::chrono::milliseconds(15));
+    ui.mark(FramePhase::Prepare);
+    clock.advance(std::chrono::milliseconds(15));
+    ui.mark(FramePhase::Prepare); // the second mark adds to the first, not overwrites it
+    ui.begin_frame();
+    char recent[4096];
+    const std::size_t n = hailstone::log::copy_recent_lines(recent, sizeof recent);
+    const std::string_view text(recent, n);
+    const auto line = text.find("perf: hitch");
+    REQUIRE(line != std::string_view::npos);
+    constexpr std::string_view kPrepare = "Prepare ";
+    const auto at = text.find(kPrepare, line);
+    REQUIRE(at != std::string_view::npos);
+    float ms = 0.0f;
+    REQUIRE(std::sscanf(recent + at + kPrepare.size(), "%f", &ms) == 1);
+    CHECK(ms == doctest::Approx(30.0f)); // both 15 ms marks: an overwrite would show 15 ms
+}
+
+TEST_CASE("perf: a frame held back in the background is no hitch, a slow one there is") {
+    using std::chrono::milliseconds;
+    hailstone::test::ManualClock clock;
+    clock.hold();
+    PerfUi ui;
+    ui.set_clock(clock.source());
+    ui.set_log_hitches(true);
+    const auto last_lines = [] {
+        std::vector<char> recent(4096);
+        return std::string(recent.data(), hailstone::log::copy_recent_lines(recent.data(), recent.size()));
+    };
+    // Whether one frame, its wait and then its work, was logged.
+    const auto logged = [&](int cap, int wait, int work) {
+        const std::string before = last_lines();
+        ui.set_held_cap(cap);
+        clock.advance(milliseconds(wait));
+        ui.mark(FramePhase::Sleep);
+        clock.advance(milliseconds(work));
+        ui.mark(FramePhase::Update);
+        ui.begin_frame();
+        return last_lines() != before;
+    };
+    ui.begin_frame();
+    for (int i = 0; i < 5; ++i) CHECK_FALSE(logged(0, 0, 7));
+    for (int i = 0; i < 5; ++i) CHECK_FALSE(logged(30, 30, 3));
+    for (int i = 0; i < 40; ++i) CHECK_FALSE(logged(30, 8, 25)); // drawn slower than in front, but in time
+    CHECK(logged(30, 0, 60));     // work
+    CHECK(logged(30, 90, 3));     // woken late
+    CHECK(logged(0, 0, 18));      // to the front again: measured against the front's frames
+    CHECK(logged(0, 30, 3));      // the player's own cap: as before
+}
+
+TEST_CASE("perf: a window that never had the focus logs its hitches against the cap") {
+    CHECK_FALSE(is_held_hitch(34.0f, 30.0f, 33.0f, 0.0f));
+    CHECK_FALSE(is_held_hitch(45.0f, 0.0f, 33.0f, 0.0f));
+    CHECK(is_held_hitch(100.0f, 0.0f, 33.0f, 0.0f));
+}
+
 TEST_CASE("perf: a section's kind is its name's prefix, and a timed run is charged to it") {
     namespace fsec = hailstone::core::frame_sections;
     CHECK(fsec::kind_of("Plugin hsmono pulse") == fsec::Kind::Plugin);
@@ -322,4 +397,65 @@ TEST_CASE("perf: the sections table shows one kind, totals the kinds that do not
     sort_section_rows(sorted, 0, true);
     CHECK(order(sorted) == std::vector<std::string>{"Lua window Target", "Plugin hsmono imgui", "Plugin hsmono pulse",
                                                     "Script e3 pulse", "draw_ui"});
+}
+
+TEST_CASE("Perf report: the frame rate and 1% low, each phase, and every section by average, in one go") {
+    PerfReport r;
+    r.renderer = "dx12";
+    r.zone = "poknowledge";
+    r.spawns = 42;
+    for (int i = 0; i < 100; ++i) {
+        const float ms = i == 99 ? 40.0f : 10.0f; // one slow frame in a hundred
+        r.frame_ms.push_back(ms);
+        PhaseTimes phases{};
+        phases[static_cast<std::size_t>(FramePhase::Record)] = ms - 2.0f;
+        phases[static_cast<std::size_t>(FramePhase::Present)] = 1.0f;
+        r.phases.push_back(phases);
+    }
+    static const char* kZone = "zone finish";
+    r.sections.push_back({kZone, 3.5f, 9.0f, 0.0f, false, 100, 3.5f});
+    r.section_frames = 60;
+    const auto lines = perf_report_lines(r);
+    REQUIRE(lines.size() >= 4);
+    CHECK(lines[0] == "renderer dx12, zone poknowledge, 42 spawns");
+    CHECK(lines[1].find("100 frames: 97.1 FPS average") == 0);
+    CHECK(lines[1].find("1% low 25.0 FPS") != std::string::npos); // the slowest frame alone
+    const auto has = [&](std::string_view text) {
+        return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l == text; });
+    };
+    CHECK(has("  Record: 8.300 / 38.000"));
+    CHECK(has("  Present: 1.000 / 1.000"));
+    CHECK(has("  other: 1.000 / 1.000")); // the frame's time no phase took
+    CHECK(has("frame sections over the last 60 frames, ms (average / slowest, frames it ran in):"));
+    CHECK(has("  zone finish: 3.500 / 9.000, 100"));
+    // Nothing measured yet.
+    const auto empty = perf_report_lines({});
+    REQUIRE(empty.size() == 2);
+    CHECK(empty[0] == "renderer ?, zone none, 0 spawns");
+    CHECK(empty[1] == "no frames measured yet");
+}
+
+TEST_CASE("Present report: the rate and 1% low of the intervals between presents, and the frames held") {
+    hailstone::render::PresentStats p;
+    for (int i = 0; i < 99; ++i) {
+        ++p.presents;
+        ++p.intervals[69]; // 6.9 ms
+        p.total_ms += 6.95;
+    }
+    ++p.presents;
+    ++p.intervals[139]; // one held for a second refresh
+    p.total_ms += 13.95;
+    p.slowest_ms = 13.9f;
+    p.held = 1;
+    p.most_refreshes = 2.0f;
+    p.gpu_slowest_ms = 5.4f;
+    p.slowest[0] = {13.9f, 0.1f, 0.1f, 0.2f, 12.5f, 5.0f, 2.0f};
+    p.slow_count = 1;
+    const auto lines = present_report_lines(p);
+    REQUIRE(lines.size() == 4);
+    CHECK(lines[3] == "    13.90: 0.10, 0.10, 0.20, 12.50; 5.00; 2.00");
+    CHECK(lines[0].find("presents since the last dump: 100 over 0.7 s, 142.5 FPS average, 1% low 71.7 FPS") == 0);
+    CHECK(lines[0].find("intervals p99 6.95 ms, slowest 13.90 ms, 1 of 10 ms or more") != std::string::npos);
+    CHECK(lines[1] == "  shown for more than one refresh: 1 (most 2.00 refreshes); the GPU's slowest frame 5.40 ms");
+    CHECK(present_report_lines({}) == std::vector<std::string>{"presents since the last dump: none timed"});
 }

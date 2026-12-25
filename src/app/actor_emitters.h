@@ -37,9 +37,12 @@
 #include "core/worker_pool.h"
 #include "game/particles.h"
 #include "game/spawn_heights.h"
-#include "render/particle_renderer.h"
+#include "render/portable_particles.h"
 
 namespace hailstone { class GameDir; }
+namespace hailstone::render {
+class VkContext; class ParticleRenderer; class Renderer; struct FrameInfo; struct SceneLighting;
+}
 namespace hailstone::assets { struct ObjectAnimation; }
 
 namespace hailstone::app {
@@ -48,15 +51,21 @@ class ActorEmitters {
 public:
     ActorEmitters(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir,
                   bool scene = true);
+    // Portable renderers consume the same simulations and load their own textures.
+    explicit ActorEmitters(const GameDir& game, bool scene = true);
+    // Drawn by the renderer module (Direct3D 12): append adds the particles to its draw list.
+    ActorEmitters(render::Renderer& renderer, const GameDir& game);
     // Without a renderer (the tests). `async`: stepped by simulate_async as the scene's are, not by update.
     explicit ActorEmitters(std::vector<assets::EmitterDefinition> definitions, game::HeightTables heights = {},
                            bool async = false);
+    ~ActorEmitters();
     // The simulations as of the last step (waiting for a step still running on a worker).
     const game::ParticleSystem& simulation() const { finish(); return particles_; }
     const game::ParticleSystem& cloud_simulation() const { finish(); return clouds_; }
     // The loaded character/equipment archives supply WLD cloud sprites (outside the EDD effect folders).
     // `any_thread`: render::ParticleRenderer::set_texture_reader.
-    void set_texture_reader(render::ParticleRenderer::TextureReader reader, bool any_thread = false);
+    using TextureReader = render::PortableParticles::TextureReader;
+    void set_texture_reader(TextureReader reader, bool any_thread = false);
     std::optional<glm::vec3> texture_color(const std::string& name, bool cloud = false) const;
 
     // An actor drawn this frame and the mesh it was drawn with.
@@ -90,6 +99,10 @@ public:
     // `modern`: render::ParticleRenderer::draw's.
     void draw(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& view, float glow = 1.0f,
               const render::SceneLighting* modern = nullptr);
+    // The renderer module's: the particles as draws (render::PortableParticles::append). Submit them before the next.
+    void append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view, bool modern,
+                render::PortableParticleFrame* frame = nullptr);
+    void wait_idle(); // Tests only: the renderer module's texture loads.
     void clear();
 
     // A model's spell point on a spawn as drawn: its world matrix (assets::SpellPoints; false: not drawn or no such
@@ -119,6 +132,24 @@ public:
     void prune_effects(const std::function<bool(std::uint32_t id)>& alive);
     static constexpr std::size_t kMaxEffects = 64;
     std::size_t effect_count() const { return effects_.size(); }
+    // Hailstone (not in the original): a breath puff (game/breath.h) on the spawn's mouth spell point, made from the
+    // actor file's mist. Like an effect it outlives the actor's mesh changes and ends on its own, at the actor
+    // density and opacity; prune_effects drops those of spawns gone. At most kMaxPuffs run (a newer one stops the
+    // oldest), apart from the effects. Returns false, starting nothing, without the mist in the file, for a model
+    // without a mouth point, a spawn not drawn, or at density 0. `strength` (game::Breath) scales the puff's
+    // opacity and particle count.
+    bool start_breath(std::uint32_t actor, float strength = 1.0f);
+    bool has_breath() const { return breath_.has_value(); }
+    static constexpr std::size_t kMaxPuffs = 48;
+    std::size_t puff_count() const { return puffs_.size(); }
+    // Where a spawn's breath starts (its world matrix; false: not drawn or no mouth): SpellParticles::breath_mouth_world.
+    // Unset, the mouth spell point.
+    using MouthWorld = std::function<bool(std::uint32_t id, glm::mat4& world)>;
+    void set_breath_mouth(MouthWorld mouth) { breath_mouth_ = std::move(mouth); }
+    // kBreathPoint: point_position's breath start, beside the ten spell points.
+    static constexpr int kMouthPoint = 9, kBreathPoint = 10;
+    // A spell point's place on a spawn as drawn (set_point_world's), or nullopt.
+    std::optional<glm::vec3> point_position(std::uint32_t id, int point) const;
     std::size_t emitters() const {
         finish();
         return particles_.emitters().size() + clouds_.emitters().size();
@@ -187,7 +218,12 @@ private:
     float initial_density_ = 1.0f;
     std::unique_ptr<render::ParticleRenderer> renderer_;
     std::unique_ptr<render::ParticleRenderer> cloud_renderer_;
-    render::ParticleRenderer::TextureReader texture_reader_;
+    // The renderer module's (Direct3D 12) in place of the two above. The clouds' is made again when the texture
+    // reader changes: PortableParticles takes its reader when it is made.
+    render::Renderer* portable_renderer_ = nullptr;
+    std::unique_ptr<render::PortableParticles> portable_;
+    std::unique_ptr<render::PortableParticles> cloud_portable_;
+    TextureReader texture_reader_;
     bool texture_reader_any_thread_ = false;
     render::VkContext* vk_ = nullptr;
     const GameDir* game_ = nullptr;
@@ -207,6 +243,11 @@ private:
         std::uint32_t key = 0, actor = 0;
     };
     std::vector<RunningEffect> effects_; // oldest first
+    std::vector<RunningEffect> puffs_;   // start_breath's, oldest first
+    std::optional<std::size_t> breath_;  // the puff's definition (game::breath_definition), when the file has the mist
+    void add_breath();
+    MouthWorld breath_mouth_;
+    bool point_matrix(std::uint32_t id, int point, glm::mat4& world) const; // kBreathPoint too
     bool async_ = false; // the scene's: simulate_async steps the systems
     // simulate_async's table of the attached emitters' places, by attachment_key; the step reads it alone.
     std::unordered_map<std::uint64_t, std::optional<game::EmitterAttachment>> attachments_;

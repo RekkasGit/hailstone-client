@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -40,8 +41,10 @@ inline constexpr FragmentSize zone_light_fragment_size(ZoneLightRate rate) {
 }
 
 // The setting's words (the viewer's --zone-light; display.zone_light): off, 1x1, 2x1 and 2x2, in ZoneLightRate's
-// order.
+// order. The client's default is kZoneLightDefaultName (Options: Automatic (2 x 2)); the viewer's own default stays
+// off. A saved word, off too, is kept.
 inline constexpr std::array<std::string_view, 4> kZoneLightRateNames{"off", "1x1", "2x1", "2x2"};
+inline constexpr std::string_view kZoneLightDefaultName = "2x2";
 
 inline std::string_view zone_light_rate_name(ZoneLightRate rate) {
     return kZoneLightRateNames[static_cast<std::size_t>(rate)];
@@ -54,8 +57,9 @@ inline std::optional<ZoneLightRate> parse_zone_light_rate(std::string_view text)
     return std::nullopt;
 }
 
-// The Options window's choices (both UI packs' "zone_light"), in order: Off, 2 x 1, 2 x 2. Full is a developer's
-// comparison (the viewer's --zone-light 1x1, or the setting's word): the window shows it as Off.
+// The Options window's choices (both UI packs' "zone_light"), in order: Off, Automatic, fine (2 x 1) and
+// Automatic (2 x 2). The automatic rates run the pass only where the lamp light pays for it (zone_light_pays). Full
+// is a developer's comparison (the viewer's --zone-light 1x1, or the setting's word): the window shows it as Off.
 inline constexpr std::array<ZoneLightRate, 3> kZoneLightChoices{ZoneLightRate::Off, ZoneLightRate::Wide,
                                                                  ZoneLightRate::Quad};
 
@@ -129,22 +133,70 @@ inline float zone_light_work(float lamp_share, float dynamic_share) {
     return lamp_share + kZoneLightDynamicWeight * dynamic_share;
 }
 
-// Whether the pass pays for itself this frame, by zone_light_work. The pass costs 0.1 to 0.55 ms by the zone's
-// triangles and saves three quarters of the lamp loop at 2 x 2. Measured (docs/graphics.md "The zone's light pass"):
-// Umbral Plains' forest weighs 0.56 (1.16 with 4 carried lights) and the pass loses 0.51 to 0.55 ms there; the Bazaar
-// without its crowd weighs 3.5 and gains 0.2 ms; West Commonlands weighs 5.6 and loses 0.03 ms; East Freeport at night
-// weighs 10 and gains 0.37 ms. Between the two thresholds the last frame's choice holds, so a view on the edge does not
-// switch every frame. And a choice holds for at least kZoneLightHoldSeconds: the sum can jump by a whole lamp in one
-// frame (a sphere that reaches the camera's plane counts as the whole screen), more than the gap between the
-// thresholds, so a camera rocking across such an edge could otherwise switch the pass as often as it rocks.
-inline constexpr float kZoneLightWorkOn = 2.0f;
-inline constexpr float kZoneLightWorkOff = 1.5f;
+// Whether the pass pays for itself this frame. It saves three quarters of the lamp loop at 2 x 2, about 0.045 ms for
+// each lamp a pixel at 4K, and it draws the zone's lit triangles once more, about 0.25 ns each (RX 7900 GRE). So the
+// zone_light_work it needs has a fixed part and one for each triangle a pixel: 44 by those two figures, 60 here, since
+// a wrong "on" costs more than a wrong "off". Measured (docs/graphics.md "The zone's light pass"): the Bazaar without
+// its crowd weighs 3.5 with next to no triangles and gains 0.2 ms; Jaggedpine weighs 8.6 with 0.42 triangles a pixel
+// and loses 0.7 ms. Running, it stays down to kZoneLightStay of the threshold, so a view on the edge does not switch
+// every frame. And a choice holds for at least kZoneLightHoldSeconds: the sum can jump by a whole lamp in one frame (a
+// sphere that reaches the camera's plane counts as the whole screen), more than that gap, so a camera rocking across
+// such an edge could otherwise switch the pass as often as it rocks.
+inline constexpr float kZoneLightWorkOn = 2.5f;
+inline constexpr float kZoneLightWorkPerTriangle = 60.0f;
+inline constexpr float kZoneLightStay = 0.75f;
 inline constexpr float kZoneLightHoldSeconds = 1.0f;
 
-// `since_switch`: the seconds since the choice last changed.
-inline bool zone_light_pays(float light_work, bool running, float since_switch = kZoneLightHoldSeconds) {
-    if (since_switch < kZoneLightHoldSeconds) return running;
-    return light_work >= (running ? kZoneLightWorkOff : kZoneLightWorkOn);
+// The Direct3D 12 module weighs the lamp light at this many times its zone_light_work (render/portable_zone_gpu.cpp):
+// its zone shader (FXC's build of zone.frag) spends about 1.4 to 1.7 times Vulkan's GPU cycles on the light a pixel
+// works out, while the pass's extra triangles cost the same, so the pass pays with less lamp light in view. Measured
+// (/debug_zone_light, Freeport's temple at 2560 x 1440, RX 7900 XT): at 2.0 lamps a pixel, below the shared
+// threshold, the pass took the zone from 1.10 to 0.40 + 0.24 ms and the card from 185 to 103 W.
+inline constexpr float kZoneLightModuleWeight = 2.0f;
+
+// The zone_light_work the pass needs where it draws `triangles_per_pixel` (negative or NaN: none).
+inline float zone_light_needed(float triangles_per_pixel, bool running) {
+    const float needed = kZoneLightWorkOn + kZoneLightWorkPerTriangle * std::max(0.0f, triangles_per_pixel);
+    return running ? needed * kZoneLightStay : needed;
 }
+
+// `since_switch`: the seconds since the choice last changed.
+inline bool zone_light_pays(float light_work, bool running, float triangles_per_pixel,
+                            float since_switch = kZoneLightHoldSeconds) {
+    if (since_switch < kZoneLightHoldSeconds) return running;
+    return light_work >= zone_light_needed(triangles_per_pixel, running);
+}
+
+// The choice zone_light_pays makes, kept from frame to frame (the Vulkan renderer's ZoneRenderer::light_pass_ready,
+// the Direct3D 12 module's planner, render/portable_zone_gpu.cpp): whether the pass runs, the lamp light it last
+// weighed and when the choice last changed. Where the pass cannot run at all, reset(): the next frame it can starts
+// from off and must reach the upper threshold.
+// /debug_zone_light (temporary): the choice left to zone_light_pays (Auto), or the pass made to run or not wherever
+// it can run at all, to compare a view's cost with it and without it.
+enum class ZoneLightForce : std::uint8_t { Auto, On, Off };
+
+struct ZoneLightSwitch {
+    using Clock = std::chrono::steady_clock;
+    bool pays = false;
+    ZoneLightForce force = ZoneLightForce::Auto;
+    // Whether the pass runs this frame: as weighed, or as forced.
+    bool runs() const { return force == ZoneLightForce::On || (force == ZoneLightForce::Auto && pays); }
+    float work = 0.0f;
+    Clock::time_point switched{};
+
+    // Weighs a frame's light (zone_light_work) over `triangles_per_pixel`; true when the choice changed. `needed`:
+    // what the last choice needed (zone_light_needed), for the log.
+    bool weigh(float light_work, float triangles_per_pixel, Clock::time_point now, float* needed = nullptr) {
+        work = light_work;
+        if (needed) *needed = zone_light_needed(triangles_per_pixel, pays);
+        const float since = std::chrono::duration<float>(now - switched).count();
+        const bool next = zone_light_pays(light_work, pays, triangles_per_pixel, since);
+        if (next == pays) return false;
+        pays = next;
+        switched = now;
+        return true;
+    }
+    void reset() { pays = false; } // keeps `force`
+};
 
 } // namespace hailstone::render

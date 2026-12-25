@@ -18,11 +18,11 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
 - [x] Review `hs.*` across both packs and the `mq` module. Keep existing names and add checked calls in
   UI API 1.27. See [UI compatibility](ui-api.md#compatibility), [plugins](plugins.md) and the
   [script reference](scripting-reference.md) for the published surfaces and their limits.
-- [ ] **Plugin ABI: declare `HAILSTONE_PLUGIN_ABI` stable.**
+- [x] **Plugin ABI: declare `HAILSTONE_PLUGIN_ABI` stable.**
   - Make the last breaking change, if any, first.
   - Write down how it grows after 1.0: new functions at the end of the tables, no changed layouts.
 - [ ] **Remove the `nmsc` compatibility layer.**
-  - `sdk/nmsc_*.h` and the `nmsc_*` exports.
+  - [x] Remove the old plugin headers, exports and loader fallback (docs/plugins.md).
   - The `NMSC_*` environment variables (`core/env.h`) and CMake settings.
   - The saved window names renamed at start (`core/old_ui_settings`).
   - The rule about them in AGENTS.md.
@@ -30,7 +30,7 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
 - [ ] **Remove the older builds' fallbacks.**
   - [x] Capture chat filters and colours once and read `chat.ini` over Hailstone's saved defaults.
   - Unsorted character folders adopted per world (docs/layout.md).
-- [ ] **Add-on safety** ("Add-ons" and "Code health").
+- [x] **Add-on safety** ("Add-ons" and "Code health").
   - Wrap the plugin functions and tables passed to pack functions.
   - The arming delay on the client's own consent prompt.
   - The pack's consent window guarded from before its first draw.
@@ -175,6 +175,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 
 - [x] Generic owner-scoped world nameplate canvas, bounded drawing and measurements, whole-caption claims, guarded physical clicks, automatic Lua addon activation and color widgets.
 - [x] Native SDK registration for the shared world-caption canvas (scoped measurements, drawing, observed concealment fields).
+- [x] Compiled add-ons can draw an overlay above a visible caption while preserving its layout and click area.
 - [ ] Live acceptance of custom nameplate callbacks, scene depth, dense layouts, click/drag/focus handling, reloads and zoning.
 
 - [x] Shared versioned UI data/action API, module discovery, preserved guarded closures and a central method/capability catalog; Modern and Gamepad call the same contract.
@@ -274,7 +275,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] `AltAttack` and the attack lock match the original; the rank swap's limit and GM check ported (never swaps on EQEmu's gold membership).
 - [x] Ranged attacks do not turn the player in the original either.
 - [x] Held buffs seen live (a SPA 436 buff freezes Courage's countdown). Melee checked by hand.
-- [ ] Distance-scaled spell effects live (needs a spell with a distance modifier cast at range). Buff caster ids are in unknowns.md.
+- [ ] Distance-scaled spell effects live (needs a spell with a distance modifier cast at range). Check same-spell recasts from absent casters against packet recordings (buff caster ids in unknowns.md).
 - [x] Commands: `/discipline`, `/doability`, `/stopdisc`, `/memspellset`, `/spellscribe`, `/targetgroupbuff` / `/tgb`, `/autofire`, `/melody`, `/dismount`, `/aggrometer`, `/buyer`, `/claim` (f3c5c5d).
 - [x] Leave `/gems` to the optional Gemfall plugin.
 - [x] **`/discipline` after `/stopdisc`** (358bf04, checked live).
@@ -556,6 +557,70 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   - Open: matching ground shadows to the sky density field and measuring the cost on an integrated GPU.
 - [x] **EQG surfaces** (look-surfaces): water reflects the drawn sky and noswap environment maps; modern lava (crust, LavaH walls), blood/coloured falls, foam only on rising floors; animated texture sidecars; the one unpainted heightmap tile (scorchedwoods).
 - [x] Avoid reloading the diffuse file for each pack map. Distinguish missing, invalid and capacity-limited textures.
+- [x] Move the Vulkan renderer into a module the client loads at start, with a build check and a fallback to it
+  (docs/graphics.md "Renderer modules").
+- [x] An experimental Direct3D 12 renderer for Windows, chosen in the settings, with a fallback to Vulkan when its device
+  cannot start (docs/graphics.md "Direct3D 12").
+- [ ] Direct3D 12: parity with Vulkan (docs/graphics.md "Direct3D 12", its table of gaps; docs/unknowns.md
+  "Experimental rendering"). Measure each with `/debug_perf_gather` on both renderers in the same place. Done so far:
+  the depth pre-pass, the late sky, pass timings, Coarse Lamp Light, the sky's scattering table, kept sun cascades,
+  coarser far ground, empty leaf triangles left out.
+  - Performance, what Vulkan does to save GPU time that Direct3D 12 does not:
+    - [ ] The zone's shaders through DXC at shader model 6: FXC's build of zone.frag still takes about 1.4 times
+      Vulkan's GPU cycles (after `HAILSTONE_FXC`).
+    - [x] Ground that reads its own detail layers (`render/ground_layers.h`, `zone.frag` `kGroundLayers`): the
+      layers are no longer drawn over it (Jaggedpine's zone pass 0.94 -> 0.49 ms with Vulkan).
+    - [x] Swaying plants' sun cascades drawn every few frames (`ShadowMotion::Sway`), at the wind's pace.
+    - [ ] Characters wholly behind a wall not drawn while the view stands still (`render/depth_tiles.h`).
+    - [ ] The clouds' mask of the tiles that show sky; the clouds are marched over the whole image.
+    - [ ] The sun shafts in passes of their own; the post pass marches them at full size.
+    - [ ] GPU visibility culling of the zone, and texture streaming.
+    - [ ] Animation detail by distance (`animation_lod`).
+    - [ ] Coarse Lamp Light's lamp light weighed at twice its work with Vulkan too, as with Direct3D 12
+      (`kZoneLightModuleWeight`). On Windows (RX 7900 XT, at a frame cap) it saved power in Freeport's temple with
+      Vulkan; it needs figures from RADV or another card, and West Commonlands rechecked on Linux, before Vulkan
+      takes it.
+  - Shared code, not GPU work, that each renderer still does its own way:
+    - [x] Characters' looks: the Vulkan renderer's appearance jobs (`render/actor_dress_queue.h`,
+      `render/texture_claims.h`: up to four threads behind the loading screen, missing textures in the background,
+      textures read without waiting for models) against `render/portable_actors.cpp`'s own single-thread loader.
+      - [x] Step 1: the CPU half moved out of `ActorRenderer` into `render/actor_looks.h` (`render::ActorLooks`).
+      - [x] Step 2: `PortableActors` takes its looks from `ActorLooks` and puts the plans up through the module
+        (the GPU path; OpenGL's CPU-skinned path and the model viewers keep their own loader).
+      - [x] Step 3: one particle texture registry and loader for both renderers (`render::ParticleTextures`).
+    - [ ] Zone texture mip levels made during the zone build, on the workers; the module's zone prepares them as it
+      uploads (`render/portable_zone_gpu.cpp` `make_gpu`).
+    - [x] Particle textures: one registry and loader for both (`render/particle_textures.h`
+      `render::ParticleTextures`); each renderer only puts the finished images up.
+  - The picture, what Vulkan draws that Direct3D 12 does not:
+    - [ ] Lamp shadows, with the characters' whole shadow by a fire and the grass and plants taking them
+      (docs/graphics.md "Light shadows: a renderer module's"):
+      - [x] The zone lights' cached cubes of the zone, read by the zone, the characters and the objects.
+      - [x] Live cubes: the characters, the world's objects and an animated object's moving parts drawn over the
+        cache copied into the live cube.
+      - [x] The lights that move (the carried light, the spells') in their own slots.
+      - [x] The occluder read back (characters hidden in a cache left out); the grass and plants taking the shadows.
+      - [ ] Not planned unless measured: copying back only the touched rectangles. Direct3D 12 copies a depth
+        image's whole layers only, so it takes a pass that writes depth; a whole cube at 512 texels is 3 MB.
+      - [x] The moving fires' lights: the module's zone grid is made again when they change
+        (`PortableZone::refresh_lights`, as Vulkan's `refresh_light_grid`).
+    - [ ] The light probe grid and ray-traced light.
+    - [ ] Motion for each character (TAA follows the camera alone), FSR 3 and frame generation.
+    - [ ] Marks on the ground (footprints, ripples) and add-on geometry.
+    - [x] The world's objects' and doors' full materials and wetness: they have had Vulkan's build, plan and
+      object.frag, with the light grid, since `b0fcdf70` and `5295cdaf`; the gap table had not said so.
+    - [ ] First-person items' particles and glows; 3D item previews; nameplates hidden by depth.
+    - [x] The fires in the water's planar reflection (Vulkan's `FireRenderer::draw_reflection`; the module's from
+      `PortableEffects::compose`'s mirrored flame draws, docs/graphics.md "Fire").
+- [x] An experimental OpenGL renderer for Windows and Linux, with the same fallback (docs/graphics.md "OpenGL").
+- [x] OpenGL: draw the grass and the target ring (`rhi::Flora`, `rhi::Rings`), in the browser too.
+- [x] An experimental Metal renderer for macOS, off by default (docs/graphics.md "Metal").
+- [ ] Metal: play with it on a Mac (docs/unknowns.md "Experimental rendering"), then decide whether macOS builds have it.
+- [ ] OpenGL and Metal: draw the characters as `rhi::Actors`. They are still skinned on the CPU
+  (`PortableActors::draws`), the one place left that does, until they have `rhi::kDrawsActors`. The shared shaders read
+  storage buffers, which OpenGL 3.3 does not have.
+- [ ] Metal: draw the grass and the target ring (`rhi::Flora`, `rhi::Rings`), lost when the plants moved from the draw
+  list into the module.
 - [ ] Compare the 21 recovered Dranik's Catacombs A banner placements and their lighting with a reference.
   - Open: heightmap lighting colour, glow maps in the classic look, moving-camera reflections with TAA.
 - [x] Experimental GPU zone colour draws, hierarchical depth culling and distance bands on single-sample prepass depth.
@@ -667,7 +732,19 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] The box set's other windows (`--box-child`) have no updater and fetch no add-ons: only the first window downloads and installs (tests/updater_test.cpp).
 - [x] **Box set New account** (both packs): an account and its character added to a set without a login (`ui::box_add_account`, `hs.LoginDo("boxAccountNew")`); the character unchecked until a character select lists it. Unit and Lua bridge tests; the login screens' card and page are not driven by a test. Not tried live.
 - [x] **Box sets started from the world** (both packs): BoxLaunchWnd lists the server's sets, ticks for this run only, characters already online greyed out, and Start adds the ticked ones to this window's launch (`hs.BoxSets`, `BoxLauncher::add`). The window that started a set writes its own status file while it plays in it. Unit, Lua bridge and UI pack tests. Open: not built or run yet; not tried live (a solo login starting a set, a box window starting the rest, the grid in game).
-- [ ] **Headless boxes with one display** (docs/research/headless-boxes.md): box processes with no window, GPU or render assets stream their packets to one display client, which keeps a read-only copy of each box's state, attaches to any of them and sends the box commands. Design only; nothing built.
+- [ ] **Headless boxes with one display** (docs/research/headless-boxes.md): box processes with no window, GPU or render assets stream their packets to one display client, which keeps a read-only copy of each box's state, attaches to any of them and sends the box commands. Built: the box (`hailstone_box`, steps 1a and 1b) and the forwarding table (1c); the stream, the display's copies and attaching are not.
+  - [ ] What a box window reads and the box does not set (`gap` rows of `tools/data/box_ui_host.txt`): the forced modifier keys of a
+    script's clicks, Lua Social's web, the item and appearance 3D previews (the display's renderer); the Options
+    window's interface page (`interface_list`, `interface_status`: the pack list's details).
+  - [ ] World clicks while a box is shown on a placed item are not sent to the box yet (`ClientApp::box_world_click`:
+    spawns, doors, ground objects and the ground's drop are, and a ladder is climbed by the display, which moves the
+    body by default). A placeable item on the cursor dropped on the ground is asked to drop, not to be placed (the
+    window's `re_place_cursor_item`). Ladders not tried live (the mock has none).
+  - [x] The connection's own switches (`cast_put_down`, `emu_stacking`, `pack_stacks_first` and the rest,
+    `app/connection_settings.h`) apply to the box's connection: from hailstone.ini as it is made, and as the display
+    reports one its Options window set (kept for the run). The plugins' EQ menu entries in the box's menu are the box's
+    plugins'. A pack-wide setting a box window sets goes to the display, which saves it (`SetPackSetting`). Box tests.
+  - [ ] The forwarding table's opcodes still `unknown` (`tools/data/forwarding_rof2.txt`, 288 of 589): check each one's handler and make it `state`, `presentation`, `local` or `sent`. Unknown is forwarded and kept for the whole login, so each costs bandwidth and catch-up size, not correctness.
 - [ ] A lock between Hailstone windows the client did not start (two copies opened by hand): each still has its own updater and add-on manager on the same `download/` and `addons/` files.
 - [ ] A release job in CI (packages, manifest, signature, upload).
 - [x] **Crash reports of release builds name functions:** release and nightly builds keep their debug information aside (`HAILSTONE_SEPARATE_SYMBOLS`, `release-symbols/<version>/<platform>/`), Linux reports carry the build ID, and `tools/symbolize_crash.py` names their frames (docs/hardening.md "Crash reports from release builds").
@@ -733,7 +810,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] `Window[name].Open` from the connection's state for the windows that mirror it (casting, spell book, loot, merchant, bank, trade, give, dialogs, `pack1`..`pack10`), with no UI needed. Unit tests only.
 - [x] **E3's /notify, UI-independent.** `/notify` (leftmouseup, rightmouseup, listselect, tabselect, newvalue) with MQ's child names (game/window_notify.h). What E3 presses runs from the client's state, UI or none, and the stock windows read the same state: the confirmation's question (`answer_confirmation_question`), the task offer and respawn option picked (`TaskOffers::selected`, `respawn_selected_option`), the merchant's item and Show All (`MerchantSession::considered`, `merchant_show_all`), the Alt. Currency pick and Display Missing, the quantity dialog's slider and box (`UiHost::quantity_entry`). Unit tests only; not tried with E3 or in game.
 - [x] **E3's window reads, UI-independent.** `Window.Child[name]` (`Text`, `Enabled`, `Value`, `List`, `Open`, `Name`) from the stock windows' own state (`UiApi::window_child`: the answers they draw with, nothing drawn needed), the methods `DoOpen`, `DoClose`, `LeftMouseUp` and `RightMouseUp` acting as they are read (a click as `/notify` sends it), and `/invoke`. Unit tests with no ImGui context or Lua; not tried with E3 or in game.
-- [ ] **A headless client's UiHost.** /notify's state and the scripts' Window reads live in UiHost and the stock windows (UiApi), which need no drawing: `update_ui_host` now runs every frame whether or not a Lua UI is loaded, and the windows' key, mouse, frame and screen reads answer "none" without an ImGui context (app/ui_input.h). Left for a client that draws nothing: create UiApi without the Lua UI and renderer (it is made in the same start-up block today), and skip UiApi::begin_frame's cursor handling, which reads the mouse.
+- [x] **A headless client's UiHost.** /notify's state and the scripts' Window reads live in UiHost and the stock windows (UiApi), which need no drawing: `update_ui_host` runs every frame whether or not a Lua UI is loaded, and the windows' key, mouse, frame and screen reads answer "none" without an ImGui context (app/ui_input.h). The headless box (`hailstone_box`) makes UiApi over its own UiHost with no Lua UI or renderer and runs `begin_frame` with no UI frame, so the cursor's mouse handling is skipped (docs/research/headless-boxes.md, 1a-4). Mock server only.
 - [x] MQ's `Raid` and `Corpse` TLOs, and `Me.Invulnerable`, `Mount`, `CurrentFavor`, `TributeActive`, `SpellShieldBonus`, `SpellDamageBonus`, `PetBuff`, and the spells' `CounterType` and `CounterNumber`. Unit tests only.
 - [x] **Spawn searches follow MacroQuest's words and matching rules** (`mq/spawn_search.h`): spawn types, pets, 3D radius, named test, group, raid, guild, xtarget, light, player state.
 - [x] **The alerts key** (CMD_HISTORIC_ALERTS, __ExecuteCmd case 168) toggles AlertHistoryWnd in both packs; listed with its Shift+H default. Seen live in the Modern pack.
@@ -826,6 +903,7 @@ The lists below name only what is still missing (checked against the registered 
 
 ## 3. UI
 
+- [ ] Chat tab switch: the switch frame's scroll (docs/unknowns.md "Chat output"). Measure it on a built client before choosing a scroll model.
 - [ ] The C++ spell windows' icons (`ui/spell_windows.cpp` `SpellIconCache`) read stock RoF2's 7 `spells01..07.tga`
   from `uifiles/default` only; the Lua packs' (`UiTextures::spell_icon`) take as many sheets as the UI's
   `A_SpellIcons` lists, so a server UI with more sheets shows its later icons in the packs only.
@@ -991,6 +1069,30 @@ The lists below name only what is still missing (checked against the registered 
   map and the minimap; the minimap's closer zoom steps (40 to 100).
 - [x] Spell Slot Details: damage per mana, the resist type, an item's proc rate and required level, the damage/delay
   ratio; the item window's generated effect slots follow the switch too.
+
+## Browser build (docs/web.md)
+- [x] The client compiled to WebAssembly, its zone viewer in Chromium on WebGL 2, reading the player's own folder.
+- [x] A gateway between the browser and a server's UDP (`web/serve.py`), and `platform::UdpSocket` over it; login and play.
+- [x] Resizing the page, full screen, a hidden tab, the clipboard, a lost gateway and 16 zones in a row in a browser.
+- [x] Crowds: characters drawn in batches by texture, skinned on the worker threads.
+- [ ] A real gamepad in a browser (only a made-up one was tried), and a session of several hours.
+- [ ] The gateway in front of players on other computers (HTTPS through a proxy, `--allow`): not tried.
+- [x] Remember the picked folder between visits where the browser can (Chromium's directory picker).
+- [ ] Memory: `render::Renderer` keeps a copy of every texture for a lost device. Measure the largest zones and raids.
+- [ ] Firefox, Safari and Windows: not tried.
+- [x] Compiled plugins loaded as WebAssembly side modules (docs/web.md "Plugins").
+- [x] Add-on packages for a browser: `web-wasm32` in the manifest, `make_addon.py`, the library's header check and a
+  server's files.
+- [x] Add-on and server list downloads in a browser, through the gateway (docs/web.md "Downloads").
+- [x] A launcher for players (`web/launcher`, `tools/package_web.py`): the page in the player's own browser, with the settings
+  and the game folder on the disk (docs/web.md "The launcher").
+- [ ] The launcher on a Mac and on Windows itself: the start, the folder dialog, the browser's window. Only Linux and Wine were tried.
+- [ ] The launcher in Firefox and Safari: login and play (Firefox: the zone viewer runs).
+- [x] The launcher's own updates (docs/web.md "Updates"). Tried on Linux and under Wine; a real Mac and Windows are open.
+- [ ] The first release with the web packages in its manifest (docs/updater.md "Making a release").
+- [ ] An icon for `Hailstone.exe`, and a signed macOS app.
+- [ ] The m2 table definitions (`m2/db2/dbdef/`) in the launcher's packages.
+- [ ] `-DHAILSTONE_M2=OFF` does not link (any platform to be checked): `actor_draw.cpp` and `actor_layers.cpp` call M2 functions.
 
 ## Isometric camera (docs/isometric.md)
 - [x] The camera (type 7): pitch, field of view, free turn, zoom, easing; fog, far plane, region and shadow cascades measured from the player; `/camera`.
@@ -1217,13 +1319,13 @@ The lists below name only what is still missing (checked against the registered 
 - [ ] Session-long model caches (`ModelArchiveStore` libraries' models, `EqgCharacterStore`) never evict.
 - [ ] `tlo_index` makes a finalized userdata holding a `std::string` and a `Value` for every `.Member` step; it could keep the name as a Lua string.
 - [ ] Other `hs.*` functions still build `std::string` temporaries inside push expressions; move them to `plugin/lua_keep.h` as they are touched.
-- [ ] **The pack's consent window is guarded from its first draw only:** a script drawing before it on that first frame can still add to it once. Pre-register it as guarded.
-- [ ] The client's own plugin consent prompt (app/automation.cpp) has no arming delay; the packs' wait a second before Allow and Don't allow work.
+- [x] Reserve the built-in packs' consent windows before their first draw.
+- [x] The native prompt and both packs wait one second before accepting a plugin consent answer.
 - [ ] Plugin windows' memory: plugin code may use 3/4 of the UI state's limit (a reserve for the pack), not a budget per folder.
 - [ ] The Lua review fixes (vendored lstrlib match check, longjmp paths in lua_host/lua_imgui/lua_mq) have not been built with MSVC under Wine.
 - [ ] Windows: 279 `path::string()` and `generic_string()` calls (in 65 files) rely on `cmake/utf8.manifest` making UTF-8 the ANSI code page. Sweep them to `core/path_utf8.h`, or record that the manifest is required. `tools/check_path_strings.py` (CI's `layers` job) keeps each file's count from growing (`tools/data/path_string_counts.txt`).
 - [ ] Tests for /camera, /mousespeed and /copylayout through ClientApp itself (their helpers are tested), and for the gamepad pack's browser change.
-- [ ] `net::server_file_destination` still accepts versioned shared libraries (`.so.N`) in scripts and plugins as data, while `tools/make_addon.py` refuses them.
+- [x] Refuse versioned shared libraries (`.so.N`) as server data, as `tools/make_addon.py` does.
 - [ ] Updates: `kept-<time>/` folders left by a rollback are never cleaned up; offer to remove them.
 - [ ] Conversation journal texts over 0xffe characters still split on reload (the fgets limit), as in the original.
 
@@ -1238,7 +1340,7 @@ Voice macros and audio triggers; the commercial-service windows (the marketplace
 - [ ] **The character archives: the largest single term in the client's memory.**
   - The 135 global character archives cost about 926 MB (the log's `zone load: start: 345 MB`, then `zone load: start: 1271 MB` after them).
   - Archives in the game folder are mapped read-only, so only the index is private; overlay archives are still read into the heap (docs/hardening.md "Mapped game archives").
-  - Character WLDs keep a compact resource index and decode on first use; a decoded WLD whose last reader is done stays in a retained set of 128 MiB (least recently released out first).
+  - Character WLDs keep a compact resource index and decode on first use; a decoded WLD whose last reader is done stays in a retained set of 128 MiB, 160 MiB behind a loading screen (least recently released out first).
   - The archive-bytes / parsed split of that 926 MB is unmeasured.
   - Next:
     - measure fresh and repeated-zone memory and decode counts with the retained set, and pick its budget from that;

@@ -40,9 +40,13 @@ namespace hailstone::assets { class ZoneRegions; }
 namespace hailstone::game {
 class CollisionMesh;
 struct Door;
+struct GroundObject;
 struct Spawn;
 } // namespace hailstone::game
-namespace hailstone::nav { class ZoneNav; }
+namespace hailstone::nav {
+class InputGeometry;
+class ZoneNav;
+} // namespace hailstone::nav
 
 namespace hailstone::app {
 
@@ -59,6 +63,9 @@ public:
         // Whether the player is within reach of the door for a click (game::door_within_reach, as UseSwitch tests
         // it). Unset: no door is clicked ahead of the walk, only when it stalls at one.
         std::function<bool(std::uint8_t id)> door_reachable;
+        // The ground object with that drop id, and a click on it (LMouseUp's pickup at kGroundItemReach).
+        std::function<const game::GroundObject*(std::uint32_t id)> ground_object;
+        std::function<bool(std::uint32_t id)> click_object;
         std::function<void(const std::string&)> chat;
         // The server's path to a spawn (OP_FindPersonRequest, quietly: GameConnection::request_quiet_path): ask, then
         // the reply once it has come (the destination first, as sent; empty: the server has none).
@@ -84,6 +91,30 @@ public:
     // is cached as `cache_file`.
     void zone_loaded(const game::CollisionMesh& collision, const assets::ZoneRegions* regions,
                      std::filesystem::path cache_file);
+    // The same in two steps, so the first can run on a worker thread while the rest of the zone loads: make_routes
+    // reads only what it is given (`collision` until it returns, `regions` as long as the result lives), and
+    // take_routes puts its result in place on the main thread. The threads that build missing tiles start only then.
+    struct RouteOptions {
+        std::filesystem::path cache_file;
+        int threads = 2;
+        bool prebuild = false;
+        bool operator==(const RouteOptions&) const = default;
+    };
+    struct Routes {
+        Routes();
+        Routes(Routes&&) noexcept;
+        Routes& operator=(Routes&&) noexcept;
+        ~Routes();
+        std::filesystem::path cache_file;
+        std::shared_ptr<const nav::InputGeometry> geometry; // null: made when first wanted (RouteOptions::prebuild)
+        std::unique_ptr<nav::ZoneNav> mesh;
+    };
+    RouteOptions route_options(std::filesystem::path cache_file) const {
+        return {std::move(cache_file), env_.threads, env_.prebuild};
+    }
+    static Routes make_routes(const game::CollisionMesh& collision, const assets::ZoneRegions* regions,
+                              RouteOptions options);
+    void take_routes(const game::CollisionMesh& collision, const assets::ZoneRegions* regions, Routes routes);
     void zone_unloaded();
 
     struct Frame {
@@ -152,6 +183,8 @@ public:
     // within 200), so clicks to get an open leaf out of the way swung doors the wrong way and left walks stuck
     // against them.
     bool passes_open_doors() const { return options_.pass_open_doors && (goal_.kind != GoalKind::None || stick_); }
+    // A walk, a stick or an /afollow moves the player (a headless box leaves its body to them: step 4d).
+    bool steering() const { return goal_.kind != GoalKind::None || stick_.has_value() || afollow_.has_value(); }
 
     // The mesh and the path over the 3D view (/nav ui), around the player.
     void draw_overlay(ImDrawList* dl, const glm::mat4& view_proj, const glm::vec4& area) const;
@@ -169,6 +202,7 @@ public:
     // navigation never supplies this guard; replacing the goal also replaces its guard.
     std::string go_to_spawn_guarded(std::uint32_t id, float distance, std::function<bool()> eligible);
     std::string go_to_door(std::uint8_t id, bool click) override;
+    std::string go_to_item(std::uint32_t drop_id, bool click) override;
     // The isometric camera's click to move (game/click_intent.h, docs/isometric.md): a walk to a point that says
     // nothing when the mesh goes only part of the way (each click or held button would say it again), and goes
     // straight at the point in a zone without a mesh. "" when it started, else why not.
@@ -218,7 +252,7 @@ public:
     void build_now() { ensure_zone(); }
 
 private:
-    enum class GoalKind { None, Point, Spawn, Door };
+    enum class GoalKind { None, Point, Spawn, Door, Item };
     struct Goal {
         GoalKind kind = GoalKind::None;
         glm::vec3 point{0.0f};   // where the path ends (a spawn's: where it stood when the path was found)
@@ -226,6 +260,7 @@ private:
         std::uint64_t incarnation = 0, context = 0;
         std::shared_ptr<bool> live;
         std::uint8_t door = 0;
+        std::uint32_t item = 0; // a ground object's drop id
         bool click = false;
         bool straight = false;
         bool flat = false;  // arrival ignores height (go_to_point's `flat`)
@@ -299,11 +334,16 @@ private:
         glm::vec3 beside{0.0f}, past{0.0f};
     };
     std::optional<DoorWay> pass_open_door(const Frame& f) const;
-    // Clicks on a door in the last kDoorOpenedSeconds, by any walk (doors_clicks_).
+    // Shutting clicks on a door in the last kDoorOpenedSeconds, by any walk (doors_clicks_).
     int recent_clicks(std::uint8_t id, double now) const;
-    // Whether a door may be clicked again now: under kDoorClicksPerSpell recent clicks, or shut by a walk to give
-    // way (doors_gave_way_) and shut still: a walk that finds it in its way opens it again, once.
+    // Whether a door may be clicked now: always for an opening click (a door shut again by the server's close timer
+    // is opened on every pass), a shutting click only under kDoorShutClicksPerSpell recent ones.
     bool may_click(const game::Door& d, double now) const;
+    // A click now would shut the door: it rests open and a walk opened it lately (a give-way shut). Any other click
+    // opens it (at rest shut, or reading open while in the way: an inverted door, a gate's other half).
+    bool shutting_click(const game::Door& d, double now) const;
+    // Logs, once a walk, a click on the door that may_click alone held back.
+    void note_refused(const game::Door& d, double now);
     // Shut by a walk to give way in the last kDoorOpenedSeconds, and at rest shut now (a reopen is due).
     bool gave_way(const game::Door& d, double now) const;
     int detour_tries(std::uint8_t id) const;
@@ -369,10 +409,12 @@ private:
     std::uint8_t door_start_state_ = 0;        // that state
     std::uint32_t door_start_stamp_ = 0;       // its timestamp then: a change with no move is the server's answer
     bool door_answered_ = false;               // clicked again after an answer that left it as it was
+    bool door_shutting_ = false;               // that click was a shutting one (shutting_click)
     std::vector<std::pair<std::uint8_t, double>> doors_clicked_; // this walk's clicks: a door is not clicked again soon
     double door_wait_until_ = 0.0;
     std::string door_failed_;                  // the last door that did not open, for the stuck message
     std::vector<std::uint8_t> doors_shut_;     // doors clicked this walk that did not open: not clicked again
+    std::vector<std::uint8_t> doors_refused_;  // doors this walk's budget held back a click on (logged once)
     struct EarlyDoor {
         std::uint8_t id = 0;
         double at = 0.0;
@@ -390,7 +432,7 @@ private:
     std::vector<std::pair<std::uint8_t, double>> doors_opened_;
     std::optional<glm::vec3> door_detour_; // the point past a leaf the walk is going round by (pass_open_door)
     std::vector<std::pair<std::uint8_t, int>> detour_tries_;    // this walk's ways round each door's leaf
-    std::vector<std::pair<std::uint8_t, double>> doors_clicks_; // every walk's door clicks, for recent_clicks
+    std::vector<std::pair<std::uint8_t, double>> doors_clicks_; // every walk's shutting door clicks (recent_clicks)
     std::vector<std::pair<std::uint8_t, double>> doors_gave_way_; // doors any walk shut to give way, and when
     double early_checked_at_ = -10.0;
     bool swim_logged_ = false; // the walk is swimming (logged once each way)

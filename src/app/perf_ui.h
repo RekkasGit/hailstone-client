@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -19,7 +20,13 @@
 #include "render/frame_gen_logic.h"
 
 namespace hailstone::net { class GameConnection; struct SessionStats; }
-namespace hailstone::render { struct ZoneRenderStats; struct ActorRenderStats; struct ObjectRenderStats; class VkContext; }
+namespace hailstone::render {
+struct ZoneRenderStats;
+struct ActorRenderStats;
+struct ObjectRenderStats;
+class Display;
+struct PresentStats;
+}
 namespace hailstone { class SharedFileCache; }
 namespace hailstone::ui::lua { class LuaUi; }
 
@@ -30,7 +37,7 @@ enum class FramePhase : std::uint8_t {
     Sleep,   // the --max-fps wait
     Update,  // login, connection, player movement, spawn smoothing
     Ui,      // ImGui and Lua windows
-    Prepare, // sky clock, audio, particles, fog
+    Prepare, // setup before a frame: sky clock, pre-game, environment, weather, audio, particles, fog, haze
     Wait,    // VkContext::begin_frame: the frame-in-flight fence and the swapchain image (GPU-bound or vsync)
     Record,  // drawing the zone, actors and UI into the command buffer
     Present, // VkContext::end_frame: submit and present
@@ -39,8 +46,14 @@ enum class FramePhase : std::uint8_t {
 inline constexpr std::size_t kFramePhases = static_cast<std::size_t>(FramePhase::Count);
 using PhaseTimes = std::array<float, kFramePhases>;
 
-// A frame that took this long against the typical frame time (`typical_ms`, 0 while unknown) is a hitch.
+// A frame that took this long against the typical frame time (`typical_ms`, 0 while unknown) is a hitch:
+// kHitchScale times the typical frame, kHitchFloorMs at least.
+inline constexpr float kHitchScale = 1.5f, kHitchFloorMs = 10.0f;
 bool is_hitch(float frame_ms, float typical_ms);
+// The same for a frame the background's cap held to `held_ms`: its wait does not count, but no more of it than the cap
+// asks for, so a wake that came late does. A frame that keeps the cap's pace is none. Such frames stay out of the
+// typical time (0, no other frame yet: the cap's own).
+bool is_held_hitch(float frame_ms, float slept_ms, float held_ms, float typical_ms);
 // The typical frame time hitches are measured against: a running average of the frames that were not hitches. A run
 // of kHitchRunReset hitches in a row means the frame time itself changed (a heavier zone, a slower power state, a
 // lower refresh): the average starts again from the frame that ends the run, so it does not call every frame a hitch
@@ -130,7 +143,7 @@ struct PerfInputs {
     const render::ActorRenderStats* actors = nullptr;
     const render::ObjectRenderStats* objects = nullptr;
     const net::GameConnection* conn = nullptr;
-    const render::VkContext* gpu = nullptr; // the GPU's name and memory heaps
+    const render::Display* gpu = nullptr; // the GPU's name and memory heaps
     const SharedFileCache* shared_files = nullptr;
     std::string zone_name;
     std::size_t spawns = 0;
@@ -143,12 +156,37 @@ struct PerfInputs {
     bool hud_cached = false; // the HUD kept as an image between repaints this frame (hud_cache_used)
 };
 
+// /debug_perfdump's report: everything the window shows of where the time goes, as log lines. `frame_ms` and `phases`
+// the same frames, oldest first; `sections` and `gpu_sections` SectionAverages::rows over `section_frames` frames.
+struct PerfReport {
+    std::string renderer, zone;
+    std::size_t spawns = 0;
+    std::vector<float> frame_ms;
+    std::vector<PhaseTimes> phases;
+    std::vector<SectionAverages::Row> sections, gpu_sections;
+    std::size_t section_frames = 0;
+};
+// The lines: what was measured; the frame rate (average, 1% low: the slowest 1% of frames' rate, and the frame times'
+// median, p99 and slowest); each phase's average and slowest ("other": no phase's); then every section by average,
+// with its slowest frame and the frames it ran in, and the GPU's passes when timed.
+std::vector<std::string> perf_report_lines(const PerfReport& report);
+// /debug_perfdump's lines for a module's presents since the last dump (render::Renderer::take_present_stats), as a
+// frame-rate overlay counts them: the rate and 1% low of the intervals between presents, their p99 and slowest, the
+// intervals of 10 ms and more, and the frames shown for more than one refresh.
+std::vector<std::string> present_report_lines(const render::PresentStats& stats);
+
 class PerfUi {
 public:
+    using Clock = std::chrono::steady_clock;
     // At the top of each main-loop iteration; the time since the last call is the previous frame's time.
     void begin_frame();
+    // The time source begin_frame and mark read (the steady clock; tests hold and advance a ManualClock).
+    void set_clock(std::function<Clock::time_point()> clock) { clock_ = std::move(clock); }
     // At the end of `phase`: the time since the last mark (or begin_frame) is charged to it.
     void mark(FramePhase phase);
+    // This frame is held to `cap` a second by the background's or a minimised window's cap, not the player's own
+    // (0: it is not): that wait does not make it a hitch (is_held_hitch).
+    void set_held_cap(int cap) { held_ms_ = cap > 0 ? 1000.0f / static_cast<float>(cap) : 0.0f; }
     void set_outcome(const render::FrameOutcome& outcome) { current_outcome_ = outcome; }
     float real_fps() const { return real_fps_; }
     float real_frame_ms() const { return real_frame_ms_; }
@@ -159,10 +197,11 @@ public:
     bool open() const { return open_; }
     // Each hitch (is_hitch) is logged with its phases (ui.perf_log_hitches).
     void set_log_hitches(bool on) { log_hitches_ = on; }
+    // perf_report_lines of the history this window keeps (kept with the window closed too, unless paused).
+    std::vector<std::string> report(std::string renderer, std::string zone, std::size_t spawns) const;
     bool log_hitches() const { return log_hitches_; }
 
 private:
-    using Clock = std::chrono::steady_clock;
     static constexpr std::size_t kFrames = 300; // history kept for the graph and percentiles
 
     struct NetRate {
@@ -176,6 +215,8 @@ private:
     bool paused_ = false;
     bool log_hitches_ = false;
     HitchBaseline baseline_;
+    float held_ms_ = 0.0f; // set_held_cap's frame time, for the frame under way
+    std::function<Clock::time_point()> clock_ = Clock::now;
     Clock::time_point frame_start_{}, last_mark_{};
     std::uint64_t frames_ = 0;
     Clock::time_point started_ = Clock::now();

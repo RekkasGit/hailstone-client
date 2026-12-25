@@ -24,6 +24,8 @@
 #include <utility>
 #include <vector>
 
+#include "core/ini_file.h"
+
 struct HailstoneUiContribution;
 
 namespace hailstone::plugin {
@@ -91,6 +93,7 @@ public:
         std::function<void(int)> set;
         Kind kind = Kind::Plugin; // whose: plugin's kind
         std::string section{}; // empty: General
+        std::optional<int> initial{}; // present only for settings managed by the host
         std::string owner() const { return owner_tag(kind, plugin); }
     };
     struct MenuEntry {
@@ -109,15 +112,30 @@ public:
 
     // `plugin` names the owner (with `kind`); in the lookups below it is a bare name or a tag (owner_tag).
     // Replaces one of the same owner and name; false (nothing added) when the owner has kMaxFunctions others.
-    bool add_function(const std::string& plugin, const std::string& name, Fn fn, Kind kind = Kind::Plugin);
+    // `keep`: the seconds an answer may be shown before a window asks again (hailstone.ui_function's opts.keep); 0: as
+    // any function, a window drawing it on every refresh.
+    bool add_function(const std::string& plugin, const std::string& name, Fn fn, Kind kind = Kind::Plugin,
+                      double keep = 0.0);
     void remove_function(std::string_view plugin, std::string_view name, Kind kind = Kind::Plugin);
-    // nullopt: no such plugin or function, or more than kMaxCallArgs arguments.
-    std::optional<UiValue> call(std::string_view plugin, std::string_view name, const std::vector<UiValue>& args) const;
+    // nullopt: no such plugin or function, or more than kMaxCallArgs arguments. `keep`, when given, gets the called
+    // function's keep seconds (0 when none, and when nullopt).
+    std::optional<UiValue> call(std::string_view plugin, std::string_view name, const std::vector<UiValue>& args,
+                                double* keep = nullptr) const;
     bool has_plugin(std::string_view plugin) const;
     bool has_function(std::string_view plugin, std::string_view name) const;
     // The tag of the owner a bare name or tag finds (a compiled plugin's before a script's); "" none.
     std::string resolve(std::string_view plugin) const;
 
+    // Host-managed settings use the same pack controls and limits as callback-backed options.
+    // Load once before starting add-ons. Only edits queue a save.
+    void load_settings(const std::filesystem::path& path);
+    static std::string setting_profile(const std::filesystem::path& file, const std::filesystem::path& server_dir);
+    bool declare_setting(Kind kind, const std::string& plugin, std::string_view name, std::string_view label,
+                         std::string_view section, int min, int max, int initial,
+                         std::string_view profile = {});
+    std::optional<int> get_setting(Kind kind, std::string_view plugin, std::string_view name) const;
+    bool set_setting(Kind kind, std::string_view plugin, std::string_view name, std::optional<int> value);
+    void remove_settings(Kind kind, std::string_view plugin);
     static bool valid_option_section(std::string_view section);
     static std::optional<std::string_view> option_section_from_sdk(const char* section);
     bool add_option(Option o); // replaces one of the same owner and name; false for an invalid section or past kMaxOptions
@@ -156,9 +174,12 @@ private:
         std::string plugin, name;
         Fn fn;
         Kind kind = Kind::Plugin;
+        double keep = 0.0; // seconds its answer may be shown (add_function)
         std::string owner() const { return owner_tag(kind, plugin); }
     };
     std::vector<Function> functions_;
+    IniFile settings_;
+    std::filesystem::path settings_path_;
     std::vector<Option> options_;
     std::vector<MenuEntry> menu_;
     std::vector<Contribution> contributions_;

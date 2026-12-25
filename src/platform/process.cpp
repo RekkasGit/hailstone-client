@@ -1,6 +1,9 @@
 #include "platform/process.h"
+#include "platform/file_lock.h"
 
+#include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <format>
 #include <fstream>
@@ -17,11 +20,15 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#include <io.h>
 #else
 #include <fcntl.h>
-#include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #if defined(__APPLE__)
 #include <mach/mach.h>
 #elif defined(__linux__)
@@ -32,11 +39,26 @@
 
 namespace hailstone::platform {
 
+bool loaded_dll(const wchar_t* name) {
+#if defined(_WIN32)
+    return GetModuleHandleW(name) != nullptr;
+#else
+    (void)name;
+    return false;
+#endif
+}
+
 unsigned long process_id() {
 #if defined(_WIN32)
     return GetCurrentProcessId();
 #else
     return static_cast<unsigned long>(::getpid());
+#endif
+}
+
+void return_free_memory() {
+#if defined(__GLIBC__)
+    ::malloc_trim(0);
 #endif
 }
 
@@ -99,7 +121,7 @@ bool hold_lock_file(const std::filesystem::path& lock) {
 #else
     int fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) return true; // no lock possible (a read-only folder)
-    if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    if (lock_open_file(fd, LOCK_EX | LOCK_NB) != 0) {
         ::close(fd);
         return false;
     }
@@ -124,7 +146,7 @@ bool HeldLock::take(const std::filesystem::path& lock, std::string& error) {
         error = std::format("cannot open it (errno {})", errno);
         return false;
     }
-    if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    if (lock_open_file(fd, LOCK_EX | LOCK_NB) != 0) {
         ::close(fd);
         error = "another process holds it";
         return false;
@@ -156,7 +178,7 @@ bool lock_file_held(const std::filesystem::path& lock) {
 #else
     const int fd = ::open(lock.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
-    const bool held = ::flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+    const bool held = lock_open_file(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
     ::close(fd); // (and the lock with it, when this took it)
     return held;
 #endif
@@ -246,6 +268,69 @@ std::string system_description() {
     if (const char* session = std::getenv("XDG_SESSION_TYPE")) out += std::string(", ") + session;
 #endif
     return out;
+}
+
+void use_own_console_for_output() {
+#if defined(_WIN32)
+    if (!GetConsoleWindow()) return;
+    // NUL is a character device that is not a console (GetConsoleMode fails on it); a missing handle the same.
+    const auto goes_nowhere = [](DWORD which) {
+        const HANDLE h = GetStdHandle(which);
+        if (h == nullptr || h == INVALID_HANDLE_VALUE) return true;
+        DWORD mode = 0;
+        return GetFileType(h) == FILE_TYPE_CHAR && !GetConsoleMode(h, &mode);
+    };
+    FILE* f = nullptr;
+    if (goes_nowhere(STD_OUTPUT_HANDLE)) freopen_s(&f, "CONOUT$", "w", stdout);
+    if (goes_nowhere(STD_ERROR_HANDLE)) freopen_s(&f, "CONOUT$", "w", stderr);
+#endif
+}
+
+void set_console_title(std::string_view title) {
+#if defined(_WIN32)
+    if (!GetConsoleWindow()) return;
+    const int wn = MultiByteToWideChar(CP_UTF8, 0, title.data(), static_cast<int>(title.size()), nullptr, 0);
+    std::wstring wide(static_cast<std::size_t>(std::max(wn, 0)), L'\0');
+    if (wn > 0) MultiByteToWideChar(CP_UTF8, 0, title.data(), static_cast<int>(title.size()), wide.data(), wn);
+    SetConsoleTitleW(wide.c_str());
+#else
+    if (!isatty(STDOUT_FILENO)) return;
+    // OSC 0 (icon name and window title); control characters left out so the title cannot end the sequence.
+    std::string out = "\033]0;";
+    for (const char c : title)
+        if (static_cast<unsigned char>(c) >= 0x20 && c != 0x7f) out += c;
+    out += '\a';
+    std::fputs(out.c_str(), stdout);
+    std::fflush(stdout);
+#endif
+}
+
+std::optional<ConsoleSize> console_size() {
+#if defined(_WIN32)
+    if (!GetConsoleWindow()) return std::nullopt;
+    // stdout must reach the console: a character device (a file or a pipe is not; NUL was reopened onto the console
+    // by use_own_console_for_output). Its handle may be write-only (that reopen's "w"), and GetConsoleMode needs read
+    // access, so the mode and size go through a handle of our own to the console's screen buffer, whose modes are
+    // the buffer's: VT switched on there is on for stdout's writes too.
+    const intptr_t os = _get_osfhandle(_fileno(stdout));
+    if (os == -1 || GetFileType(reinterpret_cast<HANDLE>(os)) != FILE_TYPE_CHAR) return std::nullopt;
+    static const HANDLE console = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE,
+                                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (console == INVALID_HANDLE_VALUE) return std::nullopt;
+    DWORD mode = 0;
+    if (!GetConsoleMode(console, &mode)) return std::nullopt;
+    if (!(mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) &&
+        !SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
+        return std::nullopt;
+    CONSOLE_SCREEN_BUFFER_INFO info{};
+    if (!GetConsoleScreenBufferInfo(console, &info)) return std::nullopt;
+    return ConsoleSize{info.srWindow.Right - info.srWindow.Left + 1, info.srWindow.Bottom - info.srWindow.Top + 1};
+#else
+    if (!isatty(STDOUT_FILENO)) return std::nullopt;
+    winsize w{};
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) != 0 || w.ws_col == 0 || w.ws_row == 0) return std::nullopt;
+    return ConsoleSize{w.ws_col, w.ws_row};
+#endif
 }
 
 bool attach_parent_console() {

@@ -102,6 +102,8 @@ manifest's `caps` (docs/addons.md).
 | `Raid` | | `raid` | the player's raid (always there: `Members` is 0 outside a raid; its plain value is NULL) |
 | `Merchant` | | `merchant` | the merchant open (always there: `Open` says whether one is) |
 | `DoorTarget` | | `switch` | the door `/doortarget` picked; NULL for none (the zone's doors going clear it) |
+| `ItemTarget` | | `grounditem` | the ground item `/itemtarget` picked; NULL for none (the zone's ground objects going clear it) |
+| `GroundItemCount` | | `int` | how many ground items (pickups) are in the zone |
 | `Mercenary` | | `mercenary` | the player's mercenary (always there: its plain value is its state, `NONE` without one) |
 | `Corpse` | | `corpse` | the corpse the loot window has open (always there: `Open` says whether one is) |
 | `Zone` | | `zone` | the current zone |
@@ -205,7 +207,7 @@ the clean name.
 | `BuffsPopulated` | bool | its buffs are known: always for the player, and for the target once the server sent OP_TargetBuffs |
 | `BuffCount` | int | |
 | `Buff[n\|name]` | `buff` | the nth buff, or one by name (exact first, else a part of it; `=name` exact only). With no index, the count |
-| `MyBuff[n\|name]` | `buff` | the same, counting only buffs the player cast |
+| `MyBuff[n\|name]` | `buff` | the same, counting only buffs the player cast: by the caster's spawn id when known, otherwise by the caster's name (ignoring case) as the target and pet buff windows give it; a buff with no caster is not the player's |
 | `BuffDuration[n\|name]`, `MyBuffDuration[n\|name]` | `timestamp` | time left on that buff |
 | `Mezzed`, `Charmed`, `Feared`, `Rooted`, `Snared`, `Slowed`, `Silenced`, `Poisoned`, `Diseased`, `Cursed`, `Corrupted` | `buff` | the buff that puts it in that state; NULL when none does (below) |
 | `Aggressive` | bool | its PlayerState has 4 or 8, as MQ tests it |
@@ -620,6 +622,7 @@ An AA the player owns. Its plain value is its ability (group) id.
 | `heading` | the compass point (`N`, `NNE`, ...) | `Degrees` (clockwise from north), `DegreesCCW`, `ShortName`, `Name` (`north by northeast`), `Clock` (1..12) |
 | `merchant` | `TRUE` while one is open, else `FALSE` | `Open`, `ItemsReceived` (open and its stock has come), `Items`, `Item[n\|name]` (`item`; n in the list's order, `=name` exact), `Markup` (its sell rate); every `spawn` member of the merchant |
 | `switch` | its id | `ID`, `Name`, `X`, `Y`, `Z`, `DefaultX`, `DefaultY`, `DefaultZ` (the server's coordinates), `Heading` and `HeadingTo` (`heading`), `Open`, `State`, `IsTargeted`, `Distance` (on the flat, less half its size), `Distance3D` |
+| `grounditem` | its drop id | `ID`, `Name` (its model, as `IT63_ACTORDEF`: the server sends no item name), `X`, `Y`, `Z` (the server's coordinates), `Heading` and `HeadingTo` (`heading`), `IsTargeted`, `Distance` (on the flat), `Distance3D` |
 | `mercenary` | its state: `NONE`, `ACTIVE`, `SUSPENDED` or `DEAD` | `State`, `StateID`, `Index` (1-based), `Name` (its spawn's name, else the state); every `spawn` member of its spawn |
 | `invslot` | its number | `ID`, `Item` (`item`, NULL for an empty slot), `Pack` (the `invslot` of the bag it is in; 0 for none), `Slot` (its place in that bag, 0-based), `Name` (`chest`, `pack1`, `bank3` ...; NULL for a slot in a bag) |
 | `ticks` | ticks (6 s) | a `timestamp` on the same time: every `timestamp` member |
@@ -819,7 +822,7 @@ The global `mq` (also `require('mq')`) in every script, Lua social and Lua plugi
 | `mq.getFilteredSpawns(fn)` | `read` | those for which `fn(spawn)` is true |
 | `mq.imgui.init(name, fn)` | `ui` | `fn` is called every frame to draw with `ImGui` |
 | `mq.imgui.destroy(name)`, `mq.imgui.exists(name)` | | removes a registered window or returns whether it is registered, respectively |
-| `mq.pickle(path, table)` | | waits for an atomic save under `mq.configDir` or raises. Read back immediately with `dofile` / `loadfile`. At most 8 MiB per file, 1000 files and 64 MiB per directory |
+| `mq.pickle(path, table)` | | saves under `mq.configDir`, or raises when it can tell at once that it cannot. The disk is written behind it; a failure there is a chat line ([Settings files](plugins.md#settings-files)). Read back immediately with `dofile` / `loadfile`. At most 8 MiB per file, 1000 files and 64 MiB per directory |
 | `mq.addon(name)` | | version of the running add-on, `""` for one installed by hand, or nil |
 | `mq.CreateTexture(file)` | | `{fileName, size = {x, y}, GetTextureID}` or nil. Call `tex:GetTextureID()` again when drawing because the cached ID can change |
 | `mq.ExtractLinks(text)` | | up to 11 links in order as `{type, link, text}` records |
@@ -893,7 +896,116 @@ memory is capped at 256 MB.
 The global `hailstone` (also `require('hailstone')`) lets a script do what a compiled plugin does, without native
 code. A script that registers any of these stays loaded after its main chunk returns, until it is stopped.
 
+### Versioned services
+
+In 0.8, `hailstone.supports(name, version)` reports whether the client knows an exact service name
+and integer version. `hailstone.service(name, version)` returns a fresh method table or one `nil`
+for an unsupported pair. Use dot calls. Discovery grants no permissions.
+
+- [`events`, version 1](#filtered-events), offers `subscribe`, `poll` and `unsubscribe`.
+- [`services`, version 1](#services-between-add-ons), offers `publish`, `withdraw`, `provider` and `call`.
+- [`settings`, version 1](ui-api.md#declarative-add-on-settings), offers `declare`, `get`, `set` and `reset`.
+- `ucs`, version 1, offers `status`, `send`, `subscribe` and `channel`. They use the script's existing
+  `ucs_*` functions, permissions, channel selection and subscriptions.
+- `spawns`, version 1, requires `read` for both calls. `get(id)` is `hailstone.spawn(id)`.
+  `page([generation=0 [, after_id=0 [, limit=128]]])` returns `generation, rows, total`.
+  Rows are sorted by ID and contain `id, incarnation, x, y, z, heading, npc, corpse`.
+  The units are the same as for `spawn`. A limit outside 1–1024 raises an argument error.
+
+Start with zeroes. Pass the generation and last ID to continue. A short or empty page ends the walk.
+The generation belongs to this script and tracks membership and actor identity. Positions are live
+at each read. On `nil, "stale"`, discard the walk and restart on a later pulse.
+On `nil, "unavailable"`, wait for a connection.
+
+```lua
+local hs = require('hailstone')
+local actors = hs.service and hs.service('spawns', 1)
+if actors then
+    local generation, rows, total = actors.page(0, 0, 32)
+    if generation and #rows > 0 then
+        print(rows[1].id, rows[1].x, rows[1].y, total)
+    end
+end
+```
+
+### Filtered events
+
+Get `hailstone.service("events", 1)`. The service requires both `events` and `read`, as does
+`services` below. A script or native plugin owns its registrations. Socials cannot use them.
+Losing either permission or unloading removes subscriptions and published services. Register again
+after permission returns. Pausing a script discards queued events, stops collection and hides its
+services until it resumes.
+
+| Topic | Numeric value | Text |
+|---|---|---|
+| `spawn.add`, `spawn.remove` | Spawn ID | Empty |
+| `zone` | 0 begin, 1 end, 2 zoned | Empty |
+| `state` | Game state, e.g. 5 in game | Empty |
+| `chat` | Incoming chat kind | Line before filtering, excluding lines from add-ons |
+
+- `subscribe(topic [, value])` returns a token or nil. The optional number filters for an exact
+  match. Omit it for all values. Each owner gets up to 16 subscriptions.
+- `poll(token)` returns the oldest matching `value, text, dropped` or one nil when empty or unknown.
+  Each queue keeps the newest 64 records. The next successful poll reports how many records were
+  displaced or skipped since the last successful poll. Text over 4096 bytes or containing NUL is skipped.
+- `unsubscribe(token)` returns true if removed. Stop polling when a script ends. Use a loop or
+  another registered callback to keep a listener running.
+
+```lua
+local mq = require('mq')
+local events = require('hailstone').service('events', 1)
+local zoned = assert(events.subscribe('zone', 2))
+while true do
+    if events.poll(zoned) then print('Zone ready') end
+    mq.delay(100)
+end
+```
+
+Spawn events use the client's normal ID changes between updates. For a complete view after overflow
+or to detect ID reuse between updates, start a new [spawn page](#versioned-services) walk.
+
+### Services between add-ons
+
+Get `hailstone.service("services", 1)` for local requests between compiled plugins and Lua scripts.
+This registry is separate from host service discovery. Use a distinctive name such as `guild.calendar`.
+Names are case sensitive and accept 1–64 ASCII letters, digits, dots, underscores or hyphens. Versions
+are integers from 1 to 4294967295. Each name and version pair has one owner.
+
+- `publish(name, version, fn)` accepts a synchronous function taking one string and returning one
+  string. Returns false for an invalid name, a duplicate or a full registry (16 entries per owner).
+  Successful publication keeps the script loaded. Only the owner can `withdraw(name, version)`.
+- `provider(name, version)` returns the registered owner label (e.g. `lua:calendar`) or nil.
+  A label is for diagnostics. Treat responses as data supplied by another add-on.
+- `call(name, version, request)` looks up the current provider and returns its reply or nil.
+  Requests and replies can be empty, up to 4096 bytes, without NUL. Missing, paused or busy providers,
+  insufficient permissions, excessive nesting (more than eight service calls), errors and invalid
+  replies return nil. No retries. Keep callbacks short and do not yield.
+- A provider may publish only from a context with its full current permissions. For a call to run,
+  the caller must have all the provider's current capabilities. Ask only for what you use.
+
+In a provider script, publish each supported version separately.
+
+```lua
+local services = require('hailstone').service('services', 1)
+assert(services.publish('example.label', 1, function(id)
+    return 'Item ' .. id
+end))
+```
+
+A separate consumer can run before or after the provider loads.
+
+```lua
+local services = require('hailstone').service('services', 1)
+print(services.call('example.label', 1, '42') or '42')
+```
+
 ### Reading the game (`read`)
+
+Starting in 0.8, a missing `spawn`, `spell`, `item`, `buff`, `xtarget` or `eqstr` returns one `nil`.
+The same applies to `player()` and `raid()` without a connection. Earlier builds returned no values
+in these cases. Assignment works the same, but `select('#', hailstone.spawn(id))` now returns 1
+even when the spawn is missing. List calls such as `spawns()` still return an empty table when
+there are no entries. Missing the required permission still raises an error.
 
 | Function | Gives |
 |---|---|
@@ -902,7 +1014,7 @@ code. A script that registers any of these stays loaded after its main chunk ret
 | `spawns()` | every spawn in the zone as such tables, in an array sorted by id |
 | `spell(id)` | `{id, name, class_level (16 entries, 255 cannot use), timer_id, cast_time, recovery_time, recast_time (ms), mana, target_type, skill, is_skill, gem_icon, range, ae_range, push_back, duration_formula, duration_cap (ticks), spell_type, resist, resist_adj, spell_icon, category, subcategory, cast_on_you, cast_on_other, wear_off, effects}`. `effects` has 12 1-based `{effect, base, base2, max, formula}` entries; all raw record values |
 | `item(slot [, sub])` or `item{type, slot, sub, aug}` | `{id, name, type, item_class, classes, races, icon, stack, charges, req_level, bag_slots, click_spell, scroll_spell}`. An item with a click effect adds `click_type, click_level, click_cast_time (ms), click_recast (s), click_recast_type, click_max_charges (-1 unlimited), click_ready_in (s, 0 ready)`. `sub` is the place in a bag, from 0 |
-| `buff(i)` | `{spell_id, tics, level, caster_id}` for buff slot i (1-based), or nil when the slot is empty; `tics` is as the server last sent it, negative for a permanent buff |
+| `buff(i)` | `{spell_id, tics, level, caster_id}` for buff slot i (1-based), or nil when the slot is empty; `tics` is as the server last sent it, negative for a permanent buff; `caster_id` 0 means the caster is not known |
 | `xtarget(i)` | `{type, status, spawn_id, name}` for extended target slot i (1-based) |
 | `raid()` | the raid roster as columnar tables: `active, locked, loot_type, count, leader, target, spawn_id[], name[], group[], flags[], level[], class[], pct_hp[], pct_mana[], pct_endurance[], pet_spawn_id[], pet_pct_hp[], x[], y[], z[], distance[]` (1-based; `leader`/`target` 0 for none; `-1` an unknown percentage). `flags` are the `HS_BULK_RAID_*` bits, also `hailstone.RAID_LEADER`, `RAID_GROUP_LEADER`, `RAID_MAIN_ASSIST`, `RAID_MARKER`, `RAID_WAYPOINTER`, `RAID_LOOTER`, `RAID_PRESENT` and `RAID_ME` |
 | `eqstr(id, ...)` | a game string (eqstr_us.txt) with `%1`, `%2`, ... filled; nil when there is none |
@@ -941,7 +1053,7 @@ code. A script that registers any of these stays loaded after its main chunk ret
 | `ucs_status()` | — | `disabled` (Off or a command ban), `idle`, `offline`, `not joined`, `joining`, `full`, `unavailable` or `ready` for the [selected UCS channel](plugins.md#ucs-messages-between-players) |
 | `ucs_subscribe(topic, fn)` | `events` | `fn(sender, payload, topic)` runs on a script pulse for the given topic. Up to 16 topics per script. Pass nil to unsubscribe. Returns true or false and a reason |
 | `ucs_send(topic, payload)` | `chat` | send 1–180 printable ASCII bytes on the selected channel. Returns true on submission or false and a reason. Scripts only, as for `ucs_channel` and `ucs_subscribe` |
-| `ui_function(name, fn)` | `ui` | a function the script's windows call as `hs.Plugin("<script>").<name>(...)`. Not from a Lua social, nor `option` or `menu` |
+| `ui_function(name, fn [, opts])` | `ui` | a function the script's windows call as `hs.Plugin("<script>").<name>(...)`. `opts.keep` (seconds, 0.05 to 5): the answer may be shown that long before the window asks again; a window with a click on it draws live. Without it a window calls on every refresh. Not from a Lua social, nor `option` or `menu` |
 | `option{name, label, section, min, max, get, set}` | `ui` | an option in **Options > Addons**. Optional `section` groups options within the add-on. Omit it or use an empty string for General. A 0–1 range makes a switch. |
 | `menu(label, command)` | `ui` | an entry in the EQ menu's Plugins submenu that runs `command` |
 | `ui_contribution(record)` | `ui`, `extend` | adds or replaces a notice or disabled setting at a supported location. Returns a boolean. See [Adding to a pack's window](plugins.md#adding-to-a-packs-window) |
@@ -1124,6 +1236,7 @@ See [Unit Frame Manager](plugins.md#unit-frame-manager) for the descriptor forma
 | LabelText | (label, text) → — | |
 | BulletText | (text) → — | |
 | CalcTextSize | (text) → w, h | |
+| TextRows | (segments, width) → rows | the rows `stml.lua`'s wrap gives a parsed line at that width, in the font pushed now; draws nothing |
 | PushTextWrapPos | ([x=0]) → — | 0 = window edge |
 | PopTextWrapPos | () → — | |
 
@@ -1717,6 +1830,7 @@ achievement and reward-selection APIs.
 | ZoneName | ([with_entry]) → long, short [, entry] | Current zone. Pass `true` for the zone entry counter, which is nil outside the world. | — |
 | GameTime | () → hour, minute \| nothing | Game clock | — |
 | MapAutoZ | ([on [, above [, below]]]) → on, above, below | Auto Z setting (get or set) | commands |
+| MapAutoZHide | ([hide]) → hide | Hide what Auto Z would fade (get or set, default false) | commands |
 | AtlasIndex | () → {pages={{file,title,parent}}, zones={{zone,name,page,x0,y0,x1,y1,id,expansion,allowed}}} | Atlas index | — |
 | AtlasPageData | (file) → {width, height, background, bgw, bgh, images, labels, links, errors} \| nil | One atlas page | — |
 | AtlasTexture | (file) → tex, w, h \| nil | Atlas picture | — |
@@ -1930,6 +2044,8 @@ or -1 and say so in the chat window. Only call these on the client's thread, fro
 | `set_addon_ucs_per_minute(value)` | `extend` | As in the `hailstone` module. Returns 1 if recorded or 0 if refused. Added in ABI 4. Test `HAILSTONE_HOST_HAS(host, set_addon_ucs_per_minute)` first. |
 | `set_class_name(class_id, name, short_name)` | `extend` | as in the `hailstone` module; NULL or `""` the stock name; refused input changes nothing and logs a line (once). Added later in ABI 3: test `HAILSTONE_HOST_HAS(host, set_class_name)` |
 | `register_class(class_id, name, short_name, like_class)` | `extend` | as in the `hailstone` module; returns 1, or 0 when refused (nothing changes; a line in the log, once). Added later in ABI 4: test `HAILSTONE_HOST_HAS(host, register_class)` |
+| `get_service(name, version)` | — | Borrow a [versioned service table](plugins.md#versioned-host-services) until unload. Unsupported pairs return NULL. Check `HAILSTONE_HOST_HAS(host, get_service)` first. |
+| `get_spawn_page(generation, after_id, rows, stride, capacity, count, total)` | `read` | [Page through spawn positions](plugins.md#get_spawn_page). Returns zero on a stale generation or failure. Check `HAILSTONE_HOST_HAS(host, get_spawn_page)` first. |
 | `get_player`, `get_spawn(id)`, `next_spawn(after_id)`, `get_spell(id)`, `get_item(slot)`, `get_buff(i)`, `get_xtarget(i)` | `read` | fill the [structs](#structs); `next_spawn` from 0 walks every spawn by id. Indexes are 0-based |
 | `eqstr(id, args, count, out, size)` | `read` | a game string with `%1`.. filled; -1 when there is none |
 | `zone_name(id, out, size)` | `read` | a zone's short name |
@@ -2072,5 +2188,5 @@ so a plugin built against an older SDK keeps working. Names are copied in, cut t
 | `HAILSTONE_WS_MAX`, `HAILSTONE_WS_SEND_MAX` | 4; 16777216 (16 MiB) |
 | `HS_BULK_RAID_*` | `LEADER` 0x001, `GROUP_LEADER` 0x002, `MAIN_ASSIST` 0x004, `MARKER` 0x008 (the member holds the raid Marker role), `WAYPOINTER` 0x010, `LOOTER` 0x020, `PRESENT` 0x080, `ME` 0x100; 0x040 is reserved (no offline flag is kept) |
 
-docs/plugins.md "Server extensions (ABI 2)" explains what each flag does. "The names up to 0.6" there covers the old
-`nmsc_*` names, which still build and load.
+docs/plugins.md "Server extensions (ABI 2)" explains what each flag does. For plugins with retired
+entry points, follow the [0.8 migration guide](plugins.md#migrating-plugins-from-06-and-earlier).

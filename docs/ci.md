@@ -8,13 +8,15 @@ into `tools/checks.sh`, not into the workflow alone.
 - `core-names`: `tools/check_core_names.py` checks that the client's sources name no server outside comments. Lua
   long strings and C++ raw strings count as code, and Objective-C++ and the ini, JSON and text files under those
   folders are scanned too.
-  - The old names pass only in their own spellings (`nmsc`, `nmsc_`, `nmsc::`, `NMSC_`, the SDK's `Nmsc<Word>`,
+  - The old names pass only in their own spellings (`nmsc`, `NMSC_`,
     `nms-client`), so `NMSChat`, `kNmsCombatOp`, `HSNMS_OP` or `kHSNMSFlag` fails (tests/server_tools_test.cpp).
   - A digit separator (`1'000`) opens no character literal, so a comment after it is still one.
   - The build files and `tools/` are not scanned: `CMakeLists.txt` names the NMS plugin's clone on purpose
     (`plugins/nms`, `HAILSTONE_NMS_*`), to build and test it beside the client.
   - The one exception, let through by file and exact line shape: the updater's table of files old releases shipped
     under `plugins/nms/` (`retired_release_files()` in `src/app/update_install.cpp`).
+  - `tools/gen_forwarding.py --check`: `src/net/forwarding_rof2.inc` is what `tools/data/forwarding_rof2.txt` gives,
+    and that file decides every RoF2 opcode (a headless box's forwarding table, docs/research/headless-boxes.md).
 - `layers`: two debts whose lists only shrink, and `tests/test_debt_checks.py`, the tests of both scripts.
   - `tools/check_layers.py`: no source under `src/` includes a header from a higher row of the layers
     (docs/plan.md "Architecture"). Comments do not count. The upward includes made before the check are listed in
@@ -36,13 +38,20 @@ into `tools/checks.sh`, not into the workflow alone.
   - `tools/gen_ui_api_docs.py --check` (`docs/ui-api-reference.md`; it links each binding's file, not a line, so
     unrelated edits do not make it stale).
   - `tools/check_public_api.py` compares the plugin SDK and UI catalog with `tools/data/public_api.json`.
-    New names and table tails are allowed. It checks the main and included SDK declarations, the upscaler,
-    enum values, exports, packing, widget registrations, UI aliases, constants, outer gates and hook policies.
+    It checks the main and included SDK declarations, the upscaler, enum values, exports, packing,
+    native loader callback names and signatures, widget registrations, UI aliases, constants, outer gates
+    and hook policies. It records script module `hailstone` registrations, including their kinds, the
+    mapping of raid flags to SDK constants and the `nameplates` table members and version.
+    It checks the `mq` completion lists and versioned Lua service methods too.
     It also records documented call parameters and direct Lua stack operations as change signals. This check
     cannot prove compiler-specific offsets, callback behavior or all return paths. Keep the compiled older
-    plugin fixtures, widget value checks and both pack tests. The MQ Lua test loads the actual module and
-    checks member kinds. Compare `python3 tools/check_public_api.py --snapshot` with the saved file.
-    Review the API and any migration before accepting a changed baseline.
+    plugin fixtures, widget value checks and both pack tests. The MQ Lua test loads both `mq` and
+    `hailstone` and checks member kinds.
+  - Add new names and append table entries with a matching snapshot in the same change. Run
+    `python3 tools/check_public_api.py --update` and review the diff. This accepts compatible additions
+    only. CI fails on a stale snapshot so every addition gets checked from then on. Use
+    `python3 tools/check_public_api.py --snapshot` to inspect the current declarations without writing.
+    Review any incompatible change and its migration under the [plugin compatibility rules](plugins.md#compatibility-baseline).
   - The Python tests of those tools and of `tools/make_addon.py`'s UI, animation and autoload packages
     (`tests/test_public_api.py`, `test_migrate_ui_api.py`, `test_gen_ui_api_docs.py`, `test_make_addon_ui.py`,
     `test_make_animation_addon.py`, `test_make_addon_simple.py`, `test_make_addon_autoload.py`).
@@ -52,12 +61,62 @@ into `tools/checks.sh`, not into the workflow alone.
     `tools/make_update.py`).
   - `tests/test_perf_track.py`: `tools/perf_track.py` reads the client's `bench:` line and flags a rise against the
     last nights only past both of its thresholds ("Nightly performance").
+  - `tests/test_renderer_parity.py`: `tools/renderer_parity.py` compares two renderers' pictures and frame times
+    correctly, with made-up clients (docs/graphics.md "Direct3D 12").
 
 One workflow builds: `.github/workflows/macos.yml` ("macOS arm64" below), for the platform Linux cannot build,
 started by hand or by a push to a `macos/**` branch.
 
 Everything else is built and tested on the developer's machine, to save Actions minutes (the old build legs are in
 the workflow's history), or on a maintainer's machine registered as a runner ("Self-hosted build" below).
+
+## Add-on developer tools
+
+### Look up an interface and check requirements
+
+Run `tools/addon_api.py` with Python 3 from the client checkout. It reads the reviewed
+`tools/data/public_api.json` offline, without running an add-on. Use `find` for a case-insensitive
+substring of a name and `check` for exact names. To test an older client, save its snapshot and
+give it to `--snapshot`. An optional `--against` compares the selected entries to a reference
+snapshot, for example the release you built against.
+
+```sh
+python3 tools/addon_api.py find spawn
+python3 tools/addon_api.py check mq.delay hailstone.service service.spawns.1.page
+python3 tools/addon_api.py --json check sdk.PluginHostApi.get_service sdk.HailstoneSpawnsV1.page
+python3 tools/addon_api.py --snapshot target.json check --against reference.json sdk.PluginHostApi.get_spawn
+```
+
+| Prefix | What to search |
+|---|---|
+| `sdk.` | C records, fields, callback signatures, exports and constants |
+| `loader.` | Plugin entry points the client looks up |
+| `mq.`, `hailstone.` | Lua module members |
+| `service.` | Lua methods qualified by service name, version and method |
+| `hs.UI.`, `ui.` | UI pack calls with documented parameter names when available, widgets and flags |
+
+The exit code is 0 for a match, 1 for missing or changed entries, and 2 for an invalid command
+or unreadable snapshot. `--json` returns `entries` and `errors` for add-on CI. A missing name may also
+mean an older snapshot did not record that interface. The comparison uses recorded declarations.
+Checking a whole C record includes all fields, so an appended optional function changes the result.
+Check individual methods to allow unrelated additions. A field number identifies its declaration
+order in the record. To check binary compatibility, still build and load the plugin.
+Lua checks cover names and recorded metadata. Test permissions, callback results and argument
+handling at runtime.
+
+### Profile callbacks in the client
+
+In the world, press **Ctrl+Shift+D** to show **Plugins & Lua**. Select **Profile callbacks**,
+exercise the add-on, then clear the checkbox to hold the totals. Capture continues while the window
+is hidden. **Reset timings** clears the samples for every loaded plugin and script. Each instance starts
+fresh on reload. Sampling starts off and needs no timer reads while off.
+
+Every row shows the count, average and peak in microseconds and total in milliseconds after the first
+sample. Scripts also show current Lua allocator usage in KiB, even with capture off. The timer covers
+an outermost native callback or a protected Lua call or resume. Time spent yielded between resumes
+is excluded. Elapsed time includes synchronous work by the host and any other add-on called within
+the sample. Nested calls to the same instance count once. Adding rows can double-count time.
+Use the [performance window](dev-ui.md#the-performance-window) to separate pulse, drawing and plugin-defined frame sections.
 
 ## Before a merge
 
@@ -805,12 +864,15 @@ build comes with one. The workflow is kept, so it can be started as below.
 4. an ad hoc signature on every Mach-O file of the install (Apple Silicon runs no unsigned code, and rpath edits can
    leave the linker's signature stale).
 
-It fails when the binary needs a library outside the system's and its own folder. The artifact,
+It fails when the binary or a renderer needs a library outside the system's and its own folder. The artifact,
 `hailstone-macos-arm64`, is the installed folder as a tar (which keeps the executable bits a zip drops).
 
 Start it from the Actions tab, with `gh workflow run macos.yml -f ref=<commit or tag>`, or by pushing a
 `macos/<topic>` branch; then `gh run download <run> -n hailstone-macos-arm64` and `tar xf` it. The repository is
 public, so its minutes are free.
+
+It also builds the experimental Metal renderer (docs/graphics.md "Metal"; `-f metal=false` leaves it out) and tries its
+drawing test, which cannot fail the run: the runner's GPU is a virtual one. Read that step's log.
 
 The build:
 

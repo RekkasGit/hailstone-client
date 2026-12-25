@@ -4,9 +4,11 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <regex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/common.hpp>
@@ -26,6 +28,7 @@ using glm::clamp;
 using glm::dot;
 using glm::floor;
 using glm::fract;
+using glm::uint;
 #include "../shaders/sample_coverage.glsl"
 } // namespace sample_coverage_test
 
@@ -245,6 +248,22 @@ TEST_CASE("lawn: a zero-height blade does not divide by its height") {
     CHECK(std::distance(std::sregex_iterator(code.begin(), code.end(), divide), std::sregex_iterator()) == 1);
 }
 
+// The lamps' shadows on the grass and the plants: one place a blade or plant, its root, so its vertices agree, and the
+// Direct3D 12 build, which has no light shadow cubes, never names the map.
+TEST_CASE("plants: the lamps' shadow is looked up at the root, and left out without the cubes") {
+    const std::regex off(R"(#ifndef HAILSTONE_NO_LAMP_SHADOWS[\s\S]*?#endif)");
+    for (const auto& plant : {std::pair{"lawn.vert", "root"}, std::pair{"flora.vert", "foot"}}) {
+        const char* name = plant.first;
+        const char* root = plant.second;
+        CAPTURE(name);
+        const std::string code = strip_comments(read_shader(name));
+        const std::regex lookup(std::string(R"(plant_shadowed_light\(c, point_map,[^;]*)") +
+                                R"(lighting\.lights\[i\],\s*)" + root + R"(,\s*shadow_share\);)");
+        CHECK(std::regex_search(code, lookup));
+        CHECK(std::regex_replace(code, off, "").find("point_map") == std::string::npos);
+    }
+}
+
 // display.depth_prepass is switched in the game (the Options window, ZoneRenderer::set_depth_prepass) from one frame
 // to the next: a zone builds the pre-pass's pipelines whether it is on or not, and draws it only when it is.
 TEST_CASE("depth pre-pass: drawn when switched on, its pipelines built, in the modern lighting") {
@@ -281,5 +300,53 @@ TEST_CASE("depth pre-pass: both UI packs' Options windows offer the switch") {
         const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
         INFO(pack);
         CHECK(text.find("\"depth_prepass\"") != std::string::npos);
+    }
+}
+
+TEST_CASE("depth pre-pass: only a draw whose pixel shader decides nothing goes without one") {
+    using R = render::ZoneRenderer;
+    CHECK(R::depth_is_solid(0.0f, false, false));
+    CHECK(R::depth_is_solid(-1.0f, false, false));
+    CHECK(R::depth_is_solid(std::numeric_limits<float>::quiet_NaN(), false, false));
+    CHECK_FALSE(R::depth_is_solid(0.5f, false, false));
+    CHECK_FALSE(R::depth_is_solid(0.0f, true, false));
+    CHECK_FALSE(R::depth_is_solid(0.0f, false, true));
+}
+
+// A new way for zone_depth.frag to drop or mask a pixel must also be weighed in ZoneRenderer::depth_is_solid.
+TEST_CASE("depth pre-pass: the ways the depth shader drops or masks a pixel are the known three") {
+    const std::string source = read_shader("zone_depth.frag");
+    CHECK(discard_helpers(source) == std::set<std::string>{"reveal_discard", "lod_fade_samples", "alpha_test"});
+    const std::string code = strip_comments(source);
+    std::size_t discards = 0;
+    for (auto at = code.find("discard;"); at != std::string::npos; at = code.find("discard;", at + 1)) ++discards;
+    CHECK(discards == 3);
+    CHECK(sample_mask_writes(source).size() == 1);
+}
+
+// A new way for zone.vert to move a vertex with time must also be weighed in ZoneRenderer::list_unsteady_chunks: the
+// hidden characters are tested against a depth of an earlier frame.
+TEST_CASE("depth pre-pass: the ways the zone's vertices move by themselves are the known three") {
+    const std::string code = strip_comments(read_shader("zone.vert"));
+    const std::regex call(R"((\w+)\([^()]*scene\.time\b)");
+    std::set<std::string> movers;
+    std::size_t calls = 0, uses = 0;
+    for (auto it = std::sregex_iterator(code.begin(), code.end(), call); it != std::sregex_iterator(); ++it, ++calls)
+        movers.insert((*it)[1].str());
+    for (auto at = code.find("scene.time"); at != std::string::npos; at = code.find("scene.time", at + 1)) ++uses;
+    CHECK(movers == std::set<std::string>{"scenery_position", "wind_offset"});
+    CHECK(calls == uses);
+    // The third: an animated object's rows, written each frame (animate_instances).
+    CHECK(code.find("instance_point(motion_point(in_position, motion, 0)") != std::string::npos);
+    CHECK(code.find("gl_Position = scene.view_proj * vec4(p, 1.0);") != std::string::npos);
+}
+
+TEST_CASE("depth pre-pass: a solid draw's sample mask is every sample, as with no pixel shader") {
+    for (int count : {1, 2, 4, 8}) {
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; ++x) {
+                const glm::vec2 frag(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+                CHECK(sample_coverage_test::coverage_sample_mask(1.0f, frag, count) == (1 << count) - 1);
+            }
     }
 }

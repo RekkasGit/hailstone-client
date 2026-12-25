@@ -798,10 +798,10 @@ TEST_CASE("light tweaks: the presets, Default first, and Custom for sliders matc
     CHECK(d.carried_light_stacking == 0);
     CHECK(d.infravision_strength == 100);
     CHECK(d.ultravision_strength == 100);
-    // Option 1.
-    CHECK(kLightTweakPresets[1].name == "Option 1");
+    // True Dark.
+    CHECK(kLightTweakPresets[1].name == "True Dark");
     const LightTweaks o = kLightTweakPresets[1].values;
-    CHECK(o == LightTweaks{40, 300, 700, 140, 80, 0, 10, 10});
+    CHECK(o == LightTweaks{40, 300, 700, 90, 80, 0, 10, 10});
     // Which the sliders match; one moved off them is Custom (past the presets).
     CHECK(app::light_tweak_preset(d) == 0);
     CHECK(app::light_tweak_preset(o) == 1);
@@ -1612,6 +1612,21 @@ TEST_CASE("sun shafts: on screen, off screen, behind and set") {
     CHECK(behind.strength == 0.0f);
     auto set = render::sun_shafts_for(vp, glm::normalize(glm::vec3(1.0f, 0.0f, -0.2f)), glm::vec3(1.0f));
     CHECK(set.strength == 0.0f);
+    // The shafts' passes run only for a sun that gives some: none behind the camera, far to the side or set.
+    CHECK(render::sun_shafts_run(ahead.strength));
+    CHECK_FALSE(render::sun_shafts_run(0.0f));
+    CHECK_FALSE(render::sun_shafts_run(far_side.strength));
+    CHECK_FALSE(render::sun_shafts_run(behind.strength));
+    CHECK_FALSE(render::sun_shafts_run(set.strength));
+}
+
+TEST_CASE("sun shafts: a quarter of the scene's size on each side, at least one texel") {
+    const VkExtent2D big = render::shafts_extent({3840, 2053});
+    CHECK(big.width == 960);
+    CHECK(big.height == 513);
+    const VkExtent2D tiny = render::shafts_extent({3, 1});
+    CHECK(tiny.width == 1);
+    CHECK(tiny.height == 1);
 }
 
 TEST_CASE("render scale: the scene targets' size for the 3D view, kept in 50..100 percent") {
@@ -2372,4 +2387,29 @@ TEST_CASE("daylight fill leaves night, the horizon, indoor zones, full storms an
     auto horizon = render::daylight(6.f, true);
     horizon.to_sun.z = 0.f;
     check(horizon, LightingMode::Modern, 0.f);
+}
+
+TEST_CASE("Sky clock: /debug_timeday reads a 24-hour time as the sky's hour") {
+    std::optional<float> hour;
+    CHECK(game::parse_sky_hour("14", hour));
+    REQUIRE(hour);
+    CHECK(*hour == doctest::Approx(14.0f));
+    CHECK(game::parse_sky_hour(" 6:30 ", hour));
+    CHECK(*hour == doctest::Approx(6.5f));
+    CHECK(game::parse_sky_hour("0", hour)); // midnight is the clock's 24
+    CHECK(*hour == doctest::Approx(24.0f));
+    CHECK(game::parse_sky_hour("0:15", hour));
+    CHECK(*hour == doctest::Approx(24.25f));
+    CHECK(game::parse_sky_hour("24", hour));
+    CHECK(*hour == doctest::Approx(24.0f));
+    for (const char* bad : {"25", "24:30", "12:60", "noon", "1:2:3", "-1", "123"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(game::parse_sky_hour(bad, hour));
+        CHECK(*hour == doctest::Approx(24.0f)); // left as it was
+    }
+    CHECK(game::parse_sky_hour("off", hour));
+    CHECK_FALSE(hour);
+    hour = 12.0f;
+    CHECK(game::parse_sky_hour("", hour));
+    CHECK_FALSE(hour);
 }

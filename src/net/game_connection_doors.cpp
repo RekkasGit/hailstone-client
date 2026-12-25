@@ -106,6 +106,12 @@ const game::Spawn* controlled_eye(const game::WorldState& world) {
 
 } // namespace
 
+const game::GroundObject* GameConnection::ground_object(std::uint32_t drop_id) const {
+    for (const game::GroundObject& o : ground_objects_)
+        if (o.drop_id == drop_id) return &o;
+    return nullptr;
+}
+
 const game::Door* GameConnection::door(std::uint8_t id) const {
     for (const auto& d : doors_)
         if (d.id == id) return &d;
@@ -537,7 +543,7 @@ bool GameConnection::use_switch(std::uint8_t door_id, std::uint32_t user, float 
     // RoF2 UseSwitch substitutes the controlled actor for the local PC before testing reach and building the packet.
     const game::Spawn* eye = user != 0 && user == world_.player_id ? controlled_eye(world_) : nullptr;
     if (user != 0 && !switch_in_reach(*d, eye, actor_radius, hit)) {
-        chat(ChatEvent::Kind::System, strings_.format(kCantReach, {}));
+        chat(ChatEvent::Kind::System, files_->strings.format(kCantReach, {}));
         return false;
     }
     // EQSwitch::UseSwitch(user, key, skill): the key and skill CEverQuest::ClickedSwitch chose.
@@ -566,7 +572,7 @@ bool GameConnection::click_object(std::uint32_t drop_id) {
     if (!me) return false;
     const auto& at = motion_known_ ? position_ : me->position;
     if (game::player_distance(&at, &it->position) >= game::kGroundItemReach) {
-        chat(ChatEvent::Kind::System, strings_.format(kCantReach, {}));
+        chat(ChatEvent::Kind::System, files_->strings.format(kCantReach, {}));
         return false;
     }
     ClickObject c;
@@ -627,10 +633,10 @@ GameConnection::CursorDrop GameConnection::request_cursor_drop() {
     }
     switch (game::ground_drop_decision(no_ground(*item), no_safe_drop())) {
     case game::DropDecision::Refused:
-        chat(ChatEvent::Kind::System, strings_.format(game::kStrNoGround, {}));
+        chat(ChatEvent::Kind::System, files_->strings.format(game::kStrNoGround, {}));
         return CursorDrop::Refused;
     case game::DropDecision::Disabled:
-        chat(ChatEvent::Kind::System, strings_.format(game::kStrDropDisabled, {}));
+        chat(ChatEvent::Kind::System, files_->strings.format(game::kStrDropDisabled, {}));
         return CursorDrop::Refused;
     case game::DropDecision::DropNow:
         return drop_cursor_on_ground(true) ? CursorDrop::Sent : CursorDrop::Refused;
@@ -642,7 +648,7 @@ GameConnection::CursorDrop GameConnection::request_cursor_drop() {
 
 std::string GameConnection::drop_confirm_text() const {
     const Item* item = inventory_.cursor();
-    return item ? strings_.format(game::kStrDropConfirm, std::vector<std::string>{item->name}) : std::string();
+    return item ? files_->strings.format(game::kStrDropConfirm, std::vector<std::string>{item->name}) : std::string();
 }
 
 bool GameConnection::drop_cursor_on_ground(bool announce) {
@@ -656,7 +662,7 @@ bool GameConnection::drop_cursor_on_ground(bool announce) {
     for (const auto& s : game::drop_held_item_steps(in)) {
         switch (s.kind) {
         case game::DropStep::Kind::Chat:
-            chat(ChatEvent::Kind::System, strings_.format(s.value, std::vector<std::string>{item ? item->name : std::string()}));
+            chat(ChatEvent::Kind::System, files_->strings.format(s.value, std::vector<std::string>{item ? item->name : std::string()}));
             break;
         case game::DropStep::Kind::RemoveCursorItem: inventory_.take(ItemSlot::possessions(kSlotCursor)); break;
         case game::DropStep::Kind::Send:

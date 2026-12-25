@@ -5,8 +5,13 @@
 // from), shaded down there, brighter and a touch warmer towards the tip. Modern: lit from above and through the
 // blade (the sun or moon through its shadow, a little more when the light is behind it), the vertex's other light,
 // into the haze. Classic: the scene's one light.
+// Only the isometric camera's cut throws pixels away; the plain pipeline has no discard at all, since a shader that may
+// discard writes its depth late and blades then hide each other less well.
 
 #include "lighting.glsl"
+
+// The isometric camera's cut acts (render::lawn_needs_cut). The Direct3D 12 module's build keeps the default.
+layout(constant_id = 0) const bool kCut = true;
 
 // render/scene_lighting.h SceneLighting.
 layout(std430, set = 0, binding = 0) readonly buffer Lighting {
@@ -19,7 +24,7 @@ layout(std430, set = 0, binding = 1) readonly buffer Frame {
     vec4 pushers[8];
 } frame;
 
-layout(set = 1, binding = 0) uniform sampler2DArrayShadow shadow_map; // render/vk_context.h shadow_set
+#include "blade_shadow.glsl"
 
 layout(location = 0) in vec3 v_light;
 layout(location = 1) in vec3 v_world;
@@ -41,19 +46,6 @@ layout(location = 1) out vec2 o_motion; // the plants' own motion in the wind (r
 #include "motion.glsl"
 #endif
 
-// flora.frag's blade_shadow: one hardware-filtered comparison.
-float blade_shadow(vec3 p) {
-    if (lighting.shadow_params.x < 0.5) return 1.0;
-    vec4 splits = lighting.shadow_splits;
-    float depth = dot(p - lighting.shadow_origin.xyz, lighting.shadow_forward.xyz);
-    int c = depth < splits.x ? 0 : depth < splits.y ? 1 : depth < splits.z ? 2 : depth < splits.w ? 3 : 4;
-    if (c > 3) return 1.0;
-    vec4 s = lighting.shadow_view_proj[c] * vec4(p + vec3(0.0, 0.0, lighting.shadow_texel[c] * 1.5), 1.0);
-    vec3 q = s.xyz / s.w;
-    float lit = texture(shadow_map, vec4(q.xy * 0.5 + 0.5, float(c), q.z));
-    return mix(lit, 1.0, smoothstep(splits.w * 0.85, splits.w, depth));
-}
-
 void main() {
 #ifdef HAILSTONE_SCENE_MOTION
     o_motion = motion_uv(v_now, v_then);
@@ -63,7 +55,7 @@ void main() {
     float side = v_blade.x / max(v_blade.y, 0.01);
     float resolved = 1.0 - smoothstep(0.12, 0.65, fwidth(side));
     // The isometric camera's cut (game/iso_occlusion.h).
-    if (reveal_discard(v_world, gl_FragCoord.xy, lighting.reveal_origin, lighting.reveal_axis, lighting.reveal_shape,
+    if (kCut && reveal_discard(v_world, gl_FragCoord.xy, lighting.reveal_origin, lighting.reveal_axis, lighting.reveal_shape,
                        lighting.reveal_roof))
         discard;
     float up = clamp(v_up, 0.0, 1.0);
@@ -80,7 +72,7 @@ void main() {
     roots = mix(roots, 0.88, distant);
     albedo = mix(albedo, ground, 0.55 * distant);
     if (frame.classic.w < 0.5) {
-        o_color = vec4(albedo * roots * v_light, 1.0);
+        o_color = vec4(classic_output(albedo * roots * v_light), 1.0);
         return;
     }
     // A blade's light is soft: its face's normal turned most of the way up (the lawn is lit as the ground under it,

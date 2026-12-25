@@ -48,7 +48,8 @@ The first definition of an actor or track name wins. The app keeps the global ar
 - Each WLD is validated at load but kept only as a compact index; its payload is decoded on first use
   (`WldFile::deferred`, under `WldFile::ReadScope` leases). Decoded payloads are kept after the last lease in a
   least-recently-released set within `WldFile::kDefaultRetainBudget` (128 MiB; `WldFile::set_retain_budget`, 0 drops
-  them at once), which is not emptied on a zone change. Ordinary zone WLDs stay eager.
+  them at once), 160 MiB while a loading screen is up (`app::character_file_room`). The
+  set is not emptied on a zone change. Ordinary zone WLDs stay eager.
 - What was built from the global archives alone (models, appearances, item models) is shared across zones
   (`SharedCharacterCache`). Each entry records the names its build looked up (`CharacterLookups`), and a zone's library
   takes an entry only when its own archives define none of them, so a zone's override never comes from, or goes into,
@@ -592,6 +593,9 @@ is black or white count as none.
 Held items (slots 7, 8): the material is the item's model number `IT<n>` (IDFile). Static items (0x2d meshes) are in
 grip space; skeletal ones are baked in their rest pose.
 
+- The torch used by Smoldering Brand has an identity rest transform on `IT36_TRACK` (RoF2 graphics library
+  @0x1003ee70). The match is exact and case-sensitive, using the node name if the track is unnamed. The mesh,
+  flame and smoke keep their own child transforms.
 - Classic and Luclin models carry them on `<code>R_POINT_TRACK` / `<code>L_POINT_TRACK`.
 - A secondary goes on `SHIELD_POINT` when its model number is a shield to `CDisplay::IsShield` @0x489d70
   (`game::is_shield_model`). It asks `Resources\ActorTagInfo.txt` (below) when that file loaded; a model the file does

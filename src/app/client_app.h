@@ -11,9 +11,12 @@
 namespace hailstone::app {
 
 struct ClientOptions {
+    std::string renderer; // Empty uses display.renderer.
+    std::string renderer_notice; // for the login screen, when Vulkan took another renderer's place (run_client)
     std::string game_dir;
     std::string classic_dir; // --classic-dir: the classic folder, over hailstone.ini assets.classic
     bool validation = false;
+    int loss_frame = 0;      // --simulate-device-loss, bounded offline tests
     int frames = 0;          // exit after this many frames (0 = until closed)
     bool soak = false;       // --soak: log minute samples while playing, without leaving the zone
     int bench_frames = 0;    // --bench: time this many frames in the settled zone, log them, quit (app/frame_bench.h)
@@ -73,6 +76,7 @@ struct ClientOptions {
     // The updater (app/updater.h): on for a player's own run (main.cpp: no viewer, no test frames or screenshot),
     // and what update_at_start found (a rolled-back update), for the login screen.
     bool updates = false;
+    bool addons = false; // add-ons and the server list are fetched (docs/addons.md): with updates, and in a browser
     std::string update_note;
     bool box_child = false; // started by a box set's first window (app/updater.h kBoxChildArg): no updates here
                             // nor the focus taken as it opens; with --account it reports its state (core/box_status.h)

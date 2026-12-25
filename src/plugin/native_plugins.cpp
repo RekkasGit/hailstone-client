@@ -1,5 +1,7 @@
+#include "plugin/addon_bus.h"
 #include "plugin/native_plugins.h"
 #include "plugin/raid_snapshot.h"
+#include "plugin/spawn_roster.h"
 
 #include <algorithm>
 #include <atomic>
@@ -60,6 +62,7 @@
 #include "net/chat_server.h"
 #include "net/game_connection.h"
 #include "net/social_packets.h"
+#include "plugin/imgui_compatibility.h"
 #include "plugin/native_nameplates.h"
 #include "plugin/lua_value.h"
 #include "plugin/plugin_tcp.h"
@@ -112,6 +115,8 @@ static_assert(sizeof(void*) != 8 || (sizeof(HailstoneUiContribution) == 56 && of
 constexpr const char* kExt = ".dll";
 #elif defined(__APPLE__)
 constexpr const char* kExt = ".dylib";
+#elif defined(__EMSCRIPTEN__)
+constexpr const char* kExt = ".wasm";
 #else
 constexpr const char* kExt = ".so";
 #endif
@@ -190,6 +195,7 @@ struct NativePlugins::Impl {
     NativePlugins* self = nullptr;
     Hooks::Owner owner = 0;
     std::vector<std::unique_ptr<Loaded>> loaded;
+    bool profiling = false;
     // list_job's hashes, by file, while its size and time stay the same (list_from keeps them).
     struct ListedHash {
         std::uintmax_t size = 0;
@@ -336,7 +342,7 @@ struct Loaded {
     bool ucs_joined_only = false;
     void (*update_imgui)() = nullptr;
     std::uint32_t built_abi = 0; // the ABI the plugin reported
-    bool imgui_layout_matches = true; // ABI 4 plugins without the optional export use the documented build
+    bool imgui_layout_matches = false;
     int (*packet)(int, int, HailstonePacket*) = nullptr;
     const HailstoneHooks* (*hooks_fn)() = nullptr;
 
@@ -369,13 +375,13 @@ struct Loaded {
     bool chat_queue_full = false; // said once that lines were dropped
     std::vector<std::string> threw_at;       // the callbacks that let an exception out (said once each)
 
-    // Both walks share the sorted ids. Never cache a position, name or other live spawn data here.
-    std::vector<std::uint32_t> spawn_ids;
-    std::uint64_t spawn_ids_context = 0, spawn_ids_serial = 0, spawn_generation = 0;
+    SpawnRoster roster;
 
     // The packet OnPacket is looking at (resize_packet's target).
     net::AppPacket* current_packet = nullptr;
+    CallbackProfile profile;
     int busy = 0;              // inside one of its callbacks
+    int saying = 0;            // inside a line of the client's about it (notice)
     // Its own bulk buffer (acquire_bulk_buffer): HS_BULK_BUFFER_SIZE bytes, made at its first acquire, never zeroed,
     // freed with it. bulk_held_at is the callback depth (busy) it was acquired at, 0 while not held: a release in a
     // deeper (nested) callback leaves it held, and it goes back when the callback it was acquired in returns (Busy).
@@ -414,14 +420,28 @@ struct Loaded {
     bool can(std::uint32_t cap) const { return (caps & cap) == cap; }
     // Dear ImGui's 1.92 changed the context a plugin shares with the client: ABI 4 is the first built for it.
     bool imgui_compatible() const { return built_abi >= 4 && imgui_layout_matches; }
-    void denied(const char* what, std::uint32_t cap) const {
-        host->say(std::format("[Plugin] {}: {} needs the server's '{}' permission", name, what, caps_text(cap)));
+    // A line of the client's own about this plugin. It is shown at once, and the chat hooks run on it: this plugin is
+    // not called with it (load_file), as a chat callback that fails or is refused something would bring on the
+    // next line from inside itself until the stack ran out. The plugin counts as busy meanwhile, so another one's
+    // callback cannot unload it under the call that said the line.
+    void notice(const std::string& text) {
+        struct Saying {
+            Loaded& l;
+            explicit Saying(Loaded& of) : l(of) { ++l.busy, ++l.saying; }
+            ~Saying() { --l.saying, --l.busy; }
+        } said{*this};
+        host->say(text);
+    }
+    void denied(const char* what, std::uint32_t cap) {
+        notice(std::format("[Plugin] {}: {} needs the server's '{}' permission", name, what, caps_text(cap)));
     }
     void threw(const char* where, const char* what) {
         if (std::find(threw_at.begin(), threw_at.end(), where) != threw_at.end()) return;
-        if (threw_at.empty()) host->say(std::format("[Plugin] {}: {} failed with an error (see the log)", name, where));
+        // Noted before the line: it runs other plugins' and scripts' callbacks, which may call this one again.
         threw_at.emplace_back(where);
         log::warn("plugin {}: {} let an exception out: {}", name, where, what);
+        if (threw_at.size() == 1)
+            notice(std::format("[Plugin] {}: {} failed with an error (see the log)", name, where));
     }
 };
 
@@ -448,7 +468,9 @@ void end_lending(Loaded& l) {
 
 // Inside a plugin's code: its capabilities, and it stays loaded until this ends.
 struct Busy {
-    explicit Busy(Loaded& l) : l_(l), scope_(l.caps, l.name, l.tlo_caller) { ++l_.busy; }
+    explicit Busy(Loaded& l) : l_(l), scope_(l.caps, l.name, l.tlo_caller) {
+        if (++l_.busy == 1 && l_.host->profiling) l_.profile.begin();
+    }
     ~Busy() {
         // While a plugin lends, a lent thread's host call may run this plugin's callbacks (their Busy) under
         // g_lend_mutex at the same time: the counts change under it too. (A callback's return here may come while a
@@ -457,6 +479,7 @@ struct Busy {
         if (g_lender.load()) lock = std::unique_lock<std::recursive_mutex>(g_lend_mutex);
         // The callback its bulk buffer was acquired in has returned: the pointer is no longer the plugin's to use.
         if (--l_.busy < l_.bulk_held_at) l_.bulk_held_at = 0;
+        if (!l_.busy && l_.host->profiling) l_.profile.end();
         // ... and the one it lent the client's thread in: its threads can no longer act for it.
         if (l_.lend_held_at && l_.busy < l_.lend_held_at) end_lending(l_);
     }
@@ -877,7 +900,7 @@ int h_add_command(void* h, const char* name, HailstoneCommandFn fn, void* user) 
         return 0;
     }
     if (l.host->env.hooks->reserved_command(name)) {
-        l.host->say(std::format("[Plugin] {}: AddCommand({}) refused: it is the client's own command", l.name, name));
+        l.notice(std::format("[Plugin] {}: AddCommand({}) refused: it is the client's own command", l.name, name));
         return 0;
     }
     Loaded* lp = &l;
@@ -991,13 +1014,14 @@ void* h_imgui_context(void* h) {
 
 static_assert(HAILSTONE_UI_ICON_SPELL == static_cast<int>(UiIconKind::Spell));
 static_assert(HAILSTONE_UI_ICON_GEM == static_cast<int>(UiIconKind::Gem));
+static_assert(HAILSTONE_UI_ICON_ITEM == static_cast<int>(UiIconKind::Item));
 
 // For the plugin's own ImGui drawing: so the same gate as imgui_context, which that drawing needs.
 int h_ui_icon(void* h, std::int32_t kind, std::int32_t icon, HailstoneUiImage* out) {
     Loaded& l = Loaded::of(h);
     if (!out || out->size < sizeof(HailstoneUiImage) || !l.can(kCapUi) || !l.imgui_compatible()) return 0;
     if (!l.host->env.ui_icon) return 0;
-    if (kind != HAILSTONE_UI_ICON_SPELL && kind != HAILSTONE_UI_ICON_GEM) return 0;
+    if (kind != HAILSTONE_UI_ICON_SPELL && kind != HAILSTONE_UI_ICON_GEM && kind != HAILSTONE_UI_ICON_ITEM) return 0;
     const auto image = l.host->env.ui_icon(static_cast<UiIconKind>(kind), icon);
     if (!image || !image->texture) return 0;
     *out = {sizeof(HailstoneUiImage), image->texture, image->u0, image->v0, image->u1, image->v1};
@@ -1637,6 +1661,37 @@ void h_out_end(void*, HailstoneOut* o) {
     if (o && !o->open.empty()) o->open.pop_back();
 }
 
+int h_declare_setting(void* h, const char* name, const char* label, const char* section, int min, int max, int initial) {
+    auto& l = Loaded::of(h);
+    if (!l.host->env.ui || !may_ui(l, "settings.declare")) return 0;
+    const auto title = UiBridge::option_section_from_sdk(label);
+    const auto group = UiBridge::option_section_from_sdk(section);
+    return name && title && group &&
+           l.host->env.ui->declare_setting(UiBridge::Kind::Plugin, l.name, name, *title, *group, min, max, initial,
+                                           UiBridge::setting_profile(l.file, l.host->server_dir));
+}
+
+int h_get_setting(void* h, const char* name, int* value) {
+    auto& l = Loaded::of(h);
+    if (!name || !value || !l.host->env.ui || !may_ui(l, "settings.get")) return 0;
+    const auto result = l.host->env.ui->get_setting(UiBridge::Kind::Plugin, l.name, name);
+    if (!result) return 0;
+    *value = *result;
+    return 1;
+}
+
+int h_set_setting(void* h, const char* name, int value) {
+    auto& l = Loaded::of(h);
+    return name && l.host->env.ui && may_ui(l, "settings.set") &&
+           l.host->env.ui->set_setting(UiBridge::Kind::Plugin, l.name, name, value);
+}
+
+int h_reset_setting(void* h, const char* name) {
+    auto& l = Loaded::of(h);
+    return name && l.host->env.ui && may_ui(l, "settings.reset") &&
+           l.host->env.ui->set_setting(UiBridge::Kind::Plugin, l.name, name, std::nullopt);
+}
+
 int h_add_option_in_section(void* h, const char* section, const char* name, const char* label, int min, int max,
                             HailstoneOptionGetFn get, HailstoneOptionSetFn set, void* user) {
     Loaded& l = Loaded::of(h);
@@ -2056,7 +2111,8 @@ std::uint32_t h_world_capabilities(void* h) {
     const auto& l = Loaded::of(h);
     if (!world_allowed(l)) return 0;
     const std::uint32_t geometry = l.world_ready ? l.host->world_geometry.capabilities() : 0;
-    return geometry | HAILSTONE_WORLD_PLACEMENT | HAILSTONE_WORLD_NATIVE_NAMEPLATE_MANAGER;
+    return geometry | HAILSTONE_WORLD_PLACEMENT | HAILSTONE_WORLD_NATIVE_NAMEPLATE_MANAGER |
+           HAILSTONE_WORLD_NAMEPLATE_OVERLAYS;
 }
 
 int h_world_floor_below(void* h, std::uint64_t frame, std::uint32_t epoch,
@@ -2183,20 +2239,6 @@ int h_raid_action(void* h, const char* name, std::uint32_t action, std::int32_t 
     return 1;
 }
 
-void refresh_spawn_ids(Loaded& l, const net::GameConnection& c) {
-    const auto& world = c.world();
-    const auto context = c.interaction_context();
-    if (l.spawn_generation && l.spawn_ids_context == context && l.spawn_ids_serial == world.spawn_set_serial &&
-        l.spawn_ids.size() == world.spawns.size()) return;
-    l.spawn_ids.clear();
-    l.spawn_ids.reserve(world.spawns.size());
-    for (const auto& [id, s] : world.spawns) l.spawn_ids.push_back(id);
-    std::sort(l.spawn_ids.begin(), l.spawn_ids.end());
-    l.spawn_ids_context = context;
-    l.spawn_ids_serial = world.spawn_set_serial;
-    l.spawn_generation = core::next_process_identity();
-}
-
 std::uint64_t h_get_spawn_page(void* h, std::uint64_t generation, std::uint32_t after_id, HailstoneSpawnPosition* rows,
                                std::size_t stride, std::size_t capacity, std::size_t* count, std::size_t* total) {
     if (!count || !total) return 0;
@@ -2206,15 +2248,14 @@ std::uint64_t h_get_spawn_page(void* h, std::uint64_t generation, std::uint32_t 
     Loaded& l = Loaded::of(h);
     const auto* c = readable(l, "get_spawn_page");
     if (!c) return 0;
-    refresh_spawn_ids(l, *c);
-    if (generation && generation != l.spawn_generation) return 0;
+    l.roster.refresh(*c);
+    if (generation && generation != l.roster.generation()) return 0;
     const auto& spawns = c->world().spawns;
-    const auto begin = std::upper_bound(l.spawn_ids.begin(), l.spawn_ids.end(), after_id);
-    const auto n = std::min(capacity, static_cast<std::size_t>(l.spawn_ids.end() - begin));
-    for (std::size_t i = 0; i < n; ++i) {
-        const auto it = spawns.find(begin[static_cast<std::ptrdiff_t>(i)]);
+    const auto ids = l.roster.page(after_id, capacity);
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const auto it = spawns.find(ids[i]);
         if (it == spawns.end()) {
-            l.spawn_generation = 0;
+            l.roster.invalidate();
             return 0;
         }
         const auto& s = it->second;
@@ -2222,9 +2263,9 @@ std::uint64_t h_get_spawn_page(void* h, std::uint64_t generation, std::uint32_t 
                                          s.position.x, s.position.y, s.position.z, s.heading};
         std::memcpy(reinterpret_cast<unsigned char*>(rows) + i * stride, &row, sizeof(row));
     }
-    *count = n;
-    *total = l.spawn_ids.size() - (!l.spawn_ids.empty() && !l.spawn_ids.front() ? 1u : 0u);
-    return l.spawn_generation;
+    *count = ids.size();
+    *total = l.roster.total();
+    return l.roster.generation();
 }
 
 int h_next_spawn(void* h, std::uint32_t after_id, HailstoneSpawn* out) {
@@ -2233,12 +2274,12 @@ int h_next_spawn(void* h, std::uint32_t after_id, HailstoneSpawn* out) {
     if (!c) return 0;
     const auto& spawns = c->world().spawns;
     for (int pass = 0; pass < 2; ++pass) {
-        refresh_spawn_ids(l, *c);
-        auto it = std::upper_bound(l.spawn_ids.begin(), l.spawn_ids.end(), after_id);
-        if (it == l.spawn_ids.end()) return 0;
-        auto s = spawns.find(*it);
+        l.roster.refresh(*c);
+        const auto ids = l.roster.page(after_id, 1);
+        if (ids.empty()) return 0;
+        auto s = spawns.find(ids.front());
         if (s != spawns.end()) return give(out, spawn_struct(*c, s->second));
-        l.spawn_generation = 0; // one gone since: rebuild on the next pass
+        l.roster.invalidate(); // one gone since: rebuild on the next pass
     }
     return 0;
 }
@@ -3537,7 +3578,7 @@ std::uint32_t h_web_open(void* h, const char* url, int width, int height) {
     if (!w || !url) return 0;
     std::string why;
     const std::uint32_t id = w->open(web_owner(l), l.caps, url, width, height, &why);
-    if (!id) l.host->say(std::format("[Plugin] {}: {}", l.name, why));
+    if (!id) l.notice(std::format("[Plugin] {}: {}", l.name, why));
     return id;
 }
 int h_web_navigate(void* h, std::uint32_t tab, const char* url) {
@@ -3546,7 +3587,7 @@ int h_web_navigate(void* h, std::uint32_t tab, const char* url) {
     if (!w || !url) return 0;
     std::string why;
     if (w->navigate(web_owner(l), l.caps, tab, url, &why)) return 1;
-    l.host->say(std::format("[Plugin] {}: {}", l.name, why));
+    l.notice(std::format("[Plugin] {}: {}", l.name, why));
     return 0;
 }
 int h_web_nav(void* h, std::uint32_t tab, const char* action) {
@@ -3691,6 +3732,99 @@ template <typename R, typename... A, R (*F)(void*, A...)> struct MainOnly<F> {
 };
 template <auto F> constexpr auto main_only = &MainOnly<F>::call;
 
+constexpr auto kBusCaps = kCapEvents | kCapRead;
+static_assert(HAILSTONE_ADDON_TEXT_MAX == AddonBus::max_text);
+
+bool bus_allowed(const Loaded& l) {
+    return !l.unload_pending && l.can(kBusCaps) && (caller_caps() & kBusCaps) == kBusCaps;
+}
+
+std::uint64_t h_subscribe(void* h, const char* topic, std::int64_t filter) {
+    auto& l = Loaded::of(h);
+    return bus_allowed(l) ? l.host->env.hooks->addons().subscribe(l.owner, bounded_arg(topic, 32), filter) : 0;
+}
+
+int h_poll_event(void* h, std::uint64_t token, HailstoneEventV1* out) {
+    auto& l = Loaded::of(h);
+    if (!out || !bus_allowed(l)) return 0;
+    auto event = l.host->env.hooks->addons().poll(l.owner, token);
+    if (!event) return 0;
+    out->value = event->value;
+    out->dropped = event->dropped;
+    copy_out(event->text, out->text, sizeof(out->text));
+    return 1;
+}
+
+int h_unsubscribe(void* h, std::uint64_t token) {
+    auto& l = Loaded::of(h);
+    return bus_allowed(l) && l.host->env.hooks->addons().unsubscribe(l.owner, token);
+}
+
+int h_publish(void* h, const char* name, std::uint32_t version, HailstoneServiceFn fn, void* user) {
+    auto& l = Loaded::of(h);
+    if (!fn || !bus_allowed(l) || (l.caps & caller_caps()) != l.caps) return 0;
+    return l.host->env.hooks->addons().publish(l.owner, bounded_arg(name, AddonBus::max_name), version,
+        [&l, fn, user](std::string_view request) -> AddonBus::Reply {
+            // Native plugins can use their own host table. Do not lend a caller additional permissions.
+            if (!bus_allowed(l) || l.busy || (l.caps & caller_caps()) != l.caps) return {};
+            std::string input(request);
+            char result[AddonBus::max_text + 1]{};
+            if (!guarded(l, "a published service", [&] { return fn(user, input.c_str(), result, sizeof(result)); }))
+                return {};
+            if (result[AddonBus::max_text]) return {};
+            return std::string(result);
+        });
+}
+
+int h_withdraw(void* h, const char* name, std::uint32_t version) {
+    auto& l = Loaded::of(h);
+    return bus_allowed(l) && l.host->env.hooks->addons().withdraw(l.owner, bounded_arg(name, AddonBus::max_name), version);
+}
+
+int h_provider(void* h, const char* name, std::uint32_t version, char* out, std::size_t capacity) {
+    auto& l = Loaded::of(h);
+    if (!bus_allowed(l) || !out) return 0;
+    auto& hooks = *l.host->env.hooks;
+    const auto owner = hooks.addons().provider(bounded_arg(name, AddonBus::max_name), version);
+    if (!owner || hooks.owner_name(owner).size() >= capacity) return 0;
+    copy_out(hooks.owner_name(owner), out, capacity);
+    return 1;
+}
+
+int h_call_service(void* h, const char* name, std::uint32_t version, const char* request, char* out, std::size_t capacity) {
+    auto& l = Loaded::of(h);
+    if (!bus_allowed(l) || !out || !capacity || !request) return 0;
+    const auto input = bounded_arg(request, AddonBus::max_text);
+    if (*request && input.empty()) return 0;
+    auto reply = l.host->env.hooks->addons().call(bounded_arg(name, AddonBus::max_name), version, input);
+    if (!reply || reply->size() >= capacity) return 0;
+    copy_out(*reply, out, capacity);
+    return 1;
+}
+
+// Publish exactly the same guarded entry points as the flat ABI 4 table.
+const void* h_get_service(void*, const char* name, std::uint32_t version) {
+    if (!name || version != 1) return nullptr;
+    static constexpr HailstoneSpawnsV1 spawns{sizeof(HailstoneSpawnsV1), main_only<h_get_spawn>,
+                                               main_only<h_next_spawn>, main_only<h_get_spawn_page>};
+    static constexpr HailstoneUcsV1 ucs{sizeof(HailstoneUcsV1), main_only<h_ucs_status>, main_only<h_ucs_send>,
+                                        main_only<h_ucs_subscribe>, main_only<h_ucs_channel>};
+    const std::string_view key(name);
+    static constexpr HailstoneEventsV1 events{sizeof(HailstoneEventsV1), main_only<h_subscribe>,
+                                               main_only<h_poll_event>, main_only<h_unsubscribe>};
+    static constexpr HailstoneServicesV1 services{sizeof(HailstoneServicesV1), main_only<h_publish>,
+                                                 main_only<h_withdraw>, main_only<h_provider>, main_only<h_call_service>};
+    static constexpr HailstoneSettingsV1 settings{sizeof(HailstoneSettingsV1), main_only<h_declare_setting>,
+                                                  main_only<h_get_setting>, main_only<h_set_setting>,
+                                                  main_only<h_reset_setting>};
+    if (key == HAILSTONE_SERVICE_EVENTS) return &events;
+    if (key == HAILSTONE_SERVICE_SERVICES) return &services;
+    if (key == HAILSTONE_SERVICE_SPAWNS) return &spawns;
+    if (key == HAILSTONE_SERVICE_UCS) return &ucs;
+    if (key == HAILSTONE_SERVICE_SETTINGS) return &settings;
+    return nullptr;
+}
+
 // write_chat and write_chat_color: on the client's thread (or a lent one) at once; from another of the plugin's
 // threads queued for the next pulse (show_queued_chat), as MacroQuest's WriteChatColor does, where every other host
 // function is refused there. At most kQueuedChatLines wait; past them a line is dropped and the log says so once.
@@ -3768,11 +3902,6 @@ unsigned char* acquire_bulk_buffer_entry(void* h, int32_t* size) {
 
 template <typename F> F symbol(void* lib, const char* name) {
     return reinterpret_cast<F>(platform::library_symbol(lib, name));
-}
-// One of the SDK's own exports: hailstone_plugin_<what>, or nmsc_plugin_<what> as plugins built up to 0.6 name it.
-template <typename F> F sdk_symbol(void* lib, const std::string& what) {
-    if (F f = symbol<F>(lib, ("hailstone_plugin_" + what).c_str())) return f;
-    return symbol<F>(lib, ("nmsc_plugin_" + what).c_str());
 }
 
 } // namespace
@@ -3859,6 +3988,17 @@ std::function<std::vector<NativePlugins::Listed>()> NativePlugins::list_job() co
         }
         return out;
     };
+}
+
+void NativePlugins::profile_callbacks(bool enabled, bool reset) {
+    impl_->profiling = enabled;
+    if (reset)
+        for (const auto& l : impl_->loaded) l->profile = {};
+}
+
+CallbackProfile NativePlugins::callback_profile(std::string_view name) const {
+    const auto* l = impl_->find(name);
+    return l ? l->profile : CallbackProfile{};
 }
 
 std::vector<NativePlugins::Info> NativePlugins::list_from(const std::vector<Listed>& listed) const {
@@ -4175,13 +4315,25 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     if (!p.lib) return refuse(std::format("{} did not load: {}", name, load_error));
     if (const std::size_t removed = remove_other_copies(copy))
         log::info("plugin {}: removed {} copies of its earlier builds from the plugin cache", name, removed);
-    auto abi = sdk_symbol<std::uint32_t (*)()>(p.lib, "abi");
-    auto set_host = sdk_symbol<void (*)(const PluginHostApi*)>(p.lib, "set_host");
+    auto abi = symbol<std::uint32_t (*)()>(p.lib, "hailstone_plugin_abi");
+    auto set_host = symbol<void (*)(const PluginHostApi*)>(p.lib, "hailstone_plugin_set_host");
     if (!abi || !set_host) {
         platform::unload_library(p.lib);
         return refuse(name +
-                      " is not a Hailstone plugin (no hailstone_plugin_abi / hailstone_plugin_set_host; use HAILSTONE_PLUGIN)");
+                      " is not a Hailstone plugin (missing hailstone_plugin_abi or hailstone_plugin_set_host; rebuild with HAILSTONE_PLUGIN)");
     }
+#if defined(__EMSCRIPTEN__)
+    // It shares this program's C and C++ libraries, whose insides change between Emscripten's versions.
+    auto toolchain = symbol<std::uint32_t (*)()>(p.lib, "hailstone_plugin_emscripten");
+    if (const std::uint32_t built = toolchain ? toolchain() : 0; built != HAILSTONE_EMSCRIPTEN_VERSION) {
+        platform::unload_library(p.lib);
+        constexpr auto version = [](std::uint32_t v) {
+            return v ? std::format("Emscripten {}.{}.{}", v / 10000, v / 100 % 100, v % 100) : std::string("an unknown Emscripten");
+        };
+        return refuse(std::format("{} was built with {}, this client needs {}", name, version(built),
+                                  version(HAILSTONE_EMSCRIPTEN_VERSION)));
+    }
+#endif
     // Older ABIs load (the tables only grow at their end); a newer one needs a newer client.
     std::uint32_t got = 0;
     if (!guarded(p, "hailstone_plugin_abi", [&] { got = abi(); return true; })) {
@@ -4193,12 +4345,15 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
         return refuse(std::format("{} was built for plugin ABI {}, this client has {}", name, got, HAILSTONE_PLUGIN_ABI));
     }
     p.built_abi = got;
+    constexpr ImGuiLayout layout{IMGUI_VERSION_NUM, sizeof(ImGuiIO), sizeof(ImGuiStyle), sizeof(ImDrawVert),
+                                 sizeof(ImDrawIdx), sizeof(ImWchar)};
     using CheckImGui = int (*)(std::uint32_t, std::size_t, std::size_t, std::size_t, std::size_t, std::size_t);
     if (auto check = symbol<CheckImGui>(p.lib, "hailstone_plugin_imgui_compatible")) {
         p.imgui_layout_matches = guarded(p, "hailstone_plugin_imgui_compatible", [&] {
-            return check(IMGUI_VERSION_NUM, sizeof(ImGuiIO), sizeof(ImGuiStyle), sizeof(ImDrawVert), sizeof(ImDrawIdx),
-                         sizeof(ImWchar)) != 0;
+            return check(layout.version, layout.io, layout.style, layout.vertex, layout.index, layout.character) != 0;
         });
+    } else {
+        p.imgui_layout_matches = layout.accepts_legacy_plugin(got);
     }
     p.initialize = symbol<void (*)()>(p.lib, "InitializePlugin");
     p.shutdown = symbol<void (*)()>(p.lib, "ShutdownPlugin");
@@ -4217,7 +4372,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
         log::warn("plugin {}: incompatible Dear ImGui layout (plugin ABI {}, host ImGui {}), skipping OnUpdateImGui",
                   name, got, IMGUI_VERSION);
     p.packet = symbol<int (*)(int, int, HailstonePacket*)>(p.lib, "OnPacket");
-    p.hooks_fn = sdk_symbol<const HailstoneHooks* (*)()>(p.lib, "hooks");
+    p.hooks_fn = symbol<const HailstoneHooks* (*)()>(p.lib, "hailstone_plugin_hooks");
 
     p.table.abi = HAILSTONE_PLUGIN_ABI;
     p.table.size = sizeof(PluginHostApi);
@@ -4371,6 +4526,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     p.table.ucs_send = main_only<h_ucs_send>;
     p.table.ucs_channel = main_only<h_ucs_channel>;
     p.table.set_addon_ucs_per_minute = main_only<h_set_addon_ucs_per_minute>;
+    p.table.get_service = main_only<h_get_service>;
     Hooks& hooks = *m.env.hooks;
     Loaded* lp = &p;
     // Each callback runs with the plugin's capabilities and counts as the plugin being busy (no unloading under it).
@@ -4403,7 +4559,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     if (p.incoming_chat || p.filter_chat || p.plugin_script_chat) {
         if (p.can(kCapEvents)) {
             hooks.on_chat(p.owner, scoped([lp](ChatLine& line) {
-                if (!lp->can(kCapEvents)) return Flow::Continue;
+                if (!lp->can(kCapEvents) || lp->saying) return Flow::Continue; // (Loaded::notice)
                 // A line a script or plugin wrote is not incoming chat: a plugin that acts on "Bob tells you, ..."
                 // would act on whatever another add-on printed. It goes to OnIncomingPluginScriptChat instead, as
                 // MQ's own lines go to OnWriteChatColor: the plugin's own lines too, as there, but not one it writes
@@ -4575,6 +4731,7 @@ void NativePlugins::policy_changed(const std::vector<std::string>& autoload, boo
                 l->tlo_caller.reset();
             }
         }
+        if (!l->can(kBusCaps)) m.env.hooks->addons().remove(l->owner);
         if (!l->can(kCapEvents) && !l->ucs.empty()) {
             m.env.hooks->remove_ucs(l->owner);
             l->ucs.clear();

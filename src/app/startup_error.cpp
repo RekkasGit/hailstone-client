@@ -13,6 +13,8 @@ constexpr std::string_view kUpdateDriver =
 } // namespace
 
 StartupProblem classify_startup_error(std::string_view what) {
+    // First: the loader's own reason, quoted after it, may name anything.
+    if (what.starts_with("renderer module")) return StartupProblem::Renderer;
     // The texts thrown by render/vk_context.cpp, render/gpu_requirements.cpp and platform/window.cpp.
     if (has(what, "volkInitialize") || has(what, "vkCreateInstance")) return StartupProblem::NoVulkan;
     if (has(what, "Vulkan 1.3 is required")) return StartupProblem::OldVulkan;
@@ -30,10 +32,12 @@ StartupProblem classify_startup_error(std::string_view what) {
     return StartupProblem::Other;
 }
 
-std::string startup_error_text(std::string_view what, const std::filesystem::path& log) {
+std::string startup_error_text(std::string_view what, const std::filesystem::path& log,
+                               std::string_view overlays) {
     std::string headline;
     std::string advice;
-    switch (classify_startup_error(what)) {
+    const auto problem = classify_startup_error(what);
+    switch (problem) {
     case StartupProblem::NoVulkan:
         headline = "Hailstone could not find Vulkan on this computer.";
         advice = "Hailstone draws with Vulkan 1.3, which comes with the graphics driver. ";
@@ -56,6 +60,12 @@ std::string startup_error_text(std::string_view what, const std::filesystem::pat
         advice = "Start Hailstone from the desktop (not over a remote connection without a display), and make sure "
                  "the graphics driver is installed and current.";
         break;
+    case StartupProblem::Renderer:
+        headline = "Hailstone's Vulkan renderer is missing or does not belong to this version.";
+        advice = "Unpack the whole download again into Hailstone's folder, replacing every file: the program, the "
+                 "libraries beside it and the renderers folder must all come from the same download. Your settings "
+                 "are kept.";
+        break;
     case StartupProblem::MissingFiles:
         headline = "Some of Hailstone's own files are missing or damaged.";
         advice = "Unpack the whole download again into Hailstone's folder: the shaders folder must be beside the "
@@ -70,6 +80,11 @@ std::string startup_error_text(std::string_view what, const std::filesystem::pat
         headline = "Hailstone stopped because of an error.";
         advice = "If it happens again, please report it with the log named below.";
         break;
+    }
+    if (!overlays.empty() && (problem == StartupProblem::GraphicsError || problem == StartupProblem::NoVulkan)) {
+        advice += "\n\nOverlay or capture components loaded: ";
+        advice += overlays;
+        advice += ". Try disabling them and restarting Hailstone.";
     }
     std::string text = headline + "\n\n" + advice + "\n\nWhat went wrong:\n" + std::string(what);
     if (!log.empty()) {

@@ -12,7 +12,10 @@
 
 #include <glm/glm.hpp>
 
-#include "render/vk_context.h"
+#include "render/scene_lighting.h"
+#include "render/scene_options.h"
+
+namespace hailstone::render { class RendererChoice; }
 
 namespace hailstone::app {
 
@@ -42,6 +45,7 @@ struct ModelViewerOptions {
     int spell_stage = 0;  // its stage: 0 cast, 1 projectile, 2 impact
     int spell_id = 0;     // --spell-id: the EQ spell it plays as, for an extension's [spell <n>] looks (0 none)
     bool ride = false;    // --ride: the models in pairs, the second of each seated on the first (a mount)
+    bool breath = false;  // --breath: the models breathe as in the cold (game/breath.h)
     float frame_dt = 0.0f; // --frame-dt: > 0, the clock moves this many seconds a frame, not with the wall clock
     float orbit = 0.0f;    // --orbit: the camera circles the first model at this many degrees a second
     float spin = 0.0f;     // --spin: the models turn on the spot at this many degrees a second
@@ -49,6 +53,14 @@ struct ModelViewerOptions {
     std::string record;   // --record: a folder each recorded frame is saved to, frame_00000.png ...; empty: none
     int record_every = 1; // --record-every: every this many frames
     int record_width = 0; // --record-width: frames wider are shrunk by a whole factor until they fit; 0 as drawn
+    int armor_min_brightness = 0; // --armor-min-brightness P: display.armor_min_brightness, percent (0 off)
+    int dye_boost = 0;    // --dye-boost P: display.dye_boost, percent (0 off)
+
+    render::SceneLighting classic_lighting() const {
+        auto lighting = render::classic_full_bright();
+        lighting.to_light.w = static_cast<float>(armor_min_brightness) / 100.0f;
+        return lighting;
+    }
 };
 
 // The file --record saves frame `frame` to (every `every` frames: the n-th saved is frame_<n>.png, five digits), or
@@ -62,6 +74,6 @@ inline std::optional<std::filesystem::path> record_frame_path(const std::filesys
     return dir / name;
 }
 
-int run_model_viewer(const ModelViewerOptions& options);
+int run_model_viewer(const ModelViewerOptions& options, render::RendererChoice& renderer);
 
 } // namespace hailstone::app

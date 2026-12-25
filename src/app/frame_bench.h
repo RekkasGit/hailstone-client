@@ -17,7 +17,9 @@
 #include <string_view>
 #include <vector>
 
-namespace hailstone::render { class VkContext; }
+#include <span>
+#include "core/frame_sections.h"
+#include "render/device_status.h"
 
 namespace hailstone::app {
 
@@ -33,6 +35,8 @@ BenchStats bench_stats(const std::vector<float>& frame_ms);
 
 struct BenchCrowd {
     std::uint64_t spawns = 0, instances = 0, draws = 0;
+    // The characters and draws left out behind the zone, and the frames that tested for them (render/depth_tiles.h).
+    std::uint64_t hidden = 0, hidden_draws = 0, hidden_tested = 0;
     std::string line(std::size_t frames) const;
 };
 
@@ -41,8 +45,8 @@ struct BenchMemory {
     std::optional<std::uint64_t> gpu;              // bytes the allocator holds in device-local heaps
 };
 
-// The process's memory now, and the device-local bytes `vk`'s allocator holds.
-BenchMemory bench_memory(const render::VkContext& vk);
+// The process's memory now, and the device-local bytes in the renderer's heaps.
+BenchMemory bench_memory(std::span<const render::HeapUse> heaps);
 
 // The log line above, without a newline. `label` has its spaces and '=' replaced by '_', so the line stays
 // key=value pairs.
@@ -80,6 +84,22 @@ public:
 private:
     std::optional<std::uint64_t> count_;
     std::chrono::steady_clock::time_point at_{};
+};
+
+// The main thread's frame sections (core/frame_sections.h) over --bench's timed frames: one log line per section,
+// largest mean first, "bench-section: mean_ms=... name=..." (a section missing in a frame counts 0 there).
+class BenchSections {
+public:
+    void add(std::span<const core::frame_sections::Entry> sections);
+    std::vector<std::string> lines() const;
+
+private:
+    struct Total {
+        std::string name;
+        double ms = 0.0;
+    };
+    std::vector<Total> totals_;
+    int frames_ = 0;
 };
 
 class FrameBench {

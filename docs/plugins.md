@@ -29,7 +29,7 @@ The folders are in the Hailstone folder (`docs/layout.md`).
   '/MyScript.lua'`, the usual MQ path, lands in it.
 - This layout replaced one with the scripts in `scripts/` itself and a shared `scripts/config/`. Each start moves
   what is left in `scripts/` itself (add-ons installed into `scripts/<name>/`, the player's scripts and module
-  folders) into `scripts/lua/`, but never `lua/`, `lua_modules/` or `config/` (in any case) or a hidden name. A name
+  folders) into `scripts/lua/`, but never `lua/`, `lua_modules/`, `config/` or `python/` (in any case) or a hidden name. A name
   `scripts/lua/` already has stays where it is (the log says so). A script run with `/lua run` that is not in
   `scripts/lua/` but is in `scripts/` moves first. Settings are not moved: a script's old files in the shared
   `scripts/config/` are moved into its `scripts/config/<script>/` by hand.
@@ -47,7 +47,7 @@ A server with Hailstone's script (`server/`) sends its `client_files/` at the fi
 - `scripts/`: the server's own Lua scripts, into `servers/<profile>/scripts/`.
 - `plugins/`: the server's own compiled plugins, into `servers/<profile>/plugins/`. Only this platform's libraries
   come (`.dll` on Windows, `.so` on Linux, `.dylib` on macOS). The server may sort them into platform folders under
-  `client_files/plugins/` (`linux-x64/`, `windows-x64/`, `macos-arm64/` ...); only this build's comes, with the
+  `client_files/plugins/` (`linux-x64/`, `windows-x64/`, `macos-arm64/`, `web-wasm32/` ...); only this build's comes, with the
   folder taken out of the path.
 
 | The server | The player's own scripts and plugins | The server's own |
@@ -110,7 +110,7 @@ While the question is up its window is raised above all others each frame. No pl
 
 - draw over all windows (`ui.Foreground` is refused them);
 - find where the question is (`ui.FindWindowRect`);
-- draw into it: `ui.Begin` on the question's window (or the client's prompt's name, even before its first frame)
+- draw into it: `ui.Begin` on the question's window (including both built-in packs and the native prompt before their first frame)
   returns not visible and begins nothing, `ui.BeginChild` inside it likewise, and `ui.End` cannot close it.
 
 What a draw function leaves open is dropped when it returns. Only the pack's own code can replace the client's prompt
@@ -145,7 +145,7 @@ The packs (`ui/modern/pluginconsent.lua`, the Gamepad UI's `dialogs.lua`) use tw
   `hs.AddonPolicyAction`: plugin code, another Lua state with the hs API, and an interface Hailstone does not ship get
   false.
 
-Both packs keep Allow and Don't allow off for a second after a question shows or changes. Plugin code gets nil.
+Both packs and the native prompt keep Allow and Don't allow disabled for one second when a question opens or changes. Closing the prompt without answering works immediately. Plugin code gets nil.
 Without a pack window (`hs.ReplaceWindow("PluginConsent")`) the client draws its own.
 
 ## For players
@@ -400,8 +400,17 @@ As MacroQuest's emulator build reads RoF2's links (eqlib's `ExtractLink` and `Pa
 
 `mq.pickle` and `dofile` / `loadfile` work on files under `mq.configDir` (`scripts/config/<script>/`, above).
 
-- `mq.pickle` is an explicit save. It waits for the file writer to confirm atomic replacement or raises an error.
-  An immediate read sees the saved value. A failed save leaves the previous file in place. Avoid saving every frame.
+- `mq.pickle` is an explicit save. It raises an error at once for a path outside the folder, data it cannot save, a
+  folder that takes no files, a full folder (below) or a disk without the room. The file itself is written on the
+  client's file thread, so the script goes on without waiting for the disk. The file is replaced whole or not at all.
+- `dofile` and `loadfile` see the saved value at once, also after a restart of the script. `lfs`, `lsqlite3` and
+  `mq.CreateTexture` wait for the script's saves still on their way. So do a script's start and the client's exit.
+- A write that fails later is tried again until it is saved: a few times in the first half minute, then once a minute,
+  and a last time at the client's exit. The player gets a chat line at the first failure and another when it is saved
+  (at exit only the log has it). Until then the previous file stays.
+- Two clients may save the same file: the last save wins. A save that failed does not go over a file that another client
+  or program has changed since. It is dropped with a chat line, and `dofile` reads what the file holds now.
+- Several saves of one file in a row may be written as one, the latest. Avoid saving every frame.
 - Keys may be strings, booleans or finite numbers. Values may also be nested tables up to 64 levels including
   the outer table. Cycles, functions, threads, userdata and unsupported keys fail before writing. Shared tables
   reload as separate copies. Only stored fields are saved, without metatables.
@@ -785,6 +794,9 @@ client starts and again when one of those changes; nothing rewrites it to say th
 
 ## Lua plugins
 
+Scripts can discover [versioned host services](scripting-reference.md#versioned-services)
+through `hailstone.supports` and `hailstone.service`.
+
 The `hailstone` module (`require('hailstone')`, or the global `hailstone`) lets a script extend the client as a
 compiled plugin does. Each part needs the same capability as in a compiled plugin.
 
@@ -1097,14 +1109,65 @@ a related service elsewhere.
 - `item_flags`, `item_description_append`, `item_presentation_revision` and `loot_confirmation`
 - `world_frame`, `world_frame_result`, `zone_display_name`, `spell_id_limit`, `aa_string` and `nameplate_status`
 
-The baseline in `tools/data/public_api.json` covers the current ABI 4 declarations. An intentional break
-before 1.0 needs explicit review, a migration and a baseline update together. Keep existing `mq` names and
-value kinds when extending the script module. Entries starting with an underscore are implementation details.
+ABI 4 is the compatibility baseline for 0.8. Keep it for additive changes. A change that cannot preserve the
+published ABI needs a new ABI number, explicit review and a migration plan. Existing ABI 4 binaries must
+retain their original entry points and behavior. The ImGui build requirements below apply separately.
+The 0.8 baseline starts with the Hailstone export names. See the migration below for older add-ons.
+
+The [compatibility checks](ci.md) pin declarations and loader callbacks in `tools/data/public_api.json`.
+Add compatible entries to the snapshot in the same change. Keep existing `mq` and `hailstone` names,
+value kinds, argument order, result counts, units, indexing and callback lifetimes. Give incompatible
+behavior a new name. Entries starting with an underscore are implementation details.
+
+### Versioned host services
+
+From 0.8 a plugin can ask for a particular service version on the client thread during a callback.
+Call `get_service` only when the host table has it. The name is case-sensitive and the version is an
+exact match. Missing services return a null pointer. The returned table belongs to the host and can
+be kept until the plugin unloads. Pass the plugin's own `host->host` to each method.
+
+| Name | Version | C table | Methods |
+|---|---|---|---|
+| `events` | 1 | `HailstoneEventsV1` | [Filtered events](scripting-reference.md#filtered-events) through `subscribe`, `poll`, `unsubscribe` |
+| `services` | 1 | `HailstoneServicesV1` | [Local requests](scripting-reference.md#services-between-add-ons) through `publish`, `withdraw`, `provider`, `call` |
+| `settings` | 1 | `HailstoneSettingsV1` | [Generated controls](ui-api.md#declarative-add-on-settings) through `declare`, `get`, `set`, `reset` |
+| `spawns` | 1 | `HailstoneSpawnsV1` | `get`, `next`, `page` call `get_spawn`, `next_spawn`, `get_spawn_page` |
+| `ucs` | 1 | `HailstoneUcsV1` | `status`, `send`, `subscribe`, `channel` call their `ucs_*` counterparts |
+
+Discovery is available regardless of permissions. Each call checks the current permissions and uses
+the same state as the original host entry. Existing flat calls stay available. Each published service
+version has a fixed layout. Add another version alongside it to change the table.
+
+```c
+const HailstoneSpawnsV1* actors = NULL;
+if (HAILSTONE_HOST_HAS(host, get_service))
+    actors = (const HailstoneSpawnsV1*)host->get_service(host->host, HAILSTONE_SERVICE_SPAWNS, 1);
+if (actors && actors->size >= sizeof(*actors)) {
+    HailstoneSpawnPosition rows[32];
+    size_t count = 0, total = 0;
+    uint64_t generation = actors->page(host->host, 0, 0, rows, sizeof(rows[0]), 32, &count, &total);
+    if (generation) WriteChatf("Read %zu of %zu spawns", count, total);
+}
+```
+
+See [spawn pages](#get_spawn_page) for continuation and [Lua services](scripting-reference.md#versioned-services)
+for the equivalent script interface.
+
+For events and local requests, both `read` and `events` are required. The topic names, queue limits,
+service names, permission checks and unload behavior are shared with Lua. Pass `HAILSTONE_EVENT_ANY`
+to subscribe without filtering. A zero token means refusal. Poll into a `HailstoneEventV1`.
+Poll, unsubscribe and the four local service operations return 1 on success and 0 otherwise.
+`provider` and `call` copy a NUL-terminated result to the supplied buffer. A short buffer fails after
+a call may have run. Allow `HAILSTONE_ADDON_TEXT_MAX + 1` bytes for a reply. Keep the callback and its
+user data alive until withdrawal or unload and any active call has returned.
+
+For examples of how to extend both built-in packs see [item add-ons](ui-api.md#item-add-ons).
+For API searches, compatibility checks and callback profiles see [developer tools](ci.md#add-on-developer-tools).
 
 ### Building a plugin
 
 A plugin is a `.dll`, `.so` or `.dylib` built against `sdk/hailstone_plugin.h`, a plain C interface that works with
-any compiler. It follows MacroQuest's plugin shape: export the callbacks you need and use the MQ-style helpers.
+any compiler (in the browser build a `.wasm`, by the client's own Emscripten: docs/web.md "Plugins"). It follows MacroQuest's plugin shape: export the callbacks you need and use the MQ-style helpers.
 
 On macOS the client loads only `.dylib`; CMake names a `MODULE` library `.so` there, so set
 `CMAKE_SHARED_MODULE_SUFFIX` to `.dylib` (or the target's `SUFFIX`).
@@ -1209,7 +1272,11 @@ HAILSTONE_API void ShutdownPlugin(void) { bot.reset(); hs::RemoveAllCommands(); 
 Only C function pointers and `void*` cross into the client: the callables stay in the plugin, one registry per plugin
 binary, so a plugin built with the wrapper loads in any client of its ABI, whatever compiler built either. A handler
 may remove or replace itself while it runs, and the wrapper catches what a handler throws. Call it on the client's
-thread, as the rest of the host table; remove what captures an object before the object goes.
+thread, as the rest of the host table. Remove what captures an object before the object goes.
+
+Rebuild C++ add-ons with the 0.8 SDK to isolate their callback registries. On Linux the loader could merge
+registries built with earlier headers. Unloading one add-on could then remove another's commands and TLOs.
+The fix lives in the header and requires no change to the C ABI.
 
 #### Colour codes
 
@@ -1318,21 +1385,21 @@ and to have its callbacks only queue work, never wait.
 
 **Exceptions.** A C++ plugin must not let an exception out of anything the client calls (callbacks, commands, TLOs,
 hooks, UI functions, options). The client catches what it can: the call counts as unanswered (a TLO is NULL, a hook
-gives the stock answer), chat and log say so once, and one out of `InitializePlugin` or `hailstone_plugin_hooks`
+gives the stock answer), chat and log say so once (the plugin's own chat callback is not called with that line, nor
+with one about a permission it lacks), and one out of `InitializePlugin` or `hailstone_plugin_hooks`
 unloads the plugin with everything it registered. That is best effort: an exception crossing a C interface is
 undefined behaviour, and one from another compiler or runtime may end the client.
 
-#### The names up to 0.6
+#### Migrating plugins from 0.6 and earlier
 
-The SDK was `nmsc_plugin.h` and `nmsc_byte_io.h`, with `NmscHost` and the other `Nmsc*` types, the `NMSC_*` macros,
-the global `nmsc`, the namespace `nmsc` for `ByteReader` / `ByteWriter`, and the exports `nmsc_plugin_abi`,
-`nmsc_plugin_set_host` and `nmsc_plugin_hooks`.
+0.8 removes the old headers and accepts only the Hailstone entry points. Rebuild plugins that only
+export `nmsc_plugin_abi` and `nmsc_plugin_set_host`. A plugin already exporting both sets of names
+continues to load. The host only reads hooks from `hailstone_plugin_hooks`.
 
-- Old source builds unchanged (the old headers in `sdk/` add the old names). `nmsc` is a macro for `host`; define
-  `NMSC_NO_OLD_GLOBAL` before the include to free the name.
-- Old binaries load unchanged: the client tries each export's new name, then its old one.
-- `HAILSTONE_PLUGIN` exports the two required functions under both names, so new plugins load in a 0.6 client too;
-  one with hooks for 0.6 exports `nmsc_plugin_hooks` as well.
+- Include `hailstone_plugin.h` and, for C++ byte readers and writers, `hailstone_byte_io.h`.
+- Replace `NmscHost` with `PluginHostApi`, other `Nmsc` type prefixes with `Hailstone`, and `NMSC_`
+  macros with `HAILSTONE_`. Use `host` for the host pointer and `hailstone::` for byte readers and writers.
+- Put `HAILSTONE_PLUGIN` in one source file. Rename any `nmsc_plugin_hooks` export to `hailstone_plugin_hooks`.
 
 #### Building a plugin
 
@@ -1352,11 +1419,13 @@ the draw callbacks), so the client does not call `OnUpdateImGui` of a plugin bui
 plugin loads), and `imgui_context` and `web_view` give such a plugin nothing. Rebuild it against this SDK.
 
 Compile with `IMGUI_DISABLE_OBSOLETE_FUNCTIONS` and the same ImGui options as the client. In one C++ source
-file include `imgui.h` and put `HAILSTONE_PLUGIN_IMGUI` alongside `HAILSTONE_PLUGIN`. Its optional export
+file include `imgui.h` and put `HAILSTONE_PLUGIN_IMGUI` alongside `HAILSTONE_PLUGIN` for new native drawing code. Its export
 `hailstone_plugin_imgui_compatible` compares the version number and the sizes of the IO, style, vertex, index
 and character types before the client supplies the host table. A mismatch disables `OnUpdateImGui`,
 `imgui_context`, `ui_font`, `ui_icon` and `web_view`. Other services, including Lua windows and options, remain
-available. ABI 4 plugins without the export still use the documented build by agreement. Older clients ignore
+available. For older ABI 4 plugins without the export, the host permits native drawing only on the original
+64-bit Dear ImGui 1.93.0 layout (respectively 3016, 1328, 20, 2 and 2 bytes). If the host upgrades ImGui or
+changes these sizes, rebuild the plugin with the matching headers and the export. Older clients ignore
 the export. Matching sizes cannot detect every configuration mismatch.
 
 Balance every window and stack in the callback. On return, including a caught exception, the client asks ImGui
@@ -1413,9 +1482,9 @@ The client builds its fonts again when the player changes the UI face or scale, 
 
 `ui_icon` (added later in ABI 4) gives such a plugin the stock UI's icons from the player's game folder, the same
 textures the client's own windows draw: `HAILSTONE_UI_ICON_SPELL` for a cell of A_SpellIcons (a spell's
-`spell_icon`, MacroQuest's `SpellIcon`; `HailstoneSpell` carries it since ABI 4) and `HAILSTONE_UI_ICON_GEM` for
-A_SpellGems (its `gem_icon`). It needs `ui`, returns 0 for a cell or sheet that is not there, and the texture is for
-the same `OnUpdateImGui` only:
+`spell_icon`, MacroQuest's `SpellIcon`; `HailstoneSpell` carries it since ABI 4), `HAILSTONE_UI_ICON_GEM` for
+A_SpellGems (its `gem_icon`) and `HAILSTONE_UI_ICON_ITEM` for A_DragItem (an item's `icon`). It needs `ui`, returns 0
+for a cell or sheet that is not there, and the texture is for the same `OnUpdateImGui` only:
 
 ```c
 HailstoneUiImage icon = {sizeof icon};
@@ -3049,9 +3118,9 @@ The plugin owns the server protocol. Stock RoF2 needs no additional packets.
 
 ## Native world nameplate canvases
 
-Plugins with `read`, `ui` and `extend` can replace whole world captions through the nameplate canvas Lua uses. Check
-`HAILSTONE_HOST_HAS(host, nameplate_spell_icon)` before using this append-only ABI 3 service. Records and flags are in
-`sdk/hailstone_nameplates.h`.
+Plugins with `read`, `ui` and `extend` can replace whole world captions or decorate them through the shared
+nameplate canvas. Check `HAILSTONE_HOST_HAS(host, nameplate_spell_icon)` before using this append-only ABI 3
+service. Records and flags are in `sdk/hailstone_nameplates.h`.
 
 - **Registering.** One callback, `nameplate_register(host, fn, userdata)`. Unregister before registering a
   replacement. Both native `set_active(0)` and Lua `set_active(false)` retire existing registrations.
@@ -3087,6 +3156,32 @@ Plugins with `read`, `ui` and `extend` can replace whole world captions through 
   it to the stock caption and other providers. Duplicate and stale claims are refused.
 - **The shared canvas** enforces geometry budgets, depth and competing claims; clicks target as on a Lua canvas.
   Unregistering, unloading, deactivation or losing a capability retires the provider and its click areas.
+
+#### Decorating a visible caption
+
+On hosts with overlay support, a compiled plugin can place an icon or other drawing above a standard name,
+a Nameplate Manager layout or another provider's caption. Check `world_capabilities` while in a zone
+before registering a provider that needs overlays. Earlier clients omit the flag. Existing frame,
+candidate, command and model layouts are unchanged.
+
+```c
+if (HAILSTONE_HOST_HAS(host, world_capabilities) &&
+    (host->world_capabilities(host->host) & HAILSTONE_WORLD_NAMEPLATE_OVERLAYS)) {
+    model.flags = HAILSTONE_NAMEPLATE_OVERLAY;
+    host->nameplate_submit(host->host, &model);
+}
+```
+
+Use the overlay flag alone. Combining it with hide, clickable or through-walls flags fails. Bounds,
+commands and offsets use window pixels relative to the top center of the final caption, including any
+stacking offset. A negative Y puts the drawing above the caption. The standard target arrow has room to bob.
+The overlay inherits the caption's scene depth policy and fade. It adds no hit area and leaves the original
+provider's click and overlap bounds unchanged. Hidden captions also hide their overlays. If a callback retires the provider
+that hid a caption, the overlay can draw again in that same frame.
+
+A provider may submit one model per candidate per frame. The first accepted overlay and the first accepted
+caption can come from different providers. A decoration leaves the caption available to the built-in renderer.
+Captions get the frame's command and vertex budgets first, then overlays use the remaining space, target first.
 
 ## Web pages
 

@@ -116,6 +116,7 @@ local descriptors = {
   {"ItemExpTransferSelect", "evolving", "Select", "function", 8, false},
   {"ItemExpTransfer", "evolving", "State", "function", 0, false},
   {"ExtensionDrawSection", "extensions", "DrawSection", "function", 0, false},
+  {"ExtensionHasContent", "extensions", "HasContent", "function", 0, false},
   {"ExtensionInvokeAction", "extensions", "InvokeAction", "function", 0, false},
   {"ExtensionIsRegistered", "extensions", "IsRegistered", "function", 0, false},
   {"ExtensionListActions", "extensions", "ListActions", "function", 0, false},
@@ -246,6 +247,7 @@ local descriptors = {
   {"AtlasPageData", "map", "AtlasPageData", "function", 0, false},
   {"AtlasTexture", "map", "AtlasTexture", "function", 0, false},
   {"MapAutoZ", "map", "AutoZ", "function", 2, false},
+  {"MapAutoZHide", "map", "AutoZHide", "function", 2, false},
   {"MapClickTarget", "map", "ClickTarget", "function", 4, false},
   {"DrawMap", "map", "Draw", "function", 0, false},
   {"DrawAtlas", "map", "DrawAtlas", "function", 0, false},
@@ -449,7 +451,7 @@ return function(root)
     end
     return value
   end
-  local API, modules = {version={major=1,minor=30}}, {}
+  local API, modules = {version={major=1,minor=32}}, {}
   for _, row in ipairs(descriptors) do
     local module = modules[row[2]]
     if not module then module={};modules[row[2]]=module end
@@ -490,7 +492,7 @@ return function(root)
       if member~=nil then local row=modules[module][member];return row and describeMember(row) or nil end
       return describeModule(module)
     end
-    local names,result={}, {version={major=1,minor=30},modules={}}
+    local names,result={}, {version={major=1,minor=32},modules={}}
     for name in pairs(modules) do names[#names+1]=name end
     table.sort(names)
     for _, name in ipairs(names) do result.modules[#result.modules+1]=describeModule(name) end

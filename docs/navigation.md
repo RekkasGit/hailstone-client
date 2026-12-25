@@ -118,8 +118,12 @@ and a point 4 past the leaf. At most twice per door and walk; each restarts the 
 
 - A door a walk opened is not clicked shut while there may be a way round it, for 2 minutes and by later walks too.
 - Once its ways round have failed, the door is taken to swing across the passage and is shut at the stall.
-- No door is clicked more than twice in 2 minutes by the walks. Exception: a door shut that way which a walk then
-  finds shut in its way is opened again, once.
+- A click that opens a door is always made: the server shuts the door again after its close timer, so every pass
+  through needs one. That is a door at rest shut, or one that reads open while in the way but that no walk opened
+  (inverted doors, a gate's other halves). A shutting click (the give-way shut of a door a walk opened) is made at
+  most once per door in 2 minutes by the walks. So a door shut to give way which a walk then finds shut in its way
+  is opened again, and not swung shut once more. A shut held back this way is logged once per walk:
+  `nav: door 15 (DNDOOR204) not clicked: 1 click in 2 minutes`.
 - What the walks did with doors is forgotten at a zone load: door ids are the zone's.
 
 **Keeping out of the swing.** A door a walk clicks is kept clear of while it swings: within 14 of its origin (times its
@@ -148,7 +152,8 @@ this off (`docs/unknowns.md`).
 
 **The stuck log.** A walk that gives up logs `nav: stuck at ...`: where it stood, its next corner, each door within 50
 (place, heading and closed heading, swing, state, type, scale, whether its model is on the body, whether a walk opened
-it, its recent clicks) and the door the way on runs into. Early clicks and ways round are logged too.
+it, its recent shutting clicks) and the door the way on runs into. Early clicks, ways round and shuts held back by
+the 2-minute limit are logged too.
 
 ### Links: drops, swims and ladders
 
@@ -214,6 +219,9 @@ up the ladders out of Qeynos's well, Oggok's water and Blackburrow's pool.
 
 At the zone-in: read from the zone's cache file when there is one, and built otherwise.
 
+- Reading it (or preparing the build) runs on a worker thread while the zone loads, right after the collision it is
+  made from (`Navigator::make_routes`), and is put in place before the load ends (`take_routes`). So whoever asks for a
+  path in the world finds the mesh as before.
 - `nav.prebuild=0` in `hailstone.ini` turns the build at the zone-in off. The mesh is then built when first wanted: a
   `/nav`, the overlay or the Navigation TLO's path questions.
 - The tiles are built on worker threads (`nav.threads`, default 2, at most 8), nearest the player first. A walk asked
@@ -360,6 +368,7 @@ jumps) when the floor 4 to either side is more than 5 under the feet, so it neve
 | `/nav id <#>` / `target` / `spawn <search>` | to a spawn (MQ's search words, `docs/plugins.md`), following it as it moves; done within 5 across, and up to 15 under or over the spawn (a levitating one floats above the floor its path ends on; a walk to a point keeps 8) |
 | `/nav loc <y> <x> <z>` (`locyxz`) / `locxyz <x> <y> <z>` / `locyx <y> <x>` | to a point (`/loc` order, or x y z); done within 2 |
 | `/nav door <name> [click]` / `door id <#> [click]` | to the nearest door whose name contains the text; `click` uses it on arrival |
+| `/nav item [id <#> \| <name>] [click]` | to a ground item (the targeted one with no argument); `click` picks it up on arrival (needs `actions`) |
 | `distance=<n>` (`dist=<n>`) | anywhere on the line: stop this close, across (x and y; MQ2Nav measures in 3D), with the end within the walk's height allowance (8, a spawn's 15, or the distance when that is more) |
 | `log=<level>` | anywhere on the line: MQ2Nav's level for this command's own lines, `trace`, `debug`, `info` (the default, and any word it does not know), `warning`, `error`, `critical` or `off`. Above `info` the walk's "Navigating to ...", "Stopped." and "Paused." lines are not shown; above `error` neither are its errors ("No such spawn."). It is no part of a spawn's or door's name (MQ2Nav leaves it in the line) |
 | `/nav help` (also `/nav` alone) | the commands |
@@ -413,7 +422,9 @@ would sooner. `.Command` and the text: the command walking, `STICK`, `MOVETO` or
 player's own movement keys, or the spawn dying or leaving. Near enough it holds still and faces the spawn. Further, it
 walks, the path found again as the spawn moves: straight when the spot is within 40, in plain sight, and the straight
 line stays on the mesh until within that distance of the spot; over the mesh otherwise (straight without a mesh, or
-off it).
+off it). A door that blocks the straight line (a shut one, or any with `passdoors` off) sends it over the mesh too,
+where the walk clicks the door, until the line is clear again; with `/nav option doors off` the doors are not looked
+at.
 
 `/stick [<distance>] [behind] [id <#>]`:
 

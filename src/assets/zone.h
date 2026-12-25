@@ -1,5 +1,8 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -52,6 +55,20 @@ struct Zone {
     // / 3 in terrain[m]) that draw_terrain[m]'s triangle t was cut from.
     std::vector<Mesh> draw_terrain;
     std::vector<std::vector<std::uint32_t>> draw_terrain_source;
+    // The smoothed ground again in coarser levels, for drawing it far away: levels 1 and 2 of draw_terrain's level 0.
+    static constexpr std::size_t kCoarseGround = 2;
+    struct GroundLevel {
+        std::vector<std::uint32_t> indices; // into draw_terrain[m].vertices
+        std::vector<std::uint32_t> source;  // per triangle, as draw_terrain_source
+        std::vector<MeshPart> parts;        // the same parts as draw_terrain[m]'s, in the same order
+    };
+    std::vector<std::array<GroundLevel, kCoarseGround>> draw_terrain_levels; // per mesh
+    // How far level 0 lies off each level, in units: the largest distance from a level 0 vertex to the level's surface
+    // over the same terrain triangle. Per mesh, then per terrain triangle of terrain[m].
+    std::vector<std::vector<std::array<float, kCoarseGround>>> draw_terrain_error;
+    // The four above were freed once the load had read them (release_drawn_ground): reading the drawn ground is
+    // then an error, never a silent return to `terrain`.
+    bool draw_terrain_released = false;
     std::vector<PointLight> lights;
     // Particle emitters the placed objects carry (classic zones: 0x34 clouds on
     // skeleton nodes, assets/wld_particles.h): the definitions, the first of a
@@ -117,6 +134,8 @@ bool is_revamped_zone_name(std::string_view name);
 // word from the server: a neighbour zone loaded ahead, the viewers). Whatever the test keeps (safe_point_test's
 // collision mesh) is the .eqg's: the caller keeps it only when the returned zone is from_eqg.
 using RevampedZoneTest = std::function<bool(const Zone&)>;
+// Whether load_zone's result for `name` depends on that test, so on what the server says of the zone.
+bool zone_needs_safe_point(const GameDir& game, std::string_view name);
 
 // The zone as the original picks it: EQG when <name>.eqg exists, else classic (with is_eqg_zone's and
 // is_revamped_zone_name's changes, and the RevampedZoneTest's choice between a revamped zone's two files).

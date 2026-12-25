@@ -8,6 +8,7 @@
 
 #include "app/graphics_apply.h"
 #include "core/config.h"
+#include "scratch_dir.h"
 
 using namespace hailstone;
 using app::GraphicsApply;
@@ -34,6 +35,33 @@ TEST_CASE("graphics apply: the settings the renderer is made with, from the conf
           app::restart_graphics(config("display.upscaler=fsr1\n"), 4));
 }
 
+TEST_CASE("graphics apply: a character's own rendering quality differs from what the renderer was made with") {
+    // The renderer is made at the login screen with hailstone.ini's settings; the rendering quality keys are the
+    // character's (the upscaler and MSAA are shared). ClientApp::use_character_settings makes it again with the
+    // character's when this says Ready, so Options' Apply is not left waiting for a change the player never made.
+    test::ScratchDir tmp("graphics_apply_character");
+    const auto char_path = tmp.path() / "character" / "hailstone.ini";
+    Config shared = config("display.msaa=4\ndisplay.upscaler=off\ndisplay.animation_lod=1\n");
+    const auto at_login = app::restart_graphics(shared, 4);
+    Config character;
+    character.set_int("display.animation_lod", 2);
+    character.set("display.upscaler", "fsr3"); // (shared: not the character's to set)
+    REQUIRE(character.save(char_path));
+    REQUIRE(shared.attach_character(char_path));
+    const auto in_world = app::restart_graphics(shared, 4);
+    CHECK(in_world.upscaler == at_login.upscaler);
+    CHECK(in_world.msaa == at_login.msaa);
+    CHECK(in_world.quality.animation_lod != at_login.quality.animation_lod);
+    CHECK(app::graphics_apply_state(at_login, in_world, false) == GraphicsApply::Ready);
+    // A character with hailstone.ini's quality: nothing to make again.
+    Config same = config("display.animation_lod=1\n");
+    Config plain;
+    REQUIRE(plain.save(tmp.path() / "plain" / "hailstone.ini"));
+    const auto before = app::restart_graphics(same, 4);
+    REQUIRE(same.attach_character(tmp.path() / "plain" / "hailstone.ini"));
+    CHECK(app::graphics_apply_state(before, app::restart_graphics(same, 4), false) == GraphicsApply::None);
+}
+
 TEST_CASE("graphics apply: what Apply can do") {
     const auto running = app::restart_graphics(config("display.msaa=4\n"), 4);
     CHECK(app::graphics_apply_state(running, running, false) == GraphicsApply::None);
@@ -56,6 +84,23 @@ TEST_CASE("graphics apply: what Apply can do") {
     // Safe graphics after lost devices: only a restart applies them.
     CHECK(app::graphics_apply_state(running, changed, true) == GraphicsApply::NeedsRestart);
     CHECK(app::graphics_apply_state(running, running, true) == GraphicsApply::None);
+}
+
+TEST_CASE("graphics apply: a renderer module applies what it takes, not ray-traced light or an upscaler add-on") {
+    const auto running = app::restart_graphics(config("display.msaa=4\ndisplay.upscaler=xess\n"), 4);
+    auto changed = running;
+    changed.ray_light = !changed.ray_light;
+    changed.provider = "fsr4";
+    CHECK(app::graphics_apply_state(running, changed, false) == GraphicsApply::Ready); // Vulkan's
+    CHECK(app::graphics_apply_state(app::portable_graphics(running), app::portable_graphics(changed), false) ==
+          GraphicsApply::None);
+    changed.msaa = 1;
+    CHECK(app::graphics_apply_state(app::portable_graphics(running), app::portable_graphics(changed), false) ==
+          GraphicsApply::Ready);
+    changed = running;
+    changed.quality.reflections = !changed.quality.reflections;
+    CHECK(app::graphics_apply_state(app::portable_graphics(running), app::portable_graphics(changed), false) ==
+          GraphicsApply::Ready);
 }
 
 TEST_CASE("graphics apply: changing only the provider is pending until Apply") {

@@ -17,6 +17,7 @@
 #include "app/client_app_internal.h"
 
 #include "app/customization_actor.h"
+#include "core/profile.h"
 #include "game/appearance.h"
 #include "game/player_customization.h"
 #include "game/spawn_heights.h"
@@ -37,13 +38,14 @@ game::Spawn* ClientApp::model_player() {
 }
 
 void ClientApp::load_pre_game_scene() {
+    const core::profile::Zone timed("character select scene");
     log::info("character select: loading the scene ({})", kCharSelectZone);
     load_zone(kCharSelectZone);
-    if (vk_.device_lost()) {
+    if (!display_.can_build_scene()) {
         loaded_zone_name_.clear(); // update_pre_game recreates the whole selection scene after recovery
         return;
     }
-    pre_game_loaded_ = zone_.has_value();
+    pre_game_loaded_ = zone_ != nullptr;
     // DoCharacterSelection: WorldData_SetTime(12, 0), the sun light, SetYon(2500), fog 150 .. 2500 in grey 200,
     // shadows off (the original's; the modern lighting keeps its own).
     game::ZoneFogInput fog;
@@ -63,9 +65,10 @@ void ClientApp::load_pre_game_scene() {
     time_type_ = 1;
     pre_game_saved_fov_ = camera_.fov_units;
     set_zone_sky_model(1);
-    if (vk_.device_lost()) return;
+    if (!display_.can_build_scene()) return;
     pre_game_world_.emplace();
     if (conn_) pre_game_world_->height_tables = conn_->world().height_tables;
+    if (portable_actors_) portable_actors_->poll_models(pre_game_world_->height_tables);
     pre_game_world_->old_model_scale = true; // 0xddfba4 stays 1 until the first OP_NewZone
     pre_game_world_->player_id = kModelPlayerId;
     game::Spawn m;
@@ -99,11 +102,15 @@ game::CCreateInputs ClientApp::ccreate_inputs_for(const game::Spawn& m, const ga
     game::CCreateInputs in;
     in.race = m.race;
     in.gender = m.gender;
-    if (actor_renderer_)
-        if (auto model = actor_renderer_->choose_model(m).model) {
-            in.new_style_model = model->eqg;
-            in.model_settings = model->luclin;
-        }
+    std::shared_ptr<const assets::CharacterModel> model;
+    if (actor_renderer_) model = actor_renderer_->choose_model(m).model;
+    else if (portable_actors_) {
+        if (auto choice = portable_actors_->request_model(m)) model = choice->model;
+    }
+    if (model) {
+        in.new_style_model = model->eqg;
+        in.model_settings = model->luclin;
+    }
     in.can_be_bald = game::can_be_bald(m.race, m.gender);
     in.heading = m.heading;
     in.size = m.heights.height;
@@ -127,9 +134,9 @@ void ClientApp::switch_model_player() {
     m->size = 0.0f;
     pre_game_world_->set_heights(*m);
     m->actor_made = false;
-    if (actor_renderer_)
+    if (actor_renderer_ || portable_actors_)
         pre_game_world_->make_actors([this](const game::Spawn& s) -> std::optional<game::WorldState::ActorModel> {
-            auto choice = actor_renderer_->choose_model(s);
+            auto choice = actor_renderer_ ? actor_renderer_->choose_model(s) : portable_actors_->inspect(s);
             return game::WorldState::ActorModel{choice.model && choice.model->find_bone("TUNIC_POINT_TRACK") >= 0,
                                                 choice.human_fallback};
         });
@@ -256,7 +263,7 @@ void ClientApp::update_pre_game(float dt) {
         // start_game, a new connection, tries again.
         if (pre_game_failed_) return;
         load_pre_game_scene();
-        if (vk_.device_lost()) return;
+        if (display_.device_lost()) return;
         if (!pre_game_loaded_) {
             pre_game_failed_ = true;
             return;
@@ -267,10 +274,11 @@ void ClientApp::update_pre_game(float dt) {
     // What the windows reach of the model (the creation window and the customization window dress it).
     ui_host_.model_player = m;
     ui_host_.char_create_look = &char_create_look_;
-    ui_host_.char_library = actor_renderer_ ? &actor_renderer_->library() : nullptr;
+    ui_host_.char_library = actor_renderer_ ? &actor_renderer_->library() : actor_library_.get();
     if (!ui_host_.model_for)
         ui_host_.model_for = [this](const game::Spawn& s) -> std::shared_ptr<const assets::CharacterModel> {
-            return actor_renderer_ ? actor_renderer_->choose_model(s).model : nullptr;
+            if (actor_renderer_) return actor_renderer_->choose_model(s).model;
+            return portable_actors_ ? portable_actors_->inspect(s).model : nullptr;
         };
     if (screen_ == Screen::Characters) {
         if (create_choice_ != std::array<std::uint32_t, 3>{}) {

@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 
+#include "core/gpu_memory.h"
 #include "render/vk_util.h"
 #include "render/scene_shader.h"
 
@@ -22,17 +24,19 @@ struct Push {
 };
 static_assert(sizeof(Push) <= 128);
 
-// The ring as the shaders take it, one instance.
+// The ring as the shaders take it, one instance (render::ring_instance).
 struct GpuRing {
     glm::vec4 feet;  // xyz the feet, w the radius
     glm::vec4 color; // linear-to-be display colour, alpha
     glm::vec4 shape; // x the half width, y the spin, z the facing, w the height range round the feet
     glm::vec4 cues;  // x the pulse, y the sweep, z the x-ray, w the glow
 };
+static_assert(sizeof(GpuRing) == sizeof(rhi::Ring));
 
 } // namespace
 
 TargetRingRenderer::TargetRingRenderer(VkContext& vk, const std::filesystem::path& shader_dir) : TargetRingRenderer(vk) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::Effects);
     for (std::size_t i = 0; i < instances_.size(); ++i) {
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bi.size = sizeof(GpuRing) * TargetRingBatch::kCapacity;
@@ -64,11 +68,8 @@ void TargetRingRenderer::draw(const FrameInfo& frame, const TargetRingView& view
     bool xray = false;
     for (const auto& ring : rings) {
         xray |= ring.xray > 0.0f;
-        // A slope under a large target needs more height. A cliff's foot or a lower floor uses the level ring.
-        const float band = 1.0f + 0.6f * ring.radius;
-        *instances++ = GpuRing{glm::vec4(ring.feet, ring.radius), ring.color,
-                               glm::vec4(ring.width, ring.spin, ring.facing, band),
-                               glm::vec4(ring.pulse, ring.flash, ring.xray, ring.glow)};
+        const rhi::Ring packed = ring_instance(ring); // the same as the Direct3D 12 module's
+        std::memcpy(instances++, &packed, sizeof(GpuRing));
     }
     vk_check(vmaFlushAllocation(vk_.allocator(), instances_[frame.frame_slot].allocation, 0, rings.size() * sizeof(GpuRing)),
              "flush target rings");

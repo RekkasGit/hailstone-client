@@ -14,9 +14,11 @@
 #include <utility>
 
 #include "core/log.h"
+#include "core/loop_wake.h"
 #include "core/path_utf8.h"
 #include "platform/private_file.h"
 #include "platform/process.h"
+#include "platform/thread_name.h"
 #include "platform/zmq_pubsub.h"
 
 namespace hailstone::net::actors {
@@ -259,6 +261,7 @@ void MeshNetwork::State::run(std::promise<std::string> started) {
                 while (incoming.size() > kMaxQueued) incoming.pop_front();
             }
             changed.notify_all();
+            if (options.wake) options.wake->notify();
         }
     } catch (const std::exception& e) {
         log::warn("actors: the network thread stopped: {}", e.what());
@@ -286,7 +289,10 @@ std::unique_ptr<MeshNetwork> MeshNetwork::open(MeshOptions options, std::string&
     }
     std::promise<std::string> started;
     auto result = started.get_future();
-    s.thread = std::thread([&s, p = std::move(started)]() mutable { s.run(std::move(p)); });
+    s.thread = std::thread([&s, p = std::move(started)]() mutable {
+        platform::name_thread("actor mesh");
+        s.run(std::move(p));
+    });
     error = result.get();
     if (!error.empty()) {
         s.thread.join();

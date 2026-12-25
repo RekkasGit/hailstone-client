@@ -16,6 +16,7 @@
 
 #include "app/addon_install.h"
 #include "app/autoexec.h"
+#include "app/plugin_consent_delay.h"
 #include "core/file_writer.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
@@ -136,6 +137,8 @@ struct Automation::Impl {
     fs::path class_names_dir; // the server folder the class names were given on (game/eq_names.h)
     char run_name[128] = {};
     std::chrono::steady_clock::time_point consent_checked{};
+    PluginConsentDelay consent_delay;
+    bool profiling = false;
     // The dev window's compiled plugins: NativePlugins::list() reads and hashes every plugin file and reads the
     // approvals file, so it is asked once a second (and at once after a button there), not every frame.
     std::vector<plugin::NativePlugins::Info> dev_plugins;
@@ -310,6 +313,11 @@ struct Automation::Impl {
     void consent_window();
 };
 
+void* Automation::plugin_imgui_context() const {
+    const Impl& m = *impl_;
+    return m.env.imgui_context ? m.env.imgui_context() : static_cast<void*>(ImGui::GetCurrentContext());
+}
+
 Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
     Impl& m = *impl_;
     m.env = std::move(env);
@@ -389,6 +397,9 @@ Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
     ce.set_door_target = [&m](std::optional<std::uint8_t> id) {
         if (net::GameConnection* c = m.conn()) c->set_door_target(id);
     };
+    ce.set_item_target = [&m](std::optional<std::uint32_t> id) {
+        if (net::GameConnection* c = m.conn()) c->set_item_target(id);
+    };
     ce.face = m.env.face;
     ce.look = m.env.look;
     ce.keypress = m.env.keypress;
@@ -412,6 +423,7 @@ Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
     if (m.env.actors_network && !m.env.data_dir.empty()) {
         net::actors::MeshOptions mesh;
         mesh.dir = m.env.data_dir / "actors";
+        mesh.wake = m.env.wake;
         std::string why;
         actor_network = net::actors::MeshNetwork::open(std::move(mesh), why);
         if (!actor_network) log::warn("actors: scripts reach only this client: {}", why);
@@ -438,6 +450,7 @@ Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
     // Scripts as plugins (mq/lua_hailstone.cpp): the same chain, UI bridge and packets as the compiled plugins.
     se.extensions = m.extensions.get();
     se.nameplates = &m.nameplates;
+    if (!m.env.data_dir.empty()) m.plugin_ui.load_settings(m.env.data_dir / "addon-settings.ini");
     se.ui = &m.plugin_ui;
     se.web = m.env.web;
     se.texture = m.env.script_texture;
@@ -486,7 +499,7 @@ Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
             else c->send_zone_packet(p);
         }
     };
-    ne.imgui_context = [] { return static_cast<void*>(ImGui::GetCurrentContext()); };
+    ne.imgui_context = [this] { return plugin_imgui_context(); };
     ne.extensions = m.extensions.get();
     ne.ui = &m.plugin_ui;
     ne.nameplates = &m.nameplates;
@@ -721,9 +734,12 @@ void Automation::Impl::consent_window() {
     ImGui::SetNextWindowBgAlpha(0.95f);
     bool open = true;
     const plugin::ConsentWording words = plugin::consent_wording(*prompt, server);
-    ImGui::Begin((words.title + ui::lua::kConsentWindowId).c_str(), &open,
-                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse);
+    const bool visible = ImGui::Begin((words.title + ui::lua::kConsentWindowId).c_str(), &open,
+                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
+                                          ImGuiWindowFlags_NoCollapse);
     ui::lua::guard_current_window();
+    const bool armed = visible &&
+                       consent_delay.armed(prompt->serial, ImGui::GetFrameCount(), std::chrono::steady_clock::now());
     ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
     ImGui::TextUnformatted(words.intro.c_str());
     ImGui::PopTextWrapPos();
@@ -737,9 +753,11 @@ void Automation::Impl::consent_window() {
     ImGui::TextDisabled("Your answer is kept for this server. The add-on list on the login screen can change it.");
     ImGui::PopTextWrapPos();
     const float em = ImGui::GetFontSize();
-    if (ImGui::Button("Allow", ImVec2(em * 7.0f, 0.0f))) plugins->answer_consent(true);
+    ImGui::BeginDisabled(!armed);
+    if (ImGui::Button("Allow", ImVec2(em * 7.0f, 0.0f)) && armed) plugins->answer_consent(true);
     ImGui::SameLine();
-    if (ImGui::Button("Don't allow", ImVec2(em * 7.0f, 0.0f))) plugins->answer_consent(false);
+    if (ImGui::Button("Don't allow", ImVec2(em * 7.0f, 0.0f)) && armed) plugins->answer_consent(false);
+    ImGui::EndDisabled();
     ImGui::End();
     if (!open) plugins->answer_consent(std::nullopt);
 }
@@ -762,6 +780,23 @@ void Automation::Impl::dev_window() {
         ImGui::Text("Your plugins: %s", r.player_plugin_caps ? plugin::caps_text(r.player_plugin_caps).c_str() : "not allowed");
         ImGui::Text("Your own models and zones in the server's assets: %s", r.player_assets ? "allowed" : "not used");
     }
+    const bool changed = ImGui::Checkbox("Profile callbacks", &profiling);
+    ImGui::SameLine();
+    const bool reset = ImGui::SmallButton("Reset timings");
+    if (changed || reset) {
+        plugins->profile_callbacks(profiling, reset);
+        scripts->profile_callbacks(profiling, reset);
+    }
+    if (profiling) ImGui::TextDisabled("Recording until unchecked. Times include nested calls.");
+    auto show_profile = [](const plugin::CallbackProfile& stats) {
+        if (stats.calls)
+            ImGui::TextDisabled("  %llu calls  %.1f us avg  %.1f us peak  %.2f ms total",
+                                static_cast<unsigned long long>(stats.calls),
+                                stats.total_us / static_cast<double>(stats.calls), stats.peak_us,
+                                stats.total_us / 1000.0);
+        if (stats.lua_bytes)
+            ImGui::TextDisabled("  Lua heap now  %.1f KiB", static_cast<double>(stats.lua_bytes) / 1024.0);
+    };
     if (ImGui::CollapsingHeader("Compiled plugins", ImGuiTreeNodeFlags_DefaultOpen)) {
         const auto now = std::chrono::steady_clock::now();
         // The folders are listed and the files hashed on the reader thread (core/file_writer.h) every second; the
@@ -791,6 +826,7 @@ void Automation::Impl::dev_window() {
             ImGui::Text("%s  [%s%s]", i.name.c_str(), i.loaded ? "loaded" : i.caps ? "allowed" : "not allowed",
                         i.server ? ", the server's" : "");
             ImGui::TextDisabled("  sha256 %s", i.sha256.c_str());
+            if (i.loaded) show_profile(plugins->callback_profile(i.name));
             if (i.asks) {
                 ImGui::TextDisabled("  from the server's folder: %s",
                                     i.consent == plugin::Consent::Allowed  ? "you allowed it"
@@ -825,6 +861,7 @@ void Automation::Impl::dev_window() {
             ImGui::SameLine();
             ImGui::Text("%s  [%s]  %s", i.name.c_str(), i.status.c_str(), plugin::caps_text(i.caps).c_str());
             ImGui::TextDisabled("  sha256 %s", i.sha256.c_str());
+            show_profile(scripts->callback_profile(i.name));
             ImGui::PopID();
         }
         std::string folders;

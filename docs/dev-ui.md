@@ -288,6 +288,26 @@ full output resolution. Input and immediate interactions can refresh sooner. The
 and other live overlays continue at their usual cadence. Login, loading, and modal dialogs can redraw every frame.
 The setting is independent of the game frame cap, VSync, and render scale.
 
+With a frame cap, in play, a frame runs its update and UI work first and waits for its deadline before it records and
+presents (`work_before_wait` in `app/frame_pace.h`). A frame that repaints the HUD takes longer than one that shows the
+kept image, and that extra work fits before the deadline, so the frame presents on it like the others. The wait sits
+just before `display_.frame`, so no image is held while the loop sleeps. Recording and submitting still run after the
+deadline. The game clock takes the deadline as the frame's time on these frames (`frame_tick`), so game time stays on
+the grid. The HUD's timed repaints (`RedrawIn`, a plugin's refresh request) are judged at the later of the deadline
+and the real now.
+Not in play (login and loading screens, a background or minimised window) and without a cap, the wait comes
+first. `display.wait_first = 1` in `hailstone.ini` keeps the wait first in play too, to compare the two orders; it is
+read every frame. A frame whose work runs past its deadline presents late, and the next deadline is not moved back to
+make up for it.
+
+The Direct3D 12 module keeps the HUD the same way (`rhi::Hud`, with `rhi::kCachesHud`): on a frame that repaints it,
+the UI's draws (`ui::ImGuiLayer::render` with `cached`) come between the live overlays' (the world's under them, the
+foreground over them), and the module draws them into an image of its own and lays it over the window with the Vulkan
+renderer's `hud_cache.frag`; on the others only the live overlays come, and it lays the kept image over again. The host
+(`render::Renderer::hud_cache_valid`) counts the image good from a repaint until a new device, a frame not drawn, a
+change of size or an invalidate; a frame asking to reuse it then shows no HUD and the next repaints. OpenGL draws the
+whole UI every frame.
+
 If a window drew with an old font atlas page during an atlas repack, its draw list cannot be kept for the next
 refresh. The Vulkan backend also skips individual draws whose texture has been retired or has an invalid handle,
 while continuing to draw the rest of the HUD.
@@ -428,6 +448,10 @@ it is kept.
   For anything else that changes with the clock, read `ui.Clock()` and say when what you drew from it next changes
   with `ui.RedrawIn(seconds)` (`0` for every refresh, while a fade or animation runs). Read a clock only while
   something actually moves.
+- An add-on's window that calls its script (`hs.Plugin("<script>").<name>()`) draws on every refresh, unless the script
+  registered the function with a `keep` (`hailstone.ui_function(name, fn, { keep = 0.25 })`): then the window may be kept
+  that many seconds. Give the window a small function with only what it draws. A nil answer is never kept: answer
+  `false`. Under the mouse the window draws live, so a click shows at once.
 - A value several windows share within a frame (a list read once for all of them) goes through
   `ui.FrameShared(key, build)` (Modern: `lib/frame_shared.lua`): the reads `build` made are carried with the value
   to every window given it. The first successful build wins. Each new UI frame drops the previous results,
@@ -545,7 +569,7 @@ CONTRIBUTING.md link here. With the HUD cached, a window is kept between its inp
 - Read the window's `KB/frame` and section time under **Frame sections** in [`/perf`](#the-performance-window), or sample
   `LuaUi::allocated_bytes()` over repeated draws in a headless UI test. `KB/frame` measures Lua allocation only: profile
   native allocations where the C++ path changes, and use `--bench` for p95 and p99 frame time when a change can affect
-  FPS. Check `Lua GC major` separately when looking into pauses.
+  FPS. Check `Lua GC step` and `Lua GC major` separately when looking into pauses.
 - For especially hot windows, add a focused allocation regression test when the window can be drawn deterministically
   ([`tests/lua_gc_test.cpp`](../tests/lua_gc_test.cpp)). Draw the real window through its pack, warm it, clear the
   counters and sample a fixed number of frames. Confirm that the intended window drew and assert a Lua allocation budget.
@@ -559,6 +583,47 @@ CONTRIBUTING.md link here. With the HUD cached, a window is kept between its inp
 
 Reviewers check these numbers before approving. A blocked measurement stays open for the maintainer to settle before
 merge.
+
+### Windows and headless boxes
+
+While a headless box is shown (docs/research/headless-boxes.md, "Which windows are the box's"), the box owns every
+window of the modern pack but the display's few: the map and minimap with their parts, the compass and the zone
+guide, chat, Video Modes and Load Skin, the windows that need its renderer or screen, and the screens before the
+world (`kDisplayPackWindows` in `src/app/box_windows.h`). A box window opens one of those by asking the display
+(`net::box::DisplayRequest`: the box's EQ menu's Map or Box Set row): the box counts the display's windows
+(`kDisplayScreens`) as drawn, so its menus offer them, and `UiApi::show`, `hs.ShowWindow` and a display key run from
+the box go to the display. The box runs its windows against the character's real state with the same `hs.*` API, and
+the display draws them from the box's frames. Most window work needs nothing for this: a new window is the box's and
+just works. What does need a thought:
+
+- **A new UiHost field.** The box fills its own UiHost (`BoxLogin::update_ui_host` and `set_ui_host_hooks` in
+  `src/app/box_app.cpp`). A field the window sets is set there too, or listed in `tools/data/box_ui_host.txt`
+  (`display`: only the display's own windows read it; `gap`: a box window reads it and the box lacks it, with a
+  docs/todo.md item). A box window reading an unset field does nothing, without an error (the Chat Window Manager drew
+  nothing for want of `chat`). `tools/check_box_ui.py` (CI) fails on an unlisted one.
+- **A window that should be the display's** (rare: a view of the world, or one that needs the renderer): list its
+  `ui.window` name, not its title, in `kDisplayPackWindows`, and its stock screen in `kDisplayScreens`. Every
+  name listed must be a window of the pack (`tests/box_windows_test.cpp`: the network bar was once listed by its title
+  and so ran in the box). An action of such a window on the character reaches the box through a UiHost hook the
+  display sets while a box is shown (`run_command`, `submit_chat`, `box_target`, `walk_to`).
+- **A menu built as a plain window.** ImGui's popups, menus and tooltips from a box window are drawn over the
+  display's windows. A pack menu that is a plain window (Game Menus' `##gamemenu<n>`) is named in `box_top_window`, or
+  it is drawn under the display's windows it opens over.
+- **Options.** `hs.Option`, `hs.SetOption` and `hs.OptionChoices` work in a box window: the character's options
+  are the box's, the machine's the display's, mirrored for the box (`app/box_options.h`). A new option needs nothing
+  more; a new hook that plays, draws or saves something on the display (as the sound test does) is a request
+  (`DisplayRequestKind`).
+- **Settings.** The character's settings (`LuaUi::character_setting`: window places, item marks, tracked tasks) are
+  the box's. A pack-wide setting a box window sets goes to the display, which owns the pack's file and saves it
+  (`LuaUi::send_shared_settings`, `DisplayRequestKind::SetPackSetting`). With no display to send it to, it is kept
+  for the run only, and the box says so once per key on its console (`box: a window set the pack-wide setting ...`).
+- **Pictures and the renderer.** A box names the pictures it draws and the display loads them (`ui/texture_names.h`):
+  game files, UI files and picture paths. A new kind of picture source needs a name the display can resolve.
+- **Other packs.** The lists are the modern pack's. With another pack the display draws all of its own windows while
+  a box is shown.
+
+To try a window with a box: the mock server program (tests/mock_server/README.md) and a box set of one, the box shown
+on the display; the box's console says which of its windows open and close.
 
 ### Modern look and palettes
 
@@ -806,7 +871,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
     A chronological log preserves the chat history file order. Per-tab sequence indexes let incremental
     reads skip unrelated history. Unrouted messages are bounded separately at 32000 lines between reads.
   - A tell window flashes once when another player's tell comes in (`hs.ChatWindows`' `tellsIn`).
-  - A window reads only the lines since its version (`hs.ChatText(slot, version, names, stamps, true)`), and everything again (`reset`) when its lines changed otherwise. Line wrap and height are cached until the width or font change. A word wider than the output (a long name or a run with no space) is broken where the row ends, at a character's start, as ImGui's own wrapped text breaks it.
+  - A window reads only the lines since its version (`hs.ChatText(slot, version, names, stamps, true)`), and everything again (`reset`) when its lines changed otherwise. Line wrap and height are cached until the width or font change, and a line's parse is kept by its text (a tab shown again is not parsed again; the cache is emptied past 3000 parses). A tab whose lines are not measured yet is drawn in one frame: `ui.TextRows` counts each line's rows as the wrap would, a line out of sight takes its rows times one row step as its height, and only the lines in sight are wrapped and drawn. The output's scroll bar is decided before its child begins, from the heights known so far (a line not measured counts one row: the row step once it is known for the key, else the caller's estimate). Known gaps: a switch's own frame still draws at the previous scroll position (ImGui applies a scroll change at the end of the frame), and a tab whose wrapped rows outnumber its lines can show its scroll bar a frame late. A word wider than the output (a long name or a run with no space) is broken where the row ends, at a character's start, as ImGui's own wrapped text breaks it.
 
 - **InventoryWindow**: the worn grid, numbers by EQType, carried slots, coins. The **Change Appearance** icon beside the character header opens the appearance editor. **Dye** opens the Armor Dye window. Testing: `test.inv.page=character|stats|bandolier|currency`.
   - An item or coin dropped between the worn slots goes to `IW_CharacterView`: CInventoryWnd::HandleLButtonUp's auto-equip (eqstr 5290 when it stays), or the coin back to the purse.
@@ -822,6 +887,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   - right click: Find a path here (`hs.FindMapLocation`), the cursor's /loc and distance; Edit opens the map toolbar;
   - the side panel's Find page is Hailstone's Find window (`app/lua_ui_find.cpp`, docs/navigation.md "Find"); its NPCs button marks the listed NPCs on the map.
   - `/mapfilter` draws MQ2Map-style spawn and ground marks directly in the shared C++ map view, on the large map and minimap; there are no pack-owned filter controls.
+  - The places of mobs, corpses and ground objects on every map are looked up every 0.25 seconds (`kMapLook`, `app/lua_ui_map.cpp` `map_markers`), at once after a new target, filter, layer, zone or server policy. In between the marks move with the map. You, your group and the target line's start move at every draw, and what the server hides goes at the next draw.
 
 - **Pack1..10, BankPack1..24, SharedBankPack1..2** (`bags.lua`): one window per bag slot (Pack<n> is general slot 22 + n, BankPack<n> bank slot n - 1, SharedBankPack<n> shared bank slot n - 1), so a bag always opens in its slot's window, with the place, size and Esc setting it was left with; a larger bank needs only longer lists. A bag whose slot is picked up or swapped for another bag closes. Rows of up to five. Resizable (Hailstone's): a set size (`hud.size.Bag<n>`) fits as many slots to a row as its width holds.
 
@@ -1368,6 +1434,11 @@ sliders, and Accept uses the selected color as the brush.
 
 #### `lua_ui_itemdisplay.cpp`
 
+Modern and Gamepad load `lib/item_extensions.lua` from their item displays.
+The [item add-on sections](ui-api.md#item-add-ons) combine custom controls from the UI registry
+and owner-labelled text and commands from the plugin bridge. The packs share registration metadata
+across open item displays for one frame. They read each displayed item separately when a section is in use.
+
 ItemDisplayWindow (.. #6) over `game/item_display.h`, pieces placed where the game places them (`hs.ChildRect`, relative to the parent).
 
 - **Show Item ID** adds the item's numeric ID to the end of its description. The option is on by default and updates
@@ -1496,10 +1567,12 @@ Clicking empty map space clears the selection. Dragging still pans the map.
 
 **Auto Z** is a client extension beside the original's height filter (which hides).
 
-- Lines, labels and plugin marks more than `AutoZAbove` above or `AutoZBelow` below the feet (each 1..1000, default 30) fade, to 15% at three times that range. A line spanning the feet stays whole.
+- Lines, labels and marks more than `AutoZAbove` above or `AutoZBelow` below the feet (each 1..1000, default 30) fade to 15% at three times that range by default.
+- **Hide outside range** hides them as soon as they leave the range, including their hover and click targets. Lines that touch or cross the range stay whole. Changing floors keeps the same map scale. A label edit or line colour change skips marks that became hidden while the dialog was open.
 - It applies to MapViewWnd, `hs.DrawMinimap` and `hs.DrawZoneMap`.
 - `on, above, below = hs.MapAutoZ([on [, above [, below]]])` (`above` alone sets both). Kept as `AutoZ` / `AutoZAbove` / `AutoZBelow` in `[MapViewWnd]`; an older single `AutoZRange` is read as both.
-- The stock layout has no button for it; the modern map (arrow beside Auto Z) and minimap (frame menu) have range sliders.
+- `hide = hs.MapAutoZHide([hide])` saves the choice as `AutoZHide` in the same section. Turning Auto Z off shows every height allowed by the original filter and keeps the choice for next time.
+- Modern has the checkbox and range sliders under the arrow beside Auto Z and in the minimap's Alt+right-click menu. Gamepad has the checkbox beside Map Pack. The stock layout has no Auto Z button.
 
 **Map overlays.** `hs.UI.map.RegisterOverlay` (`app/lua_ui_map_overlay.cpp`) is the client-owned drawing layer of
 `hs.DrawZoneMap` and `hs.DrawMinimap`: the callbacks run at the end of each drawn view, after the client's own lines,
@@ -1568,7 +1641,8 @@ when they arrive. The player can type a name while waiting. Create requires 4 to
   - **Box set** (both packs; `view.boxSets`, `hs.LoginDo("box...")`, docs/layout.md "Box sets"): a server keeps named
     sets, picked from a combo (New, rename, copy, export to the clipboard, import, delete). Modern's card has four tabs:
     - *Characters*: the set's accounts in order with what each plays (a character, or character select), a tag, whether
-      it is on and starts minimized. Search, a tag filter, a selection that turns several rows on or off, tags or
+      it is on and starts minimized, and whether it starts as a box (no window: `hailstone_box`, from the row's
+      right click; its pill says "box"). Search, a tag filter, a selection that turns several rows on or off, tags or
       minimizes them, a right click moves a row, and which ones are online already (another Hailstone window
       plays them on this computer). *New account* (`hs.LoginDo("boxAccountNew", ...)`, `ui::box_add_account`) adds
       an account and the character it plays without logging in: the username, the password (kept in the keyring;
@@ -1582,7 +1656,8 @@ when they arrive. The player can type a name while waiting. Create requires 4 to
       characters out. The Gamepad pack has it as a page under the Box set page.
     - *Options*: start spacing, either *Wait until ready* (start the next window once fewer than `max_loading` are
       still logging in or entering the world; a window slower than three minutes stops holding the queue) or a fixed
-      delay in seconds; whether this window plays the first account;
+      delay in seconds; whether this window plays the first account that is not a box (an entry ticked Box always
+      starts as one; with only boxes ticked this window stays the launcher and shows them);
       the started windows' background frame rate; start a crashed window again (three times at most); and open the
       in-game Box Set window.
     - *Copy settings*: one character's window layout, hot buttons and socials, chat, options, client settings and Lua
@@ -1603,6 +1678,8 @@ when they arrive. The player can type a name while waiting. Create requires 4 to
     entering the world, in the world, at the login screen, closed, crashed), Focus, Close, Skip and Start again, with
     Stop (start no more) and Close all. It shows on the Playing tab and in BoxLaunchWnd (the EQ menu's Box Set row),
     which opens by itself in the world while windows still wait. Started windows open without taking the focus.
+    BoxLaunchWnd has two tabs (two pages, LB / RB, on the Gamepad interface): **Logged in characters**, the launch,
+    first while there is one, and **Start characters**, the sets below; Start moves to the first.
   - **Starting from the world** (`hs.BoxSets`, `hs.BoxSetsDo`): BoxLaunchWnd also lists the server's box sets. Pick
     one (it opens on the set holding this window's account) and tick its characters, then Start launches the ticked
     ones, each in a window of its own, with the set's pacing, grid, background frame rate and relaunch. The ticks
@@ -1704,7 +1781,7 @@ The info panel, spawn list and "Lua UI" control window are off unless `ui.dev_wi
 
 Ctrl+Shift+P, `/perf`, or `ui.perf_window=1`. It shows frame times, the main loop's phases (60-frame average beside the slowest of the last 300), renderer counts, memory and traffic.
 
-The graph, percentiles and phases measure main-loop updates. Skipped draws still contribute elapsed time.
+The graph, percentiles and phases measure main-loop updates. A frame runs Sleep (the `--max-fps` wait), Update, UI, Prepare (the setup before drawing: sky clock, pre-game, environment, weather, audio, particles, fog and light, haze, previews), Wait (the frame-in-flight fence and the swapchain image, inside `Display::frame`), Record and Present; a phase marked more than once adds up. Skipped draws still contribute elapsed time.
 Rendered FPS counts submitted frames. Displayed FPS counts images accepted for presentation, including repeats
 and generated images, independently of the real image's result. It cannot measure when a monitor shows a pixel.
 The developer HUD and bug reports use the rate of real images accepted for presentation.
@@ -1714,9 +1791,21 @@ submissions with an accepted in-between image, repeats at cuts and camera snaps,
 image count, pacing waits and GPU time where available. The GPU pass, frame generation and FSR 3 timers all
 account for wrap at the queue's timestamp bit count.
 
-**Log hitches** (`ui.perf_log_hitches=1`) logs every frame over 2.5 times the typical frame time (20 ms at least) as `perf: hitch ...`, phases longest first, then sections of 1 ms or more (`; in it: ...`). The typical frame time is a running average of the frames that were not hitches; after 30 hitches in a row it starts again from the latest frame, so a lasting drop in frame rate (a heavier zone, a slower power state) is not logged as a hitch every frame.
+**Log hitches** (`ui.perf_log_hitches=1`) logs every frame of 1.5 times the typical frame time or more (10 ms at least: at 144 Hz a frame that misses one refresh is a stutter) as `perf: hitch ...`, phases longest first, then sections of 1 ms or more (`; in it: ...`). The typical frame time is a running average of the frames that were not hitches; after 30 hitches in a row it starts again from the latest frame, so a lasting drop in frame rate (a heavier zone, a slower power state) is not logged as a hitch every frame. The wait of a frame held back in the background (`display.background_fps`) or minimised does not count, and such frames stay out of the typical time; one whose work alone (or a late wake) takes longer than that cap allows, and is a hitch by the rule above, is still logged.
 
-**Frame sections** are laps marked by the main loop and `LuaUi::frame` (`core/frame_sections.h`): the Update, UI and Record phases' main calls (Update: connection, automation, world objects, player, spawn smoothing), the Record phase's cover and water maps, each Lua window and the map views' parts, the script scan and Lua GC. The "Frame sections" table shows each one's 60-frame average and slowest frame, with a filter (`app::SectionAverages`).
+**Frame sections** are laps marked by the main loop and `LuaUi::frame` (`core/frame_sections.h`): the Update, UI, Prepare and Record phases' main calls (Update: connection, automation, world objects, player, spawn smoothing; Prepare: the sky clock, pre-game, sky hour and environment, weather, audio, fire lights, particles, actor emitters, fog and view, scene light and haze, view area and previews), the Record phase's cover and water maps and the scene's parts (the same names with Vulkan and Direct3D 12 where they do the same work: "sky", "zone draw", "actors draw", "flora draw", "scene other"; "ImGui render" is the UI's alone), the grass work (grass tiles, grass plants, grass upload, grass draw), each Lua window and the map views' parts, the script scan and Lua GC. The "Frame sections" table shows each one's 60-frame average and slowest frame, with a filter (`app::SectionAverages`).
+
+`/debug_perfdump` writes all of it to the log in one go (`app/perf_ui.h` `perf_report_lines`), to compare runs or renderers: the renderer, zone and spawns, the frame rate with its 1% low and the frame times' median, p99 and slowest, each phase's average and slowest ("other" the time no phase took), every frame section by average with its slowest frame and the frames it ran in, and the GPU's passes when timed. The window keeps its history while closed (unless paused), so it need not be open. With a renderer module (Direct3D 12) it adds the module's presents since the last dump, however long ago, as a frame-rate overlay counts them (`render::Renderer::take_present_stats`): the rate and 1% low of the intervals between presents, their p99 and slowest, how many took 10 ms or more, and the frames DXGI showed for more than one refresh, then the slowest presents with where the module's submit spent each one's time (waiting for the GPU, preparing, recording, executing and presenting, the GPU frame, the refreshes it stayed up).
+
+`/debug_framedump` writes the next frame as the Direct3D 12 module drew it, for a renderer bug a screenshot cannot explain, under `<data>/debug/framedump-<time>/` (`render::Renderer::dump_next_frame`, `rhi::FrameDump`). `frame.txt` holds the zone, the camera and the frame's terms (its far plane, the scene's size and the shaders' screen terms), then the module's log: the frame's sizes and where each pass goes among the draws, every zone run (its range, pass, culling, indices, mode, flags and alpha test), every scene draw, each hook as it ran (the draw it ran at, its items and the command list it started in), where each depth image was read, and how many command lists ran. Each image is a `.f32` file of little-endian floats, rows top first, its size on its `image` line: the depth just before the zone's water copies, the copy the water reads (reverse Z), the depth just before the water, and the depth at the end of the scene. The module waits for the GPU for that frame.
+
+`/debug_zone_light on|off|auto` (temporary) forces Coarse Lamp Light's pass on or off wherever it can run, with either renderer (`render::ZoneLightForce`, `ZoneLightSwitch::force`), in place of its choice by the lamp light in view (`zone_light_pays`, docs/graphics.md "The zone's light pass"); `auto` gives the choice back. With the camera still it shows whether the pass would pay in a view where it stays off, the thresholds having been measured with Vulkan.
+
+`/debug_gpu_skip pass ...` (temporary) leaves the named passes of the Direct3D 12 module out of every frame from then on (`rhi::Frame::skip`, `render::Renderer::gpu_skip_names`: the characters in the scene, their sun shadows and reflection, the sky and its clouds, the zone, objects, flora and particles, all sun shadows, the whole reflection), each name switching its pass off or on again and `off` drawing them all. With the camera still it shows what each pass costs in the GPU's power, which the performance window's times do not.
+
+`/debug_perf_gather` (`app/perf_gather.h`) runs a list of steps one after another: each a change of the Options window's display settings (`ClientApp::set_display_option`, the quality choices with Apply) or, with the Direct3D 12 module, passes left out (`rhi::Frame::skip`). Each step starts from the settings the run began with, settles (4 s; 10 s where Apply made the renderer again) and is measured for 6 s: the frame times, the GPU passes (timed while the run lasts, as with the performance window open) and the card's power, clock and load from `platform::GpuPowerMonitor` (AMD's ADLX on Windows, `third_party/adlx`, from the driver's `amdadlx64.dll`; amdgpu's `hwmon` files on Linux; other cards report none), read about ten times a second on a thread of its own. At the end, or on `/debug_perf_gather stop`, leaving the world or closing the game, every option is set back through the Options window's path and its settings entry written back exactly as it was (or removed where it was unset). The report is a table of every step against the first (the board's watts and their difference, the chip's, the clock and the load) and each step's passes, in the log (`perf_gather:`) and in `<data>/debug/perf-gather-<renderer>-<time>.txt`, so a run with each renderer in the same place compares row by row.
+
+`/debug_timeday 14` (or `6:30`, a 24-hour time) draws the light and sky at that hour, to test the sun, its shadows and its glint on water at any time of day; `/debug_timeday off` (or no argument) goes back to the game's hour. Only the drawing changes: the game's clock, `/time`, the music and anything a script reads keep the server's time (`game::parse_sky_hour`, applied after a zone's own lighting hour).
 
 Plugins and scripts have rows of their own. Each native plugin's pulse hooks (its `OnPulse` among them) are "Plugin <name> pulse", and its `OnUpdateImGui` and ImGui hooks are "Plugin <name> imgui". A Lua script's resume is "Script <name> pulse", and its `mq.imgui` windows are "Script <name> imgui". The client's own pulse hooks are "Hooks <owner> pulse". A plugin can time its own parts beneath its rows (the SDK's `frame_section`, docs/plugins.md "Timing a plugin's parts"): HSMono gives each C# script's `OnPulse` and `OnUpdateImGui` as "Plugin HSMono/<script> pulse" and "... imgui", only in the frames the script was called (not while `mq_Delay` holds it). The pulse rows are inside "automation", and the imgui rows inside "plugins and scripts imgui". Work a plugin does on its own threads is not counted.
 
@@ -1728,7 +1817,9 @@ Besides the average over every frame, the table gives "per run", the average in 
 - The table is rebuilt twice a second (`app::kSectionsRefresh`) and on a filter change, drawing only rows in view: rebuilding every frame cost the time it measured.
 - Sections nest: "Lua UI frame" holds every "Lua window ..." row.
 - The Minimap's row includes "map marker collection", "map view lines", and "map filter geometry". The line
-  draw keeps a nearby candidate list until the view moves beyond its margin or the map lines change.
+  draw keeps a nearby candidate list until the view moves beyond its margin or the map lines change. The marker
+  collection goes over every spawn four times a second; in between it reads the group and, with a server plugin's map
+  hooks, asks about the marked spawns again. A cached minimap draws again when that look is due (`note_redraw_in`).
 - "KB/frame" is what the Lua state allocated in "Lua UI frame" and each window (`LuaUi::allocated_bytes`; `core::frame_sections::add_bytes`): the collector's future work. Short strings (40 bytes or less) are interned and free on reuse; per-frame tables, closures and long strings are what it counts.
 - The Actors row counts instances not posed this frame.
 
@@ -1744,7 +1835,7 @@ asking for a repaint for its next update, so having it open does not keep the HU
 requests show as timed requests, about two a second. **Update every refresh** draws it every time instead.
 `/debug_hudstats` prints the same, once, in chat and the log, and draws nothing: the clean measure.
 
-**GPU passes.** The "GPU passes" table shows each pass's time, averaged the same way, with the total: sun cascades, cover and water maps, light cubes, sky, zone, objects, characters, translucent, AO, bloom, post, UI and frame generation.
+**GPU passes.** The "GPU passes" table shows each pass's time, averaged the same way, with the total: sun cascades, cover and water maps, light cubes, sky, zone, objects, characters, translucent, AO, bloom, post, UI and frame generation. With the Direct3D 12 renderer the module times its own passes the same way (`rhi::GpuPasses`, `Frame::gpu_passes`, while the window is open), named as Vulkan's where the work is the same ("sun shadows", "zone", "actors", "flora", "ambient occlusion", "bloom", "UI") and by its own where it differs: "reflection", "scene draws" (the frame's `rhi::Draw`s between the module's own passes), "water, translucent draws", "temporal resolve" and "post (sun shafts, fog, grade)", which marches the shafts and the zone's fog over the full-size depth. `/debug_perfdump` writes them under "GPU passes" while the window is open, with either renderer.
 
 - Each is timed between `VkContext::gpu_mark` timestamps (`render/gpu_timer.h`), written only while the window is open and read back a frame or two late, so nothing waits on the GPU.
 - With `display.parallel_record` each mark in the scene is a timestamp in a secondary buffer of its own, executed between the draws before and after it, so the scene keeps its per-pass rows. "opaque resolve, copies" is the translucent split's resolve and copies; "scene end (resolve)" the scene's last resolve.
@@ -1755,7 +1846,8 @@ requests show as timed requests, about two a second. **Update every refresh** dr
   viewer at once, the client as a closed window does (`/camp desktop`, so the server keeps no link-dead character for
   the next login; it quits regardless 60 s later). With
   `--no-vsync` the client presents unthrottled for that run too. `tools/perf_track.py` runs it each night (docs/ci.md
-  "Nightly performance").
+  "Nightly performance"). The viewer also logs `bench-section:` for each main-thread frame section over the timed
+  frames (`mean_ms=`, `name=`), largest mean first; without `--bench` it logs no sections.
 - A frame's time is from the return of one real frame's `vkQueuePresentKHR` to the next (`app::PresentInterval`),
   what reaches the display: a frame cap's sleep, a wait for a swapchain image and a wait inside the present count in
   the frame they held back. Under a cap a late frame shows as a long frame; it used to be timed from after the cap's
@@ -1776,13 +1868,140 @@ requests show as timed requests, about two a second. **Update every refresh** dr
   preparation, depth tile construction and draw command generation.
 - The client's `bench-crowd:` line averages zone spawns, actor instances supplied to the renderer before pose
   culling and actor draw calls over the same settled frames. None of these counts measures visible players.
+  It ends with the characters and draws left out behind the zone, and the share of frames that tested for them
+  (docs/graphics.md, "Hidden characters").
+
+#### A Tracy build
+
+For one timeline of the frames, the client's sections, the worker threads' jobs and the GPU's passes, build the client
+with the [Tracy](https://github.com/wolfpld/tracy) profiler in it:
+
+```sh
+cmake -S . -B build-tracy -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DHAILSTONE_TRACY=ON && cmake --build build-tracy
+```
+
+Give it a build folder of its own, as here: the option stays on in a folder once set, and `tools/premerge.sh` refuses
+such a folder, since what ships is built without it.
+
+Build it optimized (`RelWithDebInfo` or `Release`): without a build type CMake optimizes nothing, and the times mean
+little.
+
+Then start the client or the zone viewer, and connect Tracy's viewer to `127.0.0.1`, or record to a file:
+
+```sh
+tracy-capture -a 127.0.0.1 -o hailstone.tracy -s 30     # 30 seconds
+tracy-csvexport hailstone.tracy                         # each zone's count, mean, least and most; -g: the GPU's
+tracy-csvexport -F -S hailstone.tracy                   # the frames' figures, once more for each section
+```
+
+A build records only while a viewer is connected, so the first moments are missed even by one that waits already. To
+record the start whole, let the client wait for the viewer, here 20 seconds at most (60 is the most):
+
+```sh
+HAILSTONE_TRACY_WAIT=20 build-tracy/hailstone/hailstone
+```
+
+The viewer and the command line tools must be **version 0.15.1**, the version `cmake/Dependencies.cmake` pins; another
+one refuses the connection. A second client on the computer takes the next port (8087; `-p 8087`).
+
+**Never share such a build.** Any program on the computer can connect to it and read what it does. The option is off
+by default, releases are built with it off, and a build with it on says so at the top of its log. With it off nothing
+of Tracy is downloaded or in the binaries (`tests/profile_test.cpp` looks).
+
+What the timeline shows:
+
+- **Frames**: the main loop's, as the performance window counts them.
+- **Zones**: `core::frame_sections::Timed` (scripts' and plugins' pulses), the waits for the GPU and the display
+  (`vkWaitForFences (frame)`, `vkAcquireNextImageKHR`), the submit, and the larger parts of drawing (`zone draw`,
+  `actors prepare`, `shadow maps`). With Direct3D 12 and OpenGL `module frame`: a renderer module has no zones of
+  its own. Direct3D 12 also has `module wait for frame`, and the parts of its frame as plots (`module record` and the
+  others).
+- **The load of a zone**: `zone load` and the steps in it (`zone files`, `smooth ground`, the zone renderer's, `navmesh`,
+  `zone flora`, `sky` and more); the workers' `collision`; and what a character or an object waits for (`character
+  dress`, `object textures`).
+- **A new look put up in play**: `new look`, in it `character texture on the spot` (a texture that has to be read there
+  and then; in it `character file` and `decode texture`), `mip levels`, `upload texture` and `upload buffer`. The same
+  names on the threads that prepare a look; `character textures again` is a look that went back to one for textures it
+  missed. The plot `looks waiting for a texture` counts, each frame, the finished looks held back because another job is
+  reading a texture of theirs.
+- **Packets from the server**: each one's handling as `packet <kind>`, with the plugins' hooks on it. The names are
+  those of `net/opcodes_rof2.inc`; one that is not there, such as Hailstone's own, is `packet of another kind`. Never
+  what is in it.
+- **Sections**, stretches of many frames that the viewer's statistics, its comparison of two traces and
+  `tracy-csvexport -F -S` can be limited to. Two kinds, which overlap:
+  - *Where the player is* (`app/play_stage.h`): `login` (the login screens and the connecting up to character select,
+    also after a camp), `character select` (creation too), `loading` (from the moment a character enters or leaves a
+    zone until the loading screen goes) and `zone <short name>`. The zone viewer has its zone, and
+    `loading` when Tracy was connected before the load (`HAILSTONE_TRACY_WAIT`).
+  - *Waiting for the server*: each `wait: ...` (`net::server_wait`). The client works meanwhile too: what it did is in
+    the zones below it.
+
+  A section begins just after a frame does, so the frame in which it ends counts for both. Its exact length is in a
+  message at its end (`tracy-csvexport -m`). A viewer that connects halfway gets the section from that moment on, and
+  one still open when the capture stops runs to its end. No section names a character or a server.
+- **The start**: `client start`, `start add-ons`, `add-ons changed`, `add-on lists`, `scan Lua folder`, `load Lua
+  script` and `character select scene`.
+- **Jobs**: on each worker `parallel loop`, `background task` and the scene's recording jobs under their pass's name,
+  and on the job threads (`flora growth`, `appearances`) each job. Threads have their names.
+- **Plots**: every frame section, one point each time it is timed (`frame_sections::add`, which `Timed` and `Lap` call).
+- **Laps** (`frame_sections::Lap`, the stretches of Update, UI, Prepare and Record) are zones too, under the section's
+  name. The zone needs its name at the start, so the code tells it there (`Lap::mark(name, next)`, `Lap::begin`); the
+  section's time runs from mark to mark as ever, so where a condition decides what comes next a zone can be a little
+  shorter than its plot. The client's `zone draw` and `flora draw` sections are the renderer's own zones of that name.
+- **Uploads to the GPU**: `upload texture` (in it `mip levels`, `image memory` and `upload staging`), `upload buffer` and
+  `upload submit`, and the plot `uploaded a frame`.
+- **Waits for a lock**, only when another thread had it: `wait for the character library`, `wait for the texture
+  claims`, `wait for the file writer's queue`, `wait for a file being written` and `wait for the log`. Another lock
+  gets one with `core::profile::LockGuard` or `unique_lock` in place of the standard's.
+- **Files**: `wait for the file writer` on the thread that waits; on the writer's `save file` (in it `synced write`),
+  `append to file`, `flush files` and `file job`. No file names.
+- **Pipelines**: each one made, by its family, and a message for one that was not in the pipeline cache.
+- **Video memory by kind** (Vulkan only): each thing the renderer holds on the card is in one of Tracy's memory pools,
+  `video memory: characters`, `zone`, `plants`, `objects`, `sky`, `effects` (particles, weather, spells), `interface`,
+  `shadow maps`, `targets` (what is drawn into) and `swapchain` (the driver's size of its images); what no code named
+  is in `other textures` and `other buffers`. `main memory for the GPU` is not on the card. A viewer that connects late
+  gets everything that lives, so two captures hours apart show what grew. The plots `video memory by kind` (their sum)
+  and `video memory kept unused` (free room in the allocator's blocks) come close to `video memory`, the driver's own
+  figure; the rest is the driver's, and textures shared between clients. Name what new code takes with a
+  `core::profile::GpuMemoryScope` (`core/gpu_memory.h`).
+- **Memory and counts**, ten times a second: `resident memory`, `video memory`, `UI Lua heap`, and the `characters` in
+  range, those posed and their draws.
+- **Messages**: the log's lines, each at its moment. The capture's trace information names the build it came from.
+- **GPU passes** (Vulkan only): the performance window's "GPU passes", placed on the CPU's timeline through
+  `VK_EXT_calibrated_timestamps`. They are timed while a viewer is connected. They are handed over a frame or two late,
+  so the "CPU" times Tracy gives a GPU zone, and its delay between the two, mean nothing here; the GPU times do.
+- **Pixels and triangles a pass** (Vulkan only): the plots `pixels: <pass>` and `triangles: <pass>`, under the GPU
+  passes' names, while a viewer is connected. Pixels are the fragment shader's runs: a pixel drawn over is counted each
+  time, a multisampled one once. Triangles are those sent in, before any is thrown away. Work outside a rendering
+  (compute, copies) has none. They come a frame or two late, as the passes do. What the
+  client's worker threads record after the scene's last mark (the target ring) has no pass and is not counted.
+
+**Which function takes the processor's time** is an option of its own, as it costs time with no viewer connected too.
+Add `-DHAILSTONE_TRACY_SAMPLING=ON`: each thread is looked at 1,000 times a second (`TRACY_SAMPLING_HZ=<n>` in the
+environment sets another number), and Tracy's statistics list the functions, also those without a zone. The build keeps
+frame pointers for it, so compare its times only with its own. With Tracy connected the zone viewer takes 0.1 to 0.2
+GiB more memory for it, and the client about 0.9 GiB after a minute in a zone, still growing slowly.
+
+- **Linux** needs no root where `/proc/sys/kernel/perf_event_paranoid` is 2 or lower: it then sees the client's own
+  code, not the kernel's.
+- **Windows** needs the client started as an administrator; without that there are no samples.
+- What the system would add as root (thread switches, the kernel's functions) is not needed for it.
+
+**Share a capture only where you would share the log.** The log's lines name characters and servers, and Tracy itself
+stores your user name, your full name where the system knows it, and the computer's name. `tracy-update -s m` takes the
+messages off the timeline, but their text stays in the file.
+
+A new mark is one line, `const core::profile::Zone zone("name");` (`core/profile.h`), which is empty in every other
+build; in long code without scopes of its own `Steps` names one step after the other, and `Section` is for what lasts
+many frames. Compare measurements only between builds with the same setting: the marks cost time while a viewer is
+connected.
 
 #### Lua garbage collection
 
 The Lua UI's collector runs in generational mode; `LuaUi::frame`'s first collection after loading switches it and makes the scripts' state the old generation.
 
 - **Minor collections** (each 20 % of heap growth) reclaim the short-lived objects created during drawing.
-- **Major collections** are the host's: between window draws, `LuaUi::frame` collects in full when the heap reaches three times what was live after the last one (`kGcMajorTrigger`), timed as "Lua GC major" and logged at 8 ms or more.
+- **Major collections** are the host's. When the heap reaches three times what was live after the last one (`kGcMajorTrigger`), a cycle begins that `LuaUi::frame` spreads over many frames, between the window draws: incremental steps with a time budget a frame ("Lua GC step"), the collector stopped meanwhile so that no window draw collects. The end, back to generational mode, is one pause ("Lua GC major"). A cycle that reaches five times the live heap or takes 20 s is finished at once in one long pause. A cycle is logged when its longest pause was 8 ms or more.
 - Lua 5.5's own shift to major collections would run untimed inside window draws, so it is pushed to about eleven times the live heap (`LUA_GCPMINORMAJOR` 1000 %). If Lua shifts anyway (lgc.c `checkminormajor`), the next frame collects and returns to minor mode.
 - "What was live" is Lua's `GCmajorminor`, read in `src/ui/lua/lua_gc_live.cpp`, the one file that includes Lua's internals.
 

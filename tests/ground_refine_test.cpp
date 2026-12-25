@@ -1,17 +1,25 @@
 // The smoothed ground (assets/ground_refine.h): smooth normals, curved and cut-up ground triangles, no cracks.
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
 
 #include "assets/ground_refine.h"
 #include "assets/zone.h"
+#include "assets/zone_cell.h"
+#include "assets/zone_flora.h"
 #include "game/collision.h"
 #include "game_files.h"
+#include "render/zone_renderer.h"
 
 using namespace hailstone;
 using namespace hailstone::assets;
@@ -130,6 +138,142 @@ glm::vec3 front(const Mesh& m, std::size_t i) {
     return -glm::cross(b - a, c - a);
 }
 
+// The cell of terrain mesh m's triangle `tri`, by its flat centroid.
+ZoneCell cell_of(const Zone& z, std::size_t m, std::uint32_t tri) {
+    const Mesh& mesh = z.terrain[m];
+    auto p = [&](std::size_t k) { return mesh.vertices[mesh.indices[tri * 3 + k]].position; };
+    return zone_cell(p(0), p(1), p(2));
+}
+
+// The refined zone with each source triangle drawn at the level (0 to 2) `level` gives its cell.
+template <class Level>
+Zone mixed_levels(const Zone& z, Level level) {
+    Zone out;
+    out.draw_terrain = z.draw_terrain;
+    for (std::size_t m = 0; m < z.draw_terrain.size(); ++m) {
+        auto& indices = out.draw_terrain[m].indices;
+        indices.clear();
+        auto take = [&](const std::vector<std::uint32_t>& from, const std::vector<std::uint32_t>& source, int l) {
+            for (std::size_t t = 0; t < source.size(); ++t)
+                if (level(cell_of(z, m, source[t])) == l)
+                    indices.insert(indices.end(), from.begin() + static_cast<std::ptrdiff_t>(t * 3),
+                                   from.begin() + static_cast<std::ptrdiff_t>(t * 3 + 3));
+        };
+        take(z.draw_terrain[m].indices, z.draw_terrain_source[m], 0);
+        for (std::size_t l = 0; l < Zone::kCoarseGround; ++l)
+            take(z.draw_terrain_levels[m][l].indices, z.draw_terrain_levels[m][l].source, static_cast<int>(l) + 1);
+    }
+    return out;
+}
+
+// The hill within one cell, with flat ground round a hump: straight edges beside cut ones.
+Zone hump_zone() {
+    Zone z;
+    Mesh a, b;
+    heightfield(a, b, 6, 20.0f, [](float x, float y) {
+        const float dx = x - 60.0f, dy = y - 60.0f;
+        return std::max(0.0f, 30.0f - (dx * dx + dy * dy) / 40.0f);
+    }, 99);
+    z.terrain.push_back(a);
+    return z;
+}
+
+// Options that cut the hills' sides into up to 3, 4 and 8 segments.
+GroundRefineOptions cut_options(float max_offset, float tolerance) {
+    GroundRefineOptions o;
+    o.max_offset = max_offset;
+    o.tolerance = tolerance;
+    return o;
+}
+const std::vector<GroundRefineOptions> kCuts{cut_options(1.0f, 0.1f), cut_options(1.0f, 0.05f),
+                                             cut_options(4.0f, 0.03f)};
+
+// The distance from p to the triangle abc (Ericson, Real-Time Collision Detection 5.1.5). In doubles:
+// float overstates it on thin triangles.
+float triangle_distance(const glm::dvec3& p, const glm::dvec3& a, const glm::dvec3& b, const glm::dvec3& c) {
+    const glm::dvec3 ab = b - a, ac = c - a, ap = p - a;
+    const double d1 = glm::dot(ab, ap), d2 = glm::dot(ac, ap);
+    if (d1 <= 0.0 && d2 <= 0.0) return static_cast<float>(glm::length(ap));
+    const glm::dvec3 bp = p - b;
+    const double d3 = glm::dot(ab, bp), d4 = glm::dot(ac, bp);
+    if (d3 >= 0.0 && d4 <= d3) return static_cast<float>(glm::length(bp));
+    const double vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) return static_cast<float>(glm::length(p - (a + ab * (d1 / (d1 - d3)))));
+    const glm::dvec3 cp = p - c;
+    const double d5 = glm::dot(ab, cp), d6 = glm::dot(ac, cp);
+    if (d6 >= 0.0 && d5 <= d6) return static_cast<float>(glm::length(cp));
+    const double vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) return static_cast<float>(glm::length(p - (a + ac * (d2 / (d2 - d6)))));
+    const double va = d3 * d6 - d5 * d4;
+    if (va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0)
+        return static_cast<float>(glm::length(p - (b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6))))));
+    const double denom = 1.0 / (va + vb + vc);
+    return static_cast<float>(glm::length(p - (a + ab * (vb * denom) + ac * (vc * denom))));
+}
+
+// Every level 0 vertex lies within error + tolerance of each coarser level's surface over its terrain triangle.
+void check_error_bound(const Zone& z, float tolerance) {
+    for (std::size_t m = 0; m < z.draw_terrain.size(); ++m) {
+        const Mesh& out = z.draw_terrain[m];
+        std::vector<std::vector<std::uint32_t>> fine(z.terrain[m].indices.size() / 3);
+        for (std::size_t t = 0; t < z.draw_terrain_source[m].size(); ++t)
+            for (std::size_t k = 0; k < 3; ++k) fine[z.draw_terrain_source[m][t]].push_back(out.indices[t * 3 + k]);
+        for (std::size_t l = 0; l < Zone::kCoarseGround; ++l) {
+            const Zone::GroundLevel& level = z.draw_terrain_levels[m][l];
+            std::vector<std::vector<std::size_t>> coarse(fine.size());
+            for (std::size_t t = 0; t < level.source.size(); ++t) coarse[level.source[t]].push_back(t * 3);
+            for (std::size_t src = 0; src < fine.size(); ++src) {
+                float worst = 0.0f;
+                for (std::uint32_t at : fine[src]) {
+                    float best = std::numeric_limits<float>::max();
+                    for (std::size_t i : coarse[src])
+                        best = std::min(best, triangle_distance(out.vertices[at].position,
+                                                                out.vertices[level.indices[i]].position,
+                                                                out.vertices[level.indices[i + 1]].position,
+                                                                out.vertices[level.indices[i + 2]].position));
+                    worst = std::max(worst, best);
+                }
+                INFO("mesh ", m, " level ", l + 1, " triangle ", src);
+                CHECK(worst <= z.draw_terrain_error[m][src][l] + tolerance + 1e-3f);
+            }
+        }
+    }
+}
+
+// Indices in range, no triangle degenerate or turned over, sources in order, the parts as level 0's.
+void check_levels(const Zone& z) {
+    REQUIRE(z.draw_terrain_levels.size() == z.terrain.size());
+    REQUIRE(z.draw_terrain_error.size() == z.terrain.size());
+    for (std::size_t m = 0; m < z.terrain.size(); ++m) {
+        const Mesh& out = z.draw_terrain[m];
+        CHECK(z.draw_terrain_error[m].size() == z.terrain[m].indices.size() / 3);
+        for (const Zone::GroundLevel& level : z.draw_terrain_levels[m]) {
+            REQUIRE(level.indices.size() == level.source.size() * 3);
+            REQUIRE(level.parts.size() == out.parts.size());
+            std::uint32_t next = 0;
+            for (std::size_t p = 0; p < out.parts.size(); ++p) {
+                CHECK(level.parts[p].first_index == next);
+                CHECK(level.parts[p].material == out.parts[p].material);
+                CHECK(level.parts[p].solid == out.parts[p].solid);
+                next += level.parts[p].index_count;
+            }
+            CHECK(next == level.indices.size());
+            CHECK(std::is_sorted(level.source.begin(), level.source.end()));
+            Mesh drawn;
+            drawn.vertices = out.vertices;
+            drawn.indices = level.indices;
+            for (std::size_t t = 0; t < level.source.size(); ++t) {
+                const std::uint32_t* at = &level.indices[t * 3];
+                const std::uint32_t a = at[0], b = at[1], c = at[2];
+                REQUIRE(std::max({a, b, c}) < out.vertices.size());
+                CHECK((a != b && b != c && a != c));
+                REQUIRE(level.source[t] < z.terrain[m].indices.size() / 3);
+                CHECK(glm::dot(front(drawn, t * 3), front(z.terrain[m], level.source[t] * 3)) > 0.0f);
+            }
+        }
+    }
+}
+
 } // namespace
 
 TEST_CASE("visual floor and patch queries interpolate packed EQG heights but movement keeps the file heights") {
@@ -203,6 +347,41 @@ TEST_CASE("world geometry visual mesh matches default smoothed drawing while mov
     CHECK(*unsmoothed.visual_surface_below(query)==*physics.floor_below(query,0));
 }
 
+TEST_CASE("the released smoothed ground frees its storage and a late reader fails instead of using the coarse ground") {
+    auto zone = hill_zone();
+    REQUIRE(refine_ground(zone).curved_edges > 0);
+    const auto rules = parse_zone_flora_rules("ground grass* 0 lawn\n");
+    const ZoneFloraGrower grower(zone, rules, {}, {});
+    REQUIRE_FALSE(grower.tiles().empty());
+    const auto grow_every_tile = [&] {
+        std::vector<FloraInstance> plants;
+        for (std::size_t t = 0; t < grower.tiles().size(); ++t) grower.grow(t, plants);
+        return plants.size();
+    };
+    const std::size_t before = grow_every_tile();
+    REQUIRE(before > 0);
+
+    release_drawn_ground(zone);
+    CHECK(zone.draw_terrain.capacity() == 0);
+    CHECK(zone.draw_terrain_source.capacity() == 0);
+    CHECK(zone.draw_terrain_levels.capacity() == 0);
+    CHECK(zone.draw_terrain_error.capacity() == 0);
+    CHECK_THROWS_AS(game::CollisionMesh::build_visual(zone), std::logic_error);
+    CHECK_THROWS_AS(ZoneFloraGrower(zone, rules, {}, {}), std::logic_error);
+    // Movement's mesh never used it, and what was grown from it keeps its own copy.
+    CHECK(game::CollisionMesh::build(zone).floor_below({53, 67, 100}, 0));
+    CHECK(grow_every_tile() == before);
+
+    REQUIRE(refine_ground(zone).curved_edges > 0);
+    CHECK_NOTHROW(game::CollisionMesh::build_visual(zone));
+}
+
+TEST_CASE("releasing a ground that was never smoothed leaves the zone readable") {
+    auto zone = hill_zone();
+    release_drawn_ground(zone);
+    CHECK_NOTHROW(game::CollisionMesh::build_visual(zone));
+}
+
 TEST_CASE("flat ground keeps its triangles and gets normals straight up") {
     Zone z;
     Mesh a, b;
@@ -230,7 +409,7 @@ TEST_CASE("a hill is cut up and curved, within the offset, without cracks") {
     const auto s = refine_ground(z, o);
     CHECK(s.ground_triangles == 128);
     CHECK(s.curved_edges > 100);
-    CHECK(s.triangles > 4 * s.ground_triangles);
+    CHECK(s.triangles > 3 * s.ground_triangles);
     CHECK(s.max_offset > 0.1f);
     CHECK(s.max_offset <= 1.0f + 1e-3f);
     check_closed(z, 0.0f, 160.0f);
@@ -313,9 +492,14 @@ TEST_CASE("only solid opaque classic ground is smoothed; its edge with the rest 
     CHECK(out.parts[1].index_count == 6);
     CHECK(out.parts[2].index_count == 6);
     CHECK_FALSE(out.parts[2].solid);
+    // The file's own vertices, whatever their numbers in the drawn mesh.
+    const auto as_loaded = [&](std::uint32_t drawn, std::uint32_t file) {
+        REQUIRE(out.indices[drawn] < out.vertices.size());
+        return std::memcmp(&out.vertices[out.indices[drawn]], &m.vertices[m.indices[file]], sizeof(Vertex)) == 0;
+    };
     for (std::uint32_t i = 0; i < 6; ++i) {
-        CHECK(out.indices[out.parts[1].first_index + i] == m.indices[cut.first_index + i]);
-        CHECK(out.indices[out.parts[2].first_index + i] == m.indices[water.first_index + i]);
+        CHECK(as_loaded(out.parts[1].first_index + i, cut.first_index + i));
+        CHECK(as_loaded(out.parts[2].first_index + i, water.first_index + i));
     }
     const auto& source = z.draw_terrain_source[0];
     CHECK(source[out.parts[1].first_index / 3] == 54);
@@ -323,13 +507,466 @@ TEST_CASE("only solid opaque classic ground is smoothed; its edge with the rest 
     check_closed(z, 0.0f, 160.0f);
 }
 
+TEST_CASE("zone cells are 128 units a side") {
+    CHECK(zone_cell({0.0f, 127.99f, 5000.0f}) == ZoneCell{0, 0});
+    CHECK(zone_cell({128.0f, -0.01f, 0.0f}) == ZoneCell{1, -1});
+    CHECK(zone_cell({-128.0f, -128.01f, 0.0f}) == ZoneCell{-1, -2});
+}
+
+TEST_CASE("the coarse levels leave level 0 as it is without them") {
+    Zone with = hill_zone(), without = hill_zone();
+    GroundRefineOptions o;
+    o.levels = false;
+    const auto a = refine_ground(with);
+    const auto b = refine_ground(without, o);
+    CHECK(without.draw_terrain_levels.empty());
+    CHECK(without.draw_terrain_error.empty());
+    CHECK(b.coarse_triangles[0] == 0);
+    CHECK(a.triangles == b.triangles);
+    const Mesh &ma = with.draw_terrain[0], &mb = without.draw_terrain[0];
+    CHECK(ma.indices == mb.indices);
+    CHECK(with.draw_terrain_source == without.draw_terrain_source);
+    REQUIRE(ma.vertices.size() == mb.vertices.size());
+    CHECK(std::memcmp(ma.vertices.data(), mb.vertices.data(), ma.vertices.size() * sizeof(Vertex)) == 0);
+}
+
+TEST_CASE("neighbouring cells fit whatever levels they are drawn at") {
+    for (const GroundRefineOptions& o : kCuts) {
+        CAPTURE(o.tolerance);
+        Zone z = hill_zone(3); // 160 units a side: four cells, two meshes
+        refine_ground(z, o);
+        // Every level of the four cells: all 9 pairs on every border.
+        for (int combination = 0; combination < 81; ++combination) {
+            CAPTURE(combination);
+            check_closed(mixed_levels(z, [combination](const ZoneCell& cell) {
+                int n = combination;
+                for (int i = cell.x + 2 * cell.y; i > 0; --i) n /= 3;
+                return n % 3;
+            }), 0.0f, 160.0f);
+        }
+    }
+}
+
+TEST_CASE("every coarse level is closed within a cell, flat edges beside cut ones") {
+    for (const GroundRefineOptions& o : kCuts) {
+        CAPTURE(o.tolerance);
+        Zone z = hump_zone();
+        const auto s = refine_ground(z, o);
+        CHECK(s.curved_edges > 0);
+        for (int l = 0; l < 3; ++l) {
+            CAPTURE(l);
+            check_closed(mixed_levels(z, [l](const ZoneCell&) { return l; }), 0.0f, 120.0f);
+        }
+        // Within one cell no edge is locked: level 2 is the file's own triangles.
+        CHECK(s.coarse_triangles[1] == s.ground_triangles);
+        CHECK(s.coarse_triangles[0] > s.coarse_triangles[1]);
+        CHECK(s.coarse_triangles[0] < s.triangles);
+        check_levels(z);
+    }
+}
+
+TEST_CASE("the coarse levels keep the triangles' sides and parts and hold their error") {
+    for (const GroundRefineOptions& o : kCuts) {
+        CAPTURE(o.tolerance);
+        for (Zone z : {hill_zone(), hill_zone(3), hump_zone()}) {
+            const auto s = refine_ground(z, o);
+            CHECK(s.coarse_triangles[0] >= s.coarse_triangles[1]);
+            CHECK(s.coarse_triangles[1] >= s.ground_triangles);
+            check_levels(z);
+            check_error_bound(z, o.tolerance);
+        }
+    }
+}
+
+// The terrain triangle of mesh 0 with these corners' x and y, in index order.
+std::size_t terrain_triangle(const Zone& z, const glm::vec2& a, const glm::vec2& b, const glm::vec2& c) {
+    const Mesh& mesh = z.terrain[0];
+    for (std::size_t t = 0; t < mesh.indices.size() / 3; ++t) {
+        auto p = [&](std::size_t k) { return glm::vec2(mesh.vertices[mesh.indices[t * 3 + k]].position); };
+        if (p(0) == a && p(1) == b && p(2) == c) return t;
+    }
+    FAIL("no such triangle");
+    return 0;
+}
+
+TEST_CASE("the error holds where a formula over edges and bulge fell short") {
+    // An acute corner of a level 1 grid on the hill's top.
+    Zone z = hill_zone();
+    GroundRefineOptions o = cut_options(4.0f, 0.03f);
+    refine_ground(z, o);
+    float worst = 0.0f;
+    for (float x : {60.0f, 80.0f})
+        for (float y : {60.0f, 80.0f}) {
+            for (const std::size_t t : {terrain_triangle(z, {x, y}, {x + 20, y + 20}, {x + 20, y}),
+                                        terrain_triangle(z, {x, y}, {x, y + 20}, {x + 20, y + 20})})
+                worst = std::max(worst, z.draw_terrain_error[0][t][0]);
+        }
+    CHECK(worst > 0.1f);
+    // All three edges between cells: level 2 keeps their points, and its fan still cuts through the curved inside.
+    for (float max_offset : {1.0f, 4.0f}) {
+        CAPTURE(max_offset);
+        o = cut_options(max_offset, 0.05f);
+        refine_ground(z, o);
+        const std::size_t t = terrain_triangle(z, {120, 120}, {140, 140}, {140, 120});
+        const auto& level = z.draw_terrain_levels[0][1];
+        CHECK(std::count(level.source.begin(), level.source.end(), static_cast<std::uint32_t>(t)) > 1);
+        CHECK(z.draw_terrain_error[0][t][1] > 0.05f);
+    }
+}
+
+TEST_CASE("thin triangles do not overstate the error") {
+    // Three rows of squares 20 long and 0.02 wide, turned and far from the origin: float arithmetic put level 2
+    // 1.03 units off here.
+    constexpr float kWide = 0.0201801211f, kTurn = 0.727326453f, kAt = 1149.41492f;
+    Zone z;
+    Mesh m, unused;
+    heightfield(m, unused, 4, 20.0f, [](float, float) { return 0.0f; }, 99);
+    for (auto& v : m.vertices) {
+        const float x = v.position.x, y = v.position.y / 20.0f * kWide, dx = x - 40.0f;
+        v.position = {kAt + x * std::cos(kTurn) - y * std::sin(kTurn), kAt + x * std::sin(kTurn) + y * std::cos(kTurn),
+                      60.0f * std::exp(-dx * dx / 4050.0f)};
+    }
+    m.indices.resize(3 * 4 * 6); // three of the four rows
+    m.parts[0].index_count = static_cast<std::uint32_t>(m.indices.size());
+    z.terrain.push_back(m);
+    const auto s = refine_ground(z);
+    CHECK(s.curved_edges > 0);
+    // Level 2 is one flat triangle per source one, so no vertex lies farther from it than from its own flat point.
+    for (const auto& error : z.draw_terrain_error[0]) CHECK(error[1] <= s.max_offset + 0.01f);
+}
+
+TEST_CASE("a triangle's cell is from the file's corners, not the welded ones") {
+    // Columns at x = 40, 64, ...: the lower triangle of a square from 112 has its centroid on the border x = 128. The
+    // squares left of 112, met first by the weld, hold their x = 112 corners a few bits lower.
+    Zone z;
+    Mesh m, unused;
+    heightfield(m, unused, 8, 24.0f, [](float x, float y) {
+        const float dx = x + 40.0f - 128.0f, dy = y - 96.0f;
+        return 50.0f * std::exp(-(dx * dx + dy * dy) / (2.0f * 40.0f * 40.0f));
+    }, 99);
+    float low = 112.0f;
+    for (int i = 0; i < 8; ++i) low = std::nextafter(low, 0.0f);
+    for (std::size_t i = 0; i < m.vertices.size(); ++i) {
+        const std::size_t column = (i / 4) % 8; // four vertices a square, row by row
+        m.vertices[i].position.x += 40.0f;
+        if (column == 2 && m.vertices[i].position.x == 112.0f) m.vertices[i].position.x = low;
+    }
+    z.terrain.push_back(m);
+    const std::size_t t = terrain_triangle(z, {112, 72}, {136, 96}, {136, 72});
+    REQUIRE(cell_of(z, 0, static_cast<std::uint32_t>(t)) == ZoneCell{1, 0});
+    REQUIRE(zone_cell({low, 72, 0}, {136, 96, 0}, {136, 72, 0}) == ZoneCell{0, 0});
+    refine_ground(z);
+    auto open_edges = [](const Zone& drawn) {
+        std::size_t n = 0;
+        for (const auto& [edge, count] : drawn_edges(drawn)) {
+            CHECK(count <= 2);
+            if (count == 1) ++n;
+        }
+        return n;
+    };
+    const std::size_t at_level0 = open_edges(z);
+    for (int fine : {0, 1}) {
+        CAPTURE(fine); // which side of x = 128 is drawn at level 0, the other at level 2
+        CHECK(open_edges(mixed_levels(z, [fine](const ZoneCell& cell) { return cell.x == fine ? 0 : 2; })) ==
+              at_level0);
+    }
+}
+
+TEST_CASE("meshes cut side by side come out as each does alone") {
+    // Forty hills far apart, one mesh each: enough for several threads' turns.
+    constexpr int kHills = 40;
+    Zone all;
+    for (int i = 0; i < kHills; ++i) {
+        Zone one = hill_zone();
+        for (auto& v : one.terrain[0].vertices) v.position.x += 1024.0f * static_cast<float>(i);
+        all.terrain.push_back(one.terrain[0]);
+    }
+    const auto together = refine_ground(all);
+    std::size_t triangles = 0, coarse = 0;
+    for (std::size_t m = 0; m < all.terrain.size(); ++m) {
+        CAPTURE(m);
+        Zone alone;
+        alone.terrain.push_back(all.terrain[m]);
+        const auto s = refine_ground(alone);
+        triangles += s.triangles;
+        coarse += s.coarse_triangles[1];
+        CHECK(all.draw_terrain[m].indices == alone.draw_terrain[0].indices);
+        CHECK(all.draw_terrain_source[m] == alone.draw_terrain_source[0]);
+        CHECK(all.draw_terrain_error[m] == alone.draw_terrain_error[0]);
+        for (std::size_t l = 0; l < Zone::kCoarseGround; ++l)
+            CHECK(all.draw_terrain_levels[m][l].indices == alone.draw_terrain_levels[0][l].indices);
+    }
+    CHECK(together.triangles == triangles);
+    CHECK(together.coarse_triangles[1] == coarse);
+}
+
+TEST_CASE("the smoothed ground does not depend on the number of threads") {
+    // Enough faces and corners for several turns: a wide rolling ground in two meshes.
+    Zone one;
+    Mesh a, b;
+    b.materials = {material("dirt")};
+    const auto rolling = [](float x, float y) { return 25.0f * std::sin(x / 70.0f) * std::cos(y / 90.0f); };
+    heightfield(a, b, 80, 20.0f, rolling, 37);
+    one.terrain = {a, b};
+    Zone four = one;
+    const auto s1 = refine_ground(one, {.threads = 1}), s4 = refine_ground(four, {.threads = 4});
+    CHECK(s1.triangles > s1.ground_triangles);
+    CHECK(s1.curved_edges > 0);
+    CHECK(s1.curved_edges == s4.curved_edges);
+    CHECK(s1.triangles == s4.triangles);
+    CHECK(s1.coarse_triangles == s4.coarse_triangles);
+    for (std::size_t m = 0; m < one.terrain.size(); ++m) {
+        CAPTURE(m);
+        const auto &va = one.draw_terrain[m].vertices, &vb = four.draw_terrain[m].vertices;
+        REQUIRE(va.size() == vb.size());
+        CHECK(std::memcmp(va.data(), vb.data(), va.size() * sizeof(Vertex)) == 0);
+        CHECK(one.draw_terrain[m].indices == four.draw_terrain[m].indices);
+        CHECK(one.draw_terrain_error[m] == four.draw_terrain_error[m]);
+        for (std::size_t l = 0; l < Zone::kCoarseGround; ++l)
+            CHECK(one.draw_terrain_levels[m][l].indices == four.draw_terrain_levels[m][l].indices);
+    }
+}
+
+TEST_CASE("the smoothed ground holds each corner once and no vertex that nothing uses") {
+    Zone z = hill_zone();
+    // A cut-out beside the ground, and a vertex of the file's that no triangle uses.
+    Mesh& m = z.terrain[0];
+    const auto first = static_cast<std::uint32_t>(m.vertices.size());
+    for (const glm::vec3 p : {glm::vec3(0, 0, 90), glm::vec3(20, 0, 90), glm::vec3(0, 20, 90), glm::vec3(0, 0, 500)}) {
+        Vertex v;
+        v.position = p;
+        m.vertices.push_back(v);
+    }
+    MeshPart leaf;
+    leaf.material = static_cast<std::uint32_t>(m.materials.size());
+    leaf.first_index = static_cast<std::uint32_t>(m.indices.size());
+    leaf.index_count = 6;
+    m.materials.push_back(material("leaf", BlendMode::Masked));
+    m.parts.push_back(leaf);
+    // Twice the same triangle: its corners are taken over once.
+    m.indices.insert(m.indices.end(), {first, first + 1, first + 2, first, first + 1, first + 2});
+    refine_ground(z);
+
+    const Mesh& out = z.draw_terrain[0];
+    std::vector<bool> used(out.vertices.size());
+    for (const std::uint32_t i : out.indices) {
+        REQUIRE(i < out.vertices.size());
+        used[i] = true;
+    }
+    CHECK(std::ranges::count(used, false) == 0);
+    std::map<std::string, int> alike;
+    for (const Vertex& v : out.vertices) ++alike[std::string(reinterpret_cast<const char*>(&v), sizeof v)];
+    CHECK(alike.size() == out.vertices.size());
+    // The cut-out keeps the file's corners.
+    for (std::size_t k = 0; k < 6; ++k) {
+        const std::size_t at = out.parts.back().first_index + k;
+        CHECK(out.vertices[out.indices[at]].position == m.vertices[first + k % 3].position);
+        CHECK(z.draw_terrain_levels[0][1].indices[z.draw_terrain_levels[0][1].parts.back().first_index + k] ==
+              out.indices[at]);
+    }
+}
+
+// How many segments each side of the terrain's squares along x has at `level` of mesh 0, by its place: the squares are
+// told by the UVs, which stay linear over a triangle.
+std::map<std::pair<int, int>, std::size_t> sides_along_x(const Zone& z, std::size_t level) {
+    const Mesh& mesh = z.draw_terrain[0];
+    const auto& indices = level == 0 ? mesh.indices : z.draw_terrain_levels[0][level - 1].indices;
+    std::map<std::pair<int, int>, std::set<std::uint32_t>> inside;
+    std::map<std::pair<int, int>, std::size_t> out;
+    constexpr float kNear = 1e-4f;
+    for (const std::uint32_t i : indices) {
+        const glm::vec2 uv = mesh.vertices[i].uv;
+        const float row = std::round(uv.y), column = std::floor(uv.x + kNear);
+        if (std::abs(uv.y - row) > kNear) continue;
+        const std::pair at(static_cast<int>(column), static_cast<int>(row));
+        auto& points = inside[at];
+        if (uv.x - column > kNear) points.insert(static_cast<std::uint32_t>(std::lround((uv.x - column) * 1000.0f)));
+        out[at] = points.size() + 1;
+    }
+    return out;
+}
+
+TEST_CASE("a side is cut into the counts between the powers of two too, and half as many at level 1") {
+    std::set<std::size_t> seen;
+    for (const GroundRefineOptions& o : kCuts) {
+        CAPTURE(o.tolerance);
+        Zone z = hump_zone();
+        refine_ground(z, o);
+        const auto fine = sides_along_x(z, 0), half = sides_along_x(z, 1), flat = sides_along_x(z, 2);
+        for (const auto& [at, segments] : fine) {
+            CAPTURE(at.first);
+            CAPTURE(at.second);
+            seen.insert(segments);
+            CHECK(half.at(at) == (segments + 1) / 2); // the hump lies in one cell
+            CHECK(flat.at(at) == 1);
+        }
+    }
+    CHECK(seen.contains(3));
+    for (const std::size_t segments : seen)
+        CHECK(std::ranges::count(std::vector<std::size_t>{1, 2, 3, 4, 6, 8}, segments) == 1);
+}
+
+TEST_CASE("a triangle with two segments on every side is drawn as four, without a point inside") {
+    std::size_t found = 0;
+    for (const GroundRefineOptions& o : kCuts) {
+        Zone z = hill_zone();
+        refine_ground(z, o);
+        const Mesh& out = z.draw_terrain[0];
+        const auto& source = z.draw_terrain_source[0];
+        for (std::size_t t = 0; t < source.size();) {
+            std::size_t end = t;
+            std::set<std::uint32_t> points;
+            for (; end < source.size() && source[end] == source[t]; ++end)
+                points.insert(out.indices.begin() + static_cast<std::ptrdiff_t>(end * 3),
+                              out.indices.begin() + static_cast<std::ptrdiff_t>(end * 3 + 3));
+            if (points.size() == 6 && end - t == 4) ++found;
+            t = end;
+        }
+    }
+    CHECK(found > 0);
+}
+
+// How far the drawn ground lies off its curve, over each terrain triangle that is cut: the largest distance from the
+// points of a much finer cut of the same ground to the drawn triangles. Sorted.
+std::vector<float> distances_to_curve(const Zone& zone, const GroundRefineOptions& options, float fine_tolerance) {
+    Zone drawn, curve;
+    drawn.terrain = curve.terrain = zone.terrain;
+    refine_ground(drawn, options);
+    GroundRefineOptions fine = options;
+    fine.tolerance = fine_tolerance;
+    fine.max_segments = 64;
+    fine.levels = false;
+    refine_ground(curve, fine);
+    std::vector<float> out;
+    for (std::size_t m = 0; m < drawn.draw_terrain.size(); ++m) {
+        const Mesh &a = drawn.draw_terrain[m], &b = curve.draw_terrain[m];
+        const auto &from_a = drawn.draw_terrain_source[m], &from_b = curve.draw_terrain_source[m];
+        // Both hold the terrain's triangles in the same order, each one's cuts together.
+        for (std::size_t ta = 0, tb = 0; ta < from_a.size();) {
+            std::size_t end_a = ta, end_b = tb;
+            while (end_a < from_a.size() && from_a[end_a] == from_a[ta]) ++end_a;
+            while (end_b < from_b.size() && from_b[end_b] == from_a[ta]) ++end_b;
+            REQUIRE(end_b > tb);
+            std::vector<std::uint32_t> points(b.indices.begin() + static_cast<std::ptrdiff_t>(tb * 3),
+                                              b.indices.begin() + static_cast<std::ptrdiff_t>(end_b * 3));
+            std::ranges::sort(points);
+            points.erase(std::unique(points.begin(), points.end()), points.end());
+            float worst = 0.0f;
+            for (const std::uint32_t i : points) {
+                float nearest = std::numeric_limits<float>::max();
+                for (std::size_t t = ta; t < end_a && nearest > worst; ++t)
+                    nearest = std::min(nearest, triangle_distance(b.vertices[i].position,
+                                                                  a.vertices[a.indices[t * 3]].position,
+                                                                  a.vertices[a.indices[t * 3 + 1]].position,
+                                                                  a.vertices[a.indices[t * 3 + 2]].position));
+                worst = std::max(worst, nearest);
+            }
+            if (end_a - ta > 1) out.push_back(worst);
+            ta = end_a;
+            tb = end_b;
+        }
+    }
+    std::ranges::sort(out);
+    return out;
+}
+
+// docs/graphics.md, "Smoothed ground: curved edges".
+constexpr float kMostOffCurve = 0.25f;
+
+TEST_CASE("the smoothed ground stays near its curve") {
+    for (const Zone& z : {hill_zone(), hump_zone()}) {
+        const auto off = distances_to_curve(z, {}, 0.002f);
+        REQUIRE(off.size() > 30);
+        MESSAGE("off the curve: median ", off[off.size() / 2], ", worst ", off.back(), " units");
+        CHECK(off.back() <= kMostOffCurve);
+        CHECK(off[off.size() / 2] <= 0.15f);
+    }
+    // With many segments a side the stitching must not tie an edge to one inner point.
+    const auto fine = distances_to_curve(hill_zone(), cut_options(4.0f, 0.03f), 0.002f);
+    MESSAGE("off the curve with up to 8 segments a side: worst ", fine.back(), " units");
+    CHECK(fine.back() <= 0.15f);
+}
+
+// Drawn triangles at any level that face away from the terrain triangle they were cut from. Not those of a terrain
+// triangle without an area: it faces no way and is drawn as it is.
+std::size_t turned_over(const Zone& z) {
+    std::size_t turned = 0;
+    for (std::size_t m = 0; m < z.draw_terrain.size(); ++m) {
+        Mesh drawn;
+        drawn.vertices = z.draw_terrain[m].vertices;
+        const auto count = [&](const std::vector<std::uint32_t>& indices, const std::vector<std::uint32_t>& source) {
+            drawn.indices = indices;
+            for (std::size_t t = 0; t < source.size(); ++t) {
+                const glm::vec3 flat = front(z.terrain[m], source[t] * 3);
+                if (glm::length(flat) > 1e-4f && !(glm::dot(front(drawn, t * 3), flat) > 0.0f)) ++turned;
+            }
+        };
+        count(z.draw_terrain[m].indices, z.draw_terrain_source[m]);
+        for (const Zone::GroundLevel& level : z.draw_terrain_levels[m]) count(level.indices, level.source);
+    }
+    return turned;
+}
+
+TEST_CASE("no triangle is turned over, thin ones included") {
+    for (const GroundRefineOptions& o : kCuts) {
+        CAPTURE(o.tolerance);
+        for (const float wide : {20.0f, 2.0f, 0.2f}) {
+            CAPTURE(wide);
+            // The hill's middle row, drawn out to squares 20 long and `wide` wide.
+            Zone z;
+            Mesh m, unused;
+            heightfield(m, unused, 8, 20.0f, [](float x, float) { return hill(x, 80.0f); }, 99);
+            for (auto& v : m.vertices) v.position.y *= wide / 20.0f;
+            z.terrain.push_back(m);
+            const auto s = refine_ground(z, o);
+            CHECK(s.triangles > s.ground_triangles);
+            CHECK(turned_over(z) == 0);
+        }
+        for (Zone z : {hill_zone(), hump_zone()}) {
+            refine_ground(z, o);
+            CHECK(turned_over(z) == 0);
+        }
+    }
+}
+
+TEST_CASE("the land round a zone is the same with smoothed ground and without") {
+    Zone flat;
+    Mesh ground, unused;
+    // Gentle hills over more level ground than the land needs.
+    const auto rolling = [](float x, float y) { return 12.0f * std::sin(x / 60.0f) * std::cos(y / 70.0f); };
+    heightfield(ground, unused, 40, 20.0f, rolling, 99);
+    flat.terrain.push_back(ground);
+    flat.bounds_min = {0.0f, 0.0f, -12.0f};
+    flat.bounds_max = {800.0f, 800.0f, 12.0f};
+    Zone smooth = flat;
+    REQUIRE(refine_ground(smooth).curved_edges > 0);
+    const auto a = render::ZoneRenderer::prepare(flat, {}, 8), b = render::ZoneRenderer::prepare(smooth, {}, 8);
+    REQUIRE(a);
+    REQUIRE(b);
+    const auto land = render::ZoneRenderer::prepared_land(*a), again = render::ZoneRenderer::prepared_land(*b);
+    REQUIRE(land.build);
+    REQUIRE(again.build);
+    CHECK(land.triangles > 0);
+    CHECK(land.triangles == again.triangles);
+    CHECK(land.build->field.zmin == again.build->field.zmin);
+    CHECK(land.build->field.zmax == again.build->field.zmax);
+    CHECK(land.build->field.edge == again.build->field.edge);
+    CHECK(land.build->field.land.ground == again.build->field.land.ground);
+    CHECK(land.build->field.land.relief == again.build->field.land.relief);
+    CHECK(land.build->ground.density == again.build->ground.density);
+    CHECK(land.build->ground.color == again.build->ground.color);
+}
+
 TEST_CASE("EQG meshes and zones without ground are left alone") {
     Zone z = hill_zone();
+    refine_ground(z);
     z.terrain[0].front_ccw = true;
     const auto s = refine_ground(z);
     CHECK(s.ground_triangles == 0);
     CHECK(z.draw_terrain.empty());
     CHECK(z.draw_terrain_source.empty());
+    CHECK(z.draw_terrain_levels.empty());
+    CHECK(z.draw_terrain_error.empty());
 }
 
 TEST_CASE("qeytoqrg's smoothed ground has no cracks" * doctest::skip(!hailstone::test::game_dir())) {
@@ -504,4 +1141,104 @@ TEST_CASE("Greater Faydark trunk curves and post bevels keep the existing mesh b
     auto updated = drawn_edges(z);
     std::erase_if(updated, [](const auto& entry) { return entry.second != 1; });
     CHECK((updated == original));
+}
+
+TEST_CASE("qeytoqrg's smoothed ground has no cracks between levels" * doctest::skip(!hailstone::test::game_dir())) {
+    Zone z = load_classic_zone(*hailstone::test::game_dir(), "qeytoqrg");
+    const auto s = refine_ground(z);
+    MESSAGE("qeytoqrg levels: ", s.triangles, ", ", s.coarse_triangles[0], ", ", s.coarse_triangles[1]);
+    CHECK(s.coarse_triangles[0] < s.triangles);
+    CHECK(s.coarse_triangles[1] < s.coarse_triangles[0]);
+    auto once = [](const Zone& drawn) {
+        std::size_t n = 0;
+        for (const auto& [edge, count] : drawn_edges(drawn))
+            if (count == 1) ++n;
+        return n;
+    };
+    Zone flat = load_classic_zone(*hailstone::test::game_dir(), "qeytoqrg");
+    flat.draw_terrain = flat.terrain;
+    const std::size_t flat_once = once(flat);
+    for (std::uint32_t seed : {1u, 2u, 3u}) {
+        const auto mixed = mixed_levels(z, [seed](const ZoneCell& cell) {
+            const std::uint32_t h = (static_cast<std::uint32_t>(cell.x) * 73856093u) ^
+                                    (static_cast<std::uint32_t>(cell.y) * 19349663u) ^ (seed * 83492791u);
+            return static_cast<int>(h % 3u);
+        });
+        CHECK(once(mixed) <= flat_once);
+    }
+}
+
+TEST_CASE("large zones' smoothed ground stays near its curve" * doctest::skip(!hailstone::test::game_dir())) {
+    // Every so many meshes only: the much finer cut to measure against takes many times the memory.
+    constexpr std::size_t kOneIn = 100;
+    for (const std::string name : {"jaggedpine", "umbral"}) {
+        CAPTURE(name);
+        if (!hailstone::test::game_file(name + ".s3d")) continue;
+        const Zone whole = load_classic_zone(*hailstone::test::game_dir(), name);
+        Zone some;
+        for (std::size_t m = 0; m < whole.terrain.size(); m += kOneIn) some.terrain.push_back(whole.terrain[m]);
+        const auto off = distances_to_curve(some, {}, 0.005f);
+        REQUIRE(off.size() > 100);
+        const auto at = [&](double share) {
+            return off[static_cast<std::size_t>(share * static_cast<double>(off.size() - 1))];
+        };
+        MESSAGE(name, ": ", off.size(), " cut triangles, off the curve by ", at(0.5), " (half), ", at(0.9), " (90 %), ",
+                at(0.99), " (99 %), ", off.back(), " (all)");
+        CHECK(off.back() <= kMostOffCurve);
+    }
+}
+
+TEST_CASE("large zones' smoothed ground has no cracks at any level" * doctest::skip(!hailstone::test::game_dir())) {
+    using Point = std::array<std::int32_t, 3>;
+    using Edges = std::vector<std::pair<Point, Point>>;
+    // Every triangle's edges, by their ends on the weld's grid of 1/128 unit, sorted.
+    const auto all_edges = [](const std::vector<Mesh>& meshes) {
+        Edges edges;
+        const auto point = [](const glm::vec3& p) {
+            const auto on_grid = [](float v) {
+                return static_cast<std::int32_t>(std::lround(static_cast<double>(v) * 128.0));
+            };
+            return Point{on_grid(p.x), on_grid(p.y), on_grid(p.z)};
+        };
+        for (const Mesh& m : meshes)
+            for (std::size_t i = 0; i + 3 <= m.indices.size(); i += 3)
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const Point a = point(m.vertices[m.indices[i + k]].position),
+                                b = point(m.vertices[m.indices[i + (k + 1) % 3]].position);
+                    if (a != b) edges.push_back(std::minmax(a, b));
+                }
+        std::ranges::sort(edges);
+        return edges;
+    };
+    // The edges that one triangle uses. Not those more than two triangles share in the file: where something stands on
+    // an edge between two ground triangles, the ground curves away together and leaves the other's straight edge alone.
+    const auto open_edges = [](const Edges& edges, const Edges& file) {
+        std::size_t once = 0;
+        for (std::size_t i = 0, last; i < edges.size(); i = last) {
+            last = i + 1;
+            while (last < edges.size() && edges[last] == edges[i]) ++last;
+            if (last - i == 1 && std::ranges::equal_range(file, edges[i]).size() <= 2) ++once;
+        }
+        return once;
+    };
+    for (const std::string name : {"jaggedpine", "umbral"}) {
+        CAPTURE(name);
+        if (!hailstone::test::game_file(name + ".s3d")) continue;
+        Zone z = load_classic_zone(*hailstone::test::game_dir(), name);
+        const auto s = refine_ground(z);
+        const Edges file = all_edges(z.terrain);
+        const std::size_t in_file = open_edges(file, file), at_level0 = open_edges(all_edges(z.draw_terrain), file);
+        const std::size_t mixed = open_edges(all_edges(mixed_levels(z, [](const ZoneCell& cell) {
+            return static_cast<int>((static_cast<std::uint32_t>(cell.x) * 73856093u ^
+                                     static_cast<std::uint32_t>(cell.y) * 19349663u) % 3u);
+        }).draw_terrain), file);
+        const std::size_t turned = turned_over(z);
+        MESSAGE(name, ": ", s.ground_triangles, " ground triangles drawn as ", s.triangles, ", ", s.coarse_triangles[0],
+                " and ", s.coarse_triangles[1], "; edges used once ", in_file, " in the file, ", at_level0,
+                " drawn, ", mixed, " with mixed levels; ", turned, " triangles turned over");
+        CHECK(at_level0 <= in_file);
+        CHECK(mixed <= in_file);
+        // A very thin triangle's curve can swing past its own edge, whatever the cut.
+        CHECK(turned * 1000 <= s.triangles + s.coarse_triangles[0] + s.coarse_triangles[1]);
+    }
 }

@@ -115,6 +115,7 @@ struct ScriptHost::Impl {
     net::actors::Bus* bus = nullptr;
     std::unique_ptr<net::actors::Bus> own_bus;
     std::vector<std::unique_ptr<Script>> scripts;
+    bool profiling = false;
     std::uint64_t pulse_number = 0;
     // Set while ScriptHost::run starts one by name (the player, or a script or plugin's /lua run), not the rules: a
     // start that must wait for a dependency is then always told.
@@ -215,6 +216,19 @@ struct ScriptHost::Impl {
     };
     std::map<fs::path, ConfigUsage> config_usage;
 
+    // mq.pickle's saves handed to the file thread and not on the disk yet, by canonical path: the script goes on at
+    // once, and reads its file from here until the disk has it (l_load_config).
+    struct PendingSave {
+        std::string text;
+        bool told = false; // the player was told that it failed and is tried again
+    };
+    std::map<fs::path, PendingSave> saves;
+    core::FileWriter& files() const; // what writes them (env.files)
+    // Forgets the saves that are on the disk, and tells the player of one that failed. Once a pulse; never waits.
+    void check_saves();
+    // Waits for the saves under `folder`: before anything but mq.pickle and dofile looks at it.
+    void settle_saves(const fs::path& folder) const;
+
     // The Lua socials' states (press_button), by social.
     std::map<int, std::unique_ptr<Script>> buttons;
     std::map<int, std::pair<Sha256Digest, std::string>> broken; // socials whose code does not compile, by hash
@@ -249,6 +263,7 @@ struct Script {
     bool drawing_window = false; // an mq.imgui window's function runs (draw_windows): os.execute's link may open
     int link_frame = -1;         // the ImGui frame os.execute last opened a link in (one a click)
     bool closing = false; // close() runs: the state's last code may give the client nothing more
+    plugin::CallbackProfile profile;
     std::size_t memory = 0;
     int limited = 0;              // >0: the script's own code runs (ScriptRun), so kMemoryLimit holds
     int runs = 0;                 // the ScriptRuns alive now (each in a host frame, so each ends)
@@ -293,6 +308,7 @@ struct Script {
     struct UcsMessage {
         std::string sender, topic, payload;
     };
+    std::map<std::pair<std::string, std::uint32_t>, int> service_refs;
     std::map<std::string, UcsSubscription, std::less<>> ucs_topics;
     std::deque<UcsMessage> ucs_inbox;
     std::string ucs_channel; // empty uses the client's shared channel
@@ -396,12 +412,12 @@ struct ScriptRun {
     // `thread`: the host's coroutine resumed (preempt_hook may yield it); null for a pcall on the main state.
     explicit ScriptRun(Script& sc, lua_State* thread = nullptr) : s(sc), before(sc.resumed), before_limited(sc.limited) {
         s.limited = std::max(before_limited, 0) + 1;
-        ++s.runs;
+        if (++s.runs == 1 && s.host && s.host->profiling) s.profile.begin();
         if (thread) s.resumed = thread;
     }
     ~ScriptRun() {
         s.limited = before_limited;
-        --s.runs;
+        if (--s.runs == 0 && s.host && s.host->profiling) s.profile.end();
         s.resumed = before;
     }
     ScriptRun(const ScriptRun&) = delete;

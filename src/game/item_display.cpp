@@ -11,10 +11,12 @@
 #include "game/character_property_sets.h"
 #include "game/eq_names.h"
 #include "game/eq_strings.h"
+#include "game/inventory.h"
 #include "game/item_links.h"
 #include "game/mechanics/character.h"
 #include "game/mechanics/item_stats.h"
 #include "game/mechanics/tables.h"
+#include "game/social.h"
 #include "game/spell_description.h"
 #include "game/spell_display.h"
 #include "game/spell_effect_text.h"
@@ -362,11 +364,13 @@ std::string bane_text(const net::Item& item, const ItemDisplayContext& ctx, bool
     std::uint32_t race = item.bane_dmg_race, body = item.bane_dmg_body;
     std::int32_t amount = race ? static_cast<std::int32_t>(item.bane_dmg_race_amt) : item.bane_dmg_amt;
     if ((race || body) && amount > 0) {
-        std::string r = race ? race_name(race) : std::string(), b = body ? bane_body_name(ctx, body) : std::string();
-        std::string a = std::to_string(amount);
-        if (!race) out = label(str_args(ctx, 0xbcf, {b, a}));
-        else if (!body) out = label(str_args(ctx, 0xbce, {r, a}));
-        else out = label(str_args(ctx, 0xbd0, {b, r, a}));
+        // As in /who, the game folder's dbstr names NPC races missing from the built-in table.
+        const auto race_label = race && ctx.strings ? escape_stml(who_race_name(*ctx.strings, race)) : std::string();
+        const auto body_label = body ? bane_body_name(ctx, body) : std::string();
+        const auto damage = std::to_string(amount);
+        if (!race) out = label(str_args(ctx, 0xbcf, {body_label, damage}));
+        else if (!body) out = label(str_args(ctx, 0xbce, {race_label, damage}));
+        else out = label(str_args(ctx, 0xbd0, {body_label, race_label, damage}));
         out += "<BR>";
     }
     if (recurse)
@@ -780,9 +784,12 @@ ItemDisplay build_item_display(const net::Item& item, const ItemDisplayContext& 
             // check fails, green otherwise.
             bool usable;
             int t = item.item_type;
-            if (t == 54 || t == 1 || t == 4 || t == 8 || t == 35)
-                usable = ctx.can_use_all || (ctx.character && ctx.character->can_use_item(item, false));
-            else usable = ctx.can_equip && ctx.can_equip(item);
+            if (t == 54 || t == 1 || t == 4 || t == 8 || t == 35) {
+                // BuildItemInfo @0x6a9d82 calls CanUseItem @0x44c430, which also checks class. The
+                // lighter Character::can_use_item used for worn stats leaves that check to the caller.
+                usable = ctx.can_use_all || (ctx.character && can_use_class(item, ctx.player_classes) &&
+                                             ctx.character->can_use_item(item, false));
+            } else usable = ctx.can_equip && ctx.can_equip(item);
             const bool prestige_ok = ctx.can_use_all || !ctx.character || ctx.character->can_use_item(item, true);
             d.info[0].argb = !usable ? kRed : (!prestige_ok ? kPurple : kGreen);
         }

@@ -14,14 +14,11 @@
 #include <vector>
 
 #include "core/env.h"
+#include "core/gpu_memory.h"
 #include "core/log.h"
-#include "core/jpeg_write.h"
-#include "core/file_writer.h"
-#include "render/zone_texture_stream.h"
-#include "core/png_write.h"
 #include "core/path_utf8.h"
-#include "platform/paths.h"
-#include "platform/window.h"
+#include "core/profile.h"
+#include "platform/process.h"
 #include "render/debug_labels.h"
 #include "render/descriptor_limits.h"
 #include "render/device_build.h"
@@ -34,6 +31,7 @@
 #include "render/swapchain_size.h"
 #include "render/pipeline_objects.h"
 #include "render/vk_util.h"
+#include "render/zone_texture_stream.h"
 #include "assets/texture.h"
 
 namespace hailstone::render {
@@ -70,7 +68,9 @@ static VkResult timed_pipeline(VkDevice device, VkPipelineCache cache, Info info
     VkPipelineCreationFeedback feedback{};
     VkPipelineCreationFeedbackCreateInfo request{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
     std::chrono::steady_clock::time_point started;
-    if (timing) {
+    const core::profile::Zone timed(family);
+    const bool profiled = core::profile::connected();
+    if (timing || profiled) {
         request.pNext = info.pNext;
         request.pPipelineCreationFeedback = &feedback;
         info.pNext = &request;
@@ -80,10 +80,12 @@ static VkResult timed_pipeline(VkDevice device, VkPipelineCache cache, Info info
     const auto r = create(device, cache, 1, &info, nullptr, &pipeline);
     *out = r == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
     name_pipeline(device, *out, family); // the capture tools' name (render/debug_labels.h)
+    const bool valid = r == VK_SUCCESS && (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT);
+    const bool hit = valid && (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
+    if (profiled && valid && !hit)
+        core::profile::message(core::profile::Severity::Info, std::string("pipeline not in the cache: ") + (family ? family : "?"));
     if (timing) {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-        const bool valid = r == VK_SUCCESS && (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT);
-        const bool hit = valid && (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
         log::info("pipeline {} CPU {:.3f} ms, driver {} ns, application cache {}, result {}", family, ms,
                   valid ? std::to_string(feedback.duration) : "unknown", valid ? (hit ? "hit" : "miss") : "unknown",
                   static_cast<int>(r));
@@ -202,6 +204,12 @@ struct ResolvePush {
 // The history keeps at most this many frames' worth of weight: each new frame is at least 1/12 of the result.
 constexpr float kHistoryMaxWeight = 12.0f;
 
+// VMA gives a block back only once nothing lies in it. After a crowded zone the few textures that stay (the player's,
+// some effects') lie scattered over the blocks: with 64 MiB ones, 432 MiB were kept for 167 MiB in use. Small blocks
+// empty more often. Anything over half a block gets memory of its own; VMA uses this size only for heaps over 1 GiB.
+// A full 16 GiB is about 2048 blocks, under the 4096 allocations every device allows.
+constexpr VkDeviceSize kMemoryBlockBytes = VkDeviceSize{8} * 1024 * 1024;
+
 // shaders/ao.frag's push constants.
 struct AoPush {
     glm::vec4 projection{0.0f}; // tan_half_x, tan_half_y, depth terms x, y (as PostPush::depth)
@@ -288,32 +296,8 @@ VkPipeline fullscreen_pipeline(VkDevice device, VkPipelineCache cache, VkPipelin
                                VkShaderModule fragment, VkFormat format, bool additive = false) {
     return fullscreen_pipeline(device, cache, layout, vertex, fragment, std::span<const VkFormat>(&format, 1), additive);
 }
-constexpr std::uint32_t kPostEncodeOutput = 2; // the swapchain is UNORM: encode sRGB in the shader
-constexpr std::uint32_t kPostDither = 4;
-constexpr std::uint32_t kPostAo = 8;    // apply the AO image
-constexpr std::uint32_t kPostLightingPlus = 32;
-constexpr std::uint32_t kPostBlur = 16; // the distance blur
-constexpr std::uint32_t kPostAoTerm = 128; // the filtered AO term alone (AoTestOptions::term)
-constexpr std::uint32_t kPostAoHalf = 64; // the AO image is half size: filter it with blurred_ao_half
-static_assert((kPostAoTerm & (kPostAoHalf | kPostLightingPlus | kPostAo | kPostBlur | kPostDither | kPostEncodeOutput)) == 0);
 
 } // namespace
-
-SunShafts sun_shafts_for(const glm::mat4& view_proj, const glm::vec3& to_sun, const glm::vec3& light) {
-    SunShafts out;
-    glm::vec4 clip = view_proj * glm::vec4(to_sun, 0.0f); // a direction: the point at infinity
-    if (clip.w <= 1e-4f) return out;
-    glm::vec2 ndc = glm::vec2(clip) / clip.w;
-    out.uv = glm::vec2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f); // the viewport is flipped
-    float edge = std::max(std::abs(ndc.x), std::abs(ndc.y));
-    auto smooth = [](float a, float b, float x) {
-        float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
-        return t * t * (3.0f - 2.0f * t);
-    };
-    out.strength = (1.0f - smooth(1.0f, 2.0f, edge)) * smooth(-0.02f, 0.08f, to_sun.z);
-    out.color = light;
-    return out;
-}
 
 VkExtent2D scaled_extent(VkExtent2D view, float scale) {
     scale = std::clamp(scale, kMinRenderScale, 1.0f);
@@ -321,6 +305,11 @@ VkExtent2D scaled_extent(VkExtent2D view, float scale) {
         return static_cast<std::uint32_t>(std::max(1L, std::lround(static_cast<double>(n) * scale)));
     };
     return {side(view.width), side(view.height)};
+}
+
+VkExtent2D shafts_extent(VkExtent2D scene) {
+    constexpr std::uint32_t kBlock = 4; // the depth texels a side under one texel (shaders/sky_cover.frag)
+    return {std::max(1u, scene.width / kBlock), std::max(1u, scene.height / kBlock)};
 }
 
 VkPipelineRenderingCreateInfo VkContext::zone_light_rendering() const {
@@ -354,7 +343,7 @@ SceneBlends make_scene_blends(const VkPipelineColorBlendAttachmentState& color, 
     VkPipelineColorBlendAttachmentState motion{};
     // A see-through part with motion of its own also writes its depth in blue (kMotionFormat): it writes no depth.
     const bool see_through = output == SceneOutput::MotionReactive || output == SceneOutput::MotionReactiveWhereSeen;
-    const bool writes_motion = output == SceneOutput::Motion || see_through;
+    const bool writes_motion = output == SceneOutput::Motion || output == SceneOutput::MotionMark || see_through;
     motion.colorWriteMask = writes_motion ? VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT : 0u;
     if (see_through) motion.colorWriteMask |= VK_COLOR_COMPONENT_B_BIT;
     if (output == SceneOutput::MotionReactiveWhereSeen) {
@@ -368,7 +357,7 @@ SceneBlends make_scene_blends(const VkPipelineColorBlendAttachmentState& color, 
         motion.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendAttachmentState reactive{};
-    if (output == SceneOutput::Reactive || see_through) {
+    if (output == SceneOutput::Reactive || output == SceneOutput::MotionMark || see_through) {
         reactive.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
         reactive.blendEnable = VK_TRUE;
         reactive.srcColorBlendFactor = reactive.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -380,13 +369,6 @@ SceneBlends make_scene_blends(const VkPipelineColorBlendAttachmentState& color, 
     return out;
 }
 
-Tonemap parse_tonemap(std::string_view name) {
-    if (name == "agx") return Tonemap::AgX;
-    if (name == "aces") return Tonemap::Aces;
-    if (name == "soft") return Tonemap::Soft;
-    return Tonemap::None;
-}
-
 namespace {
 std::string joined(const std::vector<std::string>& names) {
     std::string out;
@@ -395,9 +377,10 @@ std::string joined(const std::vector<std::string>& names) {
 }
 } // namespace
 
-VkContext::VkContext(platform::Window& window, bool validation, std::unique_ptr<UpscalerProvider> upscaler,
-                     DeviceOptions options)
-    : window_(window), provider_(std::move(upscaler)) {
+VkContext::VkContext(platform::VulkanWindowView window, bool validation,
+                     std::unique_ptr<UpscalerProvider> upscaler, DeviceOptions options, VkContextIO io)
+    : window_(window), io_(std::move(io)), provider_(std::move(upscaler)) {
+    const core::profile::Zone timed("graphics device");
     disable_sharing_ = options.disable_sharing;
     // A failure part way (a driver still starting after a GPU reset, ClientApp::recover_device) lets go of what was
     // made, so a try can follow.
@@ -412,8 +395,8 @@ VkContext::VkContext(platform::Window& window, bool validation, std::unique_ptr<
             fallbacks_ = parsed.forced;
             if (fallbacks_.any()) log::warn("GPU fallbacks forced: {}", gpu_fallback_names(fallbacks_));
         }
-        if (auto loader = window_.bundled_vulkan_loader())
-            volkInitializeCustom(loader); // the MoltenVK a macOS release ships, as the window loaded it
+        if (auto loader = window_.loader())
+            volkInitializeCustom(loader); // Use SDL's loader for a borrowed window or the bundled MoltenVK.
         else
             vk_check(volkInitialize(), "volkInitialize (is a Vulkan driver installed?)");
         create_instance(validation);
@@ -448,7 +431,7 @@ VkContext::VkContext(platform::Window& window, bool validation, std::unique_ptr<
     }
 }
 
-VkContext::VkContext(platform::Window& window, Unusable) noexcept : window_(window) {
+VkContext::VkContext(platform::VulkanWindowView window, Unusable) noexcept : window_(window) {
     device_lost_ = true;
     device_lost_reason_ = "no device";
 }
@@ -557,6 +540,7 @@ void VkContext::destroy() {
         // Imported owners retired by the renderers are released before the importing device.
         gpu_shared_cache_.reset();
         if (gpu_queries_) vkDestroyQueryPool(device_, gpu_queries_, nullptr);
+        pass_counters_.destroy();
         for (VkFence f : free_fences_) vkDestroyFence(device_, f, nullptr);
         free_fences_.clear();
         if (upload_pool_) vkDestroyCommandPool(device_, upload_pool_, nullptr);
@@ -605,7 +589,7 @@ void VkContext::create_instance(bool validation) {
     // What the window needs, as the library offers it (render/gpu_requirements.h: the portability opt-in only where
     // the loader has it, a missing one named).
     std::vector<std::string> wanted;
-    for (const char* name : window_.required_instance_extensions()) wanted.emplace_back(name);
+    for (const char* name : platform::required_instance_extensions()) wanted.emplace_back(name);
     headless_surface_ = render::headless_surface(wanted); // the free function, not the accessor of that name
     const auto offered_props = enumerate_vk<VkExtensionProperties>(
         [](auto* count, VkExtensionProperties* entries) {
@@ -890,6 +874,12 @@ void VkContext::create_device(bool ray_light) {
     f2.features.independentBlend = caps_.independent_blend ? VK_TRUE : VK_FALSE;
     // FSR 3.1's storage images in R8, R16F, RG16F ... (Fsr3Upscaler::supported requires it for DeviceCaps::fsr3).
     f2.features.shaderStorageImageExtendedFormats = caps_.fsr3 ? VK_TRUE : VK_FALSE;
+    if constexpr (core::profile::kEnabled) {
+        VkPhysicalDeviceFeatures have{};
+        vkGetPhysicalDeviceFeatures(physical_, &have);
+        f2.features.pipelineStatisticsQuery = have.pipelineStatisticsQuery; // PassCounters
+        if (!have.pipelineStatisticsQuery) log::warn("Profiler: no pixels a pass, the device cannot count them");
+    }
 
     // An upscaler provider's extensions and features: one the GPU lacks keeps the provider out, not the client.
     std::vector<std::string> provider_extensions;
@@ -1007,6 +997,14 @@ void VkContext::create_device(bool ray_light) {
         }
     }
     info.pNext = feature_chain;
+    if constexpr (core::profile::kEnabled) {
+        gpu_clock_ = offers(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+        if (!gpu_clock_)
+            log::warn("Profiler: no GPU passes, the driver has no {}", VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+        else if (std::find(provider_extensions.begin(), provider_extensions.end(),
+                           VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME) == provider_extensions.end())
+            extensions.push_back(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+    }
     // Keep the provider's feature chain intact. A provider already requesting the extension owns its settings.
     VkPhysicalDeviceFaultFeaturesEXT fault{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
     if (std::find(provider_extensions.begin(), provider_extensions.end(), VK_EXT_DEVICE_FAULT_EXTENSION_NAME) ==
@@ -1041,6 +1039,7 @@ void VkContext::create_device(bool ray_light) {
         fault.deviceFault = VK_FALSE;
         present_feature.swapchainMaintenance1 = VK_FALSE;
         caps_.shading_rate = false;
+        gpu_clock_ = false;
         created = vkCreateDevice(physical_, &info, nullptr, &made);
     }
     vk_check(created, "vkCreateDevice");
@@ -1050,6 +1049,7 @@ void VkContext::create_device(bool ray_light) {
     if (caps_.shading_rate) log::info("Pipeline fragment shading rate enabled ({})",
                                       VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
     volkLoadDevice(device_);
+    if (f2.features.pipelineStatisticsQuery) pass_counters_.create(device_);
     if (fault.deviceFault) fault_query_ = vkGetDeviceFaultInfoEXT;
     if (fault_query_) log::info("GPU fault reporting: VK_EXT_device_fault enabled");
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
@@ -1064,6 +1064,7 @@ void VkContext::create_device(bool ray_light) {
         fns.vkGetPhysicalDeviceMemoryProperties = memory_properties_without_coherent;
     }
     VmaAllocatorCreateInfo ai{};
+    ai.preferredLargeHeapBlockSize = kMemoryBlockBytes;
     ai.vulkanApiVersion = VK_API_VERSION_1_3;
     if (caps_.ray_light) {
         ai.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
@@ -1131,10 +1132,9 @@ void VkContext::create_pipeline_cache() {
     cache_device_.device_id = props.deviceID;
     cache_device_.driver_version = props.driverVersion;
     std::memcpy(cache_device_.uuid.data(), props.pipelineCacheUUID, cache_device_.uuid.size());
-    pipeline_cache_path_ = platform::pipeline_cache_file();
     std::vector<std::byte> data;
     try {
-        data = load_pipeline_cache(pipeline_cache_path_, cache_device_);
+        if (io_.load_cache) data = io_.load_cache(io_.cache_path, cache_device_);
     } catch (const std::exception& e) {
         log::warn("Starting without the saved pipeline cache ({})", e.what());
     }
@@ -1151,15 +1151,15 @@ void VkContext::create_pipeline_cache() {
 }
 
 void VkContext::save_pipeline_cache_file() try {
-    if (!pipeline_cache_) return;
+    if (!pipeline_cache_ || !io_.save_cache) return;
     std::size_t size = 0;
     if (vkGetPipelineCacheData(device_, pipeline_cache_, &size, nullptr) != VK_SUCCESS || size == 0) return;
     std::vector<std::byte> data(size);
     if (vkGetPipelineCacheData(device_, pipeline_cache_, &size, data.data()) != VK_SUCCESS) return;
     if (!size || size > data.size()) return;
     data.resize(size);
-    if (!save_pipeline_cache(pipeline_cache_path_, data, cache_device_))
-        log::warn("could not write the pipeline cache {}", path_utf8(pipeline_cache_path_));
+    if (!io_.save_cache(io_.cache_path, data, cache_device_))
+        log::warn("could not write the pipeline cache {}", path_utf8(io_.cache_path));
 } catch (const std::exception& e) {
     // Cache export is optional even during a low-memory shutdown.
     log::warn("Skipping pipeline cache export ({})", e.what());
@@ -1274,6 +1274,15 @@ void VkContext::create_swapchain(VkSwapchainKHR old, const VkSurfaceCapabilities
         [&](std::uint32_t* count, VkImage* entries) {
             return vkGetSwapchainImagesKHR(device_, swapchain_, count, entries);
         }, "swapchain images");
+    if constexpr (core::profile::kEnabled) {
+        std::uint64_t bytes = 0;
+        for (VkImage image : images_) {
+            VkMemoryRequirements needs{};
+            vkGetImageMemoryRequirements(device_, image, &needs);
+            bytes += needs.size;
+        }
+        core::profile::gpu_memory_taken(swapchain_, bytes, core::profile::GpuMemory::Swapchain);
+    }
     const auto count = static_cast<std::uint32_t>(images_.size());
     if (headless_surface_) log::info("swapchain: headless surface, {} images", count);
     presentation_.begin_chain(count);
@@ -1337,7 +1346,8 @@ void VkContext::name_scene_targets() const {
         {&scene_msaa_, "scene colour (multisampled)"}, {&scene_resolved_, "scene colour"}, {&depth_, "scene depth"},
         {&depth_resolved_, "scene depth (resolved)"}, {&water_color_, "opaque colour copy"},
         {&water_depth_, "opaque depth copy"}, {&ao_, "ambient occlusion"}, {&ao_depth_, "ambient occlusion depth"},
-        {&fog_half_, "zone fog (half size)"}, {&upscale_source_, "upscale source"}, {&upscaled_, "upscaled"},
+        {&fog_half_, "zone fog (half size)"}, {&sky_cover_, "sun shafts sky cover"},
+        {&shafts_image_, "sun shafts"}, {&upscale_source_, "upscale source"}, {&upscaled_, "upscaled"},
         {&object_motion_, "object motion"}, {&reactive_, "reactive mask"}, {&lit_, "temporal colour"},
         {&motion_, "motion"}, {&fsr3_output_, "FSR 3 output"}, {&generated_, "generated frame"},
         {&overlay_, "UI (frame generation)"}, {&zone_light_, "zone light"},
@@ -1395,6 +1405,15 @@ void VkContext::create_bloom_targets(bool full) {
     }
 }
 
+void VkContext::create_water_copy() {
+    water_copy_full_ = scene_options_.modern_lighting && water_copy_wanted_;
+    const VkExtent2D extent = water_copy_full_ ? scene_extent_ : VkExtent2D{1, 1};
+    water_color_ = create_target(kSceneFormat, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                 VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, extent);
+    name_target(water_color_, "opaque colour copy");
+    log::debug("opaque colour copy: {} x {}", extent.width, extent.height);
+}
+
 void VkContext::create_scene_targets() {
     scene_area_ = scene_area();
     view_extent_ = scene_area_.extent;
@@ -1419,8 +1438,7 @@ void VkContext::create_scene_targets() {
                                         VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
     const auto use = scene_target_use(scene_options_);
     constexpr VkExtent2D placeholder{1, 1};
-    water_color_ = create_target(kSceneFormat, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                                 VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, use.modern ? scene_extent_ : placeholder);
+    create_water_copy();
     water_depth_ = create_target(depth_format_, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                  VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
     write_water_descriptors();
@@ -1449,6 +1467,12 @@ void VkContext::create_scene_targets() {
     fog_half_ = create_target(kSceneFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                               VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, fog_half_extent_);
     create_bloom_targets(use.bloom || zone_post_effects_.w != 0);
+    shafts_extent_ = use.modern ? shafts_extent(scene_extent_) : placeholder;
+    sky_cover_ = create_target(VK_FORMAT_R8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                               VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, shafts_extent_);
+    shafts_image_ = create_target(VK_FORMAT_R16_SFLOAT,
+                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                                  VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, shafts_extent_);
     constexpr VkImageUsageFlags kUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     // An upscaler provider that failed, or cannot upscale between these sizes, gives way to the client's own
     // temporal upscaler: its targets are made below instead. Every caller has the device idle.
@@ -1519,6 +1543,9 @@ void VkContext::destroy_scene_targets() {
     ao_depth_extent_ = {1, 1};
     destroy_target(float_stand_in_);
     destroy_target(fog_half_);
+    destroy_target(sky_cover_);
+    destroy_target(shafts_image_);
+    shafts_extent_ = {1, 1};
     for (Image& level : bloom_) destroy_target(level);
     destroy_target(water_color_);
     destroy_target(water_depth_);
@@ -1597,7 +1624,7 @@ void VkContext::set_scene_options(const SceneOptions& options, const std::filesy
         // HAILSTONE_FSR3_TIMING: each pass's GPU time (Fsr3Upscaler::timing_summary, logged by the viewer's --frames).
         if (core::env("FSR3_TIMING")) fsr3_->enable_timing(timestamp_period_ns_, timestamp_bits_);
     }
-    std::uint32_t shadow = chosen.shadow_size > 0 ? std::clamp(chosen.shadow_size, 256u, 8192u) : 1u;
+    std::uint32_t shadow = sun_shadow_needed_ ? sun_shadow_map_size() : 1u;
     if (new_shadow && shadow != shadow_size_) {
         if (!wait_idle()) return;
         create_shadow_map(shadow);
@@ -1630,13 +1657,14 @@ void VkContext::set_scene_options(const SceneOptions& options, const std::filesy
         scene_samples_ = samples;
         create_scene_targets();
     }
-    log::info("scene: {}x MSAA, upscaler {}{}, render scale {:.2f} ({}x{}), tonemap {}, exposure {:+.2f} EV, shadows {}, "
-              "light shadows {} x {}, grade {:+.2f} / {:.2f} / {:.2f}, SMAA {}",
+    const char* const shadow_note = sun_shadow_needed_ ? "" : " (not needed now)";
+    log::info("scene: {}x MSAA, upscaler {}{}, render scale {:.2f} ({}x{}), tonemap {}, exposure {:+.2f} EV, "
+              "shadows {}{}, light shadows {} x {}, grade {:+.2f} / {:.2f} / {:.2f}, SMAA {}",
               static_cast<int>(scene_samples_), upscaler_name(scene_options_.upscaler),
               scene_options_.frame_gen ? " + frame generation" : "",
               std::clamp(options.render_scale, kMinRenderScale, 1.0f), scene_extent_.width,
               scene_extent_.height, static_cast<int>(options.tonemap), options.exposure,
-              chosen.shadow_size ? shadow_size_ : 0u, point_slots_, point_slots_ ? point_size_ : 0u,
+              shadows_enabled() ? shadow_size_ : 0u, shadow_note, point_slots_, point_slots_ ? point_size_ : 0u,
               options.brightness, options.contrast, options.gamma, smaa_preset_name(smaa_preset_));
 }
 
@@ -1654,8 +1682,9 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     // the reactive mask (temporal_prep.frag's; float_stand_in_ where they are not made); the AO set: 0 the depth; the
     // bloom sets (the AO's layout): 0 the level read; then FSR 1's two (the AO's layout): EASU's source, RCAS's; then
     // the temporal upscaler's four (the post set's layout): the two resolve sets, the two post sets; then FSR 3.1's
-    // post set.
-    constexpr std::uint32_t kPostBindings = 6;
+    // post set. Binding 6 of the post set's layout is the sun shafts; their own set (shafts_set_, the AO's
+    // layout) holds the sky cover.
+    constexpr std::uint32_t kPostBindings = 7;
     VkDescriptorSetLayoutBinding b[kPostBindings];
     for (std::uint32_t i = 0; i < kPostBindings; ++i)
         b[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -1675,8 +1704,8 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     const bool cache_hud = screenshot_format_supported(swapchain_format_); // 8-bit RGB and 8-bit alpha
     const std::uint32_t hud_sets = cache_hud ? 1u : 0u;
-    pi.maxSets = kSets + hud_sets + 1;
-    size.descriptorCount += hud_sets + kAoPassBindings;
+    pi.maxSets = kSets + hud_sets + 2; // the AO pass's set and the sun shafts'
+    size.descriptorCount += hud_sets + kAoPassBindings + 1;
     pi.poolSizeCount = 1;
     pi.pPoolSizes = &size;
     check_created(vkCreateDescriptorPool(device_, &pi, nullptr, &post_pool_), post_pool_, "vkCreateDescriptorPool (post)");
@@ -1701,6 +1730,8 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &ao_pass_set_layout_;
     vk_check(vkAllocateDescriptorSets(device_, &ai, &ao_pass_set_), "vkAllocateDescriptorSets (AO pass)");
+    ai.pSetLayouts = &ao_set_layout_;
+    vk_check(vkAllocateDescriptorSets(device_, &ai, &shafts_set_), "vkAllocateDescriptorSets (sun shafts)");
     if (cache_hud) {
         ai.descriptorSetCount = 1;
         ai.pSetLayouts = &ao_set_layout_;
@@ -1753,6 +1784,11 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     } else {
         log::warn("ambient occlusion: no {}; every sample reads the full-size depth", path_utf8(mips_shader));
     }
+    const PipelineShader cover(device_, shader_dir / "sky_cover.frag.spv");
+    const PipelineShader march(device_, shader_dir / "sun_shafts.frag.spv");
+    sky_cover_pipeline_ = fullscreen_pipeline(device_, pipeline_cache_, ao_mips_layout_, vs, cover, VK_FORMAT_R8_UNORM);
+    sun_shafts_pipeline_ = fullscreen_pipeline(device_, pipeline_cache_, ao_mips_layout_, vs, march,
+                                               VK_FORMAT_R16_SFLOAT);
     const PipelineShader down(device_, shader_dir / "bloom_down.frag.spv");
     const PipelineShader up(device_, shader_dir / "bloom_up.frag.spv");
     bloom_down_pipeline_ = fullscreen_pipeline(device_, pipeline_cache_, bloom_layout_, vs, down, kSceneFormat);
@@ -1856,6 +1892,7 @@ void VkContext::write_post_descriptors() {
         {ao_pass_set_, 1, {post_sampler_, ao_depth_.view, kRead}},
         {bloom_sets_[0], 0, {post_linear_sampler_, scene_resolved_.view, kRead}},
     };
+    writes.push_back({shafts_set_, 0, {post_linear_sampler_, sky_cover_.view, kRead}});
     for (std::uint32_t i = 0; i < kBloomLevels; ++i)
         writes.push_back({bloom_sets_[i + 1], 0, {post_linear_sampler_, bloom_[i].view, kRead}});
     if (zone_fog_set_) writes.push_back({zone_fog_set_, 0, {post_sampler_, depth.view, kRead}});
@@ -1871,6 +1908,7 @@ void VkContext::write_post_descriptors() {
          {post_set_, resolve_sets_[0], resolve_sets_[1], post_taa_sets_[0], post_taa_sets_[1], post_fsr3_set_}) {
         writes.push_back({set, 4, {post_sampler_, object_motion, kRead}});
         writes.push_back({set, 5, {post_sampler_, reactive, kRead}});
+        writes.push_back({set, 6, {post_linear_sampler_, shafts_image_.view, kRead}});
     }
     // FSR 1's and the sharpening's, while their images exist.
     if (upscale_source_.view) writes.push_back({easu_set_, 0, {post_linear_sampler_, upscale_source_.view, kRead}});
@@ -1916,6 +1954,7 @@ void VkContext::set_zone_fog_field(const ZoneFogField& field) {
         zone_fog_set_ = VK_NULL_HANDLE;
         zone_fog_texture_ = {};
     }
+    zone_fog_clear_ = zone_fog_clear(field); // empty for an invalid field
     if (!field.valid() || !zone_fog_pool_) return;
     assets::Image image;
     image.width = static_cast<std::uint32_t>(field.nx);
@@ -1988,7 +2027,9 @@ void VkContext::draw_zone_fog(const FrameInfo& frame, const AoView& view, float 
     push.forward = glm::vec4(fog.forward, std::min(fog.reach, view.far_plane));
     push.camera = glm::vec4(fog.camera, zone_fog_floor_.x);
     push.color = glm::vec4(fog.color, zone_fog_floor_.y);
-    push.glow = glm::vec4(fog.glow, fog.camera_past);
+    // In the zone the march is told how far round the camera is free of fog instead, as a figure below 0.
+    const float clear = fog.camera_past > 0.0f ? 0.0f : zone_fog_clear_.at(glm::vec2(fog.camera));
+    push.glow = glm::vec4(fog.glow, fog.camera_past > 0.0f ? fog.camera_past : -clear);
     // The time wrapped, so the noise stays precise far from its origin; the mist shifts once every 68 minutes.
     push.to_sun = glm::vec4(fog.to_sun, std::fmod(fog.time, 4096.0f));
     push.grid = zone_fog_grid_;
@@ -2010,7 +2051,10 @@ void VkContext::draw_zone_fog(const FrameInfo& frame, const AoView& view, float 
                   VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                   VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     begin(scene_resolved_.view, VK_ATTACHMENT_LOAD_OP_LOAD, frame.extent);
-    const glm::vec4 depth_terms(depth_x, depth_y, 0.0f, 0.0f);
+    // z: the view depth up to which the upsample has nothing to add, whatever the pixel's place on the screen.
+    const float clear_depth = std::max(kZoneFogClear, clear) /
+                              glm::length(glm::vec3(1.0f, view.tan_half_x, view.tan_half_y));
+    const glm::vec4 depth_terms(depth_x, depth_y, clear_depth, 0.0f);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, zone_fog_up_pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, zone_fog_up_layout_, 0, 1, &zone_fog_up_set_, 0,
                             nullptr);
@@ -2050,6 +2094,10 @@ void VkContext::destroy_post_pipeline() {
     hud_cache_layout_ = VK_NULL_HANDLE;
     hud_cache_set_ = VK_NULL_HANDLE;
     hud_cache_format_ = VK_FORMAT_UNDEFINED;
+    if (sky_cover_pipeline_) vkDestroyPipeline(device_, sky_cover_pipeline_, nullptr);
+    if (sun_shafts_pipeline_) vkDestroyPipeline(device_, sun_shafts_pipeline_, nullptr);
+    sky_cover_pipeline_ = sun_shafts_pipeline_ = VK_NULL_HANDLE;
+    shafts_set_ = VK_NULL_HANDLE; // freed with the pool
     if (bloom_down_pipeline_) vkDestroyPipeline(device_, bloom_down_pipeline_, nullptr);
     if (bloom_up_pipeline_) vkDestroyPipeline(device_, bloom_up_pipeline_, nullptr);
     if (bloom_layout_) vkDestroyPipelineLayout(device_, bloom_layout_, nullptr);
@@ -2129,6 +2177,7 @@ void VkContext::release_old_swapchains() {
     for (auto& old : old_swapchains_) {
         destroy_present_fences(old.fences);
         for (VkSemaphore s : old.semaphores) vkDestroySemaphore(device_, s, nullptr);
+        core::profile::gpu_memory_freed(old.chain);
         vkDestroySwapchainKHR(device_, old.chain, nullptr);
     }
     old_swapchains_.clear();
@@ -2147,6 +2196,7 @@ void VkContext::destroy_swapchain() {
     render_finished_.clear();
     views_.clear();
     images_.clear();
+    core::profile::gpu_memory_freed(swapchain_);
     if (swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
     swapchain_ = VK_NULL_HANDLE;
 }
@@ -2247,6 +2297,7 @@ void VkContext::simulate_device_lost() { simulate_lost_pending_ = true; }
 // driver's own reset (Windows' TDR, amdgpu's lockup timeout), which reports VK_ERROR_DEVICE_LOST here
 // (docs/research/device-loss.md).
 void VkContext::wait_fence(VkFence fence, const char* what) {
+    const core::profile::Zone zone(what);
     constexpr std::uint64_t kSlice = 1'000'000'000; // 1 s
     int waited_s = 0;
     for (;;) {
@@ -2348,6 +2399,7 @@ bool VkContext::submit_upload(const std::function<void(VkCommandBuffer)>& record
             vk_check(vkBeginCommandBuffer(u.cmd, &begin), "vkBeginCommandBuffer");
             record(u.cmd);
             vk_check(vkEndCommandBuffer(u.cmd), "vkEndCommandBuffer");
+            if constexpr (core::profile::kEnabled) uploaded_bytes_ += staging_bytes;
             if (!free_fences_.empty()) {
                 u.fence = free_fences_.back();
                 free_fences_.pop_back();
@@ -2443,6 +2495,32 @@ std::uint64_t VkContext::texture_allowance(bool actors, std::uint64_t resident) 
     return zone_stream::pool_share(budget, actors, active, other.bytes);
 }
 
+void VkContext::profile_memory() {
+#ifdef HAILSTONE_TRACY
+    core::profile::gpu_memory_frame();
+#endif
+    core::profile::plot_memory("uploaded a frame", std::exchange(uploaded_bytes_, 0));
+    if (!core::profile::sampling()) return;
+    std::uint64_t vram = 0;
+    for (const HeapUse& heap : heap_use())
+        if (heap.device_local) vram += heap.usage;
+    core::profile::plot_memory("video memory", vram);
+#ifdef HAILSTONE_TRACY
+    core::profile::plot_memory("video memory by kind", core::profile::gpu_memory_on_card());
+    // What the allocator's blocks hold and nothing uses.
+    const VkPhysicalDeviceMemoryProperties* memory = nullptr;
+    vmaGetMemoryProperties(allocator_, &memory);
+    std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+    vmaGetHeapBudgets(allocator_, budgets.data());
+    std::uint64_t unused = 0;
+    for (std::uint32_t h = 0; h < memory->memoryHeapCount; ++h)
+        if (memory->memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            unused += budgets[h].statistics.blockBytes - budgets[h].statistics.allocationBytes;
+    core::profile::plot_memory("video memory kept unused", unused);
+#endif
+    if (const auto resident = platform::resident_memory()) core::profile::plot_memory("resident memory", *resident);
+}
+
 std::vector<VkContext::HeapUse> VkContext::heap_use() const {
     std::vector<HeapUse> out;
     if (!allocator_) return out;
@@ -2458,51 +2536,6 @@ std::vector<VkContext::HeapUse> VkContext::heap_use() const {
     }
     return out;
 }
-
-namespace {
-VkExtent2D prepare_readback(std::vector<std::byte>& rgba, VkExtent2D extent, bool bgra, std::uint32_t max_width) {
-    if (bgra)
-        for (std::size_t i = 0; i < rgba.size(); i += 4) std::swap(rgba[i], rgba[i + 2]);
-    for (std::size_t i = 3; i < rgba.size(); i += 4) rgba[i] = std::byte{0xff};
-    std::uint32_t width = extent.width, height = extent.height;
-    if (max_width && width > max_width) {
-        // Shrink by a whole factor, averaging the pixels in each block.
-        const std::uint32_t factor = 1 + (width - 1) / max_width;
-        const std::uint32_t w = width / factor, h = std::max(1u, height / factor);
-        const std::uint32_t rows = std::min(factor, height);
-        std::vector<std::byte> small(std::size_t{w} * h * 4);
-        for (std::uint32_t y = 0; y < h; ++y)
-            for (std::uint32_t x = 0; x < w; ++x)
-                for (std::uint32_t c = 0; c < 4; ++c) {
-                    std::uint64_t sum = 0;
-                    for (std::uint32_t dy = 0; dy < rows; ++dy)
-                        for (std::uint32_t dx = 0; dx < factor; ++dx)
-                            sum += std::to_integer<std::uint32_t>(
-                                rgba[((std::size_t{y} * factor + dy) * width + std::size_t{x} * factor + dx) * 4 + c]);
-                    small[(std::size_t{y} * w + x) * 4 + c] = static_cast<std::byte>(sum / (std::uint64_t{factor} * rows));
-                }
-        rgba = std::move(small);
-        width = w;
-        height = h;
-    }
-    return {width, height};
-}
-
-// Runs on the file thread, with no Vulkan handles or references to the renderer.
-void save_readback(std::filesystem::path path, std::vector<std::byte> rgba, VkExtent2D extent, bool bgra,
-                   std::uint32_t max_width, bool automatic, std::time_t taken, const std::string& comment) {
-    if (automatic) path = platform::new_screenshot_path(path, taken);
-    const auto size = prepare_readback(rgba, extent, bgra, max_width);
-    std::string extension = path_utf8(path.extension());
-    for (char& c : extension) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-    const bool jpeg = extension == ".jpg" || extension == ".jpeg";
-    if (jpeg ? write_jpeg_rgba(path, rgba, size.width, size.height, 90, comment)
-             : write_png_rgba(path, rgba, size.width, size.height))
-        log::info("screenshot saved to {}", path_utf8(path));
-    else
-        log::error("could not write screenshot {}", path_utf8(path));
-}
-} // namespace
 
 void VkContext::finish_readback(Readback& shot, bool save) noexcept {
     if (!shot.buffer) return;
@@ -2523,16 +2556,12 @@ void VkContext::finish_readback(Readback& shot, bool save) noexcept {
                 const auto* start = static_cast<const std::byte*>(shot.mapped) + size * i;
                 std::vector<std::byte> rgba(start, start + size);
                 if (shot.sink) {
-                    const auto extent = prepare_readback(rgba, shot.extent, bgra, shot.max_width);
+                    const auto extent = prepare_readback(rgba, {shot.extent.width, shot.extent.height}, bgra, shot.max_width);
                     shot.sink(std::move(rgba), extent.width, extent.height);
                     break;
                 }
-                core::file_writer().post(path, [path, rgba = std::move(rgba), bgra,
-                                                extent = shot.extent, maximum = shot.max_width, taken = shot.taken,
-                                                automatic = shot.mode == ScreenshotMode::Automatic,
-                                                comment = shot.comment]() mutable {
-                    save_readback(path, std::move(rgba), extent, bgra, maximum, automatic, taken, comment);
-                });
+                io_.post_screenshot(std::move(path), std::move(rgba), {shot.extent.width, shot.extent.height},
+                                    bgra, shot.max_width, shot.mode == ScreenshotMode::Automatic, shot.taken, shot.comment);
             }
         } catch (const DeviceLost& e) {
             note_device_lost(e.what());
@@ -2553,6 +2582,17 @@ void VkContext::drain_screenshots() noexcept {
 
 bool VkContext::request_screenshot(std::filesystem::path path, std::uint32_t max_width, ScreenshotMode mode,
                                   std::string comment) {
+    if (!io_.post_screenshot) return false;
+    return request_readback(std::move(path), max_width, mode, std::move(comment), {});
+}
+
+bool VkContext::request_frame(FrameSink sink, std::uint32_t max_width) {
+    if (!sink) return false;
+    return request_readback("(frame)", max_width, ScreenshotMode::Capture, {}, std::move(sink));
+}
+
+bool VkContext::request_readback(std::filesystem::path path, std::uint32_t max_width, ScreenshotMode mode,
+                                std::string comment, FrameSink sink) {
     if (!screenshots_supported_) {
         log::warn("screenshot {} not taken: the swapchain's images cannot be copied from or are not 8-bit RGBA",
                   path_utf8(path));
@@ -2562,12 +2602,6 @@ bool VkContext::request_screenshot(std::filesystem::path path, std::uint32_t max
     screenshot_max_width_ = max_width;
     screenshot_mode_ = mode;
     screenshot_comment_ = std::move(comment);
-    screenshot_sink_ = nullptr;
-    return true;
-}
-
-bool VkContext::request_frame(FrameSink sink, std::uint32_t max_width) {
-    if (!request_screenshot("(frame)", max_width, ScreenshotMode::Capture)) return false;
     screenshot_sink_ = std::move(sink);
     return true;
 }
@@ -2640,6 +2674,17 @@ std::optional<FrameInfo> VkContext::begin_frame_commands_impl() {
         write_post_descriptors();
     }
 
+    // The colour copy is made at the scene's size only where the zone has water; a zone change is the one time it
+    // changes.
+    if (const bool wanted = scene_options_.modern_lighting && water_copy_wanted_; wanted != water_copy_full_) {
+        wait_idle();
+        if (device_lost_) return std::nullopt;
+        destroy_target(water_color_);
+        create_water_copy();
+        write_water_descriptors();
+        opaque_copies_initialized_ = false;
+    }
+
     Frame& f = frames_[frame_index_];
     wait_fence(f.in_flight, "vkWaitForFences (frame)");
     finish_readback(f.readback, true);
@@ -2655,8 +2700,11 @@ std::optional<FrameInfo> VkContext::begin_frame_commands_impl() {
     // instead of stopping the client, whose window would stop answering. Nothing is signalled on a timeout, and the
     // fence is not reset yet, so the next frame starts the same way.
     constexpr std::uint64_t kAcquireTimeout = 1'000'000'000; // 1 s
-    VkResult r = vkAcquireNextImageKHR(device_, swapchain_, kAcquireTimeout, f.image_available, VK_NULL_HANDLE,
-                                       &image_index);
+    VkResult r = VK_SUCCESS;
+    {
+        const core::profile::Zone zone("vkAcquireNextImageKHR");
+        r = vkAcquireNextImageKHR(device_, swapchain_, kAcquireTimeout, f.image_available, VK_NULL_HANDLE, &image_index);
+    }
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         resize_pending_ = true;
         return std::nullopt;
@@ -2675,6 +2723,7 @@ std::optional<FrameInfo> VkContext::begin_frame_commands_impl() {
     vk_check(vkBeginCommandBuffer(f.cmd, &begin), "vkBeginCommandBuffer");
 
     ++frames_begun_;
+    if constexpr (core::profile::kEnabled) profile_memory();
     remember_marker("frame start");
     if (recording_) ++abandoned_frames_; // the last frame's commands were never submitted
     recording_ = true;
@@ -2700,6 +2749,7 @@ std::optional<FrameInfo> VkContext::begin_frame_commands_impl() {
         vkCmdWriteTimestamp2(f.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu_queries_, first);
         gpu_started_[frame_index_] = true;
     }
+    pass_counters_.begin_frame(f.cmd, frame_index_);
     // The temporal upscaler's jitter for this frame: a cycle as long as the upscale asks (render/temporal.h).
     if (temporal()) {
         const float scale = static_cast<float>(scene_extent_.width) / static_cast<float>(std::max(view_extent_.width, 1u));
@@ -2879,8 +2929,12 @@ VkCommandBufferInheritanceRenderingInfo VkContext::scene_inheritance() const {
     return info;
 }
 
+bool VkContext::after_zone_depth(const FrameInfo& frame, const DepthPass& pass) {
+    return copy_opaque_scene(frame, false, "zone visibility", false, pass);
+}
+
 void VkContext::begin_translucent(const FrameInfo& frame, bool copy_color) {
-    copy_opaque_scene(frame, copy_color && scene_options_.modern_lighting, "opaque resolve, copies", true);
+    copy_opaque_scene(frame, copy_color && water_copy_full_, "opaque resolve, copies", true);
 }
 
 bool VkContext::begin_depth_projectors(const FrameInfo& frame) {
@@ -3050,9 +3104,7 @@ void VkContext::keep_scene_motion(VkCommandBuffer cmd) const {
 }
 
 void VkContext::set_zone_post_effects(const std::array<float, 6>& levels, std::uint32_t tint_rgb) {
-    auto byte = [&](std::size_t i) { return static_cast<std::uint32_t>(std::lround(levels[i] * 255)); };
-    zone_post_effects_ = {byte(1) | (byte(2) << 8) | (byte(3) << 16) | (byte(4) << 24),
-                          byte(5), tint_rgb, byte(0)};
+    zone_post_effects_ = pack_zone_post_effects(levels, tint_rgb);
 }
 
 void VkContext::begin_overlay(const FrameInfo& frame) {
@@ -3200,6 +3252,18 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     }
+    // The sun shafts, which the post pass adds; in frames without them their image is only made readable (the post
+    // sets hold it).
+    const bool shafts_run = taken && shafts && sun_shafts_run(shafts->strength);
+    if (shafts_run) {
+        gpu_pass(frame, "sun shafts");
+        draw_sun_shafts(cmd, *shafts);
+        gpu_mark(frame, "sun shafts");
+    } else {
+        image_barrier(cmd, shafts_image_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    }
     // The upscalers' passes and the post pass, to the first "upscale and post" mark below.
     gpu_pass(frame, "upscale and post");
     // The 3D view fills its rectangle (/viewport, set_scene_rect); the rest of the image is black under the UI.
@@ -3227,7 +3291,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         push.offset.w = taken->tan_half_y;
     }
     if (taken && mood && scene_options_.color_grade) push.mood = *mood;
-    if (taken && shafts && shafts->strength > 0.0f) {
+    if (shafts_run) {
         push.sun = glm::vec4(shafts->uv, shafts->strength, 0.0f);
         push.sun_color = glm::vec4(shafts->color, 0.0f);
     }
@@ -3245,9 +3309,10 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     if (taa) {
         const bool keep = history_valid_ && !camera_cut(prev_view_.view, view->view);
         kept_history = keep;
-        fg_camera_steady_ = !history_valid_ || !camera_cut(prev_view_.view, view->view, kFrameGenMaxStep, kHistoryMaxTurn);
+        fg_camera_steady_ = !history_valid_ || !camera_cut(prev_view_.view, view->view, kFrameGenMaxStep, kFrameGenMaxTurn);
         PrepPush prep;
         if (history_valid_) prep.reproject = reprojection(prev_view_.view, prev_view_.proj, view->view, view->proj);
+        fg_reproject_ = prep.reproject;
         prep.depth = glm::vec4(depth_x, depth_y, scene_options_.ao_strength, ao ? (ao_half_ ? 2.0f : 1.0f) : 0.0f);
         // z: the draws' own motion and the reactive mask were drawn (scene_motion()); else those bindings hold float_stand_in_.
         if (taken && scene_options_.quality.indirect) {
@@ -3292,6 +3357,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                 if (fsr3_last_.time_since_epoch().count() != 0)
                     fp.frame_seconds = std::chrono::duration<float>(now - fsr3_last_).count();
                 fsr3_last_ = now;
+                if (temporal_frame_seconds_ > 0.0f) fp.frame_seconds = temporal_frame_seconds_;
                 fp.reset = !keep;
                 // FSR's own RCAS stays off: the client's sharpens after the post pass (temporal_sharpening).
                 fp.sharpness = 0.0f;
@@ -3567,6 +3633,14 @@ void VkContext::draw_into(VkCommandBuffer cmd, std::span<const Image* const> tar
                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                       VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+void VkContext::draw_sun_shafts(VkCommandBuffer cmd, const SunShafts& shafts) {
+    const float aspect = static_cast<float>(scene_extent_.width) / static_cast<float>(scene_extent_.height);
+    const glm::vec4 sun(shafts.uv, aspect, 0.0f);
+    draw_into(cmd, sky_cover_, shafts_extent_, sky_cover_pipeline_, ao_mips_layout_, ao_set_, &sun, sizeof(sun));
+    draw_into(cmd, shafts_image_, shafts_extent_, sun_shafts_pipeline_, ao_mips_layout_, shafts_set_, &sun,
+              sizeof(sun));
 }
 
 void VkContext::draw_bloom(VkCommandBuffer cmd) {
@@ -3881,6 +3955,7 @@ void VkContext::end_gpu_pass(const FrameInfo& frame, const char* name) {
 void VkContext::gpu_mark(const FrameInfo& frame, const char* name) {
     if (recording_) end_gpu_pass(frame, name);
     if (recording_ && name) remember_marker(name);
+    if (recording_) pass_counters_.mark(frame.cmd, name);
     if (!recording_ || !gpu_timing_ || !gpu_started_[frame.frame_slot]) return;
     auto& marks = gpu_marks_[frame.frame_slot];
     if (marks.size() >= kMaxGpuMarks) return;
@@ -3918,8 +3993,24 @@ void VkContext::read_gpu_marks(std::uint32_t frame_slot) {
                               ticks.data(), sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
         render::gpu_sections(marks, std::span(ticks).first(n), timestamp_period_ns_, timestamp_bits_, gpu_sections_);
         ++gpu_sections_serial_;
+        if (gpu_clock_ && core::profile::connected()) profile_gpu_marks(marks, std::span(ticks).first(n));
     }
     marks.clear();
+}
+
+void VkContext::profile_gpu_marks(std::span<const char* const> names, std::span<const std::uint64_t> ticks) const {
+    using Clock = std::chrono::steady_clock;
+    VkCalibratedTimestampInfoEXT info{VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT};
+    info.timeDomain = VK_TIME_DOMAIN_DEVICE_EXT;
+    std::uint64_t now_tick = 0, deviation = 0;
+    const auto before = Clock::now();
+    if (vkGetCalibratedTimestampsEXT(device_, 1, &info, &now_tick, &deviation) != VK_SUCCESS) return;
+    // The counter was read somewhere in that call: its middle is off by half of it at most.
+    const auto read_at = before + (Clock::now() - before) / 2;
+    std::array<std::int64_t, kMaxGpuMarks + 1> times{};
+    render::gpu_times(ticks, now_tick, timestamp_period_ns_, timestamp_bits_,
+                      std::chrono::nanoseconds(read_at.time_since_epoch()).count(), times);
+    core::profile::gpu_passes(names, std::span(times).first(ticks.size()));
 }
 
 FrameGenStats VkContext::frame_gen_stats() const {
@@ -4016,7 +4107,7 @@ std::optional<std::uint32_t> VkContext::finish_frame_gen(const FrameInfo& frame,
         if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) {
             if (r == VK_SUBOPTIMAL_KHR) resize_pending_ |= suboptimal_.observe();
             if (ready) {
-                frame_gen_->record_motion(cmd, kFrameGenTime);
+                frame_gen_->record_motion(cmd, kFrameGenTime, fg_reproject_, jitter_ndc_);
                 FrameGen::SynthPush push;
                 push.view_w = static_cast<float>(view_extent_.width);
                 push.view_h = static_cast<float>(view_extent_.height);
@@ -4238,6 +4329,7 @@ void VkContext::end_frame_impl(const FrameInfo& frame, FrameOutcome& outcome) {
         vk_check(vkEndCommandBuffer(f.shared_release), "end shared-image release commands");
     }
     end_gpu_pass(frame, nullptr);
+    pass_counters_.end_frame(frame.cmd);
     vk_check(vkEndCommandBuffer(frame.cmd), "vkEndCommandBuffer");
 
     // The frame's image, and under frame generation the in-between frame's too.
@@ -4303,6 +4395,7 @@ void VkContext::end_frame_impl(const FrameInfo& frame, FrameOutcome& outcome) {
             log::info("GPU asset sharing: first frame completed with {} imported images", shared.size());
         }
     } else {
+        const core::profile::Zone zone("vkQueueSubmit2");
         vk_check(vkQueueSubmit2(queue_, 1, &submit, f.in_flight), "vkQueueSubmit2");
         outcome.submitted = true;
         recording_ = false;
@@ -4329,6 +4422,7 @@ void VkContext::end_frame_impl(const FrameInfo& frame, FrameOutcome& outcome) {
             fence_info.pFences = &fence.handle;
             present.pNext = &fence_info;
         }
+        const core::profile::Zone zone("vkQueuePresentKHR");
         const VkResult result = vkQueuePresentKHR(queue_, &present);
         if (present_fences_enabled_) present_fences_[index].pending = presentation_enqueued(result);
         if (result == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -4406,16 +4500,19 @@ constexpr VkPipelineStageFlags2 kDepthStages =
 } // namespace
 
 void VkContext::create_shadow_resources() {
-    for (VkFormat f : {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM}) {
-        if (f == VK_FORMAT_D32_SFLOAT && fallbacks_.shadow_d16) continue; // render/gpu_fallbacks.h
+    // The sun's maps are orthographic over 2,000 to 4,500 units, so a 16-bit step is 0.03 to 0.07 units, below the
+    // bias and the normal offset; half the memory.
+    constexpr std::array<VkFormat, 2> kFormats{VK_FORMAT_D16_UNORM, VK_FORMAT_D32_SFLOAT};
+    constexpr VkFormatFeatureFlags kNeed = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                           VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                           VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    std::array<bool, 2> usable{};
+    for (std::size_t i = 0; i < kFormats.size(); ++i) {
         VkFormatProperties fp;
-        vkGetPhysicalDeviceFormatProperties(physical_, f, &fp);
-        constexpr VkFormatFeatureFlags kNeed = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                               VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
-                                               VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-        if ((fp.optimalTilingFeatures & kNeed) == kNeed) { shadow_format_ = f; break; }
+        vkGetPhysicalDeviceFormatProperties(physical_, kFormats[i], &fp);
+        usable[i] = (fp.optimalTilingFeatures & kNeed) == kNeed;
     }
-    if (shadow_format_ == VK_FORMAT_UNDEFINED) shadow_format_ = VK_FORMAT_D16_UNORM;
+    shadow_format_ = kFormats[static_cast<std::size_t>(choose_shadow_format(usable, fallbacks_))];
 
     // Hardware 2x2 comparison filtering; outside the map is lit (depth 1).
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -4440,6 +4537,7 @@ void VkContext::create_shadow_resources() {
     VkDescriptorSetLayoutBinding b[6];
     for (std::uint32_t i = 0; i < 5; ++i)
         b[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    b[4].stageFlags |= VK_SHADER_STAGE_VERTEX_BIT; // the grass and plants (shaders/lawn.vert, flora.vert)
     b[5] = {5, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     li.bindingCount = 6;
@@ -4557,6 +4655,7 @@ void VkContext::write_water_descriptors() {
 // Make a complete replacement before releasing the old map. A failed allocation can leave
 // poison in its output parameters, so take ownership only after each successful call.
 bool VkContext::replace_shadow_map(std::uint32_t requested, bool point, std::uint32_t slots) {
+    const core::profile::GpuMemoryScope memory(core::profile::GpuMemory::ShadowMaps);
     const auto layers = point ? std::max(1u, point_shadow_cubes(slots)) * kPointShadowFaces : kShadowLayers;
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.imageType = VK_IMAGE_TYPE_2D;
@@ -4566,7 +4665,7 @@ bool VkContext::replace_shadow_map(std::uint32_t requested, bool point, std::uin
     ii.samples = VK_SAMPLE_COUNT_1_BIT;
     ii.tiling = VK_IMAGE_TILING_OPTIMAL;
     ii.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if (point) ii.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    ii.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // the cubes' caches, and what lies under the sun map's characters
     VkImageFormatProperties limits{};
     const VkResult format = vkGetPhysicalDeviceImageFormatProperties(physical_, ii.format, ii.imageType, ii.tiling,
                                                                      ii.usage, 0, &limits);
@@ -4636,7 +4735,8 @@ bool VkContext::replace_shadow_map(std::uint32_t requested, bool point, std::uin
                 vkCmdClearDepthStencilImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &one, 1, &range);
                 shadow_barrier(cmd, image, 0, layers, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_CLEAR_BIT,
-                               VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                               VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                               VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
             });
         } catch (...) {
@@ -4673,6 +4773,23 @@ bool VkContext::replace_shadow_map(std::uint32_t requested, bool point, std::uin
     return false;
 }
 
+std::uint32_t VkContext::sun_shadow_map_size() const {
+    return scene_options_.shadow_size > 0 ? std::clamp(scene_options_.shadow_size, 256u, 8192u) : 1u;
+}
+
+void VkContext::need_sun_shadow_map(bool needed) {
+    // A lost device is made again with the settings applied anew (ClientApp::recover_device): as set_scene_options.
+    if (device_lost_) return;
+    if (needed == sun_shadow_needed_) return;
+    sun_shadow_needed_ = needed;
+    const std::uint32_t size = needed ? sun_shadow_map_size() : 1u;
+    if (size == shadow_size_) return;
+    if (needed) log::info("sun shadow map: {} texels, this zone draws into it", size);
+    else log::info("sun shadow map: let go in this zone, where nothing draws into or reads it");
+    if (!wait_idle()) return;
+    create_shadow_map(size);
+}
+
 void VkContext::create_shadow_map(std::uint32_t size) {
     if (!replace_shadow_map(size, false, 0)) {
         if (!shadow_image_) throw std::runtime_error("Cannot allocate the shadow placeholder");
@@ -4705,17 +4822,23 @@ void VkContext::destroy_shadow_map() {
     shadow_size_ = 0;
 }
 
-void VkContext::begin_shadow_cascade(const FrameInfo& frame, std::uint32_t cascade, bool secondary) {
+void VkContext::begin_shadow_cascade(const FrameInfo& frame, std::uint32_t cascade, bool secondary, bool load) {
     VkCommandBuffer cmd = frame.cmd;
     shadow_open_ = cascade;
     // The previous frame's scene read this layer.
+    // Drawn over: the world pass's depth or the texels put back must be visible to the tests.
+    const VkPipelineStageFlags2 before =
+        load ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT | kDepthStages
+             : VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    const VkAccessFlags2 written =
+        load ? VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT : 0;
     shadow_barrier(cmd, shadow_image_, cascade, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                   VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, kDepthStages,
+                   VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, before, written, kDepthStages,
                    VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
     VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     depth.imageView = shadow_layer_views_[cascade];
     depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-    depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
     depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     depth.clearValue.depthStencil = {1.0f, 0};
     VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
@@ -4759,6 +4882,61 @@ void VkContext::end_shadow_cascade(const FrameInfo& frame) {
     shadow_barrier(frame.cmd, shadow_image_, shadow_open_, 1, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kDepthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+void VkContext::copy_shadow_rects(const FrameInfo& frame, std::span<const ShadowCopy> copies) {
+    if (copies.empty()) return;
+    VkCommandBuffer cmd = frame.cmd;
+    // The layers read and written, a bit each.
+    std::uint32_t sources = 0, targets = 0;
+    for (const ShadowCopy& c : copies) {
+        sources |= 1u << c.from;
+        targets |= 1u << c.to;
+    }
+    const auto barriers = [&](bool before) {
+        for (std::uint32_t layer = 0; layer < kShadowLayers; ++layer) {
+            const bool source = (sources >> layer & 1u) != 0;
+            if (!source && !(targets >> layer & 1u)) continue;
+            const VkImageLayout transfer =
+                source ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            const VkAccessFlags2 access = source ? VK_ACCESS_2_TRANSFER_READ_BIT : VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            if (before)
+                // After the scene that sampled the layer, and an earlier copy into it.
+                shadow_barrier(cmd, shadow_image_, layer, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, transfer,
+                               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT |
+                                   VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                               VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                               VK_PIPELINE_STAGE_2_COPY_BIT, access);
+            else
+                shadow_barrier(cmd, shadow_image_, layer, 1, transfer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_COPY_BIT, source ? 0 : access,
+                               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT | kDepthStages,
+                               VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                                   VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        }
+    };
+    barriers(true);
+    // One command a pair of layers.
+    std::vector<VkImageCopy> regions;
+    for (std::uint32_t from = 0; from < kShadowLayers; ++from)
+        for (std::uint32_t to = 0; to < kShadowLayers; ++to) {
+            regions.clear();
+            for (const ShadowCopy& c : copies) {
+                if (c.from != from || c.to != to) continue;
+                VkImageCopy region{};
+                region.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, from, 1};
+                region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, to, 1};
+                region.srcOffset = {static_cast<std::int32_t>(c.rect.x), static_cast<std::int32_t>(c.rect.y), 0};
+                region.dstOffset = {static_cast<std::int32_t>(c.x), static_cast<std::int32_t>(c.y), 0};
+                region.extent = {c.rect.width, c.rect.height, 1};
+                regions.push_back(region);
+            }
+            if (!regions.empty())
+                vkCmdCopyImage(cmd, shadow_image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shadow_image_,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<std::uint32_t>(regions.size()),
+                               regions.data());
+        }
+    barriers(false);
 }
 
 void VkContext::create_point_shadow_map(std::uint32_t size, std::uint32_t slots) {
@@ -4824,6 +5002,18 @@ void VkContext::end_point_shadow(const FrameInfo& frame) {
     shadow_barrier(frame.cmd, point_image_, point_open_, 1, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kDepthStages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+void VkContext::share_point_shadows(const FrameInfo& frame) {
+    // Chained to the barriers that left the faces to the fragment shaders, which made the writes available.
+    VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    b.srcStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    b.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+    b.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(frame.cmd, &dep);
 }
 
 void VkContext::copy_point_shadow(const FrameInfo& frame, std::uint32_t from, std::uint32_t to,
