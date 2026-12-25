@@ -566,6 +566,35 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   the depth pre-pass, the late sky, pass timings, Coarse Lamp Light, the sky's scattering table, kept sun cascades,
   coarser far ground, empty leaf triangles left out.
   - Performance, what Vulkan does to save GPU time that Direct3D 12 does not:
+    - [ ] Vulkan's memory and frame-time changes of 2026-12-24 (`/debug_perfdump`'s memory lines measure each; the
+      baseline is the Temple of Marr with both renderers, uncapped):
+      - [ ] The sun's shadow atlas in 16-bit depth (Vulkan's `63f3ca84`): 65.1 MiB at 2 x 2 tiles of 2048.
+        Ported (`sun_depth_formats`): 33.1 MiB in the temple at noon, the sun pass 0.100 ms (was 0.108).
+      - [ ] Texture heaps that empty more often (Vulkan's 8 MiB VMA blocks, `f8cfba9d`): 64 MiB heaps kept 232 MiB unused
+        in Befallen after the temple. Ported (8 MiB heaps, half a heap committed on its own): 98.7 MiB unused
+        there with first fit, twice Vulkan's 49.2, and 98.2 with best fit over every heap
+        (`render/heap_ranges.h`): what is left is not placement but the old zone's heaps held by the textures that
+        outlive it (the player's, effects'), interleaved with the zone's. Vulkan's zone textures share VMA's blocks
+        too, so why it keeps half as much is not known yet (VMA's own placement, or what each renderer keeps of the
+        old zone). Heaps of their own for the zone's textures would need an rhi hint.
+      - [x] The opaque colour copy let go in a zone without water (`b022af02`): 28.8 MiB at 2560 x 1440.
+        Ported (`rhi::Effects::let_go`, `render::module_let_go`): 0 in Befallen after the temple.
+      - [ ] Particle vertex copies grown by `grown_particle_vertices`, the host's through `ParticleStreamBuilder::Room`
+        (`1fad062e`). Ported (`rhi::grown_vertices`, one rule for both); to measure.
+      - [x] The sun's shadow atlas let go in a zone without a sun or water (`74814803`, `render/sun_shadow_need.h`).
+        Ported with the colour copy's (`rhi::Effects::let_go`): 0 in Befallen after the temple.
+      - [x] A lamp's cached cube drawn over three frames (`ab42314b`, `PointShadows::next_cube_faces`). Ported
+        (`LampShadowPlan` hands out the faces, `LampCube::first_face`, no rhi change). A walk through the temple's
+        torches (2026-12-24, uncapped): 3 presents of 8,103 at 10 ms or more, none in the module's recording of the
+        faces; the two hitches logged were the host's "plan point shadows" (4.6 ms) and a 17 ms wait for the GPU.
+        No walk on the old build to compare with.
+    - [ ] The main thread's frame: recording and presenting take 2.78 ms a frame with Direct3D 12 against 2.34 ms
+      with Vulkan (Temple of Marr, uncapped, 2026-12-24). The "Present" phase (0.76 against 0.08 ms) holds the
+      module's own recording (0.49 ms, "module record") and prepare (0.14), which Vulkan does in its Record phase on
+      its lanes; the host's frame for the module builds the particles (0.37 ms), the grass (0.26) and the world's
+      finish (0.27) on the main thread.
+    - [ ] The characters' pass: 0.55 ms against Vulkan's 0.27 ms in the same view (211 spawns), and the zone's light
+      pass 0.32 against 0.16 ms (the FXC item above may be part of both).
     - [ ] The zone's shaders through DXC at shader model 6: FXC's build of zone.frag still takes about 1.4 times
       Vulkan's GPU cycles (after `HAILSTONE_FXC`).
     - [x] Ground that reads its own detail layers (`render/ground_layers.h`, `zone.frag` `kGroundLayers`): the
@@ -581,6 +610,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
       Vulkan; it needs figures from RADV or another card, and West Commonlands rechecked on Linux, before Vulkan
       takes it.
   - Shared code, not GPU work, that each renderer still does its own way:
+    - [x] What each renderer holds on the card, in the performance window and `/debug_perfdump`, under the same
+      names (`rhi::Memory`, `VkContext::memory_report`), with the zone's outdoors, water and sun map need: the
+      baseline for the memory items below.
     - [x] Characters' looks: the Vulkan renderer's appearance jobs (`render/actor_dress_queue.h`,
       `render/texture_claims.h`: up to four threads behind the loading screen, missing textures in the background,
       textures read without waiting for models) against `render/portable_actors.cpp`'s own single-thread loader.

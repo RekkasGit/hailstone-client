@@ -43,12 +43,18 @@ const rhi::Particles* PortableParticleFrame::build(const SceneLighting* modern, 
         if (particles_.stream_count == P::kMaxStreams) break;
         const auto table = r.layer->texture_table();
         const auto base = textures_.size();
-        // Room for the layer's whole table and as many vertices as its build may write.
-        if (table.empty() || base + table.size() > P::kMaxTextures ||
-            used + ParticleStreamBuilder::kMaxVertices > P::kMaxVertices)
-            continue;
-        if (vertices_.size() < used + ParticleStreamBuilder::kMaxVertices)
-            vertices_.resize(used + ParticleStreamBuilder::kMaxVertices);
+        // Room for the layer's whole table; the vertices are asked for once its build knows the most it may write.
+        if (table.empty() || base + table.size() > P::kMaxTextures) continue;
+        // The frame's vertices grow as Vulkan's ParticleRenderer grows its buffers (rhi::grown_vertices), here for
+        // every stream at once; a layer they cannot hold is left out.
+        const auto room = [this, used](std::uint32_t vertices) -> ParticleVertex* {
+            const std::size_t need = used + vertices;
+            if (need > P::kMaxVertices) return nullptr;
+            if (vertices_.size() < need)
+                vertices_.resize(rhi::grown_vertices(static_cast<std::uint32_t>(vertices_.size()),
+                                                     static_cast<std::uint32_t>(need), P::kMaxVertices));
+            return vertices_.data() + used;
+        };
         ParticleStreamScene scene;
         scene.view_proj = r.view_proj;
         scene.view = r.view;
@@ -58,7 +64,7 @@ const rhi::Particles* PortableParticleFrame::build(const SceneLighting* modern, 
         scene.motes = r.air && clear_air;
         scene.lamps = lamps;
         scene.texture_base = static_cast<std::uint32_t>(base);
-        const auto count = r.layer->build_stream(scene, *r.particles, vertices_.data() + used, batches_);
+        const auto count = r.layer->build_stream(scene, *r.particles, room, batches_);
         if (!count || batches_.empty()) continue;
         textures_.insert(textures_.end(), table.begin(), table.end());
         auto& stream = particles_.streams[particles_.stream_count++];

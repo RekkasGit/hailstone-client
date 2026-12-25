@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "render/device_status.h"
 #include "render/gpu_timer.h"
 #include "render/rhi.h"
 
@@ -41,6 +42,10 @@ struct PresentStats {
     float most_refreshes = 0.0f;
     float gpu_slowest_ms = 0.0f;
 };
+
+// A module's rhi::Memory as the performance window shows it: its heaps and named parts, the counts clamped to their
+// arrays and each name cut at its zero or its array's end.
+MemoryReport module_memory_report(const rhi::Memory& memory);
 
 // One owner for a draw-list module's device and its resource names. Names in scene batches and
 // UI draw lists stay valid across a device reset. A backend sees only its own handles.
@@ -91,6 +96,9 @@ public:
     void invalidate_hud_cache();
     // The presents since the last call (PresentStats), the count started again.
     PresentStats take_present_stats();
+    // What the module's device holds now (rhi::Device::memory), as module_memory_report reads it; none with no device
+    // or a module that does not say.
+    std::optional<MemoryReport> memory() const;
     // /debug_framedump: the next frame drawn asks the module for what it can show of it (rhi::FrameDump), written
     // under `folder` through the file thread: frame.txt (its log, then a line per image) and <name>.f32 per image
     // (width x height little-endian floats, rows top first). A module that dumps nothing leaves frame.txt with the

@@ -230,6 +230,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             passes = portable_effects_.compose(draws, *portable_zone_, instances, camera_, projection, width, height, seconds,
                                                display_.scene_options(), lighting, grade, sky, weather_look_.storm,
                                                atmosphere, actors || zone_runs || object_parts);
+            portable_effects_.set_let_go(module_let_go_); // the run loop's (render/sun_shadow_need.h)
             lap.mark("lighting and effects");
         }
         // The module draws the rings as Vulkan does (render/target_ring.h). Modern lighting moved the draws: every
@@ -285,6 +286,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         const bool lamp_shadows = passes && input.modern && zone_runs && zone_ && lamp_module &&
                                   lamp_module->draws_lamp_shadows();
         const auto lamp_ms = static_cast<std::uint64_t>(std::max(0.0, seconds) * 1000.0);
+        settle_frame_.shadow_builds = 0;
         if (lamp_shadows) {
             lap.begin("plan point shadows");
             const auto& options = display_.scene_options();
@@ -300,10 +302,14 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             // A cache read back since the last frame becomes its occluder (Vulkan's draw_point_shadows).
             if (const auto read = lamp_module->take_lamp_read())
                 lamp_plan_.read_back(point_shadows_, read->tag, read->size, read->texels);
+            // Behind the loading screen every cube draws its six faces a frame, so loading does not wait longer; the
+            // cover waits for the cubes under way, as Vulkan's (app/zone_settle.h).
+            point_shadows_.set_all_faces_per_frame(zone_settling());
             lamp_plan_.plan(point_shadows_, options.light_shadows, std::clamp(options.light_shadow_size, 128u, 1024u),
                             lamp_module->shadow_epoch(), zone_->lights, camera_.position, dt, lamp_sky, lamp_ms,
                             world_lighting, movers, lamp_lights, &vp);
             portable_effects_.set_lamp_map(lamp_plan_.size(), lamp_plan_.map_cubes(), lamp_plan_.copies());
+            settle_frame_.shadow_builds = lamp_plan_.cubes().size();
             if (const auto& ask = lamp_plan_.read_ask()) lamp_module->ask_lamp_read(ask->cube, ask->tag);
             lap.mark("plan point shadows");
         }
@@ -440,7 +446,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
         // The cubes the zone planned are drawn this frame: their shadows show from the next (a frame not drawn
         // changes the renderer's shadow epoch, and every cube is drawn again).
         if (lamp_shadows && target.zone)
-            lamp_plan_.built(point_shadows_, lamp_ms, portable_zone_->lamp_cutouts(), portable_zone_->lamp_moving());
+            lamp_plan_.built(point_shadows_, portable_zone_->lamp_cutouts(), portable_zone_->lamp_moving());
         if (flora) portable_flora_->set_draw_at(draw_at); // with the rings: after the opaque characters
         if (plan_count) lap.mark("world finish");
         if (particle_streams) {

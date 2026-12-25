@@ -119,6 +119,10 @@ public:
                 effects_.lamp_copies[effects_.lamp_copy_count++] = copy;
     }
 
+    // After compose: what the zone in play no longer needs (rhi::Effects::let_go, render/sun_shadow_need.h
+    // module_let_go).
+    void set_let_go(std::uint32_t let_go) { effects_.let_go = let_go; }
+
 private:
     void prepare_sky(const PortableSkyFrame& frame, const PortableZone& zone, const FlyCamera& camera,
                      int width, int height, double seconds, bool shade, const glm::vec3& haze,

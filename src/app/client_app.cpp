@@ -960,6 +960,12 @@ int ClientApp::run() {
                                                               /*zone_known=*/true, outdoor,
                                                               zone_renderer_->has_water());
             if (needed || screen_ == Screen::Loading || zone_settling()) display_.need_sun_shadow_map(needed);
+        } else if (portable_zone_ && display_.portable()) {
+            // A renderer module's the same way, and its copy of the opaque colour where there is no water to read it
+            // (rhi::Effects::let_go, as VkContext::set_water_copy): given with the frame's effects.
+            module_let_go_ = render::module_let_go(module_let_go_, lighting_mode_ == render::LightingMode::Modern,
+                                                   outdoor, portable_zone_->has_water(),
+                                                   screen_ == Screen::Loading || zone_settling());
         }
         perf_ui_.mark(FramePhase::Prepare);
         // The work-first frame's wait: the image is acquired inside display_.frame, after it (no image held asleep).

@@ -20,3 +20,25 @@ TEST_CASE("sun shadow map: needed in the open and over water, and kept until a z
             for (const bool water : {false, true})
                 CHECK_FALSE(render::sun_shadow_map_needed(false, known, outdoor, water));
 }
+
+TEST_CASE("sun shadow map: a renderer module lets its atlas and the water's copy go behind the loading screen") {
+    using render::module_let_go;
+    constexpr auto sun = render::rhi::kLetGoSunAtlas, copy = render::rhi::kLetGoWaterCopy;
+    // Befallen after the Temple of Marr: indoors, no water, behind the loading screen: both go.
+    CHECK(module_let_go(0, true, false, false, true) == (sun | copy));
+    // The same in play: nothing goes, the wait would show.
+    CHECK(module_let_go(0, true, false, false, false) == 0);
+    // A dungeon with water: the sun's atlas draws its water layer and the water reads the copy, so both stay.
+    CHECK(module_let_go(0, true, false, true, true) == 0);
+    // Outdoors without water: the sun is needed, the copy is not.
+    CHECK(module_let_go(0, true, true, false, true) == copy);
+    // What the next zone needs is kept again at once, covered or not.
+    CHECK(module_let_go(sun | copy, true, true, true, false) == 0);
+    CHECK(module_let_go(sun | copy, true, false, true, false) == 0);
+    // Water not known (no GPU path): both kept.
+    CHECK(module_let_go(0, true, false, std::nullopt, true) == 0);
+    // The classic lighting uses neither; they go behind the loading screen, and a switch in play keeps what was.
+    CHECK(module_let_go(0, false, true, true, true) == (sun | copy));
+    CHECK(module_let_go(0, false, true, true, false) == 0);
+    CHECK(module_let_go(sun | copy, false, true, true, false) == (sun | copy));
+}

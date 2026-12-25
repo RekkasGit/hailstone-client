@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 33; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 35; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -122,6 +122,11 @@ struct Effects {
     static constexpr std::uint32_t kMaxLampCopies = 8;
     LampCopy lamp_copies[kMaxLampCopies]{};
     std::uint32_t lamp_copy_count = 0;
+    // What the zone in play needs no longer (kLetGo*, render/sun_shadow_need.h module_let_go), set by the host while
+    // the loading screen covers a zone change: the sun's atlas where the zone has neither a sun nor water, the copy of
+    // the opaque colour (the water's) where it has no water. The module lets each go once, waiting for the GPU, unless
+    // the frame still uses it, and makes it again when a frame needs it; 0 keeps both, as before.
+    std::uint32_t let_go = 0;
     // Optional post passes. A backend without temporal support must ignore
     // jitter as well, so the draw list itself always remains unjittered.
     std::uint32_t smaa = 0; // 0 off, 1 low .. 4 ultra
@@ -133,6 +138,8 @@ struct Effects {
     const float* skyline = nullptr; // Optional atmosphere horizon data borrowed until submit returns.
     PostParams post{};
 };
+
+inline constexpr std::uint32_t kLetGoSunAtlas = 1, kLetGoWaterCopy = 2;
 
 // The rings on the ground under the target, the raid's assist targets and the isometric markers
 // (render/target_ring.h), drawn by the module with target_ring.vert and target_ring.frag. Like the Vulkan
@@ -456,6 +463,8 @@ struct ParticleStream {
 struct Particles {
     static constexpr std::uint32_t kVertexBytes = 72; // render::ParticleVertex
     static constexpr std::uint32_t kMaxStreams = 8, kMaxTextures = 4096, kMaxVertices = 8 * 6 * 20000;
+    // Where a buffer of the vertices starts (grown_vertices).
+    static constexpr std::uint32_t kFirstVertices = 6 * 1024;
     const void* vertices = nullptr; // every stream's, kVertexBytes each; a vertex's texture (bytes 36..39) names a slot
     std::uint32_t vertex_count = 0; // of `textures` in its low 28 bits
     const ParticleRun* runs = nullptr;
@@ -466,6 +475,16 @@ struct Particles {
     std::uint32_t stream_count = 0;
 };
 static_assert(std::is_trivially_copyable_v<Particles>);
+// What a buffer of `capacity` particle vertices grows to for `needed`: itself when it is enough, else doubled from
+// Particles::kFirstVertices on, at most `most`. Both renderers' particle buffers grow so: Vulkan's for a stream
+// (render/particle_build.h grown_particle_vertices), and the host's and a module's for a frame's streams, up to
+// Particles::kMaxVertices.
+constexpr std::uint32_t grown_vertices(std::uint32_t capacity, std::uint32_t needed, std::uint32_t most) {
+    if (capacity >= needed) return capacity;
+    std::uint32_t grown = capacity > Particles::kFirstVertices ? capacity : Particles::kFirstVertices;
+    while (grown < needed && grown < most) grown = grown * 2 < most ? grown * 2 : most;
+    return grown;
+}
 
 // The HUD kept as an image between its repaints, by a module with kCachesHud (as the Vulkan renderer's VkContext
 // hud cache; app/hud_refresh.h decides when it repaints). Repaint: Frame::draws[first, first + count), overlays all,
@@ -561,6 +580,25 @@ inline constexpr std::uint32_t kSkipActors = 1, kSkipActorShadows = 2, kSkipActo
 inline constexpr std::uint32_t kTimingWait = 0, kTimingPrepare = 1, kTimingRecord = 2, kTimingPresent = 3,
                                kTimingGpu = 4, kTimingRefreshes = 5, kTimingInterval = 6, kTimings = 7;
 
+// What a device holds (Device::memory), filled by the module. `heaps`: the process's use of the card's memory and of
+// the system memory the card reads, and how much it may use, as the driver reports them (`from_driver` 1; 0: the
+// module's own count, `budget` 0 where it knows none); `allocated` and `allocations` what the module's own heaps and
+// resources hold in it (0 where it does not count them). `items`: named parts of what it holds, in bytes, as the
+// module names them ("sun shadow atlas", "texture heaps reserved"), each name ending with a zero.
+struct Memory {
+    static constexpr std::uint32_t kMaxHeaps = 2, kMaxItems = 24, kNameBytes = 40;
+    struct Heap {
+        std::uint32_t device_local = 0; // 1: on the card
+        std::uint32_t allocations = 0;
+        std::uint64_t usage = 0, budget = 0, allocated = 0;
+    };
+    std::uint32_t from_driver = 0;
+    std::uint32_t heap_count = 0, item_count = 0;
+    Heap heaps[kMaxHeaps]{};
+    char names[kMaxItems][kNameBytes]{};
+    std::uint64_t bytes[kMaxItems]{};
+};
+
 // Uploads copy the supplied bytes before returning. A zero handle reports failure.
 // On device loss set Error::status to DeviceLost so the host can replay live uploads.
 // Draws use uint32 indices, bilinear repeat sampling, no culling, normal depth (less or equal).
@@ -591,6 +629,9 @@ struct Device {
     void (*wait_frame)(void*) = nullptr;
     // What this device can do beyond what every one does (kShadesCoarse), set when it is made.
     std::uint32_t abilities = 0;
+    // Optional: what the device holds now (Memory), for the host's performance window and /debug_perfdump. Any
+    // time outside submit, on the thread that calls it.
+    void (*memory)(void*, Memory&) = nullptr;
 };
 // The device sets a draw's shading rate (Direct3D 12's variable-rate shading, tier 1), 2 x 1 and 2 x 2: the host may
 // give it the zone's light pass (Zone::light).

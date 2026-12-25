@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -458,4 +460,78 @@ TEST_CASE("Present report: the rate and 1% low of the intervals between presents
     CHECK(lines[0].find("intervals p99 6.95 ms, slowest 13.90 ms, 1 of 10 ms or more") != std::string::npos);
     CHECK(lines[1] == "  shown for more than one refresh: 1 (most 2.00 refreshes); the GPU's slowest frame 5.40 ms");
     CHECK(present_report_lines({}) == std::vector<std::string>{"presents since the last dump: none timed"});
+}
+
+TEST_CASE("Perf report: the zone's time type, its water and whether the sun's shadow map is needed there") {
+    ZoneTraits z;
+    z.time_type = 1;
+    z.outdoor = true;
+    z.modern = true;
+    CHECK(zone_traits_line(z) == "zone: time type 1 (outdoors), water unknown, sun shadow map needed yes");
+    z = {};
+    z.time_type = 0;
+    z.water = false;
+    z.modern = true;
+    CHECK(zone_traits_line(z) == "zone: time type 0 (indoors), water no, sun shadow map needed no");
+    z.water = true;
+    CHECK(zone_traits_line(z) == "zone: time type 0 (indoors), water yes, sun shadow map needed yes");
+    z.water.reset(); // a module without the GPU path cannot tell
+    CHECK(zone_traits_line(z) == "zone: time type 0 (indoors), water unknown, sun shadow map needed unknown");
+    z.modern = false;
+    CHECK(zone_traits_line(z) == "zone: time type 0 (indoors), water unknown, sun shadow map needed no (classic lighting)");
+}
+
+TEST_CASE("Perf report: the renderer's heaps and named parts, in MiB") {
+    CHECK(memory_report_lines({}) == std::vector<std::string>{"memory: the renderer reports none"});
+    constexpr std::uint64_t mib = 1024 * 1024;
+    hailstone::render::MemoryReport m;
+    m.budget_known = true;
+    m.heaps.push_back({true, 300 * mib, 8192 * mib, 280 * mib, 12}); // Vulkan's: its allocations counted
+    m.heaps.push_back({false, 64 * mib, 4096 * mib, 0, 0});          // a module's: the driver's figures alone
+    m.items.push_back({"sun shadow map", 32 * mib});
+    m.items.push_back({"kept unused", mib / 2});
+    const auto lines = memory_report_lines(m);
+    REQUIRE(lines.size() == 5);
+    CHECK(lines[0] == "memory, MiB (the driver's figures):");
+    CHECK(lines[1] == "  heap 0 (VRAM): 300.0 of 8192.0 budget; 280.0 in 12 allocations");
+    CHECK(lines[2] == "  heap 1 (system): 64.0 of 4096.0 budget");
+    CHECK(lines[3] == "  sun shadow map: 32.0");
+    CHECK(lines[4] == "  kept unused: 0.5");
+    m.budget_known = false;
+    CHECK(memory_report_lines(m)[0] == "memory, MiB (estimated):");
+}
+
+TEST_CASE("Module memory: an rhi::Memory read as the window shows it, its counts and names kept in bounds") {
+    namespace rhi = hailstone::render::rhi;
+    rhi::Memory memory;
+    memory.from_driver = 1;
+    memory.heap_count = 7; // more than the array holds
+    memory.heaps[0] = {1, 0, 100, 200, 0};
+    memory.heaps[1] = {0, 0, 10, 20, 0};
+    memory.item_count = 2;
+    std::snprintf(memory.names[0], rhi::Memory::kNameBytes, "%s", "sun shadow map");
+    memory.bytes[0] = 64;
+    std::fill(std::begin(memory.names[1]), std::end(memory.names[1]), 'x'); // no zero: cut at the array's end
+    memory.bytes[1] = 5;
+    const auto report = hailstone::render::module_memory_report(memory);
+    CHECK(report.budget_known);
+    REQUIRE(report.heaps.size() == rhi::Memory::kMaxHeaps);
+    CHECK(report.heaps[0].device_local);
+    CHECK(report.heaps[0].usage == 100);
+    CHECK(report.heaps[0].budget == 200);
+    CHECK_FALSE(report.heaps[1].device_local);
+    REQUIRE(report.items.size() == 2);
+    CHECK(report.items[0].name == "sun shadow map");
+    CHECK(report.items[0].bytes == 64);
+    CHECK(report.items[1].name == std::string(rhi::Memory::kNameBytes, 'x'));
+    memory.item_count = 1000;
+    CHECK(hailstone::render::module_memory_report(memory).items.size() == rhi::Memory::kMaxItems);
+}
+
+TEST_CASE("Perf report: /debug_perfdump's file is named by the renderer, the zone and the time") {
+    using namespace std::chrono;
+    const sys_seconds at = sys_days{year{2026} / 12 / 24} + hours{20} + minutes{44} + seconds{59};
+    CHECK(perf_dump_file_name("dx12", "freeporttemple", at + milliseconds{317}) ==
+          "perfdump-dx12-freeporttemple-20261224-204459.txt");
+    CHECK(perf_dump_file_name("vulkan", "", at) == "perfdump-vulkan-none-20261224-204459.txt");
 }

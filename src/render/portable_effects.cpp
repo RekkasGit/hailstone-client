@@ -239,7 +239,8 @@ const rhi::Effects* PortableEffects::compose(
         if (d.light[15] == 0.0f) d.light[15] = d.blend == rhi::Blend::Additive ? 6.0f : 1.0f;
     if (tile && glm::vec3(light.light) != glm::vec3(0.0f)) {
         // Match the full renderer's frustum splits and texel snapping. Pack its
-        // four layers into a single D32 atlas, top row first on every device.
+        // four layers into a single atlas (in the module's depth format: 16-bit with Direct3D 12 where the device
+        // filters it), top row first on every device.
         static_assert(kShadowCascades == 4);
         const auto view = camera.shadow_camera(width, height);
         const float far_plane = projection[2][2] < -1.0f ? projection[3][2] / (1.0f + projection[2][2])

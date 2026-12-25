@@ -232,11 +232,12 @@ struct ZonePipelines {
     }
 
     // The sun's cascades: depth alone into the atlas, as the characters' casters.
-    ID3D12PipelineState* ensure_shadow(ID3D12Device* device) {
+    ID3D12PipelineState* ensure_shadow(ID3D12Device* device, DXGI_FORMAT sun_depth) {
         if (shadow) return shadow.Get();
         create(device);
         auto desc = descriptor(root.Get(), code(dxbc_zone_shadow_vs), code(dxbc_zone_shadow_ps));
         desc.NumRenderTargets = 0;
+        desc.DSVFormat = sun_depth;
         check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&shadow)), "create zone shadow pipeline");
         return shadow.Get();
     }

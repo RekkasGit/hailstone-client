@@ -696,6 +696,29 @@ bool Renderer::hud_cache_valid() const { return state_->hud_valid; }
 void Renderer::invalidate_hud_cache() { state_->hud_valid = false; }
 PresentStats Renderer::take_present_stats() { return std::exchange(state_->presents, {}); }
 
+MemoryReport module_memory_report(const rhi::Memory& memory) {
+    MemoryReport report;
+    report.budget_known = memory.from_driver != 0;
+    for (std::uint32_t i = 0; i < std::min(memory.heap_count, rhi::Memory::kMaxHeaps); ++i) {
+        const auto& h = memory.heaps[i];
+        report.heaps.push_back({h.device_local != 0, h.usage, h.budget, h.allocated, h.allocations});
+    }
+    for (std::uint32_t i = 0; i < std::min(memory.item_count, rhi::Memory::kMaxItems); ++i) {
+        const char* name = memory.names[i];
+        const auto end = std::find(name, name + rhi::Memory::kNameBytes, '\0');
+        report.items.push_back({std::string(name, end), memory.bytes[i]});
+    }
+    return report;
+}
+
+std::optional<MemoryReport> Renderer::memory() const {
+    const rhi::Device* device = state_->device.get();
+    if (!device || !device->memory) return std::nullopt;
+    rhi::Memory memory;
+    device->memory(device->self, memory);
+    return module_memory_report(memory);
+}
+
 void Renderer::dump_next_frame(std::filesystem::path folder, std::vector<std::string> header) {
     state_->dump_folder = std::move(folder);
     state_->dump_header = std::move(header);
@@ -867,6 +890,8 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
             throw std::invalid_argument("Invalid renderer pass range");
         if (effects->shadow_keep && (!keeps_shadows() || effects->shadow_keep > 15 || !effects->shadow_size))
             throw std::invalid_argument("Invalid renderer kept cascades");
+        if (effects->let_go & ~(rhi::kLetGoSunAtlas | rhi::kLetGoWaterCopy))
+            throw std::invalid_argument("Invalid renderer targets to let go");
         // The lamp map's size as VkContext bounds it (128..1024 texels a face side), its cubes PointShadows' at most.
         if ((effects->lamp_size || effects->lamp_cubes) &&
             (!draws_lamp_shadows() || effects->lamp_size < 128 || effects->lamp_size > 1024 || !effects->lamp_cubes ||

@@ -11,12 +11,14 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
 
 #include "app/hud_refresh.h"
+#include "render/device_status.h"
 #include "render/frame_gen_logic.h"
 
 namespace hailstone::net { class GameConnection; struct SessionStats; }
@@ -174,6 +176,25 @@ std::vector<std::string> perf_report_lines(const PerfReport& report);
 // frame-rate overlay counts them: the rate and 1% low of the intervals between presents, their p99 and slowest, the
 // intervals of 10 ms and more, and the frames shown for more than one refresh.
 std::vector<std::string> present_report_lines(const render::PresentStats& stats);
+// /debug_perfdump's line for the zone in play, for comparing runs in different places: its time type (OP_NewZone) and
+// whether the client lights it as outdoors (1, 2 and 5), whether it has water (unknown where the renderer cannot
+// tell: a module without the GPU path, render::PortableZone::has_water), and whether the modern lighting needs the
+// sun's shadow map there (render/sun_shadow_need.h).
+struct ZoneTraits {
+    int time_type = 0;
+    bool outdoor = false;
+    std::optional<bool> water;
+    bool modern = false;
+};
+std::string zone_traits_line(const ZoneTraits& zone);
+// /debug_perfdump's memory lines (render::MemoryReport, Display::memory_report): each heap's use and budget (and
+// what the renderer's own allocations hold in it, where it counts them), then the renderer's named parts. A renderer
+// that reports nothing says so.
+std::vector<std::string> memory_report_lines(const render::MemoryReport& memory);
+// /debug_perfdump's file under <data>/debug: perfdump-<renderer>-<zone>-<time>.txt ("none" without a zone), the time
+// to the second, so dumps in several places and with each renderer sort and compare side by side.
+std::string perf_dump_file_name(std::string_view renderer, std::string_view zone,
+                                std::chrono::system_clock::time_point at);
 
 class PerfUi {
 public:

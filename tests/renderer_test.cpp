@@ -1511,11 +1511,13 @@ TEST_CASE("Portable effects: the fires' flames join the reflection of a zone the
     const render::ZoneRenderOptions zone_options;
     render::PortableZone module_zone(renderer, zone, &zone_options);
     REQUIRE(module_zone.draws_itself());
+    CHECK(module_zone.has_water() == std::optional<bool>(true)); // /debug_perfdump's zone line
     CHECK(mirrored_flames(module_zone) == 1);
     // A zone given as draws: its water reads the mirror at full light, through the shared surface shader, which has no
     // mirrored flame; none is added.
     render::PortableZone drawn_zone(renderer, zone);
     REQUIRE_FALSE(drawn_zone.draws_itself());
+    CHECK_FALSE(drawn_zone.has_water().has_value()); // the draws' path cannot tell
     CHECK(mirrored_flames(drawn_zone) == 0);
 }
 
@@ -2613,6 +2615,64 @@ TEST_CASE("Portable renderer zone: a module that draws the zone gets the Vulkan 
     }
 }
 
+TEST_CASE("Portable renderer zone: a lamp's cube is drawn over three frames, two faces each, as Vulkan's") {
+    Recorder r;
+    r.features |= kDrawsLampShadows;
+    auto renderer = r.open();
+    assets::Zone zone;
+    auto floor = panel(0.25f);
+    floor.materials[0].frames = {"floor.bmp"};
+    zone.terrain.push_back(floor);
+    zone.lights.push_back({{0.0f, 0.0f, 2.0f}, {1.0f, 0.8f, 0.6f}, 20.0f});
+    const render::ZoneRenderOptions options;
+    render::PortableZone scene(renderer, zone, &options);
+    REQUIRE(scene.draws_itself());
+
+    render::PointShadows shadows;
+    render::LampShadowPlan plan;
+    render::SceneLighting lighting{};
+    lighting.params.x = 1.0f;
+    const glm::vec3 camera(0.0f, -10.0f, 2.0f);
+    const auto epoch = renderer.shadow_epoch();
+    render::PortableZoneScene frame;
+    frame.lighting = &lighting;
+    frame.modern = true;
+    frame.eye = camera;
+    frame.translucent_at = 1;
+    for (std::uint32_t step = 0; step < 3; ++step) {
+        CAPTURE(step);
+        plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+        REQUIRE(plan.cubes().size() == 1);
+        const auto& cube = plan.cubes()[0];
+        CHECK(cube.first_face == step * render::kPointShadowFacesPerFrame);
+        CHECK(cube.face_count == render::kPointShadowFacesPerFrame);
+        CHECK(lighting.point_shadow_params.x == 0.0f); // not built until its sixth face: nothing reads it
+        CHECK(plan.entries()[0] == render::kNoLampShadow);
+        frame.lamp_cubes = plan.cubes();
+        frame.lamp_shadows = plan.entries();
+        const auto* z = scene.finish(frame);
+        REQUIRE(z);
+        REQUIRE(z->lamp_face_count == render::kPointShadowFacesPerFrame);
+        for (std::uint32_t f = 0; f < z->lamp_face_count; ++f) {
+            CHECK(z->lamp_faces[f].face == cube.first_face + f);
+            CHECK(z->lamp_faces[f].cube == cube.slot);
+            CHECK(z->lamp_faces[f].clear == 1u);
+        }
+        plan.built(shadows, scene.lamp_cutouts());
+    }
+    // Its sixth face drawn: the next frame reads it and draws no cube.
+    plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    CHECK(plan.cubes().empty());
+    CHECK(lighting.point_shadow_params.x == 1.0f);
+    CHECK(plan.entries()[0] == 0);
+    // Behind the loading screen a new map's cube is drawn whole in one frame.
+    shadows.set_all_faces_per_frame(true);
+    plan.plan(shadows, 8, 256, epoch + 1, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
+    REQUIRE(plan.cubes().size() == 1);
+    CHECK(plan.cubes()[0].first_face == 0u);
+    CHECK(plan.cubes()[0].face_count == render::kPointShadowFaces);
+}
+
 TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into the module's map, then read") {
     Recorder r;
     r.features |= kDrawsLampShadows;
@@ -2629,6 +2689,7 @@ TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into 
     std::vector<Draw> draws{upload(renderer)};
 
     render::PointShadows shadows;
+    shadows.set_all_faces_per_frame(true); // behind the loading screen: the whole cube in one frame
     render::LampShadowPlan plan;
     render::SceneLighting lighting{};
     lighting.params.x = 1.0f;
@@ -2690,7 +2751,7 @@ TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into 
                     std::invalid_argument);
 
     // Drawn: the next frame reads it, draws no cube, and the light's entry names it.
-    plan.built(shadows, 0, scene.lamp_cutouts());
+    plan.built(shadows, scene.lamp_cutouts());
     plan.plan(shadows, 8, 256, epoch, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
     CHECK(plan.cubes().empty());
     CHECK(lighting.point_shadow_params.x == 1.0f);
@@ -2819,7 +2880,7 @@ TEST_CASE("Portable renderer zone: a lamp's cube of the zone is drawn once into 
     CHECK(plan.cubes().size() == 1);
     CHECK(lighting.point_shadow_params.x == 0.0f);
     CHECK(plan.entries()[0] == render::kNoLampShadow);
-    plan.built(shadows, 0, {});
+    plan.built(shadows, {});
     plan.plan(shadows, 8, 512, epoch + 1, zone.lights, camera, 0.1f, render::Daylight{}, 0, lighting);
     CHECK(plan.cubes().size() == 1);
     // No slots (light_shadows 0): no map, no entries.

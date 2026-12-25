@@ -4,10 +4,12 @@
 #include <imgui_internal.h> // the window's skip-refresh (keep_drawing)
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <format>
 #include <iterator>
 #include <numeric>
 #include <string_view>
@@ -27,6 +29,7 @@
 #include "render/object_renderer.h"
 #include "render/display.h"
 #include "render/renderer.h"
+#include "render/sun_shadow_need.h"
 #include "render/zone_renderer.h"
 
 namespace hailstone::app {
@@ -196,6 +199,42 @@ std::vector<std::string> present_report_lines(const render::PresentStats& p) {
             lines.emplace_back(buf);
         }
     }
+    return lines;
+}
+
+std::string perf_dump_file_name(std::string_view renderer, std::string_view zone,
+                                std::chrono::system_clock::time_point at) {
+    return std::format("perfdump-{}-{}-{:%Y%m%d-%H%M%S}.txt", renderer.empty() ? "unknown" : renderer,
+                       zone.empty() ? "none" : zone, std::chrono::floor<std::chrono::seconds>(at));
+}
+
+std::string zone_traits_line(const ZoneTraits& z) {
+    const char* water = z.water ? (*z.water ? "yes" : "no") : "unknown";
+    // render::sun_shadow_map_needed's answer; unknown where it would turn on the water alone and that is not known.
+    const char* sun = !z.modern               ? "no (classic lighting)"
+                      : !z.outdoor && !z.water ? "unknown"
+                      : render::sun_shadow_map_needed(true, true, z.outdoor, z.water.value_or(false)) ? "yes"
+                                                                                                     : "no";
+    return std::format("zone: time type {} ({}), water {}, sun shadow map needed {}", z.time_type,
+                       z.outdoor ? "outdoors" : "indoors", water, sun);
+}
+
+std::vector<std::string> memory_report_lines(const render::MemoryReport& m) {
+    std::vector<std::string> lines;
+    if (m.heaps.empty() && m.items.empty()) {
+        lines.emplace_back("memory: the renderer reports none");
+        return lines;
+    }
+    const auto mib = [](std::uint64_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); };
+    lines.push_back(std::format("memory, MiB ({}):", m.budget_known ? "the driver's figures" : "estimated"));
+    for (std::size_t h = 0; h < m.heaps.size(); ++h) {
+        const auto& b = m.heaps[h];
+        std::string line = std::format("  heap {} ({}): {:.1f} of {:.1f} budget", h, b.device_local ? "VRAM" : "system",
+                                       mib(b.usage), mib(b.budget));
+        if (b.allocations) line += std::format("; {:.1f} in {} allocations", mib(b.allocated), b.allocations);
+        lines.push_back(std::move(line));
+    }
+    for (const auto& item : m.items) lines.push_back(std::format("  {}: {:.1f}", item.name, mib(item.bytes)));
     return lines;
 }
 
@@ -879,17 +918,25 @@ void PerfUi::draw(const PerfInputs& in) {
         }
         if (in.gpu) {
             row("GPU", "%s", in.gpu->gpu_name().c_str());
-            const auto heaps = in.gpu->heap_use();
-            for (std::size_t h = 0; h < heaps.size(); ++h) {
-                const render::HeapUse& b = heaps[h];
+            const auto memory = in.gpu->memory_report();
+            for (std::size_t h = 0; h < memory.heaps.size(); ++h) {
+                const render::HeapUse& b = memory.heaps[h];
                 if (b.usage == 0 && b.allocated == 0) continue;
                 char label[48];
                 std::snprintf(label, sizeof label, "Heap %zu (%s%s)", h, b.device_local ? "VRAM" : "system",
-                              in.gpu->memory_budget() ? "" : ", estimated");
-                row(label, "%s of %s budget; %s in %u allocations", bytes_text(static_cast<double>(b.usage)).c_str(),
-                    bytes_text(static_cast<double>(b.budget)).c_str(),
-                    bytes_text(static_cast<double>(b.allocated)).c_str(), b.allocations);
+                              memory.budget_known ? "" : ", estimated");
+                // A renderer module's heaps are the driver's figures alone: it counts no allocations in them.
+                if (b.allocations)
+                    row(label, "%s of %s budget; %s in %u allocations", bytes_text(static_cast<double>(b.usage)).c_str(),
+                        bytes_text(static_cast<double>(b.budget)).c_str(),
+                        bytes_text(static_cast<double>(b.allocated)).c_str(), b.allocations);
+                else
+                    row(label, "%s of %s budget", bytes_text(static_cast<double>(b.usage)).c_str(),
+                        bytes_text(static_cast<double>(b.budget)).c_str());
             }
+            // The renderer's named parts (the shadow maps, the scene's copies, what its heaps keep unused).
+            for (const auto& item : memory.items)
+                row(item.name.c_str(), "%s", bytes_text(static_cast<double>(item.bytes)).c_str());
         }
         ImGui::EndTable();
     }

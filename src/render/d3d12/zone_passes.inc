@@ -112,7 +112,7 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     if (zone_light_ready_)
         for (UINT i = z->light.first; i < z->light.first + z->light.count; ++i)
             zone_pipelines_.ensure(device_.Get(), kZonePassLight, true, 1, ZonePipelines::cull(z->runs[i]));
-    if (z->cascade_count) zone_pipelines_.ensure_shadow(device_.Get());
+    if (z->cascade_count) zone_pipelines_.ensure_shadow(device_.Get(), sun_depth_.depth);
     if (z->lamp_face_count && lamp_map_) zone_pipelines_.ensure_lamp(device_.Get());
     for (UINT i = z->mirror.first; i < z->mirror.first + z->mirror.count; ++i)
         zone_pipelines_.ensure_mirror(device_.Get(), ZonePipelines::cull(z->runs[i]));
@@ -203,7 +203,7 @@ void Renderer::prepare_zone(const Frame& frame, Slot& slot, UINT samples) {
     // scene's resolve; depth: reverse Z), the water map (none here) and the lights' cubes (the lamp map).
     const UINT copies = first + ZonePipelines::kGridViews;
     const bool shadowed = modern && atlas_;
-    image_view(shadowed ? shadow_.image.Get() : nullptr, DXGI_FORMAT_R32_FLOAT, copies, true);
+    image_view(shadowed ? shadow_.image.Get() : nullptr, sun_depth_.view, copies, true);
     ID3D12Resource* color = z->water_copies ? (samples > 1 ? scene_.image.Get() : water_copy_.image.Get()) : nullptr;
     image_view(color, kHdr, copies + 1, false);
     image_view(z->water_copies ? post_.images[ZoneDepth].image.Get() : nullptr, DXGI_FORMAT_R32_FLOAT, copies + 2, false);

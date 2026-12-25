@@ -1,4 +1,5 @@
 #include "render/rhi.h"
+#include "render/heap_ranges.h"
 
 #include "platform/d3d12.h"
 
@@ -128,6 +129,30 @@ UINT supported_samples(ID3D12Device* device, DXGI_FORMAT color) {
         if (available(color) && available(kDepth)) counts |= samples;
     }
     return counts;
+}
+
+// A depth image's formats: as attached, as made (typeless, so it can be both), and as the shaders read it.
+struct DepthFormats {
+    DXGI_FORMAT depth, typeless, view;
+};
+constexpr DepthFormats kDepth32{DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32_FLOAT};
+constexpr DepthFormats kDepth16{DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_R16_TYPELESS, DXGI_FORMAT_R16_UNORM};
+
+// The sun's shadow atlas, as Vulkan's shadow maps (VkContext::create_shadow_resources): 16-bit depth first, 32-bit
+// float only where the device cannot attach it, sample it and filter its comparisons. The cascades are orthographic
+// over 2,000 to 4,500 units, so a 16-bit step is 0.03 to 0.07 units, under the bias and the normal offset; half the
+// memory.
+DepthFormats sun_depth_formats(ID3D12Device* device) {
+    const auto supports = [device](DXGI_FORMAT format, UINT bits) {
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT formats{};
+        formats.Format = format;
+        return SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &formats, sizeof(formats))) &&
+               (formats.Support1 & bits) == bits;
+    };
+    if (supports(kDepth16.depth, D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL) &&
+        supports(kDepth16.view, D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE | D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE_COMPARISON))
+        return kDepth16;
+    return kDepth32;
 }
 
 constexpr UINT kBlendCount = static_cast<UINT>(Blend::Overlay) + 1;
@@ -272,12 +297,14 @@ struct Pipelines {
         }
     }
 
-    void create_modern(ID3D12Device* device) {
+    // `sun_depth`: the sun atlas's depth (sun_depth_formats), which the casters' pipelines draw into.
+    void create_modern(ID3D12Device* device, DXGI_FORMAT sun_depth) {
         if (post) return;
         auto desc = descriptor(code(dxbc_shadow_vs));
         desc.InputLayout.NumElements = 1; // position only
         desc.NumRenderTargets = 0;
         desc.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+        desc.DSVFormat = sun_depth;
         desc.DepthStencilState.DepthEnable = TRUE;
         desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
         check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&shadow[static_cast<UINT>(Blend::Opaque)])),
@@ -389,6 +416,7 @@ public:
     }
 
     bool empty() const noexcept { return bytes_ == 0; }
+    UINT64 bytes() const noexcept { return bytes_; } // what the idle buffers kept hold
 
 private:
     static constexpr UINT64 kBudget = 32 * 1024 * 1024;
@@ -458,6 +486,8 @@ public:
     bool has_idle() const noexcept {
         return std::any_of(pages_.begin(), pages_.end(), [](const Page& p) { return p.buffer && !p.users; });
     }
+    // What the pages made hold (rhi::Memory), in use or idle.
+    UINT64 bytes() const noexcept { return static_cast<UINT64>(live()) * kPageBytes; }
     // Every idle page released (memory is short).
     void trim() noexcept {
         for (UINT i = 0; i < pages_.size(); ++i)
@@ -495,13 +525,19 @@ private:
     UINT current_ = kNone;
 };
 
-// The textures uploaded (Renderer::texture), placed in large heaps rather than each a committed resource of its own:
-// making one costs no allocation from the system, as Vulkan's (VMA's blocks). First fit within a heap; a range freed
-// joins its neighbours, and a heap left empty is released while another empty one is kept. A texture over a quarter
-// of a heap is committed on its own.
+// The textures uploaded (Renderer::texture), placed in heaps rather than each a committed resource of its own:
+// making one costs no allocation from the system, as Vulkan's (VMA's blocks). Best fit over every heap
+// (render/heap_ranges.h); a range freed joins its neighbours, and a heap left empty is released while another empty one
+// is kept. A texture over half a heap is committed on its own, as VMA gives anything over half a block memory of its
+// own.
+//
+// A heap goes back only once nothing lies in it, so after a crowd the few textures that stay (the player's, some
+// effects') would hold whole heaps: 64 MiB ones kept 232 MiB unused for 88 MiB in use in Befallen after the Temple of
+// Marr, 8 MiB ones with first fit 99 MiB. 8 MiB heaps, as Vulkan's 8 MiB blocks (VkContext kMemoryBlockBytes), empty far
+// more often; a character's look still makes one or two heaps, not an allocation for each texture.
 class TextureHeaps {
 public:
-    static constexpr UINT64 kHeapBytes = 64ull * 1024 * 1024;
+    static constexpr UINT64 kHeapBytes = 8ull * 1024 * 1024;
     struct Place {
         UINT heap = kNone; // kNone: not placed (committed)
         UINT64 offset = 0, bytes = 0;
@@ -510,76 +546,35 @@ public:
     // Room for `bytes` at `alignment` (`make` makes a new heap of kHeapBytes, or null); Place::heap kNone when none.
     template <class Make>
     Place take(UINT64 bytes, UINT64 alignment, Make&& make) {
-        if (!bytes || bytes > kHeapBytes / 4 || !alignment) return {};
-        for (UINT i = 0; i < heaps_.size(); ++i)
-            if (heaps_[i].heap)
-                if (const auto at = fit(heaps_[i], bytes, alignment); at != kFull) return {i, at, bytes};
-        Heap heap;
-        heap.heap = make();
-        if (!heap.heap) return {};
-        heap.free.push_back({0, kHeapBytes});
-        UINT index = kNone;
-        for (UINT i = 0; i < heaps_.size() && index == kNone; ++i)
-            if (!heaps_[i].heap) index = i;
-        if (index == kNone) {
-            heaps_.push_back({});
-            index = static_cast<UINT>(heaps_.size() - 1);
+        if (!bytes || bytes > kHeapBytes / 2 || !alignment) return {};
+        auto where = ranges_.take(bytes, alignment);
+        if (!where) {
+            auto heap = make();
+            if (!heap) return {};
+            const auto index = ranges_.add_heap();
+            if (index >= heaps_.size()) heaps_.resize(index + 1);
+            heaps_[index] = std::move(heap);
+            where = ranges_.take(bytes, alignment);
         }
-        heaps_[index] = std::move(heap);
-        const auto at = fit(heaps_[index], bytes, alignment);
-        return at == kFull ? Place{} : Place{index, at, bytes};
+        if (!where) return {};
+        return {static_cast<UINT>(where->heap), where->offset, where->bytes};
     }
-    ID3D12Heap* heap(UINT index) const { return heaps_[index].heap.Get(); }
+    ID3D12Heap* heap(UINT index) const { return heaps_[index].Get(); }
+    // What the heaps made hold, and what of it the placed textures take (rhi::Memory): the rest is kept unused, as a
+    // heap goes back only when nothing lies in it.
+    UINT64 reserved() const noexcept { return ranges_.reserved(); }
+    UINT64 used() const noexcept { return ranges_.used(); }
     // A placed texture's range, once the GPU is done with it.
     void give_back(const Place& place) noexcept {
-        if (place.heap >= heaps_.size() || !heaps_[place.heap].heap) return;
-        auto& free = heaps_[place.heap].free;
-        const Range range{place.offset, place.bytes};
-        auto it = std::lower_bound(free.begin(), free.end(), range,
-                                   [](const Range& a, const Range& b) { return a.offset < b.offset; });
-        it = free.insert(it, range);
-        if (it + 1 != free.end() && it->offset + it->bytes == (it + 1)->offset) {
-            it->bytes += (it + 1)->bytes;
-            free.erase(it + 1);
-        }
-        if (it != free.begin() && (it - 1)->offset + (it - 1)->bytes == it->offset) {
-            (it - 1)->bytes += it->bytes;
-            free.erase(it);
-        }
-        if (free.size() == 1 && free.front().bytes == kHeapBytes) {
-            const bool another = std::any_of(heaps_.begin(), heaps_.end(), [&](const Heap& h) {
-                return &h != &heaps_[place.heap] && h.heap && h.free.size() == 1 &&
-                       h.free.front().bytes == kHeapBytes;
-            });
-            if (another) heaps_[place.heap] = {};
-        }
+        if (place.heap == kNone || place.heap >= heaps_.size()) return;
+        try {
+            if (ranges_.give_back({place.heap, place.offset, place.bytes})) heaps_[place.heap].Reset();
+        } catch (...) {} // no room to note the free range: it stays taken, as a texture that lives on
     }
 
 private:
-    static constexpr UINT64 kFull = UINT64_MAX;
-    struct Range {
-        UINT64 offset = 0, bytes = 0;
-    };
-    struct Heap {
-        ComPtr<ID3D12Heap> heap;
-        std::vector<Range> free; // by offset, none touching
-    };
-    static UINT64 fit(Heap& heap, UINT64 bytes, UINT64 alignment) {
-        auto& free = heap.free;
-        for (std::size_t i = 0; i < free.size(); ++i) {
-            const auto range = free[i];
-            const UINT64 at = (range.offset + alignment - 1) / alignment * alignment;
-            if (at + bytes > range.offset + range.bytes) continue;
-            free.erase(free.begin() + static_cast<std::ptrdiff_t>(i));
-            auto where = free.begin() + static_cast<std::ptrdiff_t>(i);
-            if (at + bytes < range.offset + range.bytes)
-                where = free.insert(where, {at + bytes, range.offset + range.bytes - at - bytes});
-            if (at > range.offset) free.insert(where, {range.offset, at - range.offset});
-            return at;
-        }
-        return kFull;
-    }
-    std::vector<Heap> heaps_;
+    render::HeapRanges ranges_{kHeapBytes};
+    std::vector<ComPtr<ID3D12Heap>> heaps_; // by HeapRanges' index; null where released
 };
 
 struct Resource {
@@ -715,6 +710,9 @@ public:
     Buffer buffer(BufferKind kind, const void* data, UINT64 bytes);
     Texture texture(DXGI_FORMAT format, UINT width, UINT height, const std::uint8_t* const* levels, UINT count);
     void release(UINT64 id, bool texture) noexcept;
+    // What the device holds now (rhi::Device::memory): the driver's figures for the card's memory and the system's
+    // (DXGI's QueryVideoMemoryInfo), and the parts /debug_perfdump compares with Vulkan's (VkContext::memory_report).
+    void memory(Memory& out) const;
     Status submit(const Frame& frame);
     // Before the frame is built: asleep until the swap chain's frame latency lets one more wait for the display.
     void wait_frame();
@@ -738,7 +736,8 @@ private:
     D3D12_GPU_DESCRIPTOR_HANDLE sample(ID3D12Resource* image, DXGI_FORMAT format, UINT index, UINT levels = 1,
                                       bool multisampled = false);
     Target color_target(UINT width, UINT height, UINT rtv, UINT srv);
-    Target depth_target(UINT width, UINT height, UINT dsv, bool sampled, UINT samples = 1);
+    Target depth_target(UINT width, UINT height, UINT dsv, bool sampled, UINT samples = 1,
+                        const DepthFormats& formats = kDepth32);
     void targets(UINT width, UINT height);
     void prepare_post(const Frame& frame);
     Srv lookup(const std::uint8_t* bytes, UINT width, UINT height, UINT components);
@@ -758,6 +757,10 @@ private:
     void finish_scene(const Frame& frame, const Slot& slot, UINT samples, Srv depth);
     UINT scene_samples(UINT request, bool modern, bool module_scene);
     void modern_targets(const Effects& effects, Slot& slot, bool atlas, bool reflects);
+    // What the zone in play no longer needs (Effects::let_go, given while the loading screen covers a zone change):
+    // the sun's atlas and the opaque colour copy, each let go once, after the GPU is done with them, unless this
+    // frame uses it (then it stays, and nothing waits).
+    void let_go(const Effects& effects, const Zone* zone);
     void wait(UINT64 value);
     void recycle(UINT index) noexcept;
     void retire(Slot& slot);
@@ -928,6 +931,8 @@ private:
     } scene_bind_;
 
     ComPtr<ID3D12Device> device_;
+    ComPtr<IDXGIAdapter3> adapter_; // the device's, for its memory budget (memory); null where DXGI has none
+    DepthFormats sun_depth_ = kDepth32; // the sun's atlas (sun_depth_formats), chosen with the device
     ComPtr<ID3D12InfoQueue> validation_;
     ComPtr<ID3D12CommandQueue> queue_;
     ComPtr<ID3D12Fence> fence_;
@@ -1083,6 +1088,15 @@ Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(opt
     }
     if (!device_)
         check(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device_)), "create D3D12 device");
+    // The adapter the device was made on, for memory()'s budgets; without it memory() reports the module's own counts.
+    if (FAILED(factory->EnumAdapterByLuid(device_->GetAdapterLuid(), IID_PPV_ARGS(&adapter_)))) adapter_.Reset();
+    sun_depth_ = sun_depth_formats(device_.Get());
+    if (log_) {
+        const std::string_view text = sun_depth_.depth == kDepth16.depth
+                                          ? "DX12: sun shadow atlas in 16-bit depth"
+                                          : "DX12: sun shadow atlas in 32-bit depth (16-bit cannot be filtered here)";
+        log_(0, text.data(), text.size());
+    }
     if (options.validation) {
         // A hidden test client has no debugger attached. Surface invalid
         // bindings and transitions as test failures even if Present succeeds.
@@ -1318,6 +1332,8 @@ ComPtr<ID3D12Resource> Renderer::place_texture(const D3D12_RESOURCE_DESC& desc, 
             texture_heaps_.give_back(where);
         }
     }
+    // Committed on its own: its size kept for memory() (a place with no heap, which give_back leaves be).
+    if (info.SizeInBytes && info.SizeInBytes != UINT64_MAX) resource.place.bytes = info.SizeInBytes;
     return allocate(desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
 }
 
@@ -1370,26 +1386,27 @@ Target Renderer::color_target(UINT width, UINT height, UINT rtv, UINT srv) {
     return target;
 }
 
-Target Renderer::depth_target(UINT width, UINT height, UINT dsv, bool sampled, UINT samples) {
+Target Renderer::depth_target(UINT width, UINT height, UINT dsv, bool sampled, UINT samples,
+                               const DepthFormats& formats) {
     Target target;
-    auto desc = image_desc(width, height, sampled ? DXGI_FORMAT_R32_TYPELESS : kDepth);
+    auto desc = image_desc(width, height, sampled ? formats.typeless : formats.depth);
     desc.SampleDesc.Count = samples;
     desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
     if (!sampled) desc.Flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
     D3D12_CLEAR_VALUE clear{};
-    clear.Format = kDepth;
+    clear.Format = formats.depth;
     clear.DepthStencil.Depth = 1.0f;
     const auto initial = dsv == 2 ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_DEPTH_WRITE;
     target.image = allocate(desc, D3D12_HEAP_TYPE_DEFAULT, initial, &clear);
     if (!target.image) return {};
     target.attachment = attachment(dsv_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, dsv);
     D3D12_DEPTH_STENCIL_VIEW_DESC view{};
-    view.Format = kDepth;
+    view.Format = formats.depth;
     view.ViewDimension = samples > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
     device_->CreateDepthStencilView(target.image.Get(), &view, target.attachment);
     if (sampled) {
         const UINT index = samples > 1 ? kMsDepthView : dsv == 0 ? kDepthView : kShadowView;
-        target.sample = sample(target.image.Get(), DXGI_FORMAT_R32_FLOAT, index, 1, samples > 1);
+        target.sample = sample(target.image.Get(), formats.view, index, 1, samples > 1);
         if (index != kShadowView) {
             // Water tests against and reads the same opaque depths.
             view.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
@@ -1479,8 +1496,28 @@ UINT Renderer::scene_samples(UINT request, bool modern, bool module_scene) {
     return 1;
 }
 
+void Renderer::let_go(const Effects& effects, const Zone* zone) {
+    const bool atlas = (effects.let_go & kLetGoSunAtlas) && !atlas_ && shadow_.image;
+    const bool copy = (effects.let_go & kLetGoWaterCopy) && water_copy_.image && !(zone && zone->water_copies);
+    if (!atlas && !copy) return;
+    wait(sequence_);
+    if (atlas) {
+        shadow_ = {};
+        shadow_size_ = 0;
+        // The views of it are made again with the next atlas, which may lie where this one did.
+        actor_shadow_made_ = object_shadow_made_ = flora_shadow_made_ = false;
+    }
+    if (copy) water_copy_ = {};
+    if (log_) {
+        const std::string text =
+            std::format("DX12: let go in this zone, where nothing draws into or reads it: {}{}{}",
+                        atlas ? "the sun shadow atlas" : "", atlas && copy ? ", " : "", copy ? "the opaque colour copy" : "");
+        log_(1, text.data(), text.size());
+    }
+}
+
 void Renderer::modern_targets(const Effects& effects, Slot& slot, bool atlas, bool reflects) {
-    pipelines_.create_modern(device_.Get());
+    pipelines_.create_modern(device_.Get(), sun_depth_.depth);
     // A slot's upload memory is safe to rewrite after retire(). The targets are single-copy:
     // one direct queue owns them, ordered by the write/read barriers in each command list.
     static_assert(sizeof(effects.data) == 64 * 4 * sizeof(float));
@@ -1501,7 +1538,7 @@ void Renderer::modern_targets(const Effects& effects, Slot& slot, bool atlas, bo
             shadow_ = {};
             shadow_size_ = 0;
         }
-        shadow_ = depth_target(effects.shadow_size, effects.shadow_size, 2, true);
+        shadow_ = depth_target(effects.shadow_size, effects.shadow_size, 2, true, 1, sun_depth_);
         shadow_size_ = effects.shadow_size;
         shadow_fresh_ = true;
     }
@@ -1888,7 +1925,7 @@ void Renderer::prepare(const Frame& frame) {
     const UINT mirrors = effects ? effects->reflection_count : 0;
     if (UINT64{shadows} + mirrors > frame.count ||
         (effects && (((shadows || effects->shadow_keep) && !effects->shadow_size) || effects->shadow_size > 4096 ||
-                     effects->shadow_keep > 15)))
+                     effects->shadow_keep > 15 || (effects->let_go & ~(kLetGoSunAtlas | kLetGoWaterCopy)))))
         fail("invalid pass counts or shadow size");
     if (const auto* r = frame.rings; r && (r->count > Rings::kMax || r->world_end > frame.count ||
                                            r->draw_at > frame.count || r->world_end > r->draw_at))
@@ -2608,7 +2645,10 @@ Status Renderer::submit(const Frame& frame) {
                             frame.objects->mirror.count) ||
                            (actor_supported_ && frame.actors && frame.actors->part_count && frame.actors->mirror.count));
     atlas_ = frame.effects && (frame.effects->shadow_count || frame.effects->shadow_keep || actor_shadows);
-    if (frame.effects) modern_targets(*frame.effects, slot, atlas_, reflects);
+    if (frame.effects) {
+        let_go(*frame.effects, frame.zone);
+        modern_targets(*frame.effects, slot, atlas_, reflects);
+    }
     const bool module_scene = (frame.zone && frame.zone->run_count) || (frame.actors && frame.actors->part_count) ||
                               (frame.objects && frame.objects->part_count) || (frame.flora && frame.flora->draw_count) ||
                               (frame.particles && frame.particles->stream_count) || (frame.rings && frame.rings->count);
@@ -2766,6 +2806,60 @@ Status Renderer::submit(const Frame& frame) {
     return Status::Ok;
 }
 
+void Renderer::memory(Memory& out) const {
+    out = {};
+    const auto bytes_of = [&](ID3D12Resource* resource) -> UINT64 {
+        if (!resource) return 0;
+        const auto desc = resource->GetDesc();
+        const auto info = device_->GetResourceAllocationInfo(0, 1, &desc);
+        return info.SizeInBytes == UINT64_MAX ? 0 : info.SizeInBytes;
+    };
+    const auto item = [&](const char* name, UINT64 bytes) {
+        if (out.item_count == Memory::kMaxItems) return;
+        std::snprintf(out.names[out.item_count], Memory::kNameBytes, "%s", name);
+        out.bytes[out.item_count++] = bytes;
+    };
+    UINT64 committed = 0, buffers = 0;
+    for (const auto& r : resources_) {
+        if (!r.storage.gpu) continue;
+        if (r.kind == Kind::Texture) committed += r.place.heap == kNone ? r.place.bytes : 0;
+        else if (!r.frame) buffers += r.storage.capacity;
+    }
+    UINT64 targets = 0;
+    for (const Target* t : {&depth_, &mirror_, &mirror_depth_, &scene_, &ms_color_, &ms_depth_, &hud_})
+        targets += bytes_of(t->image.Get());
+    for (const auto& t : post_.images) targets += bytes_of(t.image.Get());
+    UINT64 particles = 0;
+    for (const auto& slot : slots_) particles += slot.particle_vertices.capacity;
+    const UINT64 reserved = texture_heaps_.reserved(), used = texture_heaps_.used();
+    // Named as Vulkan's where the thing is the same (VkContext::memory_report).
+    item("sun shadow map", bytes_of(shadow_.image.Get()));
+    item("lamp shadow map", bytes_of(lamp_map_.Get()));
+    item("opaque colour copy", bytes_of(water_copy_.image.Get()));
+    item("opaque depth copy", bytes_of(post_.images[ZoneDepth].image.Get()));
+    item("texture heaps on the card", reserved);
+    item("in use in them", used);
+    item("kept unused", reserved - used);
+    item("textures committed on their own", committed);
+    item("scene and post targets", targets);
+    item("buffers", buffers);
+    item("idle buffers kept", staging_.bytes() + geometry_.bytes());
+    item("upload pages", pages_.bytes());
+    item("particle vertex copies", particles);
+    if (!adapter_) return;
+    // The driver's figures for this process: the card's own memory and the system memory it reads.
+    const DXGI_MEMORY_SEGMENT_GROUP groups[]{DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL};
+    for (const auto group : groups) {
+        DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+        if (FAILED(adapter_->QueryVideoMemoryInfo(0, group, &info))) return;
+        auto& heap = out.heaps[out.heap_count++];
+        heap.device_local = group == DXGI_MEMORY_SEGMENT_GROUP_LOCAL ? 1u : 0u;
+        heap.usage = info.CurrentUsage;
+        heap.budget = info.Budget;
+    }
+    out.from_driver = 1;
+}
+
 void Renderer::wait_frame() {
     // A second before giving up: a lost device or a hidden window can leave it unsignalled; Present then paces.
     if (frame_latency_ && !frame_waited_) frame_latency_.wait(1000);
@@ -2806,6 +2900,13 @@ Device* create(const DeviceOptions& options, Error& error) {
                 } catch (...) {} // nothing to wait for: submit reports a lost device
             },
             renderer->shades_coarse() ? kShadesCoarse : 0u,
+            [](void* self, Memory& memory) {
+                try {
+                    static_cast<const Renderer*>(self)->memory(memory);
+                } catch (...) {
+                    memory = {}; // nothing to report: a lost device shows at the next submit
+                }
+            },
         };
         return &renderer.release()->api;
     });

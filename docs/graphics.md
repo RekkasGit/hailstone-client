@@ -106,7 +106,7 @@ What it leaves out or does more simply:
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground (footprints, ripples: the client writes them, the module draws none) or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
 | UI | No 3D item previews. Nameplates are hidden by the cached line of sight, not by depth. The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
-| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The module places its textures in shared 64 MiB heaps and writes uploads into 32 MiB staging pages it reuses (as Vulkan's memory blocks), so a character's look, 10 to 30 textures, makes no allocation of its own for each (out of memory, the idle pages are let go before an allocation is tried again); the hitch log's "module uploads" is the time the module spends on them. The zone is culled on the CPU alone, without Vulkan's GPU visibility culling, and without texture streaming (every texture whole); characters animate at full rate however far (no animation detail by distance), and those wholly behind a wall are drawn (no depth tiles, `render/depth_tiles.h`). Back faces are culled per draw as with Vulkan (the zone's runs, the characters' and objects' parts) |
+| Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The module places its textures in shared 8 MiB heaps, each in the smallest free range that holds it (`render/heap_ranges.h`; a texture over half a heap committed on its own, as Vulkan's 8 MiB memory blocks, so that heaps empty once a crowd's textures go) and writes uploads into 32 MiB staging pages it reuses (as Vulkan's memory blocks), so a character's look, 10 to 30 textures, makes no allocation of its own for each (out of memory, the idle pages are let go before an allocation is tried again); the hitch log's "module uploads" is the time the module spends on them. The zone is culled on the CPU alone, without Vulkan's GPU visibility culling, and without texture streaming (every texture whole); characters animate at full rate however far (no animation detail by distance), and those wholly behind a wall are drawn (no depth tiles, `render/depth_tiles.h`). Back faces are culled per draw as with Vulkan (the zone's runs, the characters' and objects' parts) |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
 (docs/research/device-loss.md). The exceptions are each frame's own buffers (`rhi::BufferKind::FrameVertex` and
@@ -172,7 +172,8 @@ way, from `shaders/flora.*` and `lawn.*` at shader model 5.1 (`HAILSTONE_FLORA_T
 array and one sampler, `HAILSTONE_DISPLAY_CLASSIC` writes the classic scene's display values): the client chooses the
 plants with the Vulkan renderer's own code (`render::FloraSelection`, `render/portable_flora.h`) and hands the module
 the instances, the frame's `SceneLighting` and the pictures (`rhi::Flora`); the module draws them after the rings. Its
-shadow atlas is read as a one-slice array, the cascade matrices the client gives landing in its quarters
+shadow atlas (16-bit depth where the device can filter its comparisons, as Vulkan's shadow maps, else 32-bit float;
+`sun_depth_formats`) is read as a one-slice array, the cascade matrices the client gives landing in its quarters
 (`PortableEffects::atlas_shadows`), so `blade_shadow` needs no change (`src/render/d3d12/flora_passes.inc`). The
 characters are drawn the same way, from `shaders/actor.vert` / `actor.frag`, `actor_shadow.*` and `actor_mirror.*` at
 shader model 5.1 (`HAILSTONE_ACTOR_IMAGES` gives their textures a fixed array of `rhi::Actors::kMaxTextures` images and
@@ -240,6 +241,8 @@ checks pixels, depth, clipping, blending, the effects, resizing and a new device
 unset. `HAILSTONE_TEST_RENDERER_VALIDATE=1` adds Direct3D's debug layer. `tools/renderer_parity.py` draws the same
 scenes with two clients or renderers and reports the differences and frame times. Its pictures hold game art: keep them
 private.
+
+What the module holds on the card (`rhi::Device::memory`, `rhi::Memory`) shows in the performance window's Memory section and in `/debug_perfdump`, named as Vulkan's parts where they are the same (docs/dev-ui.md).
 
 A new `rhi` field or call raises `rhi::kVersion`.
 
@@ -3264,8 +3267,10 @@ gets one (the same chunks and pushes, `render::zone_point_reach` and `zone_point
   again. A map there is no memory for is not asked for again at that size and count; the scene then reads a stand-in
   of one face at depth 1, so the lamps cast no shadows (as the log says) rather than a null view's 0, which reads as
   shadowed everywhere.
-- **The caches:** `PortableZone` plans each new cache's six faces (`rhi::Zone::lamp_faces`, cleared), the still
-  casters alone; the module draws them before the sun's cascades with Vulkan's `zone_point_shadow` shaders, its vertex
+- **The caches:** `PortableZone` plans each new cache's faces (`rhi::Zone::lamp_faces`, cleared), the still
+  casters alone, two a frame as with Vulkan (`PointShadows::next_cube_faces`, `LampCube::first_face`, `face_count`):
+  a cube takes three frames and is read once its sixth face is drawn; behind the loading screen all six a frame, and
+  the cover waits for the cube under way (`ZoneSettleFrame::shadow_builds`). The module draws them before the sun's cascades with Vulkan's `zone_point_shadow` shaders, its vertex
   shader built with clip y turned up (`HAILSTONE_CLIP_Y_UP`) so a face's rows lie as Vulkan's.
 - **The live cubes:** a lamp with a character, a door or object, or an animated object's moving parts in its reach goes
   live, as Vulkan decides it (`PointShadows::set_live`; the characters asked after they are posed, the objects as
@@ -3714,6 +3719,13 @@ zones with water, whose layer it also carries. Elsewhere a 1-texel placeholder i
 (`render/sun_shadow_need.h`, `VkContext::need_sun_shadow_map`). It is let go only behind the loading screen, and made
 again before the first frame of a zone that needs it. A `scene:` log line written meanwhile says
 `(not needed now)`.
+
+A renderer module does the same through `rhi::Effects::let_go` (`render/sun_shadow_need.h` `module_let_go`): while
+the loading screen covers a zone change, the host names its sun atlas where the zone needs none, and its copy of the
+opaque colour where the modern lighting has no water to read it (Vulkan's `VkContext::set_water_copy`). The Direct3D
+12 module lets each go once, after the GPU is done with it, unless that frame still uses it, and logs `let go in this
+zone`; a frame that needs either makes it again. Where the module draws the zone as draws (no `PortableZone::has_water`),
+both are kept. Its atlas is 16-bit depth where the device can filter it, as Vulkan's array.
 
 Sampled with a 1.5-texel normal offset and a 3 x 3 filtered comparison (taken as four bilinear lookups,
 `shaders/shadow_filter.glsl`, after Castaño 2013), fading over the last 15 %, it multiplies the sun term. The light

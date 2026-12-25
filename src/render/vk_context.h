@@ -498,6 +498,10 @@ public:
     // Each memory heap's use and budget as the allocator sees them (VMA's heap budgets), for the performance window.
     using HeapUse = render::HeapUse;
     virtual std::vector<HeapUse> heap_use() const;
+    // heap_use, and the parts /debug_perfdump compares with a renderer module's (rhi::Memory): the sun's and the lamps'
+    // shadow maps, the opaque scene's copies, and what VMA's blocks on the card hold against what lies in them.
+    // Virtual, as heap_use: the engine reaches the Vulkan module's VkContext only through its table.
+    virtual MemoryReport memory_report() const;
     std::uint64_t texture_allowance(bool actors, std::uint64_t resident);
 
     // The pipeline cache every pipeline is made with: read from cache/pipelines.bin when the device is made and
