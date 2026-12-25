@@ -231,7 +231,7 @@ hs = { UI = { pregame = {
 -- The pregame lib: its helpers reduced to what the card calls (Primary and Row go through the stand-in ui).
 local palette = {}
 for i, key in ipairs({ "text", "muted", "faint", "accent", "onAccent", "gold", "good", "danger", "frame",
-  "frameBorder", "ink", "xp", "copper", "pet", "mana", "endurance", "window", "border", "heading" }) do
+  "frameBorder", "ink", "xp", "copper", "silver", "pet", "mana", "endurance", "window", "border", "heading" }) do
   palette[key] = { (i % 10) / 10 + 0.05, ((i * 3) % 10) / 10 + 0.05, ((i * 7) % 10) / 10 + 0.05, 1 }
 end
 local P = {
