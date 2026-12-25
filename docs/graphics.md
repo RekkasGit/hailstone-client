@@ -2549,6 +2549,8 @@ card. The camera (`game/login_scene_camera.h`) frames the whole model within the
 - The login picture stays while the option is off (nothing is read or loaded then), without a saved look or a free
   area, with missing game files, and when the scene fails. A failed server and scene are not tried again until the
   option is toggled or another server or scene is picked.
+- While boxes of a set start or run from this window (`login_view_.box_launching`), the scene stays away and leaves
+  the GPU to them.
 - After a lost device the scene is prepared again. A second loss, or one during the load, counts as a failure.
 - Leaving the login screen always unloads it: neither character select nor a zone takes it over.
 

@@ -482,6 +482,24 @@ TEST_CASE("login scene gate: another scene drops, waits and prepares like anothe
     CHECK(gate.step(other, false, 12.25) == app::LoginSceneStep::Prepare);
 }
 
+TEST_CASE("login scene gate: a launcher's boxes keep the scene away until none runs") {
+    CHECK(app::login_scene_idle({}));
+    CHECK_FALSE(app::login_scene_idle({.login = true}));
+    CHECK_FALSE(app::login_scene_idle({.setup = true}));
+    CHECK_FALSE(app::login_scene_idle({.box = true}));
+
+    app::LoginSceneGate gate;
+    auto wish = full_wish();
+    load_gate(gate, wish, 10.0);
+    wish.idle = app::login_scene_idle({.box_launching = true});
+    CHECK(gate.step(wish, true, 12.0) == app::LoginSceneStep::Drop);
+    CHECK(gate.step(wish, true, 13.0) == app::LoginSceneStep::None);
+    CHECK(gate.step(wish, true, 14.0) == app::LoginSceneStep::None);
+    wish.idle = app::login_scene_idle({});
+    CHECK(gate.step(wish, true, 20.0) == app::LoginSceneStep::None);
+    CHECK(gate.step(wish, true, 20.25) == app::LoginSceneStep::Prepare);
+}
+
 TEST_CASE("login scene gate: a failed scene is remembered per (server, scene)") {
     auto a = full_wish();
     a.scene = "a";

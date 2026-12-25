@@ -361,9 +361,11 @@ void ClientApp::update_login_scene() {
         login_scene_look_.reset();
         return;
     }
-    wish.idle = !login_ && !conn_ && !login_view_.busy && !login_view_.transient && !login_view_.first_start &&
-                !opts_.box_child && !showing_box() && !(box_zone_kept_ && zone_);
     wish.setup = login_view_.first_start || login_view_.transient;
+    wish.idle = login_scene_idle({.login = login_ || conn_ || login_view_.busy,
+                                  .setup = wish.setup,
+                                  .box_launching = login_view_.box_launching,
+                                  .box = opts_.box_child || showing_box() || (box_zone_kept_ && zone_)});
     wish.server = ui::selected_profile_id(login_view_);
     wish.scene = config_.get_string("display.select_scene", "");
     wish.base_files = game_.has_base() && display_.can_build_scene();

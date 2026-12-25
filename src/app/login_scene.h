@@ -62,6 +62,16 @@ struct LoginSceneWish {
     std::string server;
     std::string scene; // display.select_scene's raw value
 };
+// What on the login screen keeps the scene away (LoginSceneWish::idle).
+struct LoginSceneBusy {
+    bool login = false;        // a login or a connection runs, or the view waits for one
+    bool setup = false;        // the first-start setup or a test login
+    bool box_launching = false; // boxes of a set start or run from this window: they need the GPU
+    bool box = false;          // a box's own process, a box is shown, or the zone of the last one is kept
+};
+constexpr bool login_scene_idle(const LoginSceneBusy& b) {
+    return !b.login && !b.setup && !b.box_launching && !b.box;
+}
 enum class LoginSceneStep { None, Prepare, Load, Drop };
 
 class LoginSceneGate {
