@@ -372,6 +372,12 @@ struct LoginView {
     BoxSetsView box; // the picked server's box sets
     // Whether a launch is running from this window (BoxLaunchView): a second one cannot start meanwhile.
     bool box_launching = false;
+    // The picked character's scene behind the card (login scene): the option, whether the scene is drawn now, whether
+    // the picked character has no saved look yet, and the area free of cards in 0..1 of the window (from the script).
+    bool show_character = false;  // login.show_character
+    bool scene = false;           // the picked character's scene is drawn behind the card
+    bool scene_note = false;      // the option is on, the picked character has no saved look
+    std::optional<std::array<float, 4>> scene_area; // x0, y0, x1, y1 in 0..1 of the window: free of cards; from the script
 };
 
 // Save, Delete (asked again first) and OpenAssets are for the picked server; picking another and New are done

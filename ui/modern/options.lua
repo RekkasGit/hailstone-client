@@ -640,6 +640,8 @@ local function displayTab()
       "Choose the gold ground line or thin, winding rainbow strands hovering a few feet above the terrain along your Find route.")
     check("item_compare", "Compare Items",
       "Hailstone: an item's tooltip and its details show what wearing it instead of what you wear would change: your HP, mana, AC, stats and resists as the game works them out, caps included.")
+    check("login_character", "Character on Login Screen",
+      "Show your picked character behind the login card. Takes extra loading time and power.")
     check("item_compare_verdict", "Upgrade Verdict",
       "Hailstone: the comparison also says Upgrade, Downgrade or Mixed, weighing the changes by what matters for your class. It is a guide: the numbers are always shown.")
     check("item_show_id", "Show Item ID",

@@ -27,6 +27,7 @@
 -- the field again (status.kind). Everything the client's own screen (ui/dev_screens.cpp login_screen) offers is here.
 local API = hs.UI
 local P = dofile("lib/pregame.lua")
+local LS = dofile("lib/login_scene.lua")
 local T = P.T
 local C = T.color
 
@@ -341,8 +342,33 @@ local function characterList(view, s)
     end
     local tx = x0 + 14 * s
     T.Text(tx, y0 + 6 * s, c.name, C.text)
-    T.Text(tx, y0 + 7 * s + lh, characterLine(c), C.muted, T.font.small)
     local right = x1 - 10 * s
+    local lineY = y0 + 7 * s + lh
+    if view.showCharacter then
+      -- Like charselect.lua's details: the level muted, each class in its class colour, then the world; long lines are
+      -- clipped before the account (which stays at the right as before).
+      local accW = T.TextSize(c.account, T.font.small)
+      local _, th = T.TextSize("Ag", T.font.small)
+      local clipRight = math.max(tx + 1, right - accW - 6 * s)
+      ui.PushClipRect(tx, lineY, clipRight, lineY + th + 2, true)
+      local x = tx
+      if c.level > 0 then x = x + T.Text(x, lineY, "Level " .. c.level .. " ", C.muted, T.font.small) end
+      local parts = {}
+      for part in (c.classes or ""):gmatch("[^/]+") do parts[#parts + 1] = part end
+      local ids = c.classIds or {}
+      if #parts > 0 and #ids == #parts then
+        for i, part in ipairs(parts) do
+          if i > 1 then x = x + T.Text(x, lineY, "/", C.muted, T.font.small) end
+          x = x + T.Text(x, lineY, part, T.ClassColor(ids[i]) or C.muted, T.font.small)
+        end
+      else
+        x = x + T.Text(x, lineY, c.classes or "", C.muted, T.font.small)
+      end
+      if c.world ~= "" then x = x + T.Text(x, lineY, "  \194\183  " .. c.world, C.muted, T.font.small) end
+      ui.PopClipRect()
+    else
+      T.Text(tx, lineY, characterLine(c), C.muted, T.font.small)
+    end
     local pill = boxI and "box" or not c.passwordSaved and "needs password" or c.last and "last played" or nil
     if pill then
       ui.PushFont(T.font.tiny)
@@ -980,13 +1006,23 @@ end
 local function settingsCard(view, s, bh)
   P.Title("Settings", "This computer's, for every server", s)
   ui.BeginDisabled(view.busy)
-  if beginDetails("##settings", s, 84) then
+  if beginDetails("##settings", s, 104) then
     detail("Music", s, function()
       local v, changed = ui.Checkbox("##music", view.music)
       if changed then API.pregame.LoginSet("music", v) end
       ui.SameLine()
       P.Faint("On the login, server and character screens")
     end)
+    local loginCharacter = API.settings.Option("login_character")
+    if loginCharacter ~= nil then
+      detail("Show character", s, function()
+        local on, changed = ui.Checkbox("##login_character", loginCharacter ~= 0)
+        if changed then API.settings.SetOption("login_character", on and 1 or 0) end
+        ui.PushTextWrapPos(0)
+        P.Faint("Shows your picked character here. Takes extra loading time and power")
+        ui.PopTextWrapPos()
+      end)
+    end
     if not view.transient then
       detail("Interface", s, function()
         interfaceCombo(view)
@@ -2433,6 +2469,39 @@ local function appear(view)
   end
 end
 
+-- The crest (with the scene) or the note (the option is on, the picked character has no saved look), in a transparent
+-- window without input behind the cards.
+local NOTE_TEXT = "Log in once to see this character here"
+
+local function drawSceneLayer(view, io, s, rects)
+  local flags = ui.WindowFlags.NoDecoration | ui.WindowFlags.NoBackground | ui.WindowFlags.NoInputs
+      | ui.WindowFlags.NoMove | ui.WindowFlags.NoSavedSettings | ui.WindowFlags.NoFocusOnAppearing
+      | ui.WindowFlags.NoScrollWithMouse | ui.WindowFlags.NoBringToFrontOnFocus
+  ui.SetNextWindowPos(0, 0, ui.Cond.Always)
+  ui.SetNextWindowSize(io.width, io.height, ui.Cond.Always)
+  ui.PushStyleVar(ui.StyleVar.WindowPadding, 0, 0)
+  ui.PushStyleVar(ui.StyleVar.WindowBorderSize, 0)
+  ui.PushStyleVar(ui.StyleVar.WindowMinSize, 1, 1)
+  if ui.Begin("###modern.pregame.login.scene", nil, flags) then
+    if view.scene then
+      local tex = API.pregame.LoginCrest()
+      local r = tex and LS.Crest(io, s, rects) or nil
+      if r then ui.DrawImage(tex, r.x0, r.y0, r.x1, r.y1, 0, 0, 1, 1) end
+    elseif view.sceneNote then
+      local tw, th = T.TextSize(NOTE_TEXT, T.font.small)
+      local padX, padY = 12 * s, 6 * s
+      local r = LS.Note(io, s, tw + 2 * padX, th + 2 * padY, rects)
+      if r then
+        local bg = C.window
+        ui.DrawRectFilled(r.x0, r.y0, r.x1, r.y1, bg[1], bg[2], bg[3], 0.90, 6 * s)
+        T.Text(r.x0 + padX, r.y0 + padY, NOTE_TEXT, C.text, T.font.small)
+      end
+    end
+  end
+  ui.PopStyleVar(3)
+  ui.End()
+end
+
 ui.window("Login", function()
   local view = API.pregame.LoginScreen(held and held.revision)
   if view == true then view = held else held = view end
@@ -2459,32 +2528,67 @@ ui.window("Login", function()
   local _, barH = P.Size(BAR.key, 0, 48 * s)
   local top = margin + barH + gap
   local room = io.width - 2 * margin
+  local rects = { { x0 = margin, y0 = margin, x1 = io.width - margin, y1 = margin + barH } }
   if not view.addons.open and view.addons.pendingNotice ~= "" then
     local w = math.min(ADDON_NOTICE.w * s, room)
-    drawCard(ADDON_NOTICE, view, s, bh, io.width - margin - w, top, w, nil, ADDON_NOTICE_OPTS)
+    local nx, ny = io.width - margin - w, top
+    drawCard(ADDON_NOTICE, view, s, bh, nx, ny, w, nil, ADDON_NOTICE_OPTS)
     local _, noticeH = P.Size(ADDON_NOTICE.key, w, 62 * s)
+    rects[#rects + 1] = { x0 = nx, y0 = ny, x1 = nx + w, y1 = ny + noticeH }
     top = top + noticeH + gap
   end
 
   -- The sign-in card, with the add-ons or a panel beside it when the screen is wide enough for both (each may give up
-  -- a little of its width for that); a narrower screen shows the add-ons or the panel in the card's place.
+  -- a little of its width for that); a narrower screen shows the add-ons or the panel in the card's place. With the
+  -- scene (view.scene) the sign-in card stands at the left and the panel beside it, as in the mockup; without it the
+  -- cards are centred as before.
   local panel = view.addons.open and CARDS.addons or CARDS[st.panel]
   local maxH = function(y) return math.max(1, io.height - margin - y) end
   local fit = panel and room / ((SIGN_IN.w + panel.w) * s + gap) or 0
+  local placed = {}
   if panel and fit >= 0.85 then
     fit = math.min(1, fit)
     local w1, w2 = SIGN_IN.w * s * fit, panel.w * s * fit
     local _, h1 = P.Size(SIGN_IN.key, w1, 420 * s)
     local _, h2 = P.Size(panel.key, w2, 420 * s)
-    local x = (io.width - w1 - gap - w2) / 2
-    local y = math.max(top, (io.height - math.max(h1, h2)) / 2)
-    drawCard(SIGN_IN, view, s, bh, x, y, w1, maxH(y))
-    drawCard(panel, view, s, bh, x + w1 + gap, y, w2, maxH(y))
+    local x, y
+    if view.scene then
+      x, y = margin, top
+    else
+      x = (io.width - w1 - gap - w2) / 2
+      y = math.max(top, (io.height - math.max(h1, h2)) / 2)
+    end
+    placed[#placed + 1] = { card = SIGN_IN, x = x, y = y, w = w1, h = h1 }
+    placed[#placed + 1] = { card = panel, x = x + w1 + gap, y = y, w = w2, h = h2 }
   else
     local c = panel or SIGN_IN
     local w = math.max(1, math.min(c.w * s, room))
     local _, h = P.Size(c.key, w, 420 * s)
-    local y = math.max(top, (io.height - h) / 2)
-    drawCard(c, view, s, bh, (io.width - w) / 2, y, w, maxH(y))
+    local x, y
+    if view.scene then
+      x, y = margin, top
+    else
+      x = (io.width - w) / 2
+      y = math.max(top, (io.height - h) / 2)
+    end
+    placed[#placed + 1] = { card = c, x = x, y = y, w = w, h = h }
   end
+  for _, p in ipairs(placed) do
+    rects[#rects + 1] = { x0 = p.x, y0 = p.y, x1 = p.x + p.w, y1 = p.y + p.h }
+  end
+
+  -- The place the scene may use: the sign-in card's left-hand place, every frame while the option is on (also before
+  -- the scene is there, so it can load). Not in the first-start setup.
+  if view.showCharacter and not st.setup then
+    local area = LS.Area(io, s, SIGN_IN.w, top)
+    if area then
+      API.pregame.LoginSet("sceneArea", area.x0 / io.width, area.y0 / io.height, area.x1 / io.width,
+        area.y1 / io.height)
+    else
+      API.pregame.LoginSet("sceneArea")
+    end
+  end
+  if view.scene or view.sceneNote then drawSceneLayer(view, io, s, rects) end
+
+  for _, p in ipairs(placed) do drawCard(p.card, view, s, bh, p.x, p.y, p.w, maxH(p.y)) end
 end)

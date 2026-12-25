@@ -137,6 +137,79 @@ TEST_CASE("hs.LoginScreen: nil off the login screen; the view's servers, fields,
     CHECK_FALSE(ui.api.replaces("LoginScreen"));
 }
 
+TEST_CASE("hs.LoginScreen: the login scene's fields, classIds, sceneArea and LoginCrest") {
+    test::ScratchDir dir("lua_ui_pregame_scene");
+    Ui ui;
+    ui::LoginView v = login_view(dir.path());
+    v.accounts[0].characters = {{"Hero", "World One", 60, "WAR/PAL/MNK"}, {"Empty", "World One", 10, "None"}};
+    v.accounts[1].characters = {{"Cid", "World One", 50, "SHD/XYZ"}};
+    v.quick_selected = 0;
+    ui.host.login = &v;
+    CHECK(ui("local x = hs.LoginScreen() return tostring(x.showCharacter) .. ' ' .. tostring(x.scene) .. ' ' .. "
+             "tostring(x.sceneNote)") == "false false false");
+    CHECK(ui("local c = hs.LoginScreen().characters return table.concat(c[1].classIds, ',')") == "1,3,7");
+    CHECK(ui("local c = hs.LoginScreen().characters return #c[2].classIds") == "0");
+    CHECK(ui("local c = hs.LoginScreen().characters return table.concat(c[3].classIds, ',')") == "5");
+    v.show_character = true;
+    v.scene = true;
+    v.scene_note = true;
+    CHECK(ui("local x = hs.LoginScreen() return tostring(x.showCharacter) .. ' ' .. tostring(x.scene) .. ' ' .. "
+             "tostring(x.sceneNote)") == "true true true");
+    // The revision changes when the scene changes.
+    ui.api.begin_frame();
+    CHECK(ui("held = hs.LoginScreen() return math.type(held.revision)") == "integer");
+    v.scene = false;
+    CHECK(ui("held = hs.LoginScreen(held.revision) return type(held)") == "table");
+    CHECK(ui("return held.scene") == "false");
+    v.scene = true;
+    CHECK(ui("held = hs.LoginScreen(held.revision) return held.scene") == "true");
+
+    // sceneArea: fractions clamped to 0..1, empty without numbers or with an empty box, also while busy.
+    CHECK_FALSE(v.scene_area);
+    ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9)");
+    REQUIRE(v.scene_area);
+    CHECK((*v.scene_area)[0] == doctest::Approx(0.1f));
+    CHECK((*v.scene_area)[1] == doctest::Approx(0.2f));
+    CHECK((*v.scene_area)[2] == doctest::Approx(0.8f));
+    CHECK((*v.scene_area)[3] == doctest::Approx(0.9f));
+    ui("hs.LoginSet('sceneArea', -1, 0.5, 2, 1.5)");
+    REQUIRE(v.scene_area);
+    CHECK((*v.scene_area)[0] == 0.0f);
+    CHECK((*v.scene_area)[1] == doctest::Approx(0.5f));
+    CHECK((*v.scene_area)[2] == 1.0f);
+    CHECK((*v.scene_area)[3] == 1.0f);
+    ui("hs.LoginSet('sceneArea', 0.8, 0.2, 0.8, 0.9)");
+    CHECK_FALSE(v.scene_area);
+    ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9)");
+    ui("hs.LoginSet('sceneArea', 0.1, 0.8, 0.8, 0.8)");
+    CHECK_FALSE(v.scene_area);
+    ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9)");
+    ui("hs.LoginSet('sceneArea')");
+    CHECK_FALSE(v.scene_area);
+    ui("hs.LoginSet('sceneArea', 0.1, 0.2, 0.8, 0.9)");
+    ui("hs.LoginSet('sceneArea', 'x', 0.2, 0.8, 0.9)");
+    CHECK_FALSE(v.scene_area);
+    v.busy = true;
+    ui("hs.LoginSet('sceneArea', 0.2, 0.3, 0.4, 0.5)");
+    REQUIRE(v.scene_area);
+    CHECK((*v.scene_area)[0] == doctest::Approx(0.2f));
+    CHECK((*v.scene_area)[2] == doctest::Approx(0.4f));
+    ui("hs.LoginSet('username', 'other')");
+    CHECK(v.username == "first");
+    v.busy = false;
+    // The same guard as hs.LoginScreen: an interface Hailstone does not ship sees neither.
+    ui.host.trusted_ui = false;
+    ui("hs.LoginSet('sceneArea', 0.9, 0.9, 0.1, 0.1)");
+    REQUIRE(v.scene_area);
+    CHECK((*v.scene_area)[0] == doctest::Approx(0.2f));
+    CHECK(ui("return hs.LoginCrest()") == "nil");
+    ui.host.trusted_ui = true;
+    CHECK(ui("return hs.LoginCrest()") == "nil"); // no textures in this host
+    CHECK(ui("return type(hs.UI.pregame.LoginCrest)") == "function");
+    ui.host.login = nullptr;
+    CHECK(ui("return hs.LoginCrest()") == "nil");
+}
+
 // An interface Hailstone does not ship (an add-on's, or one put in ui/ by hand: UiHost::trusted_ui false) never sees
 // the login screen: not the typed or saved password, nor the add-on manager's installs and approvals. The client
 // draws that screen with the built-in pack instead (ClientApp::ui_pack_for_screen).

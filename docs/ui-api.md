@@ -492,6 +492,22 @@ For custom widget art:
 - `ui.GetItemRect()` returns the total item bounds, or with true the interaction frame (without a slider's external
   label). Both keep the last item's ID, value and disabled state.
 
+## Login screen scene
+
+`hs.LoginScreen` (flat `hs.LoginScreen`, `API.pregame.LoginScreen`) reports the optional character scene behind the
+login card: `showCharacter` (the `login_character` option), `scene` (the picked character's scene is drawn now) and
+`sceneNote` (the option is on, but the picked character has no saved look yet). Each row of `characters` also has
+`classIds`: the stock class ids 1..16 for its `classes` short names, with an unknown part left out (`"None"` gives an
+empty list). The saved appearance itself is never exposed to Lua.
+
+`hs.LoginSet("sceneArea", x0, y0, x1, y1)` passes the area free of cards as fractions of the window, clamped to 0..1;
+without four numbers or with `x1 <= x0` or `y1 <= y0` it clears the area. Unlike the other fields, it also works while
+the view is busy, and it has the same gate as `hs.LoginScreen` (`plugin_window`, `trusted_ui`).
+
+`hs.LoginCrest()` (`API.pregame.LoginCrest`) returns the texture, width and height of `icons/hailstone-crest.png` via
+the host's UI textures, or nil when the file is missing or the caller is off the login screen (the same gate as
+`hs.LoginScreen`).
+
 ## Data and actions
 
 The API aliases the client's existing functions: arguments, returns, nil/false results, caching, list invalidation and

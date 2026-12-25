@@ -2187,6 +2187,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/bank_test.cpp
     tests/bank_snapshot_test.cpp
     tests/real_estate_test.cpp
+    tests/login_scene_ui_test.cpp
     tests/lua_ui_pregame_test.cpp
     tests/lua_ui_realestate_test.cpp
     tests/mock_real_estate_test.cpp
