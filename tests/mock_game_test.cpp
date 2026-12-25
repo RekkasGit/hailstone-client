@@ -4615,11 +4615,11 @@ TEST_CASE("mock server: /time reports the advancing game hour and the local time
     CHECK(lines[1].text.size() > std::strlen("LOCAL "));
 }
 
-TEST_CASE("mock server: /time on Luclin says the time cannot be told, then the local time") {
+TEST_CASE("mock server: /time on Luclin and in the Plane of Time says the time cannot be told, then the local time") {
     Rig rig;
     {
         std::ofstream strings(rig.dir.path() / "eqstr_us.txt", std::ios::app);
-        strings << "6706 GAME %1\n12388 NO SUN\n12389 LOCAL %1\n";
+        strings << "4036 NO MEANING\n6706 GAME %1\n12388 NO SUN\n12389 LOCAL %1\n";
     }
     rig.conn.reload_game_files();
     REQUIRE(rig.to_zone());
@@ -4639,6 +4639,15 @@ TEST_CASE("mock server: /time on Luclin says the time cannot be told, then the l
     CHECK(lines[0].kind == ChatEvent::Kind::System);
     CHECK(lines[0].text == "NO SUN");
     CHECK(lines[1].text.starts_with("LOCAL "));
+
+    lines = time_in(219, "potimea");
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0].text == "NO MEANING");
+    CHECK(lines[1].text.starts_with("LOCAL "));
+
+    lines = time_in(223, "potimeb");
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0].text == "NO MEANING");
 
     lines = time_in(2, "qeynos2"); // back on Norrath
     REQUIRE(lines.size() == 2);

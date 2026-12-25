@@ -1313,10 +1313,10 @@ void GameConnection::location_command() {
 }
 
 void GameConnection::time_command() {
-    // @0x5207a0: the game time (eqstr 6706), or on Luclin that it cannot be told (12388), then the local time (12389,
-    // "%#c").
-    if (game::is_luclin_zone(zone_id())) {
-        system(12388);
+    // @0x5207a0: the game time (eqstr 6706), or on Luclin and in the Plane of Time that it cannot be told, then the
+    // local time (12389, "%#c").
+    if (const auto untold = game::no_game_time_string(zone_id())) {
+        system(untold);
     } else if (const auto time = current_time_of_day()) {
         chat(ChatEvent::Kind::System, game::format_game_time(files_->strings, static_cast<int>(time->year), time->month,
                                                             time->day, time->hour));

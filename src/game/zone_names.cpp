@@ -118,7 +118,10 @@ std::uint32_t zone_expansion(std::uint32_t zone_id) {
     return z ? z->expansion : 0;
 }
 
-bool is_luclin_zone(std::uint32_t zone_id) { return zone_expansion(zone_id) == 3; }
+std::uint32_t no_game_time_string(std::uint32_t zone_id) {
+    if (zone_id == 219 || zone_id == 223) return 4036; // potimea, potimeb
+    return zone_expansion(zone_id) == 3 ? 12388 : 0;
+}
 
 bool is_newbie_zone(std::uint32_t zone_id) {
     if (zone_id > 1000) zone_id &= 0x7fff;

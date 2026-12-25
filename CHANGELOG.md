@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Luclin: `/time` no longer tells the game time in the moon's zones, where the sun does not move: it says that you cannot tell what time it is, then gives the local time as before. The minimap shows no clock there.
+- Luclin: `/time` no longer tells the game time in the moon's zones, where the sun does not move: it says that you cannot tell what time it is, then gives the local time as before. In the Plane of Time it says that time has no meaning there. The minimap shows no clock in these zones.
 - Hailstone for a web browser (experimental): a small program for Windows, Linux and macOS opens the client in your own browser (Chrome or Edge is best). Choose your EverQuest folder once; settings, servers and logs are kept as files in the Hailstone folder, as with the desktop client. The start page says when a new version is out and installs it when you press **Update now**. Not yet tried on a real Mac or Windows computer.
 - **Breath in the Cold** (Options, on by default): while snow falls or lies on the ground, and always in the frozen zones (Everfrost, Permafrost, Velious, Icefall Glacier, Valdeholm, Frostcrypt), people and creatures near you breathe out puffs of mist from the mouth, quicker when they run. The mist is the game's own, the one an ice blade gives off.
 - Chat: switching to a tab with many lines no longer makes the game stutter. The lines were laid out all at once, and once more a frame later; now only those in view are. Resizing a chat window is lighter too.
