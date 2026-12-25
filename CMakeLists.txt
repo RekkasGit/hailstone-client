@@ -641,7 +641,9 @@ add_library(hailstone_engine STATIC
   src/app/login_token_session.cpp
   src/app/updater.cpp
   src/app/update_install.cpp
+  src/app/addon_catalog_cache.cpp
   src/app/addon_dependency_gate.cpp
+  src/app/addon_fetch.cpp
   src/app/addon_hosted.cpp
   src/app/addon_install.cpp
   src/app/addon_manager.cpp
@@ -1774,6 +1776,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zip_read_test.cpp
     tests/http_get_test.cpp
     tests/updater_test.cpp
+    tests/addon_catalog_cache_test.cpp
     tests/addon_dependency_test.cpp
     tests/addon_manifest_test.cpp
     tests/addon_index_test.cpp

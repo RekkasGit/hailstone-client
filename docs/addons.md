@@ -372,8 +372,14 @@ package its manifest names: `bundles runtime/mono managed,native` (at most 4).
 ## Finding add-ons
 
 The store shows the whole add-on index (Suggested add-ons, below), whatever server each add-on is for. The first time
-it is shown in a run, the manager fetches each add-on's manifest (plain downloads, as for a pasted link). **Refresh
-the list** fetches them again.
+it is shown in a run, the manager publishes the manifests it kept from the last run at once, then fetches the missing
+ones side by side on up to six threads. A kept list younger than `addons.check_hours` (the same age as the index) is
+not fetched again: only add-ons new to the index, or whose kept manifest is gone or no longer passes its checks, are
+fetched, and none at all when none are missing. An older list is all fetched again in the background, and **Refresh
+the list** always fetches them all. A manifest that could not be reached keeps the kept one; one that is gone (404),
+does not parse, names another add-on or is signed with another key is dropped and its problem shown. An add-on no longer
+in the index leaves the list and the kept file. **Install** fetches the manifest afresh and updates its store entry
+with the version just seen.
 
 For each add-on the store shows:
 
@@ -930,6 +936,8 @@ addons/
   installed.bak.txt installed.txt's copy, written with it (a lost or damaged record is read from it)
   checked.txt     when the latest completed startup or manual scan started (addons.check_hours)
   index.txt       the add-on index as last fetched (Suggested add-ons); index-checked.txt, when
+  catalog.txt     the store's manifests as last fetched, raw so their signatures are checked again, and when the
+                  last full fetch ended (Finding add-ons)
   download/       packages, by their SHA-256; each goes once it is installed
   new/<name>/     a package unpacked and checked, before anything moves; a hand-placed add-on being removed is moved
                   here as `.deleted-<n>` and deleted; what is left when a delete fails is emptied at the next start
@@ -1027,6 +1035,8 @@ login screen first appears. In the Modern pack `test.addontab=store` (or `mine`)
 | `app/client_app_addons.cpp` | the login notification for pending updates and removal requests, with `addonReviewPending`, `addonDismissPending` and `addonKeep` actions |
 | `app/addon_install.*` | what a package may hold, the Lua and library checks, `installed.txt`, the journaled install and removal, the ceilings |
 | `app/addon_manager.*` | the worker: fetch, check, download, unpack; `install_ready` on the main thread; the store's manifests (`browse`); the server's and the hand-installed lists |
+| `app/addon_fetch.*` | fetching several manifests at once, on a few threads including the caller |
+| `app/addon_catalog_cache.*` | the store's kept manifests and fetch time, as text (`addons/catalog.txt`) |
 | `app/addon_requirements.*`, `app/addon_upscaler_policy.*` | the opted-in server add-on policy's entry check, and its check of the running upscaler (docs/plugins.md "Opt-in add-on policies") |
 | `app/client_app_addons.cpp`, `app/client_app_addon_upscaler.cpp` | the client's part: the view, the actions, when files may move, starting a tool (`start_addon_tool`), whether the running upscaler meets the server's policy |
 | `plugin/policy.*` | `Ceiling`, `parse_caps_strict`, `caps_described` |
