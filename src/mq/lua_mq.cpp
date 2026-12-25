@@ -3094,6 +3094,7 @@ void ScriptHost::set_managed_addons(std::vector<ManagedScript> addons) {
 void ScriptHost::set_addon_switches(AddonOffTest off) {
     Impl& m = *impl_;
     m.addon_off = std::move(off);
+    m.ready_inputs.reset(); // the answer of check_required_addons is worked out again
     // A running script the player just switched off stops now. Switching one on starts nothing: it may run, and the
     // autorun list and scripts.autoload still say when (policy_changed).
     for (auto& sp : m.scripts) {
@@ -3145,6 +3146,9 @@ bool ScriptHost::Impl::check_required_addons(std::string* problem) const {
         const Script* s = m.find(entry.first);
         if (s && s->hash != entry.second)
             return fail(who + " is shadowed by a different script");
+        // Switched off by the player: it does not start, and says why rather than "did not remain running".
+        const auto file = m.resolve(entry.first);
+        if (file && m.held_off(*file)) return fail(who + " is switched off in Add-ons");
         if (!s || s->stop_requested)
             return fail(who + " did not remain running");
         if (s->status != Script::Status::Running)

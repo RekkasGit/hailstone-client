@@ -561,3 +561,23 @@ TEST_CASE("addon_hosted: a plugin's bundled folder holds libraries sorted by the
         CHECK_MESSAGE(why.find(c.why) != std::string::npos, why);
     }
 }
+
+TEST_CASE("addon_hosted: a switched-off one does not count as running, though its host still has it loaded") {
+    AddonRegistry reg;
+    reg.addons.push_back(hosted_record("e3", "hsmono"));
+    HostedAddons h;
+    h.set_installed(reg);
+    const auto loaded = [](std::string_view host) { return host == "hsmono"; };
+    REQUIRE(h.set_running("hsmono", "apps", "e3", true));
+    CHECK(h.running("e3", loaded));
+
+    // The player switched it off: its host has not asked again yet, so it is still reported, but not running.
+    reg.addons[0].enabled = false;
+    h.set_installed(reg);
+    CHECK_FALSE(h.running("e3", loaded));
+    CHECK(h.reported("e3"));
+
+    reg.addons[0].enabled = true;
+    h.set_installed(reg);
+    CHECK(h.running("e3", loaded));
+}

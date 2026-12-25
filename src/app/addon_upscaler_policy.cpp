@@ -69,6 +69,9 @@ std::string addon_upscaler_problem(const plugin::AddonRules& rules, const AddonR
     }
     for (const auto& addon : registry.addons) {
         if (addon.kind != AddonKind::Upscaler || !plugin::addon_required(rules, addon.source)) continue;
+        if (!addon_enabled(addon))
+            return std::format("This server requires the '{}' upscaler, which is switched off in Add-ons. Switch it on "
+                               "there, select it in Graphics, then use Apply or restart Hailstone.", addon.name);
         if (!iequals(addon.name, active_name))
             return std::format("This server requires the '{}' upscaler to run. Select it in Graphics, then "
                                "use Apply or restart Hailstone.", addon.name);

@@ -932,7 +932,10 @@ TEST_CASE("hs.LoginScreen: the add-on manager's view and its actions (docs/addon
     CHECK(ui("return hs.LoginScreen().addons.rows[1].newCaps[1]") == "speak for you");
     CHECK(ui("return hs.LoginScreen().addons.rows[1].managed") == "true");
     CHECK(ui("return hs.LoginScreen().addons.rows[1].enabled") == "true");
+    CHECK(ui("return hs.LoginScreen().addons.rows[1].switchable") == "true");
+    CHECK(ui("return hs.LoginScreen().addons.rows[1].requiredHere") == "false");
     CHECK(ui("return hs.LoginScreen().addons.rows[2].group") == "server");
+    CHECK(ui("return hs.LoginScreen().addons.rows[2].switchable") == "false");
     CHECK(ui("return hs.LoginScreen().addons.offer") == "nil");
     CHECK(ui("return hs.LoginDo('addonDismissPending')") == "false");
     CHECK(ui("return hs.LoginDo('addonReviewPending')") == "false");
@@ -1648,4 +1651,49 @@ TEST_CASE("hs.LoginDo box...: the box set screen makes, edits, imports and plays
     pick.blocked = "This server has no box sets.";
     CHECK(ui("return hs.BoxSetsDo('start')") == "false");
     CHECK(ui("return (pcall(hs.BoxSetsDo, 'explode'))") == "false");
+}
+
+TEST_CASE("hs.LoginScreen: a switched-off add-on is switched on from the login screen; a manual row is told by its kind") {
+    test::ScratchDir dir("lua_pregame_switch");
+    Ui ui;
+    ui::LoginView v = login_view(dir.path());
+    ui.host.login = &v;
+    using A = ui::LoginAction;
+    ui::AddonRowView srow;
+    srow.name = "buffcore";
+    srow.kind = "script";
+    srow.group = "manual";
+    srow.folder = "/x/scripts/buffcore";
+    srow.enabled = false;
+    srow.switchable = true;
+    ui::AddonRowView prow = srow;
+    prow.kind = "plugin";
+    prow.folder = "/x/plugins/buffcore";
+    ui::AddonRowView trow = srow;
+    trow.kind = "tool";
+    trow.switchable = false;
+    v.addons.rows = {srow, prow, trow};
+
+    CHECK(ui("return hs.LoginScreen().addons.rows[1].switchable") == "true");
+    CHECK(ui("return hs.LoginScreen().addons.rows[1].enabled") == "false");
+    // The tool of that name is not switchable: refused, and nothing is asked of the client.
+    CHECK(ui("return hs.LoginDo('addonEnabled', 'manual:tool:buffcore', true)") == "false");
+    CHECK_FALSE(ui.host.login_action);
+    // The plugin of that name is: the kind in the key says which row.
+    CHECK(ui("return hs.LoginDo('addonEnabled', 'manual:plugin:buffcore', true)") == "true");
+    CHECK(ui.host.login_action == static_cast<int>(A::AddonEnabled));
+    CHECK(v.addons.choice == "manual:plugin:buffcore");
+    CHECK(v.addons.choice_on);
+    ui.host.login_action.reset();
+
+    // A suggestion for an installed add-on that is off carries the name to switch on.
+    ui::AddonSuggestionView sg;
+    sg.name = "buffcore";
+    sg.source = "owner/buffcore";
+    sg.text = "Buffcore is installed, but switched off in Add-ons.";
+    sg.required = true;
+    sg.switch_on = "buffcore";
+    v.addons.suggestions = {sg};
+    CHECK(ui("return hs.LoginScreen().addons.suggestions[1].switchOn") == "buffcore");
+    CHECK(ui("return hs.LoginScreen().addons.suggestions[1].required") == "true");
 }

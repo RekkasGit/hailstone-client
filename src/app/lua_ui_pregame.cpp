@@ -276,6 +276,7 @@ void emit_addons(Out& o, const ui::AddonsView& a) {
         o.str("text", sg.text);
         o.boolean("fromServer", sg.from_server);
         o.boolean("required", sg.required);
+        o.str("switchOn", sg.switch_on);
         o.close(i);
     }
     o.close("suggestions");
@@ -645,7 +646,8 @@ void emit_login(Out& o, const ui::LoginView& v) {
 //       used: LoginDo "addonEnabled", name or "manual:<kind>:<name>" for a manual row, on), requiredHere (the picked
 //       server requires it: warn before switching it off), managed (an autoload script or a hosted add-on)},
 //     server (the picked server's name), suggestions {name ("" a server's suggestion), source, text, fromServer,
-//       required} (the picked server's offered add-ons: docs/addons.md "Suggested add-ons"),
+//       required, switchOn (the installed add-on to switch on with LoginDo "addonEnabled", name, true; "" none: then
+//       addonSuggestLook)} (the picked server's offered add-ons: docs/addons.md "Suggested add-ons"),
 //     offer {name, title (the name players see beside name, "" none), kind, version, author, description, source,
 //     page, notes, key (the signing key's start, "" unsigned), installedVersion, blocked (why not, "" it can), caps (in
 //     words), strongCaps (the far-reaching ones among caps, in words too), needs (its requires and wants, a sentence each), neededBy (the add-on just installed that names it, "" none;

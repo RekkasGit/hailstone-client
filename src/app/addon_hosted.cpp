@@ -91,6 +91,8 @@ bool HostedAddons::set_running(std::string_view host, std::string_view slot, std
 }
 
 bool HostedAddons::running(std::string_view name, const std::function<bool(std::string_view host)>& host_loaded) const {
+    // Switched off: it does not count, though its host may still have it loaded until it is asked again.
+    if (const Record* rec = find(name); rec && !rec->enabled) return false;
     return std::any_of(running_.begin(), running_.end(), [&](const auto& r) {
         return iequals(r.second, name) && (!host_loaded || host_loaded(r.first));
     });

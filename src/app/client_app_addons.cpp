@@ -148,6 +148,7 @@ std::vector<RequiredAddonCandidate> ClientApp::addon_requirement_candidates(cons
                                  !registry.newer && !a.files.empty() &&
                                      (!verify_files || modified_addon_files(data, a).empty())};
         c.version = a.version;
+        c.switched_off = !addon_enabled(a);
         if (a.kind == AddonKind::Script) c.startable = required_script_found(data, a.name);
         if (a.kind == AddonKind::Plugin)
             for (const auto& f : a.files)
@@ -348,6 +349,12 @@ void ClientApp::update_server_select_hint() {
                     : suggestions_for(server_profile_.id, server_profile_.host, worlds, st.index ? &*st.index : nullptr,
                                       net::cached_server_rules(dir), server_addons(dir));
     if (list.empty()) return;
+    if (!list.front().switched_off.empty()) {
+        // Installed, but switched off: the switch is what the player needs, not the Add-ons panel.
+        server_view_.addon_hint = required_suggestion_text(list.front()) +
+                                  " Go Back and switch it on in Add-ons before you play.";
+        return;
+    }
     // The add-on is installed from the login screen (nothing of this folder may run while its files move).
     server_view_.addon_hint = addon_suggestion_text(list.front(), server_profile_.name) +
                               " Go Back and open Add-ons to look at it before you play.";
@@ -435,9 +442,8 @@ void ClientApp::update_addons() {
     v.suggestions.clear();
     for (const AddonSuggestion& sg : suggestions_) {
         const bool required = plugin::addon_required(addons_rules_.addons, sg.source);
-        const std::string text = required ? "Required to play on this server: " + (sg.name.empty() ? sg.source : sg.name) + "."
-                                          : addon_suggestion_text(sg, v.server);
-        v.suggestions.push_back({sg.name, sg.source, text, sg.from_server, required});
+        const std::string text = required ? required_suggestion_text(sg) : addon_suggestion_text(sg, v.server);
+        v.suggestions.push_back({sg.name, sg.source, text, sg.from_server, required, sg.switched_off});
     }
     v.offer.reset();
     if (st.offer) {
@@ -576,14 +582,17 @@ void ClientApp::update_addons() {
     std::vector<AddonNode> present;
     for (const auto& a : installed_for_notes)
         if (a.kind == AddonKind::Script || a.kind == AddonKind::Plugin)
-            present.push_back({a.name, parse_version(a.version), {}});
-    for (const ManualAddon& m : manual_addons_) present.push_back({m.name, std::nullopt, {}});
+            present.push_back({a.name, parse_version(a.version), {}, !addon_enabled(a)});
+    for (const ManualAddon& m : manual_addons_)
+        present.push_back({m.name, std::nullopt, {}, switches.off(m.kind, m.name)});
     auto dependency_note = [&](const InstalledAddon& addon) {
         std::string note;
         for (const auto& dep : addon.dependencies)
             if (dep.required)
                 if (auto problem = addon_dependency_unmet(dep, present))
-                    note += " It " + addon_unmet_text(dep, *problem) + ", and does not start until it is.";
+                    note += " It " + addon_unmet_text(dep, *problem) +
+                            (*problem == AddonDependencyProblem::SwitchedOff ? ", and does not start until it is on."
+                                                                             : ", and does not start until it is.");
         std::vector<std::string> by;
         for (const auto& other : installed_for_notes)
             for (const auto& dep : other.dependencies)
@@ -877,6 +886,7 @@ void ClientApp::addons_login_action(ui::LoginAction action) {
                             (next_start ? " It takes effect at the next start or on Apply." : ""),
                         false};
         } else v.status = {"The add-on activation setting could not be saved.", true};
+        if (!ok) v.open = true; // asked from the login card too
         break;
     }
     case A::AddonAuto:
@@ -933,6 +943,12 @@ void ClientApp::addons_login_action(ui::LoginAction action) {
         if (!sg || profile.empty()) break;
         const std::string key = addon_repo_key(sg->source);
         if (action == A::AddonSuggestLook) {
+            // Installed and switched off: the login card says so (a pack that does not know switchOn gets no card).
+            if (!sg->switched_off.empty()) {
+                v.open = true;
+                v.status = {required_suggestion_text(*sg), false};
+                break;
+            }
             if (!addons_) break;
             // The install card, held to the index's name and key when the index lists it.
             std::optional<AddonExpect> expect;

@@ -447,13 +447,22 @@ LoginAction addon_suggestions(const AddonsView& a, std::string& choice) {
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
         };
-        button(sg.required ? "Review required add-on" : "Look at it", LoginAction::AddonSuggestLook,
-               "What it is and what it asks to do; nothing is installed yet");
-        if (!sg.required) {
-            ImGui::SameLine();
-            button("Not now", LoginAction::AddonSuggestLater, "Not suggested again until Hailstone starts again");
-            ImGui::SameLine();
-            button("Don't ask again", LoginAction::AddonSuggestNever, "Not suggested again for this server");
+        if (!sg.switch_on.empty()) {
+            // Installed but switched off: the switch is the one thing to do (the install card has nothing to show).
+            if (ImGui::SmallButton("Switch it on")) {
+                action = LoginAction::AddonEnabled;
+                choice = sg.switch_on;
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("It is installed but switched off in Add-ons");
+        } else {
+            button(sg.required ? "Review required add-on" : "Look at it", LoginAction::AddonSuggestLook,
+                   "What it is and what it asks to do; nothing is installed yet");
+            if (!sg.required) {
+                ImGui::SameLine();
+                button("Not now", LoginAction::AddonSuggestLater, "Not suggested again until Hailstone starts again");
+                ImGui::SameLine();
+                button("Don't ask again", LoginAction::AddonSuggestNever, "Not suggested again for this server");
+            }
         }
         ImGui::PopID();
     }
@@ -1343,7 +1352,10 @@ LoginAction login_screen(LoginView& view) {
     ImGui::PushTextWrapPos(label_w + field_w);
     status_line(view.status, view.busy);
     if (!view.busy)
-        if (LoginAction a = addon_suggestions(view.addons, view.addons.choice); a != LoginAction::None) action = a;
+        if (LoginAction a = addon_suggestions(view.addons, view.addons.choice); a != LoginAction::None) {
+            action = a;
+            if (a == LoginAction::AddonEnabled) view.addons.choice_on = true;
+        }
     ImGui::PopTextWrapPos();
     pad_hints({{platform::PadButton::A, "Select"}, {platform::PadButton::Start, "Login"}});
     keyboard_popup();

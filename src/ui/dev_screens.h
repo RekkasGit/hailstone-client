@@ -123,6 +123,7 @@ struct AddonSuggestionView {
     std::string text;   // the sentence the screen shows
     bool from_server = false;
     bool required = false; // required to play: review/install, without optional-suggestion dismissal buttons
+    std::string switch_on{}; // the installed add-on to switch on ("" none: AddonSuggestLook)
 };
 struct AddonRowView {
     std::string name, kind;   // kind: "script", "plugin" or "tool"

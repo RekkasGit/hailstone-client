@@ -4710,6 +4710,7 @@ void NativePlugins::unload_all() {
 void NativePlugins::set_addon_switches(AddonOffTest off) {
     Impl& m = *impl_;
     m.addon_off = std::move(off);
+    m.ready_inputs.reset(); // the answer of check_required_addons is worked out again
     std::vector<std::string> now;
     for (const auto& l : m.loaded)
         if (m.switched_off(l->file, l->name)) now.push_back(l->name);
@@ -4893,6 +4894,11 @@ bool NativePlugins::check_required_addons(std::string* problem) const {
         // running as the server requires: the player is told, and plays on (ClientApp::addon_world_allowed).
         if (l && l->hash == hash && !l->threw_at.empty())
             return fail(who + " failed with an error in " + l->threw_at.front());
+        // Switched off by the player: it does not load, and says why rather than "did not load".
+        if (!l) {
+            const auto file = m.file_of(name);
+            if (file && m.switched_off(*file, name)) return fail(who + " is switched off in Add-ons");
+        }
         const Consent consent = m.consent_for(hash);
         if (consent == Consent::Denied) return fail(who + " was not approved");
         if (consent == Consent::Unasked) {

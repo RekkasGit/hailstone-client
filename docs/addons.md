@@ -175,13 +175,9 @@ older `enabled 0` on a plugin, upscaler, tool, UI pack or animation pack does no
 of an autoload script and a hosted add-on alone. An ordinary script that an update makes autoload starts switched off
 (its switch becomes `enabled`, which is off until the player switches it on).
 
-Not yet:
-- `requires`: a switched-off script or plugin is not running, so what requires it does not start. The message may not
-  name the switch.
-- A server's required add-ons: a switched-off script or plugin fails the server's check, and the message may not name
-  the switch. A switched-off tool, hosted add-on, UI pack or animation pack still passes it.
-- A plugin's own UI windows are not covered by its switch yet.
-- Box windows: a switch does not cover them.
+An add-on that is off does not count as running for `requires`, nor for a server's required add-ons, whatever its kind.
+The message names the switch ("needs buffcore, which is switched off in Add-ons"), and the add-ons that need it stop
+with it. A plugin's windows go with it. A headless box takes the switches as they are when it starts.
 
 ## Tools
 
@@ -313,7 +309,8 @@ SDK's `hosted_addon_status` (docs/plugins.md, the compiled plugins' host functio
   does not run (its host does: it is loaded and asking), or when its record in `installed.txt` does not read.
 - **A copy put in by hand** (no record, or one for another host or slot) is the host's to decide, as before.
 - **Counts as running.** While its host has it loaded, it counts as running for another add-on's `requires` and for
-  `addon_version` / `mq.addon`, with its installed version. When the host unloads, nothing it reported runs.
+  `addon_version` / `mq.addon`, with its installed version. Switched off, it does not count, even while its host has
+  not yet asked again. When the host unloads, nothing it reported runs.
 - **When a dependency stops** while it runs, the client cannot stop it: it says once that it should stop, and to
   unload it in its host. Nothing asks the host to.
 - **The host asks at each load.** A switch turned off, or a server's block that arrives at a zone-in, stops the next
@@ -386,6 +383,7 @@ policies"). This is off unless its `hailstone.cfg` says `[addons] enforce = on`.
 
 - A required add-on the player does not have shows on the login screen as "Required to play on this server", with
   one button, Review required add-on (no Not now or Don't ask again), and goes through the usual card and approvals.
+  One that is installed but switched off shows Switch it on instead, which switches it on and nothing else.
 - Missing at the zone-in, it keeps the character out, with the panel open on it.
 - Suggestions stay optional. Under an enforced `default = deny` a suggested repository is also allowed (as if named in
   `allow`). A suggestion never installs, starts or grants a capability.
@@ -622,6 +620,8 @@ add-on's card (its link again) offers it.
 - A required add-on must be running (as a script or a compiled plugin, by name) and, when the record names a version,
   installed by the manager at that version or later. A copy put in by hand has no version: it meets a record without
   one.
+- An add-on it requires that is switched off does not count as running: it waits, and the chat says it is "switched off
+  in Add-ons".
 - One refused waits. The chat says why once (`[Lua] app waits: it needs buffcore, which is not running`, or `[Plugin]
   ...`), and again whenever the player starts it by name. As soon as what it waits for runs, the server's and the
   player's rules are applied again, and it starts if they let it: the order in which the rules start things does not
@@ -636,7 +636,8 @@ add-on's card (its link again) offers it.
   run on this server.
 
 **My add-ons.** A row says what its add-on still needs ("It needs buffcore 1.2.0 or later, and does not start until
-it is") and what needs it ("Needed by app: they stop without it"), so the player sees it before a removal.
+it is"; "installed, but switched off in Add-ons" for one that is off) and what needs it ("Needed by app: they stop without
+it"), so the player sees it before a removal.
 
 A loop of `requires` never starts: each waits for the other.
 

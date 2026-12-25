@@ -1079,6 +1079,14 @@ end
                                  "assert(not hs.UI.pregame.LoginDo('addonSuggestLater', 'owner/servplug')); "
                                  "assert(not hs.UI.pregame.LoginDo('addonSuggestNever', 'owner/servplug')); "
                                  "assert(hs.UI.pregame.LoginDo('addonSuggestLook', 'owner/servplug'))") == LUA_OK);
+            // Installed but switched off: the same card offers the switch instead of the install card.
+            login.addons.suggestions.front().switch_on = "servplug";
+            s.frames(2);
+            CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+            REQUIRE(luaL_dostring(s.lua.state(),
+                                  "assert(hs.UI.pregame.LoginScreen().addons.suggestions[1].switchOn == 'servplug')") ==
+                    LUA_OK);
+            login.addons.suggestions.front().switch_on.clear();
             login.addons = {};
             s.frames(2);
             ui::new_profile(login);

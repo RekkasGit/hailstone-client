@@ -3560,7 +3560,7 @@ signed manifest at load time, so letting a named repository lift capabilities wo
   `[Add-ons] Required add-on owner/repo did not remain running. You can keep playing on this server.`
   Leaving to character select starts the check over.
 
-**Entry refused.** A requirement that is missing, changed, refused, needs more than the server allows, or fails to
+**Entry refused.** A requirement that is missing, switched off, changed, refused, needs more than the server allows, or fails to
 start, or an invalid policy, returns to the login screen with the add-on panel open on what is missing. Reviewing an
 entry fetches its manifest (nothing is fetched before that click) and opens the usual install card, with every usual
 check. Each reason is also logged (`Add-ons: entry refused by this server's add-on policy: ...`).

@@ -1794,10 +1794,17 @@ local function suggestionNotice(view, s)
     ui.PushStyleColor(ui.Col.Text, C.accent[1], C.accent[2], C.accent[3], C.accent[4] or 1)
     ui.TextWrapped(sg.text)
     ui.PopStyleColor()
-    if P.Primary(sg.required and "Review required add-on" or "Look at it", 0, 0, not view.busy) then
+    -- Installed but switched off: the switch is the one thing to do, not the install card.
+    local switching = (sg.switchOn or "") ~= ""
+    if switching then
+      if P.Primary("Switch it on", 0, 0, not view.busy and not view.addons.moving) then
+        API.pregame.LoginDo("addonEnabled", sg.switchOn, true)
+      end
+    elseif P.Primary(sg.required and "Review required add-on" or "Look at it", 0, 0, not view.busy) then
       API.pregame.LoginDo("addonSuggestLook", sg.source)
     end
-    P.Tip("What it is and what it asks to do: nothing is installed yet")
+    P.Tip(switching and "It is installed but switched off in Add-ons"
+      or "What it is and what it asks to do: nothing is installed yet")
     if not sg.required then
       ui.SameLine()
       if ui.Button("Not now") then API.pregame.LoginDo("addonSuggestLater", sg.source) end

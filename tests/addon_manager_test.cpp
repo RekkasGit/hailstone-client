@@ -1070,3 +1070,28 @@ TEST_CASE("addon_manager: installs and removals move the files on a thread of th
     CHECK(h.manager->status().message == "autoloot is removed");
     CHECK_FALSE(h.manager->start_install()); // nothing staged
 }
+
+TEST_CASE("addon_manager: a dependency the player switched off is met, says so, and is not installed again") {
+    Harness h;
+    h.publish_buff("1.0.0");
+    h.publish("1.0.0", "read", "-- script\n", nullptr, "requires autobuff 1.0.0 owner/autobuff\n");
+    h.start();
+
+    // Install the dependency first, as the chain in the test above does.
+    AddonsStatus s = h.inspect("https://github.com/" + kRepo);
+    REQUIRE(s.offer);
+    CHECK_FALSE(s.offer->needs[0].met);
+    h.manager->install_offer();
+    h.manager->wait_idle();
+    h.manager->install_offer();
+    h.manager->wait_idle();
+    REQUIRE(h.manager->install_ready().size() == 2);
+
+    // Switched off in Add-ons: still installed, so no install card for it; the sentence says why.
+    REQUIRE(set_addon_enabled(h.dir.path(), "autobuff", false));
+    s = h.inspect("https://github.com/" + kRepo);
+    REQUIRE(s.offer);
+    CHECK(s.offer->needs[0].met);
+    CHECK(s.offer->needs[0].text == "Needs autobuff 1.0.0 or later: installed, but switched off in Add-ons.");
+    CHECK_FALSE(s.offer->needs[0].expect);
+}

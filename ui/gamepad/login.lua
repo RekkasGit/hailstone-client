@@ -505,7 +505,13 @@ local function suggestionRows(v, x0, y, x1, w)
     y = y + gap
     local bw = sg.required and w or (w - 2 * gap) / 3
     P.at(x0, y)
-    if P.button(F, "##sglook" .. i, sg.required and "Review required add-on" or "Look at it", bw, rh,
+    -- Installed but switched off: the switch is the one thing to do, not the install card.
+    if (sg.switchOn or "") ~= "" then
+      if P.button(F, "##sgswitch" .. i, "Switch it on", bw, rh,
+          { primary = true, disabled = v.busy or v.addons.moving }) then
+        API.pregame.LoginDo("addonEnabled", sg.switchOn, true)
+      end
+    elseif P.button(F, "##sglook" .. i, sg.required and "Review required add-on" or "Look at it", bw, rh,
         { primary = true, disabled = v.busy }) then
       API.pregame.LoginDo("addonSuggestLook", sg.source)
     end

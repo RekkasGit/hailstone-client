@@ -395,10 +395,13 @@ std::vector<AddonOfferNeed> AddonManager::offer_needs(const AddonManifest& m) {
         index = status_.index;
     }
     const auto installed = read_installed_addons(env_.data_dir);
+    // A switched-off one is there, but does not start: the card says so, and offers no install for it.
+    const AddonSwitches switches = addon_switches(env_.data_dir, installed);
     for (const auto& a : installed)
         if (a.kind == AddonKind::Script || a.kind == AddonKind::Plugin)
-            present.push_back({a.name, parse_version(a.version), {}});
-    for (const auto& h : manual_addons({env_.data_dir}, installed)) present.push_back({h.name, std::nullopt, {}});
+            present.push_back({a.name, parse_version(a.version), {}, !addon_enabled(a)});
+    for (const auto& h : manual_addons({env_.data_dir}, installed))
+        present.push_back({h.name, std::nullopt, {}, switches.off(h.kind, h.name)});
 
     for (const auto& dep : m.dependencies) {
         AddonOfferNeed need;
@@ -406,7 +409,8 @@ std::vector<AddonOfferNeed> AddonManager::offer_needs(const AddonManifest& m) {
         const std::string verb = dep.required ? "Needs " : "Can use ";
         const std::string what = dep.min_version ? dep.name + " " + dep.min_version_text + " or later" : dep.name;
         const auto problem = addon_dependency_unmet(dep, present);
-        need.met = !problem;
+        const bool switched_off = problem && *problem == AddonDependencyProblem::SwitchedOff;
+        need.met = !problem || switched_off;
         if (index)
             for (const auto& e : index->addons)
                 if (iequal(e.name, dep.name)) {
@@ -415,7 +419,9 @@ std::vector<AddonOfferNeed> AddonManager::offer_needs(const AddonManifest& m) {
                     break;
                 }
         if (need.link.empty()) need.link = dep.source;
-        if (need.met) {
+        if (switched_off) {
+            need.text = verb + what + ": installed, but switched off in Add-ons.";
+        } else if (need.met) {
             need.text = verb + what + ": installed.";
         } else if (need.expect) {
             need.text = verb + what + ": offered after this one, from Hailstone's add-on index.";
