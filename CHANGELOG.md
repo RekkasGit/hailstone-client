@@ -223,6 +223,7 @@
 - The game uses less main memory: the plants' ground, the list of game files and the character files' name tables are stored once instead of several times, and on Linux, memory left free by a zone load goes back to the system. Measured on Linux: 0.3 GB less in the Bazaar and 0.5 GB less in Jaggedpine Forest.
 - Vulkan: the game uses about 0.6 GB less video memory at 4K. Shadow maps take 16 bits instead of 32 where the GPU can filter them, less memory is reserved and left unused, particle buffers grow when they are needed, and the colour copy for water is made only in zones with water.
 - Vulkan: classic lighting reads the ground's detail layers in the ground's own shader, as modern lighting does, instead of drawing them as shapes of their own. The picture stays the same.
+- Play on a character goes straight to the loading screen instead of flashing character select. Applying graphics settings is up to a second faster.
 
 ## 0.7.8-beta (2026-12-19)
 - On supporting servers, the Modern Server Management window can submit a quest text change or NPC rename for web review.
