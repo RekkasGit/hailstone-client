@@ -35,8 +35,16 @@ struct ZoneAhead::Job {
     Clock::time_point ended;
 };
 
-ZoneAhead::~ZoneAhead() {
-    drop("the client ends");
+ZoneAhead::~ZoneAhead() { wait_ended(); }
+
+bool ZoneAhead::ready() const {
+    if (!job_) return false;
+    std::lock_guard lock(job_->mutex);
+    return job_->done;
+}
+
+void ZoneAhead::wait_ended() {
+    drop("wait ended");
     if (thread_.joinable()) thread_.join();
 }
 
