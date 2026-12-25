@@ -25,6 +25,7 @@
 #include "core/box_sets.h"
 #include "core/server_profile.h"
 #include "game/item_links.h"
+#include "game/login_scene_camera.h"
 #include "platform/credentials.h"
 #include "platform/gamepad.h"
 #include "ui/screen_pictures.h"
@@ -378,7 +379,10 @@ struct LoginView {
     bool scene = false;           // the picked character's scene is drawn behind the card
     bool scene_note = false;      // the option is on, the picked character has no saved look
     bool scene_side = false;      // the login card stands at the left: a character is picked and its scene shows, can come, or waits for its first login
-    std::optional<std::array<float, 4>> scene_area; // x0, y0, x1, y1 in 0..1 of the window: free of cards; from the script
+    std::optional<std::array<float, 4>> scene_area; // x0, y0, x1, y1 in 0..1 of the window: free of cards and air; from the script
+    float scene_middle = 0.5f;      // x in 0..1 of the window where the body's middle stands (within scene_area)
+    float scene_min_distance = game::kSceneMinDistanceDefault; // closest camera distance, times character select's (1..4)
+    float scene_pitch = game::kScenePitchDefault;              // camera height and tilt in degrees (-30..10)
 };
 
 // Save, Delete (asked again first) and OpenAssets are for the picked server; picking another and New are done

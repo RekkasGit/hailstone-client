@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <thread>
 
 #include <glm/glm.hpp>
@@ -117,8 +118,6 @@ void check_camera_fits(const game::LoginCameraInput& in, const game::LoginCamera
     camera.pitch = cam.pitch;
     camera.fov_units = cam.fov_units;
     const glm::mat4 vp = camera.projection(in.width, in.height, 100000.0f) * camera.view();
-    const float margin_x = 0.05f * (in.area.x1 - in.area.x0);
-    const float margin_y = 0.05f * (in.area.y1 - in.area.y0);
     const float eps = 2e-3f;
     for (int i = 0; i < 8; ++i) {
         const glm::vec3 p{(i & 1) ? in.hi.x : in.lo.x, (i & 2) ? in.hi.y : in.lo.y, (i & 4) ? in.hi.z : in.lo.z};
@@ -131,10 +130,10 @@ void check_camera_fits(const game::LoginCameraInput& in, const game::LoginCamera
         CAPTURE(sy);
         CAPTURE(cam.distance);
         CAPTURE(cam.fov_units);
-        CHECK(sx >= in.area.x0 + margin_x - eps);
-        CHECK(sx <= in.area.x1 - margin_x + eps);
-        CHECK(sy >= in.area.y0 + margin_y - eps);
-        CHECK(sy <= in.area.y1 - margin_y + eps);
+        CHECK(sx >= in.area.x0 - eps);
+        CHECK(sx <= in.area.x1 + eps);
+        CHECK(sy >= in.area.y0 - eps);
+        CHECK(sy <= in.area.y1 + eps);
     }
 }
 
@@ -148,16 +147,6 @@ glm::vec2 screen_position(const game::LoginCameraInput& in, const game::LoginCam
     const glm::vec4 clip = vp * glm::vec4(p, 1.0f);
     REQUIRE(clip.w > 0.0f);
     return {clip.x / clip.w * 0.5f + 0.5f, 0.5f - clip.y / clip.w * 0.5f};
-}
-
-// The leftmost screen x among the box's eight corners.
-float left_edge(const game::LoginCameraInput& in, const game::LoginCamera& cam) {
-    float out = 1.0f;
-    for (int i = 0; i < 8; ++i) {
-        const glm::vec3 p{(i & 1) ? in.hi.x : in.lo.x, (i & 2) ? in.hi.y : in.lo.y, (i & 4) ? in.hi.z : in.lo.z};
-        out = std::min(out, screen_position(in, cam, p).x);
-    }
-    return out;
 }
 
 std::string height_line(std::uint32_t race, float male, float female) {
@@ -222,98 +211,149 @@ TEST_CASE("login scene camera: a tight max_distance grows the field of view, up 
     CHECK(capped.fov_units == doctest::Approx(160.0f));
 }
 
-TEST_CASE("login scene camera: the body middle stands on 50% unless the free area's edge holds it") {
-    const game::SceneArea area{584.0f / 1600.0f, 0.09111f, 0.99f, 0.98222f};
-    const float inner_left = area.x0 + 0.05f * (area.x1 - area.x0);
-    const float depth = 0.6f;
-    const auto side_box = [&](float width, float height) {
-        game::LoginCameraInput in;
-        in.lo = {-depth * 0.5f, -width * 0.5f, 0.0f};
-        in.hi = {depth * 0.5f, width * 0.5f, height};
-        in.middle = {0.0f, 0.0f, height * 0.5f};
-        in.area = area;
-        in.width = 1600;
-        in.height = 900;
-        in.min_distance = 1.0f;
-        in.max_distance = 200.0f;
-        return in;
-    };
+// The camera input from the script's look: the free place between the card's right edge and the window's right edge
+// (18 px gaps, top 82, bottom 16 at scale s), shrunk by air (5% each side), and the character's place at `place`
+// between the card's right edge and the window's right edge.
+game::LoginCameraInput look_input(int width, int height, float card_right, float place, float s = 1.0f) {
+    const float w = static_cast<float>(width), h = static_cast<float>(height);
+    const float gap = 18.0f * s, top = 82.0f * s, bottom = 16.0f * s, air = 0.05f;
+    const float x0 = card_right + gap, x1 = w - gap, y0 = top, y1 = h - bottom;
+    const float dx = air * (x1 - x0), dy = air * (y1 - y0);
+    game::LoginCameraInput in;
+    in.lo = {-0.3f, -1.2f, 0.0f};
+    in.hi = {0.3f, 1.2f, 6.0f};
+    in.middle = {0.0f, 0.0f, 3.0f};
+    in.area = {(x0 + dx) / w, (y0 + dy) / h, (x1 - dx) / w, (y1 - dy) / h};
+    in.middle_x = (card_right + place * (w - card_right)) / w;
+    in.width = width;
+    in.height = height;
+    in.min_distance = 1.0f;
+    in.max_distance = 200.0f;
+    return in;
+}
 
-    // A narrow box (width 2, height 6): the middle stays on 50% and all of it is inside the margin.
-    {
-        const game::LoginCameraInput in = side_box(2.0f, 6.0f);
-        const game::LoginCamera cam = game::login_scene_camera(in);
-        CHECK(screen_position(in, cam, in.middle).x == doctest::Approx(0.5f).epsilon(0.002f));
-        check_camera_fits(in, cam);
-    }
-
-    // The width at which the box's left edge, with the middle on 50%, just meets the inner left edge.
-    const auto boundary_width = [&] {
-        float lo = 0.1f, hi = 100.0f;
-        for (int i = 0; i < 80; ++i) {
-            const float mid = (lo + hi) * 0.5f;
-            const game::LoginCameraInput in = side_box(mid, 6.0f);
-            const game::LoginCamera cam = game::login_scene_camera(in);
-            if (screen_position(in, cam, in.middle).x > 0.5f + 1e-6f) hi = mid;
-            else lo = mid;
-        }
-        return lo;
-    }();
-    {
-        const game::LoginCameraInput in = side_box(boundary_width * 0.99f, 6.0f);
-        const game::LoginCamera cam = game::login_scene_camera(in);
-        CHECK(screen_position(in, cam, in.middle).x == doctest::Approx(0.5f).epsilon(0.002f));
-        check_camera_fits(in, cam);
-    }
-    {
-        const game::LoginCameraInput in = side_box(boundary_width * 1.05f, 6.0f);
-        const game::LoginCamera cam = game::login_scene_camera(in);
-        CHECK(screen_position(in, cam, in.middle).x > 0.5f + 1e-3f);
-        CHECK(left_edge(in, cam) == doctest::Approx(inner_left).epsilon(0.002f));
-        check_camera_fits(in, cam);
-    }
-
-    // A skewed box (a weapon on one side): only the side that reaches the card holds the middle back.
-    {
-        game::LoginCameraInput in = side_box(1.0f, 6.0f);
-        in.lo.y = -4.0f; // the weapon reaches left, toward the card
+// A box with a weapon on one side (`variant` 0: symmetric, 1: weapon left, 2: weapon right).
+void add_weapon(game::LoginCameraInput& in, int variant) {
+    if (variant == 1) {
+        in.lo.y = -4.0f;
         in.hi.y = 1.0f;
-        const game::LoginCamera cam = game::login_scene_camera(in);
-        CHECK(screen_position(in, cam, in.middle).x > 0.5f + 2e-3f);
-        CHECK(left_edge(in, cam) == doctest::Approx(inner_left).epsilon(0.002f));
-        check_camera_fits(in, cam);
-    }
-    {
-        game::LoginCameraInput in = side_box(1.0f, 6.0f);
+    } else if (variant == 2) {
         in.lo.y = -1.0f;
-        in.hi.y = 4.0f; // the weapon reaches right, away from the card
-        const game::LoginCamera cam = game::login_scene_camera(in);
-        CHECK(screen_position(in, cam, in.middle).x == doctest::Approx(0.5f).epsilon(0.002f));
-        CHECK(left_edge(in, cam) > inner_left + 0.01f);
-        check_camera_fits(in, cam);
+        in.hi.y = 4.0f;
     }
+}
 
-    // 1024x768 with the card left: the box always fits and the middle stands at 50% or further right.
-    {
-        const game::SceneArea small{474.0f / 1024.0f, kViews[1].area.y0, kViews[1].area.x1, kViews[1].area.y1};
-        for (float width : {2.0f, 4.0f, 7.0f}) {
-            for (float height : {3.0f, 6.0f, 10.0f}) {
-                CAPTURE(width);
-                CAPTURE(height);
-                game::LoginCameraInput in;
-                in.lo = {-depth * 0.5f, -width * 0.5f, 0.0f};
-                in.hi = {depth * 0.5f, width * 0.5f, height};
-                in.middle = {0.0f, 0.0f, height * 0.5f};
-                in.area = small;
-                in.width = 1024;
-                in.height = 768;
-                in.min_distance = 1.0f;
-                in.max_distance = 200.0f;
-                const game::LoginCamera cam = game::login_scene_camera(in);
-                check_camera_fits(in, cam);
-                CHECK(screen_position(in, cam, in.middle).x >= 0.5f - 2e-3f);
-            }
+TEST_CASE("login scene camera: the body middle stands in the middle of the free place") {
+    struct Case {
+        int width, height;
+        float card_right, scale, expected;
+    };
+    const std::array<Case, 5> cases{{
+        {2000, 900, 412.0f, 1.0f, 1206.0f},
+        {1600, 900, 500.0f, 1.0f, 1050.0f},
+        {1600, 900, 566.0f, 1.0f, 1083.0f},
+        {1024, 768, 456.0f, 1.0f, 740.0f},
+        {3840, 2053, 996.16f, 1.76f, 2418.0f},
+    }};
+    for (const Case& c : cases) {
+        for (int variant = 0; variant < 3; ++variant) {
+            CAPTURE(c.width);
+            CAPTURE(c.height);
+            CAPTURE(c.card_right);
+            CAPTURE(variant);
+            game::LoginCameraInput in = look_input(c.width, c.height, c.card_right, 0.5f, c.scale);
+            add_weapon(in, variant);
+            const game::LoginCamera cam = game::login_scene_camera(in);
+            const float x = screen_position(in, cam, in.middle).x * static_cast<float>(c.width);
+            CHECK(std::abs(x - c.expected) <= 1.0f);
+            check_camera_fits(in, cam);
         }
+    }
+}
+
+TEST_CASE("login scene camera: the place moves the middle between card and window edge") {
+    const std::array<std::pair<float, float>, 3> places{{{0.4f, 979.6f}, {0.5f, 1083.0f}, {0.6f, 1186.4f}}};
+    for (const auto& [place, expected] : places) {
+        for (int variant = 0; variant < 3; ++variant) {
+            CAPTURE(place);
+            CAPTURE(variant);
+            game::LoginCameraInput in = look_input(1600, 900, 566.0f, place);
+            add_weapon(in, variant);
+            const game::LoginCamera cam = game::login_scene_camera(in);
+            const float x = screen_position(in, cam, in.middle).x * 1600.0f;
+            CHECK(std::abs(x - expected) <= 1.0f);
+            check_camera_fits(in, cam);
+        }
+    }
+}
+
+TEST_CASE("login scene camera: place 0 and 1 stay at the left and right with room") {
+    for (float place : {0.0f, 1.0f}) {
+        for (int variant = 0; variant < 3; ++variant) {
+            CAPTURE(place);
+            CAPTURE(variant);
+            game::LoginCameraInput in = look_input(1600, 900, 566.0f, place);
+            add_weapon(in, variant);
+            const float width = in.area.x1 - in.area.x0;
+            const float expected = place < 0.5f ? (in.area.x0 + game::kSceneMiddleEdgeRoom * width) * 1600.0f
+                                                : (in.area.x1 - game::kSceneMiddleEdgeRoom * width) * 1600.0f;
+            const game::LoginCamera cam = game::login_scene_camera(in);
+            CHECK(std::abs(screen_position(in, cam, in.middle).x * 1600.0f - expected) <= 1.0f);
+            check_camera_fits(in, cam);
+        }
+    }
+}
+
+TEST_CASE("login scene camera: a deep wide box with a weapon fits at a place off the middle") {
+    for (float place : {0.4f, 0.6f}) {
+        for (int variant = 1; variant <= 2; ++variant) {
+            CAPTURE(place);
+            CAPTURE(variant);
+            game::LoginCameraInput in = look_input(1600, 900, 566.0f, place);
+            in.lo.x = -3.0f;
+            in.hi.x = 3.0f;
+            add_weapon(in, variant);
+            const game::LoginCamera cam = game::login_scene_camera(in);
+            CHECK(cam.fov_units == doctest::Approx(game::kStockFovUnits));
+            check_camera_fits(in, cam);
+        }
+    }
+}
+
+TEST_CASE("login scene camera: the middle stays in the area and the pitch is clamped") {
+    game::LoginCameraInput in = look_input(1600, 900, 566.0f, 0.5f);
+    const game::LoginCamera plain = game::login_scene_camera(in);
+    // The default middle_x (-1) is the middle of the area.
+    game::LoginCameraInput centered = in;
+    centered.middle_x = -1.0f;
+    const game::LoginCamera centered_cam = game::login_scene_camera(centered);
+    const float centered_x = screen_position(centered, centered_cam, centered.middle).x * 1600.0f;
+    CHECK(std::abs(centered_x - (centered.area.x0 + centered.area.x1) * 0.5f * 1600.0f) <= 1.0f);
+    // Pitch is clamped to -30..10 degrees.
+    game::LoginCameraInput low_in = in;
+    low_in.pitch = -30.0f;
+    in.pitch = -100.0f;
+    const game::LoginCamera low = game::login_scene_camera(in);
+    const game::LoginCamera low_clamped = game::login_scene_camera(low_in);
+    CHECK(low.position.z == doctest::Approx(low_clamped.position.z));
+    CHECK(low.pitch == doctest::Approx(low_clamped.pitch));
+    CHECK(low.position.z > plain.position.z);
+    game::LoginCameraInput high_in = in;
+    high_in.pitch = 10.0f;
+    in.pitch = 100.0f;
+    const game::LoginCamera high = game::login_scene_camera(in);
+    const game::LoginCamera high_clamped = game::login_scene_camera(high_in);
+    CHECK(high.position.z == doctest::Approx(high_clamped.position.z));
+    CHECK(high.pitch == doctest::Approx(high_clamped.pitch));
+    CHECK(high.position.z < plain.position.z);
+    // A middle outside the area is kept within it.
+    for (float middle_x : {-1.0f, 0.0f, 2.0f}) {
+        game::LoginCameraInput out = look_input(1600, 900, 566.0f, 0.5f);
+        out.middle_x = middle_x;
+        const game::LoginCamera cam = game::login_scene_camera(out);
+        const float x = screen_position(out, cam, out.middle).x;
+        CHECK(x >= out.area.x0 - 2e-3f);
+        CHECK(x <= out.area.x1 + 2e-3f);
     }
 }
 
@@ -780,10 +820,7 @@ TEST_CASE("login scene: every playable race and gender model's bounds fit the lo
             render::ActorDraw actor;
             actor.model = model.get();
             actor.scale = 1.0f;
-            const assets::AnimationClip* idle = model->clip("P01");
-            if (!idle) idle = model->clip("O01");
-            if (!idle) idle = model->clip("");
-            const auto reach = app::login_scene_reach(actor, *dressed, idle);
+            const auto reach = app::login_scene_reach(actor, *dressed);
             if (code == "OGM" || code == "HUM" || code == "TRM") {
                 REQUIRE(reach);
                 CHECK(reach->hi.y - reach->lo.y < model->bounds_max.y - model->bounds_min.y);

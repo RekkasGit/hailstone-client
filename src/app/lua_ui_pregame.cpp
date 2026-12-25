@@ -735,7 +735,8 @@ void split_host_port(std::string& host, int& port) {
 // "remember", "savePassword", "music" (the pre-game music, kept in hailstone.ini at once),
 // booleans; "quick", the Characters list's row (0: none); "addonLink", the add-on link field; "addonsOpen", the
 // add-ons panel shown; "sceneArea", x0, y0, x1, y1 in 0..1 of the window (clamped; without numbers or with an empty
-// box it clears; also while busy).
+// box it clears; also while busy), optionally followed by middleX (0..1, within the area; default its middle),
+// minDistance (1..4, default 1.3) and pitch (-30..10 degrees, default -4), each clamped to those bounds.
 int LoginSet(lua_State* L) {
     UiHost& h = host_of(L);
     if (!h.login || plugin_window() || !h.trusted_ui) return 0; // (LoginScreen)
@@ -761,8 +762,26 @@ int LoginSet(lua_State* L) {
         const float y0 = static_cast<float>(std::clamp(n[1], 0.0, 1.0));
         const float x1 = static_cast<float>(std::clamp(n[2], 0.0, 1.0));
         const float y1 = static_cast<float>(std::clamp(n[3], 0.0, 1.0));
-        if (x1 <= x0 || y1 <= y0) v.scene_area.reset();
-        else v.scene_area = std::array<float, 4>{x0, y0, x1, y1};
+        if (x1 <= x0 || y1 <= y0) {
+            v.scene_area.reset();
+            return 0;
+        }
+        v.scene_area = std::array<float, 4>{x0, y0, x1, y1};
+        // The optional look values: a missing, non-number or non-finite one is its default; the rest is clamped.
+        auto optional = [L](int index, double fallback, float low, float high) {
+            double value = fallback;
+            if (lua_type(L, index) == LUA_TNUMBER) {
+                const double given = lua_tonumber(L, index);
+                if (std::isfinite(given)) value = given;
+            }
+            return static_cast<float>(std::clamp(value, static_cast<double>(low), static_cast<double>(high)));
+        };
+        const float middle = optional(6, (static_cast<double>(x0) + x1) * 0.5, 0.0f, 1.0f);
+        const float edge_room = game::kSceneMiddleEdgeRoom * (x1 - x0);
+        v.scene_middle = std::clamp(middle, x0 + edge_room, x1 - edge_room);
+        v.scene_min_distance =
+            optional(7, game::kSceneMinDistanceDefault, game::kSceneMinDistanceMin, game::kSceneMinDistanceMax);
+        v.scene_pitch = optional(8, game::kScenePitchDefault, game::kScenePitchMin, game::kScenePitchMax);
         return 0;
     }
     if (v.busy) return 0;

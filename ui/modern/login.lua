@@ -31,6 +31,8 @@ local P = dofile("lib/pregame.lua")
 local LS = dofile("lib/login_scene.lua")
 local T = P.T
 local C = T.color
+local NAME_FONT = T.font[LS.values.nameFont] or T.font.large
+local LINE_FONT = T.font[LS.values.lineFont] or T.font.normal
 
 local ENTER = ui.InputTextFlags.EnterReturnsTrue
 
@@ -318,7 +320,7 @@ local function boxRowFor(q)
   return nil
 end
 
-local cardWide = false    -- the sign-in card is drawn wide (550, at the left) this frame: big letters, more rows
+local cardWide = false    -- the sign-in card is drawn wide (LS.LOOK.cardWide, at the left) this frame: big letters, more rows
 local listBelow = nil     -- height below the characters list on the wide card, measured last frame
 local lastQuick           -- the picked row drawn last frame, to scroll to a pick made with the arrow keys
 local arrowPick = false   -- the arrow keys picked a row: scroll it into view on the next frame
@@ -331,9 +333,9 @@ local function listMetrics(s, wide)
     local rowH = lh * 2 + 14 * s
     return { rowH = rowH, step = rowH + 4 * s, lh = lh }
   end
-  local _, nameH = T.TextSize("Ag", T.font.large)
-  local _, lineH = T.TextSize("Ag", T.font.normal)
-  local rowH = nameH + lineH + 20 * s
+  local _, nameH = T.TextSize("Ag", NAME_FONT)
+  local _, lineH = T.TextSize("Ag", LINE_FONT)
+  local rowH = nameH + lineH + LS.values.rowSpace * s
   return { rowH = rowH, step = rowH + 4 * s, lh = lh, nameH = nameH, lineH = lineH }
 end
 
@@ -378,36 +380,36 @@ local function characterList(view, s, wide, rows, m)
       end
       local nameY = y0 + 8 * s
       local nameW = math.max(1, right - (pill and pillW + 8 * s or 0) - tx)
-      T.Text(tx, nameY, T.Fit(c.name, nameW, T.font.large), C.text, T.font.large)
+      T.Text(tx, nameY, T.Fit(c.name, nameW, NAME_FONT), C.text, NAME_FONT)
       local lineY = nameY + m.nameH + 4 * s
-      local acc = T.Fit(c.account, 0.40 * (x1 - x0), T.font.normal)
-      local accW = T.TextSize(acc, T.font.normal)
+      local acc = T.Fit(c.account, 0.40 * (x1 - x0), LINE_FONT)
+      local accW = T.TextSize(acc, LINE_FONT)
       local clipRight = math.max(tx + 1, right - accW - 6 * s)
       ui.PushClipRect(tx, lineY, clipRight, lineY + m.lineH + 2, true)
       local x = tx
       if view.showCharacter then
-        if c.level > 0 then x = x + T.Text(x, lineY, "Level " .. c.level .. " ", C.muted, T.font.normal) end
+        if c.level > 0 then x = x + T.Text(x, lineY, "Level " .. c.level .. " ", C.muted, LINE_FONT) end
         local parts = {}
         for part in (c.classes or ""):gmatch("[^/]+") do parts[#parts + 1] = part end
         local ids = c.classIds or {}
         if #parts > 0 and #ids == #parts then
           for j, part in ipairs(parts) do
-            if j > 1 then x = x + T.Text(x, lineY, "/", C.muted, T.font.normal) end
-            x = x + T.Text(x, lineY, part, T.ClassColor(ids[j]) or C.muted, T.font.normal)
+            if j > 1 then x = x + T.Text(x, lineY, "/", C.muted, LINE_FONT) end
+            x = x + T.Text(x, lineY, part, T.ClassColor(ids[j]) or C.muted, LINE_FONT)
           end
         else
-          x = x + T.Text(x, lineY, c.classes or "", C.muted, T.font.normal)
+          x = x + T.Text(x, lineY, c.classes or "", C.muted, LINE_FONT)
         end
-        if c.world ~= "" then T.Text(x, lineY, "  \194\183  " .. c.world, C.muted, T.font.normal) end
+        if c.world ~= "" then T.Text(x, lineY, "  \194\183  " .. c.world, C.muted, LINE_FONT) end
       else
-        T.Text(tx, lineY, characterLine(c), C.muted, T.font.normal)
+        T.Text(tx, lineY, characterLine(c), C.muted, LINE_FONT)
       end
       ui.PopClipRect()
       if pill then
         P.Pill(right - pillW, nameY + math.max(0, (m.nameH - pillH) / 2), pill,
           c.passwordSaved and C.accent or C.gold, s)
       end
-      T.Text(right, lineY, acc, C.faint, T.font.normal, "right")
+      T.Text(right, lineY, acc, C.faint, LINE_FONT, "right")
     else
       T.Text(tx, y0 + 6 * s, c.name, C.text)
       local lineY = y0 + 7 * s + m.lh
@@ -2717,10 +2719,10 @@ ui.window("Login", function()
   -- the card is still centred), every frame while the option is on (also before the scene is there, so it can load).
   -- Not in the first-start setup.
   if view.showCharacter and not st.setup then
-    local area = LS.Area(io, s, leftW, top)
-    if area then
-      API.pregame.LoginSet("sceneArea", area.x0 / io.width, area.y0 / io.height, area.x1 / io.width,
-        area.y1 / io.height)
+    local scene = LS.Scene(io, s, leftW, top)
+    if scene then
+      API.pregame.LoginSet("sceneArea", scene.x0, scene.y0, scene.x1, scene.y1, scene.middleX,
+        LS.values.minDistance, LS.values.pitch)
     else
       API.pregame.LoginSet("sceneArea")
     end

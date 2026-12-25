@@ -13,9 +13,7 @@ namespace hailstone::game {
 namespace {
 
 constexpr float kYaw = std::numbers::pi_v<float>; // 180 degrees: looks along -x
-constexpr float kPitch = -4.0f * std::numbers::pi_v<float> / 180.0f;
 constexpr float kMaxFov = 160.0f;
-constexpr double kMargin = 0.05; // of the free area, on each side
 constexpr double kMinDepth = 1e-6;
 constexpr int kBisectSteps = 80;
 constexpr int kFovBisectSteps = 60;
@@ -38,31 +36,41 @@ struct OffsetBounds {
     bool depth_ok = true;
 };
 
-CameraBasis camera_basis() {
-    const glm::vec3 forward_f{std::cos(kPitch) * std::cos(kYaw), std::cos(kPitch) * std::sin(kYaw), std::sin(kPitch)};
+CameraBasis camera_basis(float pitch) {
+    const glm::vec3 forward_f{std::cos(pitch) * std::cos(kYaw), std::cos(pitch) * std::sin(kYaw), std::sin(pitch)};
     const glm::vec3 right_f = glm::normalize(glm::cross(forward_f, glm::vec3(0.0f, 0.0f, 1.0f)));
     const glm::vec3 up_f = glm::cross(right_f, forward_f);
     return {glm::dvec3{forward_f}, glm::dvec3{right_f}, glm::dvec3{up_f}};
 }
 
-BoxCorners box_corners(const LoginCameraInput& in, const CameraBasis& basis, const glm::dvec3& center) {
+// The box's corners about `middle` in camera axes, sideways symmetric: the lateral offset is +-half, the larger of the
+// box's two sides from middle, so a weapon on one side makes the camera go further away without moving the body.
+BoxCorners box_corners(const LoginCameraInput& in, const CameraBasis& basis, const glm::dvec3& middle) {
     BoxCorners corners;
+    double min_x = std::numeric_limits<double>::infinity(), max_x = -std::numeric_limits<double>::infinity();
     for (int i = 0; i < 8; ++i) {
         const glm::dvec3 p{(i & 1) ? in.hi.x : in.lo.x, (i & 2) ? in.hi.y : in.lo.y, (i & 4) ? in.hi.z : in.lo.z};
-        const glm::dvec3 q = p - center;
-        corners.x[static_cast<std::size_t>(i)] = glm::dot(q, basis.right);
+        const double x = glm::dot(p - middle, basis.right);
+        min_x = std::min(min_x, x);
+        max_x = std::max(max_x, x);
+    }
+    const double half = std::max(-min_x, max_x);
+    for (int i = 0; i < 8; ++i) {
+        const glm::dvec3 p{(i & 1) ? in.hi.x : in.lo.x, (i & 2) ? in.hi.y : in.lo.y, (i & 4) ? in.hi.z : in.lo.z};
+        const glm::dvec3 q = p - middle;
+        corners.x[static_cast<std::size_t>(i)] = (i & 1) ? half : -half;
         corners.y[static_cast<std::size_t>(i)] = glm::dot(q, basis.up);
         corners.z[static_cast<std::size_t>(i)] = glm::dot(q, basis.forward);
     }
     return corners;
 }
 
-AreaBounds area_bounds(const SceneArea& area) {
-    const double inner_x0 = area.x0 + kMargin * (area.x1 - area.x0);
-    const double inner_x1 = area.x1 - kMargin * (area.x1 - area.x0);
-    const double inner_y0 = area.y0 + kMargin * (area.y1 - area.y0);
-    const double inner_y1 = area.y1 - kMargin * (area.y1 - area.y0);
-    return {2.0 * inner_x0 - 1.0, 2.0 * inner_x1 - 1.0, 1.0 - 2.0 * inner_y1, 1.0 - 2.0 * inner_y0};
+// The area's bounds in NDC, sideways only the part symmetric about `middle_x`: the character fits in the area around
+// its place, also at place 0.4 or 0.6.
+AreaBounds area_bounds(const SceneArea& area, double middle_x) {
+    const double left = std::max(static_cast<double>(area.x0), 2.0 * middle_x - area.x1);
+    const double right = std::min(static_cast<double>(area.x1), 2.0 * middle_x - area.x0);
+    return {2.0 * left - 1.0, 2.0 * right - 1.0, 1.0 - 2.0 * area.y1, 1.0 - 2.0 * area.y0};
 }
 
 OffsetBounds offset_bounds(const BoxCorners& corners, const AreaBounds& area, int width, int height, double d,
@@ -90,12 +98,19 @@ OffsetBounds offset_bounds(const BoxCorners& corners, const AreaBounds& area, in
     return b;
 }
 
-bool fits(const OffsetBounds& b) { return b.depth_ok && b.lx <= b.ux && b.ly <= b.uy; }
+// The camera's sideways offset for the body's middle at middle_x of the window.
+double middle_offset(double middle_x, int width, int height, float fov, double distance) {
+    const CameraFov angles = camera_fov(fov, width, height);
+    return -(2.0 * middle_x - 1.0) * angles.tan_half_x * distance;
+}
 
-double fitting_distance(const BoxCorners& corners, const AreaBounds& area, int width, int height, double max_distance,
-                        double min_distance) {
+bool fits(const OffsetBounds& b, double ox) { return b.depth_ok && b.lx <= ox && ox <= b.ux && b.ly <= b.uy; }
+
+double fitting_distance(const BoxCorners& corners, const AreaBounds& area, double middle_x, int width, int height,
+                        double max_distance, double min_distance) {
     const auto fits_at = [&](double d) {
-        return fits(offset_bounds(corners, area, width, height, d, kStockFovUnits));
+        return fits(offset_bounds(corners, area, width, height, d, kStockFovUnits),
+                    middle_offset(middle_x, width, height, kStockFovUnits, d));
     };
     double hi = std::max({1.0, max_distance, min_distance});
     while (!fits_at(hi) && hi < kSearchLimit) hi *= 2.0;
@@ -109,9 +124,12 @@ double fitting_distance(const BoxCorners& corners, const AreaBounds& area, int w
     return hi;
 }
 
-float smallest_fitting_fov(const BoxCorners& corners, const AreaBounds& area, int width, int height, double distance) {
+float smallest_fitting_fov(const BoxCorners& corners, const AreaBounds& area, double middle_x, int width, int height,
+                           double distance) {
     const auto fits_at = [&](double fov) {
-        return fits(offset_bounds(corners, area, width, height, distance, static_cast<float>(fov)));
+        const auto f = static_cast<float>(fov);
+        return fits(offset_bounds(corners, area, width, height, distance, f),
+                    middle_offset(middle_x, width, height, f, distance));
     };
     if (!fits_at(kMaxFov)) return kMaxFov;
     double lo = static_cast<double>(kStockFovUnits);
@@ -127,19 +145,26 @@ float smallest_fitting_fov(const BoxCorners& corners, const AreaBounds& area, in
 } // namespace
 
 LoginCamera login_scene_camera(const LoginCameraInput& in) {
-    const CameraBasis basis = camera_basis();
-    const glm::dvec3 center{(static_cast<double>(in.lo.x) + static_cast<double>(in.hi.x)) * 0.5,
-                            (static_cast<double>(in.lo.y) + static_cast<double>(in.hi.y)) * 0.5,
-                            (static_cast<double>(in.lo.z) + static_cast<double>(in.hi.z)) * 0.5};
+    const float pitch_deg = std::isfinite(in.pitch) ? std::clamp(in.pitch, kScenePitchMin, kScenePitchMax)
+                                                    : kScenePitchDefault;
+    const float pitch = pitch_deg * std::numbers::pi_v<float> / 180.0f;
+    const CameraBasis basis = camera_basis(pitch);
+    const double area_mid = (static_cast<double>(in.area.x0) + in.area.x1) * 0.5;
+    const double area_width = static_cast<double>(in.area.x1) - in.area.x0;
+    const double edge_room = static_cast<double>(kSceneMiddleEdgeRoom) * area_width;
+    double middle_x = std::isfinite(in.middle_x) && in.middle_x >= 0.0f ? static_cast<double>(in.middle_x) : area_mid;
+    middle_x = std::clamp(middle_x, static_cast<double>(in.area.x0) + edge_room,
+                          static_cast<double>(in.area.x1) - edge_room);
+    const glm::dvec3 center{in.middle};
     const BoxCorners corners = box_corners(in, basis, center);
-    const AreaBounds area = area_bounds(in.area);
+    const AreaBounds area = area_bounds(in.area, middle_x);
     const double fitting =
-        fitting_distance(corners, area, in.width, in.height, in.max_distance, in.min_distance);
+        fitting_distance(corners, area, middle_x, in.width, in.height, in.max_distance, in.min_distance);
     float fov = kStockFovUnits;
     double distance = 0.0;
     if (fitting > static_cast<double>(in.max_distance)) {
         distance = static_cast<double>(in.max_distance);
-        fov = smallest_fitting_fov(corners, area, in.width, in.height, distance);
+        fov = smallest_fitting_fov(corners, area, middle_x, in.width, in.height, distance);
     } else {
         distance = std::max(fitting, static_cast<double>(std::min(in.min_distance, in.max_distance)));
     }
@@ -147,9 +172,8 @@ LoginCamera login_scene_camera(const LoginCameraInput& in) {
     double ox = 0.0;
     double oy = 0.0;
     if (final.depth_ok) {
-        // Sideways: the middle of the body on 50% of the window width, as far as the free area lets it move.
-        const double wanted = glm::dot(glm::dvec3(in.middle) - center, basis.right);
-        ox = final.lx <= final.ux ? std::clamp(wanted, final.lx, final.ux) : (final.lx + final.ux) * 0.5;
+        // Sideways: the body's middle at middle_x of the window; the box is symmetric about it and fits the area.
+        ox = middle_offset(middle_x, in.width, in.height, fov, distance);
         oy = (final.ly + final.uy) * 0.5;
     }
     const glm::dvec3 position = center + basis.right * ox + basis.up * oy - basis.forward * distance;
@@ -157,7 +181,7 @@ LoginCamera login_scene_camera(const LoginCameraInput& in) {
     out.position =
         glm::vec3(static_cast<float>(position.x), static_cast<float>(position.y), static_cast<float>(position.z));
     out.yaw = kYaw;
-    out.pitch = kPitch;
+    out.pitch = pitch;
     out.fov_units = fov;
     out.distance = static_cast<float>(distance);
     return out;

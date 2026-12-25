@@ -1,7 +1,8 @@
 #pragma once
 
-// The login screen's camera reach: the smallest and largest world x/y of a dressed character in its standing idle
-// pose, sampled over the clip. The T-pose bounds are too wide and shift the character off the middle of the window.
+// The login screen's camera reach: the smallest and largest world x/y of a dressed character in its standing poses,
+// sampled over the standing clips the drawing plays (P01 and O01 with the spawn's holding state and animation pack, or
+// the rest pose when the model has neither). The T-pose bounds are too wide and shift the character off its place.
 
 #include <optional>
 
@@ -9,7 +10,6 @@
 
 namespace hailstone {
 namespace assets {
-struct AnimationClip;
 struct CharacterMesh;
 } // namespace assets
 namespace render {
@@ -23,9 +23,10 @@ struct LoginSceneReach {
     glm::vec2 lo, hi; // world x and y
 };
 
-// The mesh's vertices, weapons and shield included, posed at 8 equal moments of `idle` through `actor`'s model,
-// placement, turn and scale. Nullopt without a model, a clip or vertices.
-std::optional<LoginSceneReach> login_scene_reach(const render::ActorDraw& actor, const assets::CharacterMesh& dressed,
-                                                 const assets::AnimationClip* idle);
+// The mesh's vertices, weapons and shield included, posed at 8 equal moments of each standing clip `model` has for
+// `actor`'s holding state and animation pack (as render::actor_standing names them: clip("P01", holding, pack),
+// clip("O01", holding, pack), or the rest clip when the model has neither), in `actor`'s placement, turn and scale.
+// Nullopt without a model, a standing clip or vertices.
+std::optional<LoginSceneReach> login_scene_reach(const render::ActorDraw& actor, const assets::CharacterMesh& dressed);
 
 } // namespace hailstone::app

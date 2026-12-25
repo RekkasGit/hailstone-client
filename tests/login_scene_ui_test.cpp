@@ -7,15 +7,20 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include <glm/glm.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <lua.hpp>
 
+#include "game/login_scene_camera.h"
 #include "platform/credentials.h"
+#include "render/camera.h"
 #include "ui/imgui_layer.h"
 #include "ui/text_floor.h"
 #include "ui_pack_session.h"
@@ -84,18 +89,22 @@ struct FontReset {
 TEST_CASE("login scene layout: Area, CardWidth, ListRows, Crest and Note") {
     PureLua lua;
     REQUIRE(lua.error.empty());
-    // Area: the place beside the sign-in card (1600x900, s=1, card 440, top 82).
+    // Area: the place beside the sign-in card (1600x900, s=1, card 440, top 82), 18 from the right edge.
     CHECK(lua("local r = LS.Area({width=1600,height=900},1,440,82) "
               "return string.format('%.1f %.1f %.1f %.1f', r.x0, r.y0, r.x1, r.y1)") ==
-          "474.0 82.0 1584.0 884.0");
-    CHECK(lua("return tostring(LS.Area({width=670,height=900},1,440,82) ~= nil)") == "true");
-    CHECK(lua("return tostring(LS.Area({width=669,height=900},1,440,82) == nil)") == "true");
+          "474.0 82.0 1582.0 884.0");
+    CHECK(lua("local r = LS.Area({width=1600,height=900},1,550,82) "
+              "return string.format('%.1f %.1f %.1f %.1f', r.x0, r.y0, r.x1, r.y1)") ==
+          "584.0 82.0 1582.0 884.0");
+    CHECK(lua("return tostring(LS.Area({width=672,height=900},1,440,82) ~= nil)") == "true");
+    CHECK(lua("return tostring(LS.Area({width=671,height=900},1,440,82) == nil)") == "true");
     CHECK(lua("return tostring(LS.Area({width=1600,height=318},1,440,82) ~= nil)") == "true");
     CHECK(lua("return tostring(LS.Area({width=1600,height=317},1,440,82) == nil)") == "true");
 
-    // CardWidth: 550 only when the sign-in card at the left keeps a free place at least half the window wide.
-    CHECK(lua("return string.format('%d', LS.CardWidth({width=1200,height=900},1,440,82))") == "550");
-    CHECK(lua("return string.format('%d', LS.CardWidth({width=1199,height=900},1,440,82))") == "440");
+    // CardWidth: 550 only when the sign-in card at the left keeps a free place at least half the window wide (with the
+    // 18 px gaps: W - 602 >= W / 2 from 1204 on).
+    CHECK(lua("return string.format('%d', LS.CardWidth({width=1204,height=900},1,440,82))") == "550");
+    CHECK(lua("return string.format('%d', LS.CardWidth({width=1203,height=900},1,440,82))") == "440");
     CHECK(lua("return string.format('%d', LS.CardWidth({width=1600,height=900},1,440,82))") == "550");
     CHECK(lua("return string.format('%d', LS.CardWidth({width=1024,height=768},1,440,82))") == "440");
 
@@ -134,6 +143,113 @@ TEST_CASE("login scene layout: Area, CardWidth, ListRows, Crest and Note") {
               "return string.format('%.1f %.1f', r.y0, r.y1)") == "878.0 898.0");
     CHECK(lua("return tostring(LS.Note({width=1600,height=900},1,200,20,"
               "{{x0=0,y0=0,x1=1600,y1=900}}) == nil)") == "true");
+}
+
+TEST_CASE("login scene layout: LS.LOOK is clamped, LS.Scene carries the place and the camera look") {
+    PureLua lua;
+    REQUIRE(lua.error.empty());
+    // Every numeric row: at and just outside both limits, halfway, text, NaN and infinity; font rows: known, unknown,
+    // not a string.
+    const char* check_limits = R"lua(
+local bad = {}
+for name, row in pairs(LS.LOOK) do
+  local lo, hi, default = row[3], row[4], row[5]
+  local function lim(v)
+    return LS.Limits({ [name] = { v, row[2], lo, hi, default, row[6] } })[name]
+  end
+  if type(default) == "number" then
+    if lim(lo) ~= lo then bad[#bad + 1] = name .. " lo" end
+    if lim(lo - 1e-6) ~= lo then bad[#bad + 1] = name .. " lo-" end
+    if lim(hi) ~= hi then bad[#bad + 1] = name .. " hi" end
+    if lim(hi + 1e-6) ~= hi then bad[#bad + 1] = name .. " hi+" end
+    local mid = (lo + hi) / 2
+    if lim(mid) ~= mid then bad[#bad + 1] = name .. " mid" end
+    if lim("x") ~= default then bad[#bad + 1] = name .. " text" end
+    if lim(0 / 0) ~= default then bad[#bad + 1] = name .. " nan" end
+    if lim(math.huge) ~= default then bad[#bad + 1] = name .. " inf" end
+    if lim(-math.huge) ~= default then bad[#bad + 1] = name .. " -inf" end
+  else
+    if lim("normal") ~= "normal" then bad[#bad + 1] = name .. " font" end
+    if lim("bogus") ~= default then bad[#bad + 1] = name .. " unknown font" end
+    if lim(3) ~= default then bad[#bad + 1] = name .. " not a string" end
+  end
+end
+return table.concat(bad, ", ")
+)lua";
+    CHECK(lua(check_limits) == "");
+
+    // LS.Scene: LS.Area shrunk by air on every side, and the place between the card's right edge and the window edge.
+    CHECK(lua(R"lua(
+local function near(a, b) return math.abs(a - b) < 1e-6 end
+local r = LS.Scene({width=1600,height=900},1,440,82)
+return tostring(near(r.x0, 529.4/1600) and near(r.y0, 122.1/900) and near(r.x1, 1526.6/1600) and
+  near(r.y1, 843.9/900) and near(r.middleX, 1028/1600))
+)lua") == "true");
+    CHECK(lua(R"lua(
+local function near(a, b) return math.abs(a - b) < 1e-6 end
+local r = LS.Scene({width=1600,height=900},1,550,82)
+return tostring(near(r.x0, 633.9/1600) and near(r.y0, 122.1/900) and near(r.x1, 1532.1/1600) and
+  near(r.y1, 843.9/900) and near(r.middleX, 1083/1600))
+)lua") == "true");
+    // place -1 is 0 and 2 is 1; both stay within the scene area.
+    CHECK(lua("LS.values.place = -1 local r = LS.Scene({width=1600,height=900},1,550,82) "
+              "return tostring(r.middleX < r.x0)") == "true");
+    CHECK(lua("LS.values.place = 2 local r = LS.Scene({width=1600,height=900},1,550,82) "
+              "return tostring(r.middleX > r.x1)") == "true");
+}
+
+TEST_CASE("login scene layout: from LS.LOOK's place to the camera input for 0.4 and 0.6") {
+    PureLua lua;
+    REQUIRE(lua.error.empty());
+    for (float place : {0.0f, 0.4f, 0.6f, 1.0f}) {
+        const std::string code =
+            "LS.values.place = " + std::to_string(place) +
+            " local r = LS.Scene({width=1600,height=900}, 1, 550, 82)"
+            " return string.format('%.9f %.9f %.9f %.9f %.9f %.9f %.9f', r.x0, r.y0, r.x1, r.y1, r.middleX,"
+            " LS.values.minDistance, LS.values.pitch)";
+        std::istringstream in(lua(code));
+        double x0 = 0, y0 = 0, x1 = 0, y1 = 0, middle_x = 0, min_distance = 0, pitch = 0;
+        REQUIRE(static_cast<bool>(in >> x0 >> y0 >> x1 >> y1 >> middle_x >> min_distance >> pitch));
+        const float room = game::kSceneMiddleEdgeRoom * static_cast<float>(x1 - x0);
+        const float expected = place == 0.0f   ? static_cast<float>(x0 + room) * 1600.0f
+                               : place == 1.0f ? static_cast<float>(x1 - room) * 1600.0f
+                                               : (566.0f + place * (1600.0f - 566.0f));
+        game::LoginCameraInput cam_in;
+        cam_in.lo = {-0.3f, -1.2f, 0.0f};
+        cam_in.hi = {0.3f, 1.2f, 6.0f};
+        cam_in.middle = {0.0f, 0.0f, 3.0f};
+        cam_in.area = {static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x1),
+                       static_cast<float>(y1)};
+        cam_in.middle_x = static_cast<float>(middle_x);
+        cam_in.pitch = static_cast<float>(pitch);
+        cam_in.width = 1600;
+        cam_in.height = 900;
+        cam_in.min_distance = static_cast<float>(min_distance);
+        cam_in.max_distance = 200.0f;
+        const game::LoginCamera cam = game::login_scene_camera(cam_in);
+        render::FlyCamera camera;
+        camera.position = cam.position;
+        camera.yaw = cam.yaw;
+        camera.pitch = cam.pitch;
+        camera.fov_units = cam.fov_units;
+        const glm::mat4 vp = camera.projection(cam_in.width, cam_in.height, 100000.0f) * camera.view();
+        const glm::vec4 clip = vp * glm::vec4(cam_in.middle, 1.0f);
+        REQUIRE(clip.w > 0.0f);
+        const float x = (clip.x / clip.w * 0.5f + 0.5f) * 1600.0f;
+        CAPTURE(place);
+        CHECK(std::abs(x - expected) <= 1.0f);
+        for (int i = 0; i < 8; ++i) {
+            const glm::vec3 p{(i & 1) ? cam_in.hi.x : cam_in.lo.x, (i & 2) ? cam_in.hi.y : cam_in.lo.y,
+                              (i & 4) ? cam_in.hi.z : cam_in.lo.z};
+            const glm::vec4 c = vp * glm::vec4(p, 1.0f);
+            REQUIRE(c.w > 0.0f);
+            const float sx = c.x / c.w * 0.5f + 0.5f, sy = 0.5f - c.y / c.w * 0.5f;
+            CHECK(sx >= cam_in.area.x0 - 2e-3f);
+            CHECK(sx <= cam_in.area.x1 + 2e-3f);
+            CHECK(sy >= cam_in.area.y0 - 2e-3f);
+            CHECK(sy <= cam_in.area.y1 + 2e-3f);
+        }
+    }
 }
 
 TEST_CASE("Modern login screen: the scene card at the left, centred without sceneSide, the note, no Lua error") {
@@ -226,9 +342,13 @@ end
         CHECK(card_w() == doctest::Approx(550.0f).epsilon(0.01));
         CHECK(ImGui::FindWindowByName("###modern.pregame.login.scene") != nullptr);
         REQUIRE(login.scene_area);
-        CHECK((*login.scene_area)[0] == doctest::Approx(584.0f / 1600.0f));
-        CHECK((*login.scene_area)[2] == doctest::Approx(1584.0f / 1600.0f));
-        CHECK((*login.scene_area)[3] == doctest::Approx(884.0f / 900.0f));
+        CHECK((*login.scene_area)[0] == doctest::Approx(633.9f / 1600.0f));
+        CHECK((*login.scene_area)[2] == doctest::Approx(1532.1f / 1600.0f));
+        CHECK((*login.scene_area)[3] > 800.0f / 900.0f);
+        CHECK((*login.scene_area)[3] < 884.0f / 900.0f);
+        CHECK(login.scene_middle == doctest::Approx(1083.0f / 1600.0f));
+        CHECK(login.scene_min_distance == doctest::Approx(1.3f));
+        CHECK(login.scene_pitch == doctest::Approx(-4.0f));
         CHECK_FALSE(note_drawn());
         CHECK(class_colored("WAR", 0xdb, 0xa7, 0x74));
         CHECK(class_colored("PAL", 0xbf, 0xa6, 0xfa));
@@ -259,7 +379,7 @@ end
         CHECK(card_x() == doctest::Approx(16.0f).epsilon(0.01));
         CHECK(card_w() == doctest::Approx(550.0f).epsilon(0.01));
         REQUIRE(login.scene_area);
-        CHECK((*login.scene_area)[0] == doctest::Approx(584.0f / 1600.0f));
+        CHECK((*login.scene_area)[0] == doctest::Approx(633.9f / 1600.0f));
         CHECK_FALSE(note_drawn());
 
         // The note for a picked character without a saved look: the card stays at the left, the note is drawn.
@@ -270,7 +390,7 @@ end
         CHECK(card_w() == doctest::Approx(550.0f).epsilon(0.01));
         CHECK(note_drawn());
         REQUIRE(login.scene_area);
-        CHECK((*login.scene_area)[0] == doctest::Approx(584.0f / 1600.0f));
+        CHECK((*login.scene_area)[0] == doctest::Approx(633.9f / 1600.0f));
         login.scene_note = false;
         REQUIRE(luaL_dostring(s.lua.state(), "NOTE_DRAWN = false") == LUA_OK);
         s.frames(2);
@@ -286,7 +406,7 @@ end
         CHECK(card_w() == doctest::Approx(440.0f).epsilon(0.01));
         CHECK(ImGui::FindWindowByName("###modern.pregame.login.scene") != nullptr);
         REQUIRE(login.scene_area);
-        CHECK((*login.scene_area)[0] == doctest::Approx(584.0f / 1600.0f));
+        CHECK((*login.scene_area)[0] == doctest::Approx(633.9f / 1600.0f));
 
         // A panel beside the scene card (550 wide + gap 18), and in the card's place on a screen too narrow for both.
         login.scene_side = true;
@@ -357,8 +477,9 @@ end
         CHECK(card_x() == doctest::Approx(16.0f).epsilon(0.01));
         CHECK(card_w() == doctest::Approx(440.0f).epsilon(0.01));
         REQUIRE(login.scene_area);
-        CHECK((*login.scene_area)[0] == doctest::Approx(474.0f / 1024.0f));
-        CHECK((*login.scene_area)[2] == doctest::Approx(1008.0f / 1024.0f));
+        CHECK((*login.scene_area)[0] == doctest::Approx(500.6f / 1024.0f));
+        CHECK((*login.scene_area)[2] == doctest::Approx(979.4f / 1024.0f));
+        CHECK(login.scene_middle == doctest::Approx(740.0f / 1024.0f));
     }
     ImGui::DestroyContext(ctx);
 }

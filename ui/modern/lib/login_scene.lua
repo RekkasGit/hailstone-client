@@ -4,28 +4,108 @@
 -- Design sizes are multiplied by the UI scale s; rectangles are screen pixels {x0, y0, x1, y1}.
 local LS = {}
 
+-- Every setting of the login screen's character scene, in one table: change a value here and no C++ build is needed
+-- (the build copies changed scripts beside the client and a running client reloads them). Each row is
+--   { value, unit, low, high, default, what it does }
+-- with low and high the limits (a number, or for a font the T.font names it may be) and default the value used for
+-- one that is not a number (or NaN or infinite), or an unknown font. LS.Limits clamps the table once at load.
+-- Numbers without a look (field of view cap, bisection steps, collision probe, the 0.25 s wait) stay named constants
+-- in src/game/login_scene_camera.cpp, src/app/client_app_login_scene.cpp and src/app/login_scene.h.
+local FONTS = { "tiny", "small", "normal", "large", "huge" } -- T.font's names (ui/modern/lib/theme.lua)
+LS.LOOK = {
+  -- character
+  place = { 0.5, "share", 0, 1, 0.5, "where the character's middle stands: 0 at the card's right edge, 1 at the window's right edge; near 0 or 1 it stays 5% of the area's width in and looks smaller" },
+  gapCard = { 18, "px", 0, 200, 18, "space between the sign-in card and the character's place" },
+  gapRight = { 18, "px", 0, 200, 18, "space between the character's place and the window's right edge" },
+  gapTop = { 0, "px", 0, 200, 0, "space below the top bar and the character's place" },
+  gapBottom = { 16, "px", 0, 200, 16, "space between the character's place and the window's bottom" },
+  air = { 0.05, "share", 0, 0.3, 0.05, "space around the character, as a share of the free place on each side" },
+  -- camera
+  minDistance = { 1.3, "x", 1, 4, 1.3, "closest camera distance, times character select's" },
+  pitch = { -4, "deg", -30, 10, -4, "how high the camera stands and looks down" },
+  -- card
+  cardWide = { 550, "px", 440, 900, 550, "width of the sign-in card at the left on a wide window" },
+  cardWideShare = { 0.5, "share", 0, 1, 0.5, "least share of the window the free place beside the wide card needs" },
+  nameFont = { "large", "T.font", FONTS, nil, "large", "font of a character's name on the wide card" },
+  lineFont = { "normal", "T.font", FONTS, nil, "normal", "font of the line under the name on the wide card" },
+  rowSpace = { 20, "px", 0, 60, 20, "space below the character rows on the wide card" },
+  -- crest
+  crestSize = { 0.13, "share", 0.02, 0.4, 0.13, "crest size as a share of the smaller of the window width and its 16:9 height" },
+  crestRight = { 0.016, "share", 0, 0.2, 0.016, "crest's distance from the right, as a share of the window width" },
+  crestBottom = { 0.012, "share", 0, 0.2, 0.012, "crest's distance from the bottom, as a share of the window width" },
+}
+
+-- A clamped copy of a look table (LS.LOOK's shape): a value that is not a number, or is NaN or infinite, becomes the
+-- default; outside low..high it becomes that limit. A font is one of the names in its low list; anything else becomes
+-- its default. The rest of this file and login.lua use only the result, computed once at load.
+function LS.Limits(look)
+  local out = {}
+  for name, row in pairs(look) do
+    local value, low, high, default = row[1], row[3], row[4], row[5]
+    if type(default) == "string" then
+      local known = false
+      for _, font in ipairs(type(low) == "table" and low or {}) do
+        if value == font then
+          known = true
+          break
+        end
+      end
+      if not known then value = default end
+    else
+      if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
+        value = default
+      end
+      if type(low) == "number" and value < low then value = low end
+      if type(high) == "number" and value > high then value = high end
+    end
+    out[name] = value
+  end
+  return out
+end
+LS.values = LS.Limits(LS.LOOK)
+local V = LS.values
+
+local MARGIN = 16 -- design pixels: the cards' screen margin (login.lua's margin)
+
 local function overlap(a, b)
   return a.x0 < b.x1 and b.x0 < a.x1 and a.y0 < b.y1 and b.y0 < a.y1
 end
 
--- The place behind the sign-in card when it stands at the left (margin 16, gap 18, the card signInW wide), from top to
--- the bottom margin. nil when the place is narrower than 180 or shorter than 220 (times s).
+-- The place behind the sign-in card when it stands at the left (margin 16, gap gapCard, the card signInW wide), from
+-- the top (plus gapTop) to gapBottom above the bottom and gapRight from the right edge. nil when the place is
+-- narrower than 180 or shorter than 220 (times s).
 function LS.Area(io, s, signInW, top)
-  local margin, gap = 16 * s, 18 * s
-  local x0 = margin + signInW * s + gap
-  local y0 = top
-  local x1 = io.width - margin
-  local y1 = io.height - margin
+  local margin = MARGIN * s
+  local x0 = margin + signInW * s + V.gapCard * s
+  local y0 = top + V.gapTop * s
+  local x1 = io.width - V.gapRight * s
+  local y1 = io.height - V.gapBottom * s
   if x1 - x0 < 180 * s or y1 - y0 < 220 * s then return nil end
   return { x0 = x0, y0 = y0, x1 = x1, y1 = y1 }
 end
 
--- The sign-in card's design width when it stands at the left: 550 when the free place beside it exists and is at
--- least half the window wide; otherwise the normal width (440).
+-- The scene area and the character's place passed to hs.LoginSet("sceneArea", ...): LS.Area shrunk by air on every
+-- side, as fractions of the window, and middleX, the character's middle between the card's right edge and the
+-- window's right edge by place, also a fraction. nil without a free place.
+function LS.Scene(io, s, signInW, top)
+  local area = LS.Area(io, s, signInW, top)
+  if not area then return nil end
+  local airX, airY = V.air * (area.x1 - area.x0), V.air * (area.y1 - area.y0)
+  local cardRight = MARGIN * s + signInW * s
+  return {
+    x0 = (area.x0 + airX) / io.width,
+    y0 = (area.y0 + airY) / io.height,
+    x1 = (area.x1 - airX) / io.width,
+    y1 = (area.y1 - airY) / io.height,
+    middleX = (cardRight + V.place * (io.width - cardRight)) / io.width,
+  }
+end
+
+-- The sign-in card's design width when it stands at the left: cardWide when the free place beside it exists and is
+-- at least cardWideShare of the window wide; otherwise the normal width.
 function LS.CardWidth(io, s, normal, top)
-  local wide = 550
-  local area = LS.Area(io, s, wide, top)
-  if area and area.x1 - area.x0 >= io.width / 2 then return wide end
+  local area = LS.Area(io, s, V.cardWide, top)
+  if area and area.x1 - area.x0 >= io.width * V.cardWideShare then return V.cardWide end
   return normal
 end
 
@@ -34,13 +114,14 @@ function LS.ListRows(n, room, step)
   return math.min(n, math.max(1, math.floor(room / step)))
 end
 
--- The crest at the bottom right: 13% of the smaller of the window's width and its 16:9 height, 1.6% from the right and
--- 1.2% from the bottom of the window's width. nil when narrower than 56 or when it (with 8*s of space) touches a card.
+-- The crest at the bottom right: crestSize of the smaller of the window's width and its 16:9 height, crestRight from
+-- the right and crestBottom from the bottom of the window's width. nil when narrower than 56 or when it (with 8*s of
+-- space) touches a card.
 function LS.Crest(io, s, rects)
-  local w = 0.13 * math.min(io.width, io.height * 16 / 9)
+  local w = V.crestSize * math.min(io.width, io.height * 16 / 9)
   if w < 56 then return nil end
-  local x1 = io.width - 0.016 * io.width
-  local y1 = io.height - 0.012 * io.width
+  local x1 = io.width - V.crestRight * io.width
+  local y1 = io.height - V.crestBottom * io.width
   local rect = { x0 = x1 - w, y0 = y1 - w, x1 = x1, y1 = y1 }
   local pad = 8 * s
   local spaced = { x0 = rect.x0 - pad, y0 = rect.y0 - pad, x1 = rect.x1 + pad, y1 = rect.y1 + pad }

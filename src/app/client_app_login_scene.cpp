@@ -7,6 +7,7 @@
 
 #include "app/client_app_internal.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -19,18 +20,18 @@
 #include "core/log.h"
 #include "core/profile.h"
 #include "core/server_profile.h"
+#include "game/appearance.h"
 #include "game/char_select_camera.h"
 #include "game/login_scene_camera.h"
 #include "net/server_files.h"
 #include "render/actor_draw.h"
+#include "render/actor_packs.h"
 
 namespace hailstone::app::client_internal {
 
 namespace {
 
-constexpr float kMinDistanceScale = 1.3f;
 constexpr float kCollisionProbe = 1000.0f;
-constexpr float kCameraPitch = -4.0f * std::numbers::pi_v<float> / 180.0f;
 
 bool has_files(const std::optional<std::filesystem::path>& dir) {
     if (!dir) return false;
@@ -276,11 +277,10 @@ void ClientApp::update_login_camera() {
         const assets::CharacterLibrary* library = actor_renderer_ ? &actor_renderer_->library() : actor_library_.get();
         if (library) {
             if (auto dressed = library->dress(*model, m->appearance)) {
-                const render::ActorDraw actor = render::actor_spawn_draw(*m, *model, tables);
-                const assets::AnimationClip* idle = model->clip("P01");
-                if (!idle) idle = model->clip("O01");
-                if (!idle) idle = model->clip("");
-                login_scene_reach_ = login_scene_reach(actor, *dressed, idle);
+                render::ActorDraw actor = render::actor_spawn_draw(*m, *model, tables);
+                actor.holding = game::holds_item(m->appearance);
+                actor.pack = render::spawn_pack_state(*m);
+                login_scene_reach_ = login_scene_reach(actor, *dressed);
             }
         }
     }
@@ -295,10 +295,14 @@ void ClientApp::update_login_camera() {
     const glm::vec3 center = (lo + hi) * 0.5f;
     // SetCCreateCamera(0)'s distance, a little further out at the nearest.
     game::set_ccreate_camera(pre_game_camera_, 0, ccreate_inputs());
-    const float min_distance = pre_game_camera_.distance * kMinDistanceScale;
+    const float min_distance =
+        pre_game_camera_.distance *
+        std::clamp(login_view_.scene_min_distance, game::kSceneMinDistanceMin, game::kSceneMinDistanceMax);
     // The login camera looks along -x: from the model's centre toward it is the backward direction.
-    const glm::vec3 forward{std::cos(kCameraPitch) * std::cos(std::numbers::pi_v<float>),
-                            std::cos(kCameraPitch) * std::sin(std::numbers::pi_v<float>), std::sin(kCameraPitch)};
+    const float pitch_deg = std::clamp(login_view_.scene_pitch, game::kScenePitchMin, game::kScenePitchMax);
+    const float pitch = pitch_deg * std::numbers::pi_v<float> / 180.0f;
+    const glm::vec3 forward{std::cos(pitch) * std::cos(std::numbers::pi_v<float>),
+                            std::cos(pitch) * std::sin(std::numbers::pi_v<float>), std::sin(pitch)};
     const glm::vec3 toward_camera = -forward;
     float max_distance = kCollisionProbe;
     if (collision_)
@@ -311,6 +315,8 @@ void ClientApp::update_login_camera() {
     in.hi = hi;
     in.middle = glm::vec3(m->position.x, m->position.y, center.z);
     in.area = {(*area)[0], (*area)[1], (*area)[2], (*area)[3]};
+    in.middle_x = login_view_.scene_middle;
+    in.pitch = pitch_deg;
     in.width = static_cast<int>(display.x);
     in.height = static_cast<int>(display.y);
     in.min_distance = min_distance;

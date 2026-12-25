@@ -2478,11 +2478,23 @@ that screen shows character select's scene ("Character select scene" below) with
 card. The camera (`game/login_scene_camera.h`) frames the whole model within the area the script leaves free
 (`hs.LoginSet("sceneArea", ...)`, ui-api.md "Login screen scene").
 
-- The width it frames is the dressed model's in its standing pose, weapons and shield included, over eight moments of
-  the idle clip (`app/login_scene_reach.h`). It is worked out again only when the character, its look or the model
-  changes. Without it, the T-pose bounds count. The height is always the model's bounds.
-- The middle of the body (the model's position) stands at 50% of the window's width, unless the free area with its 5%
-  margin holds it back: then it steps aside only as far as needed.
+- The width it frames is the dressed model's in its standing poses, weapons and shield included, over eight moments of
+  each standing clip the drawing can play (`app/login_scene_reach.h`): P01 and O01 in the spawn's holding state and
+  animation pack (the model's held variants when it holds an item), or the rest clip when it has neither. It is worked
+  out again only when the character, its look or the model changes. Without it, the T-pose bounds count. The height is
+  always the model's bounds.
+- The middle of the body (the model's position) stands in the middle of the free place between the card's right edge
+  and the window's right edge, or where the script's `middleX` puts it (kept 5% of the area's width in from
+  each side, so near either end the character stands a little further in and looks smaller). The box is sideways
+  symmetric around it, so a weapon on one side makes the camera go further away without moving the body; the model
+  with its weapons fits the free place, in every scene. Open panels do not move it.
+- The settings of that look are in one table, `LS.LOOK`, at the top of `ui/modern/lib/login_scene.lua`: the
+  character's place between the card and the window's right edge, the gaps round the free place, the air around the
+  character, the camera's closest distance and pitch, the wide card's width and share, the card's fonts and row space,
+  and the crest's size and margins. Changing them needs no C++ build: a build copies changed scripts beside the client
+  (`cmake/SyncUiPacks.cmake`, the `hailstone_ui_sync` target; or run that script with `SRC` and `DST`), and a running
+  client reloads a changed script. The numbers without a look (field of view cap, bisection steps, collision probe,
+  the 0.25 s wait) stay named constants in the C++.
 - The zone is prepared on a worker thread (`app/zone_ahead.h`), and so are the character archives and the picked model
   while the archives are not loaded yet (`app/login_scene.h`). With the archives already there (after a camp, a failed
   login or turning the option off and on), the model may be built on the main thread. The GPU objects always are. The
