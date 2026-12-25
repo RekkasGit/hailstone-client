@@ -121,7 +121,7 @@ public:
         std::vector<std::string> ids; // selected stable interface ID first, then approved bases in order
     };
     // `scripts`: the UI's folder (ui/<name>, ui/ui_packs.h) holding the *.lua windows; dofile paths are
-    // relative to it ("lib/sidl.lua"). The settings file keeps the scripts' key=value options.
+    // relative to it ("lib/theme.lua"). The settings file keeps the scripts' key=value options.
     // approved_bases is the nearest-first chain validated by list_ui_packs, not paths supplied by Lua code.
     LuaUi(std::filesystem::path scripts, std::filesystem::path settings,
           std::vector<std::filesystem::path> approved_bases = {}, DataRoots presentation_data = {});
