@@ -1302,6 +1302,17 @@ public:
                 else if (portable_zone_) traits.water = portable_zone_->has_water();
                 lines.push_back(zone_traits_line(traits));
             }
+            ViewTraits view;
+            view.x = camera_.position.x;
+            view.y = camera_.position.y;
+            view.z = camera_.position.z;
+            view.yaw = glm::degrees(camera_.yaw);
+            view.pitch = glm::degrees(camera_.pitch);
+            view.fov_units = camera_.view_fov_units();
+            const auto size = display_.swapchain_extent();
+            view.width = size.width;
+            view.height = size.height;
+            lines.push_back(view_traits_line(view));
             for (auto& line : memory_report_lines(display_.memory_report())) lines.push_back(std::move(line));
             // A file of its own under <data>/debug, as /debug_framedump's and /debug_perf_gather's, through the file
             // thread; the log gets only where it went.

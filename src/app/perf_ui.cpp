@@ -231,6 +231,12 @@ std::string zone_traits_line(const ZoneTraits& z) {
                        z.outdoor ? "outdoors" : "indoors", water, sun);
 }
 
+std::string view_traits_line(const ViewTraits& v) {
+    return std::format("view: camera at {:.1f}, {:.1f}, {:.1f}, yaw {:.1f}, pitch {:.1f}, field of view {:.0f}, "
+                       "window {} x {}",
+                       v.x, v.y, v.z, v.yaw, v.pitch, v.fov_units, v.width, v.height);
+}
+
 std::vector<std::string> memory_report_lines(const render::MemoryReport& m) {
     std::vector<std::string> lines;
     if (m.heaps.empty() && m.items.empty()) {

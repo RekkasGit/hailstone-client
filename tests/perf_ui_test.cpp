@@ -462,6 +462,20 @@ TEST_CASE("Present report: the rate and 1% low of the intervals between presents
     CHECK(present_report_lines({}) == std::vector<std::string>{"presents since the last dump: none timed"});
 }
 
+TEST_CASE("Perf report: the view, so two dumps can be told to have seen the same scene") {
+    ViewTraits v;
+    v.x = 12.3f;
+    v.y = -340.0f;
+    v.z = 5.0f;
+    v.yaw = 90.0f;
+    v.pitch = -12.5f;
+    v.fov_units = 112.0f;
+    v.width = 2560;
+    v.height = 1440;
+    CHECK(view_traits_line(v) ==
+          "view: camera at 12.3, -340.0, 5.0, yaw 90.0, pitch -12.5, field of view 112, window 2560 x 1440");
+}
+
 TEST_CASE("Perf report: the zone's time type, its water and whether the sun's shadow map is needed there") {
     ZoneTraits z;
     z.time_type = 1;

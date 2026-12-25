@@ -204,6 +204,11 @@ public:
     // The chunks in `view_proj`'s frustum.
     virtual void draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                       const game::ViewDistance& view, double time_seconds, ZonePhase phase = ZonePhase::All);
+    // The translucent phase in two parts, drawn as draw's in two calls: its modern water (first in its order) alone
+    // (`water`), then the rest. The GPU passes time the water apart ("zone water", as the Direct3D 12 module's).
+    virtual void draw_translucent_part(const FrameInfo& frame, const glm::mat4& view_proj,
+                                       const glm::vec3& camera_pos, const game::ViewDistance& view,
+                                       double time_seconds, bool water);
     // The opaque and alpha-tested geometry into the scene's depth buffer, before draw's opaque phase
     // (SceneOptions::depth_prepass): the colour pass then tests equal and writes no depth.
     virtual bool gpu_visibility();
@@ -443,6 +448,7 @@ private:
     std::vector<Draw> draws_;
     std::vector<const Draw*> water_draws_; // draws_ is fixed once the zone's geometry has been uploaded
     std::vector<const Draw*> draw_order_; // draw()'s order of draws, reused from call to call
+    std::optional<bool> water_part_;      // draw_translucent_part's, while its draw runs
     bool opaque_blends_background_ = false; // opaque_blends_background, worked out once draws_ is set
     // The levels of detail as the scene picks them: by lod_eye_ and the tree detail (render/zone_draw_plan.h ZoneLod).
     ZoneLod lod() const { return {instance_origins_, lod_eye_, lod_scale_}; }

@@ -2746,8 +2746,10 @@ void Renderer::dump_frame(const Frame& frame, UINT samples) {
         dump_line(std::format("scene draw {}: blend {} kind {} indices {}+{} offset {}", b.index,
                               static_cast<int>(b.draw->blend), b.draw->light[15], b.draw->first_index, b.count,
                               b.draw->vertex_offset));
-    dump_line(std::format("reflected draws {}, caster draws {}, water draws {}, translucent draws {}", reflected_.size(),
-                          casters_.size(), water_.size(), translucent_.size()));
+    dump_line(std::format("reflected draws {}, reflected flames {}, caster draws {}, water draws {}, "
+                          "translucent draws {}",
+                          reflected_.size(), reflected_flames_.size(), casters_.size(), water_.size(),
+                          translucent_.size()));
 }
 
 // After the frame is submitted: wait for it, then hand the host the images and the log.

@@ -212,6 +212,16 @@ struct ZoneTraits {
     bool modern = false;
 };
 std::string zone_traits_line(const ZoneTraits& zone);
+// /debug_perfdump's view: where the camera stands and looks (yaw and pitch in degrees, render/camera.h's: 0 along +X,
+// positive turning toward +Y and looking up), its field of view (the game's units) and the window's pixels, so two
+// dumps can be told to have seen the same scene, or not.
+struct ViewTraits {
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    float yaw = 0.0f, pitch = 0.0f;
+    float fov_units = 0.0f;
+    std::uint32_t width = 0, height = 0;
+};
+std::string view_traits_line(const ViewTraits& view);
 // /debug_perfdump's memory lines (render::MemoryReport, Display::memory_report): each heap's use and budget (and
 // what the renderer's own allocations hold in it, where it counts them), then the renderer's named parts. A renderer
 // that reports nothing says so.
