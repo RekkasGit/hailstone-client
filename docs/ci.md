@@ -36,6 +36,10 @@ into `tools/checks.sh`, not into the workflow alone.
 - `wiki`: the documents the wiki is built from.
   - `tools/sync_wiki.py --check`. Every document of `docs/`, `CONTRIBUTING.md` and `server/README.md` has a wiki
     page, and no link points at a missing file (docs/wiki.md).
+  - `tools/check_doc_headings.py`: a quoted section name after a document mention (`docs/x.md "Heading"`, also
+    across a line break and comment markers) must appear as whole words in a heading or a bold point of that
+    document, and a markdown link's `#anchor` must be a heading of its `.md` target. Documents named that are not
+    here (often another repository's) are skipped. `tests/test_check_doc_headings.py`, the script's tests.
   - `tools/check_unknowns.py`: every entry of `docs/unknowns.md` has exactly one of the tags `player`, `server` or
     `trace` right after its bold name (the file's header), and `tests/test_check_unknowns.py`, the script's tests.
 - `ui-api`: the shared UI contract's generated files are fresh.

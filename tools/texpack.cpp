@@ -1,4 +1,4 @@
-// texpack: builds a texture pack (docs/graphics.md, "Texture packs") from the game's archives.
+// texpack: builds a texture pack (docs/graphics.md, "Built packs") from the game's archives.
 //
 //   texpack export ASSETDIR WORKDIR [--only PREFIX,...]
 //     Every texture in the .s3d/.eqg archives (those whose names start with a PREFIX), once per content:

@@ -332,7 +332,7 @@ whether all of it went (`app/shared_memory_options.h`, `SharedFileCache::clear`)
 The performance window (Ctrl+Shift+P) shows the mapped backing and the cache's hit, build, fallback, eviction
 and hash counts (mapped bytes are address space, not resident memory). Design and measurements:
 [Shared asset memory](research/shared-asset-memory.md). The Windows experiment that shares GPU textures is in
-[graphics.md](graphics.md#shared-gpu-textures-experimental-windows).
+[graphics.md](graphics.md#shared-gpu-textures-experimental-windows-and-linux).
 
 ### A character's settings
 
