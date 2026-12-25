@@ -14,6 +14,7 @@
 #include "game/view_distance.h"
 #include "render/actor_lamps.h"
 #include "render/actor_model.h"
+#include "render/head_look.h"
 #include "render/lamp_shadow_plan.h"
 #include "render/portable_effects.h"
 #include "render/rhi.h"
@@ -67,6 +68,8 @@ public:
     // turn to it, as with render::ActorRenderer::set_camera_view. Unset, they keep their model's facing.
     void set_camera_view(const glm::mat4& view);
     void set_player_motion(const PlayerMotion& motion);
+    // Hailstone's head tracking (render/head_look.h), as render::ActorRenderer::set_head_look.
+    void set_head_look(const HeadLookTargets& targets);
     std::optional<bool> jump_animation_playing(std::uint32_t id) const;
     // Behind the loading screen (`behind`): looks are put up within render::kLoadingLookBuildBudgetMs a frame, and
     // some of the frame's workers dress beside the queue's own thread, as with render::ActorRenderer (the GPU path's

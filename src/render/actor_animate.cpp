@@ -278,6 +278,24 @@ ActorDraw animate_spawn(SpawnAnimation& st, const SpawnAnimationStep& step) {
     a.global_ms = step.global_ms;
     a.camera_view = step.camera_view;
     a.motion_key = std::uint64_t{id} + 1;
+
+    // Hailstone's head tracking (render/head_look.h, look-only): the neck and head turn toward whom the spawn looks
+    // at, from the head's joint as the model is placed (a rider's on its mount). Not in first person (the camera is
+    // the eyes), nor over /debug_anipack_play's clip. Actions keep it: it turns on top of the clip's own head motion,
+    // and a repeated attack would otherwise flick it in and out.
+    std::optional<glm::vec3> aim;
+    const HeadLookTargets* look_targets = step.look_targets;
+    if (look_targets && look_targets->enabled && !in.first_person && !debug && prepare_head_look(st.look, *model)) {
+        if (const std::uint32_t at = head_look_at(id, world, *look_targets)) {
+            const glm::mat4 placed = actor_draw_matrix(a);
+            const glm::vec3 eye(placed * glm::vec4(st.look.head_rest, 1.0f));
+            const glm::vec3 to = head_look_eye(world.spawns.at(at)) - eye;
+            if (glm::dot(to, to) <= head_look_limits::kRange * head_look_limits::kRange)
+                aim = glm::inverse(glm::mat3(placed)) * to;
+        }
+    }
+    step_head_look(st.look, aim, dt);
+    a.look = head_look_pose(st.look);
     return a;
 }
 

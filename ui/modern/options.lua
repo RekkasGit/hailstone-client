@@ -1229,8 +1229,8 @@ local function graphicsTab()
   -- once (the models already built read it again; each animation changes as it next starts). Several packs, a path
   -- or a folder that is gone show as hailstone.ini's own and stay until another choice is made.
   local anim = API.settings.Option("animation_pack")
-  if anim ~= nil then
-    section("Animations", function()
+  section("Animations", function()
+    if anim ~= nil then
       row("Animation Pack", "Replacement animations from a folder of Hailstone's animations folder. Off: the game's own.",
         function()
           local choices = API.settings.OptionChoices("animation_pack")
@@ -1241,8 +1241,12 @@ local function graphicsTab()
             ui.EndCombo()
           end
         end, "animation_pack")
-    end)
-  end
+    end
+    -- display.head_tracking (render/head_look.h), Hailstone's own.
+    check("head_tracking", "Head Tracking",
+      "Luclin models turn their heads toward whom they look at: you at your target, your target at its target "
+        .. "(or at you), your pet at its target.")
+  end)
   if search == "" and ui.Button("Restore Default Graphics", 0, 0) then
     -- (anti-aliasing and the lighting mode stay as they are)
     setOption("view_distance", 6)

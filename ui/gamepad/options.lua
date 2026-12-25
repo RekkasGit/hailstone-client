@@ -1063,7 +1063,9 @@ local PAGES = {
       -- the texture pack (display.texture_folder, from the next start): Off, then each folder of textures/
       optionRow("Texture pack (next start)", "texture_pack", API.settings.OptionChoices("texture_pack")),
       textureStudioRow(),
-      animationPackRow()
+      animationPackRow(),
+      -- display.head_tracking (render/head_look.h), Hailstone's own
+      optionRow("Head tracking", "head_tracking", "bool")
     )
     -- table.pack counts the nil rows (options this client lacks) too, so none past them is dropped.
     for i = 1, list.n do if list[i] then rows[#rows + 1] = list[i] end end

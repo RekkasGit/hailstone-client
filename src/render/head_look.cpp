@@ -1,0 +1,179 @@
+#include "render/head_look.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string_view>
+
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "assets/character.h"
+#include "game/world_state.h"
+#include "render/corpse_pose.h"
+
+namespace hailstone::render {
+namespace {
+
+namespace lim = head_look_limits;
+
+// Spawn::player_state's aggressive flags (+0x14c 0x4 / 0x8, as spawn_pack_state reads them).
+constexpr std::uint32_t kAggressive = 0xcu;
+
+const game::Spawn* find_spawn(const game::WorldState& world, std::uint32_t id) {
+    if (!id) return nullptr;
+    const auto it = world.spawns.find(id);
+    return it == world.spawns.end() ? nullptr : &it->second;
+}
+
+bool alive(const game::Spawn& s) { return !spawn_dead(s.is_corpse, s.stand_state); }
+
+// A critically damped spring (the closed form of Game Programming Gems 4's SmoothCD), its speed capped.
+void ease(float& x, float& speed, float target, float dt) {
+    const float omega = 2.0f / lim::kSmoothSeconds;
+    const float f = omega * dt;
+    const float e = 1.0f / (1.0f + f + 0.48f * f * f + 0.235f * f * f * f);
+    const float change = x - target;
+    const float temp = (speed + omega * change) * dt;
+    const float before = x;
+    speed = (speed - omega * temp) * e;
+    x = target + (change + temp) * e;
+    const float most = lim::kMaxSpeed * dt;
+    if (std::abs(x - before) > most) {
+        x = before + std::copysign(most, x - before);
+        speed = std::copysign(lim::kMaxSpeed, x - before);
+    }
+}
+
+// Turns `m` by `r` about the point `pivot` (all in the model's space).
+glm::mat4 about(const glm::mat4& m, const glm::quat& r, const glm::vec3& pivot) {
+    const glm::mat4 turn = glm::translate(glm::mat4(1.0f), pivot) * glm::mat4_cast(r) *
+                           glm::translate(glm::mat4(1.0f), -pivot);
+    return turn * m;
+}
+
+} // namespace
+
+std::uint32_t head_look_at(std::uint32_t id, const game::WorldState& world, const HeadLookTargets& targets) {
+    const game::Spawn* self = find_spawn(world, id);
+    if (!self || !alive(*self)) return 0;
+    std::uint32_t at = 0;
+    if (id == world.player_id) {
+        at = world.target_id;
+    } else if (id == world.target_id && targets.target_of_target) {
+        at = targets.target_of_target;
+    } else if (id == targets.pet && targets.pet_target) {
+        at = targets.pet_target;
+    } else if (id == world.target_id && (self->player_state & kAggressive) == 0) {
+        at = world.player_id;
+    }
+    if (at == id || !find_spawn(world, at)) return 0;
+    return at;
+}
+
+glm::vec3 head_look_eye(const game::Spawn& s) {
+    const glm::vec3 at = s.display_valid ? s.display_position : s.position;
+    return at + glm::vec3(0.0f, 0.0f, s.heights.view_height - s.heights.avatar_height);
+}
+
+bool find_head_look_bones(const assets::CharacterModel& model, std::int32_t& neck, std::int32_t& head) {
+    neck = head = -1;
+    if (!model.luclin || model.eqg || !model.live_bones.empty()) return false;
+    const int h = model.find_bone("HEHEAD_TRACK");
+    if (h < 0 || static_cast<std::size_t>(h) >= model.parents.size()) return false;
+    head = h;
+    const std::int32_t parent = model.parents[static_cast<std::size_t>(h)];
+    if (parent >= 0 && static_cast<std::size_t>(parent) < model.bone_names.size()) {
+        // The tag past the model's code: NENECK (most races), NENECK02 (the froglok's second neck bone).
+        std::string_view tag = model.bone_names[static_cast<std::size_t>(parent)];
+        if (tag.size() > 3) tag.remove_prefix(3);
+        if (tag.starts_with("NE")) neck = parent;
+    }
+    return true;
+}
+
+bool prepare_head_look(HeadLookState& st, const assets::CharacterModel& model) {
+    if (st.model != &model) {
+        st = {};
+        st.model = &model;
+        if (find_head_look_bones(model, st.neck, st.head)) {
+            const auto rest = model.clips.find("");
+            if (rest != model.clips.end()) {
+                std::vector<assets::BonePose> local;
+                std::vector<glm::mat4> world;
+                model.sample_local(rest->second, 0.0f, true, local);
+                model.compose(local, world);
+                if (static_cast<std::size_t>(st.head) < world.size())
+                    st.head_rest = glm::vec3(world[static_cast<std::size_t>(st.head)][3]);
+            }
+        }
+    }
+    return st.head >= 0;
+}
+
+void step_head_look(HeadLookState& st, const std::optional<glm::vec3>& aim, float dt) {
+    float want_yaw = 0.0f, want_pitch = 0.0f;
+    if (aim && glm::dot(*aim, *aim) > 1e-8f) {
+        const float yaw = std::atan2(aim->y, aim->x);
+        const float pitch = std::atan2(aim->z, std::hypot(aim->x, aim->y));
+        st.engaged = std::abs(yaw) <= (st.engaged ? lim::kReleaseYaw : lim::kMaxYaw);
+        if (st.engaged) {
+            want_yaw = std::clamp(yaw, -lim::kMaxYaw, lim::kMaxYaw);
+            want_pitch = std::clamp(pitch, -lim::kMaxPitchDown, lim::kMaxPitchUp);
+        }
+    } else {
+        st.engaged = false;
+    }
+    if (dt <= 0.0f) return;
+    ease(st.yaw, st.yaw_speed, want_yaw, dt);
+    ease(st.pitch, st.pitch_speed, want_pitch, dt);
+    // Back ahead and at rest: exactly none, so the pose is the clip's own again.
+    constexpr float kSettled = 1e-4f;
+    if (!st.engaged && std::abs(st.yaw) < kSettled && std::abs(st.pitch) < kSettled &&
+        std::abs(st.yaw_speed) < kSettled && std::abs(st.pitch_speed) < kSettled)
+        st.yaw = st.pitch = st.yaw_speed = st.pitch_speed = 0.0f;
+}
+
+HeadLook head_look_pose(const HeadLookState& st) {
+    HeadLook look;
+    if (st.head < 0 || (st.yaw == 0.0f && st.pitch == 0.0f)) return look;
+    look.neck = st.neck;
+    look.head = st.head;
+    look.yaw = st.yaw;
+    look.pitch = st.pitch;
+    return look;
+}
+
+void apply_head_look(const assets::CharacterModel& model, const HeadLook& look, std::vector<glm::mat4>& world) {
+    if (!look.active()) return;
+    const std::size_t n = std::min(world.size(), model.parents.size());
+    const auto head = static_cast<std::size_t>(look.head);
+    if (head >= n) return;
+    // The head and every bone under it (CharacterModel::order lists parents before children).
+    thread_local std::vector<std::uint8_t> under;
+    under.assign(n, 0);
+    under[head] = 1;
+    for (const auto b : model.order)
+        if (b < n && b != head && model.parents[b] >= 0 && static_cast<std::size_t>(model.parents[b]) < n &&
+            under[static_cast<std::size_t>(model.parents[b])])
+            under[b] = 1;
+
+    // Pitch about the side axis (+Y; turning +X up is a negative turn about it), then yaw about +Z.
+    const glm::quat turn = glm::angleAxis(look.yaw, glm::vec3(0.0f, 0.0f, 1.0f)) *
+                           glm::angleAxis(-look.pitch, glm::vec3(0.0f, 1.0f, 0.0f));
+    glm::quat head_turn = turn;
+    if (look.neck >= 0 && static_cast<std::size_t>(look.neck) < n) {
+        const auto neck = static_cast<std::size_t>(look.neck);
+        const glm::quat neck_turn = glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), turn, head_look_limits::kNeckShare);
+        const glm::vec3 pivot(world[neck][3]);
+        world[neck] = about(world[neck], neck_turn, pivot);
+        for (std::size_t b = 0; b < n; ++b)
+            if (under[b]) world[b] = about(world[b], neck_turn, pivot);
+        // The head takes the rest, so the whole turn is `turn`.
+        head_turn = turn * glm::inverse(neck_turn);
+    }
+    const glm::vec3 pivot(world[head][3]);
+    for (std::size_t b = 0; b < n; ++b)
+        if (under[b]) world[b] = about(world[b], head_turn, pivot);
+}
+
+} // namespace hailstone::render

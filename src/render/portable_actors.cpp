@@ -501,6 +501,7 @@ struct PortableActors::State {
     std::shared_ptr<const game::HeightTables> tables;
     ActorModelQueue models;
     PlayerMotion player;
+    HeadLookTargets head_look; // set_head_look
     // The camera's view (set_camera_view): M2 billboards turn to it, an item's own bones and a creature's live ones.
     std::optional<glm::mat4> camera_view;
     float clip = 0;
@@ -967,6 +968,7 @@ struct PortableActors::State {
             if (auto m = actors.find(s.mount_id); m != actors.end() && m->second.animated) step.mount = &m->second.draw;
         step.bone_groups = &geometry.groups;
         step.rng = &rng;
+        step.look_targets = &head_look;
         actor.draw = animate_spawn(actor.animation, step);
         actor.fresh = false;
         actor.drawn_alive = !spawn_dead(s.is_corpse, s.stand_state);
@@ -1540,6 +1542,7 @@ void PortableActors::set_hidden_spawns(const std::unordered_set<std::uint32_t>* 
 void PortableActors::set_actor_clip(float distance) { state_->clip = distance; }
 void PortableActors::set_camera_view(const glm::mat4& view) { state_->camera_view = view; }
 void PortableActors::set_player_motion(const PlayerMotion& motion) { state_->player = motion; }
+void PortableActors::set_head_look(const HeadLookTargets& targets) { state_->head_look = targets; }
 
 void PortableActors::poll_models(const std::shared_ptr<const game::HeightTables>& tables) {
     state_->tables = tables;

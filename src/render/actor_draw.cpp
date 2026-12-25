@@ -34,6 +34,7 @@ PoseInput actor_pose_input(const ActorDraw& a) {
     in.global_ms = a.global_ms;
     if (a.camera_view && a.model && !a.model->live_bones.empty())
         in.view = assets::m2_camera_frame(*a.camera_view, actor_draw_matrix(a));
+    in.look = a.look;
     return in;
 }
 

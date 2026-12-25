@@ -2404,6 +2404,44 @@ three raid assist slots so the group assist or another raid assist cannot hide t
 changes with the server's assist-target update and clears when the target leaves the zone, the assignment ends, or
 you leave the raid or zone. The ring moves with that spawn while it remains the slot's target.
 
+## Head tracking
+
+Hailstone's own, look-only (`render/head_look.h`): a Luclin player model turns its neck and head toward whom it looks
+at. The original turns no heads; no game rule, packet or timer changes. Option `head_tracking` (**Head Tracking**,
+Options' Animations section; `display.head_tracking`, default on). Off, every head eases back to its clip's own.
+
+Who looks at whom is limited to what the client knows (`render::head_look_at`):
+
+- The player looks at their target.
+- The player's target looks at its own target when the target's target is known (OP_TargetHoTT), else at the
+  player while it is not aggressive (`Spawn::player_state` 0x4 / 0x8).
+- The player's pet looks at its target (OP_PetHoTT).
+- Nobody else turns: the server does not say whom other spawns target. A dead spawn turns for nobody, and nobody
+  turns for someone further than `head_look_limits::kRange` (150 units, eye to eye).
+
+The turn:
+
+- **Bones.** The head is `<code>HEHEAD_TRACK` and the neck its parent when that is a neck bone (`NE*`: `NENECK` on
+  every Luclin race, the froglok's second `NENECK02`; `render::find_head_look_bones`). Only Luclin player models
+  (`CharacterModel::luclin`) turn for now; models without the head bone do not.
+- **Applied after the clips** (`render::apply_head_look`, from `pose_actor`), on the model-space bone matrices, so it
+  adds to the clip's own head motion and goes into every pass that poses the actor (the draw, shadows, picking,
+  held items, both renderers). The neck bone alone turns by 30 % of it about its joint, and the head with every bone
+  under it by the rest about its own. The neck's other children, a Luclin model's clavicles, keep their place, so
+  the shoulders do not turn.
+- **Cone.** Yaw up to 55° either side of the body's front, pitch 40° up and 30° down. Once following, an aim keeps
+  being followed until it is 70° round, so one at the edge does not flick in and out; beyond that the head eases back
+  ahead.
+- **Easing.** A critically damped spring of about 0.25 s per angle, no faster than 300° a second. Back ahead it stops
+  at exactly zero, so the pose is the clip's own again.
+- **Not turned:** in first person (the camera is the eyes) and over `/debug_anipack_play`'s clip. Actions (attacks,
+  casting, socials) keep the turn: it adds to them, and a repeated attack would otherwise flick it in and out.
+
+The model viewer shows it with `--look-at-camera`: each Luclin model turns its head toward the camera within the cone.
+The log gives each model's neck and head bones, and on its first and last frames how far round and up the camera is
+and how far the head has turned (`look: HUM: neck 6 head 7 (HUMHEHEAD_TRACK), camera 11 deg round, -3 up; turned 11,
+-3`). With `--heading` turning the row away from the camera, the models past 55° keep looking ahead.
+
 ## Loading screen
 
 As the classic client, the loading screen stays until what it shows is built. The zone, objects, doors, sky and flora

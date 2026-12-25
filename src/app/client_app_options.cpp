@@ -669,6 +669,8 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     if (o == "target_plate_highlight") return target_plate_highlight_ ? 1 : 0;
     // Hailstone: names a nearer name covers fade (draw_nameplates), on by default.
     if (o == "plate_overlap_fade") return plate_overlap_fade_ ? 1 : 0;
+    // Hailstone: Luclin models turn their heads to whom they look at (render/head_look.h), on by default.
+    if (o == "head_tracking") return head_tracking_ ? 1 : 0;
     // Hailstone: the target's name is not hidden by walls (draw_nameplates), off by default.
     if (o == "target_plate_through_walls") return target_plate_through_walls_ ? 1 : 0;
     // Hailstone: the name plates' text (game/nameplate_style.h); the face is its place in
@@ -907,6 +909,12 @@ void ClientApp::set_option_value(std::string_view o, int v) {
     if (o == "plate_overlap_fade") {
         plate_overlap_fade_ = v != 0;
         config_.set_bool("display.plate_overlap_fade", v != 0);
+        save_config_soon();
+        return;
+    }
+    if (o == "head_tracking") {
+        head_tracking_ = v != 0;
+        config_.set_bool("display.head_tracking", v != 0);
         save_config_soon();
         return;
     }
@@ -1183,6 +1191,7 @@ void ClientApp::apply_settings() {
     show_invis_undead_ = config_.get_bool("display.show_invis_undead", false);
     target_plate_highlight_ = config_.get_bool("display.target_plate_highlight", true);
     plate_overlap_fade_ = config_.get_bool("display.plate_overlap_fade", true);
+    head_tracking_ = config_.get_bool("display.head_tracking", true);
     target_plate_through_walls_ = config_.get_bool("display.target_plate_through_walls", false);
     own_name_ = config_.get_bool("display.own_name", true);
     player_menu_ = config_.get_bool("mouse.player_menu", true);

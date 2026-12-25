@@ -165,6 +165,7 @@
 #include "render/cover_map.h"
 #include "render/fire_renderer.h"
 #include "render/flora_renderer.h"
+#include "render/head_look.h"
 #include "render/target_ring_renderer.h"
 #include "render/lamp_shadow_plan.h"
 #include "render/point_shadow_pass.h"
@@ -2077,6 +2078,9 @@ private:
     // The spawns PlayerZoneClient::IsInvisible hides for Hide Traders and Hide Buyers (GameConnection::market_hidden),
     // gathered each frame: not drawn, named or clicked.
     void update_market_hidden(bool in_game);
+    // Hailstone's head tracking (render/head_look.h): who looks at whom this frame, for either renderer; nobody
+    // before the game (character select) or with display.head_tracking off.
+    render::HeadLookTargets head_look_targets(bool in_game) const;
     // The viewer's see-invisible rank for a batch of spawn_invisible tests: GameConnection::see_invisible_rank
     // builds the character sheet, so it is asked only when some spawn is hidden at a rank (0 otherwise, which no
     // test then reads). Drawing asks once a frame; lighting reads market_hidden_.
@@ -2989,6 +2993,7 @@ private:
     bool con_name_colour_ = true;     // Hailstone: NPC names in their consider colour (display.con_name_colour)
     bool show_invis_undead_ = false; // Hailstone: "[Name]" for known invisibility versus undead (display.show_invis_undead)
     bool plate_overlap_fade_ = true; // Hailstone: a covered name fades (display.plate_overlap_fade)
+    bool head_tracking_ = true; // Hailstone: Luclin models turn their heads to whom they look at (display.head_tracking)
     bool target_plate_through_walls_ = false; // Hailstone: the target's name shown behind walls (display.target_plate_through_walls)
     bool target_plate_highlight_ = true; // Hailstone: the target's name on a dark plate with a marker (display.target_plate_highlight)
     game::PlateStyle plate_style_;    // Hailstone: the name plates' font, size, edge and shrink (game/nameplate_style.h)

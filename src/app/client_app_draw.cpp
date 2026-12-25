@@ -95,6 +95,16 @@ void ClientApp::update_market_hidden(bool in_game) {
         if (conn_->spawn_invisible(s, see_invisible)) market_hidden_.insert(id);
 }
 
+render::HeadLookTargets ClientApp::head_look_targets(bool in_game) const {
+    render::HeadLookTargets t;
+    if (!in_game || !conn_ || !head_tracking_) return t;
+    t.enabled = true;
+    t.target_of_target = conn_->target_of_target();
+    t.pet = conn_->pets().focused;
+    t.pet_target = conn_->pets().pet_target;
+    return t;
+}
+
 glm::vec3 ClientApp::actor_nameplate_head(const game::Spawn& spawn, glm::vec3 base) const {
     // Rider poses must be read after the actor draw. The eye height also covers a meshless skeleton.
     std::optional<float> body_top;

@@ -1,0 +1,95 @@
+#pragma once
+
+// Head tracking, Hailstone's own (look-only, display.head_tracking): a Luclin player model turns its neck and head
+// toward whom it looks at, within a cone, eased from frame to frame. The original turns no heads (RoF2's actors play
+// their clips as they are); nothing here touches a game rule or a packet. docs/graphics.md "Head tracking".
+//
+// Who looks at whom comes from what the client knows: the player's target, the target's target (OP_TargetHoTT) and
+// the pet's target (OP_PetHoTT). The server does not say whom other spawns are targeting, so they look ahead.
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+namespace hailstone::assets { struct CharacterModel; }
+namespace hailstone::game { struct Spawn; struct WorldState; }
+
+namespace hailstone::render {
+
+namespace head_look_limits {
+inline constexpr float kDegrees = 3.14159265358979f / 180.0f;
+// The cone the head follows within, from the body's front: further round it looks ahead again.
+inline constexpr float kMaxYaw = 55.0f * kDegrees;
+// Once looking, it keeps looking until the aim is this far round, so an aim at the edge does not flick it.
+inline constexpr float kReleaseYaw = 70.0f * kDegrees;
+inline constexpr float kMaxPitchUp = 40.0f * kDegrees;
+inline constexpr float kMaxPitchDown = 30.0f * kDegrees;
+// The share of the turn the neck takes; the head takes the rest.
+inline constexpr float kNeckShare = 0.3f;
+// The easing: a critically damped spring of about this time, no faster than kMaxSpeed.
+inline constexpr float kSmoothSeconds = 0.25f;
+inline constexpr float kMaxSpeed = 300.0f * kDegrees; // radians a second
+// Further apart than this (eye to eye, world units), it looks ahead.
+inline constexpr float kRange = 150.0f;
+} // namespace head_look_limits
+
+// What the app knows of the targets this frame (ActorRenderer / PortableActors set_head_look).
+struct HeadLookTargets {
+    bool enabled = false;               // display.head_tracking
+    std::uint32_t target_of_target = 0; // GameConnection::target_of_target (OP_TargetHoTT), 0 none or not known
+    std::uint32_t pet = 0;              // the player's pet (PetState::focused), 0 none
+    std::uint32_t pet_target = 0;       // its target (OP_PetHoTT), 0 none
+};
+
+// The turn a pose takes (PoseInput::look), in the model's space (+X its front, +Z up): yaw counterclockwise about
+// +Z, pitch up. `neck` (-1: none) takes kNeckShare of it about its joint, `head` the rest about its own.
+struct HeadLook {
+    std::int32_t neck = -1, head = -1;
+    float yaw = 0.0f, pitch = 0.0f;
+    bool active() const { return head >= 0 && (yaw != 0.0f || pitch != 0.0f); }
+};
+
+// A spawn's look from frame to frame (SpawnAnimation::look).
+struct HeadLookState {
+    float yaw = 0.0f, pitch = 0.0f;             // the turn now
+    float yaw_speed = 0.0f, pitch_speed = 0.0f; // radians a second
+    bool engaged = false;                       // following an aim (kReleaseYaw's hysteresis)
+    // The model's bones, found once per model (find_head_look_bones), and its head joint at rest (model space).
+    const assets::CharacterModel* model = nullptr;
+    std::int32_t neck = -1, head = -1;
+    glm::vec3 head_rest{0.0f};
+};
+
+// Whom spawn `id` looks at, 0 nobody:
+//  - the player: their target;
+//  - the player's target: its own target when the target's target is known, else the player while it is not
+//    aggressive (Spawn::player_state 0x4 / 0x8);
+//  - the player's pet: its target.
+// Nobody looks at itself, and a dead spawn looks at nobody.
+std::uint32_t head_look_at(std::uint32_t id, const game::WorldState& world, const HeadLookTargets& targets);
+
+// Where a spawn's eyes are in the world (targeting's eye: ViewHeight above the feet).
+glm::vec3 head_look_eye(const game::Spawn& s);
+
+// The neck and head a model turns: its <code>HEHEAD_TRACK, and that bone's parent when it is a neck bone (NE*).
+// False for a model that is not a Luclin player model or lacks the head bone.
+bool find_head_look_bones(const assets::CharacterModel& model, std::int32_t& neck, std::int32_t& head);
+
+// Fills `state`'s bones for `model` when it changed; false when the model turns no head.
+bool prepare_head_look(HeadLookState& state, const assets::CharacterModel& model);
+
+// One frame: eases `state` toward `aim` (a direction in the model's space; none: ahead) over `dt` seconds. An aim
+// outside the cone (kMaxYaw, kReleaseYaw once following) eases back ahead; within it, the turn is clamped to it.
+void step_head_look(HeadLookState& state, const std::optional<glm::vec3>& aim, float dt);
+
+// The pose's turn from `state` (nothing while its turn is ahead).
+HeadLook head_look_pose(const HeadLookState& state);
+
+// Turns `world` (model-space bone matrices, CharacterModel::compose's) by `look`: the neck bone alone and the head
+// with every bone under it, each about its own joint. The neck's other children (a Luclin model's clavicles) keep
+// their place, so the shoulders do not turn with the head.
+void apply_head_look(const assets::CharacterModel& model, const HeadLook& look, std::vector<glm::mat4>& world);
+
+} // namespace hailstone::render
