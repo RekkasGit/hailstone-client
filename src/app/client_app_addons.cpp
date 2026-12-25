@@ -727,6 +727,7 @@ void ClientApp::update_addons() {
         r.name = s.name;
         r.kind = std::string(addon_kind_word(s.kind));
         r.group = "server";
+        r.enabled = true; // a server's own add-on has no switch: it is on (the row's box is drawn locked)
         const std::string by = "Provided by " + (v.server.empty() ? std::string("this server") : v.server);
         if (s.kind == AddonKind::Plugin) {
             // A compiled plugin runs only with the player's word (plugin/consent.h).

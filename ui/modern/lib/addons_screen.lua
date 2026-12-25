@@ -22,22 +22,38 @@ local ENTER = ui.InputTextFlags.EnterReturnsTrue
 
 -- Design pixels (times s) for the layout.
 local CHECK_COL = 30      -- the switch's column in a list row
+local LIST_ROOM = 14      -- the room of a list line's marker (times the scale), before its text
 local ROW_PAD = 10        -- a list row's height above its text
 local KIND_COL = 112     -- the details' label column
 local ICON = 40          -- the kind icon's square
-local BAR_PAD = 8        -- the detail pane's space above its button bar
 local FILTER_W = 170     -- the kind filter's width
 local BUTTON_PAD = 16    -- the room a button takes beyond its label
 local LIST_SHARE = 0.43  -- the list's share of the card's width (the details take the rest)
 local NARROW_W = 620     -- below this width the details go under the list
 local NARROW_LIST_H = 260 -- the list's height then (the search line and Update all sit inside it)
 local NARROW_DETAIL_H = 200 -- the details' height under it: fixed, so the card's height does not grow frame by frame
-local SEARCH_LINE = 30    -- the search line's height with its spacing (the list's reserve above it)
 local BODY_MAX = 430     -- the list and the details: at most this tall, and at least BODY_MIN
 local BODY_MIN = 200
-local CARD_CHROME = 240  -- what the card takes beside them on the screen: heading, tabs, search, status, footer
+-- The card's own metrics (pregame.lua P.Begin pushes them): a button or field is its text line plus FRAME_PAD_Y above and
+-- below, and every item is followed by ITEM_GAP_Y. They are measured from the text height, never from the last frame.
+local FRAME_PAD_Y = 5    -- the frame padding (times the scale)
+local ITEM_GAP_Y = 7     -- the item spacing, down (times the scale)
+local ITEM_GAP_X = 8     -- the item spacing, across: the gap between two buttons of a bar
+local CARD_PAD_Y = 16    -- the card's bottom window padding
+local CARD_MARGIN = 8    -- the room left under the card's footer, so the footer is never at the screen's edge
+local FOOTER_GAP = 4     -- the Dummy above the footer
 local TOOLS_ROOM = 12    -- the search line's room beyond its text
-local ACTION_ROOM = 20   -- the Update all button's room under the list
+
+-- A button or field's height, from the text line height lh.
+local function frameH(lh, s)
+  return lh + 2 * FRAME_PAD_Y * s
+end
+
+-- The room the card takes under its body: the item gap, the footer's Dummy, the status line with its gap, the buttons'
+-- line, the bottom padding and the margin. The body's top is measured on the screen (cy), so the header is not counted again.
+local function belowBody(lh, s)
+  return (2 * ITEM_GAP_Y + FOOTER_GAP) * s + lh + ITEM_GAP_Y * s + frameH(lh, s) + (CARD_PAD_Y + CARD_MARGIN) * s
+end
 local QUERY_MAX = 256    -- the search text's longest length
 local LINK_MAX = 400     -- the link field's longest length
 local QUEUE_WAIT = 60    -- frames the Update all queue waits for a row it sent to leave the ready group, then goes on
@@ -45,6 +61,7 @@ local STORE_LOOK_TIP = "What it is and what it asks to do: nothing is installed 
 local LINK_BUTTONS = { "Look", "Cancel" }
 local CLOSE = { "Close" }
 local HEADER_GAP = 12      -- the room between the server's name and Close in the header line
+local SERVER_LABEL = "Server: " -- muted, before the picked server's name in the header line
 
 local TABS = { "installed", "find", "updates" }
 local TEST_TABS = { store = "find", mine = "installed", updates = "updates" }
@@ -224,20 +241,44 @@ local function currentModel(a)
 end
 
 -- ---------------------------------------------------------------- text helpers
+-- The card's scale this frame (set by M.Card before anything is drawn).
+local cardScale = 1
+
+-- One line of a list, wrapped: its marker (a dot, or a gold "!") sits at the left and the text starts after the room of
+-- the marker, so a wrapped line goes on under its own text. BulletText does not wrap in this ImGui.
+local function listLine(text, gold)
+  local s = cardScale
+  local x, y = ui.GetCursorPos()
+  if gold then
+    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, "!")
+  else
+    local _, lh = ui.CalcTextSize("Ag")
+    local sx, sy = ui.GetCursorScreenPos()
+    ui.DrawCircleFilled(sx + 4 * s, sy + lh / 2, 2.5 * s, C.text[1], C.text[2], C.text[3], C.text[4] or 1)
+  end
+  ui.SetCursorPos(x + LIST_ROOM * s, y)
+  ui.PushTextWrapPos(0)
+  if gold then
+    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, text)
+  else
+    ui.TextWrapped(text)
+  end
+  ui.PopTextWrapPos()
+end
+
 local function bullets(list)
-  for _, line in ipairs(list or {}) do ui.BulletText(line) end
+  for _, line in ipairs(list or {}) do listLine(line, false) end
 end
 
 -- What it may do: the strong permissions first, in gold with a "!", then the others.
 local function caps(list, strong)
   local set = {}
-  local gold = C.gold
   for _, c in ipairs(strong or {}) do
     set[c] = true
-    ui.TextColored(gold[1], gold[2], gold[3], 1, "! " .. c)
+    listLine(c, true)
   end
   for _, c in ipairs(list or {}) do
-    if not set[c] then ui.BulletText(c) end
+    if not set[c] then listLine(c, false) end
   end
 end
 
@@ -315,22 +356,23 @@ local function rowTag(it, tab)
     return KIND_NAME[it.kind] or str(it.kind), C.faint
   end
   if hasUpdate(it) then return "Update", C.gold end
-  if it.switchable == true and it.enabled == false then return "Off here", C.faint end
+  if it.switchable == true and it.enabled == false then return "Off", C.faint end
   return nil
 end
 
 -- A switch for an installed, manual or server row. A server's row: a disabled checked box (the server decides).
+-- Returns true when it drew a check box (the box is as high as the row: see drawRow).
 local function drawSwitch(view, r, s)
   if r.group == "server" then
     ui.BeginDisabled(true)
     ui.Checkbox("##on", true)
     ui.EndDisabled()
     P.Tip("The server decides")
-    return
+    return true
   end
   if r.switchable ~= true then
     ui.Dummy(CHECK_COL * s, 0)
-    return
+    return false
   end
   ui.BeginDisabled(view.busy == true)
   local on, changed = ui.Checkbox("##on", r.enabled ~= false)
@@ -346,6 +388,7 @@ local function drawSwitch(view, r, s)
     end
   end
   P.Tip(r.enabled == false and "Turn it on here" or "Turn it off here")
+  return true
 end
 
 -- One list row: a switch (installed rows), then the row's text. The whole row picks it, the switch does not.
@@ -354,8 +397,13 @@ local function drawRow(view, e, tab, s, lh)
   local selected = st.sel[tab] == e.key
   ui.PushID(e.key)
   if tab == "installed" then
-    drawSwitch(view, it, s)
+    local _, boxY = ui.GetCursorPos()
+    local box = drawSwitch(view, it, s)
     ui.SameLine(0, 4 * s)
+    -- After a check box, SameLine leaves the frame padding as the text base offset, and the row's Selectable is drawn
+    -- lower by it. The row starts that much higher, so its highlight has the box's top and middle.
+    local rowX = ui.GetCursorPos()
+    ui.SetCursorPos(rowX, box and boxY - FRAME_PAD_Y * s or boxY)
   end
   local clicked, _, x0, y0, x1, y1 = P.Row("##row", selected, lh + ROW_PAD * s, s)
   if clicked then st.sel[tab] = e.key end
@@ -372,14 +420,19 @@ local function drawRow(view, e, tab, s, lh)
   local room = math.max(0, x1 - x0 - 24 * s - nameW - tagW - verW)
   local shown = T.Fit(hasTitle and it.title or name, room, T.font.normal)
   local color = it.enabled == false and C.faint or C.text
-  T.Text(x0 + 12 * s, y0 + 4 * s, shown, color, T.font.normal)
+  -- Each text sits level in the middle of the row, whatever its height.
+  local _, titleH = T.TextSize(shown, T.font.normal)
+  local _, smallH = T.TextSize("Ag", T.font.small)
+  local titleY = y0 + (y1 - y0 - titleH) / 2
+  local smallY = y0 + (y1 - y0 - smallH) / 2
+  T.Text(x0 + 12 * s, titleY, shown, color, T.font.normal)
   local x = x0 + 12 * s + T.TextSize(shown, T.font.normal) + 8 * s
   if hasTitle then
-    T.Text(x, y0 + 6 * s, name, C.faint, T.font.small)
+    T.Text(x, smallY, name, C.faint, T.font.small)
     x = x + nameW
   end
-  if tag then T.Text(x, y0 + 6 * s, tag, tagCol, T.font.small) end
-  if ver ~= "" then T.Text(x1 - 12 * s, y0 + 6 * s, ver, C.muted, T.font.small, "right") end
+  if tag then T.Text(x, smallY, tag, tagCol, T.font.small) end
+  if ver ~= "" then T.Text(x1 - 12 * s, smallY, ver, C.muted, T.font.small, "right") end
   ui.PopID()
 end
 
@@ -410,11 +463,22 @@ local function drawList(view, a, m, s, lh)
 end
 
 -- ---------------------------------------------------------------- the details
-local function kvRow(label, draw)
+-- A label or text level with a check box or button beside it: ImGui's AlignTextToFramePadding is not bound, so the
+-- cursor drops by the frame padding (as login.lua's label does).
+local function alignToFrame()
+  local x, y = ui.GetCursorPos()
+  ui.SetCursorPos(x, y + FRAME_PAD_Y * cardScale)
+end
+
+-- A row: the label, then what draw() makes (level with the label when it is text; a check box is already a frame, so it
+-- passes its own alignment = false).
+local function kvRow(label, draw, isBox)
   ui.TableNextRow()
   ui.TableNextColumn()
+  alignToFrame()
   P.Muted(label)
   ui.TableNextColumn()
+  if not isBox then alignToFrame() end
   draw()
 end
 
@@ -522,15 +586,17 @@ local function rowNotice(r)
     P.Muted((r.removalKept and "Kept installed. Removal requested by " or "Removal requested by ") .. str(r.source))
     ui.TextWrapped(r.removalReason)
   end
-  if hasUpdate(r) then
-    ui.TextColored(C.accent[1], C.accent[2], C.accent[3], 1, "Version " .. r.newVersion .. " is out.")
+  local out = hasUpdate(r) and ("Version " .. r.newVersion .. " is out.") or nil
+  if out then
+    ui.TextColored(C.accent[1], C.accent[2], C.accent[3], 1, out)
     if #(r.newCaps or {}) > 0 then
       P.Muted("It also wants to:")
       bullets(r.newCaps)
     end
   end
   if #(r.modified or {}) > 0 then P.Faint(string.format("You changed %d of its files.", #r.modified)) end
-  if str(r.stateText) ~= "" then
+  -- The state text is shown unless it only repeats the notice above (the client sends the same words for an update).
+  if str(r.stateText) ~= "" and str(r.stateText) ~= out then
     local col = (r.state == "failed" or r.state == "blocked") and C.danger or C.accent
     ui.TextColored(col[1], col[2], col[3], 1, r.stateText)
   end
@@ -556,7 +622,7 @@ local function rowDetails(r, s)
       kvRow("Updates", function()
         local v, changed = ui.Checkbox("Update by itself", r.autoUpdate == true)
         if changed then LoginDo("addonAuto", r.name, v) end
-      end)
+      end, true)
     end
     if #(r.needs or {}) > 0 then kvRow("Needs", function() bullets(r.needs) end) end
     if str(r.source) ~= "" then kvText("Source", r.source .. signedText(r.signed)) end
@@ -639,6 +705,14 @@ local function storeBar(a, it, s)
   end
 end
 
+-- The row's main update action, by its state.
+local function updateLabel(r)
+  if r.state == "approval" then return "Approve and update" end
+  if r.state == "modified" then return "Update anyway" end
+  if r.state == "failed" then return "Try again" end
+  return "Update"
+end
+
 -- The installed row's bar: the action its state calls for (Update, Try again, Approve and update, Update anyway), Start,
 -- the notes, GitHub, the folder, the removal request's Keep, the consent buttons, and Remove on the right. It acts on
 -- the row it is drawn for. It wraps (barSlot).
@@ -653,12 +727,9 @@ local function rowBar(view, a, r, s)
     P.Tip("Start " .. r.name .. " (it opens a window of its own)")
   end
   if r.canUpdate == true then
-    local what = r.state == "approval" and "Approve and update" or r.state == "modified" and "Update anyway"
-      or r.state == "failed" and "Try again" or "Update"
+    local what = updateLabel(r)
     barSlot(what, s)
-    ui.BeginDisabled(locked)
-    if ui.Button(what) then LoginDo("addonUpdate", r.name) end
-    ui.EndDisabled()
+    if P.Primary(what, 0, 0, not locked) then LoginDo("addonUpdate", r.name) end
   end
   if str(r.notes) ~= "" then
     barSlot("Release notes", s)
@@ -699,14 +770,89 @@ local function rowBar(view, a, r, s)
   end
 end
 
--- The right pane's body: the offer when one waits (on any tab), else the picked item, else a hint.
-local function paneBody(view, a, m, s)
+-- The bar's labels, collected before the bar is drawn, so its height is known first. Each collector lists the same
+-- buttons, in the same order, as its bar below; a bar's button that shows only on a condition has that condition here too.
+local barLabels, barCount = {}, 0
+
+local function addLabel(label)
+  barCount = barCount + 1
+  barLabels[barCount] = label
+end
+
+local function offerLabels(o)
+  addLabel(installLabel(o))
+  addLabel("Cancel")
+  if str(o.notes) ~= "" then addLabel("Release notes") end
+  if str(o.page) ~= "" then addLabel("GitHub") end
+end
+
+local function storeLabels(it)
+  if it.state == "install" then
+    addLabel("Install")
+  elseif it.state == "update" then
+    addLabel("Update to " .. str(it.version))
+  end
+  if str(it.notes) ~= "" then addLabel("Release notes") end
+end
+
+local function rowLabels(r)
+  if r.canStart then addLabel("Start") end
+  if r.canUpdate == true then addLabel(updateLabel(r)) end
+  if str(r.notes) ~= "" then addLabel("Release notes") end
+  if str(r.page) ~= "" then addLabel("GitHub") end
+  if str(r.folder) ~= "" then addLabel("Open folder") end
+  if pendingRemoval(r) then addLabel("Keep add-on") end
+  if r.consent == "allowed" then
+    addLabel("Don't allow it any more")
+  elseif r.consent == "denied" then
+    addLabel("Ask me again")
+  end
+  if r.group == "installed" then addLabel("Remove") end
+end
+
+-- The labels of the pane's bar: the offer's when one waits (on any tab), else the picked item's.
+local function paneLabels(a, m)
+  barCount = 0
+  if a.offer then return offerLabels(a.offer) end
+  local e = m.byKey[st.sel[m.tab] or ""]
+  if not e then return end
+  if m.tab == "find" then storeLabels(e.item) else rowLabels(e.item) end
+end
+
+-- The bar's height at this width, as barSlot wraps it: a button beside the one before while it fits, else on a new line.
+-- Each line is a frame high, with the item gap between lines. An empty bar is no height.
+local function barHeight(lh, s, width)
+  if barCount == 0 then return 0 end
+  local lines, x = 1, 0
+  for i = 1, barCount do
+    local w = ui.CalcTextSize(barLabels[i]) + BUTTON_PAD * s
+    if i > 1 then
+      if width - x - ITEM_GAP_X * s < w then
+        lines = lines + 1
+        x = 0
+      else
+        x = x + ITEM_GAP_X * s
+      end
+    end
+    x = x + w
+  end
+  return lines * frameH(lh, s) + (lines - 1) * ITEM_GAP_Y * s
+end
+
+-- The pane's bar, drawn: the offer's when one waits, else the picked item's.
+local function paneBar(view, a, m, s)
+  if a.offer then return offerBar(a.offer, s) end
+  local e = m.byKey[st.sel[m.tab] or ""]
+  if not e then return end
+  if m.tab == "find" then storeBar(a, e.item, s) else rowBar(view, a, e.item, s) end
+end
+
+-- The pane's text, above the bar: the offer when one waits (on any tab), else the picked item, else a hint.
+local function paneText(a, m, s)
   if a.offer then
     header(a.offer, s)
     offerIntro(a.offer)
     offerBody(a.offer)
-    ui.Dummy(0, BAR_PAD * s)
-    offerBar(a.offer, s)
     return
   end
   local e = m.byKey[st.sel[m.tab] or ""]
@@ -716,22 +862,25 @@ local function paneBody(view, a, m, s)
   end
   local it = e.item
   header(it, s)
-  if m.tab == "find" then
-    storeDetails(it, s)
-    ui.Dummy(0, BAR_PAD * s)
-    storeBar(a, it, s)
-  else
-    rowDetails(it, s)
-    ui.Dummy(0, BAR_PAD * s)
-    rowBar(view, a, it, s)
-  end
+  if m.tab == "find" then storeDetails(it, s) else rowDetails(it, s) end
 end
 
--- The right pane. Its text wraps at its edge, the early returns of paneBody included.
-local function drawDetails(view, a, m, s)
+-- The right pane. Its text scrolls in a child of its own; the button bar stays whole at the pane's bottom, in a child
+-- whose height is measured first (barHeight) and the text takes the rest of paneH.
+local function drawDetails(view, a, m, s, paneH, lh)
+  paneLabels(a, m)
+  local barH = barHeight(lh, s, ui.GetContentRegionAvail())
+  local gapH = barH > 0 and (barH + ITEM_GAP_Y * s) or 0 -- the bar, and the gap the text's child leaves above it
+  ui.BeginChild("##addondetailtext", 0, math.max(1, paneH - gapH), false)
   ui.PushTextWrapPos(0)
-  paneBody(view, a, m, s)
+  paneText(a, m, s)
   ui.PopTextWrapPos()
+  ui.EndChild()
+  if barH > 0 then
+    ui.BeginChild("##addonbar", 0, barH, false)
+    paneBar(view, a, m, s)
+    ui.EndChild()
+  end
 end
 
 -- ---------------------------------------------------------------- the card
@@ -774,7 +923,7 @@ end
 -- The search box and the kind filter, on one line above the list.
 local function filters(s)
   ui.SetNextItemWidth(-(FILTER_W + TOOLS_ROOM) * s)
-  local text = ui.InputTextWithHint("##addonsearch", "Search title, name, description or author", st.query, QUERY_MAX, 0)
+  local text = ui.InputTextWithHint("##addonsearch", "Search", st.query, QUERY_MAX, 0)
   if text ~= st.query then st.query = text end
   ui.SameLine(0, TOOLS_ROOM * s)
   ui.SetNextItemWidth(FILTER_W * s)
@@ -797,13 +946,21 @@ local function headerLine(a, s)
   local server = ""
   if str(a.server) ~= "" then
     local room = math.max(0, ui.GetContentRegionAvail() - closeW - HEADER_GAP * s)
-    server = T.Fit(a.server, room, T.font.normal)
+    server = T.Fit(SERVER_LABEL .. a.server, room, T.font.normal)
   end
   local serverW = server ~= "" and T.TextSize(server, T.font.normal) + HEADER_GAP * s or 0
   P.AlignRight(serverW + closeW)
   if server ~= "" then
+    -- drawn in the font its width was measured in, on the line of Close's text: the text drops by the frame padding,
+    -- and Close is put back on the header's top line (SameLine would take the text's lower line)
+    local x, y = ui.GetCursorPos()
+    ui.PushFont(T.font.normal)
+    ui.SetCursorPos(x, y + FRAME_PAD_Y * s)
     P.Muted(server)
+    ui.PopFont()
     ui.SameLine()
+    local closeX = ui.GetCursorPos()
+    ui.SetCursorPos(closeX, y)
   end
   if ui.Button("Close") then LoginSet("addonsOpen", false) end
 end
@@ -912,7 +1069,9 @@ local function leftPane(view, a, sum, m, s, lh, w, h)
   ui.BeginChild("##addonleft", w, h, false)
   filters(s)
   local showAll = st.tab == "updates" and #sum.ready > 0
-  local reserve = SEARCH_LINE * s + (showAll and (lh + ACTION_ROOM * s + 8 * s) or 0)
+  -- The search line, then the list; under the list the Update all line. The list takes what is left of h, so the pane
+  -- is exactly h tall and has no scrollbar of its own.
+  local reserve = frameH(lh, s) + ITEM_GAP_Y * s + (showAll and (ITEM_GAP_Y * s + frameH(lh, s)) or 0)
   ui.BeginChild("##addonlist", 0, math.max(1, h - reserve), false)
   drawList(view, a, m, s, lh)
   ui.EndChild()
@@ -928,6 +1087,7 @@ end
 -- The card's body (login.lua's card draw). Returns true when the link field was written.
 function M.Card(view, s, bh)
   local a = view.addons
+  cardScale = s
   st.acted = false
   -- A queue left from a frame in which the card was not drawn (it was closed) does not resume without a new press.
   local frame = ui.GetFrameCount()
@@ -944,13 +1104,15 @@ function M.Card(view, s, bh)
   local _, cy = ui.GetCursorPos()
   local lh = select(2, ui.CalcTextSize("Ag"))
   local narrow = winW < NARROW_W * s
-  -- The body takes the rest of the screen's height, kept between BODY_MIN and BODY_MAX design pixels.
+  -- The body takes what the screen has below its top (cy, measured with the header and tabs) less the footer, kept
+  -- between BODY_MIN and BODY_MAX design pixels.
   local io = ui.GetIO()
-  local bodyH = math.max(BODY_MIN * s, math.min(io.height - wy - cy - CARD_CHROME * s, BODY_MAX * s))
+  local bodyH = math.max(BODY_MIN * s, math.min(io.height - (wy + cy) - belowBody(lh, s), BODY_MAX * s))
   leftPane(view, a, sum, m, s, lh, narrow and 0 or winW * LIST_SHARE, narrow and NARROW_LIST_H * s or bodyH)
   if not narrow then ui.SameLine() end
-  ui.BeginChild("##addondetailpane", 0, narrow and NARROW_DETAIL_H * s or bodyH, false)
-  drawDetails(view, a, m, s)
+  local paneH = narrow and NARROW_DETAIL_H * s or bodyH
+  ui.BeginChild("##addondetailpane", 0, paneH, false)
+  drawDetails(view, a, m, s, paneH, lh)
   ui.EndChild()
   ui.Dummy(0, 4 * s)
   local wrote = footer(a, s, sum)

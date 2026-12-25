@@ -16,7 +16,10 @@ local function enum() return setmetatable({}, { __index = function() return 0 en
 local noop = function() end
 local pressed, pushes, selectKey, switchResult, calls = nil, {}, nil, nil, {}
 local frameCall = nil        -- the last LoginDo of a frame: the client keeps only that one (client_app_ui.cpp)
-local drawn = {}             -- the texts the card draws (T.Text)
+local drawn = {}             -- the texts the card draws (T.Text, ui.TextWrapped)
+local circles = 0            -- the bullet dots the card draws (ui.DrawCircleFilled)
+local setY = {}              -- the y of each ui.SetCursorPos
+local cursorY = 0            -- the cursor's y (0 unless a test sets it)
 local events = {}            -- the buttons and tab bars of the last frame, in drawing order
 local childH = {}            -- the height each child was begun with
 local depth = {}             -- open pushes, begins and wraps per kind; all 0 after a card
@@ -50,7 +53,11 @@ ui = setmetatable({
   end,
   InputTextWithHint = function(_, _, value) return value end,
   CalcTextSize = function() return 10, 14 end,
-  GetCursorPos = function() return 0, 0 end,
+  TextColored = function(_, _, _, _, text) drawn[#drawn + 1] = text end,
+  TextWrapped = function(text) drawn[#drawn + 1] = text end,
+  DrawCircleFilled = function() circles = circles + 1 end,
+  GetCursorPos = function() return 0, cursorY end,
+  SetCursorPos = function(_, y) setY[#setY + 1] = y end,
   GetCursorScreenPos = function() return 0, 0 end,
   GetContentRegionAvail = function() return 400 end,
   BeginTabBar = function() events[#events + 1] = "tabs"; return false end,
@@ -101,6 +108,7 @@ local st = I.state
 -- ---------------------------------------------------------------- fixtures
 local function reset()
   calls, frameCall, drawn, childH, depth, pushes = {}, nil, {}, {}, {}, {}
+  circles, setY, cursorY = 0, {}, 0
   pressed, selectKey, switchResult, confirmAnswer, lastConfirm = nil, nil, nil, nil, nil
   winW, winH, ioH = 960, 700, 700
   st.tab, st.query, st.kind, st.sel, st.model, st.summary = "installed", "", "", {}, nil, nil
@@ -463,9 +471,14 @@ do
 end
 reset()
 do
+  -- 300 high: the card takes 87 below the body (the text, the footer, the margin), so the body is 213
   ioH = 300
   card(view({ { group = "installed", kind = "script", name = "alpha" } }))
-  check(childH["##addondetailpane"] == 200, "a short screen gives the body its minimum height")
+  check(childH["##addondetailpane"] == 213, "a 300 high screen gives the body 213 (the room under it taken away), not " .. tostring(childH["##addondetailpane"]))
+  -- 250 high: 163 is less than the minimum, so the body is its minimum of 200
+  ioH = 250
+  card(view({ { group = "installed", kind = "script", name = "alpha" } }))
+  check(childH["##addondetailpane"] == 200, "a short screen gives the body its minimum height, not " .. tostring(childH["##addondetailpane"]))
   ioH = 700
   card(view({ { group = "installed", kind = "script", name = "alpha" } }))
   check(childH["##addondetailpane"] == 430, "a tall screen gives the body its maximum height")
@@ -594,5 +607,98 @@ pressed = "Close"
 card(view(rowsForClose, storeForClose))
 check(hasCall("addonsOpen", false), "pressing Close asks to close the card")
 pressed = nil
+
+-- ---------------------------------------------------------------- the layout round
+-- The stand-in measures a text line as 14 high and a button as 10 wide plus 16 for its frame, so a frame is 24 high
+-- (14 + 2 * 5) and an item gap is 7: a bar of one line is 24 high, of two lines 24 + 7 + 24.
+reset()
+do
+  -- an offer's bar holds Install and Cancel; it is one line on a wide pane and two on a narrow one, and the text takes
+  -- what the bar does not
+  local offer = {}
+  for k, v in pairs(OFFER) do offer[k] = v end
+  card(view({}, {}, { offer = offer }))
+  check(childH["##addonbar"] == 24, "an offer's bar is one line on a wide pane, not " .. tostring(childH["##addonbar"]))
+  check(childH["##addondetailtext"] == 430 - 24 - 7, "the text above the bar takes the rest of the pane")
+  ui.GetContentRegionAvail = function() return 30 end
+  card(view({}, {}, { offer = offer }))
+  ui.GetContentRegionAvail = function() return 400 end
+  check(childH["##addonbar"] == 24 + 7 + 24, "an offer's bar is two lines when it does not fit, not " .. tostring(childH["##addonbar"]))
+  check(childH["##addondetailtext"] == 430 - 55 - 7, "the text gives the room of the second line to the bar")
+  check(childH["##addondetailpane"] == 430, "the pane keeps its height")
+end
+reset()
+do
+  -- nothing picked: there is no bar, so its child is not begun and the text takes the whole pane
+  st.sel.installed = nil
+  card(view({ { group = "server", kind = "plugin", name = "gamma" } }))
+  check(childH["##addonbar"] == nil, "a row with no button has no bar")
+  check(childH["##addondetailtext"] == 430, "with no bar the text takes the whole pane")
+end
+reset()
+do
+  -- the list's reserve is the search line and the gap under it (installed tab: no Update all)
+  card(view({ { group = "installed", kind = "script", name = "alpha", version = "1.0" } }))
+  check(childH["##addonlist"] == 430 - 24 - 7, "the list takes the pane less the search line, not " .. tostring(childH["##addonlist"]))
+  st.tab = "updates"
+  local rows = { { group = "installed", kind = "script", name = "ready1", version = "1.0", canUpdate = true, newVersion = "2.0" } }
+  card(view(rows))
+  local showAll = #st.summary.ready > 0
+  check(showAll, "the Updates tab shows Update all for a ready row")
+  check(childH["##addonlist"] == 430 - 24 - 7 - 7 - 24, "the list leaves room for the search line and Update all, not " .. tostring(childH["##addonlist"]))
+end
+reset()
+do
+  -- a switched-off add-on's tag is Off, on every server (it is not Off here)
+  card(view({ { group = "installed", kind = "script", name = "alpha", version = "1.0", switchable = true, enabled = false } }))
+  check(contains(drawn, "Off"), "a switched-off row is tagged Off")
+  check(not contains(drawn, "Off here"), "the tag no longer says Off here")
+end
+reset()
+do
+  -- the update notice is shown once when the state text says the same words; a state text that says more stays
+  local row = { group = "installed", kind = "script", name = "alpha", version = "1.0", canUpdate = true,
+    newVersion = "2.0", stateText = "Version 2.0 is out." }
+  st.sel.installed = "installed:script:alpha"
+  card(view({ row }))
+  local shown = 0
+  for _, text in ipairs(drawn) do
+    if text == "Version 2.0 is out." then shown = shown + 1 end
+  end
+  check(shown == 1, "the update notice is shown once, not " .. shown .. " times")
+  row.stateText = "Version 2.0 is out, but you changed files of this one: updating replaces them."
+  reset()
+  st.sel.installed = "installed:script:alpha"
+  card(view({ row }))
+  check(contains(drawn, row.stateText), "a state text that says more is shown")
+  check(contains(drawn, "Version 2.0 is out."), "and the notice above it stays")
+end
+reset()
+do
+  -- a list's lines: each is a dot (or a gold !) and its text, wrapped; a long line is drawn whole, not cut by BulletText
+  local long = string.rep("run other commands (windows, options, /who, other plugins' commands) ", 3)
+  local offer = {}
+  for k, v in pairs(OFFER) do offer[k] = v end
+  offer.needs = { long, "short" }
+  card(view({}, {}, { offer = offer }))
+  check(contains(drawn, long), "a long needs line is drawn as one wrapped text")
+  check(contains(drawn, "short"), "a short needs line is drawn too")
+  check(circles == 2, "each needs line has its dot, not " .. circles)
+  reset()
+  local strong = {}
+  for k, v in pairs(OFFER) do strong[k] = v end
+  strong.caps, strong.strongCaps = { "short" }, { "strong one" }
+  card(view({}, {}, { offer = strong }))
+  check(contains(drawn, "strong one"), "a strong cap is drawn in gold, as its text")
+  check(circles == 1, "a strong cap has no dot; the ordinary cap has its dot, not " .. circles)
+end
+reset()
+do
+  -- an installed row: its check box is the row's height, so the row starts 5 (the frame padding) above the box's top
+  cursorY = 40
+  card(view({ { group = "installed", kind = "script", name = "alpha", version = "1.0", switchable = true, enabled = true } }))
+  check(contains(setY, 35), "the row starts 5 above the box's top (y 35 from the cursor at 40), not " .. table.concat(setY, ","))
+  cursorY = 0
+end
 
 return checks
