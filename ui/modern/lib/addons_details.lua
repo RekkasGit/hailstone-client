@@ -605,7 +605,7 @@ function D.Store(it, s, tab, key)
   permissionsBox("##addonpermissions", storePermissions(it), s, facts)
 end
 
-function D.OfferPane(o, s, key)
+function D.OfferPane(o, s, key, changed)
   clearBoxes(key)
   header(o, s, "offer")
   description(o.description, s)
@@ -615,6 +615,9 @@ function D.OfferPane(o, s, key)
     P.Faint(o.neededBy .. " names it: install it only if you want it too.")
   end
   if o.autoload then ui.TextWrapped("Starts automatically when enabled. Manage it on the Installed tab.") end
+  if changed then
+    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, "This changed since you looked: check it and press Install.")
+  end
   local facts = factsBox("##addonfacts", offerCells(o), s)
   local perms = permissionsBox("##addonpermissions", offerPermissions(o), s, facts)
   local hasOutside = str(o.key) == "" or str(o.bundled) ~= "" or o.older or str(o.blocked) ~= ""

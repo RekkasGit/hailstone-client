@@ -4,8 +4,10 @@
 --   Find        the store's add-ons (view.addons.store); a link to one from somewhere else goes in the footer
 --   Updates     newer versions and removal requests, in groups: "Ready", "Asks for more, needs your OK",
 --               "Needs a look"
--- An install card (view.addons.offer) takes the right pane on any tab. Nothing is installed until its Install is
--- pressed. Find servers (login.lua) draws the same card with M.Offer.
+-- An install card (view.addons.offer) takes the right pane on any tab. A Find Install whose look returns the item as
+-- it was shown installs in that same press without a card and the card stays on its tab; anything else shows a card,
+-- and nothing in a card is installed until its Install is pressed. Find servers (login.lua) draws the same card with
+-- M.Offer (its Install still shows the Installed tab).
 --
 --   local addons = dofile("lib/addons_screen.lua")
 --   addons.Card(view, s, bh)     the card's body; true when the link field was written (login.lua then redraws)
@@ -66,7 +68,11 @@ end
 local QUERY_MAX = 256    -- the search text's longest length
 local LINK_MAX = 400     -- the link field's longest length
 local QUEUE_WAIT = 60    -- frames the Update all queue waits for a row it sent to leave the ready group, then goes on
-local STORE_LOOK_TIP = "What it is and what it asks to do: nothing is installed yet"
+local STORE_LOOK_TIP = "Downloads and installs it. If it asks for more than shown here, you are asked first."
+local STORE_INSTALLING = "Installing..."
+local STORE_INSTALLED = "Installed"
+local STORE_CHANGED = "This changed since you looked: check it and press Install."
+local ONE_CLICK_IDLE = 3 -- frames with no offer and no look shown before a press is forgotten (the view lags one frame)
 local LINK_BUTTONS = { "Look", "Cancel" }
 local CLOSE = { "Close" }
 local HEADER_GAP = 12      -- the room between the server's name and Close in the header line
@@ -115,6 +121,10 @@ local st = {
   drawnFrame = nil,     -- the frame the card was last drawn in: a queue left over from a frame with no card ends
   boxH = {},            -- the details boxes' heights keyed by box id (addons_details.lua)
   detailKey = nil,      -- the picked item's key the box heights belong to
+  oneClick = nil,       -- a Find Install/Update whose look is under way: what the list showed, and its look state
+  installing = nil,     -- Find installs started here, by source, until each is installed or fails: { sawRow, sawBusy,
+                        -- statusError, name, kind }
+  changedKey = nil,     -- the offer key of a store offer that changed since the look: its card says so
 }
 
 -- Calls into the client (the add-on manager's keys, docs/addons.md). The client keeps only the last action of a frame,
@@ -130,6 +140,205 @@ local hays = setmetatable({}, { __mode = "k" })
 
 -- ---------------------------------------------------------------- data
 local function str(v) return v or "" end
+
+local function sameName(a, b) return str(a):lower() == str(b):lower() end
+
+local function statusErrorText(a)
+  local line = a and a.status
+  if line and line.error == true then return str(line.text) end
+  return ""
+end
+
+-- SemVer 2.0.0 precedence as core/version.cpp compares it, for whether a store offer is older than what was shown.
+local function allDigits(s) return s ~= "" and s:match("^%d+$") ~= nil end
+
+local function verNumber(s)
+  if not allDigits(s) or (#s > 1 and s:sub(1, 1) == "0") then return nil end
+  local n = tonumber(s)
+  if not n or n > 4294967295 then return nil end
+  return n
+end
+
+local function verIdentifier(s) return s ~= "" and s:match("^[%w%-]+$") ~= nil end
+
+local function parseVer(text)
+  text = str(text)
+  if text:sub(1, 1) == "v" or text:sub(1, 1) == "V" then text = text:sub(2) end
+  local plus = text:find("+", 1, true)
+  if plus then
+    local build = text:sub(plus + 1)
+    while true do
+      local dot = build:find(".", 1, true)
+      local field = dot and build:sub(1, dot - 1) or build
+      if not verIdentifier(field) then return nil end
+      if not dot then break end
+      build = build:sub(dot + 1)
+    end
+    text = text:sub(1, plus - 1)
+  end
+  local core, pre = text, nil
+  local dash = text:find("-", 1, true)
+  if dash then
+    core, pre = text:sub(1, dash - 1), text:sub(dash + 1)
+    if pre == "" then return nil end
+  end
+  local parts, pos = {}, 1
+  for i = 1, 2 do
+    local dot = core:find(".", pos, true)
+    if not dot then return nil end
+    parts[i] = verNumber(core:sub(pos, dot - 1))
+    if not parts[i] then return nil end
+    pos = dot + 1
+  end
+  local last = core:sub(pos)
+  if last:find(".", 1, true) then return nil end
+  parts[3] = verNumber(last)
+  if not parts[3] then return nil end
+  local pres = {}
+  if pre then
+    local rest = pre
+    while true do
+      local dot = rest:find(".", 1, true)
+      local field = dot and rest:sub(1, dot - 1) or rest
+      if not verIdentifier(field) or (allDigits(field) and not verNumber(field)) then return nil end
+      pres[#pres + 1] = field
+      if not dot then break end
+      rest = rest:sub(dot + 1)
+      if rest == "" then return nil end
+    end
+  end
+  return { major = parts[1], minor = parts[2], patch = parts[3], pre = pres }
+end
+
+local function compareVer(a, b)
+  for _, key in ipairs({ "major", "minor", "patch" }) do
+    if a[key] ~= b[key] then return a[key] < b[key] and -1 or 1 end
+  end
+  if #a.pre == 0 or #b.pre == 0 then
+    if #a.pre == #b.pre then return 0 end
+    return #a.pre == 0 and 1 or -1
+  end
+  for i = 1, math.min(#a.pre, #b.pre) do
+    local x, y = a.pre[i], b.pre[i]
+    local xn, yn = allDigits(x), allDigits(y)
+    if xn and yn then
+      if #x ~= #y then return #x < #y and -1 or 1 end
+      if x ~= y then return x < y and -1 or 1 end
+    elseif xn ~= yn then
+      return xn and -1 or 1
+    elseif x ~= y then
+      return x < y and -1 or 1
+    end
+  end
+  if #a.pre ~= #b.pre then return #a.pre < #b.pre and -1 or 1 end
+  return 0
+end
+
+-- A store need's text without the ending needs_text gives it ("." or " (optional)."), so it can be compared with the
+-- offer need's longer sentence (offer_needs), which starts with the same words then ":" or ",".
+local function needPrefix(text)
+  text = str(text)
+  local optional = " (optional)."
+  if #text >= #optional and text:sub(-#optional) == optional then
+    return text:sub(1, #text - #optional)
+  end
+  if text:sub(-1) == "." then return text:sub(1, #text - 1) end
+  return text
+end
+
+local function needMatches(shown, offered)
+  local base = needPrefix(shown)
+  if base == "" then return false end
+  local text = str(offered)
+  if text:sub(1, #base) ~= base then return false end
+  local after = text:sub(#base + 1, #base + 1)
+  return after == ":" or after == ","
+end
+
+-- No offer need may be one the seen item did not have (a dependency swapped for another, or one raised, does not match).
+local function needsAreSeen(seen, o)
+  local shown = seen.needs or {}
+  local offered = o.needs or {}
+  if #offered > #shown then return false end
+  local used = {}
+  for _, need in ipairs(offered) do
+    local found = false
+    for i, had in ipairs(shown) do
+      if not used[i] and needMatches(had, need) then
+        used[i], found = true, true
+        break
+      end
+    end
+    if not found then return false end
+  end
+  return true
+end
+
+local function offerHasNewCaps(seen, o)
+  for _, c in ipairs(o.caps or {}) do
+    if not (seen.caps and seen.caps[str(c)]) then return true end
+  end
+  return false
+end
+
+-- Whether a store offer is the add-on the list showed, unchanged in everything that matters: the same source (both
+-- are addon_source_text as the client writes them), name, kind, signature, start behaviour and permissions (no new
+-- ones), a version not older than the shown one, no blocked reason, host first or named-by, no needs the shown item
+-- did not have, and no bundled code the details did not show.
+local function sameAsSeen(seen, o)
+  if not seen or not o then return false end
+  if str(o.source) ~= str(seen.source) then return false end
+  if str(o.name) ~= str(seen.name) or str(o.kind) ~= str(seen.kind) then return false end
+  if str(o.blocked) ~= "" or str(o.hostFirst) ~= "" or str(o.neededBy) ~= "" then return false end
+  if o.older == true or str(o.bundled) ~= "" then return false end
+  if (o.autoload == true) ~= (seen.autoload == true) then return false end
+  if (str(o.key) ~= "") ~= (seen.signed == true) then return false end
+  if offerHasNewCaps(seen, o) then return false end
+  if not needsAreSeen(seen, o) then return false end
+  if str(o.version) ~= str(seen.version) then
+    local a, b = parseVer(o.version), parseVer(seen.version)
+    if not (a and b) or compareVer(a, b) < 0 then return false end
+  end
+  return true
+end
+
+-- Whether the changed offer's card should carry the gold "changed" line: only caps, signature, name or kind changed,
+-- and not when the card explains itself (blocked, host first, older, needs) or the change is not shown on that card.
+local function changedLineWanted(seen, o)
+  if str(o.blocked) ~= "" or str(o.hostFirst) ~= "" or o.older == true then return false end
+  if str(o.bundled) ~= "" or (o.autoload == true) ~= (seen.autoload == true) then return false end
+  if not needsAreSeen(seen, o) then return false end
+  if offerHasNewCaps(seen, o) then return true end
+  if (str(o.key) ~= "") ~= (seen.signed == true) then return true end
+  return str(o.name) ~= str(seen.name) or str(o.kind) ~= str(seen.kind)
+end
+
+local function offerSignature(o)
+  return "offer:" .. str(o.source) .. ":" .. str(o.name) .. ":" .. str(o.version)
+end
+
+local function seenOfStoreItem(it, a)
+  local caps, needs = {}, {}
+  for _, c in ipairs(it.caps or {}) do caps[str(c)] = true end
+  for i, text in ipairs(it.needs or {}) do needs[i] = str(text) end
+  return {
+    source = str(it.source), name = str(it.name), kind = str(it.kind), version = str(it.version),
+    caps = caps, signed = it.signed == true, needs = needs, autoload = it.autoload == true,
+    sawInspecting = false, idle = 0, matched = false, sent = false, offerKey = nil,
+    statusError = statusErrorText(a),
+  }
+end
+
+-- Remembers a Find install (Install, Update to or a card's Install), one entry per source, until its item state says
+-- it is there or the view says it failed.
+local function beginInstalling(a, source, name, kind)
+  local key = str(source)
+  st.installing = st.installing or {}
+  st.installing[key] = {
+    source = key, name = str(name), kind = str(kind), sawRow = false, sawBusy = false,
+    statusError = statusErrorText(a),
+  }
+end
 
 local function pendingRemoval(r)
   return str(r.removalReason) ~= "" and not r.removalKept
@@ -597,13 +806,14 @@ function M.Offer(o, s, bh)
 end
 
 -- The bar under the details: the main action, Cancel, the notes and GitHub. It wraps (barSlot).
-local function offerBar(o, s)
+local function offerBar(a, o, s)
   barFirst = true
   local label = installLabel(o)
   barSlot(label, s)
   if P.Primary(label, 0, 0, str(o.blocked) == "") then
-    LoginDo("addonInstall", o.older and "older" or nil)
-    st.pending = "installed"
+    if LoginDo("addonInstall", o.older and "older" or nil) then
+      beginInstalling(a, o.source, o.name, o.kind)
+    end
   end
   barSlot("Cancel", s)
   if ui.Button("Cancel") then LoginDo("addonCancel") end
@@ -617,19 +827,49 @@ local function offerBar(o, s)
   end
 end
 
--- The store item's bar: Install (its install card: nothing is installed until that card's Install), or Update to.
+-- The store item's bar: Install (in one press when the looked-at offer matches; otherwise its install card), Update to,
+-- Installing... while the look or install runs, or a disabled normal Installed button once it is there.
+local function installingStore(it)
+  local source = str(it.source)
+  local seen = st.oneClick
+  if seen and seen.source == source then return true end
+  local cur = st.installing
+  return cur ~= nil and cur[source] ~= nil
+end
+
+local function storeActionLabel(it)
+  if installingStore(it) then return STORE_INSTALLING end
+  if it.state == "install" then return "Install" end
+  if it.state == "update" then return "Update to " .. str(it.version) end
+  if it.state == "installed" then return STORE_INSTALLED end
+  return nil
+end
+
 local function storeBar(a, it, s)
   barFirst = true
-  local busy = a.inspecting == true or a.available ~= true
-  if it.state == "install" then
-    barSlot("Install", s)
-    if P.Primary("Install", 0, 0, not busy) then LoginDo("addonStoreLook", it.source) end
-    P.Tip(STORE_LOOK_TIP)
-  elseif it.state == "update" then
-    local label = "Update to " .. str(it.version)
+  local installing = installingStore(it)
+  local label = storeActionLabel(it)
+  if label then
     barSlot(label, s)
-    if P.Primary(label, 0, 0, not busy) then LoginDo("addonStoreLook", it.source) end
-    P.Tip("You have " .. str(it.installedVersion) .. ". " .. STORE_LOOK_TIP)
+    if label == STORE_INSTALLED then
+      ui.BeginDisabled(true)
+      ui.Button(STORE_INSTALLED)
+      ui.EndDisabled()
+    else
+      local busy = installing or a.inspecting == true or a.available ~= true
+      if P.Primary(label, 0, 0, not busy) then
+        if LoginDo("addonStoreLook", it.source) then
+          st.oneClick = seenOfStoreItem(it, a)
+        else
+          st.oneClick = nil
+        end
+      end
+      if it.state == "update" then
+        P.Tip("You have " .. str(it.installedVersion) .. ". " .. STORE_LOOK_TIP)
+      else
+        P.Tip(STORE_LOOK_TIP)
+      end
+    end
   end
   if str(it.notes) ~= "" then
     barSlot("Release notes", s)
@@ -722,11 +962,8 @@ local function offerLabels(o)
 end
 
 local function storeLabels(it)
-  if it.state == "install" then
-    addLabel("Install")
-  elseif it.state == "update" then
-    addLabel("Update to " .. str(it.version))
-  end
+  local label = storeActionLabel(it)
+  if label then addLabel(label) end
   if str(it.notes) ~= "" then addLabel("Release notes") end
 end
 
@@ -745,10 +982,21 @@ local function rowLabels(r)
   if removable(r) then addLabel("Remove") end
 end
 
+-- While a one-press Find install matches its offer, and until the client has taken it, the pane keeps drawing the
+-- store item rather than the offer card (no card flashes up between the press and the download row).
+local function hidesOffer(a)
+  local seen = st.oneClick
+  return a.offer ~= nil and seen ~= nil and seen.matched and str(a.offer.source) == seen.source
+end
+
+local function offerShown(a)
+  return a.offer ~= nil and not hidesOffer(a)
+end
+
 -- The labels of the pane's bar: the offer's when one waits (on any tab), else the picked item's.
 local function paneLabels(a, m)
   barCount = 0
-  if a.offer then return offerLabels(a.offer) end
+  if offerShown(a) then return offerLabels(a.offer) end
   local e = m.byKey[st.sel[m.tab] or ""]
   if not e then return end
   if m.tab == "find" then storeLabels(e.item) else rowLabels(e.item) end
@@ -776,7 +1024,7 @@ end
 
 -- The pane's bar, drawn: the offer's when one waits, else the picked item's.
 local function paneBar(view, a, m, s)
-  if a.offer then return offerBar(a.offer, s) end
+  if offerShown(a) then return offerBar(a, a.offer, s) end
   local e = m.byKey[st.sel[m.tab] or ""]
   if not e then return end
   if m.tab == "find" then storeBar(a, e.item, s) else rowBar(view, a, e.item, s) end
@@ -784,10 +1032,10 @@ end
 
 -- The pane's text, above the bar: the offer when one waits (on any tab), else the picked item, else a hint.
 local function paneText(a, m, s)
-  if a.offer then
+  if offerShown(a) then
     local o = a.offer
-    local key = "offer:" .. str(o.source) .. ":" .. str(o.name) .. ":" .. str(o.version)
-    D.OfferPane(o, s, key)
+    local key = offerSignature(o)
+    D.OfferPane(o, s, key, st.changedKey == key)
     return
   end
   local e = m.byKey[st.sel[m.tab] or ""]
@@ -1007,6 +1255,137 @@ local function browseStep(a)
   st.browseAsked = LoginDo("addonBrowse") == true
 end
 
+-- The one-press Find install: compare the offer that comes for the pressed item with what the list showed. A match
+-- waits for oneClickStep to send addonInstall; a mismatch forgets the press and lets the offer's card explain itself
+-- (with the changed line only for caps, signature, name or kind). The press is forgotten when another source's offer
+-- comes, when the look ends without an offer (inspecting was seen true and is now false), or when sendOneClick notes
+-- the client took it (the offer is gone).
+local function settleOneClick(a)
+  local seen = st.oneClick
+  if not seen then
+    if not a.offer then st.changedKey = nil end
+    return
+  end
+  local o = a.offer
+  if o then
+    if str(o.source) ~= seen.source then
+      st.oneClick, st.changedKey = nil, nil
+      return
+    end
+    if seen.sent then
+      if offerSignature(o) ~= seen.offerKey then st.oneClick, st.changedKey = nil, nil end
+      return
+    end
+    if sameAsSeen(seen, o) then
+      seen.matched = true
+      st.changedKey = nil
+      return
+    end
+    st.oneClick = nil
+    st.changedKey = changedLineWanted(seen, o) and offerSignature(o) or nil
+    return
+  end
+  st.changedKey = nil
+  if seen.sent then
+    st.oneClick = nil
+    return
+  end
+  -- A failed look puts an error on the status line without ever showing inspecting: a new error ends the press.
+  local err = statusErrorText(a)
+  if err ~= "" and err ~= seen.statusError and a.inspecting ~= true and a.moving ~= true then
+    st.oneClick = nil
+    return
+  end
+  if a.inspecting == true then
+    seen.sawInspecting, seen.idle = true, 0
+    return
+  end
+  if seen.sawInspecting then
+    st.oneClick = nil
+    return
+  end
+  -- A look can fail before the view shows it (the view is a frame behind): after a few empty frames it has ended.
+  seen.idle = seen.idle + 1
+  if seen.idle >= ONE_CLICK_IDLE then st.oneClick = nil end
+end
+
+-- Sends the one addonInstall of a matched press, once, in a frame with no other client call.
+local function oneClickStep(a)
+  local seen = st.oneClick
+  if not seen or not seen.matched or seen.sent or not a.offer or st.acted then return end
+  if LoginDo("addonInstall") then
+    seen.sent, seen.offerKey = true, offerSignature(a.offer)
+    beginInstalling(a, seen.source, seen.name, seen.kind)
+  end
+end
+
+local function storeItemOf(a, source)
+  for _, it in ipairs(a.store or {}) do
+    if str(it.source) == source then return it end
+  end
+  return nil
+end
+
+local function installedRowOf(a, p)
+  for _, r in ipairs(a.rows or {}) do
+    if r.group == "installed" and sameName(r.name, p.name) then return r end
+  end
+  return nil
+end
+
+-- Ends each Find Installing... state once its item is there, or when its install fails: its row failed or went away
+-- after it was shown, or a new error on the status line with nothing busy (only for an entry whose row was already
+-- shown, so one add-on's error cannot end another that has no row yet). No timer: the view's row and a.moving say
+-- when it is over.
+local function settleInstalling(a)
+  local all = st.installing
+  if not all then return end
+  local err = statusErrorText(a)
+  local count = 0
+  for _ in pairs(all) do count = count + 1 end
+  for source, p in pairs(all) do
+    local done = false
+    local it = storeItemOf(a, source)
+    if it and str(it.state) == "installed" and a.moving ~= true then
+      done = true
+    else
+      local row = installedRowOf(a, p)
+      local state = row and str(row.state) or ""
+      local rowBusy = state == "downloading" or state == "ready"
+      if rowBusy then p.sawBusy = true end
+      local hadRow = p.sawRow
+      if row then
+        p.sawRow = true
+        if hadRow and state == "failed" then
+          done = true
+        elseif p.sawBusy and state ~= "failed" and not rowBusy and a.moving ~= true then
+          done = true
+        end
+      elseif p.sawRow then
+        done = true
+      end
+      if not done then
+        if err ~= "" and err ~= p.statusError then
+          if (hadRow or count == 1) and a.moving ~= true and a.inspecting ~= true and not rowBusy then
+            done = true
+          else
+            p.statusError = err
+          end
+        end
+      end
+      if not done then
+        if not it and not rowBusy and a.moving ~= true then
+          done = true
+        elseif not row and a.offer == nil and a.moving ~= true and a.inspecting ~= true then
+          done = true
+        end
+      end
+    end
+    if done then all[source] = nil end
+  end
+  if next(all) == nil then st.installing = nil end
+end
+
 -- The left pane: the search and kind filter, the list, and on Updates the Update all button under the list.
 local function leftPane(view, a, sum, m, s, lh, w, h)
   ui.BeginChild("##addonleft", w, h, false)
@@ -1032,10 +1411,16 @@ function M.Card(view, s, bh)
   local a = view.addons
   cardScale = s
   st.acted = false
-  -- A queue left from a frame in which the card was not drawn (it was closed) does not resume without a new press.
+  -- A queue or a one-press look left from a frame in which the card was not drawn (it was closed) does not resume
+  -- without a new press.
   local frame = ui.GetFrameCount()
-  if st.drawnFrame and frame - st.drawnFrame > 1 then st.queue = nil end
+  if st.drawnFrame and frame - st.drawnFrame > 1 then
+    st.queue = nil
+    st.oneClick, st.changedKey = nil, nil
+  end
   st.drawnFrame = frame
+  settleOneClick(a)
+  settleInstalling(a)
   applyTest()
   headerLine(a, s)
   currentModel(a)
@@ -1062,6 +1447,7 @@ function M.Card(view, s, bh)
   questions(s)
   browseStep(a)
   queueStep(view, a)
+  oneClickStep(a)
   return wrote
 end
 
@@ -1076,7 +1462,7 @@ end
 M.internals = {
   state = st, summarize = summarize, buildModel = buildModel, currentModel = currentModel,
   updateGroup = updateGroup, switchKey = switchKey, kindColor = kindColor, fitRoom = fitRoom,
-  statusOf = D.statusOf,
+  statusOf = D.statusOf, sameAsSeen = sameAsSeen,
 }
 
 return M

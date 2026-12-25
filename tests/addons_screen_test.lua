@@ -1,10 +1,10 @@
 -- The modern add-on card (ui/modern/lib/addons_screen.lua) run over a stand-in `ui`, `hs` and pregame lib: no drawing.
 -- What is checked: the list's groups and tabs, the search and kind filter, Update all (ready rows only, one name a
--- frame, waiting for the row it sent), Needs a look (blocked, failed and removal rows), Try again, that Install comes
--- only from a press on an offer, the Remove and switch questions, the switch keys, the card's size on a narrow or short
--- screen, the status label, the facts and permissions boxes, the header's long texts and short name, that pushes,
--- begins and text wraps balance on every path, and that missing contract fields do not break the card. Each check
--- counts; a failed one stops the script.
+-- frame, waiting for the row it sent), Needs a look (blocked, failed and removal rows), Try again, that nothing
+-- installs without a press and a Find Install installs in one press only when the looked-at offer matches, the
+-- Remove and switch questions, the switch keys, the card's size on a narrow or short screen, the status label, the
+-- facts and permissions boxes, the header's long texts and short name, that pushes, begins and text wraps balance on
+-- every path, and that missing contract fields do not break the card. Each check counts; a failed one stops the script.
 CLIENT_ROOT = CLIENT_ROOT or (arg and arg[1]) or "."
 local base = CLIENT_ROOT .. "/ui/modern/"
 local real_dofile = dofile
@@ -16,11 +16,13 @@ local function check(value, why) checks = checks + 1; assert(value, why) end
 local function enum() return setmetatable({}, { __index = function() return 0 end }) end
 local noop = function() end
 local pressed, pushes, selectKey, switchResult, calls = nil, {}, nil, nil, {}
+local primaryCalls = {}      -- every P.Primary call of the last card: { label, enabled }
 local frameCall = nil        -- the last LoginDo of a frame: the client keeps only that one (client_app_ui.cpp)
 local drawn = {}             -- the texts the card draws (T.Text, ui.TextWrapped)
 local circles = 0            -- the bullet dots the card draws (ui.DrawCircleFilled)
 local setY = {}              -- the y of each ui.SetCursorPos
 local events = {}            -- the buttons and tab bars of the last frame, in drawing order
+local buttons = {}           -- every ui.Button of the last card: { label, disabled }
 local childH = {}            -- the height each child was begun with
 local depth = {}             -- open pushes, begins and wraps per kind; all 0 after a card
 local winW, winH, ioH = 960, 900, 900
@@ -135,7 +137,11 @@ ui = setmetatable({
   GetWindowSize = function() return winW, winH end,
   GetWindowPos = function() return 0, 0 end,
   GetFrameCount = function() return frameNo end,
-  Button = function(label) events[#events + 1] = "button:" .. label; return pressed ~= nil and label == pressed end,
+  Button = function(label)
+    events[#events + 1] = "button:" .. label
+    buttons[#buttons + 1] = { label = label, disabled = (depth.disabled or 0) > 0 }
+    return pressed ~= nil and label == pressed
+  end,
   Selectable = function(_, _, _, w, h)
     selectables = selectables + 1
     selectableRects[#selectableRects + 1] = {
@@ -254,7 +260,10 @@ local P = {
   Tip = function(text) if text and text ~= "" then tips[#tips + 1] = text end end,
   Status = noop, Spinner = noop, AlignRight = noop,
   ButtonsWidth = function(labels) return 100 * #labels end,
-  Primary = function(label, _, _, enabled) return enabled and ui.Button(label) end,
+  Primary = function(label, _, _, enabled)
+    primaryCalls[#primaryCalls + 1] = { label = label, enabled = enabled }
+    return enabled and ui.Button(label)
+  end,
   Danger = function(label, _, _, enabled) return enabled and ui.Button(label) end,
   Row = function() return ui.Selectable(), false, 0, 0, 200, 30 end,
   Confirm = function(id, question, note, action)
@@ -293,7 +302,10 @@ local function reset()
   st.pending, st.ask, st.askOpen, st.removeAsk, st.removeName = nil, nil, false, false, nil
   st.removeKey, st.removeManual, st.removeWarning = nil, false, ""
   st.queue, st.acted, st.link, st.browseAsked, st.drawnFrame = nil, false, false, false, nil
+  st.oneClick, st.installing, st.changedKey = nil, nil, nil
   st.boxH, st.detailKey = {}, nil
+  primaryCalls = {}
+  buttons = {}
   frameNo = 0
 end
 
@@ -342,7 +354,7 @@ end
 
 -- One frame of the card. The client keeps only the last LoginDo of a frame, so only that one is recorded.
 local function card(v)
-  frameCall, events = nil, {}
+  frameCall, events, primaryCalls, buttons = nil, {}, {}, {}
   frameNo = frameNo + 1
   local r = addons.Card(v, 1, 30)
   if frameCall then calls[#calls + 1] = frameCall end
@@ -387,6 +399,38 @@ end
 
 local OFFER = { name = "autoloot", version = "1.2", kind = "script", source = "owner/autoloot", caps = {},
   needs = {}, key = "", blocked = "", notes = "", page = "" }
+
+local STORE_CHANGED = "This changed since you looked: check it and press Install."
+local STORE_TIP = "Downloads and installs it. If it asks for more than shown here, you are asked first."
+local INSTALLING = "Installing..."
+local ONE_CLICK_EMPTY_FRAMES = 3 -- the screen's ONE_CLICK_IDLE: empty frames before a press is forgotten
+
+local function storeItem(extra)
+  local it = { source = "owner/autoloot", name = "autoloot", kind = "script", state = "install", version = "1.2",
+    description = "loots", author = "Ann", worlds = "", caps = {}, strongCaps = {}, needs = {}, signed = false,
+    autoload = false, notes = "", installedVersion = "" }
+  for k, v in pairs(extra or {}) do it[k] = v end
+  return it
+end
+
+local function makeOffer(extra)
+  local o = { name = "autoloot", version = "1.2", kind = "script", source = "owner/autoloot", caps = {},
+    strongCaps = {}, needs = {}, key = "", blocked = "", notes = "", page = "", description = "loots", author = "Ann",
+    title = "", installedVersion = "", older = false, autoload = false, bundled = "", neededBy = "",
+    neededByServer = false, hostFirst = "" }
+  for k, v in pairs(extra or {}) do o[k] = v end
+  return o
+end
+
+local function primaryCall(label)
+  for _, c in ipairs(primaryCalls) do if c.label == label then return c end end
+  return nil
+end
+
+local function buttonState(label)
+  for i = #buttons, 1, -1 do if buttons[i].label == label then return buttons[i] end end
+  return nil
+end
 
 -- ---------------------------------------------------------------- groups and tabs
 reset()
@@ -596,25 +640,570 @@ end
 -- ---------------------------------------------------------------- Install only after a press on an offer
 reset()
 do
-  card(view({}, {}, { offer = OFFER }))
+  local store = { storeItem({ source = "owner/other", name = "other" }) }
+  st.tab, st.sel.find = "find", "store:owner/other"
+  card(view({}, store, { offer = OFFER }))
   check(not hasCall("addonInstall"), "the offer alone installs nothing")
   pressed = "Install"
-  card(view({}, {}, { offer = OFFER }))
+  card(view({}, store, { offer = OFFER }))
   pressed = nil
   check(hasCall("addonInstall"), "Install on the offer calls addonInstall")
-  check(st.pending == "installed", "after Install the Installed tab is shown next")
+  check(st.pending == nil, "Install on an offer in this screen no longer switches tab")
+  check(st.tab == "find" and st.sel.find == "store:owner/other", "the tab and picked add-on stay after a card's Install")
+  check(st.installing ~= nil and st.installing[OFFER.source] ~= nil, "the card's Install marks the Find item installing")
 end
 reset()
 do
-  -- a store item: Install asks for its look first (the install card), never installs
-  local store = { { source = "owner/autoloot", name = "autoloot", kind = "script", state = "install", version = "1.2",
-    description = "", author = "", worlds = "", caps = {}, needs = {} } }
+  -- a store item: Install asks for its look first (the install card, or one-press install when unchanged)
+  local store = { storeItem() }
   st.tab = "find"
   pressed = "Install"
   card(view({}, store))
   pressed = nil
   check(hasCall("addonStoreLook", "owner/autoloot"), "Install on a store item looks first")
-  check(not hasCall("addonInstall"), "a store item never installs directly")
+  check(not hasCall("addonInstall"), "the press alone sends no addonInstall")
+  check(st.oneClick ~= nil and st.oneClick.source == "owner/autoloot", "the press remembers what the list showed")
+  check(contains(tips, STORE_TIP), "Install's tooltip says it downloads and installs")
+end
+
+-- ---------------------------------------------------------------- Find one-press install
+-- Presses Install (or Update to) on a store item, then draws one frame while the look runs.
+local function pressStore(item, extra)
+  reset()
+  local store = { item }
+  st.tab = "find"
+  local p = item.state == "update" and ("Update to " .. item.version) or "Install"
+  pressed = p
+  card(view({}, store))
+  pressed = nil
+  check(hasCall("addonStoreLook", item.source), "the press sends addonStoreLook")
+  check(#called("addonStoreLook") == 1, "exactly one addonStoreLook")
+  check(st.oneClick ~= nil, "the press remembers the shown item")
+  card(view({}, store, extra or { inspecting = true }))
+  return store
+end
+
+-- A match installs once, in the same press, with the offer card hidden and no flash.
+reset()
+do
+  local store = pressStore(storeItem())
+  local offer = makeOffer()
+  for i = 1, 10 do
+    resetDraw()
+    card(view({}, store, { offer = offer }))
+    check(not contains(events, "button:Cancel"), "no Cancel in matching frame " .. i)
+    check(not contains(drawn, "It asks to:"), "the offer card is not drawn in matching frame " .. i)
+    local inst = primaryCall(INSTALLING)
+    check(inst ~= nil and inst.enabled == false, "the pane's button says Installing... and is disabled in matching frame " .. i)
+    check(#called("addonInstall") == 1, "exactly one addonInstall after matching frame " .. i)
+    if i == 1 then
+      check(hasCall("addonInstall"), "a matching offer sends addonInstall in that same frame")
+      check(st.pending == nil, "a one-press install does not switch tabs")
+      check(st.oneClick ~= nil and st.oneClick.sent == true, "the press waits for the client to take the offer")
+    end
+  end
+  -- the client takes the offer: the offer goes, the press is forgotten, and the button keeps Installing...
+  local rows = { { group = "installed", kind = "script", name = "autoloot", version = "1.2", state = "Downloading" } }
+  card(view(rows, store))
+  check(st.oneClick == nil, "the press is forgotten once the offer is gone")
+  check(st.tab == "find", "the screen stays on Find")
+  check(st.installing ~= nil, "the download keeps the item installing")
+  local inst = primaryCall(INSTALLING)
+  check(inst ~= nil and inst.enabled == false, "after the offer the button still says Installing... and is disabled")
+  check(not contains(events, "button:Cancel"), "the taken offer shows no card")
+end
+
+-- The look runs: the pane keeps the item, Installing... disabled, and barHeight uses the same label.
+reset()
+do
+  local item = storeItem({ notes = "https://example.invalid/notes", caps = { "read" } })
+  local store = { item }
+  st.tab = "find"
+  pressed = "Install"
+  card(view({}, store))
+  pressed = nil
+  local oldCalc = ui.CalcTextSize
+  ui.CalcTextSize = function(text) return textWidth(text, P.T.font.normal), 14 end
+  availW = 200
+  resetDraw()
+  card(view({}, store, { inspecting = true }))
+  ui.CalcTextSize = oldCalc
+  availW = 400
+  check(contains(drawn, "What it may do") and not contains(drawn, "It asks to:"),
+    "while the look runs the pane shows the store item, not the card")
+  check(not contains(drawn, "Cancel") and not contains(events, "button:Cancel"), "no Cancel while the look runs")
+  local inst = primaryCall(INSTALLING)
+  check(inst ~= nil and inst.enabled == false, "the button reads Installing... and is disabled while the look runs")
+  check(primaryCall("Install") == nil, "the Install label is gone while the look runs")
+  -- at 200 wide, Installing... + Release notes wraps to two lines (24 + 7 + 24); Install would fit one line (24)
+  check(childH["##addonbar"] == 55, "barHeight measures Installing... and Release notes, not " .. tostring(childH["##addonbar"]))
+end
+
+-- Each change from the shown item opens the card, sends nothing, and shows the changed line only where it should.
+reset()
+do
+  local function mismatch(name, seenExtra, offerExtra, changed)
+    local store = pressStore(storeItem(seenExtra))
+    local offer = makeOffer(offerExtra)
+    resetDraw()
+    card(view({}, store, { offer = offer }))
+    check(not hasCall("addonInstall"), name .. ": no addonInstall")
+    check(contains(events, "button:Cancel"), name .. ": the install card is shown")
+    check(st.oneClick == nil, name .. ": the press is forgotten")
+    local line = textIndex(STORE_CHANGED)
+    check((line ~= nil) == (changed == true), name .. ": changed line " .. (changed and "shown" or "not shown"))
+    if changed then
+      check(coloredWith(STORE_CHANGED, "gold"), name .. ": the changed line is C.gold")
+      local ver = textIndex("Version")
+      check(ver ~= nil and line < ver, name .. ": the changed line sits above the boxes")
+    end
+  end
+  mismatch("caps added", { caps = { "read" } }, { caps = { "read", "net" } }, true)
+  mismatch("signed yes to no", { signed = true }, { key = "" }, true)
+  mismatch("signed no to yes", { signed = false }, { key = "KEY" }, true)
+  mismatch("name changed", nil, { name = "autoloot2" }, true)
+  mismatch("kind changed", nil, { kind = "plugin" }, true)
+  mismatch("version older", { version = "1.2.0" }, { version = "1.1.0" }, false)
+  mismatch("older flag", nil, { older = true }, false)
+  mismatch("blocked", nil, { blocked = "needs a newer Hailstone" }, false)
+  mismatch("hostFirst", nil, { hostFirst = "hsmono" }, false)
+  mismatch("neededBy", nil, { neededBy = "other" }, false)
+  mismatch("needs added", { needs = { "Needs dep 1.0 or later." } },
+    { needs = { "Needs dep 1.0 or later: installed.", "Needs two 1.0 or later: installed." } }, false)
+  mismatch("needs swapped", { needs = { "Needs dep 1.0 or later." } },
+    { needs = { "Needs other 1.0 or later: installed." } }, false)
+  mismatch("needs raised", { needs = { "Needs dep 1.0 or later." } },
+    { needs = { "Needs dep 2.0 or later: installed." } }, false)
+  mismatch("needs optional to required", { needs = { "Can use dep (optional)." } },
+    { needs = { "Needs dep: installed." } }, false)
+  mismatch("bundled", nil, { bundled = "It brings code of its own, which it loads itself: runtime (native libraries)." }, false)
+  mismatch("autoload differs", nil, { autoload = true }, false)
+  mismatch("other source", nil, { source = "owner/other" }, false)
+end
+
+-- Fewer caps and a newer version with the same caps install; so do matching signed and same-count needs.
+reset()
+do
+  local store = pressStore(storeItem({ caps = { "read", "net" }, version = "1.2.0", signed = true,
+    needs = { "Needs dep 1.0 or later." } }))
+  local offer = makeOffer({ caps = { "read" }, version = "1.3.0", key = "KEY",
+    needs = { "Needs dep 1.0 or later: installed." } })
+  card(view({}, store, { offer = offer }))
+  check(hasCall("addonInstall"), "fewer caps and a newer version with the same or fewer caps install")
+  check(not contains(events, "button:Cancel"), "the matched offer shows no card")
+  reset()
+  store = pressStore(storeItem({ needs = { "Can use dep (optional)." } }))
+  card(view({}, store, { offer = makeOffer({ needs = { "Can use dep: offered after this one, from owner/dep. It is optional." } }) }))
+  check(hasCall("addonInstall"), "an optional need with the same words matches")
+end
+
+-- Version order: releases over pre-releases, later pre-releases, and unparsable versions equal only as text.
+reset()
+do
+  local function installs(seenVer, offerVer)
+    local store = pressStore(storeItem({ version = seenVer }))
+    card(view({}, store, { offer = makeOffer({ version = offerVer }) }))
+    return hasCall("addonInstall")
+  end
+  check(installs("1.3.0-rc.1", "1.3.0"), "a release installs over its pre-release")
+  check(installs("1.3.0-rc.1", "1.3.0-rc.2"), "a later pre-release installs")
+  check(not installs("1.3.0", "1.3.0-rc.1"), "a pre-release is older than its release")
+  check(installs("dev", "dev"), "an unparsable version equal as text matches")
+  check(not installs("dev", "other"), "an unparsable changed version does not match")
+end
+
+-- Update to <version> is one press too, with its tooltip.
+reset()
+do
+  local item = storeItem({ state = "update", version = "1.3", installedVersion = "1.2" })
+  local store = { item }
+  st.tab = "find"
+  pressed = "Update to 1.3"
+  card(view({}, store))
+  pressed = nil
+  check(hasCall("addonStoreLook", item.source), "Update to looks first")
+  check(contains(tips, "You have 1.2. " .. STORE_TIP), "Update's tooltip starts with the installed version")
+  card(view({}, store, { inspecting = true }))
+  card(view({}, store, { offer = makeOffer({ version = "1.3", installedVersion = "1.2" }) }))
+  check(hasCall("addonInstall"), "Update to installs in one press when the offer matches")
+end
+
+-- The look ends without an offer, then a later pasted link to the same source: nothing installs by itself.
+reset()
+do
+  local item = storeItem()
+  local store = { item }
+  st.tab = "find"
+  pressed = "Install"
+  card(view({}, store))
+  pressed = nil
+  card(view({}, store, { inspecting = true }))
+  card(view({}, store, { inspecting = false }))
+  check(st.oneClick == nil, "a look that ended without an offer forgets the press")
+  for _ = 1, 3 do card(view({}, store, { offer = makeOffer() })) end
+  check(not hasCall("addonInstall"), "a later offer of the same source is not installed by itself")
+  check(contains(events, "button:Cancel"), "it shows its install card")
+end
+
+-- Closed and reopened: the press is gone and a waiting offer shows as a normal card.
+reset()
+do
+  local store = pressStore(storeItem())
+  frameNo = frameNo + 3 -- the card was closed for a few frames
+  resetDraw()
+  card(view({}, store, { offer = makeOffer() }))
+  check(st.oneClick == nil, "a frame without the card forgets the press")
+  check(not hasCall("addonInstall"), "a waiting offer after a reopen installs nothing")
+  check(contains(events, "button:Cancel"), "a waiting offer after a reopen shows the normal card")
+end
+
+-- A look that ends without the view ever showing inspecting is forgotten after a few empty frames.
+reset()
+do
+  local store = { storeItem() }
+  st.tab = "find"
+  pressed = "Install"
+  card(view({}, store))
+  pressed = nil
+  check(st.oneClick ~= nil, "the press is remembered")
+  for i = 1, ONE_CLICK_EMPTY_FRAMES do
+    card(view({}, store, { inspecting = false }))
+    if i < ONE_CLICK_EMPTY_FRAMES then
+      check(st.oneClick ~= nil, "still waiting for the view to show the look on empty frame " .. i)
+      check(primaryCall(INSTALLING) ~= nil, "the button still says Installing... on empty frame " .. i)
+    end
+  end
+  check(st.oneClick == nil, "an empty look that never showed inspecting is forgotten")
+  local inst = primaryCall("Install")
+  check(inst ~= nil and inst.enabled == true, "the button is Install again once the look is forgotten")
+  card(view({}, store, { offer = makeOffer() }))
+  check(not hasCall("addonInstall"), "a later offer of the same source is not installed by itself")
+  check(contains(events, "button:Cancel"), "the later offer shows its normal card")
+end
+
+-- One action a frame: another call this frame makes addonInstall wait for the next.
+reset()
+do
+  local store = pressStore(storeItem())
+  local offer = makeOffer()
+  pressed = "Refresh the list"
+  card(view({}, store, { offer = offer }))
+  pressed = nil
+  check(hasCall("addonBrowse") and not hasCall("addonInstall"), "another call this frame wins; addonInstall waits")
+  check(st.oneClick ~= nil and st.oneClick.sent ~= true, "the press waits for a frame without an action")
+  card(view({}, store, { offer = offer }))
+  check(hasCall("addonInstall"), "addonInstall goes in the next frame without another call")
+end
+
+-- A dependency's card after it is not installed by itself.
+reset()
+do
+  local store = pressStore(storeItem())
+  card(view({}, store, { offer = makeOffer() }))
+  check(#called("addonInstall") == 1, "the pressed add-on installed once")
+  local dep = makeOffer({ name = "dep", source = "owner/dep", description = "a dependency" })
+  for _ = 1, 5 do
+    resetDraw()
+    card(view({}, store, { offer = dep }))
+    check(contains(events, "button:Cancel"), "the dependency's card is shown")
+    check(not contains(drawn, STORE_CHANGED), "the dependency's card has no changed line")
+  end
+  check(#called("addonInstall") == 1, "the dependency is never installed by itself")
+end
+
+-- ---------------------------------------------------------------- Round 2: stay on Find, Installing... until installed, grey Installed
+-- No jump after a one-press install: on Find the tab and picked store item stay over the frames until installed.
+reset()
+do
+  local store = { storeItem({ caps = { "read" } }) }
+  st.tab, st.sel.find = "find", "store:owner/autoloot"
+  pressed = "Install"
+  card(view({}, store))
+  pressed = nil
+  check(st.tab == "find" and st.sel.find == "store:owner/autoloot", "the tab and picked item stay after the press")
+  card(view({}, store, { inspecting = true }))
+  check(st.tab == "find" and st.sel.find == "store:owner/autoloot", "the tab and picked item stay while the look runs")
+  local offer = makeOffer()
+  for _ = 1, 3 do
+    card(view({}, store, { offer = offer }))
+    check(st.tab == "find" and st.sel.find == "store:owner/autoloot", "the tab and picked item stay with the offer")
+  end
+  local row = { group = "installed", kind = "script", name = "autoloot", state = "downloading" }
+  card(view({ row }, store))
+  check(st.tab == "find" and st.sel.find == "store:owner/autoloot", "the tab and picked item stay while it downloads")
+  row.state = "ready"
+  card(view({ row }, store, { moving = true }))
+  check(st.tab == "find" and st.sel.find == "store:owner/autoloot", "the tab and picked item stay while files move")
+  row.state = "uptodate"
+  card(view({ row }, { storeItem({ caps = { "read" }, state = "installed" }) }))
+  check(st.tab == "find" and st.sel.find == "store:owner/autoloot", "the tab and picked item stay until installed")
+end
+
+-- No jump after a card's Install, on each tab, over the frames until installed; the picked item returns after the card.
+for _, tab in ipairs({ "installed", "find", "updates" }) do
+  reset()
+  local other = { group = "installed", kind = "script", name = "other", version = "1.0", canUpdate = true,
+    newVersion = "2.0", switchable = true, enabled = true }
+  local newRow = { group = "installed", kind = "script", name = "autoloot", state = "downloading" }
+  local store = { storeItem({ caps = { "read" } }) }
+  local selKey = tab == "find" and "store:owner/autoloot" or "installed:script:other"
+  st.tab, st.sel[tab] = tab, selKey
+  local offer = makeOffer({ description = "offer card" })
+  card(view({ other, newRow }, store, { offer = offer }))
+  check(st.tab == tab and st.sel[tab] == selKey, tab .. ": tab and picked key before Install on the card")
+  pressed = "Install"
+  card(view({ other, newRow }, store, { offer = offer }))
+  pressed = nil
+  check(hasCall("addonInstall"), tab .. ": Install on the card sends addonInstall")
+  check(st.pending == nil and st.tab == tab and st.sel[tab] == selKey,
+    tab .. ": no jump after Install on the card")
+  check(st.installing ~= nil, tab .. ": the card's Install marks it installing")
+  resetDraw()
+  card(view({ other, newRow }, store))
+  check(st.tab == tab and st.sel[tab] == selKey, tab .. ": tab and picked key stay after the card goes")
+  if tab == "find" then
+    check(contains(drawn, "loots") and not contains(drawn, "offer card"),
+      "the pane shows the picked store item again after the card")
+  end
+  check(st.installing ~= nil, tab .. ": downloading keeps it installing")
+  newRow.state = "ready"
+  card(view({ other, newRow }, store, { moving = true }))
+  check(st.tab == tab and st.sel[tab] == selKey and st.installing ~= nil,
+    tab .. ": moving keeps the tab, picked key and installing")
+  newRow.state = "uptodate"
+  card(view({ other, newRow }, { storeItem({ caps = { "read" }, state = "installed" }) }))
+  check(st.tab == tab and st.sel[tab] == selKey, tab .. ": tab and picked key stay until installed")
+  check(st.installing == nil, tab .. ": installing ends when the item state is installed")
+end
+
+-- M.Offer (Find servers' card) still shows the Installed tab.
+reset()
+pressed = "Install"
+addons.Offer(OFFER, 1, 0)
+pressed = nil
+check(frameCall ~= nil and frameCall[1] == "addonInstall", "Find servers' card Install still sends addonInstall")
+check(st.pending == "installed", "M.Offer still sets the Installed tab next")
+check(st.installing == nil, "M.Offer does not mark a Find store item installing")
+
+-- The button label over Install / Update to, Installing... (look, download, moving), then a grey Installed.
+for _, case in ipairs({
+  { name = "Install", item = storeItem(), click = "Install", offer = makeOffer() },
+  { name = "Update to", item = storeItem({ state = "update", version = "1.3.0", installedVersion = "1.2.0" }),
+    click = "Update to 1.3.0", offer = makeOffer({ version = "1.3.0", installedVersion = "1.2.0" }) },
+}) do
+  reset()
+  local store = { case.item }
+  st.tab, st.sel.find = "find", "store:" .. case.item.source
+  card(view({}, store))
+  local first = primaryCall(case.click)
+  check(first ~= nil and first.enabled == true, case.name .. ": the first button is " .. case.click)
+  pressed = case.click
+  card(view({}, store))
+  pressed = nil
+  card(view({}, store, { inspecting = true }))
+  local inst = primaryCall(INSTALLING)
+  check(inst ~= nil and inst.enabled == false, case.name .. ": the look shows Installing... disabled")
+  card(view({}, store, { offer = case.offer }))
+  check(hasCall("addonInstall"), case.name .. ": the matching offer installs")
+  inst = primaryCall(INSTALLING)
+  check(inst ~= nil and inst.enabled == false, case.name .. ": the matching frame shows Installing... disabled")
+  local row = { group = "installed", kind = "script", name = "autoloot", state = "downloading" }
+  card(view({ row }, store))
+  inst = primaryCall(INSTALLING)
+  check(inst ~= nil and inst.enabled == false, case.name .. ": downloading shows Installing... disabled")
+  row.state = "ready"
+  card(view({ row }, store, { moving = true }))
+  inst = primaryCall(INSTALLING)
+  check(inst ~= nil and inst.enabled == false, case.name .. ": moving files shows Installing... disabled")
+  row.state = "uptodate"
+  resetDraw()
+  card(view({ row }, { storeItem({ state = "installed", version = case.offer.version }) }))
+  check(st.installing == nil, case.name .. ": done once the item state is installed")
+  check(primaryCall(INSTALLING) == nil and primaryCall("Install") == nil and primaryCall("Installed") == nil,
+    case.name .. ": no primary button after it is installed")
+  local b = buttonState("Installed")
+  check(b ~= nil and b.disabled == true, case.name .. ": the bar shows a disabled normal Installed button")
+  check(contains(drawn, "Installed"), case.name .. ": the status label at the top right stays")
+end
+
+-- A failed look gives Install back (a new status error with nothing busy, no inspecting).
+reset()
+do
+  local store = { storeItem() }
+  st.tab, st.sel.find = "find", "store:owner/autoloot"
+  pressed = "Install"
+  card(view({}, store))
+  pressed = nil
+  check(st.oneClick ~= nil, "the press is remembered")
+  resetDraw()
+  card(view({}, store, { inspecting = false, status = { text = "owner/autoloot: cannot reach github.com", error = true } }))
+  check(st.oneClick == nil and st.installing == nil, "a failed look forgets the press and installs nothing")
+  local inst = primaryCall("Install")
+  check(inst ~= nil and inst.enabled == true, "a failed look gives Install back")
+end
+
+-- A failed download gives Install back: the row says failed, or goes away after it was shown, or a status error.
+reset()
+do
+  local function failedAfterRequest(v, why)
+    reset()
+    local store = { storeItem() }
+    st.tab, st.sel.find = "find", "store:owner/autoloot"
+    pressed = "Install"
+    card(view({}, store))
+    pressed = nil
+    card(view({}, store, { inspecting = true }))
+    card(view({}, store, { offer = makeOffer() }))
+    check(hasCall("addonInstall"), why .. ": the install starts")
+    local row = { group = "installed", kind = "script", name = "autoloot", state = "downloading" }
+    card(view({ row }, store))
+    check(primaryCall(INSTALLING) ~= nil, why .. ": downloading shows Installing...")
+    resetDraw()
+    card(v(row, store))
+    check(st.installing == nil, why .. ": the failed install ends Installing...")
+    local inst = primaryCall("Install")
+    check(inst ~= nil and inst.enabled == true, why .. ": the button is Install again")
+  end
+  failedAfterRequest(function(row, store)
+    row.state = "failed"
+    return view({ row }, store, { status = { text = "autoloot was not installed: the package does not match", error = true } })
+  end, "row failed")
+  failedAfterRequest(function(row, store)
+    row.state = "failed"
+    return view({ row }, store)
+  end, "row failed without error")
+  failedAfterRequest(function()
+    return view({}, { storeItem() })
+  end, "row gone after it was there")
+  failedAfterRequest(function()
+    return view({}, { storeItem() }, { status = { text = "autoloot was not installed: no", error = true } })
+  end, "status error with nothing busy")
+end
+
+-- Two installs at once: A stays Installing... while B starts and fails; each one ends on its own.
+reset()
+do
+  local a = storeItem({ source = "owner/a", name = "a", description = "first add-on" })
+  local b = storeItem({ source = "owner/b", name = "b", description = "second add-on" })
+  local store = { a, b }
+  st.tab, st.sel.find = "find", "store:owner/a"
+  -- start A and let the client take its offer (A downloading)
+  pressed = "Install"
+  card(view({}, store))
+  pressed = nil
+  card(view({}, store, { inspecting = true }))
+  card(view({}, store, { offer = makeOffer({ source = "owner/a", name = "a" }) }))
+  check(#called("addonInstall") == 1, "A starts installing")
+  local rowA = { group = "installed", kind = "script", name = "a", state = "downloading" }
+  card(view({ rowA }, store))
+  check(st.tab == "find" and st.sel.find == "store:owner/a", "A still picked on Find")
+  check(primaryCall(INSTALLING) ~= nil, "A shows Installing... while downloading")
+  -- now press Install on B while A downloads
+  st.sel.find = "store:owner/b"
+  pressed = "Install"
+  card(view({ rowA }, store))
+  pressed = nil
+  check(hasCall("addonStoreLook", "owner/b"), "B starts its look")
+  card(view({ rowA }, store, { inspecting = true }))
+  local offerB = makeOffer({ source = "owner/b", name = "b" })
+  card(view({ rowA }, store, { offer = offerB }))
+  check(#called("addonInstall") == 2, "B starts installing too")
+  check(st.installing["owner/a"] ~= nil and st.installing["owner/b"] ~= nil, "both A and B are installing")
+  -- A fails while B has no row yet: B's offer is still in view (the view lags), so B must stay installing
+  rowA.state = "failed"
+  card(view({ rowA }, store, { offer = offerB, status = { text = "a was not installed: no", error = true } }))
+  check(st.installing["owner/a"] == nil, "A's failed row ends A's Installing...")
+  check(st.installing["owner/b"] ~= nil, "A's error does not end B, which has no row yet")
+  -- B downloads; selecting A gives Install back, selecting B still shows Installing...
+  local rowB = { group = "installed", kind = "script", name = "b", state = "downloading" }
+  st.sel.find = "store:owner/a"
+  card(view({ rowA, rowB }, store))
+  local instA = primaryCall("Install")
+  check(instA ~= nil and instA.enabled == true, "A's button is Install again after its failure")
+  check(st.installing["owner/b"] ~= nil, "B is still installing while it downloads")
+  st.sel.find = "store:owner/b"
+  card(view({ rowA, rowB }, store))
+  local instB = primaryCall(INSTALLING)
+  check(instB ~= nil and instB.enabled == false, "B still shows a disabled Installing...")
+  -- B finishes on its own: grey Installed; A stays Install
+  rowB.state = "uptodate"
+  local doneStore = {
+    storeItem({ source = "owner/a", name = "a", description = "first add-on" }),
+    storeItem({ source = "owner/b", name = "b", description = "second add-on", state = "installed" }),
+  }
+  resetDraw()
+  card(view({ rowA, rowB }, doneStore))
+  check(st.installing == nil, "B ends Installing... when its item is installed")
+  local bButton = buttonState("Installed")
+  check(bButton ~= nil and bButton.disabled == true, "B shows Installed")
+  st.sel.find = "store:owner/a"
+  resetDraw()
+  card(view({ rowA, rowB }, doneStore))
+  local instA2 = primaryCall("Install")
+  check(instA2 ~= nil and instA2.enabled == true, "A is still Install after B finishes")
+end
+
+-- Status error with nothing busy ends Installing... before a row has even shown (one install).
+reset()
+do
+  local store = { storeItem() }
+  st.tab, st.sel.find = "find", "store:owner/autoloot"
+  pressed = "Install"
+  card(view({}, store))
+  pressed = nil
+  card(view({}, store, { inspecting = true }))
+  card(view({}, store, { offer = makeOffer() }))
+  check(hasCall("addonInstall"), "the install starts")
+  resetDraw()
+  card(view({}, store, { status = { text = "autoloot was not installed: no", error = true } }))
+  check(st.installing == nil, "a new status error with nothing busy ends Installing...")
+  local inst = primaryCall("Install")
+  check(inst ~= nil and inst.enabled == true, "a status error gives Install back")
+end
+
+-- Installed is a disabled normal button and sends nothing when pressed.
+reset()
+do
+  local store = { storeItem({ state = "installed" }) }
+  st.tab, st.sel.find = "find", "store:owner/autoloot"
+  pressed = "Installed"
+  resetDraw()
+  card(view({}, store))
+  pressed = nil
+  local b = buttonState("Installed")
+  check(b ~= nil and b.disabled == true, "Installed is a disabled normal button")
+  check(primaryCall("Installed") == nil and #primaryCalls == 0, "Installed is not a primary button")
+  check(#calls == 0, "pressing Installed sends nothing")
+  check(contains(drawn, "Installed"), "the status label stays Installed")
+end
+
+-- Labels and bar height agree for Installed; manual and unavailable get no such button.
+reset()
+do
+  local store = { storeItem({ state = "installed", notes = "https://example.invalid/notes" }) }
+  st.tab, st.sel.find = "find", "store:owner/autoloot"
+  local oldCalc = ui.CalcTextSize
+  ui.CalcTextSize = function(text) return textWidth(text, P.T.font.normal), 14 end
+  availW = 190
+  card(view({}, store))
+  ui.CalcTextSize = oldCalc
+  availW = 400
+  local b = buttonState("Installed")
+  check(b ~= nil and b.disabled == true, "Installed is drawn before Release notes")
+  -- at 190 wide, Installed + Release notes wraps to two lines (24 + 7 + 24); Install would fit one line (24)
+  check(childH["##addonbar"] == 55, "barHeight includes Installed with Release notes, not " .. tostring(childH["##addonbar"]))
+end
+
+for _, state in ipairs({ "manual", "unavailable" }) do
+  reset()
+  local store = { storeItem({ state = state }) }
+  st.tab, st.sel.find = "find", "store:owner/autoloot"
+  resetDraw()
+  card(view({}, store))
+  check(primaryCall("Install") == nil and primaryCall("Installed") == nil and primaryCall(INSTALLING) == nil,
+    state .. ": no Install or Installed primary button")
+  check(buttonState("Installed") == nil and buttonState("Install") == nil, state .. ": no Installed or Install button")
+  check(childH["##addonbar"] == nil, state .. ": no bar without a button")
 end
 
 -- ---------------------------------------------------------------- switch keys and requiredHere

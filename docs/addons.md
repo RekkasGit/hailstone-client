@@ -64,8 +64,8 @@ under its source. A **permissions box** follows: what it may do, with the far-re
 attention (only their "!" in gold, the text in C.text) and the others under Also, or just the list when there are no
 strong ones; a kind's warning sits at its end, and for a kind with no permissions to show the box holds the warning
 alone. Below about 620 design pixels the details go under the list. An install card (an add-on a link or a dependency
-names) takes the right pane on any tab with the same header and boxes, and nothing is installed until its **Install**
-is pressed.
+names, or a store offer that changed since the list showed it) takes the right pane on any tab with the same header
+and boxes, and nothing is installed until its **Install** is pressed.
 
 **Find** lists every add-on of the add-on index (see Finding add-ons). A link to an add-on from elsewhere goes in the
 footer under **Install from link** (in the Modern pack) and works for any add-on.
@@ -397,8 +397,19 @@ For each add-on the store shows:
   - what a pasted link's card would refuse (a newer Hailstone needed, no build for this system, an unknown
     permission, unsigned with `addons.allow_unsigned` off).
 
-**Install** opens the install card, held to the index's name and key as a suggestion's is. Nothing is installed until
-the player presses Install there.
+**Install** and **Update to <version>** send `addonStoreLook`, held to the index's name and key as a suggestion's is.
+When the looked-at manifest matches what the list showed (same source, name and kind, the same signature, no new
+permissions and a version not older than the shown one, no blocked reason, host first, required-by, new needs, bundled
+code or different start behaviour), Hailstone installs it in the same press: `addonInstall` goes out once the card has
+no other action that frame, and the player sees no install card. The card stays on its tab with its picked add-on and
+list scroll; installing from a card here does the same. On Find the button stays a disabled **Installing...** from the
+press through the look, download and moving of files until the item is installed, then becomes a disabled normal
+**Installed** button in Install's place (state "manual" and "unavailable" keep no such button); a failed look or
+install gives Install back. Otherwise the
+install card opens as before: for caps, signature, name or kind changed it carries a gold line above its boxes,
+"This changed since you looked: check it and press Install."; for a blocked offer, a host to install first, an older version or
+added needs the card already explains itself. An add-on a manifest names, a hosted add-on's host, a pasted link and a
+server's required add-on keep their own install card and its own **Install**.
 
 Only the index's add-ons are in the store. An add-on reaches it by a pull request to the index's repository, as a
 server does (below). An `addon` record with no `world` record is for any server: listed but never suggested.
