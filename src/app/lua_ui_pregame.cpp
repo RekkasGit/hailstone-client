@@ -340,6 +340,7 @@ void emit_addons(Out& o, const ui::AddonsView& a) {
         o.boolean("signed", r.signed_);
         o.boolean("canUpdate", r.can_update);
         o.boolean("canRemove", r.can_remove);
+        o.str("removeWarning", r.remove_warning);
         o.boolean("canStart", r.can_start);
         o.str("folder", r.folder);
         o.close(i);
@@ -658,7 +659,7 @@ void emit_login(Out& o, const ui::LoginView& v) {
 //     description, state, stateText, newVersion, removalReason ("" when absent), removalKept (the player kept this
 //     add-on on this request), caps, strongCaps, needs (a sentence each), notes ("" none: the release notes' link,
 //     hs.LoginDo "addonNotes"), newCaps, modified, note, autoUpdate, signed, canUpdate,
-//     canRemove, canStart (an installed tool: hs.LoginDo "addonStart"), folder, consent (the server's compiled plugins: "allowed", "denied", "unasked"; else "")},
+//     canRemove, removeWarning (a manual add-on's Remove question: what goes; "" else), canStart (an installed tool: hs.LoginDo "addonStart"), folder, consent (the server's compiled plugins: "allowed", "denied", "unasked"; else "")},
 //     store {name, title, source ("owner/repo", the key hs.LoginDo "addonNotes" and "addonStoreLook" name), kind, version,
 //     author, description, worlds ("" for any server), state ("install", "update", "installed", "manual", "unavailable"),
 //     installedVersion, problem, caps, strongCaps, needs (a sentence each), minClient ("" none), notes ("" none),
@@ -1026,7 +1027,7 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
 //                      installed version (addons.offer.older) needs "older", the player's yes to going back;
 //                      "addonCancel" drops it
 //   "addonUpdate", n   update add-on n now (approves what it asks for more; overwrites the player's changes)
-//   "addonRemove", n   remove add-on n (ask first; only the installed ones: never the server's)
+//   "addonRemove", n   remove add-on n (ask first): an installed one's name, or "manual:<kind>:<name>" for one in the player's own folders (deleted for good); never the server's
 //   "addonAuto", n, on  auto-update for add-on n
 //   "addonFolder", n   open row n's folder; "addonPage" [, n]: its page (none: the offer's)
 //   "addonNotes" [, key]  its release notes (a link; none: the offer's; a row's name, or a store item's source)
@@ -1127,7 +1128,8 @@ int LoginDo(lua_State* L) {
             ok = row && row->can_update;
             if (ok) action = A::AddonUpdate;
         } else if (what == "addonRemove") {
-            ok = row && row->group == "installed" && row->can_remove && !v.busy && !a.moving;
+            ok = row && row->can_remove && !v.busy && !a.moving &&
+                 (row->group == "installed" || (row->group == "manual" && name == addon_row_key(*row)));
             if (ok) action = A::AddonRemove;
         } else if (what == "addonEnabled") {
             ok = row && row->switchable && !v.busy && !a.moving && lua_type(L, 3) == LUA_TBOOLEAN;

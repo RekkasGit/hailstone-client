@@ -75,8 +75,13 @@ The client fetches the manifest and shows a card before it writes anything:
 | Group | What it shows | The player can |
 |---|---|---|
 | **Installed** (by the manager) | version, source, what it may do, its state | update, approve, switch auto-update, open its repository or folder, remove |
-| **In your folders** (in `scripts/lua/`, `plugins/` or `upscalers/` by hand, or shipped with Hailstone) | name, kind | open its folder |
+| **In your folders** (in `scripts/lua/`, `plugins/` or `upscalers/` by hand, or shipped with Hailstone) | name, kind | open its folder, switch it on or off, remove (deleted for good) |
 | **From <server>** (the picked server's own, `servers/<profile>/scripts/` and `plugins/`) | name, kind; a script: "Provided by <server>: it always runs there, and cannot be removed or turned off"; a compiled plugin: whether you allowed it | open its folder; a plugin: **Don't allow it any more** (allowed) or **Ask me again** (refused) |
+
+A hand-placed script, plugin or upscaler (the row above) can be removed too: Remove asks first, and then its file, or
+the folder it is in, is deleted for good. Nothing is copied or kept, so it cannot be undone. A link is removed itself;
+what it points to stays. Refused: an add-on an installed one lives in (a hosted add-on's plugin), a file Hailstone
+comes with, and anything whose folder is a link. Settings the player saved elsewhere stay.
 
 The server's own are the files the picked server sent at its last login (`server_files.txt`), listed so the player
 knows what runs there. Nothing in the list removes, stops or updates them; the server sends them again at each login
@@ -168,7 +173,8 @@ choice; a removal and a fresh install start on. A manual add-on (one the player 
 - **A manual add-on** (a script, plugin or upscaler in the player's own folders) keeps its switch in
   `addons/switched-off.txt` in the data folder: a comment header, then one `<kind> <name>` line per add-on switched
   off. A missing or unreadable line means on. A line whose name an installed add-on of that kind has is ignored. A UI
-  pack or animation pack the player put in by hand is not listed there and has no switch.
+  pack or animation pack the player put in by hand is not listed there and has no switch. Removing a manual add-on
+  deletes its switch line too.
 - **A server's add-on** never has a switch.
 
 In installed.txt an ordinary record has `off 1` only while it is switched off; a record without that line is on. So an
@@ -894,7 +900,8 @@ addons/
   checked.txt     when the latest completed startup or manual scan started (addons.check_hours)
   index.txt       the add-on index as last fetched (Suggested add-ons); index-checked.txt, when
   download/       packages, by their SHA-256; each goes once it is installed
-  new/<name>/     a package unpacked and checked, before anything moves
+  new/<name>/     a package unpacked and checked, before anything moves; a hand-placed add-on being removed is moved
+                  here as `.deleted-<n>` and deleted; what is left when a delete fails is emptied at the next start
   previous/<name>/ what an install or a removal is moving out, until it has finished
   journal.txt     an install's or a removal's moves, one a line, and a line once installed.txt is saved
   installed.prev.txt installed.txt as it was before an install or a removal rewrote it, until that has finished
@@ -985,6 +992,7 @@ login screen first appears. In the Modern pack `test.addontab=store` (or `mine`)
 | `core/binary_header.*` | a library's or a program's format and architecture, and whether it is a .NET assembly of IL alone |
 | `core/addon_index.*` | the add-on index and which of its add-ons a login's worlds are for |
 | `app/addon_suggest.*` | which suggestions the player sees, and the ones put away |
+| `app/addon_manual_remove.*` | removing a hand-placed script, plugin or upscaler: what is refused, and the delete |
 | `app/client_app_addons.cpp` | the login notification for pending updates and removal requests, with `addonReviewPending`, `addonDismissPending` and `addonKeep` actions |
 | `app/addon_install.*` | what a package may hold, the Lua and library checks, `installed.txt`, the journaled install and removal, the ceilings |
 | `app/addon_manager.*` | the worker: fetch, check, download, unpack; `install_ready` on the main thread; the store's manifests (`browse`); the server's and the hand-installed lists |

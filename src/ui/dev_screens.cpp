@@ -760,6 +760,26 @@ LoginAction addons_window(AddonsView& a, bool busy, bool* open, bool review_pend
                     if (r.group == "installed") ImGui::SameLine();
                     if (ImGui::Button("Open folder")) choose(r.name, LoginAction::AddonFolder);
                 }
+                if (r.group == "manual" && r.can_remove) {
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(busy || a.moving);
+                    if (ImGui::Button("Remove")) ImGui::OpenPopup("##remove");
+                    ImGui::EndDisabled();
+                    if (ImGui::BeginPopup("##remove")) {
+                        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
+                        ImGui::TextWrapped("%s", r.remove_warning.c_str());
+                        ImGui::PopTextWrapPos();
+                        ImGui::BeginDisabled(busy || a.moving);
+                        if (ImGui::Button("Delete")) {
+                            choose(addon_row_key(r), LoginAction::AddonRemove);
+                            ImGui::CloseCurrentPopup();
+                        }
+                        ImGui::EndDisabled();
+                        ImGui::SameLine();
+                        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+                        ImGui::EndPopup();
+                    }
+                }
                 if (r.can_start) {
                     ImGui::SameLine();
                     if (ImGui::Button("Start")) choose(r.name, LoginAction::AddonStart);

@@ -1641,6 +1641,8 @@ private:
     void start_addons();
     void update_addons();
     void addons_login_action(ui::LoginAction action);
+    // Deletes a hand-placed add-on the player asked to remove (app/client_app_addons.cpp).
+    void remove_manual_row(const ui::AddonRowView& row);
     // Find servers (app/client_app_server_index.cpp, docs/server-index.md): the view, from the add-on manager's
     // status as update_addons() has it, and its buttons.
     void update_server_index_view(const AddonsStatus& st);

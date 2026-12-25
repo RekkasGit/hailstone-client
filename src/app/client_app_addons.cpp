@@ -7,6 +7,7 @@
 #include "app/addon_install.h"
 #include "assets/animation_packs.h"
 #include "app/addon_manager.h"
+#include "app/addon_manual_remove.h"
 #include "app/addon_requirements.h"
 #include "app/addon_suggest.h"
 #include "app/client_app_internal.h"
@@ -424,6 +425,7 @@ void ClientApp::update_addons() {
         std::vector<std::filesystem::path> dirs{data};
         if (platform::install_dir() != data) dirs.push_back(platform::install_dir());
         manual_addons_ = manual_addons(dirs, read_installed_addons(data));
+        mark_manual_removal(manual_addons_, data, platform::install_dir());
         addons_listed_worlds_ = profile.empty() ? std::vector<std::string>{}
                                                 : listed_worlds(profile, login_view_.servers_dir);
         suggestions_ = suggestions_for(profile, login_view_.host, addons_listed_worlds_,
@@ -718,6 +720,9 @@ void ClientApp::update_addons() {
         r.kind = std::string(addon_kind_word(m.kind));
         r.group = "manual";
         r.note = server_note(m.kind, m.name, 0);
+        if (!m.keep.empty()) r.note += (r.note.empty() ? "" : " ") + m.keep;
+        r.can_remove = m.keep.empty();
+        r.remove_warning = m.warning;
         r.folder = path_text(m.path);
         r.switchable = true; // every manual add-on's switch is enforced, an upscaler's too (upscaler_setting_when_on)
         r.enabled = !switches.off(m.kind, m.name);
@@ -803,6 +808,40 @@ bool ClientApp::start_addon_tool(std::string_view name, std::string* error) {
     return true;
 }
 
+// A hand-placed add-on the player asked to remove (its Remove, then Delete): deleted for good, here, on this thread.
+void ClientApp::remove_manual_row(const ui::AddonRowView& row) {
+    ui::AddonsView& v = login_view_.addons;
+    if (addons_ && addons_->moving()) {
+        v.status = {"Add-ons are being installed or removed: try again in a moment.", true};
+        return;
+    }
+    const ManualAddon* found = nullptr;
+    for (const auto& m : manual_addons_)
+        if (addon_kind_word(m.kind) == row.kind && m.name == row.name && path_text(m.path) == row.folder) found = &m;
+    if (!found) {
+        v.status = {row.name + " was not deleted: it is not there any more", true};
+        return;
+    }
+    // An upscaler that is loaded stays loaded until the next start (the same test as AddonEnabled's).
+    const bool loaded = row.kind == "upscaler" && display_.upscaler_provider() &&
+                        iequals(display_.upscaler_provider()->name(), row.name);
+    std::string why;
+    const ManualRemoval result = remove_manual_addon(platform::data_dir(), platform::install_dir(), *found, &why);
+    if (result == ManualRemoval::Failed) {
+        v.status = {row.name + " was not deleted: " + why, true};
+        addons_listed_ = {};
+        return;
+    }
+    addons_dirty_ = true;
+    const std::string stays = loaded ? " It stays loaded until Hailstone starts again." : std::string{};
+    if (result == ManualRemoval::Leftover)
+        v.status = {row.name + " is deleted, but some of its files are still in addons/new. They go at the next start." +
+                        stays,
+                    true};
+    else
+        v.status = {row.name + " is deleted." + stays, false};
+}
+
 void ClientApp::addons_login_action(ui::LoginAction action) {
     using A = ui::LoginAction;
     ui::AddonsView& v = login_view_.addons;
@@ -841,10 +880,14 @@ void ClientApp::addons_login_action(ui::LoginAction action) {
             addons_->keep_removal(row->name, row->removal_reason);
         break;
     case A::AddonRemove: {
-        // Only the manager's own; never the server's.
-        if (!row || row->group != "installed" || !row->can_remove) break;
+        // The manager's own, and the player's own by hand (can_remove says it may be); never the server's.
+        if (!row || (row->group != "installed" && row->group != "manual") || !row->can_remove) break;
         if (login_ || conn_ || box_clients_.running() > 0) {
             v.status = {"Add-ons are removed only while nothing else of Hailstone runs (no box set window).", true};
+            break;
+        }
+        if (row->group == "manual") {
+            if (v.choice == addon_row_key(*row)) remove_manual_row(*row);
             break;
         }
         std::string why;

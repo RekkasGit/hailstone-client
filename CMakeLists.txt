@@ -645,6 +645,7 @@ add_library(hailstone_engine STATIC
   src/app/addon_hosted.cpp
   src/app/addon_install.cpp
   src/app/addon_manager.cpp
+  src/app/addon_manual_remove.cpp
   src/app/addon_suggest.cpp
   src/app/server_finder.cpp
   src/app/addon_requirements.cpp
@@ -2375,6 +2376,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/addon_upscaler_test.cpp
     tests/addon_hosted_test.cpp
     tests/addon_switch_test.cpp
+    tests/addon_manual_remove_test.cpp
   )
   target_include_directories(hailstone_tests PRIVATE tests sdk)
   add_library(hailstone_fixture SHARED tests/renderer_module_fixture.cpp)

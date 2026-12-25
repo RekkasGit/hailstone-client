@@ -102,6 +102,9 @@ local st = {
   ask = nil,            -- a switch that needs a confirmation: { id, question, action, key, on }
   askOpen = false,
   removeName = nil,    -- the add-on the Remove question is about
+  removeKey = nil,     -- what LoginDo "addonRemove" gets: switchKey of that row
+  removeManual = false, -- a hand-placed add-on: deleted for good, the question's note is removeWarning
+  removeWarning = "",  -- its warning (the row's removeWarning)
   removeAsk = false,    -- the question opens next frame
   queue = nil,          -- Update all ready: { names, sent, waited } while its updates go one after another
   acted = false,        -- a call into the client went out this frame
@@ -148,6 +151,11 @@ end
 local function switchKey(r)
   if r.group == "manual" then return "manual:" .. str(r.kind) .. ":" .. str(r.name) end
   return r.name
+end
+
+-- Whether a row has a Remove: an installed add-on, or a hand-placed one the server's check says can go.
+local function removable(r)
+  return r.group == "installed" or (r.group == "manual" and r.canRemove == true)
 end
 
 local function rowKey(r)
@@ -758,12 +766,15 @@ local function rowBar(view, a, r, s)
     if ui.Button("Ask me again") then LoginDo("addonAskAgain", r.name) end
     P.Tip("Your next visit asks again whether it may run")
   end
-  if r.group == "installed" then
+  if removable(r) then
     barSlot("Remove", s)
     ui.BeginDisabled(locked or not r.canRemove)
     P.AlignRight(ui.CalcTextSize("Remove") + BUTTON_PAD * s)
     if P.Danger("Remove", 0, 0, true) then
       st.removeName = r.name
+      st.removeKey = switchKey(r)
+      st.removeManual = r.group == "manual"
+      st.removeWarning = str(r.removeWarning)
       st.removeAsk = true
     end
     ui.EndDisabled()
@@ -807,7 +818,7 @@ local function rowLabels(r)
   elseif r.consent == "denied" then
     addLabel("Ask me again")
   end
-  if r.group == "installed" then addLabel("Remove") end
+  if removable(r) then addLabel("Remove") end
 end
 
 -- The labels of the pane's bar: the offer's when one waits (on any tab), else the picked item's.
@@ -899,9 +910,11 @@ local function questions(s)
     LoginDo("addonEnabled", ask.key, ask.on)
     st.ask = nil
   end
+  local manual = st.removeManual
   if P.Confirm("##removeaddon", string.format("Remove %s?", st.removeName or ""),
-      "Its own files go; files of yours in its folder (its settings) stay.", "Remove", s) and st.removeName then
-    LoginDo("addonRemove", st.removeName)
+      manual and st.removeWarning or "Its own files go; files of yours in its folder (its settings) stay.",
+      manual and "Delete" or "Remove", s) and st.removeName then
+    LoginDo("addonRemove", st.removeKey or st.removeName)
   end
 end
 

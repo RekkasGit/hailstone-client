@@ -155,7 +155,7 @@ Both: docs/plugins.md. Add-ons live in their own repositories.
   scripts depend on it: change it with care.
 - Per-feature glue between game state, the renderers and the UI: `player_movement`, `navigator`, `world_objects`,
   `spell_bolts`, `sound_events`, `nameplate_layer`, `*_ui.cpp` (state handed to windows).
-- `updater.*`, `update_install.*` (docs/updater.md), `addon_manager.*`, `addon_install.*` (docs/addons.md),
+- `updater.*`, `update_install.*` (docs/updater.md), `addon_manager.*`, `addon_install.*`, `addon_manual_remove.*` (docs/addons.md),
   `web_service.*` (who may use which browser tab), `automation.*` (scripted test runs).
 
 ### `texpack/`

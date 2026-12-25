@@ -91,8 +91,8 @@ local P = {
   Primary = function(label, _, _, enabled) return enabled and ui.Button(label) end,
   Danger = function(label, _, _, enabled) return enabled and ui.Button(label) end,
   Row = function() return ui.Selectable(), false, 0, 0, 200, 30 end,
-  Confirm = function(id, question, _, action)
-    lastConfirm = { id = id, question = question, action = action }
+  Confirm = function(id, question, note, action)
+    lastConfirm = { id = id, question = question, note = note, action = action }
     return confirmAnswer ~= nil and id == confirmAnswer
   end,
 }
@@ -113,6 +113,7 @@ local function reset()
   winW, winH, ioH = 960, 700, 700
   st.tab, st.query, st.kind, st.sel, st.model, st.summary = "installed", "", "", {}, nil, nil
   st.pending, st.ask, st.askOpen, st.removeAsk, st.removeName = nil, nil, false, false, nil
+  st.removeKey, st.removeManual, st.removeWarning = nil, false, ""
   st.queue, st.acted, st.link, st.browseAsked, st.drawnFrame = nil, false, false, false, nil
   frameNo = 0
 end
@@ -445,6 +446,49 @@ do
   confirmAnswer = "##removeaddon"
   card(view(rows))
   check(hasCall("addonRemove", "b") and not hasCall("addonRemove", "a"), "the confirmed removal is for that row only")
+end
+
+-- ---------------------------------------------------------------- a hand-placed add-on: its Remove says what goes, Delete goes
+reset()
+do
+  local warning = "beta.lua is deleted for good. This cannot be undone."
+  local rows = {
+    { group = "installed", kind = "script", name = "a" },
+    { group = "manual", kind = "script", name = "beta", canRemove = true, removeWarning = warning },
+  }
+  st.tab = "installed"
+  st.sel.installed = "manual:script:beta"
+  pressed = "Remove"
+  card(view(rows))
+  pressed = nil
+  check(st.removeManual == true and st.removeName == "beta", "Remove asks about the hand-placed row")
+  confirmAnswer = "##removeaddon"
+  card(view(rows))
+  check(lastConfirm.id == "##removeaddon" and lastConfirm.note == warning and lastConfirm.action == "Delete",
+    "its question shows the row's warning, and the button is Delete")
+  check(hasCall("addonRemove", "manual:script:beta"), "the confirmed removal is sent with the manual key")
+
+  -- Without canRemove there is no Remove at all.
+  reset()
+  rows[2].canRemove = false
+  st.tab = "installed"
+  st.sel.installed = "manual:script:beta"
+  pressed = "Remove"
+  card(view(rows))
+  pressed = nil
+  check(st.removeName == nil, "a hand-placed add-on that cannot go has no Remove")
+
+  -- An installed add-on keeps today's question.
+  reset()
+  st.tab = "installed"
+  st.sel.installed = "installed:script:a"
+  pressed = "Remove"
+  card(view(rows))
+  pressed = nil
+  confirmAnswer = "##removeaddon"
+  card(view(rows))
+  check(lastConfirm.action == "Remove" and lastConfirm.note == "Its own files go; files of yours in its folder (its settings) stay.",
+    "an installed add-on keeps today's question and button")
 end
 
 -- ---------------------------------------------------------------- the card's size and balance on every path

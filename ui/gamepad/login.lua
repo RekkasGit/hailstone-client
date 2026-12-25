@@ -2052,6 +2052,7 @@ end
 -- What can be done with a row, and what it may do (greyed out, for reading).
 local function addonActions(r, back)
   local items = {}
+  local key = r.group == "manual" and ("manual:" .. r.kind .. ":" .. r.name) or r.name
   local removal = r.removalReason ~= ""
   local remove = {
     label = removal and "Remove add-on" or "Remove",
@@ -2070,11 +2071,18 @@ local function addonActions(r, back)
     end
     items[#items + 1] = remove
   end
+  if r.group == "manual" and r.canRemove then
+    items[#items + 1] = { label = "Remove", sub = "It is deleted for good",
+      fn = function()
+        st.confirm = { "Remove " .. r.name .. "? " .. r.removeWarning, function()
+          API.pregame.LoginDo("addonRemove", key)
+        end, "Delete", wrap = true }
+      end }
+  end
   if r.canStart then
     items[#items + 1] = { label = "Start", sub = "It opens a window of its own", fn = function() API.pregame.LoginDo("addonStart", r.name) end }
   end
   if r.switchable then
-    local key = r.group == "manual" and ("manual:" .. r.kind .. ":" .. r.name) or r.name
     local sub = r.managed and (r.kind == "hosted" and "Its plugin may load it when enabled and allowed by this server"
       or "Runs automatically when enabled and allowed by this server")
       or "Not loaded while disabled"

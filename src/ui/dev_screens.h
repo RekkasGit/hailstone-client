@@ -151,7 +151,8 @@ struct AddonRowView {
     // What Update / Approve takes on the player's word: at most these capabilities (the ones shown), this version.
     std::uint32_t approve_caps = 0;
     std::string approve_version;
-    bool can_remove = false;  // installed and not busy (the server's own never)
+    bool can_remove = false;  // installed and not busy (the server's own never); a manual one: its keep is ""
+    std::string remove_warning; // a manual add-on's Remove question: what goes ("" for the other groups)
     bool can_start = false;   // an installed tool whose program is there: AddonStart starts it
     std::string folder;       // its folder or file, to open
     bool managed = false;    // installed Lua addon whose lifecycle the add-on manager owns

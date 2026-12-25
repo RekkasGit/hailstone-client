@@ -2217,6 +2217,9 @@ TEST_CASE("UI packs (modern): an add-on's Remove asks, and its answer removes th
               return r
             end
             ui.Text = function(x, ...) texts[#texts + 1] = tostring(x) return t(x, ...) end
+            -- P.Muted (a question's note) draws its text with TextColored, the whole text in one call
+            local tc = ui.TextColored
+            ui.TextColored = function(r, g, b, a, x, ...) texts[#texts + 1] = tostring(x) return tc(r, g, b, a, x, ...) end
             ui.SetSetting('test.addontab', 'mine')
         )") == LUA_OK);
         ui::LoginView login;
@@ -2232,6 +2235,15 @@ TEST_CASE("UI packs (modern): an add-on's Remove asks, and its answer removes th
             r.can_remove = true;
             login.addons.rows.push_back(r);
         }
+        // A hand-placed script (row 3, drawn after the installed ones): its Remove asks with its warning, and the
+        // question's button is Delete; the key that goes is the manual one.
+        ui::AddonRowView byhand;
+        byhand.name = "byhand";
+        byhand.kind = "script";
+        byhand.group = "manual";
+        byhand.can_remove = true;
+        byhand.remove_warning = "byhand.lua is deleted for good. This cannot be undone.";
+        login.addons.rows.push_back(byhand);
         s.host.login = &login;
         s.frames(3);
         REQUIRE(ImGui::FindWindowByName("UI errors") == nullptr);
@@ -2263,6 +2275,25 @@ TEST_CASE("UI packs (modern): an add-on's Remove asks, and its answer removes th
             REQUIRE(luaL_dostring(L, "press, seen = nil, 0") == LUA_OK);
             CHECK(s.host.login_action == static_cast<int>(ui::LoginAction::AddonRemove));
             CHECK(login.addons.choice == name);
+            s.frames(2);
+        }
+        {
+            INFO("byhand");
+            s.host.login_action.reset();
+            REQUIRE(luaL_dostring(L, "press, press_at, seen, texts = '##row', 3, 0, {}") == LUA_OK);
+            s.frames(1);
+            REQUIRE(luaL_dostring(L, "press, press_at, seen, texts = 'Remove', 1, 0, {}") == LUA_OK);
+            s.frames(1);
+            REQUIRE(luaL_dostring(L, "press, seen, texts = nil, 0, {}") == LUA_OK);
+            s.frames(2);
+            CHECK(asked("Remove byhand?"));
+            CHECK(asked("byhand.lua is deleted for good. This cannot be undone."));
+            CHECK_FALSE(s.host.login_action);
+            REQUIRE(luaL_dostring(L, "press, press_at, seen, texts = 'Delete', 1, 0, {}") == LUA_OK);
+            s.frames(1);
+            REQUIRE(luaL_dostring(L, "press, seen = nil, 0") == LUA_OK);
+            CHECK(s.host.login_action == static_cast<int>(ui::LoginAction::AddonRemove));
+            CHECK(login.addons.choice == "manual:script:byhand");
             s.frames(2);
         }
         CHECK(ImGui::FindWindowByName("UI errors") == nullptr);

@@ -351,6 +351,8 @@ struct ManualAddon {
     std::string name;
     AddonKind kind = AddonKind::Script;
     std::filesystem::path path; // the file, or its folder
+    std::string keep{};         // why it cannot be removed ("" it can): mark_manual_removal
+    std::string warning{};      // the Remove question's text ("" when keep is set): mark_manual_removal
 };
 std::vector<ManualAddon> manual_addons(const std::vector<std::filesystem::path>& dirs,
                                        const std::vector<InstalledAddon>& installed);
