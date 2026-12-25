@@ -18,6 +18,7 @@
 #include "assets/mesh_tangents.h"
 #include "audio/individual_sounds.h"
 #include "core/ascii_case.h"
+#include "core/path_utf8.h"
 #include "core/extensions.h"
 #include "game/appearance.h"
 #include "mq/calc.h"
@@ -123,6 +124,34 @@ std::optional<int> ClientApp::video_option(std::string_view name) const {
     if (name == "ui_name") return ui_index(wanted_ui_pack());
     if (name == "ui_name_now") return ui_index(ui_name_);
     return std::nullopt;
+}
+
+bool ClientApp::animation_pack_switched_off(const std::filesystem::path& folder) const {
+    // Only a folder of animations/ is an add-on's pack; the name is its add-on's name.
+    const auto packs = platform::animations_dir().lexically_normal();
+    return folder.parent_path().lexically_normal() == packs &&
+           addon_switches_.off(AddonKind::Animation, path_utf8(folder.filename()));
+}
+
+std::vector<std::string> ClientApp::animation_pack_choices() const {
+    std::vector<std::string> names;
+    for (auto& p : assets::animation_pack_names(platform::animations_dir()))
+        if (!addon_switches_.off(AddonKind::Animation, p)) names.push_back(std::move(p));
+    return names;
+}
+
+std::vector<std::string> ClientApp::select_scene_choices() const {
+    auto names = assets::select_scene_names(platform::select_scenes_dir());
+    std::erase_if(names, [&](const std::string& name) { return addon_switches_.off(AddonKind::Scene, name); });
+    return names;
+}
+
+void ClientApp::apply_animation_packs() {
+    auto folders = assets::animation_pack_setting(config_.get_string("display.animation_packs", ""),
+                                                  platform::animations_dir());
+    std::erase_if(folders, [&](const std::filesystem::path& f) { return animation_pack_switched_off(f); });
+    assets::set_animation_packs(std::move(folders));
+    assets::set_animation_pack_keys(installed_animation_pack_keys(platform::data_dir()));
 }
 
 bool ClientApp::select_ui_pack(std::string_view requested) {
@@ -526,12 +555,12 @@ std::vector<std::string> ClientApp::option_choices(std::string_view name) const 
     // The animation pack (display.animation_packs, one pack): "Off", then each folder of animations/.
     if (name == "animation_pack") {
         out.push_back("Off");
-        for (auto& p : assets::animation_pack_names(platform::animations_dir())) out.push_back(std::move(p));
+        for (auto& p : animation_pack_choices()) out.push_back(std::move(p));
     }
     // The scene behind character select (display.select_scene): Hailstone's, the original's, then each of select-scenes/.
     if (name == "select_scene") {
         out = {"Hailstone", "Original"};
-        for (auto& p : assets::select_scene_names(platform::select_scenes_dir())) out.push_back(std::move(p));
+        for (auto& p : select_scene_choices()) out.push_back(std::move(p));
     }
     // The Options window's font list (EnumerateSystemFonts): "Default" (the Arial-class font), then every family.
     if (name == "font_face") {
@@ -752,16 +781,25 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     if (o == "texture_pack")
         return assets::texture_pack_choice(config_.get_string("display.texture_folder", ""),
                                            assets::texture_pack_names(platform::textures_dir()));
-    if (o == "texture_studio") return texture_studio_installed() ? 1 : 0;
+    // 0 not installed, 1 installed and on, 2 installed and switched off in Add-ons (its button says so).
+    if (o == "texture_studio")
+        return !texture_studio_installed() ? 0 : addon_switches_.off(AddonKind::Tool, kTextureStudio) ? 2 : 1;
     // The animation pack: its index in option_choices("animation_pack") (0 off; -1 several packs, a path or a missing
     // folder, which only hailstone.ini can name).
-    if (o == "animation_pack")
-        return assets::animation_pack_choice(config_.get_string("display.animation_packs", ""),
-                                             assets::animation_pack_names(platform::animations_dir()));
+    if (o == "animation_pack") {
+        // A pack switched off shows as Off: it is not offered, and loads nothing while the saved setting keeps it.
+        const auto saved = config_.get_string("display.animation_packs", "");
+        const auto folders = assets::animation_pack_setting(saved, platform::animations_dir());
+        if (folders.size() == 1 && animation_pack_switched_off(folders[0])) return 0;
+        return assets::animation_pack_choice(saved, animation_pack_choices());
+    }
     // The scene behind character select: its index in option_choices("select_scene") (-1 one that is not there).
-    if (o == "select_scene")
-        return assets::select_scene_choice(config_.get_string("display.select_scene", ""),
-                                           assets::select_scene_names(platform::select_scenes_dir()));
+    if (o == "select_scene") {
+        // As a pack: a scene switched off shows as Hailstone's, which loads in its place.
+        const auto saved = config_.get_string("display.select_scene", "");
+        if (addon_switches_.off(AddonKind::Scene, saved)) return 0;
+        return assets::select_scene_choice(saved, select_scene_choices());
+    }
     if (o == "asset_folder_override") return asset_source_ == AssetFolderSource::Override ? 1 : 0;
     audio::AudioSettings s = audio_ ? audio_->settings() : audio::load_audio_settings(config_);
     if (o == "master") return s.master;
@@ -1110,18 +1148,17 @@ void ClientApp::set_option_value(std::string_view o, int v) {
     if (o == "animation_pack") {
         // At once: the models already built read the packs again on the file thread (as /debug_anipack reload),
         // and each animation changes as it next starts; models built later take the new pack as they load.
-        auto value = assets::animation_pack_value(v, assets::animation_pack_names(platform::animations_dir()));
+        auto value = assets::animation_pack_value(v, animation_pack_choices());
         if (!value) return;
         config_.set("display.animation_packs", *value);
         save_config_soon();
-        assets::set_animation_packs(assets::animation_pack_setting(*value, platform::animations_dir()));
-        assets::set_animation_pack_keys(installed_animation_pack_keys(platform::data_dir()));
+        apply_animation_packs();
         anipack_reload_wanted_ = true;
         log::info("animation pack: {}", *value);
         return;
     }
     if (o == "select_scene") {
-        auto value = assets::select_scene_value(v, assets::select_scene_names(platform::select_scenes_dir()));
+        auto value = assets::select_scene_value(v, select_scene_choices());
         if (!value) return;
         config_.set("display.select_scene", *value);
         save_config_soon();
@@ -1208,11 +1245,9 @@ void ClientApp::apply_settings() {
     else assets::texture_overrides().use_folder(textures);
     assets::texture_overrides().set_material_maps(config_.get_bool("display.material_maps", true));
     // display.animation_packs: the player's animation packs (assets/animation_packs.h), first wins; models built
-    // from now on take their clips (a zone's models are built as it loads).
-    assets::set_animation_packs(
-        assets::animation_pack_setting(config_.get_string("display.animation_packs", ""), platform::animations_dir()));
-    // An installed pack's sealed files (.hsglb) open with the key its add-on record keeps.
-    assets::set_animation_pack_keys(installed_animation_pack_keys(platform::data_dir()));
+    // from now on take their clips (a zone's models are built as it loads). An installed pack's sealed files (.hsglb)
+    // open with the key its add-on record keeps (apply_animation_packs).
+    apply_animation_packs();
     // display.mesh_tangents: the normal maps on the meshes' own tangents (assets/mesh_tangents.h), or off the per-pixel
     // frame as before; zones loaded after the change.
     assets::set_mesh_tangents_enabled(config_.get_bool("display.mesh_tangents", true));

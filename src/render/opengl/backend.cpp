@@ -211,6 +211,10 @@ flat out float surfaceKind;
 
 void main() {
     vec4 clip = transform * vec4(position, 1.0);
+    // As shaders/scene_clip.glsl.
+    vec4 fromFar = vec4(transform[0].w - transform[0].z, transform[1].w - transform[1].z,
+                        transform[2].w - transform[2].z, transform[3].w - transform[3].z);
+    clip.z = clip.w - dot(fromFar, vec4(position, 1.0));
     gl_Position = vec4(clip.x, -clip.y, 2.0 * clip.z - clip.w, clip.w);
     coordinates = uv;
     worldPosition = position;

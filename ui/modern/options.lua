@@ -1223,9 +1223,12 @@ local function graphicsTab()
         ui.TableNextRow()
         ui.TableNextColumn()
         ui.TableNextColumn()
-        if API.settings.Option("texture_studio") == 1 then
+        local studio = API.settings.Option("texture_studio")
+        if studio == 1 then
           if ui.Button("Texture Studio...", 0, 0) then API.settings.SetOption("texture_studio", 1) end
           tip("Builds an HD texture pack from your own game files on your graphics card (a program of its own).")
+        elseif studio == 2 then
+          ui.TextDisabled("Texture Studio is switched off in Add-ons: switch it on there to start it.")
         else
           ui.TextDisabled("Texture Studio builds HD packs: install it from Add-ons on the login screen.")
         end
@@ -1243,7 +1246,7 @@ local function graphicsTab()
           local choices = API.settings.OptionChoices("animation_pack")
           if ui.BeginCombo("##animation_pack", choices[anim + 1] or "Set in hailstone.ini") then
             for i, name in ipairs(choices) do
-              if ui.Selectable(name, i == anim + 1) then setOption("animation_pack", i - 1) end
+              if ui.Selectable(name, i == anim + 1) and i ~= anim + 1 then setOption("animation_pack", i - 1) end
             end
             ui.EndCombo()
           end

@@ -294,6 +294,24 @@ TEST_CASE("UI packs (gamepad): Options > Display has the frame caps, resolution,
     CHECK(f.no_errors());
 }
 
+TEST_CASE("UI packs (gamepad): Options > Display says Texture Studio is switched off in Add-ons") {
+    PackFixture f({{"options.section", "Display"}});
+    f.options = {{"window_mode", 0}, {"resolution", 0}, {"renderer", 0}, {"max_fps", 0}, {"background_fps", 0}, {"fov", 63},
+                 {"font_face", 0}, {"spell_particles_self", 3}, {"brightness", 14}, {"contrast", 10}, {"gamma", 8},
+                 {"distance_blur", 1}, {"bloom", 10}, {"tonemap", 0}, {"exposure", 10}, {"upscaler", 0},
+                 {"texture_studio", 2}};
+    f.choices = {{"renderer", {"Vulkan", "OpenGL"}}, {"resolution", {"1280x720", "1920x1080"}}, {"font_face", {"Default", "Sans"}}};
+    auto& s = *f.s;
+    s.api.show("OptionsWindow", true);
+    s.frames(3);
+    REQUIRE(f.no_errors());
+    f.wheel(-20); // (the last rows, the Texture Studio row among them)
+    s.frames(2);
+    CHECK(f.drew("Switched off in Add-ons: switch it on there"));
+    CHECK_FALSE(f.drew("Press A to start it"));
+    CHECK(f.no_errors());
+}
+
 TEST_CASE("UI packs (gamepad): Options > Display steps the animation pack, from hailstone.ini's own list too") {
     PackFixture f({{"options.section", "Display"}});
     f.options = {{"animation_pack", -1}};
@@ -465,6 +483,89 @@ TEST_CASE("UI packs (gamepad): the login screen forgets a saved account after a 
         REQUIRE(s.host.login_action.has_value());
         CHECK(*s.host.login_action == static_cast<int>(ui::LoginAction::ForgetAccount));
         CHECK(login.account_choice == "second");
+        CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+    }
+}
+
+TEST_CASE("UI packs (gamepad): a hand-placed add-on's Remove shows its whole warning, and Delete removes it") {
+    hailstone::test::ScratchDir scratch("gamepad_remove_manual");
+    const fs::path dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "gamepad", dir / "gamepad",
+             fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx{ImGui::CreateContext(), ImGui::DestroyContext};
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    {
+        Session s(dir, "gamepad");
+        s.host.in_game = s.host.ui_ready = false;
+        REQUIRE(luaL_dostring(s.lua.state(), "hs.InGame = function() return false end; hs.UI.session.InGame = hs.InGame") == LUA_OK);
+        ui::LoginView login;
+        login.servers_dir = dir / "servers";
+        login.ui_packs = {{"gamepad", "Gamepad", "", "gamepad", false, {}}};
+        login.ui = login.default_ui = "gamepad";
+        ServerProfile p;
+        p.id = "alpha";
+        p.name = "Alpha";
+        p.host = "127.0.0.1";
+        p.username = "first";
+        p.accounts = {{"first", "Bob", "World One", {{"Bob", "World One", 12, "WAR"}}, false, false}};
+        login.profiles = {p};
+        ui::select_profile(login, 0);
+        login.game_folders = {{"/games/rof2", false, true}};
+        // A hand-placed script with a long path: its question must show all of it, line by line.
+        ui::AddonRowView byhand;
+        byhand.name = "byhand";
+        byhand.kind = "script";
+        byhand.group = "manual";
+        byhand.can_remove = true;
+        byhand.remove_warning = "/home/player/Games/Hailstone/scripts/lua/a-folder-with-a-long-name/byhand.lua is deleted "
+                                "for good. This cannot be undone.";
+        login.addons.rows = {byhand};
+        login.addons.open = true;
+        s.host.login = &login;
+        REQUIRE(luaL_dostring(s.lua.state(), "ui.SetSetting('test.login', 'account')") == LUA_OK);
+        s.frames(3);
+        REQUIRE(luaL_dostring(s.lua.state(), kHooks) == LUA_OK);
+        // Every text drawn, in order (seq), and whether a text was drawn at all (drawnText). T.textIn draws a shadow
+        // and then the text itself: an immediate repeat is the same draw, so it is not recorded twice.
+        REQUIRE(luaL_dostring(s.lua.state(), R"lua(
+          seq = {}
+          local dt = ui.DrawText
+          ui.DrawText = function(x, y, r, g, b, a, text, ...)
+            if type(text) == "string" and text ~= seq[#seq] then seq[#seq + 1] = text end
+            return dt(x, y, r, g, b, a, text, ...)
+          end
+          function drawnText(part)
+            for k in pairs(drawn) do if string.find(k, part, 1, true) then return true end end
+            return false
+          end
+          function wholeText(want)
+            local joined = (table.concat(seq, ""):gsub(" ", ""))
+            return string.find(joined, (want:gsub(" ", "")), 1, true) ~= nil
+          end
+        )lua") == LUA_OK);
+        auto run = [&](const std::string& code) {
+            REQUIRE(luaL_dostring(s.lua.state(), code.c_str()) == LUA_OK);
+            s.frames(2);
+        };
+        auto ask = [&](const std::string& code) {
+            REQUIRE(luaL_dostring(s.lua.state(), ("return " + code).c_str()) == LUA_OK);
+            const bool ok = lua_toboolean(s.lua.state(), -1) != 0;
+            lua_pop(s.lua.state(), 1);
+            return ok;
+        };
+        run("forcedKey = 'addons:1'"); // the row: its actions open
+        CHECK(ask("drawnText('Remove')"));
+        run("forcedKey = 'pick:1'");   // Remove: asks first, nothing is removed yet
+        CHECK_FALSE(s.host.login_action.has_value());
+        CHECK(ask("drawnText('Delete')"));
+        CHECK(ask("drawnText('undone.')"));
+        CHECK(ask("wholeText('Remove byhand? " + byhand.remove_warning + "')"));
+        run("forcedId = '##confirmyes'");
+        REQUIRE(s.host.login_action.has_value());
+        CHECK(*s.host.login_action == static_cast<int>(ui::LoginAction::AddonRemove));
+        CHECK(login.addons.choice == "manual:script:byhand");
         CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
     }
 }

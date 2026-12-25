@@ -10,6 +10,8 @@
 //   version 1.3.0
 //   min_client 0.2.0                 optional: the oldest Hailstone it works with
 //   author Someone                   optional
+//   title Auto AA Spend              optional, at most once: the name the player sees (display only; the name stays
+//                                    the identity), at most 60 bytes
 //   description Loots what you tell it to.   optional, the rest of the line
 //   removal_reason Now built into Hailstone.  optional, asks the player to remove an installed copy
 //   caps read,events,actions,ui      what it needs (docs/plugins.md "Capabilities"); a ceiling on what it gets; a
@@ -87,6 +89,9 @@ struct AddonPackage {
     std::string file;     // a file name beside the manifest, or an https address on GitHub
 };
 
+// A title is the name a player sees beside the add-on's short name, so it stays short enough for a list row (bytes).
+inline constexpr std::size_t kMaxAddonTitle = 60;
+
 struct AddonManifest {
     std::string name;      // addon_name_ok: its folder under scripts/, plugins/, tools/, upscalers/, ui-addons/ or
                            // plugins/<host>/<slot>/
@@ -97,6 +102,7 @@ struct AddonManifest {
     std::optional<Version> min_client;
     std::string min_client_text;
     std::string author;
+    std::string title;          // the name shown to players, "" none; display only, name stays the identity
     std::string description;
     std::string removal_reason; // empty unless the repository requests removal
     std::vector<std::string> caps; // the words as written, lower case (the caller checks they are capabilities); a
@@ -139,6 +145,13 @@ const AddonPackage* addon_package_for(const AddonManifest& manifest, std::string
 // The package to install on `platform` (update_platform()'s name), or null when there is none for it: a script's or
 // UI pack's "any", a plugin's, tool's or upscaler's own, a hosted add-on's own or else its "any".
 const AddonPackage* addon_package_to_install(const AddonManifest& manifest, std::string_view platform);
+// An address a manifest's notes may hold: https:// or http://, no spaces or control characters, at most 500 bytes.
+// Checked again where a link is opened (an installed.txt's notes are the player's to edit).
+bool addon_web_address_ok(std::string_view s);
+
+// A title as the client shows it: shown text of at most kMaxAddonTitle bytes, well-formed UTF-8, and no "##" (ImGui
+// hides the text after it). The manifest's title and installed.txt's title both pass it, or are left out.
+bool addon_title_ok(std::string_view s);
 // The slot named `slot` (any case) of a plugin's `hosts`, or null.
 const AddonHostSlot* addon_host_slot(const std::vector<AddonHostSlot>& hosts, std::string_view slot);
 // A `hosts` record's words back ("apps managed,native"), as installed.txt keeps them.

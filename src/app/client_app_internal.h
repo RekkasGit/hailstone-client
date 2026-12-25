@@ -7,6 +7,7 @@
 #include <future>
 #include <exception>
 
+#include "app/overlay_sight.h"
 #include "app/chat_channel.h"
 #include "app/client_restart.h"
 #include "app/updater.h"
@@ -28,6 +29,7 @@
 #include "render/scene_recorder.h"
 #include "app/addon_manager.h"
 #include "app/addon_requirements.h"
+#include "app/addon_upscaler_policy.h"
 #include "app/addon_suggest.h"
 #include "app/server_finder.h"
 #include "app/ability_bulk.h"
@@ -286,7 +288,8 @@ inline std::string start_upscaler_setting(const ClientOptions& o, const Config& 
     auto setting = c.get_string("display.upscaler", "off");
     for (const auto& [key, value] : o.display_settings)
         if (key == "display.upscaler") setting = value;
-    return setting;
+    // An upscaler the player switched off starts as the renderer's fallback for a missing one (app/addon_upscaler_policy.h).
+    return upscaler_setting_when_on(setting, addon_switches(platform::data_dir(), read_installed_addons(platform::data_dir())));
 }
 
 enum class Screen { Login, Servers, Characters, Create, Loading, InGame };
@@ -352,6 +355,7 @@ public:
         if (!display_.portable()) display_.screenshot_generated(options.screenshot_generated);
         apply_window_icon(window_);
         shader_dir_ = platform::shaders_dir();
+        addon_switches_ = addon_switches(platform::data_dir(), read_installed_addons(platform::data_dir()));
         // A box set's other windows keep their window's mode, size and place per character, never in hailstone.ini
         // (core/config.h set_display_per_character; apply_character_window).
         config_.set_display_per_character(opts_.box_child);
@@ -1286,18 +1290,50 @@ public:
                 if (conn_) conn_->ui_message("[debug_hudstats] " + line);
             }
         });
-        // /debug_perfdump: everything the performance window measures of where the time goes, into the log in one go
-        // (app/perf_ui.h perf_report_lines): the renderer, the frame rate and 1% low, the main loop's phases, every
-        // frame section with its slowest frame, and the GPU's passes when timed. Chat says where it went.
+        // /debug_perfdump: everything the performance window measures of where the time goes, into a file in one go
+        // (app/perf_ui.h perf_report_lines, perf_dump_file_name): the renderer, the frame rate and 1% low, the main
+        // loop's phases, every frame section with its slowest frame, the GPU's passes when timed, the zone and what
+        // the renderer holds. Chat and the log say where it went.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_perfdump", [this](std::string_view) {
             auto* module = display_.portable();
             auto lines = perf_ui_.report(module ? std::string(module->name()) : std::string("vulkan"),
                                          zone_ ? zone_->name : std::string(), conn_ ? conn_->world().spawns.size() : 0);
             if (module)
                 for (auto& line : present_report_lines(module->take_present_stats())) lines.push_back(std::move(line));
-            for (const auto& line : lines) log::info("/debug_perfdump: {}", line);
+            // What the place is (to compare runs in different zones) and what the renderer holds on the card.
+            if (zone_) {
+                ZoneTraits traits;
+                traits.time_type = time_type_;
+                traits.outdoor = time_type_ == 1 || time_type_ == 2 || time_type_ == 5;
+                traits.modern = lighting_mode_ == render::LightingMode::Modern;
+                if (zone_renderer_) traits.water = zone_renderer_->has_water();
+                else if (portable_zone_) traits.water = portable_zone_->has_water();
+                lines.push_back(zone_traits_line(traits));
+            }
+            ViewTraits view;
+            view.x = camera_.position.x;
+            view.y = camera_.position.y;
+            view.z = camera_.position.z;
+            view.yaw = glm::degrees(camera_.yaw);
+            view.pitch = glm::degrees(camera_.pitch);
+            view.fov_units = camera_.view_fov_units();
+            const auto size = display_.swapchain_extent();
+            view.width = size.width;
+            view.height = size.height;
+            lines.push_back(view_traits_line(view));
+            for (auto& line : memory_report_lines(display_.memory_report())) lines.push_back(std::move(line));
+            // A file of its own under <data>/debug, as /debug_framedump's and /debug_perf_gather's, through the file
+            // thread; the log gets only where it went.
+            std::string text;
+            for (const auto& line : lines) text += line + '\n';
+            const auto file = platform::data_dir() / "debug" /
+                              perf_dump_file_name(module ? module->name() : std::string_view("vulkan"),
+                                                  zone_ ? std::string_view(zone_->name) : std::string_view(),
+                                                  std::chrono::system_clock::now());
+            core::file_writer().replace(file, std::move(text));
+            log::info("/debug_perfdump: {} lines written to {}", lines.size(), path_utf8(file));
             if (conn_)
-                conn_->ui_message(std::format("[debug_perfdump] {} lines written to the log", lines.size()));
+                conn_->ui_message(std::format("[debug_perfdump] {} lines written to {}", lines.size(), path_utf8(file)));
         });
         // /debug_timeday [hour[:minute] | off]: the light and sky drawn at that hour of a 24-hour day, for testing the
         // sun and shadows; the game's clock, /time and the music keep the server's time. Without an argument, or with
@@ -1643,6 +1679,8 @@ private:
     void start_addons();
     void update_addons();
     void addons_login_action(ui::LoginAction action);
+    // Deletes a hand-placed add-on the player asked to remove (app/client_app_addons.cpp).
+    void remove_manual_row(const ui::AddonRowView& row);
     // Find servers (app/client_app_server_index.cpp, docs/server-index.md): the view, from the add-on manager's
     // status as update_addons() has it, and its buttons.
     void update_server_index_view(const AddonsStatus& st);
@@ -2183,14 +2221,26 @@ private:
     DeviceLossPolicy renderer_restarts_;
     DeviceLossPolicy device_loss_; // recover_device: when to give up
     bool safe_graphics_ = false;   // recover_device: frame generation and upscalers off after a second lost device
-    // The upscaler providers installed (render/upscaler_provider.h installed_upscaler_providers): the Options window
-    // asks every frame it is open, so the folder is listed once and again only after the add-on manager changed
-    // something (update_addons).
+    // The upscaler providers installed (render/upscaler_provider.h installed_upscaler_providers) and not switched off:
+    // the Options window asks every frame it is open, so the folder is listed once and again only after the add-on
+    // manager changed something (update_addons).
     const std::vector<std::string>& upscaler_providers() const {
-        if (!upscaler_providers_) upscaler_providers_ = render::installed_upscaler_providers(platform::upscalers_dir());
+        if (!upscaler_providers_)
+            upscaler_providers_ = upscaler_providers_on(render::installed_upscaler_providers(platform::upscalers_dir()),
+                                                        addon_switches_);
         return *upscaler_providers_;
     }
     mutable std::optional<std::vector<std::string>> upscaler_providers_;
+    // The player's switches of every add-on (core/addon_switch.h): read at start and with the add-on list (update_addons).
+    AddonSwitches addon_switches_;
+    // An animation pack folder (animations/<name>) the player switched off: it is not offered and loads nothing.
+    bool animation_pack_switched_off(const std::filesystem::path& folder) const;
+    // The animation packs Options offers: the folders of animations/ that are not switched off, sorted.
+    std::vector<std::string> animation_pack_choices() const;
+    // The scenes of select-scenes/ that are switched on.
+    std::vector<std::string> select_scene_choices() const;
+    // display.animation_packs' packs that are switched on, and the sealed keys of the installed ones, set again.
+    void apply_animation_packs();
     // /face: MQ's heading, degrees clockwise from north.
     void face_degrees(double degrees);
     // /keypress: a key command by name, tapped (0), held (1) or let go (2); false for an unknown name.
@@ -2291,6 +2341,9 @@ private:
     std::unique_ptr<core::WorkerPool> workers_;
     render::Display display_;
     std::unique_ptr<render::PortableZone> portable_zone_;
+    // What a renderer module may let go in the zone in play (rhi::Effects::let_go, render/sun_shadow_need.h
+    // module_let_go), worked out each frame in run().
+    std::uint32_t module_let_go_ = 0;
     std::unique_ptr<render::PortableSky> portable_sky_;
     std::unique_ptr<render::PortableWeather> portable_weather_;
     std::unique_ptr<render::PortableActors> portable_actors_;
@@ -2329,14 +2382,10 @@ private:
     game::NameplateCanvasOwner native_nameplate_owner_ = 0;
     ChatBubbleFeed chat_bubbles_;
     ChatBubbleRenderer chat_bubble_renderer_;
-    struct OverlaySight {
-        std::uint64_t incarnation = 0, checked_ms = 0;
-        std::uint32_t revision = 0;
-        glm::vec3 camera{0.0f}, head{0.0f};
-        bool visible = false;
-    };
+    // Plates' and bubbles' line of sight (app/overlay_sight.h), its rays capped a frame (begun in draw_nameplates).
     std::array<OverlaySight, ChatBubbleFeed::capacity> chat_bubble_sight_{};
     std::array<OverlaySight, 512> plate_sight_{};
+    mutable OverlaySightBudget sight_budget_;
     bool visible_head(OverlaySight& sight, const game::Spawn& spawn, glm::vec3 head, std::uint64_t time) const;
     bool chat_bubble_press_ = false;
     // The scene's draws recorded on the worker threads (render/scene_recorder.h; display.parallel_record), made in

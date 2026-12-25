@@ -381,6 +381,7 @@ end
 local function textureStudioRow()
   local v = API.settings.Option("texture_studio")
   if v == nil then return nil end
+  if v == 2 then return { "Texture Studio", "Switched off in Add-ons: switch it on there", ext = true } end
   if v ~= 1 then return { "Texture Studio", "Install it from Add-ons on the login screen", ext = true } end
   return { "Texture Studio", "Press A to start it", ext = true, key = "texture_studio",
     press = function() API.settings.SetOption("texture_studio", 1) end }

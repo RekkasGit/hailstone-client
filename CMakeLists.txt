@@ -646,10 +646,13 @@ add_library(hailstone_engine STATIC
   src/app/login_token_session.cpp
   src/app/updater.cpp
   src/app/update_install.cpp
+  src/app/addon_catalog_cache.cpp
   src/app/addon_dependency_gate.cpp
+  src/app/addon_fetch.cpp
   src/app/addon_hosted.cpp
   src/app/addon_install.cpp
   src/app/addon_manager.cpp
+  src/app/addon_manual_remove.cpp
   src/app/addon_suggest.cpp
   src/app/server_finder.cpp
   src/app/addon_requirements.cpp
@@ -726,6 +729,7 @@ add_library(hailstone_engine STATIC
   src/render/vk_context_io.cpp
   src/app/plate_test.cpp
   src/app/nameplate_layer.cpp
+  src/app/nameplate_module.cpp
   src/app/nameplate_canvas_context.cpp
   src/app/nameplate_canvas_painter.cpp
   src/app/nameplate_manager_settings.cpp
@@ -1500,6 +1504,11 @@ if(WIN32)
   find_program(HAILSTONE_FXC NAMES fxc fxc.exe
     HINTS "$ENV{WindowsSdkVerBinPath}/x64" "$ENV{WindowsSdkVerBinPath}/arm64"
           "$ENV{WindowsSdkDir}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
+  # The zone's shaders through DXC where it is found (cmake/D3D12Shaders.cmake); a machine that builds for Windows
+  # from Linux can name its own (HAILSTONE_DXC, a native build signs its DXIL). Without it they stay FXC's.
+  find_program(HAILSTONE_DXC NAMES dxc dxc.exe
+    HINTS "$ENV{WindowsSdkVerBinPath}/x64" "$ENV{WindowsSdkVerBinPath}/arm64"
+          "$ENV{WindowsSdkDir}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
   set(dx12_default ON)
   if(NOT HAILSTONE_FXC)
     set(dx12_default OFF)
@@ -1781,6 +1790,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zip_read_test.cpp
     tests/http_get_test.cpp
     tests/updater_test.cpp
+    tests/addon_catalog_cache_test.cpp
     tests/addon_dependency_test.cpp
     tests/addon_manifest_test.cpp
     tests/addon_index_test.cpp
@@ -1802,6 +1812,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/login_scene_reach_test.cpp
     tests/login_token_session_test.cpp
     tests/gpu_fallbacks_test.cpp
+    tests/heap_ranges_test.cpp
+    tests/overlay_sight_test.cpp
     tests/zone_light_pass_test.cpp
     tests/debug_labels_test.cpp
     tests/gpu_requirements_test.cpp
@@ -2244,6 +2256,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/achievement_chat_input_test.cpp
     tests/lua_ui_achievements_test.cpp
     tests/achievements_ui_test.cpp
+    tests/addons_screen_test.cpp
     tests/social_test.cpp
     tests/friends_who_test.cpp
     tests/options_social_test.cpp
@@ -2322,6 +2335,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zone_draw_plan_test.cpp
     tests/zone_liquid_test.cpp
     tests/depth_prepass_test.cpp
+    tests/scene_clip_test.cpp
     tests/detail_reach_test.cpp
     tests/cull_choice_test.cpp
     tests/actor_constants_test.cpp
@@ -2386,6 +2400,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/addon_tool_test.cpp
     tests/addon_upscaler_test.cpp
     tests/addon_hosted_test.cpp
+    tests/addon_switch_test.cpp
+    tests/addon_manual_remove_test.cpp
   )
   target_include_directories(hailstone_tests PRIVATE tests sdk)
   add_library(hailstone_fixture SHARED tests/renderer_module_fixture.cpp)

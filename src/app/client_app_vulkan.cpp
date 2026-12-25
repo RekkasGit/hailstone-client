@@ -622,6 +622,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         // One lap over translucent and effects, which run one after the other.
         const char* const translucent_section = rec.active() ? "translucent, weather, particles queued"
                                                              : "translucent, weather, particles";
+        const char* const translucent_pass = "translucent, weather, particles"; // the GPU pass's mark
         const auto translucent = [&] {
             lap.begin(translucent_section);
             scene_pass(*f, "translucent, weather, particles");
@@ -633,10 +634,24 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                 rec.add(*f, actors_lane, [&](const render::FrameInfo& fr) {
                     actor_renderer_->draw_prepared(fr, vp, camera_.position, lit, render::ActorPhase::Translucent);
                 });
-            if (modern && zone_renderer_)
+            if (modern && zone_renderer_ && vk_.gpu_timing()) {
+                // While the passes are timed: the zone's water apart ("zone water", as the Direct3D 12 module marks
+                // it), the objects' and characters' translucent draws before it kept in this pass.
+                scene_mark(*f, translucent_pass);
+                scene_pass(*f, "zone water");
+                rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
+                    zone_renderer_->draw_translucent_part(fr, vp, camera_.position, lit, t, true);
+                });
+                scene_mark(*f, "zone water");
+                scene_pass(*f, translucent_pass);
+                rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
+                    zone_renderer_->draw_translucent_part(fr, vp, camera_.position, lit, t, false);
+                });
+            } else if (modern && zone_renderer_) {
                 rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
                     zone_renderer_->draw(fr, vp, camera_.position, lit, t, render::ZonePhase::Translucent);
                 });
+            }
             // A plugin's world geometry: its hooks here, on the client's thread; its batches in a lane of their own,
             // their outcome reported after rec.flush (record_world_geometry, report_world_geometry).
             spline_lines = in_game && world_geometry_renderer_ && conn_ && !conn_->spline_lines().empty();

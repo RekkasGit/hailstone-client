@@ -14,6 +14,7 @@
 #include <glm/glm.hpp>
 
 #include "render/particle_geometry.h"
+#include "render/rhi.h"
 
 namespace hailstone::game { class ParticleSystem; }
 
@@ -151,7 +152,7 @@ private:
     std::vector<std::int8_t> lit_by_definition_;
 };
 
-inline constexpr std::uint32_t kFirstParticleVertices = 6 * 1024;
+inline constexpr std::uint32_t kFirstParticleVertices = rhi::Particles::kFirstVertices;
 // What a buffer of `capacity` vertices grows to for `needed`: itself when it is enough, else doubled from
 // kFirstParticleVertices on, at most ParticleStreamBuilder::kMaxVertices.
 std::uint32_t grown_particle_vertices(std::uint32_t capacity, std::uint32_t needed);
