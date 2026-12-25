@@ -200,11 +200,6 @@ std::filesystem::path data_dir() {
     return chosen_data_dir();
 }
 
-bool data_dir_is_portable() {
-    std::error_code ec;
-    return std::filesystem::equivalent(data_dir(), install_dir(), ec);
-}
-
 void set_data_dir_for_tests(std::filesystem::path dir) {
     std::lock_guard lock(g_data_dir_mutex);
     g_given_reason.clear();

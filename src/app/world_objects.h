@@ -211,9 +211,7 @@ public:
     std::optional<PlacedBounds> ghost_bounds(std::string_view tag = {}) const;
     std::size_t placed_count() const { return placed_.size(); }
 
-    std::size_t door_count() const { return doors_.size(); }
     std::size_t modelled_doors() const;
-    std::size_t object_count() const { return objects_.size(); }
 
 private:
     struct Model {

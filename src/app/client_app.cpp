@@ -427,7 +427,7 @@ int ClientApp::run() {
             paint_in.close_top_window = ui_host_.close_top_window;
             paint_in.replay_stale = lua_ui_ && lua_ui_->replay_stale();
             HudPaintReason reason = hud_paint_reason(paint_in);
-            // The input last: needs_refresh looks for the hovered window, which the other reasons make moot.
+            // The input last: input_refresh looks for the hovered window, which the other reasons make moot.
             if (reason == HudPaintReason::Deadline) {
                 const auto input = ui_.input_refresh(mouse_look_.active, &input_reads);
                 paint_in.input = pad_changed || input != ui::detail::InputRefresh::None;
