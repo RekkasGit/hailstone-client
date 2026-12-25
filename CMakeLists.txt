@@ -2232,6 +2232,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/achievement_chat_input_test.cpp
     tests/lua_ui_achievements_test.cpp
     tests/achievements_ui_test.cpp
+    tests/addons_screen_test.cpp
     tests/social_test.cpp
     tests/friends_who_test.cpp
     tests/options_social_test.cpp

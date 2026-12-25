@@ -1,0 +1,976 @@
+-- The add-on manager's card on the login screen (view.addons, docs/addons.md): a list on the left, the picked
+-- add-on's details on the right, three tabs above.
+--   Installed   the add-ons in this folder, in groups: "Installed", "In your folders" (by hand), "From <server>"
+--   Find        the store's add-ons (view.addons.store); a link to one from somewhere else goes in the footer
+--   Updates     newer versions and removal requests, in groups: "Ready", "Asks for more, needs your OK",
+--               "Needs a look"
+-- An install card (view.addons.offer) takes the right pane on any tab. Nothing is installed until its Install is
+-- pressed. Find servers (login.lua) draws the same card with M.Offer.
+--
+--   local addons = dofile("lib/addons_screen.lua")
+--   addons.Card(view, s, bh)     the card's body; true when the link field was written (login.lua then redraws)
+--   addons.Offer(o, s, bh)       an install card (Find servers)
+--   addons.ReviewPending()       a notice's Review: the Updates tab, its first pending row picked
+local P = dofile("lib/pregame.lua")
+local T = P.T
+local C = T.color
+local API = hs.UI
+
+local M = {}
+
+local ENTER = ui.InputTextFlags.EnterReturnsTrue
+
+-- Design pixels (times s) for the layout.
+local CHECK_COL = 30      -- the switch's column in a list row
+local ROW_PAD = 10        -- a list row's height above its text
+local KIND_COL = 112     -- the details' label column
+local ICON = 40          -- the kind icon's square
+local BAR_PAD = 8        -- the detail pane's space above its button bar
+local FILTER_W = 170     -- the kind filter's width
+local BUTTON_PAD = 16    -- the room a button takes beyond its label
+local LIST_SHARE = 0.43  -- the list's share of the card's width (the details take the rest)
+local NARROW_W = 620     -- below this width the details go under the list
+local NARROW_LIST_H = 260 -- the list's height then (the search line and Update all sit inside it)
+local NARROW_DETAIL_H = 200 -- the details' height under it: fixed, so the card's height does not grow frame by frame
+local SEARCH_LINE = 30    -- the search line's height with its spacing (the list's reserve above it)
+local BODY_MAX = 430     -- the list and the details: at most this tall, and at least BODY_MIN
+local BODY_MIN = 200
+local CARD_CHROME = 240  -- what the card takes beside them on the screen: heading, tabs, search, status, footer
+local TOOLS_ROOM = 12    -- the search line's room beyond its text
+local ACTION_ROOM = 20   -- the Update all button's room under the list
+local QUERY_MAX = 256    -- the search text's longest length
+local LINK_MAX = 400     -- the link field's longest length
+local QUEUE_WAIT = 60    -- frames the Update all queue waits for a row it sent to leave the ready group, then goes on
+local STORE_LOOK_TIP = "What it is and what it asks to do: nothing is installed yet"
+local LINK_BUTTONS = { "Look", "Cancel" }
+local CLOSE = { "Close" }
+local HEADER_GAP = 12      -- the room between the server's name and Close in the header line
+
+local TABS = { "installed", "find", "updates" }
+local TEST_TABS = { store = "find", mine = "installed", updates = "updates" }
+local KINDS = {
+  { "", "All kinds" }, { "script", "Scripts" }, { "plugin", "Plugins" }, { "tool", "Tools" },
+  { "upscaler", "Upscalers" }, { "ui", "Interfaces" }, { "hosted", "Hosted" }, { "animation", "Animations" },
+}
+local KIND_NAME = {
+  script = "Script", plugin = "Plugin", tool = "Tool", upscaler = "Upscaler", ui = "Interface",
+  hosted = "Hosted add-on", animation = "Animation pack",
+}
+local READY_HEAD, ASK_HEAD, LOOK_HEAD = "Ready", "Asks for more, needs your OK", "Needs a look"
+
+local PLUGIN_WARNING = "A plugin is a program: these permissions limit what it does through Hailstone, not what it "
+  .. "can do on your computer. Install only plugins you trust."
+local TOOL_WARNING = "A tool is a program of its own: it runs on your computer with your rights, outside Hailstone, "
+  .. "which starts it when you ask. Install only tools you trust."
+local UPSCALER_WARNING = "An upscaler runs inside Hailstone with your rights: it sees only the frames it upscales "
+  .. "through Hailstone, but it is a program and can do anything on your computer. Install only upscalers you trust. "
+  .. "Pick it under Options, Graphics, Upscaler; it starts the next time the game does."
+local HOSTED_WARNING = "A hosted add-on is code its host plugin runs: it does what that plugin may do through "
+  .. "Hailstone, and can do anything on your computer the plugin can. Install only add-ons you trust."
+local UI_WARNING = "A UI pack can call host interface, account and game actions. Install only interfaces you trust."
+local ANIMATION_TEXT = "An animation pack is clips, not code. Pick it in Options, as the animation pack."
+
+-- The screen's state. `sel` is the picked key per tab; `model` the list built from the view (rebuilt when the view,
+-- the tab, the search or the kind changes); `summary` the counts and labels of the view.
+local st = {
+  tab = "installed",
+  pending = nil,        -- a tab to select next frame
+  query = "",           -- the search text
+  kind = "",            -- the kind filter ("" for all)
+  link = false,         -- the footer's link field is open
+  sel = {},
+  model = nil,
+  summary = nil,
+  tested = nil,         -- test.addontab as last applied
+  ask = nil,            -- a switch that needs a confirmation: { id, question, action, key, on }
+  askOpen = false,
+  removeName = nil,    -- the add-on the Remove question is about
+  removeAsk = false,    -- the question opens next frame
+  queue = nil,          -- Update all ready: { names, sent, waited } while its updates go one after another
+  acted = false,        -- a call into the client went out this frame
+  browseAsked = false,  -- addonBrowse was sent and the view has not yet shown the fetch begun or done
+  drawnFrame = nil,     -- the frame the card was last drawn in: a queue left over from a frame with no card ends
+}
+
+-- Calls into the client (the add-on manager's keys, docs/addons.md). The client keeps only the last action of a frame,
+-- so a call marks the frame and the queue sends nothing in a frame that already has one.
+local function LoginDo(...)
+  st.acted = true
+  return API.pregame.LoginDo(...)
+end
+local function LoginSet(...) return API.pregame.LoginSet(...) end
+
+-- The lower-cased search text of each item (weak: the items belong to the view).
+local hays = setmetatable({}, { __mode = "k" })
+
+-- ---------------------------------------------------------------- data
+local function str(v) return v or "" end
+
+local function pendingRemoval(r)
+  return str(r.removalReason) ~= "" and not r.removalKept
+end
+
+local function hasUpdate(r)
+  return r.canUpdate == true and str(r.newVersion) ~= ""
+end
+
+-- Which Updates group a row is in; nil when it is in none. A modified, blocked or failed row, and a removal request, are
+-- in "Needs a look" whatever canUpdate says (a blocked one cannot update; a failed check has no new version, but its
+-- Try again stays). A row the client lets update is in "Asks for more" when it asks for more, else in "Ready".
+local function updateGroup(r)
+  if pendingRemoval(r) then return LOOK_HEAD end
+  local state = str(r.state)
+  if state == "modified" or state == "blocked" or state == "failed" then return LOOK_HEAD end
+  if r.canUpdate ~= true then return nil end
+  if state == "approval" or #(r.newCaps or {}) > 0 then return ASK_HEAD end
+  if hasUpdate(r) then return READY_HEAD end
+  return nil
+end
+
+-- The switch key the server expects: a manual script and plugin may share a name ("manual:<kind>:<name>").
+local function switchKey(r)
+  if r.group == "manual" then return "manual:" .. str(r.kind) .. ":" .. str(r.name) end
+  return r.name
+end
+
+local function rowKey(r)
+  return str(r.group) .. ":" .. str(r.kind) .. ":" .. str(r.name)
+end
+
+local function haystack(it)
+  local h = hays[it]
+  if not h then
+    h = (str(it.title) .. "\n" .. str(it.name) .. "\n" .. str(it.description) .. "\n" .. str(it.author)):lower()
+    hays[it] = h
+  end
+  return h
+end
+
+-- The counts for the tab labels, and the Update-all count (with the ready rows picked out).
+local function summarize(a)
+  local sum = { installed = 0, updates = 0, ready = {}, src = a }
+  for _, r in ipairs(a.rows or {}) do
+    if r.group == "installed" then sum.installed = sum.installed + 1 end
+    local group = updateGroup(r)
+    if group then sum.updates = sum.updates + 1 end
+    if group == READY_HEAD then sum.ready[#sum.ready + 1] = r end
+  end
+  sum.labels = {
+    installed = sum.installed > 0 and string.format("Installed (%d)###installed", sum.installed) or "Installed###installed",
+    find = "Find###find",
+    updates = sum.updates > 0 and string.format("Updates (%d)###updates", sum.updates) or "Updates###updates",
+  }
+  sum.readyLabel = string.format("Update all ready (%d)", #sum.ready)
+  return sum
+end
+
+local function passes(it, q, kind)
+  if kind ~= "" and it.kind ~= kind then return false end
+  return q == "" or haystack(it):find(q, 1, true) ~= nil
+end
+
+-- The list for a tab: header and item entries. Built only when its inputs change.
+local function buildModel(a, tab, q, kind)
+  local m = { src = a, tab = tab, q = q, kind = kind, list = {}, byKey = {}, items = {} }
+  local function add(head, it, key)
+    if head then m.list[#m.list + 1] = { head = head } end
+    local e = { item = it, key = key }
+    m.list[#m.list + 1] = e
+    m.byKey[key] = e
+    m.items[#m.items + 1] = e
+  end
+  if tab == "installed" then
+    local heads = { installed = "Installed", manual = "In your folders", server = "From " .. (a.server ~= "" and a.server or "this server") }
+    for _, g in ipairs({ "installed", "manual", "server" }) do
+      local first = true
+      for _, r in ipairs(a.rows or {}) do
+        if r.group == g and passes(r, q, kind) then
+          add(first and heads[g] or nil, r, rowKey(r))
+          first = false
+        end
+      end
+    end
+  elseif tab == "find" then
+    for _, it in ipairs(a.store or {}) do
+      if passes(it, q, kind) then add(nil, it, "store:" .. str(it.source)) end
+    end
+  else
+    for _, g in ipairs({ READY_HEAD, ASK_HEAD, LOOK_HEAD }) do
+      local first = true
+      for _, r in ipairs(a.rows or {}) do
+        if updateGroup(r) == g and passes(r, q, kind) then
+          add(first and g or nil, r, rowKey(r))
+          first = false
+        end
+      end
+    end
+  end
+  return m
+end
+
+-- The model for the view now. A selection that no longer shows is replaced by the first item.
+local function currentModel(a)
+  if not st.summary or st.summary.src ~= a then st.summary = summarize(a) end
+  local m = st.model
+  if not (m and m.src == a and m.tab == st.tab and m.q == st.query and m.kind == st.kind) then
+    m = buildModel(a, st.tab, st.query, st.kind)
+    st.model = m
+  end
+  local key = st.sel[st.tab]
+  if not (key and m.byKey[key]) then
+    st.sel[st.tab] = m.items[1] and m.items[1].key or nil
+  end
+  return m
+end
+
+-- ---------------------------------------------------------------- text helpers
+local function bullets(list)
+  for _, line in ipairs(list or {}) do ui.BulletText(line) end
+end
+
+-- What it may do: the strong permissions first, in gold with a "!", then the others.
+local function caps(list, strong)
+  local set = {}
+  local gold = C.gold
+  for _, c in ipairs(strong or {}) do
+    set[c] = true
+    ui.TextColored(gold[1], gold[2], gold[3], 1, "! " .. c)
+  end
+  for _, c in ipairs(list or {}) do
+    if not set[c] then ui.BulletText(c) end
+  end
+end
+
+local function kindWarning(kind)
+  if kind == "plugin" then return PLUGIN_WARNING
+  elseif kind == "tool" then return TOOL_WARNING
+  elseif kind == "upscaler" then return UPSCALER_WARNING
+  elseif kind == "hosted" then return HOSTED_WARNING
+  elseif kind == "ui" then return UI_WARNING
+  elseif kind == "animation" then return ANIMATION_TEXT end
+  return nil
+end
+
+local function warn(kind)
+  local text = kindWarning(kind)
+  if text then ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, text) end
+end
+
+local function kindLabel(it)
+  -- An offer or store item says autoload; an installed row says managed, and a managed script is an autoload one.
+  if it.autoload or (it.managed and it.kind == "script") then return "Managed add-on" end
+  return KIND_NAME[it.kind] or str(it.kind)
+end
+
+local function kindCaption(k)
+  for _, pair in ipairs(KINDS) do
+    if pair[1] == k then return pair[2] end
+  end
+  return "All kinds"
+end
+
+-- A size in bytes as a short text; nil when unknown.
+local function sizeText(bytes)
+  if not bytes or bytes <= 0 then return nil end
+  if bytes >= 1048576 then return string.format("%.1f MB", bytes / 1048576) end
+  return string.format("%.0f KB", math.max(1, bytes / 1024))
+end
+
+local function signedText(signed)
+  if signed == true then return "\nSigned by its maker" end
+  if signed == false then return "\nNot signed" end
+  return ""
+end
+
+-- A kind icon in simple shapes (a plug, a wrench, a pair of arrows, a page), at x, y.
+local function kindIcon(kind, x, y, s)
+  local size = ICON * s
+  local A = C.accent
+  ui.DrawRectFilled(x, y, x + size, y + size, C.frame[1], C.frame[2], C.frame[3], 1, 6 * s)
+  local cx, cy = x + size / 2, y + size / 2
+  local k = size / 4
+  if kind == "plugin" then
+    ui.DrawLine(cx - k / 2, y + 6 * s, cx - k / 2, cy, A[1], A[2], A[3], 1, 2 * s)
+    ui.DrawLine(cx + k / 2, y + 6 * s, cx + k / 2, cy, A[1], A[2], A[3], 1, 2 * s)
+    ui.DrawCircle(cx, cy + k / 3, k, A[1], A[2], A[3], 1, 2 * s)
+  elseif kind == "tool" then
+    ui.DrawLine(cx - k, cy + k, cx + k, cy - k, A[1], A[2], A[3], 1, 2 * s)
+    ui.DrawCircleFilled(cx + k, cy - k, 3 * s, A[1], A[2], A[3], 1)
+  elseif kind == "upscaler" then
+    ui.DrawLine(x + 8 * s, y + 8 * s, cx, cy, A[1], A[2], A[3], 1, 2 * s)
+    ui.DrawLine(x + size - 8 * s, y + size - 8 * s, cx, cy, A[1], A[2], A[3], 1, 2 * s)
+  else
+    ui.DrawRect(cx - k, y + 8 * s, cx + k, y + size - 8 * s, A[1], A[2], A[3], 1, 2 * s, 1)
+    ui.DrawLine(cx - k / 2, cy - 2 * s, cx + k / 2, cy - 2 * s, A[1], A[2], A[3], 1, s)
+    ui.DrawLine(cx - k / 2, cy + 3 * s, cx + k / 2, cy + 3 * s, A[1], A[2], A[3], 1, s)
+  end
+  ui.Dummy(size, size)
+end
+
+-- ---------------------------------------------------------------- the list
+-- A row's text on the right, drawn over its selectable: a tag after the title and the version at the far right.
+local function rowTag(it, tab)
+  if tab == "find" then
+    if it.state == "installed" then return "Installed", C.good end
+    return KIND_NAME[it.kind] or str(it.kind), C.faint
+  end
+  if hasUpdate(it) then return "Update", C.gold end
+  if it.switchable == true and it.enabled == false then return "Off here", C.faint end
+  return nil
+end
+
+-- A switch for an installed, manual or server row. A server's row: a disabled checked box (the server decides).
+local function drawSwitch(view, r, s)
+  if r.group == "server" then
+    ui.BeginDisabled(true)
+    ui.Checkbox("##on", true)
+    ui.EndDisabled()
+    P.Tip("The server decides")
+    return
+  end
+  if r.switchable ~= true then
+    ui.Dummy(CHECK_COL * s, 0)
+    return
+  end
+  ui.BeginDisabled(view.busy == true)
+  local on, changed = ui.Checkbox("##on", r.enabled ~= false)
+  ui.EndDisabled()
+  if changed then
+    if on or not r.requiredHere then
+      LoginDo("addonEnabled", switchKey(r), on)
+    else
+      local server = str(view.addons.server)
+      st.ask = { id = "##switchaddon", question = (server ~= "" and server or "The server") .. " requires " .. r.name
+        .. ". You cannot play there while it is off.", action = "Turn it off", key = switchKey(r), on = on }
+      st.askOpen = true
+    end
+  end
+  P.Tip(r.enabled == false and "Turn it on here" or "Turn it off here")
+end
+
+-- One list row: a switch (installed rows), then the row's text. The whole row picks it, the switch does not.
+local function drawRow(view, e, tab, s, lh)
+  local it = e.item
+  local selected = st.sel[tab] == e.key
+  ui.PushID(e.key)
+  if tab == "installed" then
+    drawSwitch(view, it, s)
+    ui.SameLine(0, 4 * s)
+  end
+  local clicked, _, x0, y0, x1, y1 = P.Row("##row", selected, lh + ROW_PAD * s, s)
+  if clicked then st.sel[tab] = e.key end
+  local tag, tagCol = rowTag(it, tab)
+  local ver = str(it.version)
+  if tab == "updates" then ver = str(it.newVersion) ~= "" and it.newVersion or str(it.version) end
+  -- The title is cut when it must; the short name beside it is never cut (it says which add-on it is). The tag and
+  -- the version keep their room.
+  local name = str(it.name)
+  local hasTitle = str(it.title) ~= ""
+  local nameW = hasTitle and T.TextSize(name, T.font.small) + 8 * s or 0
+  local tagW = tag and T.TextSize(tag, T.font.small) + 16 * s or 0
+  local verW = ver ~= "" and T.TextSize(ver, T.font.small) + 12 * s or 0
+  local room = math.max(0, x1 - x0 - 24 * s - nameW - tagW - verW)
+  local shown = T.Fit(hasTitle and it.title or name, room, T.font.normal)
+  local color = it.enabled == false and C.faint or C.text
+  T.Text(x0 + 12 * s, y0 + 4 * s, shown, color, T.font.normal)
+  local x = x0 + 12 * s + T.TextSize(shown, T.font.normal) + 8 * s
+  if hasTitle then
+    T.Text(x, y0 + 6 * s, name, C.faint, T.font.small)
+    x = x + nameW
+  end
+  if tag then T.Text(x, y0 + 6 * s, tag, tagCol, T.font.small) end
+  if ver ~= "" then T.Text(x1 - 12 * s, y0 + 6 * s, ver, C.muted, T.font.small, "right") end
+  ui.PopID()
+end
+
+-- The list's groups and rows, or the empty state.
+local function drawList(view, a, m, s, lh)
+  if #m.list == 0 then
+    ui.PushTextWrapPos(0)
+    local plain = st.query == "" and st.kind == ""
+    if m.tab == "find" then
+      if a.browsing then
+        P.Spinner(lh / 2, s)
+        ui.SameLine()
+        P.Muted("Finding add-ons...")
+      elseif not a.available then P.Faint(str(a.whyOff))
+      elseif str(a.storeError) ~= "" then P.Faint(a.storeError)
+      else P.Faint(plain and "No add-ons are listed yet." or "No add-ons match.") end
+    elseif m.tab == "updates" then
+      P.Faint(plain and "Everything is up to date." or "Nothing matches your search or kind.")
+    else
+      P.Faint(plain and "No scripts or plugins yet. Find some on the Find tab." or "Nothing matches your search or kind.")
+    end
+    ui.PopTextWrapPos()
+    return
+  end
+  for _, e in ipairs(m.list) do
+    if e.head then P.Heading(e.head) else drawRow(view, e, m.tab, s, lh) end
+  end
+end
+
+-- ---------------------------------------------------------------- the details
+local function kvRow(label, draw)
+  ui.TableNextRow()
+  ui.TableNextColumn()
+  P.Muted(label)
+  ui.TableNextColumn()
+  draw()
+end
+
+local function kvText(label, text)
+  if text == nil or text == "" then return end
+  kvRow(label, function() ui.TextWrapped(text) end)
+end
+
+-- An offer's first lines, shared by the pane and Find servers' card: its version and source, what it does, the note of
+-- an autoload script and the version installed now.
+local function offerIntro(o)
+  P.Faint(string.format("Version %s, from %s", str(o.version), str(o.source)))
+  if str(o.description) ~= "" then ui.TextWrapped(o.description) end
+  if o.autoload then ui.TextWrapped("Starts automatically when enabled. Manage it on the Installed tab.") end
+  if str(o.installedVersion) ~= "" then P.Faint("Installed now: " .. o.installedVersion) end
+end
+
+-- The offer in full: who it is for, what it asks to do, what it needs, its key, the older-version and blocked notes,
+-- and the kind's warning. Shared by the pane and Find servers.
+local function offerBody(o)
+  if str(o.neededBy) ~= "" and o.neededByServer then P.Faint(o.neededBy .. " requires it to play there.")
+  elseif str(o.neededBy) ~= "" then P.Faint(o.neededBy .. " names it: install it only if you want it too.") end
+  if o.kind ~= "tool" and o.kind ~= "upscaler" and o.kind ~= "ui" then
+    ui.Text("It asks to:")
+    caps(o.caps, o.strongCaps)
+  end
+  if o.needs and #o.needs > 0 then
+    ui.Text("Other add-ons:")
+    bullets(o.needs)
+  end
+  P.Faint(str(o.key) ~= "" and ("Signed with key " .. o.key .. ": later versions must carry the same key.")
+    or "Not signed: later versions come from whoever controls the repository.")
+  warn(o.kind)
+  if str(o.bundled) ~= "" then ui.TextWrapped(o.bundled) end
+  if o.older then
+    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, string.format(
+      "This is an older version than the one installed (%s): installing it goes back to %s.",
+      str(o.installedVersion), str(o.version)))
+  end
+  if str(o.blocked) ~= "" then ui.TextColored(C.danger[1], C.danger[2], C.danger[3], 1, o.blocked) end
+end
+
+local function installLabel(o)
+  if str(o.hostFirst) ~= "" then return "Install " .. o.hostFirst .. " first" end
+  if o.older then return "Install the older version" end
+  return str(o.installedVersion) == "" and "Install" or "Install this version"
+end
+
+-- A button bar wraps: a button goes beside the one before it when it fits the line, else on a new line (login.lua's
+-- flow). barFirst is set by each bar at its start.
+local barFirst = true
+local function barSlot(label, s)
+  if barFirst then
+    barFirst = false
+    return
+  end
+  ui.SameLine()
+  if ui.GetContentRegionAvail() < ui.CalcTextSize(label) + BUTTON_PAD * s then ui.NewLine() end
+end
+
+-- Find servers' card (login.lua's offerCard): the offer's text, then Install, Cancel and Repository. Its Install shows
+-- the Installed tab, where the add-on appears with its progress.
+function M.Offer(o, s, bh)
+  ui.Dummy(0, 4 * s)
+  P.Heading(str(o.name))
+  P.Muted(string.format("A %s%s", o.autoload and "managed add-on" or str(o.kind),
+    str(o.author) ~= "" and (" by " .. o.author) or ""))
+  ui.PushTextWrapPos(0)
+  offerIntro(o)
+  offerBody(o)
+  ui.PopTextWrapPos()
+  ui.Dummy(0, 2 * s)
+  barFirst = true
+  barSlot(installLabel(o), s)
+  if P.Primary(installLabel(o), 0, bh, str(o.blocked) == "") then
+    LoginDo("addonInstall", o.older and "older" or nil)
+    st.pending = "installed"
+  end
+  barSlot("Cancel", s)
+  if ui.Button("Cancel") then LoginDo("addonCancel") end
+  barSlot("Repository", s)
+  if ui.Button("Repository") then LoginDo("addonPage") end
+  P.Tip(o.page)
+end
+
+-- The pane's header: the kind icon, the title (the short name under it when a title is given), the kind and author.
+local function header(it, s)
+  local x, y = ui.GetCursorScreenPos()
+  kindIcon(it.kind, x, y, s)
+  ui.SameLine(0, 12 * s)
+  ui.BeginGroup()
+  local title = str(it.title) ~= "" and it.title or str(it.name)
+  ui.PushFont(T.font.large)
+  ui.TextColored(C.text[1], C.text[2], C.text[3], 1, title)
+  ui.PopFont()
+  if str(it.title) ~= "" then P.Faint(str(it.name)) end
+  local by = str(it.author) ~= "" and (" by " .. it.author) or ""
+  P.Muted(kindLabel(it) .. by)
+  ui.EndGroup()
+end
+
+-- A row's notices: a removal request, a newer version (what it adds), modified files, its state text.
+local function rowNotice(r)
+  if pendingRemoval(r) then
+    P.Muted((r.removalKept and "Kept installed. Removal requested by " or "Removal requested by ") .. str(r.source))
+    ui.TextWrapped(r.removalReason)
+  end
+  if hasUpdate(r) then
+    ui.TextColored(C.accent[1], C.accent[2], C.accent[3], 1, "Version " .. r.newVersion .. " is out.")
+    if #(r.newCaps or {}) > 0 then
+      P.Muted("It also wants to:")
+      bullets(r.newCaps)
+    end
+  end
+  if #(r.modified or {}) > 0 then P.Faint(string.format("You changed %d of its files.", #r.modified)) end
+  if str(r.stateText) ~= "" then
+    local col = (r.state == "failed" or r.state == "blocked") and C.danger or C.accent
+    ui.TextColored(col[1], col[2], col[3], 1, r.stateText)
+  end
+end
+
+-- The "On this server" text: a row's note; "Turned off" when the switch is off; "Always on here" for a server's own.
+local function onThisServer(r)
+  if str(r.note) ~= "" then return r.note end
+  if r.switchable == true and r.enabled == false then return "Turned off" end
+  if r.group == "server" then return "Always on here" end
+  return nil
+end
+
+local function rowDetails(r, s)
+  if str(r.description) ~= "" then ui.TextWrapped(r.description) end
+  rowNotice(r)
+  if ui.BeginTable("##addondetails", 2, ui.TableFlags.SizingFixedFit) then
+    ui.TableSetupColumn("label", ui.TableColumnFlags.WidthFixed, KIND_COL * s)
+    ui.TableSetupColumn("value", ui.TableColumnFlags.WidthStretch, 0)
+    kvText("On this server", onThisServer(r))
+    kvText("Version", r.version)
+    if r.group == "installed" then
+      kvRow("Updates", function()
+        local v, changed = ui.Checkbox("Update by itself", r.autoUpdate == true)
+        if changed then LoginDo("addonAuto", r.name, v) end
+      end)
+    end
+    if #(r.needs or {}) > 0 then kvRow("Needs", function() bullets(r.needs) end) end
+    if str(r.source) ~= "" then kvText("Source", r.source .. signedText(r.signed)) end
+    ui.EndTable()
+  end
+  if #(r.caps or {}) > 0 then
+    ui.Text("What it may do")
+    caps(r.caps, r.strongCaps)
+  elseif r.group == "installed" then
+    ui.Text("What it may do")
+    P.Faint("It asks for no game permissions, but runs with your rights on this computer.")
+  end
+  warn(r.kind)
+end
+
+local function storeDetails(it, s)
+  if str(it.description) ~= "" then ui.TextWrapped(it.description) end
+  if it.state == "unavailable" then ui.TextColored(C.danger[1], C.danger[2], C.danger[3], 1, str(it.problem)) end
+  if it.state == "installed" then
+    ui.TextColored(C.good[1], C.good[2], C.good[3], 1, "Installed: version " .. str(it.installedVersion))
+  elseif it.state == "manual" then
+    P.Faint("One of this name is in your folders already.")
+  end
+  if ui.BeginTable("##addondetails", 2, ui.TableFlags.SizingFixedFit) then
+    ui.TableSetupColumn("label", ui.TableColumnFlags.WidthFixed, KIND_COL * s)
+    ui.TableSetupColumn("value", ui.TableColumnFlags.WidthStretch, 0)
+    kvText("Version", it.version)
+    kvText("Made for", it.worlds)
+    if #(it.needs or {}) > 0 then kvRow("Needs", function() bullets(it.needs) end) end
+    kvText("Size", sizeText(it.size))
+    kvText("Needs Hailstone", it.minClient)
+    if str(it.source) ~= "" then kvText("Source", it.source .. signedText(it.signed)) end
+    ui.EndTable()
+  end
+  if #(it.caps or {}) > 0 then
+    ui.Text("What it may do")
+    caps(it.caps, it.strongCaps)
+  end
+  warn(it.kind)
+end
+
+-- The bar under the details: the main action, Cancel, the notes and GitHub. It wraps (barSlot).
+local function offerBar(o, s)
+  barFirst = true
+  local label = installLabel(o)
+  barSlot(label, s)
+  if P.Primary(label, 0, 0, str(o.blocked) == "") then
+    LoginDo("addonInstall", o.older and "older" or nil)
+    st.pending = "installed"
+  end
+  barSlot("Cancel", s)
+  if ui.Button("Cancel") then LoginDo("addonCancel") end
+  if str(o.notes) ~= "" then
+    barSlot("Release notes", s)
+    if ui.Button("Release notes") then LoginDo("addonNotes") end
+  end
+  if str(o.page) ~= "" then
+    barSlot("GitHub", s)
+    if ui.Button("GitHub") then LoginDo("addonPage") end
+  end
+end
+
+-- The store item's bar: Install (its install card: nothing is installed until that card's Install), or Update to.
+local function storeBar(a, it, s)
+  barFirst = true
+  local busy = a.inspecting == true or a.available ~= true
+  if it.state == "install" then
+    barSlot("Install", s)
+    if P.Primary("Install", 0, 0, not busy) then LoginDo("addonStoreLook", it.source) end
+    P.Tip(STORE_LOOK_TIP)
+  elseif it.state == "update" then
+    local label = "Update to " .. str(it.version)
+    barSlot(label, s)
+    if P.Primary(label, 0, 0, not busy) then LoginDo("addonStoreLook", it.source) end
+    P.Tip("You have " .. str(it.installedVersion) .. ". " .. STORE_LOOK_TIP)
+  end
+  if str(it.notes) ~= "" then
+    barSlot("Release notes", s)
+    if ui.Button("Release notes") then LoginDo("addonNotes", it.source) end
+  end
+end
+
+-- The installed row's bar: the action its state calls for (Update, Try again, Approve and update, Update anyway), Start,
+-- the notes, GitHub, the folder, the removal request's Keep, the consent buttons, and Remove on the right. It acts on
+-- the row it is drawn for. It wraps (barSlot).
+local function rowBar(view, a, r, s)
+  barFirst = true
+  local locked = view.busy == true or a.moving == true or a.inspecting == true
+  if r.canStart then
+    barSlot("Start", s)
+    ui.BeginDisabled(locked)
+    if P.Primary("Start", 0, 0, not locked) then LoginDo("addonStart", r.name) end
+    ui.EndDisabled()
+    P.Tip("Start " .. r.name .. " (it opens a window of its own)")
+  end
+  if r.canUpdate == true then
+    local what = r.state == "approval" and "Approve and update" or r.state == "modified" and "Update anyway"
+      or r.state == "failed" and "Try again" or "Update"
+    barSlot(what, s)
+    ui.BeginDisabled(locked)
+    if ui.Button(what) then LoginDo("addonUpdate", r.name) end
+    ui.EndDisabled()
+  end
+  if str(r.notes) ~= "" then
+    barSlot("Release notes", s)
+    if ui.Button("Release notes") then LoginDo("addonNotes", r.name) end
+  end
+  if str(r.page) ~= "" then
+    barSlot("GitHub", s)
+    if ui.Button("GitHub") then LoginDo("addonPage", r.name) end
+  end
+  if str(r.folder) ~= "" then
+    barSlot("Open folder", s)
+    if ui.Button("Open folder") then LoginDo("addonFolder", r.name) end
+  end
+  if pendingRemoval(r) then
+    barSlot("Keep add-on", s)
+    ui.BeginDisabled(locked or not r.canRemove)
+    if ui.Button("Keep add-on") then LoginDo("addonKeep", r.name) end
+    ui.EndDisabled()
+  end
+  if r.consent == "allowed" then
+    barSlot("Don't allow it any more", s)
+    if ui.Button("Don't allow it any more") then LoginDo("addonRevoke", r.name) end
+    P.Tip("It stops running on this server; the server's features that need it go too")
+  elseif r.consent == "denied" then
+    barSlot("Ask me again", s)
+    if ui.Button("Ask me again") then LoginDo("addonAskAgain", r.name) end
+    P.Tip("Your next visit asks again whether it may run")
+  end
+  if r.group == "installed" then
+    barSlot("Remove", s)
+    ui.BeginDisabled(locked or not r.canRemove)
+    P.AlignRight(ui.CalcTextSize("Remove") + BUTTON_PAD * s)
+    if P.Danger("Remove", 0, 0, true) then
+      st.removeName = r.name
+      st.removeAsk = true
+    end
+    ui.EndDisabled()
+  end
+end
+
+-- The right pane's body: the offer when one waits (on any tab), else the picked item, else a hint.
+local function paneBody(view, a, m, s)
+  if a.offer then
+    header(a.offer, s)
+    offerIntro(a.offer)
+    offerBody(a.offer)
+    ui.Dummy(0, BAR_PAD * s)
+    offerBar(a.offer, s)
+    return
+  end
+  local e = m.byKey[st.sel[m.tab] or ""]
+  if not e then
+    P.Muted(m.tab == "updates" and "Nothing to pick." or "Pick an add-on on the left.")
+    return
+  end
+  local it = e.item
+  header(it, s)
+  if m.tab == "find" then
+    storeDetails(it, s)
+    ui.Dummy(0, BAR_PAD * s)
+    storeBar(a, it, s)
+  else
+    rowDetails(it, s)
+    ui.Dummy(0, BAR_PAD * s)
+    rowBar(view, a, it, s)
+  end
+end
+
+-- The right pane. Its text wraps at its edge, the early returns of paneBody included.
+local function drawDetails(view, a, m, s)
+  ui.PushTextWrapPos(0)
+  paneBody(view, a, m, s)
+  ui.PopTextWrapPos()
+end
+
+-- ---------------------------------------------------------------- the card
+-- The questions: a switch that needs a confirmation, and a removal.
+local function questions(s)
+  if st.askOpen then
+    st.askOpen = false
+    ui.OpenPopup(st.ask.id)
+  end
+  if st.removeAsk then
+    st.removeAsk = false
+    ui.OpenPopup("##removeaddon")
+  end
+  local ask = st.ask
+  if ask and P.Confirm(ask.id, ask.question, nil, ask.action, s) then
+    LoginDo("addonEnabled", ask.key, ask.on)
+    st.ask = nil
+  end
+  if P.Confirm("##removeaddon", string.format("Remove %s?", st.removeName or ""),
+      "Its own files go; files of yours in its folder (its settings) stay.", "Remove", s) and st.removeName then
+    LoginDo("addonRemove", st.removeName)
+  end
+end
+
+local function tabBar(sum)
+  local pending = st.pending
+  st.pending = nil
+  if ui.BeginTabBar("##addontabs") then
+    for _, key in ipairs(TABS) do
+      local flags = pending == key and ui.TabItemFlags.SetSelected or 0
+      if ui.BeginTabItem(sum.labels[key], flags) then
+        if st.tab ~= key then st.tab, st.query, st.kind = key, "", "" end
+        ui.EndTabItem()
+      end
+    end
+    ui.EndTabBar()
+  end
+end
+
+-- The search box and the kind filter, on one line above the list.
+local function filters(s)
+  ui.SetNextItemWidth(-(FILTER_W + TOOLS_ROOM) * s)
+  local text = ui.InputTextWithHint("##addonsearch", "Search title, name, description or author", st.query, QUERY_MAX, 0)
+  if text ~= st.query then st.query = text end
+  ui.SameLine(0, TOOLS_ROOM * s)
+  ui.SetNextItemWidth(FILTER_W * s)
+  if ui.BeginCombo("##addonkind", kindCaption(st.kind)) then
+    for _, pair in ipairs(KINDS) do
+      if ui.Selectable(pair[2], st.kind == pair[1]) then st.kind = pair[1] end
+    end
+    ui.EndCombo()
+  end
+end
+
+-- The header line: the title, then at the right the picked server's name and Close. Close is always whole; the
+-- server's name is shortened to the room that is left.
+local function headerLine(a, s)
+  ui.PushFont(T.font.large)
+  ui.TextColored(C.text[1], C.text[2], C.text[3], 1, "Add-ons")
+  ui.PopFont()
+  ui.SameLine()
+  local closeW = P.ButtonsWidth(CLOSE, s)
+  local server = ""
+  if str(a.server) ~= "" then
+    local room = math.max(0, ui.GetContentRegionAvail() - closeW - HEADER_GAP * s)
+    server = T.Fit(a.server, room, T.font.normal)
+  end
+  local serverW = server ~= "" and T.TextSize(server, T.font.normal) + HEADER_GAP * s or 0
+  P.AlignRight(serverW + closeW)
+  if server ~= "" then
+    P.Muted(server)
+    ui.SameLine()
+  end
+  if ui.Button("Close") then LoginSet("addonsOpen", false) end
+end
+
+-- The footer: the status line, then the link field or the buttons. Returns true when it wrote the link field.
+local function footer(a, s, sum)
+  local wrote = false
+  P.Status(a.status, a.inspecting == true or a.moving == true, s)
+  if st.link and a.available then
+    ui.SetNextItemWidth(-(P.ButtonsWidth(LINK_BUTTONS, s) + 8 * s))
+    local text, enter = ui.InputTextWithHint("##addonlink", "https://github.com/owner/repo", str(a.link), LINK_MAX, ENTER)
+    if text ~= str(a.link) then
+      LoginSet("addonLink", text)
+      a.link = text
+      wrote = true
+    end
+    P.Tip("Paste a link to an add-on's GitHub repository, a release of it or a branch")
+    ui.SameLine()
+    if (P.Primary("Look", 0, 0, not a.inspecting and str(a.link) ~= "") or enter) and not a.inspecting then
+      LoginDo("addonInspect")
+    end
+    ui.SameLine()
+    if ui.Button("Cancel") then st.link = false end
+  else
+    if a.available then
+      if ui.Button("Install from link") then st.link = true end
+      ui.SameLine()
+    end
+    if a.available and st.tab ~= "find" then
+      if ui.Button("Check for updates") then LoginDo("addonCheck") end
+      P.Tip("Look for newer versions of your add-ons now")
+      ui.SameLine()
+    end
+    if a.available and st.tab == "find" and a.browsed then
+      if ui.Button("Refresh the list") then LoginDo("addonBrowse", true) end
+      P.Tip("Fetch the list of add-ons again")
+    end
+  end
+  return wrote
+end
+
+-- test.addontab = store, mine or updates (ui/settings/modern.txt) picks that tab, for screenshots and the tests.
+local function applyTest()
+  local test = T.Setting("test.addontab")
+  if test and test ~= "" and test ~= st.tested and TEST_TABS[test] then st.pending = TEST_TABS[test] end
+  st.tested = test
+end
+
+-- ---------------------------------------------------------------- Update all
+-- The names of the ready rows, in the order the list shows them.
+local function readyNames(sum)
+  local names = {}
+  for _, r in ipairs(sum.ready) do names[#names + 1] = r.name end
+  return names
+end
+
+-- The row of a name while it is still ready for its update; nil once it has changed (left the ready group or gone).
+local function readyRow(a, name)
+  for _, r in ipairs(a.rows or {}) do
+    if r.name == name and updateGroup(r) == READY_HEAD then return r end
+  end
+  return nil
+end
+
+-- The Update all queue: one row at a time. The client keeps one action a frame, so the next name goes only in a frame
+-- that has none yet (st.acted is set by every call this frame; this step runs after the card's own calls) and while the
+-- client reports nothing busy (view.busy, a.moving). A sent name stays queued until its row is seen to change (it leaves
+-- the ready group) or QUEUE_WAIT frames pass. The names only ever shrink, so the queue always ends.
+local function queueStep(view, a)
+  local q = st.queue
+  if not q or st.acted or view.busy == true or a.moving == true then return end
+  if q.sent then
+    if readyRow(a, q.sent) and q.waited < QUEUE_WAIT then
+      q.waited = q.waited + 1
+      return
+    end
+    q.sent = nil
+  end
+  while #q.names > 0 do
+    local name = table.remove(q.names, 1)
+    if readyRow(a, name) then
+      LoginDo("addonUpdate", name)
+      q.sent, q.waited = name, 0
+      return
+    end
+  end
+  st.queue = nil
+end
+
+-- The Find tab's fetch of the store. Shown with no fetch begun or done, the card sends addonBrowse once. browsed is set
+-- even when the fetch failed (addon_manager.cpp browse), so a failure is not fetched again by itself; Refresh the list
+-- (shown once browsed) asks again. A click made this frame wins: the fetch waits for a frame without one. browseAsked
+-- holds until the view shows the fetch begun or done, since the client applies the call a frame later.
+local function browseStep(a)
+  if st.tab ~= "find" or not a.available then return end
+  if a.browsed == true or a.browsing == true then
+    st.browseAsked = false
+    return
+  end
+  if st.browseAsked or st.acted then return end
+  st.browseAsked = LoginDo("addonBrowse") == true
+end
+
+-- The left pane: the search and kind filter, the list, and on Updates the Update all button under the list.
+local function leftPane(view, a, sum, m, s, lh, w, h)
+  ui.BeginChild("##addonleft", w, h, false)
+  filters(s)
+  local showAll = st.tab == "updates" and #sum.ready > 0
+  local reserve = SEARCH_LINE * s + (showAll and (lh + ACTION_ROOM * s + 8 * s) or 0)
+  ui.BeginChild("##addonlist", 0, math.max(1, h - reserve), false)
+  drawList(view, a, m, s, lh)
+  ui.EndChild()
+  if showAll then
+    if P.Primary(sum.readyLabel, 0, 0, view.busy ~= true and a.moving ~= true) then
+      st.queue = { names = readyNames(sum), waited = 0 }
+    end
+    P.Tip("Installs the ready updates one after another: only those asking for nothing more")
+  end
+  ui.EndChild()
+end
+
+-- The card's body (login.lua's card draw). Returns true when the link field was written.
+function M.Card(view, s, bh)
+  local a = view.addons
+  st.acted = false
+  -- A queue left from a frame in which the card was not drawn (it was closed) does not resume without a new press.
+  local frame = ui.GetFrameCount()
+  if st.drawnFrame and frame - st.drawnFrame > 1 then st.queue = nil end
+  st.drawnFrame = frame
+  applyTest()
+  headerLine(a, s)
+  currentModel(a)
+  local sum = st.summary
+  tabBar(sum)
+  local m = st.model
+  local winW = ui.GetWindowSize()
+  local _, wy = ui.GetWindowPos()
+  local _, cy = ui.GetCursorPos()
+  local lh = select(2, ui.CalcTextSize("Ag"))
+  local narrow = winW < NARROW_W * s
+  -- The body takes the rest of the screen's height, kept between BODY_MIN and BODY_MAX design pixels.
+  local io = ui.GetIO()
+  local bodyH = math.max(BODY_MIN * s, math.min(io.height - wy - cy - CARD_CHROME * s, BODY_MAX * s))
+  leftPane(view, a, sum, m, s, lh, narrow and 0 or winW * LIST_SHARE, narrow and NARROW_LIST_H * s or bodyH)
+  if not narrow then ui.SameLine() end
+  ui.BeginChild("##addondetailpane", 0, narrow and NARROW_DETAIL_H * s or bodyH, false)
+  drawDetails(view, a, m, s)
+  ui.EndChild()
+  ui.Dummy(0, 4 * s)
+  local wrote = footer(a, s, sum)
+  questions(s)
+  browseStep(a)
+  queueStep(view, a)
+  return wrote
+end
+
+-- A notice's Review: the Updates tab, its first pending row picked (the caller checked the server accepted it).
+function M.ReviewPending()
+  st.pending = "updates"
+  st.query, st.kind = "", ""
+  st.sel.updates = nil
+end
+
+-- The pure parts, for tests/addons_screen_test.lua (not used by the card).
+M.internals = {
+  state = st, summarize = summarize, buildModel = buildModel, currentModel = currentModel,
+  updateGroup = updateGroup, switchKey = switchKey,
+}
+
+return M

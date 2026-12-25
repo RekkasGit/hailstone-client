@@ -2185,13 +2185,20 @@ TEST_CASE("UI packs (modern): an add-on's Remove asks, and its answer removes th
         Session s(dir, "modern");
         s.host.in_game = s.host.ui_ready = false;
         lua_State* L = s.lua.state();
-        // Every row unfolded; a button labelled `press` reports a click at its `press_at`th drawing in a frame; the
-        // texts drawn are kept.
+        // The pane shows the picked row's Remove only, so each row is picked first (its ui.Selectable "##row"). A
+        // button or row labelled `press` reports a click at its `press_at`th drawing in a frame; the texts drawn are kept.
         REQUIRE(luaL_dostring(L, R"(
             hs.InGame = function() return false end
             press, press_at, seen, texts = nil, 0, 0, {}
-            local tn, b, t = ui.TreeNode, ui.Button, ui.Text
-            ui.TreeNode = function(l) tn(l) return true end
+            local b, t, sel = ui.Button, ui.Text, ui.Selectable
+            ui.Selectable = function(l, ...)
+              local r = sel(l, ...)
+              if l == press then
+                seen = seen + 1
+                if seen == press_at then return true end
+              end
+              return r
+            end
             ui.Button = function(l, ...)
               local r = b(l, ...)
               if l == press then
@@ -2230,17 +2237,19 @@ TEST_CASE("UI packs (modern): an add-on's Remove asks, and its answer removes th
             INFO(name);
             ++row;
             s.host.login_action.reset();
-            // The row's own Remove (the rows' buttons come in list order).
-            REQUIRE(luaL_dostring(L, ("press, press_at, seen, texts = 'Remove', " + std::to_string(row) + ", 0, {}").c_str())
+            // Pick the row, then its Remove in the pane (the question's Remove is drawn after it).
+            REQUIRE(luaL_dostring(L, ("press, press_at, seen, texts = '##row', " + std::to_string(row) + ", 0, {}").c_str())
                     == LUA_OK);
+            s.frames(1);
+            REQUIRE(luaL_dostring(L, "press, press_at, seen, texts = 'Remove', 1, 0, {}") == LUA_OK);
             s.frames(1);
             REQUIRE(luaL_dostring(L, "press, seen, texts = nil, 0, {}") == LUA_OK);
             s.frames(2);
             CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
             CHECK(asked(std::string("Remove ") + name + "?"));
             CHECK_FALSE(s.host.login_action);
-            // The question's Remove: drawn after both rows' buttons.
-            REQUIRE(luaL_dostring(L, "press, press_at, seen, texts = 'Remove', 3, 0, {}") == LUA_OK);
+            // The question's Remove: the second Remove drawn in the frame.
+            REQUIRE(luaL_dostring(L, "press, press_at, seen, texts = 'Remove', 2, 0, {}") == LUA_OK);
             s.frames(1);
             REQUIRE(luaL_dostring(L, "press, seen = nil, 0") == LUA_OK);
             CHECK(s.host.login_action == static_cast<int>(ui::LoginAction::AddonRemove));

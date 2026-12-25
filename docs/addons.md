@@ -30,11 +30,26 @@ A script manifest may opt into managed startup with `autoload 1` (scripts only).
 suggestions and updates waiting), a page under More in the Gamepad pack, or a window in the client's own ImGui screen.
 All three draw `ui::LoginView::addons` (`view.addons` in Lua, app/lua_ui_pregame.cpp). The Modern card takes the
 sign-in card's place, with **Close** near the top to return to login. The Modern cards scroll when their contents
-exceed the available height. The Modern card has two tabs: **Find add-ons** (the
-store, below), where it opens, and **My add-ons** (the list).
+exceed the available height. The Modern card (`ui/modern/lib/addons_screen.lua`) has three tabs; its Installed tab is
+what the other packs call **My add-ons**:
 
-**Find add-ons** lists every add-on of the add-on index (see Finding add-ons). A pasted link (below the store in the
-Modern pack) works for any add-on.
+- **Installed** (the card opens here): the add-ons in this folder, in three groups, "Installed", "In your folders" (added
+  by hand) and "From <server>" (the server's own, with a checkbox that the server decides). Each row has a switch. Turning
+  off an add-on that the picked server requires asks first, and the question names that add-on.
+- **Find**: the store (see below).
+- **Updates**: newer versions and removal requests, in three groups: "Ready", "Asks for more, needs your OK" (its new
+  version asks for permissions it did not have) and "Needs a look" (modified, blocked or failed, or a removal request).
+  **Update all ready** installs only the ready rows, one after another: the next one goes when the card has no other
+  action that frame and the client reports nothing busy (the add-on manager runs its jobs one at a time). A row that
+  stays ready for a while is passed over. Leaving the card ends the queue.
+
+The list is on the left, with a search box (title, name, description, author) and a kind filter above it, and on Updates
+the **Update all ready** button under it. The details of the picked add-on are on the right, with its buttons under
+them. Below about 620 design pixels the details go under the list. An install card (an add-on a link or a dependency
+names) takes the right pane on any tab, and nothing is installed until its **Install** is pressed.
+
+**Find** lists every add-on of the add-on index (see Finding add-ons). A link to an add-on from elsewhere goes in the
+footer under **Install from link** (in the Modern pack) and works for any add-on.
 
 **Install from a link.** The player pastes a link and presses Look:
 
@@ -104,7 +119,7 @@ window does, once they have quit.
 
 **Checks at start.** A worker thread looks for newer versions and removal requests for every managed add-on when the
 startup check is due (`addons.check_hours`, six hours by default). A login notification shows how many updates await
-the player and how many removal requests are new to them. **Review add-ons** opens the installed list, and **Dismiss**
+the player and how many removal requests are new to them. **Review add-ons** opens the Updates tab of the Modern card (the installed list in the other packs), with its first pending row picked, and **Dismiss**
 puts away those notifications for this run. The entries remain in **My add-ons**. A newer version is installed
 automatically only when:
 
@@ -343,10 +358,10 @@ For each add-on the store shows:
   name, as "Auto AA Spend (autoaaspend)"; the short name stays visible, because it is what the actions and the
   `requires` records use. A long title is shortened first, so the short name is not cut off;
 - what each pack shows of the rest. The Modern pack shows everything: what it asks to do (its caps), with the
-  far-reaching ones (speaking for the player, raw packets, changing the client's rules, the login and the network) set
-  apart as "Reaches past its own work:"; what it needs (`requires`, `wants`); the Hailstone version it needs
-  (`min_client`); its download size (in KB below 1 MB); whether it is signed; and a **Release notes** button when it
-  has `notes`. The gamepad pack shows the title, the far-reaching caps, what it needs and **Release notes** (in the
+  far-reaching ones (speaking for the player, raw packets, changing the client's rules, the login and the network) listed
+  first and marked "!"; what it needs (`requires`, `wants`); whether it is signed; and a **Release notes** button when it
+  has `notes`. On Find it also shows the Hailstone version it needs (`min_client`) and its download size (in KB below
+  1 MB). The gamepad pack shows the title, the far-reaching caps, what it needs and **Release notes** (in the
   item's menu). The ImGui window shows the title and the name only. The button opens the notes' link in the browser,
   only for an https or http address with no spaces. Whether it starts by itself (managed) is shown on its card;
 - the worlds the index names it for ("for Project Triune"), or nothing when it is for any server;
@@ -975,7 +990,7 @@ login screen first appears. In the Modern pack `test.addontab=store` (or `mine`)
 | `app/client_app_addons.cpp`, `app/client_app_addon_upscaler.cpp` | the client's part: the view, the actions, when files may move, starting a tool (`start_addon_tool`), whether the running upscaler meets the server's policy |
 | `plugin/policy.*` | `Ceiling`, `parse_caps_strict`, `caps_described` |
 | `app/lua_ui_pregame.cpp` | `view.addons`, `hs.LoginSet("addonLink" \| "addonsOpen")`, `hs.LoginDo("addonInspect" \| "addonInstall" \| "addonCancel" \| "addonUpdate" \| "addonRemove" \| "addonAuto" \| "addonFolder" \| "addonPage" \| "addonCheck" \| "addonRevoke" \| "addonAskAgain" \| "addonSuggestLook" \| "addonSuggestLater" \| "addonSuggestNever" \| "addonBrowse" \| "addonStoreLook" \| "addonStart" \| "addonEnabled")`, `view.addons.suggestions`, `view.addons.store`; `hs.ServerSelect().addonHint` |
-| `ui/modern/login.lua`, `ui/gamepad/login.lua`, `src/ui/dev_screens.cpp` | the panel, and the suggestions under the login card |
+| `ui/modern/login.lua`, `ui/modern/lib/addons_screen.lua`, `ui/gamepad/login.lua`, `src/ui/dev_screens.cpp` | the panel (the Modern card is `addons_screen.lua`), and the suggestions under the login card |
 | `ui/modern/serverselect.lua`, `ui/gamepad/serverselect.lua` | the server select's line about a suggested add-on |
 
 A plugin's windows get none of this: `hs.LoginScreen` is nil for them, as for every pre-game screen, so a plugin
