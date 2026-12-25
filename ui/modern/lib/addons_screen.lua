@@ -15,16 +15,16 @@ local P = dofile("lib/pregame.lua")
 local T = P.T
 local C = T.color
 local API = hs.UI
+local D = dofile("lib/addons_details.lua")
 
 local M = {}
 
 local ENTER = ui.InputTextFlags.EnterReturnsTrue
 
 -- Design pixels (times s) for the layout.
-local LIST_ROOM = 14      -- the room of a list line's marker (times the scale), before its text
-local KIND_COL = 112     -- the details' label column
-local ICON = 40          -- the kind icon's square in the details
 local BAR_H = 26         -- a list row's bar height
+local BAR_ROOM = 12      -- the room above and below the hairline above the details' button bar
+local BAR_LINE = 1       -- that hairline's thickness
 local BAR_GAP = 3        -- the gap between two bars
 local BAR_RADIUS = 4     -- a bar's rounding
 local BAR_STRIP = 4      -- the kind colour strip at a bar's left
@@ -41,7 +41,7 @@ local LIST_SHARE = 0.43  -- the list's share of the card's width (the details ta
 local NARROW_W = 620     -- below this width the details go under the list
 local NARROW_LIST_H = 260 -- the list's height then (the search line and Update all sit inside it)
 local NARROW_DETAIL_H = 200 -- the details' height under it: fixed, so the card's height does not grow frame by frame
-local BODY_MAX = 430     -- the list and the details: at most this tall, and at least BODY_MIN
+local BODY_MAX = 590     -- the list and the details: at most this tall, and at least BODY_MIN
 local BODY_MIN = 200
 -- The card's own metrics (pregame.lua P.Begin pushes them): a button or field is its text line plus FRAME_PAD_Y above and
 -- below, and every item is followed by ITEM_GAP_Y. They are measured from the text height, never from the last frame.
@@ -49,7 +49,7 @@ local FRAME_PAD_Y = 5    -- the frame padding (times the scale)
 local ITEM_GAP_Y = 7     -- the item spacing, down (times the scale)
 local ITEM_GAP_X = 8     -- the item spacing, across: the gap between two buttons of a bar
 local CARD_PAD_Y = 16    -- the card's bottom window padding
-local CARD_MARGIN = 8    -- the room left under the card's footer, so the footer is never at the screen's edge
+local CARD_MARGIN = 18   -- the room left under the card's footer: more than login.lua's 16, or the card would scroll
 local FOOTER_GAP = 4     -- the Dummy above the footer
 local TOOLS_ROOM = 12    -- the search line's room beyond its text
 
@@ -90,18 +90,6 @@ local KIND_COLOR = {
 local ARROW = "→" -- the UI fonts have U+2192 (other Modern labels, such as the hotbar manager's, draw it too)
 local READY_HEAD, ASK_HEAD, LOOK_HEAD = "Ready", "Asks for more, needs your OK", "Needs a look"
 
-local PLUGIN_WARNING = "A plugin is a program: these permissions limit what it does through Hailstone, not what it "
-  .. "can do on your computer. Install only plugins you trust."
-local TOOL_WARNING = "A tool is a program of its own: it runs on your computer with your rights, outside Hailstone, "
-  .. "which starts it when you ask. Install only tools you trust."
-local UPSCALER_WARNING = "An upscaler runs inside Hailstone with your rights: it sees only the frames it upscales "
-  .. "through Hailstone, but it is a program and can do anything on your computer. Install only upscalers you trust. "
-  .. "Pick it under Options, Graphics, Upscaler; it starts the next time the game does."
-local HOSTED_WARNING = "A hosted add-on is code its host plugin runs: it does what that plugin may do through "
-  .. "Hailstone, and can do anything on your computer the plugin can. Install only add-ons you trust."
-local UI_WARNING = "A UI pack can call host interface, account and game actions. Install only interfaces you trust."
-local ANIMATION_TEXT = "An animation pack is clips, not code. Pick it in Options, as the animation pack."
-
 -- The screen's state. `sel` is the picked key per tab; `model` the list built from the view (rebuilt when the view,
 -- the tab, the search or the kind changes); `summary` the counts and labels of the view.
 local st = {
@@ -125,6 +113,8 @@ local st = {
   acted = false,        -- a call into the client went out this frame
   browseAsked = false,  -- addonBrowse was sent and the view has not yet shown the fetch begun or done
   drawnFrame = nil,     -- the frame the card was last drawn in: a queue left over from a frame with no card ends
+  boxH = {},            -- the details boxes' heights keyed by box id (addons_details.lua)
+  detailKey = nil,      -- the picked item's key the box heights belong to
 }
 
 -- Calls into the client (the add-on manager's keys, docs/addons.md). The client keeps only the last action of a frame,
@@ -340,59 +330,6 @@ end
 -- The card's scale this frame (set by M.Card before anything is drawn).
 local cardScale = 1
 
--- One line of a list, wrapped: its marker (a dot, or a gold "!") sits at the left and the text starts after the room of
--- the marker, so a wrapped line goes on under its own text. BulletText does not wrap in this ImGui.
-local function listLine(text, gold)
-  local s = cardScale
-  local x, y = ui.GetCursorPos()
-  if gold then
-    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, "!")
-  else
-    local _, lh = ui.CalcTextSize("Ag")
-    local sx, sy = ui.GetCursorScreenPos()
-    ui.DrawCircleFilled(sx + 4 * s, sy + lh / 2, 2.5 * s, C.text[1], C.text[2], C.text[3], C.text[4] or 1)
-  end
-  ui.SetCursorPos(x + LIST_ROOM * s, y)
-  ui.PushTextWrapPos(0)
-  if gold then
-    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, text)
-  else
-    ui.TextWrapped(text)
-  end
-  ui.PopTextWrapPos()
-end
-
-local function bullets(list)
-  for _, line in ipairs(list or {}) do listLine(line, false) end
-end
-
--- What it may do: the strong permissions first, in gold with a "!", then the others.
-local function caps(list, strong)
-  local set = {}
-  for _, c in ipairs(strong or {}) do
-    set[c] = true
-    listLine(c, true)
-  end
-  for _, c in ipairs(list or {}) do
-    if not set[c] then listLine(c, false) end
-  end
-end
-
-local function kindWarning(kind)
-  if kind == "plugin" then return PLUGIN_WARNING
-  elseif kind == "tool" then return TOOL_WARNING
-  elseif kind == "upscaler" then return UPSCALER_WARNING
-  elseif kind == "hosted" then return HOSTED_WARNING
-  elseif kind == "ui" then return UI_WARNING
-  elseif kind == "animation" then return ANIMATION_TEXT end
-  return nil
-end
-
-local function warn(kind)
-  local text = kindWarning(kind)
-  if text then ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, text) end
-end
-
 local function kindLabel(it)
   -- An offer or store item says autoload; an installed row says managed, and a managed script is an autoload one.
   if it.autoload or (it.managed and it.kind == "script") then return "Managed add-on" end
@@ -406,47 +343,6 @@ local function kindCaption(k)
   return "All kinds"
 end
 
--- A size in bytes as a short text; nil when unknown.
-local function sizeText(bytes)
-  if not bytes or bytes <= 0 then return nil end
-  if bytes >= 1048576 then return string.format("%.1f MB", bytes / 1048576) end
-  return string.format("%.0f KB", math.max(1, bytes / 1024))
-end
-
-local function signedText(signed)
-  if signed == true then return "\nSigned by its maker" end
-  if signed == false then return "\nNot signed" end
-  return ""
-end
-
--- A kind icon in simple shapes (a plug, a wrench, a pair of arrows, a page), `design` design pixels square, at x, y
--- in screen coordinates, in `colour`. It is the details' large icon.
-local function kindIcon(kind, x, y, s, design, colour)
-  local size = design * s
-  local u = size / 40 -- the original 40-pixel drawing's scale
-  local A = colour or C.accent
-  ui.DrawRectFilled(x, y, x + size, y + size, C.frame[1], C.frame[2], C.frame[3], 1, 6 * u)
-  local cx, cy = x + size / 2, y + size / 2
-  local k = size / 4
-  local stroke = math.max(1, 2 * u)
-  if kind == "plugin" then
-    ui.DrawLine(cx - k / 2, y + 6 * u, cx - k / 2, cy, A[1], A[2], A[3], 1, stroke)
-    ui.DrawLine(cx + k / 2, y + 6 * u, cx + k / 2, cy, A[1], A[2], A[3], 1, stroke)
-    ui.DrawCircle(cx, cy + k / 3, k, A[1], A[2], A[3], 1, stroke)
-  elseif kind == "tool" then
-    ui.DrawLine(cx - k, cy + k, cx + k, cy - k, A[1], A[2], A[3], 1, stroke)
-    ui.DrawCircleFilled(cx + k, cy - k, 3 * u, A[1], A[2], A[3], 1)
-  elseif kind == "upscaler" then
-    ui.DrawLine(x + 8 * u, y + 8 * u, cx, cy, A[1], A[2], A[3], 1, stroke)
-    ui.DrawLine(x + size - 8 * u, y + size - 8 * u, cx, cy, A[1], A[2], A[3], 1, stroke)
-  else
-    local thin = math.max(1, u)
-    ui.DrawRect(cx - k, y + 8 * u, cx + k, y + size - 8 * u, A[1], A[2], A[3], 1, 2 * u, thin)
-    ui.DrawLine(cx - k / 2, cy - 2 * u, cx + k / 2, cy - 2 * u, A[1], A[2], A[3], 1, thin)
-    ui.DrawLine(cx - k / 2, cy + 3 * u, cx + k / 2, cy + 3 * u, A[1], A[2], A[3], 1, thin)
-  end
-end
-
 -- Text cut to `room`; empty when even its cut with dots would not fit (so nothing overlaps).
 local function fitRoom(text, room, font)
   if text == nil or text == "" or room <= 0 then return "" end
@@ -455,6 +351,14 @@ local function fitRoom(text, room, font)
   if T.TextSize(cut, font) > room then return "" end
   return cut
 end
+
+-- The details drawing lives in lib/addons_details.lua; it draws with this file's shared helpers and state.
+D.init({
+  state = st, getScale = function() return cardScale end, itemGap = ITEM_GAP_Y,
+  kindColor = kindColor, kindLabel = kindLabel, fitRoom = fitRoom,
+  pendingRemoval = pendingRemoval, hasUpdate = hasUpdate,
+  loginDo = function(...) return LoginDo(...) end,
+})
 
 -- ---------------------------------------------------------------- the list
 -- A switch for an installed, manual or server row. A server's row: a disabled checked box (the server decides).
@@ -582,7 +486,8 @@ local function drawRow(view, e, tab, s, barH, textH)
   ui.PushID(e.key)
   local rowX, rowY = ui.GetCursorPos()
   local x0, y0 = ui.GetCursorScreenPos()
-  local x1 = x0 + math.max(0, ui.GetContentRegionAvail())
+  local avail = ui.GetContentRegionAvail() -- the width alone: as an argument the call would pass the height too
+  local x1 = x0 + math.max(0, avail)
   local y1 = y0 + barH
   local rad = BAR_RADIUS * s
   drawBarBackdrop(it, x0, y0, x1, y1, s, selected, off)
@@ -644,65 +549,7 @@ local function drawList(view, a, m, s, lh)
   end
 end
 
--- ---------------------------------------------------------------- the details
--- A label or text level with a check box or button beside it: ImGui's AlignTextToFramePadding is not bound, so the
--- cursor drops by the frame padding (as login.lua's label does).
-local function alignToFrame()
-  local x, y = ui.GetCursorPos()
-  ui.SetCursorPos(x, y + FRAME_PAD_Y * cardScale)
-end
-
--- A row: the label, then what draw() makes (level with the label when it is text; a check box is already a frame, so it
--- passes its own alignment = false).
-local function kvRow(label, draw, isBox)
-  ui.TableNextRow()
-  ui.TableNextColumn()
-  alignToFrame()
-  P.Muted(label)
-  ui.TableNextColumn()
-  if not isBox then alignToFrame() end
-  draw()
-end
-
-local function kvText(label, text)
-  if text == nil or text == "" then return end
-  kvRow(label, function() ui.TextWrapped(text) end)
-end
-
--- An offer's first lines, shared by the pane and Find servers' card: its version and source, what it does, the note of
--- an autoload script and the version installed now.
-local function offerIntro(o)
-  P.Faint(string.format("Version %s, from %s", str(o.version), str(o.source)))
-  if str(o.description) ~= "" then ui.TextWrapped(o.description) end
-  if o.autoload then ui.TextWrapped("Starts automatically when enabled. Manage it on the Installed tab.") end
-  if str(o.installedVersion) ~= "" then P.Faint("Installed now: " .. o.installedVersion) end
-end
-
--- The offer in full: who it is for, what it asks to do, what it needs, its key, the older-version and blocked notes,
--- and the kind's warning. Shared by the pane and Find servers.
-local function offerBody(o)
-  if str(o.neededBy) ~= "" and o.neededByServer then P.Faint(o.neededBy .. " requires it to play there.")
-  elseif str(o.neededBy) ~= "" then P.Faint(o.neededBy .. " names it: install it only if you want it too.") end
-  if o.kind ~= "tool" and o.kind ~= "upscaler" and o.kind ~= "ui" then
-    ui.Text("It asks to:")
-    caps(o.caps, o.strongCaps)
-  end
-  if o.needs and #o.needs > 0 then
-    ui.Text("Other add-ons:")
-    bullets(o.needs)
-  end
-  P.Faint(str(o.key) ~= "" and ("Signed with key " .. o.key .. ": later versions must carry the same key.")
-    or "Not signed: later versions come from whoever controls the repository.")
-  warn(o.kind)
-  if str(o.bundled) ~= "" then ui.TextWrapped(o.bundled) end
-  if o.older then
-    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, string.format(
-      "This is an older version than the one installed (%s): installing it goes back to %s.",
-      str(o.installedVersion), str(o.version)))
-  end
-  if str(o.blocked) ~= "" then ui.TextColored(C.danger[1], C.danger[2], C.danger[3], 1, o.blocked) end
-end
-
+-- ---------------------------------------------------------------- offers and bars
 local function installLabel(o)
   if str(o.hostFirst) ~= "" then return "Install " .. o.hostFirst .. " first" end
   if o.older then return "Install the older version" end
@@ -732,8 +579,8 @@ function M.Offer(o, s, bh)
   P.Muted(kindShown)
   if kindShown ~= kindLine then P.Tip(kindLine) end
   ui.PushTextWrapPos(0)
-  offerIntro(o)
-  offerBody(o)
+  D.OfferIntro(o)
+  D.OfferBody(o)
   ui.PopTextWrapPos()
   ui.Dummy(0, 2 * s)
   barFirst = true
@@ -747,117 +594,6 @@ function M.Offer(o, s, bh)
   barSlot("Repository", s)
   if ui.Button("Repository") then LoginDo("addonPage") end
   P.Tip(o.page)
-end
-
--- The pane's header: the kind icon, the title (wrapped at the pane's edge; the short name under it when a title is
--- given, always whole), the kind and author on one line (cut with dots, its full text a tooltip when cut).
-local function header(it, s)
-  local x, y = ui.GetCursorScreenPos()
-  local color = kindColor(it.kind)
-  kindIcon(it.kind, x, y, s, ICON, color)
-  ui.Dummy(ICON * s, ICON * s)
-  ui.SameLine(0, 12 * s)
-  local lineW = ui.GetContentRegionAvail()
-  ui.BeginGroup()
-  local title = str(it.title) ~= "" and it.title or str(it.name)
-  ui.PushFont(T.font.large)
-  ui.PushStyleColor(ui.Col.Text, C.text[1], C.text[2], C.text[3], 1)
-  ui.PushTextWrapPos(0)
-  ui.TextWrapped(title)
-  ui.PopTextWrapPos()
-  ui.PopStyleColor()
-  ui.PopFont()
-  if str(it.title) ~= "" then P.Faint(str(it.name)) end
-  local by = str(it.author) ~= "" and (" by " .. it.author) or ""
-  local line = kindLabel(it) .. by
-  local shown = fitRoom(line, lineW, T.font.normal)
-  P.Muted(shown)
-  if shown ~= line then P.Tip(line) end
-  ui.EndGroup()
-end
-
--- A row's notices: a removal request, a newer version (what it adds), modified files, its state text.
-local function rowNotice(r)
-  if pendingRemoval(r) then
-    P.Muted((r.removalKept and "Kept installed. Removal requested by " or "Removal requested by ") .. str(r.source))
-    ui.TextWrapped(r.removalReason)
-  end
-  local out = hasUpdate(r) and ("Version " .. r.newVersion .. " is out.") or nil
-  if out then
-    ui.TextColored(C.accent[1], C.accent[2], C.accent[3], 1, out)
-    if #(r.newCaps or {}) > 0 then
-      P.Muted("It also wants to:")
-      bullets(r.newCaps)
-    end
-  end
-  if #(r.modified or {}) > 0 then P.Faint(string.format("You changed %d of its files.", #r.modified)) end
-  -- The state text is shown unless it only repeats the notice above (the client sends the same words for an update).
-  if str(r.stateText) ~= "" and str(r.stateText) ~= out then
-    local col = (r.state == "failed" or r.state == "blocked") and C.danger or C.accent
-    ui.TextColored(col[1], col[2], col[3], 1, r.stateText)
-  end
-end
-
--- The "On this server" text: a row's note; "Turned off" when the switch is off; "Always on here" for a server's own.
-local function onThisServer(r)
-  if str(r.note) ~= "" then return r.note end
-  if r.switchable == true and r.enabled == false then return "Turned off" end
-  if r.group == "server" then return "Always on here" end
-  return nil
-end
-
-local function rowDetails(r, s)
-  if str(r.description) ~= "" then ui.TextWrapped(r.description) end
-  rowNotice(r)
-  if ui.BeginTable("##addondetails", 2, ui.TableFlags.SizingFixedFit) then
-    ui.TableSetupColumn("label", ui.TableColumnFlags.WidthFixed, KIND_COL * s)
-    ui.TableSetupColumn("value", ui.TableColumnFlags.WidthStretch, 0)
-    kvText("On this server", onThisServer(r))
-    kvText("Version", r.version)
-    if r.group == "installed" then
-      kvRow("Updates", function()
-        local v, changed = ui.Checkbox("Update by itself", r.autoUpdate == true)
-        if changed then LoginDo("addonAuto", r.name, v) end
-      end, true)
-    end
-    if #(r.needs or {}) > 0 then kvRow("Needs", function() bullets(r.needs) end) end
-    if str(r.source) ~= "" then kvText("Source", r.source .. signedText(r.signed)) end
-    ui.EndTable()
-  end
-  if #(r.caps or {}) > 0 then
-    ui.Text("What it may do")
-    caps(r.caps, r.strongCaps)
-  elseif r.group == "installed" then
-    ui.Text("What it may do")
-    P.Faint("It asks for no game permissions, but runs with your rights on this computer.")
-  end
-  warn(r.kind)
-end
-
-local function storeDetails(it, s)
-  if str(it.description) ~= "" then ui.TextWrapped(it.description) end
-  if it.state == "unavailable" then ui.TextColored(C.danger[1], C.danger[2], C.danger[3], 1, str(it.problem)) end
-  if it.state == "installed" then
-    ui.TextColored(C.good[1], C.good[2], C.good[3], 1, "Installed: version " .. str(it.installedVersion))
-  elseif it.state == "manual" then
-    P.Faint("One of this name is in your folders already.")
-  end
-  if ui.BeginTable("##addondetails", 2, ui.TableFlags.SizingFixedFit) then
-    ui.TableSetupColumn("label", ui.TableColumnFlags.WidthFixed, KIND_COL * s)
-    ui.TableSetupColumn("value", ui.TableColumnFlags.WidthStretch, 0)
-    kvText("Version", it.version)
-    kvText("Made for", it.worlds)
-    if #(it.needs or {}) > 0 then kvRow("Needs", function() bullets(it.needs) end) end
-    kvText("Size", sizeText(it.size))
-    kvText("Needs Hailstone", it.minClient)
-    if str(it.source) ~= "" then kvText("Source", it.source .. signedText(it.signed)) end
-    ui.EndTable()
-  end
-  if #(it.caps or {}) > 0 then
-    ui.Text("What it may do")
-    caps(it.caps, it.strongCaps)
-  end
-  warn(it.kind)
 end
 
 -- The bar under the details: the main action, Cancel, the notes and GitHub. It wraps (barSlot).
@@ -1049,9 +785,9 @@ end
 -- The pane's text, above the bar: the offer when one waits (on any tab), else the picked item, else a hint.
 local function paneText(a, m, s)
   if a.offer then
-    header(a.offer, s)
-    offerIntro(a.offer)
-    offerBody(a.offer)
+    local o = a.offer
+    local key = "offer:" .. str(o.source) .. ":" .. str(o.name) .. ":" .. str(o.version)
+    D.OfferPane(o, s, key)
     return
   end
   local e = m.byKey[st.sel[m.tab] or ""]
@@ -1059,23 +795,29 @@ local function paneText(a, m, s)
     P.Muted(m.tab == "updates" and "Nothing to pick." or "Pick an add-on on the left.")
     return
   end
-  local it = e.item
-  header(it, s)
-  if m.tab == "find" then storeDetails(it, s) else rowDetails(it, s) end
+  if m.tab == "find" then D.Store(e.item, s, m.tab, e.key) else D.Row(e.item, s, m.tab, e.key) end
 end
 
 -- The right pane. Its text scrolls in a child of its own; the button bar stays whole at the pane's bottom, in a child
 -- whose height is measured first (barHeight) and the text takes the rest of paneH.
 local function drawDetails(view, a, m, s, paneH, lh)
   paneLabels(a, m)
-  local barH = barHeight(lh, s, ui.GetContentRegionAvail())
-  local gapH = barH > 0 and (barH + ITEM_GAP_Y * s) or 0 -- the bar, and the gap the text's child leaves above it
-  ui.BeginChild("##addondetailtext", 0, math.max(1, paneH - gapH), false)
+  local width = ui.GetContentRegionAvail()
+  local barH = barHeight(lh, s, width)
+  local room = (2 * BAR_ROOM + BAR_LINE) * s -- equal room above and below the hairline
+  local blockH = barH > 0 and (barH + room) or 0
+  local textH = math.max(1, paneH - blockH)
+  ui.BeginChild("##addondetailtext", 0, textH, false)
   ui.PushTextWrapPos(0)
   paneText(a, m, s)
   ui.PopTextWrapPos()
   ui.EndChild()
   if barH > 0 then
+    ui.SetCursorPos(0, textH + BAR_ROOM * s)
+    local sx, sy = ui.GetCursorScreenPos()
+    local b = C.border
+    ui.DrawLine(sx, sy, sx + width, sy, b[1], b[2], b[3], b[4] or 1, BAR_LINE * s)
+    ui.SetCursorPos(0, textH + room)
     ui.BeginChild("##addonbar", 0, barH, false)
     paneBar(view, a, m, s)
     ui.EndChild()
@@ -1334,6 +1076,7 @@ end
 M.internals = {
   state = st, summarize = summarize, buildModel = buildModel, currentModel = currentModel,
   updateGroup = updateGroup, switchKey = switchKey, kindColor = kindColor, fitRoom = fitRoom,
+  statusOf = D.statusOf,
 }
 
 return M

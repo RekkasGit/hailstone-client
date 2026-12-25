@@ -30,8 +30,8 @@ A script manifest may opt into managed startup with `autoload 1` (scripts only).
 suggestions and updates waiting), a page under More in the Gamepad pack, or a window in the client's own ImGui screen.
 All three draw `ui::LoginView::addons` (`view.addons` in Lua, app/lua_ui_pregame.cpp). The Modern card takes the
 sign-in card's place, with **Close** near the top to return to login. The Modern cards scroll when their contents
-exceed the available height. The Modern card (`ui/modern/lib/addons_screen.lua`) has three tabs; its Installed tab is
-what the other packs call **My add-ons**:
+exceed the available height. The Modern card (`ui/modern/lib/addons_screen.lua`, its details drawing in
+`lib/addons_details.lua`) has three tabs; its Installed tab is what the other packs call **My add-ons**:
 
 - **Installed** (the card opens here): the add-ons in this folder, in three groups, "Installed", "In your folders" (added
   by hand) and "From <server>" (the server's own, with a checkbox that the server decides). Each row has a switch. Turning
@@ -51,9 +51,21 @@ rows are grouped as **For <server>** (when a server is picked and the add-on is 
 other servers**; an installed store row is tagged **Installed**, and hovering a row names its kind and, for one with a title, its short name. On Updates a row
 is tagged **Asks more**, **Changed files**, **Failed**, **Blocked** or **Remove?** as its state calls for, and its
 version shows old and new with an arrow. The details of the picked add-on are on the right, with its buttons under
-them; a long title wraps there, the short name under it stays whole, and a long kind and author line is cut with the
-full text as its tooltip. Below about 620 design pixels the details go under the list. An install card (an add-on a
-link or a dependency names) takes the right pane on any tab, and nothing is installed until its **Install** is pressed.
+them, below a hairline with equal room above and below. At the top a status label sits at the right, level with the
+title: Installed, In your folders, Update: <version>, Not available or Not installed on Find, and Removal requested,
+Failed, Blocked, <version> is out, Off, On or Always on on Installed and Updates; it takes the place of the old
+"Installed: version" and "Version x is out." lines. Under the title one muted line names the kind and author, with
+the short name behind it when there is a title: the author part is cut first (its full line is the tooltip), the short
+name stays whole (on a line of its own when it no longer fits), and on a narrow pane the status label goes under that
+line. The description is followed by notices, then a **facts box** in two columns (one below 300 design pixels) with
+Version, Update by itself (a check box), Needs, Size, Needs Hailstone, Made for, On this server and the long Source
+last; a value that does not fit half the box takes the full width, and an unsigned add-on says Not signed in gold
+under its source. A **permissions box** follows: what it may do, with the far-reaching permissions under Pay
+attention (only their "!" in gold, the text in C.text) and the others under Also, or just the list when there are no
+strong ones; a kind's warning sits at its end, and for a kind with no permissions to show the box holds the warning
+alone. Below about 620 design pixels the details go under the list. An install card (an add-on a link or a dependency
+names) takes the right pane on any tab with the same header and boxes, and nothing is installed until its **Install**
+is pressed.
 
 **Find** lists every add-on of the add-on index (see Finding add-ons). A link to an add-on from elsewhere goes in the
 footer under **Install from link** (in the Modern pack) and works for any add-on.
@@ -69,7 +81,7 @@ The client fetches the manifest and shows a card before it writes anything:
 
 - the name, version, kind (script, plugin, tool, upscaler or ui), author, description and repository;
 - what the add-on asks to do, in plain words ("read the game state", "cast spells, use abilities, items and AAs, attack, loot, order your pet");
-- whether it is signed, and the start of its key;
+- whether it is signed: an unsigned add-on says Not signed in gold, and a signed one says nothing;
 - for a plugin, a warning: its permissions limit what it does through Hailstone, not what it can do on the computer;
 - why it cannot be installed, when it cannot: it needs a newer Hailstone, has no build for this system, asks for a
   permission this Hailstone does not know, or its name is taken;
@@ -370,8 +382,9 @@ For each add-on the store shows:
   The Modern pack's list shows the title alone, with the short name in the row's tooltip and in the details;
 - what each pack shows of the rest. The Modern pack shows everything: what it asks to do (its caps), with the
   far-reaching ones (speaking for the player, raw packets, changing the client's rules, the login and the network) listed
-  first and marked "!"; what it needs (`requires`, `wants`); whether it is signed; and a **Release notes** button when it
-  has `notes`. On Find it also shows the Hailstone version it needs (`min_client`) and its download size (in KB below
+  first under **Pay attention** and marked "!", and the others under **Also**; what it needs (`requires`, `wants`);
+  whether it is signed (an unsigned add-on says Not signed in gold); and a **Release notes** button when it has
+  `notes`. On Find it also shows the Hailstone version it needs (`min_client`) and its download size (in KB below
   1 MB). The gamepad pack shows the title, the far-reaching caps, what it needs and **Release notes** (in the
   item's menu). The ImGui window shows the title and the name only. The button opens the notes' link in the browser,
   only for an https or http address with no spaces. Whether it starts by itself (managed) is shown on its card;
@@ -1007,7 +1020,7 @@ login screen first appears. In the Modern pack `test.addontab=store` (or `mine`)
 | `app/client_app_addons.cpp`, `app/client_app_addon_upscaler.cpp` | the client's part: the view, the actions, when files may move, starting a tool (`start_addon_tool`), whether the running upscaler meets the server's policy |
 | `plugin/policy.*` | `Ceiling`, `parse_caps_strict`, `caps_described` |
 | `app/lua_ui_pregame.cpp` | `view.addons`, `hs.LoginSet("addonLink" \| "addonsOpen")`, `hs.LoginDo("addonInspect" \| "addonInstall" \| "addonCancel" \| "addonUpdate" \| "addonRemove" \| "addonAuto" \| "addonFolder" \| "addonPage" \| "addonCheck" \| "addonRevoke" \| "addonAskAgain" \| "addonSuggestLook" \| "addonSuggestLater" \| "addonSuggestNever" \| "addonBrowse" \| "addonStoreLook" \| "addonStart" \| "addonEnabled")`, `view.addons.suggestions`, `view.addons.store`; `hs.ServerSelect().addonHint` |
-| `ui/modern/login.lua`, `ui/modern/lib/addons_screen.lua`, `ui/gamepad/login.lua`, `src/ui/dev_screens.cpp` | the panel (the Modern card is `addons_screen.lua`), and the suggestions under the login card |
+| `ui/modern/login.lua`, `ui/modern/lib/addons_screen.lua`, `ui/modern/lib/addons_details.lua`, `ui/gamepad/login.lua`, `src/ui/dev_screens.cpp` | the panel (the Modern card is `addons_screen.lua` with its details in `addons_details.lua`), and the suggestions under the login card |
 | `ui/modern/serverselect.lua`, `ui/gamepad/serverselect.lua` | the server select's line about a suggested add-on |
 
 A plugin's windows get none of this: `hs.LoginScreen` is nil for them, as for every pre-game screen, so a plugin
