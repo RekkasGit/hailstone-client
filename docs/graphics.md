@@ -2478,9 +2478,10 @@ that screen shows character select's `clz` with the picked saved character behin
 (`game/login_scene_camera.h`) frames the whole model within the area the script leaves free
 (`hs.LoginSet("sceneArea", ...)`, ui-api.md "Login screen scene").
 
-- The zone, the character archives and the picked model are prepared on worker threads (`app/login_scene.h`,
-  `app/zone_ahead.h`). Only their GPU objects are made on the main thread, logged as
-  `login scene: <n> ms on the main thread`.
+- The zone is prepared on a worker thread (`app/zone_ahead.h`), and so are the character archives and the picked model
+  while the archives are not loaded yet (`app/login_scene.h`). With the archives already there (after a camp, a failed
+  login or turning the option off and on), the model may be built on the main thread. The GPU objects always are. The
+  log gives the total: `login scene: <n> ms on the main thread`.
 - The scene uses the picked server's files. Another server unloads it and prepares it again.
 - The login picture stays while the option is off (nothing is read or loaded then), without a saved look or a free
   area, with missing game files, and when the scene fails. A failed server is not tried again until the option is

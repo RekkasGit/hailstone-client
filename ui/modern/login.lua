@@ -364,7 +364,7 @@ local function characterList(view, s)
       else
         x = x + T.Text(x, lineY, c.classes or "", C.muted, T.font.small)
       end
-      if c.world ~= "" then x = x + T.Text(x, lineY, "  \194\183  " .. c.world, C.muted, T.font.small) end
+      if c.world ~= "" then T.Text(x, lineY, "  \194\183  " .. c.world, C.muted, T.font.small) end
       ui.PopClipRect()
     else
       T.Text(tx, lineY, characterLine(c), C.muted, T.font.small)
