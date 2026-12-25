@@ -216,7 +216,7 @@ void usage() {
         "                     --sharpness, --upscaler,\n"
         "                     --frame-gen and --view-distance over its saved settings for that run, unsaved (display.*; a change\n"
         "                     in the Options window takes over and is saved); their defaults are the viewer's\n"
-        "  --msaa N           samples per pixel (1, 2, 4, 8; default 4)\n"
+        "  --msaa N           samples per pixel (1, 2, 4, 8; the viewer: 4)\n"
         "  --smaa [PRESET]    SMAA 1x on the final picture: low, medium, high (the default) or ultra, or off;\n"
         "                     only with --msaa 1 and no temporal upscaler (render/smaa.h)\n"
         "  --tonemap NAME     none, agx, aces or soft (default: agx with --lighting modern, soft with smooth,\n"

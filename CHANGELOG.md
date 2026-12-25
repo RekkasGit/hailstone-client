@@ -11,7 +11,8 @@
 - OpenGL (experimental) and the browser build: characters are drawn with Vulkan's shaders too, on the graphics card. Lamps and fires now cast shadows, also from characters.
 - OpenGL (experimental) and the browser build: 2x and 4x MSAA and the render scale (FSR 1) now work. TAA is still drawn as SMAA.
 - Browser build: menu icons and other pictures of the interface show again. They had been missing since the renderer's handles grew past what a browser's pointers hold.
-- Browser build: Anti-aliasing is SMAA by default, which is lighter than the 4x MSAA of the desktop client. A choice you made in Options stays.
+- Anti-aliasing is now SMAA by default instead of 4x MSAA: much lighter on the graphics card, though very thin lines can look rougher. If you had never changed it, you get SMAA too; a choice you made in Options stays. The Medium and High graphics presets use SMAA too; Ultra keeps 4x MSAA.
+- Browser build: ten more fonts to choose from (Options, Current Font, Name Plates Font and a chat tab's Appearance): Alegreya Sans, Atkinson Hyperlegible, Crimson Text, Fira Sans, IBM Plex Mono, Lato, Liberation Sans, Liberation Serif, MedievalSharp and PT Sans, beside Roboto.
 - Daylight fill (`display.daylight_fill`, on with the Ultra preset) now also works with the Direct3D 12, OpenGL and Metal renderers.
 - Try `display.classic_ground=1` with modern lighting and original textures for more varied grass, softer trail edges and shading around trees and rocks.
 - Try `display.classic_canopy=1` with texture packs off for fuller foliage on classic trees in Greater Faydark and Qeynos Hills.

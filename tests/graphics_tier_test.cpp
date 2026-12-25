@@ -81,6 +81,7 @@ TEST_CASE("graphics tier: Low and Medium match the Options window's presets") {
     apply_graphics_tier(c, GraphicsTier::Low);
     CHECK(c.get_int("display.shadows", -1) == 0);
     CHECK(c.get_int("display.msaa", -1) == 1);
+    CHECK(c.get_string("display.smaa") == "off");
     CHECK_FALSE(c.get_bool("display.ao", true));
     CHECK_FALSE(c.get_bool("display.distance_blur", true));
     CHECK(c.get_float("display.view_distance", 0) == doctest::Approx(1.5f));
@@ -88,7 +89,8 @@ TEST_CASE("graphics tier: Low and Medium match the Options window's presets") {
 
     apply_graphics_tier(c, GraphicsTier::Medium);
     CHECK(c.get_int("display.shadows", -1) == 1024);
-    CHECK(c.get_int("display.msaa", -1) == 2);
+    CHECK_FALSE(c.get("display.msaa")); // their default, SMAA: Low's Off is gone from both keys
+    CHECK_FALSE(c.get("display.smaa"));
     CHECK_FALSE(c.get_bool("display.ao", true));
     CHECK_FALSE(c.get("display.distance_blur")); // its default, on
     CHECK(c.get_float("display.view_distance", 0) == doctest::Approx(2.0f));

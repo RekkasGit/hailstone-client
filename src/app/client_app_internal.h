@@ -2058,7 +2058,7 @@ private:
     // display.smaa as hailstone.ini (or --smaa) has it, the default when it has none; anything unknown is off.
     render::SmaaPreset saved_smaa_preset() const {
         const auto saved = config_.get("display.smaa");
-        if (!saved) return kDefaultAntiAliasing.smaa;
+        if (!saved) return unsaved_smaa_preset(config_.get("display.msaa").has_value());
         return render::parse_smaa_preset(*saved).value_or(render::SmaaPreset::Off);
     }
     // display.msaa (samples, read at start-up), display.smaa (off | low | medium | high | ultra: SMAA 1x of the final
