@@ -296,7 +296,16 @@ the list** fetches them again.
 
 For each add-on the store shows:
 
-- its name, kind, version, author and description, from its manifest;
+- its name, kind, version, author and description, from its manifest. A `title` (below) is shown beside the short
+  name, as "Auto AA Spend (autoaaspend)"; the short name stays visible, because it is what the actions and the
+  `requires` records use. A long title is shortened first, so the short name is not cut off;
+- what each pack shows of the rest. The Modern pack shows everything: what it asks to do (its caps), with the
+  far-reaching ones (speaking for the player, raw packets, changing the client's rules, the login and the network) set
+  apart as "Reaches past its own work:"; what it needs (`requires`, `wants`); the Hailstone version it needs
+  (`min_client`); its download size (in KB below 1 MB); whether it is signed; and a **Release notes** button when it
+  has `notes`. The gamepad pack shows the title, the far-reaching caps, what it needs and **Release notes** (in the
+  item's menu). The ImGui window shows the title and the name only. The button opens the notes' link in the browser,
+  only for an https or http address with no spaces. Whether it starts by itself (managed) is shown on its card;
 - the worlds the index names it for ("for Project Triune"), or nothing when it is for any server;
 - **Install**, or **Update to <version>**, or that it is installed, or that one of its name is in the player's folders
   already;
@@ -388,6 +397,7 @@ name autoloot
 kind script
 version 1.3.0
 min_client 0.2.0
+title Loot Helper
 author Some One
 description Loots what you tell it to.
 caps read,events,actions,ui
@@ -405,6 +415,7 @@ signature <128 hex digits>
 | `name` | 1 to 32 letters, digits, `-` and `_`, starting with a letter or digit: its folder, `scripts/lua/<name>/` or `plugins/<name>/`; a plugin's library is named after it |
 | `kind` | `script`, `plugin`, `tool`, `upscaler`, `ui` (UI packs, below), `hosted` (Hosted add-ons, above) or `animation` (Animation packs, below) |
 | `version`, `min_client` | SemVer (`core/version.h`); `min_client` is optional |
+| `title` | optional, once: one line of at most 60 bytes (UTF-8) that players see beside the short name, as "Loot Helper (autoloot)". Refused when repeated, empty, too long, containing `##` (ImGui would hide the short name after it) or not well-formed UTF-8. The name stays the identity: the actions, `requires` and the folder use it |
 | `author`, `description` | optional, one line each of at most 200 bytes |
 | `caps` | what it needs (docs/plugins.md "Capabilities"); required, and the ceiling below; a tool's, an upscaler's and a hosted add-on's are `none` |
 | `required_tlos` | TLO roots a script or native plugin needs for its main function, or `none` |
@@ -452,7 +463,7 @@ repository answers 404 and is reported as not an add-on.
 ```sh
 tools/make_addon.py --name autoloot --kind script --version 1.3.0 --caps read,events,actions,ui \
     --required-tlos Me,Target --suggested-tlos Spawn \
-    --dir path/to/autoloot --author "Some One" --description "Loots what you tell it to." --out release/
+    --dir path/to/autoloot --title "Loot Helper" --author "Some One" --description "Loots what you tell it to." --out release/
 tools/make_addon.py --name MQ2Hud --kind plugin --version 2.0.0 --caps read,ui \
     --required-tlos Me --suggested-tlos none --requires buffcore:1.2.0 --wants mapmarks@owner/mapmarks \
     --platform linux-x64=build-linux/MQ2Hud --platform windows-x64=build-win/MQ2Hud --out release/
@@ -489,6 +500,8 @@ folder holding its key, and copy `author.key` to each machine that makes release
   - for `web-wasm32`, a plugin whose library is a WebAssembly side module (docs/web.md "Plugins"); no tool and no
     upscaler runs in a browser;
   - one `--platform` a platform (a second would overwrite the first's zip and leave two package lines);
+  - `--title "Loot Helper"` is the name players see beside the short name: at most 60 bytes of well-formed UTF-8, one
+    line, no `##`, and left out when blank (the manifest's `title` record, above);
   - `--removal-reason "Addon integrated into client natively."` adds a removal request to the manifest;
   - each `--requires` and `--wants`, `NAME[:VERSION][@SOURCE]`, as the client reads the records ("Dependencies").
 - It leaves out files and folders whose name starts with `.`, stores a link as what it points to only when that lies

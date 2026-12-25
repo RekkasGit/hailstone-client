@@ -43,6 +43,35 @@ std::vector<std::string> addon_access(AddonKind kind, std::uint32_t caps) {
     return plugin::caps_described(caps);
 }
 
+// The far-reaching part of a script's or plugin's caps (plugin::kFarReachingCaps), in the words addon_access gives.
+// Nothing for a kind whose caps are not capability words (a UI pack, a hosted add-on, an animation pack).
+std::vector<std::string> strong_access(AddonKind kind, std::uint32_t caps) {
+    if (kind != AddonKind::Script && kind != AddonKind::Plugin) return {};
+    return addon_access(kind, caps & plugin::kFarReachingCaps);
+}
+
+// A manifest's caps words as the bits they name. The parser checks only the shape of each word; manifest_problem
+// reports the words that are not capabilities this client knows, so a word that names no bit adds nothing here.
+std::uint32_t manifest_caps(const AddonManifest& m) {
+    std::uint32_t caps = 0;
+    for (const std::string& word : m.caps) caps |= plugin::parse_caps(word);
+    return caps;
+}
+
+// An add-on's requires and wants as plain sentences, for a store item or an installed row (the offer's are the
+// manager's, with the state of what is installed): "Needs buffcore 1.2.0 or later." or "Can use mapmarks (optional)."
+std::vector<std::string> needs_text(const std::vector<AddonDependency>& deps) {
+    std::vector<std::string> out;
+    for (const AddonDependency& dep : deps) {
+        std::string text = dep.required ? "Needs " : "Can use ";
+        text += dep.name;
+        if (dep.min_version) text += " " + dep.min_version_text + " or later";
+        text += dep.required ? "." : " (optional).";
+        out.push_back(std::move(text));
+    }
+    return out;
+}
+
 std::string state_text(const AddonStatus& s) {
     const std::string v = s.new_version.empty() ? std::string("A newer version") : "Version " + s.new_version;
     switch (s.state) {
@@ -414,6 +443,7 @@ void ClientApp::update_addons() {
         ov.kind = std::string(addon_kind_word(o.manifest.kind));
         ov.version = o.manifest.version_text;
         ov.author = o.manifest.author;
+        ov.title = o.manifest.title;
         ov.description = o.manifest.description;
         ov.autoload = o.manifest.autoload;
         ov.source = o.source;
@@ -424,6 +454,7 @@ void ClientApp::update_addons() {
         ov.older = o.older;
         ov.blocked = o.blocked;
         ov.caps = addon_access(o.manifest.kind, o.caps);
+        ov.strong_caps = strong_access(o.manifest.kind, o.caps);
         for (const auto& need : o.needs) ov.needs.push_back(need.text);
         ov.needed_by = o.needed_by;
         ov.needed_by_server = o.for_server;
@@ -454,10 +485,21 @@ void ClientApp::update_addons() {
         for (const auto& w : e.worlds) item.worlds += (item.worlds.empty() ? "" : ", ") + w;
         item.problem = e.problem;
         if (e.manifest) {
-            item.kind = std::string(addon_kind_word(e.manifest->kind));
-            item.version = e.manifest->version_text;
-            item.author = e.manifest->author;
-            item.description = e.manifest->description;
+            const AddonManifest& m = *e.manifest;
+            item.kind = std::string(addon_kind_word(m.kind));
+            item.version = m.version_text;
+            item.author = m.author;
+            item.title = m.title;
+            item.description = m.description;
+            item.caps = addon_access(m.kind, manifest_caps(m));
+            item.strong_caps = strong_access(m.kind, manifest_caps(m));
+            item.needs = needs_text(m.dependencies);
+            item.min_client = m.min_client_text;
+            item.notes = m.notes;
+            const AddonPackage* package = addon_package_to_install(m, update_platform());
+            item.size = package ? package->size : 0;
+            item.signed_ = m.key.has_value();
+            item.autoload = m.autoload;
         }
         const InstalledAddon* had = nullptr;
         const std::string repo = addon_repo_key(e.addon.source);
@@ -565,7 +607,11 @@ void ClientApp::update_addons() {
         r.new_version = s.new_version;
         r.removal_reason = s.removal_reason;
         r.removal_kept = s.removal_kept();
+        r.title = a.title;
+        r.notes = a.notes;
+        r.needs = needs_text(a.dependencies);
         r.caps = addon_access(a.kind, a.caps);
+        r.strong_caps = strong_access(a.kind, a.caps);
         if (s.state == AddonState::NeedsApproval) r.new_caps = plugin::caps_described(s.new_caps & ~a.caps);
         r.approve_caps = s.state == AddonState::NeedsApproval ? s.new_caps : a.caps;
         r.approve_version = s.new_version;
@@ -628,7 +674,11 @@ void ClientApp::update_addons() {
             r.page = repo_page(a.source);
             r.author = a.author;
             r.description = a.description;
+            r.title = a.title;
+            r.notes = a.notes;
+            r.needs = needs_text(a.dependencies);
             r.caps = addon_access(a.kind, a.caps);
+            r.strong_caps = strong_access(a.kind, a.caps);
             r.note = server_note(a.kind, a.name, a.caps);
             required_consent(r, a);
             r.note += dependency_note(a);
@@ -906,6 +956,12 @@ void ClientApp::addons_login_action(ui::LoginAction action) {
     case A::AddonPage: {
         const std::string page = v.choice.empty() ? (v.offer ? v.offer->page : std::string()) : (row ? row->page : "");
         if (!page.empty() && !platform::open_url(page)) v.status = {"Could not open " + page, true};
+        break;
+    }
+    case A::AddonNotes: {
+        // The link is checked again here (addon_notes_link: http(s) only), as the Lua side checked it.
+        const std::string link = ui::addon_notes_link(v, v.choice);
+        if (!link.empty() && !platform::open_url(link)) v.status = {"Could not open " + link, true};
         break;
     }
     default: break;

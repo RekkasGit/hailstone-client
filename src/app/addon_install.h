@@ -53,6 +53,7 @@ struct InstalledAddon {
     bool auto_update = false; // only when the player switches it on: nothing updates unasked
     bool autoload = false, enabled = false; // managed Lua add-on; the player controls activation independently of updates
     std::string author, description, notes;
+    std::string title; // the manifest's display name, "" none (the store and rows fall back to name); display only
     std::vector<AddonFile> files;
     std::optional<std::vector<std::string>> required_tlos, suggested_tlos;
     std::vector<AddonDependency> dependencies; // the manifest's requires and wants (core/addon_dependency.h)

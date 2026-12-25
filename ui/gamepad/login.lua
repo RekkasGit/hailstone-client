@@ -77,6 +77,22 @@ local F = P.focus()
 
 local function px(n) return T.px(n) end
 
+-- An add-on's name for the player: its title beside the short name, which the actions use ("Auto AA Spend (autoaaspend)").
+local function addonName(x)
+  if (x.title or "") ~= "" then return x.title .. " (" .. x.name .. ")" end
+  return x.name
+end
+
+-- An add-on's name with tail (its version, kind) for width px, in the font in use. A long title is cut first (T.fit's
+-- "..."), so the short name stays whole after it. shape: how the text is drawn (string.upper for a heading).
+local function fitName(x, tail, width, shape)
+  shape = shape or function(t) return t end
+  local full = addonName(x) .. tail
+  if (x.title or "") == "" or ui.CalcTextSize(shape(full)) <= width then return full end
+  local rest = " (" .. x.name .. ")" .. tail
+  return T.fit(shape(x.title), width - ui.CalcTextSize(shape(rest))) .. shape(rest)
+end
+
 -- Whether the box set can show: a saved server with saved accounts.
 local function canBox(v)
   return not v.transient and v.selected > 0 and #v.accounts > 0
@@ -185,8 +201,10 @@ local function drawEdit(x0, y0, x1)
 end
 
 -- ---------------------------------------------------------------- lists
-local function openPick(title, items, back, currentLabel)
-  st.pick = { title = title, items = items, back = back, currentLabel = currentLabel }
+-- addon, when given ({ x = the add-on, tail = its version text }), is the title's add-on: drawn with fitName at the
+-- picker's width, so a long title does not hide the short name.
+local function openPick(title, items, back, currentLabel, addon)
+  st.pick = { title = title, items = items, back = back, currentLabel = currentLabel, addon = addon }
   local cur = 1
   for i, it in ipairs(items) do if it.current then cur = i end end
   local visible = math.min(#items, 8)
@@ -203,7 +221,7 @@ local function drawPick(x0, y0, x1)
   local p = st.pick
   T.font(24)
   local _, th = ui.CalcTextSize("Ag")
-  T.text(x0, y0, p.title, C.dim)
+  T.text(x0, y0, p.addon and fitName(p.addon.x, p.addon.tail, x1 - x0) or p.title, C.dim)
   T.unfont()
   local y = y0 + th + px(10)
   if p.notice then y = y + P.status(p.notice, false, x0, y, x1, p.notice) + px(10) end
@@ -2085,7 +2103,8 @@ local function addonActions(r, back)
   for _, c in ipairs(r.newCaps) do
     items[#items + 1] = { label = "The new version also asks to " .. c, disabled = true, fn = noop }
   end
-  openPick(r.name .. (r.version ~= "" and (" " .. r.version) or ""), items, back)
+  local ver = r.version ~= "" and (" " .. r.version) or ""
+  openPick(addonName(r) .. ver, items, back, nil, { x = r, tail = ver })
   if removal then
     st.pick.notice = { text = (r.removalKept and "Kept installed. Removal requested by " or "Removal requested by ")
       .. r.source .. ". " .. r.removalReason, lines = 5 }
@@ -2098,7 +2117,10 @@ function offerSection(a, x0, y, x1, w, back)
   local gap = px(GAP)
   local o = a.offer
   if o then
-    y = heading(o.name .. " " .. o.version, x0, y, w)
+    T.font(18) -- the heading's font (T.heading), for the fit
+    local head = fitName(o, " " .. o.version, w, string.upper)
+    T.unfont()
+    y = heading(head, x0, y, w)
     y = lines("A " .. (o.autoload and "managed add-on" or o.kind) .. (o.author ~= "" and (" by " .. o.author) or "") .. ", from " .. o.source
       .. (o.installedVersion ~= "" and ("  ·  installed now: " .. o.installedVersion) or ""), x0, y, x1)
     y = lines(o.description, x0, y, x1)
@@ -2200,7 +2222,8 @@ local function addonsPage(v, x0, y, x1, w)
       elseif it.state == "unavailable" then tag, col = "Not available", C.bad end
       local pw = P.pill(rx1 - px(16), mid, tag, col, 1)
       local right = rx1 - px(32) - pw
-      local name = it.name .. (it.version ~= "" and ("  " .. it.version) or "") .. (it.kind ~= "" and ("  ·  " .. it.kind) or "")
+      local tail = (it.version ~= "" and ("  " .. it.version) or "") .. (it.kind ~= "" and ("  ·  " .. it.kind) or "")
+      local name = fitName(it, tail, right - rx0 - px(18))
       T.textIn(rx0 + px(18), mid - th, right, mid, T.fit(name, right - rx0 - px(18)), C.text, 0)
       T.unfont()
       T.font(17)
@@ -2218,13 +2241,22 @@ local function addonsPage(v, x0, y, x1, w)
           fn = function() API.pregame.LoginDo("addonStoreLook", it.source) end }
       end
       if it.description ~= "" then items[#items + 1] = { label = it.description, disabled = true, fn = noop } end
+      for _, cap in ipairs(it.strongCaps) do
+        items[#items + 1] = { label = "Reaches past its own work: " .. cap, disabled = true, fn = noop }
+      end
+      for _, need in ipairs(it.needs) do items[#items + 1] = { label = need, disabled = true, fn = noop } end
       if it.worlds ~= "" then items[#items + 1] = { label = "Made for " .. it.worlds, disabled = true, fn = noop } end
+      if it.notes ~= "" then
+        items[#items + 1] = { label = "Release notes", sub = "Opens the add-on's notes in the browser",
+          fn = function() API.pregame.LoginDo("addonNotes", it.source) end }
+      end
       if it.author ~= "" then items[#items + 1] = { label = "By " .. it.author, disabled = true, fn = noop } end
       if it.installedVersion ~= "" then
         items[#items + 1] = { label = "You have " .. it.installedVersion, disabled = true, fn = noop }
       end
       if it.problem ~= "" then items[#items + 1] = { label = it.problem, disabled = true, fn = noop } end
-      openPick(it.name .. (it.version ~= "" and (" " .. it.version) or ""), items, "##store")
+      local ver = it.version ~= "" and (" " .. it.version) or ""
+      openPick(addonName(it) .. ver, items, "##store", nil, { x = it, tail = ver })
     end)
     y = P.y() + gap
   end
@@ -2244,8 +2276,10 @@ local function addonsPage(v, x0, y, x1, w)
       local _, th = ui.CalcTextSize("Ag")
       local pw = P.pill(rx1 - px(16), mid, group[r.group] or r.group, r.group == "server" and C.endurance or C.accent, 1)
       local right = rx1 - px(32) - pw
-      T.textIn(rx0 + px(18), mid - th, right, mid, T.fit(r.name .. (r.version ~= "" and ("  " .. r.version) or "")
-        .. "  ·  " .. ((r.managed and r.kind ~= "hosted") and "add-on" or r.kind), right - rx0 - px(18)), C.text, 0)
+      local tail = (r.version ~= "" and ("  " .. r.version) or "") .. "  ·  "
+        .. ((r.managed and r.kind ~= "hosted") and "add-on" or r.kind)
+      T.textIn(rx0 + px(18), mid - th, right, mid, T.fit(fitName(r, tail, right - rx0 - px(18)), right - rx0 - px(18)),
+        C.text, 0)
       T.unfont()
       T.font(17)
       local sub = r.removalReason ~= "" and not r.removalKept and "Removal requested"

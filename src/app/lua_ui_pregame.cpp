@@ -286,6 +286,7 @@ void emit_addons(Out& o, const ui::AddonsView& a) {
         o.str("kind", of.kind);
         o.str("version", of.version);
         o.str("author", of.author);
+        o.str("title", of.title);
         o.str("description", of.description);
         o.str("source", of.source);
         o.str("page", of.page);
@@ -296,6 +297,7 @@ void emit_addons(Out& o, const ui::AddonsView& a) {
         o.boolean("autoload", of.autoload);
         o.str("blocked", of.blocked);
         emit_strings(o, "caps", of.caps);
+        emit_strings(o, "strongCaps", of.strong_caps);
         emit_strings(o, "needs", of.needs);
         o.str("neededBy", of.needed_by);
         o.str("hostFirst", of.host_first);
@@ -314,6 +316,7 @@ void emit_addons(Out& o, const ui::AddonsView& a) {
         o.str("source", r.source);
         o.str("page", r.page);
         o.str("author", r.author);
+        o.str("title", r.title);
         o.str("description", r.description);
         o.str("state", r.state);
         o.str("stateText", r.state_text);
@@ -321,6 +324,9 @@ void emit_addons(Out& o, const ui::AddonsView& a) {
         o.str("removalReason", r.removal_reason);
         o.boolean("removalKept", r.removal_kept);
         emit_strings(o, "caps", r.caps);
+        emit_strings(o, "strongCaps", r.strong_caps);
+        emit_strings(o, "needs", r.needs);
+        o.str("notes", r.notes);
         emit_strings(o, "newCaps", r.new_caps);
         emit_strings(o, "modified", r.modified);
         o.str("note", r.note);
@@ -350,7 +356,16 @@ void emit_addons(Out& o, const ui::AddonsView& a) {
         o.str("kind", it.kind);
         o.str("version", it.version);
         o.str("author", it.author);
+        o.str("title", it.title);
         o.str("description", it.description);
+        emit_strings(o, "caps", it.caps);
+        emit_strings(o, "strongCaps", it.strong_caps);
+        emit_strings(o, "needs", it.needs);
+        o.str("minClient", it.min_client);
+        o.str("notes", it.notes);
+        o.integer("size", static_cast<lua_Integer>(it.size));
+        o.boolean("signed", it.signed_);
+        o.boolean("autoload", it.autoload);
         o.str("worlds", it.worlds);
         o.str("installedVersion", it.installed_version);
         o.str("state", it.state);
@@ -626,16 +641,21 @@ void emit_login(Out& o, const ui::LoginView& v) {
 //     wait), status, pendingNotice (a login notification, "" when hidden),
 //     server (the picked server's name), suggestions {name ("" a server's suggestion), source, text, fromServer,
 //       required} (the picked server's offered add-ons: docs/addons.md "Suggested add-ons"),
-//     offer {name, kind, version, author, description, source, page, notes, key
-//     (the signing key's start, "" unsigned), installedVersion, blocked (why not, "" it can), caps (in words),
-//     needs (its requires and wants, a sentence each), neededBy (the add-on just installed that names it, "" none;
+//     offer {name, title (the name players see beside name, "" none), kind, version, author, description, source,
+//     page, notes, key (the signing key's start, "" unsigned), installedVersion, blocked (why not, "" it can), caps (in
+//     words), strongCaps (the far-reaching ones among caps, in words too), needs (its requires and wants, a sentence each), neededBy (the add-on just installed that names it, "" none;
 //     with neededByServer, the server Find servers added, which requires it), hostFirst (a hosted add-on's host,
 //     whose card addonInstall opens first and then this one again; "" none), bundled (a plugin's code of its own
 //     besides its library, a sentence; "" none)},
-//     rows {name, kind ("script"/"plugin"/"tool"/"upscaler"), group ("installed", "manual", "server"), version, source, page, author,
+//     rows {name, title ("" none), kind ("script"/"plugin"/"tool"/"upscaler"), group ("installed", "manual", "server"), version, source, page, author,
 //     description, state, stateText, newVersion, removalReason ("" when absent), removalKept (the player kept this
-//     add-on on this request), caps, newCaps, modified, note, autoUpdate, signed, canUpdate,
+//     add-on on this request), caps, strongCaps, needs (a sentence each), notes ("" none: the release notes' link,
+//     hs.LoginDo "addonNotes"), newCaps, modified, note, autoUpdate, signed, canUpdate,
 //     canRemove, canStart (an installed tool: hs.LoginDo "addonStart"), folder, consent (the server's compiled plugins: "allowed", "denied", "unasked"; else "")},
+//     store {name, title, source ("owner/repo", the key hs.LoginDo "addonNotes" and "addonStoreLook" name), kind, version,
+//     author, description, worlds ("" for any server), state ("install", "update", "installed", "manual", "unavailable"),
+//     installedVersion, problem, caps, strongCaps, needs (a sentence each), minClient ("" none), notes ("" none),
+//     size (the package's bytes, 0 none), signed, autoload},
 //   serverIndex (Find servers, docs/server-index.md): available (else whyOff says why), fetching, loaded (a list is
 //     known), error (why the last fetch gave nothing), servers {id, name, host, port, description, discord, website
 //     ("" none), profile (the saved server that is this one, "" none), added, moved (added from here, and the list
@@ -1002,6 +1022,7 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
 //   "addonRemove", n   remove add-on n (ask first; only the installed ones: never the server's)
 //   "addonAuto", n, on  auto-update for add-on n
 //   "addonFolder", n   open row n's folder; "addonPage" [, n]: its page (none: the offer's)
+//   "addonNotes" [, key]  its release notes (a link; none: the offer's; a row's name, or a store item's source)
 //   "addonStart", n    start the installed tool n (its row's canStart)
 //   "addonCheck"       look for newer versions now
 //   "addonReviewPending", "addonDismissPending"   open the add-ons panel or dismiss the current notice
@@ -1057,7 +1078,8 @@ int LoginDo(lua_State* L) {
         static constexpr std::string_view kAddonActions[] = {"addonInspect", "addonInstall", "addonCancel",
                                                              "addonCheck",   "addonUpdate",  "addonRemove",
                                                              "addonAuto",    "addonFolder",  "addonPage",
-                                                             "addonRevoke",  "addonAskAgain", "addonSuggestLook",
+                                                             "addonNotes",   "addonRevoke",  "addonAskAgain",
+                                                             "addonSuggestLook",
                                                              "addonSuggestLater", "addonSuggestNever",
                                                              "addonBrowse",  "addonStoreLook", "addonStart", "addonEnabled",
                                                              "addonReviewPending", "addonDismissPending", "addonKeep"};
@@ -1149,6 +1171,10 @@ int LoginDo(lua_State* L) {
         } else if (what == "addonFolder") {
             ok = row && !row->folder.empty();
             if (ok) action = A::AddonFolder;
+        } else if (what == "addonNotes") {
+            // Only an http(s) link the manifest (or the installed record) names: addon_notes_link checks it.
+            ok = !ui::addon_notes_link(a, name).empty();
+            if (ok) action = A::AddonNotes;
         } else { // addonPage
             ok = name.empty() ? a.offer && !a.offer->page.empty() : row && !row->page.empty();
             if (ok) action = A::AddonPage;

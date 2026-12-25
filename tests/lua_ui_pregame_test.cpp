@@ -1214,6 +1214,112 @@ TEST_CASE("hs.LoginScreen: the add-on manager's view and its actions (docs/addon
     CHECK(ui("return (pcall(hs.LoginDo, 'addonWhatever'))") == "false");
 }
 
+TEST_CASE("hs.LoginScreen: an add-on's title, far-reaching caps, needs and notes; addonNotes opens a web link only") {
+    test::ScratchDir dir("lua_pregame_addon_notes");
+    Ui ui;
+    ui::LoginView v = login_view(dir.path());
+    ui.host.login = &v;
+    using A = ui::LoginAction;
+    const std::string notes = "https://github.com/owner/autoaaspend/releases";
+
+    ui::AddonRowView row;
+    row.name = "autoaaspend";
+    row.title = "Auto AA Spend";
+    row.kind = "script";
+    row.group = "installed";
+    row.managed = true;
+    row.caps = {"read the game state", "speak for you"};
+    row.strong_caps = {"speak for you"};
+    row.needs = {"Needs buffcore 1.2.0 or later."};
+    row.notes = notes;
+    ui::AddonRowView bare;
+    bare.name = "hud";
+    bare.kind = "script";
+    bare.group = "installed";
+    v.addons.rows = {row, bare};
+
+    ui::AddonStoreItemView item;
+    item.name = "autoaaspend";
+    item.title = "Auto AA Spend";
+    item.source = "owner/autoaaspend";
+    item.kind = "script";
+    item.state = "install";
+    item.caps = {"read the game state", "speak for you"};
+    item.strong_caps = {"speak for you"};
+    item.needs = {"Needs buffcore 1.2.0 or later."};
+    item.min_client = "0.2.0";
+    item.notes = notes;
+    item.size = 41233;
+    item.signed_ = true;
+    item.autoload = true;
+    ui::AddonStoreItemView plain;
+    plain.name = "hud";
+    plain.source = "owner/hud";
+    plain.kind = "script";
+    plain.state = "install";
+    v.addons.store = {item, plain};
+
+    ui::AddonOfferView offer;
+    offer.name = "autoaaspend";
+    offer.title = "Auto AA Spend";
+    offer.kind = "script";
+    offer.version = "1.3.0";
+    offer.source = "owner/autoaaspend";
+    offer.caps = {"read the game state", "speak for you"};
+    offer.strong_caps = {"speak for you"};
+    offer.needs = {"Needs buffcore 1.2.0 or later."};
+    offer.notes = notes;
+    v.addons.offer = offer;
+
+    CHECK(ui("local r = hs.LoginScreen().addons.rows return r[1].title .. '|' .. r[1].strongCaps[1] .. '|' .. "
+             "r[1].needs[1] .. '|' .. r[1].notes") ==
+          "Auto AA Spend|speak for you|Needs buffcore 1.2.0 or later.|" + notes);
+    CHECK(ui("local r = hs.LoginScreen().addons.rows return r[2].title .. '|' .. #r[2].strongCaps .. '|' .. "
+             "#r[2].needs .. '|' .. r[2].notes") == "|0|0|");
+    CHECK(ui("local s = hs.LoginScreen().addons.store return s[1].title .. '|' .. s[1].caps[1] .. '|' .. "
+             "s[1].strongCaps[1] .. '|' .. s[1].needs[1] .. '|' .. s[1].minClient .. '|' .. s[1].notes .. '|' .. "
+             "s[1].size .. '|' .. tostring(s[1].signed) .. '|' .. tostring(s[1].autoload)") ==
+          "Auto AA Spend|read the game state|speak for you|Needs buffcore 1.2.0 or later.|0.2.0|" + notes +
+          "|41233|true|true");
+    CHECK(ui("local s = hs.LoginScreen().addons.store return s[2].title .. '|' .. #s[2].caps .. '|' .. "
+             "#s[2].strongCaps .. '|' .. s[2].size .. '|' .. tostring(s[2].signed)") == "|0|0|0|false");
+    CHECK(ui("local o = hs.LoginScreen().addons.offer return o.title .. '|' .. o.strongCaps[1] .. '|' .. "
+             "o.needs[1]") == "Auto AA Spend|speak for you|Needs buffcore 1.2.0 or later.");
+
+    // addonNotes: the offer's link with no key, a row's by its name, a store item's by its source. Nothing else.
+    CHECK(ui("return hs.LoginDo('addonNotes')") == "true");
+    CHECK(ui.host.login_action == static_cast<int>(A::AddonNotes));
+    CHECK(v.addons.choice.empty());
+    ui.host.login_action.reset();
+    CHECK(ui("return hs.LoginDo('addonNotes', 'autoaaspend')") == "true");
+    CHECK(ui.host.login_action == static_cast<int>(A::AddonNotes));
+    CHECK(v.addons.choice == "autoaaspend");
+    ui.host.login_action.reset();
+    CHECK(ui("return hs.LoginDo('addonNotes', 'owner/autoaaspend')") == "true");
+    CHECK(ui.host.login_action == static_cast<int>(A::AddonNotes));
+    CHECK(v.addons.choice == "owner/autoaaspend");
+    ui.host.login_action.reset();
+    CHECK(ui("return hs.LoginDo('addonNotes', 'hud')") == "false");
+    CHECK(ui("return hs.LoginDo('addonNotes', 'owner/hud')") == "false");
+    CHECK(ui("return hs.LoginDo('addonNotes', 'owner/none')") == "false");
+    CHECK_FALSE(ui.host.login_action);
+
+    // A link that is not http(s), or holds a space, is refused wherever it is named (the manifest's and the record's).
+    for (const std::string bad : {"ftp://example.com/notes", "javascript:alert(1)", "https://example.com/a b"}) {
+        CAPTURE(bad);
+        v.addons.rows[0].notes = bad;
+        v.addons.store[0].notes = bad;
+        CHECK(ui("return hs.LoginDo('addonNotes', 'autoaaspend')") == "false");
+        CHECK(ui("return hs.LoginDo('addonNotes', 'owner/autoaaspend')") == "false");
+    }
+    CHECK_FALSE(ui.host.login_action);
+    v.addons.rows[0].notes = notes;
+    v.addons.store[0].notes = notes;
+    v.addons.offer->notes = "";
+    CHECK(ui("return hs.LoginDo('addonNotes')") == "false");
+    CHECK_FALSE(ui.host.login_action);
+}
+
 // A plugin's code (an add-on's ui/ folder) cannot reach the password through the pack: it cannot replace hs.* for the
 // pack's windows, its own hs.LoginScreen gives nil wherever it is called from (also when the pack calls a function
 // the plugin left in a table they share), and its hs.ChatSubmit runs with the plugin's capabilities.

@@ -100,12 +100,14 @@ std::string update_status_text(const UpdateNotice& notice);
 // link pasted in, the install card of the add-on it names, and the list of scripts and plugins with what each can do.
 struct AddonOfferView {
     std::string name, kind, version, author, description; // kind: "script", "plugin" or "tool"
+    std::string title;                                    // the manifest's name for players ("" none: the name)
     std::string source, page, notes;                      // owner/repo, its page, its release notes
     std::string key;               // the signing key's first 16 hex digits ("" not signed)
     std::string installed_version; // "" a new add-on; else this replaces that version
     bool older = false;            // older than installed_version: AddonInstall needs choice_on (the player's yes)
     std::string blocked;           // why it cannot be installed ("" it can)
     std::vector<std::string> caps; // what it asks to do, in plain words
+    std::vector<std::string> strong_caps; // the far-reaching subset of caps (plugin::kFarReachingCaps), in the same words
     bool autoload = false;        // managed Lua addon: activate automatically when the rules allow it
     std::vector<std::string> needs; // its requires and wants, a sentence each (docs/addons.md "Dependencies")
     std::string needed_by;        // offered because this add-on, just installed, names it ("" the player's own card)
@@ -125,13 +127,17 @@ struct AddonSuggestionView {
 struct AddonRowView {
     std::string name, kind;   // kind: "script", "plugin" or "tool"
     std::string group;        // "installed" (by the manager), "manual" (by hand), "server" (the picked server's own)
+    std::string title;        // the manifest's name for players ("" none: the name)
     std::string version, source, page, author, description;
+    std::string notes;        // its release notes' link ("" none)
+    std::vector<std::string> needs; // its requires and wants, a sentence each ("" none)
     std::string state;        // installed: app/addon_manager.h addon_state_word; else ""
     std::string state_text;   // a sentence for the player ("" nothing to say)
     std::string new_version;  // a newer version found
     std::string removal_reason;
     bool removal_kept = false;
     std::vector<std::string> caps;     // what it may do, in plain words (installed: its ceiling)
+    std::vector<std::string> strong_caps; // the far-reaching subset of caps (plugin::kFarReachingCaps)
     std::vector<std::string> new_caps; // what a newer version would add (state "approval")
     std::vector<std::string> modified; // the files the player changed
     std::string note;         // what this server does with it ("" nothing)
@@ -155,6 +161,15 @@ struct AddonRowView {
 struct AddonStoreItemView {
     std::string name, source, page;     // the index's name, owner/repo and the repository's page
     std::string kind, version, author, description; // from its manifest ("" not fetched)
+    std::string title;                  // the manifest's name for players ("" none: the name)
+    std::vector<std::string> caps;      // what it asks to do, in plain words (none: not fetched)
+    std::vector<std::string> strong_caps; // the far-reaching subset of caps (plugin::kFarReachingCaps)
+    std::vector<std::string> needs;     // its requires and wants, a sentence each
+    std::string min_client;             // the oldest Hailstone it works with ("" none)
+    std::string notes;                  // its release notes' link ("" none)
+    std::uint64_t size = 0;             // the bytes of the package for this platform (0: none)
+    bool signed_ = false;               // its manifest is signed
+    bool autoload = false;              // managed Lua add-on: activated after installation
     std::string worlds;                 // the servers it is made for, as the index names them ("" any server)
     std::string installed_version;      // the version installed ("" none)
     // "install", "update" (a newer version than the installed one), "installed", "manual" (one of that name is in
@@ -184,6 +199,9 @@ struct AddonsView {
     std::string store_error;
     std::vector<AddonStoreItemView> store;
 };
+// The release notes' link a LoginDo "addonNotes" key names: "" the offer's, else an installed or server row's (its
+// name), else a store item's (its source). "" when there is none, or it is not an address addon_web_address_ok takes.
+std::string addon_notes_link(const AddonsView& a, std::string_view key);
 
 // Find servers (app/server_finder.h, docs/server-index.md), a Hailstone screen: the server index's servers, what the
 // player has of each, and Add, which makes a listing a saved server.
@@ -383,6 +401,7 @@ struct LoginView {
 // offer it again, UpdateNotes opens its page; OpenProject opens Hailstone's page (project_page). The Addon* actions are the add-on manager's (AddonsView): AddonInspect
 // fetches the link's manifest, AddonInstall says yes to the offer, AddonCancel no; AddonUpdate, AddonRemove,
 // AddonAuto (choice_on), AddonFolder and AddonPage are for the row addons.choice ("" for AddonPage: the offer's),
+// AddonNotes opens the release notes of the offer (choice ""), an installed row (its name) or a store item (its source),
 // AddonCheck looks for newer versions now. AddonRevoke takes back the player's yes to the server's compiled plugin
 // addons.choice, AddonAskAgain forgets the answer so that the next visit asks (plugin/consent.h). The AddonSuggest*
 // actions are for the suggestion whose source is addons.choice: Look opens its install card, Later puts it away for
@@ -399,7 +418,8 @@ enum class LoginAction {
     None, Submit, Quit, Save, Delete, OpenAssets, UseGameFolder, BrowseGameFolder, AccountsChanged,
     ForgetAccount, PlayCharacter, MusicChanged,
     UpdateDownload, UpdateRestart, UpdateSkip, UpdateNotes, OpenProject,
-    AddonInspect, AddonInstall, AddonCancel, AddonUpdate, AddonRemove, AddonAuto, AddonFolder, AddonPage, AddonCheck,
+    AddonInspect, AddonInstall, AddonCancel, AddonUpdate, AddonRemove, AddonAuto, AddonFolder, AddonPage, AddonNotes,
+    AddonCheck,
     AddonRevoke, AddonAskAgain, AddonSuggestLook, AddonSuggestLater, AddonSuggestNever, AddonBrowse, AddonStoreLook,
     AddonStart, ResumeToken, AddonEnabled,
     AddonReviewPending, AddonDismissPending, AddonKeep,

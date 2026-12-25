@@ -793,6 +793,7 @@ std::optional<AddonManager::Staged> AddonManager::download(const AddonManifest& 
     a.autoload = m.autoload;
     a.enabled = m.autoload;
     a.author = m.author;
+    a.title = m.title;
     a.description = m.description;
     a.notes = m.notes;
     a.files = std::move(*files);
@@ -869,6 +870,7 @@ void AddonManager::install_offer(bool older_ok) {
         s.addon.version = m.version_text;
         s.addon.caps = offer->caps;
         s.addon.author = m.author;
+        s.addon.title = m.title;
         s.addon.description = m.description;
         s.addon.required_tlos = m.required_tlos;
         s.addon.suggested_tlos = m.suggested_tlos;

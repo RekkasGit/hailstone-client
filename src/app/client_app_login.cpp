@@ -294,6 +294,7 @@ void ClientApp::login_action(ui::LoginAction action) {
     case ui::LoginAction::AddonEnabled:
     case ui::LoginAction::AddonFolder:
     case ui::LoginAction::AddonPage:
+    case ui::LoginAction::AddonNotes:
     case ui::LoginAction::AddonCheck:
     case ui::LoginAction::AddonReviewPending:
     case ui::LoginAction::AddonDismissPending:

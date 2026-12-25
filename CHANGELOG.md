@@ -2,6 +2,8 @@
 
 ## Unreleased
 - Scripts and macros: `${Spell[...].Category}` gives the category's name ("Heals", "Disciplines"), as in MacroQuest, instead of its number; `CategoryID` gives the number. E3Next's **Add from catalog** lists spells, discs and AAs by their categories' names again, and its checks on heal and discipline categories work.
+- Add-ons can have a title (`title` in the manifest, `--title` in make_addon.py): the name players see, shown beside the short name, as "Loot Helper (autoloot)". The short name stays the identity.
+- The Modern pack's add-on store and My add-ons show what an add-on needs and how far it reaches: its far-reaching permissions are set apart ("Reaches past its own work:"), with what it requires, the Hailstone version it needs, its download size, whether it is signed, and a Release notes button for its notes. The gamepad pack's store shows the title, the far-reaching permissions, what it needs and its release notes.
 - The Ultra graphics preset now turns on the classic zone improvements below (from the next zone you load). To keep one off, set it to 0 in hailstone.ini.
 - Experimental classic detail and relief sharpen nearby brickwork and paving while keeping painted edges and mortar from becoming too harsh.
 - Experimental classic detail and relief now restore wood grain on stretched railing sides in Kelethin and bring out finer timber detail up close.

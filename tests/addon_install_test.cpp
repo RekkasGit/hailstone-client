@@ -757,6 +757,21 @@ TEST_CASE("addon_install: rollback restores a player's file from its permanent b
     CHECK(read_file(folder / "settings.lua") == "mine");
 }
 
+TEST_CASE("addon_install: a title in installed.txt that the title rules refuse is left out, the record still reads") {
+    test::ScratchDir dir("addon_registry_title");
+    InstalledAddon a;
+    a.name = "autoloot";
+    a.source = "owner/autoloot";
+    a.version = "1.0.0";
+    a.caps = plugin::kCapRead;
+    a.title = "Loot \xc3"; // a lone lead byte: not well-formed UTF-8
+    REQUIRE(write_installed_addons(dir.path(), {a}));
+    auto back = read_installed_addons(dir.path());
+    REQUIRE(back.size() == 1);
+    CHECK(back[0].name == "autoloot");
+    CHECK(back[0].title.empty());
+}
+
 TEST_CASE("addon_install: installed.txt reads back, a damaged record is taken from its backup or refused") {
     test::ScratchDir dir("addon_registry");
     InstalledAddon a;
@@ -769,6 +784,7 @@ TEST_CASE("addon_install: installed.txt reads back, a damaged record is taken fr
     a.auto_update = true;
     a.author = "Some One";
     a.description = "Draws a hud.";
+    a.title = "Hud of Hailstone";
     a.notes = "https://github.com/owner/repo/releases/tag/v2";
     a.required_tlos = std::vector<std::string>{"Me", "Target"};
     a.suggested_tlos = std::vector<std::string>{};
@@ -792,6 +808,8 @@ TEST_CASE("addon_install: installed.txt reads back, a damaged record is taken fr
     CHECK(back[0].auto_update);
     CHECK(back[0].author == a.author);
     CHECK(back[0].description == a.description);
+    CHECK(back[0].title == a.title);
+    CHECK(back[1].title.empty()); // a record with no title reads back with none
     CHECK(back[0].notes == a.notes);
     CHECK(back[0].required_tlos == a.required_tlos);
     CHECK(back[0].suggested_tlos == a.suggested_tlos);

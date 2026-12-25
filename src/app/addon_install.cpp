@@ -12,6 +12,7 @@
 #include <system_error>
 #include <vector>
 
+#include "core/addon_manifest.h"
 #include <lua.hpp>
 
 #include "app/update_install.h"
@@ -461,6 +462,10 @@ ParsedRegistry parse_registry(const fs::path& file) {
         }
         // ("auto", up to 0.7.0-beta, was written as 1 for every install without asking the player: it is read as off)
         else if (what == "author") a.author = std::string(rest);
+        else if (what == "title") {
+            // Read leniently, as description is: a title that addon_title_ok does not pass is left out, not refused.
+            if (addon_title_ok(rest)) a.title = std::string(rest);
+        }
         else if (what == "description") a.description = std::string(rest);
         else if (what == "notes") a.notes = std::string(rest);
         else if (what == "required_tlos") a.required_tlos = parse_addon_tlo_list(rest);
@@ -637,6 +642,7 @@ std::string registry_text(const std::vector<InstalledAddon>& addons) {
         text += std::string("autoload ") + (a.autoload ? "1" : "0") + "\n";
         text += std::string("enabled ") + (a.enabled ? "1" : "0") + "\n";
         if (!a.author.empty()) text += "author " + a.author + "\n";
+        if (!a.title.empty()) text += "title " + a.title + "\n";
         if (!a.description.empty()) text += "description " + a.description + "\n";
         if (!a.notes.empty()) text += "notes " + a.notes + "\n";
         append_roots("required_tlos", a.required_tlos);

@@ -1767,9 +1767,52 @@ local function bullets(list, s)
   for _, line in ipairs(list) do ui.BulletText(line) end
 end
 
+-- An add-on's name for the player: its title (manifest title) beside the short name, which the actions use
+-- ("Auto AA Spend (autoaaspend)"). Without a title, the name alone.
+local function addonName(x)
+  if (x.title or "") ~= "" then return x.title .. " (" .. x.name .. ")" end
+  return x.name
+end
+
+-- A download's size: KB below 1 MB, so a small script is not "0.0 MB".
+local BYTES_PER_KB, BYTES_PER_MB = 1024, 1024 * 1024
+local function sizeText(n)
+  if n >= BYTES_PER_MB then return string.format("%.1f MB", n / BYTES_PER_MB) end
+  return string.format("%.0f KB", math.max(1, n / BYTES_PER_KB))
+end
+
+-- ImGui's SeparatorText indents its text by SeparatorTextPadding.x (20 px by default) at each end.
+local SEPARATOR_INSET = 20
+
+-- addonName followed by tail, fitted into maxw: a long title is shortened from its end (an ellipsis) until the short
+-- name fits whole after it. A label that is clipped at the edge would otherwise hide the short name.
+local function fitAddonName(x, tail, maxw)
+  local full = addonName(x) .. tail
+  if (x.title or "") == "" or ui.CalcTextSize(full) <= maxw then return full end
+  local t = x.title
+  while t ~= "" and ui.CalcTextSize(t .. "\226\128\166 (" .. x.name .. ")" .. tail) > maxw do
+    local cut = t:gsub("[%z\1-\127\194-\244][\128-\191]*$", "") -- drop the last whole UTF-8 character
+    if cut == t then break end -- no whole character at the end (the title is not UTF-8): stop, do not spin
+    t = cut
+  end
+  local head = t ~= "" and (t .. "\226\128\166 ") or ""
+  return head .. "(" .. x.name .. ")" .. tail
+end
+
+-- The far-reaching caps (strongCaps: speaking for the player, raw packets, the client's rules, the login, the
+-- network), set apart from the rest of what an add-on may do.
+local function strongCaps(list, s)
+  if list and #list > 0 then
+    ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, "Reaches past its own work:")
+    bullets(list, s)
+  end
+end
+
 function offerCard(o, s, bh)
   ui.Dummy(0, 4 * s)
-  P.Heading(string.format("%s %s", o.name, o.version))
+  -- P.Heading is a SeparatorText, which indents its text at both ends: the title's room is less by that.
+  local avail = ui.GetContentRegionAvail() - 2 * SEPARATOR_INSET * s
+  P.Heading(fitAddonName(o, " " .. o.version, avail))
   P.Muted(string.format("A %s%s, from %s", o.autoload and "managed add-on" or o.kind, o.author ~= "" and (" by " .. o.author) or "", o.source))
   ui.PushTextWrapPos(0)
   if o.description ~= "" then ui.TextWrapped(o.description) end
@@ -1780,6 +1823,7 @@ function offerCard(o, s, bh)
   if o.kind ~= "tool" and o.kind ~= "upscaler" and o.kind ~= "ui" then
     ui.Text("It asks to:")
     bullets(o.caps, s)
+    strongCaps(o.strongCaps, s)
   end
   if o.needs and #o.needs > 0 then
     ui.Text("Other add-ons:")
@@ -1822,7 +1866,9 @@ local function addonRow(a, r, s, busy)
   ui.PushID(r.group .. ":" .. r.name)
   local removal = r.removalReason ~= ""
   local pendingRemoval = removal and not r.removalKept
-  local label = r.name .. (r.version ~= "" and (" " .. r.version) or "") .. "  \194\183  " .. ((r.managed and r.kind ~= "hosted") and "add-on" or r.kind)
+  local avail = ui.GetContentRegionAvail() - 40 * s -- the tree arrow and its gap
+  local label = fitAddonName(r, (r.version ~= "" and (" " .. r.version) or "") .. "  \194\183  "
+    .. ((r.managed and r.kind ~= "hosted") and "add-on" or r.kind), avail)
   if pendingRemoval then label = label .. "  \194\183  Removal requested"
   elseif r.state ~= "" and r.state ~= "uptodate" and r.state ~= "idle" then label = label .. "  \194\183  " .. r.state end
   local expanded = ui.TreeNode(label .. "###row", pendingRemoval and ui.TreeNodeFlags.DefaultOpen or 0)
@@ -1846,6 +1892,14 @@ local function addonRow(a, r, s, busy)
     if #r.caps > 0 then
       P.Muted("May:")
       bullets(r.caps, s)
+      strongCaps(r.strongCaps, s)
+    end
+    if #r.needs > 0 then
+      P.Muted("Other add-ons:")
+      bullets(r.needs, s)
+    end
+    if r.notes ~= "" then
+      if ui.SmallButton("Release notes##rownotes" .. r.name) then API.pregame.LoginDo("addonNotes", r.name) end
     end
     if #r.newCaps > 0 then
       P.Muted("The new version also asks to:")
@@ -1942,7 +1996,10 @@ local function storeItem(a, it, s, lh)
   ui.Indent(10 * s)
   ui.Dummy(0, 2 * s)
   ui.PushFont(T.font.large)
-  ui.TextColored(C.text[1], C.text[2], C.text[3], 1, it.name)
+  ui.PushTextWrapPos(x0 + w - 10 * s - ui.GetWindowPos()) -- a long title wraps; the short name stays whole after it
+  ui.PushStyleColor(ui.Col.Text, C.text[1], C.text[2], C.text[3], 1)
+  ui.TextWrapped(addonName(it))
+  ui.PopStyleColor(1)
   ui.PopFont()
   local kind = (it.kind == "plugin" or it.kind == "script" or it.kind == "tool" or it.kind == "upscaler"
     or it.kind == "ui" or it.kind == "hosted" or it.kind == "animation") and it.kind or nil
@@ -1954,12 +2011,24 @@ local function storeItem(a, it, s, lh)
     if it.worlds ~= "" then P.Pill(px + pw, py + 3 * s, "for " .. it.worlds, C.gold, s) end
     ui.NewLine()
   end
-  ui.PushTextWrapPos(x0 + w - 10 * s - ui.GetWindowPos())
   if it.description ~= "" then ui.TextWrapped(it.description) end
+  if #it.caps > 0 then
+    P.Muted("May:")
+    bullets(it.caps, s)
+    strongCaps(it.strongCaps, s)
+  end
+  if #it.needs > 0 then
+    P.Muted("Other add-ons:")
+    bullets(it.needs, s)
+  end
   local by = {}
   if it.version ~= "" then by[#by + 1] = "version " .. it.version end
   if it.author ~= "" then by[#by + 1] = "by " .. it.author end
+  if it.minClient ~= "" then by[#by + 1] = "needs Hailstone " .. it.minClient .. " or newer" end
+  if it.size > 0 then by[#by + 1] = sizeText(it.size) end
+  if it.signed then by[#by + 1] = "signed" end
   if #by > 0 then P.Faint(table.concat(by, "  \194\183  ")) end
+  if it.notes ~= "" and ui.SmallButton("Release notes##storenotes" .. it.source) then API.pregame.LoginDo("addonNotes", it.source) end
   if it.state == "unavailable" then
     ui.TextColored(C.danger[1], C.danger[2], C.danger[3], 1, it.problem)
   end
