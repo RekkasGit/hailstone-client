@@ -1771,6 +1771,9 @@ private:
     void load_precipitation();
     // One frame of the falling drops and flakes (game/precipitation.h): after weather_.update.
     void update_precipitation(float dt, float sky_hour);
+    // The characters near the camera that the modern look's drops end at (render/rain_bodies.h), as last drawn; null
+    // with the classic lighting, whose drops are the original's.
+    const render::RainBodies* rain_bodies();
     void update_zone_environment();
     void update_zone_environment_emitters();
     void set_zone_sky_model(std::uint8_t sky);
@@ -2922,6 +2925,7 @@ private:
     std::array<ActiveZonePostEffect, net::kZonePostEffectCount> zone_post_effects_;
     bool weather_flash_ = false; // a lightning strike in this frame's weather steps (the scene fog's flash)
     render::WeatherLook weather_look_;                      // its wet ground, snow and storm light
+    render::RainBodies rain_bodies_;                        // rain_bodies()
     render::HazeBlend haze_blend_;                          // the modern haze, eased between places (zone-in resets)
     render::AmbientProbe ambient_probe_;                    // the zone's baked light round a point (characters, doors)
     render::ProbeBlend probe_blend_;

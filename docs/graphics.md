@@ -101,7 +101,7 @@ What it leaves out or does more simply:
 | Area | With Direct3D 12 |
 | --- | --- |
 | Light | Every zone lamp on the zone, the characters and the world's objects and doors, through the light grid, as with Vulkan. The zone's lights, the carried light and the spells' cast the zone's, the characters' and the doors' and objects' shadows, and the grass and plants take them, as with Vulkan ("Light shadows: a renderer module's"). No probe grid, no ray-traced light. The depth pre-pass and Coarse Lamp Light as with Vulkan ("Depth pre-pass", "The zone's light pass") |
-| Sky | The atmosphere from Vulkan's scattering table (64 x 128, worked out each frame before the scene, "sky prepare (clouds)"; its two images at t3 and t4 of the shared root signature while the sky draws). The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. The sun shafts marched in the post pass, at full size, without Vulkan's passes of their own |
+| Sky | The atmosphere from Vulkan's scattering table (64 x 128, worked out each frame before the scene, "sky prepare (clouds)"; its two images at t3 and t4 of the shared root signature while the sky draws). The clouds marched over the whole image, without Vulkan's mask of the tiles that show sky. |
 | Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness; the world's objects and doors Vulkan's object.frag with the same build and plan (their texture packs' maps, wetness, the baked local light). Old-format ground reads its detail layers itself in both lightings, as Vulkan's (`render/ground_layers.h`, "Detail layers in the ground's own pixel") |
 | Edge fog | None past the zone's edge ("Zone edge fog"): the module is given it (`rhi::Effects::zone_fog`) but does not draw it |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
@@ -2895,14 +2895,17 @@ The atmosphere draws its own sun and moon instead of the sky's sprites:
 
 #### Sky: god rays and the cloud layer
 
-God rays: with `VkContext::set_sun_shafts`, two passes at a quarter of the scene's size on each side run before
+God rays: with `VkContext::set_sun_shafts` (`rhi::Effects`' post parameters in a renderer module), two passes at a quarter of the scene's size on each side run before
 post, and only in frames whose shafts have some strength (GPU row "sun shafts"). `shaders/sky_cover.frag` keeps the
 share of sky in each 4 x 4 block of the depth; `shaders/sun_shafts.frag` marches 40 steps over that from each texel
 toward the sun, and `shaders/post.frag` adds the result in the sun's colour. They fade over half a screen past the
 screen's edge and go with a storm.
 
-The Direct3D 12 renderer has no such passes: its post pass is `post.frag` built with `HAILSTONE_SHAFT_MARCH`
-(`cmake/D3D12Shaders.cmake`), which marches over the full-size depth.
+OpenGL, the browser build and Direct3D 12 run the same two passes, over their reverse-Z copy of the depth. Until 0.7
+they marched the full-size depth in `post.frag` from a start jittered by new noise every frame, which sparkled over
+everything the rays crossed. Facing the sun (1280 x 720, OpenGL, Cinematic, SMAA, a still camera) the frame-to-frame
+change was 1.85 on West Karana's trees and 3.05 on a wall in Qeynos Hills (levels of 255, rms); with the passes it is
+1.10 and 0.44, about what it is with no rays.
 
 Marching in post.frag over the full-size depth cost 0.7 to 0.96 ms at 3840 x 2053 on an RX 7900 GRE with the sun in
 view (scattered reads that miss the cache); the two passes' own row is 0.06 to 0.08 ms there.
@@ -3046,7 +3049,12 @@ Checked: precipitation update @0x10081860, CSky +0x38.
     least 1.5 pixels wide;
   - starts three times as many drops (the 7500 pool and column reuse are the original's);
   - draws a facing particle at least 2.5 pixels across, and below 8 pixels of its own size fades it into a soft dot
-    (fully at 4), so snow shows as specks instead of mip-averaged outlines.
+    (fully at 4), so snow shows as specks instead of mip-averaged outlines;
+  - keeps the drops off the characters (`render/rain_bodies.h`, `app::collect_rain_bodies`): their ground is the
+    zone's alone, so they fell through a character, and a streak across its body for a frame or two read as a sparkle.
+    Each of the 32 nearest within 80 units is an upright cylinder: a drop ends at its top, and one seen in front of it
+    shows at 15 %. Falling drops fade in from 4 to 14 units in front of the camera, where a streak is a wide bright
+    bar. All three are drawing only: the particles move and land as before.
 
 #### Weather: the world (modern)
 

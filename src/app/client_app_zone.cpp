@@ -752,6 +752,13 @@ void ClientApp::update_precipitation(float dt, float sky_hour) {
     weather_.update_particles(f);
 }
 
+const render::RainBodies* ClientApp::rain_bodies() {
+    const DrawnActors* actors = drawn_actors();
+    if (lighting_mode_ != render::LightingMode::Modern || !conn_ || !actors) return nullptr;
+    collect_rain_bodies(conn_->world(), *actors, camera_.position, hidden_spawn(), rain_bodies_);
+    return &rain_bodies_;
+}
+
 // One frame of CDisplay_UpdateSkyWeatherAndFog -> ApplyWeatherFog -> SetFog (game::SceneFog), with the region type
 // at the camera (the camera driver's 0x48c890 after IsPointInWorld; outside the world the last one stays),
 // infravision and ultravision (the race's innate slots +0x3248 / +0x3264, SPA 65 / 66) and the player's light level.

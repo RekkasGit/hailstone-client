@@ -650,11 +650,12 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
             // Rain or snow: the precipitation manager's particles. The original draws them in every zone type,
             // with or without a sky (CRender's scene, 0x10097420).
             if (weather_renderer_ && in_game && !weather_.particles().active().empty()) {
+                const render::RainBodies* bodies = rain_bodies();
                 const float pixel = 2.0f / (static_cast<float>(std::max(1, width)) * proj[0][0]);
-                rec.add(*f, weather_renderer_.get(), [&, pixel](const render::FrameInfo& fr) {
+                rec.add(*f, weather_renderer_.get(), [&, pixel, bodies](const render::FrameInfo& fr) {
                     weather_renderer_->draw(fr, vp, camera_.position, camera_.forward(), pixel, weather_.particles(),
                                             1.0f + weather_look_.flash,
-                                            modern ? render::kModernPrecipitation : render::kClassicPrecipitation);
+                                            modern ? render::kModernPrecipitation : render::kClassicPrecipitation, bodies);
                 });
             }
             // The modern particles read the depth copy (after begin_translucent above) and the frame's lighting.
