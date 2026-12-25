@@ -19,47 +19,118 @@ local frameCall = nil        -- the last LoginDo of a frame: the client keeps on
 local drawn = {}             -- the texts the card draws (T.Text, ui.TextWrapped)
 local circles = 0            -- the bullet dots the card draws (ui.DrawCircleFilled)
 local setY = {}              -- the y of each ui.SetCursorPos
-local cursorY = 0            -- the cursor's y (0 unless a test sets it)
 local events = {}            -- the buttons and tab bars of the last frame, in drawing order
 local childH = {}            -- the height each child was begun with
 local depth = {}             -- open pushes, begins and wraps per kind; all 0 after a card
 local winW, winH, ioH = 960, 700, 700
 local frameNo = 0            -- the frame counter: card() adds one a frame; a test that skips frames adds to it directly
 local confirmAnswer, lastConfirm = nil, nil
+local availW = 400           -- the width GetContentRegionAvail returns from the window's left edge
+local curX, curY = 0, 0      -- the stand-in cursor (window coordinates)
+local textRects = {}         -- every T.Text: { x0, x1, y, text, font }
+local wrappedCalls = {}      -- every ui.TextWrapped: { text, wrapped } (wrapped: a wrap position was pushed)
+local tips = {}              -- every P.Tip text
+local selectables = 0        -- Selectable calls in the card
+local selectableRects = {}   -- every ui.Selectable item: { id, x0, y0, x1, y1 }
+local checkboxRects = {}     -- every ui.Checkbox item: { id, row, x0, y0, x1, y1 }
+local clipCalls = {}         -- the intersect argument of every ui.PushClipRect
+local fonts = {}             -- the font stack, for the check box square's size
+local curFont = 5
+-- A simple text measure for the stand-in: one byte of a UTF-8 character is charW wide, other bytes 0; heights by font.
+local FONT_W = { [2] = 5, [3] = 6, [5] = 7, [6] = 9 }
+local FONT_H = { [2] = 10, [3] = 12, [5] = 14, [6] = 18 }
+local function textWidth(text, font)
+  local cw = FONT_W[font] or 7
+  local w = 0
+  for i = 1, #text do
+    local b = text:byte(i)
+    if b < 0x80 or b >= 0xC0 then w = w + cw end
+  end
+  return w
+end
+local function textHeight(font) return FONT_H[font] or 14 end
+local function textSize(text, font) return textWidth(text, font), textHeight(font) end
+local function fitText(text, width, font)
+  if textWidth(text, font) <= width then return text end
+  local function cont(b) return b ~= nil and b >= 0x80 and b < 0xC0 end
+  local len = #text
+  local first = 1
+  while first < len and cont(text:byte(first + 1)) do first = first + 1 end
+  local best = first
+  local n = len
+  while n > first do
+    n = n - 1
+    while n > first and cont(text:byte(n + 1)) do n = n - 1 end
+    if textWidth(text:sub(1, n) .. "...", font) <= width then best = n; break end
+  end
+  return text:sub(1, best) .. "..."
+end
+local function regionAvail() return math.max(0, availW - curX) end
 local function curId() return pushes[#pushes] end
 local function bump(key, d) depth[key] = (depth[key] or 0) + d end
 
 ui = setmetatable({
   InputTextFlags = enum(), TableFlags = enum(), TableColumnFlags = enum(), TabItemFlags = enum(),
+  Col = enum(), StyleVar = enum(), SelectableFlags = enum(), HoveredFlags = enum(),
   PushID = function(id) pushes[#pushes + 1] = id; bump("id", 1) end,
   PopID = function() pushes[#pushes] = nil; bump("id", -1) end,
-  PushFont = function() bump("font", 1) end,
-  PopFont = function() bump("font", -1) end,
+  PushFont = function(font)
+    fonts[#fonts + 1] = curFont
+    if font and font ~= 0 then curFont = font end
+    bump("font", 1)
+  end,
+  PopFont = function() curFont = fonts[#fonts] or 5; fonts[#fonts] = nil; bump("font", -1) end,
   PushTextWrapPos = function() bump("wrap", 1) end,
   PopTextWrapPos = function() bump("wrap", -1) end,
+  PushStyleColor = function() bump("color", 1) end,
+  PopStyleColor = function(n) bump("color", -(n or 1)) end,
+  PushStyleVar = function() bump("var", 1) end,
+  PopStyleVar = function(n) bump("var", -(n or 1)) end,
+  PushClipRect = function(_, _, _, _, intersect) bump("clip", 1); clipCalls[#clipCalls + 1] = intersect end,
+  PopClipRect = function() bump("clip", -1) end,
   BeginDisabled = function() bump("disabled", 1) end,
   EndDisabled = function() bump("disabled", -1) end,
-  BeginChild = function(id, _, h) bump("child", 1); childH[id] = h; return true end,
-  EndChild = function() bump("child", -1) end,
+  BeginChild = function(id, _, h) bump("child", 1); childH[id] = h; curX, curY = 0, 0; return true end,
+  EndChild = function() bump("child", -1); curX, curY = 0, 0 end,
   GetIO = function() return { width = winW, height = ioH } end,
   GetWindowSize = function() return winW, winH end,
   GetWindowPos = function() return 0, 0 end,
   GetFrameCount = function() return frameNo end,
   Button = function(label) events[#events + 1] = "button:" .. label; return pressed ~= nil and label == pressed end,
-  Selectable = function() return selectKey ~= nil and curId() == selectKey end,
+  Selectable = function(_, _, _, w, h)
+    selectables = selectables + 1
+    selectableRects[#selectableRects + 1] = {
+      id = curId(), x0 = curX, y0 = curY, x1 = curX + (w or 0), y1 = curY + (h or 0),
+    }
+    local clicked = selectKey ~= nil and curId() == selectKey
+    curX = 0
+    return clicked
+  end,
   Checkbox = function(id, v)
+    local side = textHeight(curFont)
+    checkboxRects[#checkboxRects + 1] = {
+      id = id, row = curId(), x0 = curX, y0 = curY, x1 = curX + side, y1 = curY + side,
+    }
     if id == "##on" and switchResult then return switchResult.value, switchResult.changed end
     return v, false
   end,
   InputTextWithHint = function(_, _, value) return value end,
   CalcTextSize = function() return 10, 14 end,
   TextColored = function(_, _, _, _, text) drawn[#drawn + 1] = text end,
-  TextWrapped = function(text) drawn[#drawn + 1] = text end,
+  TextWrapped = function(text)
+    drawn[#drawn + 1] = text
+    wrappedCalls[#wrappedCalls + 1] = { text = text, wrapped = (depth.wrap or 0) > 0 }
+  end,
   DrawCircleFilled = function() circles = circles + 1 end,
-  GetCursorPos = function() return 0, cursorY end,
-  SetCursorPos = function(_, y) setY[#setY + 1] = y end,
-  GetCursorScreenPos = function() return 0, 0 end,
-  GetContentRegionAvail = function() return 400 end,
+  Dummy = function(w) curX = curX + (w or 0) end,
+  SameLine = function(offset, spacing)
+    if offset and offset ~= 0 then curX = curX + offset + (spacing or 0) else curX = curX + (spacing or 0) end
+  end,
+  GetCursorPos = function() return curX, curY end,
+  SetCursorPos = function(x, y) curX, curY = x, y; setY[#setY + 1] = y end,
+  GetCursorScreenPos = function() return curX, curY end,
+  GetContentRegionAvail = regionAvail,
+  IsItemHovered = function() return false end,
   BeginTabBar = function() events[#events + 1] = "tabs"; return false end,
   BeginTabItem = function() return false end,
   BeginCombo = function() return false end,
@@ -74,19 +145,29 @@ hs = { UI = { pregame = {
 
 -- The pregame lib: its helpers reduced to what the card calls (Primary and Row go through the stand-in ui).
 local palette = {}
-for _, key in ipairs({ "text", "muted", "faint", "accent", "onAccent", "gold", "good", "danger", "frame", "frameBorder" }) do
+for _, key in ipairs({ "text", "muted", "faint", "accent", "onAccent", "gold", "good", "danger", "frame",
+  "frameBorder", "ink", "xp", "copper", "pet", "mana", "endurance", "window" }) do
   palette[key] = { 1, 1, 1, 1 }
 end
 local P = {
   T = {
     color = palette,
     font = { tiny = 2, small = 3, normal = 5, large = 6, huge = 6 },
-    Text = function(_, _, text) drawn[#drawn + 1] = text end,
-    TextSize = function() return 10, 14 end,
-    Fit = function(text) return text end,
+    Text = function(x, y, text, _, font, align)
+      drawn[#drawn + 1] = text
+      local w = textWidth(text, font)
+      local x0 = align == "right" and (x - w) or x
+      textRects[#textRects + 1] = { x0 = x0, x1 = x0 + w, y = y, text = text, font = font }
+    end,
+    TextSize = textSize,
+    Fit = fitText,
     Setting = function() return nil end,
   },
-  Muted = function(text) drawn[#drawn + 1] = text end, Faint = noop, Heading = noop, Tip = noop, Status = noop, Spinner = noop, AlignRight = noop,
+  Muted = function(text) drawn[#drawn + 1] = text end,
+  Faint = function(text) drawn[#drawn + 1] = text end,
+  Heading = noop,
+  Tip = function(text) if text and text ~= "" then tips[#tips + 1] = text end end,
+  Status = noop, Spinner = noop, AlignRight = noop,
   ButtonsWidth = function(labels) return 100 * #labels end,
   Primary = function(label, _, _, enabled) return enabled and ui.Button(label) end,
   Danger = function(label, _, _, enabled) return enabled and ui.Button(label) end,
@@ -108,9 +189,12 @@ local st = I.state
 -- ---------------------------------------------------------------- fixtures
 local function reset()
   calls, frameCall, drawn, childH, depth, pushes = {}, nil, {}, {}, {}, {}
-  circles, setY, cursorY = 0, {}, 0
+  circles, setY = 0, {}
   pressed, selectKey, switchResult, confirmAnswer, lastConfirm = nil, nil, nil, nil, nil
   winW, winH, ioH = 960, 700, 700
+  availW, curX, curY = 400, 0, 0
+  textRects, wrappedCalls, tips, selectables = {}, {}, {}, 0
+  selectableRects, checkboxRects, clipCalls, fonts, curFont = {}, {}, {}, {}, 5
   st.tab, st.query, st.kind, st.sel, st.model, st.summary = "installed", "", "", {}, nil, nil
   st.pending, st.ask, st.askOpen, st.removeAsk, st.removeName = nil, nil, false, false, nil
   st.removeKey, st.removeManual, st.removeWarning = nil, false, ""
@@ -277,13 +361,16 @@ do
   check(ok, "offer with missing fields: " .. tostring(err))
 end
 
--- ---------------------------------------------------------------- the name is always beside a title
+-- ---------------------------------------------------------------- a title's bar leaves the short name to the details
 reset()
 do
   local rows = { { group = "installed", kind = "script", name = "autoloot", title = "Auto Loot Helper with a long title",
     version = "1.2" } }
   card(view(rows))
-  check(contains(drawn, "autoloot"), "the short name is drawn beside the title")
+  local names = 0
+  for _, t in ipairs(drawn) do if t == "autoloot" then names = names + 1 end end
+  check(names == 1, "the short name is drawn once, in the details, not " .. names .. " times")
+  check(contains(tips, "Script (autoloot)"), "the bar's tooltip names the kind and the short name")
 end
 
 -- ---------------------------------------------------------------- the header's kind: a managed script, not a hosted one
@@ -666,7 +753,7 @@ do
   check(childH["##addondetailtext"] == 430 - 24 - 7, "the text above the bar takes the rest of the pane")
   ui.GetContentRegionAvail = function() return 30 end
   card(view({}, {}, { offer = offer }))
-  ui.GetContentRegionAvail = function() return 400 end
+  ui.GetContentRegionAvail = regionAvail
   check(childH["##addonbar"] == 24 + 7 + 24, "an offer's bar is two lines when it does not fit, not " .. tostring(childH["##addonbar"]))
   check(childH["##addondetailtext"] == 430 - 55 - 7, "the text gives the room of the second line to the bar")
   check(childH["##addondetailpane"] == 430, "the pane keeps its height")
@@ -738,11 +825,371 @@ do
 end
 reset()
 do
-  -- an installed row: its check box is the row's height, so the row starts 5 (the frame padding) above the box's top
-  cursorY = 40
+  -- an installed row's check box sits inside the bar, centred vertically, and the Selectable is the rest of the bar
+  local _, textH = P.T.TextSize("Ag", P.T.font.normal)
+  local barH = math.max(26, textH + 4)
   card(view({ { group = "installed", kind = "script", name = "alpha", version = "1.0", switchable = true, enabled = true } }))
-  check(contains(setY, 35), "the row starts 5 above the box's top (y 35 from the cursor at 40), not " .. table.concat(setY, ","))
-  cursorY = 0
+  check(balanced(), "the row bar balances")
+  local box, sel
+  for _, c in ipairs(checkboxRects) do if c.id == "##on" then box = c end end
+  for _, r in ipairs(selectableRects) do if r.id == "installed:script:alpha" then sel = r end end
+  check(box ~= nil and sel ~= nil, "the row's check box and Selectable are drawn inside the list")
+  if box and sel then
+    check(sel.y0 == 0 and sel.y1 == barH, "the Selectable is the bar's height, not " .. sel.y0 .. ".." .. sel.y1)
+    check(box.y0 >= sel.y0 and box.y1 <= sel.y1, "the check box is inside the bar")
+    check(math.abs((box.y0 + box.y1) / 2 - (sel.y0 + sel.y1) / 2) < 0.001, "the check box is centred in the bar")
+    check(sel.x0 >= box.x1, "the Selectable starts at or right of the check box's right edge")
+  end
+  check(#clipCalls > 0, "the bar strips clip their colour")
+  for _, intersect in ipairs(clipCalls) do
+    check(intersect == true, "the strip clip intersects the list child's clip")
+  end
+end
+
+-- ---------------------------------------------------------------- Find groups
+reset()
+do
+  local store = {
+    { source = "a/one", name = "for-triune", kind = "script", worlds = "Project Triune" },
+    { source = "a/two", name = "any", kind = "script", worlds = "" },
+    { source = "a/three", name = "other", kind = "script", worlds = "Other Server" },
+    { source = "a/four", name = "part", kind = "script", worlds = "Project Triune Two" },
+    { source = "a/five", name = "second", kind = "script", worlds = "P99, project triune" },
+    { source = "a/six", name = "other2", kind = "plugin", worlds = "Test" },
+  }
+  local function names(m)
+    local out = {}
+    for i, e in ipairs(m.items) do out[i] = e.item.name end
+    return table.concat(out, ",")
+  end
+  local function counts(m)
+    local out = {}
+    for _, e in ipairs(m.list) do if e.head then out[e.head] = e.count end end
+    return out
+  end
+  local m = I.buildModel(view({}, store, { server = "Project Triune" }).addons, "find", "", "")
+  check(heads(m) == "For Project Triune|For any server|For other servers", "find groups: " .. heads(m))
+  check(names(m) == "for-triune,second,any,other,part,other2", "within a group the index's order: " .. names(m))
+  local c = counts(m)
+  check(c["For Project Triune"] == 2 and c["For any server"] == 1 and c["For other servers"] == 3,
+    "each head counts its rows")
+  -- a world's name that only starts with the server's, or has it as a part, is another server's
+  local part = view({}, { { source = "x/y", name = "n", kind = "script", worlds = "Project Triune Two" } },
+    { server = "Project Triune" }).addons
+  check(heads(I.buildModel(part, "find", "", "")) == "For other servers", "a longer name is not that server's")
+  local inner = view({}, { { source = "x/z", name = "n", kind = "script", worlds = "Project Triune" } },
+    { server = "Triune" }).addons
+  check(heads(I.buildModel(inner, "find", "", "")) == "For other servers", "a part of a name is not that server's")
+  -- another picked server, and case without case
+  local m3 = I.buildModel(view({}, store, { server = "P99" }).addons, "find", "", "")
+  check(heads(m3) == "For P99|For any server|For other servers", "another server's find groups: " .. heads(m3))
+  check(names(m3) == "second,any,for-triune,other,part,other2", "another server's order: " .. names(m3))
+  local ci = view({}, { { source = "c/d", name = "ci", kind = "script", worlds = " P99 , Other" } },
+    { server = "p99" }).addons
+  check(heads(I.buildModel(ci, "find", "", "")) == "For p99", "world names compare without case")
+  -- without a picked server the first group is left out
+  local m4 = I.buildModel(view({}, store, { server = "" }).addons, "find", "", "")
+  check(heads(m4) == "For any server|For other servers", "no picked server leaves out For <server>: " .. heads(m4))
+  check(names(m4) == "any,for-triune,other,part,second,other2", "no picked server keeps the index order: " .. names(m4))
+end
+
+-- ---------------------------------------------------------------- tags, tooltips and the updates version text
+reset()
+do
+  local rows = {
+    { group = "installed", kind = "script", name = "off", switchable = true, enabled = false, version = "1" },
+    { group = "installed", kind = "script", name = "offupd", canUpdate = true, newVersion = "2", version = "1",
+      switchable = true, enabled = false },
+    { group = "installed", kind = "script", name = "upd", canUpdate = true, newVersion = "2", version = "1",
+      switchable = true, enabled = true },
+    { group = "installed", kind = "script", name = "ready", version = "1", switchable = true, enabled = true },
+  }
+  local m = I.buildModel(view(rows).addons, "installed", "", "")
+  check(m.byKey["installed:script:off"].tag == "Off", "an off installed row is tagged Off")
+  check(m.byKey["installed:script:off"].tagToken == "faint", "Off is C.faint")
+  check(m.byKey["installed:script:off"].tag2 == nil, "an off row without an update has one tag")
+  check(m.byKey["installed:script:offupd"].tag == "Update"
+    and m.byKey["installed:script:offupd"].tag2 == "Off", "an off row with an update is tagged Update and Off")
+  check(m.byKey["installed:script:upd"].tag == "Update", "a row with an update is tagged Update")
+  check(m.byKey["installed:script:upd"].tagToken == "gold", "Update is C.gold")
+  check(m.byKey["installed:script:ready"].tag == nil, "a ready installed row has no tag")
+  check(m.byKey["installed:script:upd"].tip == "Script", "an installed row's tooltip names its kind")
+  local store = {
+    { source = "x/a", name = "a", kind = "script", state = "installed", worlds = "" },
+    { source = "x/b", name = "b", kind = "plugin", state = "install", worlds = "" },
+  }
+  local fm = I.buildModel(view({}, store).addons, "find", "", "")
+  check(fm.items[1].tag == "Installed" and fm.items[1].tagToken == "good", "an installed store item is tagged Installed")
+  check(fm.items[2].tag == nil, "a store item not installed has no tag")
+  check(fm.items[1].tip == "Script" and fm.items[2].tip == "Plugin", "Find rows name their kind in the tooltip")
+  local urows = {
+    { group = "installed", kind = "script", name = "ready", canUpdate = true, newVersion = "2", version = "1" },
+    { group = "installed", kind = "script", name = "approve", canUpdate = true, newVersion = "2", version = "1",
+      state = "approval" },
+    { group = "installed", kind = "script", name = "caps", canUpdate = true, newVersion = "2", version = "1",
+      newCaps = { "net" } },
+    { group = "installed", kind = "script", name = "modified", canUpdate = true, newVersion = "2", version = "1",
+      state = "modified" },
+    { group = "installed", kind = "script", name = "failed", canUpdate = true, newVersion = "", version = "1.5",
+      state = "failed" },
+    { group = "installed", kind = "script", name = "blocked", canUpdate = false, newVersion = "2", version = "1",
+      state = "blocked" },
+    { group = "installed", kind = "script", name = "remove", removalReason = "Gone", removalKept = false, version = "1" },
+  }
+  local um = I.buildModel(view(urows).addons, "updates", "", "")
+  local function tagOf(name) return um.byKey["installed:script:" .. name] end
+  check(tagOf("ready").tag == nil, "a ready update has no tag")
+  check(tagOf("approve").tag == "Asks more" and tagOf("approve").tagToken == "gold", "approval asks more in C.gold")
+  check(tagOf("caps").tag == "Asks more", "new permissions ask more too")
+  check(tagOf("modified").tag == "Changed files", "a modified row says Changed files")
+  check(tagOf("failed").tag == "Failed" and tagOf("failed").tagToken == "danger", "failed is in C.danger")
+  check(tagOf("blocked").tag == "Blocked" and tagOf("blocked").tagToken == "danger", "blocked is in C.danger")
+  check(tagOf("remove").tag == "Remove?", "a pending removal request says Remove?")
+  check(tagOf("approve").tip == "Script", "an update row's tooltip names its kind")
+  -- versions: "<old> → <new>", only the version when there is no new version
+  check(tagOf("ready").ver == "1 → 2", "an update shows old and new version: " .. tostring(tagOf("ready").ver))
+  check(tagOf("failed").ver == "1.5", "with no new version only the version shows: " .. tostring(tagOf("failed").ver))
+  check(tagOf("blocked").ver == "1 → 2", "blocked row shows both versions too")
+  -- the row's tooltip is drawn in every tab
+  reset()
+  card(view({ { group = "installed", kind = "script", name = "alpha", version = "1.0" } }))
+  check(contains(tips, "Script"), "the row's kind tooltip is drawn")
+end
+
+-- ---------------------------------------------------------------- the kind colour table covers every C++ kind
+reset()
+do
+  local file = io.open(CLIENT_ROOT .. "/src/core/addon_manifest.h", "r")
+  check(file ~= nil, "addon_manifest.h is readable")
+  local source = file:read("a")
+  file:close()
+  local body = source:match("enum class AddonKind[^\n]*{([^}]*)}")
+  check(body ~= nil, "the AddonKind enum is in addon_manifest.h")
+  local expected = {
+    script = "accent", plugin = "xp", tool = "copper", upscaler = "pet", ui = "gold", hosted = "mana",
+    animation = "endurance",
+  }
+  local seen = 0
+  for word in body:gmatch("%a+") do
+    local kind = word:lower()
+    local token = expected[kind]
+    check(token ~= nil, "the kind colour table covers " .. kind)
+    check(palette[token] ~= nil, "the palette has token " .. token)
+    check(I.kindColor(kind) == palette[token], "the kind colour for " .. kind .. " is C." .. token)
+    seen = seen + 1
+  end
+  check(seen == 7, "all seven C++ kinds were checked, not " .. seen)
+  check(I.kindColor("mystery") == palette.muted, "an unknown kind uses C.muted")
+  local old = palette.gold
+  palette.gold = { 0.9, 0.8, 0.7, 1 }
+  check(I.kindColor("ui") == palette.gold, "the kind colour is read from the palette when used, not copied at load")
+  palette.gold = old
+end
+
+-- ---------------------------------------------------------------- a row's box sends addonEnabled and does not pick the row
+reset()
+do
+  local rows = {
+    { group = "installed", kind = "script", name = "other", switchable = true, enabled = true, version = "1" },
+    { group = "installed", kind = "script", name = "target", switchable = true, enabled = true, version = "1" },
+  }
+  st.tab = "installed"
+  st.sel.installed = "installed:script:other"
+  switchResult = { value = false, changed = true }
+  card(view(rows))
+  switchResult = nil
+  check(hasCall("addonEnabled", "target"), "the row's box still sends addonEnabled")
+  check(st.sel.installed == "installed:script:other", "the box does not pick its row")
+  local box, sel
+  for _, c in ipairs(checkboxRects) do if c.row == "installed:script:target" then box = c end end
+  for _, r in ipairs(selectableRects) do if r.id == "installed:script:target" then sel = r end end
+  check(box ~= nil and sel ~= nil and sel.x0 >= box.x1,
+    "the row's Selectable starts at or right of the check box, so the box is outside it")
+  reset()
+  st.tab = "installed"
+  st.sel.installed = "installed:script:other"
+  selectKey = "installed:script:target"
+  card(view(rows))
+  selectKey = nil
+  check(st.sel.installed == "installed:script:target", "the rest of the bar still picks the row")
+  check(selectables >= 2, "every row still has its Selectable for navigation")
+end
+
+-- ---------------------------------------------------------------- long manifest texts in the list bar
+local LONG_TITLE = string.rep("W", 60)
+local LONG_NAME = "a" .. string.rep("b", 31) -- addon_name_ok's longest name (32 bytes)
+local LONG_AUTHOR = string.rep("a", 200)
+local LONG_DESC = string.rep("d", 200)
+local LONG_VER = "1.2.3-beta.10+meta"
+local LONG_NEW_VER = "4.5.6-beta.20+meta"
+local DETAIL_ICON_GAP = 40 + 12 -- the details' icon and the gap before its text
+
+local function barRects(textH, barH)
+  local textY = (barH - textH) / 2
+  local out = {}
+  for _, r in ipairs(textRects) do if r.y == textY then out[#out + 1] = r end end
+  return out
+end
+
+reset()
+do
+  local _, textH = P.T.TextSize("Ag", P.T.font.normal)
+  local barH = math.max(26, textH + 4)
+  for _, size in ipairs({ { width = 640, win = 960 }, { width = 400, win = 500 } }) do
+    for _, tab in ipairs({ "installed", "find", "updates" }) do
+      reset()
+      availW, winW = size.width, size.win
+      st.tab = tab
+      if tab == "installed" then
+        local row = { group = "installed", kind = "script", name = LONG_NAME, title = LONG_TITLE, version = LONG_VER,
+          switchable = true, enabled = true, canUpdate = true, newVersion = "2.0", author = LONG_AUTHOR,
+          description = LONG_DESC }
+        card(view({ row }))
+      elseif tab == "find" then
+        local store = { { source = "owner/long", name = LONG_NAME, title = LONG_TITLE, kind = "plugin",
+          version = LONG_VER, state = "installed", author = LONG_AUTHOR, description = LONG_DESC, worlds = "",
+          caps = {}, needs = {} } }
+        card(view({}, store))
+      else
+        local row = { group = "installed", kind = "script", name = LONG_NAME, title = LONG_TITLE, version = "1.0",
+          newVersion = LONG_NEW_VER, canUpdate = true, state = "modified", author = LONG_AUTHOR,
+          description = LONG_DESC }
+        card(view({ row }))
+      end
+      check(balanced(), "long texts balance on " .. tab .. " at width " .. size.width)
+      local rects = barRects(textH, barH)
+      local sawName, sawFullTitle, sawCutTitle, sawFullVer = false, false, false, false
+      for _, r in ipairs(rects) do
+        check(r.x0 >= -0.001 and r.x1 <= size.width + 0.001,
+          "bar text stays inside " .. tab .. " at " .. size.width .. ": " .. r.text)
+        if r.text == LONG_NAME then sawName = true end
+        if r.text == LONG_TITLE then sawFullTitle = true end
+        if #r.text >= 3 and r.text:sub(-3) == "..." then sawCutTitle = true end
+        if r.text == LONG_VER or r.text == "1.0 " .. "→" .. " " .. LONG_NEW_VER then sawFullVer = true end
+      end
+      check(not sawName, "a bar with a title leaves the short name out on " .. tab .. " at " .. size.width)
+      check(not sawFullTitle, "the 60-byte title is cut when it does not fit (" .. tab .. " at " .. size.width .. ")")
+      table.sort(rects, function(a, b) return a.x0 < b.x0 end)
+      for i = 2, #rects do
+        check(rects[i - 1].x1 <= rects[i].x0 + 0.001,
+          "bar texts do not overlap on " .. tab .. " at " .. size.width .. ": " .. rects[i - 1].text .. " / " .. rects[i].text)
+      end
+      check(sawCutTitle, "the title is cut with dots on " .. tab .. " at " .. size.width)
+      check(sawFullVer, "the version keeps its room on " .. tab .. " at " .. size.width)
+    end
+  end
+end
+
+-- a long title keeps TITLE_MIN: at the width where it, the tag and the version just fit all is whole; one less cuts the
+-- version, not the title
+reset()
+do
+  local BAR_LEFT, BAR_RIGHT, TITLE_MIN = 10 + 22, 8, 80 -- padding and check box column; right padding; the title's least width
+  local TEXT_GAP, TAG_GAP = 7, 8
+  local font = P.T.font.normal
+  local _, textH = P.T.TextSize("Ag", font)
+  local barH = math.max(26, textH + 4)
+  local fits = BAR_LEFT + TITLE_MIN + TEXT_GAP + P.T.TextSize("Update", font) + TAG_GAP + P.T.TextSize(LONG_VER, font)
+    + BAR_RIGHT
+  local dots = P.T.Fit(LONG_TITLE, TITLE_MIN, font)
+  for _, c in ipairs({ { width = fits, whole = true }, { width = fits - 1, whole = false } }) do
+    reset()
+    availW, winW = c.width, 500
+    st.tab = "installed"
+    card(view({ { group = "installed", kind = "script", name = LONG_NAME, title = LONG_TITLE, version = LONG_VER,
+      switchable = true, enabled = true, canUpdate = true, newVersion = "2.0" } }))
+    local sawTitle, sawTag, sawVer = false, false, false
+    for _, r in ipairs(barRects(textH, barH)) do
+      -- a version cut at a whole letter leaves the title a little more than its least width
+      local cutTitle = r.text:sub(1, 1) == "W" and r.text:sub(-3) == "..."
+      if r.text == dots or (not c.whole and cutTitle and #r.text >= #dots) then sawTitle = true end
+      if r.text == "Update" then sawTag = true end
+      if r.text == LONG_VER then sawVer = true end
+    end
+    check(sawTitle, "the title keeps at least its least width at " .. c.width)
+    check(sawTag, "the tag stays at " .. c.width)
+    check(sawVer == c.whole, "the version is " .. (c.whole and "whole" or "cut") .. " at " .. c.width)
+  end
+end
+
+-- ---------------------------------------------------------------- long manifest texts in the details header and the offer
+reset()
+do
+  local longRow = { group = "installed", kind = "script", name = LONG_NAME, title = LONG_TITLE, version = LONG_VER,
+    switchable = true, enabled = true, canUpdate = true, newVersion = "2.0", author = LONG_AUTHOR,
+    description = LONG_DESC }
+  local longStore = { { source = "owner/long", name = LONG_NAME, title = LONG_TITLE, kind = "plugin",
+    version = LONG_VER, state = "install", author = LONG_AUTHOR, description = LONG_DESC, worlds = "", caps = {},
+    needs = {} } }
+  local cases = {
+    { tab = "installed", rows = { longRow }, store = {}, line = "Script by " .. LONG_AUTHOR, button = "button:Update" },
+    { tab = "find", rows = {}, store = longStore, line = "Plugin by " .. LONG_AUTHOR, button = "button:Install" },
+    { tab = "updates", rows = { { group = "installed", kind = "script", name = LONG_NAME, title = LONG_TITLE,
+      version = "1.0", newVersion = LONG_NEW_VER, canUpdate = true, state = "modified", author = LONG_AUTHOR,
+      description = LONG_DESC } }, store = {}, line = "Script by " .. LONG_AUTHOR, button = "button:Update anyway" },
+  }
+  for _, c in ipairs(cases) do
+    reset()
+    availW, winW = 300, 500
+    st.tab = c.tab
+    card(view(c.rows, c.store))
+    check(balanced(), "long header texts balance on " .. c.tab)
+    local titleWrapped, descWrapped = false, false
+    for _, w in ipairs(wrappedCalls) do
+      if w.text == LONG_TITLE and w.wrapped then titleWrapped = true end
+      if w.text == LONG_DESC and w.wrapped then descWrapped = true end
+    end
+    check(titleWrapped, "the title wraps inside the pane on " .. c.tab)
+    check(descWrapped, "the description is wrapped on " .. c.tab)
+    check(contains(drawn, LONG_NAME), "the short name under the title is whole on " .. c.tab)
+    check(not contains(drawn, c.line), "the kind and author line is cut on " .. c.tab)
+    local cut = nil
+    for _, t in ipairs(drawn) do
+      if t:sub(1, #c.line - #LONG_AUTHOR) == c.line:sub(1, #c.line - #LONG_AUTHOR) and t ~= c.line then
+        cut = t
+        check(P.T.TextSize(t, P.T.font.normal) <= availW - DETAIL_ICON_GAP,
+          "the kind and author line fits beside the icon on " .. c.tab)
+      end
+    end
+    check(cut ~= nil, "the kind and author line is drawn cut on " .. c.tab)
+    check(contains(tips, c.line), "its full text is the tooltip on " .. c.tab)
+    check(childH["##addonbar"] == 24, "the button bar stays at the pane's foot on " .. c.tab)
+    check(contains(events, c.button), "its button stays drawn on " .. c.tab)
+  end
+end
+
+reset()
+do
+  -- M.Offer (Find servers' card): its kind/author line is cut and its full text is the tooltip
+  availW = 300
+  local offer = { name = LONG_NAME, title = LONG_TITLE, version = "1.2", kind = "script", source = "owner/long",
+    author = LONG_AUTHOR, description = LONG_DESC, caps = {}, needs = {}, key = "", blocked = "", notes = "",
+    page = "" }
+  addons.Offer(offer, 1, 0)
+  check(balanced(), "the offer balances with long texts")
+  local line = "A script by " .. LONG_AUTHOR
+  local prefix = "A script by "
+  check(not contains(drawn, line), "the offer's kind and author line is cut")
+  local cut = nil
+  for _, t in ipairs(drawn) do
+    if t:sub(1, #prefix) == prefix and t ~= line then
+      cut = t
+      check(P.T.TextSize(t, P.T.font.normal) <= availW, "the offer's kind and author line fits its card")
+    end
+  end
+  check(cut ~= nil, "the offer's kind and author line is drawn cut")
+  check(contains(tips, line), "the offer line's full text is its tooltip")
+  local descWrapped = false
+  for _, w in ipairs(wrappedCalls) do if w.text == LONG_DESC and w.wrapped then descWrapped = true end end
+  check(descWrapped, "the offer's description is wrapped")
+  reset()
+  availW, winW = 300, 500
+  local v = view({}, {}, { offer = offer })
+  card(v)
+  check(balanced(), "the offer card balances with long texts")
+  check(childH["##addonbar"] == 24, "the offer's bar stays at the pane's foot")
+  check(contains(events, "button:Install") and contains(events, "button:Cancel"),
+    "the offer's buttons stay in view")
 end
 
 return checks

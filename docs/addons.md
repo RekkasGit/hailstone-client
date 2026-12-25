@@ -44,9 +44,16 @@ what the other packs call **My add-ons**:
   stays ready for a while is passed over. Leaving the card ends the queue.
 
 The list is on the left, with a search box (title, name, description, author) and a kind filter above it, and on Updates
-the **Update all ready** button under it. The details of the picked add-on are on the right, with its buttons under
-them. Below about 620 design pixels the details go under the list. An install card (an add-on a link or a dependency
-names) takes the right pane on any tab, and nothing is installed until its **Install** is pressed.
+the **Update all ready** button under it. Each list row is a small bar with a strip of its kind's colour at the left,
+its title (or, without one, its name), then its tag and version at the right;
+a switched-off add-on's bar is dimmed and tagged **Off**. The group heads show how many add-ons they hold. On Find the
+rows are grouped as **For <server>** (when a server is picked and the add-on is for it), **For any server** and **For
+other servers**; an installed store row is tagged **Installed**, and hovering a row names its kind and, for one with a title, its short name. On Updates a row
+is tagged **Asks more**, **Changed files**, **Failed**, **Blocked** or **Remove?** as its state calls for, and its
+version shows old and new with an arrow. The details of the picked add-on are on the right, with its buttons under
+them; a long title wraps there, the short name under it stays whole, and a long kind and author line is cut with the
+full text as its tooltip. Below about 620 design pixels the details go under the list. An install card (an add-on a
+link or a dependency names) takes the right pane on any tab, and nothing is installed until its **Install** is pressed.
 
 **Find** lists every add-on of the add-on index (see Finding add-ons). A link to an add-on from elsewhere goes in the
 footer under **Install from link** (in the Modern pack) and works for any add-on.
@@ -358,9 +365,9 @@ the list** fetches them again.
 
 For each add-on the store shows:
 
-- its name, kind, version, author and description, from its manifest. A `title` (below) is shown beside the short
-  name, as "Auto AA Spend (autoaaspend)"; the short name stays visible, because it is what the actions and the
-  `requires` records use. A long title is shortened first, so the short name is not cut off;
+- its name, kind, version, author and description, from its manifest. A `title` (below) is shown with the short
+  name, as "Auto AA Spend (autoaaspend)", because the short name is what the actions and the `requires` records use.
+  The Modern pack's list shows the title alone, with the short name in the row's tooltip and in the details;
 - what each pack shows of the rest. The Modern pack shows everything: what it asks to do (its caps), with the
   far-reaching ones (speaking for the player, raw packets, changing the client's rules, the login and the network) listed
   first and marked "!"; what it needs (`requires`, `wants`); whether it is signed; and a **Release notes** button when it
@@ -478,7 +485,7 @@ signature <128 hex digits>
 | `name` | 1 to 32 letters, digits, `-` and `_`, starting with a letter or digit: its folder, `scripts/lua/<name>/` or `plugins/<name>/`; a plugin's library is named after it |
 | `kind` | `script`, `plugin`, `tool`, `upscaler`, `ui` (UI packs, below), `hosted` (Hosted add-ons, above) or `animation` (Animation packs, below) |
 | `version`, `min_client` | SemVer (`core/version.h`); `min_client` is optional |
-| `title` | optional, once: one line of at most 60 bytes (UTF-8) that players see beside the short name, as "Loot Helper (autoloot)". Refused when repeated, empty, too long, containing `##` (ImGui would hide the short name after it) or not well-formed UTF-8. The name stays the identity: the actions, `requires` and the folder use it |
+| `title` | optional, once: one line of at most 60 bytes (UTF-8) that players see beside the short name, as "Loot Helper (autoloot)", or alone in the Modern pack's list. Refused when repeated, empty, too long, containing `##` (ImGui would hide the short name after it) or not well-formed UTF-8. The name stays the identity: the actions, `requires` and the folder use it |
 | `author`, `description` | optional, one line each of at most 200 bytes |
 | `caps` | what it needs (docs/plugins.md "Capabilities"); required, and the ceiling below; a tool's, an upscaler's and a hosted add-on's are `none` |
 | `required_tlos` | TLO roots a script or native plugin needs for its main function, or `none` |

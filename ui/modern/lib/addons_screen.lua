@@ -21,11 +21,20 @@ local M = {}
 local ENTER = ui.InputTextFlags.EnterReturnsTrue
 
 -- Design pixels (times s) for the layout.
-local CHECK_COL = 30      -- the switch's column in a list row
 local LIST_ROOM = 14      -- the room of a list line's marker (times the scale), before its text
-local ROW_PAD = 10        -- a list row's height above its text
 local KIND_COL = 112     -- the details' label column
-local ICON = 40          -- the kind icon's square
+local ICON = 40          -- the kind icon's square in the details
+local BAR_H = 26         -- a list row's bar height
+local BAR_GAP = 3        -- the gap between two bars
+local BAR_RADIUS = 4     -- a bar's rounding
+local BAR_STRIP = 4      -- the kind colour strip at a bar's left
+local BAR_PAD_L = 10     -- a bar's left padding, before the check box or text
+local BAR_PAD_R = 8      -- a bar's right padding, after the version
+local CHECK_COL = 22     -- the check box's column in a bar (Installed rows all start their text after it)
+local TEXT_GAP = 7       -- the gap after the title or name
+local TITLE_MIN = 80     -- a long title's least width in a bar, before the tags and the version give way
+local TAG_GAP = 8        -- the gap between the tag and the version
+local SELECT_THICK = 1.5 -- the selected bar's outline thickness
 local FILTER_W = 170     -- the kind filter's width
 local BUTTON_PAD = 16    -- the room a button takes beyond its label
 local LIST_SHARE = 0.43  -- the list's share of the card's width (the details take the rest)
@@ -73,6 +82,12 @@ local KIND_NAME = {
   script = "Script", plugin = "Plugin", tool = "Tool", upscaler = "Upscaler", ui = "Interface",
   hosted = "Hosted add-on", animation = "Animation pack",
 }
+-- Kind colours as palette tokens, read from T.color when drawn (lib/palettes.lua; colour-vision modes included).
+local KIND_COLOR = {
+  script = "accent", plugin = "xp", tool = "copper", upscaler = "pet", ui = "gold", hosted = "mana",
+  animation = "endurance",
+}
+local ARROW = "→" -- the UI fonts have U+2192 (other Modern labels, such as the hotbar manager's, draw it too)
 local READY_HEAD, ASK_HEAD, LOOK_HEAD = "Ready", "Asks for more, needs your OK", "Needs a look"
 
 local PLUGIN_WARNING = "A plugin is a program: these permissions limit what it does through Hailstone, not what it "
@@ -132,6 +147,54 @@ end
 
 local function hasUpdate(r)
   return r.canUpdate == true and str(r.newVersion) ~= ""
+end
+
+-- The kind's colour table, read from T.color now (palettes and colour-vision modes change it in place).
+local function kindColor(kind)
+  return C[KIND_COLOR[kind] or "muted"] or C.muted
+end
+
+-- Whether a comma-separated list of world names names `server` (whole names, compared without case).
+local function worldsHas(worlds, server)
+  if server == "" then return false end
+  local want = server:lower()
+  for part in (str(worlds) .. ","):gmatch("([^,]*),") do
+    local name = part:match("^%s*(.-)%s*$")
+    if name ~= "" and name:lower() == want then return true end
+  end
+  return false
+end
+
+-- A row's tags and their palette tokens, by tab (nil when it has none). An installed row can show both Update and Off.
+local function rowTags(it, tab)
+  if tab == "find" then
+    if it.state == "installed" then return "Installed", "good" end
+    return nil
+  end
+  if tab == "updates" then
+    if pendingRemoval(it) then return "Remove?", "danger" end
+    local state = str(it.state)
+    if state == "blocked" then return "Blocked", "danger" end
+    if state == "failed" then return "Failed", "danger" end
+    if state == "modified" then return "Changed files", "gold" end
+    if state == "approval" or #(it.newCaps or {}) > 0 then return "Asks more", "gold" end
+    return nil
+  end
+  local tag1, token1
+  if hasUpdate(it) then tag1, token1 = "Update", "gold" end
+  if it.switchable == true and it.enabled == false then
+    if tag1 then return tag1, token1, "Off", "faint" end
+    return "Off", "faint"
+  end
+  return tag1, token1
+end
+
+-- A row's version text: Updates show the old and new version with an arrow.
+local function rowVersion(it, tab)
+  local old, new = str(it.version), str(it.newVersion)
+  if tab ~= "updates" or new == "" then return old end
+  if old == "" then return new end
+  return old .. " " .. ARROW .. " " .. new
 end
 
 -- Which Updates group a row is in; nil when it is in none. A modified, blocked or failed row, and a removal request, are
@@ -194,40 +257,65 @@ local function passes(it, q, kind)
   return q == "" or haystack(it):find(q, 1, true) ~= nil
 end
 
--- The list for a tab: header and item entries. Built only when its inputs change.
+-- The list for a tab: group heads (with their counts), then item entries. Built only when its inputs change; what
+-- does not change per frame (tag, version text, tooltip) is cached on the entry here.
 local function buildModel(a, tab, q, kind)
   local m = { src = a, tab = tab, q = q, kind = kind, list = {}, byKey = {}, items = {} }
-  local function add(head, it, key)
-    if head then m.list[#m.list + 1] = { head = head } end
-    local e = { item = it, key = key }
+  local function addHead(head, count)
+    m.list[#m.list + 1] = { head = head, count = count, countText = tostring(count) }
+  end
+  local function add(it, key)
+    local tag, tagToken, tag2, tag2Token = rowTags(it, tab)
+    -- The bar shows a title without the short name, so the tooltip names it.
+    local tip = KIND_NAME[it.kind] or str(it.kind)
+    if str(it.title) ~= "" then tip = tip .. " (" .. str(it.name) .. ")" end
+    local e = {
+      item = it, key = key, tag = tag, tagToken = tagToken, tag2 = tag2, tag2Token = tag2Token,
+      ver = rowVersion(it, tab), tip = tip,
+    }
     m.list[#m.list + 1] = e
     m.byKey[key] = e
     m.items[#m.items + 1] = e
   end
+  local function addGroup(head, bucket)
+    if #bucket == 0 then return end
+    addHead(head, #bucket)
+    for _, v in ipairs(bucket) do add(v.it, v.key) end
+  end
   if tab == "installed" then
-    local heads = { installed = "Installed", manual = "In your folders", server = "From " .. (a.server ~= "" and a.server or "this server") }
+    local heads = {
+      installed = "Installed", manual = "In your folders",
+      server = "From " .. (a.server ~= "" and a.server or "this server"),
+    }
     for _, g in ipairs({ "installed", "manual", "server" }) do
-      local first = true
+      local bucket = {}
       for _, r in ipairs(a.rows or {}) do
-        if r.group == g and passes(r, q, kind) then
-          add(first and heads[g] or nil, r, rowKey(r))
-          first = false
-        end
+        if r.group == g and passes(r, q, kind) then bucket[#bucket + 1] = { it = r, key = rowKey(r) } end
       end
+      addGroup(heads[g], bucket)
     end
   elseif tab == "find" then
+    local buckets = { {}, {}, {} }
+    local heads = { a.server ~= "" and ("For " .. a.server) or nil, "For any server", "For other servers" }
     for _, it in ipairs(a.store or {}) do
-      if passes(it, q, kind) then add(nil, it, "store:" .. str(it.source)) end
+      if passes(it, q, kind) then
+        local worlds = str(it.worlds)
+        local g = 3
+        if a.server ~= "" and worldsHas(worlds, a.server) then g = 1
+        elseif worlds == "" then g = 2 end
+        buckets[g][#buckets[g] + 1] = { it = it, key = "store:" .. str(it.source) }
+      end
+    end
+    for g = 1, 3 do
+      if heads[g] then addGroup(heads[g], buckets[g]) end
     end
   else
     for _, g in ipairs({ READY_HEAD, ASK_HEAD, LOOK_HEAD }) do
-      local first = true
+      local bucket = {}
       for _, r in ipairs(a.rows or {}) do
-        if updateGroup(r) == g and passes(r, q, kind) then
-          add(first and g or nil, r, rowKey(r))
-          first = false
-        end
+        if updateGroup(r) == g and passes(r, q, kind) then bucket[#bucket + 1] = { it = r, key = rowKey(r) } end
       end
+      addGroup(g, bucket)
     end
   end
   return m
@@ -331,45 +419,46 @@ local function signedText(signed)
   return ""
 end
 
--- A kind icon in simple shapes (a plug, a wrench, a pair of arrows, a page), at x, y.
-local function kindIcon(kind, x, y, s)
-  local size = ICON * s
-  local A = C.accent
-  ui.DrawRectFilled(x, y, x + size, y + size, C.frame[1], C.frame[2], C.frame[3], 1, 6 * s)
+-- A kind icon in simple shapes (a plug, a wrench, a pair of arrows, a page), `design` design pixels square, at x, y
+-- in screen coordinates, in `colour`. It is the details' large icon.
+local function kindIcon(kind, x, y, s, design, colour)
+  local size = design * s
+  local u = size / 40 -- the original 40-pixel drawing's scale
+  local A = colour or C.accent
+  ui.DrawRectFilled(x, y, x + size, y + size, C.frame[1], C.frame[2], C.frame[3], 1, 6 * u)
   local cx, cy = x + size / 2, y + size / 2
   local k = size / 4
+  local stroke = math.max(1, 2 * u)
   if kind == "plugin" then
-    ui.DrawLine(cx - k / 2, y + 6 * s, cx - k / 2, cy, A[1], A[2], A[3], 1, 2 * s)
-    ui.DrawLine(cx + k / 2, y + 6 * s, cx + k / 2, cy, A[1], A[2], A[3], 1, 2 * s)
-    ui.DrawCircle(cx, cy + k / 3, k, A[1], A[2], A[3], 1, 2 * s)
+    ui.DrawLine(cx - k / 2, y + 6 * u, cx - k / 2, cy, A[1], A[2], A[3], 1, stroke)
+    ui.DrawLine(cx + k / 2, y + 6 * u, cx + k / 2, cy, A[1], A[2], A[3], 1, stroke)
+    ui.DrawCircle(cx, cy + k / 3, k, A[1], A[2], A[3], 1, stroke)
   elseif kind == "tool" then
-    ui.DrawLine(cx - k, cy + k, cx + k, cy - k, A[1], A[2], A[3], 1, 2 * s)
-    ui.DrawCircleFilled(cx + k, cy - k, 3 * s, A[1], A[2], A[3], 1)
+    ui.DrawLine(cx - k, cy + k, cx + k, cy - k, A[1], A[2], A[3], 1, stroke)
+    ui.DrawCircleFilled(cx + k, cy - k, 3 * u, A[1], A[2], A[3], 1)
   elseif kind == "upscaler" then
-    ui.DrawLine(x + 8 * s, y + 8 * s, cx, cy, A[1], A[2], A[3], 1, 2 * s)
-    ui.DrawLine(x + size - 8 * s, y + size - 8 * s, cx, cy, A[1], A[2], A[3], 1, 2 * s)
+    ui.DrawLine(x + 8 * u, y + 8 * u, cx, cy, A[1], A[2], A[3], 1, stroke)
+    ui.DrawLine(x + size - 8 * u, y + size - 8 * u, cx, cy, A[1], A[2], A[3], 1, stroke)
   else
-    ui.DrawRect(cx - k, y + 8 * s, cx + k, y + size - 8 * s, A[1], A[2], A[3], 1, 2 * s, 1)
-    ui.DrawLine(cx - k / 2, cy - 2 * s, cx + k / 2, cy - 2 * s, A[1], A[2], A[3], 1, s)
-    ui.DrawLine(cx - k / 2, cy + 3 * s, cx + k / 2, cy + 3 * s, A[1], A[2], A[3], 1, s)
+    local thin = math.max(1, u)
+    ui.DrawRect(cx - k, y + 8 * u, cx + k, y + size - 8 * u, A[1], A[2], A[3], 1, 2 * u, thin)
+    ui.DrawLine(cx - k / 2, cy - 2 * u, cx + k / 2, cy - 2 * u, A[1], A[2], A[3], 1, thin)
+    ui.DrawLine(cx - k / 2, cy + 3 * u, cx + k / 2, cy + 3 * u, A[1], A[2], A[3], 1, thin)
   end
-  ui.Dummy(size, size)
+end
+
+-- Text cut to `room`; empty when even its cut with dots would not fit (so nothing overlaps).
+local function fitRoom(text, room, font)
+  if text == nil or text == "" or room <= 0 then return "" end
+  if T.TextSize(text, font) <= room then return text end
+  local cut = T.Fit(text, room, font)
+  if T.TextSize(cut, font) > room then return "" end
+  return cut
 end
 
 -- ---------------------------------------------------------------- the list
--- A row's text on the right, drawn over its selectable: a tag after the title and the version at the far right.
-local function rowTag(it, tab)
-  if tab == "find" then
-    if it.state == "installed" then return "Installed", C.good end
-    return KIND_NAME[it.kind] or str(it.kind), C.faint
-  end
-  if hasUpdate(it) then return "Update", C.gold end
-  if it.switchable == true and it.enabled == false then return "Off", C.faint end
-  return nil
-end
-
 -- A switch for an installed, manual or server row. A server's row: a disabled checked box (the server decides).
--- Returns true when it drew a check box (the box is as high as the row: see drawRow).
+-- Returns true when it drew a check box. The caller sets the check box's font and zero frame padding.
 local function drawSwitch(view, r, s)
   if r.group == "server" then
     ui.BeginDisabled(true)
@@ -378,10 +467,7 @@ local function drawSwitch(view, r, s)
     P.Tip("The server decides")
     return true
   end
-  if r.switchable ~= true then
-    ui.Dummy(CHECK_COL * s, 0)
-    return false
-  end
+  if r.switchable ~= true then return false end
   ui.BeginDisabled(view.busy == true)
   local on, changed = ui.Checkbox("##on", r.enabled ~= false)
   ui.EndDisabled()
@@ -399,49 +485,135 @@ local function drawSwitch(view, r, s)
   return true
 end
 
--- One list row: a switch (installed rows), then the row's text. The whole row picks it, the switch does not.
-local function drawRow(view, e, tab, s, lh)
+-- A bar's body and its kind colour strip (clipped inside the bar's rounding).
+local function drawBarBackdrop(it, x0, y0, x1, y1, s, selected, off)
+  local rad = BAR_RADIUS * s
+  local frame = C.frame
+  ui.DrawRectFilled(x0, y0, x1, y1, frame[1], frame[2], frame[3], selected and 0.80 or 0.55, rad)
+  local kc = kindColor(it.kind)
+  ui.PushClipRect(x0, y0, x0 + BAR_STRIP * s, y1, true)
+  ui.DrawRectFilled(x0, y0, x0 + 2 * rad, y1, kc[1], kc[2], kc[3], off and 0.35 or 1, rad)
+  ui.PopClipRect()
+end
+
+-- The check box inside an Installed row's bar, with no frame padding, centred in the bar.
+local function drawRowBox(view, it, tab, s, rowX, rowY, barH, textH)
+  if tab ~= "installed" then return end
+  ui.PushFont(T.font.normal)
+  ui.PushStyleVar(ui.StyleVar.FramePadding, 0, 0)
+  ui.SetCursorPos(rowX + BAR_PAD_L * s, rowY + (barH - textH) / 2)
+  drawSwitch(view, it, s)
+  ui.PopStyleVar()
+  ui.PopFont()
+end
+
+-- The Selectable for the rest of the bar, with transparent hover and selected colours (the bar draws them) and the
+-- bar's own outlines; keyboard and gamepad navigation keep its focus outline. Returns clicked.
+local function drawRowItem(selected, x0, y0, x1, y1, selX, selW, rowY, barH, s, rad)
+  ui.PushStyleColor(ui.Col.Header, 0, 0, 0, 0)
+  ui.PushStyleColor(ui.Col.HeaderHovered, 0, 0, 0, 0)
+  ui.PushStyleColor(ui.Col.HeaderActive, 0, 0, 0, 0)
+  ui.PushStyleVar(ui.StyleVar.ItemSpacing, 0, BAR_GAP * s)
+  -- Position from the bar's own top, not from where the check box left the cursor.
+  ui.SetCursorPos(selX, rowY)
+  local clicked = ui.Selectable("##row", selected, ui.SelectableFlags.AllowDoubleClick, selW, barH)
+  local hovered = ui.IsItemHovered()
+  ui.PopStyleVar()
+  ui.PopStyleColor(3)
+  if selected then
+    local A, t = C.accent, SELECT_THICK * s
+    ui.DrawRect(x0 + t / 2, y0 + t / 2, x1 - t / 2, y1 - t / 2, A[1], A[2], A[3], 1,
+      math.max(0, rad - t / 2), t)
+  elseif hovered then
+    local I, t = C.ink, s
+    ui.DrawRect(x0 + t / 2, y0 + t / 2, x1 - t / 2, y1 - t / 2, I[1], I[2], I[3], 0.35,
+      math.max(0, rad - t / 2), t)
+  end
+  return clicked
+end
+
+-- A bar's texts: the title (cut first, down to TITLE_MIN) or without one the name (never cut), the tags and
+-- right-aligned the version.
+local function drawBarTexts(e, it, textX, rightX, textY, font, s, off)
+  local gap, tagGap = TEXT_GAP * s, TAG_GAP * s
+  local hasTitle = str(it.title) ~= ""
+  local label = hasTitle and it.title or str(it.name)
+  local labelW = T.TextSize(label, font)
+  if hasTitle then labelW = math.min(labelW, TITLE_MIN * s) end
+  local ver = e.ver or ""
+  local t1, tok1, t2, tok2 = e.tag, e.tagToken, e.tag2, e.tag2Token
+  local w1 = t1 and T.TextSize(t1, font) or 0
+  local w2 = t2 and T.TextSize(t2, font) or 0
+  local tagsW = w1 + (t2 and (tagGap + w2) or 0)
+  local verW = ver ~= "" and T.TextSize(ver, font) or 0
+  local roomForRight = math.max(0, rightX - textX - labelW - gap)
+  local verShown = ver
+  local verGap = tagsW > 0 and tagGap or 0
+  if verShown ~= "" and verW > roomForRight - tagsW - verGap then
+    verShown = fitRoom(ver, roomForRight - tagsW - verGap, font)
+    verW = verShown ~= "" and T.TextSize(verShown, font) or 0
+  end
+  verGap = tagsW > 0 and verShown ~= "" and tagGap or 0
+  local roomForTags = roomForRight - verW - verGap
+  if tagsW > roomForTags then
+    t2, w2, tagsW = nil, 0, w1
+    if t1 and w1 > roomForTags then
+      t1 = fitRoom(t1, roomForTags, font)
+      if t1 == "" then t1 = nil end
+      w1 = t1 and T.TextSize(t1, font) or 0
+      tagsW = w1
+    end
+  end
+  local tagStart = rightX - verW - (tagsW > 0 and verShown ~= "" and tagGap or 0) - tagsW
+  if hasTitle then label = fitRoom(label, tagStart - gap - textX, font) end
+  T.Text(textX, textY, label, off and C.faint or C.text, font)
+  if t1 then T.Text(tagStart, textY, t1, C[tok1] or C.faint, font) end
+  if t2 then T.Text(tagStart + w1 + tagGap, textY, t2, C[tok2] or C.faint, font) end
+  if verShown ~= "" then T.Text(rightX, textY, verShown, off and C.faint or C.muted, font, "right") end
+end
+
+-- One list row: a bar in the kind's colour strip and body, the check box (Installed rows), the
+-- title (or name), then the tags and right-aligned the version. The Selectable
+-- takes the rest of the bar; the check box does not pick the row.
+local function drawRow(view, e, tab, s, barH, textH)
   local it = e.item
   local selected = st.sel[tab] == e.key
+  local off = it.switchable == true and it.enabled == false
   ui.PushID(e.key)
-  if tab == "installed" then
-    local _, boxY = ui.GetCursorPos()
-    local box = drawSwitch(view, it, s)
-    ui.SameLine(0, 4 * s)
-    -- After a check box, SameLine leaves the frame padding as the text base offset, and the row's Selectable is drawn
-    -- lower by it. The row starts that much higher, so its highlight has the box's top and middle.
-    local rowX = ui.GetCursorPos()
-    ui.SetCursorPos(rowX, box and boxY - FRAME_PAD_Y * s or boxY)
-  end
-  local clicked, _, x0, y0, x1, y1 = P.Row("##row", selected, lh + ROW_PAD * s, s)
-  if clicked then st.sel[tab] = e.key end
-  local tag, tagCol = rowTag(it, tab)
-  local ver = str(it.version)
-  if tab == "updates" then ver = str(it.newVersion) ~= "" and it.newVersion or str(it.version) end
-  -- The title is cut when it must; the short name beside it is never cut (it says which add-on it is). The tag and
-  -- the version keep their room.
-  local name = str(it.name)
-  local hasTitle = str(it.title) ~= ""
-  local nameW = hasTitle and T.TextSize(name, T.font.small) + 8 * s or 0
-  local tagW = tag and T.TextSize(tag, T.font.small) + 16 * s or 0
-  local verW = ver ~= "" and T.TextSize(ver, T.font.small) + 12 * s or 0
-  local room = math.max(0, x1 - x0 - 24 * s - nameW - tagW - verW)
-  local shown = T.Fit(hasTitle and it.title or name, room, T.font.normal)
-  local color = it.enabled == false and C.faint or C.text
-  -- Each text sits level in the middle of the row, whatever its height.
-  local _, titleH = T.TextSize(shown, T.font.normal)
-  local _, smallH = T.TextSize("Ag", T.font.small)
-  local titleY = y0 + (y1 - y0 - titleH) / 2
-  local smallY = y0 + (y1 - y0 - smallH) / 2
-  T.Text(x0 + 12 * s, titleY, shown, color, T.font.normal)
-  local x = x0 + 12 * s + T.TextSize(shown, T.font.normal) + 8 * s
-  if hasTitle then
-    T.Text(x, smallY, name, C.faint, T.font.small)
-    x = x + nameW
-  end
-  if tag then T.Text(x, smallY, tag, tagCol, T.font.small) end
-  if ver ~= "" then T.Text(x1 - 12 * s, smallY, ver, C.muted, T.font.small, "right") end
+  local rowX, rowY = ui.GetCursorPos()
+  local x0, y0 = ui.GetCursorScreenPos()
+  local x1 = x0 + math.max(0, ui.GetContentRegionAvail())
+  local y1 = y0 + barH
+  local rad = BAR_RADIUS * s
+  drawBarBackdrop(it, x0, y0, x1, y1, s, selected, off)
+  local textX = x0 + (BAR_PAD_L + (tab == "installed" and CHECK_COL or 0)) * s
+  local boxCol = tab == "installed" and (BAR_PAD_L + CHECK_COL) * s or 0
+  drawRowBox(view, it, tab, s, rowX, rowY, barH, textH)
+  local selX = rowX + boxCol
+  local selW = math.max(0, x1 - (x0 + boxCol))
+  if drawRowItem(selected, x0, y0, x1, y1, selX, selW, rowY, barH, s, rad) then st.sel[tab] = e.key end
+  drawBarTexts(e, it, textX, x1 - BAR_PAD_R * s, y0 + (barH - textH) / 2,
+    T.font.normal, s, off)
+  P.Tip(e.tip)
   ui.PopID()
+end
+
+-- A group head with its count at the right in C.faint (masked from the separator hairline behind it).
+local function drawHead(e, s)
+  local x0, y0 = ui.GetCursorScreenPos()
+  local avail = ui.GetContentRegionAvail()
+  P.Heading(e.head)
+  if e.countText then
+    local text = e.countText
+    local tw, ch = T.TextSize(text, T.font.small)
+    local _, hh = T.TextSize(e.head, T.font.normal)
+    local pad = 3 * s
+    local rowH = hh + 2 * pad
+    local right = x0 + avail - 4 * s
+    local wc = C.window
+    ui.DrawRectFilled(right - tw - 4 * s, y0, right + 4 * s, y0 + rowH, wc[1], wc[2], wc[3], 1)
+    T.Text(right, y0 + (rowH - ch) / 2, text, C.faint, T.font.small, "right")
+  end
 end
 
 -- The list's groups and rows, or the empty state.
@@ -465,8 +637,10 @@ local function drawList(view, a, m, s, lh)
     ui.PopTextWrapPos()
     return
   end
+  local _, textH = T.TextSize("Ag", T.font.normal)
+  local barH = math.max(BAR_H * s, textH + 4 * s)
   for _, e in ipairs(m.list) do
-    if e.head then P.Heading(e.head) else drawRow(view, e, m.tab, s, lh) end
+    if e.head then drawHead(e, s) else drawRow(view, e, m.tab, s, barH, textH) end
   end
 end
 
@@ -552,8 +726,11 @@ end
 function M.Offer(o, s, bh)
   ui.Dummy(0, 4 * s)
   P.Heading(str(o.name))
-  P.Muted(string.format("A %s%s", o.autoload and "managed add-on" or str(o.kind),
-    str(o.author) ~= "" and (" by " .. o.author) or ""))
+  local kindLine = string.format("A %s%s", o.autoload and "managed add-on" or str(o.kind),
+    str(o.author) ~= "" and (" by " .. o.author) or "")
+  local kindShown = fitRoom(kindLine, ui.GetContentRegionAvail(), T.font.normal)
+  P.Muted(kindShown)
+  if kindShown ~= kindLine then P.Tip(kindLine) end
   ui.PushTextWrapPos(0)
   offerIntro(o)
   offerBody(o)
@@ -572,19 +749,30 @@ function M.Offer(o, s, bh)
   P.Tip(o.page)
 end
 
--- The pane's header: the kind icon, the title (the short name under it when a title is given), the kind and author.
+-- The pane's header: the kind icon, the title (wrapped at the pane's edge; the short name under it when a title is
+-- given, always whole), the kind and author on one line (cut with dots, its full text a tooltip when cut).
 local function header(it, s)
   local x, y = ui.GetCursorScreenPos()
-  kindIcon(it.kind, x, y, s)
+  local color = kindColor(it.kind)
+  kindIcon(it.kind, x, y, s, ICON, color)
+  ui.Dummy(ICON * s, ICON * s)
   ui.SameLine(0, 12 * s)
+  local lineW = ui.GetContentRegionAvail()
   ui.BeginGroup()
   local title = str(it.title) ~= "" and it.title or str(it.name)
   ui.PushFont(T.font.large)
-  ui.TextColored(C.text[1], C.text[2], C.text[3], 1, title)
+  ui.PushStyleColor(ui.Col.Text, C.text[1], C.text[2], C.text[3], 1)
+  ui.PushTextWrapPos(0)
+  ui.TextWrapped(title)
+  ui.PopTextWrapPos()
+  ui.PopStyleColor()
   ui.PopFont()
   if str(it.title) ~= "" then P.Faint(str(it.name)) end
   local by = str(it.author) ~= "" and (" by " .. it.author) or ""
-  P.Muted(kindLabel(it) .. by)
+  local line = kindLabel(it) .. by
+  local shown = fitRoom(line, lineW, T.font.normal)
+  P.Muted(shown)
+  if shown ~= line then P.Tip(line) end
   ui.EndGroup()
 end
 
@@ -1145,7 +1333,7 @@ end
 -- The pure parts, for tests/addons_screen_test.lua (not used by the card).
 M.internals = {
   state = st, summarize = summarize, buildModel = buildModel, currentModel = currentModel,
-  updateGroup = updateGroup, switchKey = switchKey,
+  updateGroup = updateGroup, switchKey = switchKey, kindColor = kindColor, fitRoom = fitRoom,
 }
 
 return M
