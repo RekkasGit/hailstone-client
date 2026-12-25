@@ -535,3 +535,43 @@ TEST_CASE("Perf report: /debug_perfdump's file is named by the renderer, the zon
           "perfdump-dx12-freeporttemple-20261224-204459.txt");
     CHECK(perf_dump_file_name("vulkan", "", at) == "perfdump-vulkan-none-20261224-204459.txt");
 }
+
+TEST_CASE("Perf report: each section's slowest since the last dump, a rare one too, then counted afresh") {
+    static const char* const kRecord = "module record";
+    static const char* const kOccluder = "light shadow occluder";
+    SectionPeaks peaks;
+    for (int f = 0; f < 600; ++f) {
+        SectionAverages::Sections frame{{kRecord, 0.5f}};
+        if (f == 17) frame.emplace_back(kOccluder, 2.0f); // once, long before the last 60 frames
+        peaks.add(frame);
+    }
+    CHECK(peaks.frames() == 600);
+    const auto rows = peaks.take();
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].name == kOccluder); // slowest first
+    CHECK(rows[0].max_ms == 2.0f);
+    CHECK(rows[0].frames == 1);
+    CHECK(rows[1].name == kRecord);
+    CHECK(rows[1].frames == 600);
+    CHECK(rows[1].total_ms == doctest::Approx(300.0f));
+    // Counted afresh: a name that did not run since is left out.
+    CHECK(peaks.frames() == 0);
+    peaks.add({{kRecord, 0.25f}});
+    const auto again = peaks.take();
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].max_ms == 0.25f);
+
+    PerfReport r;
+    r.renderer = "dx12";
+    r.frame_ms = {3.0f};
+    r.peaks = rows;
+    r.peak_frames = 600;
+    const auto lines = perf_report_lines(r);
+    const auto title = std::find(lines.begin(), lines.end(),
+                                 "slowest frame sections since the last dump, over 600 frames, ms (slowest / average in "
+                                 "the frames it ran in, frames it ran in):");
+    REQUIRE(title != lines.end());
+    REQUIRE(lines.end() - title >= 3);
+    CHECK(*(title + 1) == "  light shadow occluder: 2.000 / 2.000, 1");
+    CHECK(*(title + 2) == "  module record: 0.500 / 0.500, 600");
+}

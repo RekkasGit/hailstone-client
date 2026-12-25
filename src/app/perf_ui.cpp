@@ -145,6 +145,18 @@ std::vector<std::string> perf_report_lines(const PerfReport& r) {
     };
     rows("frame sections", r.sections);
     rows("GPU passes", r.gpu_sections);
+    const auto peaks = [&](const char* title, const std::vector<SectionPeaks::Row>& list, std::uint64_t counted) {
+        if (list.empty()) return;
+        line("%s since the last dump, over %llu frames, ms (slowest / average in the frames it ran in, frames it ran "
+             "in):",
+             title, static_cast<unsigned long long>(counted));
+        for (const auto& p : list)
+            line("  %s: %.3f / %.3f, %llu", p.name, static_cast<double>(p.max_ms),
+                 static_cast<double>(p.total_ms / static_cast<float>(std::max<std::uint64_t>(p.frames, 1))),
+                 static_cast<unsigned long long>(p.frames));
+    };
+    peaks("slowest frame sections", r.peaks, r.peak_frames);
+    peaks("slowest GPU passes", r.gpu_peaks, r.gpu_peak_frames);
     return lines;
 }
 
@@ -238,7 +250,7 @@ std::vector<std::string> memory_report_lines(const render::MemoryReport& m) {
     return lines;
 }
 
-std::vector<std::string> PerfUi::report(std::string renderer, std::string zone, std::size_t spawns) const {
+std::vector<std::string> PerfUi::report(std::string renderer, std::string zone, std::size_t spawns) {
     PerfReport r;
     r.renderer = std::move(renderer);
     r.zone = std::move(zone);
@@ -251,6 +263,10 @@ std::vector<std::string> PerfUi::report(std::string renderer, std::string zone, 
     r.sections = sections_.rows();
     r.gpu_sections = gpu_sections_.rows();
     r.section_frames = sections_.frames();
+    r.peak_frames = peaks_.frames();
+    r.peaks = peaks_.take();
+    r.gpu_peak_frames = gpu_peaks_.frames();
+    r.gpu_peaks = gpu_peaks_.take();
     return perf_report_lines(r);
 }
 
@@ -295,6 +311,31 @@ void SectionAverages::add_swap(Sections& sections, Allocations& bytes) {
     slot.sections.swap(sections);
     slot.bytes.swap(bytes);
     head_ = (head_ + 1) % frames_;
+}
+
+void SectionPeaks::add(const SectionAverages::Sections& sections) {
+    ++frames_;
+    for (const auto& [name, ms] : sections) {
+        Row& r = rows_[name];
+        r.name = name;
+        r.max_ms = std::max(r.max_ms, ms);
+        r.total_ms += ms;
+        ++r.frames;
+    }
+}
+
+std::vector<SectionPeaks::Row> SectionPeaks::take() {
+    std::vector<Row> out;
+    out.reserve(rows_.size());
+    for (auto& [name, r] : rows_) {
+        if (r.frames) out.push_back(r);
+        r = Row{name}; // kept, so the next count's frames allocate nothing for it
+    }
+    frames_ = 0;
+    std::sort(out.begin(), out.end(), [](const Row& a, const Row& b) {
+        return a.max_ms != b.max_ms ? a.max_ms > b.max_ms : std::string_view(a.name) < std::string_view(b.name);
+    });
+    return out;
 }
 
 std::vector<SectionAverages::Row> SectionAverages::rows() const {
@@ -421,6 +462,7 @@ void PerfUi::begin_frame() {
         if (!paused_) {
             frame_ms_[head_] = frame;
             phase_ms_[head_] = current_;
+            peaks_.add(taken_sections_);
             sections_.add_swap(taken_sections_, taken_bytes_);
             outcomes_[head_] = current_outcome_;
             head_ = (head_ + 1) % kFrames;
@@ -602,6 +644,7 @@ void PerfUi::draw(const PerfInputs& in) {
             gpu_taken_.clear();
             for (const auto& s : in.gpu->gpu_sections()) gpu_taken_.emplace_back(s.name, s.ms);
             gpu_no_bytes_.clear();
+            gpu_peaks_.add(gpu_taken_);
             gpu_sections_.add_swap(gpu_taken_, gpu_no_bytes_);
         }
     }

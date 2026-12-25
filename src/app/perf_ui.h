@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -108,6 +109,27 @@ private:
     std::size_t head_ = 0;       // next slot to write once full
 };
 
+// Each section's slowest frame since the last take (/debug_perfdump), its total and the frames it ran in, over every
+// frame meanwhile: a part that runs a frame now and then (a lamp cache's occluder, a look put up) shows though it fell
+// outside the 60 frames SectionAverages keeps. A name is in a frame's sections once (frame_sections::add adds up).
+// add() looks each up by address and allocates only for a name it has not seen.
+class SectionPeaks {
+public:
+    struct Row {
+        const char* name = nullptr;
+        float max_ms = 0.0f, total_ms = 0.0f;
+        std::uint64_t frames = 0; // the frames it ran in
+    };
+    void add(const SectionAverages::Sections& sections);
+    // The rows, slowest first, and the frames counted; then a new count starts (the names stay, at zero).
+    std::vector<Row> take();
+    std::uint64_t frames() const { return frames_; }
+
+private:
+    std::unordered_map<const char*, Row> rows_;
+    std::uint64_t frames_ = 0;
+};
+
 // The "Frame sections" table's selector: every row, or the rows of one kind (core/frame_sections.h kind_of: the
 // plugins', the scripts', the Lua UI's windows, or the client's own, every name without those prefixes).
 enum class SectionShow : std::uint8_t { All, Plugins, Scripts, LuaWindows, Client };
@@ -167,6 +189,9 @@ struct PerfReport {
     std::vector<PhaseTimes> phases;
     std::vector<SectionAverages::Row> sections, gpu_sections;
     std::size_t section_frames = 0;
+    // Since the last dump (SectionPeaks::take): each section's and GPU pass's slowest, over these many frames.
+    std::vector<SectionPeaks::Row> peaks, gpu_peaks;
+    std::uint64_t peak_frames = 0, gpu_peak_frames = 0;
 };
 // The lines: what was measured; the frame rate (average, 1% low: the slowest 1% of frames' rate, and the frame times'
 // median, p99 and slowest); each phase's average and slowest ("other": no phase's); then every section by average,
@@ -218,8 +243,9 @@ public:
     bool open() const { return open_; }
     // Each hitch (is_hitch) is logged with its phases (ui.perf_log_hitches).
     void set_log_hitches(bool on) { log_hitches_ = on; }
-    // perf_report_lines of the history this window keeps (kept with the window closed too, unless paused).
-    std::vector<std::string> report(std::string renderer, std::string zone, std::size_t spawns) const;
+    // perf_report_lines of the history this window keeps (kept with the window closed too, unless paused), with each
+    // section's slowest since the last report, whose count starts again.
+    std::vector<std::string> report(std::string renderer, std::string zone, std::size_t spawns);
     bool log_hitches() const { return log_hitches_; }
 
 private:
@@ -246,6 +272,7 @@ private:
     std::array<render::FrameOutcome, kFrames> outcomes_{};
     PhaseTimes current_{};
     SectionAverages sections_;
+    SectionPeaks peaks_, gpu_peaks_; // since the last report
     SectionAverages::Sections taken_sections_; // the frame's sections, their storage recycled (add_swap)
     SectionAverages::Allocations taken_bytes_;
     // The GPU's passes (VkContext::gpu_sections, timed while the window is open), each frame read back once.
