@@ -6,7 +6,7 @@ function(hailstone_dx12_shaders target)
   hailstone_spirv_cross(cross cross_dependency)
   set(dir "${PROJECT_BINARY_DIR}/generated/dx12")
   set(passes rhi_reverse rhi_reverse_ms ao post temporal_camera clouds cloud_noise sky_lut atmosphere atmosphere_vs bloom_down bloom_up smaa_blend fsr_easu fsr_rcas taa_camera target_ring_conventional target_ring_vs
-              flora_portable flora_vs lawn_portable lawn_vs hud_cache)
+              flora_portable flora_vs lawn_portable lawn_vs hud_cache clouds_masked cloud_mask)
   foreach(preset low medium high ultra)
     list(APPEND passes smaa_edges_${preset} smaa_weights_${preset})
   endforeach()
@@ -28,6 +28,9 @@ function(hailstone_dx12_shaders target)
   # The sky reads the scattering table as Vulkan's does (Vulkan's own atmosphere.frag / .vert and sky_lut.comp), and
   # marches its clouds over the whole image: no sky mask, so the clouds' variant without one.
   hailstone_compile_shader(clouds_unmasked.comp shaders/clouds.comp -DHAILSTONE_NO_CLOUD_MASK=1)
+  # Where the zone's depth pre-pass is drawn, the clouds only where sky shows, as Vulkan's: clouds.comp as it is
+  # (clouds_masked) over cloud_mask.comp's tiles, made from the module's conventional depth.
+  hailstone_compile_shader(cloud_mask_conventional.comp shaders/cloud_mask.comp -DHAILSTONE_CONVENTIONAL_DEPTH=1)
   # Direct3D 12 has no sun shaft passes of its own yet: its post pass marches the shafts itself.
   hailstone_compile_shader(post_march.frag shaders/post.frag -DHAILSTONE_SHAFT_MARCH=1)
   foreach(pass IN LISTS passes)
@@ -46,6 +49,12 @@ function(hailstone_dx12_shaders target)
           -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Space.cmake")
     elseif(pass STREQUAL "clouds")
       set(input "${HAILSTONE_SHADER_OUT}/clouds_unmasked.comp.spv")
+      set(profile cs_5_0)
+    elseif(pass STREQUAL "clouds_masked")
+      set(input "${HAILSTONE_SHADER_OUT}/clouds.comp.spv")
+      set(profile cs_5_0)
+    elseif(pass STREQUAL "cloud_mask")
+      set(input "${HAILSTONE_SHADER_OUT}/cloud_mask_conventional.comp.spv")
       set(profile cs_5_0)
     elseif(pass MATCHES "^cloud")
       set(input "${HAILSTONE_SHADER_OUT}/${pass}.comp.spv")
@@ -189,18 +198,42 @@ function(hailstone_dx12_shaders target)
       "zone_additive${samples} zone_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_1=${samples}"
       "zone_depth${samples} zone_depth_portable.frag ps_5_1 ${coverage} /DSPIRV_CROSS_CONSTANT_ID_1=${samples}")
   endforeach()
+  # The name plates' text (render/d3d12/backend.cpp, Pipelines::plate): the Vulkan renderer's plate_depth.vert and
+  # plate_depth.frag, the latter with the module's conventional scene depth, single- or multisampled. Their descriptor
+  # sets become register spaces (shader model 5.1), which the module's root signature gives them beside its own.
+  hailstone_compile_shader(plate_depth_conventional.frag shaders/plate_depth.frag -DHAILSTONE_CONVENTIONAL_DEPTH=1)
+  hailstone_compile_shader(plate_depth_conventional_ms.frag shaders/plate_depth.frag -DHAILSTONE_CONVENTIONAL_DEPTH=1
+                           -DHAILSTONE_MSAA_DEPTH=1)
+  list(APPEND actor_entries "plate_vs plate_depth.vert vs_5_1" "plate_ps plate_depth_conventional.frag ps_5_1"
+       "plate_ms_ps plate_depth_conventional_ms.frag ps_5_1")
+  # The zone's shaders through DXC where it is found (HAILSTONE_DXC: the Windows SDK's, or a native build on the
+  # machine that builds, which signs its output too): translated at shader model 6.0 and compiled to DXIL, every zone
+  # pipeline's shaders together (Direct3D 12 takes no pipeline that mixes DXBC and DXIL), under the same names
+  # (dxbc_zone_*), so the module's code is the same; it then asks for shader model 6.0 (HAILSTONE_ZONE_DXIL). FXC's
+  # code for zone.frag's heaviest paths took twice Vulkan's GPU time (docs/todo.md). SPIRV-Cross shifts literal ones
+  # (Wambig-lit-shift), as it means to.
+  if(HAILSTONE_DXC)
+    target_compile_definitions(${target} PRIVATE HAILSTONE_ZONE_DXIL=1)
+  endif()
   set(translated)
   foreach(entry IN LISTS actor_entries)
     string(STRIP "${entry}" entry)
     string(REPLACE " " ";" entry "${entry}")
     list(POP_FRONT entry pass stage profile)
     string(REPLACE "." "_" translation "${stage}")
+    set(model 51)
+    set(dxil OFF)
+    if(HAILSTONE_DXC AND pass MATCHES "^zone_")
+      set(dxil ON)
+      set(model 60)
+      string(APPEND translation "_sm6")
+    endif()
     set(source "${dir}/${translation}.hlsl")
     if(NOT translation IN_LIST translated)
       list(APPEND translated "${translation}")
       add_custom_command(OUTPUT "${source}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
-        COMMAND "${cross}" "${HAILSTONE_SHADER_OUT}/${stage}.spv" --hlsl --shader-model 51
+        COMMAND "${cross}" "${HAILSTONE_SHADER_OUT}/${stage}.spv" --hlsl --shader-model ${model}
                 --force-zero-initialized-variables --output "${source}"
         COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${source}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Warnings.cmake"
         DEPENDS "${HAILSTONE_SHADER_OUT}/${stage}.spv" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Warnings.cmake"
@@ -209,11 +242,23 @@ function(hailstone_dx12_shaders target)
         VERBATIM)
     endif()
     set(output "${dir}/${pass}.h")
-    add_custom_command(OUTPUT "${output}"
-      COMMAND "${HAILSTONE_FXC}" /nologo /T ${profile} /E main /O3 ${entry} /Vn dxbc_${pass} /Fh "${output}" "${source}"
-      DEPENDS "${source}" "${HAILSTONE_FXC}"
-      COMMENT "Converting ${pass} to Direct3D bytecode"
-      VERBATIM)
+    if(dxil)
+      string(REPLACE "_5_1" "_6_0" profile "${profile}")
+      string(REPLACE "/D" "-D" defines "${entry}")
+      add_custom_command(OUTPUT "${output}"
+        COMMAND "${HAILSTONE_DXC}" -nologo -T ${profile} -E main -O3 -Wno-ambig-lit-shift ${defines}
+                -Vn dxbc_${pass} -Fh "${output}" "${source}"
+        DEPENDS "${source}" "${HAILSTONE_DXC}"
+        COMMENT "Converting ${pass} to DXIL"
+        VERBATIM)
+    else()
+      add_custom_command(OUTPUT "${output}"
+        COMMAND "${HAILSTONE_FXC}" /nologo /T ${profile} /E main /O3 ${entry} /Vn dxbc_${pass} /Fh "${output}"
+                "${source}"
+        DEPENDS "${source}" "${HAILSTONE_FXC}"
+        COMMENT "Converting ${pass} to Direct3D bytecode"
+        VERBATIM)
+    endif()
     target_sources(${target} PRIVATE "${output}")
   endforeach()
   # The scene's own shaders: output, profile, entry point, then options. Water, fire and spells are long noise and march

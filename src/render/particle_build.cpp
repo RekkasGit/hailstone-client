@@ -53,11 +53,7 @@ bool scatters_light(std::string_view texture) {
 } // namespace
 
 std::uint32_t grown_particle_vertices(std::uint32_t capacity, std::uint32_t needed) {
-    if (capacity >= needed) return capacity;
-    std::uint32_t grown = std::max(capacity, kFirstParticleVertices);
-    while (grown < needed && grown < ParticleStreamBuilder::kMaxVertices)
-        grown = std::min(grown * 2, ParticleStreamBuilder::kMaxVertices);
-    return grown;
+    return rhi::grown_vertices(capacity, needed, ParticleStreamBuilder::kMaxVertices);
 }
 
 // The modern light on a puff of smoke or dust at `p`, as the objects' shading (shaders/object.frag) without a normal:

@@ -309,6 +309,7 @@ public:
     // gpu_sections_serial counts the frames read, so a reader adds each one once.
     // A connected profiler (core/profile.h) asks for it too.
     void set_gpu_timing(bool on) { gpu_timing_ = (on || core::profile::connected()) && timestamp_capable(); }
+    bool gpu_timing() const { return gpu_timing_; }
     bool timestamp_capable() const { return timestamp_period_ns_ > 0.0f && !gpu_queries_failed_; }
     virtual void gpu_mark(const FrameInfo& frame, const char* name);
     // Opens the capture tools' label of the pass whose gpu_mark has the same `name` (render/debug_labels.h), on the
@@ -498,6 +499,10 @@ public:
     // Each memory heap's use and budget as the allocator sees them (VMA's heap budgets), for the performance window.
     using HeapUse = render::HeapUse;
     virtual std::vector<HeapUse> heap_use() const;
+    // heap_use, and the parts /debug_perfdump compares with a renderer module's (rhi::Memory): the sun's and the lamps'
+    // shadow maps, the opaque scene's copies, and what VMA's blocks on the card hold against what lies in them.
+    // Virtual, as heap_use: the engine reaches the Vulkan module's VkContext only through its table.
+    virtual MemoryReport memory_report() const;
     std::uint64_t texture_allowance(bool actors, std::uint64_t resident);
 
     // The pipeline cache every pipeline is made with: read from cache/pipelines.bin when the device is made and
