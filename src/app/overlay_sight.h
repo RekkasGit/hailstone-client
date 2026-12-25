@@ -3,8 +3,8 @@
 // Whether a name plate or a chat bubble over a head is in sight of the camera, kept between frames
 // (ClientApp::visible_head): a ray against the zone's collision (world_line_of_sight) is cast again only when the
 // camera or the head has moved a quarter of a unit, a tenth of a second has passed, or the spawn or the collision
-// changed. Name plates use it with a renderer module, which gives them no depth to test against; chat bubbles with
-// either renderer.
+// changed. Name plates use it with a renderer module that does not test them against its scene depth
+// (rhi::kDepthTestsPlates, which the Direct3D 12 module does, app/nameplate_module.h); chat bubbles with any renderer.
 //
 // The rays cast in a frame are capped (OverlaySightBudget): every plate in view was cast in the same frame, so they all
 // fell due together (the camera moved a quarter of a unit) and were cast again together, a crowd's worth in one frame

@@ -189,6 +189,14 @@ function(hailstone_dx12_shaders target)
       "zone_additive${samples} zone_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_1=${samples}"
       "zone_depth${samples} zone_depth_portable.frag ps_5_1 ${coverage} /DSPIRV_CROSS_CONSTANT_ID_1=${samples}")
   endforeach()
+  # The name plates' text (render/d3d12/backend.cpp, Pipelines::plate): the Vulkan renderer's plate_depth.vert and
+  # plate_depth.frag, the latter with the module's conventional scene depth, single- or multisampled. Their descriptor
+  # sets become register spaces (shader model 5.1), which the module's root signature gives them beside its own.
+  hailstone_compile_shader(plate_depth_conventional.frag shaders/plate_depth.frag -DHAILSTONE_CONVENTIONAL_DEPTH=1)
+  hailstone_compile_shader(plate_depth_conventional_ms.frag shaders/plate_depth.frag -DHAILSTONE_CONVENTIONAL_DEPTH=1
+                           -DHAILSTONE_MSAA_DEPTH=1)
+  list(APPEND actor_entries "plate_vs plate_depth.vert vs_5_1" "plate_ps plate_depth_conventional.frag ps_5_1"
+       "plate_ms_ps plate_depth_conventional_ms.frag ps_5_1")
   set(translated)
   foreach(entry IN LISTS actor_entries)
     string(STRIP "${entry}" entry)

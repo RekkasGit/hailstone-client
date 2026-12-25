@@ -689,6 +689,7 @@ bool Renderer::draws_zone() const { return (state_->backend.features & rhi::kDra
 bool Renderer::draws_objects() const { return (state_->backend.features & rhi::kDrawsObjects) != 0; }
 bool Renderer::draws_particles() const { return (state_->backend.features & rhi::kDrawsParticles) != 0; }
 bool Renderer::caches_hud() const { return (state_->backend.features & rhi::kCachesHud) != 0; }
+bool Renderer::depth_tests_plates() const { return (state_->backend.features & rhi::kDepthTestsPlates) != 0; }
 bool Renderer::shades_coarse() const {
     return state_->device && (state_->device->abilities & rhi::kShadesCoarse) != 0;
 }

@@ -105,6 +105,9 @@ T guarded(Error& error, T fallback, F&& call) noexcept {
 #include "dx12/screen_vs.h"
 #include "dx12/screen_ps.h"
 #include "dx12/screen_ms_ps.h"
+#include "dx12/plate_vs.h"
+#include "dx12/plate_ps.h"
+#include "dx12/plate_ms_ps.h"
 
 template <std::size_t N>
 constexpr D3D12_SHADER_BYTECODE code(const BYTE (&bytes)[N]) {
@@ -174,13 +177,18 @@ struct Pipelines {
     ScenePipelines classic, surface;
     Modes shadow;
     ComPtr<ID3D12PipelineState> post, ms_post;
+    // A name plate's text over the display, tested against the scene's depth (rhi::kPlateSurface): the Vulkan
+    // renderer's plate_depth.vert and plate_depth.frag, with a single-sampled scene depth and a multisampled one.
+    ComPtr<ID3D12PipelineState> plate, plate_ms;
 
     void create(ID3D12Device* device) {
         // b0: the draw transform and light. t0: its texture. b1: frame lighting and matrices.
         // t1..5 are the shadow, mirror, resolved colour, opaque depth and cloud shade; the atmosphere reads its
         // clouds at t2 (s2) and its scattering table at t3 and t4 (s3, s4).
+        // The name plates' shaders keep Vulkan's descriptor sets as register spaces: ImGui's image at t0 and its
+        // sampler at s0 space1; the scene's depth at t0 space2 (table 10) and the plate's block at b1 space2 (9).
         D3D12_DESCRIPTOR_RANGE textures[6]{};
-        D3D12_ROOT_PARAMETER params[9]{};
+        D3D12_ROOT_PARAMETER params[11]{};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         params[0].Constants = {0, 0, 32};
         // Water reprojects reflection rays with the same transform as its vertices.
@@ -201,17 +209,31 @@ struct Pipelines {
         params[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[6].DescriptorTable = {1, &material};
         params[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-        D3D12_STATIC_SAMPLER_DESC samplers[4]{};
-        for (UINT i = 0; i < 4; ++i) {
+        params[9].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[9].Constants = {1, 2, 12};
+        params[9].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        D3D12_DESCRIPTOR_RANGE plate_depth{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 2, 0};
+        params[10].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        params[10].DescriptorTable = {1, &plate_depth};
+        params[10].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        D3D12_STATIC_SAMPLER_DESC samplers[6]{};
+        for (UINT i = 0; i < 6; ++i) {
             auto& sampler = samplers[i];
-            sampler.ShaderRegister = i + 1;
-            sampler.Filter = i ? D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT : D3D12_FILTER_MIN_MAG_MIP_POINT;
+            sampler.ShaderRegister = i < 4 ? i + 1 : 0;
+            sampler.Filter = i && i < 5 ? D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT : D3D12_FILTER_MIN_MAG_MIP_POINT;
             sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
             sampler.MaxAnisotropy = 1;
             sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
             sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         }
-        D3D12_ROOT_SIGNATURE_DESC signature{9, params, 4, samplers,
+        // The plates' ImGui sampler (s0 space1) as the module's other overlays' (linear_sampler_), and the one beside
+        // their scene depth (s0 space2), which they only fetch.
+        samplers[4].RegisterSpace = 1;
+        samplers[4].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+        samplers[4].AddressU = samplers[4].AddressV = samplers[4].AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+        samplers[4].MaxLOD = D3D12_FLOAT32_MAX;
+        samplers[5].RegisterSpace = 2;
+        D3D12_ROOT_SIGNATURE_DESC signature{11, params, 6, samplers,
                                             D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         ComPtr<ID3DBlob> blob;
         check(D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr),
@@ -219,6 +241,23 @@ struct Pipelines {
         check(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root)),
               "create root signature");
 
+        {
+            // plate_depth.vert's inputs, ImGui's vertex (locations 0..2): its position, UV and colour.
+            static constexpr D3D12_INPUT_ELEMENT_DESC input[] = {
+                {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, x), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+                {"TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, u), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+                {"TEXCOORD", 2, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(Vertex, r), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+            };
+            auto desc = descriptor(code(dxbc_plate_vs));
+            desc.InputLayout = {input, 3};
+            desc.DSVFormat = DXGI_FORMAT_UNKNOWN;
+            desc.DepthStencilState.DepthEnable = FALSE;
+            desc.BlendState.RenderTarget[0].BlendEnable = TRUE;
+            desc.PS = code(dxbc_plate_ps);
+            check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&plate)), "create plate pipeline");
+            desc.PS = code(dxbc_plate_ms_ps);
+            check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&plate_ms)), "create plate pipeline");
+        }
         classic.counts = supported_samples(device, kColor);
         surface.counts = supported_samples(device, kHdr);
         create_modes(device, classic, false);
@@ -1066,6 +1105,9 @@ private:
     bool hud_painted_ = false;
     std::vector<Batch> hud_below_, hud_batches_, hud_above_;
     void prepare_hud(const Frame& frame);
+    // The name plates' pipeline for this frame's overlays (Pipelines::plate, plate_ms), set while they are drawn with the
+    // scene's depth bound (table 10); null draws a plate's text as any overlay.
+    ID3D12PipelineState* plate_pipeline_ = nullptr;
     bool overlay_list(const std::vector<Batch>& batches) const {
         return &batches == &overlays_ || &batches == &hud_below_ || &batches == &hud_batches_ ||
                &batches == &hud_above_;
@@ -2154,13 +2196,32 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
         transition(list(), result, D3D12_RESOURCE_STATE_RESOLVE_DEST, after);
         transition(list(), source, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, render);
     };
-    const auto overlay = [&] {
+    // `depth_state`: the scene depth's state now, left so. Name plates' text (rhi::kPlateSurface) reads it, as Vulkan's
+    // plates read the scene's depth over the display.
+    const auto overlay = [&](D3D12_RESOURCE_STATES depth_state) {
+        plate_pipeline_ = nullptr;
+        const bool plates = depth.image && std::any_of(overlays_.begin(), overlays_.end(), [](const Batch& b) {
+            return b.draw->blend == Blend::Overlay && b.draw->light[15] == kPlateSurface;
+        });
+        if (plates) {
+            if (depth_state != sampled) transition(list(), depth.image.Get(), depth_state, sampled);
+            plate_pipeline_ = (samples > 1 ? pipelines_.plate_ms : pipelines_.plate).Get();
+        }
+        const auto bind_depth = [&] {
+            if (plate_pipeline_) list()->SetGraphicsRootDescriptorTable(10, depth.sample);
+        };
+        const auto done = [&] {
+            if (plates && depth_state != sampled) transition(list(), depth.image.Get(), sampled, depth_state);
+            plate_pipeline_ = nullptr;
+        };
+        bind_depth();
         const auto& hud = frame.hud;
         if (hud.mode == kHudDirect) {
             if (overlays_.empty()) return;
             viewport(frame.width, frame.height);
             list()->OMSetRenderTargets(1, &slot.view, FALSE, nullptr);
             draw_batches(overlays_, pipelines_.classic.at(1));
+            done();
             return;
         }
         // The kept HUD (rhi::Hud): the world's live overlays, the HUD (painted into its image when it repaints, then
@@ -2187,10 +2248,12 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
             const struct { float unused[4]; } push{};
             filters_.draw(list(), HudComposite, slot.view, frame.width, frame.height, push, hud_.sample);
             restore_root(slot, sky_.volume ? sky_.reads[Shade] : null_color_);
+            bind_depth(); // the root signature set again: its tables with it
             viewport(frame.width, frame.height);
         }
         list()->OMSetRenderTargets(1, &slot.view, FALSE, nullptr);
         draw_batches(hud_above_, pipelines_.classic.at(1));
+        done();
     };
     if (!frame.effects) {
         viewport(width_, height_);
@@ -2200,7 +2263,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
         draw_batches(batches_, pipelines_.classic.at(samples));
         gpu_mark("scene draws");
         if (samples > 1) resolve(slot.color.Get(), render, render);
-        overlay();
+        overlay(depth_write);
         gpu_mark("UI");
         return;
     }
@@ -2378,8 +2441,8 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     dump_image("depth_scene_end", depth.image.Get(), depth_write);
     transition(list(), depth.image.Get(), depth_write, sampled);
     finish_scene(frame, slot, samples, depth.sample);
+    overlay(sampled); // the plates read the scene's depth as the post pass did
     transition(list(), depth.image.Get(), sampled, depth_write);
-    overlay();
     gpu_mark("UI");
 }
 
@@ -2389,6 +2452,7 @@ void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& mode
     const Batch* previous = nullptr;
     const Batch* material = nullptr;
     ID3D12PipelineState* bound = nullptr;
+    bool pushed = false; // b0 starts with a plate's push constants, not the transform
     const bool scene = &batches == &batches_ && phase == Phase::Scene;
     for (const auto& batch : batches) {
         const auto& item = *batch.draw;
@@ -2400,6 +2464,10 @@ void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& mode
         if (sky_.enabled && &batches == &batches_ &&
             (item.light[15] == 7.0f || (sky_.skyline && item.light[15] == 13.0f))) continue;
         auto* pipeline = modes[phase == Phase::Water ? kWater : static_cast<UINT>(item.blend)].Get();
+        // A name plate's text over the display: tested against the scene's depth the overlay bound (plate_pipeline_).
+        const bool plate = plate_pipeline_ && item.blend == Blend::Overlay && item.light[15] == kPlateSurface &&
+                           overlay_list(batches);
+        if (plate) pipeline = plate_pipeline_;
         if (phase == Phase::Scene && modes[kFire] && item.blend == Blend::Additive) {
             if (item.light[15] == 11.0f || item.light[15] == 27.0f) pipeline = modes[kFire].Get();
             if (item.light[15] == 12.0f) pipeline = modes[kSpell].Get();
@@ -2428,7 +2496,7 @@ void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& mode
         if (!previous || std::memcmp(&previous->clip, &batch.clip, sizeof(batch.clip)))
             cmd->RSSetScissorRects(1, &batch.clip);
         // Most zone batches share both the camera and the time-of-day lighting.
-        if (!previous || std::memcmp(previous->draw->transform, item.transform, sizeof(item.transform))) {
+        if (!previous || pushed || std::memcmp(previous->draw->transform, item.transform, sizeof(item.transform))) {
             // Only the visible scene is jittered. Leave the atlas, planar
             // projection and full-resolution UI in their own pixel grids.
             if (plan_.temporal && !shadow && &batches != &reflected_ && &batches != &reflected_flames_ &&
@@ -2442,8 +2510,17 @@ void Renderer::draw_batches(const std::vector<Batch>& batches, const Modes& mode
                 cmd->SetGraphicsRoot32BitConstants(0, 16, moved, 0);
             } else cmd->SetGraphicsRoot32BitConstants(0, 16, item.transform, 0);
         }
+        pushed = false;
         if (!shadow && (!previous || std::memcmp(previous->draw->light, item.light, sizeof(item.light))))
             cmd->SetGraphicsRoot32BitConstants(0, 16, item.light, 16);
+        if (plate) {
+            // plate_depth.vert's push constants, ImGui's scale and translate (the overlay's transform is its
+            // orthographic projection), over b0's first four; plate_depth.frag's Plate block from the light.
+            const float push[4]{item.transform[0], item.transform[5], item.transform[12], item.transform[13]};
+            cmd->SetGraphicsRoot32BitConstants(0, 4, push, 0);
+            cmd->SetGraphicsRoot32BitConstants(9, 12, item.light, 0);
+            pushed = true;
+        }
         cmd->DrawIndexedInstanced(batch.count, 1, item.first_index, item.vertex_offset, 0);
         previous = &batch;
     }
@@ -3049,7 +3126,7 @@ void destroy(Device* device) {
 
 constexpr Backend kBackend{kVersion, HAILSTONE_BUILD_VERSION, "dx12", create, destroy, Surface::Native,
                            kDrawsActors | kDrawsZone | kDrawsObjects | kKeepsShadows | kDrawsParticles | kCachesHud |
-                               kDrawsLampShadows};
+                               kDrawsLampShadows | kDepthTestsPlates};
 
 } // namespace
 } // namespace hailstone::render::d3d12

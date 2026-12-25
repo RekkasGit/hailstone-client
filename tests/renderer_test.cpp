@@ -57,6 +57,8 @@
 #include "render/zone_draw_plan.h"
 #include "render/device_status.h"
 #include "ui/imgui_renderer.h"
+#include "app/nameplate_module.h"
+#include "render/vk_context.h"
 #include "ui/texture_ids.h"
 #include "ui/ui_textures.h"
 
@@ -623,6 +625,105 @@ TEST_CASE("Portable renderer UI: Lua IDs survive device resets and retire only o
     CHECK_FALSE(ui::texture_id_live(replacement));
     CHECK(ui::texture_id_removals() == before + 2);
     CHECK(r.freed_textures.size() == 2);
+}
+
+TEST_CASE("Portable renderer UI: a name plate's text reaches the module marked with its depth, and only its text") {
+    Recorder r;
+    r.features |= kDepthTestsPlates;
+    auto renderer = r.open();
+    REQUIRE(renderer.depth_tests_plates());
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {320, 240};
+    io.DisplayFramebufferScale = {2, 2};
+    ui::ImGuiRenderer overlay(renderer);
+    ImGui::NewFrame();
+    auto* list = ImGui::GetForegroundDrawList();
+    auto layer = app::make_module_nameplates();
+    REQUIRE(layer->tests_depth());
+    layer->begin(render::FrameInfo{}, list, glm::vec4(10.0f, 20.0f, 300.0f, 200.0f), 1.0f, 1001.0f, 0.0);
+    app::NameplateText plate;
+    plate.pos = {100.0f, 50.0f};
+    plate.depth = 42.0f;
+    plate.name = "a gnoll";
+    REQUIRE(layer->draw(plate));
+    list->AddRectFilled({0, 0}, {8, 8}, IM_COL32_WHITE); // after the plate: an overlay as any
+    app::NameplateText walls = plate;
+    walls.through_walls = true; // never hidden by the scene: drawn plain
+    REQUIRE(layer->draw(walls));
+    ImGui::Render();
+    std::vector<Draw> draws;
+    overlay.append(*ImGui::GetDrawData(), draws);
+    std::size_t marked = 0, plain = 0;
+    for (const auto& d : draws) {
+        CHECK(d.blend == Blend::Overlay);
+        if (d.light[15] != kPlateSurface) {
+            ++plain;
+            CHECK(std::all_of(std::begin(d.light), std::end(d.light), [](float v) { return v == 0.0f; }));
+            continue;
+        }
+        ++marked;
+        // The view in framebuffer pixels, the reverse depth's terms, the plate's depth, the margin, the alpha behind.
+        CHECK(d.light[0] == 20.0f);
+        CHECK(d.light[1] == 40.0f);
+        CHECK(d.light[2] == 600.0f);
+        CHECK(d.light[3] == 400.0f);
+        CHECK(d.light[4] == doctest::Approx(1.0f / 1000.0f));
+        CHECK(d.light[5] == doctest::Approx(1001.0f / 1000.0f));
+        CHECK(d.light[6] == 42.0f);
+        CHECK(d.light[7] == 3.0f);
+        CHECK(d.light[8] == 0.0f);
+    }
+    CHECK(marked >= 1); // the plate's text
+    CHECK(plain >= 1);  // the rectangle and the plate seen through walls (one atlas, one clip: ImGui joins them)
+    // The marked draws come first, then the rest: the mark ends at the plate's reset.
+    const auto first_plain = std::find_if(draws.begin(), draws.end(), [](const Draw& d) { return d.light[15] != kPlateSurface; });
+    CHECK(std::all_of(first_plain, draws.end(), [](const Draw& d) { return d.light[15] != kPlateSurface; }));
+    REQUIRE(renderer.present(640, 480, draws, clear));
+}
+
+TEST_CASE("Portable renderer UI: a name plate's mark is known by its data when its callback is folded into the reset") {
+    // MSVC's release link (/OPT:ICF) makes ui::plate_depth_callback and the reset callback, both empty, one function:
+    // the mark then names the reset's address, and was taken for a reset.
+    Recorder r;
+    r.features |= kDepthTestsPlates;
+    auto renderer = r.open();
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {320, 240};
+    ui::ImGuiRenderer overlay(renderer);
+    const ImDrawCallback reset = ImGui::GetPlatformIO().DrawCallback_ResetRenderState;
+    REQUIRE(reset != nullptr);
+    ImGui::NewFrame();
+    auto* list = ImGui::GetForegroundDrawList();
+    ui::PlateDepth mark;
+    mark.light[6] = 42.0f;
+    mark.light[15] = kPlateSurface;
+    list->AddCallback(reset, &mark, sizeof(mark)); // the folded mark
+    list->AddText({10, 10}, IM_COL32_WHITE, "a gnoll");
+    list->AddCallback(reset, nullptr); // the reset itself, without data
+    list->AddRectFilled({0, 0}, {8, 8}, IM_COL32_WHITE, 0.0f); // a draw of its own after the reset
+    ImGui::Render();
+    std::vector<Draw> draws;
+    overlay.append(*ImGui::GetDrawData(), draws);
+    REQUIRE(draws.size() >= 2);
+    CHECK(draws.front().light[15] == kPlateSurface);
+    CHECK(draws.front().light[6] == 42.0f);
+    CHECK(draws.back().light[15] == 0.0f);
+    // A mark's data is the plate's alone: a callback's other data is not one.
+    ImDrawCmd other;
+    other.UserCallback = reset;
+    float light[17]{};
+    other.UserCallbackData = light;
+    other.UserCallbackDataSize = static_cast<int>(sizeof(light));
+    CHECK(!ui::is_plate_depth(other));
+    ImDrawCmd plate;
+    plate.UserCallback = reset;
+    plate.UserCallbackData = &mark;
+    plate.UserCallbackDataSize = static_cast<int>(sizeof(mark));
+    CHECK(ui::is_plate_depth(plate));
 }
 
 TEST_CASE("Portable renderer UI: stale images are skipped and registered alpha pages are updated and released") {

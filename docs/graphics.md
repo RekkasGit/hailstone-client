@@ -105,7 +105,7 @@ What it leaves out or does more simply:
 | Surfaces | The zone and the characters have Vulkan's: its materials, texture packs' maps and relief, water and lava, the zone's reflection; characters' armour maps, dye, Dye Boost and Armor Minimum Brightness; the world's objects and doors Vulkan's object.frag with the same build and plan (their texture packs' maps, wetness, the baked local light). Old-format ground reads its detail layers itself in both lightings, as Vulkan's (`render/ground_layers.h`, "Detail layers in the ground's own pixel") |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground (footprints, ripples: the client writes them, the module draws none) or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
-| UI | No 3D item previews. Nameplates are hidden by the cached line of sight, not by depth: a ray to each head, cast again when the camera or the head moves a quarter of a unit or a tenth of a second passes, at most 24 a frame (`app/overlay_sight.h`, frame section "nameplate line of sight") so a crowd's rays do not all fall in one frame. A ray passes over the zone's and the objects' triangles whose boxes miss it (the frame sections "line of sight: zone", "objects and doors", "moving parts"). The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
+| UI | No 3D item previews. Nameplates are hidden by the scene's depth pixel by pixel, with Vulkan's own `plate_depth` shaders (`rhi::kDepthTestsPlates`, "Name plates: hidden by geometry"). Chat bubbles over heads are hidden by the cached line of sight: a ray to each head, cast again when the camera or the head moves a quarter of a unit or a tenth of a second passes, at most 24 a frame (`app/overlay_sight.h`, frame section "nameplate line of sight") so a crowd's rays do not all fall in one frame. A ray passes over the zone's and the objects' triangles whose boxes miss it (the frame sections "line of sight: zone", "objects and doors", "moving parts"). The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
 | Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The module places its textures in shared 8 MiB heaps, each in the smallest free range that holds it (`render/heap_ranges.h`; a texture over half a heap committed on its own, as Vulkan's 8 MiB memory blocks, so that heaps empty once a crowd's textures go) and writes uploads into 32 MiB staging pages it reuses (as Vulkan's memory blocks), so a character's look, 10 to 30 textures, makes no allocation of its own for each (out of memory, the idle pages are let go before an allocation is tried again); the hitch log's "module uploads" is the time the module spends on them. The zone is culled on the CPU alone, without Vulkan's GPU visibility culling, and without texture streaming (every texture whole); characters animate at full rate however far (no animation detail by distance), and those wholly behind a wall are drawn (no depth tiles, `render/depth_tiles.h`). Back faces are culled per draw as with Vulkan (the zone's runs, the characters' and objects' parts) |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
@@ -4733,6 +4733,19 @@ The plates are a 2D overlay. Each name goes through a pipeline of ours (`app/nam
 `shaders/plate_depth.*`) that tests its pixels against the frame's scene depth (`VkContext::overlay_depth_view`):
 text behind a surface more than 3 units nearer than the plate's head is not drawn. This depth test is Hailstone's own
 rendering rule.
+
+The Direct3D 12 module runs the same shaders (`rhi::kDepthTestsPlates`, `app/nameplate_module.h`). A draw callback
+marks each name's text with its depth terms (`ui::plate_depth_callback`, `rhi::kPlateSurface`, whose light is the
+shader's `Plate` block). The module draws that text with `plate_depth.vert` and `plate_depth.frag`, translated by
+SPIRV-Cross, against its scene depth after the post pass:
+
+- the fragment shader is built for the module's conventional depth (`HAILSTONE_CONVENTIONAL_DEPTH`), and with MSAA for
+  its multisampled depth (`HAILSTONE_MSAA_DEPTH`, sample zero);
+- Vulkan's descriptor sets become register spaces, which the module's root signature gives the plates beside its own,
+  so no other root signature is bound among the overlays.
+
+A renderer module without it (Metal, OpenGL) hides a whole name by the cached line of sight to its head
+(`app/overlay_sight.h`), as the chat bubbles are with every renderer.
 
 - Walls, objects, doors and characters can occlude a name; a pole or wall edge hides only the covered pixels.
 - **Target Name Through Walls** (`display.target_plate_through_walls`, off by default) allows the target's name to

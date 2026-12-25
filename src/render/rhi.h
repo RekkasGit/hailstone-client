@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 36; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 37; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -679,6 +679,15 @@ inline constexpr std::uint32_t kKeepsShadows = 8;
 // The module keeps a shadow map for the zone's lights and draws the zone's casters into it (Effects::lamp_size,
 // Zone::lamp_faces); the zone's, characters' and objects' shaders read it.
 inline constexpr std::uint32_t kDrawsLampShadows = 64;
+// The module draws a name plate's text (an Overlay draw with light[15] kPlateSurface) testing each pixel against the
+// scene's depth, as the Vulkan renderer's name plates (app/nameplate_layer.h, shaders/plate_depth.frag): hidden
+// wherever the scene is nearer. Without it the host decides each plate's sight itself and gives plain overlays.
+inline constexpr std::uint32_t kDepthTestsPlates = 128;
+// A name plate's text (with kDepthTestsPlates), in Draw::light, which [0..11] is plate_depth.frag's Plate block as
+// it is: [0..3] the 3D view in the target's pixels (x, y, width, height), which the scene's depth covers; [4..5] its
+// depth terms, a scene depth d (conventional, 1 far) at view depth [5] / (1 - d + [4]); [6] the plate's view depth and
+// [7] how far it may lie behind a surface; [8] the alpha of its text where the scene is nearer (0: not drawn).
+inline constexpr float kPlateSurface = 40.0f;
 using Entry = const Backend* (*)() noexcept;
 static_assert(std::is_standard_layout_v<Backend> && std::is_standard_layout_v<Device>);
 static_assert(std::is_trivially_copyable_v<Frame> && std::is_trivially_copyable_v<Draw>);

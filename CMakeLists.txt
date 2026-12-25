@@ -720,6 +720,7 @@ add_library(hailstone_engine STATIC
   src/render/vk_context_io.cpp
   src/app/plate_test.cpp
   src/app/nameplate_layer.cpp
+  src/app/nameplate_module.cpp
   src/app/nameplate_canvas_context.cpp
   src/app/nameplate_canvas_painter.cpp
   src/app/nameplate_manager_settings.cpp

@@ -71,6 +71,8 @@ public:
     // The module keeps a shadow map for the zone's lights and draws the zone into it (rhi::kDrawsLampShadows,
     // rhi::Effects::lamp_size, rhi::Zone::lamp_faces).
     bool draws_lamp_shadows() const;
+    // The module tests a name plate's text against the scene's depth (rhi::kDepthTestsPlates, rhi::kPlateSurface).
+    bool depth_tests_plates() const;
     // Its lamp caches read back one at a time (rhi::LampRead; render/lamp_shadow_plan.h): ask before a present for cube
     // `cube`, `tag` to come back with it (the next present alone; the module takes it when no read is in flight); a
     // read the module gave back since the last take, its texels (the six faces, rows of `size` 16-bit unorm depths)
