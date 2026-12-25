@@ -15,6 +15,8 @@
 #include <lua.hpp>
 
 #include "app/update_install.h"
+#include "assets/client_scene.h"
+#include "assets/texture.h"
 #include "core/addon_source.h"
 #include "core/atomic_file.h"
 #include "core/binary_header.h"
@@ -318,6 +320,7 @@ std::string_view kind_folder(AddonKind kind) {
            : kind == AddonKind::Upscaler ? "upscalers"
            : kind == AddonKind::Hosted   ? "plugins" // and the host's folder: hosted_folder_text
            : kind == AddonKind::Animation ? "animations"
+           : kind == AddonKind::Scene    ? "select-scenes"
                                          : "ui-addons";
 }
 
@@ -353,6 +356,7 @@ std::string_view addon_kind_word(AddonKind kind) {
            : kind == AddonKind::Upscaler ? "upscaler"
            : kind == AddonKind::Hosted   ? "hosted"
            : kind == AddonKind::Animation ? "animation"
+           : kind == AddonKind::Scene    ? "scene"
                                          : "ui";
 }
 
@@ -387,6 +391,7 @@ std::optional<AddonKind> kind_of_word(std::string_view w) {
     if (w == "ui") return AddonKind::Ui;
     if (w == "hosted") return AddonKind::Hosted;
     if (w == "animation") return AddonKind::Animation;
+    if (w == "scene") return AddonKind::Scene;
     return std::nullopt;
 }
 
@@ -804,7 +809,14 @@ std::string taken_on_disk(const fs::path& data_dir, AddonKind kind, std::string_
     }
     // Nothing but add-ons is put in tools/ or upscalers/ (but the example provider a build from source puts there):
     // any folder or file of the name is in the way.
-    // animations/ holds the player's own packs too: a folder of the name is one of them.
+    // animations/ and select-scenes/ hold the player's own too: a folder of the name is one of them.
+    if (kind == AddonKind::Scene) {
+        // In any case: display.select_scene names it in any case.
+        for (const auto& e : fs::directory_iterator(folder.parent_path(), ec))
+            if (iequal(path_utf8(e.path().filename()), name))
+                return where + path_utf8(e.path().filename()) + " is there already";
+        return {};
+    }
     if (kind == AddonKind::Tool || kind == AddonKind::Upscaler || kind == AddonKind::Animation)
         return fs::exists(folder, ec) ? where + std::string(name) + " is there already" : std::string();
     // A plugin's folder that holds no library is only the settings a plugin left beside it (host->config_dir), as
@@ -839,11 +851,13 @@ std::string addon_name_taken(const fs::path& data_dir, const std::vector<Install
     if (!addon_name_ok(name)) return "\"" + std::string(name) + "\" is not a name an add-on can have";
     if (const InstalledAddon* a = find_addon(addons, name))
         return "the add-on \"" + a->name + "\" is installed already";
+    if (kind == AddonKind::Scene && !assets::select_scene_name_ok(name))
+        return "\"" + std::string(name) + "\" is not a name a scene can have: display.select_scene uses it";
     // A hosted add-on's folder is its host's: hosted_addon_problem looks there.
     if (kind == AddonKind::Hosted) return {};
     if (std::string why = taken_on_disk(data_dir, kind, name); !why.empty()) return why;
     if (kind == AddonKind::Tool || kind == AddonKind::Upscaler || kind == AddonKind::Ui ||
-        kind == AddonKind::Animation)
+        kind == AddonKind::Animation || kind == AddonKind::Scene)
         return {};
     // Nor a script and a compiled plugin of one name: their windows are told apart by kind
     // (plugin::UiBridge::owner_tag), but the player would not tell them apart.
@@ -919,7 +933,7 @@ bool addon_owns_folder(const fs::path& data_dir, std::string_view folder) {
     // One whose record does not read is still taken for an add-on's: the updater leaves it alone.
     for (const auto& u : reg.unreadable)
         for (AddonKind k : {AddonKind::Script, AddonKind::Plugin, AddonKind::Tool, AddonKind::Upscaler, AddonKind::Ui,
-                            AddonKind::Animation})
+                            AddonKind::Animation, AddonKind::Scene})
             if ((!u.kind || *u.kind == k) && iequal(std::string(kind_folder(k)) + "/" + u.name, folder)) return true;
     return false;
 }
@@ -1240,6 +1254,48 @@ std::optional<std::vector<AddonFile>> unpack_animation(const fs::path& data_dir,
     return write_unpacked(data_dir, m.name, zip, files, {}, error);
 }
 
+// A scene's package (docs/addons.md "Character select scenes"): at its top, scene.txt, the .glb models and .dds textures it
+// names, and its notices; nothing else, and no folders. Names are lower case, as the loader asks for them. The scene is
+// then loaded as character select loads it, so one with a missing or malformed file is refused here.
+std::optional<std::vector<AddonFile>> unpack_scene(const fs::path& data_dir, const AddonManifest& m, ZipReader& zip,
+                                                   std::string* error) {
+    auto fail = [&](std::string why) -> std::optional<std::vector<AddonFile>> {
+        if (error) *error = std::move(why);
+        return std::nullopt;
+    };
+    std::vector<const ZipEntry*> files;
+    std::map<std::string, std::string> seen;
+    std::uint64_t total = 0;
+    for (const auto& e : zip.entries()) {
+        if (e.is_directory()) continue;
+        if (files.size() >= kMaxFiles) return fail("the package holds too many files");
+        total += e.size;
+        if (total > kAddonMaxSceneBytes) return fail("the package is too large");
+        if (!net::is_safe_file_path_shape(e.name) || e.name.find('/') != std::string::npos)
+            return fail(e.name + ": a scene's files go at the top of its package");
+        if (!seen.emplace(lower(e.name), e.name).second) return fail(e.name + " is in the package twice");
+        const std::string ext = extension_of(e.name);
+        const bool notice = e.name == "LICENSE" || e.name == "NOTICE" || e.name == "NOTICE.md" ||
+                            e.name == "README.md" || e.name == "LICENSE.md";
+        const bool part = (e.name == "scene.txt" || ext == ".glb" || ext == ".dds") && lower(e.name) == e.name;
+        if (!notice && !part) return fail(e.name + ": expected scene.txt, .glb and .dds files in lower case, or a notice");
+        files.push_back(&e);
+    }
+    if (!seen.contains("scene.txt")) return fail("the package holds no scene.txt");
+    auto written = write_unpacked(data_dir, m.name, zip, files, {}, error);
+    if (!written) return std::nullopt;
+    const fs::path dir = addons_dir(data_dir) / "new" / rel(m.name);
+    try {
+        const assets::Zone zone = assets::load_client_scene(dir, assets::kSelectSceneZone);
+        for (const auto& [name, data] : zone.generated_files)
+            if (std::string why; !assets::decode_texture(data, {}, &why)) throw std::runtime_error(name + ": " + why);
+    } catch (const std::exception& e) {
+        remove_quietly(dir);
+        return fail(std::string("the scene does not load: ") + e.what());
+    }
+    return written;
+}
+
 // Why the library `name`, of header `h`, may not go in a folder that takes `managed` and/or `native` code ("" it may):
 // a hosted add-on's slot, a plugin's bundled folder. `where` names the folder ("hsmono's apps"). Native code comes only
 // in a package for one platform, and only for that platform.
@@ -1328,6 +1384,7 @@ std::optional<std::vector<AddonFile>> unpack_addon(const fs::path& data_dir, con
     if (m.kind == AddonKind::Upscaler) return unpack_upscaler(data_dir, m, zip, platform, error);
     if (m.kind == AddonKind::Ui) return unpack_ui(data_dir, m, zip, error);
     if (m.kind == AddonKind::Animation) return unpack_animation(data_dir, m, zip, error);
+    if (m.kind == AddonKind::Scene) return unpack_scene(data_dir, m, zip, error);
     if (m.kind == AddonKind::Hosted) return unpack_hosted(data_dir, m, zip, platform, error, staged);
     const bool script = m.kind == AddonKind::Script;
     const std::string top = std::string(script ? "scripts/" : "plugins/") + m.name + "/";

@@ -7,11 +7,13 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "assets/client_scene.h"
 #include "assets/gltf_mesh.h"
 #include "assets/texture.h"
 #include "assets/zone_fires.h"
+#include "core/config.h"
 #include "game/collision.h"
 #include "scratch_dir.h"
 
@@ -156,4 +158,66 @@ TEST_CASE("client scene: the character select scene that ships loads whole") {
             REQUIRE(map);
             CHECK(map->format != PixelFormat::BC5);
         }
+}
+
+TEST_CASE("client scene: display.select_scene picks a scene, and what shows when it is missing") {
+    ScratchDir dir("select_scenes");
+    for (const char* name : {"Harbour", "crypt", "original", "Hailstone", "bad name", "empty"})
+        std::filesystem::create_directories(dir.path() / name);
+    for (const char* name : {"Harbour", "crypt", "original", "Hailstone", "bad name"})
+        write_file(dir.path() / name / "scene.txt", "scene a.glb\n");
+    const auto names = select_scene_names(dir.path());
+    CHECK(names == std::vector<std::string>{"Harbour", "crypt"});
+    CHECK(select_scene_names(dir.path() / "none").empty());
+
+    CHECK(select_scene_choice("", names) == 0);
+    CHECK(select_scene_choice("hailstone", names) == 0);
+    CHECK(select_scene_choice("Original", names) == 1);
+    CHECK(select_scene_choice("harbour", names) == 2);
+    CHECK(select_scene_choice("gone", names) == -1);
+    for (int i = 0; i < 4; ++i) {
+        const auto value = select_scene_value(i, names);
+        REQUIRE(value);
+        CHECK(select_scene_choice(*value, names) == i);
+    }
+    CHECK_FALSE(select_scene_value(4, names));
+    CHECK_FALSE(select_scene_value(-1, names));
+
+    using Zones = std::vector<std::string>;
+    CHECK(select_scene_zones("", names, true, "clz") == Zones{"hailstone_select", "clz"});
+    CHECK(select_scene_zones("", names, false, "clz") == Zones{"clz"});
+    CHECK(select_scene_zones("original", names, true, "clz") == Zones{"clz"});
+    CHECK(select_scene_zones("Harbour", names, true, "clz") == Zones{"hailstone_select_harbour", "hailstone_select", "clz"});
+    CHECK(select_scene_zones("gone", names, true, "clz") == Zones{"hailstone_select", "clz"});
+
+    CHECK(select_scene_folder("hailstone_select_harbour", dir.path()) == dir.path() / "Harbour");
+    CHECK(select_scene_folder("hailstone_select", dir.path()).filename() == "select");
+    for (const char* zone : {"hailstone_select_gone", "hailstone_select_", "hailstone_select_../crypt", "hailstone_selection", "qeynos"})
+        CHECK(select_scene_folder(zone, dir.path()).empty());
+    CHECK(Config::is_shared_key("display.select_scene")); // no character's file is read at character select
+}
+
+TEST_CASE("client scene: a scene.txt cannot ask for a model without end") {
+    CHECK_FALSE(parse_client_scene("scene a.glb\nscene a.glb\n"));
+    ScratchDir dir("select_scene_heavy");
+    write_square(dir.path() / "floor.glb", "stone");
+    Mesh m;
+    m.front_ccw = true;
+    m.vertices.resize(3);
+    for (int i = 0; i < 3 * 4096; ++i) m.indices.push_back(static_cast<std::uint32_t>(i % 3));
+    Material mat;
+    mat.name = "stone";
+    mat.frames = {"stone.dds"};
+    m.materials = {mat};
+    m.parts = {{0, 3 * 4096, 0, true}};
+    const auto bytes = write_glb(m);
+    write_file(dir.path() / "rock.glb", {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    write_file(dir.path() / "stone.dds", "x");
+    std::string text = "scene floor.glb\n";
+    for (int i = 0; i < 2; ++i) text += "place rock.glb 0 0 0 1 0\n";
+    write_file(dir.path() / "scene.txt", text);
+    CHECK(load_client_scene(dir.path(), kSelectSceneZone).placements.size() == 2);
+    for (int i = 0; i < 2100; ++i) text += "place rock.glb 0 0 0 1 0\n";
+    write_file(dir.path() / "scene.txt", text);
+    CHECK_THROWS_WITH(load_client_scene(dir.path(), kSelectSceneZone), "the scene has too many triangles");
 }

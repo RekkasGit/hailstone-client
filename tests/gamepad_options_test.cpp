@@ -312,6 +312,24 @@ TEST_CASE("UI packs (gamepad): Options > Display steps the animation pack, from 
     CHECK(f.no_errors());
 }
 
+TEST_CASE("UI packs (gamepad): Options > Display steps the character select scene") {
+    PackFixture f({{"options.section", "Display"}});
+    f.options = {{"select_scene", -1}};
+    f.choices = {{"select_scene", {"Hailstone", "Original", "harbour"}}};
+    auto& s = *f.s;
+    s.api.show("OptionsWindow", true);
+    s.frames(3);
+    REQUIRE(f.no_errors());
+    f.wheel(-20); // (the last rows)
+    CHECK(f.drew("Character select scene"));
+    CHECK(f.drew("Missing: Hailstone")); // an add-on's, removed since
+    f.click_row("setting:select_scene");
+    CHECK(f.options["select_scene"] == 1);
+    s.frames(2);
+    CHECK(f.drew("Original"));
+    CHECK(f.no_errors());
+}
+
 TEST_CASE("UI packs (gamepad): Options > Interface opens the colour picker on a target ring colour") {
     PackFixture f({{"options.section", "Interface"}});
     f.options = {{"target_ring_color_0", 0x808080}, {"target_ring_color_6", 0xff0000}};

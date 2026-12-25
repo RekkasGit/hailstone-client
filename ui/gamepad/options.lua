@@ -156,6 +156,13 @@ local function animationPackRow()
   return x
 end
 
+-- The scene behind character select (display.select_scene): Hailstone's, the original's, then each of select-scenes/.
+local function selectSceneRow()
+  local x = optionRow("Character select scene", "select_scene", API.settings.OptionChoices("select_scene"))
+  if x and API.settings.Option("select_scene") == -1 then x[2] = "Missing: Hailstone" end
+  return x
+end
+
 -- A switch shown inverted: On while the option is 0 (SyncGeneralPage's TradeskillWnd CtrlBypass box, as Modern's).
 local function invertedRow(label, name)
   local v = API.settings.Option(name)
@@ -1063,7 +1070,8 @@ local PAGES = {
       -- the texture pack (display.texture_folder, from the next start): Off, then each folder of textures/
       optionRow("Texture pack (next start)", "texture_pack", API.settings.OptionChoices("texture_pack")),
       textureStudioRow(),
-      animationPackRow()
+      animationPackRow(),
+      selectSceneRow()
     )
     -- table.pack counts the nil rows (options this client lacks) too, so none past them is dropped.
     for i = 1, list.n do if list[i] then rows[#rows + 1] = list[i] end end
