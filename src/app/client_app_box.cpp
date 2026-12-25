@@ -69,7 +69,6 @@ std::string join(const std::vector<std::string>& list) {
 } // namespace
 
 void ClientApp::start_box_set() {
-    drop_login_scene();
     ui::BoxSetsView& b = login_view_.box;
     const BoxSet* chosen = ui::selected_box_set(login_view_);
     if (!chosen || login_view_.box_launching || login_view_.busy) return;
@@ -81,6 +80,7 @@ void ClientApp::start_box_set() {
     const BoxSet set = *chosen; // (storing the settings reads the profiles again)
     auto saved = ui::store_login_settings(login_view_, config_);
     if (!saved) return; // the status says why
+    drop_login_scene(); // only now: a press that starts nothing leaves the scene up
     config_.save(config_path_);
     box_server_id_ = saved->id;
     box_dir_ = box_status_dir(saved->id);
