@@ -205,6 +205,7 @@ public:
         bool server = false;    // in the server's scripts/ folder
         std::uint32_t caps = 0; // 0: it may not run now
         std::string why;        // when caps is 0
+        bool off = false;       // the player switched it off in Add-ons
     };
     std::vector<Found> found() const;
     // found() in two steps, so the Scripts window lists on the reader thread (core/file_writer.h): the job lists the

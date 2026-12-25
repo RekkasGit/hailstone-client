@@ -149,6 +149,7 @@ choice; a removal and a fresh install start on. A manual add-on (one the player 
   does not start by any route (autorun, `scripts.autoload`, `/lua run`, the Scripts window, the hs API), and says so:
   "it is switched off in Add-ons". An ordinary script that is on and becomes autoload in an update starts off, because
   its switch becomes `enabled`; the player switches it on again in My add-ons.
+- **The Scripts window** does not list a script that is off, of either kind; its Autorun is kept.
 - **A plugin** is not loaded by the rules or by `/plugin load` while it is off. Loaded when it is switched off, it is
   unloaded at once.
 - **A tool** cannot be started while it is off: its Start is not offered, and the start itself refuses it, whichever

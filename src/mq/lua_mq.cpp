@@ -3243,7 +3243,8 @@ std::vector<ScriptHost::Found> ScriptHost::found_from(const std::vector<Listed>&
         f.name = l.name;
         f.entry = l.entry;
         f.server = l.server;
-        if (m.held_off(l.entry)) {
+        f.off = m.held_off(l.entry);
+        if (f.off) {
             f.why = std::string(kAddonSwitchedOffWhy);
         } else if (!m.env.policy) {
             f.why = "scripts are off";

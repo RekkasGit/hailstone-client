@@ -1026,6 +1026,8 @@ paused, ended, error):
   otherwise). Stored in the character's `scripts.ini`
   (`[Autorun] name = 1`, in `servers/<profile>/characters/<world>/<name>/`; docs/layout.md).
 - A script the rules do not allow is greyed, with the reason in its tooltip.
+- A script the player switched off in Add-ons (docs/addons.md) is not listed. Its Autorun is kept for when it is switched
+  on again.
 - The server's own scripts show Stop and Pause greyed: the player cannot stop them.
 
 Scripts keep running through a zone change, and compiled plugins stay loaded: the zone-in's rules hold until the

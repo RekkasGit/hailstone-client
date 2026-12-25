@@ -3,6 +3,7 @@
 
 #include <cstdlib>
 
+#include "core/addon_switch.h"
 #include "core/frame_sections.h"
 #include "platform/credentials.h"
 #include "ui_pack_session.h"
@@ -3257,6 +3258,15 @@ TEST_CASE("UI packs: the Lua Scripts window and hs.Scripts*: list, run, pause, s
                 "local l = hs.Scripts(true); assert(l[2].autorun and not l[1].autorun)");
             CHECK(scripts.autorun("other"));
             CHECK(fs::exists(dir / "chars" / "scripts.ini"));
+            // Switched off in Add-ons: not listed; its Autorun is kept for the way back.
+            AddonSwitches off;
+            off.set_off(AddonKind::Script, "loop", true);
+            off.set_off(AddonKind::Script, "other", true);
+            scripts.set_addon_switches(as_off_test(off));
+            run("assert(#hs.Scripts(true) == 0)");
+            s.frames(2);
+            scripts.set_addon_switches(as_off_test({}));
+            run("local l = hs.Scripts(true); assert(#l == 2 and l[2].autorun)");
             s.frames(2);
             CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
             run("hs.ShowWindow('ScriptsWnd', false)");
