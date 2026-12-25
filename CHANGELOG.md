@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Character select and creation have a scene of Hailstone's own: a terrace in the mountains at dusk, across a gorge from Hailstone Keep. It ships with the client and replaces the one from your EverQuest folder. For the old one, pick Original as the character select scene in Options, or under More options on the login screen.
+- Add-ons can bring other scenes for character select. Install one from Add-ons, then pick it as the character select scene in Options. Making one: docs/addons.md, "Character select scenes".
 - Spell Info: on a multiclass server, the window also shows the level, skill and mana cost of spells from your other classes, with the same level as the spell book.
 - Add-ons: a script, plugin or upscaler you put in by hand now has a Remove button too. It asks first, and then deletes the file or folder for good.
 - Add-ons can have a title (`title` in the manifest, `--title` in make_addon.py): the name players see, shown beside the short name, as "Loot Helper (autoloot)". The short name stays the identity; the Modern pack's list shows the title alone, with the short name in the tooltip and the details.
@@ -20,6 +22,10 @@
 - Direct3D 12 (experimental): a lamp coming into range no longer makes one long frame, as with Vulkan: its shadow is drawn over three frames and fades in two frames later.
 - Direct3D 12 (experimental): less video memory, as with Vulkan. The sun's shadows take half (16-bit depth); indoor zones without water no longer hold memory for the sun's shadows or the water's copy of the scene (about 95 MB at 2560 x 1440); and the memory a crowd's textures needed goes back once the crowd is gone (in Befallen after Freeport's temple, 232 MB were held unused).
 - Direct3D 12 (experimental): the performance window's Memory section now shows the graphics card's memory with Direct3D 12 too, and both renderers list what they hold (shadow maps, the scene's copies, memory kept but unused). `/debug_perfdump` adds these, and whether the zone is lit as outdoors, has water and needs the sun's shadow map, and now writes its report to a file of its own in the `debug` folder instead of the log.
+- OpenGL (experimental), the browser build and Direct3D 12 (experimental): the sun's rays no longer sparkle over trees, walls and everything else they cross.
+- Rain and snow, with modern lighting: drops end at the characters they fall on, are faint in front of them and fade out close to the camera, so they no longer flash across you and the people round you.
+- Options has a Font Size (75 % to 200 %) that makes the text in every window larger or smaller at once, the browser build included. UI Scale still sizes the windows too.
+- Changing Minimum Text Size while playing now resizes all text at once, not only after a restart.
 - Scripts and macros: `${Spell[...].Category}` gives the category's name ("Heals", "Disciplines"), as in MacroQuest, instead of its number; `CategoryID` gives the number. E3Next's **Add from catalog** lists spells, discs and AAs by their categories' names again, and its checks on heal and discipline categories work.
 - Grass shimmers much less as it moves in the wind, most of all with the Cinematic rendering preset and SMAA. Under Cinematic it is also less dark.
 - The Ultra graphics preset now turns on the classic zone improvements below (from the next zone you load). To keep one off, set it to 0 in hailstone.ini.

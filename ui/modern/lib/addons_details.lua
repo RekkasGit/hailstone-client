@@ -41,7 +41,8 @@ local HOSTED_WARNING = "A hosted add-on is code its host plugin runs: it does wh
   .. "Hailstone, and can do anything on your computer the plugin can. Install only add-ons you trust."
 local UI_WARNING = "A UI pack can call host interface, account and game actions. Install only interfaces you trust."
 local ANIMATION_TEXT = "An animation pack is clips, not code. Pick it in Options, as the animation pack."
-local NO_PERM = { tool = true, upscaler = true, ui = true, hosted = true, animation = true }
+local SCENE_TEXT = "A scene is models and textures, not code. Pick it in Options, as the character select scene."
+local NO_PERM = { tool = true, upscaler = true, ui = true, hosted = true, animation = true, scene = true }
 local NO_PERMS_TEXT = "It asks for no game permissions, but runs with your rights on this computer."
 local NOT_SIGNED = "Not signed"
 local NOT_SIGNED_NOTE = "Not signed: later versions come from whoever controls the repository."
@@ -55,7 +56,8 @@ local function kindWarning(kind)
   elseif kind == "upscaler" then return UPSCALER_WARNING
   elseif kind == "hosted" then return HOSTED_WARNING
   elseif kind == "ui" then return UI_WARNING
-  elseif kind == "animation" then return ANIMATION_TEXT end
+  elseif kind == "animation" then return ANIMATION_TEXT
+  elseif kind == "scene" then return SCENE_TEXT end
   return nil
 end
 

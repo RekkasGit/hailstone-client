@@ -1390,6 +1390,7 @@ BoxUi BoxLogin::box_ui(const net::box::UiSetup& u) {
     b.fonts.plate_size = u.plate_size;
     b.fonts.plate_bold = u.plate_bold;
     b.fonts.min_text_points = u.min_text_points;
+    b.fonts.text_scale = u.text_scale;
     b.width = u.width;
     b.height = u.height;
     return b;

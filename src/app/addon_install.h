@@ -134,8 +134,8 @@ std::vector<mq::ManagedScript> managed_addon_scripts(const std::filesystem::path
 // the one the add-on manager has always kept; every other kind's switch is `off` (switched_off).
 bool addon_managed(const InstalledAddon& addon);
 // The player's switch, for every installed add-on: on means it MAY run. A script does not start by itself because of
-// this (scripts.autoload and the autorun list still say when), and a plugin, upscaler, UI pack, animation pack or tool
-// does not load while it is off (docs/addons.md "Switches").
+// this (scripts.autoload and the autorun list still say when), and a plugin, upscaler, UI pack, animation pack, scene
+// or tool does not load while it is off (docs/addons.md "Switches").
 bool addon_enabled(const InstalledAddon& addon);
 // Sets the switch of the installed add-on `name` (any case) and writes installed.txt. False when there is none, or
 // installed.txt cannot be written.

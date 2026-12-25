@@ -265,6 +265,63 @@ TEST_CASE("addon_install: an animation pack installs into animations/, its key k
     CHECK_FALSE(addon_name_taken(dir.path(), {}, AddonKind::Animation, "mine").empty());
 }
 
+TEST_CASE("addon_install: a scene installs into select-scenes/ once it loads, and what its package may not hold") {
+    test::ScratchDir dir("addon_scene");
+    const auto manifest = [](const std::string& name) {
+        auto m = parse_addon_manifest("hailstone-addon 1\nname " + name + "\nkind scene\nversion 1.0.0\npackage any 1 " +
+                                      std::string(64, '0') + " p.zip\n");
+        REQUIRE(m);
+        return *m;
+    };
+    // The scene that ships, as an add-on's.
+    std::map<std::string, std::string> files;
+    for (const auto& e : fs::directory_iterator(fs::path(HAILSTONE_SOURCE_DIR) / "scenes/select"))
+        files[e.path().filename().string()] = read_file(e.path());
+    REQUIRE(files.contains("scene.txt"));
+    files["LICENSE"] = "fixture licence";
+    const auto m = manifest("Harbour");
+    std::string why;
+    auto unpacked = unpack(dir.path(), m, files, &why);
+    REQUIRE_MESSAGE(unpacked, why);
+    auto installed = record(m, *unpacked);
+    installed.caps = 0;
+    REQUIRE_MESSAGE(apply_addon(dir.path(), installed, &why), why);
+    CHECK(fs::is_regular_file(dir.path() / "select-scenes/Harbour/scene.txt"));
+    const auto registry = read_addon_registry(dir.path());
+    REQUIRE(registry.addons.size() == 1);
+    CHECK(registry.addons.front().kind == AddonKind::Scene);
+    CHECK(addon_owns_folder(dir.path(), "select-scenes/Harbour"));
+    CHECK_FALSE(addon_name_taken(dir.path(), {}, AddonKind::Scene, "harbour").empty());
+    CHECK_FALSE(addon_name_taken(dir.path(), {}, AddonKind::Scene, "Original").empty()); // the setting's own word
+    CHECK(addon_name_taken(dir.path(), {}, AddonKind::Scene, "crypt").empty());
+    REQUIRE_MESSAGE(remove_addon(dir.path(), "Harbour", &why), why);
+    CHECK_FALSE(fs::exists(dir.path() / "select-scenes/Harbour"));
+
+    const auto refused = [&](auto change) {
+        auto bad = files;
+        change(bad);
+        why.clear();
+        CHECK_FALSE(unpack(dir.path(), m, bad, &why));
+        CHECK_FALSE(why.empty());
+        CHECK_FALSE(fs::exists(dir.path() / "addons/new/Harbour"));
+    };
+    std::string texture, model;
+    for (const auto& [name, data] : files) {
+        if (name.ends_with(".dds")) texture = name;
+        if (name.ends_with(".glb")) model = name;
+    }
+    refused([](auto& f) { f.erase("scene.txt"); });
+    refused([](auto& f) { f["scene.txt"] = "scene\n"; });
+    refused([](auto& f) { f["init.lua"] = "return 1"; });
+    refused([](auto& f) { f["run.exe"] = "program"; });
+    refused([](auto& f) { f["more/rock.glb"] = "x"; });
+    refused([](auto& f) { f["Rock.glb"] = "x"; });
+    refused([&](auto& f) { f.erase(model); });
+    refused([&](auto& f) { f[model] = "not a model"; });
+    refused([&](auto& f) { f.erase(texture); });
+    refused([&](auto& f) { f[texture] = "not a texture"; });
+}
+
 TEST_CASE("addon_install: what an animation pack's package may not hold") {
     const auto keyed = parse_addon_manifest("hailstone-addon 1\nname moves\nkind animation\nversion 1.0.0\npack_key " +
                                             std::string(64, 'b') + "\npackage any 1 " + std::string(64, '0') + " p.zip\n");

@@ -5,7 +5,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/SpirvCross.cmake")
 function(hailstone_dx12_shaders target)
   hailstone_spirv_cross(cross cross_dependency)
   set(dir "${PROJECT_BINARY_DIR}/generated/dx12")
-  set(passes rhi_reverse rhi_reverse_ms ao post temporal_camera clouds cloud_noise sky_lut atmosphere atmosphere_vs bloom_down bloom_up smaa_blend fsr_easu fsr_rcas taa_camera target_ring_conventional target_ring_vs
+  set(passes rhi_reverse rhi_reverse_ms ao post sky_cover sun_shafts temporal_camera clouds cloud_noise sky_lut atmosphere atmosphere_vs bloom_down bloom_up smaa_blend fsr_easu fsr_rcas taa_camera target_ring_conventional target_ring_vs
               flora_portable flora_vs lawn_portable lawn_vs hud_cache clouds_masked cloud_mask)
   foreach(preset low medium high ultra)
     list(APPEND passes smaa_edges_${preset} smaa_weights_${preset})
@@ -31,8 +31,6 @@ function(hailstone_dx12_shaders target)
   # Where the zone's depth pre-pass is drawn, the clouds only where sky shows, as Vulkan's: clouds.comp as it is
   # (clouds_masked) over cloud_mask.comp's tiles, made from the module's conventional depth.
   hailstone_compile_shader(cloud_mask_conventional.comp shaders/cloud_mask.comp -DHAILSTONE_CONVENTIONAL_DEPTH=1)
-  # Direct3D 12 has no sun shaft passes of its own yet: its post pass marches the shafts itself.
-  hailstone_compile_shader(post_march.frag shaders/post.frag -DHAILSTONE_SHAFT_MARCH=1)
   foreach(pass IN LISTS passes)
     set(model 50)
     set(flatten)
@@ -42,9 +40,6 @@ function(hailstone_dx12_shaders target)
       # Cross gates integer gathers on SM 6.7. These shaders only use
       # GatherRed on the packed AO buffer, which FXC also accepts on 5.0.
       set(model 67)
-      if(pass STREQUAL "post")
-        set(input "${HAILSTONE_SHADER_OUT}/post_march.frag.spv")
-      endif()
       set(flatten COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${dir}/${pass}.hlsl"
           -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/D3D12Space.cmake")
     elseif(pass STREQUAL "clouds")

@@ -400,6 +400,25 @@ TEST_CASE("addon_manifest: an animation pack is portable data, with its sealed f
                                      &why));
 }
 
+TEST_CASE("addon_manifest: a character select scene is portable data") {
+    const std::string header = "hailstone-addon 1\nname harbour\nkind scene\nversion 1.0.0\n";
+    const std::string package = "package any 1 " + kHash + " harbour.zip\n";
+    for (const auto& extra : {std::string{}, std::string{"caps none\n"}}) {
+        std::string why;
+        const auto parsed = parse_addon_manifest(header + extra + package, &why);
+        REQUIRE_MESSAGE(parsed, why);
+        CHECK(parsed->kind == AddonKind::Scene);
+        CHECK(addon_package_to_install(*parsed, "windows-x64") != nullptr);
+    }
+    CHECK(addon_max_unpacked(AddonKind::Scene) == kAddonMaxSceneBytes);
+    for (const auto& suffix : {"caps read\n" + package, "package windows-x64 1 " + kHash + " harbour.zip\n",
+                               "pack_key " + std::string(64, 'a') + "\n" + package}) {
+        std::string why;
+        CHECK_FALSE(parse_addon_manifest(header + suffix, &why));
+        CHECK_FALSE(why.empty());
+    }
+}
+
 TEST_CASE("addon_manifest: the signature is the manifest's own key's") {
     const Keys k;
     std::string why;

@@ -1711,7 +1711,7 @@ do
   check(body ~= nil, "the AddonKind enum is in addon_manifest.h")
   local expected = {
     script = "accent", plugin = "xp", tool = "copper", upscaler = "pet", ui = "gold", hosted = "mana",
-    animation = "endurance",
+    animation = "endurance", scene = "silver",
   }
   local seen = 0
   for word in body:gmatch("%a+") do
@@ -1722,7 +1722,7 @@ do
     check(I.kindColor(kind) == palette[token], "the kind colour for " .. kind .. " is C." .. token)
     seen = seen + 1
   end
-  check(seen == 7, "all seven C++ kinds were checked, not " .. seen)
+  check(seen == 8, "all eight C++ kinds were checked, not " .. seen)
   check(I.kindColor("mystery") == palette.muted, "an unknown kind uses C.muted")
   local old = palette.gold
   palette.gold = { 0.9, 0.8, 0.7, 1 }
@@ -2175,6 +2175,7 @@ do
     { kind = "ui", prefix = "A UI pack can call", heading = false },
     { kind = "hosted", prefix = "A hosted add-on is code", heading = false },
     { kind = "animation", prefix = "An animation pack is clips", heading = false },
+    { kind = "scene", prefix = "A scene is models", heading = false },
   }
   for _, c in ipairs(cases) do
     reset()

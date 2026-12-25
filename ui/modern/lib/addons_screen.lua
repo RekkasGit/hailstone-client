@@ -83,15 +83,16 @@ local TEST_TABS = { store = "find", mine = "installed", updates = "updates" }
 local KINDS = {
   { "", "All kinds" }, { "script", "Scripts" }, { "plugin", "Plugins" }, { "tool", "Tools" },
   { "upscaler", "Upscalers" }, { "ui", "Interfaces" }, { "hosted", "Hosted" }, { "animation", "Animations" },
+  { "scene", "Scenes" },
 }
 local KIND_NAME = {
   script = "Script", plugin = "Plugin", tool = "Tool", upscaler = "Upscaler", ui = "Interface",
-  hosted = "Hosted add-on", animation = "Animation pack",
+  hosted = "Hosted add-on", animation = "Animation pack", scene = "Scene",
 }
 -- Kind colours as palette tokens, read from T.color when drawn (lib/palettes.lua; colour-vision modes included).
 local KIND_COLOR = {
   script = "accent", plugin = "xp", tool = "copper", upscaler = "pet", ui = "gold", hosted = "mana",
-  animation = "endurance",
+  animation = "endurance", scene = "silver",
 }
 local ARROW = "→" -- the UI fonts have U+2192 (other Modern labels, such as the hotbar manager's, draw it too)
 local READY_HEAD, ASK_HEAD, LOOK_HEAD = "Ready", "Asks for more, needs your OK", "Needs a look"

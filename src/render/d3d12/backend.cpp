@@ -1,6 +1,7 @@
 #include "render/rhi.h"
 #include "render/cloud_mask_choice.h"
 #include "render/heap_ranges.h"
+#include "render/sun_shafts.h"
 
 #include "platform/d3d12.h"
 

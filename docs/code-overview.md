@@ -20,6 +20,7 @@ Files named here are examples. Where this page disagrees with the code, fix the 
 | `cmake/` | Dependency fetching (`Dependencies.cmake`), shaders, build info, toolchains, Windows resources. |
 | `third_party/` | Sources vendored into the tree: Lua 5.5, AMD FSR 1 and the AMD FSR 3.1 upscaler's shaders. Everything else is fetched by CMake. |
 | `flora/` | Plain-text grass and plant tables per zone or zone group (docs/graphics.md). |
+| `scenes/` | Hailstone's own 3D scenes: the one behind character select, made by `tools/gen_select_scene.py` (docs/graphics.md). |
 | `docs/` | Design, protocol, format and mechanics documents; the source of this wiki. |
 | `icons/`, `pictures/` | Hailstone's own icon and pictures. No game art is ever in the repository. |
 

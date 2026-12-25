@@ -2,6 +2,7 @@
 // frame settings (window mode, resolution, vertical sync, frame caps, field of view, UI scale).
 
 #include "app/client_app_internal.h"
+#include "ui/text_floor.h"
 #include <algorithm>
 #include <limits>
 #include "app/connection_settings.h"
@@ -13,6 +14,7 @@
 #include "platform/child_processes.h"
 #include "platform/executable_path.h"
 #include "assets/animation_packs.h"
+#include "assets/client_scene.h"
 #include "assets/mesh_tangents.h"
 #include "audio/individual_sounds.h"
 #include "core/ascii_case.h"
@@ -135,6 +137,12 @@ std::vector<std::string> ClientApp::animation_pack_choices() const {
     std::vector<std::string> names;
     for (auto& p : assets::animation_pack_names(platform::animations_dir()))
         if (!addon_switches_.off(AddonKind::Animation, p)) names.push_back(std::move(p));
+    return names;
+}
+
+std::vector<std::string> ClientApp::select_scene_choices() const {
+    auto names = assets::select_scene_names(platform::select_scenes_dir());
+    std::erase_if(names, [&](const std::string& name) { return addon_switches_.off(AddonKind::Scene, name); });
     return names;
 }
 
@@ -440,6 +448,11 @@ void ClientApp::apply_font_face() {
     ui_.set_font_face(files.regular, files.bold);
 }
 
+void ClientApp::apply_font_size() {
+    const int percent = ui::clamp_font_size_percent(config_.get_int("ui.font_size", ui::kFontSizeDefault));
+    ui_.set_text_scale(static_cast<float>(percent) / 100.0f);
+}
+
 void ClientApp::apply_accessibility() {
     game::set_accessibility(accessibility_);
     ui_.set_min_text_size(static_cast<float>(accessibility_.min_text_size));
@@ -541,6 +554,11 @@ std::vector<std::string> ClientApp::option_choices(std::string_view name) const 
     if (name == "animation_pack") {
         out.push_back("Off");
         for (auto& p : animation_pack_choices()) out.push_back(std::move(p));
+    }
+    // The scene behind character select (display.select_scene): Hailstone's, the original's, then each of select-scenes/.
+    if (name == "select_scene") {
+        out = {"Hailstone", "Original"};
+        for (auto& p : select_scene_choices()) out.push_back(std::move(p));
     }
     // The Options window's font list (EnumerateSystemFonts): "Default" (the Arial-class font), then every family.
     if (name == "font_face") {
@@ -666,6 +684,7 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
             if (game::same_no_case(choices[i], sound)) return static_cast<int>(i);
         return -1;
     }
+    if (o == "font_size") return ui::clamp_font_size_percent(config_.get_int("ui.font_size", ui::kFontSizeDefault));
     if (o == "font_face") {
         // The face's place in option_choices("font_face"): 0 the default, -1 one not in the list.
         std::string face = config_.get_string("ui.font_face", "");
@@ -771,6 +790,13 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
         if (folders.size() == 1 && animation_pack_switched_off(folders[0])) return 0;
         return assets::animation_pack_choice(saved, animation_pack_choices());
     }
+    // The scene behind character select: its index in option_choices("select_scene") (-1 one that is not there).
+    if (o == "select_scene") {
+        // As a pack: a scene switched off shows as Hailstone's, which loads in its place.
+        const auto saved = config_.get_string("display.select_scene", "");
+        if (addon_switches_.off(AddonKind::Scene, saved)) return 0;
+        return assets::select_scene_choice(saved, select_scene_choices());
+    }
     if (o == "asset_folder_override") return asset_source_ == AssetFolderSource::Override ? 1 : 0;
     audio::AudioSettings s = audio_ ? audio_->settings() : audio::load_audio_settings(config_);
     if (o == "master") return s.master;
@@ -845,6 +871,12 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         config_.set("ui.font_face", v == 0 ? std::string() : choices[static_cast<std::size_t>(v)]);
         save_config_soon();
         apply_font_face();
+        return;
+    }
+    if (o == "font_size") {
+        config_.set_int("ui.font_size", ui::clamp_font_size_percent(v));
+        save_config_soon();
+        apply_font_size();
         return;
     }
     if (o == "offer_layout_copy") {
@@ -1116,6 +1148,15 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         log::info("animation pack: {}", *value);
         return;
     }
+    if (o == "select_scene") {
+        auto value = assets::select_scene_value(v, select_scene_choices());
+        if (!value) return;
+        config_.set("display.select_scene", *value);
+        save_config_soon();
+        select_scene_changed_ = true;
+        log::info("character select scene: {}", *value);
+        return;
+    }
     if (o == "texture_studio") {
         if (v == 0) return;
         std::string error;
@@ -1257,6 +1298,7 @@ void ClientApp::apply_settings() {
     viewport_.reset();
     if (auto text = config_.get("display.viewport")) viewport_ = game::parse_viewport(*text);
     apply_font_face();
+    apply_font_size();
     plate_style_ = game::load_plate_style(config_);
     qol_ = game::load_qol_options(config_);
     apply_plate_font();

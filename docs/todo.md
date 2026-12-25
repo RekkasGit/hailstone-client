@@ -631,7 +631,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     - [x] The clouds' mask of the tiles that show sky: Vulkan's clouds.comp and cloud_mask.comp after the zone's
       pre-pass, the same choice (render/cloud_mask_choice.h). The clouds' prepare 0.124 -> 0.033 ms (Vulkan's 0.024),
       the GPU's frame 3.09 -> 2.98 ms (Temple of Marr at noon, the same view).
-    - [ ] The sun shafts in passes of their own; the post pass marches them at full size.
+    - [x] The sun shafts in passes of their own (`shaders/sky_cover.frag`, `shaders/sun_shafts.frag`).
     - [ ] GPU visibility culling of the zone, and texture streaming.
     - [ ] Animation detail by distance (`animation_lod`).
     - [ ] Coarse Lamp Light's lamp light weighed at twice its work with Vulkan too, as with Direct3D 12

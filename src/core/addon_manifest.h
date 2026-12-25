@@ -61,7 +61,9 @@ namespace hailstone {
 // (docs/addons.md "Hosted add-ons").
 // An animation pack (docs/addons.md "Animation packs") is data alone: a model's clips (<CODE>.glb, or sealed
 // <CODE>.hsglb) and manifests (<CODE>.ini), in animations/<name>/, which the Animation Pack choice lists.
-enum class AddonKind : std::uint8_t { Script, Plugin, Tool, Upscaler, Ui, Hosted, Animation };
+// A scene (docs/addons.md "Character select scenes") is data alone too: a scene.txt, its .glb models and .dds textures, in
+// select-scenes/<name>/, which the Character select scene choice lists.
+enum class AddonKind : std::uint8_t { Script, Plugin, Tool, Upscaler, Ui, Hosted, Animation, Scene };
 
 // A folder a plugin takes hosted add-ons into (its manifest's `hosts` record), and what they may hold there.
 struct AddonHostSlot {
@@ -138,7 +140,7 @@ inline bool addon_name_ok(std::string_view name) {
 std::optional<std::vector<std::string>> parse_addon_tlo_list(std::string_view text);
 void remove_required_tlos(const std::vector<std::string>& required, std::vector<std::string>& suggested);
 
-// The package for `platform` ("any" for a script, UI pack or animation pack), or null.
+// The package for `platform` ("any" for a script, UI pack, animation pack or scene), or null.
 const AddonPackage* addon_package_for(const AddonManifest& manifest, std::string_view platform);
 // The package to install on `platform` (update_platform()'s name), or null when there is none for it: a script's or
 // UI pack's "any", a plugin's, tool's or upscaler's own, a hosted add-on's own or else its "any".
@@ -166,6 +168,8 @@ const AddonBundle* addon_bundle_of(const std::vector<AddonBundle>& bundles, std:
 inline constexpr std::uint64_t kAddonMaxScriptBytes = 64ull * 1024 * 1024;
 // An animation pack's: a model's clips run to tens of MB each (the 28 Luclin models' together, about 170 MB).
 inline constexpr std::uint64_t kAddonMaxAnimationBytes = 1024ull * 1024 * 1024;
+// A scene's: the one that ships with Hailstone is 7 MB.
+inline constexpr std::uint64_t kAddonMaxSceneBytes = 256ull * 1024 * 1024;
 inline constexpr std::uint64_t kAddonMaxPluginBytes = 512ull * 1024 * 1024;
 std::uint64_t addon_max_unpacked(AddonKind kind);
 // The largest package file a manifest of this kind may name: what it unpacks to at most, plus room for the zip's
