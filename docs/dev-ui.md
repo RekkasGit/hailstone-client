@@ -904,6 +904,9 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   and saved per character. In Modern Options, search for **Spell Slot Details**. In Gamepad Options, open **QoL**.
   It adds recovery and recast times, range and area range, effect slots, and landing and
   wear-off messages when present. Spell details in the books use the same setting.
+  The level, skill and mana lines follow the level the spell book shows (`GameConnection::spell_level_needed`), so on a
+  multiclass server they also appear for a spell of another of the player's classes. A spell the player cannot use
+  shows none of the three, as in the original.
 
 - The **minimap** (`minimap.lua`): `hs.DrawMinimap`, zone name, clock, the Find window's NPC marks. A click opens the map,
   or with the QoL tab's switches targets the NPC whose mark it is on (Shift + click walks there). Its zoom steps are
