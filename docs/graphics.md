@@ -2499,6 +2499,59 @@ The models are built then (`display.models_ahead`, on by default; `assets/models
 OP_NewZone may name another zone: the library made ahead is then dropped and the load is the usual one. The models and
 appearances are the same as without it.
 
+#### Login screen scene
+
+With `login.show_character` on (Options, Interface: **Character on Login Screen**; Settings on Modern's login screen),
+that screen shows character select's scene ("Character select scene" below) with the picked saved character beside the
+card. The camera (`game/login_scene_camera.h`) frames the whole model within the area the script leaves free
+(`hs.LoginSet("sceneArea", ...)`, ui-api.md "Login screen scene").
+
+- The width it frames is the dressed model's in its standing poses, weapons and shield included, over eight moments of
+  each standing clip the drawing can play (`app/login_scene_reach.h`): P01 and O01 in the spawn's holding state and
+  animation pack (the model's held variants when it holds an item), or the rest clip when it has neither. It is worked
+  out again only when the character, its look or the model changes. Without it, the T-pose bounds count. The height is
+  always the model's bounds.
+- The middle of the body (the model's position) stands at the middle of the window by default (`LS.LOOK centre =
+  "window"`); unless the window is wide compared with the card, Lua shifts it a little to the right so it never comes
+  closer to the card than `placeLeast` (0.32 of the free place), moving smoothly instead of jumping. With
+  `centre = "free"` it stands in the middle of the free
+  place between the card's right edge and the window's right edge by `place`, or where the script's `middleX` puts it
+  (kept 5% of the area's width in from each side, so near either end the character stands a little further in and
+  looks smaller). The box is sideways symmetric around it, so a weapon on one side makes the camera go further away
+  without moving the body; the model with its weapons fits the free place, in every scene. Open panels do not move it.
+- With the scene card at the left, the sign-in card stands in the middle of the window's height by default
+  (`LS.LOOK cardHeight = "middle"`), as in character select, but never over the top bar and with its bottom inside the
+  window; `"top"` keeps it at the top as before. Panels beside it stay at the top, and the characters list keeps the
+  same number of rows. With the option off and in the first-start setup the card stays where it was.
+- The zone's flames and smoke are kept out of the camera's way. The emitters (`ZoneParticles`' flames, smoke and other
+  clouds, and a client scene's flame meshes) are spheres at their places with half their largest particle size for a
+  radius, collected once when the scene loads. When the computed camera would be too close to one, or one stands
+  between it and the body within the free space around the sight line, or its sphere reaches within 8 units in front of
+  the lens and overlaps the image even beside that line, `max_distance` is limited to just before that emitter and the
+  camera is worked out again; the field of view then grows to fit the model, as it does at a wall.
+  Emitters at or behind the body do not count, and the model's place and weapons stay as they are. Should the field of
+  view reach its limit, fitting the model wins.
+- The settings of that look are in one table, `LS.LOOK`, at the top of `ui/modern/lib/login_scene.lua`: where the
+  character stands (the window's middle or the free place) and the least place with the window's middle, the
+  character's place in the free place, the gaps round the free place, the air around the
+  character, the camera's closest distance, pitch and free space around a flame or smoke emitter, the wide card's
+  width and share, the card's fonts and row space, where the sign-in card at the left stands vertically, and the
+  crest's size and margins. Changing them needs no C++ build: a
+  build copies changed scripts beside the client (`cmake/SyncUiPacks.cmake`, the `hailstone_ui_sync` target; or run
+  that script with `SRC` and `DST`), and a running client reloads a changed script. The numbers without a look (field
+  of view cap, bisection steps, collision probe, the 0.25 s wait) stay named constants in the C++.
+- The zone is prepared on a worker thread (`app/zone_ahead.h`), and so are the character archives and the picked model
+  while the archives are not loaded yet (`app/login_scene.h`). With the archives already there (after a camp, a failed
+  login or turning the option off and on), the model may be built on the main thread. The GPU objects always are. The
+  log gives the total: `login scene: <n> ms on the main thread`.
+- The scene follows `display.select_scene` and the picked server's files. A change of either unloads it and prepares it
+  again. A scene that fails on the worker thread gives way to the next one there, in character select's order.
+- The login picture stays while the option is off (nothing is read or loaded then), without a saved look or a free
+  area, with missing game files, and when the scene fails. A failed server and scene are not tried again until the
+  option is toggled or another server or scene is picked.
+- After a lost device the scene is prepared again. A second loss, or one during the load, counts as a failure.
+- Leaving the login screen always unloads it: neither character select nor a zone takes it over.
+
 #### Loading screen: settling behind it
 
 So after the zone-in (`OP_ClientReady` sent) the game runs and draws as usual behind the loading screen
@@ -4014,6 +4067,7 @@ The model, its height over the floor and the camera are the original's in either
 **Character select scene** in Options (`display.select_scene`) picks another: `original` for `clz`, or a folder of
 `select-scenes/`, which scene add-ons fill (docs/addons.md "Character select scenes"). A scene that is missing or does
 not load gives way to Hailstone's, and that to `clz`. A change on the character select screen shows at once.
+The login screen shows the same scene with `login.show_character` on ("Login screen scene" above).
 
 - **Loading.** `assets::load_zone("hailstone_select")` reads the folder as a zone (`assets/client_scene.h`), so every
   renderer, the collision and a lost device's recovery treat it as one. `hailstone_select_<name>` is one of

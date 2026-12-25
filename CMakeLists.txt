@@ -196,6 +196,7 @@ add_library(hailstone_runtime SHARED
   src/core/asset_folder.cpp
   src/core/atomic_file.cpp
   src/core/build_info.cpp
+  src/core/character_look.cpp
   src/core/config.cpp
   src/core/ed25519.cpp
   src/core/file_writer.cpp
@@ -226,6 +227,7 @@ add_library(hailstone_runtime SHARED
   src/game/inventory.cpp
   src/game/item_moves.cpp
   src/game/light_list.cpp
+  src/game/login_scene_camera.cpp
   src/game/mechanics/anim_select.cpp
   src/game/mechanics/collision_movement.cpp
   src/game/mechanics/controls.cpp
@@ -639,6 +641,8 @@ add_library(hailstone_engine STATIC
   src/app/vehicle_hulls.cpp
   src/app/navigator_env.cpp
   src/app/client_app_box.cpp
+  src/app/login_scene.cpp
+  src/app/login_scene_reach.cpp
   src/app/login_token_session.cpp
   src/app/updater.cpp
   src/app/update_install.cpp
@@ -668,6 +672,7 @@ add_library(hailstone_engine STATIC
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp
   src/app/character_keys.cpp
+  src/app/character_look_model.cpp
   src/app/actions_ui_hotbar_bindings.cpp
   src/app/actions_ui_sets.cpp
   src/app/actions_ui_import.cpp
@@ -1287,7 +1292,7 @@ if(EMSCRIPTEN)
   set_property(GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS FALSE)
 endif()
 
-add_executable(hailstone src/app/main.cpp src/app/client_app.cpp src/app/client_app_ui.cpp src/app/client_app_draw.cpp src/app/target_ring.cpp src/app/client_app_input.cpp src/app/client_app_testdrive.cpp src/app/client_app_pick.cpp src/app/client_app_iso.cpp src/app/client_app_items.cpp src/app/client_app_player.cpp src/app/client_app_zone.cpp src/app/client_app_device.cpp src/app/client_app_pregame.cpp src/app/client_app_options.cpp src/app/client_app_commands.cpp src/app/client_app_info.cpp src/app/client_app_web.cpp src/app/client_app_login.cpp src/app/client_app_gamepad.cpp src/app/client_app_bugreport.cpp src/app/client_app_update.cpp src/app/client_app_addons.cpp src/app/client_app_server_index.cpp src/app/client_app_addon_upscaler.cpp src/app/client_app_perf_gather.cpp src/app/input_script.cpp src/app/model_viewer.cpp src/app/model_viewer_vulkan.cpp src/app/portable_model.cpp src/app/model_batch.cpp src/app/model_batch_spells.cpp ${HAILSTONE_WIN_MANIFEST} ${HAILSTONE_WIN_CLIENT_RESOURCES})
+add_executable(hailstone src/app/main.cpp src/app/client_app.cpp src/app/client_app_ui.cpp src/app/client_app_draw.cpp src/app/target_ring.cpp src/app/client_app_input.cpp src/app/client_app_testdrive.cpp src/app/client_app_pick.cpp src/app/client_app_iso.cpp src/app/client_app_items.cpp src/app/client_app_player.cpp src/app/client_app_zone.cpp src/app/client_app_device.cpp src/app/client_app_pregame.cpp src/app/client_app_options.cpp src/app/client_app_commands.cpp src/app/client_app_info.cpp src/app/client_app_web.cpp src/app/client_app_login.cpp src/app/client_app_login_scene.cpp src/app/client_app_gamepad.cpp src/app/client_app_bugreport.cpp src/app/client_app_update.cpp src/app/client_app_addons.cpp src/app/client_app_server_index.cpp src/app/client_app_addon_upscaler.cpp src/app/client_app_perf_gather.cpp src/app/input_script.cpp src/app/model_viewer.cpp src/app/model_viewer_vulkan.cpp src/app/portable_model.cpp src/app/model_batch.cpp src/app/model_batch_spells.cpp ${HAILSTONE_WIN_MANIFEST} ${HAILSTONE_WIN_CLIENT_RESOURCES})
 target_sources(hailstone PRIVATE src/app/client_app_chat_bubbles.cpp
   src/app/client_app_vulkan.cpp src/app/client_app_portable.cpp
   src/app/zone_viewer.cpp src/app/zone_viewer_vulkan.cpp)
@@ -1803,6 +1808,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/startup_error_test.cpp
     tests/login_launch_test.cpp
     tests/box_app_test.cpp
+    tests/login_scene_test.cpp
+    tests/login_scene_reach_test.cpp
     tests/login_token_session_test.cpp
     tests/gpu_fallbacks_test.cpp
     tests/heap_ranges_test.cpp
@@ -1921,6 +1928,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/character_import_transaction_test.cpp
     tests/character_import_test.cpp
     tests/character_import_ui_test.cpp
+    tests/character_look_test.cpp
     tests/clipped_rows_test.cpp
     tests/actions_ui_import_test.cpp
     tests/client_options_test.cpp
@@ -2199,6 +2207,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/bank_test.cpp
     tests/bank_snapshot_test.cpp
     tests/real_estate_test.cpp
+    tests/login_scene_ui_test.cpp
     tests/lua_ui_pregame_test.cpp
     tests/lua_ui_realestate_test.cpp
     tests/mock_real_estate_test.cpp

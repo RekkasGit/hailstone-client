@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Modern interface: the character you pick on the login screen stands behind the login card in 3D, dressed as at your last login, in front of the character select scene. It takes extra loading time and power: to turn it off, clear **Show character** in the login screen's Settings, or **Character on Login Screen** in Options. With it on, the card stands at the left and, on a wide window, is larger and shows more characters. A character shows after its account has logged in once with Remember me; until then the login screen keeps its picture.
+- Play on a character goes straight to the loading screen instead of flashing character select. Applying graphics settings is up to a second faster.
 - Character select and creation have a scene of Hailstone's own: a terrace in the mountains at dusk, across a gorge from Hailstone Keep. It ships with the client and replaces the one from your EverQuest folder. For the old one, pick Original as the character select scene in Options, or under More options on the login screen.
 - Add-ons can bring other scenes for character select. Install one from Add-ons, then pick it as the character select scene in Options. Making one: docs/addons.md, "Character select scenes".
 - Spell Info: on a multiclass server, the window also shows the level, skill and mana cost of spells from your other classes, with the same level as the spell book.
@@ -224,7 +226,6 @@
 - The game uses less main memory: the plants' ground, the list of game files and the character files' name tables are stored once instead of several times, and on Linux, memory left free by a zone load goes back to the system. Measured on Linux: 0.3 GB less in the Bazaar and 0.5 GB less in Jaggedpine Forest.
 - Vulkan: the game uses about 0.6 GB less video memory at 4K. Shadow maps take 16 bits instead of 32 where the GPU can filter them, less memory is reserved and left unused, particle buffers grow when they are needed, and the colour copy for water is made only in zones with water.
 - Vulkan: classic lighting reads the ground's detail layers in the ground's own shader, as modern lighting does, instead of drawing them as shapes of their own. The picture stays the same.
-- Play on a character goes straight to the loading screen instead of flashing character select. Applying graphics settings is up to a second faster.
 
 ## 0.7.8-beta (2026-12-19)
 - On supporting servers, the Modern Server Management window can submit a quest text change or NPC rename for web review.

@@ -1696,6 +1696,24 @@ when they arrive. The player can type a name while waiting. Create requires 4 to
     It shows until a login has gone through once (hailstone.ini `login.first_login_done`). It never shows for a player
     whose saved server already keeps an account (`ui::load_login_settings`, `ui::finish_first_start`). The server step
     starts from the server the game folder's `eqhost.txt` gave a fresh install, when it gave one.
+  - **The picked character in 3D** (Modern; the option `login_character`, 0/1, in the login screen's Settings and
+    Options' Interface section): the card stands at the left while `view.sceneSide` is set and a free place beside it
+    exists, but not in the first-start setup; by default it stands in the middle of the window's height like character
+    select (`LS.LOOK cardHeight`), panels beside it stay at the top. The list's classes take their class colours, and while the scene is drawn
+    the Hailstone crest stands at the bottom right, unless it would touch a card (`ui/modern/lib/login_scene.lua`). A
+    character without a saved look gets a line of text over the login picture.
+    The view's fields and `sceneArea` are in ui-api.md "Login screen scene", the scene in graphics.md "Login screen
+    scene". With the option on, Play shows the client's loading screen while the login runs, and `hs.LoginScreen` and
+    `hs.ServerSelect` are nil. A kick question, a missing or refused world, a login error, a message after a refused
+    choice, or leaving the login screen ends that.
+    - With the free place at least half the window wide, the card at the left is 550 design pixels wide instead of 440,
+      with the name, the line under it and the account one font step larger. `sceneArea` goes by that width even while
+      the card is still centred.
+    - The wide card shows as many rows as fit (`LS.ListRows`), the narrow one at most six. The room is measured from
+      the previous frame and always keeps the password field's space, so picking another row does not change the list's
+      height.
+    - With the option on, the picked row is scrolled into view when the screen opens, after a server switch and when
+      the arrow keys pick another row, never on a mouse click.
   - **An error's fix**: `view.status.kind` is `"connect"` when no login server answered and `"account"` when it
     refused the password (`net::login_error_kind`). The packs offer the server's settings, or the password field
     again, under the error.

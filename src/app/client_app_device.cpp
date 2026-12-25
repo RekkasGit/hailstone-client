@@ -117,6 +117,10 @@ void ClientApp::revert_recent_graphics_apply() {
 
 void ClientApp::rebuild_device(const std::string& zone_name, bool all_art, render::Vsync saved_vsync,
                                DeviceLossAction action) {
+    // The login screen's scene: a requested renderer restart is no loss, and a loss while its Load ran keeps that
+    // server failed instead of retrying it. It comes back through the gate when it may.
+    login_scene_gate_.device_lost(display_.restart_requested(), login_scene_load_in_progress_);
+    login_scene_load_in_progress_ = false;
     // Read before the teardown: only Options > Graphics' Apply on a healthy device drained on purpose skips the
     // random wait (app/device_loss.h: recovery_waits). A real loss during it waits again.
     const bool wait_first = recovery_waits(graphics_apply_.rebuilding(), display_.restart_requested());

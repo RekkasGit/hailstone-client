@@ -10,7 +10,9 @@
 // One action is taken per frame: a second in the same frame replaces the first.
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -30,8 +32,10 @@
 #include "game/eq_names.h"
 #include "game/zone_names.h"
 #include "net/game_connection.h"
+#include "platform/paths.h"
 #include "ui/dev_screens.h"
 #include "ui/lua/lua_host.h"
+#include "ui/ui_textures.h"
 
 namespace hailstone::app {
 
@@ -440,6 +444,28 @@ void emit_saved_character(Out& o, const SavedCharacter& c) {
     o.boolean("checked", !c.unchecked());
 }
 
+// The stock class ids of a saved character's short names ("WAR/PAL/MNK" -> 1, 3, 7); an unknown part is left out.
+template <class Out>
+void emit_class_ids(Out& o, std::string_view classes) {
+    o.table();
+    std::size_t index = 0, at = 0;
+    while (at <= classes.size()) {
+        const std::size_t slash = classes.find('/', at);
+        const std::string_view part = classes.substr(at, slash == std::string_view::npos ? slash : slash - at);
+        if (!part.empty()) {
+            for (std::uint32_t id = 1; id <= 16; ++id) {
+                if (game::stock_class_short_name(id) == part) {
+                    o.item(index++, static_cast<lua_Integer>(id));
+                    break;
+                }
+            }
+        }
+        if (slash == std::string_view::npos) break;
+        at = slash + 1;
+    }
+    o.close("classIds");
+}
+
 // The picked server's box sets (core/box_sets.h) and the box set screen's state.
 template <class Out>
 void emit_box_sets(Out& o, const ui::LoginView& v) {
@@ -533,6 +559,10 @@ void emit_login(Out& o, const ui::LoginView& v) {
     o.str("version", v.version); // this build (LoginView::version), "" none
     o.boolean("ready", login_ready(v));
     o.boolean("sessionTicketAvailable", v.session_ticket_available);
+    o.boolean("showCharacter", v.show_character);
+    o.boolean("scene", v.scene);
+    o.boolean("sceneNote", v.scene_note);
+    o.boolean("sceneSide", v.scene_side);
     auto emit_ucs = [&](const AddonUcsSettings& settings) {
         o.integer("addonUcsPerMinute", settings.limit());
         o.boolean("addonUcsDefault", !settings.per_minute);
@@ -602,6 +632,7 @@ void emit_login(Out& o, const ui::LoginView& v) {
     for (std::size_t i = 0; i < quick.size(); ++i) {
         const ui::QuickCharacter& q = quick[i];
         emit_saved_character(o, q.character);
+        emit_class_ids(o, q.character.classes);
         o.str("account", q.username);
         o.boolean("passwordSaved", q.password_saved);
         o.boolean("last", q.last);
@@ -633,13 +664,17 @@ void emit_login(Out& o, const ui::LoginView& v) {
 // view: revision, busy, status {text, error, kind (an error's: "connect", "account" or ""; net::login_error_kind)},
 //   transient (a test login: no saved servers), ready (Login can go),
 //   sessionTicketAvailable (the app holds a returned ticket for this endpoint; no ticket value is exposed),
+//   showCharacter (the login scene option), scene (the picked character's scene is drawn behind the card),
+//   sceneNote (the option is on, the picked character has no saved look),
+//   sceneSide (the login card stands at the left: a character is picked and its scene shows, can come, or waits for its first login),
 //   servers {name, host, port, id, ui, addonUcsPerMinute, addonUcsDefault, addonUcsLocked}, selected (0: a new server),
 //   name, host, port, addonUcsPerMinute (0 disables add-on UCS, 1..1000 shared sends per rolling minute),
 //   addonUcsDefault (using the default), addonUcsLocked (block server overrides), username, password, remember,
 //   savePassword, canSavePasswords, music, ui, defaultUi, uiPacks {id, name, description, input, available, reason},
 //   accounts {username, passwordSaved, box, canBox, world, character, characters {name, world, level, classes,
 //   checked (false: typed in on the box set screen, not seen at character select yet)}},
-//   worlds, characters {name, world, level, classes, account, passwordSaved, last}, quick (0: none),
+//   worlds, characters {name, world, level, classes, classIds (stock class ids 1..16), account, passwordSaved, last},
+//   quick (0: none),
 //   gameFolders {path, label, live, usable} (the one in use first), gameFolderFixed, assetsDir, boxCount, boxReady,
 //   firstStart (the first-start setup: no login has gone through yet, and no saved server keeps an account),
 //   addons (docs/addons.md): open (the panel shown: hs.LoginSet "addonsOpen"), available (links can be installed;
@@ -686,6 +721,26 @@ int LoginScreen(lua_State* L) {
     return push_view(L, 1, [&v](auto& o) { emit_login(o, v); });
 }
 
+// texture, w, h = hs.LoginCrest() -- the Hailstone crest (icons/hailstone-crest.png), nil when missing or off the
+// login screen (as hs.LoginScreen).
+int LoginCrest(lua_State* L) {
+    UiHost& h = host_of(L);
+    if (!h.login || plugin_window() || !h.trusted_ui) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const ui::UiTextures::Texture* t =
+        h.textures ? h.textures->picture(platform::icons_dir() / "hailstone-crest.png") : nullptr;
+    if (!t) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlightuserdata(L, t->id);
+    lua_pushinteger(L, t->width);
+    lua_pushinteger(L, t->height);
+    return 3;
+}
+
 // Hailstone: "host:port" typed or pasted in the address puts the port in its own field (as a server's website often
 // writes it). Only one colon with 1 to 5 digits after it, 1..65535, is split off; anything else (an IPv6 address, a
 // colon with no number yet) stays as typed.
@@ -710,13 +765,60 @@ void split_host_port(std::string& host, int& port) {
 // "addonUcsDefault" (true restores the default of 3), "addonUcsLocked" (true blocks server add-on overrides),
 // "remember", "savePassword", "music" (the pre-game music, kept in hailstone.ini at once),
 // booleans; "quick", the Characters list's row (0: none); "addonLink", the add-on link field; "addonsOpen", the
-// add-ons panel shown.
+// add-ons panel shown; "sceneArea", x0, y0, x1, y1 in 0..1 of the window (clamped; without numbers or with an empty
+// box it clears; also while busy), optionally followed by middleX (0..1, within the area; default its middle),
+// minDistance (1..4, default 1.3), pitch (-30..10 degrees, default -4) and emitterGap (0..10 units, default 2), each
+// clamped to those bounds.
 int LoginSet(lua_State* L) {
     UiHost& h = host_of(L);
-    if (!h.login || h.login->busy || plugin_window() || !h.trusted_ui) return 0; // (LoginScreen)
+    if (!h.login || plugin_window() || !h.trusted_ui) return 0; // (LoginScreen)
     ui::LoginView& v = *h.login;
     const std::string_view field = luaL_checkstring(L, 1);
     auto text = [&] { return std::string(luaL_checkstring(L, 2)); };
+    if (field == "sceneArea") {
+        double n[4] = {};
+        bool numbers = true;
+        for (int i = 0; i < 4; ++i) {
+            if (lua_type(L, 2 + i) != LUA_TNUMBER) {
+                numbers = false;
+                break;
+            }
+            n[i] = lua_tonumber(L, 2 + i);
+            if (!std::isfinite(n[i])) numbers = false;
+        }
+        if (!numbers) {
+            v.scene_area.reset();
+            return 0;
+        }
+        const float x0 = static_cast<float>(std::clamp(n[0], 0.0, 1.0));
+        const float y0 = static_cast<float>(std::clamp(n[1], 0.0, 1.0));
+        const float x1 = static_cast<float>(std::clamp(n[2], 0.0, 1.0));
+        const float y1 = static_cast<float>(std::clamp(n[3], 0.0, 1.0));
+        if (x1 <= x0 || y1 <= y0) {
+            v.scene_area.reset();
+            return 0;
+        }
+        v.scene_area = std::array<float, 4>{x0, y0, x1, y1};
+        // The optional look values: a missing, non-number or non-finite one is its default; the rest is clamped.
+        auto optional = [L](int index, double fallback, float low, float high) {
+            double value = fallback;
+            if (lua_type(L, index) == LUA_TNUMBER) {
+                const double given = lua_tonumber(L, index);
+                if (std::isfinite(given)) value = given;
+            }
+            return static_cast<float>(std::clamp(value, static_cast<double>(low), static_cast<double>(high)));
+        };
+        const float middle = optional(6, (static_cast<double>(x0) + x1) * 0.5, 0.0f, 1.0f);
+        const float edge_room = game::kSceneMiddleEdgeRoom * (x1 - x0);
+        v.scene_middle = std::clamp(middle, x0 + edge_room, x1 - edge_room);
+        v.scene_min_distance =
+            optional(7, game::kSceneMinDistanceDefault, game::kSceneMinDistanceMin, game::kSceneMinDistanceMax);
+        v.scene_pitch = optional(8, game::kScenePitchDefault, game::kScenePitchMin, game::kScenePitchMax);
+        v.scene_emitter_gap = optional(9, game::kSceneEmitterGapDefault, game::kSceneEmitterGapMin,
+                                       game::kSceneEmitterGapMax);
+        return 0;
+    }
+    if (v.busy) return 0;
     if (field == "name") v.name = text();
     else if (field == "host") {
         std::string s = text();
@@ -1892,7 +1994,8 @@ int CharacterCreateDo(lua_State* L) {
 void register_pregame_api(lua_State* L, UiHost& host, ScreenReplacements& screens) {
     static const luaL_Reg fns[] = {{"BoxLaunch", BoxLaunch}, {"BoxLaunchDo", BoxLaunchDo},
                                    {"BoxSets", BoxSets},                 {"BoxSetsDo", BoxSetsDo},
-                                   {"LoginScreen", LoginScreen},         {"LoginSet", LoginSet},
+                                   {"LoginCrest", LoginCrest},           {"LoginScreen", LoginScreen},
+                                   {"LoginSet", LoginSet},
                                    {"LoginDo", LoginDo},                 {"ServerSelect", ServerSelect},
                                    {"ServerSelectDo", ServerSelectDo},   {"CharacterSelect", CharacterSelect},
                                    {"CharacterSelectDo", CharacterSelectDo}, {"CharacterCreate", CharacterCreate},

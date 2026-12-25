@@ -710,6 +710,14 @@ int ClientApp::run() {
             ui_.end_frame_without_render();
             continue;
         }
+        if (redraw_screen_picture_) {
+            if (draw_hud) {
+                update_screen_picture();
+                draw_screen_picture_behind();
+            } else {
+                redraw_screen_picture_ = false;
+            }
+        }
         const bool pre_game = pre_game_scene();
         lap.mark("pre-game", "sky hour, environment");
         const float world_hour = pre_game ? pre_game_hour_ : sky_clock_.hour(t);

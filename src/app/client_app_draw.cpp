@@ -567,6 +567,7 @@ bool ClientApp::sync_armor_dye_preview(PreviewSlot& slot) {
 
 void ClientApp::update_ui_host() {
     UiHost& h = ui_host_;
+    update_play_launching();
     h.conn = conn_.get();
     h.real_fps = perf_ui_.real_fps();
     h.real_frame_ms = perf_ui_.real_frame_ms();
@@ -714,8 +715,8 @@ void ClientApp::update_ui_host() {
     h.in_game = screen_ == Screen::InGame && player_ready_ && conn_;
     h.ui_ready = h.in_game || screen_ == Screen::Characters;
     h.game_state = h.in_game ? 5 : screen_ == Screen::Characters ? 1 : screen_ == Screen::Create ? 2 : 0;
-    h.server_select = screen_ == Screen::Servers ? &server_view_ : nullptr;
-    h.login = screen_ == Screen::Login ? &login_view_ : nullptr;
+    h.server_select = screen_ == Screen::Servers && !play_launching_ ? &server_view_ : nullptr;
+    h.login = screen_ == Screen::Login && !play_launching_ ? &login_view_ : nullptr;
     h.char_select = screen_ == Screen::Characters ? &char_view_ : nullptr;
     h.char_create_view = screen_ == Screen::Create ? &create_view_ : nullptr;
     h.login_server = screen_ == Screen::Servers || screen_ == Screen::Characters ? server_profile_.name : std::string();
