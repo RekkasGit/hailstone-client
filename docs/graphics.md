@@ -1805,7 +1805,10 @@ The Direct3D 12 module does the same where it draws the zone (`rhi::kDrawsZone`)
 copy of `PortableFx`'s flame draw to the reflection, from the mirrored view, as surface 27, and the module draws those
 after its own mirror passes with the fire pipeline, whose `firePixel` cuts them at the water and writes a quarter of
 their light. The fire pipeline keeps the target's alpha, as Vulkan's, so the mirror's open air stays open round a
-flame. A zone given as draws (the other modules) reflects no flames.
+flame. That draw holds the fires in the camera's view and those the reflection takes, chosen as Vulkan's
+(`fire_reflected` and `fire_in_view` from the mirrored view, `PortableFx::append_fires`'s `Mirror`): a torch above
+the water stays in its reflection while the camera looks down at it, out of view itself. The GPU clips each copy's
+extras. A zone given as draws (the other modules) reflects no flames.
 
 #### Fire: where flames come from
 

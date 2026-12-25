@@ -4,6 +4,7 @@
 #include "core/profile.h"
 #include "core/worker_pool.h"
 #include "render/horizon.h"
+#include "render/lighting_plus.h"
 #include "render/portable_objects.h"
 #include "render/sun_shadow_need.h"
 
@@ -125,7 +126,14 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
                 for (const auto& fire : moving_fires_) render::add_fire_sources(fire, frame_fires_);
                 fires = frame_fires_;
             }
-            portable_fire_->append_fires(draws, vp, camera_.position, fires, std::min(far_plane, 1500.0f));
+            // The water's reflection, where the module draws the zone and so the mirror (as PortableEffects::compose
+            // will make it): the fires it takes too, though out of the camera's view.
+            std::optional<render::PortableFx::Mirror> mirror;
+            if (portable_zone_ && portable_zone_->draws_itself() && display_.scene_options().quality.reflections)
+                if (const auto water = portable_zone_->water_height(vp, camera_.position))
+                    mirror = render::PortableFx::Mirror{vp * render::water_reflection(*water), *water};
+            portable_fire_->append_fires(draws, vp, camera_.position, fires, std::min(far_plane, 1500.0f),
+                                         mirror ? &*mirror : nullptr);
         }
         if (input.modern && in_game && spell_bolts_) {
             const core::frame_sections::Timed timed("particles: spell bolts");
