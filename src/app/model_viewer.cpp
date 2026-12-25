@@ -430,7 +430,7 @@ int run_model_viewer(const ModelViewerOptions& opts, render::RendererChoice& cho
                               draws[i].position.z, draws[i - 1].position.z);
                 }
             }
-        // --look-at-camera: each Luclin model's head follows the camera within its cone (render/head_look.h), from its
+        // --look-at-camera: each model's head follows the camera within its cone (render/head_look.h), from its
         // head joint as it is placed.
         if (opts.look_at_camera)
             for (std::size_t i = 0; i < draws.size() && i < looks.size(); ++i) {

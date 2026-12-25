@@ -1244,8 +1244,8 @@ local function graphicsTab()
     end
     -- display.head_tracking (render/head_look.h), Hailstone's own.
     check("head_tracking", "Head Tracking",
-      "Luclin models turn their heads toward whom they look at: you at your target, your target at its target "
-        .. "(or at you), your pet at its target.")
+      "Characters and creatures turn their heads toward whom they look at: you at your target, your target at its "
+        .. "target (or at you), your pet at its target.")
     check("npc_looks", "NPCs Look at Players",
       "With Head Tracking on, NPCs that are not fighting look at the nearest player standing close in front of them.")
   end)

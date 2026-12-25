@@ -299,7 +299,7 @@ void usage() {
         "                     --orbit D: the camera circles the first model at D degrees a second (with\n"
         "                     --frame-dt and --frame-gen, a still character against a turning world);\n"
         "                     --spin D: the models turn on the spot at D degrees a second;\n"
-        "                     --look-at-camera: Luclin models turn their heads toward the camera (head tracking);\n"
+        "                     --look-at-camera: the models turn their heads toward the camera (head tracking);\n"
         "                     appearance per model as CODE/key=value/..., or for all with --dress key=value/...:\n"
         "                     tex (NPC body texture), helm, face, hair, beard, armor (slots 1-6), head chest\n"
         "                     arms wrists"

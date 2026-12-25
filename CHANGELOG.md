@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Head tracking (Options, Animations, **Head Tracking**; on by default): Luclin models turn their heads toward whom they look at. You look at your target, your target at its own target (or at you while it is not fighting), and your pet at its target. The head follows within a natural range and eases back ahead when the other is behind.
+- Head tracking (Options, Animations, **Head Tracking**; on by default): characters and creatures turn their heads toward whom they look at (the Luclin and old-world models, and most creatures). You look at your target, your target at its own target (or at you while it is not fighting), and your pet at its target. The head follows within a natural range and eases back ahead when the other is behind or behind a wall.
 - NPCs look at players (Options, Animations, **NPCs Look at Players**; on by default, with Head Tracking): an NPC that is not fighting turns its head toward the nearest player standing close in front of it.
 - Direct3D 12 (experimental): the volumetric clouds are worked out only where sky shows, as with Vulkan, instead of over the whole screen: less GPU time where walls and roofs hide most of the sky.
 - Direct3D 12 (experimental): a torch above the water no longer drops out of the water's reflection when you look down at the water, as with Vulkan.

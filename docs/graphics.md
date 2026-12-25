@@ -2406,8 +2406,8 @@ you leave the raid or zone. The ring moves with that spawn while it remains the 
 
 ## Head tracking
 
-Hailstone's own, look-only (`render/head_look.h`): a Luclin player model turns its neck and head toward whom it looks
-at. The original turns no heads; no game rule, packet or timer changes. Option `head_tracking` (**Head Tracking**,
+Hailstone's own, look-only (`render/head_look.h`): a WLD model whose head hangs from a neck (the Luclin player
+models, the old-world ones and most creatures) turns its neck and head toward whom it looks at. The original turns no heads; no game rule, packet or timer changes. Option `head_tracking` (**Head Tracking**,
 Options' Animations section; `display.head_tracking`, default on). Off, every head eases back to its clip's own.
 
 Who looks at whom is limited to what the client knows (`render::head_look_at`):
@@ -2423,17 +2423,25 @@ Who looks at whom is limited to what the client knows (`render::head_look_at`):
   aggressive looks at the nearest player character within `kNearRange` (15 units, eye to eye) and within `kMaxYaw`
   of its front, with the same turn as a target's. It keeps looking at them while they stay within `kNearKeep`
   (18 units) and `kReleaseYaw`, so a player at the edge, or a second one a little nearer, does not flick it.
+- **Not through walls** (`render::head_look_in_sight`). Nobody looks at someone the world hides: a sight line from
+  the looker's eye to the other's (`head_look_eye`, ViewHeight above the feet) against the zone, its placed objects
+  and its doors (`ClientApp::world_line_of_sight`, as the name plates use). It is cast again every 0.1 s
+  (`kSightEvery`), and at once for someone new; between casts the last answer holds. Hidden, the head eases back
+  ahead.
 
 The turn:
 
-- **Bones.** The head is `<code>HEHEAD_TRACK` and the neck its parent when that is a neck bone (`NE*`: `NENECK` on
-  every Luclin race, the froglok's second `NENECK02`; `render::find_head_look_bones`). Only Luclin player models
-  (`CharacterModel::luclin`) turn for now; models without the head bone do not.
+- **Bones** (`render::find_head_look_bones`). The head is `<code>HEHEAD_TRACK` (the Luclin player models, and the
+  creatures that share their names, the skeleton's) or else `<code>HE_TRACK` (the old-world models), and its parent
+  must be a neck bone (`NE*`: `NENECK` on every Luclin race, the froglok's second `NENECK02`; `NE`, `NE2`, `NE20` on
+  the old-world rigs). Of the 212 models `chrdump` lists from the game folder (2026-12-25), 131 have `HE` under
+  `NE*` and 21 `HEHEAD` under `NENECK*`. A head on the chest or the pelvis (a spider's, a fish's, some humanoid
+  creatures') is its body's front and does not turn, nor does a model without the head bone or an EQG or M2 model.
 - **Applied after the clips** (`render::apply_head_look`, from `pose_actor`), on the model-space bone matrices, so it
   adds to the clip's own head motion and goes into every pass that poses the actor (the draw, shadows, picking,
   held items, both renderers). The neck bone alone turns by 30 % of it about its joint, and the head with every bone
   under it by the rest about its own. The neck's other children, a Luclin model's clavicles, keep their place, so
-  the shoulders do not turn.
+  the shoulders do not turn; a jaw hung from the neck (`JA*`, the global6 wolf's) turns with the head.
 - **Cone.** Yaw up to 55° either side of the body's front, pitch 40° up and 30° down. Once following, an aim keeps
   being followed until it is 70° round, so one at the edge does not flick in and out; beyond that the head eases back
   ahead.
@@ -2442,7 +2450,7 @@ The turn:
 - **Not turned:** in first person (the camera is the eyes) and over `/debug_anipack_play`'s clip. Actions (attacks,
   casting, socials) keep the turn: it adds to them, and a repeated attack would otherwise flick it in and out.
 
-The model viewer shows it with `--look-at-camera`: each Luclin model turns its head toward the camera within the cone.
+The model viewer shows it with `--look-at-camera`: each model turns its head toward the camera within the cone.
 The log gives each model's neck and head bones, and on its first and last frames how far round and up the camera is
 and how far the head has turned (`look: HUM: neck 6 head 7 (HUMHEHEAD_TRACK), camera 11 deg round, -3 up; turned 11,
 -3`). With `--heading` turning the row away from the camera, the models past 55° keep looking ahead.

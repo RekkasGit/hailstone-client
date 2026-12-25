@@ -669,7 +669,7 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     if (o == "target_plate_highlight") return target_plate_highlight_ ? 1 : 0;
     // Hailstone: names a nearer name covers fade (draw_nameplates), on by default.
     if (o == "plate_overlap_fade") return plate_overlap_fade_ ? 1 : 0;
-    // Hailstone: Luclin models turn their heads to whom they look at (render/head_look.h), on by default.
+    // Hailstone: models turn their heads to whom they look at (render/head_look.h), on by default.
     if (o == "head_tracking") return head_tracking_ ? 1 : 0;
     // Hailstone: NPCs look at player characters near them (render::head_near_at), on by default.
     if (o == "npc_looks") return npc_looks_ ? 1 : 0;

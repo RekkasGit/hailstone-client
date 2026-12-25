@@ -1,14 +1,16 @@
 #pragma once
 
-// Head tracking, Hailstone's own (look-only, display.head_tracking): a Luclin player model turns its neck and head
-// toward whom it looks at, within a cone, eased from frame to frame. The original turns no heads (RoF2's actors play
-// their clips as they are); nothing here touches a game rule or a packet. docs/graphics.md "Head tracking".
+// Head tracking, Hailstone's own (look-only, display.head_tracking): a WLD model whose head hangs from a neck (the
+// Luclin player models, the old-world ones and most creatures) turns its neck and head toward whom it looks at,
+// within a cone, eased from frame to frame. The original turns no heads (RoF2's actors play their clips as they
+// are); nothing here touches a game rule or a packet. docs/graphics.md "Head tracking".
 //
 // Who looks at whom comes from what the client knows: the player's target, the target's target (OP_TargetHoTT) and
 // the pet's target (OP_PetHoTT). The server does not say whom other spawns are targeting, so an NPC that looks at
 // nobody else looks at the nearest player character close to it and in front of it (display.npc_looks).
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -38,6 +40,8 @@ inline constexpr float kRange = 150.0f;
 // than kNearKeep, so one standing at the edge does not flick it.
 inline constexpr float kNearRange = 15.0f;
 inline constexpr float kNearKeep = 18.0f;
+// Whether a wall is between the two is cast again this often (seconds), and at once for someone new.
+inline constexpr float kSightEvery = 0.1f;
 } // namespace head_look_limits
 
 // What the app knows of the targets this frame (ActorRenderer / PortableActors set_head_look).
@@ -47,6 +51,9 @@ struct HeadLookTargets {
     std::uint32_t pet = 0;              // the player's pet (PetState::focused), 0 none
     std::uint32_t pet_target = 0;       // its target (OP_PetHoTT), 0 none
     bool npcs = false;                  // display.npc_looks: NPCs look at player characters near them
+    // Whether nothing of the world (the zone, its objects, its doors) is between two points, eye to eye; null:
+    // nothing ever is. Nobody looks at someone through a wall.
+    std::function<bool(const glm::vec3& from, const glm::vec3& to)> in_sight;
 };
 
 // The turn a pose takes (PoseInput::look), in the model's space (+X its front, +Z up): yaw counterclockwise about
@@ -67,6 +74,10 @@ struct HeadLookState {
     std::int32_t neck = -1, head = -1;
     glm::vec3 head_rest{0.0f};
     std::uint32_t near_at = 0; // the player character an NPC looks at (head_near_at), 0 nobody
+    // The last sight cast (head_look_in_sight): for whom, the seconds until the next, and whether it was clear.
+    std::uint32_t sight_at = 0;
+    float sight_wait = 0.0f;
+    bool sight_clear = false;
 };
 
 // Whom spawn `id` looks at, 0 nobody:
@@ -77,6 +88,11 @@ struct HeadLookState {
 // Nobody looks at itself, and a dead spawn looks at nobody.
 std::uint32_t head_look_at(std::uint32_t id, const game::WorldState& world, const HeadLookTargets& targets);
 
+// Whether the looker sees `at` (from `from` to `to`, eye to eye) by `targets.in_sight`, cast again every
+// kSightEvery seconds of `dt` and at once for someone new; its last answer between. True without `in_sight`.
+bool head_look_in_sight(HeadLookState& state, std::uint32_t at, const glm::vec3& from, const glm::vec3& to, float dt,
+                        const HeadLookTargets& targets);
+
 // Where a spawn's eyes are in the world (targeting's eye: ViewHeight above the feet).
 glm::vec3 head_look_eye(const game::Spawn& s);
 
@@ -86,8 +102,9 @@ glm::vec3 head_look_eye(const game::Spawn& s);
 std::uint32_t head_near_at(HeadLookState& state, std::uint32_t id, const game::WorldState& world,
                            const glm::vec3& front);
 
-// The neck and head a model turns: its <code>HEHEAD_TRACK, and that bone's parent when it is a neck bone (NE*).
-// False for a model that is not a Luclin player model or lacks the head bone.
+// The neck and head a model turns: its <code>HEHEAD_TRACK (Luclin's name) or <code>HE_TRACK (the old world's), and
+// that bone's parent, which must be a neck bone (NE*). False for an EQG or M2 model, one without the head bone, or
+// one whose head hangs from something else (the chest, the pelvis).
 bool find_head_look_bones(const assets::CharacterModel& model, std::int32_t& neck, std::int32_t& head);
 
 // Fills `state`'s bones for `model` when it changed; false when the model turns no head.
@@ -102,7 +119,7 @@ HeadLook head_look_pose(const HeadLookState& state);
 
 // Turns `world` (model-space bone matrices, CharacterModel::compose's) by `look`: the neck bone alone and the head
 // with every bone under it, each about its own joint. The neck's other children (a Luclin model's clavicles) keep
-// their place, so the shoulders do not turn with the head.
+// their place, so the shoulders do not turn with the head; a jaw hung from the neck (JA*, the wolf's) turns with it.
 void apply_head_look(const assets::CharacterModel& model, const HeadLook& look, std::vector<glm::mat4>& world);
 
 } // namespace hailstone::render

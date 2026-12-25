@@ -188,7 +188,7 @@ TEST_CASE("Head tracking: the cone clamps the turn, lets go past its release and
     CHECK(down.pitch == doctest::Approx(-lim::kMaxPitchDown).epsilon(1e-3));
 }
 
-TEST_CASE("Head tracking: a Luclin model turns its <code>HEHEAD_TRACK and the neck bone above it") {
+TEST_CASE("Head tracking: a WLD model turns its <code>HEHEAD_TRACK or <code>HE_TRACK and the neck bone above it") {
     auto m = luclin_model();
     std::int32_t neck = -1, head = -1;
     CHECK(find_head_look_bones(m, neck, head));
@@ -199,19 +199,37 @@ TEST_CASE("Head tracking: a Luclin model turns its <code>HEHEAD_TRACK and the ne
     m.bone_names[2] = "HUMNENECK02_TRACK";
     CHECK(find_head_look_bones(m, neck, head));
     CHECK(neck == 2);
-    // A head straight on the chest: the head alone.
+    // A head straight on the chest (or the pelvis) is the body's front: nothing turns.
     m.parents[3] = 1;
-    CHECK(find_head_look_bones(m, neck, head));
-    CHECK(neck == -1);
+    CHECK_FALSE(find_head_look_bones(m, neck, head));
+
+    // A creature with Luclin's names that is not a Luclin player model (the skeleton's) turns the same.
+    auto ske = luclin_model();
+    ske.luclin = false;
+    CHECK(find_head_look_bones(ske, neck, head));
+    CHECK(neck == 2);
     CHECK(head == 3);
 
-    // Not a Luclin model, or no head bone: nothing turns.
+    // The old world's names: <code>HE_TRACK under <code>NE_TRACK, NE2 or NE20 (the wolf's, the dragons').
     auto old = luclin_model();
     old.luclin = false;
+    old.bone_names = {"HUM_TRACK", "HUMCH_TRACK", "HUMNE_TRACK", "HUMHE_TRACK", "HUMBI_L_TRACK", "HUMHEAD_POINT_TRACK"};
+    CHECK(find_head_look_bones(old, neck, head));
+    CHECK(neck == 2);
+    CHECK(head == 3);
+    old.bone_names[2] = "HUMNE20_TRACK";
+    CHECK(find_head_look_bones(old, neck, head));
+    CHECK(neck == 2);
+    old.bone_names[2] = "HUMPE_TRACK";
     CHECK_FALSE(find_head_look_bones(old, neck, head));
+
+    // No head bone, or an EQG model: nothing turns.
     auto headless = luclin_model();
     headless.bone_names[3] = "HUMHEHAIR1_TRACK";
     CHECK_FALSE(find_head_look_bones(headless, neck, head));
+    auto eqg = luclin_model();
+    eqg.eqg = true;
+    CHECK_FALSE(find_head_look_bones(eqg, neck, head));
 
     // prepare_head_look keeps the head joint at rest.
     HeadLookState st;
@@ -256,6 +274,13 @@ TEST_CASE("Head tracking: the turn moves the head and what hangs from it, not th
     check_near(origin_of(world[3]), head_at);
     check_near(origin_of(world[5]), head_at + 0.3f * glm::vec3(std::cos(30.0f * kDeg), 0.0f, std::sin(30.0f * kDeg)));
     CHECK(world[4] == rest[4]);
+
+    // A jaw hung from the neck (the wolf's) turns with the head: the whole quarter turn, about the head's axis.
+    auto jawed = luclin_model();
+    jawed.bone_names[4] = "HUMJA_TRACK";
+    world = rest_pose(jawed);
+    apply_head_look(jawed, HeadLook{2, 3, 90.0f * kDeg, 0.0f}, world);
+    check_near(origin_of(world[4]), {-0.5f, 0.0f, 3.0f});
 
     // pose_actor applies the PoseInput's look after the clip.
     PoseInput in;
@@ -337,10 +362,56 @@ TEST_CASE("Head tracking: animate_spawn turns the player's head toward their tar
     frames(state, a);
     CHECK(a.look.active());
 
+    // A wall between: back ahead; the sight line runs eye to eye and is cast about kSightEvery apart.
+    bool wall = true;
+    int casts = 0;
+    glm::vec3 cast_from{0.0f}, cast_to{0.0f};
+    targets.in_sight = [&](const glm::vec3& from, const glm::vec3& to) {
+        ++casts;
+        cast_from = from;
+        cast_to = to;
+        return !wall;
+    };
+    frames(state, a); // two seconds
+    CHECK_FALSE(a.look.active());
+    CHECK(casts >= 15);
+    CHECK(casts <= 22);
+    check_near(cast_from, head_look_eye(world.spawns.at(1)));
+    check_near(cast_to, head_look_eye(world.spawns.at(2)));
+    // The wall gone: it looks again.
+    wall = false;
+    frames(state, a);
+    CHECK(a.look.active());
+    targets.in_sight = nullptr;
+
     // Switched off: it eases back ahead.
     targets.enabled = false;
     frames(state, a);
     CHECK_FALSE(a.look.active());
+}
+
+TEST_CASE("Head tracking: the sight line is cast again for someone new at once, else every kSightEvery") {
+    HeadLookTargets targets;
+    HeadLookState st;
+    CHECK(head_look_in_sight(st, 5, {}, {}, 0.01f, targets)); // no sight test: always in sight
+    int casts = 0;
+    bool clear = false;
+    targets.in_sight = [&](const glm::vec3&, const glm::vec3&) {
+        ++casts;
+        return clear;
+    };
+    CHECK_FALSE(head_look_in_sight(st, 5, {}, {}, 0.01f, targets));
+    CHECK(casts == 1);
+    clear = true;
+    // Its last answer until kSightEvery has passed...
+    CHECK_FALSE(head_look_in_sight(st, 5, {}, {}, 0.05f, targets));
+    CHECK(casts == 1);
+    CHECK(head_look_in_sight(st, 5, {}, {}, 0.06f, targets));
+    CHECK(casts == 2);
+    // ...but someone new is cast for at once.
+    clear = false;
+    CHECK_FALSE(head_look_in_sight(st, 6, {}, {}, 0.01f, targets));
+    CHECK(casts == 3);
 }
 
 TEST_CASE("Head tracking: an NPC looks at the nearest player character close in front of it, and keeps them") {
