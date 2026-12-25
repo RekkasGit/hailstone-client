@@ -1759,8 +1759,23 @@ Submenus open beside the row that opened them. They start on the right, switch s
 
 Game fonts are built at the display's content scale (or `--ui-scale`), and the packs lay out at that scale (`ui.GetIO().uiScale`). Sizes stored in the UI ini stay unscaled. `ui.GetIO()` returns the same read-only table every call (one per Lua state), with that frame's values; a write raises an error.
 
-`ui.GetIO().fontRevision` changes when the font atlas is rebuilt or the minimum text size changes. Include it when
+`ui.GetIO().fontRevision` changes when the font atlas is rebuilt, the minimum text size or the Font Size changes. Include it when
 caching text measurements or clipping, since changing the face can change glyph widths at the same scale.
+
+#### Font size
+
+Options' Font Size (`hs.Option("font_size")`, `ui.font_size` in `hailstone.ini`, shared by every character) is a
+percent of the text's size: 100 when 0 or absent, held to 75..200. It takes effect from the next frame
+(`ImGuiLayer::set_text_scale`) and, unlike the UI scale, leaves window sizes alone, so large text can be clipped or
+crowded in a window laid out for the default.
+
+- The UI, chat, chat tab face, built-in and bundled Roboto fonts (with their icons) are built at it. The name plates'
+  font keeps its own size setting.
+- A fixed design size is multiplied once where it is applied: `ui.PushFont`'s px, the chat tabs' labels, chat
+  bubbles and the map. The chat font numbers (`/chatfontsize`, `ui.ChatFontSize`) do not change.
+- `ui.DrawText`'s size is real pixels and is drawn as given: a size measured from text already has the Font Size in
+  it. A script passing a fixed one multiplies it by `ui.GetIO().textScale`, as Modern's buff trays and hotbar tiles do.
+- A headless box builds the display's fonts, so it follows the display's Font Size (`UiSetup.text_scale`).
 
 #### Window places
 

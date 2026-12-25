@@ -3010,6 +3010,8 @@ private:
     const std::vector<ui::FontFace>& font_faces() const;
     mutable std::optional<std::vector<ui::FontFace>> font_faces_;
     void apply_font_face();
+    // The Font Size option (ui.font_size, a percent) for the UI layer's fonts, from the next frame.
+    void apply_font_size();
     // The name plates' font (plate_style_) to the UI's atlas (ui::ImGuiLayer::set_plate_font): its face looked up in
     // font_faces() like the UI's; empty or not found, the UI's font.
     void apply_plate_font();
