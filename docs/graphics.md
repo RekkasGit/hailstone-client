@@ -2474,18 +2474,24 @@ appearances are the same as without it.
 #### Login screen scene
 
 With `login.show_character` on (Options, Interface: **Character on Login Screen**; Settings on Modern's login screen),
-that screen shows character select's `clz` with the picked saved character behind the card. The camera
-(`game/login_scene_camera.h`) frames the whole model within the area the script leaves free
+that screen shows character select's scene ("Character select scene" below) with the picked saved character beside the
+card. The camera (`game/login_scene_camera.h`) frames the whole model within the area the script leaves free
 (`hs.LoginSet("sceneArea", ...)`, ui-api.md "Login screen scene").
 
+- The width it frames is the dressed model's in its standing pose, weapons and shield included, over eight moments of
+  the idle clip (`app/login_scene_reach.h`). It is worked out again only when the character, its look or the model
+  changes. Without it, the T-pose bounds count. The height is always the model's bounds.
+- The middle of the body (the model's position) stands at 50% of the window's width, unless the free area with its 5%
+  margin holds it back: then it steps aside only as far as needed.
 - The zone is prepared on a worker thread (`app/zone_ahead.h`), and so are the character archives and the picked model
   while the archives are not loaded yet (`app/login_scene.h`). With the archives already there (after a camp, a failed
   login or turning the option off and on), the model may be built on the main thread. The GPU objects always are. The
   log gives the total: `login scene: <n> ms on the main thread`.
-- The scene uses the picked server's files. Another server unloads it and prepares it again.
+- The scene follows `display.select_scene` and the picked server's files. A change of either unloads it and prepares it
+  again. A scene that fails on the worker thread gives way to the next one there, in character select's order.
 - The login picture stays while the option is off (nothing is read or loaded then), without a saved look or a free
-  area, with missing game files, and when the scene fails. A failed server is not tried again until the option is
-  toggled or another server is picked.
+  area, with missing game files, and when the scene fails. A failed server and scene are not tried again until the
+  option is toggled or another server or scene is picked.
 - After a lost device the scene is prepared again. A second loss, or one during the load, counts as a failure.
 - Leaving the login screen always unloads it: neither character select nor a zone takes it over.
 
@@ -3987,6 +3993,7 @@ The model, its height over the floor and the camera are the original's in either
 **Character select scene** in Options (`display.select_scene`) picks another: `original` for `clz`, or a folder of
 `select-scenes/`, which scene add-ons fill (docs/addons.md "Character select scenes"). A scene that is missing or does
 not load gives way to Hailstone's, and that to `clz`. A change on the character select screen shows at once.
+The login screen shows the same scene with `login.show_character` on ("Login screen scene" above).
 
 - **Loading.** `assets::load_zone("hailstone_select")` reads the folder as a zone (`assets/client_scene.h`), so every
   renderer, the collision and a lost device's recovery treat it as one. `hailstone_select_<name>` is one of
