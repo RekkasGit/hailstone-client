@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Browser build: ten more fonts to choose from (Options, Current Font, Name Plates Font and a chat tab's Appearance): Alegreya Sans, Atkinson Hyperlegible, Crimson Text, Fira Sans, IBM Plex Mono, Lato, Liberation Sans, Liberation Serif, MedievalSharp and PT Sans, beside Roboto.
 - The Ultra graphics preset now turns on the classic zone improvements below (from the next zone you load). To keep one off, set it to 0 in hailstone.ini.
 - Experimental classic detail and relief sharpen nearby brickwork and paving while keeping painted edges and mortar from becoming too harsh.
 - Experimental classic detail and relief now restore wood grain on stretched railing sides in Kelethin and bring out finer timber detail up close.
