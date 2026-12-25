@@ -4,12 +4,17 @@
 #include <chrono>
 #include <exception>
 #include <mutex>
+#include <string>
+#include <system_error>
 #include <utility>
+#include <vector>
 
+#include "assets/actor_model_hooks.h"
 #include "core/log.h"
-#include "game/spawn_heights.h"
+#include "net/server_files.h"
 #include "platform/crash_log.h"
 #include "platform/thread_name.h"
+#include "render/actor_model.h"
 
 namespace hailstone::app {
 
@@ -17,19 +22,61 @@ namespace {
 using Clock = std::chrono::steady_clock;
 long long ms(Clock::duration d) { return std::chrono::duration_cast<std::chrono::milliseconds>(d).count(); }
 constexpr double kPrepareDelay = 0.25; // the option must stay wanted this long before preparing
+
+bool has_files(const std::filesystem::path& dir) {
+    std::error_code ec;
+    for (auto it = std::filesystem::recursive_directory_iterator(dir, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code type_ec;
+        if (it->is_regular_file(type_ec)) return true;
+    }
+    return false;
+}
+
+// The server's rules, links and folder over the game's files, as apply_server_profile sets them.
+LoginSceneFiles read_files(const LoginSceneRequest& in) {
+    LoginSceneFiles out;
+    std::vector<GameDir::OverlayLink> links;
+    if (in.overlay) links = net::asset_folder_links(in.overlay->parent_path());
+    out.any = !links.empty() || (in.overlay && has_files(*in.overlay));
+    out.changed = in.game.overlay() != in.overlay;
+    if (!out.changed) return out;
+    if (in.overlay) out.only = net::server_asset_only(in.overlay->parent_path());
+    out.game = in.game;
+    if (out.only)
+        out.game.set_overlay_filter([only = *out.only](std::string_view name) { return net::asset_counts(only, name); });
+    else out.game.set_overlay_filter({});
+    out.game.set_overlay_links(std::move(links));
+    out.game.set_overlay(in.overlay);
+    return out;
+}
+
+// The archives with the scene's library in them, the picked character's model built there and dressed: what the frame
+// that shows it would otherwise wait for.
+assets::CharacterArchiveCache prepare_characters(const LoginSceneRequest& in, bool changed,
+                                                 const std::shared_ptr<const game::HeightTables>& heights) {
+    assets::CharacterArchiveCache cache = in.characters && !changed ? *in.characters
+                                                                    : assets::CharacterArchiveCache(in.luclin);
+    const auto library = cache.prepare(in.game, in.zone);
+    if (!library) return cache;
+    if (in.armor_filter) library->set_new_armor_filter(*in.armor_filter); // first: it decides the look
+    // An extension's model (assets/actor_model_hooks.h) is made where it is drawn.
+    if (assets::has_extra_actor_model(in.model.race)) return cache;
+    render::ActorModelQueue models;
+    if (const auto choice = models.lookup(library, heights, in.model.race, in.model.gender, false);
+        choice && choice->model)
+        library->dress(*choice->model, in.model.appearance);
+    return cache;
+}
 } // namespace
 
 struct LoginScenePrep::Job {
-    GameDir game; // a copy: the files as they were when the login screen asked
-    std::string zone; // the scene whose character archives are prepared
-    bool read_characters = false;
-    bool luclin = false;
-    std::uint32_t race = 0;
-    std::uint8_t gender = 0;
+    LoginSceneRequest request; // the thread's alone
     const Clock::time_point began = Clock::now();
     std::atomic<bool> dropped{false}; // set under the mutex
     std::atomic<bool> idle{false};    // the thread is about to end, with nothing left to free
     std::mutex mutex; // guards everything below
+    std::optional<LoginSceneFiles> files;
     Result result;
     bool done = false;
     Clock::time_point ended;
@@ -37,56 +84,53 @@ struct LoginScenePrep::Job {
 
 LoginScenePrep::~LoginScenePrep() { wait_ended(); }
 
-bool LoginScenePrep::start(const GameDir& game, bool read_characters, bool luclin, std::uint32_t race,
-                           std::uint8_t gender, std::string_view zone) {
+bool LoginScenePrep::start(LoginSceneRequest request) {
     drop();
     if (thread_.joinable()) {
         if (!running_->idle) return false;
         thread_.join();
     }
     auto job = std::make_shared<Job>();
-    job->game = game;
-    job->zone = std::string(zone);
-    job->read_characters = read_characters;
-    job->luclin = luclin;
-    job->race = race;
-    job->gender = gender;
-    log::info("login scene: preparation begun (characters for {})", job->zone);
+    job->request = std::move(request);
+    log::info("login scene: preparation begun (characters for {})", job->request.zone);
     thread_ = std::thread([job] {
         const platform::CrashStack crash_stack; // a report even when the stack runs out
         platform::name_thread("login scene");
+        LoginSceneRequest& in = job->request;
         Result result;
-        bool ok = true;
-        try {
+        // One step after another; a dropped job begins none, so whoever waits for the thread waits for one at most.
+        const auto step = [&job](const char* what, auto&& work) {
+            if (job->dropped) return false;
+            try {
+                work();
+                return true;
+            } catch (const std::exception& e) {
+                log::error("login scene: {} failed: {}", what, e.what());
+            } catch (...) {
+                log::error("login scene: {} failed", what);
+            }
+            return false;
+        };
+        bool changed = false;
+        const bool ok = step("the server's files", [&] {
+            LoginSceneFiles files = read_files(in);
+            changed = files.changed;
+            if (changed) in.game = files.game;
+            std::lock_guard lock(job->mutex);
+            job->files = std::move(files);
+        }) && step("heights", [&] {
             auto text = [&](std::string_view file) {
-                auto bytes = job->game.read(file);
+                auto bytes = in.game.read(file);
                 return bytes ? std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size())
                              : std::string();
             };
             result.heights = std::make_shared<const game::HeightTables>(
                 game::parse_height_tables(text("racedata.txt"), text("Resources/moddat.ini")));
-        } catch (const std::exception& e) {
-            log::error("login scene: heights failed: {}", e.what());
-            ok = false;
-        } catch (...) {
-            log::error("login scene: heights failed");
-            ok = false;
-        }
-        if (ok && job->read_characters) {
-            try {
-                assets::CharacterArchiveCache cache(job->luclin);
-                const auto library = cache.prepare(job->game, job->zone);
-                if (library)
-                    library->build_ahead(game::height_model_code(static_cast<std::int32_t>(job->race), job->gender));
-                result.characters = std::move(cache);
-            } catch (const std::exception& e) {
-                log::error("login scene: characters failed: {}", e.what());
-                result.characters.reset();
-            } catch (...) {
-                log::error("login scene: characters failed");
-                result.characters.reset();
-            }
-        }
+        });
+        if (ok && (in.objects || changed)) step("the object index", [&] { result.objects = read_object_index(in.game); });
+        if (ok && (!step("characters", [&] { result.characters = prepare_characters(in, changed, result.heights); })))
+            result.characters.reset();
+        in = {}; // here, not with the job, which the main thread may let go last
         Result leftover;
         {
             std::lock_guard lock(job->mutex);
@@ -102,6 +146,12 @@ bool LoginScenePrep::start(const GameDir& game, bool read_characters, bool lucli
     running_ = job;
     job_ = std::move(job);
     return true;
+}
+
+std::optional<LoginSceneFiles> LoginScenePrep::take_files() {
+    if (!job_) return std::nullopt;
+    std::lock_guard lock(job_->mutex);
+    return std::exchange(job_->files, std::nullopt);
 }
 
 bool LoginScenePrep::started() const { return job_ != nullptr; }

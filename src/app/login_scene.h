@@ -1,23 +1,49 @@
 #pragma once
 
-// The login screen's 3D scene: preparing its files on a thread of its own (LoginScenePrep) and deciding when the
-// option, the selected character, the free area and the graphics device want it (LoginSceneGate). The scene's GPU
-// objects are made on the main thread from what LoginScenePrep took; the archives are not touched on the preparing
-// thread after they are handed over.
+// The login screen's 3D scene: preparing its files on a thread of its own (LoginScenePrep: the server's files, the
+// character archives, the picked character's model and its look) and deciding when the option, the selected character,
+// the free area and the graphics device want it (LoginSceneGate). The scene's GPU objects are made on the main thread
+// from what LoginScenePrep gave; the archives are not touched on the preparing thread after they are handed over.
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 
+#include "app/object_index.h"
 #include "assets/character.h"
 #include "core/game_dir.h"
 #include "game/spawn_heights.h"
+#include "game/world_state.h"
 
 namespace hailstone::app {
+
+// What LoginScenePrep works from: copies, so nothing of the client is read on its thread.
+struct LoginSceneRequest {
+    GameDir game;
+    std::optional<std::filesystem::path> overlay; // the picked server's assets folder; none without a server
+    std::string zone;                             // the scene whose character archives are prepared
+    // The archives when the client has them (a copy shares them). Left out, or when the server's files are others than
+    // `game` shows, they are read anew.
+    std::optional<assets::CharacterArchiveCache> characters;
+    bool luclin = true;
+    game::Spawn model;                         // the picked character, dressed (dress_model_player)
+    std::optional<std::uint32_t> armor_filter; // display.hero_forge_filter, when it is set
+    bool objects = false;                      // the client has no object index (WorldObjects::has_object_index)
+};
+
+// The picked server's files, looked up on the preparing thread before anything else.
+struct LoginSceneFiles {
+    bool any = false;     // the server has files of its own
+    bool changed = false; // `game`'s overlay is another than the request's: the client takes it (GameDir::take_overlay)
+    std::optional<std::set<std::string>> only; // the overlay files that count (net::server_asset_only)
+    GameDir game;
+};
 
 class LoginScenePrep {
 public:
@@ -27,15 +53,16 @@ public:
     LoginScenePrep& operator=(const LoginScenePrep&) = delete;
 
     struct Result {
-        std::optional<assets::CharacterArchiveCache> characters;
+        std::optional<assets::CharacterArchiveCache> characters; // the picked model built and dressed in it
         std::shared_ptr<const game::HeightTables> heights;
+        std::optional<ObjectIndex> objects; // asked for, or the files changed
     };
 
-    // False, and nothing starts, while a dropped one is still ending. Copies GameDir for the thread; an error is
-    // logged and leaves no characters in the result. The character archives are prepared for `zone`, the scene the
-    // load will use.
-    bool start(const GameDir& game, bool read_characters, bool luclin, std::uint32_t race, std::uint8_t gender,
-               std::string_view zone);
+    // False, and nothing starts, while a dropped one is still ending. An error is logged and leaves no characters in
+    // the result.
+    bool start(LoginSceneRequest request);
+    // The server's files, once, as soon as they are there: long before ready.
+    std::optional<LoginSceneFiles> take_files();
     bool started() const;
     // The job has finished, with a result or with an error.
     bool ready() const;

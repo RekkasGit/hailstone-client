@@ -31,6 +31,7 @@
 #include "render/actor_draw.h"
 #include "render/camera.h"
 #include "game_files.h"
+#include "portable_actor_fixtures.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;
@@ -49,10 +50,19 @@ bool wait_prep_ready(const app::LoginScenePrep& prep) {
     return true;
 }
 
-bool start_prep_soon(app::LoginScenePrep& prep, const GameDir& game, bool read_characters, bool luclin,
-                     std::uint32_t race, std::uint8_t gender, std::string_view zone = "clz") {
+app::LoginSceneRequest prep_request(const GameDir& game, bool luclin = false) {
+    app::LoginSceneRequest in;
+    in.game = game;
+    in.zone = "clz";
+    in.luclin = luclin;
+    in.model.race = 1;
+    in.model.gender = 0;
+    return in;
+}
+
+bool start_prep_soon(app::LoginScenePrep& prep, const app::LoginSceneRequest& request) {
     const auto until = std::chrono::steady_clock::now() + kPatience;
-    while (!prep.start(game, read_characters, luclin, race, gender, zone)) {
+    while (!prep.start(request)) {
         if (std::chrono::steady_clock::now() > until) return false;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -824,7 +834,7 @@ TEST_CASE("login scene prep: prepares heights and characters on its thread, take
     CHECK_FALSE(prep.started());
     CHECK_FALSE(prep.ready());
     CHECK_FALSE(prep.take().heights);
-    REQUIRE(prep.start(game, true, false, 1, 0, "clz"));
+    REQUIRE(prep.start(prep_request(game)));
     CHECK(prep.started());
     REQUIRE(wait_prep_ready(prep));
     CHECK(prep.ready());
@@ -841,24 +851,127 @@ TEST_CASE("login scene prep: prepares heights and characters on its thread, take
 
     // Dropped while the thread reads, and started again once it has ended.
     app::LoginScenePrep dropping;
-    REQUIRE(dropping.start(game, false, false, 1, 0, "clz"));
+    REQUIRE(dropping.start(prep_request(game)));
     dropping.drop();
     CHECK_FALSE(dropping.started());
     CHECK_FALSE(dropping.ready());
-    REQUIRE(start_prep_soon(dropping, game, false, false, 1, 0));
+    REQUIRE(start_prep_soon(dropping, prep_request(game)));
     REQUIRE(wait_prep_ready(dropping));
     auto again = dropping.take();
     REQUIRE(again.heights);
     CHECK(again.heights->default_height(1, 0) == doctest::Approx(5.5f));
-    CHECK_FALSE(again.characters);
+    CHECK(again.characters);
+    CHECK_FALSE(again.objects); // not asked for
     dropping.wait_ended();
 
     // The destructor waits for the thread too.
     {
         app::LoginScenePrep scoped;
-        REQUIRE(scoped.start(game, true, false, 1, 0, "clz"));
+        REQUIRE(scoped.start(prep_request(game)));
     }
     CHECK(true);
+}
+
+TEST_CASE("login scene prep: the picked model is built and dressed on the thread, in the archives the client has") {
+    test::ScratchDir dir("login_scene_dressed");
+    const auto bytes = test::portable_actor_fixtures::archive_bytes();
+    std::ofstream(dir.path() / "global_chr.s3d", std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    const GameDir game(dir.path());
+
+    app::LoginScenePrep prep;
+    REQUIRE(prep.start(prep_request(game)));
+    REQUIRE(wait_prep_ready(prep));
+    auto first = prep.take();
+    REQUIRE(first.characters);
+    const auto library = first.characters->library_for_zone(game, "clz");
+    REQUIRE(library);
+    const auto made = library->cache_memory();
+    CHECK(made.models == 1);
+    CHECK(made.appearances == 1);
+    // What the first frame asks for is what is there: nothing more is made.
+    const auto model = library->model("HUM");
+    REQUIRE(model);
+    const auto look = library->dress(*model, prep_request(game).model.appearance);
+    REQUIRE(look);
+    CHECK(library->cache_memory().appearances == 1);
+
+    // Archives the client has open are shared, not read again: the model is the same object.
+    auto again = prep_request(game);
+    again.characters = *first.characters;
+    REQUIRE(start_prep_soon(prep, again));
+    REQUIRE(wait_prep_ready(prep));
+    auto second = prep.take();
+    REQUIRE(second.characters);
+    const auto shared = second.characters->library_for_zone(game, "clz");
+    REQUIRE(shared);
+    CHECK(shared != library);
+    CHECK(shared->model("HUM") == model);
+}
+
+TEST_CASE("login scene prep: the picked server's files are found on the thread and taken by the client") {
+    test::ScratchDir dir("login_scene_files");
+    const auto base = dir.path() / "base", server = dir.path() / "servers" / "s1";
+    std::filesystem::create_directories(base / "Resources");
+    std::filesystem::create_directories(server / "assets");
+    std::ofstream(base / "racedata.txt") << height_line(1, 5.5f, 4.5f);
+    std::ofstream(server / "assets" / "racedata.txt") << height_line(1, 7.5f, 4.5f);
+    std::ofstream(server / "assets" / "new.eqg") << "new";
+    GameDir game(base);
+
+    auto in = prep_request(game);
+    in.overlay = server / "assets";
+    app::LoginScenePrep prep;
+    CHECK_FALSE(prep.take_files());
+    REQUIRE(prep.start(in));
+    REQUIRE(wait_prep_ready(prep));
+    auto files = prep.take_files();
+    REQUIRE(files);
+    CHECK_FALSE(prep.take_files()); // once
+    CHECK(files->any);
+    CHECK(files->changed);
+    CHECK_FALSE(files->only);
+    CHECK_FALSE(game.overlay());
+    game.take_overlay(files->game);
+    CHECK(game.overlay() == in.overlay);
+    CHECK(game.from_overlay("new.eqg"));
+    CHECK(game.files_token() == files->game.files_token()); // nothing was merged again
+    // The rest was read from the server's files, and what the client had read is read anew.
+    auto result = prep.take();
+    REQUIRE(result.heights);
+    CHECK(result.heights->default_height(1, 0) == doctest::Approx(7.5f));
+    CHECK(result.objects);
+
+    // The same server again: nothing to take. Without a server the overlay goes.
+    in.game = game;
+    REQUIRE(start_prep_soon(prep, in));
+    REQUIRE(wait_prep_ready(prep));
+    files = prep.take_files();
+    REQUIRE(files);
+    CHECK(files->any);
+    CHECK_FALSE(files->changed);
+    in.overlay.reset();
+    REQUIRE(start_prep_soon(prep, in));
+    REQUIRE(wait_prep_ready(prep));
+    files = prep.take_files();
+    REQUIRE(files);
+    CHECK_FALSE(files->any);
+    CHECK(files->changed);
+    game.take_overlay(files->game);
+    CHECK_FALSE(game.overlay());
+    CHECK_FALSE(game.exists("new.eqg"));
+}
+
+TEST_CASE("object index: Resources/OnDemandResources.txt's models by name") {
+    const auto index = app::parse_object_index("Trade.eqg^it1.mod^IT1_ACTORDEF^EQGM\r\nb.eqg^b.mod^b_actordef^eqgs\n"
+                                               "a.eqg^a.lay^A^EQGL\n../x.eqg^x^X_ACTORDEF^EQGM\ntoo^short\n"
+                                               "other.eqg^it1.mod^IT1_ACTORDEF^EQGM");
+    REQUIRE(index.size() == 2);
+    CHECK(index.at("IT1").archive == "trade.eqg"); // the first line of a name counts
+    CHECK(index.at("IT1").member == "it1.mod");
+    CHECK_FALSE(index.at("IT1").skinned);
+    CHECK(index.at("B").skinned);
+    CHECK(app::read_object_index(GameDir{}).empty());
 }
 
 TEST_CASE("login scene prep: a missing or broken game folder never crashes the thread") {
@@ -866,7 +979,7 @@ TEST_CASE("login scene prep: a missing or broken game folder never crashes the t
         test::ScratchDir dir("login_scene_empty");
         GameDir game(dir.path());
         app::LoginScenePrep prep;
-        REQUIRE(prep.start(game, true, false, 1, 0, "clz"));
+        REQUIRE(prep.start(prep_request(game)));
         REQUIRE(wait_prep_ready(prep));
         auto result = prep.take();
         REQUIRE(result.heights);
@@ -876,7 +989,7 @@ TEST_CASE("login scene prep: a missing or broken game folder never crashes the t
     SUBCASE("no folder at all") {
         GameDir empty;
         app::LoginScenePrep prep;
-        REQUIRE(prep.start(empty, true, false, 1, 0, "clz"));
+        REQUIRE(prep.start(prep_request(empty)));
         REQUIRE(wait_prep_ready(prep));
         auto result = prep.take();
         REQUIRE(result.heights);
@@ -889,7 +1002,7 @@ TEST_CASE("login scene prep: a missing or broken game folder never crashes the t
         std::ofstream(dir.path() / "clz_chr.s3d", std::ios::binary) << garbage;
         GameDir game(dir.path());
         app::LoginScenePrep prep;
-        REQUIRE(prep.start(game, true, false, 1, 0, "clz"));
+        REQUIRE(prep.start(prep_request(game)));
         REQUIRE(wait_prep_ready(prep));
         auto result = prep.take();
         REQUIRE(result.heights);
@@ -901,7 +1014,7 @@ TEST_CASE("login scene: every playable race and gender model's bounds fit the lo
           doctest::skip(!test::game_dir())) {
     const GameDir& game = *test::game_dir();
     app::LoginScenePrep prep;
-    REQUIRE(prep.start(game, true, false, 1, 0, "clz"));
+    REQUIRE(prep.start(prep_request(game)));
     REQUIRE(wait_prep_ready(prep));
     auto result = prep.take();
     REQUIRE(result.heights);

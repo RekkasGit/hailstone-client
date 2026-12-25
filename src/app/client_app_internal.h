@@ -1838,6 +1838,8 @@ private:
     void update_login_scene();
     void prepare_login_scene(const LoginSceneWish& wish);
     void advance_login_scene_prepare();
+    LoginSceneRequest login_scene_request() const;
+    void take_login_scene_files(LoginSceneFiles files);
     void load_login_scene(const LoginSceneWish& wish);
     void drop_login_scene();
     void update_login_camera();
@@ -3358,7 +3360,7 @@ private:
     std::size_t login_scene_zone_ = 0;           // the candidate zone_ahead_ holds, or last failed
     bool login_scene_zone_pending_ = false;      // the candidate still has to start on zone_ahead_
     bool login_scene_prep_pending_ = false;      // login_scene_prep_ still has to start
-    std::string login_scene_prep_zone_;          // the first candidate, whose archives are prepared
+    std::optional<std::filesystem::path> login_scene_overlay_; // the picked server's assets folder
     bool login_scene_preparing_ = false;         // between Prepare and Load/Drop
     bool login_scene_zone_ahead_ = false;   // its scene is being prepared by zone_ahead_
     bool login_scene_loaded_ = false;       // its scene zone is loaded

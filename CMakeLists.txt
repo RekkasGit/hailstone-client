@@ -947,6 +947,7 @@ add_library(hailstone_engine STATIC
   src/app/debug_m2_creature.cpp
   src/app/debug_m2_item.cpp
   src/app/debug_m2_spell.cpp
+  src/app/object_index.cpp
   src/app/world_objects.cpp
   src/app/world_objects_ladder.cpp
   src/assets/sound_files.cpp

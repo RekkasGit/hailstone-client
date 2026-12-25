@@ -2540,10 +2540,12 @@ card. The camera (`game/login_scene_camera.h`) frames the whole model within the
   build copies changed scripts beside the client (`cmake/SyncUiPacks.cmake`, the `hailstone_ui_sync` target; or run
   that script with `SRC` and `DST`), and a running client reloads a changed script. The numbers without a look (field
   of view cap, bisection steps, collision probe, the 0.25 s wait) stay named constants in the C++.
-- The zone is prepared on a worker thread (`app/zone_ahead.h`), and so are the character archives and the picked model
-  while the archives are not loaded yet (`app/login_scene.h`). With the archives already there (after a camp, a failed
-  login or turning the option off and on), the model may be built on the main thread. The GPU objects always are. The
-  log gives the total: `login scene: <n> ms on the main thread`.
+- What reads the disk is prepared on worker threads: the zone (`app/zone_ahead.h`), and before it, on a thread of the
+  scene's own (`app/login_scene.h`), the picked server's folder, links and rules, then the height tables, the object
+  index, the character archives, and the picked character's model with its look. Archives the client has open are
+  shared with that thread, not read again. A row picked later on the same server is built and dressed on the main
+  thread, as on character select. The GPU objects are made on the main thread. The log gives its total: `login scene:
+  <n> ms on the main thread`.
 - The scene follows `display.select_scene` and the picked server's files. A change of either unloads it and prepares it
   again. A scene that fails on the worker thread gives way to the next one there, in character select's order.
 - The login picture stays while the option is off (nothing is read or loaded then), without a saved look or a free

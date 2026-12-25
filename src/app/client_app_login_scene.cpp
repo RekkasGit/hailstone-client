@@ -23,7 +23,6 @@
 #include "game/appearance.h"
 #include "game/char_select_camera.h"
 #include "game/login_scene_camera.h"
-#include "net/server_files.h"
 #include "render/actor_draw.h"
 #include "render/actor_packs.h"
 #include "render/fx_geometry.h"
@@ -33,17 +32,6 @@ namespace hailstone::app::client_internal {
 namespace {
 
 constexpr float kCollisionProbe = 1000.0f;
-
-bool has_files(const std::optional<std::filesystem::path>& dir) {
-    if (!dir) return false;
-    std::error_code ec;
-    for (auto it = std::filesystem::recursive_directory_iterator(*dir, ec);
-         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-        std::error_code type_ec;
-        if (it->is_regular_file(type_ec)) return true;
-    }
-    return false;
-}
 
 std::string row_key(const SavedCharacter& character, std::string_view look) {
     return character.name + "/" + std::to_string(character.level) + "/" + std::string(look);
@@ -62,7 +50,7 @@ void ClientApp::drop_login_scene() {
     login_scene_prep_pending_ = false;
     login_scene_zones_.clear();
     login_scene_zone_ = 0;
-    login_scene_prep_zone_.clear();
+    login_scene_overlay_.reset();
     if (login_scene_zone_ahead_) {
         zone_ahead_.drop("the login screen scene was dropped");
         login_scene_zone_ahead_ = false;
@@ -86,35 +74,43 @@ void ClientApp::drop_login_scene() {
 }
 
 void ClientApp::prepare_login_scene(const LoginSceneWish& wish) {
+    login_scene_zones_ = pre_game_scene_zones();
+    login_scene_zone_ = 0;
+    login_scene_zone_pending_ = false; // once the server's files are there (take_login_scene_files)
+    login_scene_zone_ahead_ = false;
+    login_scene_overlay_.reset();
+    if (!wish.server.empty()) login_scene_overlay_ = profile_assets_dir(wish.server, login_view_.servers_dir);
+    login_scene_prep_pending_ = wish.has_look && login_scene_look_.has_value();
+    login_scene_preparing_ = true;
+    login_scene_prep_.drop(); // a device loss during an earlier preparation leaves its job behind
+    advance_login_scene_prepare();
+}
+
+LoginSceneRequest ClientApp::login_scene_request() const {
+    LoginSceneRequest in;
+    in.game = game_;
+    in.overlay = login_scene_overlay_;
+    if (!login_scene_zones_.empty()) in.zone = login_scene_zones_.front();
+    if (characters_.loaded()) in.characters = characters_;
+    dress_model_player(in.model, *login_scene_look_, {}, 1);
+    if (config_.get_int("display.hero_forge_filter", -1) >= 0) in.armor_filter = hero_forge_filter();
+    in.objects = world_objects_ && !world_objects_->has_object_index();
+    return in;
+}
+
+void ClientApp::take_login_scene_files(LoginSceneFiles files) {
     // The picked server's files, as apply_server_profile sets them: rules, links and overlay only, no profile, music
     // or UI art. What was read from another server's files goes, so the scene and models read this server's.
-    std::optional<std::filesystem::path> overlay;
-    std::vector<GameDir::OverlayLink> links;
-    if (!wish.server.empty()) {
-        overlay = profile_assets_dir(wish.server, login_view_.servers_dir);
-        links = net::asset_folder_links(overlay->parent_path());
-    }
-    const bool with_files = has_files(overlay) || !links.empty();
-    if (game_.overlay() != overlay) {
-        apply_asset_rules(overlay ? overlay->parent_path() : std::filesystem::path{});
-        game_.set_overlay_links(std::move(links));
-        game_.set_overlay(overlay);
+    if (files.changed) {
+        game_.take_overlay(files.game);
+        asset_only_ = std::move(files.only);
         models_ahead_.stop();
         characters_.clear();
         actor_kept_.reset();
         if (world_objects_) world_objects_->reset_game_files();
     }
-    overlay_loaded_ = overlay_loaded_ || with_files;
-
-    login_scene_zones_ = pre_game_scene_zones();
-    login_scene_zone_ = 0;
+    overlay_loaded_ = overlay_loaded_ || files.any;
     login_scene_zone_pending_ = !login_scene_zones_.empty();
-    login_scene_zone_ahead_ = false;
-    login_scene_prep_zone_ = login_scene_zones_.empty() ? std::string{} : login_scene_zones_.front();
-    login_scene_prep_pending_ = wish.has_look && login_scene_look_.has_value();
-    login_scene_preparing_ = true;
-    login_scene_prep_.drop(); // a device loss during an earlier preparation leaves its job behind
-    advance_login_scene_prepare();
 }
 
 void ClientApp::advance_login_scene_prepare() {
@@ -122,9 +118,7 @@ void ClientApp::advance_login_scene_prepare() {
     for (;;) {
         if (login_scene_prep_pending_ && !login_scene_prep_.started()) {
             try {
-                if (login_scene_look_ &&
-                    login_scene_prep_.start(game_, !characters_.loaded(), true, login_scene_look_->race,
-                                            login_scene_look_->gender, login_scene_prep_zone_))
+                if (login_scene_look_ && login_scene_prep_.start(login_scene_request()))
                     login_scene_prep_pending_ = false;
             } catch (const std::exception& e) {
                 log::warn("login scene: preparation: {}", e.what());
@@ -140,6 +134,7 @@ void ClientApp::advance_login_scene_prepare() {
                 return;
             }
         }
+        if (auto files = login_scene_prep_.take_files()) take_login_scene_files(std::move(*files));
         if (login_scene_zone_pending_) {
             if (login_scene_zone_ < login_scene_zones_.size()) {
                 try {
@@ -194,6 +189,7 @@ void ClientApp::load_login_scene(const LoginSceneWish& wish) {
         LoginScenePrep::Result prepared = login_scene_prep_.take();
         if (!prepared.heights) throw std::runtime_error("no height tables");
         if (prepared.characters) characters_ = std::move(*prepared.characters);
+        if (prepared.objects && world_objects_) world_objects_->set_object_index(std::move(*prepared.objects));
         if (!characters_.loaded()) throw std::runtime_error("the character archives did not load");
         const std::vector<std::string> zones(
             login_scene_zones_.begin() + static_cast<std::ptrdiff_t>(login_scene_zone_), login_scene_zones_.end());
@@ -388,8 +384,11 @@ void ClientApp::update_login_scene() {
     }
     wish.area = login_view_.scene_area.has_value();
 
+    // Asked before the advance, which takes the server's files the preparation found on its way: one that is done and
+    // has begun no scene by then will not, and the load says why.
+    const bool prepared = login_scene_prep_.ready();
     if (login_scene_preparing_) advance_login_scene_prepare();
-    bool ready = login_scene_prep_.ready() && zone_ahead_.ready();
+    bool ready = prepared && (zone_ahead_.ready() || (!login_scene_zone_pending_ && !login_scene_zone_ahead_));
     if (login_scene_zone_ahead_ && zone_ahead_.failed() && login_scene_zone_ + 1 < login_scene_zones_.size())
         ready = false; // it failed since advance: the next candidate starts on the next frame
     const LoginSceneStep step = login_scene_gate_.step(wish, ready, now);
