@@ -195,6 +195,7 @@ add_library(hailstone_runtime SHARED
   src/core/asset_folder.cpp
   src/core/atomic_file.cpp
   src/core/build_info.cpp
+  src/core/character_look.cpp
   src/core/config.cpp
   src/core/ed25519.cpp
   src/core/file_writer.cpp
@@ -664,6 +665,7 @@ add_library(hailstone_engine STATIC
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp
   src/app/character_keys.cpp
+  src/app/character_look_model.cpp
   src/app/actions_ui_hotbar_bindings.cpp
   src/app/actions_ui_sets.cpp
   src/app/actions_ui_import.cpp
@@ -1906,6 +1908,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/character_import_transaction_test.cpp
     tests/character_import_test.cpp
     tests/character_import_ui_test.cpp
+    tests/character_look_test.cpp
     tests/clipped_rows_test.cpp
     tests/actions_ui_import_test.cpp
     tests/client_options_test.cpp
