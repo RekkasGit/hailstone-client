@@ -253,6 +253,18 @@ TEST_CASE("Quick Play: saved names must identify a single world, even after INI 
     CHECK(app::saved_character_world(servers, "World=One") == nullptr);
 }
 
+TEST_CASE("launcher login: an automatic character uses the listed spelling, ignoring case") {
+    const std::vector<std::string> listed{"Joe", "Anna"};
+    CHECK(app::listed_character(listed, "Joe") == "Joe");
+    CHECK(app::listed_character(listed, "joe") == "Joe");
+    CHECK(app::listed_character(listed, "ANNA") == "Anna");
+    CHECK(app::listed_character(listed, "Jo").empty());
+    CHECK(app::listed_character(listed, "Joey").empty());
+    CHECK(app::listed_character(listed, "").empty());
+    const std::vector<std::string> empty;
+    CHECK(app::listed_character(empty, "Joe").empty());
+}
+
 TEST_CASE("launcher login: world selection is exact, unique and includes locked worlds for server admission") {
     std::vector<net::ServerInfo> servers(2);
     servers[0].id = 7;

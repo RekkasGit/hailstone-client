@@ -162,4 +162,11 @@ std::string box_login_character(std::string_view saved_character, std::string_vi
     return std::string(named.empty() ? saved_character : named);
 }
 
+std::string listed_character(std::span<const std::string> listed, std::string_view wanted) {
+    if (wanted.empty()) return {};
+    for (const auto& name : listed)
+        if (iequals(name, wanted)) return name;
+    return {};
+}
+
 } // namespace hailstone::app

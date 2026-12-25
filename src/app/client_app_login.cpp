@@ -1274,6 +1274,51 @@ void ClientApp::update_connection() {
         if (char_view_.selected >= static_cast<int>(char_view_.characters.size())) char_view_.selected = -1;
         if (char_view_.selected < 0 && !char_view_.characters.empty()) char_view_.selected = 0;
         char_view_.busy = false;
+        // One-time automatic entry (--character, --account, Quick Play, a box login): go straight to the loading
+        // screen without drawing character select. A character not on the account stays here with a message.
+        std::string auto_wanted;
+        bool auto_from_box = false;
+        if (!auto_enter_sent_) {
+            if (!opts_.auto_character.empty() && opts_.account.empty()) {
+                auto_wanted = opts_.auto_character;
+            } else if (!box_character_.empty()) {
+                auto_wanted = box_character_;
+                auto_from_box = true;
+            }
+        }
+        std::string auto_name;
+        if (!auto_wanted.empty()) {
+            std::vector<std::string> listed;
+            listed.reserve(char_view_.characters.size());
+            for (const auto& c : char_view_.characters) listed.push_back(c.name);
+            auto_name = listed_character(listed, auto_wanted);
+        }
+        if (!auto_name.empty()) {
+            if (close_pending_) {
+                // The window was closed while connecting: quit as character select would, without entering.
+                close_pending_ = false;
+                log::info("window close request: quitting");
+                conn_->quit_character_select();
+                quit_ = true;
+                break;
+            }
+            auto_enter_sent_ = true;
+            char_view_.status = {};
+            if (auto_from_box) {
+                box_character_.clear();
+                note_entered_character(auto_name);
+                box_entering_ = true;
+            }
+            conn_->enter_world(auto_name);
+            screen_ = Screen::Loading;
+            loading_since_ = Clock::now();
+            zone_loaded_ms_ = zone_in_ms_ = -1;
+            break;
+        }
+        if (!auto_wanted.empty()) {
+            auto_enter_sent_ = true;
+            if (auto_from_box) box_character_.clear();
+        }
         if (creating_) {
             creating_ = false;
             create_view_.busy = false;
@@ -1294,23 +1339,7 @@ void ClientApp::update_connection() {
             if (!conn_->error().empty() && char_view_.status.text.empty()) char_view_.status = {conn_->error(), true};
             screen_ = Screen::Characters;
         }
-        if (!opts_.auto_character.empty() && opts_.account.empty() && !auto_enter_sent_) {
-            auto_enter_sent_ = true;
-            conn_->enter_world(opts_.auto_character);
-        } else if (!box_character_.empty() && !auto_enter_sent_) {
-            // A box login's character, when the account has it (else character select, as the player chooses).
-            auto_enter_sent_ = true;
-            std::string name = std::exchange(box_character_, {});
-            bool here = false;
-            for (const auto& c : conn_->characters()) here |= c.name == name;
-            if (here) {
-                note_entered_character(name);
-                box_entering_ = true;
-                conn_->enter_world(name);
-            } else {
-                char_view_.status = {name + " is not on this account: choose a character.", true};
-            }
-        }
+        if (!auto_wanted.empty()) char_view_.status = {auto_wanted + " is not on this account: choose a character.", true};
         break;
     }
     case S::Creating:
