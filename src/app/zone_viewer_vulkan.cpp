@@ -53,6 +53,7 @@
 #include "render/actor_renderer.h"
 #include "render/ambient_probe.h"
 #include "render/cover_map.h"
+#include "render/daylight_fill.h"
 #include "render/fire_renderer.h"
 #include "render/spell_fx_renderer.h"
 #include "render/point_shadow_pass.h"
@@ -213,11 +214,17 @@ std::unique_ptr<PreparedZone> prepare_viewer_zone(render::VkContext& vk, const O
     ZoneInputs in;
     in.zone = opts.zone;
     in.smooth_ground = !opts.no_smooth_ground;
+    in.wall_bevels = opts.wall_bevels;
+    in.round_trunks = opts.round_trunks;
     in.world = opts.zone_ahead_ms >= 0; // the viewer needs none of it: the load's cost is what is wanted then
     in.ambient_probe = opts.modern && opts.scene.quality.world_light;
     in.device = vk.services().zone_device_inputs(vk);
     in.options = vk.services().zone_render_options(game);
     in.options.land_trees = !opts.no_land_trees;
+    in.options.classic_ground = opts.classic_ground;
+    in.options.classic_canopy = opts.classic_canopy;
+    in.options.classic_detail = opts.classic_detail;
+    in.options.classic_relief = opts.classic_relief;
     in.options.terrain_cache = app::terrain_cache_path("viewer", opts.zone);
     in.options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
     ZonePrepareHooks hooks;
@@ -849,6 +856,8 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::uniqu
                     auto lighting = viewer_lighting(*zone, crowd.get(), scene_light, camera.position, glows, sky,
                                                     render::kMaxSceneLights);
                     bool shadows = vk.shadows_enabled() && sky.light != glm::vec3(0.0f);
+                    if (opts.daylight_fill && (tt == 1 || tt == 2 || tt == 5) && !assets::is_water_type(camera_region))
+                        render::apply_daylight_fill(lighting, sky.to_sun.z, weather_look.storm);
                     if (assets::is_water_type(camera_region)) {
                         water_color = render::underwater_color(sky);
                         render::set_underwater(lighting, camera.position, *water_color);

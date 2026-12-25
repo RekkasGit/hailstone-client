@@ -109,6 +109,7 @@ int ClientApp::run() {
     auto last_real = last; // --soak's frame_ms: loop to loop on the real clock, not the game tick
     DrawCadence cadence;
     auto frame_deadline = last; // the frame cap's schedule (next_frame_deadline)
+    daylight_fill_ = config_.get_bool("display.daylight_fill", false);
     // The game clock (core/step_clock.h): the rules run at 60 steps a second; game.fixed_step false steps once a
     // drawn frame instead, as the original's code is written (docs/mechanics.md "Frame rate").
     step_clock_.set_fixed(config_.get_bool("game.fixed_step", true));

@@ -932,6 +932,204 @@ vec3 classic_ground_layers(vec3 ground, vec3 light, bool fogged, out float stron
     return ground;
 }
 
+// Classic paths are painted into the grass. Preserve their centre lines and break
+// up only the transition where a wider footprint picks up the opposite colour.
+const uint kClassicGround = 1u << 28;
+const uint kPaintedPath = 1u << 29;
+
+float ground_contact(vec3 p) {
+    if (pc.tex.w == 0u) return 0.0;
+    // render::ground_contacts stores centre within cell, height and reach.
+    vec2 grid = (p.xy - pc.extra4.xy) / 16.0;
+    ivec2 origin = ivec2(floor(grid - 0.5));
+    ivec2 size = textureSize(textures[nonuniformEXT(pc.tex.w)], 0);
+    float result = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 cell = origin + ivec2(i & 1, i >> 1);
+        if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, size))) continue;
+        vec4 base = texelFetch(textures[nonuniformEXT(pc.tex.w)], cell, 0);
+        if (base.w == 0.0) continue;
+        float r = length(grid - vec2(cell) - base.xy) * 2.0 / base.w;
+        float dz = abs(p.z - (pc.extra4.z + pc.extra4.w * base.z));
+        result = max(result, (1.0 - smoothstep(0.25, 1.0, r)) * (1.0 - smoothstep(3.0, 8.0, dz)));
+    }
+    return result;
+}
+
+float grass_weight(vec3 c) {
+    return smoothstep(-0.015, 0.055, c.g - max(c.r, c.b * 1.12));
+}
+
+vec3 classic_ground(vec3 base, vec3 n, uint flags) {
+    vec2 p = v_world.xy;
+    vec2 dx = dFdx(p), dy = dFdy(p);
+    float facing = smoothstep(0.48, 0.88, n.z);
+    float near_weight = 1.0 - smoothstep(85.0, 240.0, distance(v_world, scene.camera_pos.xyz));
+    if (facing <= 0.0) return base;
+    float patchiness = fbm2(p * 0.043);
+    float tuft = value_noise(p * 0.39 + patchiness * 2.0);
+    vec3 soil = base;
+    float green = grass_weight(base);
+    if ((flags & kPaintedPath) != 0u) {
+        // A local average spanning several source texels softens sharp painted edges.
+        // Stop before the footprint grows across the whole trail in the distance.
+        vec3 local = textureLod(textures[nonuniformEXT(pc.tex.x)], v_uv_in, 2.8).rgb;
+        float border = smoothstep(0.04, 0.48, abs(green - grass_weight(local)));
+        soil = mix(base, local, near_weight * border * (0.35 + 0.5 * tuft));
+    } else {
+        // A second scale on plain grass, masked out of stone and soil on mixed tiles.
+        const mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
+        vec3 other = textureGrad(textures[nonuniformEXT(pc.tex.x)], turn * p * 0.073,
+                                 turn * dx * 0.073, turn * dy * 0.073).rgb;
+        soil = mix(base, other, green * grass_weight(other) * smoothstep(0.22, 0.78, patchiness) * 0.68);
+    }
+    float mottling = patchiness - 0.5;
+    soil *= 1.0 + vec3(0.52, 0.29, 0.14) * mottling + (tuft - 0.5) * 0.15 * near_weight;
+    if (near_weight > 0.0) {
+        // Retain only the fine luminance of a smaller repeat. Remove its broad colour so
+        // painted paths cannot reappear as little stripes across the original trail.
+        vec2 fine = p * 0.18 + patchiness * 0.23;
+        vec3 sample_rgb = textureGrad(textures[nonuniformEXT(pc.tex.x)], fine, dx * 0.18, dy * 0.18).rgb;
+        vec3 mean = textureLod(textures[nonuniformEXT(pc.tex.x)], fine, 2.6).rgb;
+        float grit = dot(sample_rgb - mean, vec3(0.3, 0.59, 0.11));
+        float pixels = max(length(dx), length(dy)) * 0.18 * float(textureSize(textures[nonuniformEXT(pc.tex.x)], 0).x);
+        soil *= 1.0 + near_weight * (1.0 - smoothstep(1.0, 4.0, pixels)) * clamp(1.35 * grit, -0.17, 0.17);
+        float roots = near_weight * ground_contact(v_world) * (0.8 + 0.4 * tuft);
+        soil *= 1.0 - roots * vec3(0.16, 0.36, 0.32);
+    }
+    return mix(base, soil, facing);
+}
+
+// No height map on these WLD materials. Measure the painted stone against its neighbourhood
+// so that broad baked shadows do not become holes. The pale joints in cobbled paving sit low.
+const uint kClassicRelief = 1u << 26;
+const uint kPaleMortar = 1u << 27;
+const vec3 kHeightLuma = vec3(0.2126, 0.7152, 0.0722);
+
+vec2 timber_coord(vec2 p) {
+    p.x += 2.4 * value_noise(p * vec2(0.09, 0.032));
+    return p;
+}
+
+float inferred_height(uint slot, vec2 p, vec2 texel, float reference, bool wood, bool pale) {
+    if (wood) {
+        vec2 q = timber_coord(p);
+        return 0.68 * value_noise(q * vec2(1.0, 0.082)) + 0.32 * value_noise(q * vec2(2.7, 0.26));
+    }
+    float y = dot(textureLod(textures[nonuniformEXT(slot)], p * texel, pale ? 1.65 : 1.35).rgb, kHeightLuma);
+    float rise = pale ? reference - y : y - reference;
+    return pale ? smoothstep(-0.105, 0.008, rise) : smoothstep(-0.115, 0.055, rise);
+}
+
+// Trace a short view ray in source texels. Both lighting passes use the same hit and
+// surface gradient. Keep the geometry normal for shadow bias and the mesh for depth.
+vec3 classic_relief(uint flags, vec3 n, out float cavity) {
+    cavity = 1.0;
+    uint slot = pc.tex.x;
+    vec2 size = vec2(textureSize(textures[nonuniformEXT(slot)], 0));
+    vec2 texel = 1.0 / size;
+    vec2 p = v_uv_in * size;
+    vec2 dx = dFdx(p), dy = dFdy(p);
+    vec3 x = dFdx(v_world), y = dFdy(v_world);
+    vec3 px = cross(y, n), py = cross(n, x);
+    float det = dot(x, px);
+    if (!(abs(det) > 1e-12)) return n;
+    vec3 gu = (px * dx.x + py * dy.x) / det;
+    vec3 gv = (px * dx.y + py * dy.y) / det;
+    float density = max(length(gu), length(gv));
+    if (!(density > 1e-4)) return n;
+    vec3 eye = scene.camera_pos.xyz - v_world;
+    float dist = length(eye);
+    vec3 view = eye / max(dist, 1e-4);
+    float facing = dot(n, view);
+    bool wood = ((flags >> 13) & 3u) == 1u;
+    bool pale = (flags & kPaleMortar) != 0u;
+    float footprint = max(length(dx), length(dy));
+    float fade = smoothstep(0.12, 0.42, facing) * (1.0 - smoothstep(28.0, 75.0, dist));
+    fade *= wood ? 1.0 - smoothstep(0.12, 0.35, footprint) : 1.0 - smoothstep(0.5, 1.3, footprint);
+    if (fade <= 0.0) return n;
+
+    // Bound the depth in both world units and texels for differently scaled or stretched art.
+    float depth = fade * (wood ? min(0.022, 0.29 / density) : min(0.145, 1.45 / density));
+    vec2 run = vec2(dot(view, gu), dot(view, gv)) * depth / max(facing, 0.4);
+    float ref = wood ? 0.0 : dot(textureLod(textures[nonuniformEXT(slot)], v_uv_in, 3.25).rgb, kHeightLuma);
+    float stepDepth = wood ? 0.25 : 0.125;
+    float t = 0.0;
+    float gap = 1.0 - inferred_height(slot, p, texel, ref, wood, pale);
+    for (int i = 0; i < 8 && gap > 0.0; ++i) {
+        float next = t + stepDepth;
+        float remaining = 1.0 - next - inferred_height(slot, p - next * run, texel, ref, wood, pale);
+        t = remaining > 0.0 ? next : t + stepDepth * gap / (gap - remaining);
+        gap = remaining;
+    }
+    p -= t * run;
+    v_uv = p * texel;
+    float radius = wood ? 0.22 : 1.1;
+    vec2 du = vec2(radius, 0.0), dv = du.yx;
+    float u = inferred_height(slot, p + du, texel, ref, wood, pale) -
+              inferred_height(slot, p - du, texel, ref, wood, pale);
+    float v = inferred_height(slot, p + dv, texel, ref, wood, pale) -
+              inferred_height(slot, p - dv, texel, ref, wood, pale);
+    vec3 slope = (u * gu + v * gv) * (0.5 * depth / radius);
+    cavity = 1.0 - (wood ? 0.14 : 0.38) * fade * t * t;
+    return normalize(n - slope / max(1.0, length(slope)));
+}
+
+// Original WLD diffuse maps only. Work in source texels so the finish follows a rotated beam
+// and stays fixed on a model. Suppress each octave before it shrinks below two screen pixels.
+float grain_band(vec2 p, float footprint) {
+    return (value_noise(p) - 0.5) * (1.0 - smoothstep(0.20, 0.50, footprint));
+}
+
+vec3 classic_detail(vec3 base, uint kind, uint slot, vec2 uv) {
+    vec2 size = vec2(textureSize(textures[nonuniformEXT(slot)], 0));
+    vec2 p = uv * size;
+    float footprint = max(length(dFdx(v_uv_in) * size), length(dFdy(v_uv_in) * size));
+    float amount = 1.0 - smoothstep(0.35, 0.95, footprint);
+    if (amount <= 0.0) return base;
+
+    // A wider mip supplies only local contrast. Bound the correction at painted edges
+    // and scale all channels together to keep coloured stone and timber in the same palette.
+    vec3 broad = textureLod(textures[nonuniformEXT(slot)], uv, 1.75).rgb;
+    const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+    float contrast = dot(base - broad, luma);
+    float lift = clamp(contrast * 0.82, -0.075, 0.075) * (1.0 - smoothstep(0.10, 0.32, abs(contrast)));
+    float detail;
+    if (kind == 1u) {
+        // Reuse the original wood's fine contrast at quarter scale. Subtract
+        // its local mean so board outlines and baked shadows stay at full size.
+        float fine = 1.0 - smoothstep(0.09, 0.23, footprint);
+        if (fine > 0.0) {
+            vec3 sample_rgb = textureLod(textures[nonuniformEXT(slot)], uv * 4.0, 0.0).rgb;
+            vec3 mean = textureLod(textures[nonuniformEXT(slot)], uv * 4.0, 1.65).rgb;
+            lift += fine * timber_contrast(dot(sample_rgb, luma), dot(mean, luma));
+        }
+        // Bend long fibres together, with finer pores between them.
+        p = timber_coord(p);
+        detail = 0.24 * grain_band(p * vec2(1.0, 0.082), footprint)
+               + 0.26 * grain_band(p * vec2(2.7, 0.26), footprint * 2.7)
+               + 0.13 * grain_band(p * 3.6, footprint * 3.6);
+    } else {
+        vec2 r = mat2(0.8, 0.6, -0.6, 0.8) * p;
+        detail = 0.20 * grain_band(r * 0.67, footprint * 0.67)
+               + 0.30 * grain_band(p * 1.7, footprint * 1.7)
+               + 0.23 * grain_band(r * 3.3, footprint * 3.3);
+        if (kind == 3u) detail *= 0.68;
+        if (kind == 2u && footprint < 0.65) {
+            // Follow the relief hit, but fade using the original mesh footprint.
+            vec2 du = vec2(1.35 / size.x, 0.0), dv = vec2(0.0, 1.35 / size.y);
+            vec4 ring = vec4(dot(textureLod(textures[nonuniformEXT(slot)], uv - du, 0.0).rgb, luma),
+                             dot(textureLod(textures[nonuniformEXT(slot)], uv + du, 0.0).rgb, luma),
+                             dot(textureLod(textures[nonuniformEXT(slot)], uv - dv, 0.0).rgb, luma),
+                             dot(textureLod(textures[nonuniformEXT(slot)], uv + dv, 0.0).rgb, luma));
+            float close = 1.0 - smoothstep(0.18, 0.65, footprint);
+            lift = mix(lift, masonry_gain(dot(base, luma), ring), 0.62 * close);
+            detail *= 1.0 - 0.20 * close;
+        }
+    }
+    return clamp(base * (1.0 + amount * (lift + detail)), 0.0, 1.0);
+}
+
 void main() {
     // The isometric camera's cut (game/iso_occlusion.h). The depth pre-pass (zone_depth.frag) must discard every pixel
     // this shader discards, here and at the alpha test below: the colour pass over it tests depth equal and writes
@@ -969,6 +1167,8 @@ void main() {
         sn = normalize(mix(sn, n, smoothstep(35.0, 150.0, distance(scene.camera_pos.xyz, v_world)) * 0.85));
     if (scene.detail.x > 0.5 && mapped && normal_slot != 0u && pc.params.x <= 0.0)
         sn = normalize(mix(sn, n, smoothstep(75.0, 300.0, distance(scene.camera_pos.xyz, v_world)) * 0.55));
+    float cavity = 1.0;
+    if (mapped && (flags & kClassicRelief) != 0u) sn = classic_relief(flags, n, cavity);
     if (unlit) g_light = vec3(1.0);
     else if (g_modern && kLightFetched) g_light = fetched_light(n, sn, pc.params.x > 0.0);
     else if (g_modern) g_light = modern_light(n, sn, pc.params.x > 0.0);
@@ -1110,7 +1310,10 @@ void main() {
         color = lit(tex(pc.tex.x, v_uv).rgb);
         alpha = v_color2.a;
     } else {
-        vec4 t = tex(pc.tex.x, v_uv);
+        // The ray can jump between neighbouring stones. Use the mesh footprint across that edge.
+        vec4 t = (flags & kClassicRelief) != 0u && g_modern
+                     ? textureGrad(textures[nonuniformEXT(pc.tex.x)], v_uv, dFdx(v_uv_in), dFdy(v_uv_in))
+                     : tex(pc.tex.x, v_uv);
         if ((flags & kMplCoverage) != 0u)
             t.rgb = surface_coverage_color(t.rgb, tex(pc.tex2.x, v_uv * pc.params.z).rgb);
         // The land's generated terrain (render/horizon.h): rock on the steep and the high, sand by the water, the edges
@@ -1186,6 +1389,9 @@ void main() {
                 }
             }
         }
+        if (mapped && (flags & kClassicGround) != 0u) t.rgb = classic_ground(t.rgb, n, flags);
+        uint grain_kind = (flags >> 13) & 3u; // render/zone_surface.h
+        if (g_modern && grain_kind != 0u) t.rgb = classic_detail(t.rgb, grain_kind, pc.tex.x, v_uv);
         if (ground_fx && (flags & kNaturalGround) != 0u) {
             float cover = smoothstep(0.55, 0.9, n.z);
             float broad = fbm2(v_world.xy * 0.027) - 0.5;
@@ -1193,9 +1399,9 @@ void main() {
             t.rgb *= 1.0 + cover * (vec3(0.20, 0.13, 0.065) * broad + 0.055 * grain);
         }
         if (g_modern && (flags & kGroundLayers) != 0u)
-            color = ground_layers(to_linear(t.rgb), bare_ground, strongest_layer) * g_light;
+            color = ground_layers(to_linear(t.rgb), bare_ground, strongest_layer) * g_light * cavity;
         else
-            color = lit(t.rgb);
+            color = lit(t.rgb) * cavity;
         alpha = t.a;
         // The sun's or moon's highlight, shadowed, by the sky's share of the light (v_color.a).
         if (mapped && pc.tex2.w != 0u) {

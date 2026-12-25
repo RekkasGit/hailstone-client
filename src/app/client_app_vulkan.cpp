@@ -7,6 +7,7 @@
 #include "render/culling.h"
 #include "render/particle_renderer.h"
 #include "render/scene_device.h"
+#include "render/daylight_fill.h"
 #include "render/device_recovery.h"
 #include "render/vk_util.h"
 
@@ -186,6 +187,8 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                     lighting.probe = probe_blend_.update(ambient_probe_.sample(probe_at), dt);
                 }
                 if (modern) {
+                    if (daylight_fill_ && outdoor && !under_water)
+                        render::apply_daylight_fill(lighting, sky.to_sun.z, weather_look_.storm);
                     lighting.wind = render::wind_at(t, weather_look_.storm);
                     // A storm closes the distance in; under water, the water does.
                     if (under_water)

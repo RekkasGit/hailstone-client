@@ -3511,6 +3511,22 @@ wide, capped at 0.05 of alpha so far minified textures leave no specks against t
   - A sky/ground hemisphere ambient: by day the sky model's own light (Sky), by night a dark blue floor.
   - Indoor zones (time types other than 1, 2, 5): no sun, a dim neutral ambient.
 
+#### Experimental daylight fill
+
+Set `display.daylight_fill=1` in hailstone.ini before starting the client or use
+`--daylight-fill` in the viewer. It defaults off. Compare the shaded timber and paving with
+`--zone qeynos2 --pos 0 0 300 --stand --look 35 3 --time 12 --lighting modern`.
+
+Outdoors in modern lighting, this warms direct sunlight and adds a cool sky contribution
+and a warmer ground reflection to the existing hemisphere lighting. It estimates reflected
+light from the sun's colour and elevation. It does not sample nearby materials. The effect
+fades at the horizon and as storms strengthen. It skips indoor zones, underwater cameras and
+nighttime. Sheltered areas within an outdoor zone still follow the mesh's existing sky weights.
+
+Four extra shadow comparisons soften the two nearest sunlight cascades. They fade before
+the third cascade and contribute less where Local lighting and soft shadows already uses
+a wide filter. The option also works with shadows off, with only the lighting changes.
+
 #### Modern lighting: zone geometry and characters
 
 - **Zone geometry**: the WLD vertex colour, the special ambient and the per-vertex lights.wld sum (the classic MPL
@@ -4253,6 +4269,123 @@ read it (`release_drawn_ground`); a later reader fails rather than use the coars
 `display.smooth_ground` (on by default, read as each zone loads) turns it off; the viewer takes
 `--no-smooth-ground`. The log says how many triangles were refined into how many.
 
+#### Experimental classic texture detail
+
+Set `display.classic_detail=1` in hailstone.ini before loading a classic zone, or pass
+`--classic-detail` to the viewer. Use modern lighting and turn texture packs off. The setting
+defaults off and works independently of wall bevels. For a close comparison, try
+`--zone qeynos2 --pos 35 31 5 --look -15 0 --lighting modern --time 16 --textures off`.
+
+The renderer uses texture names to choose a grain for opaque surfaces. Timber and bark get
+long fibres, masonry gets a rougher finish and mixed walls and ground get finer grain.
+These are heuristics. A name can miss a material, and the direction follows the texture's
+axes even if its painted grain runs another way. Unknown names get no extra detail.
+The shader anchors the pattern in texture coordinates, fades fine frequencies with the
+pixel footprint and limits local contrast at painted edges. The effect changes only
+diffuse colour. It skips liquids, cutouts, animated textures and EQG zones, and a loaded
+texture pack disables it for the whole zone.
+
+Close brick, stone and cobbles use four neighbouring samples of the original texture
+to sharpen the transition between blocks and mortar. The filter limits its correction
+to the local brightness range, backs off at strong painted edges and reduces the extra
+grain up close. It fades with distance. The same filter runs with classic relief alone
+on these materials. Some brick textures contain painted windows or trim, which receive
+the same treatment. For a dungeon view try
+`--zone najena --pos 228.066 270.562 1.138 --look 44 0 --lighting modern --textures off --classic-detail --exposure 3`.
+The extra exposure is for inspection only.
+
+Close timber also picks up fine light and dark variation from a smaller repeat of the
+same texture. The shader removes the local average, limits contrast at painted edges
+and fades this layer as the texels shrink. This cannot recover missing artwork.
+
+With classic detail or classic relief enabled, the zone loader checks non-instanced
+timber for collapsed texture coordinates, as on the sides of Kelethin's handrails.
+It projects the original wood across the affected sides and bevels using height and
+the dominant horizontal axis. Each repaired triangle gets separate render vertices
+so the deck and adjacent faces keep their own mapping. The direction and scale are
+estimates. Classic lighting still reads the original coordinates. Collision is unchanged.
+
+#### Experimental classic surface relief
+
+Set `display.classic_relief=1` before loading a zone or pass `--classic-relief` to the viewer.
+Use modern lighting, Ground Relief and the original textures. Try the paving in North Qeynos
+with `--zone qeynos2 --pos 0 0 300 --stand --look 45 -38 --lighting modern --textures off --time 16`.
+
+This adds grain and depth to the timber and stone identified above. Mixed surfaces only
+get grain and only with classic detail enabled. The same texture pack and material exclusions
+apply. Turning off Ground Relief (`--no-relief`) removes the depth and keeps the grain.
+
+The shader traces a short ray through the wood fibres or an estimate of the stone height,
+then shades the local slope and darkens recesses. It treats pale lines on cobbled paving
+as joints and dark lines on other masonry as joints. Painted highlights and shadows can
+mislead it. Relief fades with distance, at grazing angles and as the detail becomes too
+small to resolve. Silhouettes, depth buffer values and collision stay unchanged.
+
+#### Experimental classic ground
+
+Set `display.classic_ground=1` before loading a zone or pass `--classic-ground` to the viewer.
+It defaults off. Try the trail in Greater Faydark with
+`--zone gfaydark --pos -2228 -1838 35 --look 45 -62 --lighting modern --textures off`.
+Use `--no-grass` to inspect the ground under the vegetation.
+
+In modern lighting the renderer varies the colour and scale of grass across the world and
+adds fine detail from the original texture near the camera. On painted paths and grass mixed
+with dirt or mud it softens the colour change at the verge. It leaves the trail in its original
+location. It uses texture names and colour to recognise these surfaces, so it can miss a path.
+It skips steep faces, placed models, liquids, animated and transparent materials, EQG zones and
+zones with a loaded texture pack. The ground mesh, collision and vegetation placement stay intact.
+
+An optional grid darkens and warms the ground near placed trunks and rocks. It estimates the
+footprint from low bark vertices or a rock model's width and uses the placement origin as the
+base. Each 16-unit cell keeps the largest reach, up to 7.9 units. The shader checks the nearest
+four cells and fades contacts with height difference and distance. Off-centre models can leave
+a misplaced patch. Animated or replaced objects and very large bases are skipped. The grid uses
+one spare data texture after the zone's own textures, at most 1024 by 1024 RGBA8 texels. Without
+a free slot or with zone extents beyond 16384 by 16384 by 2048 units only the surface effects run.
+
+#### Experimental layered tree crowns
+
+Set `display.classic_canopy=1` before loading a classic zone, or use `--classic-canopy` in the
+viewer. It defaults off. For a pine in Qeynos Hills, try
+`--zone qeytoqrg --pos 150 572 12 --look 38 11 --lighting modern --textures off --time 16`.
+
+On small original tree meshes with a separate bark part and a single masked leaf part, the
+renderer adds one smaller layer of leaves rotated 45 degrees around the crown. Its tips hang
+lower. Large crowns get a proportionately smaller layer to limit the cost of drawing overlapping
+leaves and their shadows. Normals point out and up so light follows the shape of the crown.
+The original texture and per-placement colours carry over. Both layers use the usual plant
+sway, depth and shadow passes. The leaves are still textured planes and can look flat up close.
+
+The renderer prepares the shape once per model when loading a zone. It leaves the original
+model intact for collision and picking. A loaded texture pack disables the effect. Animated
+objects, replacement models, EQG zones and trees built into terrain are unaffected.
+
+#### Experimental rounded trunks
+
+With smoothed ground on, set `display.round_trunks=1` before loading a classic zone or use
+`--round-trunks` in the viewer. Try `--zone gfaydark --pos -496 -158 1 --look 90 8 --lighting modern --time 8`.
+The option defaults off. It applies to steep, solid, opaque terrain faces whose single texture name
+contains `bark`. This catches Greater Faydark's large trees built into the zone. Placed tree models
+and their replacements keep their own shapes.
+
+Between those faces the smoothing angle increases from 45 to 78 degrees so five- and six-sided
+trunks can curve. The usual shared-edge and displacement limits still apply. Caps and platforms
+keep the ordinary crease threshold. Collision and movement use the original triangles.
+
+#### Experimental wall bevels
+
+Set `display.wall_bevels=1` in hailstone.ini before loading a zone, or use `--wall-bevels` in the viewer.
+The option defaults off and requires smoothed ground. In North Qeynos, try
+`--zone qeynos2 --pos 0 0 300 --stand --look 35 3 --lighting modern --time 16`.
+
+On classic zone geometry the two flat, opaque, solid faces at an exposed vertical corner can share a
+narrow rounded edge. Both must fit the cut. The strip reaches up to 0.18 units along each wall and tapers to
+the original endpoints. Its width is limited to 9% of the narrower face, so Kelethin's railing posts
+get a smaller bevel. The inset scales with the width up to 0.065 units. This preserves the surrounding triangles
+and each side's own texture coordinates and baked light. Each eligible pair becomes fourteen triangles.
+Inside corners, strips below 0.05 units wide, short edges, curved terrain, placed models and EQG geometry keep their existing
+shape. Movement and line of sight still use the original geometry.
+
 #### Smoothed ground: curved edges
 
 - An edge is curved only where exactly two ground triangles meet on it and agree on both corners' normals.
@@ -4908,6 +5041,13 @@ labels.
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
+| `display.daylight_fill` | 0, 1 | 0 | outdoor diffuse light and softer daylight shadows in modern lighting, startup, viewer `--daylight-fill` |
+| `display.classic_ground` | 0, 1 | 0 | grass variation, painted trail edges and ground contacts in modern lighting, zone load, viewer `--classic-ground` |
+| `display.classic_canopy` | 0, 1 | 0 | layered foliage on original classic trees, zone load, viewer `--classic-canopy` |
+| `display.classic_relief` | 0, 1 | 0 | inferred relief on classic timber and stone in modern lighting, zone load, viewer `--classic-relief` |
+| `display.classic_detail` | 0, 1 | 0 | extra grain on original classic textures in modern lighting, zone load, viewer `--classic-detail` |
+| `display.round_trunks` | 0, 1 | 0 | experimental rounding of classic bark geometry with smoothed ground, zone load, viewer `--round-trunks` |
+| `display.wall_bevels` | 0, 1 | 0 | experimental vertical corner bevels with smoothed ground, applied on zone load, viewer `--wall-bevels` |
 | `zone.load_ahead` | 0, 1 | 1 | the next zone prepared while the server moves the player (The next zone ahead); next zone change; viewer `--zone-ahead MS` |
 | `display.models_ahead` | 0, 1 | 1 | a zone's character models of the last visits built while the server moves the player (Models ahead); next zone change |
 | `display.smooth_ground` | 0, 1 | 1 | classic zone's ground drawn smooth and curved (Smoothed ground); zone load; viewer `--no-smooth-ground` |

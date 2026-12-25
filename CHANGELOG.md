@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased
+- Experimental classic detail and relief sharpen nearby brickwork and paving while keeping painted edges and mortar from becoming too harsh.
+- Experimental classic detail and relief now restore wood grain on stretched railing sides in Kelethin and bring out finer timber detail up close.
+- Try `display.daylight_fill=1` with modern lighting for cooler open shade, warmer reflected daylight and softer nearby sun shadows.
+- Try `display.classic_ground=1` with modern lighting and original textures for more varied grass, softer trail edges and shading around trees and rocks.
+- Try `display.classic_canopy=1` with texture packs off for fuller foliage on classic trees in Greater Faydark and Qeynos Hills.
+- Try `display.round_trunks=1` with Smoothed ground for rounder trees in Greater Faydark. Experimental wall bevels now also fit narrow railing posts.
+- With modern lighting and original textures, try `display.classic_relief=1` for recessed mortar and wood grain that catches the light in classic zones.
+- Try `display.classic_detail=1` with modern lighting and texture packs off for finer wood, masonry and ground textures in classic zones.
+- Experimental wall bevels soften exposed corners in classic zones. Set `display.wall_bevels=1` with Smoothed ground enabled to try them. Collision stays unchanged.
 - Hailstone for a web browser (experimental): a small program for Windows, Linux and macOS opens the client in your own browser (Chrome or Edge is best). Choose your EverQuest folder once; settings, servers and logs are kept as files in the Hailstone folder, as with the desktop client. The start page says when a new version is out and installs it when you press **Update now**. Not yet tried on a real Mac or Windows computer.
 - **Breath in the Cold** (Options, on by default): while snow falls or lies on the ground, and always in the frozen zones (Everfrost, Permafrost, Velious, Icefall Glacier, Valdeholm, Frostcrypt), people and creatures near you breathe out puffs of mist from the mouth, quicker when they run. The mist is the game's own, the one an ice blade gives off.
 - Chat: switching to a tab with many lines no longer makes the game stutter. The lines were laid out all at once, and once more a frame later; now only those in view are. Resizing a chat window is lighter too.

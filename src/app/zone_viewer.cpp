@@ -561,7 +561,9 @@ int run_zone(Options& opts, render::RendererChoice& choice) {
         auto t0 = std::chrono::steady_clock::now();
         zone = std::make_unique<assets::Zone>(assets::load_zone(game, opts.zone));
         if (!opts.no_smooth_ground) {
-            const auto r = assets::refine_ground(*zone);
+            const auto r = assets::refine_ground(
+                *zone, {.wall_bevels = opts.wall_bevels, .round_trunks = opts.round_trunks});
+            if (opts.wall_bevels) log::info("wall bevels: {} edges", r.beveled_edges);
             log::info("smoothed ground: {} triangles drawn as {}, {} curved edges, at most {:.2f} units off",
                       r.ground_triangles, r.triangles, r.curved_edges, r.max_offset);
         }

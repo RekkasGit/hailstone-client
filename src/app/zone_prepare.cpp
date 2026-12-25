@@ -40,7 +40,9 @@ void prepare_zone(PreparedZone& p, const ZoneInputs& inputs, const GameDir& game
     // The classic ground smoothed for drawing (assets/ground_refine.h, display.smooth_ground); before the flora,
     // which stands on it.
     if (inputs.smooth_ground) {
-        const auto r = assets::refine_ground(zone);
+        const auto r = assets::refine_ground(
+            zone, {.wall_bevels = inputs.wall_bevels, .round_trunks = inputs.round_trunks});
+        if (inputs.wall_bevels) log::info("wall bevels: {} edges", r.beveled_edges);
         log::info("smoothed ground: {} triangles drawn as {}, {} curved edges, at most {:.2f} units off",
                   r.ground_triangles, r.triangles, r.curved_edges, r.max_offset);
         check();

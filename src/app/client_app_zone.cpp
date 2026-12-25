@@ -39,10 +39,19 @@
 
 namespace hailstone::app::client_internal {
 
+void ClientApp::set_classic_options(render::ZoneRenderOptions& options) const {
+    options.classic_ground = config_.get_bool("display.classic_ground", false);
+    options.classic_canopy = config_.get_bool("display.classic_canopy", false);
+    options.classic_relief = config_.get_bool("display.classic_relief", false);
+    options.classic_detail = config_.get_bool("display.classic_detail", false);
+}
+
 ZoneInputs ClientApp::zone_inputs(const std::string& zone) {
     ZoneInputs in;
     in.zone = zone;
     in.smooth_ground = config_.get_bool("display.smooth_ground", true);
+    in.wall_bevels = config_.get_bool("display.wall_bevels", false);
+    in.round_trunks = config_.get_bool("display.round_trunks", false);
     in.particle_density = environment_particle_density_;
     if (nav_)
         in.routes = nav_->route_options(platform::cache_dir() / "navmesh" /
@@ -52,6 +61,7 @@ ZoneInputs ClientApp::zone_inputs(const std::string& zone) {
         auto& vk = render::SceneBindings::context(display_);
         in.device = vk.services().zone_device_inputs(vk);
         in.options = vk.services().zone_render_options(game_);
+        set_classic_options(in.options);
         in.options.terrain_cache = terrain_cache_path(server_profile_.id, zone);
         in.options.light_shadow_keys = true; // render::plan_point_shadows shadows this zone's lights
     }
@@ -161,6 +171,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         if (auto* renderer = display_.portable()) {
             // A module that draws the zone (rhi::kDrawsZone) is given the Vulkan renderer's build of it.
             auto options = render::zone_render_options(game_);
+            set_classic_options(options);
             options.terrain_cache = terrain_cache_path(server_profile_.id, zone_->name);
             portable_zone_ = std::make_unique<render::PortableZone>(*renderer, *zone_, &options);
         } else {

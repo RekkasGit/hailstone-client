@@ -1748,6 +1748,8 @@ private:
     void unload_zone(bool gpu_reload = false);
     // What a load of `zone` is made from now. On the main thread, with a device.
     ZoneInputs zone_inputs(const std::string& zone);
+    // The experimental classic-zone looks (display.classic_*), for either renderer's build.
+    void set_classic_options(render::ZoneRenderOptions& options) const;
     void start_zone_ahead(const std::string& zone);
     // The zone the server is sending us to, before it answers for it (GameConnection::take_announced_zone).
     void zone_announced(const std::string& zone);
@@ -2792,6 +2794,7 @@ private:
     // The land round an outdoor zone in the modern lighting (render/horizon.h); display.horizon_hills.
     bool horizon_hills_ = true;
     // A texture pack's height maps drawn in relief on the zone (render/zone_renderer.h set_relief); display.relief.
+    bool daylight_fill_ = false; // display.daylight_fill, read at start
     bool relief_ = true;
     // The modern sky's volumetric clouds (render/cloud_renderer.h); display.volumetric_clouds.
     bool volumetric_clouds_ = true;
