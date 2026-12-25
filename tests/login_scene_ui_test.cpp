@@ -169,8 +169,10 @@ for name, row in pairs(LS.LOOK) do
     if lim(math.huge) ~= default then bad[#bad + 1] = name .. " inf" end
     if lim(-math.huge) ~= default then bad[#bad + 1] = name .. " -inf" end
   else
-    if lim("normal") ~= "normal" then bad[#bad + 1] = name .. " font" end
-    if lim("bogus") ~= default then bad[#bad + 1] = name .. " unknown font" end
+    for _, choice in ipairs(lo) do
+      if lim(choice) ~= choice then bad[#bad + 1] = name .. " choice" end
+    end
+    if lim("bogus") ~= default then bad[#bad + 1] = name .. " unknown choice" end
     if lim(3) ~= default then bad[#bad + 1] = name .. " not a string" end
   end
 end
@@ -179,22 +181,37 @@ return table.concat(bad, ", ")
     CHECK(lua(check_limits) == "");
 
     // LS.Scene: LS.Area shrunk by air on every side, and the place between the card's right edge and the window edge.
+    // Default centre window: the middle of the window, 1920 of 3840 at UI scale 1.76 and 800 of 1600.
     CHECK(lua(R"lua(
 local function near(a, b) return math.abs(a - b) < 1e-6 end
 local r = LS.Scene({width=1600,height=900},1,440,82)
 return tostring(near(r.x0, 529.4/1600) and near(r.y0, 122.1/900) and near(r.x1, 1526.6/1600) and
-  near(r.y1, 843.9/900) and near(r.middleX, 1028/1600) and r.emitterGap == 2)
+  near(r.y1, 843.9/900) and near(r.middleX, 800/1600) and r.emitterGap == 2)
 )lua") == "true");
     CHECK(lua(R"lua(
 local function near(a, b) return math.abs(a - b) < 1e-6 end
 local r = LS.Scene({width=1600,height=900},1,550,82)
 return tostring(near(r.x0, 633.9/1600) and near(r.y0, 122.1/900) and near(r.x1, 1532.1/1600) and
-  near(r.y1, 843.9/900) and near(r.middleX, 1083/1600) and r.emitterGap == 2)
+  near(r.y1, 843.9/900) and near(r.middleX, 800/1600) and r.emitterGap == 2)
 )lua") == "true");
-    // place -1 is 0 and 2 is 1; both stay within the scene area.
-    CHECK(lua("LS.values.place = -1 local r = LS.Scene({width=1600,height=900},1,550,82) "
+    CHECK(lua("local r = LS.Scene({width=3840,height=2053},1.76,550,82) "
+              "return string.format('%.1f', r.middleX * 3840)") == "1920.0");
+    // A narrow window shifts the character right but never below placeLeast: 1024x768 with card 440 gives 569.6.
+    CHECK(lua("local r = LS.Scene({width=1024,height=768},1,440,82) "
+              "return string.format('%.1f', r.middleX * 1024)") == "569.6");
+    // centre free gives the old place; an unknown choice through LS.Limits becomes the default window.
+    CHECK(lua("LS.values.centre = 'free' local r = LS.Scene({width=1600,height=900},1,440,82) "
+              "return string.format('%.1f', r.middleX * 1600)") == "1028.0");
+    CHECK(lua("LS.values.centre = 'free' local r = LS.Scene({width=1600,height=900},1,550,82) "
+              "return string.format('%.1f', r.middleX * 1600)") == "1083.0");
+    CHECK(lua("local row = LS.LOOK.centre "
+              "local v = LS.Limits({ centre = { 'bogus', row[2], row[3], row[4], row[5], row[6] } }).centre "
+              "LS.values.centre = v local r = LS.Scene({width=1600,height=900},1,550,82) "
+              "return tostring(v == 'window' and r.middleX == 800/1600)") == "true");
+    // place -1 is 0 and 2 is 1 with centre free; both stay within the scene area.
+    CHECK(lua("LS.values.centre = 'free' LS.values.place = -1 local r = LS.Scene({width=1600,height=900},1,550,82) "
               "return tostring(r.middleX < r.x0)") == "true");
-    CHECK(lua("LS.values.place = 2 local r = LS.Scene({width=1600,height=900},1,550,82) "
+    CHECK(lua("LS.values.centre = 'free' LS.values.place = 2 local r = LS.Scene({width=1600,height=900},1,550,82) "
               "return tostring(r.middleX > r.x1)") == "true");
 }
 
@@ -203,7 +220,7 @@ TEST_CASE("login scene layout: from LS.LOOK's place to the camera input for 0.4 
     REQUIRE(lua.error.empty());
     for (float place : {0.0f, 0.4f, 0.6f, 1.0f}) {
         const std::string code =
-            "LS.values.place = " + std::to_string(place) +
+            "LS.values.centre = 'free' LS.values.place = " + std::to_string(place) +
             " local r = LS.Scene({width=1600,height=900}, 1, 550, 82)"
             " return string.format('%.9f %.9f %.9f %.9f %.9f %.9f %.9f %.9f', r.x0, r.y0, r.x1, r.y1, r.middleX,"
             " LS.values.minDistance, LS.values.pitch, r.emitterGap)";
@@ -347,7 +364,7 @@ end
         CHECK((*login.scene_area)[2] == doctest::Approx(1532.1f / 1600.0f));
         CHECK((*login.scene_area)[3] > 800.0f / 900.0f);
         CHECK((*login.scene_area)[3] < 884.0f / 900.0f);
-        CHECK(login.scene_middle == doctest::Approx(1083.0f / 1600.0f));
+        CHECK(login.scene_middle == doctest::Approx(800.0f / 1600.0f));
         CHECK(login.scene_min_distance == doctest::Approx(1.3f));
         CHECK(login.scene_pitch == doctest::Approx(-4.0f));
         CHECK_FALSE(note_drawn());
@@ -480,7 +497,7 @@ end
         REQUIRE(login.scene_area);
         CHECK((*login.scene_area)[0] == doctest::Approx(500.6f / 1024.0f));
         CHECK((*login.scene_area)[2] == doctest::Approx(979.4f / 1024.0f));
-        CHECK(login.scene_middle == doctest::Approx(740.0f / 1024.0f));
+        CHECK(login.scene_middle == doctest::Approx(569.6f / 1024.0f));
     }
     ImGui::DestroyContext(ctx);
 }

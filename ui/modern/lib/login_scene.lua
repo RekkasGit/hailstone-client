@@ -7,14 +7,17 @@ local LS = {}
 -- Every setting of the login screen's character scene, in one table: change a value here and no C++ build is needed
 -- (the build copies changed scripts beside the client and a running client reloads them). Each row is
 --   { value, unit, low, high, default, what it does }
--- with low and high the limits (a number, or for a font the T.font names it may be) and default the value used for
--- one that is not a number (or NaN or infinite), or an unknown font. LS.Limits clamps the table once at load.
+-- with low and high the limits (a number, or for a font or a choice the names it may be) and default the value used
+-- for one that is not a number (or NaN or infinite), or an unknown font or choice. LS.Limits clamps the table once at
+-- load.
 -- Numbers without a look (field of view cap, bisection steps, collision probe, the 0.25 s wait) stay named constants
 -- in src/game/login_scene_camera.cpp, src/app/client_app_login_scene.cpp and src/app/login_scene.h.
 local FONTS = { "tiny", "small", "normal", "large", "huge" } -- T.font's names (ui/modern/lib/theme.lua)
 LS.LOOK = {
   -- character
-  place = { 0.5, "share", 0, 1, 0.5, "where the character's middle stands: 0 at the card's right edge, 1 at the window's right edge; near 0 or 1 it stays 5% of the area's width in and looks smaller" },
+  place = { 0.5, "share", 0, 1, 0.5, "where the character's middle stands with centre free: 0 at the card's right edge, 1 at the window's right edge; near 0 or 1 it stays 5% of the area's width in and looks smaller" },
+  centre = { "window", "choice", { "window", "free" }, nil, "window", "where the character stands: window = the middle of the whole window, shifted right in a narrow window but never below placeLeast; free = between the card's right edge and the window's right edge, by place" },
+  placeLeast = { 0.2, "share", 0, 1, 0.2, "least place with centre window, so the character never crowds the card" },
   gapCard = { 18, "px", 0, 200, 18, "space between the sign-in card and the character's place" },
   gapRight = { 18, "px", 0, 200, 18, "space between the character's place and the window's right edge" },
   gapTop = { 0, "px", 0, 200, 0, "space below the top bar and the character's place" },
@@ -37,8 +40,8 @@ LS.LOOK = {
 }
 
 -- A clamped copy of a look table (LS.LOOK's shape): a value that is not a number, or is NaN or infinite, becomes the
--- default; outside low..high it becomes that limit. A font is one of the names in its low list; anything else becomes
--- its default. The rest of this file and login.lua use only the result, computed once at load.
+-- default; outside low..high it becomes that limit. A string is one of the names in its low list (a font or a choice);
+-- anything else becomes its default. The rest of this file and login.lua use only the result, computed once at load.
 function LS.Limits(look)
   local out = {}
   for name, row in pairs(look) do
@@ -86,19 +89,24 @@ function LS.Area(io, s, signInW, top)
 end
 
 -- The scene area and the character's place passed to hs.LoginSet("sceneArea", ...): LS.Area shrunk by air on every
--- side, as fractions of the window, and middleX, the character's middle between the card's right edge and the
--- window's right edge by place, also a fraction. nil without a free place.
+-- side, as fractions of the window, and middleX, the character's middle. With centre free that is the free place's
+-- middle between the card's right edge and the window's right edge by place; with centre window it is the middle of
+-- the window, shifted right in a narrow window but never below placeLeast. nil without a free place.
 function LS.Scene(io, s, signInW, top)
   local area = LS.Area(io, s, signInW, top)
   if not area then return nil end
   local airX, airY = V.air * (area.x1 - area.x0), V.air * (area.y1 - area.y0)
   local cardRight = MARGIN * s + signInW * s
+  local place = V.place
+  if V.centre == "window" then
+    place = math.max(V.placeLeast, (io.width / 2 - cardRight) / (io.width - cardRight))
+  end
   return {
     x0 = (area.x0 + airX) / io.width,
     y0 = (area.y0 + airY) / io.height,
     x1 = (area.x1 - airX) / io.width,
     y1 = (area.y1 - airY) / io.height,
-    middleX = (cardRight + V.place * (io.width - cardRight)) / io.width,
+    middleX = (cardRight + place * (io.width - cardRight)) / io.width,
     emitterGap = V.emitterGap,
   }
 end

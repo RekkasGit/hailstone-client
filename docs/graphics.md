@@ -2483,11 +2483,13 @@ card. The camera (`game/login_scene_camera.h`) frames the whole model within the
   animation pack (the model's held variants when it holds an item), or the rest clip when it has neither. It is worked
   out again only when the character, its look or the model changes. Without it, the T-pose bounds count. The height is
   always the model's bounds.
-- The middle of the body (the model's position) stands in the middle of the free place between the card's right edge
-  and the window's right edge, or where the script's `middleX` puts it (kept 5% of the area's width in from
-  each side, so near either end the character stands a little further in and looks smaller). The box is sideways
-  symmetric around it, so a weapon on one side makes the camera go further away without moving the body; the model
-  with its weapons fits the free place, in every scene. Open panels do not move it.
+- The middle of the body (the model's position) stands at the middle of the window by default (`LS.LOOK centre =
+  "window"`); in a narrow window Lua shifts it right so it never comes closer to the card than `placeLeast` (0.2 of
+  the free place), so it moves smoothly instead of jumping. With `centre = "free"` it stands in the middle of the free
+  place between the card's right edge and the window's right edge by `place`, or where the script's `middleX` puts it
+  (kept 5% of the area's width in from each side, so near either end the character stands a little further in and
+  looks smaller). The box is sideways symmetric around it, so a weapon on one side makes the camera go further away
+  without moving the body; the model with its weapons fits the free place, in every scene. Open panels do not move it.
 - The zone's flames and smoke are kept out of the camera's way. The emitters (`ZoneParticles`' flames, smoke and other
   clouds, and a client scene's flame meshes) are spheres at their places with half their largest particle size for a
   radius, collected once when the scene loads. When the computed camera would be too close to one, or one stands
@@ -2496,8 +2498,9 @@ card. The camera (`game/login_scene_camera.h`) frames the whole model within the
   camera is worked out again; the field of view then grows to fit the model, as it does at a wall.
   Emitters at or behind the body do not count, and the model's place and weapons stay as they are. Should the field of
   view reach its limit, fitting the model wins.
-- The settings of that look are in one table, `LS.LOOK`, at the top of `ui/modern/lib/login_scene.lua`: the
-  character's place between the card and the window's right edge, the gaps round the free place, the air around the
+- The settings of that look are in one table, `LS.LOOK`, at the top of `ui/modern/lib/login_scene.lua`: where the
+  character stands (the window's middle or the free place) and the least place with the window's middle, the
+  character's place in the free place, the gaps round the free place, the air around the
   character, the camera's closest distance, pitch and free space around a flame or smoke emitter, the wide card's
   width and share, the card's fonts and row space, and the crest's size and margins. Changing them needs no C++ build: a
   build copies changed scripts beside the client (`cmake/SyncUiPacks.cmake`, the `hailstone_ui_sync` target; or run
