@@ -3513,8 +3513,8 @@ wide, capped at 0.05 of alpha so far minified textures leave no specks against t
 
 #### Experimental daylight fill
 
-Set `display.daylight_fill=1` in hailstone.ini before starting the client or use
-`--daylight-fill` in the viewer. It defaults off. Compare the shaded timber and paving with
+Set `display.daylight_fill=1` in hailstone.ini before loading a zone or use
+`--daylight-fill` in the viewer. Compare the shaded timber and paving with
 `--zone qeynos2 --pos 0 0 300 --stand --look 35 3 --time 12 --lighting modern`.
 
 Outdoors in modern lighting, this warms direct sunlight and adds a cool sky contribution
@@ -4269,11 +4269,18 @@ read it (`release_drawn_ground`); a later reader fails rather than use the coars
 `display.smooth_ground` (on by default, read as each zone loads) turns it off; the viewer takes
 `--no-smooth-ground`. The log says how many triangles were refined into how many.
 
+#### Classic zone improvements
+
+While the Options window's settings are its Ultra preset's (`render::kUltraPreset`), the seven settings below
+default to on: `display.classic_detail`, `classic_relief`, `classic_ground`, `classic_canopy`, `round_trunks`,
+`wall_bevels` and `daylight_fill`. Otherwise they default to off. A line in hailstone.ini wins either way. They are
+read as a zone loads, so a preset change shows at the next zone.
+
 #### Experimental classic texture detail
 
 Set `display.classic_detail=1` in hailstone.ini before loading a classic zone, or pass
 `--classic-detail` to the viewer. Use modern lighting and turn texture packs off. The setting
-defaults off and works independently of wall bevels. For a close comparison, try
+works independently of wall bevels. For a close comparison, try
 `--zone qeynos2 --pos 35 31 5 --look -15 0 --lighting modern --time 16 --textures off`.
 
 The renderer uses texture names to choose a grain for opaque surfaces. Timber and bark get
@@ -4324,7 +4331,7 @@ small to resolve. Silhouettes, depth buffer values and collision stay unchanged.
 #### Experimental classic ground
 
 Set `display.classic_ground=1` before loading a zone or pass `--classic-ground` to the viewer.
-It defaults off. Try the trail in Greater Faydark with
+See "Classic zone improvements" above for its default. Try the trail in Greater Faydark with
 `--zone gfaydark --pos -2228 -1838 35 --look 45 -62 --lighting modern --textures off`.
 Use `--no-grass` to inspect the ground under the vegetation.
 
@@ -4346,7 +4353,7 @@ a free slot or with zone extents beyond 16384 by 16384 by 2048 units only the su
 #### Experimental layered tree crowns
 
 Set `display.classic_canopy=1` before loading a classic zone, or use `--classic-canopy` in the
-viewer. It defaults off. For a pine in Qeynos Hills, try
+viewer. For a pine in Qeynos Hills, try
 `--zone qeytoqrg --pos 150 572 12 --look 38 11 --lighting modern --textures off --time 16`.
 
 On small original tree meshes with a separate bark part and a single masked leaf part, the
@@ -4364,7 +4371,7 @@ objects, replacement models, EQG zones and trees built into terrain are unaffect
 
 With smoothed ground on, set `display.round_trunks=1` before loading a classic zone or use
 `--round-trunks` in the viewer. Try `--zone gfaydark --pos -496 -158 1 --look 90 8 --lighting modern --time 8`.
-The option defaults off. It applies to steep, solid, opaque terrain faces whose single texture name
+The option applies to steep, solid, opaque terrain faces whose single texture name
 contains `bark`. This catches Greater Faydark's large trees built into the zone. Placed tree models
 and their replacements keep their own shapes.
 
@@ -4375,7 +4382,7 @@ keep the ordinary crease threshold. Collision and movement use the original tria
 #### Experimental wall bevels
 
 Set `display.wall_bevels=1` in hailstone.ini before loading a zone, or use `--wall-bevels` in the viewer.
-The option defaults off and requires smoothed ground. In North Qeynos, try
+The option requires smoothed ground. In North Qeynos, try
 `--zone qeynos2 --pos 0 0 300 --stand --look 35 3 --lighting modern --time 16`.
 
 On classic zone geometry the two flat, opaque, solid faces at an exposed vertical corner can share a
@@ -5041,13 +5048,13 @@ labels.
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |
 | `display.parallel_record` | 0, 1 | 1 | scene and shadow layer draws recorded on worker threads into secondary command buffers (Worker threads); 0 on the main thread; start-up |
-| `display.daylight_fill` | 0, 1 | 0 | outdoor diffuse light and softer daylight shadows in modern lighting, startup, viewer `--daylight-fill` |
-| `display.classic_ground` | 0, 1 | 0 | grass variation, painted trail edges and ground contacts in modern lighting, zone load, viewer `--classic-ground` |
-| `display.classic_canopy` | 0, 1 | 0 | layered foliage on original classic trees, zone load, viewer `--classic-canopy` |
-| `display.classic_relief` | 0, 1 | 0 | inferred relief on classic timber and stone in modern lighting, zone load, viewer `--classic-relief` |
-| `display.classic_detail` | 0, 1 | 0 | extra grain on original classic textures in modern lighting, zone load, viewer `--classic-detail` |
-| `display.round_trunks` | 0, 1 | 0 | experimental rounding of classic bark geometry with smoothed ground, zone load, viewer `--round-trunks` |
-| `display.wall_bevels` | 0, 1 | 0 | experimental vertical corner bevels with smoothed ground, applied on zone load, viewer `--wall-bevels` |
+| `display.daylight_fill` | 0, 1 | 1 on Ultra, else 0 | outdoor diffuse light and softer daylight shadows in modern lighting, zone load, viewer `--daylight-fill` |
+| `display.classic_ground` | 0, 1 | 1 on Ultra, else 0 | grass variation, painted trail edges and ground contacts in modern lighting, zone load, viewer `--classic-ground` |
+| `display.classic_canopy` | 0, 1 | 1 on Ultra, else 0 | layered foliage on original classic trees, zone load, viewer `--classic-canopy` |
+| `display.classic_relief` | 0, 1 | 1 on Ultra, else 0 | inferred relief on classic timber and stone in modern lighting, zone load, viewer `--classic-relief` |
+| `display.classic_detail` | 0, 1 | 1 on Ultra, else 0 | extra grain on original classic textures in modern lighting, zone load, viewer `--classic-detail` |
+| `display.round_trunks` | 0, 1 | 1 on Ultra, else 0 | experimental rounding of classic bark geometry with smoothed ground, zone load, viewer `--round-trunks` |
+| `display.wall_bevels` | 0, 1 | 1 on Ultra, else 0 | experimental vertical corner bevels with smoothed ground, applied on zone load, viewer `--wall-bevels` |
 | `zone.load_ahead` | 0, 1 | 1 | the next zone prepared while the server moves the player (The next zone ahead); next zone change; viewer `--zone-ahead MS` |
 | `display.models_ahead` | 0, 1 | 1 | a zone's character models of the last visits built while the server moves the player (Models ahead); next zone change |
 | `display.smooth_ground` | 0, 1 | 1 | classic zone's ground drawn smooth and curved (Smoothed ground); zone load; viewer `--no-smooth-ground` |

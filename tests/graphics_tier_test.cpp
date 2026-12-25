@@ -4,6 +4,9 @@
 #include "render/graphics_tier.h"
 
 #include <cstdint>
+#include <format>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 using namespace hailstone;
@@ -156,4 +159,17 @@ TEST_CASE("graphics tier: the first start applies the tier to a new install only
 
 TEST_CASE("graphics tier: the tier key is shared, kept in hailstone.ini with a character's settings") {
     CHECK(Config::is_shared_key(kGraphicsTierKey));
+}
+
+TEST_CASE("graphics tier: the Ultra preset the classic zone improvements follow is the Options window's") {
+    std::ifstream in(std::string(HAILSTONE_SOURCE_DIR "/ui/modern/options.lua"), std::ios::binary);
+    const std::string lua{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const auto from = lua.find("{ name = \"Ultra\"");
+    REQUIRE(from != std::string::npos);
+    const std::string row = lua.substr(from, lua.find('}', from) - from);
+    for (const auto& [key, value] : hailstone::render::kUltraPreset) {
+        CAPTURE(key);
+        const auto at = row.find(std::format(" {} = {}", key, value));
+        REQUIRE(at != std::string::npos);
+    }
 }

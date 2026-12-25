@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The Ultra graphics preset now turns on the classic zone improvements below (from the next zone you load). To keep one off, set it to 0 in hailstone.ini.
 - Experimental classic detail and relief sharpen nearby brickwork and paving while keeping painted edges and mortar from becoming too harsh.
 - Experimental classic detail and relief now restore wood grain on stretched railing sides in Kelethin and bring out finer timber detail up close.
 - Try `display.daylight_fill=1` with modern lighting for cooler open shade, warmer reflected daylight and softer nearby sun shadows.

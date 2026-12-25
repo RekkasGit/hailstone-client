@@ -39,19 +39,26 @@
 
 namespace hailstone::app::client_internal {
 
+bool ClientApp::ultra_preset() const {
+    return std::ranges::all_of(render::kUltraPreset,
+                               [&](const auto& setting) { return display_option(setting.first) == setting.second; });
+}
+
 void ClientApp::set_classic_options(render::ZoneRenderOptions& options) const {
-    options.classic_ground = config_.get_bool("display.classic_ground", false);
-    options.classic_canopy = config_.get_bool("display.classic_canopy", false);
-    options.classic_relief = config_.get_bool("display.classic_relief", false);
-    options.classic_detail = config_.get_bool("display.classic_detail", false);
+    const bool ultra = ultra_preset();
+    options.classic_ground = config_.get_bool("display.classic_ground", ultra);
+    options.classic_canopy = config_.get_bool("display.classic_canopy", ultra);
+    options.classic_relief = config_.get_bool("display.classic_relief", ultra);
+    options.classic_detail = config_.get_bool("display.classic_detail", ultra);
 }
 
 ZoneInputs ClientApp::zone_inputs(const std::string& zone) {
     ZoneInputs in;
     in.zone = zone;
     in.smooth_ground = config_.get_bool("display.smooth_ground", true);
-    in.wall_bevels = config_.get_bool("display.wall_bevels", false);
-    in.round_trunks = config_.get_bool("display.round_trunks", false);
+    const bool ultra = ultra_preset();
+    in.wall_bevels = config_.get_bool("display.wall_bevels", ultra);
+    in.round_trunks = config_.get_bool("display.round_trunks", ultra);
     in.particle_density = environment_particle_density_;
     if (nav_)
         in.routes = nav_->route_options(platform::cache_dir() / "navmesh" /
@@ -77,6 +84,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
     log_memory("zone load: before unload");
     unload_zone(gpu_reload);
     loaded_zone_name_ = short_name; // unload_zone clears it again, a failed load included
+    daylight_fill_ = config_.get_bool("display.daylight_fill", ultra_preset()); // read here: drawn every frame
     if (audio_ && !gpu_reload) {
         audio_->set_zone(short_name);
         sound_events_->reset();
