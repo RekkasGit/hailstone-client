@@ -3353,6 +3353,25 @@ square of its height above the plant's foot, up to 4 % of the plant's height) an
 `wind_offset` in `shaders/lighting.glsl` leans, rocks and shivers the plant; the zone and shadow vertex shaders both
 apply it, so shadows move with the leaves. An object with its own animation (below) gets no sway.
 
+**Flags** on a pole ripple in the same wind: the Plane of Knowledge's rooftops, and flags in the Qeynos area,
+Butcherblock, the Ocean of Tears, South Karana and some other zones. The look is this client's. The game's own animation
+of the Plane of Knowledge's (docs/formats/wld.md, "0x2F and 0x37 mesh animation") moves the cloth by about a hundredth of
+its length, and is not played.
+
+- **Which:** an object named a flag whose file animates some of its vertices. Those are its cloth
+  (`assets::Mesh::cloth`). `render::flag_cloth` takes it when the cloth stands out sideways from an upright pole at one
+  end. Flags and banners hanging from a crossbar stand still, and so does one placed on its side.
+- **The mesh:** each cloth triangle is cut in 16, with vertices of its own for each side of the cloth and the resting
+  sheet's normal on them (also in the classic lighting). A Plane of Knowledge flag's cloth is 2,304 triangles.
+- **The ripple:** `flag_wave` in `shaders/lighting.glsl`, two waves running from the pole to the free edge. Their height
+  is 5 to 12 % of the cloth's length by the wind's strength and gusts; a large flag's are slower. `wind_normal` turns the
+  normals with them, and the cloth draws back towards the pole so that it does not stretch.
+- **Their pace** follows the wind too: about 2.2 times a fair day's in a full storm, and up to a third faster or slower
+  with the gusts. The storm's share is added up frame by frame (`render::WeatherLook::storm_run`), as a clock multiplied
+  by a changing wind would make the waves jump.
+- **Limits:** a flag keeps the direction the file gives it and does not turn with the wind. As with the plants, the
+  lights' shadow cubes and collision hold it at rest, and the wind knows nothing of roofs.
+
 ## Animated zone objects
 
 A placed object whose skeleton plays its own animation (docs/formats/wld.md, "Placed-object animation") is drawn where

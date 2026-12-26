@@ -30,6 +30,9 @@ struct WeatherLook {
     float rain = 0.0f;  // 0..1: the rain falling now: the rings on standing water
     float puddles = 0.0f; // 0..1: the water standing in the ground's low spots (90 s of rain to fill, 4 minutes to dry)
     float strike_age = 10.0f; // seconds since the last lightning strike
+    // The seconds the storm's wind has hurried the flags on by (lighting.glsl flag_wave), wrapped every 1024 as the
+    // scene's clock is: kStormPace a second for each unit of the wind's strength above a fair day's.
+    float storm_run = 0.0f;
 
     // Puddles can outlast wet ground by two minutes under a clearing sky.
     bool needs_cover(float falling) const {
@@ -52,7 +55,8 @@ private:
 // each gone in a few frames, over a faint afterglow.
 float lightning_flash(float age);
 
-// The look into the lighting (SceneLighting::weather; the flash in time.z), for shaders/weather.glsl.
+// The look into the lighting (SceneLighting::weather; the flash in time.z, storm_run in time.w), for
+// shaders/weather.glsl and zone.vert. set_screen starts `time` over: called after this, it needs time.w set again.
 void set_weather(SceneLighting& lighting, const WeatherLook& look);
 
 // The storm darkens the sun, greys the sky's light and dims the baked colour (Daylight::baked) a little.
@@ -61,5 +65,11 @@ void apply_storm(Daylight& daylight, float storm);
 // The wind (SceneLighting::wind): xy the way it blows, z its strength, w its gusts'. A breeze in fair weather, and
 // harder with the storm (WeatherLook::storm). It moves the plants (shaders/zone.vert) and slants the rain.
 glm::vec4 wind_at(double seconds, float storm);
+inline constexpr float kFairWind = 0.3f;  // its strength without a storm; a full one's is 1
+inline constexpr float kStormPace = 1.7f; // a full storm's flags ripple 2.2 times as fast as a fair day's
+
+// The zone's clocks a frame ago, for its motion vectors: time.y the scene's seconds then (`seconds`), time.z the
+// storm_run then, from time.w and the wind.
+void set_clock_before(SceneLighting& lighting, float seconds);
 
 } // namespace hailstone::render

@@ -161,6 +161,50 @@ TEST_CASE("WldFile caps its fragment count and a bitmap's name count, whatever b
     CHECK(w.fragments()[1].as<wld::BitmapName>().files == std::vector<std::string>{"ok.bmp"});
 }
 
+TEST_CASE("WldFile reads which vertices a mesh's own animation moves") {
+    WldBuilder b;
+    const auto animation = [](int declared_frames) {
+        ByteWriter w;
+        w.le(std::uint32_t{0});
+        for (int n : {3, declared_frames, 33, 0, 9}) w.le(static_cast<std::uint16_t>(n));
+        // Two frames of three vertices: the second alone moves, along y.
+        for (int v : {1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, -5, 6, 7, 8, 9}) w.le(static_cast<std::int16_t>(v));
+        return w;
+    };
+    const auto whole = b.add(0x37, b.str("FLAG_DMTRACKDEF"), animation(2));
+    const auto cut_short = b.add(0x37, b.str("BAD_DMTRACKDEF"), animation(3));
+    ByteWriter to_whole;
+    to_whole.le(whole);
+    to_whole.le(std::uint32_t{0});
+    const auto reference = b.add(0x2f, 0, to_whole);
+    const auto w = wld::WldFile::parse(b.build());
+    REQUIRE(w.errors().size() == 1); // more frames than the fragment holds
+    CHECK_FALSE(w.get<wld::MeshAnimation>(cut_short));
+    const auto* ref = w.get<wld::MeshAnimationRef>(reference);
+    REQUIRE(ref);
+    const auto* a = w.get<wld::MeshAnimation>(ref->animation);
+    REQUIRE(a);
+    CHECK(a->frames == 2);
+    CHECK(a->frame_ms == 33);
+    CHECK(a->moves == std::vector<std::uint8_t>{0, 1, 0});
+    CHECK(w.unknown_types().empty());
+}
+
+TEST_CASE("load_classic_zone marks the cloth of the Plane of Knowledge's flags, not its banners" *
+          doctest::skip(!hailstone::test::game_dir())) {
+    const auto zone = load_classic_zone(*hailstone::test::game_dir(), "poknowledge");
+    for (const char* actor : {"POKFLAG500_ACTORDEF", "POKFLAG501_ACTORDEF", "POKFLAG502_ACTORDEF"}) {
+        CAPTURE(actor);
+        const auto it = zone.objects.find(actor);
+        REQUIRE(it != zone.objects.end());
+        const auto& cloth = it->second.cloth;
+        REQUIRE(cloth.size() == it->second.vertices.size());
+        CHECK(std::count(cloth.begin(), cloth.end(), std::uint8_t{1}) == 49);
+    }
+    REQUIRE(zone.objects.contains("POKBANNER500_ACTORDEF"));
+    CHECK(zone.objects.at("POKBANNER500_ACTORDEF").cloth.empty());
+}
+
 TEST_CASE("build_mesh resolves runs positionally across empty slots and groups them per material") {
     for (bool new_format : {false, true}) {
         CAPTURE(new_format);

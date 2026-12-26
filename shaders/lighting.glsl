@@ -55,7 +55,8 @@ struct PointLightGpu {
     vec4 haze_color;                                                                                                   \
     vec4 camera;                                                                                                       \
     vec4 screen; /* x, y: view depth = y / (d + x); z, w: 1 / the target's size (set_screen) */                       \
-    vec4 time;   /* x: seconds, wrapped every 1024; y: the last frame's (the zone's motion) */                         \
+    vec4 time;   /* x: seconds, wrapped every 1024; y: the last frame's (the zone's motion); w, z: the flags'          \
+                    storm run, now and then (flag_wave); w an actor's material seconds */                              \
     vec4 wind;   /* xy: the way it blows, z: strength, w: the gusts' strength */                                         \
     vec4 cover;  /* the cover map (render/cover_map.h): x, y its corner, z: 1 / its size, w: its top */                \
     vec4 cover_params; /* x: 1 / its depth, y: 1 the cover map on, z: 1 the water map on */                            \
@@ -661,8 +662,51 @@ vec4 instance_sway(vec4 sway, vec4 row0, vec4 row1, float scale) {
     return vec4(sway.xy + vec2(row0.w, row1.w), sway.zw * scale);
 }
 
-vec3 wind_offset(vec3 p, vec4 sway, vec4 wind, float t) {
+// A flag's cloth rippling from its pole to its free edge (render/zone_geometry.h wave_flag, whose `sway` has z below 0):
+// x how far the point goes across the cloth, yz that distance's slope along the cloth and up it, w the share of its
+// length the cloth draws back towards the pole, so the ripple does not stretch it. Two waves, the larger 1.4 to the
+// cloth's length, their height growing from nothing at the pole; a large flag's go slower. The wind's strength and
+// gusts raise and hurry them. render/zone_build.cpp sway_reach bounds it.
+// `clock`: x the seconds, y what the storm's wind has added to them (render::WeatherLook::storm_run). A pace may change
+// only by such a sum: the seconds times the wind of now would throw the waves about as it changes. The gusts' share is
+// summed here: `hurry` is the integral over time of sin x sin in `gust`, which is taken at the pole for the whole cloth.
+vec4 flag_wave(vec3 p, vec4 sway, vec4 wind, vec2 clock) {
+    float size = max(sway.w, 1e-3), s = min(-sway.z, 1.0), t = clock.x;
+    float phase = (length(sway.xy) - 1.0) * 6.2832;
+    vec2 across = normalize(sway.xy);
+    float roll = dot(p.xy - vec2(across.y, -across.x) * (s * size), wind.xy) * 0.012;
+    float gust = 0.5 + 0.5 * sin(t * 0.9 - roll) * sin(t * 0.37 - roll * 0.6 + 1.3);
+    float hurry = sin(t * 0.53 - roll * 0.4 - 1.3) / 1.06 - sin(t * 1.27 - roll * 1.6 + 1.3) / 2.54;
+    float high = 0.046 + 0.035 * wind.z * (0.6 + wind.w * gust);
+    float pace = (t + clock.y + 0.5 * wind.w * hurry) * clamp(3.4 * sqrt(24.0 / size), 1.7, 6.8);
+    float up = p.z / size;
+    float a = 8.8 * s - pace + phase + 0.8 * up;
+    float b = 14.5 * s - 1.7 * pace + 2.1 * phase - 1.1 * up;
+    float grow = s * (1.6 - 0.6 * s);
+    float wave = 0.78 * sin(a) + 0.22 * sin(b);
+    float along = (1.6 - 1.2 * s) * wave + grow * (6.864 * cos(a) + 3.19 * cos(b));
+    float rise = grow * (0.624 * cos(a) - 0.242 * cos(b));
+    float slope = 8.8 * high;
+    return vec4(size * high * grow * wave, high * along, high * rise, 0.1 * slope * slope * s);
+}
+// The normal `n` of a point the wind moves: a flag's turns with its ripple, on the side of the cloth it is on. A
+// plant's stays.
+vec3 wind_normal(vec3 p, vec3 n, vec4 sway, vec4 wind, vec2 clock) {
+    if (wind.z <= 0.0 || sway.z >= 0.0) return n;
+    vec2 across = normalize(sway.xy);
+    vec4 wave = flag_wave(p, sway, wind, clock);
+    vec3 turned = normalize(vec3(across - vec2(across.y, -across.x) * wave.y, -wave.z));
+    return dot(n.xy, across) < 0.0 ? -turned : turned;
+}
+
+vec3 wind_offset(vec3 p, vec4 sway, vec4 wind, vec2 clock) {
+    if (wind.z > 0.0 && sway.z < 0.0) {
+        vec2 across = normalize(sway.xy);
+        vec4 wave = flag_wave(p, sway, wind, clock);
+        return vec3(across * wave.x - vec2(across.y, -across.x) * (wave.w * sway.w), 0.0);
+    }
     if (wind.z <= 0.0 || sway.z + sway.w <= 0.0) return vec3(0.0);
+    float t = clock.x;
     float phase = fract(dot(sway.xy, vec2(0.0131, 0.0173))) * 6.2832;
     float roll = dot(sway.xy, wind.xy) * 0.012;
     float gust = 0.5 + 0.5 * sin(t * 0.9 - roll) * sin(t * 0.37 - roll * 0.6 + 1.3);

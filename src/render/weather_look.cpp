@@ -20,7 +20,13 @@ glm::vec4 wind_at(double seconds, float storm) {
     auto t = static_cast<float>(std::fmod(seconds, 36000.0));
     float a = 0.8f + 0.5f * std::sin(t * 0.011f) + 0.2f * std::sin(t * 0.037f + 1.0f);
     float s = std::clamp(storm, 0.0f, 1.0f);
-    return glm::vec4(std::cos(a), std::sin(a), 0.3f + 0.7f * s, 0.6f + 0.8f * s);
+    return glm::vec4(std::cos(a), std::sin(a), kFairWind + (1.0f - kFairWind) * s, 0.6f + 0.8f * s);
+}
+
+void set_clock_before(SceneLighting& lighting, float seconds) {
+    lighting.time.y = seconds;
+    lighting.time.z =
+        lighting.time.w - kStormPace * std::max(lighting.wind.z - kFairWind, 0.0f) * (lighting.time.x - seconds);
 }
 
 float lightning_flash(float age) {
@@ -47,6 +53,7 @@ void WeatherLook::update(const game::Weather& weather, float dt, std::uint32_t z
     const float target = std::clamp(falling * 10.0f, 0.0f, 1.0f);
     storm = ease(storm, target, target > storm ? kOvercastIn : kOvercastOut);
     if (target <= 0.0f && storm < 0.01f) storm = 0.0f;
+    storm_run = std::fmod(storm_run + std::max(dt, 0.0f) * kStormPace * (1.0f - kFairWind) * storm, 1024.0f);
     const bool is_snow = weather.kind() == game::WeatherKind::Snow;
     snowing = ease(snowing, is_snow ? 1.0f : 0.0f, 4.0f);
     const float drawn = std::clamp(precipitation * 10.0f, 0.0f, 1.0f);
@@ -63,6 +70,7 @@ void WeatherLook::update(const game::Weather& weather, float dt, std::uint32_t z
 void set_weather(SceneLighting& lighting, const WeatherLook& look) {
     lighting.weather = glm::vec4(look.wet, look.snow, look.rain, look.puddles);
     lighting.time.z = look.flash;
+    lighting.time.w = look.storm_run;
 }
 
 void apply_storm(Daylight& d, float storm) {

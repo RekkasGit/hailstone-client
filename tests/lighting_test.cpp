@@ -1735,9 +1735,47 @@ TEST_CASE("weather look: rain soaks, then puddles fill and dry slower; the rings
     render::SceneLighting l;
     look.snow = 0.25f;
     look.flash = 0.5f;
+    look.storm_run = 12.0f;
     render::set_weather(l, look);
     CHECK(l.weather == glm::vec4(look.wet, 0.25f, look.rain, look.puddles));
     CHECK(l.time.z == 0.5f);
+    CHECK(l.time.w == 12.0f);
+}
+
+TEST_CASE("weather look: a storm hurries the flags without a jump, and a fair day adds nothing") {
+    game::Weather weather;
+    auto steady = [] { return std::int32_t{0x4000}; };
+    render::WeatherLook look;
+    double t = 0.0;
+    float before = 0.0f, fastest = 0.0f, slowest = 1.0f;
+    auto run = [&](double seconds) {
+        for (const double end = t + seconds; t < end; t += 0.1) {
+            weather.update(t, true, steady, 86);
+            look.update(weather, 0.1f, 86);
+            const float step = look.storm_run - before;
+            before = look.storm_run;
+            fastest = std::max(fastest, step);
+            slowest = std::min(slowest, step);
+        }
+    };
+    run(10.0);
+    CHECK(look.storm_run == 0.0f);
+    weather.handle_message(0, 10);
+    run(120.0);
+    // 1.19 seconds more a second at the storm's height, reached little by little and never run back.
+    CHECK(slowest >= 0.0f);
+    CHECK(fastest == doctest::Approx(0.119f).epsilon(0.02));
+    // The zone's block: a frame ago the storm had added that frame's share less.
+    render::SceneLighting l;
+    l.wind = render::wind_at(t, look.storm);
+    render::set_weather(l, look);
+    l.time.x = 50.0f;
+    render::set_clock_before(l, 49.9f);
+    CHECK(l.time.y == 49.9f);
+    CHECK(l.time.w - l.time.z == doctest::Approx(fastest).epsilon(0.02));
+    l.wind = render::wind_at(t, 0.0f);
+    render::set_clock_before(l, 49.9f);
+    CHECK(l.time.z == l.time.w);
 }
 
 TEST_CASE("the sky's path: the sun rises in the east, stands south at noon, sets in the west; the pole is north") {
