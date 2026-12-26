@@ -56,8 +56,8 @@ TEST_CASE("window_desc: another --window-size and no saved settings") {
 TEST_CASE("window_desc: a held first login frame starts hidden") {
     const Config c = saved_window();
     app::ClientOptions o;
-    CHECK_FALSE(app::window_desc(o, &c).hidden);
-    CHECK(app::window_desc(o, &c, true).hidden);
+    CHECK_FALSE(app::window_desc(o, &c).hidden_until_shown);
+    CHECK(app::window_desc(o, &c, true).hidden_until_shown);
     CHECK(app::window_desc(o, &c, true).width == 1920);
 }
 
