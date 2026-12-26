@@ -973,7 +973,7 @@ int main(int argc, char** argv) {
         log_written = log::file_path();
         core::profile::log_start();
         log::info("data folder {}: {}", platform::data_dir().string(), platform::data_dir_reason());
-        // A crash leaves logs/crash-<time>.txt with the last log lines (platform/crash_log.h).
+        // A crash leaves <log's name>-crash.txt beside the log with the last log lines (platform/crash_log.h).
         platform::install_crash_handler(platform::logs_dir());
         move_old_ui_settings();
         rename_old_window_ids_in(platform::imgui_ini());

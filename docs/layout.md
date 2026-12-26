@@ -175,7 +175,10 @@ hailstone/
                              --verbose adds the actions as debug lines. Earlier versions' hailstone.log,
                              hailstone.1.log to .3.log, hailstone.<pid>.log, viewer.log and hailstone.lock are no
                              longer written or removed; they can be deleted
-  logs/crash-<time>.txt      a crash's report (crash-<time>.reported.txt once bundled into bug-reports/)
+  logs/<log's name>-crash.txt
+                             a crash's report, beside the run's log and named after it (..._Bob_server-crash.txt);
+                             <log's name>-crash.reported.txt once bundled into bug-reports/. Versions up to 0.7.8
+                             wrote crash-<time>.txt, still bundled
   bug-reports/               the bug and crash reports to post (hailstone-bug-<time>.zip, hailstone-crash-<time>.zip;
                              the newest 30 kept)
   screenshots/               the screenshot key's pictures, and where a relative --screenshot FILE goes
@@ -1071,7 +1074,10 @@ pipelines without a cache. A device loss skips the save. The driver's own cache 
 #### Crash reports
 
 A crash (a fatal signal on Linux and macOS, an unhandled exception on Windows, or an unhandled C++ exception) writes
-`logs/crash-<YYYYMMDD>-<HHMMSS>.txt` (UTC) with:
+`logs/<log's name>-crash.txt`, named after the log the run writes at that moment (`20261226-112715-45204_Bob_server.log`
+gives `20261226-112715-45204_Bob_server-crash.txt`; before a character is in the world, the start-up log's
+`...-hailstone-crash.txt` or `...-box-crash.txt`). The time in the name is the run's start; the crash's is in the
+report. Without a log file it is `<YYYYMMDD>-<HHMMSS>-<pid>-crash.txt`, the crash's time in UTC. It holds:
 
 - the build (`core/build_info.h`: version and commit), the time and what happened;
 - the log's path and its last 16 lines;
@@ -1079,7 +1085,7 @@ A crash (a fatal signal on Linux and macOS, an unhandled exception on Windows, o
   names a release's frames from the symbol files kept when it was built (docs/hardening.md "Crash reports from
   release builds").
 
-On Windows a minidump, `crash-<...>.dmp`, goes beside it (`platform/crash_log.h`): call stacks, registers and the
+On Windows a minidump, `<log's name>-crash.dmp`, goes beside it (`platform/crash_log.h`): call stacks, registers and the
 module list. It goes into bug reports unchanged, so it holds no heap (not the password field, the session key or a
 plugin's `auth_key`) and, of the stacks, only the pointers a trace needs (`MiniDumpFilterMemory`). The password is
 also overwritten once the login server has taken it.

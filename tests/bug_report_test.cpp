@@ -1,6 +1,7 @@
 // core/zip_write.h and app/bug_report.h: the archive read back, the size budget, the report's pieces.
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -341,6 +342,9 @@ TEST_CASE("bug report: crash reports found once") {
     write_text(tmp.path() / "crash-20261028-100000.txt", "b");
     write_text(tmp.path() / "crash-20261028-100000.dmp", "dump");
     write_text(tmp.path() / "hailstone.log", "log");
+    const auto now = fs::file_time_type::clock::now();
+    fs::last_write_time(tmp.path() / "crash-20261028-100000.txt", now - std::chrono::hours(27));
+    fs::last_write_time(tmp.path() / "crash-20261029-100000.txt", now - std::chrono::hours(3));
     auto found = app::unreported_crashes(tmp.path());
     REQUIRE(found.size() == 2);
     CHECK(found[0].filename() == "crash-20261028-100000.txt");
@@ -350,4 +354,21 @@ TEST_CASE("bug report: crash reports found once") {
     found = app::unreported_crashes(tmp.path());
     REQUIRE(found.size() == 1);
     CHECK(found[0].filename() == "crash-20261029-100000.txt");
+    // Named after the run's log since: the oldest crash first by the files' times, not by when the runs started.
+    const fs::path early = tmp.path() / "20261030-080000-7_Bob_server-crash.txt",
+                   late = tmp.path() / "20261030-070000-6_Ann_server-crash.txt";
+    write_text(early, "c");
+    write_text(tmp.path() / "20261030-080000-7_Bob_server-crash.dmp", "dump");
+    write_text(tmp.path() / "20261030-080000-7_Bob_server.log", "log");
+    write_text(late, "d");
+    fs::last_write_time(early, now - std::chrono::hours(2));
+    fs::last_write_time(late, now - std::chrono::hours(1));
+    found = app::unreported_crashes(tmp.path());
+    REQUIRE(found.size() == 3);
+    CHECK(found[1] == early);
+    CHECK(found[2] == late);
+    app::mark_crash_reported(early);
+    CHECK(fs::exists(tmp.path() / "20261030-080000-7_Bob_server-crash.reported.txt"));
+    CHECK(fs::exists(tmp.path() / "20261030-080000-7_Bob_server-crash.reported.dmp"));
+    CHECK(app::unreported_crashes(tmp.path()).size() == 2);
 }
