@@ -13,6 +13,9 @@
 #include "render/weather_renderer.h"
 #include "render/world_decal_renderer.h"
 #include "render/world_geometry_renderer.h"
+#ifdef HAILSTONE_METAL_MODULE
+#include "render/metal/metalfx.h"
+#endif
 
 namespace hailstone::ui { const SceneServices& scene_services(); }
 
@@ -20,7 +23,14 @@ namespace hailstone::render {
 
 SceneServices::SceneServices()
     : ui(ui::scene_services),
+#ifdef HAILSTONE_METAL_MODULE
+      // Third-party providers accept Vulkan handles. The native device has its own (render/metal/metalfx.h).
+      load_upscaler_setting(metal::load_upscaler),
+      built_in_upscalers(metal::built_in_upscalers),
+#else
       load_upscaler_setting(render::load_upscaler_setting),
+      built_in_upscalers([] { return std::vector<BuiltInUpscaler>{}; }),
+#endif
       zone_render_options(render::zone_render_options),
       zone_device_inputs(ZoneRenderer::device_inputs),
       prepare_zone(ZoneRenderer::prepare),

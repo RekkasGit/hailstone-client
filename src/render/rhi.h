@@ -1,7 +1,7 @@
 #pragma once
 
 // rhi: the render hardware interface, the usual name for this layer. The interface of a renderer module that takes
-// the scene as one list of draws (Direct3D 12, OpenGL, Metal). The host works out the list (render/portable_*.h) and owns
+// the scene as one list of draws (Direct3D 12, OpenGL). The host works out the list (render/portable_*.h) and owns
 // the window, paths and memory passed to a call. No STL containers, driver objects or exceptions cross the boundary.
 // The module still belongs to one build (renderer_module.h).
 
@@ -81,6 +81,8 @@ struct CloudParams {
     float atmosphere[4][4];
 };
 static_assert(sizeof(CloudParams) == 288 && std::is_trivial_v<CloudParams>);
+// The texels of its images a workgroup of clouds.comp covers (shaders/cloud_mask.glsl; tests/clouds_test.cpp).
+inline constexpr std::uint32_t kCloudGroupWidth = 16, kCloudGroupHeight = 8;
 
 // The first 128 bytes match post.frag. A positive far plane (depth.w)
 // supplies the full scene post pass and its reverse-Z depth coefficients.

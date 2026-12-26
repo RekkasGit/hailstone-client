@@ -70,33 +70,80 @@ layout(std430, set = LAMP_GRID_SET, binding = 6) readonly buffer LampConstants {
 #define LAMP_CONSTANT(i) lamp_constants.lamps[i]
 #endif
 
+// The half-precision builds are exclusively Metal. The dynamic mask follows the
+// shadow entries in binding 5. Intersect one word at a time, then visit its set
+// bits from low to high to preserve light order and the original shadow indices.
+#ifdef HAILSTONE_HALF
+struct DynamicLights {
+    ivec3 offsets;
+    uint remaining;
+    int base;
+};
+
+DynamicLights dynamic_lights(bool bound, vec3 p, int n) {
+    DynamicLights it = DynamicLights(ivec3(0), 0u, -1);
+    if (bound && n >= 8 && all(lessThanEqual(abs(p), vec3(1048576.0)))) {
+        int start = int(max(1u, LAMP_DIMS.z));
+        int mode = LAMP_SHADOW(start);
+        if (mode == n + 128) {
+            ivec2 tile = ivec2(gl_FragCoord.xy) >> 4;
+            if (all(lessThan(tile, ivec2(512)))) {
+                it.offsets = ivec3(start + 1 + (tile + ivec2(0, 512)) * 4, -1);
+                it.base = 0;
+            }
+        } else if (mode == n) {
+            ivec3 slab = ivec3(floor(p * (1.0 / 16.0))) & 63;
+            it.offsets = start + 1 + (slab + ivec3(0, 64, 128)) * 4;
+            it.base = 0;
+        }
+    }
+    return it;
+}
+
+int next_light(inout DynamicLights it, int sequential, int n) {
+    if (it.base < 0) return sequential;
+    while (it.remaining == 0u) {
+        if (it.base >= n) return n;
+        ivec3 at = it.offsets + (it.base >> 5);
+        it.remaining = uint(LAMP_SHADOW(at.x) & LAMP_SHADOW(at.y));
+        if (it.offsets.z >= 0) it.remaining &= uint(LAMP_SHADOW(at.z));
+        it.base += 32;
+    }
+    int index = it.base - 32 + findLSB(it.remaining);
+    it.remaining &= it.remaining - 1u;
+    return index;
+}
+#define FOR_SCENE_LIGHTS(bound, p, n) \
+    DynamicLights candidates = dynamic_lights(bound, p, n); \
+    for (int i = next_light(candidates, 0, n); i < n; i = next_light(candidates, i + 1, n))
+#else
+#define FOR_SCENE_LIGHTS(bound, p, n) for (int i = 0; i < n; ++i)
+#endif
+
 // Scene light `l` (number `i`) into the sums as add_modern_scene_light adds it, with this frame's linear colour
 // (zone_lamps.comp). Only where the zone's light grid is bound: ZoneRenderer::share_light_grid filled it this frame,
 // from the scene block the characters' and objects' lighting is a copy of.
 void add_prepared_scene_light(inout vec3 light, inout vec3 carried_sum, inout vec3 carried_top, vec4 carried, int i,
                               PointLightGpu l, float reach, vec3 p, vec3 sn, float wrap, sampler2DArrayShadow map,
-                              vec4 shadow_lights[8], vec4 slots[8], vec4 params, vec3 shadow_p, vec3 shadow_n) {
+                              vec4 params, vec3 shadow_p, vec3 shadow_n) {
     float dist2;
     float lambert = scene_light_facing(l, reach, p, sn, wrap, dist2);
     if (lambert <= 0.0) return;
     vec3 c = modern_light_pooled(SCENE_LIGHT_CONSTANT(i).rgb, dist2, l.position_radius.w, lambert);
-    add_shadowed_scene_light(light, carried_sum, carried_top, carried, i, l, c, map, shadow_lights, slots, params,
-                             shadow_p, shadow_n);
+    add_shadowed_scene_light(light, carried_sum, carried_top, carried, i, l, c, map, params, shadow_p, shadow_n);
 }
 
 // The same for a character's pixel, `even` of the light's facing lifted to 1 (the add_modern_scene_light with `even`).
 void add_prepared_scene_light(inout vec3 light, inout vec3 carried_sum, inout vec3 carried_top, vec4 carried, int i,
                               PointLightGpu l, float reach, vec3 p, vec3 sn, float wrap, sampler2DArrayShadow map,
-                              vec4 shadow_lights[8], vec4 slots[8], vec4 params, vec3 shadow_p, vec3 shadow_n,
-                              float even) {
+                              vec4 params, vec3 shadow_p, vec3 shadow_n, float even) {
     float dist2;
     float lambert = scene_light_facing(l, reach, p, sn, wrap, dist2);
     if (dist2 >= reach) return;
     lambert = mix(lambert, 1.0, even);
     if (lambert <= 0.0) return;
     vec3 c = modern_light_pooled(SCENE_LIGHT_CONSTANT(i).rgb, dist2, l.position_radius.w, lambert);
-    add_shadowed_scene_light(light, carried_sum, carried_top, carried, i, l, c, map, shadow_lights, slots, params,
-                             shadow_p, shadow_n);
+    add_shadowed_scene_light(light, carried_sum, carried_top, carried, i, l, c, map, params, shadow_p, shadow_n);
 }
 
 uvec2 lamp_cell(vec3 p) {
@@ -137,24 +184,29 @@ vec3 local_lamps(vec3 p, vec3 normal, vec3 surface, float wrap) {
         if (lambert <= 0.0) continue;
         vec3 rgb = modern_light_pooled(lit.rgb, dist2, lamp.position_radius.w, lambert);
         int slot = LAMP_SHADOW(index);
-        light += rgb * point_shadow_at(point_map, lighting.point_shadow_light, lighting.point_shadow_slot,
-                                       lighting.point_shadow_params, slot, lamp.position_radius, p, normal);
+        light += rgb * point_shadow_at(point_map, lighting.point_shadow_params, slot, lamp.position_radius, p, normal);
     }
     return light;
 }
 #endif
 
+#ifdef TERRAIN_LAMP_GRID
+#define GRID_LIGHTING scene
+#else
+#define GRID_LIGHTING lighting
+#endif
+
+mat4 shadow_projection(int cascade) { return GRID_LIGHTING.shadow_view_proj[cascade]; }
+vec3 point_shadow_data(int entry) {
+    return vec3(GRID_LIGHTING.point_shadow_slot[entry].xy, GRID_LIGHTING.point_shadow_light[entry].w);
+}
+
 // Read the same irradiance grid for the zone, objects and actors. Reject
 // samples behind the surface or farther away than a traced obstruction.
-#ifdef TERRAIN_LAMP_GRID
-#define PROBES scene
-#else
-#define PROBES lighting
-#endif
 vec3 ray_bounce(vec3 p, vec3 normal) {
-    float scale = PROBES.ray_origin.w;
+    float scale = GRID_LIGHTING.ray_origin.w;
     if (scale <= 0.0) return vec3(0);
-    vec3 g = (p - PROBES.ray_origin.xyz) * scale;
+    vec3 g = (p - GRID_LIGHTING.ray_origin.xyz) * scale;
     vec3 edge = min(g, vec3(4,4,2) - g);
     float fade = smoothstep(0.0, 0.6, min(edge.x, min(edge.y, edge.z)));
     if (fade == 0.0) return vec3(0);
@@ -165,14 +217,14 @@ vec3 ray_bounce(vec3 p, vec3 normal) {
         ivec3 cell = base + ivec3(i & 1, (i >> 1) & 1, i >> 2);
         int at = 3 * (cell.x + 5*cell.y + 25*cell.z);
         vec3 delta = g - vec3(cell);
-        vec3 d = mix(PROBES.ray_samples[at+2].xyz, PROBES.ray_samples[at+1].xyz, greaterThanEqual(delta, vec3(0)));
+        vec3 d = mix(GRID_LIGHTING.ray_samples[at+2].xyz, GRID_LIGHTING.ray_samples[at+1].xyz, greaterThanEqual(delta, vec3(0)));
         vec3 margin = d - abs(delta) / scale;
         vec3 w = 1.0 - abs(delta);
         float facing = 1.0 - smoothstep(0.0, 0.35, dot(delta, normal));
         float weight = w.x*w.y*w.z * facing * smoothstep(-1.0, 1.0, min(margin.x, min(margin.y, margin.z)));
-        sum += PROBES.ray_samples[at].rgb * weight;
+        sum += GRID_LIGHTING.ray_samples[at].rgb * weight;
         weights += weight;
     }
     return fade * min(vec3(0.18), 0.65 * sum / max(weights, 0.25));
 }
-#undef PROBES
+#undef GRID_LIGHTING

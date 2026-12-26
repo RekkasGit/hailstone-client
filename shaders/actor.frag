@@ -1,6 +1,9 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_GOOGLE_include_directive : require
+#ifdef HAILSTONE_HALF
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#endif
 #ifdef HAILSTONE_SHADOW_LEVEL_ZERO
 #extension GL_EXT_texture_shadow_lod : require
 #endif
@@ -60,6 +63,7 @@ layout(location = 8) in vec4 v_tangent; // actor.vert: the mesh's tangent frame 
 
 layout(location = 0) out vec4 o_color;
 #ifdef HAILSTONE_SCENE_MOTION
+layout(constant_id = 5) const bool kClearGroundMark = false;
 layout(location = 1) out vec4 o_motion;   // the opaque and blended passes' (render/vk_context.h SceneOutput); blue
                                           // the depth, which only the blended pass writes (MotionReactive)
 layout(location = 2) out float o_reactive; // the blended and additive passes'
@@ -128,6 +132,9 @@ vec3 armor_blurred(ACTOR_MAP map, vec2 uv) {
     return textureLod(ACTOR_SAMPLED(map), uv, max(ACTOR_LEVELS(map) - 3.0, 0.0)).rgb;
 }
 
+// HAILSTONE_SOLID (actor_solid.frag, DeviceCaps::tile_memory): the opaque parts without an alpha test, on a GPU that finds
+// the nearest solid surface before it shades. A discard or a sample mask would turn that off, so it has neither.
+
 void main() {
     uint material = uint(pc.material.z);
     bool unlit = (material & 4096u) != 0u, fogged = (material & 8192u) == 0u;
@@ -159,10 +166,13 @@ void main() {
     // An M2 batch's alpha key is times its alpha (CM2SceneRender::SetupMaterial @0x0081FE90), so a cut-out keeps its
     // shape as it fades.
     float alpha_ref = animated ? pc.material.x * surface.tint.a : pc.material.x;
-    if (!alpha_test(test_alpha, alpha_ref, pc.material.y, out_alpha)) discard;
+    bool kept = alpha_test(test_alpha, alpha_ref, pc.material.y, out_alpha);
+#ifndef HAILSTONE_SOLID
+    if (!kept) discard;
     // Multisampled, the alpha test's coverage is written as samples, never by fixed-function alpha-to-coverage: that
     // state with discard is what lost zone geometry on Radeon RX 9070 XT (coverage.glsl alpha_coverage_samples).
     gl_SampleMask[0] = kAlphaToCoverage ? alpha_coverage_samples(out_alpha, gl_FragCoord.xy) : -1;
+#endif
 #ifdef HAILSTONE_PREVIEW
     // The preview's accepted samples store alpha 1, so resolving does not square coverage.
     if (kAlphaToCoverage) out_alpha = 1.0;
@@ -241,7 +251,7 @@ void main() {
             sn = moving_length > 1e-6 ? moving_normal / moving_length : n;
         }
         float ndl = clamp((dot(sn, lighting.to_light.xyz) + 0.3) / 1.3, 0.0, 1.0);
-        float sun = shadow_visibility(shadow_map, water_map, lighting.shadow_view_proj, lighting.shadow_splits, lighting.shadow_texel,
+        float sun = shadow_visibility(shadow_map, water_map, lighting.shadow_splits, lighting.shadow_texel,
                                  lighting.shadow_params, lighting.shadow_origin, lighting.shadow_forward, v_world, n);
         ndl *= sun;
         float water_sun, water_sky;
@@ -258,7 +268,7 @@ void main() {
         int count = int((grid ? lighting.params.z : lighting.params.y) + 0.5);
         vec3 carried_sum = vec3(0.0), carried_top = vec3(0.0);
         // With the zone's grid bound, this frame's linear colours are there too (add_prepared_scene_light).
-        for (int i = 0; i < count; ++i) {
+        FOR_SCENE_LIGHTS(grid, v_world, count) {
             // A carried light (the first lighting.carried.x) right at the character lights it evenly, lighting.carried.w
             // of the way (carried_even.glsl).
             float even = float(i) + 0.5 < lighting.carried.x
@@ -267,12 +277,10 @@ void main() {
             if (grid)
                 add_prepared_scene_light(light, carried_sum, carried_top, lighting.carried, i, lighting.lights[i],
                                          scene_light_reach(lighting, i), v_world, sn, 0.4, point_map,
-                                         lighting.point_shadow_light, lighting.point_shadow_slot,
                                          lighting.point_shadow_params, v_world, n, even);
             else
                 add_modern_scene_light(light, carried_sum, carried_top, lighting.carried, i, lighting.lights[i],
                                        scene_light_reach(lighting, i), v_world, sn, 0.4, point_map,
-                                       lighting.point_shadow_light, lighting.point_shadow_slot,
                                        lighting.point_shadow_params, v_world, n, even);
         }
         light += ray_bounce(v_world, sn);
@@ -380,6 +388,6 @@ void main() {
     // what is behind it.
     o_motion = vec4(motion_uv(v_now, v_then), gl_FragCoord.z,
                     kAdditive ? step(0.02, max(color.r, max(color.g, color.b))) : 1.0);
-    o_reactive = reactive_of(o_color);
+    o_reactive = kClearGroundMark ? 0.0 : reactive_of(o_color);
 #endif
 }
