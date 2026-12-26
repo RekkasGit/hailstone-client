@@ -50,6 +50,7 @@
 - OpenGL (experimental) and the browser build: characters are drawn with Vulkan's shaders too, on the graphics card. Lamps and fires now cast shadows, also from characters.
 - OpenGL (experimental) and the browser build: 2x and 4x MSAA and the render scale (FSR 1) now work. TAA is still drawn as SMAA.
 - Browser build: menu icons and other pictures of the interface show again. They had been missing since the renderer's handles grew past what a browser's pointers hold.
+- Vulkan: with SMAA and modern lighting, far stairs, roof edges and other very thin lines in the distance no longer flicker as much while you move. Far textures are a little softer while you move and sharp again when you stand still. It costs 0.2 to 0.3 ms of GPU time a frame at 4K and about 125 MB of graphics memory there, less at lower resolutions.
 - Anti-aliasing is now SMAA by default instead of 4x MSAA: much lighter on the graphics card, though very thin lines can look rougher. If you had never changed it, you get SMAA too; a choice you made in Options stays. The Medium and High graphics presets use SMAA too; Ultra keeps 4x MSAA.
 - Browser build: ten more fonts to choose from (Options, Current Font, Name Plates Font and a chat tab's Appearance): Alegreya Sans, Atkinson Hyperlegible, Crimson Text, Fira Sans, IBM Plex Mono, Lato, Liberation Sans, Liberation Serif, MedievalSharp and PT Sans, beside Roboto.
 - Daylight fill (`display.daylight_fill`, on with the Ultra preset) now also works with the Direct3D 12, OpenGL and Metal renderers.
