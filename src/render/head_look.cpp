@@ -157,7 +157,15 @@ std::uint32_t head_near_at(HeadLookState& st, std::uint32_t id, const game::Worl
 
 bool find_head_look_bones(const assets::CharacterModel& model, std::int32_t& neck, std::int32_t& head) {
     neck = head = -1;
-    // An M2 creature's bones (CHEST_M2_<n>) name no head; its live bones are posed on their own.
+    // An M2 creature's bones (CHEST_M2_<n>) name no head: its key bones gave them (assets::m2_head_look_bones).
+    if (model.key_head >= 0) {
+        if (static_cast<std::size_t>(model.key_head) >= model.parents.size() || model.key_neck < 0 ||
+            static_cast<std::size_t>(model.key_neck) >= model.parents.size())
+            return false;
+        neck = model.key_neck;
+        head = model.key_head;
+        return true;
+    }
     if (!model.live_bones.empty()) return false;
     int h = -1;
     if (model.eqg) {
@@ -188,6 +196,10 @@ bool prepare_head_look(HeadLookState& st, const assets::CharacterModel& model) {
         st = {};
         st.model = &model;
         if (find_head_look_bones(model, st.neck, st.head)) {
+            if (model.key_head >= 0) {
+                st.neck_at = model.key_neck_at;
+                st.head_at = model.key_head_at;
+            }
             // The head joint as the model stands (P01, else O01, else its rest pose): an EQG model's rest pose need not
             // stand at all (AHF's lies on its side, sunk to its middle, until its clips stand it up), and a head
             // placed by it aims at the wrong height.
@@ -197,7 +209,7 @@ bool prepare_head_look(HeadLookState& st, const assets::CharacterModel& model) {
                 model.sample_local(model.first_clip({"P01", "O01"}), 0.0f, true, local);
                 model.compose(local, world);
                 if (static_cast<std::size_t>(st.head) < world.size())
-                    st.head_rest = glm::vec3(world[static_cast<std::size_t>(st.head)][3]);
+                    st.head_rest = glm::vec3(world[static_cast<std::size_t>(st.head)] * glm::vec4(st.head_at, 1.0f));
             }
         }
     }
@@ -232,6 +244,8 @@ HeadLook head_look_pose(const HeadLookState& st) {
     if (st.head < 0 || (st.yaw == 0.0f && st.pitch == 0.0f)) return look;
     look.neck = st.neck;
     look.head = st.head;
+    look.neck_at = st.neck_at;
+    look.head_at = st.head_at;
     look.yaw = st.yaw;
     look.pitch = st.pitch;
     return look;
@@ -265,14 +279,14 @@ void apply_head_look(const assets::CharacterModel& model, const HeadLook& look, 
     if (look.neck >= 0 && static_cast<std::size_t>(look.neck) < n) {
         const auto neck = static_cast<std::size_t>(look.neck);
         const glm::quat neck_turn = glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), turn, head_look_limits::kNeckShare);
-        const glm::vec3 pivot(world[neck][3]);
+        const glm::vec3 pivot(world[neck] * glm::vec4(look.neck_at, 1.0f));
         world[neck] = about(world[neck], neck_turn, pivot);
         for (std::size_t b = 0; b < n; ++b)
             if (under[b]) world[b] = about(world[b], neck_turn, pivot);
         // The head takes the rest, so the whole turn is `turn`.
         head_turn = turn * glm::inverse(neck_turn);
     }
-    const glm::vec3 pivot(world[head][3]);
+    const glm::vec3 pivot(world[head] * glm::vec4(look.head_at, 1.0f));
     for (std::size_t b = 0; b < n; ++b)
         if (under[b]) world[b] = about(world[b], head_turn, pivot);
 }

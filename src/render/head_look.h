@@ -64,6 +64,9 @@ struct HeadLookTargets {
 struct HeadLook {
     std::int32_t neck = -1, head = -1;
     float yaw = 0.0f, pitch = 0.0f;
+    // The joints the turns are about: each bone's model-space matrix applied to its point (CharacterModel::key_neck_at,
+    // key_head_at: an M2 bone's pivot; zero, its matrix's origin, for WLD and EQG bones).
+    glm::vec3 neck_at{0.0f}, head_at{0.0f};
     bool active() const { return head >= 0 && (yaw != 0.0f || pitch != 0.0f); }
 };
 
@@ -75,6 +78,7 @@ struct HeadLookState {
     // The model's bones, found once per model (find_head_look_bones), and its head joint as it stands (model space).
     const assets::CharacterModel* model = nullptr;
     std::int32_t neck = -1, head = -1;
+    glm::vec3 neck_at{0.0f}, head_at{0.0f}; // HeadLook's
     glm::vec3 head_rest{0.0f};
     std::uint32_t near_at = 0; // the player character an NPC looks at (head_near_at), 0 nobody
     // The last sight cast (head_look_in_sight): for whom, the seconds until the next, and whether it was clear.
@@ -109,8 +113,8 @@ std::uint32_t head_near_at(HeadLookState& state, std::uint32_t id, const game::W
 
 // The neck and head a model turns: its <code>HEHEAD_TRACK (Luclin's name, or <code>_HEHEAD_TRACK) or <code>HE_TRACK
 // (the old world's), or an EQG model's HEAD_HEAD (HEAD_HEAD01, HEAD), and that bone's parent, which must be a neck
-// bone (NE* past the code; NECK* on EQG). False for an M2 model, one without the head bone, or one whose head hangs
-// from something else (the chest, the pelvis).
+// bone (NE* past the code; NECK* on EQG); an M2 creature's from its key bones (CharacterModel::key_head). False for a
+// model without the head bone, or one whose head hangs from something else (the chest, the pelvis).
 bool find_head_look_bones(const assets::CharacterModel& model, std::int32_t& neck, std::int32_t& head);
 
 // Fills `state`'s bones for `model` when it changed; false when the model turns no head.

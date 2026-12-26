@@ -2466,7 +2466,15 @@ The turn:
   (GBM, MBE, PGM), and its parent must start with `NECK` (`NECK_NECK`, `NECK_NECK01`, `NECK01`). Of the 320 EQG
   models `chrdump` builds from the game folder (2026-12-25), 196 turn. Those that do not have no head bone (76) or
   one on something else: a `HEAD_NECK` chain on the chest (DRG, BAT and 17 more), a head on the pelvis or the root.
-  An M2 creature (`CHEST_M2_<n>` bones) names no head and does not turn.
+  An M2 creature's bones (`CHEST_M2_<n>`) name nothing; its key bones give them instead
+  (`assets::m2_head_look_bones`, `CharacterModel::key_neck` / `key_head`): the head is key bone 6 (the wowdev wiki's
+  M2 key-bone list, checked against real files: at the front of the head, with the jaw's key bone 7 under it), the
+  neck its parent. A head on the body does not turn, as on the WLD and EQG rigs: its parent a root, the root, lower
+  spine or waist (key bones 26, 4, 5) or hanging from one of them or from a root. Of eight creatures checked (wolf, horse, raptor,
+  kobold, Amani troll, dragon, spider, murloc), the spider's and the murloc's heads are on the body. An M2 bone's
+  matrix moves vertices where they lie, so its joint is its pivot under that matrix, not the matrix's origin
+  (near the feet): the turns are about the neck's and head's pivots (`CharacterModel::key_neck_at` / `key_head_at`,
+  `HeadLook::neck_at` / `head_at`), and the aim starts at the head's.
 - **Applied after the clips** (`render::apply_head_look`, from `pose_actor`), on the model-space bone matrices, so it
   adds to the clip's own head motion and goes into every pass that poses the actor (the draw, shadows, picking,
   held items, both renderers). The neck bone alone turns by 30 % of it about its joint, and the head with every bone

@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Head tracking (Options, Animations, **Head Tracking**; on by default): characters and creatures turn their heads toward whom they look at (the Luclin, old-world and EQG models, and most creatures). You look at your target, your target at its own target (or at you while it is not fighting), and your pet at its target. The head follows within a natural range and eases back ahead when the other is behind or behind a wall.
+- Head tracking (Options, Animations, **Head Tracking**; on by default): characters and creatures turn their heads toward whom they look at (the Luclin, old-world, EQG and M2 models, and most creatures). You look at your target, your target at its own target (or at you while it is not fighting), and your pet at its target. The head follows within a natural range and eases back ahead when the other is behind or behind a wall.
 - NPCs look at players (Options, Animations, **NPCs Look at Players**; on by default, with Head Tracking): an NPC that is not fighting turns its head toward the nearest player standing close in front of it, and toward you first when you come close. No NPC looks at someone invisible.
 - Character select and creation have a scene of Hailstone's own: a terrace in the mountains at dusk, across a gorge from Hailstone Keep. It ships with the client and replaces the one from your EverQuest folder. For the old one, pick Original as the character select scene in Options, or under More options on the login screen.
 - Add-ons can bring other scenes for character select. Install one from Add-ons, then pick it as the character select scene in Options. Making one: docs/addons.md, "Character select scenes".

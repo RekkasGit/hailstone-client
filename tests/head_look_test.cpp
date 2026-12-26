@@ -265,9 +265,17 @@ TEST_CASE("Head tracking: a WLD model turns its <code>HEHEAD_TRACK or <code>HE_T
     eqg.bone_names[2] = "CHEST_CHEST02";
     eqg.bone_names[3] = "HEAD_HEAD";
     CHECK_FALSE(find_head_look_bones(eqg, neck, head));
-    // An M2 creature's bones name no head.
+    // An M2 creature's bones name no head: its key bones gave them (CharacterModel::key_neck, key_head).
     auto m2 = eqg;
     m2.bone_names = {"CHEST_M2_0", "CHEST_M2_1", "CHEST_M2_2", "CHEST_M2_3", "CHEST_M2_4", "CHEST_M2_5"};
+    CHECK_FALSE(find_head_look_bones(m2, neck, head));
+    m2.key_neck = 2;
+    m2.key_head = 3;
+    m2.live_bones.resize(1); // a global sequence or a billboard: posed apart, turned all the same
+    CHECK(find_head_look_bones(m2, neck, head));
+    CHECK(neck == 2);
+    CHECK(head == 3);
+    m2.key_head = 9; // past its bones
     CHECK_FALSE(find_head_look_bones(m2, neck, head));
 
     // prepare_head_look keeps the head joint at rest.
@@ -349,6 +357,47 @@ TEST_CASE("Head tracking: the turn moves the head and what hangs from it, not th
     std::vector<glm::mat4> posed;
     pose_actor(m, in, local, previous, posed);
     check_near(origin_of(posed[5]), {0.0f, 0.3f, 3.5f});
+}
+
+TEST_CASE("Head tracking: an M2 creature's neck and head turn about their pivots, not their matrices' origins") {
+    // An M2 rig: every bone's matrix is the identity at rest (it moves vertices where they lie), the joints are
+    // pivots: the neck at (0, 0, 3), the head at (0, 0, 3.5), a nose vertex in front of the head at (0.3, 0, 3.5).
+    auto m = luclin_model();
+    m.eqg = true;
+    m.bone_names = {"CHEST_M2_0", "CHEST_M2_1", "CHEST_M2_2", "CHEST_M2_3", "CHEST_M2_4", "CHEST_M2_5"};
+    for (auto& [code, clip] : m.clips) {
+        clip.tracks.clear();
+        clip.tracks.resize(6);
+        for (auto& track : clip.tracks) track.push_back(assets::BonePose{});
+    }
+    m.key_neck = 2;
+    m.key_head = 3;
+    m.key_neck_at = {0, 0, 3};
+    m.key_head_at = {0, 0, 3.5f};
+    const glm::vec4 nose(0.3f, 0.0f, 3.5f, 1.0f);
+
+    HeadLookState st;
+    REQUIRE(prepare_head_look(st, m));
+    check_near(st.head_rest, {0, 0, 3.5f}); // the head's pivot, not its matrix's origin (the feet)
+
+    // A quarter turn left: the nose goes round the head's pivot, the head stays on the neck.
+    st.yaw = 90.0f * kDeg;
+    auto world = rest_pose(m);
+    apply_head_look(m, head_look_pose(st), world);
+    check_near(glm::vec3(world[3] * nose), {0.0f, 0.3f, 3.5f});
+    check_near(glm::vec3(world[3] * glm::vec4(m.key_head_at, 1.0f)), {0, 0, 3.5f});
+    check_near(glm::vec3(world[5] * nose), {0.0f, 0.3f, 3.5f}); // a bone under the head with it
+    CHECK(world[4] == glm::mat4(1.0f));                          // the neck's other child stays
+    // Looking up 30 degrees: the neck's share tips the head's pivot back about the neck's, not about the feet.
+    st.yaw = 0.0f;
+    st.pitch = 30.0f * kDeg;
+    world = rest_pose(m);
+    apply_head_look(m, head_look_pose(st), world);
+    const float neck_pitch = 9.0f * kDeg;
+    const glm::vec3 head_at(-0.5f * std::sin(neck_pitch), 0.0f, 3.0f + 0.5f * std::cos(neck_pitch));
+    check_near(glm::vec3(world[3] * glm::vec4(m.key_head_at, 1.0f)), head_at);
+    check_near(glm::vec3(world[3] * nose), head_at + 0.3f * glm::vec3(std::cos(30.0f * kDeg), 0.0f,
+                                                                       std::sin(30.0f * kDeg)));
 }
 
 TEST_CASE("Head tracking: animate_spawn turns the player's head toward their target, and not when it is off") {
