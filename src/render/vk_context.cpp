@@ -3485,6 +3485,12 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                            !scene_options_.ao_test.term;
     float fog_from = 0.0f;
     if (zone_fog) fog_from = draw_zone_fog(frame, *taken, depth_x, depth_y, fused_fog);
+    // The tile-memory final pass (post_shader) binds the fog's image whether or not this frame marched any: make it
+    // readable. Nothing reads it then (no kPostFog), so what it held can go.
+    else if (caps_.tile_memory && fog_half_.image)
+        image_barrier(cmd, fog_half_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     zone_fog_view_.reset();
     // The AO's depth mips (shaders/ao_depth_mips.glsl), right before the AO reads them. Without their pipeline the
     // image is only made readable (ao_pass_set_ holds it) and the AO reads none of it.
