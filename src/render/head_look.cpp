@@ -8,6 +8,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "assets/character.h"
+#include "core/ascii_case.h"
 #include "game/world_state.h"
 #include "render/corpse_pose.h"
 
@@ -51,11 +52,28 @@ float round_from(const glm::vec3& front, const glm::vec3& to) {
     return std::abs(std::atan2(f.x * t.y - f.y * t.x, glm::dot(f, t)));
 }
 
-// A bone's name past the model's code, without its _TRACK.
+// A bone's name past the model's code (and the underscore some rigs put after it: TRT_NENECK_TRACK), without its
+// _TRACK.
 std::string_view tag_of(std::string_view name) {
     if (name.size() > 3) name.remove_prefix(3);
+    if (name.starts_with('_')) name.remove_prefix(1);
     if (name.ends_with("_TRACK")) name.remove_suffix(6);
     return name;
+}
+
+// An EQG model's head bone: HEAD_HEAD (most rigs), HEAD_HEAD01 (HYC, KNG, MKG), or HEAD alone (GBM, MBE, PGM).
+// EQG bone names carry no model code.
+bool eqg_head(std::string_view name) {
+    if (iequals(name, "HEAD")) return true;
+    if (!istarts_with(name, "HEAD_HEAD")) return false;
+    name.remove_prefix(9);
+    return std::all_of(name.begin(), name.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+// A child of the neck beside the head that is the head's: a WLD jaw (JA*, the wolf's), an EQG HEAD_* bone (HRS's
+// HEAD_PTAIL_TOP, KNG's HEAD_HAIR01).
+bool part_of_head(const assets::CharacterModel& model, std::string_view name) {
+    return model.eqg ? istarts_with(name, "HEAD_") : tag_of(name).starts_with("JA");
 }
 
 // Turns `m` by `r` about the point `pivot` (all in the model's space).
@@ -81,6 +99,7 @@ std::uint32_t head_look_at(std::uint32_t id, const game::WorldState& world, cons
         at = world.player_id;
     }
     if (at == id || !find_spawn(world, at)) return 0;
+    if (self->is_npc && targets.invisible && targets.invisible(at)) return 0;
     return at;
 }
 
@@ -98,20 +117,28 @@ bool head_look_in_sight(HeadLookState& st, std::uint32_t at, const glm::vec3& fr
 
 glm::vec3 head_look_eye(const game::Spawn& s) {
     const glm::vec3 at = s.display_valid ? s.display_position : s.position;
-    return at + glm::vec3(0.0f, 0.0f, s.heights.view_height - s.heights.avatar_height);
+    return at + glm::vec3(0.0f, 0.0f, s.heights.view_height - s.heights.avatar_height + s.debug_model_rise);
 }
 
 std::uint32_t head_near_at(HeadLookState& st, std::uint32_t id, const game::WorldState& world,
-                           const glm::vec3& front) {
+                           const glm::vec3& front, const HeadLookTargets& targets) {
     const game::Spawn* self = find_spawn(world, id);
     if (!self || !self->is_npc || !alive(*self) || (self->player_state & kAggressive)) return st.near_at = 0;
     const glm::vec3 eye = head_look_eye(*self);
+    // Whether player character `pc` is in reach: kNearRange and kMaxYaw to be taken up, kNearKeep and kReleaseYaw
+    // to be kept.
+    const auto reaches = [&](std::uint32_t pc, bool keeping) {
+        const game::Spawn* at = find_spawn(world, pc);
+        if (!at || at->is_npc || !alive(*at) || pc == id || (targets.invisible && targets.invisible(pc))) return false;
+        const glm::vec3 to = head_look_eye(*at) - eye;
+        return glm::length(to) <= (keeping ? lim::kNearKeep : lim::kNearRange) &&
+               round_from(front, to) <= (keeping ? lim::kReleaseYaw : lim::kMaxYaw);
+    };
+    // The player first: an NPC looking at another player character turns to the player who comes near, and once
+    // they go back to the nearest one left.
+    if (reaches(world.player_id, st.near_at == world.player_id)) return st.near_at = world.player_id;
     if (st.near_at) {
-        const game::Spawn* at = find_spawn(world, st.near_at);
-        if (at && !at->is_npc && alive(*at)) {
-            const glm::vec3 to = head_look_eye(*at) - eye;
-            if (glm::length(to) <= lim::kNearKeep && round_from(front, to) <= lim::kReleaseYaw) return st.near_at;
-        }
+        if (st.near_at != world.player_id && reaches(st.near_at, true)) return st.near_at;
         st.near_at = 0;
     }
     // The nearest player character in front, within reach.
@@ -121,6 +148,7 @@ std::uint32_t head_near_at(HeadLookState& st, std::uint32_t id, const game::Worl
         const glm::vec3 to = head_look_eye(other) - eye;
         const float d = glm::length(to);
         if (d > best || round_from(front, to) > lim::kMaxYaw) continue;
+        if (targets.invisible && targets.invisible(other_id)) continue;
         best = d;
         st.near_at = other_id;
     }
@@ -129,16 +157,27 @@ std::uint32_t head_near_at(HeadLookState& st, std::uint32_t id, const game::Worl
 
 bool find_head_look_bones(const assets::CharacterModel& model, std::int32_t& neck, std::int32_t& head) {
     neck = head = -1;
-    if (model.eqg || !model.live_bones.empty()) return false;
-    // Luclin's names (and the creatures that share them, the skeletons'), then the old-world ones.
-    int h = model.find_bone("HEHEAD_TRACK");
-    if (h < 0) h = model.find_bone("HE_TRACK");
+    // An M2 creature's bones (CHEST_M2_<n>) name no head; its live bones are posed on their own.
+    if (!model.live_bones.empty()) return false;
+    int h = -1;
+    if (model.eqg) {
+        for (std::size_t b = 0; b < model.bone_names.size() && h < 0; ++b)
+            if (eqg_head(model.bone_names[b])) h = static_cast<int>(b);
+    } else {
+        // Luclin's names (and the creatures that share them, the skeletons'), with an underscore after the code
+        // (TRT_HEHEAD_TRACK: Terris Thule's, DPM's, HPM's ...), then the old-world ones.
+        h = model.find_bone("HEHEAD_TRACK");
+        if (h < 0) h = model.find_bone("_HEHEAD_TRACK");
+        if (h < 0) h = model.find_bone("HE_TRACK");
+    }
     if (h < 0 || static_cast<std::size_t>(h) >= model.parents.size()) return false;
     const std::int32_t parent = model.parents[static_cast<std::size_t>(h)];
     if (parent < 0 || static_cast<std::size_t>(parent) >= model.bone_names.size()) return false;
-    // The tag past the model's code: NENECK (Luclin), NENECK02 (the froglok's second neck bone), NE, NE2, NE20 (the
-    // old-world rigs). A head on the chest or the pelvis (a spider's, a fish's) is its body's front: it does not turn.
-    if (!tag_of(model.bone_names[static_cast<std::size_t>(parent)]).starts_with("NE")) return false;
+    // A neck bone: NECK_NECK, NECK_NECK01, NECK01 (EQG); past the model's code NENECK (Luclin), NENECK02 (the
+    // froglok's second neck bone), NE, NE2, NE20 (the old-world rigs). A head on the chest or the pelvis (a spider's,
+    // a fish's, a dragon's HEAD_NECK chain) is its body's front: it does not turn.
+    const std::string_view neck_name = model.bone_names[static_cast<std::size_t>(parent)];
+    if (model.eqg ? !istarts_with(neck_name, "NECK") : !tag_of(neck_name).starts_with("NE")) return false;
     neck = parent;
     head = h;
     return true;
@@ -149,11 +188,13 @@ bool prepare_head_look(HeadLookState& st, const assets::CharacterModel& model) {
         st = {};
         st.model = &model;
         if (find_head_look_bones(model, st.neck, st.head)) {
-            const auto rest = model.clips.find("");
-            if (rest != model.clips.end()) {
+            // The head joint as the model stands (P01, else O01, else its rest pose): an EQG model's rest pose need not
+            // stand at all (AHF's lies on its side, sunk to its middle, until its clips stand it up), and a head
+            // placed by it aims at the wrong height.
+            if (model.clip("P01") || model.clip("O01") || model.clips.contains("")) {
                 std::vector<assets::BonePose> local;
                 std::vector<glm::mat4> world;
-                model.sample_local(rest->second, 0.0f, true, local);
+                model.sample_local(model.first_clip({"P01", "O01"}), 0.0f, true, local);
                 model.compose(local, world);
                 if (static_cast<std::size_t>(st.head) < world.size())
                     st.head_rest = glm::vec3(world[static_cast<std::size_t>(st.head)][3]);
@@ -205,12 +246,12 @@ void apply_head_look(const assets::CharacterModel& model, const HeadLook& look, 
     thread_local std::vector<std::uint8_t> under;
     under.assign(n, 0);
     under[head] = 1;
-    // A jaw hung from the neck beside the head (the wolf's) is the head's too; the neck's other children (a Luclin
-    // model's clavicles) are not.
+    // A jaw or a mane hung from the neck beside the head (part_of_head) is the head's too; the neck's other children
+    // (the clavicles) are not.
     if (look.neck >= 0 && static_cast<std::size_t>(look.neck) < n)
         for (std::size_t b = 0; b < n; ++b)
             if (model.parents[b] == look.neck && b < model.bone_names.size() &&
-                tag_of(model.bone_names[b]).starts_with("JA"))
+                part_of_head(model, model.bone_names[b]))
                 under[b] = 1;
     for (const auto b : model.order)
         if (b < n && b != head && model.parents[b] >= 0 && static_cast<std::size_t>(model.parents[b]) < n &&

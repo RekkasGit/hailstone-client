@@ -132,7 +132,8 @@ ActorDraw actor_spawn_draw(const game::Spawn& spawn, const assets::CharacterMode
     actor.model = &model;
     actor.scale = spawn.heights.model_scale;
     const auto position = spawn.display_valid ? spawn.display_position : spawn.position;
-    actor.position = position + glm::vec3(0.0f, 0.0f, actor_model_z_offset(model, actor.scale, tables));
+    actor.position = position + glm::vec3(0.0f, 0.0f, actor_model_z_offset(model, actor.scale, tables) +
+                                                      spawn.debug_model_rise);
     actor.yaw = game::heading_to_yaw(spawn.display_valid ? spawn.display_heading : spawn.heading);
     return actor;
 }

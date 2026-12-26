@@ -108,6 +108,12 @@ render::HeadLookTargets ClientApp::head_look_targets(bool in_game) const {
         const core::frame_sections::Timed timed("head look line of sight");
         return world_line_of_sight(from, to);
     };
+    // Invisibility and Hide as the name plates mark them: the spawn's HideMode, the player's own effects.
+    t.invisible = [this](std::uint32_t id) {
+        const auto& spawns = conn_->world().spawns;
+        const auto it = spawns.find(id);
+        return it != spawns.end() && conn_->name_invisibility(it->second).normal;
+    };
     return t;
 }
 
@@ -121,6 +127,8 @@ glm::vec3 ClientApp::actor_nameplate_head(const game::Spawn& spawn, glm::vec3 ba
                        render::actor_model_z_offset(*model, spawn.heights.model_scale, conn_->world().height_tables.get());
         if (glm::vec3 seated; actors->rider_top(spawn.id, seated)) seat = seated;
     }
+    // A /debug_model spawn's drawn model is raised (Spawn::debug_model_rise), and its name with it.
+    base.z += spawn.debug_model_rise;
     return nameplate_head(base, body_top, spawn.heights.view_height - spawn.heights.avatar_height, seat);
 }
 

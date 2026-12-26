@@ -442,9 +442,11 @@ int run_model_viewer(const ModelViewerOptions& opts, render::RendererChoice& cho
                 render::step_head_look(looks[i], aim, dt);
                 a.look = render::head_look_pose(looks[i]);
                 if (frame == 0 || frame + 1 == opts.frames)
-                    log::info("look: {}: neck {} head {} ({}), camera {:.0f} deg round, {:.0f} up; turned {:.0f}, {:.0f}",
+                    log::info("look: {}: neck {} head {} ({}) {:.1f} above the origin, top {:.1f}, camera {:.0f} deg "
+                              "round, {:.0f} up; turned {:.0f}, {:.0f}",
                               a.model->code, looks[i].neck, looks[i].head,
-                              a.model->bone_names[static_cast<std::size_t>(looks[i].head)],
+                              a.model->bone_names[static_cast<std::size_t>(looks[i].head)], eye.z - a.position.z,
+                              a.model->standing_top() * a.scale,
                               glm::degrees(std::atan2(aim.y, aim.x)),
                               glm::degrees(std::atan2(aim.z, std::hypot(aim.x, aim.y))), glm::degrees(a.look.yaw),
                               glm::degrees(a.look.pitch));

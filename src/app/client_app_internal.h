@@ -24,6 +24,7 @@
 #include "app/graphics_apply.h"
 #include "app/hud_refresh.h"
 #include "platform/process.h"
+#include "core/ascii_case.h"
 #include "core/step_clock.h"
 #include "core/worker_pool.h"
 #include "render/scene_recorder.h"
@@ -682,18 +683,30 @@ public:
             conn_->ui_message(std::format("[debug_weather_show] {} at intensity {} until /debug_weather_show off{}.",
                                           w->kind == 1 ? "Snow" : "Rain", w->intensity, where));
         });
-        // /debug_animinfo: the target's (or your own) model, the clips its bone groups play and the bones left at rest
-        // (render::describe_pose; a debugging aid of Hailstone's).
+        // /debug_animinfo: the target's (or your own) model, the clips its bone groups play, the bones left at rest
+        // (render::describe_pose) and the bones head tracking turns (a debugging aid of Hailstone's), with whichever
+        // renderer draws it.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_animinfo", [this](std::string_view) {
             if (!conn_) return;
             const auto& w = conn_->world();
             const std::uint32_t id = w.target_id ? w.target_id : w.player_id;
             auto it = w.spawns.find(id);
             const std::string who = it != w.spawns.end() ? it->second.name : std::to_string(id);
-            const auto lines = actor_renderer_ ? actor_renderer_->describe_animation(id) : std::vector<std::string>{};
+            const DrawnActors* actors = drawn_actors();
+            const auto lines = actors ? actors->describe_animation(id) : std::vector<std::string>{};
             if (lines.empty()) return conn_->ui_message("[debug_animinfo] " + who + " is not drawn as a character model");
             conn_->ui_message("[debug_animinfo] " + who + ":");
             for (const auto& line : lines) conn_->ui_message("  " + line);
+            if (const assets::CharacterModel* model = actors->drawn_model(id)) {
+                std::int32_t neck = -1, head = -1;
+                const auto name = [&](std::int32_t b) {
+                    return b >= 0 && static_cast<std::size_t>(b) < model->bone_names.size()
+                               ? model->bone_names[static_cast<std::size_t>(b)] : std::string("-");
+                };
+                conn_->ui_message(render::find_head_look_bones(*model, neck, head)
+                                      ? std::format("  head tracking: neck {}, head {}", name(neck), name(head))
+                                      : std::string("  head tracking: none (no head bone on a neck bone it knows)"));
+            }
         });
         // /debug_light_carriedlight [even|above|old]: how a carried light lights the character carrying it (debug_carried_light_).
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_light_carriedlight", [this](std::string_view args) {
@@ -832,23 +845,43 @@ public:
                     return assets::list_pack_animations(skeleton, filter);
                 })};
         });
-        // /debug_model <code> | off: your own model swapped on this client alone (GameConnection::debug_model), to try
-        // an animation pack on another race without making a character of it.
+        // /debug_model <code> | off [target]: your own model, or your target's, swapped on this client alone
+        // (GameConnection::debug_model), to try an animation pack on another race without making a character of it.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_model", [this](std::string_view args) {
             if (!conn_) return;
             using M = net::GameConnection::DebugModel;
-            switch (conn_->debug_model(args)) {
+            // "target" as either word: the target's model, not yours.
+            std::string code;
+            bool on_target = false;
+            for (std::size_t at = 0; at < args.size();) {
+                const std::size_t start = args.find_first_not_of(" \t", at);
+                if (start == std::string_view::npos) break;
+                const std::size_t end = std::min(args.find_first_of(" \t", start), args.size());
+                const std::string_view word = args.substr(start, end - start);
+                if (iequals(word, "target")) on_target = true;
+                else code += word;
+                at = end;
+            }
+            const auto& w = conn_->world();
+            const std::uint32_t id = on_target ? w.target_id : w.player_id;
+            switch (conn_->debug_model(code, on_target)) {
             case M::Changed: {
-                const auto& w = conn_->world();
-                const auto& sp = w.spawns.at(w.player_id);
+                const auto& sp = w.spawns.at(id);
                 const auto* rm = game::find_race_model(sp.race, sp.gender);
-                conn_->ui_message(std::format("[debug_model] You are drawn as {} (race {}, gender {}) on this client "
-                                              "only; /debug_model off or a zone change ends it.",
-                                              rm ? rm->code : std::string_view("?"), sp.race, sp.gender));
+                const std::string who = on_target ? std::format("{} is", game::display_name(sp.name)) : std::string("You are");
+                conn_->ui_message(std::format("[debug_model] {} drawn as {} (race {}, gender {}) on this client only; "
+                                              "/debug_model off or a zone change ends it.",
+                                              who, rm ? rm->code : std::string_view("?"), sp.race, sp.gender));
                 break;
             }
-            case M::Restored: conn_->ui_message("[debug_model] Your own model again."); break;
-            case M::NotChanged: conn_->ui_message("[debug_model] Usage: /debug_model <model code, e.g. DAF> | off"); break;
+            case M::Restored:
+                conn_->ui_message(on_target ? "[debug_model] Your target's own model again."
+                                            : "[debug_model] Every model it changed is its own again.");
+                break;
+            case M::NotChanged:
+                conn_->ui_message("[debug_model] Usage: /debug_model <model code, e.g. DAF> | off [target]");
+                break;
+            case M::NoTarget: conn_->ui_message("[debug_model] You have no target."); break;
             case M::UnknownCode: conn_->ui_message("[debug_model] No model has that code (DAF, HIM, BAM, OGF ...)."); break;
             case M::NoPlayer: conn_->ui_message("[debug_model] Not in a zone."); break;
             }

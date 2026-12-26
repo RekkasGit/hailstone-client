@@ -2420,15 +2420,17 @@ you leave the raid or zone. The ring moves with that spawn while it remains the 
 
 ## Head tracking
 
-Hailstone's own, look-only (`render/head_look.h`): a WLD model whose head hangs from a neck (the Luclin player
-models, the old-world ones and most creatures) turns its neck and head toward whom it looks at. The original turns no heads; no game rule, packet or timer changes. Option `head_tracking` (**Head Tracking**,
+Hailstone's own, look-only (`render/head_look.h`): a model whose head hangs from a neck (the Luclin player
+models, the old-world ones, the EQG ones and most creatures) turns its neck and head toward whom it looks at. The original turns no heads; no game rule, packet or timer changes. Option `head_tracking` (**Head Tracking**,
 Options' Animations section; `display.head_tracking`, default on). Off, every head eases back to its clip's own.
 
 Who looks at whom is limited to what the client knows (`render::head_look_at`):
 
 - The player looks at their target.
 - The player's target looks at its own target when the target's target is known (OP_TargetHoTT), else at the
-  player while it is not aggressive (`Spawn::player_state` 0x4 / 0x8).
+  player while it is not aggressive (`Spawn::player_state` 0x4 / 0x8). The server sends the target's target when
+  the player targets a spawn and again whenever that spawn changes its own target (EQEmu's `Mob::SetTarget`,
+  `EntityList::UpdateHoTT`), so in combat it is whom the target fights.
 - The player's pet looks at its target (OP_PetHoTT).
 - Nobody else follows anyone: the server does not say whom other spawns target. A dead spawn turns for nobody, and
   nobody turns for someone further than `head_look_limits::kRange` (150 units, eye to eye).
@@ -2436,7 +2438,15 @@ Who looks at whom is limited to what the client knows (`render::head_look_at`):
   `display.npc_looks`, default on, only with Head Tracking on). An NPC that follows nobody else, is alive and is not
   aggressive looks at the nearest player character within `kNearRange` (15 units, eye to eye) and within `kMaxYaw`
   of its front, with the same turn as a target's. It keeps looking at them while they stay within `kNearKeep`
-  (18 units) and `kReleaseYaw`, so a player at the edge, or a second one a little nearer, does not flick it.
+  (18 units) and `kReleaseYaw`, so a player at the edge, or a second one a little nearer, does not flick it. The
+  player comes first: an NPC looking at another player character turns to the player once they are within reach
+  (15 units and `kMaxYaw`), and once they leave (past 18 units or `kReleaseYaw`) goes back to the nearest one left.
+- **In combat an NPC looks only at its target.** The player's target looks at its own target, the one it fights
+  (a giant fighting the player looks down at them), else ahead; any other NPC in combat (`Spawn::player_state`
+  0x4 / 0x8) looks ahead, since the server does not say whom it fights. Neither looks at a player near it.
+- **Not at the invisible.** No NPC looks at a spawn the client knows is invisible or hidden, as the name plates mark
+  it with "(Name)" (`HeadLookTargets::invisible`, `GameConnection::name_invisibility`: the spawn's HideMode, the
+  player's own invisibility or Hide). The player still looks at their target.
 - **Not through walls** (`render::head_look_in_sight`). Nobody looks at someone the world hides: a sight line from
   the looker's eye to the other's (`head_look_eye`, ViewHeight above the feet) against the zone, its placed objects
   and its doors (`ClientApp::world_line_of_sight`, as the name plates use). It is cast again every 0.1 s
@@ -2446,16 +2456,26 @@ Who looks at whom is limited to what the client knows (`render::head_look_at`):
 The turn:
 
 - **Bones** (`render::find_head_look_bones`). The head is `<code>HEHEAD_TRACK` (the Luclin player models, and the
-  creatures that share their names, the skeleton's) or else `<code>HE_TRACK` (the old-world models), and its parent
+  creatures that share their names, the skeleton's), `<code>_HEHEAD_TRACK` (an underscore after the code: Terris
+  Thule's TRT, DPM, EPF, HPM, KAR, OPF, OPM, TBF) or else `<code>HE_TRACK` (the old-world models), and its parent
   must be a neck bone (`NE*`: `NENECK` on every Luclin race, the froglok's second `NENECK02`; `NE`, `NE2`, `NE20` on
   the old-world rigs). Of the 212 models `chrdump` lists from the game folder (2026-12-25), 131 have `HE` under
   `NE*` and 21 `HEHEAD` under `NENECK*`. A head on the chest or the pelvis (a spider's, a fish's, some humanoid
-  creatures') is its body's front and does not turn, nor does a model without the head bone or an EQG or M2 model.
+  creatures') is its body's front and does not turn, nor does a model without the head bone.
+  On an EQG model (no model code in its bone names) the head is `HEAD_HEAD`, `HEAD_HEAD01` (HYC, KNG, MKG) or `HEAD`
+  (GBM, MBE, PGM), and its parent must start with `NECK` (`NECK_NECK`, `NECK_NECK01`, `NECK01`). Of the 320 EQG
+  models `chrdump` builds from the game folder (2026-12-25), 196 turn. Those that do not have no head bone (76) or
+  one on something else: a `HEAD_NECK` chain on the chest (DRG, BAT and 17 more), a head on the pelvis or the root.
+  An M2 creature (`CHEST_M2_<n>` bones) names no head and does not turn.
 - **Applied after the clips** (`render::apply_head_look`, from `pose_actor`), on the model-space bone matrices, so it
   adds to the clip's own head motion and goes into every pass that poses the actor (the draw, shadows, picking,
   held items, both renderers). The neck bone alone turns by 30 % of it about its joint, and the head with every bone
   under it by the rest about its own. The neck's other children, a Luclin model's clavicles, keep their place, so
-  the shoulders do not turn; a jaw hung from the neck (`JA*`, the global6 wolf's) turns with the head.
+  the shoulders do not turn; a jaw hung from the neck (`JA*`, the global6 wolf's) or an EQG `HEAD_*` bone there
+  (HRS's `HEAD_PTAIL_TOP`, KNG's `HEAD_HAIR01`) turns with the head.
+- **Aim.** From the head joint as the model stands (its P01, else O01, else its rest pose; `prepare_head_look`), placed
+  as the model is, to the other's eye. Not the rest pose: an EQG model's need not stand (AHF's lies on its side, sunk
+  to its middle, until its clips stand it up), and a head placed by it aims steeply up.
 - **Cone.** Yaw up to 55° either side of the body's front, pitch 40° up and 30° down. Once following, an aim keeps
   being followed until it is 70° round, so one at the edge does not flick in and out; beyond that the head eases back
   ahead.
@@ -2468,6 +2488,12 @@ The model viewer shows it with `--look-at-camera`: each model turns its head tow
 The log gives each model's neck and head bones, and on its first and last frames how far round and up the camera is
 and how far the head has turned (`look: HUM: neck 6 head 7 (HUMHEHEAD_TRACK), camera 11 deg round, -3 up; turned 11,
 -3`). With `--heading` turning the row away from the camera, the models past 55° keep looking ahead.
+
+In game, `/debug_model <code>` draws your own character as another model (an EQG one: `AHM`, `APX`), whose head then
+follows your target, and `/debug_model <code> target` your target, which then looks at you; `/debug_animinfo` names
+your target's model. A zone's `<zone>_chr.txt` lists the models it loads:
+Plane of Knowledge's include 13 EQG models that turn, Crescent Reach's 7, Nektulos Forest's and the Feerrott's 6 to 8
+(which of them spawn is the server's).
 
 ## Loading screen
 

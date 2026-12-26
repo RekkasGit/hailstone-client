@@ -1565,6 +1565,12 @@ const assets::CharacterModel* PortableActors::drawn_model(std::uint32_t id) cons
     return it->second.geometry->model.get();
 }
 
+std::vector<std::string> PortableActors::describe_animation(std::uint32_t id) const {
+    const assets::CharacterModel* model = drawn_model(id);
+    if (!model) return {};
+    return describe_pose(*model, state_->actors.at(id).pose);
+}
+
 bool PortableActors::drawn_transform(std::uint32_t id, glm::mat4& world) const {
     if (!drawn_model(id)) return false;
     world = state_->actors.at(id).matrix;

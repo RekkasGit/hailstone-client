@@ -1,7 +1,7 @@
 #pragma once
 
-// Head tracking, Hailstone's own (look-only, display.head_tracking): a WLD model whose head hangs from a neck (the
-// Luclin player models, the old-world ones and most creatures) turns its neck and head toward whom it looks at,
+// Head tracking, Hailstone's own (look-only, display.head_tracking): a model whose head hangs from a neck (the Luclin
+// player models, the old-world ones, the EQG ones and most creatures) turns its neck and head toward whom it looks at,
 // within a cone, eased from frame to frame. The original turns no heads (RoF2's actors play their clips as they
 // are); nothing here touches a game rule or a packet. docs/graphics.md "Head tracking".
 //
@@ -54,6 +54,9 @@ struct HeadLookTargets {
     // Whether nothing of the world (the zone, its objects, its doors) is between two points, eye to eye; null:
     // nothing ever is. Nobody looks at someone through a wall.
     std::function<bool(const glm::vec3& from, const glm::vec3& to)> in_sight;
+    // Whether a spawn is invisible (or hidden) as the client knows it, the name plates' "(Name)"; null: nobody is.
+    // No NPC looks at someone invisible.
+    std::function<bool(std::uint32_t id)> invisible;
 };
 
 // The turn a pose takes (PoseInput::look), in the model's space (+X its front, +Z up): yaw counterclockwise about
@@ -69,7 +72,7 @@ struct HeadLookState {
     float yaw = 0.0f, pitch = 0.0f;             // the turn now
     float yaw_speed = 0.0f, pitch_speed = 0.0f; // radians a second
     bool engaged = false;                       // following an aim (kReleaseYaw's hysteresis)
-    // The model's bones, found once per model (find_head_look_bones), and its head joint at rest (model space).
+    // The model's bones, found once per model (find_head_look_bones), and its head joint as it stands (model space).
     const assets::CharacterModel* model = nullptr;
     std::int32_t neck = -1, head = -1;
     glm::vec3 head_rest{0.0f};
@@ -85,7 +88,7 @@ struct HeadLookState {
 //  - the player's target: its own target when the target's target is known, else the player while it is not
 //    aggressive (Spawn::player_state 0x4 / 0x8);
 //  - the player's pet: its target.
-// Nobody looks at itself, and a dead spawn looks at nobody.
+// Nobody looks at itself, a dead spawn looks at nobody, and an NPC at nobody invisible (HeadLookTargets::invisible).
 std::uint32_t head_look_at(std::uint32_t id, const game::WorldState& world, const HeadLookTargets& targets);
 
 // Whether the looker sees `at` (from `from` to `to`, eye to eye) by `targets.in_sight`, cast again every
@@ -98,13 +101,16 @@ glm::vec3 head_look_eye(const game::Spawn& s);
 
 // Whom NPC `id` looks at when it looks at nobody else, 0 nobody (kept in `state`): a living NPC that is not
 // aggressive looks at the nearest player character within kNearRange and within kMaxYaw of `front` (its body's
-// front in the world), and keeps looking while they stay within kNearKeep and kReleaseYaw.
+// front in the world), and keeps looking while they stay within kNearKeep and kReleaseYaw. The player comes first:
+// within reach, it turns to them from another player character, and goes back to the nearest one once they leave.
+// Nobody invisible (`targets.invisible`) is looked at.
 std::uint32_t head_near_at(HeadLookState& state, std::uint32_t id, const game::WorldState& world,
-                           const glm::vec3& front);
+                           const glm::vec3& front, const HeadLookTargets& targets = {});
 
-// The neck and head a model turns: its <code>HEHEAD_TRACK (Luclin's name) or <code>HE_TRACK (the old world's), and
-// that bone's parent, which must be a neck bone (NE*). False for an EQG or M2 model, one without the head bone, or
-// one whose head hangs from something else (the chest, the pelvis).
+// The neck and head a model turns: its <code>HEHEAD_TRACK (Luclin's name, or <code>_HEHEAD_TRACK) or <code>HE_TRACK
+// (the old world's), or an EQG model's HEAD_HEAD (HEAD_HEAD01, HEAD), and that bone's parent, which must be a neck
+// bone (NE* past the code; NECK* on EQG). False for an M2 model, one without the head bone, or one whose head hangs
+// from something else (the chest, the pelvis).
 bool find_head_look_bones(const assets::CharacterModel& model, std::int32_t& neck, std::int32_t& head);
 
 // Fills `state`'s bones for `model` when it changed; false when the model turns no head.
@@ -119,7 +125,8 @@ HeadLook head_look_pose(const HeadLookState& state);
 
 // Turns `world` (model-space bone matrices, CharacterModel::compose's) by `look`: the neck bone alone and the head
 // with every bone under it, each about its own joint. The neck's other children (a Luclin model's clavicles) keep
-// their place, so the shoulders do not turn with the head; a jaw hung from the neck (JA*, the wolf's) turns with it.
+// their place, so the shoulders do not turn with the head; a jaw hung from the neck (JA*, the wolf's) or an EQG
+// HEAD_* bone there (a horse's mane) turns with it.
 void apply_head_look(const assets::CharacterModel& model, const HeadLook& look, std::vector<glm::mat4>& world);
 
 } // namespace hailstone::render

@@ -248,7 +248,8 @@ ActorDraw animate_spawn(SpawnAnimation& st, const SpawnAnimationStep& step) {
     ActorDraw a;
     a.model = model;
     a.mesh = step.mesh;
-    a.position = pos + glm::vec3(0.0f, 0.0f, actor_model_z_offset(*model, scale, world.height_tables.get()));
+    a.position = pos + glm::vec3(0.0f, 0.0f, actor_model_z_offset(*model, scale, world.height_tables.get()) +
+                                                s.debug_model_rise);
     a.yaw = game::heading_to_yaw(heading);
     a.scale = scale;
     a.clip = lower.clip;
@@ -290,7 +291,7 @@ ActorDraw animate_spawn(SpawnAnimation& st, const SpawnAnimationStep& step) {
         const glm::mat4 placed = actor_draw_matrix(a);
         std::uint32_t at = head_look_at(id, world, *look_targets);
         if (!at && look_targets->npcs)
-            at = head_near_at(st.look, id, world, glm::mat3(placed) * glm::vec3(1.0f, 0.0f, 0.0f));
+            at = head_near_at(st.look, id, world, glm::mat3(placed) * glm::vec3(1.0f, 0.0f, 0.0f), *look_targets);
         else
             st.look.near_at = 0;
         if (at) {

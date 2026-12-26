@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <unordered_set>
 #include <vector>
@@ -84,6 +85,8 @@ public:
 
     // These include off-camera actors within the actor clip, so collision doesn't depend on camera orientation.
     const assets::CharacterModel* drawn_model(std::uint32_t id) const;
+    // /debug_animinfo, as render::ActorRenderer::describe_animation: describe_pose of the spawn as last drawn.
+    std::vector<std::string> describe_animation(std::uint32_t id) const;
     bool drawn_transform(std::uint32_t id, glm::mat4& world) const;
     bool drawn_bone(std::uint32_t id, int bone, glm::mat4& world) const;
     // What the actors' effects (app/actor_emitters.h, app/actor_glows.h) read, as render::ActorRenderer's of the same
