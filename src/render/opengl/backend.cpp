@@ -1,3 +1,4 @@
+#include "render/ao_half_extent.h"
 #include "render/rhi.h"
 #include "render/sun_shafts.h"
 

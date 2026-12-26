@@ -50,9 +50,10 @@ void Renderer::prepare_post(const Frame& frame) {
         }
         if (post.flags & kAo) {
             ensure(Ambient);
-            if (post.flags & kAoHalf)
-                target(OcclusionHalf, (width_ + 1) / 2, (height_ + 1) / 2, DXGI_FORMAT_R32_UINT);
-            else target(Occlusion, width_, height_, DXGI_FORMAT_R32_UINT);
+            if (post.flags & kAoHalf) {
+                const AoHalfExtent ao_size = ao_half_extent(width_, height_);
+                target(OcclusionHalf, ao_size.width, ao_size.height, DXGI_FORMAT_R32_UINT);
+            } else target(Occlusion, width_, height_, DXGI_FORMAT_R32_UINT);
         }
         if (plan_.temporal && (post.flags & (kAo | kIndirect))) {
             ensure(Prep);
@@ -125,8 +126,8 @@ void Renderer::finish_scene(const Frame& frame, const Slot& slot, UINT samples, 
                             {p.ao[2], p.ao[3], 0.1f * static_cast<float>(height_),
                              p.horizons ? 1.0f + static_cast<float>(plan_.temporal ? phase % 8 : 0) : 0.0f},
                             {16, 0, 0, half ? 1.0f : 0.0f}};
-            filters_.draw(cmd, Ambient, draw_to(image, true),
-                          half ? (width_ + 1) / 2 : width_, half ? (height_ + 1) / 2 : height_,
+            const AoHalfExtent ao_size = ao_half_extent(width_, height_);
+            filters_.draw(cmd, Ambient, draw_to(image, true), half ? ao_size.width : width_, half ? ao_size.height : height_,
                           ao, reversed, reversed);
             draw_to(image, false);
             occlusion = images[image].sample;

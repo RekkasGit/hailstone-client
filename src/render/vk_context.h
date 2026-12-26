@@ -774,8 +774,8 @@ private:
     Image depth_;          // scene_samples_ samples
     Image depth_resolved_; // its sample 0, for the AO and the post pass (msaa > 1 only)
     Image ao_;             // the ambient occlusion and its depth, packed (kAoFormat)
-    // ao_'s size: the scene's, half of it (shaders/ao_half.glsl ao_half_size) with ao_half_, 1 x 1 where the AO is
-    // off. ao_half_: the AO target was made at half size (SceneTargetUse::ao_half), so the AO pass and its filters
+    // ao_'s size: the scene's, half its width (shaders/ao_half.glsl ao_half_size) with ao_half_, 1 x 1 where the AO
+    // is off. ao_half_: the AO target was made at half size (SceneTargetUse::ao_half), so the AO pass and its filters
     // work at half size.
     VkExtent2D ao_extent_{1, 1};
     bool ao_half_ = false;

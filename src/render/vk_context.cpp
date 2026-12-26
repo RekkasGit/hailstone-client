@@ -3197,7 +3197,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         target.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         target.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         VkRenderingInfo r{VK_STRUCTURE_TYPE_RENDERING_INFO};
-        // The AO image's own size: half the scene's with ao_half_ (a texel per 2 x 2 pixels).
+        // The AO image's own size: half the scene's width with ao_half_ (a texel for every row and every other column).
         r.renderArea = {{0, 0}, ao_extent_};
         r.layerCount = 1;
         r.colorAttachmentCount = 1;

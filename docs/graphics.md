@@ -817,7 +817,7 @@ Physical collision and camera sweeps still use the full set.
    (`separateDepthStencilLayouts` is required; "Forcing the GPU fallbacks" below). `begin_frame` is the two together, for callers without shadows.
 2. `begin_overlay` resolves the scene (colour, and depth's sample 0), then draws:
    - the ambient occlusion (`shaders/ao.frag`, R32_UINT: the term and its depth, `shaders/ao_pack.glsl`) when the
-     frame gave `set_ao_view`, after its depth mips (`shaders/ao_depth_mips.frag`, R16F); at half the scene's size
+     frame gave `set_ao_view`, after its depth mips (`shaders/ao_depth_mips.frag`, R16F); at half the scene's width
      with `display.ao_half` ("Modern lighting: ambient occlusion", Half size);
    - the bloom (`draw_bloom`): six half-size RGBA16F levels, 13-tap `shaders/bloom_down.frag` down (Karis-weighted on
      the first), `shaders/bloom_up.frag`'s 3 x 3 tent back up;
@@ -3950,7 +3950,8 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
   level 1 from 32 pixels, level 2 from 64). From a mip it takes the texel over the pixel the spiral asked for and is
   placed at the pixel that texel holds, at its stored depth: a real point of the surface a few pixels aside, never a
   made-up one. A sample off the screen (the pixel asked for) or on the sky is skipped, as before.
-- **Why bias 5** (3840 x 2053, Radeon RX 7900 GRE, zone viewer, 16-bit mips, Dec 2026). The AO pass in ms at bias 7 /
+- **Why bias 5** (3840 x 2053, Radeon RX 7900 GRE, zone viewer, 16-bit mips, Dec 2026; the half-size figures are of
+  the earlier layout with one texel per 2 x 2 block). The AO pass in ms at bias 7 /
   6 / 5, half size: open forest (Umbral Plains) 0.32 / 0.29 / 0.20, the Bazaar 0.31 / - / 0.12, indoors (Befallen)
   0.38 / 0.22 / 0.16; full size: forest 0.65 / 0.63 / 0.58, Bazaar 0.65 / - / 0.43, indoors 0.77 / 0.61 / 0.63. The
   finished picture (`--no-dither`) changed in at most 0.01 % of the pixels by more than 2/255 and in at most 0.004 %
@@ -3960,7 +3961,8 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
   by up to 22 % at full size, its 8 to 32 pixel block means up to 5 times at full size, all under half an 8-bit step.
   Bias 4 saved another 0.03 to 0.04 ms for four times the changed pixels.
 - **Dense grass up close** changes more than the views above. In Dawnshroud (`--pos 10 20 500 --stand --look 30 -3
-  --time 14 --lighting modern --depth-prepass --msaa 1 --no-dither --frame-dt 0.0166667 --frames 240`, half-size AO),
+  --time 14 --lighting modern --depth-prepass --msaa 1 --no-dither --frame-dt 0.0166667 --frames 240`, half-size AO in
+  the earlier layout with one texel per 2 x 2 block),
   2.62 % of pixels at 1920 x 1080 and 5.11 % at 3840 x 2160 changed by more than 2/255 in at least one RGB channel
   between biases 7 and 5. Against `--ao-reference`, the finished picture's RGB RMSE in 8-bit steps rose from 1.82
   to 1.84 at 1080p and from 1.59 to 1.62 at 4K. The 4K AO pass fell from 0.59 to 0.31 ms on a Radeon RX 9060 XT.
@@ -3978,19 +3980,23 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
 - Where the AO is off or the lighting is classic the image is a 1 x 1 placeholder.
 
 **Half size** (`display.ao_half`, on by default; `shaders/ao_half.glsl`, tested in `tests/ao_half_test.cpp`): the
-AO image is `(w + 1) / 2` by `(h + 1) / 2`, a texel per 2 x 2 block of scene pixels. Switched off (Options >
-Graphics > Half-Size Ambient Occlusion, the gamepad pack's Options > Display, or `--no-ao-half`), the AO is the
-sharper full-size one. A `display.ao_half = 0` already in hailstone.ini keeps it off.
+AO image is `(w + 1) / 2` by `h`, a texel for every row and every other column of scene pixels. Switched off
+(Options > Graphics > Half-Size Ambient Occlusion, the gamepad pack's Options > Display, or `--no-ao-half`), the
+AO is the sharper full-size one. A `display.ao_half = 0` already in hailstone.ini keeps it off.
 
-- Texel `t` stands for scene pixel `2t`, the top-left pixel of its block, which is always inside the scene.
-  `ao.frag` works out that pixel's AO as at full size: the full-size depth, its normal, the mips, the pixel cap in
-  scene pixels. Its packed depth is that pixel's.
+- Texel `t` stands for scene pixel `(2 * t.x + (t.y & 1), t.y)`, odd rows one pixel to the right, each axis kept
+  inside the scene with `min(size - 1)`: at an odd width the last texel of an odd row would lie past the edge and
+  clamps onto the edge pixel. `ao.frag` works out that pixel's AO as at full size: the full-size depth, its normal,
+  the mips, the pixel cap in scene pixels. Its packed depth is that pixel's.
+- Why this layout: with one texel per 2 x 2 block every other row was never worked out, so a crease one row high
+  (under a stair) came and went as the camera moved.
 - The spiral is turned by the texel's cell of the 4 x 4 pattern, `(t.x & 3) + (t.y & 3) * 4`, so every 4 x 4 block
   of texels holds all 16 turns once. The reference (`--ao-reference`) works at half size too.
 - The filter (`blurred_ao_half` in `shaders/ao_blur.glsl`, for `post.frag` and `temporal_prep.frag`) reads for
-  scene pixel `p` the 4 x 4 texels from `((p + 1) >> 1) - 2` on each axis: the texels around it, at -4, -2, 0, +2
-  pixels from an even coordinate and -3, -1, +1, +3 from an odd one. It reads them with four gathers, clamp-to-edge,
-  as the full-size filter does.
+  scene pixel `p` the 4 x 4 texels from `(((p.x + 1) >> 1) - 2, p.y - 2)`: rows at -2, -1, 0, +1 pixels, and columns
+  by the parity of `p.x` and of the texel's row: on an even texel row -4, -2, 0, +2 for an even `p.x` and -3, -1,
+  +1, +3 for an odd one; on an odd texel row -3, -1, +1, +3 for an even `p.x` and -2, 0, +2, +4 for an odd one. It
+  reads them with four gathers, clamp-to-edge, as the full-size filter does.
 - Each texel counts by how alike its depth is to the pixel's own view depth, from the full-size depth (the same
   falloff as the full-size filter), and by nothing else: a box. The 16 turns cancel only when they count alike, so
   there are no bilinear weights.
@@ -3999,8 +4005,15 @@ sharper full-size one. A `display.ao_half = 0` already in hailstone.ini keeps it
   occlusion rather than the wall's. Next to a texel at the pixel's depth the weight is too small to see: at most
   0.026 of an 8-bit step with one such texel, under 0.002 with sixteen. Without any surface texel the term is 1,
   never a division by zero.
-- What gets softer: the average spans 8 x 8 scene pixels instead of 4 x 4, so contact shadows lose some of their
-  finest detail and spread a little further at edges.
+- What gets softer: the average spans 8 x 4 scene pixels instead of 4 x 4, so it is softer across and as sharp as
+  full size in height; contact shadows lose some of their finest detail and spread a little further at edges.
+- Known limit: creases that run up the screen are still caught by half the columns only on each row, so they gain
+  less when moving sideways.
+- Cost: the AO pass took 0.30 ms against 0.15 with one texel per 2 x 2 block (Bazaar stairs, 3840 x 2053, Radeon RX
+  7900 GRE, zone viewer, one run each, Dec 2026); the filter pass stayed the same.
+- Steadiness: the AO term (`--ao-term`) over 24 frames of a slow walk at the Bazaar's stairs, two views, against
+  `--ao-reference`; standard deviation over time of 32 x 4 pixel block means, in 8-bit steps, 3840 x 2053 / 2573 x
+  1376: full size 0.54 / 0.55, one texel per 2 x 2 block 1.06 / 1.21, the checkerboard 0.54 / 0.57.
 - With the option off, the AO pass and its filter are the full-size ones, pixel for pixel. Switching it makes the
   scene targets again.
 
@@ -5215,7 +5228,7 @@ labels.
 | `display.spell_effects` | 0, 1 | 1 | spell particles (`/showspelleffects`) |
 | `display.dynamic_lights` | 0, 1 | 1 | spawns' own lights (`/dynamiclights`); zone load |
 | `display.ao` | 0, 1 | 1 | screen-space ambient occlusion; modern only; viewer `--no-ao` |
-| `display.ao_half` | 0, 1 | 1 | that AO worked out for one pixel of every 2 x 2 block and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; 0 the sharper full-size AO; with `display.ao` on; modern only; viewer `--no-ao-half` (`--ao-half` sets it on) |
+| `display.ao_half` | 0, 1 | 1 | that AO worked out for every other pixel of each row and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; 0 the sharper full-size AO; with `display.ao` on; modern only; viewer `--no-ao-half` (`--ao-half` sets it on) |
 | `display.depth_prepass` | 0, 1 | 1 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
 | `display.zone_light` | off, 1x1, 2x1, 2x2 | 2x2 | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light: Off, Automatic, fine (2 x 1), Automatic (2 x 2); client 2x2 by default, viewer off, a saved value kept; automatic rates run it only where it pays; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off and a GPU with fragment shading rate; any upscaler; modern only; viewer `--zone-light` |
 | `display.actor_lamps` | exact, fast | fast | zone lamps on characters: every lamp at every pixel, or the far lamps without a shadow summed once per character and frame, the near and shadowed ones per pixel (Character Lamp Light); applied at once; modern only; viewer `--actor-lamps` |

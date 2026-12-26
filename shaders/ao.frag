@@ -123,7 +123,7 @@ void main() {
     // The texel drawn; at half size it stands for scene pixel p, which everything below works on.
     ivec2 texel = ivec2(gl_FragCoord.xy);
     bool half_size = pc.options.w > 0.0;
-    ivec2 p = half_size ? ao_half_pixel(texel) : texel;
+    ivec2 p = half_size ? ao_half_pixel(texel, g_size) : texel;
     float depth = texelFetch(depth_map, p, 0).r;
     if (depth <= 0.0) { // the sky (reverse Z: cleared to 0)
         o_ao = ao_pack(1.0, 0.0);
