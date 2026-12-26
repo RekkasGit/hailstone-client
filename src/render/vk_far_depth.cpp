@@ -9,7 +9,7 @@ namespace hailstone::render {
 void VkContext::create_far_depth() {
     if (depth_far_.image) destroy_target(depth_far_);
     depth_far_frame_ = 0;
-    if (scene_samples_ == VK_SAMPLE_COUNT_1_BIT || !caps_.farthest_depth_resolve || !scene_options_.modern_lighting)
+    if (!kDepthResolvedOnDemand || scene_samples_ == VK_SAMPLE_COUNT_1_BIT || !caps_.farthest_depth_resolve || !scene_options_.modern_lighting)
         return;
     // Made with every multisampled modern scene, also where the depth pre-pass is off now: turning that option on
     // does not always remake the scene targets (SceneTargetUse only sees it with the zone's light pass), and nothing

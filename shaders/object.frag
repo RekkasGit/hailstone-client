@@ -1,6 +1,9 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_GOOGLE_include_directive : require
+#ifdef HAILSTONE_HALF
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#endif
 #ifdef HAILSTONE_SHADOW_LEVEL_ZERO
 #extension GL_EXT_texture_shadow_lod : require
 #endif
@@ -57,11 +60,15 @@ layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec2 o_motion;   // the opaque pass's (render/vk_context.h SceneOutput)
 layout(location = 2) out float o_reactive; // the blended and additive passes'
 
-#define MOTION_SET 1
 #include "motion.glsl"
 #endif
 
 #include "equipment_surface.glsl"
+
+#ifdef HAILSTONE_TILE
+#define GROUND_RINGS_SET 1
+#include "ground_rings.glsl"
+#endif
 
 // What a classic result is stored as: linear, as the Vulkan scene takes it; the Direct3D 12 module's classic scene holds
 // display values (lighting.glsl classic_output), so there it stays as it is.
@@ -83,17 +90,24 @@ float object_half_to_float(uint h) {
 #define OBJECT_HALVES(v) unpackHalf2x16(v)
 #endif
 
+// HAILSTONE_SOLID (object_solid.frag, DeviceCaps::tile_memory): the parts that keep every pixel, on a GPU that finds the
+// nearest solid surface before it shades. A discard or a sample mask would turn that off, so it has neither.
 void main() {
+#ifndef HAILSTONE_SOLID
     // The isometric camera's cut (game/iso_occlusion.h).
     if (reveal_discard(v_world, gl_FragCoord.xy, lighting.reveal_origin, lighting.reveal_axis, lighting.reveal_shape,
                        lighting.reveal_roof))
         discard;
+#endif
     vec4 tex = texture(OBJECT_BASE(pc.texture_index & 0xffffu), v_uv);
     float out_alpha;
-    if (!alpha_test(tex.a, pc.fog.z, pc.fog.w, out_alpha)) discard;
+    bool kept = alpha_test(tex.a, pc.fog.z, pc.fog.w, out_alpha);
+#ifndef HAILSTONE_SOLID
+    if (!kept) discard;
     // Multisampled, the alpha test's coverage is written as samples, never by fixed-function alpha-to-coverage
     // (coverage.glsl alpha_coverage_samples; actor.frag).
     gl_SampleMask[0] = alpha_coverage_samples(out_alpha, gl_FragCoord.xy);
+#endif
     uvec4 slots = uvec4(pc.texture_index >> 16, pc.flags >> 16, (pc.flags >> 4) & 15u, 0u);
     bool packed_channels = (slots.z & 4u) != 0u;
     bool glowing = (slots.z & 8u) != 0u;
@@ -124,7 +138,7 @@ void main() {
                   : normal_slot != 0u ? PACK_NORMAL_T(n, v_tangent, v_world, v_uv, texture(OBJECT_NORMAL(normal_slot), v_uv).rg * 2.0 - 1.0) : n;
         float ndl = dot(sn, lighting.to_light.xyz);
         ndl = pc.fog.z > 0.0 ? clamp(ndl * 0.6 + 0.4, 0.0, 1.0) : max(ndl, 0.0);
-        float sun = shadow_visibility(shadow_map, water_map, lighting.shadow_view_proj, lighting.shadow_splits, lighting.shadow_texel,
+        float sun = shadow_visibility(shadow_map, water_map, lighting.shadow_splits, lighting.shadow_texel,
                                  lighting.shadow_params, lighting.shadow_origin, lighting.shadow_forward, v_world, n);
         ndl *= sun;
         float water_sun, water_sky;
@@ -143,16 +157,14 @@ void main() {
         int count = int((grid ? lighting.params.z : lighting.params.y) + 0.5);
         vec3 carried_sum = vec3(0.0), carried_top = vec3(0.0);
         // With the zone's grid bound, this frame's linear colours are there too (add_prepared_scene_light).
-        for (int i = 0; i < count; ++i) {
+        FOR_SCENE_LIGHTS(grid, v_world, count) {
             if (grid)
                 add_prepared_scene_light(light, carried_sum, carried_top, lighting.carried, i, lighting.lights[i],
                                          scene_light_reach(lighting, i), v_world, sn, 0.0, point_map,
-                                         lighting.point_shadow_light, lighting.point_shadow_slot,
                                          lighting.point_shadow_params, v_world, n);
             else
                 add_modern_scene_light(light, carried_sum, carried_top, lighting.carried, i, lighting.lights[i],
                                        scene_light_reach(lighting, i), v_world, sn, 0.0, point_map,
-                                       lighting.point_shadow_light, lighting.point_shadow_slot,
                                        lighting.point_shadow_params, v_world, n);
         }
         vec3 bounce = ray_bounce(v_world, sn);
@@ -215,7 +227,7 @@ void main() {
     o_motion = motion_uv(v_now, v_then);
     o_reactive = reactive_of(o_color);
 #endif
-    // Last, so o_reactive keeps the cover's alpha.
+    // The reactive mask above reads the cover's alpha.
     if (kScenePass == 2) {
         // Additive: what this draw adds over the scene hides that much of the AO behind it.
         o_color.a = ao_added_cover(color);
@@ -230,4 +242,12 @@ void main() {
                             ? 1.0
                             : ao_light_share(ao_ambient, ao_total, ao_lit, g_haze_through, color);
     }
+#ifdef HAILSTONE_TILE
+    float ring_mark;
+    o_color = with_ground_rings(o_color, v_world, pc.camera_pos.xyz, lighting.params.x > 0.5 ? lighting.haze : vec4(0.0),
+                                false, ring_mark);
+#ifdef HAILSTONE_SCENE_MOTION
+    if (kGroundRings == 1) o_reactive = ring_mark;
+#endif
+#endif
 }
