@@ -314,6 +314,79 @@ TEST_CASE("UI packs (modern): a right click slid off a spell gem forgets nothing
     CHECK(r.no_errors());
 }
 
+TEST_CASE("UI packs (modern): anchored spell bar width, wrapped names and gem input use the same rectangles") {
+    PackRig r("modern");
+    r.run(kGems);
+    lua_pushlightuserdata(r.L, &r);
+    lua_setglobal(r.L, "spellTexture");
+    r.run(R"lua(
+        ui.SetSetting("hud.pos.CastSpellWnd", "620,100")
+        local spell = hs.GemInfo
+        hs.GemInfo = function(win, id, info)
+            spell(win, id, info)
+            if id == "CSPW_Spell0" then
+                info.tex, info.spellId, info.tooltip = spellTexture, 42, "Grasping Thorns of the Wild"
+                info.u0, info.v0, info.u1, info.v1 = 0, 0, 1, 1
+                info.beneficial, info.tintA, info.targetColor = true, 1, 0x42de63
+            end
+            return info
+        end
+        local draw = ui.DrawImage
+        ui.DrawImage = function(tex, x, y, right, bottom, ...)
+            if tex == spellTexture then iconX, iconY, rounding = x, y, select(9, ...) end
+            return draw(tex, x, y, right, bottom, ...)
+        end
+        B = dofile("lib/spell_bar_settings.lua")
+        B.preset(3)
+        B.update("anchor", "Right")
+        B.update("shape", "Circle")
+        B.update("outline", true)
+        B.update("placement", "Left of icon")
+        assert(B.stage(function(k,v) ui.SetSetting(k,v) return true end))
+        B.commit()
+    )lua");
+    r.s->frames(4);
+    r.run(R"lua(
+        local cell = rects["##CSPW_Spell0"]
+        assert(cell[3] == 304 and iconX > cell[1] + 250 and rounding > 15)
+        assert(saw("Grasping Thorns of the Wild"))
+        right = cell[1] + cell[3]
+        B.save("barWidth", 154)
+        seen = {}
+    )lua");
+    r.s->frames(4);
+    r.run(R"lua(
+        local cell = rects["##CSPW_Spell0"]
+        assert(cell[3] == 138 and math.abs(cell[1] + cell[3] - right) < 1)
+        assert(saw("Grasping") and saw("Wild") and not saw("Grasping Thorns of the Wild"))
+        B.save("anchor", "Left")
+        B.save("placement", "Above icon")
+        left = cell[1]
+        B.save("barWidth", 240)
+    )lua");
+    r.s->frames(4);
+    r.run(R"lua(
+        local cell = rects["##CSPW_Spell0"]
+        assert(cell[1] == left and iconY > cell[2] + 10)
+        mid = cell[1] + cell[3] / 2
+        B.save("anchor", "Center")
+        B.save("placement", "Below icon")
+        B.save("barWidth", 320)
+    )lua");
+    r.s->frames(4);
+    r.run(R"lua(
+        local cell = rects["##CSPW_Spell0"]
+        assert(math.abs(cell[1] + cell[3]/2 - mid) < 1 and iconY < cell[2] + 5)
+    )lua");
+    for (const char* id : {"CSPW_Spell0", "CSPW_Spell1"}) {
+        r.mouse_to(r.centre(std::string("##") + id));
+        r.button(ImGuiMouseButton_Right, true);
+        r.button(ImGuiMouseButton_Right, false);
+        CHECK(r.called(std::string("gem ") + id + " rightup"));
+    }
+    CHECK(r.no_errors());
+}
+
 TEST_CASE("UI packs: a spell gem hover shows its recast and updates until the gem is ready") {
     for (const char* pack : {"modern", "gamepad"}) {
         INFO(pack);
