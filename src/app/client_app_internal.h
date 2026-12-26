@@ -358,8 +358,8 @@ public:
           display_(choice_, window_, options.validation, device_options_, start_upscaler_setting(options, config_)),
           ui_(make_ui(options)) {
         core::wipe(options.login_launch.ticket); // opts_ owns the only application copy now
-        login_window_hidden_ = login_startup_.hold;
-        login_hold_available_ = login_startup_.hold;
+        login_window_hidden_ = login_startup_.hold && window_.hidden(); // never on Wayland (can_draw_hidden)
+        login_hold_available_ = login_window_hidden_;
         log_memory("startup: window, renderer, fonts");
         if (!display_.portable()) display_.screenshot_generated(options.screenshot_generated);
         apply_window_icon(window_);

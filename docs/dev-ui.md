@@ -1711,7 +1711,7 @@ when they arrive. The player can type a name while waiting. Create requires 4 to
     the Hailstone crest stands at the bottom right, unless it would touch a card (`ui/modern/lib/login_scene.lua`). A
     character without a saved look gets a line of text over the login picture. On a normal start with a saved asset
     folder and look, the scene is prepared while the window is being made and the window stays hidden until the
-    first frame with the scene and the interface over it (at most 1.25 s); test/screenshot/first-start/box starts
+    first frame with the scene and the interface over it (at most 1.25 s; not on Wayland); test/screenshot/first-start/box starts
     show the login screen at once (docs/graphics.md "Login screen scene").
     The view's fields and `sceneArea` are in ui-api.md "Login screen scene", the scene in graphics.md "Login screen
     scene". With the option on, in an interface that has the scene (one that calls `sceneArea`; the Gamepad pack does
