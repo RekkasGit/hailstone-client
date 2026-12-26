@@ -2876,12 +2876,18 @@ void VkContext::begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm:
     // Stored, multisampled too: begin_translucent goes on drawing into the same targets. After the last rendering only
     // the resolved images are read: the multisampled ones need not be written back.
     color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    scene_color_resolved_ = !scene_msaa_.image;
     if (scene_msaa_.image) {
         if (last) color.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         color.imageView = scene_msaa_.view;
-        color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
-        color.resolveImageView = scene_resolved_.view;
-        color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        // Resolved here only when someone reads the colour before the next rendering; otherwise resolve_scene_color
+        // does it on demand, so a rendering that a split follows need not resolve colour nobody reads yet.
+        if (scene_rendering_resolves_color(scene_samples_, last, scene_options_.modern_lighting)) {
+            color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+            color.resolveImageView = scene_resolved_.view;
+            color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            scene_color_resolved_ = true;
+        }
     } else {
         color.imageView = scene_resolved_.view;
     }
@@ -2923,6 +2929,33 @@ void VkContext::begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm:
     if (scene_secondary_) rendering.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
     vkCmdBeginRendering(cmd, &rendering);
     if (!scene_secondary_) set_scene_state(cmd);
+}
+
+void VkContext::resolve_scene_color(VkCommandBuffer cmd) {
+    if (scene_color_resolved_) return;
+    // The multisampled colour was stored, not resolved: its writes go before this resolve's reads and writes.
+    image_barrier(cmd, scene_msaa_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    // An empty rendering resolves the colour with the same fixed-function average as begin_scene_rendering's: no
+    // draws, no depth, not from secondary buffers, so the picture stays identical.
+    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = scene_msaa_.view;
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+    color.resolveImageView = scene_resolved_.view;
+    color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea = {{0, 0}, scene_extent_};
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &color;
+    vkCmdBeginRendering(cmd, &rendering);
+    vkCmdEndRendering(cmd);
+    scene_color_resolved_ = true;
 }
 
 void VkContext::set_scene_state(VkCommandBuffer cmd) const {
@@ -2972,6 +3005,8 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
     // A scene drawn from secondary buffers has nothing but their execution in its rendering: no label there.
     if (!scene_secondary_) gpu_pass(frame, timing_section);
     vkCmdEndRendering(cmd);
+    // The colour is resolved at the split only when the water's colour copy reads it; otherwise at the scene's end.
+    if (copy_color) resolve_scene_color(cmd);
     // The split's resolve and copies, timed on their own.
     gpu_mark(frame, timing_section);
     // The copies (or the compute pass's own labels) under a label of their own, outside the timer's rows.
@@ -3151,6 +3186,8 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     VkCommandBuffer cmd = frame.cmd;
     if (!scene_secondary) gpu_pass(frame, "scene end (resolve)");
     vkCmdEndRendering(cmd);
+    // The colour, when no split resolved it for a reader (modern lighting's frames without a water colour copy).
+    resolve_scene_color(cmd);
     // The scene's last resolve (a worker-recorded scene's passes are marked inside its buffers: reserve_gpu_mark).
     gpu_mark(frame, "scene end (resolve)");
 
