@@ -36,6 +36,7 @@
 #include "render/zone_visibility.h"
 #include "scratch_dir.h"
 #include "ui/imgui_layer.h"
+#include "ui/imgui_vk_textures.h"
 #include "ui/lua/lua_host.h"
 
 namespace {
@@ -170,11 +171,12 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         enum class Split { None, TranslucentDepth, TranslucentColor, Projectors };
         using Point = std::array<unsigned, 4>;
         using Points = std::array<Point, 3>;
-        const auto capture = [&](Split split) {
+        const auto capture = [&](Split split, bool late = true) {
             REQUIRE(window.poll_events());
             auto frame = vk.begin_frame_commands();
             REQUIRE(frame);
             if (split == Split::TranslucentColor) vk.set_water_copy(true);
+            if (!late) vk.expect_late_depth(false);
             vk.begin_scene(*frame, glm::vec4(0.5f, 0.5f, 0.5f, 1.0f));
             // Left half before the split, far-right quarter after it: both must show in the final resolved colour.
             const VkExtent2D extent = frame->extent;
@@ -208,10 +210,72 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         CHECK(none[0] != none[1]);
         CHECK(none[1] != none[2]);
         CHECK(none[0] != none[2]);
+        const Points none_no_late = capture(Split::None, false);
+        const Points depth_no_late = capture(Split::TranslucentDepth, false);
+        const Points color_no_late = capture(Split::TranslucentColor, false);
+        const Points projectors_no_late = capture(Split::Projectors, false);
+        CHECK(none_no_late == none);
+        CHECK(depth_no_late == none_no_late);
+        CHECK(color_no_late == none_no_late);
+        CHECK(projectors_no_late == none_no_late);
         options.modern_lighting = false;
         vk.set_scene_options(options, shaders);
         const Points classic_none = capture(Split::None);
         CHECK(capture(Split::TranslucentDepth) == classic_none);
+    }
+    SUBCASE("Classic multisampled scene depth is resolved when the overlay reads it") {
+        options.msaa = 4;
+        options.modern_lighting = false;
+        options.dither = false;
+        vk.set_scene_options(options, shaders);
+        if (vk.scene_samples() == 1) return;
+        auto layer = std::make_unique<ui::ImGuiLayer>(window, vk);
+        ui::init_imgui_textures(vk.device());
+        const VkDescriptorSet depth_set =
+            ui::add_imgui_texture(vk.overlay_depth_view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        REQUIRE(depth_set != VK_NULL_HANDLE);
+        // Reads a pixel through the overlay's depth image: the stronger the red channel, the larger the depth.
+        const auto capture = [&](bool projectors, float first_depth, float last_depth) {
+            REQUIRE(window.poll_events());
+            layer->new_frame();
+            layer->start_live_overlays(true);
+            ImGui::GetBackgroundDrawList()->AddImage(
+                reinterpret_cast<ImTextureID>(depth_set), ImVec2(0.0f, 0.0f),
+                ImVec2(ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y));
+            auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            vk.begin_scene(*frame, glm::vec4(0, 0, 0, 1));
+            const auto clear = [&](float depth) {
+                VkClearAttachment attachment{};
+                attachment.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+                attachment.clearValue.depthStencil.depth = depth;
+                const VkClearRect rect{{{0, 0}, frame->extent}, 0, 1};
+                vkCmdClearAttachments(frame->cmd, 1, &attachment, 1, &rect);
+            };
+            clear(first_depth);
+            if (projectors) REQUIRE(vk.begin_depth_projectors(*frame));
+            clear(last_depth);
+            unsigned red = 0;
+            REQUIRE(vk.request_frame([&](std::vector<std::byte> pixels, std::uint32_t w, std::uint32_t h) {
+                const std::size_t at = (std::size_t{h / 2} * w + w / 2) * 4;
+                REQUIRE(pixels.size() > at + 3);
+                red = std::to_integer<unsigned>(pixels[at]);
+            }));
+            layer->render(*frame, true);
+            REQUIRE(vk.end_frame(*frame).submitted);
+            return red;
+        };
+        const unsigned low = capture(false, 0.2f, 0.2f);
+        const unsigned high = capture(false, 0.6f, 0.6f);
+        CHECK(low > 0);
+        CHECK(high > low);
+        const unsigned split_low = capture(true, 0.2f, 0.2f);
+        const unsigned split_high = capture(true, 0.2f, 0.6f);
+        CHECK(split_high > split_low);
+        CHECK(split_high > low);
+        vk.wait_idle();
+        ui::remove_imgui_texture(depth_set);
+        layer.reset();
     }
     SUBCASE("Queued JPEG metadata and immediate frame callbacks survive interleaved captures") {
         REQUIRE(vk.can_screenshot());

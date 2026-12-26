@@ -2793,6 +2793,8 @@ std::optional<FrameInfo> VkContext::begin_frame(const glm::vec4& clear_color) {
 
 void VkContext::begin_scene(const FrameInfo& frame, const glm::vec4& clear_color) {
     opaque_depth_snapshot_ready_ = false;
+    scene_split_ = false;
+    scene_late_depth_ = true;
     VkCommandBuffer cmd = frame.cmd;
     // The scene target is shared by the frames in flight: the previous frame's post pass read it.
     constexpr VkPipelineStageFlags2 kColorStages =
@@ -2882,7 +2884,7 @@ void VkContext::begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm:
     // Stored as the resolves after the rendering need (frame_sync.h scene_rendering_ends). Multisampled depth is never
     // resolved by a rendering: resolve_scene does it when it is read.
     const SceneRenderingEnds ends =
-        scene_rendering_ends(scene_samples_, last, scene_options_.modern_lighting);
+        scene_rendering_ends(scene_samples_, last, scene_options_.modern_lighting, scene_late_depth_);
     color.storeOp = ends.store_color ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
     scene_color_resolved_ = !scene_msaa_.image;
     scene_depth_resolved_ = false;
@@ -3024,6 +3026,8 @@ bool VkContext::after_zone_depth(const FrameInfo& frame, const DepthPass& pass) 
 }
 
 void VkContext::begin_translucent(const FrameInfo& frame, bool copy_color) {
+    scene_late_depth_ = std::exchange(late_depth_, true);
+    scene_split_ = true;
     copy_opaque_scene(frame, copy_color && water_copy_full_, "opaque resolve, copies", true);
 }
 
@@ -3232,9 +3236,11 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     VkCommandBuffer cmd = frame.cmd;
     if (!scene_secondary) gpu_pass(frame, "scene end (resolve)");
     vkCmdEndRendering(cmd);
-    // The colour, when no split resolved it for a reader, and the depth: after the scene the overlay's depth (the name
-    // plates) and, with an AO view, the AO and post passes read depth_resolved_.
-    resolve_scene(cmd, true, true);
+    // The colour, and the depth where nothing has it yet: after the scene the overlay's depth (the name plates) and,
+    // with an AO view, the AO and post passes read depth_resolved_. A split already resolved the depth and nothing
+    // wrote depth after it when no late depth was expected.
+    const bool end_depth = !scene_split_ || scene_late_depth_;
+    resolve_scene(cmd, true, end_depth);
     // The scene's last resolve (a worker-recorded scene's passes are marked inside its buffers: reserve_gpu_mark).
     gpu_mark(frame, "scene end (resolve)");
 

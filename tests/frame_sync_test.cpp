@@ -51,28 +51,34 @@ TEST_CASE("presentation waits for final layout transitions in both private and s
 
 TEST_CASE("a scene rendering resolves and stores what the frame still needs") {
     for (bool last : {false, true})
-        for (bool modern : {false, true}) {
-            const SceneRenderingEnds ends = scene_rendering_ends(VK_SAMPLE_COUNT_1_BIT, last, modern);
-            CHECK_FALSE(ends.resolve_color);
-            CHECK(ends.store_color);
-            CHECK(ends.store_depth);
-        }
+        for (bool modern : {false, true})
+            for (bool late : {false, true}) {
+                const SceneRenderingEnds ends = scene_rendering_ends(VK_SAMPLE_COUNT_1_BIT, last, modern, late);
+                CHECK_FALSE(ends.resolve_color);
+                CHECK(ends.store_color);
+                CHECK(ends.store_depth);
+            }
     struct Row {
         bool last;
         bool modern;
+        bool late;
         bool resolve_color;
         bool store_color;
         bool store_depth;
     };
     const Row rows[] = {
-        {false, true, false, true, true},
-        {false, false, true, true, true},
-        {true, true, true, false, true},
-        {true, false, true, false, true},
+        {false, true, false, false, true, true},
+        {false, true, true, false, true, true},
+        {false, false, false, true, true, true},
+        {false, false, true, true, true, true},
+        {true, true, true, true, false, true},
+        {true, true, false, true, false, false},
+        {true, false, true, true, false, true},
+        {true, false, false, true, false, false},
     };
     for (auto samples : {VK_SAMPLE_COUNT_2_BIT, VK_SAMPLE_COUNT_4_BIT}) {
         for (const Row& row : rows) {
-            const SceneRenderingEnds ends = scene_rendering_ends(samples, row.last, row.modern);
+            const SceneRenderingEnds ends = scene_rendering_ends(samples, row.last, row.modern, row.late);
             CHECK(ends.resolve_color == row.resolve_color);
             CHECK(ends.store_color == row.store_color);
             CHECK(ends.store_depth == row.store_depth);

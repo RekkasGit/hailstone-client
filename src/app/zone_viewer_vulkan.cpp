@@ -1123,7 +1123,10 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::uniqu
                 if (flora_renderer) flora_drawn = flora_renderer->draw(*f, vp, camera.position, t, frame_lighting, true);
                 vk.gpu_mark(*f, "flora");
             };
-            const auto snapshot = [&] { vk.begin_translucent(*f, zone_renderer->water_in_view(vp)); };
+            const auto snapshot = [&] {
+                vk.expect_late_depth(flora_renderer != nullptr);
+                vk.begin_translucent(*f, zone_renderer->water_in_view(vp));
+            };
             const auto translucent = [&] {
                 if (!opts.modern) return;
                 if (crowd) {

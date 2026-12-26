@@ -221,6 +221,9 @@ public:
     // sample), plus colour when visible water needs it, then resumes rendering. At most once per frame, inside the
     // scene.
     virtual void begin_translucent(const FrameInfo& frame, bool copy_color = true);
+    // Whether what is drawn after the next begin_translucent writes depth (the grass; everything else there only
+    // tests). Default true; used up by each begin_translucent, then true again.
+    void expect_late_depth(bool may_write) { late_depth_ = may_write; }
     // Read single-sample scene depth in a compute pass between dynamic renderings.
     using DepthPass = std::function<void(VkDescriptorImageInfo)>;
     virtual bool after_zone_depth(const FrameInfo& frame, const DepthPass& pass);
@@ -686,6 +689,9 @@ private:
     bool scene_secondary_ = false; // set_scene_secondary
     bool scene_color_resolved_ = false; // the open or just ended scene rendering's colour is in scene_resolved_
     bool scene_depth_resolved_ = false; // and its depth in depth_resolved_
+    bool late_depth_ = true;       // expect_late_depth's, for the next begin_translucent
+    bool scene_split_ = false;     // this frame split the scene (begin_translucent)
+    bool scene_late_depth_ = true; // whether that split expects depth writes after it
 
     platform::VulkanWindowView window_;
     VkContextIO io_;

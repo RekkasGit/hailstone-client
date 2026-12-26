@@ -622,6 +622,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
             lap.begin("scene record (opaque)");
             rec.flush(*f); // the opaque world, before its copies are taken
             lap.mark("scene record (opaque)");
+            vk_.expect_late_depth(flora_renderer_ && grass_);
             vk_.begin_translucent(*f, zone_renderer_ && zone_renderer_->water_in_view(vp));
         };
         const auto foliage = [&] {
