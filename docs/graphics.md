@@ -93,7 +93,7 @@ lighting, `portable_effects.cpp` puts the shadow and reflection draws first and 
 (`src/render/d3d12/`) owns the device, the targets, the passes and presenting. It has sun shadows in four cascades,
 planar reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere read from the scattering
 table worked out each frame, `shaders/sky_lut.comp`, as Vulkan's; with the depth pre-pass drawn after the zone's depth,
-only where it leaves the far plane, as Vulkan's is), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA, FSR 1 and a
+only where it leaves the far plane, as Vulkan's is), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA (without its calm distance), FSR 1 and a
 temporal resolve that follows the camera, and hardware MSAA. Its ambient occlusion applies the same share from the
 scene's alpha as Vulkan's, but draws no ground shade under characters.
 
@@ -274,7 +274,7 @@ everything in that table holds, except for these:
 
 | Area | With OpenGL |
 | --- | --- |
-| Edges | MSAA, 2x or 4x, and SMAA. SMAA also stands in for TAA, and for MSAA the driver refuses, at its High preset; it mixes display values, not linear light. Cut-out edges use GL's own alpha-to-coverage, as neither GLSL has sample masks |
+| Edges | MSAA, 2x or 4x, and SMAA. SMAA also stands in for TAA, and for MSAA the driver refuses, at its High preset; it mixes display values, not linear light, and has no calm distance. Cut-out edges use GL's own alpha-to-coverage, as neither GLSL has sample masks |
 | Scale | FSR 1 below a render scale of 100, as with Vulkan (`shaders/fsr_*.frag`). No temporal upscaler |
 | Zone | Drawn by the module with the Vulkan renderer's zone shaders (`rhi::kDrawsZone`, `opengl/zone_passes.inc`), as Direct3D 12 draws it, the lights' shadow cubes and the shadow cascades kept between frames included, but without the light pass. The ground's detail layers are draws of their own (no `rhi::kReadsGroundLayers`) |
 | Objects | Doors and ground objects are drawn by the module with the Vulkan renderer's object shaders (`rhi::kDrawsObjects`, `opengl/object_passes.inc`), their shadows from the sun and the lamps and their reflections included |
@@ -989,6 +989,7 @@ Physical collision and camera sweeps still use the full set.
      frame gave `set_ao_view`, after its depth mips (`shaders/ao_depth_mips.frag`, R16F); at half the scene's width
      with `display.ao_half` ("Modern lighting: ambient occlusion", Half size), and before it the ground shade under
      characters when any is in view;
+   - the calm distance's history (`shaders/far_history.frag`), where SMAA runs with it (SMAA, below);
    - the bloom (`draw_bloom`): six half-size RGBA16F levels, 13-tap `shaders/bloom_down.frag` down (Karis-weighted on
      the first), `shaders/bloom_up.frag`'s 3 x 3 tent back up;
    - the sun shafts, when the frame has them ("Sky: god rays and the cloud layer" below);
@@ -1062,8 +1063,9 @@ The default (`app/anti_aliasing_option.h` `kDefaultAntiAliasing`): a hailstone.i
 `display.smaa` gets one sample and SMAA. It was 4x MSAA before. The zone viewer still starts with 4x MSAA.
 
 `display.smaa` (the Options window's Anti-aliasing choice SMAA; `--smaa [preset]`) smooths edges in the finished
-picture with SMAA 1x (`third_party/smaa`, the reference of Jimenez et al., MIT; `render/smaa.h`). It works on any
-shading rate, as it needs nothing but the picture. It runs only with one sample and no temporal upscaler
+picture with SMAA 1x (`third_party/smaa`, the reference of Jimenez et al., MIT; `render/smaa.h`). Its three passes
+need nothing but the picture, so they work on any shading rate; with the modern lighting on Vulkan a history of the far
+ground and buildings comes before them (The calm distance, below). It runs only with one sample and no temporal upscaler
 (`render::smaa_running`): MSAA, TAA, FSR 3.1 and upscaler providers anti-alias themselves, and a request beside them
 draws as if SMAA were off. Switching it applies at the next frame, without a restart (the sample count still needs
 one, or Apply). In `begin_overlay`:
@@ -1085,7 +1087,7 @@ also `on`) and `ultra` are the reference's SMAA_PRESET_* (edge threshold 0.15, 0
 8, 16, 32 steps; diagonals and corners from `high` on). The GPU timing row and capture label are `smaa`.
 
 Measured at 3840 x 2053 on an RX 7900 GRE (viewer, modern lighting, depth pre-pass; the Bazaar with 120 characters, 40
-carrying lights, and Misty Thicket at noon): `high` costs 0.19 to 0.22 ms, `low` 0.16 to 0.17, `ultra` 0.24 to 0.31,
+carrying lights, and Misty Thicket at noon), the three passes alone, before the calm distance: `high` costs 0.19 to 0.22 ms, `low` 0.16 to 0.17, `ultra` 0.24 to 0.31,
 against 1.7 to 1.9 ms more for 4x MSAA and about 0.8 ms for TAA at 100 %. Board power at a 144 fps cap rose by 6,
 26 and 9 W with `high` (report camera, stall lane, forest; from 218, 179 and 113 W), by 1, 12 and 4 W with `low`,
 against 52 to 92 W with 4x MSAA and 36 to 51 W with TAA; near a clock step of the GPU's governor a little work can
@@ -1094,10 +1096,73 @@ cost many watts, as in the lane. `high` is the default: `low` and `medium` save 
 (texture detail inside surfaces, not only edges) for little visible gain. As the presets differ so little in time the
 Options window offers SMAA alone; `display.smaa` and `--smaa` take the preset (`low` where every watt counts).
 
-What it cannot do: it sees only the final picture, so a line thinner than a pixel that breaks into dashes stays
-broken (only MSAA or a temporal upscaler fills it in), it does not steady edges that crawl in motion, and alpha-tested
-leaves, whose edges are already soft where their texture is magnified, change little. Its 8-bit picture is the
-swapchain's depth; a 10-bit swapchain would lose its extra precision while SMAA runs.
+**The calm distance.** Far stairs, sills and roof edges are thinner than a pixel, so they flicker as the camera moves,
+and SMAA's passes cannot mend that: each frame shows other pieces of them. So with the modern lighting on Vulkan, SMAA
+comes with a short history of the zone's far ground and buildings (`render::far_steady_wanted`). It has no setting of
+its own. The other pictures are as they were: MSAA, the temporal upscalers, the classic lighting, Direct3D 12,
+OpenGL and Metal (every GPU with tile memory) do without it, and it costs no frame time or graphics memory there. The zone viewer's `--no-far-steady` leaves
+it out, to compare pictures and time. If its shaders or its pictures cannot be had, SMAA goes on without it, with one
+warning in the log; the `scene:` line says ", calm distance" where it runs.
+
+- **What takes part:** the zone's own still ground and buildings, with the small props merged into its batches, from
+  120 units from the eye on, whole at 160 (`kFarStart`, `kFarFull` in `shaders/far_steady.glsl`). Models drawn
+  instanced (such as placed trees), moving parts, the land round the zone, parts with levels of detail, liquids and
+  whatever sways do not, nor do characters, doors and the sky.
+- **The reach:** a vertex takes the jitter only as far as every triangle at its place lies past those distances as a
+  whole. The longest edge of those triangles is worked out last when the zone is prepared (`render/far_reach.h`), on
+  the loading thread, and kept in the vertex's own `light_or_sway.w` as -(4 + reach), so it takes no memory. Only with
+  one sample and no temporal upscaler, where SMAA can be switched on without a new zone.
+- **The jitter:** `zone.vert` moves those vertices by up to half a pixel, another way each frame, 8 in turn. The depth
+  pre-pass and the light pass use the same vertex shader, so the depths agree.
+- **The mark:** `zone.frag` writes the pixel's AO share negative, in whole steps of 1/64, at least one. The size stays
+  the share. A blend over the pixel multiplies it, so it falls between the steps and is no mark any more: a
+  character's glow or smoke before a far wall is not averaged. An additive particle would leave the alpha as it was,
+  so here it takes 1/300 off (`kParticleMarkCover`).
+- **The history** (`shaders/far_history.frag`, before the bloom; GPU timing row `far history`): each marked pixel,
+  with its AO, is averaged over about 16 frames. The last result is found by the camera's motion, used only where it
+  holds the same depth, and clipped to the colours of the 3 x 3 pixels round this one. A pixel beside a far edge, with
+  a marked neighbour in front of it, takes part too. A pixel with a neighbour under a blend does not: by chance about
+  one blended pixel in 30 falls on a step again, and its neighbours give it away. Every other pixel keeps its own
+  colour.
+- **Gaps:** where a triangle that takes the jitter meets one that does not without sharing its corners, they move
+  apart by up to half a pixel. A pixel that shows what lies behind, between a marked and an unmarked neighbour that
+  are both in front of it, takes the marked one's colour.
+- **The edge fog** (Zone edge fog, below) leaves the alpha alone in these frames, as it would take every mark. The
+  history and the post pass lower the share by what the fog lets through themselves.
+- **The post pass** is a build of its own that reads the history's picture. `zone.vert`, `zone.frag` and `post.frag`
+  are built a second time with `HAILSTONE_FAR_STEADY` (`steady_*.spv`); the ordinary builds hold none of it. Switching
+  SMAA makes the zone's pipelines again at the next frame.
+- **At rest** (`render::camera_rests`) the jitter stops after 8 frames, and the picture stands still. The history
+  starts again after a camera cut, in a new zone, with new targets, after a frame without the pass and when a graphics
+  setting changes.
+
+Measured on an RX 7900 GRE with the zone viewer, one run each, December 2026. With the camera moving through the Bazaar's
+arena at 60 fps (1408 x 752), 276 pixels a frame jumped by more than 10 of 255 against the frames round them, 626
+without it. At 144 fps the whole picture gained nothing (319 against 302), but the far stairs did: the 99th percentile
+of their jumps fell from 6.4 to 4.9 (at 60 fps from 8.8 to 4.6). In Jaggedpine at 3840 x 2053 it was 0.78 million
+pixels against 1.81 over the forest, and 1.11 against 1.73 in the village.
+
+| 3840 x 2053 | The pass, ms | The whole frame, ms |
+|---|---:|---:|
+| Bazaar, hall | 0.18 | +0.21 |
+| Bazaar, arena | 0.32 | +0.30 |
+| Jaggedpine, village | 0.29 | +0.26 |
+| Jaggedpine, open view over the zone | 0.38 | +0.32 |
+
+It holds two RGBA16F pictures at the scene's size: 127 MiB at 3840 x 2160, 56 MiB at 2560 x 1440, 32 MiB at 1920 x 1080.
+Working out the reach took 1.7 ms in the Bazaar and 85 ms in Jaggedpine (6 million vertices).
+
+Its limits: far textures and leaves are a little softer while the camera moves, and sharp again at rest. After a stop
+the picture settles within about a second; in Jaggedpine about 1,000 of 7.9 million pixels still blinked now and then in
+that second. A far wall behind a glow or smoke shows without it. Decals on far ground are averaged with the ground, so a
+moving one may leave a short trail (not looked at). Changes of light and shadow in the distance come in over about 16
+frames.
+
+What SMAA cannot do: its three passes see only the final picture, so a line thinner than a pixel that breaks into
+dashes stays broken (MSAA or a temporal upscaler fills it in, and the calm distance does for the far ground and
+buildings), nearer than the calm distance edges still crawl in motion, and alpha-tested leaves, whose edges are
+already soft where their texture is magnified, change little. Its 8-bit picture is the swapchain's depth; a 10-bit
+swapchain would lose its extra precision while SMAA runs.
 
 ### Vulkan resources and presentation
 
@@ -4337,9 +4402,12 @@ drawn. The cover and water maps take their whole layers.
   (`fire`, `spell_fx` and the additive passes of the lit shaders) by `ao_added_cover` of its colour (luminance /
   (luminance + 0.15)); ground overlays keep it (`ZERO / ONE`). The shaders know their pass from the specialization
   constant `kScenePass` (a uniform with OpenGL): 0 opaque, 1 blended, 2 additive. The zone fog multiplies it by what it
-  lets through (`ZERO / SRC_ALPHA`). The post pass, and `temporal_prep.frag` under a temporal upscaler, averages the
+  lets through (`ZERO / SRC_ALPHA`). With SMAA's calm distance on, the share of the zone's far ground and buildings is
+  negative, in steps of 1/64, as its mark: the size is the share, and the fog leaves the alpha alone (SMAA, "The calm
+  distance"). The post pass, and `temporal_prep.frag` under a temporal upscaler, averages the
   4 x 4 block weighted by depth and does `c *= mix(1.0, ao, alpha)` before exposure. The post pass uses `depth.z`
-  for the start of fused zone fog when enabled. The fog dims the AO share just as the separate pass does.
+  for the start of fused zone fog when enabled, and in the calm distance's build for where the edge's fog begins. The
+  fog dims the AO share just as the separate pass does.
 - Each AO texel is one 32-bit word (`shaders/ao_pack.glsl`): the term in the low 8 bits, as an R8 target would hold
   it, and the depth under it in the upper 24 (the float's exponent and 16 mantissa bits, rounded; 0 no surface). The
   4 x 4 average (`shaders/ao_blur.glsl`) reads the block with four `textureGather` calls from that one image, aimed
@@ -4365,11 +4433,11 @@ same alpha, so there the module negates the packed sun and they take the full sh
 Metal uses Vulkan's AO share and ground shade. Target rings painted by the surface reduce the share by their
 coverage, just like rings drawn as decals. Most additive
 particles do not hide the AO behind them: the modern ones use one premultiplied pipeline with alpha 0, which cannot
-lower the share. A character just outside the picture still shades the ground in it, as far as its shade reaches. Cost
-(3840 x 2053, Radeon RX 7900 GRE, the Bazaar with 60 characters near, half-size AO, zone viewer, mean of two runs, Dec
-2026): 2.57 ms of GPU time a frame against 2.32 before. The ground shade takes 0.11 of it, the share 0.09 in the
-characters' pass and 0.03 in the zone's, the AO pass 0.03. With the AO off the share is still worked out: 0.09 ms
-(one run each).
+lower the share (with SMAA's calm distance on, they lower it by 1/300, to take its mark). A character just outside the
+picture still shades the ground in it, as far as its shade reaches. Cost (3840 x 2053, Radeon RX 7900 GRE, the Bazaar
+with 60 characters near, half-size AO, zone viewer, mean of two runs, Dec 2026): 2.57 ms of GPU time a frame against
+2.32 before. The ground shade takes 0.11 of it, the share 0.09 in the characters' pass and 0.03 in the zone's, the AO
+pass 0.03. With the AO off the share is still worked out: 0.09 ms (one run each).
 
 **Depth mips** (`shaders/ao_depth_mips.glsl`, after McGuire, Mara and Luebke, "Scalable Ambient Obscurance", HPG
 2012): at high resolutions the samples of neighbouring pixels land far apart in the full-size depth and nearly every
@@ -4865,6 +4933,8 @@ bloom and upscalers, so they all see the fogged picture.
   highest top (the highest floor + 450). The steps' places stay, so the picture does not change. The blend skips pixels
   nearer than the clear distance; there the one difference is a thin near shape none of its texels landed on, which
   took the far land's fog before and takes none now.
+- The blend also lowers the alpha, the AO's share, by what shows through, except with SMAA's calm distance on (SMAA,
+  above).
 - The colour is the haze's 1.35 times as bright (`kZoneFogLift`), with its sun glow (as `apply_haze`).
 - The field is uploaded with each new zone's land.
 - For a renderer module, `PortableEffects::set_land` makes the field from the same land and `compose` hands it over
@@ -5649,8 +5719,8 @@ Settings live in `hailstone.ini` and in Modern's Graphics & Display category (`u
 options by name are in `app/client_app_options.cpp`, the graphics ones in `display_option`.
 
 - **Viewer flags** (`--zone`, `--model`): `--msaa`, `--tonemap`, `--exposure`, `--render-scale`, `--sharpness`,
-  `--upscaler`, `--frame-gen`, `--screenshot-generated`.
-- **Client flags:** `--lighting` (`classic`, `smooth`, `modern`; `none` is the viewer's alone), `--msaa`, `--tonemap`,
+  `--upscaler`, `--frame-gen`, `--screenshot-generated`, `--smaa`, `--no-far-steady` (SMAA without its calm distance).
+- **Client flags:** `--lighting` (`classic`, `smooth`, `modern`; `none` is the viewer's alone), `--msaa`, `--smaa`, `--tonemap`,
   `--exposure`, `--shadows`, `--light-shadows`, `--no-ao`, `--ao-half`, `--no-ao-half`, `--depth-prepass`,
   `--zone-light`, `--actor-lamps`, `--bloom`, `--render-scale`, `--sharpness`, `--upscaler`, `--frame-gen`,
   `--view-distance`. Each sets its `display.*` key (`app/display_flags.h`) for that run only, over hailstone.ini's and
@@ -5662,7 +5732,7 @@ labels.
 
 | Key | Values | Default | |
 |---|---|---|---|
-| `display.smaa` | off, low, medium, high, ultra | high; off where only `display.msaa` is saved | SMAA on the finished picture ("SMAA"); one sample and no temporal upscaler only |
+| `display.smaa` | off, low, medium, high, ultra | high; off where only `display.msaa` is saved | SMAA on the finished picture, with the modern lighting on Vulkan also a history of the far ground and buildings ("SMAA"); one sample and no temporal upscaler only |
 | `display.msaa` | 1, 2, 4 | 1 | samples per pixel, at most 4 (`render::kMaxMsaa`; 8 and up drawn at 4), cut to what the GPU supports; off under `display.upscaler = taa`; start-up |
 | `display.render_scale` | 33 .. 100 | 100 | % of the 3D view's size the scene is drawn at (note 1) |
 | `display.upscaler` | off, fsr1, taa, fsr3, metalfx or an add-on's name | off | note 2; start-up |

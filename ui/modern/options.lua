@@ -1060,7 +1060,8 @@ local function graphicsTab()
     combo("msaa", "Anti-aliasing", { "Off", "2x MSAA", "4x MSAA", "SMAA" },
       "MSAA smooths edges by drawing extra samples of every pixel; it takes effect with Apply or the next time the game starts. "
         .. "SMAA smooths the edges it finds in the finished picture: much cheaper, but it can miss very thin lines "
-        .. "and texture detail. Switching between Off and SMAA applies at once.")
+        .. "and texture detail. With modern lighting (Vulkan) it also calms far buildings and ground while you move, for "
+        .. "a little more GPU time and graphics memory. Switching between Off and SMAA applies at once.")
     if aaNeedsRestart(API.settings.Option("msaa")) then
       applyNote("anti-aliasing")
     end

@@ -336,6 +336,7 @@ add_library(hailstone_runtime SHARED
   src/render/upscaler_settings.cpp
   src/render/weather_look.cpp
   src/render/zone_fog.cpp
+  src/render/far_reach.cpp
   src/render/zone_build.cpp
   src/render/zone_draw_plan.cpp
   src/render/zone_geometry.cpp
@@ -1216,6 +1217,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/object_point_shadow.frag
   shaders/post.vert
   shaders/post.frag
+  shaders/far_history.frag
   shaders/sky_cover.frag
   shaders/sun_shafts.frag
   shaders/item_preview.frag
@@ -1250,6 +1252,12 @@ add_dependencies(hailstone_engine hailstone_actor_preview_shader)
 # The zone's light pass (render/zone_light_pass.h): zone.frag without its sample mask write.
 hailstone_add_shader_variant(hailstone_zone_light_shader zone_light.frag shaders/zone.frag -DHAILSTONE_ZONE_LIGHT=1)
 add_dependencies(hailstone_engine hailstone_zone_light_shader)
+# The calm distance beside SMAA (shaders/far_steady.glsl): builds of their own, so the ordinary ones hold none of it.
+foreach(stage zone.vert zone.frag post.frag)
+  string(REPLACE "." "_" stage_target ${stage})
+  hailstone_add_shader_variant(hailstone_steady_${stage_target}_shader steady_${stage} shaders/${stage} -DHAILSTONE_FAR_STEADY=1)
+  add_dependencies(hailstone_engine hailstone_steady_${stage_target}_shader)
+endforeach()
 # The solid characters and objects of a tile-based GPU (DeviceCaps::tile_memory): no discard and no sample mask.
 hailstone_add_shader_variant(hailstone_actor_solid_shader actor_solid.frag shaders/actor.frag -DHAILSTONE_SOLID=1)
 hailstone_add_shader_variant(hailstone_object_solid_shader object_solid.frag shaders/object.frag -DHAILSTONE_SOLID=1
@@ -2338,6 +2346,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/iso_camera_test.cpp
     tests/temporal_test.cpp
     tests/smaa_test.cpp
+    tests/far_steady_test.cpp
     tests/anti_aliasing_option_test.cpp
     tests/graphics_apply_test.cpp
     tests/upscaler_provider_test.cpp
@@ -2391,6 +2400,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/tile_memory_test.cpp
     tests/zone_liquid_test.cpp
     tests/depth_prepass_test.cpp
+    tests/far_reach_test.cpp
     tests/scene_clip_test.cpp
     tests/detail_reach_test.cpp
     tests/cull_choice_test.cpp

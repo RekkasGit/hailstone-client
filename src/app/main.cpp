@@ -219,7 +219,9 @@ void usage() {
         "                     in the Options window takes over and is saved); their defaults are the viewer's\n"
         "  --msaa N           samples per pixel (1, 2, 4, 8; the viewer: 4)\n"
         "  --smaa [PRESET]    SMAA 1x on the final picture: low, medium, high (the default) or ultra, or off;\n"
-        "                     only with --msaa 1 and no temporal upscaler (render/smaa.h)\n"
+        "                     only with --msaa 1 and no temporal upscaler (render/smaa.h); with --lighting modern on\n"
+        "                     Vulkan it also averages the far ground and buildings over about 16 frames\n"
+        "  --no-far-steady    viewer: SMAA without that average (its calm distance), to compare pictures and time\n"
         "  --tonemap NAME     none, agx, aces or soft (default: agx with --lighting modern, soft with smooth,\n"
         "                     else none)\n"
         "  --exposure EV      scene exposure in stops (default 0)\n"
@@ -500,6 +502,8 @@ Options parse_args(int argc, char** argv) {
                     o.scene.smaa = *preset;
                     ++i;
                 }
+        } else if (arg("--no-far-steady")) {
+            o.scene.far_steady = false;
         } else if (arg("--tonemap")) {
             need(1);
             o.scene.tonemap = hailstone::render::parse_tonemap(argv[++i]);
