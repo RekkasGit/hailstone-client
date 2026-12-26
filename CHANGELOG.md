@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Ambient occlusion (modern lighting) now darkens mostly the ambient light: less in sunlight and lamp light, and far less through haze, water and glow (not with OpenGL under MSAA or with Metal). It takes slightly more GPU time.
+- Ambient occlusion: corners are softer and no longer turn nearly black, the edges of the screen and depth edges are steadier, and it fades out in the distance. Contact shadows (Indirect Light) follow the sun or moon itself, so they no longer come and go as you turn.
+- Vulkan: with ambient occlusion on, characters have a soft shade on the ground under them.
 - Half-Size Ambient Occlusion (modern lighting): dark lines no longer roll over stairs and other level edges as you move, seen on the Bazaar's stairs. The contact shadows are a little sharper; they take slightly more GPU time than before and still less than full size.
 - Modern interface: the character you pick on the login screen stands behind the login card in 3D, dressed as at your last login, in front of the character select scene. It takes extra loading time and power: to turn it off, clear **Show character** in the login screen's Settings, or **Character on Login Screen** in Options. With it on, the card stands at the left and, on a wide window, is larger and shows more characters. A character shows after its account has logged in once with Remember me; until then the login screen keeps its picture.
 - Play on a character goes straight to the loading screen instead of flashing character select. Applying graphics settings is up to a second faster.
