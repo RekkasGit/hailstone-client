@@ -2094,6 +2094,19 @@ particles than a group (`game/particle_sets.h`).
 - Like the other `display.*` keys, the sets are the character's own once it enters the world
   ([layout.md](layout.md#a-characters-settings)).
 
+#### Particles: crowded spell effects
+
+Hailstone's own: when spell effects cover much of the screen at once, as in a raid, they are thinned so the screen
+does not turn white or black (`display.spell_crowd_limit`, on by default). Each effect is one caster and one spell;
+its fill is the share of the screen its particles' quads cover, clipped to the screen. Up to 150 screens' worth
+nothing is cut. Between 150 and 300 the effects other than yours and your pets' are held to a falling budget,
+down to 40 screens at 300 and beyond. Spells you or your pets cast stay whole, and the other effects get at least
+a quarter of the budget. A pet is yours by its owner id, or, for a temporary pet whose server sends none, by its
+name beginning with ``<your name>`s_``; other players' pets and mercenaries are not yours. The largest effects lose
+the most: particles are dropped by a fixed rank and the edge fades. Shares move gradually over time. The option
+works in both lighting modes and with Vulkan, Direct3D 12, OpenGL and the browser renderer; a renderer module that
+builds its own quads (no `kDrawsParticles`, such as Metal) does not apply it.
+
 ## Radial flora
 
 The EQG heightmap zones' grass, flowers and ferns (`assets/flora.h`, placed at load as docs/formats/eqg.md says) are
@@ -5402,6 +5415,7 @@ labels.
 | `display.zone_fog` | 0, 1 | 1 | fog bank on the ground past an outdoor zone's edge (Zone edge fog, Zone Edge Fog); modern only; viewer `--no-zone-fog` |
 | `display.volumetric_clouds` | 0, 1 | 1 | clouds marched through the air over plain skies, replacing the painted cloud layer and patches (Volumetric Clouds); modern only; viewer `--no-clouds` |
 | `display.breath` | 0, 1 | 1 | spawns near the camera breathe out puffs of mist while snow falls or lies ("Particles: breath in the cold"; Breath in the Cold); every lighting mode |
+| `display.spell_crowd_limit` | 0, 1 | 1 | crowded spell effects are thinned so the screen does not turn white or black ("Particles: crowded spell effects"; Thin Crowded Spell Effects); both lighting modes; Vulkan, Direct3D 12, OpenGL and the browser, not the Metal module |
 | `display.infravision_strength` | 0 .. 100 | 100 | how far infravision raises the dark, percent of the original's (Infravision Strength); 0 as without it; every lighting mode |
 | `display.ultravision_strength` | 0 .. 100 | 100 | the same for ultravision (Ultravision Strength) |
 | `display.ambient_light` | 0 .. 100 | 100 | the fill light in the dark, percent (Ambient Light): the indoor and starlight ambient, the baked colour's rest indoors and by night, the special ambient, the characters' floor and the haze's colour in the dark (Modern lighting: ambient and baked lamp light); modern only |

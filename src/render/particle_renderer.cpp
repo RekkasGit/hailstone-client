@@ -184,7 +184,7 @@ ParticleVertex* ParticleRenderer::room(std::uint32_t slot, std::uint32_t vertice
 
 void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& view,
                             const game::ParticleSystem& particles, float glow, std::span<const std::uint8_t> hidden,
-                            const SceneLighting* modern, bool zone_air) {
+                            const SceneLighting* modern, bool zone_air, const SpellFill& spell_fill) {
     const bool motes = scene_ && zone_air && modern && modern->detail.y > 0.5f &&
                        modern->haze.z < 1.5f && modern->weather.z < 0.1f;
     if (!motes && particles.emitters().empty()) return;
@@ -215,6 +215,7 @@ void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, 
     scene.motes = motes;
     scene.scene = scene_;
     scene.lamps = frame.particle_lamps;
+    scene.spell_fill = spell_fill;
     std::vector<ParticleBatch>& batches = batches_;
     const std::uint32_t count =
         builder_.build(scene, particles, look, [&](std::uint32_t n) { return room(slot, n); }, batches);
