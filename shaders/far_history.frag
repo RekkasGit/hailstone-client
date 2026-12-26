@@ -114,7 +114,7 @@ uint neighbour_depths(ivec2 p, float d, uint marks, inout float front) {
 }
 
 // The history of the place `uv`, whose view depth was then `expected`; false: none. A texel is used only if it is ours
-// and holds that depth. Where the four round the place are all inside the marks (a above 0), every texel of the
+// and holds that depth. Where the four round the place all do and are inside the marks (a above 0), every texel of the
 // spline's 4 x 4 is ours; else the spline's outer taps and negative weights could bring in a colour that is not.
 bool read_history(vec2 uv, float expected, out vec3 colour) {
     vec2 size = vec2(textureSize(scene, 0));
@@ -127,7 +127,7 @@ bool read_history(vec2 uv, float expected, out vec3 colour) {
     bvec4 valid = bvec4(held.x && close.x, held.y && close.y, held.z && close.z, held.w && close.w);
     colour = vec3(0.0);
     if (!any(valid)) return false;
-    if (all(greaterThan(then, vec4(0.0)))) {
+    if (all(valid) && all(greaterThan(then, vec4(0.0)))) {
         colour = history_at(uv);
         return true;
     }

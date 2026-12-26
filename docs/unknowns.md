@@ -226,10 +226,24 @@ Short entries stay on one line.
     only drivers that report one can recover from it.
 
 - **Metal** `player`
-  - Unknown: how the experimental renderer (docs/graphics.md "Metal") does in play. Its drawing test passes on GitHub's
-    Mac, a virtual GPU with a hidden window; nobody has seen the game with it.
-  - Settle: play on a Mac: Retina, resizing, full screen, zoning,
-    colours beside MoltenVK's.
+  - Test 0, 8 and 32 moving lights and stacked rooms, with the tile lists on and off. Compare a rotating camera
+    and changing targets. Check 67 %, 50 %, then 67 % again at 4K with frame generation off and on. Compare
+    three-window presentation intervals when focus changes. The indirect draw and residency paths remain opt-in
+    until device traces establish a benefit and API validation confirms the resource lifetimes.
+  - Image quality and frame times compared with Vulkan remain unverified on Apple Silicon. What each part of the drawing
+    for tile memory saves there is an estimate from the general rules of such GPUs and from a virtual machine's GPU. A
+    `/debug_perf_gather` on an M4 Max with one sample showed no difference (5.7 ms of GPU time with all parts and with
+    none), but vertical sync held it to 120 FPS, where such a GPU lowers its clock. One that is not held (the run sees
+    to that itself now), with and without MSAA, settles it.
+  - MetalFX (docs/graphics.md "MetalFX") is written from Apple's documentation. It runs on an M4 Max; open are whether
+    its picture is steady (a wrong sign of the jitter or the motion would shake or smear it) and whether macOS 26's
+    frame interpolator takes the pictures' 10-bit format. The client's own upscaler or frame generation goes on where
+    MetalFX says no. A Mac settles each: a still and a moving view at 67 %, with and without Frame Generation, and the
+    log's "MetalFX" lines.
+  - Run the Metal GPU test with API validation, then compare the same views and settings with
+    `tools/renderer_parity.py` (docs/graphics.md "Metal"). Check Retina resizing, full screen, zoning, water, shadows,
+    crowds, temporal effects, cached UI and recovery with `/debug_gpulost`. In Modern, compare one and three clients
+    and record the GPU time and both CPU waits in `/perf`.
 
 ## Experimental rendering presets
 
@@ -1441,9 +1455,9 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Actors and placed objects moved to the same shader sample mask (no fixed-function alpha-to-coverage) without a
     failure seen on them: their shaders discard with that state on, close to the zone's failing combination. Not yet
     checked on an RX 9070 XT: cut-out characters (Iksar skeletons, Chroma) and objects (fences, plants) at 2x and 4x.
-  - The AO memory barrier in `VkContext::begin_overlay` repeats the depth image barrier before it (`frame_sync.h`), so
-    by the spec it does nothing. The same change stopped zero-height lawn blades sending NaN (`shaders/lawn.vert`),
-    the more likely cure. The client keeps the barrier.
+  - The AO memory barrier in `VkContext::begin_overlay` repeats `resolve_scene`'s depth image barrier
+    (`frame_sync.h`), so by the spec it does nothing. The same change stopped zero-height lawn blades sending NaN
+    (`shaders/lawn.vert`), the more likely cure. The client keeps the barrier.
   - Settle: re-test the RX 9070 XT grass AO flicker (AO on, 4x MSAA) with the NaN fix alone and the barrier removed. If
     it stays clear, remove the barrier; if it returns, keep it and record the driver version.
 - **Sky zones** `player` (docs/graphics.md, Sky zones).
