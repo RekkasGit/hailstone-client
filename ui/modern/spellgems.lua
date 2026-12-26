@@ -85,7 +85,7 @@ function opts.size(s)
   minimum[1] = settings.custom and Draw.minBar(settings) or layout.tile * layout.scale + layout.pad
   minimum[2] = settings.size * layout.scale + layout.pad
   opts.resizable = settings.resize and minimum or nil
-  opts.resizeEdge = settings.custom and settings.anchor == "Right" and "left" or nil
+  opts.resizeEdge = settings.custom and settings.anchor == "Right" and "left-bottom" or nil
   return w, h
 end
 
@@ -95,12 +95,13 @@ local previous = {}
 function opts.position(x, y, W, H, w, h, s)
   local saved = T.Setting(POS)
   local owner = API.character.Name()
+  local generation = API.layoutProfiles and API.layoutProfiles.Generation and API.layoutProfiles.Generation() or 0
   if previous.owner ~= owner then
     for _, g in ipairs(all) do g.cooling, g.flash = nil, nil end
   end
   if previous.w and w ~= previous.w and (settings.custom or previous.custom)
       and saved == previous.saved and owner == previous.owner and count == previous.count
-      and W == previous.W and H == previous.H and s == previous.s then
+      and W == previous.W and H == previous.H and s == previous.s and generation == previous.generation then
     local factor = settings.anchor == "Right" and 1 or settings.anchor == "Center" and 0.5 or 0
     x = math.max(0, math.min(W - w, previous.x + (previous.w - w) * factor))
     y = math.max(0, math.min(H - h, previous.y))
@@ -108,7 +109,7 @@ function opts.position(x, y, W, H, w, h, s)
     if saved ~= adjusted then ui.SetSetting(POS, adjusted) end
     saved = adjusted
   end
-  previous.saved, previous.owner, previous.count = saved, owner, count
+  previous.saved, previous.owner, previous.count, previous.generation = saved, owner, count, generation
   previous.W, previous.H, previous.s, previous.custom = W, H, s, settings.custom
   previous.x, previous.y, previous.w = math.max(0, math.min(W - w, x)), math.max(0, math.min(H - h, y)), w
   return x, y

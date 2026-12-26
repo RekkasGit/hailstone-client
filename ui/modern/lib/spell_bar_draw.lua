@@ -179,7 +179,7 @@ function D.layout(d, gems, count, s, p)
   local available = min(fixed - pad, w) / scale - side
   d.tile = fill and max(D.minTile(p), (available - bookWidth - (nameCols - 1) * p.gap) / nameCols) or pref
   local content = span(nameCols, d.tile, p.gap) + bookWidth + side
-  d.inner = max(content, available)
+  d.inner = max(content, available + side)
   d.offset = (d.inner - content) * alignments[p.inside]
   d.height = measure(d, gems, count, p, s, io)
   d.scale = p.custom and max(0.01, min(scale, h / d.height)) or scale

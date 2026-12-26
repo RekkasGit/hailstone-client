@@ -113,8 +113,9 @@ local function encode(key, value)
   return value
 end
 
-local applied, view, changes = { version = 0 }, { version = 0 }, {}
-local last, restore
+local records, view, changes = {}, { version = 0 }, {}
+local applied, last, restore
+local versions = 0 -- one count for every owner's settings and the draft: a layout kept by version never meets another's
 local function custom(s)
   for key, value in pairs(defaults) do
     if not legacy[key] and key ~= "favorites" and key ~= "stars" and s[key] ~= value then return true end
@@ -122,36 +123,60 @@ local function custom(s)
   return false
 end
 
-local function refresh()
+-- A covered window runs this module with its add-on's settings owner.
+function Settings.get()
   local current = revision()
-  if current == last then return end
-  last = current
+  local _, owner = ui.StateRevision(true)
+  local key = owner or false
+  local record = records[key]
+  if not record then
+    record = { version = 0 }
+    records[key] = record
+  end
+  if current == record.revision then return record end
+  record.revision = current
   for key in pairs(defaults) do
     local raw = ui.GetSetting(keys[key])
     if key == "direction" then raw = raw == "1" and "Vertical" or "Horizontal"
     elseif key == "background" then raw = raw ~= "1"
     elseif key == "opacity" then raw = (tonumber(raw) or 1) * 100 end
-    applied[key] = normalize(key, raw)
+    record[key] = normalize(key, raw)
+  end
+  versions = versions + 1
+  record.version = versions
+  record.custom = custom(record)
+  return record
+end
+
+local function refresh()
+  local record = Settings.get()
+  if applied == record and last == record.version then return end
+  applied, last = record, record.version
+  for key in pairs(defaults) do
     view[key] = changes[key]
     if view[key] == nil then view[key] = applied[key] end
   end
-  applied.version, view.version = applied.version + 1, view.version + 1
-  applied.custom, view.custom = custom(applied), custom(view)
+  versions = versions + 1
+  view.version = versions
+  view.custom = custom(view)
 end
 
-function Settings.get() refresh() return applied end
 function Settings.draft() refresh() return view end
-function Settings.invalidate() last = nil end
+function Settings.invalidate()
+  for _, record in pairs(records) do record.revision = nil end
+  last = nil
+end
 
 -- The HUD's context menu changes one setting immediately, without applying any manager edits.
 function Settings.save(key, value)
   ui.SetSetting(keys[key], encode(key, normalize(key, value)))
-  last = nil
+  Settings.invalidate()
 end
 
 local function set(key, value)
   if view[key] == value then return end
-  view.version = view.version + 1
+  versions = versions + 1
+  view.version = versions
   view[key] = value
   if value == applied[key] then changes[key] = nil else changes[key] = value end
 end
@@ -201,8 +226,8 @@ function Settings.reset() Settings.preset(1) end
 
 local indices = { {}, {} }
 local function stars(current)
-  refresh()
-  local source, index = current and applied.stars or view.stars, indices[current and 1 or 2]
+  local values = current and Settings.get() or Settings.draft()
+  local source, index = values.stars, indices[current and 1 or 2]
   if source ~= index.source then
     index.source, index.count, index.ids = source, 0, {}
     for token in source:gmatch("[^,]+") do
@@ -237,7 +262,8 @@ function Settings.stage(put)
   return true
 end
 function Settings.revert()
-  changes, last, restore = {}, nil, nil
+  changes, restore = {}, nil
+  Settings.invalidate()
 end
 Settings.commit = Settings.revert
 modernSpellBarSettings = Settings

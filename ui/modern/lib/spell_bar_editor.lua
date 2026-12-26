@@ -533,6 +533,9 @@ local function spellList(w, h, s)
       or starred and "No matching favorites." or "No matching spells.")
     return
   end
+  local io = ui.GetIO()
+  local detail = w > 410 * s
+  local nameWidth, categoryWidth = (detail and w * 0.66 or w) - 66 * s, w * 0.33
   for i = first, last do
     local e, py = filtered[i], y + (i - 1) * row
     local on = Settings.isStar(e.id, current)
@@ -547,10 +550,17 @@ local function spellList(w, h, s)
     star(x + 13 * s, py + 13 * s, s, on)
     local tex, u0, v0, u1, v1 = hs.UI.spells.Icon(e.icon)
     T.Icon(x + 30 * s, py + 3 * s, 22 * s, s, tex, u0, v0, u1, v1)
-    local detail = w > 410 * s
-    T.Text(x + 61 * s, py + 6 * s, T.Fit(e.name, (detail and w * 0.66 or w) - 66 * s, F.small), C.text, F.small)
+    if e.fitName ~= e.name or e.fitCategory ~= e.categoryName or e.fitWidth ~= w
+        or e.fitScale ~= s or e.fitUiScale ~= io.uiScale
+        or e.fitRevision ~= io.fontRevision or e.fitTextScale ~= io.textScale then
+      e.fitName, e.fitCategory, e.fitWidth = e.name, e.categoryName, w
+      e.fitScale, e.fitUiScale, e.fitRevision, e.fitTextScale = s, io.uiScale, io.fontRevision, io.textScale
+      e.nameLabel = T.Fit(e.name, nameWidth, F.small)
+      e.categoryLabel = detail and T.Fit(e.categoryName or "", categoryWidth, F.small) or nil
+    end
+    T.Text(x + 61 * s, py + 6 * s, e.nameLabel, C.text, F.small)
     if detail then
-      T.Text(x + w - 8 * s, py + 6 * s, T.Fit(e.categoryName or "", w * 0.33, F.small), C.muted, F.small, "right")
+      T.Text(x + w - 8 * s, py + 6 * s, e.categoryLabel, C.muted, F.small, "right")
     end
   end
   ui.SetCursorScreenPos(x, y + #filtered * row)

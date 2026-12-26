@@ -387,6 +387,105 @@ TEST_CASE("UI packs (modern): anchored spell bar width, wrapped names and gem in
     CHECK(r.no_errors());
 }
 
+TEST_CASE("UI packs (modern): a spell bar profile reload keeps its saved position") {
+    PackRig r("modern");
+    r.run(kGems);
+    r.run(R"lua(
+        profileGeneration = 1
+        hs.LayoutProfilesGeneration = function() return profileGeneration end
+        ui.SetSetting("hud.pos.CastSpellWnd", "620,100")
+        ui.SetSetting("hud.spellBar.anchor", "Right")
+        ui.SetSetting("hud.spellBar.barWidth", "320")
+    )lua");
+    r.s->frames(3);
+    const auto* window = ImGui::FindWindowByName("###modern.CastSpellWnd");
+    REQUIRE(window);
+    REQUIRE(window->Size.x == 320);
+    REQUIRE(window->Pos.x == 620);
+    r.run(R"lua(
+        profileGeneration = 2
+        ui.SetSetting("hud.spellBar.barWidth", "240")
+        ui.SetSetting("hud.pos.CastSpellWnd", "620,100")
+    )lua");
+    r.s->frames(3);
+    CHECK(window->Size.x == 240);
+    CHECK(window->Pos.x == 620);
+    CHECK(r.truth("ui.GetSetting('hud.pos.CastSpellWnd') == '620,100'"));
+    CHECK(r.no_errors());
+}
+
+TEST_CASE("UI packs (modern): spell bar settings at one revision belong to the current owner") {
+    PackRig r("modern");
+    r.run(R"lua(
+        local B = dofile("lib/spell_bar_settings.lua")
+        local owner
+        local stateRevision, setting = ui.StateRevision, ui.GetSetting
+        ui.StateRevision = function(withOwner)
+            if withOwner then return stateRevision(), owner end
+            return stateRevision()
+        end
+        ui.GetSetting = function(key, ...)
+            if key == "hud.spellBar.barWidth" then return owner and "240" or "320" end
+            return setting(key, ...)
+        end
+        B.invalidate()
+        assert(B.get().barWidth == 320)
+        owner = "script:Example"
+        assert(B.get().barWidth == 240)
+        owner = nil
+        assert(B.get().barWidth == 320)
+    )lua");
+}
+
+TEST_CASE("UI packs (modern): the configured spell bar width includes either book dock") {
+    PackRig r("modern");
+    r.run(kGems);
+    r.run(R"lua(
+        ui.SetSetting("hud.pos.CastSpellWnd", "620,100")
+        ui.SetSetting("hud.spellBar.barWidth", "320")
+        ui.SetSetting("hud.spellBar.tileWidth", "90")
+        ui.SetSetting("hud.gemWrap.CastSpellWnd", "2")
+    )lua");
+    for (const char* names : {"0", "1"}) {
+        for (const char* book : {"Dock left", "Dock right", "After gems"}) {
+            INFO(names);
+            INFO(book);
+            r.run((std::string("ui.SetSetting('hud.gemNames.CastSpellWnd', '") + names +
+                   "'); ui.SetSetting('hud.spellBar.book', '" + book + "')").c_str());
+            r.s->frames(3);
+            const auto* window = ImGui::FindWindowByName("###modern.CastSpellWnd");
+            REQUIRE(window);
+            CHECK(window->Size.x == 320);
+        }
+    }
+    CHECK(r.no_errors());
+}
+
+TEST_CASE("UI packs (modern): a right-anchored spell bar wraps from its bottom edge") {
+    PackRig r("modern");
+    r.run(kGems);
+    r.run(R"lua(
+        ui.SetSetting("hud.pos.CastSpellWnd", "620,100")
+        ui.SetSetting("hud.spellBar.anchor", "Right")
+        ui.SetSetting("hud.spellBar.barWidth", "320")
+        ui.SetSetting("hud.gemWrap.CastSpellWnd", "6")
+        ui.SetSetting("hud.gemResize.CastSpellWnd", "1")
+    )lua");
+    r.s->frames(3);
+    const auto* window = ImGui::FindWindowByName("###modern.CastSpellWnd");
+    REQUIRE(window);
+    const ImVec2 original = window->Size;
+    const ImVec2 bottom(window->Pos.x + original.x / 2, window->Pos.y + original.y - 3);
+    r.mouse_to(bottom);
+    r.button(ImGuiMouseButton_Left, true);
+    r.mouse_to(ImVec2(bottom.x, bottom.y + 90));
+    r.button(ImGuiMouseButton_Left, false);
+    CHECK(window->Size.y > original.y);
+    CHECK(window->Size.x == original.x);
+    CHECK(r.truth("ui.GetSetting('hud.spellBar.barWidth') == '320'"));
+    CHECK(r.no_errors());
+}
+
 TEST_CASE("UI packs: a spell gem hover shows its recast and updates until the gem is ready") {
     for (const char* pack : {"modern", "gamepad"}) {
         INFO(pack);
