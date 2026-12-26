@@ -83,8 +83,9 @@ void Renderer::draw_flora(const Flora& flora, GLuint shadow_depth) {
     gl.Disable(GL_BLEND);
     gl.Enable(GL_DEPTH_TEST);
     gl.DepthMask(GL_TRUE);
-    // The plants' cut edges over the samples (flora.frag); the lawn's alpha is 1.
-    if (multisample.samples > 1) gl.Enable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+    // The plants' cut edges over the samples (flora.frag), the lawn's alpha then 1. Only with coverage: without it the
+    // alpha is the AO's share (ao_share.glsl).
+    if (multisample.samples > 1 && flora.coverage) gl.Enable(GL_SAMPLE_ALPHA_TO_COVERAGE);
     gl.ActiveTexture(GL_TEXTURE0 + kFloraShadowUnit);
     gl.BindTexture(GL_TEXTURE_2D_ARRAY, shadow_depth); // the sun's shadow map, one layer
     gl.BindSampler(kFloraShadowUnit, shadow_sampler);

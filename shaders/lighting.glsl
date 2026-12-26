@@ -689,6 +689,10 @@ vec3 wind_offset(vec3 p, vec4 sway, vec4 wind, float t) {
     return vec3(lean, -dip) + leaf;
 }
 
+// What apply_haze's last call let through of the surface: the haze's transmittance times the water's absorption
+// (ao_share.glsl).
+vec3 g_haze_through = vec3(1.0);
+
 // The modern mode's haze (render/scene_lighting.h set_haze) over a lit colour at world point `p`: transmittance
 // exp(-3.5 (d / length)^2), thinner for points above the camera, towards the haze colour with a glow around the sun.
 // Under water (haze.z 2, set_underwater) the light is also absorbed on the way, red first, then green, then blue.
@@ -696,7 +700,11 @@ vec3 apply_haze(vec3 color, vec3 p, vec4 camera, vec4 haze, vec4 haze_color, vec
     if (haze.z < 0.5) return color;
     vec3 d = p - camera.xyz;
     float dist = length(d);
-    if (haze.z > 1.5) color *= exp(-dist * vec3(0.018, 0.006, 0.004));
+    vec3 absorbed = vec3(1.0);
+    if (haze.z > 1.5) {
+        absorbed = exp(-dist * vec3(0.018, 0.006, 0.004));
+        color *= absorbed;
+    }
     float x = dist * haze.x;
     float tau = 3.5 * x * x * exp(-max(d.z, 0.0) * haze.y);
     // Integrate drifting pockets of mist in world space. Use the zone's
@@ -713,6 +721,7 @@ vec3 apply_haze(vec3 color, vec3 p, vec4 camera, vec4 haze, vec4 haze_color, vec
         tau += 0.22 * min(x, 1.0) * density;
     }
     float t = exp(-tau);
+    g_haze_through = t * absorbed;
     vec3 dir = d / max(dist, 1e-4);
     float glow = pow(max(dot(dir, to_light.xyz), 0.0), 6.0) * haze.w;
     return mix(haze_color.rgb + light.rgb * glow * 0.25, color, t);

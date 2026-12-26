@@ -94,7 +94,8 @@ lighting, `portable_effects.cpp` puts the shadow and reflection draws first and 
 planar reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere read from the scattering
 table worked out each frame, `shaders/sky_lut.comp`, as Vulkan's; with the depth pre-pass drawn after the zone's depth,
 only where it leaves the far plane, as Vulkan's is), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA, FSR 1 and a
-temporal resolve that follows the camera, and hardware MSAA.
+temporal resolve that follows the camera, and hardware MSAA. Its ambient occlusion applies the same share from the
+scene's alpha as Vulkan's, but draws no ground shade under characters.
 
 What it leaves out or does more simply:
 
@@ -289,7 +290,9 @@ Vulkan. The shared shaders are compiled by the player's driver: `cmake/OpenGLSha
 Every target holds its top row first, as with the other renderers: the vertex shaders draw upside down for OpenGL, and the
 copy to the window turns the picture over.
 The grass, the lawn, the target ring, the sky, its clouds, ambient occlusion, bloom, the final pass and SMAA use the Vulkan
-renderer's own shaders. That CMake file rewrites their text for
+renderer's own shaders. Its ambient occlusion applies the same share from the scene's alpha as Vulkan's, but draws no
+ground shade; with MSAA the colour's alpha is coverage (`kAlphaToCoverage`), so there an opaque pixel keeps about 1
+and the AO still darkens all light as before. That CMake file rewrites their text for
 GLSL 3.30 and WebGL's GLSL ES 3.00: storage buffers and push constants become uniform blocks (`SceneLighting` is about
 13 KB of the 16 KB every driver allows). `HAILSTONE_OPENGL` marks what differs in a shader. One such difference is that a
 draw has one picture, so the module sorts the plants by picture and draws each picture's in turn. Another is that there are
@@ -305,8 +308,10 @@ vertex shader). A new vertex shader for the scene uses `scene_clip` too. Vulkan'
 
 The zone's shaders need what OpenGL 3.3 and WebGL 2 lack, so their `HAILSTONE_OPENGL` parts and `zone_passes.inc` stand
 in for it. The light grid, the lamp constants and the motion rows are integer textures (`light_grid.glsl`). Each run's
-textures are bound to nine samplers and a read picks one by its slot (`zone_textures.glsl`, the `ZONE_*` macros). The
-push blocks are ranges of one uniform buffer. A shader's `out` and the next one's `in` meet by name, not by number, and
+textures are bound to nine samplers and a read picks one by its slot (`zone_textures.glsl`, the `ZONE_*` macros).
+Those nine, the grid and frame, two shadow maps, scene colour and depth and cloud shade use all 16 fragment texture
+units on some WebGL 2 devices. The shader leaves out the unused light pass sampler so it can link there.
+The push blocks are ranges of one uniform buffer. A shader's `out` and the next one's `in` meet by name, not by number, and
 a wrong name is only a warning: the pixels then read garbage. The sun's shadow map is an array of one layer.
 An object's textures have a sampler for each role instead (`object_textures.glsl`), and its matrix is a uniform block
 beside its push block. A particle's vertex names its texture, so a stream is cut where a ninth is needed, which keeps
@@ -628,7 +633,7 @@ and motion history. Previous matrices go directly into the current frame slot's 
 `HAILSTONE_LIGHTING_PLUS=1` enables the following effects together in modern lighting.
 
 - Ambient occlusion integrates the visible horizons in three slices with four depth samples on each side.
-  The existing AO switch, close fade and bilateral filter still apply. With temporal upscaling, horizon sampling
+  The existing AO switch, close and far fades and bilateral filter still apply. With temporal upscaling, horizon sampling
   and indirect light rotate through eight phases at scene resolution. The resolve filters the lit colour using
   motion and history rejection. Without a temporal resolve the patterns stay fixed.
 - Over grass that occlusion lets thin occluders through. A blade a pixel wide used to hide as much sky as a wall, so
@@ -638,8 +643,11 @@ and motion history. Previous matrices go directly into the current frame slot's 
   (`shaders/lawn.frag`). In Qeynos Hills (qeytoqrg, 1280 x 720, OpenGL, SMAA) the frame-to-frame change beyond that of a
   4 x 4 supersampled picture fell from 3.6 to 2.3 of 255 for near grass, and from 2.4 to 1.8 far off. 4x MSAA steadies it
   further.
-- One screen-space diffuse bounce gathers nearby scene colour. Short contact shadows trace towards the projected
-  sun when sun shafts are active. Both have limited range and lack geometry outside the image.
+- One screen-space diffuse bounce gathers nearby scene colour. Short contact shadows trace towards the sun or moon
+  itself, from its view-space direction (`render/contact_sun.h`), not the sun shafts' projected sun: they no longer
+  need the sun in view and stay while turning. They take away only direct light, at most 25 %, less where ambient
+  light fills the pixel (in full sun as before, never more); they need Indirect Light and a sky with sun or moon
+  light. Both have limited range and lack geometry outside the image.
 - Water rejects screen-space hits across depth discontinuities. One visible, nearly horizontal water height
   also gets a 512 by 512 mirrored view of static opaque classic-material scenery, including scenery outside the
   main view. Prepared characters and moving objects contribute opaque and cutout parts above the water, and the
@@ -971,10 +979,12 @@ Physical collision and camera sweeps still use the full set.
    `end_shadow_cascade`, depth only); `begin_scene` begins the scene target. Colour is RGBA16F, multisampled when
    `display.msaa` > 1. Depth has the same sample count: D32_SFLOAT, else D32_SFLOAT_S8_UINT or D24_UNORM_S8_UINT
    (`separateDepthStencilLayouts` is required; "Forcing the GPU fallbacks" below). `begin_frame` is the two together, for callers without shadows.
-2. `begin_overlay` resolves the scene (colour, and depth's sample 0), then draws:
+2. `begin_overlay` has the scene's colour resolved if no split did (see "Modern lighting: the translucent split"
+   below; with MSAA that is the modern lighting without water in view), then draws:
    - the ambient occlusion (`shaders/ao.frag`, R32_UINT: the term and its depth, `shaders/ao_pack.glsl`) when the
-     frame gave `set_ao_view`, after its depth mips (`shaders/ao_depth_mips.frag`, R16F); at half the scene's size
-     with `display.ao_half` ("Modern lighting: ambient occlusion", Half size);
+     frame gave `set_ao_view`, after its depth mips (`shaders/ao_depth_mips.frag`, R16F); at half the scene's width
+     with `display.ao_half` ("Modern lighting: ambient occlusion", Half size), and before it the ground shade under
+     characters when any is in view;
    - the bloom (`draw_bloom`): six half-size RGBA16F levels, 13-tap `shaders/bloom_down.frag` down (Karis-weighted on
      the first), `shaders/bloom_up.frag`'s 3 x 3 tent back up;
    - the sun shafts, when the frame has them ("Sky: god rays and the cloud layer" below);
@@ -1385,8 +1395,8 @@ the groundwork for FSR 3.1 (Roadmap 6). `render/temporal.h` holds the maths, `Vk
    - The app gives the plain camera to `VkContext::set_temporal_view`. A frame that does not (no 3D scene) skips the
      temporal path and drops the history.
 3. **Prep** (`shaders/temporal_prep.frag`, scene size):
-   - The scene with its AO applied (AO is lighting, so it is resolved too; the post pass does not apply it again). The
-     reactive mask (step 6) goes in the colour's alpha.
+   - The scene with its AO applied, by the share from the scene's alpha (AO is lighting, so it is resolved too; the
+     post pass does not apply it again). The reactive mask (step 6) goes in the colour's alpha.
    - Each pixel's motion in UV to where it was a frame ago (RG16F): a draw's own motion (step 6) where written, else
      rebuilt from depth with `render::reprojection`, in double so zone coordinates in the tens of thousands keep
      sub-pixel precision.
@@ -1729,7 +1739,14 @@ In the modern lighting the scene is split for the water:
 1. The zone's opaque draws (`render::ZonePhase::Opaque`, water held back), placed objects and characters' opaque and
    alpha-tested parts (`render::ActorPhase::Opaque`).
 2. `begin_translucent` copies the resolved colour and depth (sample 0) into images `shadow_set()` binds as 1 and 2.
-3. Drawing continues into the same targets:
+   On Vulkan with MSAA and modern lighting the colour is resolved at the split only when water in view reads that copy (the
+   depth is always resolved); otherwise it is resolved once, at the scene's end, so places without water in view
+   cost less GPU time. In the Bazaar at hour 23, 3840 x 2053 with SMAA off, total GPU time fell from 3.675 to
+   3.404 ms a frame at 4x MSAA (split row 0.797 to 0.596 ms) and from 3.222 to 2.923 ms at 2x.
+   With Metal's `early_resolve`, a depth-only split that resumes the samples stores them and resolves only depth.
+   The last split resolves both attachments for single-sample drawing. When the copies have no readers,
+   `merged_passes` can skip that split and keep MSAA through the end of the scene.
+3. Drawing continues into the same targets (the resolved ones after Metal's early resolve):
    - grass, which can cover the ring drawn on the ground beneath it,
    - characters' blended and additive parts (`ActorPhase::Translucent`, in every lighting): they write no depth, so
      grass drawn after them would cover a glass shield or a glow;
@@ -2282,6 +2299,19 @@ particles than a group (`game/particle_sets.h`).
 - Like the other `display.*` keys, the sets are the character's own once it enters the world
   ([layout.md](layout.md#a-characters-settings)).
 
+#### Particles: crowded spell effects
+
+Hailstone's own: when spell effects cover much of the screen at once, as in a raid, they are thinned so the screen
+does not turn white or black (`display.spell_crowd_limit`, on by default). Each effect is one caster and one spell;
+its fill is the share of the screen its particles' quads cover, clipped to the screen. Up to 150 screens' worth
+nothing is cut. Between 150 and 300 the effects other than yours and your pets' are held to a falling budget,
+down to 40 screens at 300 and beyond. Spells you or your pets cast stay whole, and the other effects get at least
+a quarter of the budget. A pet is yours by its owner id, or, for a temporary pet whose server sends none, by its
+name beginning with ``<your name>`s_``; other players' pets and mercenaries are not yours. The largest effects lose
+the most: particles are dropped by a fixed rank and the edge fades. Shares move gradually over time. The option
+works in both lighting modes and with Vulkan, Direct3D 12, OpenGL and the browser renderer; a renderer module that
+builds its own quads (no `kDrawsParticles`, such as Metal) does not apply it.
+
 ## Radial flora
 
 The EQG heightmap zones' grass, flowers and ferns (`assets/flora.h`, placed at load as docs/formats/eqg.md says) are
@@ -2617,6 +2647,107 @@ RoF2's marker uses the nearest cached group or raid assist target. Hailstone sho
 three raid assist slots so the group assist or another raid assist cannot hide the target you are following. A slot
 changes with the server's assist-target update and clears when the target leaves the zone, the assignment ends, or
 you leave the raid or zone. The ring moves with that spawn while it remains the slot's target.
+
+## Head tracking
+
+Hailstone's own, look-only (`render/head_look.h`): a model whose head hangs from a neck (the Luclin player
+models, the old-world ones, the EQG ones and most creatures) turns its neck and head toward whom it looks at. The original turns no heads; no game rule, packet or timer changes. Option `head_tracking` (**Head Tracking**,
+Options' Animations section; `display.head_tracking`, default on). Off, every head eases back to its clip's own.
+
+Who looks at whom is limited to what the client knows (`render::head_look_at`):
+
+- The player looks at their target.
+- The player's target, an NPC or a player character, looks at the player while it is not in combat, whatever its
+  own target. In combat (aggressive, `Spawn::player_state` 0x4 / 0x8) it looks at its own target when the target's
+  target is known (OP_TargetHoTT), else ahead. The server sends the target's target when the player targets a spawn
+  and again whenever that spawn changes its own target (EQEmu's `Mob::SetTarget`, `EntityList::UpdateHoTT`), so in
+  combat it is whom the target fights. A new target's comes a round trip after the target changes, and till then
+  the client holds the last target's: it counts only once it came for the target selected now
+  (`GameConnection::target_of_target_known`), so a new target in combat looks ahead meanwhile rather than toward the
+  last target's target.
+- The player's pet looks at its target (OP_PetHoTT).
+- Nobody else follows anyone: the server does not say whom other spawns target. A dead spawn turns for nobody, and
+  nobody turns for someone further than `head_look_limits::kRange` (150 units, eye to eye), except the player and
+  their target while it fights them (aggressive, its own target the player): they look at each other however far
+  apart (`render::head_look_unlimited`).
+- **NPCs look at players near them** (`render::head_near_at`; option `npc_looks`, **NPCs Look at Players**,
+  `display.npc_looks`, default on, only with Head Tracking on). An NPC that follows nobody else, is alive and is not
+  aggressive looks at the nearest player character within `kNearRange` (15 units, eye to eye) and within `kMaxYaw`
+  of its front, with the same turn as a target's. It keeps looking at them while they stay within `kNearKeep`
+  (18 units) and `kReleaseYaw`, so a player at the edge, or a second one a little nearer, does not flick it. The
+  player comes first: an NPC looking at another player character turns to the player once they are within reach
+  (15 units and `kMaxYaw`), and once they leave (past 18 units or `kReleaseYaw`) goes back to the nearest one left.
+- **In combat an NPC looks only at its target.** The player's target looks at its own target, the one it fights
+  (a giant fighting the player looks down at them), else ahead; any other NPC in combat (`Spawn::player_state`
+  0x4 / 0x8) looks ahead, since the server does not say whom it fights. Neither looks at a player near it.
+- **Not at the invisible.** No NPC looks at a spawn the client knows is invisible or hidden, as the name plates mark
+  it with "(Name)" (`HeadLookTargets::invisible`, `GameConnection::name_invisibility`: the spawn's HideMode, the
+  player's own invisibility or Hide). The player still looks at their target.
+- **Not through walls** (`render::head_look_in_sight`). Nobody looks at someone the world hides: a sight line from
+  the looker's head as drawn to the other's (as the aim, above) against the zone, its placed objects
+  and its doors (`ClientApp::world_line_of_sight`, as the name plates use). It is cast again every 0.1 s
+  (`kSightEvery`), and at once for someone new; between casts the last answer holds. Hidden, the head eases back
+  ahead.
+
+The turn:
+
+- **Bones** (`render::find_head_look_bones`). The head is `<code>HEHEAD_TRACK` (the Luclin player models, and the
+  creatures that share their names, the skeleton's), `<code>_HEHEAD_TRACK` (an underscore after the code: Terris
+  Thule's TRT, DPM, EPF, HPM, KAR, OPF, OPM, TBF) or else `<code>HE_TRACK` (the old-world models), and its parent
+  must be a neck bone (`NE*`: `NENECK` on every Luclin race, the froglok's second `NENECK02`; `NE`, `NE2`, `NE20` on
+  the old-world rigs). Of the 212 models `chrdump` lists from the game folder (2026-12-25), 131 have `HE` under
+  `NE*` and 21 `HEHEAD` under `NENECK*`. A head on the chest or the pelvis (a spider's, a fish's, some humanoid
+  creatures') is its body's front and does not turn, nor does a model without the head bone.
+  On an EQG model (no model code in its bone names) the head is `HEAD_HEAD`, `HEAD_HEAD01` (HYC, KNG, MKG) or `HEAD`
+  (GBM, MBE, PGM), and its parent must start with `NECK` (`NECK_NECK`, `NECK_NECK01`, `NECK01`) or `HEAD_NECK`:
+  the last of a `HEAD_NECK` chain on the chest, one to five bones long (19 models: BAT, BTN, FRD, FRY, MUR, TGO, TLN
+  with one, the clavicles under it; CLV, RTN, SNK with two; DDM, GRN, LDR, WYR with three; DRG, DRL, MDR, SDR, SHD
+  with five). Of the 320 EQG models `chrdump` builds from the game folder (2026-12-25), 215 turn. Those that do not
+  have no head bone (76) or one on something else: on the pelvis or the root.
+- **A neck chain** (`render::head_look_neck_chain`, `HeadLook::neck_chain`). On a `HEAD_NECK` chain the neck's 30 %
+  is spread evenly over the chain's bones (a dragon's five take 6 % of the turn each), each about its own
+  joint, base first, so a long neck curves rather than bending just behind the head. Every other rig has one neck
+  bone (the froglok's second, `NENECK02`, alone).
+  An M2 creature's bones (`CHEST_M2_<n>`) name nothing; its key bones give them instead
+  (`assets::m2_head_look_bones`, `CharacterModel::key_neck` / `key_head`): the head is key bone 6 (the wowdev wiki's
+  M2 key-bone list, checked against real files: at the front of the head, with the jaw's key bone 7 under it), the
+  neck its parent. A head on the body does not turn, as on the WLD and EQG rigs: its parent a root, the root, lower
+  spine or waist (key bones 26, 4, 5) or hanging from one of them or from a root. Of eight creatures checked (wolf, horse, raptor,
+  kobold, Amani troll, dragon, spider, murloc), the spider's and the murloc's heads are on the body. An M2 bone's
+  matrix moves vertices where they lie, so its joint is its pivot under that matrix, not the matrix's origin
+  (near the feet): the turns are about the neck's and head's pivots (`CharacterModel::key_neck_at` / `key_head_at`,
+  `HeadLook::neck_at` / `head_at`), and the aim starts at the head's.
+- **Applied after the clips** (`render::apply_head_look`, from `pose_actor`), on the model-space bone matrices, so it
+  adds to the clip's own head motion and goes into every pass that poses the actor (the draw, shadows, picking,
+  held items, both renderers). The neck bone alone turns by 30 % of it about its joint, and the head with every bone
+  under it by the rest about its own. The neck's other children, a Luclin model's clavicles, keep their place, so
+  the shoulders do not turn; a jaw hung from the neck (`JA*`, the global6 wolf's) or an EQG `HEAD_*` bone there
+  (HRS's `HEAD_PTAIL_TOP`, KNG's `HEAD_HAIR01`) turns with the head.
+- **Aim.** From the head joint as the model stands (its P01, else O01, else its rest pose; `prepare_head_look`), placed
+  as the model is, to the other's head as it was drawn last (its head joint as it stands, placed with its size and
+  position as seen: `HeadLookTargets::head_at`, from the renderer), so a pet drawn small is looked at where its head
+  is; to its eye (`head_look_eye`, ViewHeight above the feet) for one without a head bone; to a dead spawn's body lying on
+  the ground instead (`kLyingEye`, 15 % of its ViewHeight above its feet), since a corpse's z stays the standing one's
+  and its eye height would turn a look at it up rather than down. Not the rest pose: an EQG model's need not stand (AHF's lies on its side, sunk
+  to its middle, until its clips stand it up), and a head placed by it aims steeply up.
+- **Cone.** Yaw up to 55° either side of the body's front, pitch 40° up and 30° down. Once following, an aim keeps
+  being followed until it is 70° round, so one at the edge does not flick in and out; beyond that the head eases back
+  ahead.
+- **Easing.** A critically damped spring of about 0.25 s per angle, no faster than 300° a second. Back ahead it stops
+  at exactly zero, so the pose is the clip's own again.
+- **Not turned:** in first person (the camera is the eyes) and over `/debug_anipack_play`'s clip. Actions (attacks,
+  casting, socials) keep the turn: it adds to them, and a repeated attack would otherwise flick it in and out.
+
+The model viewer shows it with `--look-at-camera`: each model turns its head toward the camera within the cone.
+The log gives each model's neck and head bones, and on its first and last frames how far round and up the camera is
+and how far the head has turned (`look: HUM: neck 6 head 7 (HUMHEHEAD_TRACK), camera 11 deg round, -3 up; turned 11,
+-3`). With `--heading` turning the row away from the camera, the models past 55° keep looking ahead.
+
+In game, `/debug_model <code>` draws your own character as another model (an EQG one: `AHM`, `APX`), whose head then
+follows your target, and `/debug_model <code> target` your target, which then looks at you; `/debug_animinfo` names
+your target's model. A zone's `<zone>_chr.txt` lists the models it loads:
+Plane of Knowledge's include 13 EQG models that turn, Crescent Reach's 7, Nektulos Forest's and the Feerrott's 6 to 8
+(which of them spawn is the server's).
 
 ## Loading screen
 
@@ -4124,20 +4255,46 @@ drawn. The cover and water maps take their whole layers.
 
 #### Modern lighting: ambient occlusion
 
-`shaders/ao.frag`, `shaders/ao_kernel.glsl`, `render/vk_context.h` AoView: after McGuire et al.'s scalable AO, on the
-resolved depth.
+`shaders/ao.frag`, `shaders/ao_kernel.glsl` (the curves, fades and `ao_normal_left`), `shaders/ao_share.glsl`,
+`render/ao_view.h` AoView: after McGuire et al.'s scalable AO, on the resolved depth.
 
 - 12 samples on a spiral within 4 world units (more smears the ground under characters; at most a tenth of the
-  screen height), turned by a 4 x 4 ordered pattern.
-- Each sample takes a bounded angular kernel (cubic distance falloff times its horizon above the surface). Close up,
-  the kernel's radius shrinks to the pixel cap's world size, so near samples cannot over-darken.
-- An angular bias of 0.1 keeps almost coplanar samples from shadowing themselves.
-- Within 12 units of the camera the AO fades out, to none at 4 (`ao_close_fade`): up close the kernel finds each fold
-  of a low-poly face that its smoothed normals hide and draws dark lines. The cost: no contact shading on surfaces
-  that close.
-- Intensity 12 over the 12 samples.
-- The post pass averages the 4 x 4 block weighted by depth and darkens the scene by it (strength 0.85) before the
-  exposure. As it darkens every lighting term, it is kept to contact shadows.
+  screen height), turned by a 4 x 4 ordered pattern. A sample's weight falls off towards the edge of the radius as
+  1 - a^8 (`ao_tone_weight`), and it takes its horizon above the surface; an angular bias of 0.1 keeps almost
+  coplanar samples from shadowing themselves.
+- Close up, the kernel's radius shrinks to the pixel cap's world size, so near samples cannot over-darken. Within 12
+  units of the camera the AO fades out, to none at 4 (`ao_close_fade`): up close the kernel finds each fold of a
+  low-poly face that its smoothed normals hide and draws dark lines. The cost: no contact shading on surfaces that
+  close.
+- Normals come from two pixels on each side of the pixel (`ao_normal_left`, after Wu's two-pixel comparison): on a
+  plane the depths on each side fall on a line through the pixel, and the side that fits is taken. It leaves fewer
+  light or dark specks along depth edges than one neighbour on each side.
+- The spiral's samples outside the picture do not count as open sky. Their weight is left out of the sum and the rest is
+  scaled up by `ao_edge_fill`, at most three times (`kAoEdgeMaxFill = 3`), so a few samples inside the picture cannot
+  decide the whole term.
+- A far fade tied to the haze (`ao_far_fade`): it ends at the haze's length, or at the far plane with no haze, never
+  past 1200 units (`kAoFadeMaxEnd` in `render/ao_view.h`), and starts at half of that, on top of the close fade.
+- Soft corners (`ao_tone_spiral`): a turn's mean occlusion per sample goes through `ao_tone_curve` (slope
+  `kAoToneSlope = 3` at no occlusion, much gentler than the earlier intensity of 12; a steeper one would show the 8-bit
+  steps and the pattern) and a bounce
+  term (`ao_tone_bounce`, one grey for every surface, `kAoBounceAlbedo = 0.3`, after Jimenez et al. 2016) for light
+  bounced between the surfaces round a crease; the result is scaled by `kAoDarkness = 1.3`. An open corner of floor
+  and tall wall gets a soft grey shade at the foot (the spiral's calculated visibility at 0.1, 0.5, 1 and 2 units from
+  the wall: 0.46, 0.58, 0.69 and 0.86).
+- AO darkens ambient light only, plus a fixed share of direct light (`kAoDirectShare = 0.6`). The share of the light a
+  pixel may have darkened travels in the scene image's alpha (`shaders/ao_share.glsl`): 1 the whole pixel, 0 none of
+  it. An opaque pixel of the lit scene shaders (`zone`, `actor`, `object`, `flora`, `lawn`, through
+  `ao_light_share`) writes `(0.6 + 0.4 x ambient / total) x haze transmittance x lit luminance / shown luminance`:
+  the share of ambient light in the total, direct light's 0.6 on top, what haze and the water's absorption let
+  through, and less where highlights or glow make the shown pixel brighter than the lit surface. A surface that
+  gives its own light (unlit, lava, the water that copies the floor) writes 0. Blended and additive draws lower the
+  alpha by their cover (alpha blend with `ZERO / INV_SRC_ALPHA`): a blended draw by its own alpha, an additive one
+  (`fire`, `spell_fx` and the additive passes of the lit shaders) by `ao_added_cover` of its colour (luminance /
+  (luminance + 0.15)); ground overlays keep it (`ZERO / ONE`). The shaders know their pass from the specialization
+  constant `kScenePass` (a uniform with OpenGL): 0 opaque, 1 blended, 2 additive. The zone fog multiplies it by what it
+  lets through (`ZERO / SRC_ALPHA`). The post pass, and `temporal_prep.frag` under a temporal upscaler, averages the
+  4 x 4 block weighted by depth and does `c *= mix(1.0, ao, alpha)` before exposure. The post pass uses `depth.z`
+  for the start of fused zone fog when enabled. The fog dims the AO share just as the separate pass does.
 - Each AO texel is one 32-bit word (`shaders/ao_pack.glsl`): the term in the low 8 bits, as an R8 target would hold
   it, and the depth under it in the upper 24 (the float's exponent and 16 mantissa bits, rounded; 0 no surface). The
   4 x 4 average (`shaders/ao_blur.glsl`) reads the block with four `textureGather` calls from that one image, aimed
@@ -4145,7 +4302,29 @@ resolved depth.
   value to 0.0008 %, far inside the weight's 2 % falloff. The image is an integer one, so a 1 x 1 float target stands
   in where the post set or frame generation binds a float texture that is not made.
 
-Horizon AO uses the same packed output and half-size filter as spiral AO. Its horizon search samples full-resolution depth directly, so it skips the depth mip pass. Temporal upscaling applies AO before indirect light and keeps reactive edge dilation independent of AO resolution.
+Horizon AO uses the same packed output and half-size filter as spiral AO. Its horizon search samples full-resolution depth directly, so it skips the depth mip pass. Its visibility goes through the same bounce and darkness (`ao_tone_horizon`, 1.3) without the old gain of three (it multiplied by the intensity times 0.25), which turned ordinary corners black: at a corner of floor and tall wall the calculated visibility at 0.1, 0.5, 1 and 2 units from the wall is 0.51, 0.62, 0.77 and 0.96, where it was 0.15, 0.37, 0.52 and 0.94. Its solid falloff starts at half of the squared radius instead of a fifth (the grass falloff stays at a fifth). Temporal upscaling applies AO before indirect light and keeps reactive edge dilation independent of AO resolution.
+
+**Ground shade** (`shaders/ground_shade.vert`, `ground_shade.frag`, `ground_shade.glsl`, `render/ground_shade*`): with
+AO on, Vulkan and Metal draw a soft shade on the ground under characters. They draw into a map the size of the AO
+image. The AO pass reads the map at binding 2 and multiplies it into the term. The model is two spheres in the body over level
+ground, sized from the body's rest box and posture: it reaches four sphere radii from the feet, fading from 60 % of that
+reach, and lies only on surfaces near the feet's height. Its strength is fixed at 1, and the AO's close and far fades do
+not apply to it, so characters also stand on the ground indoors and up close. At most the 128 nearest shades in view are
+drawn, fading out from 120 to 150 units. There is none for the dead or for riders (their mount has one). It is drawn
+only when AO is on and at least one shade is in view; without its shader files a log line says so and no shade is drawn.
+
+**Other renderers and limits.** Direct3D 12 and OpenGL apply the same share from the scene's alpha (all of this except
+the ground shade). OpenGL with MSAA uses the colour's alpha as coverage (`kAlphaToCoverage`): there an opaque pixel
+keeps about 1, so its AO still darkens all light as before. Contact shadows take their share of direct light from the
+same alpha, so there the module negates the packed sun and they take the full shade x 0.25, as before the share.
+Metal uses Vulkan's AO share and ground shade. Target rings painted by the surface reduce the share by their
+coverage, just like rings drawn as decals. Most additive
+particles do not hide the AO behind them: the modern ones use one premultiplied pipeline with alpha 0, which cannot
+lower the share. A character just outside the picture still shades the ground in it, as far as its shade reaches. Cost
+(3840 x 2053, Radeon RX 7900 GRE, the Bazaar with 60 characters near, half-size AO, zone viewer, mean of two runs, Dec
+2026): 2.57 ms of GPU time a frame against 2.32 before. The ground shade takes 0.11 of it, the share 0.09 in the
+characters' pass and 0.03 in the zone's, the AO pass 0.03. With the AO off the share is still worked out: 0.09 ms
+(one run each).
 
 **Depth mips** (`shaders/ao_depth_mips.glsl`, after McGuire, Mara and Luebke, "Scalable Ambient Obscurance", HPG
 2012): at high resolutions the samples of neighbouring pixels land far apart in the full-size depth and nearly every
@@ -4162,7 +4341,7 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
   0.
 - The mips hold half floats: off by at most 2^-11 of the depth, a quarter of what the kernel's bias (0.002 x the
   depth) allows. Only samples read them; a normal from half floats one pixel apart would be mostly rounding, so the
-  pixel and its neighbours stay on the full-size depth. At bias 7 the AO pass took 0.76 to 0.80 ms with them and 0.87
+  pixel and its neighbours stay on the full-size depth. With the earlier kernel, at bias 7 the AO pass took 0.76 to 0.80 ms with them and 0.87
   to 0.91 with 32-bit mips, looking the same; at bias 6 their rounding showed (block means up to 1.6 times the old
   error, 1.3 with 32-bit). The default bias 5 was judged on the finished picture with the 16-bit mips only. A depth
   past 65504 (a half float's largest) is stored as 65504, never as infinity; the modern view reaches no further than
@@ -4172,7 +4351,8 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
   level 1 from 32 pixels, level 2 from 64). From a mip it takes the texel over the pixel the spiral asked for and is
   placed at the pixel that texel holds, at its stored depth: a real point of the surface a few pixels aside, never a
   made-up one. A sample off the screen (the pixel asked for) or on the sky is skipped, as before.
-- **Why bias 5** (3840 x 2053, Radeon RX 7900 GRE, zone viewer, 16-bit mips, Dec 2026). The AO pass in ms at bias 7 /
+- **Why bias 5** (3840 x 2053, Radeon RX 7900 GRE, zone viewer, 16-bit mips, Dec 2026; measured with the earlier
+  kernel; the half-size figures are of the earlier layout with one texel per 2 x 2 block). The AO pass in ms at bias 7 /
   6 / 5, half size: open forest (Umbral Plains) 0.32 / 0.29 / 0.20, the Bazaar 0.31 / - / 0.12, indoors (Befallen)
   0.38 / 0.22 / 0.16; full size: forest 0.65 / 0.63 / 0.58, Bazaar 0.65 / - / 0.43, indoors 0.77 / 0.61 / 0.63. The
   finished picture (`--no-dither`) changed in at most 0.01 % of the pixels by more than 2/255 and in at most 0.004 %
@@ -4182,12 +4362,14 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
   by up to 22 % at full size, its 8 to 32 pixel block means up to 5 times at full size, all under half an 8-bit step.
   Bias 4 saved another 0.03 to 0.04 ms for four times the changed pixels.
 - **Dense grass up close** changes more than the views above. In Dawnshroud (`--pos 10 20 500 --stand --look 30 -3
-  --time 14 --lighting modern --depth-prepass --msaa 1 --no-dither --frame-dt 0.0166667 --frames 240`, half-size AO),
+  --time 14 --lighting modern --depth-prepass --msaa 1 --no-dither --frame-dt 0.0166667 --frames 240`, measured with the earlier kernel, half-size AO in
+  the earlier layout with one texel per 2 x 2 block),
   2.62 % of pixels at 1920 x 1080 and 5.11 % at 3840 x 2160 changed by more than 2/255 in at least one RGB channel
   between biases 7 and 5. Against `--ao-reference`, the finished picture's RGB RMSE in 8-bit steps rose from 1.82
   to 1.84 at 1080p and from 1.59 to 1.62 at 4K. The 4K AO pass fell from 0.59 to 0.31 ms on a Radeon RX 9060 XT.
   Match the final plant counts before comparing frames because the grass loads asynchronously.
-- **The earlier choice, bias 7** (same card, indoors with walls near, full-size AO): the AO pass
+- **The earlier choice, bias 7** (same card, indoors with walls near, full-size AO, measured with the earlier
+  kernel): the AO pass
   took 1.13 to 1.18 ms without mips, 0.76 to 0.80 at bias 7, 0.57 at 6, 0.62 at 5, 0.68 at 4 and 0.75 at 3; the mip
   pass adds 0.03 to 0.04. Below 6 the mip path's own work per sample outweighs what the cache gains. Against the
   converged kernel (`--ao-reference`) bias 7 keeps the error as it was (RMSE within 0.2 %, 8 to 32 pixel block means
@@ -4200,19 +4382,23 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
 - Where the AO is off or the lighting is classic the image is a 1 x 1 placeholder.
 
 **Half size** (`display.ao_half`, on by default; `shaders/ao_half.glsl`, tested in `tests/ao_half_test.cpp`): the
-AO image is `(w + 1) / 2` by `(h + 1) / 2`, a texel per 2 x 2 block of scene pixels. Switched off (Options >
-Graphics > Half-Size Ambient Occlusion, the gamepad pack's Options > Display, or `--no-ao-half`), the AO is the
-sharper full-size one. A `display.ao_half = 0` already in hailstone.ini keeps it off.
+AO image is `(w + 1) / 2` by `h`, a texel for every row and every other column of scene pixels. Switched off
+(Options > Graphics > Half-Size Ambient Occlusion, the gamepad pack's Options > Display, or `--no-ao-half`), the
+AO is the sharper full-size one. A `display.ao_half = 0` already in hailstone.ini keeps it off.
 
-- Texel `t` stands for scene pixel `2t`, the top-left pixel of its block, which is always inside the scene.
-  `ao.frag` works out that pixel's AO as at full size: the full-size depth, its normal, the mips, the pixel cap in
-  scene pixels. Its packed depth is that pixel's.
+- Texel `t` stands for scene pixel `(2 * t.x + (t.y & 1), t.y)`, odd rows one pixel to the right, each axis kept
+  inside the scene with `min(size - 1)`: at an odd width the last texel of an odd row would lie past the edge and
+  clamps onto the edge pixel. `ao.frag` works out that pixel's AO as at full size: the full-size depth, its normal,
+  the mips, the pixel cap in scene pixels. Its packed depth is that pixel's.
+- Why this layout: with one texel per 2 x 2 block every other row was never worked out, so a crease one row high
+  (under a stair) came and went as the camera moved.
 - The spiral is turned by the texel's cell of the 4 x 4 pattern, `(t.x & 3) + (t.y & 3) * 4`, so every 4 x 4 block
   of texels holds all 16 turns once. The reference (`--ao-reference`) works at half size too.
 - The filter (`blurred_ao_half` in `shaders/ao_blur.glsl`, for `post.frag` and `temporal_prep.frag`) reads for
-  scene pixel `p` the 4 x 4 texels from `((p + 1) >> 1) - 2` on each axis: the texels around it, at -4, -2, 0, +2
-  pixels from an even coordinate and -3, -1, +1, +3 from an odd one. It reads them with four gathers, clamp-to-edge,
-  as the full-size filter does.
+  scene pixel `p` the 4 x 4 texels from `(((p.x + 1) >> 1) - 2, p.y - 2)`: rows at -2, -1, 0, +1 pixels, and columns
+  by the parity of `p.x` and of the texel's row: on an even texel row -4, -2, 0, +2 for an even `p.x` and -3, -1,
+  +1, +3 for an odd one; on an odd texel row -3, -1, +1, +3 for an even `p.x` and -2, 0, +2, +4 for an odd one. It
+  reads them with four gathers, clamp-to-edge, as the full-size filter does.
 - Each texel counts by how alike its depth is to the pixel's own view depth, from the full-size depth (the same
   falloff as the full-size filter), and by nothing else: a box. The 16 turns cancel only when they count alike, so
   there are no bilinear weights.
@@ -4221,8 +4407,16 @@ sharper full-size one. A `display.ao_half = 0` already in hailstone.ini keeps it
   occlusion rather than the wall's. Next to a texel at the pixel's depth the weight is too small to see: at most
   0.026 of an 8-bit step with one such texel, under 0.002 with sixteen. Without any surface texel the term is 1,
   never a division by zero.
-- What gets softer: the average spans 8 x 8 scene pixels instead of 4 x 4, so contact shadows lose some of their
-  finest detail and spread a little further at edges.
+- What gets softer: the average spans 8 x 4 scene pixels instead of 4 x 4, so it is softer across and as sharp as
+  full size in height; contact shadows lose some of their finest detail and spread a little further at edges.
+- Known limit: creases that run up the screen are still caught by half the columns only on each row, so they gain
+  less when moving sideways.
+- Cost: the AO pass took 0.30 ms against 0.15 with one texel per 2 x 2 block (Bazaar stairs, 3840 x 2053, Radeon RX
+  7900 GRE, zone viewer, one run each, Dec 2026; measured with the earlier kernel); the filter pass stayed the same.
+- Steadiness: the AO term (`--ao-term`) over 24 frames of a slow walk at the Bazaar's stairs, two views, against
+  `--ao-reference`; standard deviation over time of 32 x 4 pixel block means, in 8-bit steps, 3840 x 2053 / 2573 x
+  1376: full size 0.54 / 0.55, one texel per 2 x 2 block 1.06 / 1.21, the checkerboard 0.54 / 0.57 (measured with
+  the earlier kernel).
 - With the option off, the AO pass and its filter are the full-size ones, pixel for pixel. Switching it makes the
   scene targets again.
 
@@ -4235,8 +4429,8 @@ sharper full-size one. A `display.ao_half = 0` already in hailstone.ini keeps it
 - `--ao-reference`: every pixel takes all 16 turns of the 4 x 4 pattern (16 x 12 samples) from the full-size depth
   and averages their visibility: the converged kernel the pattern and its filter approximate. Slow; for comparisons.
   The post pass's 4 x 4 filter still runs over it.
-- `--ao-term`: the picture is the filtered AO term alone (`blurred_ao`, or `blurred_ao_half` at half size, before
-  the strength), white where nothing
+- `--ao-term`: the picture is the filtered AO term alone (`blurred_ao`, or `blurred_ao_half` at half size, before it
+  is applied to the scene), white where nothing
   occludes and over the sky, with no exposure, tonemap, grade, dither, bloom, distance blur or shafts; written so
   that an 8-bit screenshot holds round(255 x term) on a UNORM or an SRGB swapchain. Without a temporal upscaler
   only: under one it logs a warning and shows the normal picture.
@@ -5440,7 +5634,7 @@ labels.
 | `display.spell_effects` | 0, 1 | 1 | spell particles (`/showspelleffects`) |
 | `display.dynamic_lights` | 0, 1 | 1 | spawns' own lights (`/dynamiclights`); zone load |
 | `display.ao` | 0, 1 | 1 | screen-space ambient occlusion; modern only; viewer `--no-ao` |
-| `display.ao_half` | 0, 1 | 1 | that AO worked out for one pixel of every 2 x 2 block and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; 0 the sharper full-size AO; with `display.ao` on; modern only; viewer `--no-ao-half` (`--ao-half` sets it on) |
+| `display.ao_half` | 0, 1 | 1 | that AO worked out for every other pixel of each row and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; 0 the sharper full-size AO; with `display.ao` on; modern only; viewer `--no-ao-half` (`--ao-half` sets it on) |
 | `display.depth_prepass` | 0, 1 | 1 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
 | `display.zone_light` | off, 1x1, 2x1, 2x2 | 2x2 | zone's own light in a pass of its own at this shading rate, the sun and textures at full rate (Coarse Lamp Light: Off, Automatic, fine (2 x 1), Automatic (2 x 2); client 2x2 by default, viewer off, a saved value kept; automatic rates run it only where it pays; 1x1 for comparing, not offered); applied at once; needs the depth pre-pass, MSAA off and a GPU with fragment shading rate; any upscaler; modern only; viewer `--zone-light` |
 | `display.actor_lamps` | exact, fast | fast | zone lamps on characters: every lamp at every pixel, or the far lamps without a shadow summed once per character and frame, the near and shadowed ones per pixel (Character Lamp Light); applied at once; modern only; viewer `--actor-lamps` |
@@ -5452,6 +5646,7 @@ labels.
 | `display.zone_fog` | 0, 1 | 1 | fog bank on the ground past an outdoor zone's edge (Zone edge fog, Zone Edge Fog); modern only; viewer `--no-zone-fog` |
 | `display.volumetric_clouds` | 0, 1 | 1 | clouds marched through the air over plain skies, replacing the painted cloud layer and patches (Volumetric Clouds); modern only; viewer `--no-clouds` |
 | `display.breath` | 0, 1 | 1 | spawns near the camera breathe out puffs of mist while snow falls or lies ("Particles: breath in the cold"; Breath in the Cold); every lighting mode |
+| `display.spell_crowd_limit` | 0, 1 | 1 | crowded spell effects are thinned so the screen does not turn white or black ("Particles: crowded spell effects"; Thin Crowded Spell Effects); both lighting modes; Vulkan, Direct3D 12, OpenGL and the browser, not the Metal module |
 | `display.infravision_strength` | 0 .. 100 | 100 | how far infravision raises the dark, percent of the original's (Infravision Strength); 0 as without it; every lighting mode |
 | `display.ultravision_strength` | 0 .. 100 | 100 | the same for ultravision (Ultravision Strength) |
 | `display.ambient_light` | 0 .. 100 | 100 | the fill light in the dark, percent (Ambient Light): the indoor and starlight ambient, the baked colour's rest indoors and by night, the special ambient, the characters' floor and the haze's colour in the dark (Modern lighting: ambient and baked lamp light); modern only |

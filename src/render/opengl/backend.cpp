@@ -1,3 +1,4 @@
+#include "render/ao_half_extent.h"
 #include "render/rhi.h"
 #include "render/opengl/shadow_stubs.h"
 #include "render/sun_shafts.h"
@@ -427,6 +428,7 @@ struct ZoneShader {
     GLuint id = 0;
     GLint slots = -1, at = -1, lamp_shadows_at = -1; // the uniforms zone_slots[0], zone_at and lamp_shadows_at
     GLint coverage = -1;                             // kAlphaToCoverage (shaders/coverage.glsl)
+    GLint scene_pass = -1;                           // kScenePass (shaders/ao_share.glsl)
 };
 // The objects' programs (object_passes.inc): their colour pass, the sun's casters, the lamps' cubes and the
 // reflection. They use ZoneShader's `at` (zone_at, the light grid's place) and `lamp_shadows_at`, none of `slots`.
@@ -439,6 +441,7 @@ enum ActorProgram : unsigned {
 struct ActorShader {
     GLuint id = 0;
     GLint at = -1, lamp_shadows_at = -1, bone_count = -1, coverage = -1;
+    GLint scene_pass = -1; // kScenePass (shaders/ao_share.glsl)
 };
 
 struct Renderer {

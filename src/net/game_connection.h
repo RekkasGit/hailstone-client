@@ -772,12 +772,14 @@ public:
 
     // ---- in zone ----
     const game::WorldState& world() const { return world_; }
-    // /debug_model: your own spawn takes another model on this client alone, as the server's illusion would change
-    // it (change_form), for trying a model's animations; the server and other players see no change. `args`: a
-    // model code of the race table in any case (DAF, bam, OGF); empty or "off": back to the race, gender, size and
-    // look it had. A zone change ends it (the new spawn is the server's).
-    enum class DebugModel { Changed, Restored, NotChanged, UnknownCode, NoPlayer };
-    DebugModel debug_model(std::string_view args);
+    // /debug_model: your own spawn, or with `on_target` your target, takes another model on this client alone, as
+    // the server's illusion would change it (change_form), for trying a model's animations; the server and other
+    // players see no change. `args`: a model code of the race table in any case (DAF, bam, OGF); empty or "off":
+    // back to the race, gender, size and look it had, for the target alone with `on_target`, else for every spawn
+    // it changed. A zone change ends it (the new spawns are the server's), and so does the server's own illusion or
+    // resize of a changed spawn.
+    enum class DebugModel { Changed, Restored, NotChanged, UnknownCode, NoPlayer, NoTarget };
+    DebugModel debug_model(std::string_view args, bool on_target = false);
     std::optional<game::FlingMotion> take_local_fling() {
         if (!in_zone_before_exit() || zone_change_pending_) local_fling_motion_.reset();
         return std::exchange(local_fling_motion_, {});
@@ -1057,6 +1059,10 @@ public:
     std::int32_t group_member_targeted() const { return group_member_targeted_; }
     // The target's target (OP_TargetHoTT; PlayerZoneClient::TargetOfTarget), 0 none.
     std::uint32_t target_of_target() const { return target_of_target_; }
+    // Whether target_of_target came for the target selected now: a new target's comes a round trip after the target
+    // changes (OP_TargetMouse, then the server's OP_TargetHoTT), and until then target_of_target is the last one's.
+    // Hailstone's head tracking reads it (ClientApp::head_look_targets); the target-of-target window does not.
+    bool target_of_target_known() const { return world_.target_id && target_of_target_for_ == world_.target_id; }
     // The extended target list (OP_XTargetResponse) and ExtendedTargetList_TargetSlot (the TARGET_XTARGET_n keys,
     // a click on a slot): targets the slot's spawn.
     const game::XTargetState& xtargets() const { return xtargets_; }
@@ -4014,14 +4020,18 @@ private:
     void mount_events(const game::MountEvents& ev);
     // OP_Illusion's form change on a spawn (do_change_form), shared with /debug_model.
     void change_form(game::Spawn& sp, const Illusion& ill);
-    // /debug_model's spawn as it was before the first change, to put back.
+    // /debug_model's spawns as they were before the first change, to put back, by spawn id; the incarnation, so a
+    // new spawn that took a gone one's id is not given its look.
     struct DebugModelSaved {
+        std::uint64_t incarnation = 0;
         std::uint16_t race = 0;
         std::uint8_t gender = 0;
-        float size = 0.0f, height = 0.0f;
+        float size = 0.0f, height = 0.0f, avatar_height = 0.0f;
         std::uint8_t texture = 0xff;
     };
-    std::optional<DebugModelSaved> debug_model_saved_;
+    std::unordered_map<std::uint32_t, DebugModelSaved> debug_model_saved_;
+    // Puts spawn `id` back as it was before /debug_model changed it; false when it was not changed (or is gone).
+    bool restore_debug_model(std::uint32_t id);
     void remove_mount_affect();
     void mount_up(const std::vector<std::uint32_t>& made);
     // Handle_OP_ClientUpdate's rider rule @0x4b3e0a: false when the update is for a mount that has a rider (dropped);
@@ -5160,6 +5170,7 @@ private:
     std::optional<BookView> book_;
     std::optional<LargeDialog> large_dialog_;
     std::uint32_t target_of_target_ = 0;
+    std::uint32_t target_of_target_for_ = 0; // the target target_of_target_ came for (target_of_target_known)
     game::XTargetState xtargets_;
     bool spellbook_open_ = false;
     int spellbook_page_ = 0;

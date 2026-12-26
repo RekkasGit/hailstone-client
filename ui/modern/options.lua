@@ -855,6 +855,9 @@ local function displayTab()
       "Spells other players cast, on top of the spell particle density.")
     sets("spell_particles_npcs", "NPC Spell Particles",
       "Spells NPCs cast, pets and mercenaries included, on top of the spell particle density.")
+    check("spell_crowd_limit", "Thin Crowded Spell Effects",
+      "When very many spell effects cover the screen at once, as in a raid, the largest ones show fewer particles, so "
+        .. "the screen does not turn white or black. Spells you or your pets cast and smaller effects stay whole.")
     sets("environment_particle_density", "Environment Particle Density",
       "How many particles the zone's clouds give off: torches, braziers, smoke and mist (/particledensity, which "
         .. "changes the set in use).")
@@ -1239,8 +1242,8 @@ local function graphicsTab()
   -- once (the models already built read it again; each animation changes as it next starts). Several packs, a path
   -- or a folder that is gone show as hailstone.ini's own and stay until another choice is made.
   local anim = API.settings.Option("animation_pack")
-  if anim ~= nil then
-    section("Animations", function()
+  section("Animations", function()
+    if anim ~= nil then
       row("Animation Pack", "Replacement animations from a folder of Hailstone's animations folder. Off: the game's own.",
         function()
           local choices = API.settings.OptionChoices("animation_pack")
@@ -1251,8 +1254,14 @@ local function graphicsTab()
             ui.EndCombo()
           end
         end, "animation_pack")
-    end)
-  end
+    end
+    -- display.head_tracking (render/head_look.h), Hailstone's own.
+    check("head_tracking", "Head Tracking",
+      "Characters and creatures turn their heads toward whom they look at: you at your target, your target at its "
+        .. "target (or at you), your pet at its target.")
+    check("npc_looks", "NPCs Look at Players",
+      "With Head Tracking on, NPCs that are not fighting look at the nearest player standing close in front of them.")
+  end)
   -- The scene behind character select (display.select_scene): Hailstone's, the original's, then each of select-scenes/.
   local scene = API.settings.Option("select_scene")
   if scene ~= nil then

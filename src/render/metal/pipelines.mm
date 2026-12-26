@@ -115,6 +115,7 @@ MTLVertexDescriptor* vertex_layout(const VkPipelineVertexInputStateCreateInfo& i
 MTLBlendFactor factor(VkBlendFactor f) {
     switch (f) {
     case VK_BLEND_FACTOR_ONE: return MTLBlendFactorOne;
+    case VK_BLEND_FACTOR_DST_COLOR: return MTLBlendFactorDestinationColor;
     case VK_BLEND_FACTOR_SRC_ALPHA: return MTLBlendFactorSourceAlpha;
     case VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA: return MTLBlendFactorOneMinusSourceAlpha;
     default: return MTLBlendFactorZero;

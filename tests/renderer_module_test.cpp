@@ -786,6 +786,9 @@ static void check_tile_memory(const char* name) {
     ring.flash = 0.4f;
     ring.color = {0.95f, 0.8f, 0.1f, 0.9f};
     bool with_ring = false, painted = false;
+    const GroundShade shade{{-2.0f, -4.0f, 0.0f}, 1.0f, 6.0f};
+    const std::array shades{shade, shade};
+    std::size_t shade_count = 0;
     unsigned dynamic_count = 0;
     std::vector<game::LightSource> sources(lamps.begin(), lamps.end());
     // Fog over the whole room: its zone ends 400 units to the west.
@@ -846,6 +849,7 @@ static void check_tile_memory(const char* name) {
                 ao.tan_half_x = ao.tan_half_y * 4.0f / 3.0f;
                 ao.near_plane = 0.1f;
                 device.set_ao_view(ao);
+                device.set_ground_shades(look, std::span(shades).first(shade_count));
                 if (with_fog) {
                     ZoneFogView fog = zone_fog_view(field, look, eye, lighting, 0.0);
                     fog.color = {0.3f, 0.35f, 0.5f};
@@ -895,6 +899,7 @@ static void check_tile_memory(const char* name) {
             std::ofstream file(std::filesystem::path(out) / (std::string(name) + "_tile_off_" + std::to_string(parts_off) +
                                                              "_lamps_" + std::to_string(light_shadows) + "_msaa_" +
                                                              std::to_string(settings.msaa) + (with_ring ? "_ring" : "") +
+                                                             (shade_count ? "_shades_" + std::to_string(shade_count) : "") +
                                                              (with_fog ? "_fog" : "") +
                                                              (settings.upscaler == Upscaler::Taa ? "_taa" : "") + ".png"),
                                std::ios::binary);
@@ -957,6 +962,14 @@ static void check_tile_memory(const char* name) {
     settings.msaa = 1;
     const auto clear = draw(tile_part::kAll);
     CHECK(differ(clear, draw(0)) == 0.0);
+    // Two coincident soft shades multiply. If the destination colour factor is missing, the first writes
+    // black across its rectangle and the second cannot darken it any further.
+    shade_count = 1;
+    const auto shaded = draw(0);
+    CHECK(differ(clear, shaded) > 0.0);
+    shade_count = 2;
+    CHECK(differ(shaded, draw(0)) > 0.0);
+    shade_count = 0;
     // The eighth dynamic light is outside the room. Its addition crosses the Metal mask
     // threshold without changing the contribution of the first seven.
     for (unsigned i = 0; i < 7; ++i)

@@ -590,7 +590,8 @@ ZoneRenderer::~ZoneRenderer() {
     } o{{shadow_pipeline_, shadow_solid_pipeline_, point_shadow_pipeline_, underwater_pipeline_, depth_pipeline_, opaque_equal_pipeline_,
          depth_solid_pipeline_, light_pipeline_, opaque_light_pipeline_, ground_pipeline_, ground_equal_pipeline_,
          ground_light_pipeline_, opaque_solid_pipeline_, opaque_solid_equal_pipeline_, point_shadow_layer_pipeline_,
-         plain_.opaque, plain_.equal, plain_.solid, plain_.solid_equal},
+         plain_.opaque, plain_.equal, plain_.solid, plain_.solid_equal,
+         ground_blend_pipelines_[0], ground_blend_pipelines_[1]},
         {layout_},
         pool_,
         {set_layout_, shade_layout_},
@@ -1157,6 +1158,7 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     // constant_id 1: the scene's samples, which a level of detail's fade shares out (lighting.glsl lod_fade_samples).
     // constant_id 2 and 3: zone.frag's kLightOnly and kLightFetched (the light pass, create_light_pipelines).
     // constant_id 4 and 5: kGroundRings (shaders/ground_rings.glsl) and kPlainSurface, in the build for tile memory.
+    // constant_id 6: its kScenePass, what it puts in the alpha (the AO's share of the pixel, shaders/ao_share.glsl).
     struct Spec {
         VkBool32 coverage = VK_FALSE;
         std::int32_t samples = 1;
@@ -1164,6 +1166,7 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         VkBool32 light_fetched = VK_FALSE;
         std::int32_t ground_rings = 0;
         VkBool32 plain_surface = VK_FALSE;
+        std::int32_t scene_pass = 0;
     } spec_value;
     spec_value.samples = static_cast<std::int32_t>(vk_.scene_samples());
     const VkSpecializationMapEntry spec_entries[] = {{0, offsetof(Spec, coverage), sizeof(VkBool32)},
@@ -1171,7 +1174,8 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
                                                      {2, offsetof(Spec, light_only), sizeof(VkBool32)},
                                                      {3, offsetof(Spec, light_fetched), sizeof(VkBool32)},
                                                      {4, offsetof(Spec, ground_rings), sizeof(std::int32_t)},
-                                                     {5, offsetof(Spec, plain_surface), sizeof(VkBool32)}};
+                                                     {5, offsetof(Spec, plain_surface), sizeof(VkBool32)},
+                                                     {6, offsetof(Spec, scene_pass), sizeof(std::int32_t)}};
     VkSpecializationInfo spec{static_cast<std::uint32_t>(std::size(spec_entries)), spec_entries, sizeof(Spec),
                               &spec_value};
     stages[1].pSpecializationInfo = &spec;
@@ -1229,6 +1233,7 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     for (int pass = 0; pass < 3; ++pass) {
         spec_value.coverage = pass == 0 ? coverage : VK_FALSE;
         spec_value.ground_rings = pass == 0 ? 1 : pass == 1 ? 2 : 0;
+        spec_value.scene_pass = pass;
         ms.alphaToCoverageEnable = VK_FALSE;
         VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         dss.depthTestEnable = VK_TRUE;
@@ -1242,7 +1247,8 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
             ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
             ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             ba.colorBlendOp = VK_BLEND_OP_ADD;
-            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            // The alpha is the AO's share of the pixel under it: a cover of a leaves share x (1 - a).
+            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
             ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             ba.alphaBlendOp = VK_BLEND_OP_ADD;
         } else if (pass == 2) {
@@ -1250,8 +1256,9 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
             ba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
             ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
             ba.colorBlendOp = VK_BLEND_OP_ADD;
-            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-            ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            // Additive draws take the share off by what they add (shaders/ao_share.glsl ao_added_cover).
+            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             ba.alphaBlendOp = VK_BLEND_OP_ADD;
         }
         // The opaque pass draws the zone's own motion (swaying plants, and the camera's exactly); the blended and
@@ -1268,8 +1275,23 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
             make_ground_pipeline(ground_pipeline_, "zone ground");
             solid_colour(opaque_solid_pipeline_);
             plain_colour(plain_.opaque, plain_.solid);
+            continue;
+        }
+        // An overlay of the ground is part of it: the share under it stays, where a see-through draw lowers it.
+        if (std::any_of(draws_.begin(), draws_.end(), [pass](const Draw& draw) {
+                return blended_ground(draw) && static_cast<int>(draw.pass) == pass;
+            })) {
+            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            const SceneBlends overlay = vk_.scene_blends(ba, SceneOutput::Reactive);
+            const VkPipelineColorBlendStateCreateInfo state = overlay.info();
+            info.pColorBlendState = &state;
+            vk_check(make_pipeline(d, vk_.pipeline_cache(), info, &ground_blend_pipelines_[pass - 1],
+                                   "zone ground overlay"),
+                     "vkCreateGraphicsPipelines (ground overlay)");
         }
     }
+    spec_value.scene_pass = 0; // the pipelines below are the opaque pass's
 
     // The depth pre-pass uses the same vertex shader and matching alpha/sample-mask tests, writes depth and no
     // colour. Its shader is optional: an install without it draws the single pass.
@@ -1597,6 +1619,9 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
             else if (solid_draw)
                 pipeline = solid;
         }
+        // Never the opaque pass. Modern water is no part of the ground: it takes the see-through pipeline above, and so
+        // `pass` here is the draw's own, which its overlay pipeline was made for.
+        if (blended_ground(d) && !zone_modern_water(d, modern)) pipeline = ground_blend_pipelines_[pass - 1];
         if (pipeline != bound) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             bound = pipeline;

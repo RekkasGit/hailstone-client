@@ -291,7 +291,9 @@ add_library(hailstone_runtime SHARED
   src/render/actor_packs.cpp
   src/render/actor_model.cpp
   src/render/actor_animate.cpp
+  src/render/head_look.cpp
   src/render/actor_draw.cpp
+  src/render/ground_shade.cpp
   src/render/actor_looks.cpp
   src/render/actor_palette.cpp
   src/render/actor_parts.cpp
@@ -317,6 +319,7 @@ add_library(hailstone_runtime SHARED
   src/render/object_plan.cpp
   src/render/particle_geometry.cpp
   src/render/particle_build.cpp
+  src/render/spell_fill.cpp
   src/render/particle_textures.cpp
   src/render/point_shadows.cpp
   src/render/lamp_shadow_plan.cpp
@@ -360,6 +363,7 @@ set(HAILSTONE_VULKAN_SOURCES
   src/render/gpu_fallbacks.cpp
   src/render/gpu_shared_cache.cpp
   src/render/gpu_timer.cpp
+  src/render/ground_shade_renderer.cpp
   src/render/object_renderer.cpp
   src/render/particle_renderer.cpp
   src/render/point_shadow_pass.cpp
@@ -1215,6 +1219,8 @@ hailstone_add_shaders(hailstone_shaders
   shaders/item_preview.frag
   shaders/ao.frag
   shaders/ao_depth_mips.frag
+  shaders/ground_shade.vert
+  shaders/ground_shade.frag
   shaders/plate_depth.vert
   shaders/plate_depth.frag
   shaders/bloom_down.frag
@@ -1911,9 +1917,13 @@ if(HAILSTONE_BUILD_TESTS)
     tests/ao_pack_test.cpp
     tests/ao_half_test.cpp
     tests/opengl_shadow_stubs_test.cpp
+    tests/ao_share_test.cpp
+    tests/ao_kernel_test.cpp
+    tests/contact_sun_test.cpp
     tests/shadows_test.cpp
     tests/sun_shadow_need_test.cpp
     tests/actor_animate_test.cpp
+    tests/head_look_test.cpp
     tests/actor_parts_test.cpp
     tests/actor_surface_table_test.cpp
     tests/bone_history_test.cpp
@@ -1921,6 +1931,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/depth_tiles_test.cpp
     tests/ground_layers_test.cpp
     tests/ground_levels_test.cpp
+    tests/ground_shade_test.cpp
     tests/shadow_chunks_test.cpp
     tests/wrap_math_test.cpp
     tests/wipe_test.cpp
@@ -2348,6 +2359,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/spirv_file_test.cpp
     tests/environment_presets_test.cpp
     tests/particle_build_test.cpp
+    tests/spell_fill_test.cpp
     tests/particle_textures_test.cpp
     tests/xmi_test.cpp
     tests/zone_emitters_test.cpp

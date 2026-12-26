@@ -4,6 +4,7 @@
 #include "core/frame_sections.h"
 #include "game/visual_surface_patch.h"
 #include "render/culling.h"
+#include "render/ground_shade.h"
 #include "render/particle_renderer.h"
 #include "render/scene_device.h"
 #include "render/daylight_fill.h"
@@ -100,6 +101,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                     actor_renderer_->set_hidden_spawns(&market_hidden_);
                     actor_renderer_->set_shadow_reach(camera_.position, game::shadow_clip_distance(shadow_clip_plane_));
                     actor_renderer_->set_camera_view(camera_.view());
+                    actor_renderer_->set_head_look(head_look_targets(in_game && !pre_game));
                     std::optional<render::ActorRenderer::SpawnPreview> housing_preview;
                     if (!pre_game && conn_ && conn_->placement().active()) {
                         const auto& placement = conn_->placement();
@@ -391,7 +393,17 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
     };
     choice_.scene().prepare({prepare_lighting, prepare_previews, prepare_sky, prepare_reflection, begin});
     if (scene && modern) {
-        vk_.set_ao_view(camera_.ao_view(width, height, lit.far_plane));
+        render::AoView ao_view = camera_.ao_view(width, height, lit.far_plane);
+        // The AO fades out by the haze's length, where there is haze.
+        const float haze_per_unit = frame_lighting_.haze.x;
+        ao_view.fade_end = render::ao_fade_end(haze_per_unit > 0.0f ? 1.0f / haze_per_unit : 0.0f, lit.far_plane);
+        // The contact shadows' light: the sun or moon where it has a sky to stand in.
+        if (outdoor && input.show_sky) {
+            render::Daylight sun = render::daylight(sky_hour, true, moon_phase_, blood_moon_);
+            render::apply_storm(sun, weather_look_.storm);
+            if (sun.light != glm::vec3(0.0f)) ao_view.to_sun = glm::mat3(camera_.view()) * sun.to_sun;
+        }
+        vk_.set_ao_view(ao_view);
         // The zone's fog field, made again when the land was built anew (a new zone) or went.
         auto build = zone_renderer_ ? zone_renderer_->horizon_build() : nullptr;
         if (build != zone_fog_build_) {
@@ -405,6 +417,12 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         const auto g = render::color_grade(day, outdoor, render::linear_color(view_.fog_color), weather_look_.storm);
         vk_.set_color_grade(world_detail_.grade(glm::vec4(g.tint, g.saturation),
                                                  render::linear_color(view_.fog_color)));
+    }
+    // The soft shade under the characters.
+    if (scene && modern && actor_renderer_ && vk_.scene_options().ambient_occlusion) {
+        std::vector<render::GroundShade> shades;
+        render::spawn_ground_shades(pre_game ? *pre_game_world_ : conn_->world(), *actor_renderer_, shades);
+        vk_.set_ground_shades(camera_.view(), shades);
     }
     // God rays from the sun, in the open under a sky (not under water or a storm's cover).
     if (scene && modern && outdoor && input.show_sky) {

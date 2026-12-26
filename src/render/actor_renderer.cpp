@@ -947,6 +947,18 @@ std::vector<std::string> ActorRenderer::describe_animation(std::uint32_t id) con
     return describe_pose(*it->second.model, pose_input(it->second));
 }
 
+void ActorRenderer::set_head_look(const HeadLookTargets& targets) {
+    head_look_ = targets;
+    head_look_.head_at = [this](std::uint32_t id) -> std::optional<glm::vec3> {
+        const auto drawn = last_draws_.find(id);
+        const auto state = spawns_.find(id);
+        if (drawn == last_draws_.end() || state == spawns_.end() || !drawn->second.model) return std::nullopt;
+        const HeadLookState& look = state->second.look;
+        if (look.head < 0 || look.model != drawn->second.model) return std::nullopt;
+        return glm::vec3(actor_draw_matrix(drawn->second) * glm::vec4(look.head_rest, 1.0f));
+    };
+}
+
 std::string ActorRenderer::trace_animation(std::uint32_t id) const {
     auto it = last_draws_.find(id);
     if (it == last_draws_.end() || !it->second.model) return {};
@@ -2125,6 +2137,7 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             if (!dead) dc->second.fresh = false;
         }
         step.rng = &rng_;
+        step.look_targets = &head_look_;
         ActorDraw a = animate_spawn(st, step);
         if (auto cached = bone_cache_.find(id); cached != bone_cache_.end()) cached->second.valid = false;
         if (hands_only) {
@@ -2248,15 +2261,17 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     const VkBool32 coverage = vk_.scene_samples() != VK_SAMPLE_COUNT_1_BIT ? VK_TRUE : VK_FALSE;
     // constant_id 2: the additive pass (actor.frag kAdditive); 4: Character Lamp Light, Fast (kLampSum).
     // 5: an opaque actor covering a ring painted by the ground clears its reactive mark.
+    // 6: kScenePass (shaders/ao_share.glsl), 0 opaque, 1 blended, 2 additive.
     const bool motion = scene_ && vk_.scene_motion();
     const bool tile_motion = motion && vk_.caps().tile_memory;
-    constexpr std::uint32_t kSpecCount = 6;
+    constexpr std::uint32_t kSpecCount = 7;
     const VkSpecializationMapEntry spec_entries[kSpecCount] = {
         {0, 0, sizeof(VkBool32)}, {2, sizeof(VkBool32), sizeof(VkBool32)},
         {3, 2 * sizeof(VkBool32), sizeof(VkBool32)}, {1, 3 * sizeof(VkBool32), sizeof(VkBool32)},
-        {4, 4 * sizeof(VkBool32), sizeof(VkBool32)}, {5, 5 * sizeof(VkBool32), sizeof(VkBool32)}};
+        {4, 4 * sizeof(VkBool32), sizeof(VkBool32)}, {6, 5 * sizeof(VkBool32), sizeof(std::int32_t)},
+        {5, 6 * sizeof(VkBool32), sizeof(VkBool32)}};
     VkBool32 spec_values[kSpecCount] = {VK_FALSE, VK_FALSE, scene_ ? VK_FALSE : VK_TRUE,
-                                        static_cast<VkBool32>(vk_.scene_samples()), VK_FALSE, VK_FALSE};
+                                        static_cast<VkBool32>(vk_.scene_samples()), VK_FALSE, 0, VK_FALSE};
     VkSpecializationInfo spec{tile_motion ? kSpecCount : kSpecCount - 1, spec_entries, sizeof(spec_values), spec_values};
     stages[1].pSpecializationInfo = &spec;
 
@@ -2266,9 +2281,10 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         const int pass = built % 3;
         const bool lamp_sum = built >= 3;
         spec_values[4] = lamp_sum ? VK_TRUE : VK_FALSE;
-        spec_values[5] = tile_motion && pass == 0 ? VK_TRUE : VK_FALSE;
         spec_values[0] = pass == 0 ? (scene_ ? coverage : VK_TRUE) : VK_FALSE;
         spec_values[1] = pass == 2 ? VK_TRUE : VK_FALSE;
+        spec_values[5] = static_cast<VkBool32>(pass);
+        spec_values[6] = tile_motion && pass == 0 ? VK_TRUE : VK_FALSE;
         ms.alphaToCoverageEnable = VK_FALSE;
         VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         dss.depthTestEnable = VK_TRUE;
@@ -2276,12 +2292,14 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         dss.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
         VkPipelineColorBlendAttachmentState ba{};
         ba.colorWriteMask = 0xf;
+        // The scene's alpha holds the AO's share (shaders/ao_share.glsl): a see-through draw takes its cover off it.
+        // A preview's alpha stays coverage.
         if (pass == 1) {
             ba.blendEnable = VK_TRUE;
             ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
             ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             ba.colorBlendOp = VK_BLEND_OP_ADD;
-            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            ba.srcAlphaBlendFactor = scene_ ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
             ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             ba.alphaBlendOp = VK_BLEND_OP_ADD;
         } else if (pass == 2) {
@@ -2289,9 +2307,9 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
             ba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
             ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
             ba.colorBlendOp = VK_BLEND_OP_ADD;
-            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            ba.srcAlphaBlendFactor = scene_ ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
             // A preview exports straight alpha after resolving its coverage; keep that coverage bounded.
-            ba.dstAlphaBlendFactor = scene_ ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             ba.alphaBlendOp = VK_BLEND_OP_ADD;
         }
         // The opaque pass draws the characters' own motion; the blended one (a see-through shield, hair) its motion
@@ -2350,7 +2368,7 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         xba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
         xba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         xba.colorBlendOp = VK_BLEND_OP_ADD;
-        xba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        xba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO; // the AO's share (ao_share.glsl) less the cover
         xba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         xba.alphaBlendOp = VK_BLEND_OP_ADD;
         const SceneBlends xblends = vk_.scene_blends(xba, SceneOutput::Reactive, scene_);

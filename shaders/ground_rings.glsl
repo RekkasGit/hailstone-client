@@ -20,7 +20,7 @@ layout(set = GROUND_RINGS_SET, binding = 5) uniform GroundRings {
 
 // `color` (linear, hazed) at `world` with the rings over it, as target_ring.frag's decal blends them. `layer`: a detail
 // layer of the ground.
-vec3 with_ground_rings(vec3 color, vec3 world, vec3 camera, vec4 haze, bool layer, out float mark) {
+vec4 with_ground_rings(vec4 color, vec3 world, vec3 camera, vec4 haze, bool layer, out float mark) {
     mark = 0.0;
     if (kGroundRings == 0 || (kGroundRings == 2 && !layer)) return color;
     int count = int(ground_rings.info.x);
@@ -41,7 +41,9 @@ vec3 with_ground_rings(vec3 color, vec3 world, vec3 camera, vec4 haze, bool laye
         // As target_ring.frag: history gives way to the ring's premultiplied colour, not the whole floor.
         mark = max(mark, reactive_of(vec4(light * alpha, alpha)));
 #endif
-        color = color * (1.0 - alpha) + light * alpha;
+        color.rgb = color.rgb * (1.0 - alpha) + light * alpha;
+        // A decal hides this much of the opaque surface's AO share. A blended layer keeps its own coverage.
+        if (kGroundRings == 1) color.a *= 1.0 - alpha;
     }
     return color;
 }

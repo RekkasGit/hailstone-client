@@ -22,10 +22,10 @@ layout(push_constant) uniform Push {
     uint tonemap;   // 0 none, 1 AgX, 2 ACES, 3 soft (render::Tonemap)
     uint flags;
     uint frame;
-    vec4 depth;     // view depth = y / (d + x); z: the AO's strength; w: the far plane
+    vec4 depth;     // view depth = y / (d + x); z: view depth from which kFog lays on the zone's fog; w: far
     vec4 grade;     // brightness, contrast, gamma (render/vk_context.h SceneOptions); w: the bloom's share
     vec4 sun;       // the shafts (render/vk_context.h SunShafts): the sun's UV, strength (0 none)
-    vec4 sun_color; // their light, linear; w: the view depth from which kFog lays the zone's fog over
+    vec4 sun_color; // their light, linear; w: the contact shadows' sun, negative: alpha is no share (render/contact_sun.h)
     vec4 offset;    // the scene's place on the image (xy, pixels; /viewport), tan half field of view (zw)
     vec4 mood;      // the colour grade (render/atmosphere.h ColorGrade): rgb a tint before the tonemap, w saturation
     uvec4 zone_effects;
@@ -157,7 +157,8 @@ void main() {
         o_color = vec4((pc.flags & kEncodeOutput) == 0u ? srgb_to_linear(t) : t, 1.0);
         return;
     }
-    vec3 c = texelFetch(scene, p, 0).rgb;
+    vec4 pixel = texelFetch(scene, p, 0);
+    vec3 c = pixel.rgb;
     if ((pc.flags & kBlur) != 0u) {
         // The distance softens: up to 1.75 pixels at the far plane, from a quarter of the way out. Not the sky: its
         // stars would smear into blobs.
@@ -178,17 +179,23 @@ void main() {
 #ifdef HAILSTONE_FUSED_FOG
     // On the pixel instead of in a pass over the scene (zone_fog_up.frag), which would read and write all of it.
     if ((pc.flags & kFog) != 0u) {
-        vec4 over = zone_fog_over(p, vec3(pc.depth.xy, pc.sun_color.w));
-        c = c * over.a + over.rgb;
+        vec4 over = zone_fog_over(p, pc.depth.xyz);
+        // Match zone_fog_up.frag's discard and both blend factors. Fog hides the AO share along with the surface.
+        if (over.a < 0.999) {
+            c = c * over.a + over.rgb;
+            pixel.a *= over.a;
+        }
     }
 #endif
     // (Under the temporal upscaler temporal_prep.frag applied it, at the scene's size, and kAo is not set.)
     if ((pc.flags & kAo) != 0u) {
         float d = texelFetch(depth_map, p, 0).r;
-        if (d > 0.0) c *= mix(1.0, filtered_ao(p, d), pc.depth.z);
+        // The scene's alpha is the share of the pixel the AO may darken.
+        if (d > 0.0) c *= mix(1.0, filtered_ao(p, d), pixel.a);
     }
     if ((pc.flags & kLightingPlus) != 0u && texelFetch(depth_map, depth_texel(p), 0).r > 0.0)
-        c = indirect_light(p, c, pc.depth.w, 0.0, 10);
+        c = indirect_light(p, c, pc.depth.w, 0.0, 10, abs(pc.sun_color.w),
+                           contact_alpha(pc.sun_color.w, pixel.a));
     if (pc.grade.w > 0.0) {
         vec2 uv = (vec2(p) + 0.5) / vec2(textureSize(scene, 0));
         c = mix(c, texture(bloom_map, uv).rgb / 6.0, pc.grade.w);

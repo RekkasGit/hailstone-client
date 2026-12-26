@@ -94,21 +94,41 @@ TEST_CASE("Metal's colour shaders are the 16-bit builds") {
 // Metal refuses a specialization constant's value of the wrong type: with one, the shader's pipelines are not made.
 TEST_CASE("Metal knows which of a shader's specialization constants are ints") {
     const auto ints = [](std::string_view name) { return shader_named(name).ints; };
-    constexpr std::uint32_t samples = 1u << 1, ground_rings = 1u << 4; // coverage.glsl, ground_rings.glsl
-    for (const auto* name : {"hs_zone_frag", "hs_zone_light_frag", "hs_zone_depth_frag", "hs_object_frag",
-                             "hs_flora_frag", "hs_actor_frag"}) { // the actor's constant 4 is a bool (kLampSum)
+    constexpr std::uint32_t samples = 1u << 1, ground_rings = 1u << 4, scene_pass = 1u << 6;
+    // kScenePass (ao_share.glsl) is an int even when the actor's kLampSum and kClearGroundMark are bools.
+    for (const auto* name : {"hs_zone_frag", "hs_motion_zone_frag", "hs_object_frag", "hs_motion_object_frag",
+                             "hs_actor_frag", "hs_actor_preview_frag", "hs_motion_actor_frag"}) {
         CAPTURE(name);
-        CHECK(ints(name) == samples);
+        CHECK(ints(name) == (samples | scene_pass));
     }
-    for (const auto* name : {"hs_tile_zone_frag", "hs_tile_zone_light_frag", "hs_tile_object_frag",
-                             "hs_object_solid_frag"}) {
+    for (const auto* name : {"hs_tile_zone_frag", "hs_tile_object_frag", "hs_motion_tile_zone_frag",
+                             "hs_motion_tile_object_frag"}) {
         CAPTURE(name);
-        CHECK(ints(name) == (samples | ground_rings));
+        CHECK(ints(name) == (samples | ground_rings | scene_pass));
     }
-    for (const auto* name : {"hs_atmosphere_frag", "hs_lawn_frag", "hs_zone_vert"}) {
+    // glslc -O can remove unused constants. The solid builds never write a sample mask.
+    for (const auto* name : {"hs_zone_light_frag", "hs_actor_solid_frag", "hs_motion_actor_solid_frag"}) {
         CAPTURE(name);
-        CHECK(ints(name) == 0);
+        CHECK((ints(name) & ~samples) == scene_pass);
     }
+    for (const auto* name : {"hs_tile_zone_light_frag", "hs_object_solid_frag", "hs_motion_tile_zone_light_frag",
+                             "hs_motion_object_solid_frag"}) {
+        CAPTURE(name);
+        CHECK((ints(name) & ~samples) == (ground_rings | scene_pass));
+    }
+    // The plants include ao_share.glsl but never read kScenePass. Flora takes the sample count from frame.params.
+    CHECK((ints("hs_flora_frag") & ~(samples | scene_pass)) == 0);
+    CHECK((ints("hs_lawn_frag") & ~scene_pass) == 0);
+    CHECK(ints("hs_zone_depth_frag") == samples);
+    CHECK(ints("hs_atmosphere_frag") == 0);
+    CHECK(ints("hs_zone_vert") == 0);
+}
+
+TEST_CASE("Metal shades the ground from depth and supplies that map to ambient occlusion") {
+    CHECK(shader_named("hs_ground_shade_vert").bindings.empty());
+    CHECK(shader_named("hs_ground_shade_frag").push == 18);
+    CHECK(descriptor("hs_ground_shade_frag", 0, 0).count == 1);
+    CHECK(descriptor("hs_ao_frag", 0, 2).count == 1);
 }
 
 TEST_CASE("Metal solid scenery needs neither of the scene copies used by water") {
@@ -129,8 +149,6 @@ TEST_CASE("Metal temporal tile shaders keep the ring block and the solid pipelin
         const bool actor = stage.find("actor") != std::string_view::npos;
         const bool zone = stage.find("zone") != std::string_view::npos;
         CHECK(descriptor(name, 0, zone ? 0u : actor ? 3u : 2u).argument);
-        // The actor's specialization 4 selects lamp sums. Only the ground uses 4 for rings.
-        CHECK(((shader.ints >> 4) & 1u) == (actor ? 0u : 1u));
         if (!actor) CHECK_NOTHROW(descriptor(name, zone ? 2u : 1u, 5));
     }
 }
