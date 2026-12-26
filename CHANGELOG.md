@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Headless boxes: `/keypress` works in a box, so E3's `/rtz` runs its boxes to the zone line (it held no key and answered "Invalid key name: forward"). A held movement key moves the box's body, and the display shows it walking; your own movement keys on the display let go of it.
 - M2 models: `/debug_m2_creature_change`, `/debug_m2_creature_grip` and `/debug_m2_item_change` work with Direct3D 12 and OpenGL too (they answered "no target" outside Vulkan), and so do `/debug_animinfo` and `/debug_animtrace`.
 - Head tracking (Options, Animations, **Head Tracking**; on by default): characters and creatures turn their heads toward whom they look at (the Luclin, old-world, EQG and M2 models, and most creatures). You look at your target, your target at you while it is not fighting, and at whom it fights while it is, and your pet at its target. The head follows within a natural range and eases back ahead when the other is behind or behind a wall. A target fighting you and you looking back at it do so from any distance.
 - NPCs look at players (Options, Animations, **NPCs Look at Players**; on by default, with Head Tracking): an NPC that is not fighting turns its head toward the nearest player standing close in front of it, and toward you first when you come close. No NPC looks at someone invisible.

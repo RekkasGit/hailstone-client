@@ -637,6 +637,74 @@ TEST_CASE("box: /face while the display moves the body turns it, and the display
     }));
 }
 
+TEST_CASE("box: /keypress holds a movement key on the body (E3's /rtz), and takes it from the display") {
+    test::ScratchDir scratch("hailstone_box_keypress");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data);
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    REQUIRE(rig.box.automation());
+    auto& conn = *rig.box.connection();
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    rig.step();
+    REQUIRE(rig.box.attached());
+    std::uint64_t sequence = 0;
+    const auto motion = [&](net::box::Motion m) {
+        net::box::Header h;
+        h.sequence = ++sequence;
+        h.zone_generation = conn.xtargets().zone;
+        m.body_resets = rig.box.own_state().body_resets; // (the take-backs the display has seen)
+        rig.box.stream_request(net::box::encode_motion(h, m));
+        rig.step();
+    };
+    const glm::vec3 start = conn.player_position();
+    net::box::Motion m;
+    m.x = start.x;
+    m.y = start.y;
+    m.z = start.z;
+    motion(m);
+    REQUIRE(rig.box.body().display_drives());
+    const std::uint32_t resets = rig.box.own_state().body_resets;
+
+    // E3's line: the box takes the body from the display, says a mover runs, and walks it.
+    conn.send_command("/nomodkey /keypress forward hold");
+    rig.step();
+    CHECK(rig.box.body().keys_held());
+    CHECK_FALSE(rig.box.body().display_drives());
+    CHECK(rig.box.own_state().body_resets == resets + 1);
+    CHECK(rig.box.own_state().box_moves);
+    CHECK(rig.until([&] { return glm::distance(conn.player_position(), start) > 2.0f; }, 3s));
+    // A display's motion meanwhile is not the body's, until its player moves: their keys let go of the script's.
+    motion(m);
+    CHECK_FALSE(rig.box.body().display_drives());
+    CHECK(rig.box.body().keys_held());
+    m.player_moved = true;
+    motion(m);
+    CHECK_FALSE(rig.box.body().keys_held());
+    CHECK(rig.box.body().display_drives());
+
+    // Held again, then let go: no key held, and the box no longer moves the body.
+    net::box::Motion back = m;
+    back.drives = false;
+    motion(back);
+    REQUIRE_FALSE(rig.box.body().display_drives());
+    conn.send_command("/keypress FORWARD hold");
+    rig.step();
+    CHECK(rig.box.body().keys_held());
+    conn.send_command("/keypress forward release");
+    rig.step();
+    CHECK_FALSE(rig.box.body().keys_held());
+    CHECK_FALSE(rig.box.own_state().box_moves);
+    // A tap is let go once the body has stepped with it down.
+    conn.send_command("/keypress strafe_left");
+    rig.step();
+    CHECK(rig.box.body().keys_held());
+    CHECK(rig.until([&] { return !rig.box.body().keys_held(); }, 1s));
+}
+
 TEST_CASE("box: a spell gem key from the display casts in the box, and the server's reply ends the cast") {
     const GameDir* files = test::game_dir();
     if (!files) return; // EQ_GAME_DIR unset (the spell table is the game's)
