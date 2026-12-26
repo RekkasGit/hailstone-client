@@ -23,6 +23,7 @@
 #include "render/debug_labels.h"
 #include "render/descriptor_limits.h"
 #include "render/device_build.h"
+#include "render/ground_shade_renderer.h"
 #include "render/device_fault.h"
 #include "render/frame_gen_logic.h"
 #include "render/frame_sync.h"
@@ -219,7 +220,8 @@ constexpr VkDeviceSize kMemoryBlockBytes = VkDeviceSize{8} * 1024 * 1024;
 struct AoPush {
     glm::vec4 projection{0.0f}; // tan_half_x, tan_half_y, depth terms x, y (as PostPush::depth)
     glm::vec4 params{0.0f};     // radius (world units), fade end, max radius in pixels, horizon phase plus one
-    glm::vec4 options{0.0f};    // x: the depth mips' bias (kAoMipBiasOff or more: none); y: 1 for the reference;
+    glm::vec4 options{0.0f};    // x: the depth mips' bias (kAoMipBiasOff or more: none); y: bits, 1 the reference,
+                                // 2 the shade under characters drawn;
                                 // z: the highest mip level a sample reads (0 none); w: 1 at half size (ao_half_)
 };
 static_assert(sizeof(AoPush) <= 128);
@@ -1447,6 +1449,9 @@ void VkContext::create_scene_targets() {
                         VK_IMAGE_ASPECT_COLOR_BIT, ao_extent_);
     const glm::ivec2 mips = ao_mips::ao_mip_image_size(
         glm::ivec2(static_cast<int>(scene_extent_.width), static_cast<int>(scene_extent_.height)));
+    ao_ground_ = create_target(GroundShadeRenderer::kFormat,
+                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_SAMPLE_COUNT_1_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, ao_extent_);
     ao_depth_extent_ = use.ao ? VkExtent2D{static_cast<std::uint32_t>(mips.x), static_cast<std::uint32_t>(mips.y)}
                               : placeholder;
     ao_depth_ = create_target(kAoDepthFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -1530,6 +1535,7 @@ void VkContext::destroy_scene_targets() {
     destroy_target(ao_);
     ao_extent_ = {1, 1};
     ao_half_ = false;
+    destroy_target(ao_ground_);
     destroy_target(ao_depth_);
     ao_depth_extent_ = {1, 1};
     destroy_target(float_stand_in_);
@@ -1685,8 +1691,8 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &post_set_layout_), post_set_layout_, "vkCreateDescriptorSetLayout (post)");
     li.bindingCount = 1;
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &ao_set_layout_), ao_set_layout_, "vkCreateDescriptorSetLayout (AO)");
-    // The AO pass's own set (ao_pass_set_): the depth and the depth mips.
-    constexpr std::uint32_t kAoPassBindings = 2;
+    // The AO pass's own set (ao_pass_set_): the depth, the depth mips and the shade under characters.
+    constexpr std::uint32_t kAoPassBindings = 3;
     li.bindingCount = kAoPassBindings;
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &ao_pass_set_layout_), ao_pass_set_layout_,
                   "vkCreateDescriptorSetLayout (AO pass)");
@@ -1794,6 +1800,7 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     const VkFormat prep_formats[2] = {kSceneFormat, kMotionFormat};
     prep_pipeline_ = fullscreen_pipeline(device_, pipeline_cache_, prep_layout_, vs, prep, prep_formats);
     resolve_pipeline_ = fullscreen_pipeline(device_, pipeline_cache_, resolve_layout_, vs, resolve, kSceneFormat);
+    ground_shade_ = std::make_unique<GroundShadeRenderer>(device_, allocator_, pipeline_cache_, ao_set_layout_, shader_dir);
     if (cache_hud) {
         VkPipelineLayoutCreateInfo hud_layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         hud_layout.setLayoutCount = 1;
@@ -1882,6 +1889,7 @@ void VkContext::write_post_descriptors() {
         {ao_set_, 0, {post_sampler_, depth.view, kRead}},
         {ao_pass_set_, 0, {post_sampler_, depth.view, kRead}},
         {ao_pass_set_, 1, {post_sampler_, ao_depth_.view, kRead}},
+        {ao_pass_set_, 2, {post_sampler_, ao_ground_.view, kRead}},
         {bloom_sets_[0], 0, {post_linear_sampler_, scene_resolved_.view, kRead}},
     };
     writes.push_back({shafts_set_, 0, {post_linear_sampler_, sky_cover_.view, kRead}});
@@ -2058,6 +2066,7 @@ void VkContext::destroy_post_pipeline() {
     if (post_layout_) vkDestroyPipelineLayout(device_, post_layout_, nullptr);
     if (ao_pipeline_) vkDestroyPipeline(device_, ao_pipeline_, nullptr);
     if (ao_layout_) vkDestroyPipelineLayout(device_, ao_layout_, nullptr);
+    ground_shade_.reset();
     if (ao_mips_pipeline_) vkDestroyPipeline(device_, ao_mips_pipeline_, nullptr);
     if (ao_mips_layout_) vkDestroyPipelineLayout(device_, ao_mips_layout_, nullptr);
     ao_mips_pipeline_ = VK_NULL_HANDLE;
@@ -3115,6 +3124,10 @@ void VkContext::set_zone_post_effects(const std::array<float, 6>& levels, std::u
     zone_post_effects_ = pack_zone_post_effects(levels, tint_rgb);
 }
 
+void VkContext::set_ground_shades(const glm::mat4& view, std::span<const GroundShade> shades) {
+    if (ground_shade_) ground_shade_->set(view, shades);
+}
+
 void VkContext::begin_overlay(const FrameInfo& frame) {
     if (!scene_open_) return;
     scene_open_ = false;
@@ -3192,6 +3205,20 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     }
+    // The shade under the characters in view, which the AO pass reads (its set holds the image either way).
+    bool ground = false;
+    if (ao && ground_shade_) {
+        ground = ground_shade_->prepare(taken->tan_half_x, taken->tan_half_y, taken->near_plane);
+        GroundShadeRenderer::Frame shade{ao_ground_.image, ao_ground_.view, ao_extent_, ao_set_, frame.frame_slot};
+        shade.tan_half_x = taken->tan_half_x;
+        shade.tan_half_y = taken->tan_half_y;
+        shade.depth_x = depth_x;
+        shade.depth_y = depth_y;
+        shade.half_mode = ao_half_ ? 1.0f : 0.0f;
+        if (ground) gpu_pass(frame, "ambient occlusion ground shade");
+        ground_shade_->record(cmd, shade);
+        if (ground) gpu_mark(frame, "ambient occlusion ground shade");
+    }
     image_barrier(cmd, ao_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -3223,7 +3250,8 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         const int bias = ao_test.mip_bias < 0 ? ao_mips::kAoMipBias : std::min(ao_test.mip_bias, ao_mips::kAoMipBiasOff);
         const int levels = ao_test.mip_levels < 0 ? ao_mips::kAoDepthMipLevels
                                                   : std::min(ao_test.mip_levels, ao_mips::kAoDepthMipLevels);
-        push.options = glm::vec4(static_cast<float>(mips ? bias : ao_mips::kAoMipBiasOff), ao_test.reference ? 1.0f : 0.0f,
+        push.options = glm::vec4(static_cast<float>(mips ? bias : ao_mips::kAoMipBiasOff),
+                                 static_cast<float>((ao_test.reference ? 1 : 0) | (ground ? 2 : 0)),
                                  static_cast<float>(levels), ao_half_ ? 1.0f : 0.0f);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_pipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_layout_, 0, 1, &ao_pass_set_, 0, nullptr);

@@ -4,6 +4,7 @@
 #include "core/frame_sections.h"
 #include "game/visual_surface_patch.h"
 #include "render/culling.h"
+#include "render/ground_shade.h"
 #include "render/particle_renderer.h"
 #include "render/scene_device.h"
 #include "render/daylight_fill.h"
@@ -395,6 +396,12 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         const auto g = render::color_grade(day, outdoor, render::linear_color(view_.fog_color), weather_look_.storm);
         vk_.set_color_grade(world_detail_.grade(glm::vec4(g.tint, g.saturation),
                                                  render::linear_color(view_.fog_color)));
+    }
+    // The soft shade under the characters.
+    if (scene && modern && actor_renderer_ && vk_.scene_options().ambient_occlusion) {
+        std::vector<render::GroundShade> shades;
+        render::spawn_ground_shades(pre_game ? *pre_game_world_ : conn_->world(), *actor_renderer_, shades);
+        vk_.set_ground_shades(camera_.view(), shades);
     }
     // God rays from the sun, in the open under a sky (not under water or a storm's cover).
     if (scene && modern && outdoor && input.show_sky) {

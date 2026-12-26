@@ -1,3 +1,4 @@
+#include "render/ground_shade.h"
 #include "render/scene_services.h"
 #include <algorithm>
 #include <chrono>
@@ -1024,6 +1025,11 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::uniqu
                 if (sun.light != glm::vec3(0.0f)) ao_view.to_sun = glm::mat3(camera.view()) * sun.to_sun;
             }
             vk.set_ao_view(ao_view);
+            if (crowd && vk.scene_options().ambient_occlusion) { // the soft shade under them, as the client's
+                std::vector<render::GroundShade> shades;
+                render::spawn_ground_shades(crowd->world, *crowd->actors, shades);
+                vk.set_ground_shades(camera.view(), shades);
+            }
             if (zone_renderer->horizon_build() != zone_fog_build) {
                 zone_fog_build = zone_renderer->horizon_build();
                 zone_fog_field =

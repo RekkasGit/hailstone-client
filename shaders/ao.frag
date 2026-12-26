@@ -18,11 +18,13 @@
 
 layout(set = 0, binding = 0) uniform sampler2D depth_map;
 layout(set = 0, binding = 1) uniform sampler2D mip_map; // shaders/ao_depth_mips.frag: view depth, 0 the sky
+layout(set = 0, binding = 2) uniform sampler2D ground_map; // shaders/ground_shade.frag: 1 no shade
 
 layout(push_constant) uniform Push {
     vec4 projection; // tan_half_x, tan_half_y, depth terms (view depth = w / (d + z))
     vec4 params;     // radius (world units), fade end, max radius in pixels, horizon phase plus one (0 for spiral)
-    vec4 options;    // x: the mips' bias (kAoMipBiasOff or more: none); y: 1 for the reference (every turn);
+    vec4 options;    // x: the mips' bias (kAoMipBiasOff or more: none); y: bits, 1 the reference (every turn), 2 the
+                     // shade under characters was drawn (ground_map);
                      // z: the highest mip level a sample reads (0 none); w: 1 at half size (ao_half.glsl)
 } pc;
 
@@ -169,8 +171,10 @@ void main() {
     float r_px = min(radius / (-P.z * pc.projection.y) * 0.5 * float(g_size.y), pc.params.z);
     float fade = ao_close_fade(-P.z);
     fade *= ao_far_fade(-P.z, pc.params.y);
+    // The shade under characters, which neither fade takes away.
+    float ground = (int(pc.options.y) & 2) != 0 ? texelFetch(ground_map, texel, 0).r : 1.0;
     if (r_px < 1.0 || fade <= 0.0) {
-        o_ao = ao_pack(1.0, depth);
+        o_ao = ao_pack(ground, depth);
         return;
     }
     const float bayer[16] = float[](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
@@ -181,7 +185,7 @@ void main() {
     radius = ao_kernel_radius(radius, r_px, -P.z, pc.projection.y, float(g_size.y));
     float bias = 0.002 * -P.z;
     float visibility;
-    if (pc.options.y > 0.0) {
+    if ((int(pc.options.y) & 1) != 0) {
         // The reference (the viewer's --ao-reference): every turn of the pattern at every pixel, from the full-size
         // depth alone; what the pattern and the post pass's 4 x 4 filter approximate.
         visibility = 0.0;
@@ -198,5 +202,5 @@ void main() {
         float sum = spiral(p, P, n, r_px, radius, bias, angle0, int(pc.options.x), int(pc.options.z));
         visibility = spiral_visibility(sum);
     }
-    o_ao = ao_pack(mix(1.0, visibility, fade), depth);
+    o_ao = ao_pack(mix(1.0, visibility, fade) * ground, depth);
 }
