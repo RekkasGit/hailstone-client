@@ -119,7 +119,7 @@ public:
     // (`down`) or let go on the body's own controls at the next pass, as the window's update_player takes a script's
     // keys. A tap (`tap`) is let go once the body has stepped with it down. Before the body stands in a zone, nothing.
     void movement_key(int command, bool down, bool tap);
-    // A movement key held on the body's controls (forward, back, a turn or strafe, autorun): a box mover, as /nav.
+    // A movement key held on the body's controls (forward, back, a turn or strafe, autorun), or a jump in progress.
     bool keys_held() const;
     // A new connection (after a camp to character select, say): its hooks are set again at the next zone-in.
     void reset();
@@ -207,6 +207,7 @@ private:
     struct KeyEvent {
         int command = 0;
         bool down = false;
+        bool tap = false;
     };
     std::vector<KeyEvent> key_events_, key_releases_;
     bool stepped_since_keys_ = true;

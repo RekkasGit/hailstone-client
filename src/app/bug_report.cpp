@@ -421,7 +421,7 @@ std::optional<SavedBugReport> save_bug_report(const BugReport& report, const fs:
     for (const fs::path& f : r.crash_files) {
         // <log's name>-crash.txt, also once marked reported (<log's name>-crash.reported.txt).
         std::string name = "crash/" + f.filename().string();
-        if (const std::size_t at = name.find(".reported."); at != std::string::npos) name.erase(at, 9);
+        if (name.ends_with(".reported.txt") || name.ends_with(".reported.dmp")) name.erase(name.size() - 13, 9);
         // A Windows minidump is binary: a changed length would break it, so it goes in as it is.
         const bool binary = lower(f.extension().string()) == ".dmp";
         if (auto text = read_file(f); text && !put(name, binary ? *text : clean(redact_crash_report(*text))))

@@ -327,13 +327,11 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
     // so the display shows it.
     for (auto& [text, color] : actions_->take_messages()) conn.show_chat(text, color);
     for (const auto& st : steps) run_step(conn, st, origin_s);
-    if (!steps.empty()) stepped_since_keys_ = true;
 }
 
 void BoxBody::movement_key(int command, bool down, bool tap) {
     if (!ready_) return; // (as the window's, whose zone_settling drops the key commands)
-    key_events_.push_back({command, down});
-    if (tap) key_releases_.push_back({command, false});
+    key_events_.push_back({command, down, tap});
 }
 
 void BoxBody::apply_movement_keys(net::GameConnection& conn) {
@@ -347,8 +345,11 @@ void BoxBody::apply_movement_keys(net::GameConnection& conn) {
     // As the window's update_player: the move and turn keys are ignored while the player is frozen (StandState 102)
     // or the interface locked (/safelock); a release while the server holds the body still lets go.
     const bool accept = conn.player_status().stand_state != net::kStandFreeze && !conn.interface_locked();
-    for (const auto& e : events)
-        (void)step_.movement.command(e.command, e.down, accept || (conn.server_frozen() && !e.down));
+    for (const auto& e : events) {
+        // A tap joins the releases only once its press has reached the controls.
+        if (step_.movement.command(e.command, e.down, accept || (conn.server_frozen() && !e.down)) && e.tap)
+            key_releases_.push_back({e.command, false});
+    }
     stepped_since_keys_ = false;
 }
 
@@ -356,8 +357,9 @@ bool BoxBody::keys_held() const {
     if (!ready_) return false;
     const auto& ctl = step_.movement.controller();
     const auto& k = ctl.held_keys();
+    // ProcessControls consumes jump_key; a standing jump then needs its crouch window on the box's own steps.
     return k.forward || k.backward || k.turn_left || k.turn_right || k.strafe_left || k.strafe_right ||
-           ctl.autorun() != 0;
+           ctl.autorun() != 0 || ctl.controls_state().jump_key != 0 || ctl.jump_pending();
 }
 
 void BoxBody::release_movement_keys() {
@@ -601,6 +603,7 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
     PlayerMovement::Frame frame =
         step_.movement.update(keys, step_.yaw, step_.pitch, static_cast<float>(st.elapsed_ms), now_ms, conn, regions,
                               step_.floor_offset, &world, ch, st.elapsed_ms);
+    stepped_since_keys_ = true;
     step_.melee_after(conn, *actions_, ch, melee, frame);
     step_.pitch = std::clamp(frame.pitch, -1.5f, 1.5f);
     const glm::vec3 feet_before = step_.feet;

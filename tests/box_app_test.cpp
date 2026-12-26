@@ -699,11 +699,74 @@ TEST_CASE("box: /keypress holds a movement key on the body (E3's /rtz), and take
     rig.step();
     CHECK_FALSE(rig.box.body().keys_held());
     CHECK_FALSE(rig.box.own_state().box_moves);
-    // A tap is let go once the body has stepped with it down.
+    // Drive the body's steps explicitly: a tap after a step must survive passes with no step of its own.
+    auto& body = rig.box.body();
+    core::StepClock::Step st{2000, 17};
+    const auto step = [&] {
+        body.update(conn, std::span(&st, 1), 0.0);
+        st.ms += st.elapsed_ms;
+    };
+    const auto no_step = [&] { body.update(conn, {}, 0.0); };
+    step();
     conn.send_command("/keypress strafe_left");
-    rig.step();
-    CHECK(rig.box.body().keys_held());
-    CHECK(rig.until([&] { return !rig.box.body().keys_held(); }, 1s));
+    no_step();
+    CHECK(body.keys_held());
+    no_step();
+    CHECK(body.keys_held());
+    step();
+    no_step();
+    CHECK_FALSE(body.keys_held());
+
+    // The previous tap's release and the next tap's press arrive in the same pass.
+    conn.send_command("/keypress strafe_left");
+    step();
+    conn.send_command("/keypress strafe_left");
+    no_step();
+    CHECK(body.keys_held());
+    no_step();
+    CHECK(body.keys_held());
+    step();
+    no_step();
+    CHECK_FALSE(body.keys_held());
+
+    // Two taps before a step, or a tap of an already held key, also let go after stepping.
+    conn.send_command("/keypress strafe_left");
+    no_step();
+    conn.send_command("/keypress strafe_left");
+    no_step();
+    CHECK(body.keys_held());
+    step();
+    no_step();
+    CHECK_FALSE(body.keys_held());
+    conn.send_command("/keypress strafe_left hold");
+    step();
+    conn.send_command("/keypress strafe_left");
+    no_step();
+    CHECK(body.keys_held());
+    step();
+    no_step();
+    CHECK_FALSE(body.keys_held());
+
+    // A jump takes the body even without a step due yet, and keeps it through the jump's crouch window.
+    m.player_moved = false;
+    m.body_resets = body.body_resets();
+    body.apply_motion(conn, m, std::chrono::steady_clock::now());
+    REQUIRE(body.display_drives());
+    const auto jump_resets = body.body_resets();
+    conn.send_command("/keypress jump");
+    no_step();
+    CHECK_FALSE(body.display_drives());
+    CHECK(body.body_resets() == jump_resets + 1);
+    CHECK(rig.box.own_state().box_moves);
+    step();
+    const auto& ctl = body.step().movement.controller();
+    REQUIRE(ctl.jump_pending());
+    for (int i = 0; i < 60 && body.keys_held(); ++i) step();
+    CHECK(ctl.jump_ended() != 0);
+    CHECK_FALSE(rig.box.own_state().box_moves);
+    m.body_resets = body.body_resets();
+    body.apply_motion(conn, m, std::chrono::steady_clock::now());
+    CHECK(body.display_drives());
 }
 
 TEST_CASE("box: a spell gem key from the display casts in the box, and the server's reply ends the cast") {
