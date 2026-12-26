@@ -40,6 +40,7 @@ bool has_files(const std::optional<std::filesystem::path>& dir) {
 } // namespace
 
 void ClientApp::start_token_login(bool named_server, const std::filesystem::path& eqhost) {
+    drop_login_scene();
     const ServerProfile* named = nullptr;
     if (named_server) {
         const auto id = ui::selected_profile_id(login_view_);
@@ -69,6 +70,7 @@ void ClientApp::start_token_login(bool named_server, const std::filesystem::path
 }
 
 void ClientApp::start_session_login() {
+    drop_login_scene();
     ServerProfile profile = ui::profile_from_view(login_view_);
     if (login_view_.selected < 0) profile.id.clear(); // a ticket's unsaved server (end_launcher_login_view): no id yet
     LoginLaunch renewed;
@@ -92,6 +94,7 @@ void ClientApp::start_session_login() {
 }
 
 void ClientApp::start_login() {
+    drop_login_scene();
     // This is a new, explicit interactive login; a launcher credential is never reused here.
     token_login_active_ = false;
     login_token_session_.clear(); // an explicit account/password login replaces any previous session identity
@@ -153,7 +156,11 @@ void ClientApp::play_character() {
     box_play_ = true;
     box_world_ = q.character.world;
     box_character_ = q.character.name;
+    play_world_missing_ = false;
+    play_refused_ = false;
+    const bool behind_loading = login_view_.plays_behind_loading(); // read first: the login may bring another interface
     start_login();
+    play_launching_ = behind_loading && login_ != nullptr;
 }
 
 void ClientApp::reload_saved_accounts() {
@@ -174,8 +181,14 @@ void ClientApp::note_listed_characters() {
         std::string classes;
         for (std::uint32_t id : c.classes)
             if (id) classes += (classes.empty() ? "" : "/") + game::stock_class_short_name(id);
-        list.push_back({c.name, char_view_.server_name, c.level, classes.empty() ? std::string("None") : classes});
-        signature += "|" + c.name + ":" + std::to_string(c.level) + ":" + list.back().classes;
+        std::string look;
+        for (const auto& e : conn_->characters())
+            if (e.name == c.name) {
+                look = look_text(look_of(e));
+                break;
+            }
+        list.push_back({c.name, char_view_.server_name, c.level, classes.empty() ? std::string("None") : classes, look});
+        signature += "|" + c.name + ":" + std::to_string(c.level) + ":" + list.back().classes + ":" + look;
     }
     if (signature == listed_characters_) return;
     listed_characters_ = std::move(signature);
@@ -322,6 +335,7 @@ void ClientApp::login_action(ui::LoginAction action) {
 }
 
 void ClientApp::apply_server_profile(const ServerProfile& profile) {
+    drop_login_scene();
     ui_selection_error_.clear(); // each explicit login/session attempt starts a new profile context
     server_profile_ = profile;
     // The server's assets folder over the asset folder (GameDir's overlay); a test login's has none.
@@ -483,6 +497,10 @@ void ClientApp::use_ui_pack(std::string_view id, bool force) {
     if (selected) ui_selected_ = selected->id;
     const ui::UiPack* pack = ui_pack_for_screen(selected);
     if (!pack || (!force && pack->id == ui_name_)) return;
+    if (pack->id != ui_name_) { // another interface does not know the scene's free area
+        login_view_.scene_area.reset();
+        login_view_.scene_interface = false;
+    }
     if (ui_api_ && pack->id != ui_name_) ui_api_->clear_layout_profile_undo();
     ui_name_ = pack->id;
     ui_host_.trusted_ui = ui::trusted_ui_pack(*pack);
@@ -684,6 +702,10 @@ void ClientApp::back_to_login(std::string message, bool is_error) {
     update_addon_policy_view();
     login_.reset();
     unload_zone();
+    drop_login_scene(); // gate gone; any login scene job or flags left by an outside unload
+    play_launching_ = false;
+    play_world_missing_ = false;
+    play_refused_ = false;
     leave_character();
     player_ready_ = false;
     screen_ = Screen::Login;
@@ -780,12 +802,17 @@ void ClientApp::update_login() {
         }
         server_view_.busy = false;
         // 6018 (failed attempts) after the login, or 6028 when Play picked a server for another locale.
-        if (!login_->notice().empty()) server_view_.status = {login_->notice(), login_->error_id() != 0};
+        if (!login_->notice().empty()) {
+            server_view_.status = {login_->notice(), login_->error_id() != 0};
+            if (login_->error_id() != 0) play_refused_ = true;
+        }
         screen_ = Screen::Servers;
         // A test login plays the first world at once (HAILSTONE_SERVER_SELECT=1 keeps the server select up: testing); a
         // box login the world played last on this server (the server select's quick connect), else the first.
-        if ((!opts_.auto_user.empty() || box_play_ || (token_login_active_ && !opts_.login_launch.world.empty())) &&
-            !auto_play_sent_ && !hailstone::core::env("SERVER_SELECT")) {
+        const bool auto_play = (!opts_.auto_user.empty() || box_play_ ||
+                                (token_login_active_ && !opts_.login_launch.world.empty())) &&
+                               !auto_play_sent_ && !hailstone::core::env("SERVER_SELECT");
+        if (auto_play) {
             const auto pick = auto_play_world(servers_, opts_.login_launch.world, box_world_,
                                               box_play_ ? config_.get_string(world_key("last_world")) : std::string{},
                                               box_play_);
@@ -797,10 +824,15 @@ void ClientApp::update_login() {
                 box_character_.clear();
                 opts_.auto_character.clear();
                 server_view_.status = {"The requested world is missing or ambiguous. Choose a world and character.", true};
+                play_world_missing_ = true;
                 break;
             }
             server_view_.busy = true;
             login_->request_play(world->id);
+        } else if (!auto_play_sent_ && play_launching_) {
+            // No world is asked for automatically (HAILSTONE_SERVER_SELECT): show the server select, not the loading
+            // screen, so the player can choose one.
+            play_launching_ = false;
         }
         break;
     }
@@ -1011,6 +1043,12 @@ void ClientApp::start_game(const net::WorldTicket& ticket) {
             if (ui::UiIni* ini = chat_ui_ini()) ini->put(section, key, value);
         });
     conn_->set_visible_chat_text([] { return chat_visible_text(); });
+    // On Windows nothing may still have the server files open when the connection checks them.
+    zone_ahead_.wait_ended();
+    login_scene_prep_.wait_ended();
+    play_launching_ = false;
+    play_world_missing_ = false;
+    play_refused_ = false;
     conn_->start(ticket);
     if (audio_) {
         // CEverQuest::StartNetworkGame: the login theme gives way to the character select one.

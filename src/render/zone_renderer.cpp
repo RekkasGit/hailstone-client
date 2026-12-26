@@ -360,7 +360,6 @@ void ZoneRenderer::upload(Prepared& p) {
     if (p.instances.empty()) p.instances.emplace_back();
     motions_ = std::move(p.motions);
     animations_ = std::move(p.animations);
-    animated_instances_ = p.animated_instances;
     animation_poses_.assign(animations_.size(), {});
     motion_rows_.clear();
     animated_frame_ = 0;

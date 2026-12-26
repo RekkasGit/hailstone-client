@@ -216,6 +216,10 @@
 #include "app/spell_particles.h"
 #include "app/zone_particles.h"
 #include "app/zone_ahead.h"
+#include "app/login_scene.h"
+#include "app/login_scene_reach.h"
+#include "app/character_look_model.h"
+#include "game/login_scene_camera.h"
 #include "app/zone_prepare.h"
 #include "app/switch_particles.h"
 #include "audio/audio_system.h"
@@ -408,6 +412,7 @@ public:
         // A fresh install with no saved server starts on the one the asset folder's eqhost.txt names.
         const std::filesystem::path eqhost = game_.find_base("eqhost.txt").value_or(std::filesystem::path());
         if (ui::load_login_settings(login_view_, config_, platform::servers_dir(), eqhost)) config_.save(config_path_);
+        login_view_.show_character = config_.get_bool("login.show_character", true);
         bool named_server = !opts_.server.empty() && ui::select_profile_named(login_view_, opts_.server);
         if (!opts_.server.empty() && !named_server)
             log::warn("--server {}: no saved server has this id or name", opts_.server);
@@ -1817,6 +1822,10 @@ private:
     // `gpu_reload`: the same zone again after a lost GPU device (recover_device): its weather, missiles in flight
     // and sounds go on, as they would have had the device not been lost.
     void load_zone(const std::string& short_name, bool gpu_reload = false);
+    // load_zone's two long parts, for the login screen's scene, which takes a frame for each: the zone with its
+    // renderers (zone_ is empty when it cannot be loaded), then the character models. False: the device was lost.
+    bool load_zone_scenery(const std::string& short_name, bool gpu_reload);
+    bool load_zone_actors(const std::string& short_name);
     void unload_zone(bool gpu_reload = false);
     // What a load of `zone` is made from now. On the main thread, with a device.
     ZoneInputs zone_inputs(const std::string& zone);
@@ -1856,9 +1865,36 @@ private:
     // EQCamera_User of game/char_select_camera.h. update_pre_game loads it, keeps the model on the character selected
     // or being made and steps the camera; pre_game_scene() says whether the frame draws it.
     void update_pre_game(float dt);
-    bool pre_game_scene() const { return pre_game_loaded_ && pre_game_world_ && (screen_ == Screen::Characters || screen_ == Screen::Create); }
+    bool pre_game_scene() const {
+        return pre_game_loaded_ && pre_game_world_ &&
+               (screen_ == Screen::Characters || screen_ == Screen::Create ||
+                (screen_ == Screen::Login && login_scene_shown_));
+    }
     std::uint32_t pre_game_hidden_id() const { return pre_game_hidden_ ? kModelPlayerId : 0; }
-    void load_pre_game_scene();
+    // The login screen's scene (app/client_app_login_scene.cpp): prepared and loaded through LoginSceneGate, dressed
+    // and framed for the picked character, dropped when the screen, the option or the server changes.
+    void update_login_scene();
+    void prepare_login_scene(const LoginSceneWish& wish);
+    void advance_login_scene_prepare();
+    LoginSceneRequest login_scene_request() const;
+    void take_login_scene_files(LoginSceneFiles files);
+    void load_login_scene();
+    void step_login_scene_load(const LoginSceneWish& wish);
+    void dress_login_scene(const SavedCharacter& character); // the picked row, when the model does not wear it yet
+    void drop_login_scene();
+    void update_login_camera();
+    std::shared_ptr<const assets::CharacterModel> login_scene_model();
+    // The zone candidates for display.select_scene, in order; read only when a scene is wanted.
+    std::vector<std::string> pre_game_scene_zones() const;
+    // Play from the login screen with the scene option on: the loading screen while the login runs (app/login_launch.h).
+    void update_play_launching();
+    void draw_play_loading_screen();
+    void load_pre_game_scene(const std::vector<std::string>& zones);
+    // Its parts after the zone: the light, fog and sky (false: the device was lost), and the model player's world.
+    bool set_pre_game_look();
+    void make_pre_game_world(std::shared_ptr<const game::HeightTables> heights);
+    // The loaded scene's flames and smoke as spheres the login camera keeps out of; fixed once per scene load.
+    void collect_login_scene_obstacles();
     void show_select_model();        // CCharacterListWnd::SelectCharacter's model (SetPlayerAppearanceFromPInfo)
     void sync_create_model();        // the client's own creation screen (no stock CharacterCreation): its choices
     void switch_model_player();      // CharSelect_SwitchPlayerModel's heights, floor and camera
@@ -2646,6 +2682,7 @@ private:
     std::filesystem::path picture_;
     Screen picture_screen_ = Screen::InGame;
     bool picture_behind_ = false; // picture_ goes beneath this frame's screen
+    bool redraw_screen_picture_ = false; // the login scene left after draw_ui: draw the picture again this frame
     std::mt19937 picture_rng_{std::random_device{}()};
     // The window's connection: its own login's, or (step 3d) an attached box's copy (BoxCopies::shown), shared with the
     // copy that feeds it; let go of before the copy goes back to the display's worker.
@@ -3382,6 +3419,36 @@ private:
     bool select_scene_changed_ = false;              // display.select_scene was: update_pre_game loads it
     bool pre_game_failed_ = false;                   // it did not load: not tried again until the next connection
     bool pre_game_hidden_ = true;                    // no character selected: the actor hidden (OnProcessFrame)
+    // The login screen's scene: its preparing thread and gate, what it owns, and the picked row's parsed look.
+    LoginScenePrep login_scene_prep_;
+    LoginSceneGate login_scene_gate_;
+    std::vector<std::string> login_scene_zones_; // the scene candidates of the current preparation
+    std::size_t login_scene_zone_ = 0;           // the candidate zone_ahead_ holds, or last failed
+    bool login_scene_zone_pending_ = false;      // the candidate still has to start on zone_ahead_
+    bool login_scene_prep_pending_ = false;      // login_scene_prep_ still has to start
+    std::optional<std::filesystem::path> login_scene_overlay_; // the picked server's assets folder
+    bool login_scene_preparing_ = false;         // between Prepare and Load/Drop
+    bool login_scene_zone_ahead_ = false;   // its scene is being prepared by zone_ahead_
+    bool login_scene_loaded_ = false;       // its scene zone is loaded
+    bool login_scene_shown_ = false;        // the gate says it is drawn behind the card
+    bool login_scene_loading_ = false;      // the zone load or unload is ours: the login music stays
+    // The gate's Load was handed out and not yet answered: what the next frame makes of it (step_login_scene_load).
+    enum class LoginSceneLoad : std::uint8_t { None, Zone, Actors, Look, Character };
+    LoginSceneLoad login_scene_load_ = LoginSceneLoad::None;
+    std::shared_ptr<const game::HeightTables> login_scene_heights_; // for the load's last step
+    float login_scene_load_ms_ = 0.0f, login_scene_load_worst_ms_ = 0.0f; // its steps on this thread: all, the longest
+    std::string login_scene_dressed_;       // the row and look the model shows ("" nothing yet)
+    int login_scene_look_row_ = -2;
+    std::string login_scene_look_text_;
+    std::optional<CharacterLook> login_scene_look_;
+    // The standing pose's reach, found only when the character, look or model changes.
+    std::optional<LoginSceneReach> login_scene_reach_;
+    std::string login_scene_reach_key_;
+    std::shared_ptr<const assets::CharacterModel> login_scene_reach_model_;
+    std::vector<game::SceneObstacle> login_scene_obstacles_; // the scene's flames and smoke (collect_login_scene_obstacles)
+    bool play_launching_ = false;           // Play with the option on: the loading screen stands in for the login screens
+    bool play_world_missing_ = false;       // Play's world was not on the login server's list
+    bool play_refused_ = false;             // the login server refused Play's world; its message waits
     game::UserCamera pre_game_camera_;
     double pre_game_step_ = 0.0;                     // the 50 ms camera step's clock
     float pre_game_saved_fov_ = 0.0f;                // the in-game camera's field of view, put back after

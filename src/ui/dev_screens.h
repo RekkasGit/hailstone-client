@@ -25,6 +25,7 @@
 #include "core/box_sets.h"
 #include "core/server_profile.h"
 #include "game/item_links.h"
+#include "game/login_scene_camera.h"
 #include "platform/credentials.h"
 #include "platform/gamepad.h"
 #include "ui/screen_pictures.h"
@@ -401,6 +402,21 @@ struct LoginView {
     BoxSetsView box; // the picked server's box sets
     // Whether a launch is running from this window (BoxLaunchView): a second one cannot start meanwhile.
     bool box_launching = false;
+    // The picked character's scene behind the card (login scene): the option, whether the scene is drawn now, whether
+    // the picked character has no saved look yet, and the area free of cards in 0..1 of the window (from the script).
+    bool show_character = false;  // login.show_character
+    bool scene = false;           // the picked character's scene is drawn behind the card
+    bool scene_note = false;      // the option is on, the picked character has no saved look
+    bool scene_side = false;      // the login card stands at the left: a character is picked and its scene shows, can come, or waits for its first login
+    std::optional<std::array<float, 4>> scene_area; // x0, y0, x1, y1 in 0..1 of the window: free of cards and air; from the script
+    // The interface up has the scene's place (it has called hs.LoginSet "sceneArea", an empty one too): one that never
+    // does shows no scene, and Play goes through its own screens.
+    bool scene_interface = false;
+    bool plays_behind_loading() const { return show_character && scene_interface; }
+    float scene_middle = 0.5f;      // x in 0..1 of the window where the body's middle stands (within scene_area)
+    float scene_min_distance = game::kSceneMinDistanceDefault; // closest camera distance, times character select's (1..4)
+    float scene_pitch = game::kScenePitchDefault;              // camera height and tilt in degrees (-30..10)
+    float scene_emitter_gap = game::kSceneEmitterGapDefault;   // free space around a flame or smoke emitter (0..10)
 };
 
 // Save, Delete (asked again first) and OpenAssets are for the picked server; picking another and New are done

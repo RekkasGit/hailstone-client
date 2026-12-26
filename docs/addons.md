@@ -829,8 +829,8 @@ A pack with nothing to hide leaves out `--pack-key` and ships its `.glb` files a
 
 A `kind scene` add-on installs a scene for character select and creation into `select-scenes/<name>/` in the data
 folder. It is then one of the choices of **Character select scene** in Options and under More options on the login
-screen (`display.select_scene`). Nothing of it runs. A Hailstone without this kind refuses the manifest, so give
-`min_client` the first release that has it.
+screen (`display.select_scene`). The picked one also shows on the login screen with `login.show_character` on. Nothing
+of it runs. A Hailstone without this kind refuses the manifest, so give `min_client` the first release that has it.
 
 #### What a scene package holds
 

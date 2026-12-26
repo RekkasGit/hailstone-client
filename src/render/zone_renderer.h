@@ -287,8 +287,6 @@ public:
     // The zone's animation clock (assets/object_animation.h), ms since the zone was loaded: the objects that play their
     // own animation are drawn where it has them at this time, from the next pass of the frame on.
     void set_animation_time(std::uint64_t ms) { animation_ms_ = ms; }
-    // How many placed parts move with their object's animation (drawn instanced, posed each frame).
-    std::size_t animated_parts() const { return animated_instances_; }
     // Whether what draw_shadow draws into the cover or water map (kCoverLayer, kWaterLayer) moves from frame to frame
     // in the map's view, from the last set_lighting: the plants' swaying parts, with wind.
     virtual bool map_moves(std::uint32_t layer) const;
@@ -377,7 +375,6 @@ private:
 
     // render/zone_build.h's predicates.
     static bool casts_shadow(const Draw& d) { return zone_casts_shadow(d); }
-    static bool casts_untextured(const Draw& d) { return zone_casts_untextured(d); }
     static bool casts_instanced_cover(const Draw& d) { return zone_casts_instanced_cover(d); }
     float lod_scale_ = 1.0f; // set_lod_scale
     // The camera's position the levels of detail are chosen by: the last begin_draw's (the shadow passes, drawn
@@ -388,7 +385,6 @@ private:
     virtual bool modern_lighting() const;
     static bool blends_background(const Draw& d) { return zone_blends_background(d); }
     static bool blended_ground(const Draw& d) { return zone_blended_ground(d); }
-    static bool sort_alpha(const Draw& d) { return zone_sort_alpha(d); }
 
     void upload(Prepared& prepared);
     void list_moving_casters();
@@ -475,8 +471,8 @@ private:
     float ground_limit_ = kGroundPixelError;
     void choose_ground_levels(const glm::vec3& eye, std::uint32_t height);
     std::vector<ZoneAlphaChunk> alpha_chunks_; // camera order, reused across frames
-    // The casts_untextured draws merged for the shadow passes, one chunk a cell (render/shadow_chunks.h): its chunks
-    // follow the draws' in chunks_, its indices the draws' in the index buffer. Only its chunk fields are set.
+    // The zone_casts_untextured draws merged for the shadow passes, one chunk a cell (render/shadow_chunks.h): its
+    // chunks follow the draws' in chunks_, its indices the draws' in the index buffer. Only its chunk fields are set.
     Draw solid_;
     // Records draw `d`'s chunks that `keep` (a predicate on a Chunk) passes, a run of neighbouring chunks in one
     // vkCmdDrawIndexed; `first` runs once before the first, so a draw with nothing to show sets up nothing.
@@ -525,7 +521,6 @@ private:
     std::vector<std::array<glm::vec4, 3>> motion_rows_;   // per motion, the rows last written (the next frame's past)
     std::array<Buffer, VkContext::kFramesInFlight> motion_slots_{};
     std::array<void*, VkContext::kFramesInFlight> motion_mapped_{};
-    std::size_t animated_instances_ = 0;
     std::uint64_t animation_ms_ = 0;
     std::uint64_t animated_frame_ = 0; // VkContext::frames_begun of the last animate_instances (0: none yet)
     Buffer index_buffer_;

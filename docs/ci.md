@@ -17,8 +17,8 @@ into `tools/checks.sh`, not into the workflow alone.
     under `plugins/nms/` (`retired_release_files()` in `src/app/update_install.cpp`).
   - `tools/gen_forwarding.py --check`: `src/net/forwarding_rof2.inc` is what `tools/data/forwarding_rof2.txt` gives,
     and that file decides every RoF2 opcode (a headless box's forwarding table, docs/research/headless-boxes.md).
-- `layers`: three debt checks, each with its list, and their Python tests (`tests/test_debt_checks.py`,
-  `tests/test_check_comment_paths.py`).
+- `layers`: four debt checks, each with its list, and their Python tests (`tests/test_debt_checks.py`,
+  `tests/test_check_comment_paths.py`, `tests/test_check_unused_functions.py`).
   - `tools/check_layers.py`: no source under `src/` includes a header from a higher row of the layers
     (docs/plan.md "Architecture"). Comments do not count. The upward includes made before the check are listed in
     `tools/data/layer_exceptions.txt`, `<file> <header>` per line. An include not listed fails, and so does a listed
@@ -33,6 +33,12 @@ into `tools/checks.sh`, not into the workflow alone.
     listed in `tools/data/external_paths.txt`, one per line (`folder/*` covers a folder). A line may be added only
     for a file of another project, never for one of ours: a dead reference of ours is fixed instead. A line that
     covers no dead reference fails, and so does a `folder/*` of a folder this repository has.
+  - `tools/check_unused_functions.py`: a function declared in a header under `src/` whose name appears nowhere else
+    in the code than its own declarations and definitions is unused. Unused functions are listed in
+    `tools/data/unused_functions.txt`, `<name> <header>` per line. A function not listed fails, and so does a listed
+    one that is used, gone or in another header: a line may be added only for a function kept on purpose (a rule of
+    the original client with no caller, something not wired up yet, or a call from another repository that builds on
+    this code). `--update` removes redundant lines and never adds one.
 - `wiki`: the documents the wiki is built from.
   - `tools/sync_wiki.py --check`. Every document of `docs/`, `CONTRIBUTING.md` and `server/README.md` has a wiki
     page, and no link points at a missing file (docs/wiki.md).

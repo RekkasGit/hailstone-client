@@ -154,10 +154,9 @@ public:
     // Starts a UI frame after Window::poll_events,
     // then issue ImGui calls, then render() inside the frame's rendering.
     void new_frame();
-    // A queued event or an interaction in progress wants a fresh screen UI (needs_refresh), and how much of it may
+    // A queued event or an interaction in progress wants a fresh screen UI (input_refresh), and how much of it may
     // change (detail::InputRefresh).
     detail::InputRefresh input_refresh(bool mouse_look, detail::InputReads* reads = nullptr) const;
-    bool needs_refresh(bool mouse_look) const { return input_refresh(mouse_look) != detail::InputRefresh::None; }
     // A text field has the keyboard (its caret blinks): a cached HUD paints every routine refresh meanwhile, though
     // nothing else changed (detail::idle_input_refresh).
     bool text_field_active() const;

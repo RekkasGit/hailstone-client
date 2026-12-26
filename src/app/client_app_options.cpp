@@ -337,6 +337,7 @@ void ClientApp::change_asset_folder_at_login() {
     if (screen_ != Screen::Login || login_ || conn_ || asset_source_ == AssetFolderSource::Override ||
         !asset_folder_pick_requested(config_))
         return;
+    drop_login_scene(); // the login scene's files are the old folder's
     log::info("asset folder: changing it ({} now)", game_.root().string());
     ui::AssetPickerView view;
     view.gamepad_enabled = gamepad_ && gamepad_->settings().enabled;
@@ -365,6 +366,7 @@ void ClientApp::change_asset_folder_at_login() {
 }
 
 bool ClientApp::switch_asset_folder(const std::filesystem::path& folder) {
+    drop_login_scene();
     // The folder is remembered only once the game runs with it: one that went away after it was checked (removed,
     // unmounted) leaves assets.path naming the folder in use.
     bool ok = true;
@@ -618,6 +620,7 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
         return n;
     }
     // Hailstone: the server's [qol] over the QoL tab's options (app/qol_policy.h): 0 while it turns one off.
+    if (o == "login_character") return login_view_.show_character ? 1 : 0;
     if (auto blocked = app::qol_blocked_option(server_rules(), o)) return *blocked ? 1 : 0;
     if (app::qol_allowed(server_rules(), o) == false) return 0;
     if (auto value = game::startup_option(config_, o)) return value;
@@ -830,6 +833,12 @@ void ClientApp::set_option_value(std::string_view o, int v) {
             return;
         }
         hsbox_actions_.emplace_back(ui::BoxLaunchAction::Focus, v);
+        return;
+    }
+    if (o == "login_character") {
+        login_view_.show_character = v != 0;
+        config_.set_bool("login.show_character", login_view_.show_character);
+        save_config_soon();
         return;
     }
     // A QoL option the server turns off keeps the player's choice for other servers; *_blocked cannot be set.

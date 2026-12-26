@@ -1952,7 +1952,8 @@ return `true` while nothing changed. Reading a view draws that screen in the cli
 | Function | Args → returns | What | Cap |
 |---|---|---|---|
 | LoginScreen | ([revision]) → view\|true\|nil | Login view: revision, busy, status, sessionTicketAvailable (no token value), servers, accounts, characters, gameFolders, addons{…} and more (the comment in src/app/lua_ui_pregame.cpp lists them) | self |
-| LoginSet | (field, value) → — | Edit a login field ("name", "host", "port", "username", "password", "ui", "remember", …) | self |
+| LoginSet | (field, value) → —; ("sceneArea" [, x0, y0, x1, y1, middleX, minDistance, pitch, emitterGap]) → — | Edit a login field ("name", "host", "port", "username", "password", "ui", "remember", …); "sceneArea" is the area free of cards and air for the character scene, in 0..1 of the window (without numbers: none), with optional middleX (0..1, within the area), minDistance (1..4, default 1.3), pitch (-30..10 degrees, default -4) and emitterGap (0..10 units, default 2) | self |
+| LoginCrest | () → texture, w, h\|nil | The Hailstone crest (`icons/hailstone-crest.png`); nil when missing or off the login screen | self |
 | LoginDo | (action [, arg [, value]]) → ok | Login buttons: "login", "resume_token" (consume a returned token for this endpoint), "quit", "play", "select", "save", "delete", update* and addon* actions, … | self |
 | ServerSelect | ([revision]) → {revision, busy, status, server, servers={{name, status, canJoin, favorite}}, selected, last, addonHint}\|true\|nil | Server select view | self |
 | ServerSelectDo | (action [, i]) → ok | "select", "play", "favorite" or "back" | self |

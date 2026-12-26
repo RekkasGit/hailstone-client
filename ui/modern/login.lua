@@ -3,7 +3,8 @@
 --   the top bar     Hailstone, the server played on (a list of the saved ones, Add a server, Manage servers), then
 --                   Box set, Add-ons (with what waits there), Settings, this build (the updater's word on it, What's
 --                   new) and Quit
---   the cards       the sign-in card (Setup, Characters or Account) in the middle of the screen, and a panel (Servers,
+--   the cards       the sign-in card (Setup, Characters or Account) in the middle of the screen, or at the left with a
+--                   character's scene behind it, and a panel (Servers,
 --                   Settings, Box set or Add-ons) beside it when one is open; a screen too narrow for both shows the
 --                   panel in the card's place:
 --                     Setup         the first start (view.firstStart: no login has gone through yet): the game
@@ -27,8 +28,11 @@
 -- the field again (status.kind). Everything the client's own screen (ui/dev_screens.cpp login_screen) offers is here.
 local API = hs.UI
 local P = dofile("lib/pregame.lua")
+local LS = dofile("lib/login_scene.lua")
 local T = P.T
 local C = T.color
+local NAME_FONT = T.font[LS.values.nameFont] or T.font.large
+local LINE_FONT = T.font[LS.values.lineFont] or T.font.normal
 local addons = dofile("lib/addons_screen.lua") -- the add-on manager's card (view.addons)
 
 local ENTER = ui.InputTextFlags.EnterReturnsTrue
@@ -303,16 +307,39 @@ local function boxRowFor(q)
   return nil
 end
 
-local function characterList(view, s)
+local cardWide = false    -- the sign-in card is drawn wide (LS.LOOK.cardWide, at the left) this frame: big letters, more rows
+local signInShift = 0     -- how far below the cards' top the sign-in card stands at the left: the list's room stays the same
+local listBelow = nil     -- height below the characters list on the wide card, measured last frame
+local lastQuick           -- the picked row drawn last frame, to scroll to a pick made with the arrow keys
+local arrowPick = false   -- the arrow keys picked a row: scroll it into view on the next frame
+local lastServer          -- the selected server drawn last frame, to scroll a newly picked row into view after a switch
+
+-- The character rows' metrics: row height, the height of a row with its spacing, and the fonts' line heights.
+local function listMetrics(s, wide)
   local _, lh = ui.CalcTextSize("Ag")
-  local rowH = lh * 2 + 14 * s
-  local shown = math.min(#view.characters, 6)
+  if not wide then
+    local rowH = lh * 2 + 14 * s
+    return { rowH = rowH, step = rowH + 4 * s, lh = lh }
+  end
+  local _, nameH = T.TextSize("Ag", NAME_FONT)
+  local _, lineH = T.TextSize("Ag", LINE_FONT)
+  local rowH = nameH + lineH + LS.values.rowSpace * s
+  return { rowH = rowH, step = rowH + 4 * s, lh = lh, nameH = nameH, lineH = lineH }
+end
+
+local function characterList(view, s, wide, rows, m)
+  local rowH = m.rowH
+  -- The picked row is scrolled into view when the screen opens and when the arrow keys pick another one, never on a
+  -- mouse click (which would move the list under the pointer); with Show character off nothing scrolls by itself.
+  local scrollPick = view.showCharacter and (arrowPick or lastQuick == nil)
   ui.PushStyleVar(ui.StyleVar.ItemSpacing, 8 * s, 4 * s)
-  ui.BeginChild("##quick", 0, shown * (rowH + 4 * s), false)
+  ui.BeginChild("##quick", 0, rows * m.step, false)
   for i, c in ipairs(view.characters) do
     ui.PushID(i)
     local clicked, double, x0, y0, x1 = P.Row("##row", view.quick == i, rowH, s)
+    if scrollPick and view.quick == i then ui.SetScrollHereY(0.5) end
     if clicked and view.quick ~= i then
+      arrowPick = false
       API.pregame.LoginSet("quick", i)
       st.focusPass = not c.passwordSaved
     end
@@ -327,27 +354,116 @@ local function characterList(view, s)
         c.passwordSaved and "\nDouble-click to play" or "\nNo saved password: type it below, then Play."))
     end
     local tx = x0 + 14 * s
-    T.Text(tx, y0 + 6 * s, c.name, C.text)
-    T.Text(tx, y0 + 7 * s + lh, characterLine(c), C.muted, T.font.small)
     local right = x1 - 10 * s
     local pill = boxI and "box" or not c.passwordSaved and "needs password" or c.last and "last played" or nil
-    if pill then
-      ui.PushFont(T.font.tiny)
-      local pw = ui.CalcTextSize(pill) + 12 * s
-      ui.PopFont()
-      P.Pill(right - pw, y0 + 7 * s, pill, c.passwordSaved and C.accent or C.gold, s)
+    if wide then
+      -- Wide card: one font step larger, the name clipped before the pill, the classes clipped before the account,
+      -- and the account at most 40% of the row's width.
+      local pillW, pillH = 0, 0
+      if pill then
+        ui.PushFont(T.font.tiny)
+        local tw, th = ui.CalcTextSize(pill)
+        ui.PopFont()
+        pillW, pillH = tw + 12 * s, th + 4 * s
+      end
+      local nameY = y0 + 8 * s
+      local nameW = math.max(1, right - (pill and pillW + 8 * s or 0) - tx)
+      T.Text(tx, nameY, T.Fit(c.name, nameW, NAME_FONT), C.text, NAME_FONT)
+      local lineY = nameY + m.nameH + 4 * s
+      local acc = T.Fit(c.account, 0.40 * (x1 - x0), LINE_FONT)
+      local accW = T.TextSize(acc, LINE_FONT)
+      local clipRight = math.max(tx + 1, right - accW - 6 * s)
+      ui.PushClipRect(tx, lineY, clipRight, lineY + m.lineH + 2, true)
+      local x = tx
+      if view.showCharacter then
+        if c.level > 0 then x = x + T.Text(x, lineY, "Level " .. c.level .. " ", C.muted, LINE_FONT) end
+        local parts = {}
+        for part in (c.classes or ""):gmatch("[^/]+") do parts[#parts + 1] = part end
+        local ids = c.classIds or {}
+        if #parts > 0 and #ids == #parts then
+          for j, part in ipairs(parts) do
+            if j > 1 then x = x + T.Text(x, lineY, "/", C.muted, LINE_FONT) end
+            x = x + T.Text(x, lineY, part, T.ClassColor(ids[j]) or C.muted, LINE_FONT)
+          end
+        else
+          x = x + T.Text(x, lineY, c.classes or "", C.muted, LINE_FONT)
+        end
+        if c.world ~= "" then T.Text(x, lineY, "  \194\183  " .. c.world, C.muted, LINE_FONT) end
+      else
+        T.Text(tx, lineY, characterLine(c), C.muted, LINE_FONT)
+      end
+      ui.PopClipRect()
+      if pill then
+        P.Pill(right - pillW, nameY + math.max(0, (m.nameH - pillH) / 2), pill,
+          c.passwordSaved and C.accent or C.gold, s)
+      end
+      T.Text(right, lineY, acc, C.faint, LINE_FONT, "right")
+    else
+      T.Text(tx, y0 + 6 * s, c.name, C.text)
+      local lineY = y0 + 7 * s + m.lh
+      if view.showCharacter then
+        -- Like charselect.lua's details: the level muted, each class in its class colour, then the world; long lines
+        -- are clipped before the account (which stays at the right as before).
+        local accW = T.TextSize(c.account, T.font.small)
+        local _, th = T.TextSize("Ag", T.font.small)
+        local clipRight = math.max(tx + 1, right - accW - 6 * s)
+        ui.PushClipRect(tx, lineY, clipRight, lineY + th + 2, true)
+        local x = tx
+        if c.level > 0 then x = x + T.Text(x, lineY, "Level " .. c.level .. " ", C.muted, T.font.small) end
+        local parts = {}
+        for part in (c.classes or ""):gmatch("[^/]+") do parts[#parts + 1] = part end
+        local ids = c.classIds or {}
+        if #parts > 0 and #ids == #parts then
+          for j, part in ipairs(parts) do
+            if j > 1 then x = x + T.Text(x, lineY, "/", C.muted, T.font.small) end
+            x = x + T.Text(x, lineY, part, T.ClassColor(ids[j]) or C.muted, T.font.small)
+          end
+        else
+          x = x + T.Text(x, lineY, c.classes or "", C.muted, T.font.small)
+        end
+        if c.world ~= "" then T.Text(x, lineY, "  \194\183  " .. c.world, C.muted, T.font.small) end
+        ui.PopClipRect()
+      else
+        T.Text(tx, lineY, characterLine(c), C.muted, T.font.small)
+      end
+      if pill then
+        ui.PushFont(T.font.tiny)
+        local pw = ui.CalcTextSize(pill) + 12 * s
+        ui.PopFont()
+        P.Pill(right - pw, y0 + 7 * s, pill, c.passwordSaved and C.accent or C.gold, s)
+      end
+      T.Text(right, y0 + 7 * s + m.lh, c.account, C.faint, T.font.small, "right")
     end
-    T.Text(right, y0 + 7 * s + lh, c.account, C.faint, T.font.small, "right")
     ui.PopID()
   end
   ui.EndChild()
   ui.PopStyleVar()
+  lastQuick = view.quick
+  arrowPick = false
 end
 
 local function charactersCard(view, s, bh)
+  local wide = cardWide
   P.Title("Welcome back", serverName(view), s)
   ui.BeginDisabled(view.busy)
-  characterList(view, s)
+  local m = listMetrics(s, wide)
+  local _, listTop = ui.GetCursorScreenPos()
+  local rows
+  if wide then
+    local io = ui.GetIO()
+    local contentBottom = io.height - 16 * s - 16 * s + signInShift
+    local below = listBelow
+    if not below then
+      -- First wide frame: an estimate from the password label and field, the button, the status and the link.
+      local fieldH = m.lh + 10 * s
+      below = 2 * s + m.lh + fieldH + 4 * s + bh * 1.2 + m.lh + bh + 2 * s + m.lh + 42 * s
+    end
+    rows = LS.ListRows(#view.characters, math.max(0, contentBottom - listTop - below), m.step)
+  else
+    rows = math.min(#view.characters, 6)
+  end
+  characterList(view, s, wide, rows, m)
+  local listEnd = listTop + rows * m.step
   local q = view.characters[view.quick]
   local submit = false
   -- A character its box plays is attached to (the launch's Attach), never logged in here: no password, and the button
@@ -362,6 +478,12 @@ local function charactersCard(view, s, bh)
     end
     ui.SetNextItemWidth(-1)
     submit = field(view, "##pass", "password", "Password", ui.InputTextFlags.Password)
+  elseif wide then
+    -- Reserve the password field's lines even when it is not shown, so picking another row does not change the
+    -- list's room and height.
+    ui.Dummy(0, 2 * s)
+    ui.Dummy(0, m.lh)
+    ui.Dummy(0, m.lh + 10 * s)
   end
   ui.Dummy(0, 4 * s)
   local canPlay, label
@@ -382,8 +504,14 @@ local function charactersCard(view, s, bh)
   if not io.typing and ui.IsWindowFocused() then
     if ui.IsKeyPressed(ui.Key.Enter) then submit = true end
     local n = #view.characters
-    if n > 0 and ui.IsKeyPressed(ui.Key.DownArrow) then API.pregame.LoginSet("quick", view.quick % n + 1) end
-    if n > 0 and ui.IsKeyPressed(ui.Key.UpArrow) then API.pregame.LoginSet("quick", (view.quick - 2) % n + 1) end
+    if n > 0 and ui.IsKeyPressed(ui.Key.DownArrow) then
+      arrowPick = true
+      API.pregame.LoginSet("quick", view.quick % n + 1)
+    end
+    if n > 0 and ui.IsKeyPressed(ui.Key.UpArrow) then
+      arrowPick = true
+      API.pregame.LoginSet("quick", (view.quick - 2) % n + 1)
+    end
   end
   if submit and canPlay then
     if boxI then API.pregame.BoxLaunchDo("focus", boxI) else API.pregame.LoginDo("play") end
@@ -399,6 +527,10 @@ local function charactersCard(view, s, bh)
   end
   P.Tip("Type a username and password, then pick the world and the character")
   ui.EndDisabled()
+  if wide then
+    local _, _, _, endY = ui.GetItemRect()
+    listBelow = math.max(0, endY - listEnd)
+  end
 end
 
 local function accountCard(view, s, bh, appearing)
@@ -930,8 +1062,9 @@ local function animationPack(s)
   end)
 end
 
--- The scene behind character select (hs.Option "select_scene", display.select_scene; the Options window's row too):
--- Hailstone's, the original game's, then each scene of Hailstone's select-scenes/ (scene add-ons, the player's own).
+-- The scene behind character select, character creation and the login screen (hs.Option "select_scene",
+-- display.select_scene; the Options window's row too): Hailstone's, the original game's, then each scene of
+-- Hailstone's select-scenes/ (scene add-ons, the player's own).
 local function selectScene(s)
   local scene = API.settings.Option("select_scene")
   if scene == nil then return end
@@ -943,7 +1076,7 @@ local function selectScene(s)
       end
       ui.EndCombo()
     end
-    P.Tip("The scene behind character select and creation. Install more from Add-ons.")
+    P.Tip("The scene behind character select and creation, and your character on the login screen. Install more from Add-ons.")
   end)
 end
 
@@ -984,13 +1117,23 @@ end
 local function settingsCard(view, s, bh)
   P.Title("Settings", "This computer's, for every server", s)
   ui.BeginDisabled(view.busy)
-  if beginDetails("##settings", s, 84) then
+  if beginDetails("##settings", s, 104) then
     detail("Music", s, function()
       local v, changed = ui.Checkbox("##music", view.music)
       if changed then API.pregame.LoginSet("music", v) end
       ui.SameLine()
       P.Faint("On the login, server and character screens")
     end)
+    local loginCharacter = API.settings.Option("login_character")
+    if loginCharacter ~= nil then
+      detail("Show character", s, function()
+        local on, changed = ui.Checkbox("##login_character", loginCharacter ~= 0)
+        if changed then API.settings.SetOption("login_character", on and 1 or 0) end
+        ui.PushTextWrapPos(0)
+        P.Faint("Shows your picked character here. Takes extra loading time and power")
+        ui.PopTextWrapPos()
+      end)
+    end
     if not view.transient then
       detail("Interface", s, function()
         interfaceCombo(view)
@@ -2081,6 +2224,7 @@ end
 -- As the screen appears: the setup on a first start, else the characters when there are any, else the account form.
 local function appear(view)
   st.panel = nil
+  lastQuick, arrowPick = nil, false -- (a new appearance scrolls the picked row into view again)
   st.setup = view.firstStart and { step = 1 } or nil
   st.mode = #view.characters > 0 and "characters" or "account"
   -- A box set playing (back from a box shown, or after a launch from this window): its Playing tab, not the login.
@@ -2126,6 +2270,39 @@ local function appear(view)
   end
 end
 
+-- The crest (with the scene) or the note (the option is on, the picked character has no saved look), in a transparent
+-- window without input behind the cards.
+local NOTE_TEXT = "Log in once to see this character here"
+
+local function drawSceneLayer(view, io, s, rects)
+  local flags = ui.WindowFlags.NoDecoration | ui.WindowFlags.NoBackground | ui.WindowFlags.NoInputs
+      | ui.WindowFlags.NoMove | ui.WindowFlags.NoSavedSettings | ui.WindowFlags.NoFocusOnAppearing
+      | ui.WindowFlags.NoScrollWithMouse | ui.WindowFlags.NoBringToFrontOnFocus
+  ui.SetNextWindowPos(0, 0, ui.Cond.Always)
+  ui.SetNextWindowSize(io.width, io.height, ui.Cond.Always)
+  ui.PushStyleVar(ui.StyleVar.WindowPadding, 0, 0)
+  ui.PushStyleVar(ui.StyleVar.WindowBorderSize, 0)
+  ui.PushStyleVar(ui.StyleVar.WindowMinSize, 1, 1)
+  if ui.Begin("###modern.pregame.login.scene", nil, flags) then
+    if view.scene then
+      local tex = API.pregame.LoginCrest()
+      local r = tex and LS.Crest(io, s, rects) or nil
+      if r then ui.DrawImage(tex, r.x0, r.y0, r.x1, r.y1, 0, 0, 1, 1) end
+    elseif view.sceneNote then
+      local tw, th = T.TextSize(NOTE_TEXT, T.font.small)
+      local padX, padY = 12 * s, 6 * s
+      local r = LS.Note(io, s, tw + 2 * padX, th + 2 * padY, rects)
+      if r then
+        local bg = C.window
+        ui.DrawRectFilled(r.x0, r.y0, r.x1, r.y1, bg[1], bg[2], bg[3], 0.90, 6 * s)
+        T.Text(r.x0 + padX, r.y0 + padY, NOTE_TEXT, C.text, T.font.small)
+      end
+    end
+  end
+  ui.PopStyleVar(3)
+  ui.End()
+end
+
 ui.window("Login", function()
   local view = API.pregame.LoginScreen(held and held.revision)
   if view == true then view = held else held = view end
@@ -2133,6 +2310,10 @@ ui.window("Login", function()
   if not view then
     st.frame = -10
     return
+  end
+  if view.selected ~= lastServer then
+    lastServer = view.selected
+    lastQuick, arrowPick = nil, false
   end
   if frame - st.frame > 1 then appear(view) end
   st.frame = frame
@@ -2152,32 +2333,82 @@ ui.window("Login", function()
   local _, barH = P.Size(BAR.key, 0, 48 * s)
   local top = margin + barH + gap
   local room = io.width - 2 * margin
+  local rects = { { x0 = margin, y0 = margin, x1 = io.width - margin, y1 = margin + barH } }
   if not view.addons.open and view.addons.pendingNotice ~= "" then
     local w = math.min(ADDON_NOTICE.w * s, room)
-    drawCard(ADDON_NOTICE, view, s, bh, io.width - margin - w, top, w, nil, ADDON_NOTICE_OPTS)
+    local nx, ny = io.width - margin - w, top
+    drawCard(ADDON_NOTICE, view, s, bh, nx, ny, w, nil, ADDON_NOTICE_OPTS)
     local _, noticeH = P.Size(ADDON_NOTICE.key, w, 62 * s)
+    rects[#rects + 1] = { x0 = nx, y0 = ny, x1 = nx + w, y1 = ny + noticeH }
     top = top + noticeH + gap
   end
 
   -- The sign-in card, with the add-ons or a panel beside it when the screen is wide enough for both (each may give up
-  -- a little of its width for that); a narrower screen shows the add-ons or the panel in the card's place.
+  -- a little of its width for that); a narrower screen shows the add-ons or the panel in the card's place. When the
+  -- card stands at the left (view.sceneSide: a character is picked and its scene shows, can come, or waits for its
+  -- first login) the panel stands beside it, as in the mockup; otherwise the cards are centred as before.
   local panel = view.addons.open and CARDS.addons or CARDS[st.panel]
   local maxH = function(y) return math.max(1, io.height - margin - y) end
-  local fit = panel and room / ((SIGN_IN.w + panel.w) * s + gap) or 0
+  -- The sign-in card's width when at the left, and whether it stands there: not during the first-start setup, and
+  -- only when the free place beside it exists.
+  local leftW = LS.CardWidth(io, s, SIGN_IN.w, top)
+  local atLeft = view.sceneSide and not st.setup and LS.Area(io, s, leftW, top) ~= nil
+  local signInW = atLeft and leftW or SIGN_IN.w
+  cardWide = atLeft and leftW > SIGN_IN.w
+  local fit = panel and room / ((signInW + panel.w) * s + gap) or 0
+  local placed = {}
+  signInShift = 0
   if panel and fit >= 0.85 then
     fit = math.min(1, fit)
-    local w1, w2 = SIGN_IN.w * s * fit, panel.w * s * fit
+    local w1, w2 = signInW * s * fit, panel.w * s * fit
     local _, h1 = P.Size(SIGN_IN.key, w1, 420 * s)
     local _, h2 = P.Size(panel.key, w2, 420 * s)
-    local x = (io.width - w1 - gap - w2) / 2
-    local y = math.max(top, (io.height - math.max(h1, h2)) / 2)
-    drawCard(SIGN_IN, view, s, bh, x, y, w1, maxH(y))
-    drawCard(panel, view, s, bh, x + w1 + gap, y, w2, maxH(y))
+    if atLeft then
+      local sy = LS.CardY(io, top, h1)
+      placed[#placed + 1] = { card = SIGN_IN, x = margin, y = sy, w = w1, h = h1 }
+      placed[#placed + 1] = { card = panel, x = margin + w1 + gap, y = top, w = w2, h = h2 }
+      signInShift = math.floor(sy) - math.floor(top)
+    else
+      local x = (io.width - w1 - gap - w2) / 2
+      local y = math.max(top, (io.height - math.max(h1, h2)) / 2)
+      placed[#placed + 1] = { card = SIGN_IN, x = x, y = y, w = w1, h = h1 }
+      placed[#placed + 1] = { card = panel, x = x + w1 + gap, y = y, w = w2, h = h2 }
+    end
   else
     local c = panel or SIGN_IN
-    local w = math.max(1, math.min(c.w * s, room))
+    local cw = c == SIGN_IN and signInW or c.w
+    local w = math.max(1, math.min(cw * s, room))
     local _, h = P.Size(c.key, w, 420 * s)
-    local y = math.max(top, (io.height - h) / 2)
-    drawCard(c, view, s, bh, (io.width - w) / 2, y, w, maxH(y))
+    local x, y
+    if atLeft then
+      x, y = margin, top
+      if c == SIGN_IN then
+        y = LS.CardY(io, top, h)
+        signInShift = math.floor(y) - math.floor(top)
+      end
+    else
+      x = (io.width - w) / 2
+      y = math.max(top, (io.height - h) / 2)
+    end
+    placed[#placed + 1] = { card = c, x = x, y = y, w = w, h = h }
   end
+  for _, p in ipairs(placed) do
+    rects[#rects + 1] = { x0 = p.x, y0 = p.y, x1 = p.x + p.w, y1 = p.y + p.h }
+  end
+
+  -- The place the scene may use: the sign-in card's left-hand place (with the width it would get there, even while
+  -- the card is still centred), every frame while the option is on (also before the scene is there, so it can load).
+  -- Not in the first-start setup.
+  if view.showCharacter and not st.setup then
+    local scene = LS.Scene(io, s, leftW, top)
+    if scene then
+      API.pregame.LoginSet("sceneArea", scene.x0, scene.y0, scene.x1, scene.y1, scene.middleX,
+        LS.values.minDistance, LS.values.pitch, scene.emitterGap)
+    else
+      API.pregame.LoginSet("sceneArea")
+    end
+  end
+  if view.scene or view.sceneNote then drawSceneLayer(view, io, s, rects) end
+
+  for _, p in ipairs(placed) do drawCard(p.card, view, s, bh, p.x, p.y, p.w, maxH(p.y)) end
 end)

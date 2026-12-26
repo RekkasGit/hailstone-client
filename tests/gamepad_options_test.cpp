@@ -468,8 +468,10 @@ TEST_CASE("UI packs (gamepad): the login screen forgets a saved account after a 
         ui::select_profile(login, 0);
         login.game_folders = {{"/games/rof2", false, true}};
         s.host.login = &login;
+        login.show_character = true;
         REQUIRE(luaL_dostring(s.lua.state(), "ui.SetSetting('test.login', 'account')") == LUA_OK);
         s.frames(3);
+        CHECK_FALSE(login.plays_behind_loading()); // this pack shows no character scene: Play keeps its screens
         REQUIRE(luaL_dostring(s.lua.state(), kHooks) == LUA_OK);
         auto run = [&](const std::string& code) {
             REQUIRE(luaL_dostring(s.lua.state(), code.c_str()) == LUA_OK);

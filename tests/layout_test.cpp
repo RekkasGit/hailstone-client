@@ -524,6 +524,19 @@ TEST_CASE("Layout: a server's overlay over the asset folder") {
     GameDir both(base, over);
     CHECK(both.from_overlay("newzone.s3d"));
 
+    // an overlay set on a copy (another thread's) is taken with its filter, also when the base was read again since
+    copy.set_overlay_filter([](std::string_view name) { return name == "newzone.s3d"; });
+    copy.set_overlay(over);
+    GameDir taker(base);
+    write(base / "added.txt", "added");
+    taker.rescan();
+    taker.take_overlay(copy);
+    CHECK(taker.overlay() == over);
+    CHECK(taker.from_overlay("newzone.s3d"));
+    CHECK(text(taker.read("spells_us.txt")) == "base spells");
+    CHECK(taker.exists("added.txt"));
+    CHECK_FALSE(copy.exists("added.txt"));
+
     CHECK_THROWS(GameDir(tmp.path / "missing"));
 }
 

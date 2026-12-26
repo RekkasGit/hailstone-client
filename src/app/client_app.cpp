@@ -427,7 +427,7 @@ int ClientApp::run() {
             paint_in.close_top_window = ui_host_.close_top_window;
             paint_in.replay_stale = lua_ui_ && lua_ui_->replay_stale();
             HudPaintReason reason = hud_paint_reason(paint_in);
-            // The input last: needs_refresh looks for the hovered window, which the other reasons make moot.
+            // The input last: input_refresh looks for the hovered window, which the other reasons make moot.
             if (reason == HudPaintReason::Deadline) {
                 const auto input = ui_.input_refresh(mouse_look_.active, &input_reads);
                 paint_in.input = pad_changed || input != ui::detail::InputRefresh::None;
@@ -709,6 +709,14 @@ int ClientApp::run() {
             finish_wait();
             ui_.end_frame_without_render();
             continue;
+        }
+        if (redraw_screen_picture_) {
+            if (draw_hud) {
+                update_screen_picture();
+                draw_screen_picture_behind();
+            } else {
+                redraw_screen_picture_ = false;
+            }
         }
         const bool pre_game = pre_game_scene();
         lap.mark("pre-game", "sky hour, environment");
