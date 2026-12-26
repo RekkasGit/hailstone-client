@@ -19,6 +19,7 @@
 #include "core/path_utf8.h"
 #include "core/profile.h"
 #include "platform/process.h"
+#include "render/contact_sun.h"
 #include "render/debug_labels.h"
 #include "render/descriptor_limits.h"
 #include "render/device_build.h"
@@ -147,7 +148,7 @@ struct PostPush {
     glm::vec4 depth{0.0f};
     glm::vec4 grade{0.0f, 1.0f, 1.0f, 0.0f}; // brightness, contrast, gamma; w: the bloom's share (0 none)
     glm::vec4 sun{0.0f};       // the shafts: the sun's UV, strength (0 none)
-    glm::vec4 sun_color{0.0f}; // their light, linear
+    glm::vec4 sun_color{0.0f}; // their light, linear; w: the contact shadows' sun (render/contact_sun.h)
     glm::vec4 offset{0.0f};    // the scene's place on the image (xy, pixels): gl_FragCoord - offset is its texel
     glm::vec4 mood{1.0f};      // the colour grade (set_color_grade): rgb the tint before the tonemap, w saturation
     glm::uvec4 zone_effects{0}; // packed strengths and tint of the zone effects
@@ -194,6 +195,7 @@ struct PrepPush {
     // View depth terms x, y (as PostPush::depth); z: unused, pushed 0; w: 0 off, 1 full, 2 half-size AO.
     glm::vec4 depth{0.0f};
     glm::vec4 jitter{0.0f};    // xy: this frame's jitter in NDC
+    // sun x: the contact shadows' sun (render/contact_sun.h); w: 1 with world light.
     glm::vec4 offset{0.0f}, sun{0.0f};
 };
 static_assert(sizeof(PrepPush) <= 128);
@@ -3302,6 +3304,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         push.sun_color = glm::vec4(shafts->color, 0.0f);
     }
     if (taken && scene_options_.quality.world_light) push.sun.w = 1.0f;
+    if (taken && scene_options_.quality.indirect) push.sun_color.w = pack_contact_sun(taken->to_sun);
     // The temporal upscaler: temporal_prep.frag applies the AO and writes the motion at the scene's size,
     // taa_resolve.frag accumulates that into this frame's history at the view's, and the post pass below reads the
     // history in the scene's place (post_taa_sets_), at the view's size.
@@ -3323,7 +3326,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         // z: the draws' own motion and the reactive mask were drawn (scene_motion()); else those bindings hold float_stand_in_.
         if (taken && scene_options_.quality.indirect) {
             prep.offset = glm::vec4(taken->far_plane, static_cast<float>(push.frame % 8), push.offset.z, push.offset.w);
-            prep.sun = push.sun;
+            prep.sun = glm::vec4(push.sun_color.w, 0.0f, 0.0f, push.sun.w);
         }
         prep.jitter = glm::vec4(jitter_ndc_, object_motion_.image ? 1.0f : 0.0f,
                                 taken && scene_options_.quality.world_light ? 1.0f : 0.0f);

@@ -1018,6 +1018,11 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::uniqu
             const float haze_per_unit = frame_lighting.haze.x;
             ao_view.fade_end =
                 render::ao_fade_end(haze_per_unit > 0.0f ? 1.0f / haze_per_unit : 0.0f, draw_view.far_plane);
+            if (fog_frame.sky) {
+                render::Daylight sun = render::daylight(sky_hour, true, moon_phase, blood_moon);
+                render::apply_storm(sun, weather_look.storm);
+                if (sun.light != glm::vec3(0.0f)) ao_view.to_sun = glm::mat3(camera.view()) * sun.to_sun;
+            }
             vk.set_ao_view(ao_view);
             if (zone_renderer->horizon_build() != zone_fog_build) {
                 zone_fog_build = zone_renderer->horizon_build();

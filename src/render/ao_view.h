@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include <glm/glm.hpp>
+
 namespace hailstone::render {
 
 // The view the screen-space AO reconstructs positions with: FlyCamera's projection terms, and the AO's reach.
@@ -14,6 +16,7 @@ struct AoView {
     // The view depth where the AO's fade in the distance ends; it starts at half (shaders/ao_kernel.glsl
     // ao_far_fade). As it stands, none.
     float fade_end = 2.0e9f;
+    glm::vec3 to_sun{0.0f}; // towards the sun or moon for the contact shadows, view space; zero: none
 };
 
 // The furthest the fade ends, in view units: beyond it the AO's bias has mostly faded it out anyway.

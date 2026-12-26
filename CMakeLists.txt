@@ -1874,6 +1874,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/ao_half_test.cpp
     tests/ao_share_test.cpp
     tests/ao_kernel_test.cpp
+    tests/contact_sun_test.cpp
     tests/shadows_test.cpp
     tests/sun_shadow_need_test.cpp
     tests/actor_animate_test.cpp

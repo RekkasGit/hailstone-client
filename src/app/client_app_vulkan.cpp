@@ -375,6 +375,12 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         // The AO fades out by the haze's length, where there is haze.
         const float haze_per_unit = frame_lighting_.haze.x;
         ao_view.fade_end = render::ao_fade_end(haze_per_unit > 0.0f ? 1.0f / haze_per_unit : 0.0f, lit.far_plane);
+        // The contact shadows' light: the sun or moon where it has a sky to stand in.
+        if (outdoor && input.show_sky) {
+            render::Daylight sun = render::daylight(sky_hour, true, moon_phase_, blood_moon_);
+            render::apply_storm(sun, weather_look_.storm);
+            if (sun.light != glm::vec3(0.0f)) ao_view.to_sun = glm::mat3(camera_.view()) * sun.to_sun;
+        }
         vk_.set_ao_view(ao_view);
         // The zone's fog field, made again when the land was built anew (a new zone) or went.
         auto build = zone_renderer_ ? zone_renderer_->horizon_build() : nullptr;
