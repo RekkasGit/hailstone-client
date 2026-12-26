@@ -2267,7 +2267,7 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
             if (plate_pipeline_) list()->SetGraphicsRootDescriptorTable(10, depth.sample);
         };
         const auto done = [&] {
-            if (plates && depth_state != sampled) transition(list(), depth.image.Get(), sampled, depth_state);
+            if (plates && depth_state != sampled) transition(this->list(), depth.image.Get(), sampled, depth_state);
             plate_pipeline_ = nullptr;
         };
         bind_depth();

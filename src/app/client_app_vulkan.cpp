@@ -27,7 +27,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
     const float brightness = input.brightness, haze_scale = input.haze_scale;
     glm::vec4 horizon_haze(0.0f); // the sky's blend into the haze (render::SkyFrame)
     std::optional<render::ZoneFogView> zone_fog; // the fog past the zone's edge this frame (render/zone_fog.h)
-    // The last of Prepare after Wait (PerfUi::mark adds up): recording starts here.
+    // The last of Prepare after Begin frame (PerfUi::mark adds up): recording starts here.
     perf_ui_.mark(FramePhase::Prepare);
     if (!in_game && automation_) automation_->world_unavailable();
     const bool scene = in_game || pre_game; // the world drawn: the zone, or character select's scene
@@ -237,7 +237,12 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                 if (zone_renderer_) {
                     zone_renderer_->update_ray_light(*f, lighting);
                     zone_renderer_->set_lighting(lighting);
-                    zone_renderer_->share_light_grid(*f);
+                    if (vk_.caps().tile_memory && lighting.params.z >= 8) {
+                        const auto light_view = render::jittered(plain_proj, vk_.projection_jitter()) * camera_.view();
+                        zone_renderer_->share_light_grid(*f, &light_view);
+                    } else {
+                        zone_renderer_->share_light_grid(*f);
+                    }
                     zone_renderer_->set_depth_prepass(vk_.scene_options().depth_prepass);
                     zone_renderer_->set_light_force(zone_light_force_);
                     zone_renderer_->set_lod_scale(static_cast<float>(tree_detail_) / 100.0f);
@@ -337,6 +342,9 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         }
         vk_.gpu_mark(*f, "sky prepare (clouds)"); // as the zone viewer's
     };
+    // The same jittered view drives reflections, the water snapshot and the scene's draws.
+    const glm::mat4 proj = render::jittered(plain_proj, vk_.projection_jitter());
+    const glm::mat4 vp = proj * camera_.view();
     const auto prepare_reflection = [&] {
         // The temporal upscaler follows the plain camera (render/temporal.h); begin_scene hands it to the scene's
         // shaders for their own motion, so it is given first.
@@ -353,13 +361,25 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                                                     frame_lighting_, water_height, std::min(lit.far_plane, 1500.0f),
                                                     render::kParticleGlow);
             };
-            zone_renderer_->prepare_reflection(*f, render::jittered(plain_proj, vk_.projection_jitter()) * camera_.view(),
+            zone_renderer_->prepare_reflection(*f, vp,
                                                camera_.position, sky_drawn ? sky_renderer_->cloud_shade() : VkDescriptorImageInfo{},
                                                actor_renderer_.get(), world_objects_ ? world_objects_->renderer() : nullptr,
                                                fires_in_mirror);
         }
     };
+    // Before the scene begins: where the ground can paint the rings itself, it does.
+    bool rings = false;
+    const bool world_decals = world_decal_renderer_ && automation_ && !automation_->world_decals().empty();
     const auto begin = [&] {
+        if (scene) {
+            rings = collect_target_rings(in_game, t) && target_ring_renderer_;
+            if (rings && modern && !world_decals && ground_paints_rings(vk_)) rings = false;
+            const bool distant = in_game && modern && outdoor && horizon_hills_ &&
+                                 (!sky_renderer_ || sky_renderer_->has_atmosphere());
+            if (zone_renderer_) zone_renderer_->set_distant(distant);
+            if (flora_renderer_) flora_renderer_->set_distant(distant);
+            f->depth_only_snapshot = modern && (!zone_renderer_ || !zone_renderer_->water_in_view(vp));
+        }
         rec.begin_frame(*f, scene && parallel_record_);
         // The loading screen's backdrop is black (ui::loading_overlay's too, while the zone settles behind it).
         vk_.begin_scene(*f, screen_ == Screen::Loading ? glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)
@@ -408,16 +428,11 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
     if (scene && modern && outdoor && input.show_sky) {
         render::Daylight sun = render::daylight(sky_hour, true, moon_phase_, blood_moon_);
         render::apply_storm(sun, weather_look_.storm);
-        glm::mat4 vp = camera_.projection(width, height, lit.far_plane) * camera_.view();
-        render::SunShafts shafts = render::sun_shafts_for(vp, sun.to_sun, sun.light * 0.35f);
+        render::SunShafts shafts = render::sun_shafts_for(plain_vp, sun.to_sun, sun.light * 0.35f);
         shafts.strength *= 1.0f - weather_look_.storm;
         vk_.set_sun_shafts(shafts);
     }
     if (scene) {
-        // The view as picking, the name plates and the map overlay take it; the scene is drawn through it moved by
-        // the temporal upscaler's jitter (none without it), which follows the plain one (render/temporal.h).
-        glm::mat4 proj = render::jittered(plain_proj, vk_.projection_jitter());
-        glm::mat4 vp = proj * camera_.view();
         // Each draw is a job of the scene recorder, in a lane by what it touches (render/scene_recorder.h): a
         // renderer's own draws in its lane; the characters, the spawn boxes and the markers, which ask the
         // character renderer's caches, in one. Nothing they read changes before rec.flush.
@@ -445,13 +460,6 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         const auto scene_pass = [&](const render::FrameInfo& fr, const char* name) {
             if (!rec.active()) vk_.gpu_pass(fr, name);
         };
-        // The land round an outdoor zone (render/horizon.h), under an open sky or none (not the planes' and
-        // Luclin's painted skies). Set before the first draw is queued: a queued draw runs at rec.flush and reads
-        // the zone renderer's state then.
-        const bool distant = in_game && modern && outdoor && horizon_hills_ &&
-                             (!sky_renderer_ || sky_renderer_->has_atmosphere());
-        if (zone_renderer_) zone_renderer_->set_distant(distant);
-        if (flora_renderer_) flora_renderer_->set_distant(distant);
         const auto draw_background = [&] {
             const char* const section = rec.active() ? "sky queued" : "sky";
             lap.begin(section);
@@ -474,7 +482,6 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         const bool blends_background = zone_renderer_ && zone_renderer_->opaque_blends_background();
         const bool background_after_prepass =
             prepass && zone_renderer_ && zone_renderer_->background_after_prepass();
-        const bool world_decals = world_decal_renderer_ && automation_ && !automation_->world_decals().empty();
         const bool silhouette = actor_renderer_ && in_game && iso() && iso_silhouette_;
         // Over the depth pre-pass the zone is coloured after the opaque objects, characters and spawn boxes:
         // where they cover it, its equal test fails and it is not shaded (ZoneRenderer::colour_after_opaque). Not
@@ -499,7 +506,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         };
         // Worker jobs may still refer to these after the pass that queued them has returned.
         const std::unordered_set<std::uint32_t>* modelled = nullptr;
-        bool world_triangles = false, rings = false, spline_lines = false;
+        bool world_triangles = false, spline_lines = false;
         const render::SceneLighting* particle_lighting = modern ? &frame_lighting_ : nullptr;
         const auto depth = [&] {
             if (zone_renderer_) {
@@ -533,8 +540,10 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
                 }
                 if (clouds_after_depth && sky_renderer_->clouds_waiting()) {
                     rec.flush(*f);
-                    vk_.after_zone_depth(
-                        *f, [&](VkDescriptorImageInfo scene_depth) { sky_renderer_->march_clouds(*f, scene_depth); });
+                    vk_.after_zone_depth(*f, [&](VkDescriptorImageInfo scene_depth) {
+                        if (f->split_stats) f->split_stats->mark(render::SceneSplits::Clouds);
+                        sky_renderer_->march_clouds(*f, scene_depth);
+                    });
                 }
             }
         };
@@ -551,12 +560,15 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
             lap.mark(section);
             scene_mark(*f, "objects");
             world_triangles = in_game && record_world_geometry(vp);
-            rings = in_game && ui_.visible() && target_ring_renderer_ &&
-                               (target_rings_shown() || iso_marker_shown() || (iso() && iso_hover_.shown));
             // Copy opaque world depth before characters or particles can become decal receivers.
             if (world_decals || rings) {
                 rec.flush(*f);
-                if (vk_.begin_depth_projectors(*f) && world_decals)
+                const bool copied = vk_.begin_depth_projectors(*f);
+                if (copied && f->split_stats) {
+                    if (rings) f->split_stats->mark(render::SceneSplits::Ring);
+                    if (world_decals) f->split_stats->mark(render::SceneSplits::Decal);
+                }
+                if (copied && world_decals)
                     rec.add(*f, world_decal_renderer_.get(), [&](const render::FrameInfo& fr) {
                         const auto& decals = automation_->world_decals();
                         for (std::size_t i = 0; i < decals.size(); ++i)
@@ -609,20 +621,45 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
         const auto markers = [&] {
             // Project onto the world snapshot, testing against the live depth including actors and spawn boxes.
             // Water and particles need their own, later snapshot. Blended character parts then cover the ring.
-            if (rings) {
+            if (rings)
                 rec.add(*f, actors_lane, [&](const render::FrameInfo& fr) {
-                    draw_target_ring(fr, vp, lit.far_plane, modern, t);
+                    draw_target_ring(fr, vp, lit.far_plane, modern);
                 });
-            } else if (in_game && ui_.visible()) {
-                ring_target_ = 0;
-                ring_last_seconds_ = t;
-            }
         };
         const auto snapshot = [&] {
             lap.begin("scene record (opaque)");
             rec.flush(*f); // the opaque world, before its copies are taken
             lap.mark("scene record (opaque)");
-            vk_.begin_translucent(*f, zone_renderer_ && zone_renderer_->water_in_view(vp));
+            // What reads the copies: water, the flames, the particles and the spells' bolts.
+            const bool merged = modern && vk_.draws_tile_part(render::tile_part::kMergedPasses);
+            if (merged || (modern && f->split_stats)) {
+                using Split = render::SceneSplits;
+                bool needed = false;
+                // During measurement keep all reasons. Otherwise stop testing at the first reader as usual.
+                const auto reader = [&](Split::Reason reason, auto test) {
+                    if ((!needed || f->split_stats) && test()) {
+                        needed = true;
+                        if (f->split_stats) f->split_stats->mark(reason);
+                    }
+                };
+                reader(Split::Water, [&] { return !f->depth_only_snapshot; });
+                reader(Split::Motes, [&] { return !(frame_lighting_.detail.y <= 0.5f); });
+                reader(Split::Fire, [&] {
+                    return fire_renderer_ && render::any_fire_in_view(frame_fire_list_, vp, camera_.position,
+                                                                       std::min(lit.far_plane, 1500.0f));
+                });
+                reader(Split::Particles, [&] {
+                    return (zone_particles_ && zone_particles_->in_view(vp)) ||
+                           (switch_particles_ && in_game && switch_particles_->in_view(vp));
+                });
+                reader(Split::Bolts, [&] { return spell_bolts_ && in_game && spell_bolts_->shows(); });
+                reader(Split::Particles, [&] {
+                    return (actor_emitters_ && actor_emitters_->in_view(vp)) || (actor_glows_ && actor_glows_->in_view(vp)) ||
+                           (spell_particles_ && in_game && spell_particles_->in_view(vp));
+                });
+                if (merged) f->snapshot_unread = !needed;
+            }
+            vk_.begin_translucent(*f);
         };
         const auto foliage = [&] {
             if (rec.active()) lap.begin("flora queued"); // (drawn at once, it has the renderer's own "flora draw")

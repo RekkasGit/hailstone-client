@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <string>
 
+#include <SDL3/SDL_metal.h>
 #include <SDL3/SDL_video.h>
 #include <SDL3/SDL_vulkan.h>
 
@@ -18,7 +19,9 @@ std::vector<const char*> required_instance_extensions() {
 }
 
 VulkanWindowView::VulkanWindowView(const Window& window) noexcept
-    : window_(window.sdl_window()), use_sdl_loader_(window.uses_bundled_vulkan()) {}
+    : window_(window.sdl_window()),
+      metal_layer_(window.metal_view() ? SDL_Metal_GetLayer(window.metal_view()) : nullptr),
+      use_sdl_loader_(window.uses_bundled_vulkan()) {}
 
 void VulkanWindowView::framebuffer_size(std::uint32_t& width, std::uint32_t& height) const {
     int w = 0, h = 0;
@@ -28,6 +31,12 @@ void VulkanWindowView::framebuffer_size(std::uint32_t& width, std::uint32_t& hei
 }
 
 bool VulkanWindowView::minimized() const { return (SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) != 0; }
+bool VulkanWindowView::hidden() const { return (SDL_GetWindowFlags(window_) & SDL_WINDOW_HIDDEN) != 0; }
+
+float VulkanWindowView::refresh_rate() const {
+    const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
+    return m && m->refresh_rate > 0.0f ? m->refresh_rate : 0.0f;
+}
 
 VkSurfaceKHR VulkanWindowView::create_surface(VkInstance instance) const {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
