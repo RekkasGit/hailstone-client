@@ -238,10 +238,15 @@ WindowGeometry Window::geometry() const {
     return g;
 }
 
-void Window::show() {
-    if (!window_ || (SDL_GetWindowFlags(window_) & SDL_WINDOW_HIDDEN) == 0) return;
-    SDL_ShowWindow(window_);
+bool Window::show() {
+    if (!window_) return false;
+    if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_HIDDEN) == 0) return true;
+    if (!SDL_ShowWindow(window_)) {
+        log::warn("window: could not show it: {}", SDL_GetError());
+        return false;
+    }
     SDL_SyncWindow(window_);
+    return true;
 }
 
 void Window::set_geometry(const WindowGeometry& g) {

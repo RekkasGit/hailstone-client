@@ -11,11 +11,14 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "app/login_scene.h"
 #include "core/asset_folder_choice.h"
 #include "core/character_look.h"
+#include "core/pack_seal.h"
 #include "ui/dev_screens.h"
 
 namespace hailstone {
@@ -32,6 +35,22 @@ namespace app {
 
 struct ClientOptions;
 
+struct LoginAssetSettings {
+    std::filesystem::path textures;
+    std::vector<std::filesystem::path> animations;
+    std::vector<std::pair<std::filesystem::path, PackKey>> keys;
+    bool material_maps = true;
+    bool mesh_tangents = true;
+    int armor_filter = -1;
+    std::vector<std::pair<std::string, std::string>> extension_settings;
+    bool operator==(const LoginAssetSettings&) const = default;
+};
+
+LoginAssetSettings login_asset_settings(const Config& config, const AddonSwitches& addons, const ClientOptions& opts);
+void apply_login_asset_settings(const Config& config, const LoginAssetSettings& settings, bool reuse_textures);
+bool animation_pack_switched_off(const std::filesystem::path& folder, const AddonSwitches& addons);
+void apply_login_animation_packs(const LoginAssetSettings& settings);
+
 struct EarlyLoginStart {
     using Clock = std::chrono::steady_clock;
     bool asset_folder_resolved = false;
@@ -41,6 +60,7 @@ struct EarlyLoginStart {
     bool named_server = false;
     std::filesystem::path eqhost;
     bool early_prepared = false; // the first preparation is running in the prep handed to early_login_start
+    std::optional<LoginAssetSettings> asset_settings;
     bool hold = false;           // create the window hidden and hold its first visible frame for the scene
     ui::LoginView login_view;
     std::vector<std::string> scene_zones;
@@ -51,6 +71,12 @@ struct EarlyLoginStart {
     std::string server;
     std::string scene;
 };
+
+// The saved look text is kept separately from the live selection.
+inline bool login_early_job_matches(const EarlyLoginStart& early, const LoginSceneWish& wish, std::string_view look) {
+    return early.early_prepared && wish.has_look && early.server == wish.server && early.scene == wish.scene &&
+           early.look_text == look;
+}
 
 // The process start clock: log times and the hold's timeout count from it.
 void note_process_start(std::chrono::steady_clock::time_point when);

@@ -626,6 +626,8 @@ int ClientApp::run() {
         // A plugin's timed request is met by this paint: cleared before any callback runs, so what a callback asks
         // for its next draw is kept (core/ui_revision.h refresh_done).
         if (draw_hud) core::ui_revision::refresh_done(paint_at);
+        // Whether the interface this frame shows was painted with the login scene behind it: a cached one keeps its own.
+        if (draw_hud) login_scene_in_ui_ = screen_ == Screen::Login && login_scene_shown_ && ui_.visible();
         if (draw_hud && ui_.visible()) draw_ui(perf_ui_.real_fps(), ability);
         lap.mark("draw_ui", "hs host update");
         // UiHost's state (its connection, the session) every frame, whether or not a Lua UI draws: the stock
@@ -1051,7 +1053,7 @@ int ClientApp::run() {
             login_first_frame_logged_ = true;
             const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - process_start()).count();
             log::info("login screen: first frame presented after {} ms (character scene: {})", elapsed,
-                      login_scene_shown_ ? "yes" : "no");
+                      login_scene_complete(login_scene_in_ui_, login_scene_shown_) ? "yes" : "no");
         }
         perf_ui_.set_outcome(*outcome);
         perf_ui_.mark(FramePhase::Present);

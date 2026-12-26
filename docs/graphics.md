@@ -2882,8 +2882,9 @@ card. The camera (`game/login_scene_camera.h`) frames the whole model within the
   it overlaps that start-up work; the launch's first preparation needs no free area and skips the 0.25 s wait, while
   a later server, scene or option change keeps it.
 - The first visible frame of a normal start waits for the scene: the window is made hidden and shown with the first
-  complete login frame (picture, card and scene), at most 1.25 s after the process starts. The hold releases at once
-  when the scene is drawn or fails, the option is off or the character has no saved look, it is the first-start setup
+  complete login frame, at most 1.25 s after the process starts: the one after the scene is first drawn, whose
+  interface was painted with the scene shown, so the login picture is already gone. The hold releases at once when the
+  scene fails, the option is off or the character has no saved look, it is the first-start setup
   or a test/box start, the login screen is left, or the device is lost; an interface pack that never gives a free
   area (Gamepad) has no scene, so its hold ends at the timeout. Test runs with `--frames` or `--screenshot` do not
   hold. The log gives the archive split (`character archives: open ...`, `index ...`, `appearance data`), the

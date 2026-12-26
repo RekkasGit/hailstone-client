@@ -1652,11 +1652,10 @@ public:
             login_scene_zone_pending_ = false;
             login_scene_prep_pending_ = false;
             login_scene_overlay_ = std::move(login_startup_.overlay);
-            login_scene_preparing_ = true;
             login_scene_early_job_ = true;
             login_scene_first_prepare_ = true;
             login_scene_look_row_ = login_startup_.look_row;
-            login_scene_look_text_ = std::move(login_startup_.look_text);
+            login_scene_look_text_ = login_startup_.look_text;
             login_scene_look_ = login_startup_.look;
         }
     }
@@ -1958,7 +1957,7 @@ private:
     // The login screen's scene (app/client_app_login_scene.cpp): prepared and loaded through LoginSceneGate, dressed
     // and framed for the picked character, dropped when the screen, the option or the server changes.
     void update_login_scene();
-    void update_login_hold(const LoginSceneWish& wish, bool scene_shown);
+    void update_login_hold(const LoginSceneWish& wish);
     void release_login_hold(LoginHoldRelease why);
     void prepare_login_scene(const LoginSceneWish& wish);
     void advance_login_scene_prepare();
@@ -3551,6 +3550,7 @@ private:
     bool login_scene_zone_ahead_ = false;   // its scene is being prepared by zone_ahead_
     bool login_scene_loaded_ = false;       // its scene zone is loaded
     bool login_scene_shown_ = false;        // the gate says it is drawn behind the card
+    bool login_scene_in_ui_ = false;        // the interface last painted was painted with it shown
     bool login_scene_loading_ = false;      // the zone load or unload is ours: the login music stays
     // The gate's Load was handed out and not yet answered: what the next frame makes of it (step_login_scene_load).
     enum class LoginSceneLoad : std::uint8_t { None, Zone, Actors, Look, Character };

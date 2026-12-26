@@ -549,8 +549,12 @@ TEST_CASE("login hold gate: holds only for a normal start and releases on every 
         app::LoginHoldGate gate;
         CHECK(gate.holding(normal(), 0.0));
         auto shown = normal();
-        shown.scene_shown = true;
-        CHECK_FALSE(gate.holding(shown, 0.1));
+        shown.scene_shown = app::login_scene_complete(false, true);
+        CHECK(gate.holding(shown, 0.1)); // the picture was still over the scene
+        shown.scene_shown = app::login_scene_complete(true, false);
+        CHECK(gate.holding(shown, 0.2)); // the scene went again
+        shown.scene_shown = app::login_scene_complete(true, true);
+        CHECK_FALSE(gate.holding(shown, 0.3));
         CHECK(gate.release() == app::LoginHoldRelease::SceneShown);
     }
     {

@@ -13,11 +13,15 @@
 #include "app/character_look_model.h"
 #include "app/client_app.h"
 #include "app/shared_memory_options.h"
+#include "assets/animation_packs.h"
 #include "assets/client_scene.h"
+#include "assets/mesh_tangents.h"
+#include "assets/texture_overrides.h"
 #include "core/addon_switch.h"
 #include "core/ascii_case.h"
 #include "core/asset_folder.h"
 #include "core/config.h"
+#include "core/extensions.h"
 #include "core/game_dir.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
@@ -106,6 +110,48 @@ LoginSceneRequest login_scene_request_for(const GameDir& game, const std::option
     if (filter >= 0) in.armor_filter = static_cast<std::uint32_t>(filter) & static_cast<std::uint32_t>(game::kNewArmorAllBits);
     in.objects = objects;
     return in;
+}
+
+bool animation_pack_switched_off(const std::filesystem::path& folder, const AddonSwitches& addons) {
+    const auto packs = platform::animations_dir().lexically_normal();
+    return folder.parent_path().lexically_normal() == packs &&
+           addons.off(AddonKind::Animation, path_utf8(folder.filename()));
+}
+
+LoginAssetSettings login_asset_settings(const Config& config, const AddonSwitches& addons, const ClientOptions& opts) {
+    LoginAssetSettings settings;
+    settings.textures = assets::texture_folder_setting(config.get_string("display.texture_folder", ""),
+                                                      platform::textures_dir());
+    settings.animations = assets::animation_pack_setting(config.get_string("display.animation_packs", ""),
+                                                         platform::animations_dir());
+    std::erase_if(settings.animations, [&](const auto& f) { return animation_pack_switched_off(f, addons); });
+    settings.keys = installed_animation_pack_keys(platform::data_dir());
+    settings.material_maps = config.get_bool("display.material_maps", true);
+    settings.mesh_tangents = config.get_bool("display.mesh_tangents", true);
+    settings.armor_filter = config.get_int("display.hero_forge_filter", -1);
+    // Extensions may read any setting, including the run's display overrides.
+    if (!extensions::names().empty()) {
+        for (const auto& [key, value] : config.entries())
+            settings.extension_settings.emplace_back(key, config.get_string(key, value));
+        for (const auto& setting : opts.display_settings)
+            settings.extension_settings.emplace_back(setting.first, config.get_string(setting.first, ""));
+        std::sort(settings.extension_settings.begin(), settings.extension_settings.end());
+    }
+    return settings;
+}
+
+void apply_login_animation_packs(const LoginAssetSettings& settings) {
+    assets::set_animation_packs(settings.animations);
+    assets::set_animation_pack_keys(settings.keys);
+}
+
+void apply_login_asset_settings(const Config& config, const LoginAssetSettings& settings, bool reuse_textures) {
+    if (reuse_textures) assets::texture_overrides().use_folder(settings.textures);
+    else assets::texture_overrides().set_folder(settings.textures);
+    assets::texture_overrides().set_material_maps(settings.material_maps);
+    apply_login_animation_packs(settings);
+    assets::set_mesh_tangents_enabled(settings.mesh_tangents);
+    extensions::configure(config);
 }
 
 EarlyLoginStart early_login_start(const ClientOptions& opts, Config& config, const std::filesystem::path& config_path,
@@ -199,6 +245,9 @@ EarlyLoginStart early_login_start(const ClientOptions& opts, Config& config, con
         out.scene_zones = login_scene_zones(config, addons);
         if (!out.server.empty()) out.overlay = profile_assets_dir(out.server, out.login_view.servers_dir);
         try {
+            auto settings = login_asset_settings(config, addons, opts);
+            apply_login_asset_settings(config, settings, false);
+            out.asset_settings = std::move(settings);
             const LoginSceneRequest request =
                 login_scene_request_for(game, out.overlay, out.scene_zones, out.look, config, true, nullptr);
             if (prep.start(request)) out.early_prepared = true;

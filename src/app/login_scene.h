@@ -144,6 +144,10 @@ inline constexpr bool login_hold_start(bool normal_start, bool option_on, bool h
     return normal_start && option_on && has_look && !setup;
 }
 
+// Whether a frame shows the scene: drawn, and under an interface painted with the scene shown. The frame the scene
+// first stands in still has the login picture over it.
+inline constexpr bool login_scene_complete(bool in_ui, bool shown) { return in_ui && shown; }
+
 struct LoginHoldWish {
     bool normal_start = false;
     bool option_on = false;

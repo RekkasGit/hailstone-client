@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include "app/display_flags.h"
+#include "app/login_startup.h"
 #include "app/window_desc.h"
 
 using namespace hailstone;
@@ -58,6 +59,28 @@ TEST_CASE("window_desc: a held first login frame starts hidden") {
     CHECK_FALSE(app::window_desc(o, &c).hidden);
     CHECK(app::window_desc(o, &c, true).hidden);
     CHECK(app::window_desc(o, &c, true).width == 1920);
+}
+
+TEST_CASE("login scene: an early preparation belongs to its server, scene and look") {
+    app::EarlyLoginStart early;
+    early.early_prepared = true;
+    early.server = "server";
+    early.scene = "scene";
+    early.look_text = "look";
+    app::LoginSceneWish wish;
+    wish.has_look = true;
+    wish.server = early.server;
+    wish.scene = early.scene;
+    CHECK(app::login_early_job_matches(early, wish, "look"));
+    CHECK_FALSE(app::login_early_job_matches(early, wish, "another look"));
+    wish.server = "another server";
+    CHECK_FALSE(app::login_early_job_matches(early, wish, "look"));
+    wish.server = early.server;
+    wish.scene = "another scene";
+    CHECK_FALSE(app::login_early_job_matches(early, wish, "look"));
+    wish.scene = early.scene;
+    wish.has_look = false;
+    CHECK_FALSE(app::login_early_job_matches(early, wish, "look"));
 }
 
 TEST_CASE("display flags: the client takes them as its display settings") {
