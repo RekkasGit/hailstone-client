@@ -232,6 +232,7 @@ std::int32_t ParticleSystem::create(const SpellEmitterRequest& r) {
     e.point = r.actor != 0 ? r.bone_point : -1;
     e.point_only = r.point_only;
     e.server_effect = r.server_effect;
+    e.own_pet = r.own_pet;
     e.origin = r.position;
     e.scale = r.scale;
     e.shape_scale = r.shape_scale;

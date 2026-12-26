@@ -173,3 +173,73 @@ TEST_CASE("Spell fill budget: keeps move over time, group by effect and drop uns
     CHECK(fresh.keep(0) == doctest::Approx(1.0f));
     CHECK_FALSE(fresh.cuts());
 }
+
+TEST_CASE("Spell fill budget: a pet's marked emitter keeps its effect whole") {
+    auto emitter = [](std::uint32_t caster, bool own_pet) {
+        game::Emitter e;
+        e.key = game::EmitterKey::spell(caster, 7);
+        e.own_pet = own_pet;
+        return e;
+    };
+    auto step = [](SpellFillBudget& budget, const std::vector<game::Emitter>& emitters,
+                   const std::vector<std::uint32_t>& shown, const std::vector<float>& fill, double seconds) {
+        const SpellFill f{true, 5, seconds};
+        budget.step(f, std::span<const game::Emitter>(emitters), std::span<const std::uint32_t>(shown),
+                    std::span<const float>(fill));
+    };
+
+    // A marked caster and an unmarked one: the marked one stays whole, the other gets the budget.
+    {
+        const std::vector<game::Emitter> emitters{emitter(6, true), emitter(8, false)};
+        const std::vector<std::uint32_t> shown{1, 1};
+        const std::vector<float> fill{300.0f, 20.0f};
+        SpellFillBudget budget;
+        step(budget, emitters, shown, fill, 0.0);
+        CHECK(budget.keep(0) == doctest::Approx(1.0f));
+        CHECK(budget.keep(1) == doctest::Approx(0.5f));
+        CHECK(budget.cuts());
+    }
+    // Two marked casters and an unmarked one.
+    {
+        const std::vector<game::Emitter> emitters{emitter(6, true), emitter(7, true), emitter(8, false)};
+        const std::vector<std::uint32_t> shown{1, 1, 1};
+        const std::vector<float> fill{150.0f, 150.0f, 20.0f};
+        SpellFillBudget budget;
+        step(budget, emitters, shown, fill, 0.0);
+        CHECK(budget.keep(0) == doctest::Approx(1.0f));
+        CHECK(budget.keep(1) == doctest::Approx(1.0f));
+        CHECK(budget.keep(2) == doctest::Approx(0.5f));
+    }
+    // One effect of caster 6 with one marked and one unmarked emitter: the effect is own as a whole.
+    {
+        const std::vector<game::Emitter> emitters{emitter(6, true), emitter(6, false)};
+        const std::vector<std::uint32_t> shown{1, 1};
+        const std::vector<float> fill{150.0f, 150.0f};
+        SpellFillBudget budget;
+        step(budget, emitters, shown, fill, 0.0);
+        CHECK(budget.keep(0) == doctest::Approx(1.0f));
+        CHECK(budget.keep(1) == doctest::Approx(1.0f));
+        CHECK_FALSE(budget.cuts());
+    }
+    // The marked emitter goes: the unmarked one steps down at most half in 0.15 s, no jump.
+    {
+        const std::vector<game::Emitter> two{emitter(6, true), emitter(6, false)};
+        const std::vector<std::uint32_t> shown_two{1, 1};
+        const std::vector<float> fill_two{150.0f, 150.0f};
+        SpellFillBudget budget;
+        step(budget, two, shown_two, fill_two, 0.0);
+        CHECK(budget.keep(0) == doctest::Approx(1.0f));
+        CHECK(budget.keep(1) == doctest::Approx(1.0f));
+        const std::vector<game::Emitter> one{emitter(6, false)};
+        const std::vector<std::uint32_t> shown_one{1};
+        const std::vector<float> fill_one{300.0f};
+        step(budget, one, shown_one, fill_one, 0.0);
+        CHECK(budget.keep(0) == doctest::Approx(1.0f));
+        step(budget, one, shown_one, fill_one, 0.15);
+        CHECK(budget.keep(0) == doctest::Approx(0.5f));
+        step(budget, one, shown_one, fill_one, 0.30);
+        CHECK(budget.keep(0) == doctest::Approx(0.25f));
+        step(budget, one, shown_one, fill_one, 0.45);
+        CHECK(budget.keep(0) == doctest::Approx(0.13333f));
+    }
+}

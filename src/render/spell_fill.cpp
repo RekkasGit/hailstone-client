@@ -142,21 +142,23 @@ void SpellFillBudget::step(const SpellFill& f, std::span<const game::Emitter> em
     groups_.clear();
     for (std::size_t i = 0; i < entries_.size();) {
         const std::uint64_t group = entries_[i].group;
+        const std::uint32_t caster = static_cast<std::uint32_t>(group >> 32);
+        bool own = f.player != 0 && caster == f.player;
         float sum = 0.0f;
         std::size_t j = i;
         while (j < entries_.size() && entries_[j].group == group) {
             const std::size_t ei = entries_[j].emitter;
             if (ei < fill.size()) sum += fill[ei];
+            if (ei < emitters.size() && emitters[ei].own_pet) own = true;
             ++j;
         }
-        groups_.push_back({group, sum, 1.0f, 1.0f});
+        groups_.push_back({group, sum, 1.0f, 1.0f, own});
         i = j;
     }
     float total = 0.0f, own = 0.0f;
     for (const auto& g : groups_) {
         total += g.fill;
-        const std::uint32_t caster = static_cast<std::uint32_t>(g.group >> 32);
-        if (f.player != 0 && caster == f.player) own += g.fill;
+        if (g.own) own += g.fill;
     }
     if (total <= kTrigger) {
         for (auto& g : groups_) g.target = 1.0f;
@@ -165,21 +167,15 @@ void SpellFillBudget::step(const SpellFill& f, std::span<const game::Emitter> em
         const float rest = spell_fill_rest(limit, own);
         others_.clear();
         for (auto& g : groups_) {
-            const std::uint32_t caster = static_cast<std::uint32_t>(g.group >> 32);
-            if (f.player != 0 && caster == f.player) g.target = 1.0f;
+            if (g.own) g.target = 1.0f;
             else others_.push_back(g.fill);
         }
         std::sort(others_.begin(), others_.end());
         const float cap = spell_fill_cap(others_, rest);
         for (auto& g : groups_) {
-            const std::uint32_t caster = static_cast<std::uint32_t>(g.group >> 32);
-            if (f.player != 0 && caster == f.player) {
-                g.target = 1.0f;
-            } else if (!std::isfinite(cap) || !(g.fill > 0.0f)) {
-                g.target = 1.0f;
-            } else {
-                g.target = std::min(1.0f, cap / g.fill);
-            }
+            if (g.own) continue;
+            if (!std::isfinite(cap) || !(g.fill > 0.0f)) g.target = 1.0f;
+            else g.target = std::min(1.0f, cap / g.fill);
         }
     }
     const double dt = started_ ? std::max(f.seconds - last_seconds_, 0.0) : 0.0;

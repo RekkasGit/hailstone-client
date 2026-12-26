@@ -870,7 +870,8 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Keep bTempPet, and classify the focused pet or a temporary pet whose MasterID matches the local player, as
     ReportSuccessfulHit @0x52efd3 does. Permanent-plus-swarm live acceptance is open.
   - Stock EQEmu's RoF2 encoder writes the temporary-pet byte as zero, and swarm spawns omit petOwnerId, so their owner
-    cannot be established from the wire. Names and target-cycling flags are not used to infer ownership.
+    cannot be established from the wire. Names and target-cycling flags are not used to infer ownership. The one
+    exception is crowded spell effects (docs/graphics.md), which use the name to keep a temporary pet's effect whole.
   - Settle: a live session on a server supplying both fields.
 - **Packets EQEmu may drop.** `player` `/dismount`, buff removal by the client and the toggled pet commands send packets
   EQEmu may drop (a pet command targeting the pet itself is ignored by the server).

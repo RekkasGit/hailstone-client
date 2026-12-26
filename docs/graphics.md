@@ -2087,11 +2087,13 @@ particles than a group (`game/particle_sets.h`).
 Hailstone's own: when spell effects cover much of the screen at once, as in a raid, they are thinned so the screen
 does not turn white or black (`display.spell_crowd_limit`, on by default). Each effect is one caster and one spell;
 its fill is the share of the screen its particles' quads cover, clipped to the screen. Up to 150 screens' worth
-nothing is cut. Between 150 and 300 the effects other than the player's are held to a falling budget, down to 40
-screens at 300 and beyond. The player's own spells stay whole, and the other effects get at least a quarter of the
-budget. The largest effects lose the most: particles are dropped by a fixed rank and the edge fades. Shares move
-gradually over time. The option works in both lighting modes and with Vulkan, Direct3D 12, OpenGL and the browser
-renderer; a renderer module that builds its own quads (no `kDrawsParticles`, such as Metal) does not apply it.
+nothing is cut. Between 150 and 300 the effects other than yours and your pets' are held to a falling budget,
+down to 40 screens at 300 and beyond. Spells you or your pets cast stay whole, and the other effects get at least
+a quarter of the budget. A pet is yours by its owner id, or, for a temporary pet whose server sends none, by its
+name beginning with ``<your name>`s_``; other players' pets and mercenaries are not yours. The largest effects lose
+the most: particles are dropped by a fixed rank and the edge fades. Shares move gradually over time. The option
+works in both lighting modes and with Vulkan, Direct3D 12, OpenGL and the browser renderer; a renderer module that
+builds its own quads (no `kDrawsParticles`, such as Metal) does not apply it.
 
 ## Radial flora
 

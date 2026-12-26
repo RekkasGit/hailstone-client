@@ -111,6 +111,7 @@ struct SpellEmitterRequest {
     // Hailstone: an effect the server plays on a spawn (app/actor_emitters.h start_effect). It belongs to the effect
     // list, not to the actor's own mesh emitters, so rebuilding those (stop_actors) leaves it running.
     bool server_effect = false;
+    bool own_pet = false; // cast by a pet of the player's
     float shape_scale = 1.0f;
 };
 
@@ -235,6 +236,7 @@ struct Emitter {
     std::int32_t point = -1; // the actor's spell point it hangs from, or -1
     bool point_only = false;  // SpellEmitterRequest::point_only
     bool server_effect = false; // SpellEmitterRequest::server_effect
+    bool own_pet = false; // cast by a pet of the player's (SpellEmitterRequest::own_pet)
     glm::vec3 origin{0.0f};
     // The emitter's basis, unturned (columns transverse 1, transverse 2, axial). Without a matrix the constructor's
     // (+X, +Y, +Z); a zone fixture's from its node (emitter_axes); a spell emitter on an actor takes the actor's

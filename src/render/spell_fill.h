@@ -2,7 +2,8 @@
 
 // A fair fill budget for crowded spell effects: each spell effect (one caster and one spell) is measured by the share
 // of the screen its particles cover; when the effects together cover too much, the largest ones are thinned by a
-// fixed rank per particle and a fading edge. The player's own spells stay whole. Used by ParticleStreamBuilder.
+// fixed rank per particle and a fading edge. The player's own spells and spells cast by the player's pets stay whole.
+// Used by ParticleStreamBuilder.
 
 #include <cstddef>
 #include <cstdint>
@@ -56,6 +57,7 @@ private:
         float fill;
         float keep;
         float target;
+        bool own; // the caster is the player, or an emitter in view is the player's own pet
     };
     std::vector<Entry> entries_;
     std::vector<Group> groups_;
