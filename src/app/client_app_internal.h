@@ -925,12 +925,12 @@ public:
             const auto& w = conn_->world();
             const std::uint32_t id = w.target_id ? w.target_id : w.player_id;
             const auto it = w.spawns.find(id);
-            if (it == w.spawns.end() || !actor_renderer_) return conn_->ui_message(std::string(kPrefix) + "no target");
+            if (it == w.spawns.end() || !debug_actors()) return conn_->ui_message(std::string(kPrefix) + "no target");
             const game::Spawn& s = it->second;
             if (change->show) {
                 // The block that draws it as it is drawn now: its look, scale and grips (a change or grip tried, or
                 // the race's own block).
-                const auto model = actor_renderer_->model_for(s);
+                const auto model = debug_model_for(s);
                 const auto lines = model ? race_block_lines(s.race, s.appearance.texture, *model)
                                          : std::vector<std::string>{};
                 if (lines.empty())
@@ -948,12 +948,12 @@ public:
                 return;
             }
             if (change->off) {
-                actor_renderer_->set_spawn_model(id, nullptr);
+                debug_set_spawn_model(id, nullptr);
                 return conn_->ui_message(std::format("{}{}: drawn as its own model again", kPrefix, s.name));
             }
             if (change->sounds || change->sound) {
                 // The row it is drawn as (a change tried, or its race's block): its creature sounds by EQ kind.
-                const auto model = actor_renderer_->model_for(s);
+                const auto model = debug_model_for(s);
                 const std::int32_t look = model ? model->look : 0;
                 if (change->sounds) {
                     if (!look)
@@ -1027,7 +1027,7 @@ public:
             log::info("/debug_m2_creature_change: {} (race {}) as creaturedisplay {} at scale {}, held items {} "
                       "({}, {} clips)",
                       s.name, s.race, change->display, change->scale, held, model->source, clips);
-            actor_renderer_->set_spawn_model(id, std::move(model));
+            debug_set_spawn_model(id, std::move(model));
             conn_->ui_message(std::format("{}{} (race {}): creaturedisplay {} at scale {}, held items at {:g} of "
                                           "EQ's size, {} clips; /debug_m2_creature_change off puts its own back",
                                           kPrefix, s.name, s.race, change->display, change->scale, held,
@@ -1045,9 +1045,9 @@ public:
             const auto& w = conn_->world();
             const std::uint32_t id = w.target_id ? w.target_id : w.player_id;
             const auto it = w.spawns.find(id);
-            if (it == w.spawns.end() || !actor_renderer_) return conn_->ui_message(std::string(kPrefix) + "no target");
+            if (it == w.spawns.end() || !debug_actors()) return conn_->ui_message(std::string(kPrefix) + "no target");
             const game::Spawn& s = it->second;
-            const auto model = actor_renderer_->model_for(s);
+            const auto model = debug_model_for(s);
             if (!model || std::all_of(model->grip_bones.begin(), model->grip_bones.end(),
                                       [](std::int32_t b) { return b < 0; }))
                 return conn_->ui_message(
@@ -1057,7 +1057,7 @@ public:
             for (std::size_t i = 0; i < grips.size(); ++i)
                 if (change->points[i]) grips[i] = change->grip;
             if (!change->show)
-                actor_renderer_->set_spawn_model(
+                debug_set_spawn_model(
                     id, std::make_shared<const assets::CharacterModel>(assets::with_grips(*model, grips)));
             for (const std::string& line : grip_lines(grips)) {
                 log::info("/debug_m2_creature_grip: {}: {}", s.name, line);
@@ -1073,9 +1073,9 @@ public:
             std::string error;
             const auto change = parse_item_change(args, &error);
             if (!change) return conn_->ui_message(std::string(kPrefix) + error);
-            if (!actor_renderer_) return;
+            if (!debug_actors()) return;
             if (change->which == ItemChange::Which::All) {
-                actor_renderer_->clear_item_swaps();
+                debug_clear_item_swaps();
                 return conn_->ui_message(std::string(kPrefix) + "every item drawn as its own again");
             }
             std::uint32_t number = change->number;
@@ -1092,12 +1092,12 @@ public:
                                                          it->second.name, primary ? "primary" : "secondary"));
             }
             if (change->off) {
-                actor_renderer_->set_item_swap(number, 0);
+                debug_set_item_swap(number, 0);
                 return conn_->ui_message(std::format("{}IT{} drawn as its own again", kPrefix, number));
             }
             const std::uint32_t look = assets::try_extra_item_look(change->keys, &error);
             if (!look) return conn_->ui_message(std::format("{}IT{}: {}", kPrefix, number, error));
-            actor_renderer_->set_item_swap(number, look);
+            debug_set_item_swap(number, look);
             log::info("/debug_m2_item_change: IT{} drawn as tried look {}: {}", number, look, change->keys);
             conn_->ui_message(std::format("{}IT{} drawn as the look below on every spawn holding it; "
                                           "/debug_m2_item_change {} off puts it back. Its block:",
@@ -1930,6 +1930,25 @@ private:
     // The characters as this frame's renderer drew them (app/drawn_actors.h): Vulkan's actor renderer or Direct3D 12's
     // portable actors; null while neither exists (no zone, no character select). Valid while that renderer is.
     const DrawnActors* drawn_actors() const;
+    // The M2 debug commands' overrides on whichever renderer draws the actors (render::ActorRenderer's or
+    // render::PortableActors' of the same names); debug_actors: false with neither.
+    bool debug_actors() const { return actor_renderer_ || portable_actors_; }
+    std::shared_ptr<const assets::CharacterModel> debug_model_for(const game::Spawn& spawn) {
+        if (actor_renderer_) return actor_renderer_->model_for(spawn);
+        return portable_actors_ ? portable_actors_->model_for(spawn) : nullptr;
+    }
+    void debug_set_spawn_model(std::uint32_t id, std::shared_ptr<const assets::CharacterModel> model) {
+        if (actor_renderer_) actor_renderer_->set_spawn_model(id, std::move(model));
+        else if (portable_actors_) portable_actors_->set_spawn_model(id, std::move(model));
+    }
+    void debug_set_item_swap(std::uint32_t from, std::uint32_t to) {
+        if (actor_renderer_) actor_renderer_->set_item_swap(from, to);
+        else if (portable_actors_) portable_actors_->set_item_swap(from, to);
+    }
+    void debug_clear_item_swaps() {
+        if (actor_renderer_) actor_renderer_->clear_item_swaps();
+        else if (portable_actors_) portable_actors_->clear_item_swaps();
+    }
     void receive_chat_bubble(const net::ChatEvent& event);
     void draw_chat_bubbles(const glm::mat4& view_proj, Clock::time_point now);
     void clear_chat_bubbles();

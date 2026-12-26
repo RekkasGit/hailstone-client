@@ -82,6 +82,13 @@ public:
                                                         core::JobPriority urgency = core::JobPriority::Normal);
     // Immediate lookup for synchronous viewer setup, preview changes and mount linking.
     ActorModelQueue::Choice inspect(const game::Spawn& spawn);
+    // The M2 debug commands' overrides, as render::ActorRenderer's of the same names: a model drawn for one spawn in
+    // place of its own (null puts its own back), and every spawn holding IT<from> drawn holding IT<to> (0 puts it
+    // back); both until the zone changes.
+    void set_spawn_model(std::uint32_t spawn_id, std::shared_ptr<const assets::CharacterModel> model);
+    void set_item_swap(std::uint32_t from, std::uint32_t to);
+    void clear_item_swaps();
+    std::shared_ptr<const assets::CharacterModel> model_for(const game::Spawn& spawn) { return inspect(spawn).model; }
 
     // These include off-camera actors within the actor clip, so collision doesn't depend on camera orientation.
     const assets::CharacterModel* drawn_model(std::uint32_t id) const;
