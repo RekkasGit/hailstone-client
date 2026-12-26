@@ -120,6 +120,33 @@ TEST_CASE("Head tracking: the player looks at their target, the target at its ow
     CHECK(head_look_at(1, w, t) == 0);
 }
 
+TEST_CASE("Head tracking: no distance limits the player and their target while it fights them") {
+    game::WorldState w;
+    w.player_id = 1;
+    add_spawn(w, 1, {0, 0, 0});
+    auto& foe = add_spawn(w, 2, {500, 0, 0});
+    add_spawn(w, 3, {0, 500, 0});
+    w.target_id = 2;
+    HeadLookTargets t;
+    t.enabled = true;
+    // Not fighting, or fighting someone else: the distance holds.
+    CHECK_FALSE(head_look_unlimited(2, 1, w, t));
+    foe.player_state = 0x4;
+    t.target_of_target = 3;
+    CHECK_FALSE(head_look_unlimited(2, 3, w, t));
+    CHECK_FALSE(head_look_unlimited(1, 2, w, t));
+    // Fighting the player: neither the target's look at them nor theirs back.
+    t.target_of_target = 1;
+    CHECK(head_look_unlimited(2, 1, w, t));
+    CHECK(head_look_unlimited(1, 2, w, t));
+    // Nobody else's.
+    CHECK_FALSE(head_look_unlimited(3, 1, w, t));
+    CHECK_FALSE(head_look_unlimited(2, 3, w, t));
+    // Its target the player, but not in combat: the distance holds.
+    foe.player_state = 0;
+    CHECK_FALSE(head_look_unlimited(2, 1, w, t));
+}
+
 TEST_CASE("Head tracking: a spawn's eye is ViewHeight above its feet, where it is drawn") {
     game::WorldState w;
     auto& s = add_spawn(w, 1, {1, 2, 10});
@@ -527,6 +554,17 @@ TEST_CASE("Head tracking: animate_spawn turns the player's head toward their tar
     world.spawns.at(2).position = 200.0f * front;
     frames(state, a);
     CHECK_FALSE(a.look.active());
+    // ...unless the target fights the player: then no distance limits the look.
+    world.spawns.at(2).position = 200.0f * front + 100.0f * left;
+    frames(state, a);
+    CHECK_FALSE(a.look.active());
+    world.spawns.at(2).player_state = 0x8;
+    targets.target_of_target = 1;
+    frames(state, a);
+    CHECK(a.look.active());
+    CHECK(a.look.yaw == doctest::Approx(std::atan2(100.0f, 200.0f)).epsilon(1e-2));
+    world.spawns.at(2).player_state = 0;
+    targets.target_of_target = 0;
     world.spawns.at(2).position = 20.0f * front + 10.0f * left;
     frames(state, a);
     CHECK(a.look.active());

@@ -109,6 +109,12 @@ bool head_look_in_sight(HeadLookState& state, std::uint32_t at, const glm::vec3&
 // Where a spawn's eyes are in the world (targeting's eye: ViewHeight above the feet).
 glm::vec3 head_look_eye(const game::Spawn& s);
 
+// Whether `id`'s look at `at` heeds no distance (kRange): the player and their target while it fights them (it is
+// aggressive, Spawn::player_state 0x4 / 0x8, and its own target is the player, OP_TargetHoTT), each looking at the
+// other, however far apart. The cone, the sight line and invisibility still hold.
+bool head_look_unlimited(std::uint32_t id, std::uint32_t at, const game::WorldState& world,
+                         const HeadLookTargets& targets);
+
 // Whom NPC `id` looks at when it looks at nobody else, 0 nobody (kept in `state`): a living NPC that is not
 // aggressive looks at the nearest player character within kNearRange and within kMaxYaw of `front` (its body's
 // front in the world), and keeps looking while they stay within kNearKeep and kReleaseYaw. The player comes first:

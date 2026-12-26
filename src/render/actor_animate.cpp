@@ -298,8 +298,10 @@ ActorDraw animate_spawn(SpawnAnimation& st, const SpawnAnimationStep& step) {
             const glm::vec3 eye(placed * glm::vec4(st.look.head_rest, 1.0f));
             const glm::vec3 their_eye = head_look_eye(world.spawns.at(at));
             const glm::vec3 to = their_eye - eye;
-            // Not through a wall: the sight line runs eye to eye, as targeting's does.
-            if (glm::dot(to, to) <= head_look_limits::kRange * head_look_limits::kRange &&
+            // Not through a wall: the sight line runs eye to eye, as targeting's does. A target fighting the player and
+            // the player looking back at it heed no distance (head_look_unlimited).
+            if ((glm::dot(to, to) <= head_look_limits::kRange * head_look_limits::kRange ||
+                 head_look_unlimited(id, at, world, *look_targets)) &&
                 head_look_in_sight(st.look, at, head_look_eye(s), their_eye, dt, *look_targets))
                 aim = glm::inverse(glm::mat3(placed)) * to;
         }

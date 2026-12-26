@@ -122,6 +122,15 @@ glm::vec3 head_look_eye(const game::Spawn& s) {
     return at + glm::vec3(0.0f, 0.0f, s.heights.view_height - s.heights.avatar_height + s.debug_model_rise);
 }
 
+bool head_look_unlimited(std::uint32_t id, std::uint32_t at, const game::WorldState& world,
+                         const HeadLookTargets& targets) {
+    const std::uint32_t player = world.player_id, target = world.target_id;
+    if (!player || !target || targets.target_of_target != player) return false;
+    if (!((id == player && at == target) || (id == target && at == player))) return false;
+    const game::Spawn* foe = find_spawn(world, target);
+    return foe && (foe->player_state & kAggressive) != 0;
+}
+
 std::uint32_t head_near_at(HeadLookState& st, std::uint32_t id, const game::WorldState& world,
                            const glm::vec3& front, const HeadLookTargets& targets) {
     const game::Spawn* self = find_spawn(world, id);
