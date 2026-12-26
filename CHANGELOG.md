@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Vulkan: with MSAA and modern lighting, places with no water in view cost less GPU time: in the Bazaar at 3840 x 2053 and 4x MSAA, 0.27 ms a frame less (0.30 ms at 2x).
 - Modern interface: the character you pick on the login screen stands behind the login card in 3D, dressed as at your last login, in front of the character select scene. It takes extra loading time and power: to turn it off, clear **Show character** in the login screen's Settings, or **Character on Login Screen** in Options. With it on, the card stands at the left and, on a wide window, is larger and shows more characters. A character shows after its account has logged in once with Remember me; until then the login screen keeps its picture.
 - Play on a character goes straight to the loading screen instead of flashing character select. Applying graphics settings is up to a second faster.
 - Character select and creation have a scene of Hailstone's own: a terrace in the mountains at dusk, across a gorge from Hailstone Keep. It ships with the client and replaces the one from your EverQuest folder. For the old one, pick Original as the character select scene in Options, or under More options on the login screen.

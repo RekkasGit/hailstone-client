@@ -664,12 +664,17 @@ private:
     void destroy_point_shadow_map();
     void write_water_descriptors();
     // `last`: the scene's last rendering (begin_translucent's): its multisampled colour and depth are resolved and not
-    // stored, nothing reading them after it.
+    // stored, nothing reading them after it. A rendering a split may follow resolves its multisampled colour only in
+    // the classic lighting; in the modern lighting resolve_scene_color does it when the colour is read.
     void begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm::vec4& clear_color, bool last = false);
+    // Resolves scene_msaa_ into scene_resolved_ with a fixed-function average resolve when the scene's colour is not
+    // resolved yet (multisampled, modern lighting); at once otherwise. Outside any rendering.
+    void resolve_scene_color(VkCommandBuffer cmd);
     bool copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last,
                            const DepthPass& pass = {});
     bool scene_last_ = false; // the open scene rendering is the last (begin_scene_rendering's `last`)
     bool scene_secondary_ = false; // set_scene_secondary
+    bool scene_color_resolved_ = false; // the open or just ended scene rendering's colour is in scene_resolved_
 
     platform::VulkanWindowView window_;
     VkContextIO io_;
