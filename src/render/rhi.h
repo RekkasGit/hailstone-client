@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 40; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 41; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -89,7 +89,7 @@ struct PostParams {
     std::uint32_t tonemap, flags, frame;
     float depth[4], grade[4], sun[4], sun_color[4], offset[4], mood[4];
     std::uint32_t zone_effects[4];
-    float ao[4]; // Tangents of the half field of view, radius and intensity.
+    float ao[4]; // Tangents of the half field of view, radius and the view depth where the AO has faded out.
     std::uint32_t horizons;
 };
 static_assert(sizeof(PostParams) == 148 && std::is_trivial_v<PostParams>);
@@ -302,7 +302,9 @@ struct ZoneRun {
     std::uint32_t pass = 0; // the scene's pipeline: 0 opaque (depth written), 1 blended, 2 additive, or kZonePass*
     std::uint32_t two_sided = 0; // no culling; else the back faces culled
     std::uint32_t front_ccw = 0; // the front faces wound counter-clockwise (the EQG meshes'), else clockwise
-    std::uint32_t reserved = 0;
+    // A blended or additive layer of the ground over its own opaque base (render::zone_blended_ground): it keeps the
+    // scene's alpha, the share of the pixel the AO may darken, which the base wrote.
+    std::uint32_t ground_overlay = 0;
 };
 struct ZoneRange {
     std::uint32_t first = 0, count = 0; // into Zone::runs

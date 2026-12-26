@@ -27,6 +27,7 @@ using uint = glm::uint;
 
 namespace {
 
+using contact_sun_test::contact_alpha;
 using contact_sun_test::contact_darkening;
 using contact_sun_test::contact_sun_ray;
 using hailstone::render::pack_contact_sun;
@@ -87,4 +88,17 @@ TEST_CASE("contact sun: the shadow takes only of the direct light, by the scene'
     CHECK(contact_darkening(0.5f, 0.76f) == doctest::Approx(0.125f));
     CHECK(contact_darkening(1.0f, 0.88f) == doctest::Approx(0.125f));
     CHECK(contact_darkening(1.0f, 1.5f) == 0.0f);
+}
+
+TEST_CASE("contact sun: a negative sun says the scene's alpha is not a share") {
+    constexpr float kSun = 5.0f;
+    CHECK(contact_alpha(kSun, 0.76f) == 0.76f);
+    CHECK(contact_alpha(-kSun, 0.76f) == 0.0f);
+    CHECK(contact_alpha(-kSun, 1.0f) == 0.0f);
+    CHECK(contact_darkening(1.0f, contact_alpha(-kSun, 1.0f)) == doctest::Approx(0.25f));
+    // post.frag marches by abs(), so the negated number gives the same ray.
+    const float packed = pack_contact_sun({0, 1, 0});
+    CHECK(contact_sun_ray(std::abs(-packed)) == contact_sun_ray(packed));
+    CHECK(contact_alpha(0.0f, 0.76f) == 0.76f); // no sun stays no sun
+    CHECK(contact_alpha(-0.0f, 0.76f) == 0.76f);
 }

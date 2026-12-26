@@ -18,7 +18,7 @@ layout(push_constant) uniform Push {
     vec4 depth;     // view depth = y / (d + x); z: unused, pushed 0 (the AO goes by the scene's alpha); w: far
     vec4 grade;     // brightness, contrast, gamma (render/vk_context.h SceneOptions); w: the bloom's share
     vec4 sun;       // the shafts (render/vk_context.h SunShafts): the sun's UV, strength (0 none)
-    vec4 sun_color; // their light, linear; w: the contact shadows' sun (render/contact_sun.h)
+    vec4 sun_color; // their light, linear; w: the contact shadows' sun, negative: alpha is no share (render/contact_sun.h)
     vec4 offset;    // the scene's place on the image (xy, pixels; /viewport), tan half field of view (zw)
     vec4 mood;      // the colour grade (render/atmosphere.h ColorGrade): rgb a tint before the tonemap, w saturation
     uvec4 zone_effects;
@@ -167,7 +167,8 @@ void main() {
         if (d > 0.0) c *= mix(1.0, filtered_ao(p, d), texelFetch(scene, p, 0).a);
     }
     if ((pc.flags & kLightingPlus) != 0u && texelFetch(depth_map, depth_texel(p), 0).r > 0.0)
-        c = indirect_light(p, c, pc.depth.w, 0.0, 10, pc.sun_color.w, texelFetch(scene, p, 0).a);
+        c = indirect_light(p, c, pc.depth.w, 0.0, 10, abs(pc.sun_color.w),
+                           contact_alpha(pc.sun_color.w, texelFetch(scene, p, 0).a));
     if (pc.grade.w > 0.0) {
         vec2 uv = (vec2(p) + 0.5) / vec2(textureSize(scene, 0));
         c = mix(c, texture(bloom_map, uv).rgb / 6.0, pc.grade.w);

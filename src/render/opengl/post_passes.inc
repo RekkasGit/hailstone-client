@@ -81,7 +81,8 @@ void Renderer::run_filter(GLuint program, const Target& to, const void* push, st
         gl.BlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     } else if (program == filters[FogOver] && program) {
         gl.Enable(GL_BLEND);
-        gl.BlendFuncSeparate(GL_ONE, GL_SRC_ALPHA, GL_ZERO, GL_ONE);
+        // The scene's alpha is the AO's share: the fog takes from it what it covers.
+        gl.BlendFuncSeparate(GL_ONE, GL_SRC_ALPHA, GL_ZERO, GL_SRC_ALPHA);
     } else {
         gl.Disable(GL_BLEND);
     }
@@ -257,6 +258,8 @@ void Renderer::finish_scene(const Frame& frame, std::uint32_t smaa) {
     if (smaa || filtered) image(images[Graded], view_w, view_h, GL_RGBA8);
     PostParams push = p;
     push.frame = frames;
+    // A multisampled scene's alpha is coverage, not a share: a negative sun tells post.frag (render/contact_sun.h).
+    if (multisample.samples > 1) push.sun_color[3] = -push.sun_color[3];
     if (filtered) push.flags &= ~4u; // the dither goes on after the upscale (upscale_scene)
     run_filter(filters[Finish], smaa || filtered ? images[Graded] : output, &push, offsetof(PostParams, ao),
                {scene.texture, occlusion, depth_map, bloom, shafts});

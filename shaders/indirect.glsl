@@ -28,6 +28,10 @@ float contact_darkening(float shade, float alpha) {
     return shade * 0.25f * min(direct / kContactFullSun, 1.0f);
 }
 
+// The alpha contact_darkening gets. A negative `packed_sun` says the scene's alpha is not a share (OpenGL with MSAA:
+// it is coverage there): no ambient share then, and the sun is abs(packed_sun).
+float contact_alpha(float packed_sun, float alpha) { return packed_sun < 0.0f ? 0.0f : alpha; }
+
 #ifndef __cplusplus
 // Positions in view space with y down. Sample depth at its own resolution, even
 // when the scene has already passed through the temporal upscaler.
