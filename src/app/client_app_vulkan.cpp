@@ -330,7 +330,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
             const bool prepass_drawn = zone_renderer_ && (zone_renderer_->colour_after_opaque() ||
                                                           zone_renderer_->background_after_prepass());
             clouds_after_depth = render::cloud_mask_usable(
-                prepass_drawn && !iso(), static_cast<std::uint32_t>(vk_.scene_samples()),
+                prepass_drawn && !iso(), static_cast<std::uint32_t>(vk_.depth_proof_samples()),
                 vk_.scene_options().quality.atmosphere);
             sky_renderer_->prepare(*f, camera_.projection(width, height, lit.far_plane), camera_.view(), sky_frame,
                                    clouds_after_depth);

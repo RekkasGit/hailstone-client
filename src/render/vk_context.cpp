@@ -778,6 +778,7 @@ void VkContext::pick_physical_device() {
     f2.pNext = &f12;
     vkGetPhysicalDeviceFeatures2(physical_, &f2);
     caps_.compact_indirect = f12.drawIndirectCount == VK_TRUE;
+    caps_.farthest_depth_resolve = (p12.supportedDepthResolveModes & VK_RESOLVE_MODE_MIN_BIT) != 0;
     // The texture arrays (render/descriptor_limits.h): update-after-bind where the device has it, for its limits.
     caps_.update_after_bind =
         f12.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE && !fallbacks_.no_update_after_bind;
@@ -1338,7 +1339,8 @@ void VkContext::name_target(const Image& image, const char* name) const {
 void VkContext::name_scene_targets() const {
     const std::pair<const Image*, const char*> targets[] = {
         {&scene_msaa_, "scene colour (multisampled)"}, {&scene_resolved_, "scene colour"}, {&depth_, "scene depth"},
-        {&depth_resolved_, "scene depth (resolved)"}, {&water_color_, "opaque colour copy"},
+        {&depth_resolved_, "scene depth (resolved)"}, {&depth_far_, "scene depth (farthest)"},
+        {&water_color_, "opaque colour copy"},
         {&water_depth_, "opaque depth copy"}, {&ao_, "ambient occlusion"}, {&ao_depth_, "ambient occlusion depth"},
         {&fog_half_, "zone fog (half size)"}, {&sky_cover_, "sun shafts sky cover"},
         {&shafts_image_, "sun shafts"}, {&upscale_source_, "upscale source"}, {&upscaled_, "upscaled"},
@@ -1525,6 +1527,7 @@ void VkContext::create_scene_targets() {
         frame_gen_->resize(scene_extent_);
     }
     if (smaa_preset_ != SmaaPreset::Off) create_smaa_targets();
+    create_far_depth();
     name_scene_targets();
     ++scene_targets_made_;
     history_valid_ = false; // new targets hold nothing
@@ -1538,6 +1541,7 @@ void VkContext::destroy_scene_targets() {
     destroy_target(scene_resolved_);
     destroy_target(depth_);
     destroy_target(depth_resolved_);
+    destroy_target(depth_far_);
     destroy_target(ao_);
     ao_extent_ = {1, 1};
     ao_half_ = false;
@@ -2541,6 +2545,7 @@ MemoryReport VkContext::memory_report() const {
     report.items.push_back({"lamp shadow map", size(point_alloc_)});
     report.items.push_back({"opaque colour copy", size(water_color_.alloc)});
     report.items.push_back({"opaque depth copy", size(water_depth_.alloc)});
+    if (depth_far_.image) report.items.push_back({"farthest depth", size(depth_far_.alloc)});
     // What VMA's blocks on the card hold, and what lies in them: the difference is kept and unused (a block goes back
     // only when nothing lies in it, kMemoryBlockBytes).
     const VkPhysicalDeviceMemoryProperties* memory = nullptr;
@@ -3051,7 +3056,10 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
     vkCmdEndRendering(cmd);
     // Colour is resolved at the split only when the water's colour copy reads it, otherwise at the scene's end; the
     // depth snapshot for every reader here.
-    resolve_scene(cmd, copy_color, true);
+    resolve_scene(cmd, copy_color, !pass);
+    const bool far_depth = pass && resolve_far_depth(cmd);
+    // Multisampled, after_zone_depth without a farthest depth reads sample 0 from depth_resolved_.
+    if (pass && scene_msaa_.image && !far_depth) resolve_scene(cmd, false, true);
     // The split's resolve and copies, timed on their own.
     gpu_mark(frame, timing_section);
     // The copies (or the compute pass's own labels) under a label of their own, outside the timer's rows.
@@ -3072,8 +3080,11 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
     for (const Copy& c : copies) {
         if (!copy_color && c.aspect == VK_IMAGE_ASPECT_COLOR_BIT) continue;
         if (c.aspect == VK_IMAGE_ASPECT_DEPTH_BIT && scene_msaa_.image) {
-            // Multisampled there is no depth copy: depth_resolved_ is the snapshot itself.
-            if (pass) pass({water_depth_sampler_, depth.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+            // Multisampled there is no depth copy: depth_resolved_ (or the farthest depth) is the snapshot itself.
+            if (pass) {
+                const Image& proof = far_depth ? depth_far_ : depth;
+                pass({water_depth_sampler_, proof.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+            }
             continue;
         }
         if (pass) {

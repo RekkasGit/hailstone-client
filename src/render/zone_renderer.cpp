@@ -512,7 +512,7 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
     }
     if (culling != CullMode::Cpu && depth_prepass_built_ &&
         (culling == CullMode::Gpu || cull_can_pay(solid, stats_.chunks)) &&
-        zone_visibility_supported(vk_.caps(), vk_.scene_samples(), stats_.chunks)) {
+        zone_visibility_supported(vk_.caps(), vk_.depth_proof_samples(), stats_.chunks)) {
         std::vector<VisibilityChunk> bounds(stats_.chunks);
         std::vector<glm::uvec2> ranges;
         for (const Draw& d : draws_) {
@@ -1694,7 +1694,7 @@ bool ZoneRenderer::gpu_visibility() {
 
 void ZoneRenderer::cull_opaque(const FrameInfo& frame) {
     const core::profile::Zone zone("zone visibility");
-    if (!visibility_ || !depth_drawn_ || vk_.scene_samples() != VK_SAMPLE_COUNT_1_BIT) return;
+    if (!visibility_ || !depth_drawn_ || !vk_.depth_proves_every_sample()) return;
     vk_.after_zone_depth(frame, [&](VkDescriptorImageInfo depth) {
         const unsigned flags = (show_distant_ ? 0u : 1u) | (hide_flames_ ? 2u : 0u);
         const auto last = visibility_->dispatch(frame, depth, scene_.view_proj, lod_eye_, lod_scale_, flags,
@@ -1736,8 +1736,9 @@ void ZoneRenderer::list_unsteady_chunks() {
 
 bool ZoneRenderer::wants_depth_tiles(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& eye,
                                      std::size_t actor_draws) {
-    // The resolved depth of MSAA is one sample's: it cannot prove that the others are covered.
-    if (!tiles_pass_ || draws_.empty() || vk_.scene_samples() != VK_SAMPLE_COUNT_1_BIT ||
+    // Only a depth that proves every sample can hide a character: the resolved depth of MSAA is one sample's unless
+    // the farthest sample is resolved too (VkContext::depth_proves_every_sample).
+    if (!tiles_pass_ || draws_.empty() || !vk_.depth_proves_every_sample() ||
         !prepass_draws(depth_prepass_on_, depth_prepass_built_, modern_lighting())) {
         still_.drop();
         return false;
@@ -1784,8 +1785,7 @@ bool ZoneRenderer::start_early(const FrameInfo& frame) {
         const char* value = core::env("EARLY_CULL");
         return value && std::string_view(value) == "off";
     }();
-    if (off || !gpu_visibility() || !visibility_->can_draw_late() || vk_.scene_samples() != VK_SAMPLE_COUNT_1_BIT)
-        return false;
+    if (off || !gpu_visibility() || !visibility_->can_draw_late() || !vk_.depth_proves_every_sample()) return false;
     const VisibilityResult last = visibility_->collect(frame);
     // A result of the last frames, made since the last restart. Without one the whole pre-pass is drawn, as at a zone's
     // and a try's start.

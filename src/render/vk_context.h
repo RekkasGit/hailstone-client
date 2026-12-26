@@ -90,6 +90,7 @@ struct DeviceCaps {
     bool memory_budget = false; // driver-reported usage, otherwise VMA's estimate
     VkSampleCountFlags msaa_counts = VK_SAMPLE_COUNT_1_BIT; // colour and depth framebuffer sample counts
     VkSampleCountFlags sampled_depth_counts = VK_SAMPLE_COUNT_1_BIT; // depth images shaders can read
+    bool farthest_depth_resolve = false; // a depth resolve can keep the least sample: reverse Z's farthest
     // AMD FSR 3.1's upscaler can run (render/fsr3_upscaler.h supported): FSR's storage formats and quad subgroup
     // operations in compute. Without it display.upscaler fsr3 falls back to taa.
     bool fsr3 = false;
@@ -224,9 +225,18 @@ public:
     // Whether what is drawn after the next begin_translucent writes depth (the grass; everything else there only
     // tests). Default true; used up by each begin_translucent, then true again.
     void expect_late_depth(bool may_write) { late_depth_ = may_write; }
-    // Read single-sample scene depth in a compute pass between dynamic renderings.
+    // Read single-sample scene depth in a compute pass between dynamic renderings. Multisampled, it is each pixel's
+    // farthest sample where depth_proves_every_sample(), and sample 0 otherwise.
     using DepthPass = std::function<void(VkDescriptorImageInfo)>;
     virtual bool after_zone_depth(const FrameInfo& frame, const DepthPass& pass);
+    // Whether what lies behind after_zone_depth's depth is hidden at every sample of the pixel.
+    bool depth_proves_every_sample() const {
+        return scene_samples_ == VK_SAMPLE_COUNT_1_BIT || depth_far_.image != VK_NULL_HANDLE;
+    }
+    // The sample count for whoever culls by that depth: one where it speaks for every sample.
+    VkSampleCountFlagBits depth_proof_samples() const {
+        return depth_proves_every_sample() ? VK_SAMPLE_COUNT_1_BIT : scene_samples_;
+    }
     // Snapshot opaque-world depth for projectors before actors are drawn. The
     // later translucent split can refresh both opaque color and depth.
     virtual bool begin_depth_projectors(const FrameInfo& frame);
@@ -683,6 +693,11 @@ private:
     // with fixed-function resolves, skipping what is already resolved. depth_resolved_ rests in
     // SHADER_READ_ONLY_OPTIMAL between resolves.
     void resolve_scene(VkCommandBuffer cmd, bool color, bool depth);
+    // The farthest depth of each pixel (render/vk_far_depth.cpp): its image, made with the scene's targets, and the
+    // resolve into it, outside any rendering. False without the image: nothing is recorded. True: depth_far_ is
+    // readable by compute (SHADER_READ_ONLY_OPTIMAL) and depth_ is an attachment again.
+    void create_far_depth();
+    bool resolve_far_depth(VkCommandBuffer cmd);
     bool copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last,
                            const DepthPass& pass = {});
     bool scene_last_ = false; // the open scene rendering is the last (begin_scene_rendering's `last`)
@@ -795,6 +810,8 @@ private:
     Image scene_resolved_; // the single-sampled scene the post pass reads
     Image depth_;          // scene_samples_ samples
     Image depth_resolved_; // its sample 0, the resolved snapshot for water, projectors, AO and post (msaa > 1 only)
+    Image depth_far_;      // its farthest sample, for what is culled by it (create_far_depth)
+    std::uint64_t depth_far_frame_ = 0; // the frame depth_far_ was resolved in
     Image ao_;             // the ambient occlusion and its depth, packed (kAoFormat)
     // ao_'s size: the scene's, half its width (shaders/ao_half.glsl ao_half_size) with ao_half_, 1 x 1 where the AO
     // is off. ao_half_: the AO target was made at half size (SceneTargetUse::ao_half), so the AO pass and its filters
