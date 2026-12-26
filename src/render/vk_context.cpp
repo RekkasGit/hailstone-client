@@ -145,7 +145,8 @@ struct PostPush {
     std::uint32_t flags = 0;
     std::uint32_t frame = 0;
     // The projection's depth terms: view depth = y / (d + x); z: unused, pushed 0 (the share of a pixel the AO may
-    // darken is the scene's alpha); w: far.
+    // darken is the scene's alpha), but in the calm distance's pass the edge fog's clear distance, -1 without that
+    // fog (shaders/post.frag); w: far.
     glm::vec4 depth{0.0f};
     glm::vec4 grade{0.0f, 1.0f, 1.0f, 0.0f}; // brightness, contrast, gamma; w: the bloom's share (0 none)
     glm::vec4 sun{0.0f};       // the shafts: the sun's UV, strength (0 none)
@@ -209,6 +210,21 @@ struct ResolvePush {
 };
 // The history keeps at most this many frames' worth of weight: each new frame is at least 1/12 of the result.
 constexpr float kHistoryMaxWeight = 12.0f;
+
+// shaders/far_history.frag's push constants.
+struct FarHistoryPush {
+    glm::mat4 reproject{1.0f}; // this frame's clip space (unjittered) to the last frame's (render/temporal.h)
+    // View depth terms x, y (as PostPush::depth); z: 0 off, 1 full, 2 half-size AO; w: the cosine at the corners.
+    glm::vec4 depth{0.0f};
+    glm::vec4 params{0.0f}; // x: 1 to take this frame alone; y: exposure; z: the edge fog's clear distance, -1 none
+};
+static_assert(sizeof(FarHistoryPush) <= 128);
+// Its set: the scene, the AO, the depth, the other picture (linear, then nearest) and the edge's fog.
+constexpr std::uint32_t kFarBindings = 6;
+// The calm distance's jitter repeats after this many frames, well inside the history's sixteen, and stands still after
+// this many frames in a row with the camera at rest: the history has settled by then, and stays.
+constexpr std::uint32_t kFarPhases = 8;
+constexpr std::uint32_t kFarRestFrames = 8;
 
 // VMA gives a block back only once nothing lies in it. After a crowded zone the few textures that stay (the player's,
 // some effects') lie scattered over the blocks: with 64 MiB ones, 432 MiB were kept for 167 MiB in use. Small blocks
@@ -1519,6 +1535,7 @@ void VkContext::create_scene_targets() {
         frame_gen_->resize(scene_extent_);
     }
     if (smaa_preset_ != SmaaPreset::Off) create_smaa_targets();
+    if (far_steady_) create_far_targets();
     name_scene_targets();
     ++scene_targets_made_;
     history_valid_ = false; // new targets hold nothing
@@ -1560,6 +1577,7 @@ void VkContext::destroy_scene_targets() {
     destroy_target(generated_);
     destroy_target(overlay_);
     destroy_smaa_targets();
+    destroy_far_targets();
 }
 
 void VkContext::set_scene_options(const SceneOptions& options, const std::filesystem::path& shader_dir) {
@@ -1600,6 +1618,8 @@ void VkContext::set_scene_options(const SceneOptions& options, const std::filesy
     const bool new_shadow = chosen.shadow_size != scene_options_.shadow_size || !shadow_request_applied_;
     const bool new_point = chosen.light_shadows != scene_options_.light_shadows ||
                            chosen.light_shadow_size != scene_options_.light_shadow_size || !shadow_request_applied_;
+    // The calm distance's history holds the picture as the last options drew it.
+    if (!(chosen == scene_options_)) reset_far_history();
     scene_options_ = chosen;
     // The largest supported count not above the request; one under the temporal upscaler, which resolves the edges
     // itself (and whose motion and depth are taken per pixel).
@@ -1645,10 +1665,15 @@ void VkContext::set_scene_options(const SceneOptions& options, const std::filesy
         create_smaa(smaa, shader_dir);
     }
     smaa_preset_ = smaa;
+    const bool steady = far_steady_wanted(scene_options_.modern_lighting, scene_options_.far_steady, smaa) &&
+                        create_far_steady(shader_dir);
+    const bool far_steady_changed = steady != far_steady_;
+    far_steady_ = steady;
     if (frame_gen_changed) {
         // The pending swapchain recreation also builds the targets, including any new resolve mode.
         scene_samples_ = samples;
-    } else if (samples != scene_samples_ || rescaled || upscaler_changed || targets_changed || smaa_targets_changed) {
+    } else if (samples != scene_samples_ || rescaled || upscaler_changed || targets_changed || smaa_targets_changed ||
+               far_steady_changed) {
         if (!wait_idle()) return;
         destroy_scene_targets();
         scene_samples_ = samples;
@@ -1656,13 +1681,14 @@ void VkContext::set_scene_options(const SceneOptions& options, const std::filesy
     }
     const char* const shadow_note = sun_shadow_needed_ ? "" : " (not needed now)";
     log::info("scene: {}x MSAA, upscaler {}{}, render scale {:.2f} ({}x{}), tonemap {}, exposure {:+.2f} EV, "
-              "shadows {}{}, light shadows {} x {}, grade {:+.2f} / {:.2f} / {:.2f}, SMAA {}",
+              "shadows {}{}, light shadows {} x {}, grade {:+.2f} / {:.2f} / {:.2f}, SMAA {}{}",
               static_cast<int>(scene_samples_), upscaler_name(scene_options_.upscaler),
               scene_options_.frame_gen ? " + frame generation" : "",
               std::clamp(options.render_scale, kMinRenderScale, 1.0f), scene_extent_.width,
               scene_extent_.height, static_cast<int>(options.tonemap), options.exposure,
               shadows_enabled() ? shadow_size_ : 0u, shadow_note, point_slots_, point_slots_ ? point_size_ : 0u,
-              options.brightness, options.contrast, options.gamma, smaa_preset_name(smaa_preset_));
+              options.brightness, options.contrast, options.gamma, smaa_preset_name(smaa_preset_),
+              far_steady_ ? ", calm distance" : "");
 }
 
 void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
@@ -1932,6 +1958,26 @@ void VkContext::write_post_descriptors() {
         writes.push_back({post_fsr3_set_, 2, {post_sampler_, depth.view, kRead}});
         writes.push_back({post_fsr3_set_, 3, {post_linear_sampler_, bloom_[0].view, kRead}});
     }
+    // The calm distance's: pass set i writes picture i and reads the other; post set i reads picture i.
+    if (far_history_[0].view && far_history_sets_[0])
+        for (std::uint32_t i = 0; i < 2; ++i) {
+            const VkImageView other = far_history_[i ^ 1].view;
+            const VkDescriptorSet pass = far_history_sets_[i];
+            writes.push_back({pass, 0, {post_sampler_, scene_resolved_.view, kRead}});
+            writes.push_back({pass, 1, {post_sampler_, ao_.view, kRead}});
+            writes.push_back({pass, 2, {post_sampler_, depth.view, kRead}});
+            writes.push_back({pass, 3, {post_linear_sampler_, other, kRead}});
+            writes.push_back({pass, 4, {post_sampler_, other, kRead}});
+            writes.push_back({pass, 5, {post_linear_sampler_, fog_half_.view, kRead}});
+            const VkDescriptorSet post = far_post_sets_[i];
+            writes.push_back({post, 0, {post_linear_sampler_, scene_resolved_.view, kRead}});
+            writes.push_back({post, 1, {post_sampler_, ao_.view, kRead}});
+            writes.push_back({post, 2, {post_sampler_, depth.view, kRead}});
+            writes.push_back({post, 3, {post_linear_sampler_, bloom_[0].view, kRead}});
+            writes.push_back({post, 4, {post_linear_sampler_, far_history_[i].view, kRead}});
+            writes.push_back({post, 5, {post_linear_sampler_, fog_half_.view, kRead}});
+            writes.push_back({post, 6, {post_linear_sampler_, shafts_image_.view, kRead}});
+        }
     std::vector<VkWriteDescriptorSet> w(writes.size());
     for (std::size_t i = 0; i < w.size(); ++i) {
         w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -1992,9 +2038,11 @@ void VkContext::set_zone_fog_field(const ZoneFogField& field) {
     vkUpdateDescriptorSets(device_, 2, w, 0, nullptr);
 }
 
-void VkContext::draw_zone_fog(const FrameInfo& frame, const AoView& view, float depth_x, float depth_y) {
+void VkContext::draw_zone_fog(const FrameInfo& frame, const AoView& view, float depth_x, float depth_y,
+                              bool keep_alpha) {
     const ZoneFogPushes pushes = zone_fog_pushes(zone_fog_shape_, *zone_fog_view_, {view.tan_half_x, view.tan_half_y},
                                                  {depth_x, depth_y}, view.far_plane);
+    zone_fog_clear_ = pushes.over.z;
     VkCommandBuffer cmd = frame.cmd;
     gpu_pass(frame, "zone fog (half size)");
     // The march, at half the scene's size: every texel written (the last frame's upsample read it).
@@ -2037,7 +2085,8 @@ void VkContext::draw_zone_fog(const FrameInfo& frame, const AoView& view, float 
                   VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                   VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     begin(scene_resolved_.view, VK_ATTACHMENT_LOAD_OP_LOAD, frame.extent);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, zone_fog_up_pipeline_);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                      keep_alpha ? zone_fog_up_steady_pipeline_ : zone_fog_up_pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, zone_fog_up_layout_, 0, 1, &zone_fog_up_set_, 0,
                             nullptr);
     vkCmdPushConstants(cmd, zone_fog_up_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pushes.over), &pushes.over);
@@ -2046,6 +2095,7 @@ void VkContext::draw_zone_fog(const FrameInfo& frame, const AoView& view, float 
 }
 
 void VkContext::destroy_post_pipeline() {
+    destroy_far_steady();
     if (zone_fog_pipeline_) vkDestroyPipeline(device_, zone_fog_pipeline_, nullptr);
     if (zone_fog_layout_) vkDestroyPipelineLayout(device_, zone_fog_layout_, nullptr);
     if (zone_fog_up_pipeline_) vkDestroyPipeline(device_, zone_fog_up_pipeline_, nullptr);
@@ -2122,6 +2172,146 @@ void VkContext::destroy_post_pipeline() {
     post_set_ = VK_NULL_HANDLE;
     post_set_layout_ = VK_NULL_HANDLE;
     post_sampler_ = VK_NULL_HANDLE;
+}
+
+bool VkContext::create_far_steady(const std::filesystem::path& shader_dir) try {
+    if (far_steady_failed_) return false;
+    if (far_history_pipeline_) return true;
+    // All four before any is used: the zone takes its two where far_steady() says so.
+    for (const char* name :
+         {"far_history.frag.spv", "steady_post.frag.spv", "steady_zone.vert.spv", "steady_zone.frag.spv"}) {
+        std::error_code error;
+        if (!std::filesystem::exists(shader_dir / name, error))
+            throw std::runtime_error("no " + path_utf8(shader_dir / name));
+    }
+    std::array<VkDescriptorSetLayoutBinding, kFarBindings> b{};
+    for (std::uint32_t i = 0; i < kFarBindings; ++i)
+        b[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    li.bindingCount = kFarBindings;
+    li.pBindings = b.data();
+    check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &far_set_layout_), far_set_layout_,
+                  "vkCreateDescriptorSetLayout (far history)");
+    // Two sets for the pass, two of the post set's layout (seven samplers) for the post pass.
+    constexpr std::uint32_t kPostSamplers = 7;
+    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * (kFarBindings + kPostSamplers)};
+    VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pi.maxSets = 4;
+    pi.poolSizeCount = 1;
+    pi.pPoolSizes = &size;
+    check_created(vkCreateDescriptorPool(device_, &pi, nullptr, &far_pool_), far_pool_,
+                  "vkCreateDescriptorPool (far history)");
+    const std::array<VkDescriptorSetLayout, 4> layouts{far_set_layout_, far_set_layout_, post_set_layout_,
+                                                       post_set_layout_};
+    std::array<VkDescriptorSet, 4> sets{};
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool = far_pool_;
+    ai.descriptorSetCount = static_cast<std::uint32_t>(sets.size());
+    ai.pSetLayouts = layouts.data();
+    vk_check(vkAllocateDescriptorSets(device_, &ai, sets.data()), "vkAllocateDescriptorSets (far history)");
+    far_history_sets_ = {sets[0], sets[1]};
+    far_post_sets_ = {sets[2], sets[3]};
+    VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(FarHistoryPush)};
+    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pli.setLayoutCount = 1;
+    pli.pSetLayouts = &far_set_layout_;
+    pli.pushConstantRangeCount = 1;
+    pli.pPushConstantRanges = &pc;
+    check_created(vkCreatePipelineLayout(device_, &pli, nullptr, &far_layout_), far_layout_,
+                  "vkCreatePipelineLayout (far history)");
+    const PipelineShader vs(device_, shader_dir / "post.vert.spv");
+    const PipelineShader history(device_, shader_dir / "far_history.frag.spv");
+    const PipelineShader post(device_, shader_dir / "steady_post.frag.spv");
+    const PipelineShader fog_up(device_, shader_dir / "zone_fog_up.frag.spv");
+    far_history_pipeline_ = fullscreen_pipeline(device_, pipeline_cache_, far_layout_, vs, history, kSceneFormat);
+    post_steady_pipeline_ = fullscreen_pipeline(device_, pipeline_cache_, post_layout_, vs, post, kSmaaColorFormat);
+    // The edge fog's upsample again, blending the colour alone: the alpha keeps the marks.
+    VkPipelineColorBlendAttachmentState over{};
+    over.blendEnable = VK_TRUE;
+    over.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    over.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    over.colorBlendOp = VK_BLEND_OP_ADD;
+    over.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+    zone_fog_up_steady_pipeline_ = fullscreen_pipeline(device_, pipeline_cache_, zone_fog_up_layout_, vs, fog_up,
+                                                       std::span<const VkFormat>(&kSceneFormat, 1), false, &over);
+    return true;
+} catch (const DeviceLost&) {
+    destroy_far_steady();
+    throw;
+} catch (const std::exception& e) {
+    destroy_far_steady(); // what was made before the step that failed
+    drop_far_steady(e.what());
+    return false;
+}
+
+void VkContext::destroy_far_steady() {
+    for (VkPipeline* p : {&far_history_pipeline_, &post_steady_pipeline_, &zone_fog_up_steady_pipeline_}) {
+        if (*p) vkDestroyPipeline(device_, *p, nullptr);
+        *p = VK_NULL_HANDLE;
+    }
+    if (far_layout_) vkDestroyPipelineLayout(device_, far_layout_, nullptr);
+    if (far_pool_) vkDestroyDescriptorPool(device_, far_pool_, nullptr); // its sets with it
+    if (far_set_layout_) vkDestroyDescriptorSetLayout(device_, far_set_layout_, nullptr);
+    far_layout_ = VK_NULL_HANDLE;
+    far_pool_ = VK_NULL_HANDLE;
+    far_set_layout_ = VK_NULL_HANDLE;
+    far_history_sets_ = {};
+    far_post_sets_ = {};
+}
+
+void VkContext::create_far_targets() try {
+    constexpr VkImageUsageFlags kUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    for (Image& h : far_history_) {
+        h = create_target(kSceneFormat, kUsage, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+        name_target(h, "far history");
+    }
+} catch (const DeviceLost&) {
+    throw;
+} catch (const std::exception& e) {
+    destroy_far_targets();
+    drop_far_steady(e.what()); // the pipelines stay, unused
+}
+
+void VkContext::destroy_far_targets() {
+    for (Image& h : far_history_) destroy_target(h);
+    reset_far_history(); // new pictures hold nothing
+    far_history_index_ = 0;
+}
+
+void VkContext::drop_far_steady(const char* why) {
+    far_steady_ = false;
+    far_steady_failed_ = true;
+    log::warn("SMAA goes on without its calm distance: {}", why);
+}
+
+VkDescriptorSet VkContext::draw_far_history(const FrameInfo& frame, const glm::mat4& view, const glm::mat4& proj,
+                                            const AoView& ao_view, glm::vec2 depth_terms, bool ao, float fog_clear) {
+    VkCommandBuffer cmd = frame.cmd;
+    const std::uint32_t write = far_history_index_;
+    const bool keep = far_history_valid_ && far_history_frame_ + 1 == frames_begun_ &&
+                      !camera_cut(far_prev_view_.view, view);
+    // The picture read: one never written (or dropped) is only made readable; the pass does not look at it.
+    if (!far_history_valid_)
+        image_barrier(cmd, far_history_[write ^ 1].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    FarHistoryPush push;
+    if (keep) push.reproject = reprojection(far_prev_view_.view, far_prev_view_.proj, view, proj);
+    const float corner = 1.0f / std::sqrt(1.0f + ao_view.tan_half_x * ao_view.tan_half_x +
+                                          ao_view.tan_half_y * ao_view.tan_half_y);
+    push.depth = glm::vec4(depth_terms, ao ? (ao_half_ ? 2.0f : 1.0f) : 0.0f, corner);
+    push.params = glm::vec4(keep ? 0.0f : 1.0f, std::exp2(scene_options_.exposure), fog_clear, 0.0f);
+    gpu_pass(frame, "far history");
+    draw_into(cmd, far_history_[write], scene_extent_, far_history_pipeline_, far_layout_, far_history_sets_[write],
+              &push, sizeof(push));
+    gpu_mark(frame, "far history");
+    const bool rests = keep && camera_rests(far_prev_view_.view, far_prev_view_.proj, view, proj);
+    far_rest_frames_ = rests ? std::min(far_rest_frames_ + 1, kFarRestFrames) : 0;
+    far_prev_view_ = {view, proj};
+    far_history_frame_ = frames_begun_;
+    far_history_valid_ = true;
+    far_history_index_ = write ^ 1;
+    return far_post_sets_[write];
 }
 
 void VkContext::collect_old_swapchains() {
@@ -2775,6 +2965,11 @@ std::optional<FrameInfo> VkContext::begin_frame_commands_impl() {
         jitter_px_ = glm::vec2(0.0f);
     }
     jitter_ndc_ = jitter_ndc(jitter_px_, scene_extent_.width, scene_extent_.height);
+    // The calm distance's own jitter, of the far ground and buildings alone; none while the camera rests.
+    far_jitter_ndc_ = far_steady_ && far_rest_frames_ < kFarRestFrames
+                          ? jitter_ndc(jitter_offset(frames_begun_, kFarPhases), scene_extent_.width,
+                                       scene_extent_.height)
+                          : glm::vec2(0.0f);
     temporal_view_.reset();
     return FrameInfo{f.cmd, scene_extent_, scene_area_.offset, image_index, frame_index_};
 }
@@ -3222,9 +3417,13 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         depth_x = n / (f - n);
         depth_y = f * n / (f - n);
     }
+    // Whether this frame runs the calm distance's pass (SMAA's, so never under a temporal upscaler).
+    const bool far = far_steady_ && view && taken && !taa && far_history_[0].image && far_history_[1].image &&
+                     smaa_color_.image;
+    if (!far) reset_far_history();
     // The fog past the zone's edge, over the scene before anything reads it (render/zone_fog.h).
     if (zone_fog) {
-        draw_zone_fog(frame, *taken, depth_x, depth_y);
+        draw_zone_fog(frame, *taken, depth_x, depth_y, far);
         gpu_mark(frame, "zone fog (over the scene)");
     }
     zone_fog_view_.reset();
@@ -3312,6 +3511,17 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                           VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    // The calm distance's history, over the scene with its ambient occlusion, before the bloom. Its sets hold the
+    // edge fog's picture, so a frame without fog only makes that readable.
+    const float fog_clear = zone_fog ? zone_fog_clear_ : -1.0f;
+    VkDescriptorSet far_post_set = VK_NULL_HANDLE;
+    if (far) {
+        if (!zone_fog)
+            image_barrier(cmd, fog_half_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        far_post_set = draw_far_history(frame, view->view, view->proj, *taken, {depth_x, depth_y}, ao, fog_clear);
+    }
     // The bloom, with the AO's frames; otherwise its first level is only made readable (the post set holds it).
     const float weather_bloom = static_cast<float>(zone_effects.w) / 255.0f;
     const float scene_bloom = taken ? scene_options_.bloom : 0.0f;
@@ -3502,8 +3712,9 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         PostPush source = push;
         source.flags = (fsr ? push.flags & ~kPostDither : push.flags) | kPostEncodeOutput;
         source.offset.x = source.offset.y = 0.0f;
-        draw_into(cmd, smaa_color_, scene_extent_, post_smaa_pipeline_, post_layout_, post_set_, &source,
-                  sizeof(source));
+        if (far) source.depth.z = fog_clear; // steady_post.frag's alone
+        draw_into(cmd, smaa_color_, scene_extent_, far ? post_steady_pipeline_ : post_smaa_pipeline_, post_layout_,
+                  far ? far_post_set : post_set_, &source, sizeof(source));
         gpu_mark(frame, "upscale and post");
         gpu_pass(frame, "smaa");
         draw_smaa_weights(cmd);

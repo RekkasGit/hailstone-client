@@ -301,7 +301,10 @@ public:
     // A fixed frame time for FSR 3.1 in place of the wall clock's (the viewer's --frame-dt).
     void set_temporal_frame_seconds(float seconds) { temporal_frame_seconds_ = seconds; }
     // Drops the history at the next frame: what it holds is no longer on the screen (a new zone).
-    void reset_history() { history_valid_ = false; }
+    void reset_history() {
+        history_valid_ = false;
+        reset_far_history();
+    }
     // The upscaler provider that made it through the device's creation (SceneOptions::upscaler External runs it), or
     // null.
     const UpscalerProvider* upscaler_provider() const { return provider_.get(); }
@@ -647,7 +650,8 @@ private:
     void create_post_pipeline(const std::filesystem::path& shader_dir);
     void write_post_descriptors();
     void destroy_post_pipeline();
-    void draw_zone_fog(const FrameInfo& frame, const AoView& view, float depth_x, float depth_y);
+    // `keep_alpha`: the calm distance's frame, whose marks the fog must not touch (shaders/far_steady.glsl).
+    void draw_zone_fog(const FrameInfo& frame, const AoView& view, float depth_x, float depth_y, bool keep_alpha);
     void draw_bloom(VkCommandBuffer cmd);
     // The sky cover, then the march over it (shaders/sky_cover.frag, sun_shafts.frag); the depth readable.
     void draw_sun_shafts(VkCommandBuffer cmd, const SunShafts& shafts);
@@ -661,6 +665,20 @@ private:
     void write_smaa_descriptors();
     // The edges and the weights of smaa_color_ (written by the post pass), at the scene's size.
     void draw_smaa_weights(VkCommandBuffer cmd);
+    // The calm distance beside SMAA (shaders/far_history.frag): its pipelines and sets, made when first wanted (false:
+    // they could not be, SMAA goes on without it), its two pictures with the scene's targets, and its pass, which
+    // returns the post pass's set reading this frame's picture.
+    bool create_far_steady(const std::filesystem::path& shader_dir);
+    void destroy_far_steady();
+    void create_far_targets();
+    void destroy_far_targets();
+    void drop_far_steady(const char* why);
+    void reset_far_history() {
+        far_history_valid_ = false;
+        far_rest_frames_ = 0;
+    }
+    VkDescriptorSet draw_far_history(const FrameInfo& frame, const glm::mat4& view, const glm::mat4& proj,
+                                     const AoView& ao_view, glm::vec2 depth_terms, bool ao, float fog_clear);
     void create_shadow_resources();
     bool shadow_request_applied_ = false;
     // The sun's shadow map is needed in the zone in play; true until a zone says otherwise, as it always was.
@@ -911,6 +929,25 @@ private:
         glm::mat4 view{1.0f};
         glm::mat4 proj{1.0f};
     };
+    // The calm distance beside SMAA (far_steady_): its pass's sets (scene, AO, depth, the other picture twice, the
+    // edge's fog) and the post sets that read each of its pictures, from a pool of their own; the post pass into
+    // smaa_color_ and the edge fog's upsample that leaves the alpha.
+    bool far_steady_failed_ = false; // could not be made: not tried again
+    VkDescriptorSetLayout far_set_layout_ = VK_NULL_HANDLE;
+    VkDescriptorPool far_pool_ = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, 2> far_history_sets_{};
+    std::array<VkDescriptorSet, 2> far_post_sets_{};
+    VkPipelineLayout far_layout_ = VK_NULL_HANDLE;
+    VkPipeline far_history_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline post_steady_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline zone_fog_up_steady_pipeline_ = VK_NULL_HANDLE;
+    std::array<Image, 2> far_history_{};  // written in turn, each pass reading the other
+    TemporalView far_prev_view_{};        // the camera of the last frame's pass
+    std::uint64_t far_history_frame_ = 0; // frames_begun_ of that frame
+    std::uint32_t far_history_index_ = 0; // the picture the next pass writes
+    std::uint32_t far_rest_frames_ = 0;   // the pass's frames in a row with a camera at rest (camera_rests)
+    bool far_history_valid_ = false;      // the last pass's picture may be read
+    float zone_fog_clear_ = 0.0f;         // the view depth the last drawn edge fog began at
     std::optional<TemporalView> temporal_view_; // set_temporal_view's, this frame's
     TemporalView prev_view_;                    // the last temporal frame's
     bool history_valid_ = false;

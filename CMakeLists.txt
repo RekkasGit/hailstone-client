@@ -1200,6 +1200,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/object_point_shadow.frag
   shaders/post.vert
   shaders/post.frag
+  shaders/far_history.frag
   shaders/sky_cover.frag
   shaders/sun_shafts.frag
   shaders/item_preview.frag
@@ -2303,6 +2304,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/iso_camera_test.cpp
     tests/temporal_test.cpp
     tests/smaa_test.cpp
+    tests/far_steady_test.cpp
     tests/anti_aliasing_option_test.cpp
     tests/graphics_apply_test.cpp
     tests/upscaler_provider_test.cpp
