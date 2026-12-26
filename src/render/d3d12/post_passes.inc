@@ -138,7 +138,9 @@ void Renderer::finish_scene(const Frame& frame, const Slot& slot, UINT samples, 
             PrepPush prep{{}, {p.depth[0], p.depth[1], p.depth[2], (p.flags & kAo) ? (half ? 2.0f : 1.0f) : 0.0f},
                           {}, {(p.flags & kIndirect) ? p.depth[3] : 0.0f, static_cast<float>(phase % 8),
                                p.ao[0], p.ao[1]}, {}};
-            std::copy_n(p.sun, 4, prep.sun);
+            // temporal_prep.frag's sun: x the packed contact sun, w the world light's switch.
+            prep.sun[0] = p.sun_color[3];
+            prep.sun[3] = p.sun[3];
             filters_.draw(cmd, Prep, draw_to(Prepared, true), width_, height_, prep, lit, occlusion, reversed);
             draw_to(Prepared, false);
             lit = images[Prepared].sample;

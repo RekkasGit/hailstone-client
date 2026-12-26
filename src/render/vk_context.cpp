@@ -19,9 +19,11 @@
 #include "core/path_utf8.h"
 #include "core/profile.h"
 #include "platform/process.h"
+#include "render/contact_sun.h"
 #include "render/debug_labels.h"
 #include "render/descriptor_limits.h"
 #include "render/device_build.h"
+#include "render/ground_shade_renderer.h"
 #include "render/device_fault.h"
 #include "render/frame_gen_logic.h"
 #include "render/frame_sync.h"
@@ -142,10 +144,12 @@ struct PostPush {
     std::uint32_t tonemap = 0;
     std::uint32_t flags = 0;
     std::uint32_t frame = 0;
-    glm::vec4 depth{0.0f}; // the projection's depth terms: view depth = y / (d + x); z: the AO's strength; w: far
+    // The projection's depth terms: view depth = y / (d + x); z: unused, pushed 0 (the share of a pixel the AO may
+    // darken is the scene's alpha); w: far.
+    glm::vec4 depth{0.0f};
     glm::vec4 grade{0.0f, 1.0f, 1.0f, 0.0f}; // brightness, contrast, gamma; w: the bloom's share (0 none)
     glm::vec4 sun{0.0f};       // the shafts: the sun's UV, strength (0 none)
-    glm::vec4 sun_color{0.0f}; // their light, linear
+    glm::vec4 sun_color{0.0f}; // their light, linear; w: the contact shadows' sun (render/contact_sun.h)
     glm::vec4 offset{0.0f};    // the scene's place on the image (xy, pixels): gl_FragCoord - offset is its texel
     glm::vec4 mood{1.0f};      // the colour grade (set_color_grade): rgb the tint before the tonemap, w saturation
     glm::uvec4 zone_effects{0}; // packed strengths and tint of the zone effects
@@ -189,8 +193,10 @@ SmaaPush smaa_push(VkExtent2D extent) {
 // shaders/temporal_prep.frag's push constants.
 struct PrepPush {
     glm::mat4 reproject{1.0f}; // this frame's clip space (unjittered) to the last frame's (render/temporal.h)
-    glm::vec4 depth{0.0f};     // view depth terms x, y (as PostPush::depth); z: the AO's strength; w: 0 off, 1 full, 2 half-size AO
+    // View depth terms x, y (as PostPush::depth); z: unused, pushed 0; w: 0 off, 1 full, 2 half-size AO.
+    glm::vec4 depth{0.0f};
     glm::vec4 jitter{0.0f};    // xy: this frame's jitter in NDC
+    // sun x: the contact shadows' sun (render/contact_sun.h); w: 1 with world light.
     glm::vec4 offset{0.0f}, sun{0.0f};
 };
 static_assert(sizeof(PrepPush) <= 128);
@@ -213,8 +219,9 @@ constexpr VkDeviceSize kMemoryBlockBytes = VkDeviceSize{8} * 1024 * 1024;
 // shaders/ao.frag's push constants.
 struct AoPush {
     glm::vec4 projection{0.0f}; // tan_half_x, tan_half_y, depth terms x, y (as PostPush::depth)
-    glm::vec4 params{0.0f};     // radius (world units), intensity, max radius in pixels, horizon phase plus one
-    glm::vec4 options{0.0f};    // x: the depth mips' bias (kAoMipBiasOff or more: none); y: 1 for the reference;
+    glm::vec4 params{0.0f};     // radius (world units), fade end, max radius in pixels, horizon phase plus one
+    glm::vec4 options{0.0f};    // x: the depth mips' bias (kAoMipBiasOff or more: none); y: bits, 1 the reference,
+                                // 2 the shade under characters drawn;
                                 // z: the highest mip level a sample reads (0 none); w: 1 at half size (ao_half_)
 };
 static_assert(sizeof(AoPush) <= 128);
@@ -1442,6 +1449,9 @@ void VkContext::create_scene_targets() {
                         VK_IMAGE_ASPECT_COLOR_BIT, ao_extent_);
     const glm::ivec2 mips = ao_mips::ao_mip_image_size(
         glm::ivec2(static_cast<int>(scene_extent_.width), static_cast<int>(scene_extent_.height)));
+    ao_ground_ = create_target(GroundShadeRenderer::kFormat,
+                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_SAMPLE_COUNT_1_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, ao_extent_);
     ao_depth_extent_ = use.ao ? VkExtent2D{static_cast<std::uint32_t>(mips.x), static_cast<std::uint32_t>(mips.y)}
                               : placeholder;
     ao_depth_ = create_target(kAoDepthFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -1525,6 +1535,7 @@ void VkContext::destroy_scene_targets() {
     destroy_target(ao_);
     ao_extent_ = {1, 1};
     ao_half_ = false;
+    destroy_target(ao_ground_);
     destroy_target(ao_depth_);
     ao_depth_extent_ = {1, 1};
     destroy_target(float_stand_in_);
@@ -1680,8 +1691,8 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &post_set_layout_), post_set_layout_, "vkCreateDescriptorSetLayout (post)");
     li.bindingCount = 1;
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &ao_set_layout_), ao_set_layout_, "vkCreateDescriptorSetLayout (AO)");
-    // The AO pass's own set (ao_pass_set_): the depth and the depth mips.
-    constexpr std::uint32_t kAoPassBindings = 2;
+    // The AO pass's own set (ao_pass_set_): the depth, the depth mips and the shade under characters.
+    constexpr std::uint32_t kAoPassBindings = 3;
     li.bindingCount = kAoPassBindings;
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &ao_pass_set_layout_), ao_pass_set_layout_,
                   "vkCreateDescriptorSetLayout (AO pass)");
@@ -1789,6 +1800,7 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     const VkFormat prep_formats[2] = {kSceneFormat, kMotionFormat};
     prep_pipeline_ = fullscreen_pipeline(device_, pipeline_cache_, prep_layout_, vs, prep, prep_formats);
     resolve_pipeline_ = fullscreen_pipeline(device_, pipeline_cache_, resolve_layout_, vs, resolve, kSceneFormat);
+    ground_shade_ = std::make_unique<GroundShadeRenderer>(device_, allocator_, pipeline_cache_, ao_set_layout_, shader_dir);
     if (cache_hud) {
         VkPipelineLayoutCreateInfo hud_layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         hud_layout.setLayoutCount = 1;
@@ -1843,14 +1855,15 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     uai.pSetLayouts = &zone_fog_set_layout_;
     vk_check(vkAllocateDescriptorSets(device_, &uai, &zone_fog_up_set_), "vkAllocateDescriptorSets (zone fog upsample)");
     write_post_descriptors(); // the call above ran before this set was made
-    // Over the scene: rgb the fog's light + the scene x what shows through (the shader's alpha); the alpha kept.
+    // Over the scene: rgb the fog's light + the scene x what shows through (the shader's alpha); the fog's cover
+    // lowers the alpha, the share of a pixel the AO may darken.
     VkPipelineColorBlendAttachmentState over{};
     over.blendEnable = VK_TRUE;
     over.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
     over.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
     over.colorBlendOp = VK_BLEND_OP_ADD;
     over.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-    over.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    over.dstAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
     over.alphaBlendOp = VK_BLEND_OP_ADD;
     over.colorWriteMask = 0xf;
     const PipelineShader fvs(device_, shader_dir / "post.vert.spv");
@@ -1876,6 +1889,7 @@ void VkContext::write_post_descriptors() {
         {ao_set_, 0, {post_sampler_, depth.view, kRead}},
         {ao_pass_set_, 0, {post_sampler_, depth.view, kRead}},
         {ao_pass_set_, 1, {post_sampler_, ao_depth_.view, kRead}},
+        {ao_pass_set_, 2, {post_sampler_, ao_ground_.view, kRead}},
         {bloom_sets_[0], 0, {post_linear_sampler_, scene_resolved_.view, kRead}},
     };
     writes.push_back({shafts_set_, 0, {post_linear_sampler_, sky_cover_.view, kRead}});
@@ -2052,6 +2066,7 @@ void VkContext::destroy_post_pipeline() {
     if (post_layout_) vkDestroyPipelineLayout(device_, post_layout_, nullptr);
     if (ao_pipeline_) vkDestroyPipeline(device_, ao_pipeline_, nullptr);
     if (ao_layout_) vkDestroyPipelineLayout(device_, ao_layout_, nullptr);
+    ground_shade_.reset();
     if (ao_mips_pipeline_) vkDestroyPipeline(device_, ao_mips_pipeline_, nullptr);
     if (ao_mips_layout_) vkDestroyPipelineLayout(device_, ao_mips_layout_, nullptr);
     ao_mips_pipeline_ = VK_NULL_HANDLE;
@@ -3109,6 +3124,10 @@ void VkContext::set_zone_post_effects(const std::array<float, 6>& levels, std::u
     zone_post_effects_ = pack_zone_post_effects(levels, tint_rgb);
 }
 
+void VkContext::set_ground_shades(const glm::mat4& view, std::span<const GroundShade> shades) {
+    if (ground_shade_) ground_shade_->set(view, shades);
+}
+
 void VkContext::begin_overlay(const FrameInfo& frame) {
     if (!scene_open_) return;
     scene_open_ = false;
@@ -3186,6 +3205,20 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     }
+    // The shade under the characters in view, which the AO pass reads (its set holds the image either way).
+    bool ground = false;
+    if (ao && ground_shade_) {
+        ground = ground_shade_->prepare(taken->tan_half_x, taken->tan_half_y, taken->near_plane);
+        GroundShadeRenderer::Frame shade{ao_ground_.image, ao_ground_.view, ao_extent_, ao_set_, frame.frame_slot};
+        shade.tan_half_x = taken->tan_half_x;
+        shade.tan_half_y = taken->tan_half_y;
+        shade.depth_x = depth_x;
+        shade.depth_y = depth_y;
+        shade.half_mode = ao_half_ ? 1.0f : 0.0f;
+        if (ground) gpu_pass(frame, "ambient occlusion ground shade");
+        ground_shade_->record(cmd, shade);
+        if (ground) gpu_mark(frame, "ambient occlusion ground shade");
+    }
     image_barrier(cmd, ao_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -3211,13 +3244,14 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         AoPush push;
         push.projection = glm::vec4(taken->tan_half_x, taken->tan_half_y, depth_x, depth_y);
         // In scene pixels at either size: the pass works on the full-size depth.
-        push.params = glm::vec4(taken->radius, taken->intensity, 0.1f * static_cast<float>(scene_extent_.height),
+        push.params = glm::vec4(taken->radius, taken->fade_end, 0.1f * static_cast<float>(scene_extent_.height),
                                 scene_options_.quality.horizons ? 1.0f + static_cast<float>(taa ? post_frame_ % 8 : 0) : 0.0f);
         // Without the mips drawn every sample reads the full-size depth.
         const int bias = ao_test.mip_bias < 0 ? ao_mips::kAoMipBias : std::min(ao_test.mip_bias, ao_mips::kAoMipBiasOff);
         const int levels = ao_test.mip_levels < 0 ? ao_mips::kAoDepthMipLevels
                                                   : std::min(ao_test.mip_levels, ao_mips::kAoDepthMipLevels);
-        push.options = glm::vec4(static_cast<float>(mips ? bias : ao_mips::kAoMipBiasOff), ao_test.reference ? 1.0f : 0.0f,
+        push.options = glm::vec4(static_cast<float>(mips ? bias : ao_mips::kAoMipBiasOff),
+                                 static_cast<float>((ao_test.reference ? 1 : 0) | (ground ? 2 : 0)),
                                  static_cast<float>(levels), ao_half_ ? 1.0f : 0.0f);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_pipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_layout_, 0, 1, &ao_pass_set_, 0, nullptr);
@@ -3281,7 +3315,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     if (ao_test.term && !taa)
         push.flags = (push.flags & (kPostEncodeOutput | kPostAo | kPostAoHalf)) | kPostAoTerm;
     push.frame = post_frame_++;
-    push.depth = glm::vec4(depth_x, depth_y, scene_options_.ao_strength, taken ? taken->far_plane : 0.0f);
+    push.depth = glm::vec4(depth_x, depth_y, 0.0f, taken ? taken->far_plane : 0.0f);
     // The bloom is mixed in at up to 8 %.
     push.grade = glm::vec4(scene_options_.brightness, scene_options_.contrast, std::max(scene_options_.gamma, 0.1f),
                            bloom ? std::max(std::min(scene_bloom, 1.0f) * 0.08f, weather_bloom * 0.25f) : 0.0f);
@@ -3298,6 +3332,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         push.sun_color = glm::vec4(shafts->color, 0.0f);
     }
     if (taken && scene_options_.quality.world_light) push.sun.w = 1.0f;
+    if (taken && scene_options_.quality.indirect) push.sun_color.w = pack_contact_sun(taken->to_sun);
     // The temporal upscaler: temporal_prep.frag applies the AO and writes the motion at the scene's size,
     // taa_resolve.frag accumulates that into this frame's history at the view's, and the post pass below reads the
     // history in the scene's place (post_taa_sets_), at the view's size.
@@ -3315,11 +3350,11 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         PrepPush prep;
         if (history_valid_) prep.reproject = reprojection(prev_view_.view, prev_view_.proj, view->view, view->proj);
         fg_reproject_ = prep.reproject;
-        prep.depth = glm::vec4(depth_x, depth_y, scene_options_.ao_strength, ao ? (ao_half_ ? 2.0f : 1.0f) : 0.0f);
+        prep.depth = glm::vec4(depth_x, depth_y, 0.0f, ao ? (ao_half_ ? 2.0f : 1.0f) : 0.0f);
         // z: the draws' own motion and the reactive mask were drawn (scene_motion()); else those bindings hold float_stand_in_.
         if (taken && scene_options_.quality.indirect) {
             prep.offset = glm::vec4(taken->far_plane, static_cast<float>(push.frame % 8), push.offset.z, push.offset.w);
-            prep.sun = push.sun;
+            prep.sun = glm::vec4(push.sun_color.w, 0.0f, 0.0f, push.sun.w);
         }
         prep.jitter = glm::vec4(jitter_ndc_, object_motion_.image ? 1.0f : 0.0f,
                                 taken && scene_options_.quality.world_light ? 1.0f : 0.0f);

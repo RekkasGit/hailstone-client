@@ -20,6 +20,7 @@
 
 #include "platform/window_vulkan.h"
 #include "render/ao_view.h"
+#include "render/ground_shade.h"
 #include "render/scene_options.h"
 #include "render/device_status.h"
 #include "render/render_quality.h"
@@ -52,6 +53,7 @@
 namespace hailstone::render {
 
 class GpuSharedCache;
+class GroundShadeRenderer;
 struct SceneServices;
 
 // Only the client owns the disk cache and file thread. A module passes an empty
@@ -267,6 +269,9 @@ public:
     bool shadows_enabled() const { return scene_options_.shadow_size > 0 && shadow_size_ > 1; }
     // Turns on the AO and the distance blur for this frame (the modern lighting's 3D view); call before begin_overlay.
     void set_ao_view(const AoView& view) { ao_view_ = view; }
+    // This frame's characters for the soft shade under them, with the view matrix (world to eye) the scene is drawn
+    // with; call before begin_overlay.
+    virtual void set_ground_shades(const glm::mat4& view, std::span<const GroundShade> shades);
     // The sun's shafts for this frame (shaders/sun_shafts.frag marches from each pixel toward the sun over the sky
     // cover: the sky lets the light through, everything else blocks it); call before begin_overlay.
     void set_sun_shafts(const SunShafts& shafts) { shafts_ = shafts; }
@@ -938,11 +943,13 @@ private:
     VkDescriptorSet ao_set_ = VK_NULL_HANDLE;
     VkPipelineLayout ao_mips_layout_ = VK_NULL_HANDLE;
     VkPipeline ao_mips_pipeline_ = VK_NULL_HANDLE; // none without shaders/ao_depth_mips.frag: no mips
-    // The AO pass's: 0 the depth, 1 the depth mips (ao_depth_).
+    // The AO pass's: 0 the depth, 1 the depth mips (ao_depth_), 2 the shade under characters (ao_ground_).
     VkDescriptorSetLayout ao_pass_set_layout_ = VK_NULL_HANDLE;
     VkDescriptorSet ao_pass_set_ = VK_NULL_HANDLE;
     VkPipelineLayout ao_layout_ = VK_NULL_HANDLE;
     VkPipeline ao_pipeline_ = VK_NULL_HANDLE;
+    Image ao_ground_;                                   // the shade under characters, ao_extent_
+    std::unique_ptr<GroundShadeRenderer> ground_shade_; // draws into it
     bool ao_term_logged_ = false; // the warning that --ao-term needs the plain path
     // The zone's fog (set_zone_fog_field): its own pool, a set per field (0 the depth, 1 the field), retired with it.
     VkDescriptorSetLayout zone_fog_set_layout_ = VK_NULL_HANDLE;

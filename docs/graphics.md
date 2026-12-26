@@ -94,7 +94,8 @@ lighting, `portable_effects.cpp` puts the shadow and reflection draws first and 
 planar reflections, water that refracts the scene, the Vulkan renderer's sky (its atmosphere read from the scattering
 table worked out each frame, `shaders/sky_lut.comp`, as Vulkan's; with the depth pre-pass drawn after the zone's depth,
 only where it leaves the far plane, as Vulkan's is), volumetric clouds (marched over the whole image), ambient occlusion, bloom, SMAA, FSR 1 and a
-temporal resolve that follows the camera, and hardware MSAA.
+temporal resolve that follows the camera, and hardware MSAA. Its ambient occlusion applies the same share from the
+scene's alpha as Vulkan's, but draws no ground shade under characters.
 
 What it leaves out or does more simply:
 
@@ -289,7 +290,9 @@ Vulkan. The shared shaders are compiled by the player's driver: `cmake/OpenGLSha
 Every target holds its top row first, as with the other renderers: the vertex shaders draw upside down for OpenGL, and the
 copy to the window turns the picture over.
 The grass, the lawn, the target ring, the sky, its clouds, ambient occlusion, bloom, the final pass and SMAA use the Vulkan
-renderer's own shaders. That CMake file rewrites their text for
+renderer's own shaders. Its ambient occlusion applies the same share from the scene's alpha as Vulkan's, but draws no
+ground shade; with MSAA the colour's alpha is coverage (`kAlphaToCoverage`), so there an opaque pixel keeps about 1
+and the AO still darkens all light as before. That CMake file rewrites their text for
 GLSL 3.30 and WebGL's GLSL ES 3.00: storage buffers and push constants become uniform blocks (`SceneLighting` is about
 13 KB of the 16 KB every driver allows). `HAILSTONE_OPENGL` marks what differs in a shader. One such difference is that a
 draw has one picture, so the module sorts the plants by picture and draws each picture's in turn. Another is that there are
@@ -472,7 +475,7 @@ and motion history. Previous matrices go directly into the current frame slot's 
 `HAILSTONE_LIGHTING_PLUS=1` enables the following effects together in modern lighting.
 
 - Ambient occlusion integrates the visible horizons in three slices with four depth samples on each side.
-  The existing AO switch, close fade and bilateral filter still apply. With temporal upscaling, horizon sampling
+  The existing AO switch, close and far fades and bilateral filter still apply. With temporal upscaling, horizon sampling
   and indirect light rotate through eight phases at scene resolution. The resolve filters the lit colour using
   motion and history rejection. Without a temporal resolve the patterns stay fixed.
 - Over grass that occlusion lets thin occluders through. A blade a pixel wide used to hide as much sky as a wall, so
@@ -482,8 +485,11 @@ and motion history. Previous matrices go directly into the current frame slot's 
   (`shaders/lawn.frag`). In Qeynos Hills (qeytoqrg, 1280 x 720, OpenGL, SMAA) the frame-to-frame change beyond that of a
   4 x 4 supersampled picture fell from 3.6 to 2.3 of 255 for near grass, and from 2.4 to 1.8 far off. 4x MSAA steadies it
   further.
-- One screen-space diffuse bounce gathers nearby scene colour. Short contact shadows trace towards the projected
-  sun when sun shafts are active. Both have limited range and lack geometry outside the image.
+- One screen-space diffuse bounce gathers nearby scene colour. Short contact shadows trace towards the sun or moon
+  itself, from its view-space direction (`render/contact_sun.h`), not the sun shafts' projected sun: they no longer
+  need the sun in view and stay while turning. They take away only direct light, at most 25 %, less where ambient
+  light fills the pixel (in full sun as before, never more); they need Indirect Light and a sky with sun or moon
+  light. Both have limited range and lack geometry outside the image.
 - Water rejects screen-space hits across depth discontinuities. One visible, nearly horizontal water height
   also gets a 512 by 512 mirrored view of static opaque classic-material scenery, including scenery outside the
   main view. Prepared characters and moving objects contribute opaque and cutout parts above the water, and the
@@ -818,7 +824,8 @@ Physical collision and camera sweeps still use the full set.
 2. `begin_overlay` resolves the scene (colour, and depth's sample 0), then draws:
    - the ambient occlusion (`shaders/ao.frag`, R32_UINT: the term and its depth, `shaders/ao_pack.glsl`) when the
      frame gave `set_ao_view`, after its depth mips (`shaders/ao_depth_mips.frag`, R16F); at half the scene's width
-     with `display.ao_half` ("Modern lighting: ambient occlusion", Half size);
+     with `display.ao_half` ("Modern lighting: ambient occlusion", Half size), and before it the ground shade under
+     characters when any is in view;
    - the bloom (`draw_bloom`): six half-size RGBA16F levels, 13-tap `shaders/bloom_down.frag` down (Karis-weighted on
      the first), `shaders/bloom_up.frag`'s 3 x 3 tent back up;
    - the sun shafts, when the frame has them ("Sky: god rays and the cloud layer" below);
@@ -1224,8 +1231,8 @@ the groundwork for FSR 3.1 (Roadmap 6). `render/temporal.h` holds the maths, `Vk
    - The app gives the plain camera to `VkContext::set_temporal_view`. A frame that does not (no 3D scene) skips the
      temporal path and drops the history.
 3. **Prep** (`shaders/temporal_prep.frag`, scene size):
-   - The scene with its AO applied (AO is lighting, so it is resolved too; the post pass does not apply it again). The
-     reactive mask (step 6) goes in the colour's alpha.
+   - The scene with its AO applied, by the share from the scene's alpha (AO is lighting, so it is resolved too; the
+     post pass does not apply it again). The reactive mask (step 6) goes in the colour's alpha.
    - Each pixel's motion in UV to where it was a frame ago (RG16F): a draw's own motion (step 6) where written, else
      rebuilt from depth with `render::reprojection`, in double so zone coordinates in the tens of thousands keep
      sub-pixel precision.
@@ -4003,20 +4010,46 @@ drawn. The cover and water maps take their whole layers.
 
 #### Modern lighting: ambient occlusion
 
-`shaders/ao.frag`, `shaders/ao_kernel.glsl`, `render/vk_context.h` AoView: after McGuire et al.'s scalable AO, on the
-resolved depth.
+`shaders/ao.frag`, `shaders/ao_kernel.glsl` (the curves, fades and `ao_normal_left`), `shaders/ao_share.glsl`,
+`render/ao_view.h` AoView: after McGuire et al.'s scalable AO, on the resolved depth.
 
 - 12 samples on a spiral within 4 world units (more smears the ground under characters; at most a tenth of the
-  screen height), turned by a 4 x 4 ordered pattern.
-- Each sample takes a bounded angular kernel (cubic distance falloff times its horizon above the surface). Close up,
-  the kernel's radius shrinks to the pixel cap's world size, so near samples cannot over-darken.
-- An angular bias of 0.1 keeps almost coplanar samples from shadowing themselves.
-- Within 12 units of the camera the AO fades out, to none at 4 (`ao_close_fade`): up close the kernel finds each fold
-  of a low-poly face that its smoothed normals hide and draws dark lines. The cost: no contact shading on surfaces
-  that close.
-- Intensity 12 over the 12 samples.
-- The post pass averages the 4 x 4 block weighted by depth and darkens the scene by it (strength 0.85) before the
-  exposure. As it darkens every lighting term, it is kept to contact shadows.
+  screen height), turned by a 4 x 4 ordered pattern. A sample's weight falls off towards the edge of the radius as
+  1 - a^8 (`ao_tone_weight`), and it takes its horizon above the surface; an angular bias of 0.1 keeps almost
+  coplanar samples from shadowing themselves.
+- Close up, the kernel's radius shrinks to the pixel cap's world size, so near samples cannot over-darken. Within 12
+  units of the camera the AO fades out, to none at 4 (`ao_close_fade`): up close the kernel finds each fold of a
+  low-poly face that its smoothed normals hide and draws dark lines. The cost: no contact shading on surfaces that
+  close.
+- Normals come from two pixels on each side of the pixel (`ao_normal_left`, after Wu's two-pixel comparison): on a
+  plane the depths on each side fall on a line through the pixel, and the side that fits is taken. It leaves fewer
+  light or dark specks along depth edges than one neighbour on each side.
+- The spiral's samples outside the picture do not count as open sky. Their weight is left out of the sum and the rest is
+  scaled up by `ao_edge_fill`, at most three times (`kAoEdgeMaxFill = 3`), so a few samples inside the picture cannot
+  decide the whole term.
+- A far fade tied to the haze (`ao_far_fade`): it ends at the haze's length, or at the far plane with no haze, never
+  past 1200 units (`kAoFadeMaxEnd` in `render/ao_view.h`), and starts at half of that, on top of the close fade.
+- Soft corners (`ao_tone_spiral`): a turn's mean occlusion per sample goes through `ao_tone_curve` (slope
+  `kAoToneSlope = 3` at no occlusion, much gentler than the earlier intensity of 12; a steeper one would show the 8-bit
+  steps and the pattern) and a bounce
+  term (`ao_tone_bounce`, one grey for every surface, `kAoBounceAlbedo = 0.3`, after Jimenez et al. 2016) for light
+  bounced between the surfaces round a crease; the result is scaled by `kAoDarkness = 1.3`. An open corner of floor
+  and tall wall gets a soft grey shade at the foot (the spiral's calculated visibility at 0.1, 0.5, 1 and 2 units from
+  the wall: 0.46, 0.58, 0.69 and 0.86).
+- AO darkens ambient light only, plus a fixed share of direct light (`kAoDirectShare = 0.6`). The share of the light a
+  pixel may have darkened travels in the scene image's alpha (`shaders/ao_share.glsl`): 1 the whole pixel, 0 none of
+  it. An opaque pixel of the lit scene shaders (`zone`, `actor`, `object`, `flora`, `lawn`, through
+  `ao_light_share`) writes `(0.6 + 0.4 x ambient / total) x haze transmittance x lit luminance / shown luminance`:
+  the share of ambient light in the total, direct light's 0.6 on top, what haze and the water's absorption let
+  through, and less where highlights or glow make the shown pixel brighter than the lit surface. A surface that
+  gives its own light (unlit, lava, the water that copies the floor) writes 0. Blended and additive draws lower the
+  alpha by their cover (alpha blend with `ZERO / INV_SRC_ALPHA`): a blended draw by its own alpha, an additive one
+  (`fire`, `spell_fx` and the additive passes of the lit shaders) by `ao_added_cover` of its colour (luminance /
+  (luminance + 0.15)); ground overlays keep it (`ZERO / ONE`). The shaders know their pass from the specialization
+  constant `kScenePass` (a uniform with OpenGL): 0 opaque, 1 blended, 2 additive. The zone fog multiplies it by what it
+  lets through (`ZERO / SRC_ALPHA`). The post pass, and `temporal_prep.frag` under a temporal upscaler, averages the
+  4 x 4 block weighted by depth and does `c *= mix(1.0, ao, alpha)` before exposure. The push's old strength
+  (`depth.z`, 0.85) is unused and sent as 0.
 - Each AO texel is one 32-bit word (`shaders/ao_pack.glsl`): the term in the low 8 bits, as an R8 target would hold
   it, and the depth under it in the upper 24 (the float's exponent and 16 mantissa bits, rounded; 0 no surface). The
   4 x 4 average (`shaders/ao_blur.glsl`) reads the block with four `textureGather` calls from that one image, aimed
@@ -4024,7 +4057,28 @@ resolved depth.
   value to 0.0008 %, far inside the weight's 2 % falloff. The image is an integer one, so a 1 x 1 float target stands
   in where the post set or frame generation binds a float texture that is not made.
 
-Horizon AO uses the same packed output and half-size filter as spiral AO. Its horizon search samples full-resolution depth directly, so it skips the depth mip pass. Temporal upscaling applies AO before indirect light and keeps reactive edge dilation independent of AO resolution.
+Horizon AO uses the same packed output and half-size filter as spiral AO. Its horizon search samples full-resolution depth directly, so it skips the depth mip pass. Its visibility goes through the same bounce and darkness (`ao_tone_horizon`, 1.3) without the old gain of three (it multiplied by the intensity times 0.25), which turned ordinary corners black: at a corner of floor and tall wall the calculated visibility at 0.1, 0.5, 1 and 2 units from the wall is 0.51, 0.62, 0.77 and 0.96, where it was 0.15, 0.37, 0.52 and 0.94. Its solid falloff starts at half of the squared radius instead of a fifth (the grass falloff stays at a fifth). Temporal upscaling applies AO before indirect light and keeps reactive edge dilation independent of AO resolution.
+
+**Ground shade** (`shaders/ground_shade.vert`, `ground_shade.frag`, `ground_shade.glsl`, `render/ground_shade*`): with
+AO on, Vulkan also draws a soft shade on the ground under characters. It is drawn at the AO image's size into a map the
+AO reads (`binding 2` of the AO pass) and multiplies into the term. The model is two spheres in the body over level
+ground, sized from the body's rest box and posture: it reaches four sphere radii from the feet, fading from 60 % of that
+reach, and lies only on surfaces near the feet's height. Its strength is fixed at 1, and the AO's close and far fades do
+not apply to it, so characters also stand on the ground indoors and up close. At most the 128 nearest shades in view are
+drawn, fading out from 120 to 150 units. There is none for the dead or for riders (their mount has one). It is drawn
+only when AO is on and at least one shade is in view; without its shader files a log line says so and no shade is drawn.
+
+**Other renderers and limits.** Direct3D 12 and OpenGL apply the same share from the scene's alpha (all of this except
+the ground shade). OpenGL with MSAA uses the colour's alpha as coverage (`kAlphaToCoverage`): there an opaque pixel
+keeps about 1, so its AO still darkens all light as before. Contact shadows take their share of direct light from the
+same alpha, so there the module negates the packed sun and they take the full shade x 0.25, as before the share.
+Metal's simple darkening (`ao_strength`, 0.85) is unchanged. Most additive
+particles do not hide the AO behind them: the modern ones use one premultiplied pipeline with alpha 0, which cannot
+lower the share. A character just outside the picture still shades the ground in it, as far as its shade reaches. Cost
+(3840 x 2053, Radeon RX 7900 GRE, the Bazaar with 60 characters near, half-size AO, zone viewer, mean of two runs, Dec
+2026): 2.57 ms of GPU time a frame against 2.32 before. The ground shade takes 0.11 of it, the share 0.09 in the
+characters' pass and 0.03 in the zone's, the AO pass 0.03. With the AO off the share is still worked out: 0.09 ms
+(one run each).
 
 **Depth mips** (`shaders/ao_depth_mips.glsl`, after McGuire, Mara and Luebke, "Scalable Ambient Obscurance", HPG
 2012): at high resolutions the samples of neighbouring pixels land far apart in the full-size depth and nearly every
@@ -4041,7 +4095,7 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
   0.
 - The mips hold half floats: off by at most 2^-11 of the depth, a quarter of what the kernel's bias (0.002 x the
   depth) allows. Only samples read them; a normal from half floats one pixel apart would be mostly rounding, so the
-  pixel and its neighbours stay on the full-size depth. At bias 7 the AO pass took 0.76 to 0.80 ms with them and 0.87
+  pixel and its neighbours stay on the full-size depth. With the earlier kernel, at bias 7 the AO pass took 0.76 to 0.80 ms with them and 0.87
   to 0.91 with 32-bit mips, looking the same; at bias 6 their rounding showed (block means up to 1.6 times the old
   error, 1.3 with 32-bit). The default bias 5 was judged on the finished picture with the 16-bit mips only. A depth
   past 65504 (a half float's largest) is stored as 65504, never as infinity; the modern view reaches no further than
@@ -4051,8 +4105,8 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
   level 1 from 32 pixels, level 2 from 64). From a mip it takes the texel over the pixel the spiral asked for and is
   placed at the pixel that texel holds, at its stored depth: a real point of the surface a few pixels aside, never a
   made-up one. A sample off the screen (the pixel asked for) or on the sky is skipped, as before.
-- **Why bias 5** (3840 x 2053, Radeon RX 7900 GRE, zone viewer, 16-bit mips, Dec 2026; the half-size figures are of
-  the earlier layout with one texel per 2 x 2 block). The AO pass in ms at bias 7 /
+- **Why bias 5** (3840 x 2053, Radeon RX 7900 GRE, zone viewer, 16-bit mips, Dec 2026; measured with the earlier
+  kernel; the half-size figures are of the earlier layout with one texel per 2 x 2 block). The AO pass in ms at bias 7 /
   6 / 5, half size: open forest (Umbral Plains) 0.32 / 0.29 / 0.20, the Bazaar 0.31 / - / 0.12, indoors (Befallen)
   0.38 / 0.22 / 0.16; full size: forest 0.65 / 0.63 / 0.58, Bazaar 0.65 / - / 0.43, indoors 0.77 / 0.61 / 0.63. The
   finished picture (`--no-dither`) changed in at most 0.01 % of the pixels by more than 2/255 and in at most 0.004 %
@@ -4062,13 +4116,14 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
   by up to 22 % at full size, its 8 to 32 pixel block means up to 5 times at full size, all under half an 8-bit step.
   Bias 4 saved another 0.03 to 0.04 ms for four times the changed pixels.
 - **Dense grass up close** changes more than the views above. In Dawnshroud (`--pos 10 20 500 --stand --look 30 -3
-  --time 14 --lighting modern --depth-prepass --msaa 1 --no-dither --frame-dt 0.0166667 --frames 240`, half-size AO in
+  --time 14 --lighting modern --depth-prepass --msaa 1 --no-dither --frame-dt 0.0166667 --frames 240`, measured with the earlier kernel, half-size AO in
   the earlier layout with one texel per 2 x 2 block),
   2.62 % of pixels at 1920 x 1080 and 5.11 % at 3840 x 2160 changed by more than 2/255 in at least one RGB channel
   between biases 7 and 5. Against `--ao-reference`, the finished picture's RGB RMSE in 8-bit steps rose from 1.82
   to 1.84 at 1080p and from 1.59 to 1.62 at 4K. The 4K AO pass fell from 0.59 to 0.31 ms on a Radeon RX 9060 XT.
   Match the final plant counts before comparing frames because the grass loads asynchronously.
-- **The earlier choice, bias 7** (same card, indoors with walls near, full-size AO): the AO pass
+- **The earlier choice, bias 7** (same card, indoors with walls near, full-size AO, measured with the earlier
+  kernel): the AO pass
   took 1.13 to 1.18 ms without mips, 0.76 to 0.80 at bias 7, 0.57 at 6, 0.62 at 5, 0.68 at 4 and 0.75 at 3; the mip
   pass adds 0.03 to 0.04. Below 6 the mip path's own work per sample outweighs what the cache gains. Against the
   converged kernel (`--ao-reference`) bias 7 keeps the error as it was (RMSE within 0.2 %, 8 to 32 pixel block means
@@ -4111,10 +4166,11 @@ AO is the sharper full-size one. A `display.ao_half = 0` already in hailstone.in
 - Known limit: creases that run up the screen are still caught by half the columns only on each row, so they gain
   less when moving sideways.
 - Cost: the AO pass took 0.30 ms against 0.15 with one texel per 2 x 2 block (Bazaar stairs, 3840 x 2053, Radeon RX
-  7900 GRE, zone viewer, one run each, Dec 2026); the filter pass stayed the same.
+  7900 GRE, zone viewer, one run each, Dec 2026; measured with the earlier kernel); the filter pass stayed the same.
 - Steadiness: the AO term (`--ao-term`) over 24 frames of a slow walk at the Bazaar's stairs, two views, against
   `--ao-reference`; standard deviation over time of 32 x 4 pixel block means, in 8-bit steps, 3840 x 2053 / 2573 x
-  1376: full size 0.54 / 0.55, one texel per 2 x 2 block 1.06 / 1.21, the checkerboard 0.54 / 0.57.
+  1376: full size 0.54 / 0.55, one texel per 2 x 2 block 1.06 / 1.21, the checkerboard 0.54 / 0.57 (measured with
+  the earlier kernel).
 - With the option off, the AO pass and its filter are the full-size ones, pixel for pixel. Switching it makes the
   scene targets again.
 
@@ -4127,8 +4183,8 @@ AO is the sharper full-size one. A `display.ao_half = 0` already in hailstone.in
 - `--ao-reference`: every pixel takes all 16 turns of the 4 x 4 pattern (16 x 12 samples) from the full-size depth
   and averages their visibility: the converged kernel the pattern and its filter approximate. Slow; for comparisons.
   The post pass's 4 x 4 filter still runs over it.
-- `--ao-term`: the picture is the filtered AO term alone (`blurred_ao`, or `blurred_ao_half` at half size, before
-  the strength), white where nothing
+- `--ao-term`: the picture is the filtered AO term alone (`blurred_ao`, or `blurred_ao_half` at half size, before it
+  is applied to the scene), white where nothing
   occludes and over the sky, with no exposure, tonemap, grade, dither, bloom, distance blur or shafts; written so
   that an 8-bit screenshot holds round(255 x term) on a UNORM or an SRGB swapchain. Without a temporal upscaler
   only: under one it logs a warning and shows the normal picture.
