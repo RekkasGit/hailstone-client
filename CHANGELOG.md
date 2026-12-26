@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Modern interface: the picked character on the login screen now appears together with the login screen on a normal start. Hailstone starts reading the character archives before it makes the window, opens the global and zone character archives in parallel, and keeps the window hidden until the scene is ready, for at most 1.25 s before showing the login picture without it. Starts with the option off, the first-start setup or no saved look are unchanged.
+- Modern interface: the picked character on the login screen now appears together with the login screen on a normal start. Hailstone starts reading the character archives before it makes the window, opens the global and zone character archives in parallel, and keeps the window hidden until the scene is ready, for at most 1.25 s before showing the login picture without it. On Linux with Wayland the window is shown at once instead. Starts with the option off, the first-start setup or no saved look are unchanged.
 - Fixed browser shader errors that prevented zones from drawing, including on WebGL 2 devices with 16 fragment texture units.
 - Metal on Apple Silicon uses less work for moving crowds, lights on other floors and MetalFX motion. Target rings can stay in the scene pass with temporal upscaling. Unfocused windows in a box set default to 10 FPS while playing when no rate was chosen. A set's background limit also covers its first character.
 - The performance report separates submitted frames from actual Metal presentations and identifies scene splits. Performance gathering checks which graphics settings ran.

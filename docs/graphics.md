@@ -2886,7 +2886,8 @@ card. The camera (`game/login_scene_camera.h`) frames the whole model within the
   interface was painted with the scene shown, so the login picture is already gone. The hold releases at once when the
   scene fails, the option is off or the character has no saved look, it is the first-start setup
   or a test/box start, the login screen is left, or the device is lost; an interface pack that never gives a free
-  area (Gamepad) has no scene, so its hold ends at the timeout. Test runs with `--frames` or `--screenshot` do not
+  area (Gamepad) has no scene, so its hold ends at the timeout. On Wayland the window is never held back: the
+  compositor asks a hidden window for no frames, and with vertical sync the client would wait for them. Test runs with `--frames` or `--screenshot` do not
   hold. The log gives the archive split (`character archives: open ...`, `index ...`, `appearance data`), the
   preparation start and done lines, and `login screen: first frame presented after <n> ms (character scene: yes|no)`.
 - The GPU objects are made on the main thread, in four frames: the zone with its renderers, the character renderer, the
