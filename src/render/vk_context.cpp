@@ -148,6 +148,9 @@ bool has_layer(const char* name) {
                        [&](const VkLayerProperties& l) { return std::strcmp(l.layerName, name) == 0; });
 }
 
+// The samplers of the post pass's set (create_post_pipeline).
+constexpr std::uint32_t kPostBindings = 8;
+
 // shaders/post.frag's push constants.
 struct PostPush {
     float exposure = 1.0f; // linear scale, 2^EV
@@ -1846,7 +1849,6 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     // the temporal upscaler's four (the post set's layout): the two resolve sets, the two post sets; then FSR 3.1's
     // post set. Binding 6 of the post set's layout is the sun shafts; their own set (shafts_set_, the AO's
     // layout) holds the sky cover. Binding 7 is the zone's fog, for post_fused.frag.
-    constexpr std::uint32_t kPostBindings = 8;
     VkDescriptorSetLayoutBinding b[kPostBindings];
     for (std::uint32_t i = 0; i < kPostBindings; ++i)
         b[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -2354,9 +2356,8 @@ bool VkContext::create_far_steady(const std::filesystem::path& shader_dir) try {
     li.pBindings = b.data();
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &far_set_layout_), far_set_layout_,
                   "vkCreateDescriptorSetLayout (far history)");
-    // Two sets for the pass, two of the post set's layout (seven samplers) for the post pass.
-    constexpr std::uint32_t kPostSamplers = 7;
-    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * (kFarBindings + kPostSamplers)};
+    // Two sets for the pass, two of the post set's layout for the post pass.
+    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * (kFarBindings + kPostBindings)};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pi.maxSets = 4;
     pi.poolSizeCount = 1;

@@ -187,6 +187,38 @@ TEST_CASE("Vulkan renderer: objects drawn for tile memory look as they always do
     CHECK_FALSE(vk.device_lost());
 }
 
+// SMAA goes on without its calm distance where that cannot be made, with only a line in the log: a descriptor pool too
+// small for its sets went unseen that way.
+TEST_CASE("Vulkan renderer: SMAA comes with its calm distance"
+          * doctest::skip(!std::getenv("HAILSTONE_TEST_SHADER_DIR"))) {
+    const std::filesystem::path shaders(std::getenv("HAILSTONE_TEST_SHADER_DIR"));
+    platform::WindowDesc desc;
+    desc.hidden = true;
+    desc.width = 320;
+    desc.height = 240;
+    platform::Window window(desc);
+    render::VkContext vk(window, true);
+    render::SceneOptions options;
+    options.shadow_size = 512;
+    options.light_shadows = 0;
+    options.modern_lighting = true;
+    options.msaa = 1;
+    options.smaa = render::SmaaPreset::High;
+    vk.set_scene_options(options, shaders);
+    CHECK(vk.far_steady() == !vk.caps().tile_memory); // left out where the scene is drawn for tile memory
+    for (int i = 0; i < 3; ++i) { // both of its pictures written and read
+        REQUIRE(window.poll_events());
+        auto frame = vk.begin_frame_commands();
+        REQUIRE(frame);
+        vk.begin_scene(*frame, glm::vec4(0.0f, 0.5f, 0.0f, 1.0f));
+        REQUIRE(vk.end_frame(*frame).submitted);
+    }
+    CHECK_FALSE(vk.device_lost());
+    options.far_steady = false;
+    vk.set_scene_options(options, shaders);
+    CHECK_FALSE(vk.far_steady());
+}
+
 // Opt in with HAILSTONE_TEST_SHADER_DIR pointing at the built client's shaders. No game files or server needed.
 TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device loss"
           * doctest::skip(!std::getenv("HAILSTONE_TEST_SHADER_DIR"))) {
