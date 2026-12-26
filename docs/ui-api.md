@@ -1124,7 +1124,15 @@ UI API 1.18 adds `hs.UI.network.Stats()` for compact network meters. The seven r
 - The opaque session epoch changes when the zone connection changes. The sample number changes on each new RTT.
   A history display can use the epoch to clear old data and the sample number to skip duplicate readings.
 
-Reading the metrics sends no requests. Network values are only available while the zone connection is active.
+UI API 1.33 adds `idleMs, timeoutMs = hs.UI.network.SilenceMs()`. It returns the time since the last valid
+zone datagram and the receive timeout, both in milliseconds. The timeout is zero if the timer is disabled
+or a negotiated zone resume is underway with its own deadline. A received keepalive resets the elapsed time.
+Sending packets, including retries, leaves it running.
+The call returns nil outside an active zone session.
+
+Use this clock to flag stale readings during a gap. Without a new server reply, `Stats()` still reports the
+last measured ping and cumulative loss. Neither read sends requests. Network values are only available while
+the zone connection is active.
 
 ## Chat bubble settings
 

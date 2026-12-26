@@ -1111,6 +1111,12 @@ Helpers: `lib/hudx_tiles.lua`, `lib/hudx_blocked.lua`.
   Ping is a round trip to the zone server. Incoming loss uses the zone session's packet counters, and jitter is
   variation in round-trip time. FPS and frame time measure the cadence of real frames. A dash denotes a reading
   that is not available yet.
+  After 10 seconds without a valid zone packet, the bar replaces ping, loss and jitter with **No reply** and
+  the elapsed seconds. The warning turns red at 30 seconds. From 60 seconds it also counts down to the session's
+  idle timeout (normally 180 seconds), unless disabled or a negotiated resume is underway.
+  A valid packet, including a keepalive, clears the warning on the next half-second sample. Selected FPS and
+  frame time readings stay visible. Hailstone uses these thresholds only for display. The
+  [session](protocol/session.md) still decides when to disconnect.
 - **ActionsWindow**: tabs, reflowing tiles; a tile dragged to a bar gives its hot button.
 - **BandolierWnd**, **PotionBeltWnd** and **AuraWindow** (frames).
 - **BlockedBuffWnd** and **BlockedPetBuffWnd**.
