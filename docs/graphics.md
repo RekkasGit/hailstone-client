@@ -169,7 +169,8 @@ translation starts with a pragma that turns off FXC's X3557 and X3570 (`cmake/D3
 one-pass `do { } while (false)` blocks set them off in every shader. A pixel shader must take every output its
 vertex shader writes, in the same registers: Direct3D 12 refuses the pipeline otherwise (E_INVALIDARG), where Vulkan
 takes a fragment shader that reads fewer. SPIRV-Cross keeps only the inputs a shader reads, so one that reads fewer
-than its pair (`zone_depth.frag`, built with `HAILSTONE_ALL_ZONE_INPUTS`) reads the rest into an output nothing writes.
+than its pair (`zone_depth.frag` and the light pass's `zone.frag`, built with `HAILSTONE_ALL_ZONE_INPUTS`) reads the
+rest where it changes nothing: into an output nothing writes, or after the light pass has returned.
 The module makes each pipeline at its first draw, so such a fault shows only in a scene that draws with it. FXC
 compiles some GLSL far worse than glslang and the drivers' SPIR-V compilers: a local array it keeps in indexable
 memory, and a loop over one. The zone's shaders are built for it with `HAILSTONE_FXC`, which writes those spots
