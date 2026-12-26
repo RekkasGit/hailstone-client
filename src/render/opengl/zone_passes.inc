@@ -47,7 +47,6 @@ void Renderer::prepare_zone_programs() {
         unit("point_map", kZoneLampUnit);
         unit("scene_color", kZoneColorUnit);
         unit("scene_depth", kZoneDepthUnit);
-        unit("zone_light", kZoneDepthUnit); // never read (no light pass)
         unit("cloud_shade", kZoneCloudUnit);
     };
     const std::string main_vertex = vertex + lighting + HAILSTONE_ZONE_VERT_SHADER + end;

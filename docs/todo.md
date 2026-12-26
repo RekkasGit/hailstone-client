@@ -441,6 +441,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] **The world and zone link-death timeout is the original's 180 s of silence** (Params 0x12, UdpConnection +0x15c), not 15 s.
   - 15 s is the keepalive delay (Params 0xe) and /offlinemode's exit window (0x3a98 @0x53ddc3).
   - Login (14.8 s) and chat (44 s) keep the client's limits (docs/unknowns.md). Checked live 2026-10-31.
+- [x] The Network Bar warns during zone silence, counts down to the idle timeout and recovers on receipt.
 - [x] Bound stalled world and zone admission on an active link. Mock tests cover missing replies, slow progress,
   character selection, add-on consent and server file sync.
 - [ ] Check the original's response to a missing admission reply while keepalives continue (docs/unknowns.md).
@@ -679,14 +680,17 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
       `PortableEffects::compose`'s mirrored flame draws, docs/graphics.md "Fire").
 - [x] An experimental OpenGL renderer for Windows and Linux, with the same fallback (docs/graphics.md "OpenGL").
 - [x] OpenGL: draw the grass and the target ring (`rhi::Flora`, `rhi::Rings`), in the browser too.
-- [x] An experimental Metal renderer for macOS, off by default (docs/graphics.md "Metal").
-- [ ] Metal: play with it on a Mac (docs/unknowns.md "Experimental rendering"), then decide whether macOS builds have it.
+- [x] A native Metal scene renderer for Apple Silicon, including grass, target rings and GPU skinning (docs/graphics.md "Metal").
+- [x] Reduce Modern shadow, AO and MSAA work and separate GPU frame time from CPU waits on Metal.
+- [x] Metal: draw for the GPU's tile memory, and time each pass (docs/graphics.md "Tile memory").
+- [x] Metal: keep compiled pipelines between runs, and compile none in a frame where it can be helped (docs/graphics.md "Metal").
+- [x] Metal: the target ring without splitting the scene (docs/graphics.md "Tile memory").
+- [x] Metal: Apple's MetalFX as an upscaler, with macOS 26's frame interpolation (docs/graphics.md "MetalFX").
+- [x] Metal temporal tile variants, two-channel MetalFX motion, scale reuse, shorter light lists and box-set pacing.
+- [ ] Measure the Metal indirect and residency paths with API validation before considering them as defaults.
+- [ ] Compare Metal output and frame times with Vulkan on a Mac, including Modern with one and three clients (docs/unknowns.md "Metal").
 - [x] OpenGL: draw the zone, objects, particles and characters with Vulkan's shaders, lamp shadows included
   (docs/graphics.md "OpenGL").
-- [ ] Metal: draw the characters as `rhi::Actors`. They are still skinned on the CPU (`PortableActors::draws`), the one
-  place left that does, until it has `rhi::kDrawsActors`.
-- [ ] Metal: draw the grass and the target ring (`rhi::Flora`, `rhi::Rings`), lost when the plants moved from the draw
-  list into the module.
 - [ ] Compare the 21 recovered Dranik's Catacombs A banner placements and their lighting with a reference.
   - Open: heightmap lighting colour, glow maps in the classic look, moving-camera reflections with TAA.
 - [x] Experimental GPU zone colour draws, hierarchical depth culling and distance bands on single-sample prepass depth.

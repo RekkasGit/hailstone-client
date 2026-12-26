@@ -1,5 +1,8 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#ifdef HAILSTONE_HALF
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#endif
 
 // The scene target (linear) into the swapchain: ambient occlusion, exposure, tonemap, encode, dither
 // (render/vk_context.h SceneOptions).
@@ -9,13 +12,24 @@ layout(set = 0, binding = 1) uniform usampler2D ao_map;   // shaders/ao.frag: th
 layout(set = 0, binding = 2) uniform sampler2D depth_map; // the scene's depth (sample 0)
 layout(set = 0, binding = 3) uniform sampler2D bloom_map; // shaders/bloom_up.frag: the sum of 6 levels, half size
 layout(set = 0, binding = 6) uniform sampler2D shafts_map; // shaders/sun_shafts.frag, quarter size
+#ifdef HAILSTONE_FAR_STEADY
+// The calm distance beside SMAA (shaders/far_steady.glsl).
+layout(set = 0, binding = 4) uniform sampler2D far_history; // shaders/far_history.frag's picture of this frame
+layout(set = 0, binding = 5) uniform sampler2D fog_half;    // shaders/zone_fog.frag: the fog past the zone's edge
+#endif
+
+#ifdef HAILSTONE_FUSED_FOG
+layout(set = 0, binding = 7) uniform sampler2D fog; // shaders/zone_fog.frag, half size
+#endif
 
 layout(push_constant) uniform Push {
     float exposure; // linear scale
     uint tonemap;   // 0 none, 1 AgX, 2 ACES, 3 soft (render::Tonemap)
     uint flags;
     uint frame;
-    vec4 depth;     // view depth = y / (d + x); z: unused, pushed 0 (the AO goes by the scene's alpha); w: far
+    // view depth = y / (d + x); z: view depth from which kFog lays on the zone's fog, or with HAILSTONE_FAR_STEADY the one
+    // the edge's fog begins at, negative: none; w: far
+    vec4 depth;
     vec4 grade;     // brightness, contrast, gamma (render/vk_context.h SceneOptions); w: the bloom's share
     vec4 sun;       // the shafts (render/vk_context.h SunShafts): the sun's UV, strength (0 none)
     vec4 sun_color; // their light, linear; w: the contact shadows' sun, negative: alpha is no share (render/contact_sun.h)
@@ -33,11 +47,27 @@ const uint kLightingPlus = 32u;
 const uint kBlur = 16u;
 const uint kAoTerm = 128u; // the viewer's --ao-term: the filtered AO term alone
 const uint kAoHalf = 64u; // the AO image is half size (display.ao_half)
+const uint kFog = 256u; // the zone's fog is laid over here (post_fused.frag alone)
 
 #include "ao_blur.glsl"
 #include "classic_light.glsl"
+#include "half.glsl"
 
 float view_depth(float d) { return ao_view_depth(d, pc.depth.xy); }
+
+// The picture's colour comes from kPicture.
+#ifdef HAILSTONE_FAR_STEADY
+#include "far_steady.glsl"
+// The history holds every pixel: the far ones averaged with their AO, any other with its own colour.
+#define kPicture far_history
+// The share of pixel p the AO may darken.
+float scene_share(ivec2 p) {
+    float z = view_depth(texelFetch(depth_map, p, 0).r);
+    return far_ao_share(texelFetch(scene, p, 0).a) * far_fog_through(fog_half, p, z, pc.depth.z);
+}
+#else
+#define kPicture scene
+#endif
 
 // The filtered AO at pixel p, whose depth `d` is a surface's (above 0), from whichever AO image this frame drew.
 float filtered_ao(ivec2 p, float d) {
@@ -52,14 +82,16 @@ ivec2 depth_texel(ivec2 p) {
     return ivec2((vec2(p) + 0.5) * scale);
 }
 
-vec3 linear_to_srgb(vec3 c) {
-    c = clamp(c, 0.0, 1.0);
-    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, greaterThan(c, vec3(0.0031308)));
+real3 linear_to_srgb(vec3 linear) {
+    real3 c = real3(clamp(linear, 0.0, 1.0));
+    return mix(c * real(12.92), real(1.055) * pow(c, real3(1.0 / 2.4)) - real(0.055),
+               greaterThan(c, real3(0.0031308)));
 }
 
 // For an SRGB swapchain, which encodes what is written again.
-vec3 srgb_to_linear(vec3 c) {
-    return mix(c / 12.92, pow(max((c + 0.055) / 1.055, 0.0), vec3(2.4)), greaterThan(c, vec3(0.04045)));
+real3 srgb_to_linear(real3 c) {
+    return mix(c / real(12.92), pow(max((c + real(0.055)) / real(1.055), real(0.0)), real3(2.4)),
+               greaterThan(c, real3(0.04045)));
 }
 
 // AgX (Troy Sobotka), the minimal fit by Benjamin Wrensch: linear Rec.709 in, linear Rec.709 out.
@@ -128,6 +160,10 @@ vec3 zone_color_effects(vec3 color) {
 
 #include "indirect.glsl"
 
+#ifdef HAILSTONE_FUSED_FOG
+#include "zone_fog_over.glsl"
+#endif
+
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy - pc.offset.xy);
     if ((pc.flags & kAoTerm) != 0u) {
@@ -138,11 +174,17 @@ void main() {
             float d = texelFetch(depth_map, p, 0).r;
             if (d > 0.0) term = filtered_ao(p, d);
         }
-        vec3 t = vec3(term);
+        real3 t = real3(term);
         o_color = vec4((pc.flags & kEncodeOutput) == 0u ? srgb_to_linear(t) : t, 1.0);
         return;
     }
-    vec3 c = texelFetch(scene, p, 0).rgb;
+    // Its a: the share of the pixel the AO may darken.
+#ifdef HAILSTONE_FAR_STEADY
+    vec4 pixel = vec4(texelFetch(kPicture, p, 0).rgb, scene_share(p));
+#else
+    vec4 pixel = texelFetch(scene, p, 0);
+#endif
+    vec3 c = pixel.rgb;
     if ((pc.flags & kBlur) != 0u) {
         // The distance softens: up to 1.75 pixels at the far plane, from a quarter of the way out. Not the sky: its
         // stars would smear into blobs.
@@ -155,20 +197,35 @@ void main() {
             vec3 sum = c;
             for (int i = 0; i < 6; ++i) {
                 float a = float(i) * 1.0471976 + 0.5;
-                sum += textureLod(scene, uv + vec2(cos(a), sin(a)) * r / size, 0.0).rgb;
+                sum += textureLod(kPicture, uv + vec2(cos(a), sin(a)) * r / size, 0.0).rgb;
             }
             c = sum / 7.0;
         }
     }
+#ifdef HAILSTONE_FUSED_FOG
+    // On the pixel instead of in a pass over the scene (zone_fog_up.frag), which would read and write all of it.
+    if ((pc.flags & kFog) != 0u) {
+        vec4 over = zone_fog_over(p, pc.depth.xyz);
+        // Match zone_fog_up.frag's discard and both blend factors. Fog hides the AO share along with the surface.
+        if (over.a < 0.999) {
+            c = c * over.a + over.rgb;
+            pixel.a *= over.a;
+        }
+    }
+#endif
     // (Under the temporal upscaler temporal_prep.frag applied it, at the scene's size, and kAo is not set.)
     if ((pc.flags & kAo) != 0u) {
         float d = texelFetch(depth_map, p, 0).r;
         // The scene's alpha is the share of the pixel the AO may darken.
-        if (d > 0.0) c *= mix(1.0, filtered_ao(p, d), texelFetch(scene, p, 0).a);
+#ifdef HAILSTONE_FAR_STEADY
+        // A pixel of the history's own (a not 0) holds the AO already.
+        if (texelFetch(far_history, p, 0).a != 0.0) d = 0.0;
+#endif
+        if (d > 0.0) c *= mix(1.0, filtered_ao(p, d), pixel.a);
     }
     if ((pc.flags & kLightingPlus) != 0u && texelFetch(depth_map, depth_texel(p), 0).r > 0.0)
         c = indirect_light(p, c, pc.depth.w, 0.0, 10, abs(pc.sun_color.w),
-                           contact_alpha(pc.sun_color.w, texelFetch(scene, p, 0).a));
+                           contact_alpha(pc.sun_color.w, pixel.a));
     if (pc.grade.w > 0.0) {
         vec2 uv = (vec2(p) + 0.5) / vec2(textureSize(scene, 0));
         c = mix(c, texture(bloom_map, uv).rgb / 6.0, pc.grade.w);
@@ -179,8 +236,8 @@ void main() {
         vec2 uv = (vec2(p) + 0.5) / size;
         float strength = float(pc.zone_effects.y) / 255.0;
         vec2 radius = 3.0 * strength / size;
-        vec3 around = texture(scene, uv + vec2(radius.x, 0.0)).rgb + texture(scene, uv - vec2(radius.x, 0.0)).rgb
-                    + texture(scene, uv + vec2(0.0, radius.y)).rgb + texture(scene, uv - vec2(0.0, radius.y)).rgb;
+        vec3 around = texture(kPicture, uv + vec2(radius.x, 0.0)).rgb + texture(kPicture, uv - vec2(radius.x, 0.0)).rgb
+                    + texture(kPicture, uv + vec2(0.0, radius.y)).rgb + texture(kPicture, uv - vec2(0.0, radius.y)).rgb;
         c = mix(c, (c + around) / 5.0, strength);
     }
     if (pc.zone_effects.x != 0u) c = zone_color_effects(c);
@@ -188,18 +245,18 @@ void main() {
     if (pc.tonemap == 1u) c = agx(c);
     else if (pc.tonemap == 2u) c = aces(c);
     else if (pc.tonemap == 3u) c = soft_highlights(c);
-    c = linear_to_srgb(c);
+    real3 shown = linear_to_srgb(c);
     // The grade's saturation, round the pixel's own grey.
-    c = clamp(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, pc.mood.w), 0.0, 1.0);
+    shown = clamp(mix(real3(dot(shown, real3(0.2126, 0.7152, 0.0722))), shown, real(pc.mood.w)), real(0.0), real(1.0));
     // The player's grade, in display values: gamma, then contrast around mid grey, then brightness.
-    c = pow(c, vec3(1.0 / pc.grade.z));
-    c = clamp((c - 0.5) * pc.grade.y + 0.5 + pc.grade.x, 0.0, 1.0);
+    shown = pow(shown, real3(1.0 / pc.grade.z));
+    shown = clamp((shown - real(0.5)) * real(pc.grade.y) + real(0.5) + real(pc.grade.x), real(0.0), real(1.0));
     if ((pc.flags & kDither) != 0u) {
         // Triangular noise of +-1 step of 8 bits, moving each frame.
         vec2 p = gl_FragCoord.xy + float(pc.frame % 64u) * vec2(17.0, 29.0);
-        c += (hash(p) + hash(p + 71.3) - 1.0) / 255.0;
+        shown += real((hash(p) + hash(p + 71.3) - 1.0) / 255.0);
     }
     // An SRGB swapchain encodes it again.
-    if ((pc.flags & kEncodeOutput) == 0u) c = srgb_to_linear(c);
-    o_color = vec4(c, 1.0);
+    if ((pc.flags & kEncodeOutput) == 0u) shown = srgb_to_linear(shown);
+    o_color = vec4(shown, 1.0);
 }

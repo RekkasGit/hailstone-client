@@ -22,6 +22,7 @@
 
 #include "app/addon_install.h"
 #include "app/client_app.h"
+#include "app/login_startup.h"
 #include "app/display_flags.h"
 #include "app/frame_pace.h"
 #include "app/update_install.h"
@@ -218,7 +219,9 @@ void usage() {
         "                     in the Options window takes over and is saved); their defaults are the viewer's\n"
         "  --msaa N           samples per pixel (1, 2, 4, 8; the viewer: 4)\n"
         "  --smaa [PRESET]    SMAA 1x on the final picture: low, medium, high (the default) or ultra, or off;\n"
-        "                     only with --msaa 1 and no temporal upscaler (render/smaa.h)\n"
+        "                     only with --msaa 1 and no temporal upscaler (render/smaa.h); with --lighting modern on\n"
+        "                     Vulkan it also averages the far ground and buildings over about 16 frames\n"
+        "  --no-far-steady    viewer: SMAA without that average (its calm distance), to compare pictures and time\n"
         "  --tonemap NAME     none, agx, aces or soft (default: agx with --lighting modern, soft with smooth,\n"
         "                     else none)\n"
         "  --exposure EV      scene exposure in stops (default 0)\n"
@@ -238,6 +241,7 @@ void usage() {
         "  --no-shadow-keep   draw every sun cascade every frame (default: the far ones every few frames)\n"
         "  --zone-light RATE  the zone's light in a pass of its own: off (default), 1x1, 2x1 or 2x2 pixels a shade\n"
         "                     (--lighting modern, --depth-prepass, --msaa 1; render/zone_light_pass.h)\n"
+        "  --tile-off PARTS   leave out parts of the drawing for tile memory (/debug_tile_memory's words, in quotes)\n"
         "  --actor-lamps MODE Character Lamp Light: exact (every zone lamp at every pixel; the viewer's\n"
         "                     default) or fast (the far lamps without a shadow once per character; the\n"
         "                     game's default; --lighting modern; render/actor_lamps.h)\n"
@@ -247,8 +251,9 @@ void usage() {
         "  --render-scale P   draw the 3D view at P percent of its size (33..100) and upscale it (--upscaler)\n"
         "  --sharpness N      FSR 1's sharpening below a render scale of 100, 0..1 (default 0.5)\n"
         "  --upscaler NAME    fsr1 (spatial, below a render scale of 100), taa (temporal, MSAA off), fsr3 (AMD FSR 3.1)\n"
-        "                     or an upscaler provider's name (an add-on in upscalers/<name>/)\n"
-        "  --frame-gen        generate a frame between each two (needs --upscaler taa or fsr3; vsync on)\n"
+        "                     or an upscaler provider's name (an add-on in upscalers/<name>/, or with\n"
+        "                     --renderer metal: metalfx)\n"
+        "  --frame-gen        generate a frame between each two (needs a temporal --upscaler; vsync on)\n"
         "  --screenshot-generated  with frame generation: --screenshot FILE saves the last in-between frame,\n"
         "                     and the real frame after it as FILE_real (the viewer: the one before as FILE_prev;\n"
         "                     the client: every screenshot, the input script's too)\n"
@@ -497,6 +502,8 @@ Options parse_args(int argc, char** argv) {
                     o.scene.smaa = *preset;
                     ++i;
                 }
+        } else if (arg("--no-far-steady")) {
+            o.scene.far_steady = false;
         } else if (arg("--tonemap")) {
             need(1);
             o.scene.tonemap = hailstone::render::parse_tonemap(argv[++i]);
@@ -643,6 +650,11 @@ Options parse_args(int argc, char** argv) {
                 const auto rate = hailstone::render::parse_zone_light_rate(argv[++i]);
                 if (!rate) throw std::runtime_error(std::string("unknown --zone-light rate: ") + argv[i]);
                 o.scene.zone_light = *rate;
+            } else if (arg("--tile-off")) {
+                need(1);
+                std::string bad;
+                o.scene.tile_parts_off = hailstone::render::tile_part::toggled(0, argv[++i], &bad);
+                if (!bad.empty()) throw std::runtime_error("unknown --tile-off part: " + bad);
             } else if (arg("--actor-lamps")) {
                 need(1);
                 const auto mode = hailstone::render::parse_actor_lamp_light(argv[++i]);
@@ -972,6 +984,7 @@ int main(int argc, char** argv) {
             log::warn("could not create a log file in {}", path_utf8(platform::logs_dir()));
         log_written = log::file_path();
         core::profile::log_start();
+        app::note_process_start(std::chrono::steady_clock::now());
         log::info("data folder {}: {}", platform::data_dir().string(), platform::data_dir_reason());
         // A crash leaves <log's name>-crash.txt beside the log with the last log lines (platform/crash_log.h).
         platform::install_crash_handler(platform::logs_dir());

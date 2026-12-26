@@ -57,7 +57,9 @@ struct ZoneGpuVertex {
     std::uint32_t color;
     glm::vec2 uv2;
     std::uint32_t color2;
-    glm::vec4 light_or_sway{0, 0, 0, -1}; // w < 0 for light, detail bounds or motion node. A plant's flutter is nonnegative. A flag's cloth: wave_flag.
+    // w < 0 for light, detail bounds or motion node. A plant's flutter is nonnegative. A flag's cloth: wave_flag.
+    // Below: the calm distance beside SMAA lowers a w of -1 to -4 or less (render/far_reach.h).
+    glm::vec4 light_or_sway{0, 0, 0, -1};
     std::uint32_t tangent = 0;
 
     void set_normal(glm::vec3 n);
@@ -82,6 +84,27 @@ struct ClothRoom {
 // cloth - 2 x (front + 16 x back), the room on each side in fifteenths of kClothSwing; w the cloth's height.
 void wave_flag(const FlagCloth& flag, const glm::mat4& transform, std::span<ZoneGpuVertex> vertices,
                const ClothRoom& room = {});
+
+// The same vertex as ZoneRenderer's buffers hold it, in two: what decides where a pixel is and whether it is there
+// (the shadow maps and the depth pre-pass read no more), and what shades it.
+struct ZonePlaceVertex {
+    glm::vec3 position;
+    glm::vec2 uv;
+    glm::vec4 light_or_sway;
+    ZonePlaceVertex() = default;
+    explicit ZonePlaceVertex(const ZoneGpuVertex& v) : position(v.position), uv(v.uv), light_or_sway(v.light_or_sway) {}
+};
+struct ZoneShadeVertex {
+    glm::i16vec2 normal;
+    std::uint32_t color;
+    glm::vec2 uv2;
+    std::uint32_t color2;
+    std::uint32_t tangent;
+    ZoneShadeVertex() = default;
+    explicit ZoneShadeVertex(const ZoneGpuVertex& v)
+        : normal(v.normal), color(v.color), uv2(v.uv2), color2(v.color2), tangent(v.tangent) {}
+};
+static_assert(sizeof(ZonePlaceVertex) + sizeof(ZoneShadeVertex) == sizeof(ZoneGpuVertex));
 
 // WLD terrain only. Keep the authored UVs for classic lighting.
 bool repair_timber_uvs(std::vector<ZoneGpuVertex>& vertices, std::span<std::uint32_t> indices);

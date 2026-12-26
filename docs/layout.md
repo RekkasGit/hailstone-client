@@ -18,9 +18,10 @@ hailstone/
   hailstone(.exe)            the binary
   hailstone_runtime, imgui   shipped: the shared libraries the program and its renderer both use (.dll, or lib*.so and
                              lib*.dylib), with SDL3's; replaced by an update
-  renderers/                 shipped: the renderer modules, hailstone_vulkan, hailstone_opengl and on Windows
-                             hailstone_dx12 (macOS: hailstone_vulkan, and hailstone_metal in a build with it; docs/graphics.md "Renderer modules"); they only run with the program of the same build; replaced by an update
-  shaders/                   shipped; an update replaces it
+  renderers/                 hailstone_vulkan, hailstone_metal (Apple Silicon), hailstone_opengl (Linux and Windows)
+                             and hailstone_dx12 (Windows). The modules require the program from the same build
+                             (docs/graphics.md "Renderer modules").
+  shaders/                   shipped SPIR-V and, for Metal, hailstone.metallib. An update replaces both folders.
   icons/                     shipped: hailstone.png, the window and taskbar icon (hailstone-crest.png, the full crest;
                              on Windows the icon is built into hailstone.exe instead, cmake/windows/hailstone.ico)
   pictures/                  shipped: the default picture behind the pre-game and loading screens, shown when
@@ -200,7 +201,8 @@ hailstone/
                              that went back")
   cache/                     safe to delete while no client runs: cache/plugins/ holds the loaded plugins' copies,
                              cache/upscalers/<name>-<key>/ the loaded upscaler's copy of its folder, cache/pipelines.bin
-                             the compiled Vulkan pipelines, cache/navmesh/<server>/<zone>.navmesh the zones'
+                             the compiled Vulkan pipelines, cache/metal-<key>-<n>.pipelines the compiled Metal ones,
+                             cache/navmesh/<server>/<zone>.navmesh the zones'
                              navigation meshes (docs/navigation.md), cache/terrain/<server>/<zone>.bin the land's
                              worn terrain round a zone (docs/graphics.md "Horizon hills"; the viewer's under
                              cache/terrain/viewer/), cache/models/<server>/<zone>.txt the
@@ -426,6 +428,27 @@ it on the HUD. The preview explains why a selected bar is hidden, and **Visibili
 Drag a bar or its handle and hold Shift to bypass grid snapping. Select a bar in the panel to enter its screen X and Y
 coordinates or use **Nudge** to move it one pixel in each direction. **Done** keeps the placement in the
 manager's draft. **Alignment** also accepts signed offsets from a screen anchor, with center and reset controls.
+
+Select **Spell Bar** to try **Classic**, **Compact**, **Spell list** or **Large print**. **More presets**
+adds **Raid grid**, **Labeled gems** and **Side strip**. Switching presets keeps the width anchor, position lock
+and favorites. **Restore custom draft** returns to your last custom appearance. Switch between **Current** and
+**Draft** to compare them. Choose **Fit** for the entire bar or **100%** to check text at HUD size.
+**Test cooldowns** only animates the preview. **Apply changes** saves the draft
+and updates the bar. **Revert** drops pending edits throughout the manager.
+
+- For a single column with full names, start with **Spell list**. Under **Customize → Names**, set **Bar width**,
+  **Fill available width** and **Word wrap**. You can also limit names to one, two or three lines, move them to
+  any side of an icon and choose their size and alignment.
+- Under **Layout**, **Bar anchor** keeps the left edge, center or right edge in place as width changes.
+  **Align gems** places the tiles inside any spare space. The book can follow the gems or dock on either side.
+- **Style** changes the palette, opacity and gem shape. **Colors** uses the original target tints, spell effects
+  or an icon-based palette. Apply color independently to the gem border, the outline around the whole tile,
+  the name or its background. **Numbers** positions slot numbers on the icon. **Cooldowns** sets the shade,
+  sweep, countdown and ready flash.
+- Under **Spells**, search the character's spell book and select the stars beside your choices. Enable
+  **Show Favorite spells first** and apply. Right-click an empty gem to find **Favorite spells** above the
+  usual categories. A quick right-click on a filled gem still forgets it. Turning off the shortcut keeps the stars.
+  Favorites stay with the character when copying a layout.
 
 **Lock all positions** and **Lock all buttons** apply to every bar. The selected bar also has **Lock bar position**
 and **Lock bar buttons**, which are shared with its right-click menu. **Place bars** temporarily bypasses the
@@ -1070,6 +1093,10 @@ the same GPU and driver made it (vendor, device, driver version and the driver's
 starts empty and the file is replaced at the end of a clean run. Compatible data survives client updates. If the
 driver rejects valid saved data, the renderer retries with an empty cache. If that also fails, it can build
 pipelines without a cache. A device loss skips the save. The driver's own cache is left alone.
+
+The Metal renderer keeps its own in `cache/metal-<key>-<n>.pipelines`: a key per GPU, macOS version and set of shaders,
+and a file for each run that compiled new ones, written while playing on a background queue (docs/graphics.md "Metal").
+The others' files are deleted at the start.
 
 #### Crash reports
 

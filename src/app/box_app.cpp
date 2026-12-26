@@ -327,13 +327,11 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
     // so the display shows it.
     for (auto& [text, color] : actions_->take_messages()) conn.show_chat(text, color);
     for (const auto& st : steps) run_step(conn, st, origin_s);
-    if (!steps.empty()) stepped_since_keys_ = true;
 }
 
 void BoxBody::movement_key(int command, bool down, bool tap) {
     if (!ready_) return; // (as the window's, whose zone_settling drops the key commands)
-    key_events_.push_back({command, down});
-    if (tap) key_releases_.push_back({command, false});
+    key_events_.push_back({command, down, tap});
 }
 
 void BoxBody::apply_movement_keys(net::GameConnection& conn) {
@@ -347,8 +345,11 @@ void BoxBody::apply_movement_keys(net::GameConnection& conn) {
     // As the window's update_player: the move and turn keys are ignored while the player is frozen (StandState 102)
     // or the interface locked (/safelock); a release while the server holds the body still lets go.
     const bool accept = conn.player_status().stand_state != net::kStandFreeze && !conn.interface_locked();
-    for (const auto& e : events)
-        (void)step_.movement.command(e.command, e.down, accept || (conn.server_frozen() && !e.down));
+    for (const auto& e : events) {
+        // A tap joins the releases only once its press has reached the controls.
+        if (step_.movement.command(e.command, e.down, accept || (conn.server_frozen() && !e.down)) && e.tap)
+            key_releases_.push_back({e.command, false});
+    }
     stepped_since_keys_ = false;
 }
 
@@ -356,8 +357,9 @@ bool BoxBody::keys_held() const {
     if (!ready_) return false;
     const auto& ctl = step_.movement.controller();
     const auto& k = ctl.held_keys();
+    // ProcessControls consumes jump_key; a standing jump then needs its crouch window on the box's own steps.
     return k.forward || k.backward || k.turn_left || k.turn_right || k.strafe_left || k.strafe_right ||
-           ctl.autorun() != 0;
+           ctl.autorun() != 0 || ctl.controls_state().jump_key != 0 || ctl.jump_pending();
 }
 
 void BoxBody::release_movement_keys() {
@@ -375,11 +377,14 @@ void BoxBody::duck(net::GameConnection& conn) {
     if (st == net::kStandStanding) {
         conn.set_stand_state(net::kStandCrouching);
     } else if (st == net::kStandCrouching) {
-        // ClientApp::room_to_stand: a clear line from the feet to the body's top.
-        const bool room = !collision_ || collision_->line_of_sight(step_.feet + glm::vec3(0, 0, 0.5f),
-                                                                   step_.feet + glm::vec3(0, 0, step_.floor_offset + 0.5f));
-        conn.set_stand_state(net::kStandStanding, room);
+        conn.set_stand_state(net::kStandStanding, room_to_stand());
     }
+}
+
+bool BoxBody::room_to_stand() const {
+    // ClientApp::room_to_stand: a clear line from the feet to the body's top.
+    return !collision_ || collision_->line_of_sight(step_.feet + glm::vec3(0, 0, 0.5f),
+                                                    step_.feet + glm::vec3(0, 0, step_.floor_offset + 0.5f));
 }
 
 bool BoxBody::box_moves(const net::GameConnection& conn) const {
@@ -601,7 +606,13 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
     PlayerMovement::Frame frame =
         step_.movement.update(keys, step_.yaw, step_.pitch, static_cast<float>(st.elapsed_ms), now_ms, conn, regions,
                               step_.floor_offset, &world, ch, st.elapsed_ms);
+    stepped_since_keys_ = true;
     step_.melee_after(conn, *actions_, ch, melee, frame);
+    // What the step asks of the character, as the window's update_player: the standing jump's crouch, and the forward
+    // key's standing up from a sit and closing the loot window.
+    if (frame.stand_state) conn.set_stand_state(*frame.stand_state, room_to_stand());
+    if (frame.sit_toggle) conn.sit_toggle();
+    if (frame.close_loot) conn.end_loot();
     step_.pitch = std::clamp(frame.pitch, -1.5f, 1.5f);
     const glm::vec3 feet_before = step_.feet;
     step_.feet = frame.feet;

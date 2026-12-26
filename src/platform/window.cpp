@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_metal.h>
 
 #include "core/build_info.h"
 #include "core/log.h"
@@ -130,6 +131,15 @@ std::uint8_t dik_from_sdl_mouse_button(int sdl_button) {
     }
 }
 
+namespace {
+constexpr std::string_view kWaylandDriver = "wayland"; // SDL_GetCurrentVideoDriver's name for it
+
+std::string_view current_video_driver() {
+    const char* driver = SDL_GetCurrentVideoDriver();
+    return driver ? driver : "";
+}
+} // namespace
+
 Window::Window(const WindowDesc& desc) {
     const core::profile::Zone timed("window");
     if (desc.pad_input_in_background) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -139,11 +149,13 @@ Window::Window(const WindowDesc& desc) {
     SDL_SetHint(SDL_HINT_MOUSE_EMULATE_WARP_WITH_RELATIVE, "0");
     // A release's own MoltenVK (macOS has no system Vulkan). SDL loads Vulkan when it makes the window, from this
     // hint's path; without it SDL and volk would only look in the system's folders.
-    if (const auto lib = bundled_vulkan_library(install_dir()); desc.surface == WindowSurface::Vulkan && !lib.empty()) {
-        const std::u8string u = lib.u8string(); // SDL takes UTF-8
-        SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, reinterpret_cast<const char*>(u.c_str()));
-        bundled_vulkan_ = true;
-        log::info("Vulkan: the bundled {}", reinterpret_cast<const char*>(u.c_str()));
+    if (desc.surface == WindowSurface::Vulkan) {
+        if (const auto lib = bundled_vulkan_library(install_dir()); !lib.empty()) {
+            const std::u8string u = lib.u8string(); // SDL takes UTF-8
+            SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, reinterpret_cast<const char*>(u.c_str()));
+            bundled_vulkan_ = true;
+            log::info("Vulkan: the bundled {}", reinterpret_cast<const char*>(u.c_str()));
+        }
     }
     // Our own name for the system's sound mixer (PipeWire, PulseAudio): without it SDL calls every program built on it
     // "SDL Application", and the mixer puts them all on one line with one volume. No identifier: SDL would take it
@@ -158,6 +170,7 @@ Window::Window(const WindowDesc& desc) {
 
     SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (desc.surface == WindowSurface::Vulkan) flags |= SDL_WINDOW_VULKAN;
+    if (desc.surface == WindowSurface::Metal) flags |= SDL_WINDOW_METAL;
     if (desc.surface == WindowSurface::OpenGL) {
         // The renderer draws in a buffer of its own and copies it here: this one needs no depth, and no alpha, which a
         // compositor could take for a see-through window.
@@ -171,7 +184,7 @@ Window::Window(const WindowDesc& desc) {
         SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
     }
     if (desc.resizable) flags |= SDL_WINDOW_RESIZABLE;
-    if (desc.hidden) flags |= SDL_WINDOW_HIDDEN;
+    if (desc.hidden || (desc.hidden_until_shown && can_draw_hidden(current_video_driver()))) flags |= SDL_WINDOW_HIDDEN;
     if (desc.maximized) flags |= SDL_WINDOW_MAXIMIZED;
     if (desc.minimized) flags |= SDL_WINDOW_MINIMIZED;
     if (!desc.activate) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
@@ -190,6 +203,17 @@ Window::Window(const WindowDesc& desc) {
         std::string err = SDL_GetError();
         SDL_Quit();
         throw std::runtime_error("SDL_CreateWindow failed: " + err);
+    }
+    if (desc.surface == WindowSurface::Metal) {
+        // A single view belongs to the window. Replacing the device must not attach another view above it.
+        metal_view_ = SDL_Metal_CreateView(window_);
+        if (!metal_view_ || !SDL_Metal_GetLayer(metal_view_)) {
+            const std::string err = SDL_GetError();
+            if (metal_view_) SDL_Metal_DestroyView(metal_view_);
+            SDL_DestroyWindow(window_);
+            SDL_Quit();
+            throw std::runtime_error("SDL Metal view failed: " + err);
+        }
     }
     // The normal place to come back to when it is maximized now (geometry() reads it from here on).
     SDL_GetWindowPosition(window_, &normal_.x, &normal_.y);
@@ -223,6 +247,19 @@ WindowGeometry Window::geometry() const {
     return g;
 }
 
+bool Window::hidden() const { return window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_HIDDEN) != 0; }
+
+bool Window::show() {
+    if (!window_) return false;
+    if (!hidden()) return true;
+    if (!SDL_ShowWindow(window_)) {
+        log::warn("window: could not show it: {}", SDL_GetError());
+        return false;
+    }
+    SDL_SyncWindow(window_);
+    return true;
+}
+
 void Window::set_geometry(const WindowGeometry& g) {
     SDL_RestoreWindow(window_);
     if (g.width > 0 && g.height > 0) {
@@ -241,6 +278,7 @@ void Window::set_geometry(const WindowGeometry& g) {
 
 Window::~Window() {
     close_gamepad();
+    if (metal_view_) SDL_Metal_DestroyView(metal_view_);
     if (window_) SDL_DestroyWindow(window_);
     SDL_Quit();
 }
@@ -812,14 +850,7 @@ void Window::raise_focused() {
     if (!SDL_RaiseWindow(window_)) log::warn("window: could not raise it: {}", SDL_GetError());
 }
 
-namespace {
-constexpr std::string_view kWaylandDriver = "wayland"; // SDL_GetCurrentVideoDriver's name for it
-
-std::string_view current_video_driver() {
-    const char* driver = SDL_GetCurrentVideoDriver();
-    return driver ? driver : "";
-}
-} // namespace
+bool can_draw_hidden(std::string_view video_driver) { return video_driver != kWaylandDriver; }
 
 bool is_desktop_pixels(DisplayMode size, DisplayMode desktop, float density) {
     return std::fabs(static_cast<float>(size.width) - static_cast<float>(desktop.width) * density) < density &&

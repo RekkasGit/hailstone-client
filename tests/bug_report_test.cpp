@@ -246,6 +246,26 @@ TEST_CASE("bug report: account names and the home folder taken out") {
     CHECK(files["report.txt"].find("Install:     ~/hailstone") != std::string::npos);
 }
 
+TEST_CASE("bug report: only the crash files' reported suffix is removed") {
+    test::ScratchDir tmp("bugreport-crash-name");
+    for (bool reported : {false, true}) {
+        const std::string stem = "20261030-080000-7_Bob_foo.reported.bar-crash";
+        const std::string marker = reported ? ".reported" : "";
+        const fs::path crash = tmp.path() / (stem + marker + ".txt"),
+                       dump = tmp.path() / (stem + marker + ".dmp");
+        write_text(crash, "what: signal 11\n");
+        write_text(dump, "MDMP");
+        app::BugReport r;
+        r.time = std::time(nullptr);
+        r.crash_files = {crash, dump};
+        auto saved = app::save_bug_report(r, tmp.path() / "bug-reports");
+        REQUIRE(saved);
+        auto files = unzip(read_bytes(saved->zip));
+        CHECK(files["crash/" + stem + ".txt"] == "what: signal 11\n");
+        CHECK(files["crash/" + stem + ".dmp"] == "MDMP");
+    }
+}
+
 TEST_CASE("bug report: server addresses taken out, saved ones and LAN ones") {
     const std::vector<std::string> hosts = {"play.example.org", "203.0.113.7", ""};
     // A saved host as a whole name only, any case: not inside a longer name, nor the start of one.

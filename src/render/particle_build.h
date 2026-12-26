@@ -80,7 +80,7 @@ inline constexpr std::uint32_t kParticleSlotMask = 0x0fffffffu;
 struct ParticlePush {
     glm::mat4 view_proj{1.0f};
     glm::vec4 screen{0.0f}; // SceneLighting::screen: the depth terms, 1 / the target's size (modern)
-    glm::vec4 params{0.0f}; // x: 1 modern, y: preview, z: world effects
+    glm::vec4 params{0.0f}; // x: 1 modern, y: preview, z: world effects, w: particle.frag's mark cover (0 none)
 };
 static_assert(sizeof(ParticlePush) == 96);
 
@@ -155,6 +155,11 @@ private:
     SpellFillBudget spell_budget_;
     std::vector<float> emitter_fill_;
 };
+
+// Whether any particle shows in the modern stream (ParticleStreamBuilder::build's own test); `hidden` as
+// ParticleStreamScene's.
+bool particles_in_view(const game::ParticleSystem& particles, const glm::mat4& view_proj,
+                       std::span<const std::uint8_t> hidden = {});
 
 inline constexpr std::uint32_t kFirstParticleVertices = rhi::Particles::kFirstVertices;
 // What a buffer of `capacity` vertices grows to for `needed`: itself when it is enough, else doubled from

@@ -108,7 +108,7 @@ std::optional<int> ClientApp::video_option(std::string_view name) const {
     }
     if (name == "vsync") return static_cast<int>(display_.vsync());
     if (name == "max_fps") return opts_.max_fps;
-    if (name == "background_fps") return background_fps_;
+    if (name == "background_fps") return window_background_rate();
     if (name == "ui_refresh_fps") return ui_refresh_fps_;
     if (name == "ui_skip_unchanged_refreshes") return hud_skip_unchanged_ ? 1 : 0;
     if (name == "fov") return static_cast<int>(std::lround(camera_.fov_units * kDegreesPerFovUnit));
@@ -127,10 +127,7 @@ std::optional<int> ClientApp::video_option(std::string_view name) const {
 }
 
 bool ClientApp::animation_pack_switched_off(const std::filesystem::path& folder) const {
-    // Only a folder of animations/ is an add-on's pack; the name is its add-on's name.
-    const auto packs = platform::animations_dir().lexically_normal();
-    return folder.parent_path().lexically_normal() == packs &&
-           addon_switches_.off(AddonKind::Animation, path_utf8(folder.filename()));
+    return app::animation_pack_switched_off(folder, addon_switches_);
 }
 
 std::vector<std::string> ClientApp::animation_pack_choices() const {
@@ -147,11 +144,19 @@ std::vector<std::string> ClientApp::select_scene_choices() const {
 }
 
 void ClientApp::apply_animation_packs() {
-    auto folders = assets::animation_pack_setting(config_.get_string("display.animation_packs", ""),
-                                                  platform::animations_dir());
-    std::erase_if(folders, [&](const std::filesystem::path& f) { return animation_pack_switched_off(f); });
-    assets::set_animation_packs(std::move(folders));
-    assets::set_animation_pack_keys(installed_animation_pack_keys(platform::data_dir()));
+    const auto settings = login_asset_settings(config_, addon_switches_, opts_);
+    auto& applied = login_startup_.asset_settings;
+    if (applied && applied->animations == settings.animations && applied->keys == settings.keys) return;
+    // A dropped login job can still be reading the old pack and its key.
+    login_scene_prep_.wait_ended();
+    if (login_scene_preparing_) drop_login_scene();
+    login_scene_early_job_ = false;
+    login_startup_.early_prepared = false;
+    apply_login_animation_packs(settings);
+    if (applied) {
+        applied->animations = settings.animations;
+        applied->keys = settings.keys;
+    }
 }
 
 bool ClientApp::select_ui_pack(std::string_view requested) {
@@ -211,13 +216,14 @@ bool ClientApp::set_video_option(std::string_view name, int value) {
     } else if (name == "vsync") {
         int v = std::clamp(value, 0, 2);
         config_.set("display.vsync", kVsyncModes[v]);
-        display_.set_vsync(static_cast<render::Vsync>(v));
+        apply_vsync();
     } else if (name == "max_fps") {
         opts_.max_fps = max_fps_setting(value); // kMaxFpsAuto: just under the display's refresh rate
         config_.set_int("display.max_fps", opts_.max_fps);
     } else if (name == "background_fps") {
         background_fps_ = background_fps_setting(value);
-        config_.set_int("display.background_fps", background_fps_);
+        background_override_ = true;
+        config_.set_int("display.background_fps", *background_fps_);
     } else if (name == "ui_refresh_fps") {
         ui_refresh_fps_ = normalize_ui_refresh_fps(value);
         config_.set_int("ui.refresh_fps", ui_refresh_fps_);
@@ -242,12 +248,27 @@ bool ClientApp::set_video_option(std::string_view name, int value) {
     return true;
 }
 
+void ClientApp::apply_vsync() {
+    const int saved = index_of(kVsyncModes, 3, config_.get_string("display.vsync", "on"), 1);
+    display_.set_vsync(perf_gather_.unheld() ? render::Vsync::Off : static_cast<render::Vsync>(saved));
+}
+
+int ClientApp::window_background_rate(bool settling) const {
+    std::optional<int> set;
+    // A launch's rows survive the last child exiting. box_launching follows queued and running children.
+    if (login_view_.box_launching && !box_self_written_.empty() && !box_launcher_.empty())
+        set = box_launcher_.set().background_fps;
+    return background_rate(background_fps_, background_override_, choice_.name() == "metal", opts_.box_child, set,
+                           settling);
+}
+
 void ClientApp::apply_frame_options() {
-    display_.set_vsync(static_cast<render::Vsync>(
-        index_of(kVsyncModes, 3, config_.get_string("display.vsync", "on"), 1)));
+    apply_vsync();
     // --max-fps first (0 included); -1 (kMaxFpsAuto) is auto.
     opts_.max_fps = max_fps_in_use(max_fps_arg_, config_.get_int("display.max_fps", 0));
-    background_fps_ = background_fps_setting(config_.get_int("display.background_fps", kBackgroundFpsDefault));
+    background_fps_.reset();
+    if (config_.get("display.background_fps"))
+        background_fps_ = background_fps_setting(config_.get_int("display.background_fps", kBackgroundFpsDefault));
     ui_refresh_fps_ = normalize_ui_refresh_fps(config_.get_int("ui.refresh_fps", kDefaultUiRefreshFps));
     hud_skip_unchanged_ = config_.get_int("ui.skip_unchanged_refreshes", kDefaultSkipUnchangedRefreshes ? 1 : 0) != 0;
     float fov = config_float("display.fov", 0.0f);
@@ -402,16 +423,7 @@ void ClientApp::refresh_game_folders() {
 }
 
 void ClientApp::apply_classic_folder() {
-    std::string folder = opts_.classic_dir.empty() ? config_.get_string("assets.classic", "") : opts_.classic_dir;
-    std::optional<std::filesystem::path> classic;
-    if ((asset_source_ != AssetFolderSource::Override || !opts_.classic_dir.empty()) && !folder.empty()) {
-        if (check_classic_folder(folder).ok) classic = std::filesystem::path(folder);
-        else log::warn("classic folder {}: no classic zone files there; not used", folder);
-    }
-    if (classic == game_.classic()) return;
-    game_.set_classic(classic, is_live_asset_folder(game_) ? GameDir::PreferRule(classic_preferred_file)
-                                                           : GameDir::PreferRule());
-    if (classic) log::info("classic folder {}", classic->string());
+    apply_classic_asset_folder(game_, opts_, config_, asset_source_);
 }
 
 const std::vector<ui::FontFace>& ClientApp::font_faces() const {
@@ -580,10 +592,15 @@ std::vector<std::string> ClientApp::option_choices(std::string_view name) const 
         for (auto& f : ui::font_families(font_faces())) out.push_back(f);
     }
     // The upscaler providers installed (render/upscaler_provider.h): the Upscaler choices after FSR 3.1
-    // (display_option "upscaler" 4 on), each by its own name once it runs, else by its folder's.
+    // (display_option "upscaler" 4 on), each by its own name where the renderer has it or it runs, else by its folder's.
     if (name == "upscaler_providers") {
         const render::UpscalerProvider* running = display_.upscaler_provider();
-        for (const auto& p : upscaler_providers()) out.push_back(running && running->name() == p ? running->label() : p);
+        for (const auto& p : upscaler_providers()) {
+            const auto own = std::ranges::find(built_in_upscalers(), p, &render::BuiltInUpscaler::name);
+            out.push_back(own != built_in_upscalers().end()          ? own->label
+                          : running && running->name() == p ? running->label()
+                                                            : p);
+        }
     }
     // The asset folder the game runs with (one entry; "asset_folder_pick" changes it on the login screen).
     if (name == "asset_folder") out.push_back(game_.root().string());
@@ -1252,23 +1269,17 @@ void ClientApp::apply_settings() {
     apply_scene_options();
     // display.view_distance: the modern mode draws this many times further than the original (render::modern_view).
     view_distance_ = std::strtof(config_.get_string("display.view_distance", "2.5").c_str(), nullptr);
-    // display.texture_folder: replacement textures (assets/texture_overrides.h), read as each zone loads.
-    std::filesystem::path textures =
-        assets::texture_folder_setting(config_.get_string("display.texture_folder", ""), platform::textures_dir());
-    // A character's own pack, as a box shown takes its character's: the pack before kept (use_folder), so going back
-    // and forth between two boxes reads neither again.
-    if (!settings_applied_) assets::texture_overrides().set_folder(textures);
-    else assets::texture_overrides().use_folder(textures);
-    assets::texture_overrides().set_material_maps(config_.get_bool("display.material_maps", true));
-    // display.animation_packs: the player's animation packs (assets/animation_packs.h), first wins; models built
-    // from now on take their clips (a zone's models are built as it loads). An installed pack's sealed files (.hsglb)
-    // open with the key its add-on record keeps (apply_animation_packs).
-    apply_animation_packs();
-    // display.mesh_tangents: the normal maps on the meshes' own tangents (assets/mesh_tangents.h), or off the per-pixel
-    // frame as before; zones loaded after the change.
-    assets::set_mesh_tangents_enabled(config_.get_bool("display.mesh_tangents", true));
-    // The built-in extensions' settings (core/extensions.h, docs/extensions.md); before any zone loads with them.
-    extensions::configure(config_);
+    const auto asset_settings = login_asset_settings(config_, addon_switches_, opts_);
+    // The early worker already has these settings. A change must wait for it before touching the asset globals,
+    // even if a previous frame dropped the job (the drop itself does not wait).
+    if (login_startup_.asset_settings != asset_settings) {
+        login_scene_prep_.wait_ended();
+        if (login_scene_preparing_) drop_login_scene();
+        login_startup_.early_prepared = false;
+        login_scene_early_job_ = false;
+        apply_login_asset_settings(config_, asset_settings, settings_applied_ || login_startup_.asset_settings.has_value());
+        login_startup_.asset_settings = asset_settings;
+    }
     pc_names_ = config_.get_bool("display.pc_names", true);
     npc_names_ = config_.get_bool("display.npc_names", true);
     con_name_colour_ = config_.get_bool("display.con_name_colour", true);
