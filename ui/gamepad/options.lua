@@ -195,8 +195,8 @@ local function lightTweaksRow()
   end, option = "light_tweaks" }
 end
 
--- The Upscaler row's choices: the client's four, then the upscaler add-ons installed (render/temporal.h
--- upscaler_choice: 4 on).
+-- The Upscaler row's choices: the client's four, then the renderer's own (MetalFX) and the upscaler add-ons installed
+-- (render/temporal.h upscaler_choice: 4 on).
 local function upscalerChoices()
   local choices = { "Off", "FSR 1", "Temporal", "FSR 3.1" }
   for _, name in ipairs(API.settings.OptionChoices("upscaler_providers") or {}) do choices[#choices + 1] = name end
@@ -270,7 +270,7 @@ local function applyGraphicsRow()
   elseif state == 2 then
     return { note = "Some graphics changes apply when the game starts again." }
   elseif API.settings.Option("graphics_reverted") == 1 then
-    return { note = "The graphics device was lost after the last Apply: the settings before it are back." }
+    return { note = "The graphics device failed after the last Apply: the settings before it are back." }
   end
   return nil
 end

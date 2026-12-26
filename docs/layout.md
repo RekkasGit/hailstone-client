@@ -18,9 +18,10 @@ hailstone/
   hailstone(.exe)            the binary
   hailstone_runtime, imgui   shipped: the shared libraries the program and its renderer both use (.dll, or lib*.so and
                              lib*.dylib), with SDL3's; replaced by an update
-  renderers/                 shipped: the renderer modules, hailstone_vulkan, hailstone_opengl and on Windows
-                             hailstone_dx12 (macOS: hailstone_vulkan, and hailstone_metal in a build with it; docs/graphics.md "Renderer modules"); they only run with the program of the same build; replaced by an update
-  shaders/                   shipped; an update replaces it
+  renderers/                 hailstone_vulkan, hailstone_metal (Apple Silicon), hailstone_opengl (Linux and Windows)
+                             and hailstone_dx12 (Windows). The modules require the program from the same build
+                             (docs/graphics.md "Renderer modules").
+  shaders/                   shipped SPIR-V and, for Metal, hailstone.metallib. An update replaces both folders.
   icons/                     shipped: hailstone.png, the window and taskbar icon (hailstone-crest.png, the full crest;
                              on Windows the icon is built into hailstone.exe instead, cmake/windows/hailstone.ico)
   pictures/                  shipped: the default picture behind the pre-game and loading screens, shown when
@@ -197,7 +198,8 @@ hailstone/
                              that went back")
   cache/                     safe to delete while no client runs: cache/plugins/ holds the loaded plugins' copies,
                              cache/upscalers/<name>-<key>/ the loaded upscaler's copy of its folder, cache/pipelines.bin
-                             the compiled Vulkan pipelines, cache/navmesh/<server>/<zone>.navmesh the zones'
+                             the compiled Vulkan pipelines, cache/metal-<key>-<n>.pipelines the compiled Metal ones,
+                             cache/navmesh/<server>/<zone>.navmesh the zones'
                              navigation meshes (docs/navigation.md), cache/terrain/<server>/<zone>.bin the land's
                              worn terrain round a zone (docs/graphics.md "Horizon hills"; the viewer's under
                              cache/terrain/viewer/), cache/models/<server>/<zone>.txt the
@@ -1088,6 +1090,10 @@ the same GPU and driver made it (vendor, device, driver version and the driver's
 starts empty and the file is replaced at the end of a clean run. Compatible data survives client updates. If the
 driver rejects valid saved data, the renderer retries with an empty cache. If that also fails, it can build
 pipelines without a cache. A device loss skips the save. The driver's own cache is left alone.
+
+The Metal renderer keeps its own in `cache/metal-<key>-<n>.pipelines`: a key per GPU, macOS version and set of shaders,
+and a file for each run that compiled new ones, written while playing on a background queue (docs/graphics.md "Metal").
+The others' files are deleted at the start.
 
 #### Crash reports
 
