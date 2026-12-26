@@ -377,6 +377,7 @@ set(HAILSTONE_VULKAN_SOURCES
   src/render/target_ring_renderer.cpp
   src/render/upscaler_provider.cpp
   src/render/vk_context.cpp
+  src/render/vk_far_depth.cpp
   src/render/vma_impl.cpp
   src/render/vulkan/frame_buffers.cpp
   src/render/vulkan/scene_device.cpp
@@ -1472,7 +1473,7 @@ if(APPLE)
 endif()
 
 set(volk_probes
-    tests/vulkan_render_test.cpp tests/renderer_lifecycle_test.cpp tests/visibility_probe_test.cpp
+    tests/vulkan_render_test.cpp tests/far_depth_test.cpp tests/renderer_lifecycle_test.cpp tests/visibility_probe_test.cpp
     tests/vulkan_failure_test.cpp tests/vulkan_swapchain_test.cpp src/render/tsnc_probe.cpp src/render/visibility_probe.cpp
     src/platform/gpu_external_memory_export.cpp tools/gpu_share_probe.cpp tools/gpu_asset_probe.cpp
     tools/world_geometry_probe.cpp tools/gpu_lab/gpu_asset_view_probe.cpp tools/gpu_lab/gpu_cache_broker.cpp
@@ -1806,6 +1807,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/portable_sky_test.cpp
     tests/portable_weather_test.cpp
     tests/vulkan_render_test.cpp
+    tests/far_depth_test.cpp
     tests/vulkan_swapchain_test.cpp
     tests/vulkan_failure_test.cpp
     tests/renderer_lifecycle_test.cpp

@@ -336,7 +336,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
             const bool prepass_drawn = zone_renderer_ && (zone_renderer_->colour_after_opaque() ||
                                                           zone_renderer_->background_after_prepass());
             clouds_after_depth = render::cloud_mask_usable(
-                prepass_drawn && !iso(), static_cast<std::uint32_t>(vk_.scene_samples()),
+                prepass_drawn && !iso(), static_cast<std::uint32_t>(vk_.depth_proof_samples()),
                 vk_.scene_options().quality.atmosphere);
             sky_renderer_->prepare(*f, camera_.projection(width, height, lit.far_plane), camera_.view(), sky_frame,
                                    clouds_after_depth);
@@ -631,6 +631,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
             lap.begin("scene record (opaque)");
             rec.flush(*f); // the opaque world, before its copies are taken
             lap.mark("scene record (opaque)");
+            vk_.expect_late_depth(flora_renderer_ && grass_);
             // What reads the copies: water, the flames, the particles and the spells' bolts.
             const bool merged = modern && vk_.draws_tile_part(render::tile_part::kMergedPasses);
             if (merged || (modern && f->split_stats)) {

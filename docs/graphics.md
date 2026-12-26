@@ -548,8 +548,11 @@ HAILSTONE_GPU_CULL=1 HAILSTONE_LIGHTING_PLUS=1 HAILSTONE_ACTOR_STREAM=1 \
 ### GPU visibility
 
 `HAILSTONE_GPU_CULL=1` moves opaque zone colour draw selection to compute. It needs modern lighting, the depth
-prepass, single-sample depth, multi-draw indirect and indirect first instances. Other configurations keep CPU draws.
-Transparent surfaces, water and shadows still use the CPU path.
+prepass, a depth that proves what is hidden at every sample, multi-draw indirect and indirect first instances. With
+one sample that is the depth itself; with MSAA the farthest sample of each pixel is resolved after the pre-pass, into
+a depth image of its own, which needs a device whose depth resolve offers `VK_RESOLVE_MODE_MIN_BIT` (reverse Z: the
+least depth is the farthest). Other configurations keep CPU draws. Transparent surfaces, water and shadows still use
+the CPU path.
 
 **Two rounds** (with indirect draw counts). The pre-pass draws first only the blocks the last read result showed, or
 one at most 8 frames before it (`early_block`). The selection tests every block against that depth; what shows goes
@@ -557,8 +560,8 @@ to the light and colour passes, and what shows and was not drawn also into a lat
 draws into the depth right after ("zone depth late"). The first round's depth is never nearer than the final one,
 so it hides nothing that shows: a wrong first list (a turn, a jump) costs time, not pixels. The selection's result
 is 2 frames old. Without a result of the last 3 frames (a zone's or a try's first frames), without GPU culling, with
-MSAA or classic lighting, the pre-pass draws everything at once as before. `HAILSTONE_EARLY_CULL=off` turns the
-first round off; `stale` keeps the first result for ever, to test a wrong list.
+classic lighting or with MSAA on a device without that resolve, the pre-pass draws everything at once as before.
+`HAILSTONE_EARLY_CULL=off` turns the first round off; `stale` keeps the first result for ever, to test a wrong list.
 
 The pre-pass supplies this frame's depth, including cutouts. The two reductions store the minimum reverse depth in
 8 by 8 and 64 by 64 pixel tiles. A clear pixel prevents that tile from hiding geometry. Each chunk tests the view
@@ -979,8 +982,9 @@ Physical collision and camera sweeps still use the full set.
    `end_shadow_cascade`, depth only); `begin_scene` begins the scene target. Colour is RGBA16F, multisampled when
    `display.msaa` > 1. Depth has the same sample count: D32_SFLOAT, else D32_SFLOAT_S8_UINT or D24_UNORM_S8_UINT
    (`separateDepthStencilLayouts` is required; "Forcing the GPU fallbacks" below). `begin_frame` is the two together, for callers without shadows.
-2. `begin_overlay` has the scene's colour resolved if no split did (see "Modern lighting: the translucent split"
-   below; with MSAA that is the modern lighting without water in view), then draws:
+2. `begin_overlay` resolves what no split resolved: the colour (see "Modern lighting: the translucent split" below;
+   with MSAA that is the modern lighting without water in view) and, with MSAA, the depth (sample 0) when there was no
+   split or the split expected depth to be written after it (the grass). Then it draws:
    - the ambient occlusion (`shaders/ao.frag`, R32_UINT: the term and its depth, `shaders/ao_pack.glsl`) when the
      frame gave `set_ao_view`, after its depth mips (`shaders/ao_depth_mips.frag`, R16F); at half the scene's width
      with `display.ao_half` ("Modern lighting: ambient occlusion", Half size), and before it the ground shade under
@@ -1738,14 +1742,23 @@ In the modern lighting the scene is split for the water:
 
 1. The zone's opaque draws (`render::ZonePhase::Opaque`, water held back), placed objects and characters' opaque and
    alpha-tested parts (`render::ActorPhase::Opaque`).
-2. `begin_translucent` copies the resolved colour and depth (sample 0) into images `shadow_set()` binds as 1 and 2.
-   On Vulkan with MSAA and modern lighting the colour is resolved at the split only when water in view reads that copy (the
-   depth is always resolved); otherwise it is resolved once, at the scene's end, so places without water in view
-   cost less GPU time. In the Bazaar at hour 23, 3840 x 2053 with SMAA off, total GPU time fell from 3.675 to
-   3.404 ms a frame at 4x MSAA (split row 0.797 to 0.596 ms) and from 3.222 to 2.923 ms at 2x.
+2. `begin_translucent` snapshots the resolved colour and depth (sample 0) into images `shadow_set()` binds as 1 and 2:
+   copies at one sample; with MSAA the colour is a copy and the depth is the resolved image itself, with no second copy.
+   With MSAA and modern lighting the colour is resolved at the split only when water in view reads that copy;
+   otherwise it is resolved once, at the scene's end, so places without water in view cost less GPU time. In the
+   Bazaar at hour 23, 3840 x 2053 with SMAA off, total GPU time fell from 3.675 to 3.404 ms a frame at 4x MSAA (split
+   row 0.797 to 0.596 ms) and from 3.222 to 2.923 ms at 2x. The depth is always resolved at the split, and again at
+   the scene's end only when depth is written after it (the grass); without that the split's depth is the final one.
+   The multisampled depth also stays in a compression the resolve can read, so the driver need not unpack it first.
+   Together with the farthest depth ("GPU visibility" above) this made a frame cheaper on the GPU (3840 x 2053, SMAA
+   off, one run each): in the Bazaar at hour 23 from 3.662 to 2.950 ms at 4x MSAA and from 3.186 to 2.661 ms at 2x;
+   outdoors, in the village of The Jaggedpine Forest at hour 14.1 with grass on, from 5.370 to 4.786 ms at 4x and
+   from 4.719 to 3.961 ms at 2x. Video memory stays even: one depth image more (the farthest depth), one less (the
+   copy).
    With Metal's `early_resolve`, a depth-only split that resumes the samples stores them and resolves only depth.
-   The last split resolves both attachments for single-sample drawing. When the copies have no readers,
-   `merged_passes` can skip that split and keep MSAA through the end of the scene.
+   The last split resolves both attachments for single-sample drawing, so there the depth snapshot is a copy too
+   (`VkContext::kDepthResolvedOnDemand`). When the snapshots have no readers, `merged_passes` can skip that split and
+   keep MSAA through the end of the scene.
 3. Drawing continues into the same targets (the resolved ones after Metal's early resolve):
    - grass, which can cover the ring drawn on the ground beneath it,
    - characters' blended and additive parts (`ActorPhase::Translucent`, in every lighting): they write no depth, so
@@ -3243,8 +3256,9 @@ triangles and draw calls.
 #### Hidden characters
 
 A character has about 25 draws, and one wholly behind a wall costs the GPU all of them. While the view stands still,
-Vulkan and Metal skip those draws in Modern lighting with the depth pre-pass on and MSAA off. A temporal upscaler
-disables this optimization because its jitter moves the view each frame.
+Vulkan and Metal skip those draws in Modern lighting with the depth pre-pass on and a depth that proves every sample
+("GPU visibility" above; with Metal only MSAA off). A temporal upscaler disables this optimization because its jitter
+moves the view each frame. Direct3D 12 and OpenGL draw them all, with or without MSAA.
 
 - **The depth** (`render/depth_tiles.h`, `depth_tiles_pass.h`, `shaders/depth_tiles.comp`): while the view stands
   still, the pre-pass writes the same depth every frame. After 4 such frames, with at least 400 character draws and
@@ -3408,20 +3422,21 @@ planet, ray-marched (`render/cloud_renderer.h`, `shaders/clouds.comp`), replacin
 - **Only where sky shows** (after Schneider, "The Real-time Volumetric Superstorms of Horizon Forbidden West", GDC
   2022): the march waits for the zone's depth pre-pass, and `shaders/cloud_mask.comp` marks the 8x8 tiles of the cloud
   image (16x16 scene pixels) under which any pixel is still sky, and the tiles round them. The others are not marched,
-  and a history read that would weigh a texel of a tile unmarked last frame is marched anew. Not with MSAA, without the
-  pre-pass, in the isometric camera or with the clouds' ground shadow (`RenderQuality::atmosphere`): there every tile
-  is marched, before the scene, as `render::cloud_mask_usable` says.
+  and a history read that would weigh a texel of a tile unmarked last frame is marched anew. Not with MSAA on a device
+  without the farthest depth ("GPU visibility" above), without the pre-pass, in the isometric camera or with the
+  clouds' ground shadow (`RenderQuality::atmosphere`): there every tile is marched, before the scene, as
+  `render::cloud_mask_usable` says.
   Where it would not pay it is left out too (`render::CloudMaskChoice`): the mask pass counts its marked tiles, read
   back two frames later without a wait, and above 45 % of them the march goes back before the scene until a count under
   40 %, masking every 32nd frame to count again.
-  The Direct3D 12 module does the same where it draws the zone: the host says when the mask is usable
-  (`rhi::CloudParams` extent's w, from `cloud_mask_usable` and the camera), the module asks that this frame's zone has
-  a pre-pass, and marches `clouds.comp` as it is over `cloud_mask.comp`'s tiles (built for its conventional depth)
-  right after the pre-pass, before the late sky; the same choice (`render/cloud_mask_choice.h`), its count read back
-  when the frame's slot comes round again. Its passes: the masked march is "sky prepare (clouds)" after "zone depth
-  prepass", as Vulkan's.
+  The Direct3D 12 module does the same where it draws the zone, but only with one sample: the host says when the
+  mask is usable (`rhi::CloudParams` extent's w, from `cloud_mask_usable` and the camera), the module asks that this
+  frame's zone has a pre-pass, and marches `clouds.comp` as it is over `cloud_mask.comp`'s tiles (built for its
+  conventional depth) right after the pre-pass, before the late sky; the same choice (`render/cloud_mask_choice.h`),
+  its count read back when the frame's slot comes round again. Its passes: the masked march is "sky prepare
+  (clouds)" after "zone depth prepass", as Vulkan's.
 - **On a GPU with tile memory** (`tile_part::kClouds`, "Tile memory") waiting for the pre-pass would store and load the
-  whole screen, and with MSAA there is no such mask. The mask is made before the scene from the last frame's depth
+  whole screen. The mask is made before the scene from the last frame's depth
   (`VkContext::last_scene_depth`), one pixel in sixteen, as a hint:
   - The tiles it leaves unmarked still carry their history over, and their texels are marched once in 16 frames, not in
     4 (`cloud_hidden_turn` in `shaders/cloud_mask.glsl`), blended in at 0.59: as much as four marches at a fifth. Sky
@@ -4468,9 +4483,10 @@ AO is the sharper full-size one. A `display.ao_half = 0` already in hailstone.in
 Hidden zero-height lawn blades stay collapsed at their root with finite motion positions (`shaders/lawn.vert`), so no
 NaN reaches the AO's depth reads. AO, distance blur and shafts use the final depth.
 
-With MSAA and AO active, a global memory barrier follows the final depth image transition (`VkContext::begin_overlay`).
-By the Vulkan spec it does nothing: an unconfirmed workaround, kept because the grass AO flicker on a Radeon RX 9070
-XT was reported gone with it. See [World rendering](unknowns.md#world-rendering) for what would settle it.
+With MSAA and AO active, `VkContext::begin_overlay` adds a global memory barrier after the last depth resolve's own
+image barrier (`VkContext::resolve_scene`). By the Vulkan spec it does nothing: an unconfirmed workaround, kept
+because the grass AO flicker on a Radeon RX 9070 XT was reported gone with it. See [World
+rendering](unknowns.md#world-rendering) for what would settle it.
 
 #### Modern lighting: view distance and haze
 
